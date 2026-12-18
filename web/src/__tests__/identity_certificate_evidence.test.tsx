@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, cleanup } from "@testing-library/react";
+import { render, screen, cleanup, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { AppQueryProvider } from "@/lib/query";
@@ -7,10 +7,16 @@ import { IdentityCertificateEvidence } from "@/pages/identities/IdentityCertific
 import { formatDateTime } from "@/i18n/format";
 import { IntlProvider, useTranslation } from "@/i18n/I18nProvider";
 
-const { read } = vi.hoisted(() => ({ read: vi.fn() }));
+const { read, detail, retry, actor } = vi.hoisted(() => ({
+  read: vi.fn(),
+  detail: vi.fn(),
+  retry: vi.fn(),
+  actor: { tenant_id: "qa", subject: "owner", permissions: ["connectors:write"] },
+}));
+vi.mock("@/auth/AuthProvider", () => ({ useAuth: () => ({ user: actor }) }));
 vi.mock("@/lib/api", async (original) => {
   const actual = await original<typeof import("@/lib/api")>();
-  return { ...actual, api: { ...actual.api, identityDeploymentEvidence: read } };
+  return { ...actual, api: { ...actual.api, identityDeploymentEvidence: read, connectorDelivery: detail, retryHostDelivery: retry } };
 });
 const fixture = () => ({
   identity_id: "selected",
@@ -53,6 +59,84 @@ describe("exact certificate evidence in identity detail", () => {
   beforeEach(() => {
     cleanup();
     read.mockReset();
+    detail.mockReset();
+    retry.mockReset();
+    actor.permissions = ["connectors:write"];
+  });
+  const failedHost = () => {
+    const base = fixture();
+    const receipt = {
+      ...base.receipt,
+      tenant_id: "qa",
+      destination: "connector.deploy",
+      connector: "nginx",
+      attempts: 1,
+      outbox_id: 327,
+      status: "delivered",
+      reason: "agent_delivered_verification_failed",
+      idempotency_key: "initial",
+    };
+    const review = { identity_id: receipt.identity_id, fingerprint: receipt.fingerprint, target_id: "destination-id", target_revision: "original", attempt: 1 };
+    const evidence = { ...base, receipt, certificate: { ...base.certificate, status: "active" } };
+    read.mockResolvedValue(evidence);
+    detail.mockResolvedValue({ ...receipt, retry: review });
+    return { evidence, receipt, review };
+  };
+  it("shows the failed check and retries the exact delivery from the drawer without a new issuance", async () => {
+    const { evidence, receipt, review } = failedHost();
+    const user = userEvent.setup();
+    show();
+    const badge = await screen.findByText(/same-endpoint/);
+    expect(badge).toHaveTextContent("Verification failed");
+    expect(badge).not.toHaveTextContent(/delivered/i);
+    const action = await screen.findByRole("button", { name: "Retry delivery" });
+    expect(detail).toHaveBeenCalledWith(receipt.id);
+    expect(screen.getByText(/no new order/i)).toHaveTextContent(receipt.target);
+    const recovery = screen.getByRole("region", { name: "Listener verification failed" });
+    expect(within(recovery).getByText(receipt.fingerprint)).toBeVisible();
+    expect(badge.querySelector('[data-status-value="verify_failed"] [data-status-dot="critical"]')).toBeInTheDocument();
+    expect(retry).not.toHaveBeenCalled();
+    const verified = { ...receipt, status: "verified", reason: "endpoint_serving_deployed_identity", attempts: 2 };
+    retry.mockResolvedValue({ status: "queued", receipt_id: receipt.id, retry: review });
+    detail.mockResolvedValue({ ...receipt, retry_pending: true });
+    await user.click(action);
+    expect(retry).toHaveBeenCalledWith(receipt.id, review, expect.any(String));
+    expect(await within(recovery).findByText(/Waiting for a new listener check/)).toBeVisible();
+    expect(badge).toHaveTextContent("Verification failed");
+    expect(screen.queryByRole("button", { name: "Retry delivery" })).not.toBeInTheDocument();
+    detail.mockResolvedValue(verified);
+    read.mockResolvedValue({ ...evidence, receipt: verified });
+    await user.click(await screen.findByRole("button", { name: "Check result" }));
+    expect(await screen.findByText(/^verified$/i)).toBeInTheDocument();
+    expect(screen.queryByText("Verification failed")).not.toBeInTheDocument();
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+  it.each(["superseded", "revoked"])("keeps the failure visible without retrying a %s certificate", async (status) => {
+    const { evidence } = failedHost();
+    evidence.certificate.status = status;
+    read.mockResolvedValue(evidence);
+    show();
+    expect(await screen.findByText("Verification failed")).toBeInTheDocument();
+    expect(detail).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Retry delivery" })).not.toBeInTheDocument();
+  });
+  it("does not offer a retry to a viewer", async () => {
+    failedHost();
+    actor.permissions = [];
+    show();
+    expect(await screen.findByText("Verification failed")).toBeInTheDocument();
+    await screen.findByRole("button", { name: "Check result" });
+    expect(screen.queryByRole("button", { name: "Retry delivery" })).not.toBeInTheDocument();
+    expect(retry).not.toHaveBeenCalled();
+  });
+  it("withholds a retry on stale or conflicting receipt identity", async () => {
+    const { receipt, review } = failedHost();
+    detail.mockResolvedValue({ ...receipt, identity_id: "other", retry: review });
+    show();
+    await screen.findByRole("alert");
+    expect(screen.getByText("Verification failed")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry delivery" })).not.toBeInTheDocument();
+    expect(retry).not.toHaveBeenCalled();
   });
   it("uses the operator's time zone for all evidence dates and updates when the preference changes", async () => {
     read.mockResolvedValue(fixture());

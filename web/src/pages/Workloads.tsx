@@ -14,6 +14,7 @@ import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Num } from "@/components/typography";
 import { useProtocolOperation } from "@/lib/useProtocolOperation";
+import { connectorReceiptStatus } from "@/lib/statusVocab";
 import { useApiQuery } from "@/lib/query";
 import { EphemeralCredentialWorkflow } from "@/pages/workloads/EphemeralCredentialWorkflow";
 import { AttestedSVIDWorkflow } from "@/pages/workloads/AttestedSVIDWorkflow";
@@ -519,7 +520,8 @@ export function Workloads() {
   });
   const failedDeliveries = (overview.deliveries ?? []).filter(
     (delivery) =>
-      Boolean(delivery.identity_id && identityIDs.has(delivery.identity_id)) && ["failed", "verify_failed", "rollback_failed"].includes(delivery.status),
+      Boolean(delivery.identity_id && identityIDs.has(delivery.identity_id)) &&
+      ["failed", "verify_failed", "rollback_failed"].includes(connectorReceiptStatus(delivery)),
   );
   const failedRotations = (overview.rotations ?? []).filter((rotation) => identityIDs.has(rotation.identity_id) && rotation.status === "failed");
   const identityHealthAvailable = overview.identities !== null && overview.risks !== null;

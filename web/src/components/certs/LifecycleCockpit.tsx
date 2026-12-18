@@ -1,5 +1,6 @@
 import { useAuth } from "@/auth/AuthProvider";
 import { useLifecycleAccess } from "@/lib/useLifecycleAccess";
+import { connectorReceiptStatus } from "@/lib/statusVocab";
 import { useApiQuery } from "@/lib/query";
 import { api } from "@/lib/api";
 import { backendLabels, backendReviewPath, backendReviewLabel, liveBackendReview } from "@/lib/backendReview";
@@ -141,7 +142,7 @@ function matchingDelivery(certificate: Certificate, identity: Identity | undefin
 
 function deliveryIssue(delivery: ConnectorDelivery | undefined, now: number): "failed" | "unverified" | "delayed" | null {
   if (!delivery) return null;
-  if (["failed", "verify_failed", "rollback_failed", "rollback_refused"].includes(delivery.status)) return "failed";
+  if (["failed", "verify_failed", "rollback_failed", "rollback_refused"].includes(connectorReceiptStatus(delivery))) return "failed";
   if (delivery.status === "delivered") return "unverified";
   if (["queued", "rollback_queued", "dry_run_queued"].includes(delivery.status)) {
     const queuedAt = new Date(delivery.created_at).getTime();
@@ -230,7 +231,9 @@ function outcomeData(
   }
   for (const delivery of deliveries) {
     if (["queued", "rollback_queued", "dry_run_queued", "dry_run_planned"].includes(delivery.status)) continue;
-    const succeeded = ["delivered", "verified", "config_validated", "rollback_recorded", "rolled_back", "test_succeeded"].includes(delivery.status);
+    const succeeded = ["delivered", "verified", "config_validated", "rollback_recorded", "rolled_back", "test_succeeded"].includes(
+      connectorReceiptStatus(delivery),
+    );
     add(delivery.updated_at || delivery.created_at, succeeded);
   }
   return buckets.map((bucket) => ({
@@ -326,7 +329,13 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
       else if (expiresWithinDays(certificate.not_after, now, 30)) reasons.push(t("certificateCockpit.reason.thirtyDays"));
       if (renewalFailure) reasons.push(t("certificateCockpit.reason.renewalFailed"));
       if (deploymentIssueState === "failed")
-        reasons.push(t(delivery?.status === "verify_failed" ? "certificateCockpit.reason.verificationFailed" : "certificateCockpit.reason.deploymentFailed"));
+        reasons.push(
+          t(
+            delivery && connectorReceiptStatus(delivery) === "verify_failed"
+              ? "certificateCockpit.reason.verificationFailed"
+              : "certificateCockpit.reason.deploymentFailed",
+          ),
+        );
       if (deploymentIssueState === "unverified") reasons.push(t("certificateCockpit.reason.deploymentUnverified"));
       if (deploymentIssueState === "delayed") reasons.push(t("certificateCockpit.reason.deploymentDelayed"));
       if (automation === "delayed") reasons.push(t("certificateCockpit.reason.renewalDelayed"));

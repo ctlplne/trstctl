@@ -1,3 +1,4 @@
+import { connectorReceiptStatus } from "@/lib/statusVocab";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/auth/AuthProvider";
@@ -9,7 +10,7 @@ import { newIdempotencyKey } from "@/lib/apiTransport";
 import { liveRefetchInterval } from "@/lib/query";
 
 export function failedHostCheck(receipt: ConnectorDelivery) {
-  return receipt.destination === "connector.deploy" && (receipt.status === "verify_failed" || receipt.reason === "agent_delivered_verification_failed");
+  return receipt.destination === "connector.deploy" && connectorReceiptStatus(receipt) === "verify_failed";
 }
 
 function sameReview(left: HostDeliveryRetry, right: HostDeliveryRetry) {

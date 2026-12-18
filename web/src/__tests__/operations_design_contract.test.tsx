@@ -325,6 +325,17 @@ describe("Jobs and queues design contract", () => {
     expect(screen.getByText("Operations unavailable")).toBeInTheDocument();
   });
 
+  it("counts a reported failed listener check even when delivery includes a fingerprint", async () => {
+    apiMock.rotationRuns.mockResolvedValue({ items: [] });
+    apiMock.connectorDeliveries.mockResolvedValue({
+      items: [
+        { ...failedDelivery, destination: "connector.deploy", status: "delivered", fingerprint: "active-leaf", reason: "agent_delivered_verification_failed" },
+      ],
+    });
+    renderOperations();
+    expect(await screen.findByText("1 failed job needs review.")).toBeInTheDocument();
+    expect(screen.getByText("Verification failed")).toBeInTheDocument();
+  });
   it("treats verification, rollback, and dry-run failures as failed jobs", async () => {
     const user = userEvent.setup();
     apiMock.rotationRuns.mockResolvedValue({ items: [] });

@@ -7,7 +7,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorState, LoadingState } from "@/components/StatePrimitives";
 import { StatusBadge } from "@/components/StatusBadge";
-import { describeStatus, type StatusTone } from "@/lib/statusVocab";
+import { connectorReceiptStatus, describeStatus, type StatusTone } from "@/lib/statusVocab";
 import { useToast } from "@/components/ToastProvider";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
@@ -350,7 +350,7 @@ export function Connectors() {
       .map((receipt) => ({
         id: `delivery:${receipt.id}`,
         stage: receipt.destination,
-        status: receipt.status,
+        status: connectorReceiptStatus(receipt),
         at: receipt.updated_at || receipt.created_at,
         detail: receipt.detail || receipt.reason || receipt.rollback_ref || "",
         actor: "",
@@ -1933,7 +1933,7 @@ function ConnectorDetailRow({ children, mono = false, term }: { term: string; ch
 }
 
 function DeliveryBadge({ receipt }: { receipt: ConnectorDelivery }) {
-  const status = failedHostCheck(receipt) ? "verify_failed" : receipt.status;
+  const status = connectorReceiptStatus(receipt);
   return <StatusBadge value={status} vocabulary="delivery" tone={deliveryStatusTone(status)} />;
 }
 

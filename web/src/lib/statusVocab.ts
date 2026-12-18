@@ -1,5 +1,15 @@
 import { translateNow } from "@/i18n/I18nProvider";
 import { daysUntil } from "@/lib/expiry";
+import type { ConnectorDelivery } from "@/lib/api";
+
+// A host can install the files and report a failed TLS readback on the
+// same attempt. Preserve the raw receipt for audit and retry binding.
+// A later, separate probe is not required to surface that failure.
+export function connectorReceiptStatus(receipt: Pick<ConnectorDelivery, "destination" | "status" | "reason">): ConnectorDelivery["status"] {
+  if (receipt.destination === "connector.deploy" && receipt.reason === "agent_delivered_verification_failed") return "verify_failed";
+  return receipt.status;
+}
+
 export type StatusTone = "operate" | "observe" | "disclose" | "success" | "warning" | "critical" | "high" | "medium" | "low" | "neutral" | "info";
 
 export type StatusVocabulary =

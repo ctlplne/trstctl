@@ -883,6 +883,26 @@ describe("Certificate Lifecycle cockpit", () => {
     expect(await axe(view.container)).toHaveNoViolations();
   });
 
+  it("keeps an agent-reported mismatch out of successful deployments before the probe receipt arrives", async () => {
+    const prior = await apiMock.connectorDeliveries();
+    apiMock.connectorDeliveries.mockResolvedValue({
+      items: [
+        { ...prior.items[0], destination: "connector.deploy", status: "delivered", reason: "agent_delivered_verification_failed" },
+        ...prior.items.slice(1),
+      ],
+    });
+    renderPage();
+    const cockpit = await screen.findByRole("region", { name: "Certificate Lifecycle cockpit" });
+    expect(within(cockpit).getByText(/1 deployment failed verification/i)).toBeInTheDocument();
+    const queue = within(cockpit).getByRole("table", { name: "Certificate action queue" });
+    const row = within(queue).getByRole("row", { name: /api\.prod\.example/i });
+    expect(within(row).getByText(/deployment verification failed/i)).toBeInTheDocument();
+    const counts = within(within(cockpit).getByRole("table", { name: "Renewal and deployment outcome data" }))
+      .getAllByRole("row")
+      .slice(1)
+      .reduce((n, row) => n + Number(within(row).getAllByRole("cell")[1]?.textContent ?? 0), 0);
+    expect(counts).toBe(2);
+  });
   it("clears the current deployment alert after a verified recovery while retaining failed history", async () => {
     const prior = await apiMock.connectorDeliveries();
     apiMock.connectorDeliveries.mockResolvedValue({

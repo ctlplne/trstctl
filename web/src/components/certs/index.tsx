@@ -2,7 +2,7 @@ import { type ReactNode } from "react";
 import { StatTile, Meter, BucketBar, type BucketDatum } from "@/components/charts";
 import { DashboardGrid, SectionCard, AttentionList, AttentionRow } from "@/components/dashboard";
 import { StatusBadge } from "@/components/StatusBadge";
-import { validityBandForDates, type StatusTone } from "@/lib/statusVocab";
+import { connectorReceiptStatus, validityBandForDates, type StatusTone } from "@/lib/statusVocab";
 import type { Certificate, ConnectorDelivery, RotationRun } from "@/lib/api";
 import type { RiskItem } from "@/components/risk";
 import { translateNow } from "@/i18n/I18nProvider";
@@ -175,12 +175,6 @@ export function ReadinessPanel({
   );
 }
 
-function deliveryTone(status: ConnectorDelivery["status"]): StatusTone {
-  if (status === "delivered") return "success";
-  if (status === "failed") return "critical";
-  return "neutral";
-}
-
 function runTone(status: RotationRun["status"]): StatusTone {
   if (status === "succeeded") return "success";
   if (status === "failed") return "critical";
@@ -200,7 +194,7 @@ export function DeploymentReceipts({ deliveries }: { deliveries: ConnectorDelive
               <span className="flex-1 truncate">
                 {receipt.connector} <span className="text-muted-foreground">→ {receipt.target || receipt.destination}</span>
               </span>
-              <StatusBadge value={receipt.status} label={receipt.status} tone={deliveryTone(receipt.status)} />
+              <StatusBadge value={connectorReceiptStatus(receipt)} vocabulary="delivery" />
               {receipt.rollback_ref ? (
                 <span className="w-44 truncate text-caption text-muted-foreground">
                   {translateNow("source.rollback.c48b9dea6f")} {receipt.rollback_ref}

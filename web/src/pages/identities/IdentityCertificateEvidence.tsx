@@ -1,4 +1,7 @@
+import { useCallback } from "react";
 import { Link } from "react-router-dom";
+import { HostDeliveryRecovery, failedHostCheck } from "@/pages/connectors/HostDeliveryRecovery";
+import { connectorReceiptStatus } from "@/lib/statusVocab";
 import { CredentialChip } from "@/components/CredentialChip";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ErrorState, UnavailableState } from "@/components/StatePrimitives";
@@ -6,10 +9,21 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { api } from "@/lib/api";
-import { useApiQuery } from "@/lib/query";
+import { useApiQuery, useQueryClient } from "@/lib/query";
 
 export function IdentityCertificateEvidence({ identityId }: { identityId: string }) {
   const { t, formatDateTime } = useTranslation();
+  const client = useQueryClient();
+  // Only reload the projections after the server observes a later attempt.
+  // Queuing a retry proves neither a new deployment nor a working listener.
+  const refresh = useCallback(() => {
+    for (const key of ["identity-deployment-evidence", "identity-application", "identity"]) {
+      void client.invalidateQueries({ queryKey: [key, identityId] });
+    }
+    for (const key of ["identities", "identity-search", "identity-status-summary", "connector-deliveries", "rotation-runs", "lifecycle-automation-plan"]) {
+      void client.invalidateQueries({ queryKey: [key] });
+    }
+  }, [client, identityId]);
   const result = useApiQuery(
     ["identity-deployment-evidence", identityId],
     async () => {
@@ -48,8 +62,11 @@ export function IdentityCertificateEvidence({ identityId }: { identityId: string
         <div className="mt-3 grid gap-3">
           <p>
             {t("identities.certificate.receipt", { at: formatDateTime(receipt.updated_at), connector: receipt.connector, target: receipt.target })}{" "}
-            <StatusBadge vocabulary="delivery" value={receipt.status} />
+            <StatusBadge vocabulary="delivery" value={connectorReceiptStatus(receipt)} />
           </p>
+          {failedHostCheck(receipt) && certificate?.status === "active" && receipt.fingerprint && (
+            <HostDeliveryRecovery key={receipt.id + ":" + receipt.attempts} initial={receipt} onResult={refresh} />
+          )}
           {!certificate ? (
             <UnavailableState title={t("identities.certificate.missing")} />
           ) : (

@@ -5,6 +5,7 @@ import { Num } from "@/components/typography";
 import { approvalActionText } from "@/lib/approvalActions";
 import { approvalRequestsQueryKey, approvalRows, type ApprovalQueueRow } from "@/lib/approvalQueue";
 import { api, ApiError, type BulkheadStats, type ConnectorDelivery, type PendingApprovalRequest, type RenewalSLO, type RotationRun } from "@/lib/api";
+import { connectorReceiptStatus } from "@/lib/statusVocab";
 import { useApiQuery, useQueryClient } from "@/lib/query";
 import { formatDateTime } from "@/i18n/format";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
@@ -762,14 +763,19 @@ function rotationOperationRow(rotation: RotationRun): OperationRow {
 }
 
 function deliveryOperationRow(delivery: ConnectorDelivery): OperationRow {
+  const status = connectorReceiptStatus(delivery);
   return {
     id: delivery.id,
     type: "deployment",
-    status: delivery.status,
-    statusKey: delivery.status,
+    status,
+    statusKey: status,
     subject: `${delivery.connector} -> ${delivery.destination}/${delivery.target}`,
     attempts: `${delivery.attempts} / n/a`,
-    verification: delivery.status === "delivered" && delivery.fingerprint ? "verified" : delivery.status === "failed" ? "failed" : "pending",
+    verification: isFailureStatus(status)
+      ? "failed"
+      : status === "verified" || (status === "delivered" && delivery.reason === "agent_delivered_and_verified")
+        ? "verified"
+        : "pending",
     updatedAt: delivery.updated_at || delivery.created_at,
     delivery,
   };

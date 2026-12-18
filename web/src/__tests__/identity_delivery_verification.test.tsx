@@ -56,6 +56,11 @@ function show(items: ConnectorDelivery[], next_cursor = "", timeZone = "UTC", ce
   );
 }
 describe("delivery retries and separate endpoint verification", () => {
+  it("reports a failed agent readback even before its second receipt appears", async () => {
+    show([{ ...delivery, reason: "agent_delivered_verification_failed" }]);
+    expect(await screen.findByText(/Verification failed java-keystore\/payments after 5 attempts/)).toBeVisible();
+    expect(screen.queryByText(/delivered java-keystore/)).not.toBeInTheDocument();
+  });
   it("shows the exact rollback receipt without inventing a live verification", async () => {
     show([{ ...delivery, destination: "connector.rollback", status: "rolled_back", rollback_ref: "", id: "restore-203" }]);
     await screen.findByText(/rolled_back java-keystore/);

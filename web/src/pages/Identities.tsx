@@ -31,7 +31,7 @@ import { DataGrid, type DataGridColumn } from "@/components/DataGrid";
 import { DetailDrawer } from "@/components/DetailDrawer";
 import { IdentityActivityEvidence } from "@/pages/identities/IdentityActivityEvidence";
 import { IdentityCertificateEvidence } from "@/pages/identities/IdentityCertificateEvidence";
-import { lifecycleStatus } from "@/lib/statusVocab";
+import { connectorReceiptStatus, lifecycleStatus } from "@/lib/statusVocab";
 import { unresolvedIssuance } from "@/lib/issuanceRequestRecovery";
 import { IdentityApplicationPanel } from "@/pages/identities/IdentityApplicationPanel";
 import { IdentityRevocationReport } from "@/pages/identities/IdentityRevocationReport";
@@ -265,6 +265,7 @@ function deliverySummary(identity: Identity, delivery?: ConnectorDelivery, rotat
   if (state === "revoked") return translateNow("identities.delivery.revoked");
   if (state === "retired") return translateNow("identities.delivery.retired");
   if (identity.inventory_state === "verify_failed") return translateNow("identities.application.state.verifyFailed");
+  if (delivery && connectorReceiptStatus(delivery) === "verify_failed") return translateNow("identities.delivery.failed");
   if (rotation?.status === "running") return translateNow("identities.delivery.rotating");
   if (rotation?.status === "failed") return translateNow("identities.delivery.rotationFailed");
   if (rotation?.status === "succeeded" && !delivery) return translateNow("identities.delivery.rotationSucceeded");
@@ -272,7 +273,7 @@ function deliverySummary(identity: Identity, delivery?: ConnectorDelivery, rotat
   if (delivery?.status === "failed" && delivery.reason === "plugin_surface_unconfigured") {
     return translateNow("identities.delivery.connectorSetup");
   }
-  if (delivery?.status === "failed" || delivery?.status === "verify_failed") return translateNow("identities.delivery.failed");
+  if (delivery?.status === "failed") return translateNow("identities.delivery.failed");
   if (delivery) return translateNow("identities.delivery.waiting");
   switch (state) {
     case "requested":
@@ -1596,7 +1597,9 @@ function DeliveryEvidencePanel({
                 ) : (
                   loadedDeliveries.map((receipt) => (
                     <tr key={receipt.id} className="align-top">
-                      <td className="font-mono text-xs">{receipt.status}</td>
+                      <td className="font-mono text-xs">
+                        {connectorReceiptStatus(receipt) === "verify_failed" ? translateNow("operations.status.verificationFailed") : receipt.status}
+                      </td>
                       <td>{receipt.connector}</td>
                       <td>{receipt.target}</td>
                       <td className="break-all font-mono text-xs">{shortFingerprint(receipt.fingerprint)}</td>

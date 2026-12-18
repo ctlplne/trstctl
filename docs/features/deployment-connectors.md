@@ -328,8 +328,11 @@ small screens. Tab and Shift+Tab stay within the dialog; Escape closes it and
 returns focus to the Details button that opened it.
 
 If the host installed a certificate but the listener still serves the old one,
-repair the local reload or listener first. Open **Health, retries, and rollback**,
-select **Details** for the affected host and compare its target and fingerprint.
+repair the local reload or listener first. Open **Machine identities** and
+choose **View details** for the affected identity. Check the target and
+fingerprint under **Last completed certificate deployment**. You can also
+find the receipt in **Health, retries, and rollback** under **Details**.
+A failed listener check stays visible even when the agent copied the files.
 Choose **Retry delivery** with `connectors:write`. Only that host receives the
 original job. It reuses its retained key and certificate without asking the CA to
 sign again. Keep the failure open while the job is queued. Use **Check result**

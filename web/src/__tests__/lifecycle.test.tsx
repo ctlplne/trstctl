@@ -161,6 +161,28 @@ describe("lifecycle actions from the UI", () => {
     expect(row).not.toHaveTextContent("Delivered successfully.");
   });
 
+  it("reports an agent's negative readback before a separate probe or inventory summary arrives", async () => {
+    apiMock.identities.mockResolvedValue([{ id: "mail-1", name: "mail.example.test", kind: "x509_certificate", status: "deployed" }]);
+    apiMock.connectorDeliveries.mockResolvedValue({
+      items: [
+        {
+          id: "host-deploy",
+          identity_id: "mail-1",
+          destination: "connector.deploy",
+          connector: "nginx",
+          target: "mail",
+          status: "delivered",
+          reason: "agent_delivered_verification_failed",
+          updated_at: "2026-09-12T23:11:26.384Z",
+        },
+      ],
+    });
+    renderIdentities();
+    const row = (await screen.findByText("mail.example.test")).closest("tr")!;
+    await waitFor(() => expect(row).toHaveTextContent("Delivery needs attention."));
+    expect(row).not.toHaveTextContent("Delivered successfully.");
+  });
+
   it.each([
     ["verified", "Delivered successfully."],
     ["verify_failed", "Delivery needs attention."],

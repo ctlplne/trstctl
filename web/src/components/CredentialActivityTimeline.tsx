@@ -1,3 +1,4 @@
+import { connectorReceiptStatus } from "@/lib/statusVocab";
 import type { ConnectorDelivery, RotationRun } from "@/lib/api";
 import { translateNow, useTranslation } from "@/i18n/I18nProvider";
 import { Num } from "@/components/typography";
@@ -38,7 +39,7 @@ export function CredentialActivityTimeline({
       value:
         deliveryNotice ??
         (deliveryReceipt
-          ? `${deliveryReceipt.status} ${deliveryReceipt.connector}/${deliveryReceipt.target} after ${deliveryReceipt.attempts} attempt${deliveryReceipt.attempts === 1 ? "" : "s"}`
+          ? `${connectorReceiptStatus(deliveryReceipt) === "verify_failed" ? translateNow("operations.status.verificationFailed") : deliveryReceipt.status} ${deliveryReceipt.connector}/${deliveryReceipt.target} after ${deliveryReceipt.attempts} attempt${deliveryReceipt.attempts === 1 ? "" : "s"}`
           : "no connector delivery receipt yet"),
     },
     {
