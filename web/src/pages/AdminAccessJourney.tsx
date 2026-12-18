@@ -11,6 +11,7 @@ import { useAuth } from "@/auth/AuthProvider";
 import { hasPermission } from "@/lib/access";
 import { AdminHeaderActions } from "@/components/AdminHeaderActions";
 import { DataGrid, type DataGridColumn } from "@/components/DataGrid";
+import { AccessKeyLedger } from "@/components/AccessKeyLedger";
 import { Dialog } from "@/components/Dialog";
 import { PageHeader } from "@/components/PageHeader";
 import { ErrorState, LoadingState, UnavailableState } from "@/components/StatePrimitives";
@@ -32,6 +33,7 @@ import {
   ApiError,
   api,
   type APIToken,
+  type APITokenList,
   type Member,
   type OIDCMappingStatus,
   type PAMApprovalRequest,
@@ -151,7 +153,7 @@ export function AdminAccess() {
   const [ssoLoaded, setSSOLoaded] = useState(false);
   const [ssoError, setSSOError] = useState<string | null>(null);
 
-  const [tokens, setTokens] = useState<APIToken[]>([]);
+  const [tokens, setTokens] = useState<APITokenList>({ items: [] });
   const [pamRows, setPAMRows] = useState<PAMSession[] | null>(null);
   const [pamUnavailable, setPAMUnavailable] = useState<"disabled" | "unavailable" | "page" | null>(null);
   const [pamCursor, setPAMCursor] = useState<string | undefined>(undefined);
@@ -179,7 +181,7 @@ export function AdminAccess() {
   const [memberFormError, setMemberFormError] = useState<string | null>(null);
   const [tokenFormError, setTokenFormError] = useState<string | null>(null);
   const [offboardFormError, setOffboardFormError] = useState<string | null>(null);
-  const [revealedToken, setRevealedToken] = useState<string | null>(null);
+  const [revealedToken, setRevealedToken] = useState<{ id: string; token: string } | null>(null);
   const [memberSubject, setMemberSubject] = useState("");
   const [memberDisplayName, setMemberDisplayName] = useState("");
   const [memberEmail, setMemberEmail] = useState("");
@@ -389,8 +391,11 @@ export function AdminAccess() {
     setSessionDetailsError(null);
     setPAMUnavailable(null);
     const [tokenResult, pamResult] = await Promise.allSettled([api.apiTokens({ includeRevoked: true, limit: 50 }), api.pamSessions({ limit: 20 })]);
-    if (tokenResult.status === "fulfilled") setTokens(tokenResult.value.items ?? []);
-    else setSessionDetailsError(accessProblemMessage(tokenResult.reason, t("admin.access.sessionsFailed")));
+    if (tokenResult.status === "fulfilled") setTokens({ ...tokenResult.value, items: tokenResult.value.items ?? [] });
+    else {
+      setTokens({ items: [] });
+      setSessionDetailsError(accessProblemMessage(tokenResult.reason, t("admin.access.sessionsFailed")));
+    }
     if (pamResult.status === "fulfilled") {
       setPAMRows(pamResult.value.items ?? []);
       setPAMCursor(pamResult.value.next_cursor);
@@ -462,9 +467,9 @@ export function AdminAccess() {
     setRevealedToken(null);
     try {
       const created = await api.createAPIToken({ subject: tokenSubject.trim(), scopes: csvList(tokenScopes) });
-      setRevealedToken(created.token);
+      setRevealedToken({ id: created.id, token: created.token });
       const tokenPage = await api.apiTokens({ includeRevoked: true, limit: 50 });
-      setTokens(tokenPage.items ?? []);
+      setTokens({ ...tokenPage, items: tokenPage.items ?? [] });
       setNotice(t("admin.access.keyCreatedNotice", { subject: created.subject }));
     } catch (err) {
       setTokenFormError(accessProblemMessage(err, t("admin.access.sessionsFailed")));
@@ -989,41 +994,25 @@ export function AdminAccess() {
                     </Button>
                   ) : null}
                 </div>
-                {tokens.length ? (
-                  <>
-                    {/* A named horizontal overflow region needs a keyboard entry point; axe enforces this behavior. */}
-                    <div
-                      role="region"
-                      aria-label={t("admin.access.accessKeysRegion")}
-                      tabIndex={0}
-                      className="max-w-full overflow-x-auto rounded-panel border border-border focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <table className="ui-table min-w-3xl">
-                        <thead>
-                          <tr>
-                            <th scope="col">{t("admin.access.keyId")}</th>
-                            <th scope="col">{translateNow("source.subject.6897128384")}</th>
-                            <th scope="col">{t("admin.access.keyMinter")}</th>
-                            <th scope="col">{translateNow("source.scopes.0d5644ff52")}</th>
-                            <th scope="col">{translateNow("source.status.920e413c7d")}</th>
-                            <th scope="col">{translateNow("source.created.d70b9e24bc")}</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {tokens.map((token) => (
-                            <tr key={token.id} className="align-top">
-                              <td className="font-mono text-xs">{token.id}</td>
-                              <td>{token.subject}</td>
-                              <td>{token.minted_by || "—"}</td>
-                              <td className="font-mono text-xs">{token.scopes.join(", ")}</td>
-                              <td>{token.revoked_at ? translateNow("source.revoked.4bb47f186d") : translateNow("source.active.9687961165")}</td>
-                              <td>{formatOptionalDate(token.created_at, formatPolicy)}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </>
+                {tokens.items.length ? (
+                  <AccessKeyLedger
+                    key={JSON.stringify([user?.tenant_id, user?.subject])}
+                    admin
+                    page={tokens}
+                    renderRegion={(table) => (
+                      <div
+                        role="region"
+                        aria-label={t("admin.access.accessKeysRegion")}
+                        tabIndex={0}
+                        className="max-w-full overflow-x-auto rounded-panel border border-border focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        {table}
+                      </div>
+                    )}
+                    canRevoke={canWriteAccess}
+                    onRefresh={setTokens}
+                    onAccepted={(id) => setRevealedToken((old) => (old?.id === id ? null : old))}
+                  />
                 ) : (
                   <UnavailableState title={t("admin.access.noAccessKeys")} />
                 )}
@@ -1309,7 +1298,10 @@ export function AdminAccess() {
               <p role="status" className="font-medium">
                 {t("admin.access.revealOnce")}
               </p>
-              <code className="break-all rounded-control border border-status-warning/40 bg-status-warning/10 p-3 text-xs">{revealedToken}</code>
+              <p className="text-sm">
+                {t("admin.access.keyId")} <code className="break-all">{revealedToken.id}</code>
+              </p>
+              <code className="break-all rounded-control border border-status-warning/40 bg-status-warning/10 p-3 text-xs">{revealedToken.token}</code>
               <div className="flex justify-end">
                 <Button type="button" variant="outline" onClick={closeAccessKeyDialog}>
                   {translateNow("source.close.7d9eb7acb1")}

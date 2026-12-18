@@ -10246,6 +10246,40 @@ export const messages = {
   "admin.access.createAccessKey": { defaultMessage: "Create access key", description: "Secondary action and dialog title for an API token." },
   "admin.access.noAccessKeys": { defaultMessage: "No access-key metadata is available.", description: "Empty access-key state." },
   "admin.access.keyId": { defaultMessage: "Key ID", description: "Access-key metadata identifier label." },
+  "keyReview.loadFailed": {
+    defaultMessage: "Could not load more access keys. Try again.",
+    description: "API key identification, confirmation and safe recovery in Access and Secrets.",
+  },
+  "keyReview.pending": {
+    defaultMessage: "Awaiting confirmation",
+    description: "API key identification, confirmation and safe recovery in Access and Secrets.",
+  },
+  "keyReview.confirm": { defaultMessage: "Confirm revocation", description: "API key identification, confirmation and safe recovery in Access and Secrets." },
+  "keyReview.title": {
+    defaultMessage: "Revoke this access key?",
+    description: "API key identification, confirmation and safe recovery in Access and Secrets.",
+  },
+  "keyReview.explain": {
+    defaultMessage:
+      "Check the key ID. Other keys can have the same subject and permissions. Applications using this key will lose access. This action cannot be undone.",
+    description: "API key identification, confirmation and safe recovery in Access and Secrets.",
+  },
+  "keyReview.denied": {
+    defaultMessage: "You do not have permission to revoke this key.",
+    description: "API key identification, confirmation and safe recovery in Access and Secrets.",
+  },
+  "keyReview.failed": {
+    defaultMessage: "Revocation could not be confirmed. Reload the key list before trying again.",
+    description: "API key identification, confirmation and safe recovery in Access and Secrets.",
+  },
+  "keyReview.verified": {
+    defaultMessage: "Confirmed revocation of key {id}.",
+    description: "API key identification, confirmation and safe recovery in Access and Secrets.",
+  },
+  "keyReview.unconfirmed": {
+    defaultMessage: "Revocation of key {id} was accepted. Reload the list to verify its status.",
+    description: "API key identification, confirmation and safe recovery in Access and Secrets.",
+  },
   "admin.access.memberKeysHeading": { defaultMessage: "Active access keys for {subject}", description: "Live token list in the member role editor." },
   "admin.access.memberKeysLoading": { defaultMessage: "Loading active access keys…", description: "Loading state in the member role editor." },
   "admin.access.memberKeysEmpty": { defaultMessage: "This member has no active access keys.", description: "Empty token list in the member role editor." },

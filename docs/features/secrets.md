@@ -42,6 +42,20 @@ control.
 
 ## How it works
 
+### Revoke one access key
+
+Open **People and roles → Sessions and access keys** or **Secrets → Machine access**.
+Match the **Key ID** shown at creation. The ID is safe to compare with your
+deployment record. Keep the key value private. Two keys can have the same
+subject and scopes. Use **Load more access keys** if the row is on a later page.
+
+Move clients to a replacement first unless you must cut off access immediately.
+With permission to manage access, select **Revoke** on the matching row, check
+its ID, subject, creation time and scopes, then choose **Confirm revocation**.
+If verification is pending, reload the list and check the exact ID. Confirm
+the replacement can still perform its intended operation and the old key
+can no longer do so. Revocation cannot be undone.
+
 ### How every secret is encrypted at rest
 
 trstctl uses **[envelope encryption](../glossary.md)** through the single isolated

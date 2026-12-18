@@ -3862,6 +3862,11 @@ describe("secrets access grant console (C-S1 / DA-02 interim)", () => {
     await user.click(screen.getByRole("button", { name: "Verify scoped read" }));
     expect(await screen.findByText(/Scoped read passed/)).toBeInTheDocument();
     await user.click(within(screen.getByRole("table", { name: "Granted access tokens" })).getByRole("button", { name: "Revoke" }));
+    expect(apiMock.revokeAPIToken).not.toHaveBeenCalled();
+    const review = within(screen.getByRole("alertdialog", { name: "Revoke this access key?" }));
+    expect(review.getByText("tok-3")).toBeInTheDocument();
+    expect(review.queryByText("trst_REVEAL_ONCE_abc")).not.toBeInTheDocument();
+    await user.click(review.getByRole("button", { name: "Confirm revocation" }));
     await waitFor(() => expect(apiMock.revokeAPIToken).toHaveBeenCalledWith("tok-3"));
     expect(screen.queryByText("trst_REVEAL_ONCE_abc")).not.toBeInTheDocument();
     expect(screen.queryByText(/Scoped read passed/)).not.toBeInTheDocument();
@@ -3891,6 +3896,29 @@ describe("secrets access grant console (C-S1 / DA-02 interim)", () => {
     await waitFor(() => expect(apiMock.createAPIToken).toHaveBeenCalledWith({ subject: "wl-1111", scopes: ["secrets:read"] }));
   });
 
+  it("does not advertise a stale key as active when the accepted revocation is missing from the reread", async () => {
+    const user = await openAccessTab();
+    const entry = await screen.findByText("tok-1");
+    const row = within(entry.closest("tr") as HTMLTableRowElement);
+    await user.click(row.getByRole("button", { name: "Revoke" }));
+    await user.click(screen.getByRole("button", { name: "Confirm revocation" }));
+    expect(await screen.findByText(/Revocation of key tok-1 was accepted/)).toBeInTheDocument();
+    expect(row.getByText("Awaiting confirmation")).toBeInTheDocument();
+    expect(row.queryByRole("button", { name: "Revoke" })).not.toBeInTheDocument();
+    expect(row.queryByText(/^active$/i)).not.toBeInTheDocument();
+    expect(apiMock.revokeAPIToken).toHaveBeenCalledExactlyOnceWith("tok-1");
+  });
+
+  it("distinguishes expired access from keys that can be revoked", async () => {
+    apiMock.apiTokens.mockResolvedValue({
+      items: [{ id: "expired-key", subject: "wl-1111", scopes: ["secrets:read"], created_at: "2001-01-01T10:00:00Z", expires_at: "2001-01-01T11:00:00Z" }],
+    });
+    await openAccessTab();
+    const row = within((await screen.findByText("expired-key")).closest("tr") as HTMLTableRowElement);
+    expect(row.getByText("Expired")).toBeInTheDocument();
+    expect(row.queryByRole("button", { name: "Revoke" })).not.toBeInTheDocument();
+  });
+
   it("lists granted tokens and revokes one", async () => {
     const user = await openAccessTab();
     // Ledger renders both rows, revoked one labeled as such.
@@ -3898,7 +3926,23 @@ describe("secrets access grant console (C-S1 / DA-02 interim)", () => {
     expect(screen.getByText("old-bot")).toBeInTheDocument();
 
     const row = screen.getByText("wl-1111").closest("tr") as HTMLTableRowElement;
+    expect(within(row).getByText("tok-1")).toBeInTheDocument();
+    const region = screen.getByRole("group", { name: "Granted access tokens" });
+    expect(region).toHaveClass("overflow-x-auto");
+    expect(region).toHaveAttribute("tabindex", "0");
+    expect(within(region).getByRole("table", { name: "Granted access tokens" })).toContainElement(row);
+    within(row).getByRole("button", { name: "Revoke" }).focus();
+    await user.tab({ shift: true });
+    expect(region).toHaveFocus();
+    await user.tab();
+    expect(within(row).getByRole("button", { name: "Revoke" })).toHaveFocus();
+    expect(within(screen.getByText("tok-2").closest("tr") as HTMLTableRowElement).queryByRole("button", { name: "Revoke" })).not.toBeInTheDocument();
     await user.click(within(row).getByRole("button", { name: "Revoke" }));
+    expect(apiMock.revokeAPIToken).not.toHaveBeenCalled();
+    const review = within(screen.getByRole("alertdialog", { name: "Revoke this access key?" }));
+    expect(review.getByText("tok-1")).toBeInTheDocument();
+    expect(review.queryByText("trst_REVEAL_ONCE_abc")).not.toBeInTheDocument();
+    await user.click(review.getByRole("button", { name: "Confirm revocation" }));
     await waitFor(() => expect(apiMock.revokeAPIToken).toHaveBeenCalledWith("tok-1"));
   });
 

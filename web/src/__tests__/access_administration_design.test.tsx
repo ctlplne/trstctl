@@ -20,6 +20,7 @@ const { apiMock } = vi.hoisted(() => ({
     upsertMember: vi.fn(),
     offboardMember: vi.fn(),
     createAPIToken: vi.fn(),
+    revokeAPIToken: vi.fn(),
     requestPAMSession: vi.fn(),
     pamRequestProgress: vi.fn(),
     openPAMSession: vi.fn(),
@@ -698,6 +699,85 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     expect(screen.queryByRole("alertdialog", { name: "Offboard a person?" })).not.toBeInTheDocument();
   });
 
+  it("reviews one exact access key even when two have the same subject and scopes", async () => {
+    authFixture.subject = member.subject;
+    const user = userEvent.setup();
+    const meta = { tenant_id: "tenant-a", subject: member.subject, scopes: ["access:read"], created_at: "2026-08-20T10:00:00Z", minted_by: member.subject };
+    const first = { ...meta, id: "key-a" };
+    const last = { ...meta, id: "key-b" };
+    apiMock.apiTokens
+      .mockResolvedValueOnce({ items: [first], next_cursor: "remaining-keys" })
+      .mockResolvedValueOnce({ items: [last] })
+      .mockResolvedValue({ items: [first, { ...last, revoked_at: "2026-08-21T10:00:00Z" }] });
+    apiMock.revokeAPIToken.mockResolvedValue(undefined);
+    renderPage();
+    await screen.findByRole("heading", { level: 1, name: "People and roles" });
+    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    await user.click(await screen.findByRole("button", { name: "Load more access keys" }));
+    expect(apiMock.apiTokens).toHaveBeenCalledWith({ includeRevoked: true, limit: 50, cursor: "remaining-keys" });
+    const row = (id: string) => within(screen.getByText(id).closest("tr") as HTMLTableRowElement);
+    const revoke = () => row("key-b").getByRole("button", { name: "Revoke" });
+    await user.click(revoke());
+    const review = within(screen.getByRole("alertdialog", { name: "Revoke this access key?" }));
+    expect(review.getByText("key-b")).toBeInTheDocument();
+    expect(review.queryByText("key-a")).not.toBeInTheDocument();
+    expect(review.getByText(member.subject)).toBeInTheDocument();
+    expect(review.getByText("access:read")).toBeInTheDocument();
+    await user.click(review.getByRole("button", { name: "Cancel" }));
+    expect(apiMock.revokeAPIToken).not.toHaveBeenCalled();
+    expect(revoke()).toHaveFocus();
+    await user.click(revoke());
+    await user.click(screen.getByRole("button", { name: "Confirm revocation" }));
+    await waitFor(() => expect(row("key-b").getByText(/^revoked$/i)).toBeInTheDocument());
+    expect(apiMock.revokeAPIToken).toHaveBeenCalledExactlyOnceWith("key-b");
+    expect(row("key-b").queryByRole("button", { name: "Revoke" })).not.toBeInTheDocument();
+    expect(row("key-a").getByRole("button", { name: "Revoke" })).toBeEnabled();
+  });
+
+  it("keeps denied key revocation separate from success and withholds server details", async () => {
+    authFixture.subject = member.subject;
+    apiMock.revokeAPIToken.mockRejectedValue(new ApiError(403, JSON.stringify({ detail: "unsafe test token detail" })));
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("heading", { level: 1, name: "People and roles" });
+    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    await user.click(await screen.findByRole("button", { name: /^Revoke$/ }));
+    await user.click(screen.getByRole("button", { name: "Confirm revocation" }));
+    expect(await screen.findByText(/You do not have permission to revoke this key/i)).toBeInTheDocument();
+    expect(screen.queryByText(/unsafe test token detail/)).not.toBeInTheDocument();
+    expect(apiMock.revokeAPIToken).toHaveBeenCalledExactlyOnceWith("token-1");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(within(screen.getByText("token-1").closest("tr") as HTMLTableRowElement).getByText(/^active$/i)).toBeInTheDocument();
+  });
+
+  it("does not offer key revocation to a reader", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("heading", { level: 1, name: "People and roles" });
+    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    const row = within((await screen.findByText("token-1")).closest("tr") as HTMLTableRowElement);
+    expect(row.queryByRole("button", { name: "Revoke" })).not.toBeInTheDocument();
+    expect(apiMock.revokeAPIToken).not.toHaveBeenCalled();
+  });
+
+  it("checks the same ID when a revocation response is lost and avoids resubmission", async () => {
+    authFixture.subject = member.subject;
+    apiMock.revokeAPIToken.mockRejectedValue(new Error("private network error detail"));
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("heading", { level: 1, name: "People and roles" });
+    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    await user.click(await screen.findByRole("button", { name: /^Revoke$/ }));
+    await user.dblClick(screen.getByRole("button", { name: "Confirm revocation" }));
+    expect(await screen.findByText(/Revocation could not be confirmed/)).toBeInTheDocument();
+    expect(screen.queryByText(/private network error detail/)).not.toBeInTheDocument();
+    expect(apiMock.revokeAPIToken).toHaveBeenCalledExactlyOnceWith("token-1");
+    expect(apiMock.apiTokens).toHaveBeenCalledTimes(2);
+    const row = within(screen.getByText("token-1").closest("tr") as HTMLTableRowElement);
+    expect(row.getByText("Awaiting confirmation")).toBeInTheDocument();
+    expect(row.queryByRole("button", { name: "Revoke" })).not.toBeInTheDocument();
+  });
+
   it("keeps reveal-once access-key creation behind the sessions detail layer", async () => {
     authFixture.subject = member.subject;
     const user = userEvent.setup();
@@ -711,6 +791,7 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     await user.click(within(dialog).getByRole("button", { name: "Create access key" }));
     await waitFor(() => expect(apiMock.createAPIToken).toHaveBeenCalledWith({ subject: member.subject, scopes: ["access:read"] }));
     expect(await within(dialog).findByText("Copy this key now. It will not be shown again.")).toBeInTheDocument();
+    expect(within(dialog).getByText("token-2")).toBeInTheDocument();
     expect(within(dialog).getByText("reveal-once-value")).toBeInTheDocument();
   });
 });

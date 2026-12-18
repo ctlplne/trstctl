@@ -7,6 +7,7 @@ import { AlertTriangle, Clock3, Copy, Eye, KeyRound, Loader2, MoreHorizontal, Re
 import { DataGrid, type DataGridColumn } from "@/components/DataGrid";
 import { DataGridToolbar } from "@/components/DataGridToolbar";
 import { DetailDrawer } from "@/components/DetailDrawer";
+import { AccessKeyLedger } from "@/components/AccessKeyLedger";
 import { Dialog } from "@/components/Dialog";
 import { PageHeader } from "@/components/PageHeader";
 import { ProgressiveTaskList } from "@/components/ProgressiveTaskList";
@@ -22,7 +23,7 @@ import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import {
   ApiError,
   api,
-  type APIToken,
+  type APITokenList,
   type EphemeralCredential,
   type MachineAuthMethod,
   type MachineSession as MachineSessionRecord,
@@ -296,8 +297,7 @@ export function Secrets() {
   const [grantBusy, setGrantBusy] = useState(false);
   const [grantError, setGrantError] = useState<string | null>(null);
   const [grantResult, setGrantResult] = useState<{ id: string; token: string; subject: string; expiresAt?: string } | null>(null);
-  const [tokenRows, setTokenRows] = useState<APIToken[] | null>(null);
-  const [revokingTokenId, setRevokingTokenId] = useState<string | null>(null);
+  const [tokenRows, setTokenRows] = useState<APITokenList | null>(null);
   // C-S4 (DA-02 faithful): auth-method console state over the C-S2/C-S3
   // endpoints — methods projection + overlay, and the issued-session ledger.
   const canAdminMethods = useCan("secrets:write");
@@ -979,7 +979,7 @@ export function Secrets() {
 
   async function refreshTokenLedger() {
     const page = await readGrantRoster(() => api.apiTokens({ includeRevoked: true, limit: 50 }));
-    setTokenRows(page?.items ?? null);
+    setTokenRows(page?.items ? page : null);
   }
 
   async function refreshAuthMethods() {
@@ -1034,7 +1034,7 @@ export function Secrets() {
     let active = true;
     if (canReadTokens) {
       void readGrantRoster(() => api.apiTokens({ includeRevoked: true, limit: 50 })).then((page) => {
-        if (active) setTokenRows(page?.items ?? null);
+        if (active) setTokenRows(page?.items ? page : null);
       });
     }
     return () => {
@@ -1096,20 +1096,6 @@ export function Secrets() {
       setGrantError(apiProblemMessage(err, t("secrets.grant.failedTitle")));
     } finally {
       setGrantBusy(false);
-    }
-  }
-
-  async function revokeGrantedToken(id: string) {
-    setRevokingTokenId(id);
-    setGrantError(null);
-    try {
-      await api.revokeAPIToken(id);
-      setGrantResult((current) => (current?.id === id ? null : current));
-      await refreshTokenLedger();
-    } catch (err) {
-      setGrantError(apiProblemMessage(err, t("secrets.grant.failedTitle")));
-    } finally {
-      setRevokingTokenId(null);
     }
   }
 
@@ -2101,56 +2087,22 @@ export function Secrets() {
               </form>
               {grantError && <ErrorState title={t("secrets.grant.failedTitle")}>{grantError}</ErrorState>}
               {grantResult && (
-                <GrantSecretVerification token={grantResult.token} secretNames={items.map((item) => item.name)} onDismiss={() => setGrantResult(null)} />
+                <>
+                  <p className="text-sm">
+                    {t("admin.access.keyId")} <code className="break-all">{grantResult.id}</code>
+                  </p>
+                  <GrantSecretVerification token={grantResult.token} secretNames={items.map((item) => item.name)} onDismiss={() => setGrantResult(null)} />
+                </>
               )}
               {canReadTokens && tokenRows && (
-                <ScrollableTableRegion label={t("secrets.grant.ledgerCaption")}>
-                  <table className="ui-table min-w-176">
-                    <caption className="sr-only">{t("secrets.grant.ledgerCaption")}</caption>
-                    <thead>
-                      <tr>
-                        <th scope="col">{t("secrets.grant.ledgerSubject")}</th>
-                        <th scope="col">{t("secrets.grant.ledgerMinter")}</th>
-                        <th scope="col">{t("secrets.grant.ledgerScopes")}</th>
-                        <th scope="col">{t("secrets.grant.ledgerStatus")}</th>
-                        <th scope="col">{t("secrets.grant.ledgerExpires")}</th>
-                        <th scope="col">{t("secrets.grant.ledgerActions")}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {tokenRows.map((token) => (
-                        <tr key={token.id} className="align-top">
-                          <td className="font-medium">{token.subject}</td>
-                          <td>{token.minted_by || "—"}</td>
-                          <td className="font-mono text-xs">{token.scopes.join(", ")}</td>
-                          <td>{token.revoked_at ? t("secrets.grant.statusRevoked") : t("secrets.grant.statusActive")}</td>
-                          <td>{token.expires_at ? formatDate(token.expires_at) : "—"}</td>
-                          <td>
-                            {!token.revoked_at && (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                disabled={revokingTokenId === token.id}
-                                onClick={() => void revokeGrantedToken(token.id)}
-                              >
-                                <Trash2 className="h-4 w-4" aria-hidden="true" />
-                                {t("secrets.grant.revoke")}
-                              </Button>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                      {tokenRows.length === 0 && (
-                        <tr>
-                          <td colSpan={5} className="text-muted-foreground">
-                            {t("secrets.grant.ledgerEmpty")}
-                          </td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                </ScrollableTableRegion>
+                <AccessKeyLedger
+                  key={JSON.stringify([user?.tenant_id, user?.subject])}
+                  page={tokenRows}
+                  renderRegion={(table) => <ScrollableTableRegion label={t("secrets.grant.ledgerCaption")}>{table}</ScrollableTableRegion>}
+                  canRevoke={canGrant}
+                  onRefresh={setTokenRows}
+                  onAccepted={(id) => setGrantResult((old) => (old?.id === id ? null : old))}
+                />
               )}
             </section>
           )}
