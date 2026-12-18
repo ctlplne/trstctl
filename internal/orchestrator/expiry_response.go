@@ -208,6 +208,9 @@ func (o *Orchestrator) queueExpiryFollowup(ctx context.Context, tx pgx.Tx, a not
 	if err != nil {
 		return err
 	}
+	if inserted && d.State == "exhausted" {
+		return o.store.TrackUnansweredExpiryTx(ctx, tx, a.TenantID, d)
+	}
 	if inserted && a.Response != nil {
 		return o.store.ScheduleExpiryResponseTx(ctx, tx, a.TenantID, d.NextKey, d.NextRef, *d.NextDue, a.CertificateID, a.Response.Ownership)
 	}

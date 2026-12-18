@@ -602,6 +602,19 @@ the system queues a final team warning. Contact a responder directly. A changed
 assignment or inactive certificate stops automatic forwarding for that chain.
 Review the new owner and served certificate before taking further action.
 
+If both the primary and backups miss their deadlines, use **Review or
+assign a certificate owner** on the final warning. Choose a different,
+current owner and verify their access. Confirming the same assignment
+leaves the old deadlines closed. While the certificate is active and
+inside the warning window, the scheduler checks the replacement and
+sends one new personal request once someone qualifies. The selected
+responder must still accept. Check **Review my request** in that account.
+The previous team warning and the missed deadlines remain in history.
+
+On upgrade, this check needs the final team warning, the matching
+personal delivery and its exhausted decision. If history was purged,
+contact the new owner directly and check the live service.
+
 The alert list and detail include `response` on personal warnings. The fields
 include `state`, `due_at` and, where available, a responder, decision time,
 actor and `next_id` for the follow-up delivery. Submit an empty POST to

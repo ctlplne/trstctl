@@ -285,7 +285,7 @@ func (m *Manager) AlertExpiring(ctx context.Context, tenantID string) (int, erro
 					if err := m.store.TrackExpiryContactTx(ctx, tx, tenantID, c.ID, now); err != nil {
 						return err
 					}
-				} else if err := m.queueFirstExpiryRequest(ctx, tx, *notice); err != nil {
+				} else if err := m.queueExpiryRequest(ctx, tx, *notice, "expiry-person:"+notice.CertificateID); err != nil {
 					return err
 				}
 			}

@@ -21,13 +21,35 @@ func (s *Store) TrackExpiryContactTx(ctx context.Context, tx pgx.Tx, tenant, cer
 	return err
 }
 
+// TrackUnansweredExpiryTx watches only the final team warning after the
+// last personal deadline. Copy the binding from the exact personal notice.
+// A retry of that delivery cannot reset this cursor or issue a new request.
+func (s *Store) TrackUnansweredExpiryTx(ctx context.Context, tx pgx.Tx, tenant string, d ExpiryDecision) error {
+	tag, err := tx.Exec(ctx, `UPDATE outbox AS team
+ SET expiry_certificate_id=$2::uuid,expiry_identity_id=prior.expiry_identity_id,
+     expiry_owner_since_seq=prior.expiry_owner_since_seq,expiry_contact_checked_at=$5
+ FROM outbox AS prior
+ WHERE team.tenant_id=$1 AND team.destination='notification.expiry' AND team.idempotency_key=$3
+   AND prior.tenant_id=$1 AND prior.destination='notification.expiry_owner' AND prior.idempotency_key=$4
+   AND (prior.expiry_certificate_id IS NULL OR prior.expiry_certificate_id=$2::uuid)`,
+		tenant, d.CertificateID, d.NextKey, d.NoticeKey, d.At)
+	if err == nil && tag.RowsAffected() != 1 {
+		return errors.New("store: missing unanswered expiry warning")
+	}
+	return err
+}
+
 // Use the same filter in the system enumerator and tenant batch. Unassigned
 // inventory does not compete with actual candidates. The locked lookup still
 // checks the effective owner, attestation, current membership and policy.
-const pendingExpiryContactSQL = ` FROM outbox o JOIN certificates c
- ON c.tenant_id=o.tenant_id AND c.id=o.expiry_certificate_id
- WHERE o.expiry_contact_checked_at IS NOT NULL AND o.destination='notification.expiry'
- AND o.idempotency_key='expiry:'||c.id::text AND c.status='active'
+const pendingExpiryContactSQL = pendingExpiryContactFrom + ` WHERE ` + pendingExpiryContactFilter
+const pendingExpiryContactFrom = ` FROM outbox o JOIN certificates c
+ ON c.tenant_id=o.tenant_id AND c.id=o.expiry_certificate_id`
+const pendingExpiryContactFilter = `o.expiry_contact_checked_at IS NOT NULL AND o.destination='notification.expiry'
+ AND (o.idempotency_key='expiry:'||c.id::text OR
+      (split_part(o.idempotency_key,':',1)='expiry-unanswered'
+       AND split_part(o.idempotency_key,':',2)=c.id::text AND ` + expiryAssignmentChangedSQL + `))
+ AND c.status='active'
  AND c.issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
  AND c.not_after > $1 AND c.not_after < $2
  AND (c.owner_id IS NOT NULL OR EXISTS (
@@ -40,8 +62,8 @@ const pendingExpiryContactSQL = ` FROM outbox o JOIN certificates c
 func (s *Store) PendingExpiryContactIDs(ctx context.Context, tenant string, now, before time.Time) ([]int64, error) {
 	var ids []int64
 	err := s.WithTenant(ctx, tenant, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT o.id`+pendingExpiryContactSQL+`
- AND o.tenant_id=$3 ORDER BY o.expiry_contact_checked_at,o.id LIMIT 100`, now, before, tenant)
+		rows, err := tx.Query(ctx, `SELECT o.id`+pendingExpiryContactFrom+`
+ WHERE o.tenant_id=$3 AND `+pendingExpiryContactFilter+` ORDER BY o.expiry_contact_checked_at,o.id LIMIT 100`, now, before, tenant)
 		if err != nil {
 			return err
 		}
@@ -52,17 +74,27 @@ func (s *Store) PendingExpiryContactIDs(ctx context.Context, tenant string, now,
 	return ids, err
 }
 
+// ExpiryContactWork describes an opted-in team warning. After exhaustion,
+// the previously assigned version stays terminal. Only a newer assignment
+// can receive a fresh deadline.
+type ExpiryContactWork struct {
+	CertificateID string
+	Payload       []byte
+	Exhausted     bool
+	PriorSequence int64
+}
+
 // LockPendingExpiryContactTx serializes competing sweeps on the original
 // warning. No external work happens while this lock is held.
-func (s *Store) LockPendingExpiryContactTx(ctx context.Context, tx pgx.Tx, tenant string, id int64, now, before time.Time) (string, []byte, error) {
-	var cert string
-	var payload []byte
-	err := tx.QueryRow(ctx, `SELECT c.id::text,o.payload`+pendingExpiryContactSQL+`
- AND o.tenant_id=$3 AND o.id=$4 FOR UPDATE OF o SKIP LOCKED`, now, before, tenant, id).Scan(&cert, &payload)
+func (s *Store) LockPendingExpiryContactTx(ctx context.Context, tx pgx.Tx, tenant string, id int64, now, before time.Time) (ExpiryContactWork, error) {
+	var work ExpiryContactWork
+	err := tx.QueryRow(ctx, `SELECT c.id::text,o.payload,split_part(o.idempotency_key,':',1)='expiry-unanswered',
+ coalesce(o.expiry_owner_since_seq,0)`+pendingExpiryContactFrom+`
+ WHERE o.tenant_id=$3 AND o.id=$4 AND `+pendingExpiryContactFilter+` FOR UPDATE OF o SKIP LOCKED`, now, before, tenant, id).Scan(&work.CertificateID, &work.Payload, &work.Exhausted, &work.PriorSequence)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil, nil
+		return ExpiryContactWork{}, nil
 	}
-	return cert, payload, err
+	return work, err
 }
 
 // FinishExpiryContactCheckTx either moves this warning to the back of the

@@ -83,7 +83,11 @@ func (s *Store) ApplyExpiryDecisionTx(ctx context.Context, tx pgx.Tx, tenant str
 // lock before deciding. Existing deliveries predate the binding columns.
 // Their original keys include the certificate UUID as the second field.
 // An identity assignment is relevant only until a direct owner takes over.
-const expiryTransferredSQL = `(o.destination='notification.expiry_owner' AND EXISTS (
+const expiryTransferredSQL = `(o.destination='notification.expiry_owner' AND ` + expiryAssignmentChangedSQL + `)`
+
+// Also used by the final team warning, which carries the exact binding
+// of the unanswered personal notice. Re-attestation alone is not a move.
+const expiryAssignmentChangedSQL = `EXISTS (
  SELECT 1 FROM ownership_assignments a
  WHERE a.tenant_id=o.tenant_id
    AND a.inventory_id IN (
@@ -91,7 +95,7 @@ const expiryTransferredSQL = `(o.destination='notification.expiry_owner' AND EXI
      'identity/' || o.expiry_identity_id::text)
    AND (CASE WHEN o.expiry_owner_since_seq IS NULL THEN a.assigned_at > o.created_at AND a.owner_since_seq IS DISTINCT FROM 0
              ELSE coalesce(a.owner_since_seq,a.last_event_seq) > o.expiry_owner_since_seq END)
-))`
+)`
 
 // ScheduleExpiryResponseTx arms a timer on the same outbox transaction as the notice.
 // The timer stays armed until both the decision and any follow-up intent commit.

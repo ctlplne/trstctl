@@ -85,9 +85,9 @@ func (e *ExpiryOwners) Notice(ctx context.Context, group Alert, now time.Time) (
 	return firstExpiryNotice(group, next), nil
 }
 
-// FirstContactTx is only for an opted-in warning that never had a personal
-// recipient. Resolve the current owner under the same transaction that will
-// enqueue the first request. The old team message may name no owner or a
+// FirstContactTx starts an assignment's personal chain on an opted-in
+// warning. Resolve the current owner in the same transaction that enqueues
+// their request. The old team message may name no owner or a
 // different one. Never use its directory data to address this new request.
 func (e *ExpiryOwners) FirstContactTx(ctx context.Context, tx pgx.Tx, group Alert, now time.Time) (*Alert, error) {
 	cert, owner, binding, err := e.store.ExpirySubjectTx(ctx, tx, group.TenantID, group.CertificateID)

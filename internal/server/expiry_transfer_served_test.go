@@ -140,6 +140,141 @@ func (f responseFixture) reassign(t *testing.T, replacement string) {
 	}
 }
 
+// Once all contacts missed the deadline, the team alert directs the operator
+// to assign a responder. That change must create a fresh, personal decision
+// even when the new owner was the last backup on the exhausted list.
+func TestServedExpiryTransferAfterExhaustion(t *testing.T) {
+	f := setupWritableResponder(t)
+	f.run(t)
+	f.checkMail(t, 1, 1, 0)
+	original := f.notice(t, "expiry-person:"+f.cert.ID)
+	f.advance(t, original.ExpiryDue.Add(time.Second))
+	backup := f.checkFollowup(t, "expiry-backup:"+f.cert.ID+":1", responseBackup)
+	f.advance(t, backup.ExpiryDue.Add(time.Second))
+	final := f.checkFollowup(t, "expiry-unanswered:"+f.cert.ID, responseTeam)
+	f.checkResponse(t, backup, "exhausted", "")
+	f.reassign(t, f.ownerID)
+	f.run(t)
+	if len(f.relay.envelopes) != 0 {
+		t.Fatal("reconfirming the same owner repeated the unanswered request")
+	}
+	replacement := f.transferOwner(t)
+	f.reassign(t, replacement)
+	f.restart(t)
+	f.run(t)
+	if n := len(f.relay.envelopes); n != 1 {
+		t.Fatalf("after exhaustion and reassignment got %d fresh deliveries, want exactly one for the new owner", n)
+	}
+	rows, err := f.h.store.ListNotificationOutboxPage(t.Context(), f.h.tenant, 0, 100, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var next store.NotificationOutboxRecord
+	for _, row := range rows {
+		if row.Destination == notify.DestinationExpiryOwner && row.ExpiryDue != nil {
+			if next.ID != 0 {
+				t.Fatal("duplicate personal deadline")
+			}
+			next = row
+		}
+	}
+	var a notify.Alert
+	if next.ID == 0 || next.ID == backup.ID || json.Unmarshal(next.Payload, &a) != nil || a.CertificateID != f.cert.ID || a.OwnerID != replacement || a.Response == nil || a.Response.Position != 0 || a.Response.AssignmentRef(f.h.tenant) == "" || strings.Contains(string(next.Payload), "@") {
+		t.Fatal("missing independent request for new assignment")
+	}
+	f.checkFollowup(t, next.IdempotencyKey, responseBackup)
+	prior := f.notice(t, backup.IdempotencyKey)
+	if prior.Decision != "exhausted" || prior.NextNoticeID == nil || *prior.NextNoticeID != final.ID || string(f.notice(t, final.IdempotencyKey).Payload) != string(final.Payload) {
+		t.Fatal("assignment rewrote the previous team's alert history")
+	}
+	f.respond(t, backup, "robin", "accept", "stale-exhausted", http.StatusForbidden)
+	f.respond(t, next, "alex", "accept", "other-caller", http.StatusForbidden)
+	f.respond(t, next, "robin", "accept", "new-owner-confirmation", http.StatusOK)
+	f.reassign(t, replacement)
+	if err := f.h.srv.proj.Rebuild(t.Context(), f.h.log); err != nil {
+		t.Fatal(err)
+	}
+	f.run(t)
+	f.checkResponse(t, next, "accepted", "robin")
+	if len(f.relay.envelopes) != 0 {
+		t.Fatal("duplicate after reconfirmation or replay")
+	}
+}
+
+// A new binding is not itself authority to address the replacement.
+// Wait for live attestation and then let competing sweeps claim it once.
+func TestServedExpiryExhaustionWaitsForAttestedReplacement(t *testing.T) {
+	f := setupWritableResponder(t)
+	f.run(t)
+	f.checkMail(t, 1, 1, 0)
+	first := f.notice(t, "expiry-person:"+f.cert.ID)
+	f.advance(t, first.ExpiryDue.Add(time.Second))
+	backup := f.checkFollowup(t, "expiry-backup:"+f.cert.ID+":1", responseBackup)
+	f.advance(t, backup.ExpiryDue.Add(time.Second))
+	f.checkFollowup(t, "expiry-unanswered:"+f.cert.ID, responseTeam)
+	replacement := servedCreateID(t, f.h, f.admin, "late-owner", "/api/v1/owners", map[string]any{
+		"kind": "user", "name": "On-call", "email": responseBackup, "application_id": "orders", "service": "orders", "environment": "drill", "business_unit": "commerce",
+	})
+	f.reassign(t, replacement)
+	f.run(t)
+	if len(f.relay.envelopes) != 0 {
+		t.Fatal("unattested owner received a new request")
+	}
+	if code, _ := secretsReqKey(t, f.h, http.MethodPost, "/api/v1/owners/"+replacement+"/attest", f.admin, "late-approval", map[string]any{}); code != http.StatusOK {
+		t.Fatalf("attest replacement: %d", code)
+	}
+	start := make(chan struct{})
+	done := make(chan error, 2)
+	for range 2 {
+		go func() {
+			<-start
+			_, err := f.h.srv.runLifecycleAlertsOnce(t.Context())
+			done <- err
+		}()
+	}
+	close(start)
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.run(t)
+	rows, err := f.h.store.ListNotificationOutboxPage(t.Context(), f.h.tenant, 0, 100, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var key string
+	for _, row := range rows {
+		if row.ExpiryDue != nil {
+			if key != "" {
+				t.Fatal("competing workers scheduled two personal requests")
+			}
+			key = row.IdempotencyKey
+		}
+	}
+	if key == "" {
+		t.Fatal("attestation did not resume the replacement request")
+	}
+	fresh := f.checkFollowup(t, key, responseBackup)
+	f.advance(t, fresh.ExpiryDue.Add(time.Second))
+	exhausted := f.notice(t, key)
+	if exhausted.Decision != "exhausted" || exhausted.NextNoticeID == nil {
+		t.Fatal("new owner inherited a previous terminal decision")
+	}
+	warning, err := f.h.store.GetNotificationOutbox(t.Context(), f.h.tenant, *exhausted.NextNoticeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if warning.IdempotencyKey == "expiry-unanswered:"+f.cert.ID {
+		t.Fatal("reused an old team warning")
+	}
+	f.checkFollowup(t, warning.IdempotencyKey, responseTeam)
+	f.run(t)
+	if len(f.relay.envelopes) != 0 {
+		t.Fatal("missed deadlines automatically restarted the same chain")
+	}
+}
+
 func TestServedExpiryTransferRoundTrip(t *testing.T) {
 	f := setupWritableResponder(t)
 	f.reassign(t, f.ownerID)
