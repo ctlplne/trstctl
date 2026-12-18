@@ -19,6 +19,46 @@ type ExpiryContact struct {
 	Roles []string `json:"-"`
 }
 
+// LockExpiryBackupRolesTx pins the exact membership selected by the
+// contact lookup, and its current tenant-defined roles, through the
+// manual handoff. A pending membership change or stale address binding
+// must not let the sender relinquish an actionable case. Registered roles
+// are resolved by the caller and take precedence over custom definitions.
+func (s *Store) LockExpiryBackupRolesTx(ctx context.Context, tx pgx.Tx, tenant, ref string, sequence int64) (map[string][]string, error) {
+	rows, err := tx.Query(ctx, `WITH candidate AS (
+ SELECT m.roles FROM tenant_members m
+ WHERE m.tenant_id=$1 AND m.subject_ref=$2 AND m.last_event_sequence=$3 AND m.status='active'
+ AND NOT EXISTS (SELECT 1 FROM tenant_member_offboard_commands c
+                 WHERE c.tenant_id=$1 AND c.subject_ref=$2 AND c.status='pending')
+ AND NOT EXISTS (SELECT 1 FROM tenant_member_upsert_commands u
+                 WHERE u.tenant_id=$1 AND u.subject_ref=$2 AND u.status='pending')
+ FOR SHARE OF m
+ )
+ SELECT btrim(r.name), d.permissions
+ FROM candidate m CROSS JOIN LATERAL unnest(m.roles) AS r(name)
+ LEFT JOIN LATERAL (
+    SELECT t.permissions FROM tenant_custom_roles t
+    WHERE t.tenant_id=$1 AND t.name=btrim(r.name) AND t.deleted_at IS NULL
+    FOR SHARE OF t
+ ) AS d ON true`, tenant, ref, sequence)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	roles := make(map[string][]string)
+	for rows.Next() {
+		var name string
+		var perms []string
+		if err := rows.Scan(&name, &perms); err != nil {
+			return nil, err
+		}
+		if name != "" {
+			roles[name] = perms
+		}
+	}
+	return roles, rows.Err()
+}
+
 // ExpiryContactsTx matches the owner's mailbox followed by at most 32 explicit
 // backups. A backup can be a subject or an email. Neither a shared mailbox
 // nor a subject that also names somebody else's mailbox identifies one person.

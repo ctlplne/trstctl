@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/privacyref"
@@ -20,18 +21,30 @@ import (
 )
 
 var (
-	ErrExpiryResponder = errors.New("only the current designated responder may decide this notice")
-	ErrExpiryState     = errors.New("this delivery is no longer awaiting that decision")
-	ErrExpiryBackup    = errors.New("no eligible backup remains in the attested chain")
+	ErrExpiryResponder    = errors.New("only the current designated responder may decide this notice")
+	ErrExpiryState        = errors.New("this delivery is no longer awaiting that decision")
+	ErrExpiryBackup       = errors.New("no eligible backup remains in the attested chain")
+	ErrExpiryBackupAccess = errors.New("handoff refused. The current responder is unchanged. Ask an administrator to check the backup's notification permissions for reading and responding, then try again")
 )
 
 // RespondToExpiry takes the actor from the authenticated request. No caller
 // can supply an address or choose a different recipient for the handoff.
 func (o *Orchestrator) RespondToExpiry(ctx context.Context, tenant string, id int64, owners *notify.ExpiryOwners, subject string, handoff bool) error {
+	var roles *authz.Registry
+	if handoff {
+		roles = authz.NewRegistry()
+	}
+	return o.RespondToExpiryWithRoles(ctx, tenant, id, owners, subject, handoff, roles)
+}
+
+// RespondToExpiryWithRoles uses the same registered grants as the caller's
+// authorization layer. Only manual handoffs require a verified successor.
+// Automatic warnings still follow the attested contacts and their timers.
+func (o *Orchestrator) RespondToExpiryWithRoles(ctx context.Context, tenant string, id int64, owners *notify.ExpiryOwners, subject string, handoff bool, roles *authz.Registry) error {
 	if subject == "" {
 		return ErrExpiryResponder
 	}
-	return o.decideExpiry(ctx, tenant, id, owners, privacyref.SubjectRef(tenant, subject), handoff, time.Time{})
+	return o.decideExpiry(ctx, tenant, id, owners, privacyref.SubjectRef(tenant, subject), handoff, roles, time.Time{})
 }
 
 // EscalateExpiryResponses uses the persisted deadline, including when the
@@ -46,17 +59,45 @@ func (o *Orchestrator) EscalateExpiryResponses(ctx context.Context, tenant strin
 	}
 	var errs []error
 	for _, id := range ids {
-		if err := o.decideExpiry(ctx, tenant, id, owners, "", false, now); err != nil {
+		if err := o.decideExpiry(ctx, tenant, id, owners, "", false, nil, now); err != nil {
 			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
 }
 
+// Do not pass solely on a valid mailbox. Fail closed for an unresolved
+// directory role, unless other known grants already cover both actions.
+func (o *Orchestrator) requireExpiryBackupTx(ctx context.Context, tx pgx.Tx, tenant string, next *notify.ExpiryTarget, roles *authz.Registry) error {
+	if roles == nil {
+		return ErrExpiryBackupAccess
+	}
+	grants, err := o.store.LockExpiryBackupRolesTx(ctx, tx, tenant, next.Request.ResponderRef, next.MemberSequence)
+	if err != nil {
+		return err
+	}
+	var read, write bool
+	for name, permissions := range grants {
+		role, known := roles.Role(name)
+		if !known {
+			role = authz.Role{Name: name}
+			for _, permission := range permissions {
+				role.Permissions = append(role.Permissions, authz.Permission(permission))
+			}
+		}
+		read = read || role.Allows(authz.NotificationsRead)
+		write = write || role.Allows(authz.NotificationsWrite)
+	}
+	if !read || !write {
+		return ErrExpiryBackupAccess
+	}
+	return nil
+}
+
 // Lock the original delivery before checking the command. The timer and
 // manual commands share one canonical event ID. A second decision is only
 // possible when the person who accepted later requests a handoff.
-func (o *Orchestrator) decideExpiry(ctx context.Context, tenant string, id int64, owners *notify.ExpiryOwners, actor string, handoff bool, now time.Time) error {
+func (o *Orchestrator) decideExpiry(ctx context.Context, tenant string, id int64, owners *notify.ExpiryOwners, actor string, handoff bool, roles *authz.Registry, now time.Time) error {
 	if owners == nil || o.outbox == nil || o.log == nil {
 		return ErrExpiryState
 	}
@@ -107,8 +148,13 @@ func (o *Orchestrator) decideExpiry(ctx context.Context, tenant string, id int64
 				if row.OutboxStatus != "delivered" || (!afterAccept && !now.Before(a.Response.DueAt)) {
 					return ErrExpiryState
 				}
-				if handoff && (next == nil || !next.Request.DueAt.After(now)) {
-					return ErrExpiryBackup
+				if handoff {
+					if next == nil || !next.Request.DueAt.After(now) {
+						return ErrExpiryBackup
+					}
+					if err := o.requireExpiryBackupTx(ctx, tx, tenant, next, roles); err != nil {
+						return err
+					}
 				}
 			}
 			// Keep follow-up keys for a later chain distinct from backups and
@@ -186,7 +232,7 @@ func (o *Orchestrator) queueExpiryFollowup(ctx context.Context, tx pgx.Tx, a not
 		a.Response = nil
 		a.Recipient = nil
 		a.ThresholdDays = nil
-		a.Detail = "Nobody accepted the expiry warning. The backup list is exhausted. Contact the current owner and assign a responder now."
+		a.Detail = "Nobody accepted the latest request before its deadline. The backup list is exhausted. Contact the current owner and assign a responder now."
 	} else {
 		a.Response = &notify.ExpiryRequest{ResponderRef: d.NextRef, Position: d.NextPosition, DueAt: *d.NextDue, Assignment: a.Response.Assignment, Ownership: a.Response.Ownership}
 		a.Recipient = &notify.AlertRecipient{Kind: "certificate_backup", Subject: d.NextBinding}

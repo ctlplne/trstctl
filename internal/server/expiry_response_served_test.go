@@ -124,6 +124,9 @@ func (f responseFixture) checkFollowup(t *testing.T, key, email string) store.No
 	if email == responseTeam && !strings.Contains(string(body), "Nobody accepted") {
 		t.Fatal("no final alert for an unanswered chain")
 	}
+	if email == responseTeam && !strings.Contains(string(body), "Nobody accepted the latest request before its deadline.") {
+		t.Fatal("the final warning must refer to the latest request, even if a previous responder accepted before handing off")
+	}
 	receipts, err := f.h.store.ListNotificationDeliveryReceipts(t.Context(), f.h.tenant, row.Destination, crypto.SHA256Hex([]byte(row.IdempotencyKey)), crypto.SHA256Hex(row.Payload))
 	if err != nil || len(receipts) != 1 || receipts[0].OutboxID == nil || *receipts[0].OutboxID != row.ID {
 		t.Fatal("followup has no independent delivery receipt")

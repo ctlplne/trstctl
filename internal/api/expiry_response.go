@@ -94,10 +94,12 @@ func (a *API) expiryDecision(r *http.Request, handoff bool) (string, func(contex
 		if a.expiryOwners == nil || a.expiryOwners() == nil || a.orch == nil || a.store == nil {
 			return 0, nil, errStatus(http.StatusServiceUnavailable, "personal expiry responses are not configured")
 		}
-		err := a.orch.RespondToExpiry(ctx, tenant, id, a.expiryOwners(), actor, handoff)
+		err := a.orch.RespondToExpiryWithRoles(ctx, tenant, id, a.expiryOwners(), actor, handoff, a.roles)
 		switch {
 		case errors.Is(err, orchestrator.ErrExpiryResponder):
 			return 0, nil, errStatus(http.StatusForbidden, orchestrator.ErrExpiryResponder.Error())
+		case errors.Is(err, orchestrator.ErrExpiryBackupAccess):
+			return 0, nil, errStatus(http.StatusConflict, orchestrator.ErrExpiryBackupAccess.Error())
 		case errors.Is(err, orchestrator.ErrExpiryBackup):
 			return 0, nil, errStatus(http.StatusConflict, orchestrator.ErrExpiryBackup.Error())
 		case errors.Is(err, orchestrator.ErrExpiryState):

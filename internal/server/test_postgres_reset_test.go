@@ -3,13 +3,70 @@
 package server
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/migration"
+	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
+
+// Membership claims are intentionally durable across a service restart,
+// but a separate test must start with neither pending claims nor role grants.
+func TestServerFixtureResetClearsMemberCommandsAndRoles(t *testing.T) {
+	st := newServerTestStore(t)
+	ctx := t.Context()
+	const tenant = servedTestTenant
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	event := func(kind string, data any) events.Event {
+		t.Helper()
+		body, err := json.Marshal(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return events.Event{ID: uuid.NewString(), TenantID: tenant, Type: kind, SchemaVersion: events.DefaultSchemaVersion, Time: now, Data: body}
+	}
+	update := event(projections.EventTenantMemberUpserted, projections.TenantMemberUpserted{Subject: "changing", Roles: []string{"viewer"}, Source: "manual"})
+	if _, created, err := st.ClaimTenantMemberUpsertCommand(ctx, tenant, "changing", update, false); err != nil || !created {
+		t.Fatalf("claim upsert created=%v err=%v", created, err)
+	}
+	if _, _, created, err := st.ClaimTenantMemberOffboardCommand(ctx, tenant, "leaving", func(count int) (events.Event, error) {
+		return event(projections.EventTenantMemberOffboarded, projections.TenantMemberOffboarded{Subject: "leaving", OffboardedBy: "admin", Reason: "reset test", RevokedTokenCount: count}), nil
+	}); err != nil || !created {
+		t.Fatalf("claim offboarding created=%v err=%v", created, err)
+	}
+	if err := st.WithTenant(ctx, tenant, func(tx pgx.Tx) error {
+		return st.ApplyTenantCustomRoleUpsertedTx(ctx, tx, store.TenantCustomRole{TenantID: tenant, Name: "reset-duty", Permissions: []string{"notifications:read"}, CreatedAt: now, UpdatedAt: now, EventSequence: 1})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want int) {
+		t.Helper()
+		u, err := st.ListPendingTenantMemberUpsertCommands(ctx, tenant, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		o, err := st.ListPendingTenantMemberOffboardCommands(ctx, tenant, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := st.ListTenantCustomRoles(ctx, tenant, "reset-duty")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(u) != want || len(o) != want || len(r) != want {
+			t.Fatalf("member updates=%d offboardings=%d custom roles=%d, want %d each", len(u), len(o), len(r), want)
+		}
+	}
+	check(1)
+	resetServerTestStore(t, st)
+	check(0)
+}
 
 func TestServerFixtureResetClearsLeaseAccess(t *testing.T) {
 	st := newServerTestStore(t)

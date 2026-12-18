@@ -13,8 +13,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
@@ -209,6 +212,95 @@ func (f responseFixture) checkExpiryReadiness(t *testing.T, status string, prima
 
 // A contact stored in the directory is not evidence that a live member
 // can be addressed. Compare the read-only check with the real SMTP relay.
+// An email route is not permission to act. Recheck the next person's
+// current grants at the handoff, including after an acceptance.
+func TestServedExpiryHandoffRequiresResponderRights(t *testing.T) {
+	f := setupWritableResponder(t)
+	f.run(t)
+	f.checkMail(t, 1, 1, 0)
+	first := f.notice(t, "expiry-person:"+f.cert.ID)
+	ctx := t.Context()
+	tenant := f.h.tenant
+	setRoles := func(roles ...string) {
+		t.Helper()
+		if _, err := f.h.srv.orch.UpsertTenantMember(ctx, tenant, store.TenantMember{Subject: "robin", DisplayName: "robin", Email: responseBackup, Roles: roles, Source: "manual"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reject := func(key, state, actor string) {
+		t.Helper()
+		body := f.respond(t, first, "alex", "handoff", key, http.StatusConflict)
+		if !strings.Contains(string(body), "notification permissions") || strings.Contains(string(body), "robin") || strings.Contains(string(body), responseBackup) {
+			t.Fatal("expected an actionable, non-identifying backup refusal")
+		}
+		f.checkResponse(t, first, state, actor)
+		if err := f.h.srv.Drain(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if len(f.relay.envelopes) != 0 {
+			t.Fatal("refused handoff sent email")
+		}
+		row := f.notice(t, first.IdempotencyKey)
+		if row.NextNoticeID != nil || (state == "waiting" && (row.ExpiryDue == nil || !row.ExpiryDue.Equal(*first.ExpiryDue))) || (state == "accepted" && row.ExpiryDue != nil) {
+			t.Fatal("refused handoff moved the existing request")
+		}
+	}
+	setRoles("viewer")
+	reject("viewer-while-open", "waiting", "")
+	f.respond(t, first, "alex", "accept", "owner-accepted", http.StatusOK)
+	reject("viewer-after-accept", "accepted", "alex")
+	define := func(name string, perms ...string) {
+		t.Helper()
+		if _, err := f.h.srv.orch.DefineTenantCustomRole(ctx, tenant, projections.TenantCustomRoleUpserted{Name: name, Permissions: perms}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	define("backup-reply", "notifications:write")
+	setRoles("backup-reply")
+	reject("cannot-read", "accepted", "alex")
+	define("backup-read", "notifications:read")
+	setRoles("backup-reply", "backup-read")
+	define("backup-reply", "notifications:read")
+	reject("revoked-custom-grant", "accepted", "alex")
+	define("backup-reply", "notifications:write")
+	f.respond(t, first, "alex", "handoff", "permissions-restored", http.StatusOK)
+	f.respond(t, first, "alex", "handoff", "permissions-restored", http.StatusOK)
+	f.checkResponse(t, first, "handed_off", "alex")
+	if err := f.h.srv.Drain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	next := f.checkFollowup(t, "expiry-backup:"+f.cert.ID+":1", responseBackup)
+	f.respond(t, next, "robin", "accept", "can-now-accept", http.StatusOK)
+	f.checkResponse(t, next, "accepted", "robin")
+	if len(f.relay.envelopes) != 0 {
+		t.Fatal("repeated handoff sent duplicate email")
+	}
+}
+
+func TestServedExpiryHandoffDuringBackupRoleChange(t *testing.T) {
+	f := setupWritableResponder(t)
+	f.run(t)
+	f.checkMail(t, 1, 1, 0)
+	first := f.notice(t, "expiry-person:"+f.cert.ID)
+	f.respond(t, first, "alex", "accept", "owner-accepted", http.StatusOK)
+	payload, err := json.Marshal(projections.TenantMemberUpserted{Subject: "robin", Roles: []string{"viewer"}, Source: "manual"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	roleEvent := events.Event{ID: uuid.NewString(), Type: projections.EventTenantMemberUpserted, TenantID: f.h.tenant, SchemaVersion: 1, Time: time.Now().UTC().Truncate(time.Microsecond), Data: payload}
+	if _, created, err := f.h.store.ClaimTenantMemberUpsertCommand(t.Context(), f.h.tenant, "robin", roleEvent, true); err != nil || !created {
+		t.Fatalf("role change pending=%t err=%v", created, err)
+	}
+	f.respond(t, first, "alex", "handoff", "backup-change-in-progress", http.StatusConflict)
+	f.checkResponse(t, first, "accepted", "alex")
+	if err := f.h.srv.Drain(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if f.notice(t, first.IdempotencyKey).NextNoticeID != nil || len(f.relay.envelopes) != 0 {
+		t.Fatal("pending role change allowed transfer")
+	}
+}
+
 func TestServedExpiryContactReadinessFollowsMembership(t *testing.T) {
 	f := setupExpiryResponse(t, true)
 	status, body := secretsReq(t, f.h, http.MethodGet, "/api/v1/owners", f.admin, nil)

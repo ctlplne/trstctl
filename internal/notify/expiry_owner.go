@@ -65,8 +65,10 @@ func (r ExpiryRequest) AssignmentRef(tenant string) string {
 }
 
 type ExpiryTarget struct {
-	Recipient AlertRecipient
-	Request   ExpiryRequest
+	// Used only to recheck a manual handoff before the decision is written.
+	MemberSequence int64 `json:"-"`
+	Recipient      AlertRecipient
+	Request        ExpiryRequest
 }
 
 func (e *ExpiryOwners) Notice(ctx context.Context, group Alert, now time.Time) (*Alert, error) {
@@ -282,7 +284,7 @@ func (e *ExpiryOwners) selectTargets(ctx context.Context, tx pgx.Tx, a Alert, no
 		}
 		contact := privacyref.SubjectRef(a.TenantID, fmt.Sprintf("expiry-contact/v1\x00%s\x00%s\x00%d\x00%s\x00%s\x00%d", a.CertificateID, a.OwnerID, c.Position, c.Subject, c.Email, c.Sequence))
 		ref := privacyref.SubjectRef(a.TenantID, c.Subject)
-		target := &ExpiryTarget{Recipient: AlertRecipient{Kind: kind, Subject: contact, Email: c.Email}, Request: ExpiryRequest{ResponderRef: ref, Position: c.Position, Assignment: owner.OwnershipModelDigest, Ownership: &binding, DueAt: e.deadline(now, a.NotAfter)}}
+		target := &ExpiryTarget{MemberSequence: c.Sequence, Recipient: AlertRecipient{Kind: kind, Subject: contact, Email: c.Email}, Request: ExpiryRequest{ResponderRef: ref, Position: c.Position, Assignment: owner.OwnershipModelDigest, Ownership: &binding, DueAt: e.deadline(now, a.NotAfter)}}
 		if c.Position == pos {
 			if a.Recipient != nil && a.Recipient.Kind == kind && a.Recipient.Subject == contact && a.Response.ResponderRef == ref {
 				current = target

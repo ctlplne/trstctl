@@ -482,6 +482,7 @@ func resetServerTestStore(t *testing.T, st *store.Store) {
 		          secret_sync_workload_identity_sources, workload_attester_trust_sources, workload_attester_trust_commands, workload_attester_trust_receipts,
 		          discovery_segments, discovery_sources, discovery_schedules, discovery_runs, discovery_findings,
 		          revocation_endpoint_health, tenant_control_plane_keygen, tenant_acme_caa_policy, tenant_single_operator, install_state, setup_secrets, local_credentials, local_signin_attempts, tenant_provider_permissions,
+		          tenant_member_upsert_commands, tenant_member_offboard_commands, tenant_custom_roles,
 		          tenant_setup_preferences, tenant_local_signin_policy, webauthn_challenges, local_passkey_accounts, local_passkeys, local_passkey_revocations,
 		          notification_channels, notification_reads, notification_responses, notification_threshold_deliveries, notification_test_operations,
 		          notification_delivery_receipts, notification_routing_policies,

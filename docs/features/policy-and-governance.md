@@ -601,6 +601,16 @@ Existing notices keep their original deadline after restart. Earlier releases’
 messages without a timer remain historical. Keep the email route and lifecycle
 scheduler running. A broken channel can delay or prevent an escalation email.
 
+**Hand off** checks the next named backup again when you confirm **Notify
+backup**. The backup needs both `notifications:read` and `notifications:write`.
+If the service cannot confirm both permissions from the member's current
+roles, it refuses the handoff. The existing acceptance or pending deadline
+stays in force. Check the backup's access with an administrator and try
+again. No one gets additional rights by receiving email. Unattended
+escalations still follow the configured chain and its deadlines. A final
+team warning means the latest request went unanswered. An earlier
+responder may have accepted before handing off.
+
 Reading a pending notice preserves its read time. If delivery later fails,
 find it in **Delivery failures**. The API reports `dead` with the original
 `read_at`. Repair the receiver before retrying. Check the delivery receipt.
