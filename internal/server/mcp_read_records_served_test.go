@@ -5,11 +5,15 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"os"
+	"strings"
 	"testing"
 
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/mcpserver"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -88,5 +92,72 @@ func TestServedMCPReadRecordsMatchRESTAccess(t *testing.T) {
 		if status != 503 || bytes.Contains(body, []byte(tc.ref)) {
 			t.Errorf("%s returned a result without audit: HTTP %d", tc.tool, status)
 		}
+	}
+}
+
+// This public fixture has a long hexadecimal serial. Free-form inventory text
+// with the same appearance must still be redacted when the signed bytes do not match.
+func TestServedMCPVerifiedCertificateSerial(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{}, withAIEnabled(), func(d *Deps) { d.AIRateMax = 20 })
+	reader := seedScopedToken(t, h.store, h.tenant, "certs:read")
+	raw, err := os.ReadFile("../agent/observe/testdata/x1l3r-leaf.pem")
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := certinfo.LeafDER(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := certinfo.InspectDER(der)
+	if err != nil || len(info.SerialNumber) < 32 {
+		t.Fatal("fixture must exercise long serials")
+	}
+	for _, tc := range []struct {
+		name, serial, fingerprint string
+		der                       []byte
+		public                    bool
+	}{
+		{"exact", info.SerialNumber, info.SHA256Fingerprint, der, true},
+		{"no-bytes", strings.Repeat("a", 40), crypto.SHA256Hex([]byte("absent")), nil, false},
+		{"unrelated", strings.Repeat("b", 40), crypto.SHA256Hex([]byte("different")), der, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cert, err := h.srv.orch.RecordCertificate(t.Context(), h.tenant, store.Certificate{Subject: info.Subject, Serial: tc.serial, Fingerprint: tc.fingerprint, CertificateDER: tc.der, Source: "issued"})
+			if tc.name == "unrelated" {
+				// The store rejects mismatched public bytes before they can reach a read.
+				// Assert that rejection and exercise all three reads with the same untrusted
+				// metadata as a legacy row without DER. The projection test also supplies
+				// mismatched DER directly to the handler's proof collector.
+				if !errors.Is(err, store.ErrIdempotencyConflict) {
+					t.Fatalf("mismatched certificate bytes were not rejected: %v", err)
+				}
+				cert, err = h.srv.orch.RecordCertificate(t.Context(), h.tenant, store.Certificate{Subject: info.Subject, Serial: tc.serial, Fingerprint: tc.fingerprint, Source: "issued"})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, read := range []struct {
+				tool string
+				args map[string]any
+			}{
+				{"rest_list_certificates", map[string]any{"query": map[string]string{"q": cert.ID}}},
+				{"rest_get_certificate", map[string]any{"path_params": map[string]string{"id": cert.ID}}},
+				{"rest_get_certificate_by_fingerprint", map[string]any{"query": map[string]string{"sha256": cert.Fingerprint}}},
+			} {
+				status, body := aiReq(t, h, http.MethodPost, "/api/v1/mcp/tools/"+read.tool, reader, read.args)
+				var result struct {
+					Findings []mcpFinding `json:"findings"`
+				}
+				if status != 200 || json.Unmarshal(body, &result) != nil || len(result.Findings) != 1 || result.Findings[0].Attributes["fingerprint"] != tc.fingerprint {
+					t.Fatalf("%s did not return the exact certificate: HTTP %d", read.tool, status)
+				}
+				if tc.public && result.Findings[0].Attributes["serial"] != tc.serial {
+					t.Errorf("%s lost the public certificate serial", read.tool)
+				}
+				if !tc.public && (bytes.Contains(body, []byte(tc.serial)) || bytes.Contains(body, []byte(info.SerialNumber))) {
+					t.Errorf("%s returned an unverified long value", read.tool)
+				}
+			}
+		})
 	}
 }

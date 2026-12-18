@@ -7104,16 +7104,19 @@ export interface MCPFinding {
   evidence_ids: string[];
   finding_id: string;
   kind: string;
-  observed_at: string;
+  observed_at: unknown;
   source: string;
   summary: string;
 }
 
 export interface MCPToolCall {
   authority_id?: string;
+  body?: Record<string, unknown>;
   csr_pem?: string;
   identity_id?: string;
+  path_params?: Record<string, unknown>;
   previous_serial?: string;
+  query?: Record<string, unknown>;
   reason?: string;
   subject?: string;
   ttl_seconds?: number;
@@ -7135,6 +7138,7 @@ export interface MCPToolResult {
   findings: MCPFinding[];
   generated_at: string;
   identity_id?: string;
+  next_cursor?: string;
   not_after?: string;
   outcome?: "queued" | "proposed";
   schema: string;

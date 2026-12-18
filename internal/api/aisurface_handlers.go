@@ -670,6 +670,7 @@ func (a *API) mcpCallREST(w http.ResponseWriter, r *http.Request, principal auth
 			a.writeError(w, errStatus(http.StatusServiceUnavailable, "inventory tool result is unavailable; retry"))
 			return
 		}
+		review.applyPublicSerials(result.Findings)
 		a.writeJSON(w, http.StatusOK, result)
 		return
 	}

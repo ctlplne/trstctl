@@ -508,6 +508,7 @@ func (a *API) writeCertificateDetail(w http.ResponseWriter, r *http.Request, ten
 		return
 	}
 	response := toCertificateResponse(c)
+	recordMCPPublicSerial(r, c)
 	response.PublicChainState = state
 	if includePublicChain {
 		response.CertificatePEM = string(chain)
@@ -648,6 +649,7 @@ func (a *API) listCertificates(w http.ResponseWriter, r *http.Request) {
 	}
 	asOf := time.Now()
 	for _, c := range certs {
+		recordMCPPublicSerial(r, c)
 		response := toCertificateResponseAt(c, asOf)
 		response.RevocationPending = pending[c.Fingerprint]
 		response.IdentityIDs = bindings[c.ID]

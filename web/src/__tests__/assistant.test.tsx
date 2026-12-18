@@ -440,6 +440,154 @@ describe("assistant console workflow", () => {
     expect(screen.queryByLabelText("Subject")).not.toBeInTheDocument();
   });
 
+  it("renders cited certificate fields and pages with the original search, excluding unexpected attributes", async () => {
+    apiMock.mcpTools.mockResolvedValue({
+      read_only: true,
+      tools: ["rest_list_certificates", "rest_get_identity"],
+      descriptions: { rest_list_certificates: "Search the certificate inventory." },
+    });
+    const page = (id: string, cursor?: string) => ({
+      tool: "rest_list_certificates",
+      text: "1 record on this page",
+      citations: ["certificate:" + id],
+      next_cursor: cursor,
+      truncated: !!cursor,
+      sufficient: !cursor,
+      findings: [
+        {
+          finding_id: "certificate:" + id,
+          kind: "certificate",
+          summary: "Certificate inventory record " + id,
+          evidence_ids: ["certificate:" + id],
+          attributes: { subject: id + ".example.test", status: "revoked", serial: "07", future_raw_data: "never-render-this" },
+        },
+      ],
+    });
+    apiMock.callMCPTool.mockResolvedValueOnce(page("one", "second-page")).mockResolvedValueOnce(page("two")).mockResolvedValueOnce(page("one", "second-page"));
+    const user = userEvent.setup();
+    renderAssistant();
+    await openProductHelp(user);
+    await user.click(screen.getByRole("button", { name: "Use read-only tools" }));
+    expect(await screen.findByText("Search the certificate inventory.")).toBeInTheDocument();
+    const filter = screen.getByLabelText("Search certificates");
+    await user.type(filter, "example.test");
+    await user.click(screen.getByRole("button", { name: "Invoke" }));
+    expect(await screen.findByText("one.example.test")).toBeInTheDocument();
+    expect(screen.getByText("revoked")).toBeInTheDocument();
+    expect(screen.getByText("07")).toBeInTheDocument();
+    expect(screen.queryByText("never-render-this")).not.toBeInTheDocument();
+    expect(screen.queryByText("Sufficient")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    expect(await screen.findByText("two.example.test")).toBeInTheDocument();
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith("rest_list_certificates", { query: { q: "example.test", limit: "20", cursor: "second-page" } });
+    expect(screen.queryByText("one.example.test")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Previous page" }));
+    expect(await screen.findByText("one.example.test")).toBeInTheDocument();
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith("rest_list_certificates", { query: { q: "example.test", limit: "20" } });
+    await user.clear(filter);
+    expect(screen.queryByText("one.example.test")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Next page" })).not.toBeInTheDocument();
+  });
+
+  it("rechecks the runtime after an unavailable tool call and stops when the server has disabled Product help", async () => {
+    apiMock.mcpTools.mockResolvedValue({ read_only: true, tools: ["rest_list_certificates"] });
+    apiMock.callMCPTool.mockRejectedValueOnce(new ApiError(503, JSON.stringify({ detail: "AI surface is not enabled" })));
+    const user = userEvent.setup();
+    renderAssistant();
+    await openProductHelp(user);
+    await user.click(screen.getByRole("button", { name: "Use read-only tools" }));
+    const submit = await screen.findByRole("button", { name: "Invoke" });
+    apiMock.aiStatus.mockResolvedValueOnce({ enabled: false });
+    await user.click(submit);
+    expect(await screen.findByRole("heading", { name: "Product help is not available on this server" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Invoke" })).not.toBeInTheDocument();
+    expect(apiMock.callMCPTool).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a signing outcome separate from approval, protects the key and recovers after an audit outage", async () => {
+    apiMock.mcpTools.mockResolvedValue({ read_only: true, tools: ["rest_get_identity_issuance_result", "rest_list_issuance_requests"] });
+    apiMock.callMCPTool.mockRejectedValueOnce(new ApiError(503, JSON.stringify({ detail: "Audit temporarily unavailable" }))).mockResolvedValueOnce({
+      tool: "rest_get_identity_issuance_result",
+      text: "Issuance failed",
+      citations: ["identity:id-1"],
+      findings: [
+        {
+          kind: "issuance_result",
+          finding_id: "result:1",
+          summary: "Signing result",
+          attributes: { state: "failed", attempts: "10", retry_allowed: "false", request_key: "private-request-key" },
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    renderAssistant();
+    await openProductHelp(user);
+    await user.click(screen.getByRole("button", { name: "Use read-only tools" }));
+    const id = await screen.findByLabelText("Identity ID");
+    await user.type(id, "id-1");
+    const button = screen.getByRole("button", { name: "Invoke" });
+    expect(button).toBeDisabled();
+    const key = screen.getByLabelText("Original issuance request key");
+    expect(key).toHaveAttribute("type", "password");
+    await user.type(key, "private-request-key");
+    await user.click(button);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/retry/i);
+    expect(screen.queryByText(/Product help is not enabled/)).not.toBeInTheDocument();
+    await user.click(button);
+    expect(await screen.findByText("failed")).toBeInTheDocument();
+    expect(screen.getByText("10")).toBeInTheDocument();
+    expect(screen.queryByText("private-request-key")).not.toBeInTheDocument();
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith("rest_get_identity_issuance_result", {
+      path_params: { id: "id-1" },
+      query: { request_key: "private-request-key" },
+    });
+    await user.selectOptions(screen.getByLabelText("Tool"), "rest_list_issuance_requests");
+    expect(screen.queryByDisplayValue("private-request-key")).not.toBeInTheDocument();
+    expect(screen.queryByText("Issuance failed")).not.toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Request status"), "approved");
+    apiMock.callMCPTool.mockResolvedValueOnce({
+      tool: "rest_list_issuance_requests",
+      text: "One request",
+      findings: [
+        {
+          kind: "issuance_request",
+          finding_id: "r1",
+          summary: "Order request",
+          attributes: { status: "approved", issuance_status: "issuance_failed", issuer_id: "issuer-1" },
+        },
+      ],
+    });
+    await user.click(screen.getByRole("button", { name: "Invoke" }));
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith("rest_list_issuance_requests", { query: { status: "approved" } });
+    expect(await screen.findByText("issuance_failed")).toBeInTheDocument();
+    expect(screen.getByText("issuer-1")).toBeInTheDocument();
+  });
+
+  it("accepts a copied SHA-256 fingerprint and never labels a receipt as sufficient evidence", async () => {
+    apiMock.mcpTools.mockResolvedValue({ read_only: true, tools: ["rest_get_certificate_by_fingerprint"] });
+    apiMock.callMCPTool.mockResolvedValueOnce({
+      tool: "rest_get_certificate_by_fingerprint",
+      text: "Only a receipt",
+      citations: ["GET /certificates"],
+      findings: [{ kind: "rest_response", summary: "Only a receipt" }],
+    });
+    const user = userEvent.setup();
+    renderAssistant();
+    await openProductHelp(user);
+    await user.click(screen.getByRole("button", { name: "Use read-only tools" }));
+    const input = await screen.findByLabelText("SHA-256 fingerprint");
+    const button = screen.getByRole("button", { name: "Invoke" });
+    await user.click(input);
+    await user.paste("AB:CD");
+    expect(button).toBeDisabled();
+    await user.clear(input);
+    await user.paste(Array(32).fill("AB").join(":"));
+    await user.click(button);
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith("rest_get_certificate_by_fingerprint", { query: { sha256: "ab".repeat(32) } });
+    expect(await screen.findByText(/returned a receipt/i)).toBeInTheDocument();
+    expect(screen.queryByText("Sufficient")).not.toBeInTheDocument();
+  });
+
   it("invokes a selected read-only MCP tool and renders its citations", async () => {
     apiMock.callMCPTool.mockResolvedValue({
       tool: "credential.lookup",

@@ -484,8 +484,26 @@ tenant-scoped evidence path for root-cause analysis. **Use read-only tools** sti
 its MCP catalog only when selected, and **Runtime and privacy details** reuses the status
 already read at entry.
 
+For a read-only catalog, select **Use read-only tools** and pick a tool from
+**Certificates and identities**. Search by name, look up an ID or paste a SHA-256
+fingerprint with or without colons. Use **Next page** to see more matches.
+Changing the filter starts a new search. A receipt alone does not establish
+which records matched.
+
+Start with the approval status. To check signing, choose
+`rest_get_identity_issuance_result`, enter the identity ID and use the
+original issuance request key. Never enter a private key. The key is masked
+and excluded from returned records. A signing result shows the certificate
+the issuer created. Check what the live server presents separately. Long
+serial numbers can resemble tokens. A redacted serial stays hidden unless
+the stored certificate bytes confirm both the serial and the fingerprint.
+
+A tool read that returns HTTP 503 clears its result and rechecks availability.
+If the service is still enabled, retry the read after the failure clears.
+The console never retries the tool automatically.
+
 If `ai.enable_api` is off, the status cannot be read, the role cannot run the exact
-operation, or a later call returns 503, Product help fails closed before accepting more
+operation, or a later question returns 503, Product help fails closed before accepting more
 input. It says that no question was sent and links separately to troubleshooting,
 ordinary defect intake, and private vulnerability reporting. It also warns the operator
 to review a redacted support bundle before sharing it and to use the named design-partner

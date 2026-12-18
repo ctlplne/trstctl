@@ -8898,11 +8898,14 @@ func componentSchemas() map[string]*Schema {
 		"summary":      str(),
 		"evidence_ids": {Type: "array", Items: str(), Description: "The records the finding rests on, as kind:id references a caller can read back."},
 		"source":       {Type: "string", Description: "The record set the finding was read from."},
-		"observed_at":  {Type: "string", Format: "date-time", Description: "When the evidence was recorded or observed; null when the record carries no time."},
+		"observed_at":  {OneOf: []*Schema{{Type: "string", Format: "date-time"}, {Type: "null"}}, Description: "The time the source recorded the evidence, or null when the source carries no timestamp."},
 		"confidence":   {Type: "string", Enum: []string{"verified", "observed", "recorded", "inferred"}, Description: "verified: an observation whose signature the control plane checked; observed: reported from outside trstctl's own record without a checked signature; recorded: trstctl's record of its own action or an operator's statement; inferred: a correlation that can be wrong, such as a match by name only."},
 		"attributes":   {Type: "object", AdditionalProperties: str()},
 	}, "finding_id", "kind", "summary", "evidence_ids", "source", "observed_at", "confidence")
 	mcpToolCall := object(map[string]*Schema{
+		"path_params":     {Type: "object", AdditionalProperties: str(), Description: "Named path values for a route-backed tool. Use id for an exact inventory record."},
+		"query":           {Type: "object", AdditionalProperties: str(), Description: "Named filters and paging arguments for the selected tool. Pass next_cursor as cursor with the same filters."},
+		"body":            {Type: "object", AdditionalProperties: &Schema{}, Description: "JSON object for a permitted operation that takes a request body. Inventory reads have no body."},
 		"subject":         str(),
 		"identity_id":     {Type: "string", Description: "The lifecycle identity issue_certificate and rotate_certificate act on, through the lifecycle gate (policy and dual control)."},
 		"csr_pem":         {Type: "string", Description: "issue_certificate: the subject's PKCS#10 request, so the subject key never reaches trstctl."},
@@ -8912,6 +8915,7 @@ func componentSchemas() map[string]*Schema {
 		"previous_serial": {Type: "string", Description: "Unused since the write tools act on lifecycle identities."},
 	})
 	mcpToolResult := object(map[string]*Schema{
+		"next_cursor":         {Type: "string", Description: "Opaque token for the next page of the same search. Keep the current filters when using it."},
 		"schema":              {Type: "string", Description: "The published result schema this result conforms to (trstctl.mcp.tool-result/v1)."},
 		"generated_at":        timestamp(),
 		"findings":            {Type: "array", Items: ref("MCPFinding"), Description: "Structured findings behind the narrative, each with evidence IDs, source, time and confidence."},

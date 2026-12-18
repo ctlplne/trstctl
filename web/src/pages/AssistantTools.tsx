@@ -1,0 +1,356 @@
+import { useRef, useState } from "react";
+import { Wrench } from "lucide-react";
+import { api, ApiError } from "@/lib/api";
+import { apiProblemMessage } from "@/lib/apiProblem";
+import { Button } from "@/components/ui/button";
+import { Field } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { useTranslation } from "@/i18n/I18nProvider";
+import type { MCPFinding, MCPToolCall, MCPToolList, MCPToolResult } from "@/lib/api-types.gen";
+
+type Mode = "certificates" | "identities" | "certificate" | "identity" | "fingerprint" | "requests" | "request" | "result" | "subject";
+const modes = new Map<string, Mode>([
+  ["rest_list_certificates", "certificates"],
+  ["rest_get_certificate", "certificate"],
+  ["rest_get_certificate_by_fingerprint", "fingerprint"],
+  ["query_credentials", "identities"],
+  ["rest_list_identities", "identities"],
+  ["rest_get_identity", "identity"],
+  ["rest_list_issuance_requests", "requests"],
+  ["rest_get_issuance_request", "request"],
+  ["rest_get_identity_issuance_result", "result"],
+]);
+const statuses = { requested: "awaiting", approved: "approved", denied: "denied", expired: "expired", cancelled: "cancelled", issued: "done" } as const;
+const kinds = {
+  x509_certificate: "x509",
+  ssh_certificate: "sshCert",
+  ssh_key: "sshKey",
+  secret: "secret",
+  api_key: "apiKey",
+  workload_identity: "workload",
+} as const;
+const labels = {
+  subject: "subject",
+  name: "name",
+  kind: "kind",
+  status: "status",
+  state: "signing",
+  issuance_status: "signing",
+  inventory_state: "inventory",
+  issuance_failure_code: "failure",
+  delivery_status: "delivery",
+  attempts: "attempts",
+  retry_allowed: "retry",
+  certificate_status: "certificateStatus",
+  issuer: "issuer",
+  issuer_id: "issuerId",
+  issuer_source: "issuerSource",
+  profile: "profile",
+  owner_id: "owner",
+  identity_id: "identity",
+  certificate_id: "certificateId",
+  key_algorithm: "algorithm",
+  serial: "serial",
+  fingerprint: "fingerprint",
+  not_after: "expires",
+  expires_at: "expires",
+  source: "source",
+  lifecycle_status: "lifecycle",
+  revocation_pending: "pending",
+  created_at: "created",
+  decided_at: "decided",
+  issued_at: "issued",
+} as const;
+
+function Evidence({ finding }: { finding: MCPFinding }) {
+  const { t } = useTranslation();
+  const attrs = finding.attributes ?? {};
+  return (
+    <li className="min-w-0 rounded-control border border-border p-3">
+      <p className="break-all text-body font-semibold">{finding.summary}</p>
+      <dl className="mt-3 grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        {Object.entries(labels).map(([key, label]) => {
+          const value = attrs[key];
+          if (typeof value !== "string" || !value) return null;
+          const display = key === "status" && finding.kind === "issuance_request" ? "decision" : label;
+          return (
+            <div key={key} className={key === "fingerprint" ? "col-span-full min-w-0" : "min-w-0"}>
+              <dt className="text-caption text-muted-foreground">{t(`assistant.records.${display}`)}</dt>
+              <dd className="break-all text-body">
+                {value === "true" ? t("assistant.records.positive") : value === "false" ? t("assistant.records.negative") : value}
+              </dd>
+            </div>
+          );
+        })}
+      </dl>
+    </li>
+  );
+}
+
+function readArguments(mode: Mode, subject: string, filter: string, requestKey: string, cursor: string): MCPToolCall {
+  const value = subject.trim();
+  switch (mode) {
+    case "certificates":
+    case "identities":
+      return { query: { limit: "20", ...(value ? { q: value } : {}), ...(filter ? { kind: filter } : {}), ...(cursor ? { cursor } : {}) } };
+    case "requests":
+      return { query: filter ? { status: filter } : {} };
+    case "fingerprint":
+      return { query: { sha256: value.replace(/[:\s]/g, "").toLowerCase() } };
+    case "result":
+      return { path_params: { id: value }, query: { request_key: requestKey.trim() } };
+    case "identity":
+    case "certificate":
+    case "request":
+      return { path_params: { id: value } };
+    default:
+      return { subject: value || undefined };
+  }
+}
+
+export function AssistantTools({ catalog, runnable, recheck }: { catalog: MCPToolList; runnable: boolean; recheck: () => Promise<void> }) {
+  const { t } = useTranslation();
+  const [selected, setSelected] = useState(catalog.tools[0] ?? "");
+  const tool = catalog.tools.includes(selected) ? selected : (catalog.tools[0] ?? "");
+  const primary = catalog.tools.filter((item) => modes.has(item));
+  const other = catalog.tools.filter((item) => !modes.has(item));
+  const description = catalog.descriptions?.[tool];
+  if (!catalog.read_only || !tool) return null;
+  return (
+    <div className="min-w-0 space-y-4">
+      <Field label={t("source.tool.2e53bdcd07")} description={typeof description === "string" ? description : undefined} className="min-w-0">
+        {(control) => (
+          <Select {...control} className="min-w-0 max-w-full" value={tool} onChange={(event) => setSelected(event.target.value)}>
+            {primary.length > 0 && (
+              <optgroup label={t("assistant.records.credentialTools")}>
+                {primary.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            {other.length > 0 && (
+              <optgroup label={t("assistant.records.otherTools")}>
+                {other.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+          </Select>
+        )}
+      </Field>
+      <ToolRead key={tool} tool={tool} runnable={runnable} recheck={recheck} />
+    </div>
+  );
+}
+
+function ToolRead({ tool, runnable, recheck }: { tool: string; runnable: boolean; recheck: () => Promise<void> }) {
+  const { t } = useTranslation();
+  const mode = modes.get(tool) ?? "subject";
+  const [subject, setSubject] = useState("");
+  const [filter, setFilter] = useState("");
+  const [requestKey, setRequestKey] = useState("");
+  const [response, setResponse] = useState<MCPToolResult | null>(null);
+  const [pages, setPages] = useState([""]);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const busy = useRef(false);
+  const paged = mode === "certificates" || mode === "identities";
+  const required = !(paged || mode === "subject" || mode === "requests");
+  const valid =
+    (!required || !!subject.trim()) &&
+    (mode !== "result" || !!requestKey.trim()) &&
+    (mode !== "fingerprint" || /^[a-fA-F0-9]{64}$/.test(subject.replace(/[:\s]/g, "")));
+  const inputLabels = {
+    certificates: "searchCertificates",
+    identities: "searchIdentities",
+    certificate: "certificateId",
+    identity: "identity",
+    result: "identity",
+    request: "requestId",
+    fingerprint: "fingerprint",
+    subject: "subject",
+  } as const;
+  function clear() {
+    setResponse(null);
+    setPages([""]);
+    setError("");
+  }
+  async function invoke(next: string[]) {
+    if (busy.current || !valid || !runnable) return;
+    busy.current = true;
+    setLoading(true);
+    setError("");
+    try {
+      const result = await api.callMCPTool(tool, readArguments(mode, subject, filter, requestKey, next[next.length - 1]));
+      if (result.tool !== tool) {
+        setResponse(null);
+        setError(t("assistant.records.mismatch"));
+        return;
+      }
+      setResponse(result);
+      setPages(next);
+    } catch (err) {
+      setResponse(null);
+      if (err instanceof ApiError && err.status === 503) await recheck();
+      setError(
+        err instanceof ApiError && err.status === 503
+          ? t("assistant.records.outage")
+          : err instanceof ApiError && err.status === 404
+            ? t("assistant.records.unknownId")
+            : apiProblemMessage(err, t("assistant.records.toolFailure")),
+      );
+    } finally {
+      setLoading(false);
+      busy.current = false;
+    }
+  }
+  const findings = response?.findings ?? [];
+  const receipt = findings.some((f) => f.kind === "rest_response");
+  const options = mode === "requests" ? statuses : kinds;
+  return (
+    <>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void invoke([""]);
+        }}
+        className="space-y-3"
+      >
+        <div className="grid min-w-0 items-start gap-3 sm:grid-cols-2">
+          {mode !== "requests" && (
+            <Field
+              label={t(`assistant.records.${inputLabels[mode]}`)}
+              className="min-w-0"
+              description={mode === "fingerprint" ? t("assistant.records.fingerprintHint") : undefined}
+            >
+              {(control) => (
+                <Input
+                  {...control}
+                  required={required}
+                  placeholder={required ? undefined : t("source.optional.59be71333c")}
+                  disabled={loading}
+                  autoComplete="off"
+                  value={subject}
+                  onChange={(event) => {
+                    setSubject(event.target.value);
+                    clear();
+                  }}
+                />
+              )}
+            </Field>
+          )}
+          {mode === "result" && (
+            <Field label={t("assistant.records.requestKey")} description={t("assistant.records.requestHint")} className="min-w-0">
+              {(control) => (
+                <Input
+                  {...control}
+                  type="password"
+                  required
+                  maxLength={256}
+                  autoComplete="off"
+                  disabled={loading}
+                  value={requestKey}
+                  onChange={(event) => {
+                    setRequestKey(event.target.value);
+                    clear();
+                  }}
+                />
+              )}
+            </Field>
+          )}
+          {(mode === "requests" || mode === "identities") && (
+            <Field label={t(mode === "requests" ? "assistant.records.requestFilter" : "assistant.records.kindFilter")} className="min-w-0">
+              {(control) => (
+                <Select
+                  {...control}
+                  value={filter}
+                  disabled={loading}
+                  onChange={(event) => {
+                    setFilter(event.target.value);
+                    clear();
+                  }}
+                >
+                  <option value="">{t("assistant.records.any")}</option>
+                  {Object.entries(options).map(([k, label]) => (
+                    <option key={k} value={k}>
+                      {t(`assistant.records.${label}`)}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+          )}
+        </div>
+        <Button type="submit" loading={loading} disabled={!runnable || !valid || loading}>
+          <Wrench aria-hidden="true" className="h-4 w-4" />
+          {loading ? t("source.invoking.fb01312da7") : t("source.invoke.90092e5fb8")}
+        </Button>
+      </form>
+      {error && (
+        <p role="alert" className="rounded-control border border-destructive/40 bg-destructive/10 p-3 text-body text-destructive">
+          {error}
+        </p>
+      )}
+      {response && (
+        <section aria-label={t("source.assistant.answer.ba33c88efb")} aria-busy={loading} className="min-w-0 space-y-3 border-t border-border pt-4">
+          <div role="status" className="space-y-1 text-body">
+            <p className="break-all text-caption text-muted-foreground">
+              {t("source.tool.ef19e27e34")} {tool}
+            </p>
+            <p data-testid="assistant-answer" className="break-words whitespace-pre-wrap font-medium">
+              {response.text}
+            </p>
+            {receipt ? (
+              <p>{t("assistant.records.receipt")}</p>
+            ) : response.next_cursor ? (
+              <p>{t("assistant.records.partial")}</p>
+            ) : response.sufficient === false || response.truncated ? (
+              <p>{t("assistant.records.incomplete")}</p>
+            ) : mode !== "subject" && !findings.length ? (
+              <p>{t("assistant.records.noMatch")}</p>
+            ) : null}
+            {mode === "result" && !receipt && <p>{t("assistant.records.signedHint")}</p>}
+          </div>
+          {findings.length > 0 && !receipt && (
+            <ul aria-label={t("assistant.records.supplied")} className="min-w-0 space-y-3">
+              {findings.map((f) => (
+                <Evidence key={f.finding_id} finding={f} />
+              ))}
+            </ul>
+          )}
+          {paged && (pages.length > 1 || response.next_cursor) && (
+            <div className="flex flex-wrap gap-2">
+              {pages.length > 1 && (
+                <Button type="button" variant="secondary" disabled={loading || !runnable} onClick={() => void invoke(pages.slice(0, -1))}>
+                  {t("assistant.records.previous")}
+                </Button>
+              )}
+              {response.next_cursor && (
+                <Button type="button" variant="secondary" disabled={loading || !runnable} onClick={() => void invoke([...pages, response.next_cursor ?? ""])}>
+                  {t("assistant.records.next")}
+                </Button>
+              )}
+            </div>
+          )}
+          {!!response.citations?.length && (
+            <details>
+              <summary className="cursor-pointer text-body font-medium">{t("assistant.design.references")}</summary>
+              <ul className="mt-2 space-y-1">
+                {Array.from(new Set(response.citations)).map((c) => (
+                  <li className="break-all text-caption" key={c}>
+                    {c}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </section>
+      )}
+    </>
+  );
+}

@@ -36824,9 +36824,16 @@
             "type": "string"
           },
           "observed_at": {
-            "description": "When the evidence was recorded or observed; null when the record carries no time.",
-            "format": "date-time",
-            "type": "string"
+            "description": "The time the source recorded the evidence, or null when the source carries no timestamp.",
+            "oneOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "source": {
             "description": "The record set the finding was read from.",
@@ -36853,6 +36860,11 @@
             "description": "No longer accepted: the write tools never issue directly from a CA authority; a call that sends it is refused.",
             "type": "string"
           },
+          "body": {
+            "additionalProperties": {},
+            "description": "JSON object for a permitted operation that takes a request body. Inventory reads have no body.",
+            "type": "object"
+          },
           "csr_pem": {
             "description": "issue_certificate: the subject's PKCS#10 request, so the subject key never reaches trstctl.",
             "type": "string"
@@ -36861,9 +36873,23 @@
             "description": "The lifecycle identity issue_certificate and rotate_certificate act on, through the lifecycle gate (policy and dual control).",
             "type": "string"
           },
+          "path_params": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Named path values for a route-backed tool. Use id for an exact inventory record.",
+            "type": "object"
+          },
           "previous_serial": {
             "description": "Unused since the write tools act on lifecycle identities.",
             "type": "string"
+          },
+          "query": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Named filters and paging arguments for the selected tool. Pass next_cursor as cursor with the same filters.",
+            "type": "object"
           },
           "reason": {
             "type": "string"
@@ -36950,6 +36976,10 @@
             "type": "string"
           },
           "identity_id": {
+            "type": "string"
+          },
+          "next_cursor": {
+            "description": "Opaque token for the next page of the same search. Keep the current filters when using it.",
             "type": "string"
           },
           "not_after": {

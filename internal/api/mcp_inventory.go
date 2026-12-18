@@ -15,7 +15,45 @@ import (
 	"trstctl.com/trstctl/internal/aimodel"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/mcpserver"
+	"trstctl.com/trstctl/internal/store"
 )
+
+// A long serial resembles an opaque token. Only the certificate handler can
+// attest that these exact digits belong to this tenant's retained public leaf.
+// Keep that proof inside this request. Never trust a serial solely by its shape.
+type mcpPublicLeaf struct{ id, fingerprint string }
+
+func recordMCPPublicSerial(r *http.Request, c store.Certificate) {
+	review, _ := r.Context().Value(mcpReviewKey{}).(*mcpReview)
+	if review == nil || review.tenant != c.TenantID || c.ID == "" || len(c.CertificateDER) == 0 || len(c.Serial) < 32 || len(c.Serial) > 40 {
+		return
+	}
+	if crypto.SHA256Hex(c.CertificateDER) != c.Fingerprint {
+		return
+	}
+	_, serial, err := crypto.CertificateIssuerAndSerial(c.CertificateDER)
+	if err != nil || serial != c.Serial {
+		return
+	}
+	if review.publicSerials == nil {
+		review.publicSerials = make(map[mcpPublicLeaf]string)
+	}
+	review.publicSerials[mcpPublicLeaf{"certificate:" + c.ID, c.Fingerprint}] = serial
+}
+
+// Restore only the serial proven from the DER for this record. Leave the
+// general redactor unchanged for all other fields and for metadata-only imports.
+func (m *mcpReview) applyPublicSerials(findings []mcpserver.Finding) {
+	for _, f := range findings {
+		if f.Kind != "certificate" {
+			continue
+		}
+		key := mcpPublicLeaf{f.FindingID, f.Attributes["fingerprint"]}
+		if serial, ok := m.publicSerials[key]; ok && f.Attributes["serial"] == aimodel.DefaultRedactor(serial) {
+			f.Attributes["serial"] = serial
+		}
+	}
+}
 
 // Each read has one argument contract and one safe response projection. Keep
 // REST responsible for permissions, record lookup and tenant isolation.

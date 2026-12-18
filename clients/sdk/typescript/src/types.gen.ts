@@ -23097,11 +23097,8 @@ export interface components {
             /** @description Stable for the same fact: the same evidence yields the same ID on every call. */
             finding_id: string;
             kind: string;
-            /**
-             * Format: date-time
-             * @description When the evidence was recorded or observed; null when the record carries no time.
-             */
-            observed_at: string;
+            /** @description The time the source recorded the evidence, or null when the source carries no timestamp. */
+            observed_at: string | null;
             /** @description The record set the finding was read from. */
             source: string;
             summary: string;
@@ -23109,12 +23106,24 @@ export interface components {
         MCPToolCall: {
             /** @description No longer accepted: the write tools never issue directly from a CA authority; a call that sends it is refused. */
             authority_id?: string;
+            /** @description JSON object for a permitted operation that takes a request body. Inventory reads have no body. */
+            body?: {
+                [key: string]: unknown;
+            };
             /** @description issue_certificate: the subject's PKCS#10 request, so the subject key never reaches trstctl. */
             csr_pem?: string;
             /** @description The lifecycle identity issue_certificate and rotate_certificate act on, through the lifecycle gate (policy and dual control). */
             identity_id?: string;
+            /** @description Named path values for a route-backed tool. Use id for an exact inventory record. */
+            path_params?: {
+                [key: string]: string;
+            };
             /** @description Unused since the write tools act on lifecycle identities. */
             previous_serial?: string;
+            /** @description Named filters and paging arguments for the selected tool. Pass next_cursor as cursor with the same filters. */
+            query?: {
+                [key: string]: string;
+            };
             reason?: string;
             subject?: string;
             /** @description Unused since the write tools act on lifecycle identities. */
@@ -23147,6 +23156,8 @@ export interface components {
             /** Format: date-time */
             generated_at: string;
             identity_id?: string;
+            /** @description Opaque token for the next page of the same search. Keep the current filters when using it. */
+            next_cursor?: string;
             /** Format: date-time */
             not_after?: string;
             /**

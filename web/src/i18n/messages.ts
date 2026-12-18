@@ -21387,6 +21387,270 @@ export const messages = {
     defaultMessage: "Investigate a cause",
     description: "Plain-language label for grounded root-cause analysis.",
   },
+  "assistant.records.searchCertificates": {
+    defaultMessage: "Search certificates",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.searchIdentities": {
+    defaultMessage: "Search identities",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.identity": {
+    defaultMessage: "Identity ID",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.requestId": {
+    defaultMessage: "Request ID",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.certificateId": {
+    defaultMessage: "Certificate ID",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.requestKey": {
+    defaultMessage: "Original issuance request key",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.requestHint": {
+    defaultMessage: "Use the Idempotency-Key from the original issue action. Never enter a private key.",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.fingerprint": {
+    defaultMessage: "SHA-256 fingerprint",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.fingerprintHint": {
+    defaultMessage: "Paste 64 hexadecimal digits. Colons and spaces are optional.",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.requestFilter": {
+    defaultMessage: "Request status",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.kindFilter": {
+    defaultMessage: "Identity type",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.any": {
+    defaultMessage: "All",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.next": {
+    defaultMessage: "Next page",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.previous": {
+    defaultMessage: "Previous page",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.partial": {
+    defaultMessage: "More records are available. This page is only part of the result.",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.incomplete": {
+    defaultMessage: "The available evidence is incomplete.",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.receipt": {
+    defaultMessage: "The service returned a receipt without the requested records. Check the original API or tool before making a decision.",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.outage": {
+    defaultMessage: "Evidence is temporarily unavailable. Retry this read after the service and audit log recover.",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.mismatch": {
+    defaultMessage: "The response did not match this tool. Retry the request.",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.noMatch": {
+    defaultMessage: "No matching records were found.",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.supplied": {
+    defaultMessage: "Returned records",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.credentialTools": {
+    defaultMessage: "Certificates and identities",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.otherTools": {
+    defaultMessage: "Other tools",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.toolFailure": {
+    defaultMessage: "The tool could not complete this read.",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.unknownId": {
+    defaultMessage: "No matching record was found. Check the identifier and your access.",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.signedHint": {
+    defaultMessage: "Check the live endpoint separately to confirm deployment.",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.status": {
+    defaultMessage: "Status",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.expires": {
+    defaultMessage: "Expires",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.algorithm": {
+    defaultMessage: "Key algorithm",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.serial": {
+    defaultMessage: "Serial number",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.issuer": {
+    defaultMessage: "Issuer",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.issuerId": {
+    defaultMessage: "Issuer ID",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.issuerSource": {
+    defaultMessage: "Issuer source",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.name": {
+    defaultMessage: "Name",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.subject": {
+    defaultMessage: "Subject",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.kind": {
+    defaultMessage: "Identity type",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.owner": {
+    defaultMessage: "Owner ID",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.inventory": {
+    defaultMessage: "Inventory state",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.decision": {
+    defaultMessage: "Approval status",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.signing": {
+    defaultMessage: "Signing status",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.failure": {
+    defaultMessage: "Signing error",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.profile": {
+    defaultMessage: "Profile",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.delivery": {
+    defaultMessage: "Delivery status",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.attempts": {
+    defaultMessage: "Delivery attempts",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.retry": {
+    defaultMessage: "Retry allowed",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.certificateStatus": {
+    defaultMessage: "Certificate status",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.source": {
+    defaultMessage: "Source",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.lifecycle": {
+    defaultMessage: "Lifecycle status",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.pending": {
+    defaultMessage: "Revocation pending",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.created": {
+    defaultMessage: "Created",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.decided": {
+    defaultMessage: "Decision time",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.issued": {
+    defaultMessage: "Issuance time",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.positive": {
+    defaultMessage: "Yes",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.negative": {
+    defaultMessage: "No",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.awaiting": {
+    defaultMessage: "Awaiting review",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.approved": {
+    defaultMessage: "Approved",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.denied": {
+    defaultMessage: "Denied",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.expired": {
+    defaultMessage: "Expired",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.cancelled": {
+    defaultMessage: "Cancelled",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.done": {
+    defaultMessage: "Issued",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.x509": {
+    defaultMessage: "X.509 certificate",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.sshCert": {
+    defaultMessage: "SSH certificate",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.sshKey": {
+    defaultMessage: "SSH key",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.secret": {
+    defaultMessage: "Secret",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.apiKey": {
+    defaultMessage: "API key",
+    description: "Read-only inventory tool in Product help.",
+  },
+  "assistant.records.workload": {
+    defaultMessage: "Workload identity",
+    description: "Read-only inventory tool in Product help.",
+  },
   "assistant.design.useReadOnlyTools": {
     defaultMessage: "Use read-only tools",
     description: "Plain-language label for policy-exposed MCP investigation tools.",

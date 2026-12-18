@@ -3,6 +3,7 @@ import { Bot, Search, ShieldAlert, Wrench } from "lucide-react";
 import { api, ApiError, type AIAnswer, type AIStatus, type EnterpriseSupportStatus } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { AssistantTools } from "./AssistantTools";
 import { PageHeader } from "@/components/PageHeader";
 import { UnavailableState } from "@/components/StatePrimitives";
 import { cn } from "@/lib/utils";
@@ -197,17 +198,12 @@ function personalDataEgressCopy(mode: string | undefined, t: I18nContextValue["t
   }
 }
 
-function AnswerPanel({ answer, tool }: { answer: AIAnswer | null; tool?: string }) {
+function AnswerPanel({ answer }: { answer: AIAnswer | null }) {
   if (!answer) return null;
   const citations = answer.citations ?? [];
   return (
     <section aria-label={translateNow("source.assistant.answer.ba33c88efb")} className="mt-5 ui-panel p-comfortable">
       <div className="mb-3 flex flex-wrap items-center gap-2 text-caption font-medium">
-        {tool && (
-          <span className="rounded-control border border-border px-2 py-1">
-            {translateNow("source.tool.ef19e27e34")} {tool}
-          </span>
-        )}
         <span className="rounded-control border border-border px-2 py-1">
           <HelpTerm title={translateNow("source.grounded.means.the.answer.cites.tenant.evi.0c488b912f")}>
             {answer.grounded ? translateNow("source.grounded.5b6f73f04f") : translateNow("source.no.cited.evidence.e48d4838c2")}
@@ -383,9 +379,6 @@ export function Assistant() {
   const [rcaQuestion, setRCAQuestion] = useState("");
   const [rcaSubject, setRCASubject] = useState("");
   const [rcaAnswer, setRCAAnswer] = useState<AIAnswer | null>(null);
-  const [selectedTool, setSelectedTool] = useState("");
-  const [toolSubject, setToolSubject] = useState("");
-  const [toolAnswer, setToolAnswer] = useState<(AIAnswer & { tool?: string }) | null>(null);
   const [loading, setLoading] = useState<Tab | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submissionDisabled, setSubmissionDisabled] = useState(false);
@@ -448,15 +441,6 @@ export function Assistant() {
   useEffect(() => {
     if (workspaceOpen) workspaceHeadingRef.current?.focus();
   }, [workspaceOpen]);
-
-  useEffect(() => {
-    const callableTools = tools.data?.read_only ? tools.data.tools : [];
-    if (callableTools.length === 0) {
-      if (selectedTool) setSelectedTool("");
-      return;
-    }
-    if (!selectedTool || !callableTools.includes(selectedTool)) setSelectedTool(callableTools[0]);
-  }, [selectedTool, tools.data]);
 
   function toggleSurface(value: string) {
     setSurfaces((current) => (current.includes(value) ? current.filter((v) => v !== value) : [...current, value]));
@@ -550,32 +534,6 @@ export function Assistant() {
         subject: rcaSubject.trim() || undefined,
       });
       setRCAAnswer(answer);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 503) setSubmissionDisabled(true);
-      setError(formatError(err));
-    } finally {
-      setLoading(null);
-    }
-  }
-
-  async function runTool(e: FormEvent) {
-    e.preventDefault();
-    setError(null);
-    setLoading("mcp");
-    setToolAnswer(null);
-    try {
-      if (!mcpCallExecution.runnable) throw new Error(mcpCallExecution.unavailable?.detail ?? t("assistant.availability.permissionBody"));
-      if (!tools.data?.read_only) {
-        throw new Error(t("assistant.mcp.writeToolsNeedControls"));
-      }
-      const result = await api.callMCPTool(selectedTool, { subject: toolSubject.trim() || undefined });
-      setToolAnswer({
-        text: result.text,
-        citations: result.citations ?? [],
-        sufficient: (result.citations ?? []).length > 0,
-        grounded: (result.citations ?? []).length > 0,
-        tool: result.tool,
-      });
     } catch (err) {
       if (err instanceof ApiError && err.status === 503) setSubmissionDisabled(true);
       setError(formatError(err));
@@ -798,39 +756,8 @@ export function Assistant() {
                   <UnavailableState title={t("assistant.mcp.writeToolsNeedControls")}>{t("assistant.mcp.writeToolsSubjectFormDisabled")}</UnavailableState>
                 )}
                 {tools.data && mcpToolsAreReadOnly && mcpToolCount > 0 && (
-                  <form onSubmit={runTool} className="space-y-4">
-                    <div className="grid gap-4 md:grid-cols-[1fr_2fr]">
-                      <label className="space-y-2 text-body font-medium">
-                        {translateNow("source.tool.2e53bdcd07")}
-                        <select
-                          className="w-full rounded-control border border-border bg-background px-3 py-2 text-body font-normal"
-                          value={selectedTool}
-                          onChange={(event) => setSelectedTool(event.target.value)}
-                        >
-                          {tools.data.tools.map((tool) => (
-                            <option key={tool} value={tool}>
-                              {tool}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <label className="space-y-2 text-body font-medium">
-                        {translateNow("source.subject.6897128384")}
-                        <input
-                          className="w-full rounded-control border border-border bg-background px-3 py-2 text-body font-normal"
-                          value={toolSubject}
-                          onChange={(event) => setToolSubject(event.target.value)}
-                          placeholder={translateNow("source.optional.59be71333c")}
-                        />
-                      </label>
-                    </div>
-                    <Button type="submit" loading={loading === "mcp"} disabled={!selectedTool}>
-                      <Wrench aria-hidden="true" className="h-4 w-4" />
-                      {loading === "mcp" ? translateNow("source.invoking.fb01312da7") : translateNow("source.invoke.90092e5fb8")}
-                    </Button>
-                  </form>
+                  <AssistantTools catalog={tools.data} runnable={mcpCallExecution.runnable && !runtime.loading} recheck={() => loadRuntime(true)} />
                 )}
-                <AnswerPanel answer={toolAnswer} tool={toolAnswer?.tool} />
               </CardContent>
             </Card>
           )}

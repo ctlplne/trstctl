@@ -4,9 +4,72 @@ package api
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/aimodel"
+	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/certinfo"
+	"trstctl.com/trstctl/internal/mcpserver"
+	"trstctl.com/trstctl/internal/store"
 )
+
+func TestMCPInventoryReadSerialProofScope(t *testing.T) {
+	raw, err := os.ReadFile("../agent/observe/testdata/x1l3r-leaf.pem")
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := certinfo.LeafDER(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := certinfo.InspectDER(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := store.Certificate{TenantID: "local", ID: "expected", CertificateDER: der, Serial: info.SerialNumber, Fingerprint: info.SHA256Fingerprint}
+	for _, tc := range []struct {
+		name   string
+		change func(*store.Certificate)
+	}{
+		{"tenant", func(c *store.Certificate) { c.TenantID = "other" }},
+		{"fingerprint", func(c *store.Certificate) { c.Fingerprint = strings.Repeat("f", 64) }},
+		{"serial", func(c *store.Certificate) { c.Serial = strings.Repeat("b", 40) }},
+		{"unrelated", func(c *store.Certificate) {
+			c.Serial = strings.Repeat("b", 40)
+			c.Fingerprint = strings.Repeat("f", 64)
+		}},
+		{"malformed", func(c *store.Certificate) {
+			c.CertificateDER = []byte("broken")
+			c.Fingerprint = crypto.SHA256Hex(c.CertificateDER)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			review := &mcpReview{tenant: "local"}
+			row := cert
+			tc.change(&row)
+			req := review.bind(httptest.NewRequest(http.MethodGet, "/", nil))
+			recordMCPPublicSerial(req, row)
+			if len(review.publicSerials) != 0 {
+				t.Fatal("accepted unverified certificate metadata")
+			}
+			recordMCPPublicSerial(req, cert)
+			if len(review.publicSerials) != 1 {
+				t.Fatal("exact public bytes failed verification")
+			}
+			for _, ref := range []struct{ kind, id, fp string }{{"certificate", "certificate:other", cert.Fingerprint}, {"identity", "certificate:expected", cert.Fingerprint}, {"certificate", "certificate:expected", strings.Repeat("e", 64)}} {
+				attrs := map[string]string{"fingerprint": ref.fp, "serial": aimodel.DefaultRedactor(cert.Serial)}
+				review.applyPublicSerials([]mcpserver.Finding{{Kind: ref.kind, FindingID: ref.id, Attributes: attrs}})
+				if attrs["serial"] == cert.Serial {
+					t.Fatal("proof escaped its exact certificate, kind or fingerprint")
+				}
+			}
+		})
+	}
+}
 
 func TestMCPInventoryReadProjections(t *testing.T) {
 	const identity = `{"id":"id-1","kind":"secret","name":"staging","status":"active","owner_id":"o-1","attributes":{"private_key":"blocked-material"}}`

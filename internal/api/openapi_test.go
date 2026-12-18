@@ -122,6 +122,29 @@ func TestOwnershipSourceWritesDescribeTheirRequestBodies(t *testing.T) {
 	}
 }
 
+func TestOpenAPIMCPReadContract(t *testing.T) {
+	schemas := fetchSpec(t)["components"].(map[string]any)["schemas"].(map[string]any)
+	input := schemas["MCPToolCall"].(map[string]any)["properties"].(map[string]any)
+	for _, field := range []string{"path_params", "query"} {
+		object, _ := input[field].(map[string]any)
+		values, _ := object["additionalProperties"].(map[string]any)
+		if object["type"] != "object" || values["type"] != "string" {
+			t.Errorf("missing string map for %s", field)
+		}
+	}
+	output := schemas["MCPToolResult"].(map[string]any)["properties"].(map[string]any)
+	cursor, _ := output["next_cursor"].(map[string]any)
+	if cursor["type"] != "string" {
+		t.Error("missing MCP continuation cursor")
+	}
+	props := schemas["MCPFinding"].(map[string]any)["properties"].(map[string]any)
+	observed := props["observed_at"].(map[string]any)
+	choices, _ := observed["oneOf"].([]any)
+	if len(choices) != 2 || choices[0].(map[string]any)["format"] != "date-time" || choices[1].(map[string]any)["type"] != "null" {
+		t.Error("evidence without a timestamp must be valid")
+	}
+}
+
 func TestOpenAPILifecycleRenewalSources(t *testing.T) {
 	schemas := fetchSpec(t)["components"].(map[string]any)["schemas"].(map[string]any)
 	item := schemas["LifecycleAutomationItem"].(map[string]any)["properties"].(map[string]any)

@@ -29,6 +29,7 @@ type mcpReview struct {
 	route           mcpserver.RESTTool
 	subject, tenant string
 	proposalID      string
+	publicSerials   map[mcpPublicLeaf]string
 }
 
 func (m *mcpReview) bind(r *http.Request) *http.Request {
