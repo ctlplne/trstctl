@@ -111,7 +111,10 @@ Found by the cold design-partner run 20260906t143500z (DP2-036).
 A device should renew with the certificate it already holds, not with a bootstrap
 token it has to keep. Set `TRSTCTL_PROTOCOLS_EST_MTLS_ADDR` (for example `:9445`)
 and trstctl serves EST renewals on a second HTTPS listener that requires a client
-certificate issued by the enrollment CA. On that listener
+certificate issued by the enrollment CA. You can keep the agent channel
+disabled. Choose a free address separate from the main listener and any
+bundled database. After restart, check the address in the
+`served EST mutual-TLS listener mounted` log entry. On that listener
 `/.well-known/est/simplereenroll` authenticates the device by the certificate it
 presents and binds the renewal CSR to that certificate's identifiers: a CSR for
 another name is refused with `403`, a connection without a certificate fails the

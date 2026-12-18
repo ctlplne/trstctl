@@ -201,6 +201,7 @@ func (s *Server) serveESTMTLS(ctx context.Context, ln net.Listener, sc *mtls.Ser
 		return
 	}
 	estServer.SetMTLSClientCAs(casDER)
+	s.logger.Info("served EST mutual-TLS listener mounted: /simplereenroll authenticates by the presented device certificate", "addr", ln.Addr().String())
 	// Same serving context as the main mount: the bound tenant for audit
 	// attribution (AN-1/AN-2), the eval activation gate, and the API bulkhead.
 	handler := tenantCtxHandler(est.MTLSRouteHandler(estServer), func(ctx context.Context) context.Context {

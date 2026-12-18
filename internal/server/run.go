@@ -2117,10 +2117,6 @@ func logMountedSurfaces(srv *Server, logger *slog.Logger) {
 		logger.Info("served embedded-agent HTTP renewal mTLS listener mounted",
 			slog.String("addr", addr), slog.Bool("agent_ca_in_signer", srv.OutOfProcessAgentCA()))
 	}
-	if addr := srv.ESTMTLSAddr(); addr != "" {
-		logger.Info("served EST mutual-TLS listener mounted: /simplereenroll authenticates by the presented device certificate",
-			slog.String("addr", addr))
-	}
 	if addr := srv.KMIPAddr(); addr != "" {
 		logger.Info("served KMIP mTLS listener mounted", slog.String("addr", addr))
 	}

@@ -2627,6 +2627,10 @@ func (s *Server) configureIssuanceSurfaces(ctx context.Context, d Deps, orch *or
 	if err := s.configureOutboxHandler(d, orch, idem, ensureCRL, publishCRL); err != nil {
 		return err
 	}
+	// Enrollment and the control-plane TLS identity are independent of
+	// the optional agent channel and its separate signing authority.
+	s.estMTLSAddr = strings.TrimSpace(d.ESTMTLSAddr)
+	s.serverTLS = d.ServerTLS
 	if err := s.configureProtocolSurfaces(ctx, d); err != nil {
 		return err
 	}
@@ -3084,8 +3088,6 @@ func (s *Server) configureAgentChannelSurface(d Deps, idem *orchestrator.Idempot
 		s.agentChannelAddr = ":9443"
 	}
 	s.agentHTTPRenewalAddr = d.AgentHTTPRenewalAddr
-	s.estMTLSAddr = strings.TrimSpace(d.ESTMTLSAddr)
-	s.serverTLS = d.ServerTLS
 	if s.agentHTTPRenewalAddr == "" {
 		s.agentHTTPRenewalAddr = ":9444"
 	}
