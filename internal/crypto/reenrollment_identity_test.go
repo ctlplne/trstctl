@@ -80,6 +80,9 @@ func TestReenrollmentBindsSubjectAndMailbox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if SameEnrollmentIdentity(nil, certDER) || SameEnrollmentIdentity(certDER, nil) || SameEnrollmentIdentity(caDER, caDER) {
+		t.Fatal("invalid inputs or a CA proved device identity")
+	}
 	state := &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
 	for _, tc := range []struct {
 		name         string
@@ -95,6 +98,24 @@ func TestReenrollmentBindsSubjectAndMailbox(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := CSRBoundToTLSClientIdentity(state, tc.request); (err == nil) != tc.estOK || err != nil && !errors.Is(err, ErrCSRNotBoundToIdentity) {
 				t.Errorf("EST identity binding = %v, want accepted=%v", err, tc.estOK)
+			}
+			nextCSR, err := x509.ParseCertificateRequest(tc.request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			serial, err := randomSerial()
+			if err != nil {
+				t.Fatal(err)
+			}
+			nextDER, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
+				SerialNumber: serial, Subject: nextCSR.Subject, NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour),
+				KeyUsage: x509.KeyUsageDigitalSignature, ExtraExtensions: nextCSR.Extensions,
+			}, caCert, nextCSR.PublicKey, caAdapter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := SameEnrollmentIdentity(certDER, nextDER); got != tc.estOK {
+				t.Errorf("same issued identity = %v, want %v", got, tc.estOK)
 			}
 			for _, inspector := range []func([]byte) (CSRInfo, error){nil, InspectCSR} {
 				if err := csrBoundToProtectionIdentity(tc.request, inspector, cert); (err == nil) != tc.cmpOK || err != nil && !errors.Is(err, ErrCMPCSRNotBound) {

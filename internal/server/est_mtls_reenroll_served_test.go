@@ -83,7 +83,9 @@ func TestServedESTReenrollAuthenticatesByClientCertificate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	deviceOwner := assignDeviceOwner(t, h, leafDER, "EstOnCall")
 	renewed := estEnroll(t, clientWith(clientCert), mtlsURL, "", renewCSR, http.StatusOK)
+	checkDeviceOwner(t, h, renewed, deviceOwner)
 	if bytes.Equal(renewed, leafDER) {
 		t.Fatal("re-enrollment returned the original certificate instead of a renewal")
 	}

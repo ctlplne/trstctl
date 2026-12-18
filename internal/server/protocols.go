@@ -330,7 +330,7 @@ func (p *protocolIssuer) issueProtocolLeafChainForProfile(ctx context.Context, t
 		// projection, so a protocol-issued cert is visible, auditable, and survives a
 		// read-model rebuild. Bound to the tenant (AN-1).
 		nb, na := info.NotBefore, info.NotAfter
-		if _, err := p.orch.RecordCertificate(ctx, tenantID, store.Certificate{
+		if err := p.recordEnrollmentCertificate(ctx, tenantID, csrDER, store.Certificate{
 			CAID: issuerID, Subject: info.Subject, SANs: sansOf(info), Issuer: info.Issuer,
 			Serial: info.SerialNumber, Fingerprint: info.SHA256Fingerprint,
 			KeyAlgorithm: info.KeyAlgorithm, NotBefore: &nb, NotAfter: &na,

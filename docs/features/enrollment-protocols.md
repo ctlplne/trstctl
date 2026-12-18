@@ -147,6 +147,13 @@ good standing.
   when the ledger's record of the certificate's issuance names EST; the row's
   source label alone does not count, because an import can change it.
 
+On this mutual-TLS listener, the replacement inherits the person or team
+assigned directly to the authenticated certificate when the issuing CA,
+full subject and alternative names stay the same. The device can change
+keys. A bootstrap token or a matching hostname alone cannot transfer
+ownership. Check the new fingerprint in **Certificates** and verify which
+certificate the device actually installed before retiring the old one.
+
 trstctl checks standing again when the validated renewal enters the issuance
 worker, after reading the CSR and waiting in the queue. A revocation decision
 already recorded when the worker reads the revocation fence blocks that renewal.
@@ -321,6 +328,13 @@ issued by an enrollment path allowed to renew here: CMP itself unless
 any other path issued (just-in-time, broker, attested, ACME, API) is refused, so a
 short-lived or single-purpose certificate cannot be exchanged for a CMP certificate
 that renews itself.
+
+For direct CMP renewal through the same local issuer, trstctl carries
+the authenticated certificate's assigned owner to a new leaf with the
+same full subject and alternative names. A narrower set of names, an
+external protection certificate or a mount allowing registration
+authorities to enroll for others requires a separate ownership review.
+If the previous certificate had no direct owner, assign one in **Ownership**.
 
 For a certificate obtained through managed enrollment, select its original
 private issuer in the active rule and include the appropriate protection

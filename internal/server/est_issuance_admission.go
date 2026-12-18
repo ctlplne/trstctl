@@ -126,6 +126,9 @@ func (s *Server) estEnrollmentAdmission(tenantID string, issuer *protocolIssuer,
 			selectedProfile, requirement.RequiresApproval); err != nil {
 			return nil, err
 		}
+		if len(clientLeafDER) > 0 {
+			ctx = withDeviceRenewal(ctx, tenantID, "est", issuerID, clientLeafDER, csrDER)
+		}
 		return context.WithValue(ctx, admittedEnrollmentRoute{}, route), nil
 	}
 }

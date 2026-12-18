@@ -98,6 +98,22 @@ func (id enrollmentIdentity) bind(authority *x509.Certificate, exactSANs bool) e
 	return nil
 }
 
+// SameEnrollmentIdentity compares the full signed subjects and exact typed
+// alternative names of two leaves. It permits key rotation and SAN reordering.
+// The caller must independently verify enrollment authority and possession.
+func SameEnrollmentIdentity(previousDER, issuedDER []byte) bool {
+	previous, err := x509.ParseCertificate(previousDER)
+	if err != nil || previous.IsCA {
+		return false
+	}
+	issued, err := x509.ParseCertificate(issuedDER)
+	if err != nil || issued.IsCA {
+		return false
+	}
+	id := enrollmentIdentity{subject: issued.RawSubject, san: enrollmentSANExtension(issued.Extensions)}
+	return id.bind(previous, true) == nil
+}
+
 // CSRBoundToCertificateIdentity checks the full subject and authorized SANs
 // for CMP enrollment under a verified protection certificate.
 func CSRBoundToCertificateIdentity(csrDER []byte, authority *x509.Certificate) error {

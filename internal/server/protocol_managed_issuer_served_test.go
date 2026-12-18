@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -45,6 +46,39 @@ func newEnrollmentHierarchy(t *testing.T, h *servedHarness, usages ...string) (s
 	inter := createIntermediateCA(t, h, operator, interCeremony.ID, root.ID, interSpec, "enroll-inter-create")
 
 	return root, inter
+}
+
+// An active issuer edit must stay pending until another operator approves
+// the exact proposal. Confirm both versions, including the selected issuer.
+func changeEnrollmentIssuer(t *testing.T, h *servedHarness, editor, name string, version int, previous, selected string, spec map[string]any) {
+	t.Helper()
+	check := func(want int, id string) {
+		t.Helper()
+		active, err := h.store.GetActiveProfile(t.Context(), h.tenant, name)
+		if err != nil || active.Version != want {
+			t.Fatalf("profile %s active version %d, want %d: %v", name, active.Version, want, err)
+		}
+		var rule struct {
+			Managed string `json:"managed_ca_id"`
+		}
+		if err := json.Unmarshal(active.Spec, &rule); err != nil || rule.Managed != id {
+			t.Fatalf("unexpected issuer in %s version %d: %v", name, want, err)
+		}
+	}
+	status, proposal := secretsReq(t, h, http.MethodPost, "/api/v1/profiles", editor, map[string]any{"name": name, "spec": spec})
+	if version == 1 {
+		if status != http.StatusCreated {
+			t.Fatalf("create enrollment profile: %d", status)
+		}
+	} else {
+		if status != http.StatusAccepted {
+			t.Fatalf("issuer edit must wait for independent approval: %d", status)
+		}
+		check(version-1, previous)
+		reviewer := seedScopedTokenSubject(t, h.store, h.tenant, "issuer-reviewer", "profiles:write", "profiles:read", "issuers:read", "issuers:write")
+		approveServedProfileChange(t, h, reviewer, proposal)
+	}
+	check(version, selected)
 }
 
 func TestServedESTExplicitManagedIssuer(t *testing.T) {
@@ -124,10 +158,7 @@ func TestServedESTExplicitManagedIssuer(t *testing.T) {
 	}
 	// An operator has since activated a platform profile. Revocation still
 	// belongs to the original private CA, even with a different selection.
-	status, _ := secretsReq(t, h, http.MethodPost, "/api/v1/profiles", editor, map[string]any{"name": "tenant-devices", "spec": map[string]any{"allowed_protocols": []string{"est"}, "max_validity": "8h"}})
-	if status != http.StatusCreated {
-		t.Fatalf("change default issuer: %d", status)
-	}
+	changeEnrollmentIssuer(t, h, editor, "tenant-devices", 2, inter.ID, "", map[string]any{"allowed_protocols": []string{"est"}, "max_validity": "8h"})
 	limited := seedScopedToken(t, h.store, h.tenant, "profiles:read", "profiles:write")
 	restore := map[string]any{"expected_active_version": 2, "reason": "Restore the prior private issuer for managed devices"}
 	if code, _ := secretsReq(t, h, http.MethodPost, "/api/v1/profiles/tenant-devices/versions/1/restore", limited, restore); code != http.StatusForbidden {
@@ -315,7 +346,10 @@ func TestServedSCEPAndCMPManagedEnrollment(t *testing.T) {
 			}
 			return renewed
 		}
-		verify(t, renew("managed-cmp-2", http.StatusOK))
+		owner := assignDeviceOwner(t, h, leaf, "ManagedCmp")
+		renewed := renew("managed-cmp-2", http.StatusOK)
+		verify(t, renewed)
+		checkDeviceOwner(t, h, renewed, owner)
 		info, err := certinfo.Inspect(leaf)
 		if err != nil {
 			t.Fatal(err)
@@ -334,20 +368,18 @@ func TestServedESTMTLSManagedIssuer(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{EST: config.ProtocolToggle{Enabled: true, TenantID: servedTestTenant}}, func(d *Deps) { d.DefaultProfile = "managed-mtls" })
 	_, inter := newEnrollmentHierarchy(t, h, "clientAuth")
 	editor := seedScopedToken(t, h.store, h.tenant, "profiles:write", "profiles:read", "issuers:read", "issuers:write")
-	setIssuer := func(id string) {
+	setIssuer := func(version int, previous, id string) {
 		t.Helper()
 		spec := map[string]any{"allowed_protocols": []string{"est"}, "allowed_dns_suffixes": []string{"devices.example.test"}, "max_validity": "8h", "allowed_ekus": []string{"clientAuth"}}
 		if id != "" {
 			spec["managed_ca_id"] = id
 		}
-		status, _ := secretsReq(t, h, http.MethodPost, "/api/v1/profiles", editor, map[string]any{"name": "managed-mtls", "spec": spec})
-		if status != http.StatusCreated {
-			t.Fatalf("activate enrollment profile: %d", status)
-		}
+		changeEnrollmentIssuer(t, h, editor, "managed-mtls", version, previous, id, spec)
 	}
-	setIssuer(inter.ID)
+	setIssuer(1, "", inter.ID)
 	s := startESTMTLSScope(t, h)
 	leaf := s.enroll(t, "est.devices.example.test")
+	owner := assignDeviceOwner(t, h, leaf.der, "ManagedEst")
 	issuer := caCertDER(t, []byte(inter.CertificatePEM))
 	if err := crypto.VerifyLeafSignedByCA(leaf.der, issuer); err != nil {
 		t.Fatalf("initial: %v", err)
@@ -355,14 +387,15 @@ func TestServedESTMTLSManagedIssuer(t *testing.T) {
 	renew := func() {
 		t.Helper()
 		der := estEnroll(t, leaf.client, s.base+"simplereenroll", "", renewalCSR(t, leaf), http.StatusOK)
+		checkDeviceOwner(t, h, der, owner)
 		if err := crypto.VerifyLeafSignedByCA(der, issuer); err != nil || bytes.Equal(leaf.der, der) {
 			t.Fatalf("expected new leaf from original issuer: %v", err)
 		}
 	}
 	renew()
-	setIssuer("")
+	setIssuer(2, inter.ID, "")
 	s.refusedRenewal(t, "profile no longer selects this device issuer", leaf, h.tenant)
-	setIssuer(inter.ID)
+	setIssuer(3, "", inter.ID)
 	renew()
 	if err := h.srv.newProtocolIssuer().RevokeProtocolLeaf(t.Context(), h.tenant, "est", leaf.info.SHA256Fingerprint, leaf.info.SerialNumber, 1, leaf.der); err != nil {
 		t.Fatal(err)
