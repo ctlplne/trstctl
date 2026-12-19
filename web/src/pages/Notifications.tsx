@@ -1638,34 +1638,33 @@ function RoutingPolicyAuthoring({
                 )}
               </Field>
             </div>
+            <p id="notification-channel-help" className="text-sm text-muted-foreground">
+              {t("assistant.records.channelHelp")}
+            </p>
             <div className="grid grid-cols-1 gap-3 @xl:grid-cols-2">
               <TextInput
                 label={t("notifications.routing.defaultChannels")}
                 value={policyForm.defaultChannels}
                 onChange={(value) => onPolicyFormChange({ ...policyForm, defaultChannels: value })}
-                placeholder={t("notifications.routing.channelIDsPlaceholder")}
-                describedBy="notification-routing-readiness"
+                describedBy="notification-channel-help notification-routing-readiness"
               />
               <TextInput
                 label={t("notifications.routing.criticalChannels")}
                 value={policyForm.criticalChannels}
                 onChange={(value) => onPolicyFormChange({ ...policyForm, criticalChannels: value })}
-                placeholder={t("notifications.routing.channelIDsPlaceholder")}
-                describedBy="notification-routing-readiness"
+                describedBy="notification-channel-help notification-routing-readiness"
               />
               <TextInput
                 label={t("notifications.routing.warningChannels")}
                 value={policyForm.warningChannels}
                 onChange={(value) => onPolicyFormChange({ ...policyForm, warningChannels: value })}
-                placeholder={t("notifications.routing.channelIDsPlaceholder")}
-                describedBy="notification-routing-readiness"
+                describedBy="notification-channel-help notification-routing-readiness"
               />
               <TextInput
                 label={t("notifications.routing.lowChannels")}
                 value={policyForm.lowChannels}
                 onChange={(value) => onPolicyFormChange({ ...policyForm, lowChannels: value })}
-                placeholder={t("notifications.routing.channelIDsPlaceholder")}
-                describedBy="notification-routing-readiness"
+                describedBy="notification-channel-help notification-routing-readiness"
               />
             </div>
             <div className="flex flex-wrap items-center gap-2">

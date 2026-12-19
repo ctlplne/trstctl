@@ -440,6 +440,101 @@ describe("assistant console workflow", () => {
     expect(screen.queryByLabelText("Subject")).not.toBeInTheDocument();
   });
 
+  it("follows the exact severity, owner, asset and workspace and clears the previous preview on edits", async () => {
+    const tool = "rest_preview_notification_routing";
+    apiMock.mcpTools.mockResolvedValue({ read_only: true, tools: [tool] });
+    apiMock.callMCPTool.mockResolvedValueOnce({
+      tool,
+      text: "Check the unavailable destination.",
+      findings: [
+        {
+          kind: "notification_routing_preview",
+          finding_id: "preview:one",
+          summary: "Check the unavailable destination.",
+          attributes: {
+            matched: "true",
+            effective_channels: "email, slack",
+            missing_channels: "slack",
+            delivery_ready: "false",
+            scope_kind: "asset",
+            scope_ref: "not-displayed",
+          },
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    renderAssistant();
+    await openProductHelp(user);
+    await user.click(screen.getByRole("button", { name: "Use read-only tools" }));
+    const level = await screen.findByLabelText("Severity");
+    expect(level).toHaveValue("critical");
+    expect(screen.queryByLabelText("Subject")).toBeNull();
+    const invoke = () => screen.getByRole("button", { name: "Invoke" });
+    await user.selectOptions(screen.getByLabelText("Workspace"), "certificate-lifecycle");
+    await user.type(screen.getByLabelText(/Owner route/), "owner/alpha");
+    await user.type(screen.getByLabelText(/Asset route/), "identity/");
+    expect(invoke()).toBeDisabled();
+    await user.type(screen.getByLabelText(/Asset route/), "orders");
+    await user.click(invoke());
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith(tool, {
+      query: { severity: "critical", workspace: "certificate-lifecycle", owner_ref: "owner/alpha", asset_ref: "identity/orders" },
+    });
+    expect(await screen.findByText("Unavailable destinations")).toBeVisible();
+    expect(screen.getByText("email, slack")).toBeVisible();
+    expect(screen.getByText("slack")).toBeVisible();
+    expect(screen.queryByText("not-displayed")).toBeNull();
+    await user.selectOptions(level, "warning");
+    expect(screen.queryByText("Unavailable destinations")).toBeNull();
+  });
+
+  it("reviews a critical-only draft and discards scope input when switching to a different rule level", async () => {
+    const tool = "rest_preview_notification_routing_policy";
+    apiMock.mcpTools.mockResolvedValue({ read_only: true, tools: [tool] });
+    apiMock.callMCPTool.mockResolvedValueOnce({
+      tool,
+      text: "Draft checked.",
+      findings: [
+        {
+          kind: "notification_routing_draft",
+          finding_id: "draft:1",
+          summary: "Draft checked.",
+          attributes: { save_ready: "true", critical_channels: "email", effect_free: "true", fingerprint: "b".repeat(64) },
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    renderAssistant();
+    await openProductHelp(user);
+    await user.click(screen.getByRole("button", { name: "Use read-only tools" }));
+    await user.type(await screen.findByLabelText("Policy name"), "Critical only");
+    const invoke = () => screen.getByRole("button", { name: "Invoke" });
+    expect(invoke()).toBeDisabled();
+    await user.type(screen.getByLabelText("Critical channels"), "email");
+    const level = screen.getByLabelText("Rule level");
+    await user.selectOptions(level, "owner");
+    expect(invoke()).toBeDisabled();
+    await user.type(screen.getByLabelText(/Owner route/), "owner/previous");
+    await user.selectOptions(level, "asset");
+    expect(invoke()).toBeDisabled();
+    await user.type(screen.getByLabelText(/Asset route/), "identity/worker");
+    await user.click(invoke());
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith(tool, {
+      body: {
+        scope_kind: "asset",
+        scope_ref: "identity/worker",
+        name: "Critical only",
+        digest_interval_seconds: 86400,
+        digest_timezone: "UTC",
+        default_channels: [],
+        channels_by_severity: { critical: ["email"] },
+      },
+    });
+    expect(await screen.findByText("Draft ready to save")).toBeVisible();
+    expect(screen.getByText("b".repeat(64))).toBeVisible();
+    await user.type(screen.getByLabelText("Default channels"), "webhook");
+    expect(screen.queryByText("Draft ready to save")).toBeNull();
+  });
+
   it("compares configured destinations with the route for critical alerts without exposing contact or credential fields", async () => {
     const channels = "rest_list_notification_channels",
       channel = "rest_get_notification_channel",

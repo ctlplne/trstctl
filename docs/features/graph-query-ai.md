@@ -300,6 +300,35 @@ delivery state, recorded confirmations and safe failure category. They do not
 mark a notice as read. Contact addresses, retry keys, provider text and private
 messages stay out of these results.
 
+In **Product help → Use read-only tools**, search for **preview alert routing**.
+Choose the severity and workspace. Add the exact owner as `owner/<id>` and the
+asset as `certificate/<id>` for expiry or `identity/<id>` for a failed renewal.
+An asset rule takes precedence over owner, workspace and global rules in that
+order. Leave a field empty only when that selector does not apply. The preview
+shows the matching rule, selected destinations and unavailable channels.
+When no automatic rule or no destination matches, check the server fallback.
+A preview cannot confirm delivery or acknowledgement.
+
+For the same check through MCP, call `rest_preview_notification_routing` with
+a `query` object. The form starts at critical severity. Omitting severity in
+the API or MCP uses informational severity.
+
+```json
+{"query":{"severity":"warning","workspace":"certificate-lifecycle","owner_ref":"owner/payments","asset_ref":"identity/orders"}}
+```
+
+To check a proposed rule, search for **preview a draft**. The separate
+`rest_preview_notification_routing_policy` tool needs `notifications:write`
+and a policy in `body`. It validates the same draft as **Alerts and delivery**
+without saving a rule or sending a test. Compare the SHA-256 fingerprint against
+the hex portion of the API preview's `request_fingerprint`. A critical-only
+rule can omit default channels. Confirm how other severities are handled
+before saving it.
+
+```json
+{"body":{"name":"Expiry reminders","scope_kind":"workspace","scope_ref":"certificate-lifecycle","default_channels":[],"channels_by_severity":{"critical":["email"]}}}
+```
+
 To check where an alert should go, search for **routing rules**. Run
 `rest_list_notification_routing_policies` and compare the channels for that
 severity with the default channels. For each severity the tool follows the

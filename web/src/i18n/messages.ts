@@ -22345,6 +22345,68 @@ export const messages = {
     defaultMessage: "External delivery failed",
     description: "Inbox and personal response evidence in read-only Product help.",
   },
+  "assistant.records.effectiveRoute": {
+    defaultMessage:
+      "Preview alert routing for a severity. Supply the workspace, owner and asset when known. An asset rule wins over the owner, workspace and global rules in that order. A preview sends nothing.",
+    description: "Read-only preview of current or draft alert routing in Product help.",
+  },
+  "assistant.records.draftRoute": {
+    defaultMessage:
+      "Preview a draft routing rule without saving or sending. Requires permission to manage notifications. A manual rule applies only when selected explicitly.",
+    description: "Read-only preview of current or draft alert routing in Product help.",
+  },
+  "assistant.records.chooseWorkspace": {
+    defaultMessage: "Choose a workspace",
+    description: "Read-only preview of current or draft alert routing in Product help.",
+  },
+  "assistant.records.omitWorkspace": {
+    defaultMessage: "No workspace supplied",
+    description: "Read-only preview of current or draft alert routing in Product help.",
+  },
+  "assistant.records.ownerExample": {
+    defaultMessage: "Use owner/ followed by the owner ID.",
+    description: "Read-only preview of current or draft alert routing in Product help.",
+  },
+  "assistant.records.assetExample": {
+    defaultMessage: "Use certificate/ and the certificate ID for expiry, or identity/ and the identity ID for a failed renewal.",
+    description: "Read-only preview of current or draft alert routing in Product help.",
+  },
+  "assistant.records.channelHelp": {
+    defaultMessage:
+      "Enter at least one channel ID. Separate multiple IDs with commas, for example email, slack. Leave a severity blank to use the fallback order.",
+    description: "Read-only preview of current or draft alert routing in Product help.",
+  },
+  "assistant.records.infoChannels": {
+    defaultMessage: "Informational channels",
+    description: "Read-only preview of current or draft alert routing in Product help.",
+  },
+  "assistant.records.intervalSeconds": {
+    defaultMessage: "Digest interval in seconds (3,600 to 604,800)",
+    description: "Read-only preview of current or draft alert routing in Product help.",
+  },
+  "assistant.records.timeZone": { defaultMessage: "Digest time zone", description: "Read-only preview of current or draft alert routing in Product help." },
+  "assistant.records.selectedChannels": {
+    defaultMessage: "Selected destinations",
+    description: "Read-only preview of current or draft alert routing in Product help.",
+  },
+  "assistant.records.missingChannels": {
+    defaultMessage: "Unavailable destinations",
+    description: "Read-only preview of current or draft alert routing in Product help.",
+  },
+  "assistant.records.deliveryReady": {
+    defaultMessage: "All selected destinations configured",
+    description: "Read-only preview of current or draft alert routing in Product help.",
+  },
+  "assistant.records.matched": {
+    defaultMessage: "Automatic rule matched",
+    description: "Read-only preview of current or draft alert routing in Product help.",
+  },
+  "assistant.records.saveReady": { defaultMessage: "Draft ready to save", description: "Read-only preview of current or draft alert routing in Product help." },
+  "assistant.records.effectFree": { defaultMessage: "Preview only", description: "Read-only preview of current or draft alert routing in Product help." },
+  "assistant.records.previewHelp": {
+    defaultMessage: "Check receipts in Alerts and delivery to see what reached a destination. Check Ownership to see who accepted responsibility.",
+    description: "Read-only preview of current or draft alert routing in Product help.",
+  },
   "assistant.records.routeHasOwner": {
     defaultMessage: "Rule owner reference present",
     description: "Whether an owner reference is stored on the notification policy.",

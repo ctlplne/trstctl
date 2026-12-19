@@ -3,6 +3,7 @@
 package api
 
 import (
+	"bytes"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -64,9 +65,21 @@ type mcpInventoryView struct {
 	keys         []string
 	usage        string
 	project      func(json.RawMessage) (mcpserver.Finding, error)
+	draft        bool
+	preview      func(mcpCallRequest, json.RawMessage) (mcpserver.Finding, error)
 }
 
 var mcpInventoryViews = map[string]mcpInventoryView{
+	"rest_preview_notification_routing": {
+		keys:    []string{"severity", "workspace", "asset_ref", "owner_ref"},
+		usage:   "Set query.severity (default informational). Optional query.asset_ref, query.owner_ref and query.workspace select the most specific automatic rule. Check delivery receipts separately.",
+		preview: mcpEffectiveRoute,
+	},
+	"rest_preview_notification_routing_policy": {
+		draft:   true,
+		usage:   "Pass a routing policy in body with name and default_channels or channels_by_severity. Requires notifications:write. Review the normalized plan and unavailable destinations without saving or sending.",
+		preview: mcpRouteDraft,
+	},
 	"rest_list_notification_channels": {
 		page:    true,
 		usage:   "List supported channels with enabled and configured state. No arguments. Custom destinations use a private reference. Configuration does not confirm delivery.",
@@ -176,7 +189,14 @@ var mcpInventoryViews = map[string]mcpInventoryView{
 // An unknown or conflicting filter must never broaden the requested read.
 func (v mcpInventoryView) query(req mcpCallRequest) (map[string]string, error) {
 	bad := func(message string) (map[string]string, error) { return nil, errStatus(http.StatusBadRequest, message) }
-	if len(req.Body) > 0 || req.IdentityID != "" || req.Reason != "" || req.CSRPem != "" || req.AuthorityID != "" || req.TTLSeconds != 0 || req.PreviousSerial != "" {
+	if v.draft {
+		if body := bytes.TrimSpace(req.Body); len(body) == 0 || body[0] != '{' {
+			return bad("provide the routing policy draft in body")
+		}
+	} else if len(req.Body) > 0 {
+		return bad("inventory reads do not accept a body")
+	}
+	if req.IdentityID != "" || req.Reason != "" || req.CSRPem != "" || req.AuthorityID != "" || req.TTLSeconds != 0 || req.PreviousSerial != "" {
 		return bad("inventory reads accept only subject, path_params and query")
 	}
 	for k := range req.PathParams {
@@ -190,6 +210,9 @@ func (v mcpInventoryView) query(req mcpCallRequest) (map[string]string, error) {
 			return bad("unsupported inventory filter")
 		}
 		query[k] = strings.TrimSpace(val)
+		if v.preview != nil && !validMCPRouteSelector(k, query[k]) {
+			return bad("provide severity, a served workspace, owner/<id> or kind/<id> for an asset")
+		}
 	}
 	if _, set := query["limit"]; !set && v.defaultLimit != "" {
 		query["limit"] = v.defaultLimit
@@ -226,7 +249,7 @@ func (v mcpInventoryView) query(req mcpCallRequest) (map[string]string, error) {
 // fields, private notes, certificate material or arbitrary attributes pass through.
 func mcpInventoryResult(tool string, body []byte) (mcpCallResponse, error) {
 	view, ok := mcpInventoryViews[tool]
-	if !ok {
+	if !ok || view.project == nil {
 		return mcpCallResponse{}, fmt.Errorf("unknown inventory read")
 	}
 	var page struct {

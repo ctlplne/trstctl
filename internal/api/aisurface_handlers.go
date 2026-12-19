@@ -665,7 +665,7 @@ func (a *API) mcpCallREST(w http.ResponseWriter, r *http.Request, principal auth
 		return
 	}
 	if inventory {
-		result, err := mcpInventoryResult(tool, rec.body.Bytes())
+		result, err := view.result(tool, req, rec.body.Bytes())
 		if err != nil {
 			a.writeError(w, errStatus(http.StatusServiceUnavailable, "inventory tool result is unavailable; retry"))
 			return

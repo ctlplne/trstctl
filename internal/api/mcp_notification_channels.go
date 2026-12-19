@@ -54,6 +54,11 @@ func mcpNotificationChannel(raw json.RawMessage) (mcpserver.Finding, error) {
 	return mcpInventoryRecord("notification_channel", ref, "notification-channels", "Notification channel "+ref, time.Time{}, attrs), nil
 }
 
+func validMCPRouteID(value string) bool {
+	id, err := guuid.Parse(value)
+	return err == nil && id != guuid.Nil && id.String() == value
+}
+
 // Use the same severity precedence as the delivery worker, including low and informational fallback.
 // The presence of a rule or configured destination is not a delivery receipt.
 func mcpNotificationPolicy(raw json.RawMessage) (mcpserver.Finding, error) {
@@ -62,7 +67,7 @@ func mcpNotificationPolicy(raw json.RawMessage) (mcpserver.Finding, error) {
 	if json.Unmarshal(raw, &p) != nil || p.UpdatedAt.IsZero() || p.DigestInterval <= 0 {
 		return mcpserver.Finding{}, invalid
 	}
-	if id, err := guuid.Parse(p.ID); err != nil || id == guuid.Nil || id.String() != p.ID {
+	if !validMCPRouteID(p.ID) {
 		return mcpserver.Finding{}, invalid
 	}
 	switch p.ScopeKind {
@@ -71,33 +76,49 @@ func mcpNotificationPolicy(raw json.RawMessage) (mcpserver.Finding, error) {
 		return mcpserver.Finding{}, invalid
 	}
 	attrs := map[string]string{"routing_policy_id": p.ID, "scope_kind": p.ScopeKind, "route_owner_set": strconv.FormatBool(strings.TrimSpace(p.OwnerRef) != ""), "route_contact_set": strconv.FormatBool(strings.TrimSpace(p.OwnerEmail) != ""), "digest_interval_seconds": strconv.Itoa(p.DigestInterval), "updated_at": p.UpdatedAt.UTC().Format(time.RFC3339Nano)}
-	add := func(key string, channels []string) bool {
-		refs := make([]string, 0, len(channels))
-		for _, id := range channels {
-			if id == "" || canonicalNotificationChannelID(id) != id {
-				return false
-			}
-			refs = append(refs, mcpNotificationChannelRef(id))
-		}
-		if len(refs) > 0 {
-			attrs[key+"_channels"] = strings.Join(refs, ", ")
-		}
-		return true
-	}
-	if !add("default", p.DefaultChannels) || len(p.DefaultChannels)+len(p.ChannelsBySeverity) == 0 {
+	if !mcpRouteMatrix(attrs, p.DefaultChannels, p.ChannelsBySeverity) {
 		return mcpserver.Finding{}, invalid
 	}
-	for severity, channels := range p.ChannelsBySeverity {
-		normalized, err := normalizeNotificationSeverity(severity)
-		if err != nil || normalized != severity || len(channels) == 0 || !add(severity, channels) {
-			return mcpserver.Finding{}, invalid
+	return mcpInventoryRecord("notification_routing_policy", p.ID, "notification-routing-policies", "Routing policy "+p.ID, p.UpdatedAt, attrs), nil
+}
+
+// Return only identifiers safe to display. Keep the unmasked values for
+// comparing the worker's selection with the server response.
+func mcpRouteChannels(channels []string) (string, bool) {
+	refs := make([]string, 0, len(channels))
+	seen := make(map[string]bool, len(channels))
+	for _, id := range channels {
+		if id == "" || canonicalNotificationChannelID(id) != id || seen[id] {
+			return "", false
+		}
+		refs = append(refs, mcpNotificationChannelRef(id))
+		seen[id] = true
+	}
+	return strings.Join(refs, ", "), true
+}
+
+func mcpRouteMatrix(attrs map[string]string, defaults []string, bySeverity map[string][]string) bool {
+	add := func(key string, channels []string) bool {
+		refs, ok := mcpRouteChannels(channels)
+		if ok && refs != "" {
+			attrs[key+"_channels"] = refs
+		}
+		return ok
+	}
+	if len(defaults)+len(bySeverity) == 0 || !add("default", defaults) {
+		return false
+	}
+	for severity, channels := range bySeverity {
+		canonical, err := normalizeNotificationSeverity(severity)
+		if err != nil || canonical != severity || len(channels) == 0 || !add(severity, channels) {
+			return false
 		}
 	}
-	route := notify.RoutingPolicy{ChannelsBySeverity: p.ChannelsBySeverity, DefaultChannels: p.DefaultChannels}
+	route := notify.RoutingPolicy{ChannelsBySeverity: bySeverity, DefaultChannels: defaults}
 	for _, level := range []string{notify.AlertSeverityLow, notify.AlertSeverityInformational, notify.AlertSeverityWarning, notify.AlertSeverityCritical} {
 		if !add(level, route.EffectiveAlertChannels(level)) {
-			return mcpserver.Finding{}, invalid
+			return false
 		}
 	}
-	return mcpInventoryRecord("notification_routing_policy", p.ID, "notification-routing-policies", "Routing policy "+p.ID, p.UpdatedAt, attrs), nil
+	return true
 }

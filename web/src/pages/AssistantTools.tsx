@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { RoutePreviewFields, initialRoutePreview, routePreviewArgs } from "./notifications/RoutePreviewFields";
 import { Wrench } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useAuth } from "@/auth/AuthProvider";
@@ -19,6 +20,8 @@ type Mode =
   | "noArgs"
   | "channel"
   | "route"
+  | "routePreview"
+  | "routeDraft"
   | "exceptions"
   | "owners"
   | "owner"
@@ -32,6 +35,8 @@ type Mode =
   | "result"
   | "subject";
 const tools = new Map<string, { mode: Mode; help: MessageKey }>([
+  ["rest_preview_notification_routing", { mode: "routePreview", help: "assistant.records.effectiveRoute" }],
+  ["rest_preview_notification_routing_policy", { mode: "routeDraft", help: "assistant.records.draftRoute" }],
   ["rest_list_notification_channels", { mode: "noArgs", help: "assistant.records.channels" }],
   ["rest_get_notification_channel", { mode: "channel", help: "assistant.records.channel" }],
   ["rest_list_notification_routing_policies", { mode: "noArgs", help: "assistant.records.rules" }],
@@ -101,6 +106,12 @@ const labels = {
   channel_source: "channelSource",
   endpoint_configured: "endpointSet",
   server_fallback_configured: "hasFallback",
+  effective_channels: "selectedChannels",
+  missing_channels: "missingChannels",
+  delivery_ready: "deliveryReady",
+  matched: "matched",
+  save_ready: "saveReady",
+  effect_free: "effectFree",
   routing_policy_id: "routeID",
   route_owner_set: "routeHasOwner",
   route_contact_set: "routeHasContact",
@@ -245,6 +256,9 @@ function Evidence({ finding, answer }: { finding: MCPFinding; answer: string }) 
           );
         })}
       </dl>
+      {(finding.kind === "notification_routing_preview" || finding.kind === "notification_routing_draft") && (
+        <p className="mt-3 text-body">{t("assistant.records.previewHelp")}</p>
+      )}
       {finding.kind === "notification_routing_policy" && <p className="mt-3 text-body">{t("assistant.records.routeHint")}</p>}
       {finding.kind === "notification" && attrs.delivery_status === "dead" && <p className="mt-3 text-body">{t("assistant.records.noticeTip")}</p>}
     </li>
@@ -348,6 +362,9 @@ function ToolRead({ tool, runnable, recheck }: { tool: string; runnable: boolean
   const [subject, setSubject] = useState("");
   const [filter, setFilter] = useState("");
   const [requestKey, setRequestKey] = useState("");
+  const [routeFields, setRouteFields] = useState(initialRoutePreview);
+  const preview = mode === "routePreview" || mode === "routeDraft";
+  const routeArgs = preview ? routePreviewArgs(mode === "routeDraft", routeFields) : null;
   const [response, setResponse] = useState<MCPToolResult | null>(null);
   const [pages, setPages] = useState([""]);
   const [error, setError] = useState("");
@@ -355,11 +372,12 @@ function ToolRead({ tool, runnable, recheck }: { tool: string; runnable: boolean
   const busy = useRef(false);
   const paged = mode === "inbox" || mode === "exceptions" || mode === "owners" || mode === "certificates" || mode === "identities";
   const required = mode === "exceptions" || !(paged || mode === "subject" || mode === "requests" || mode === "noArgs");
-  const valid =
-    (!required || !!subject.trim()) &&
-    (mode !== "notice" || /^[1-9][0-9]{0,18}$/.test(subject.trim())) &&
-    (mode !== "result" || !!requestKey.trim()) &&
-    (mode !== "fingerprint" || /^[a-fA-F0-9]{64}$/.test(subject.replace(/[:\s]/g, "")));
+  const valid = preview
+    ? routeArgs !== null
+    : (!required || !!subject.trim()) &&
+      (mode !== "notice" || /^[1-9][0-9]{0,18}$/.test(subject.trim())) &&
+      (mode !== "result" || !!requestKey.trim()) &&
+      (mode !== "fingerprint" || /^[a-fA-F0-9]{64}$/.test(subject.replace(/[:\s]/g, "")));
   const inputLabels = {
     route: "routeID",
     channel: "channelID",
@@ -386,7 +404,7 @@ function ToolRead({ tool, runnable, recheck }: { tool: string; runnable: boolean
     setLoading(true);
     setError("");
     try {
-      const result = await api.callMCPTool(tool, readArguments(mode, subject, filter, requestKey, next[next.length - 1]));
+      const result = await api.callMCPTool(tool, routeArgs ?? readArguments(mode, subject, filter, requestKey, next[next.length - 1]));
       if (result.tool !== tool) {
         setResponse(null);
         setError(t("assistant.records.mismatch"));
@@ -422,27 +440,42 @@ function ToolRead({ tool, runnable, recheck }: { tool: string; runnable: boolean
         className="space-y-3"
       >
         <div className="grid min-w-0 items-start gap-3 sm:grid-cols-2">
-          {mode !== "inbox" && mode !== "requests" && mode !== "owners" && mode !== "noArgs" && (
-            <Field
-              label={t(`assistant.records.${inputLabels[mode]}`)}
-              className="min-w-0"
-              description={mode === "fingerprint" ? t("assistant.records.fingerprintHint") : undefined}
-            >
-              {(control) => (
-                <Input
-                  {...control}
-                  required={required}
-                  placeholder={required ? undefined : t("source.optional.59be71333c")}
-                  disabled={loading}
-                  autoComplete="off"
-                  value={subject}
-                  onChange={(event) => {
-                    setSubject(event.target.value);
-                    clear();
-                  }}
-                />
-              )}
-            </Field>
+          {mode === "routePreview" || mode === "routeDraft" ? (
+            <RoutePreviewFields
+              draft={mode === "routeDraft"}
+              fields={routeFields}
+              onChange={(fields) => {
+                setRouteFields(fields);
+                clear();
+              }}
+              loading={loading}
+            />
+          ) : (
+            mode !== "inbox" &&
+            mode !== "requests" &&
+            mode !== "owners" &&
+            mode !== "noArgs" && (
+              <Field
+                label={t(`assistant.records.${inputLabels[mode]}`)}
+                className="min-w-0"
+                description={mode === "fingerprint" ? t("assistant.records.fingerprintHint") : undefined}
+              >
+                {(control) => (
+                  <Input
+                    {...control}
+                    required={required}
+                    placeholder={required ? undefined : t("source.optional.59be71333c")}
+                    disabled={loading}
+                    autoComplete="off"
+                    value={subject}
+                    onChange={(event) => {
+                      setSubject(event.target.value);
+                      clear();
+                    }}
+                  />
+                )}
+              </Field>
+            )
           )}
           {mode === "result" && (
             <Field label={t("assistant.records.requestKey")} description={t("assistant.records.requestHint")} className="min-w-0">
