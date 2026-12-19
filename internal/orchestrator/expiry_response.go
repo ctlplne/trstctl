@@ -70,7 +70,7 @@ func (o *Orchestrator) EscalateExpiryResponsesWithRoles(ctx context.Context, ten
 			errs = append(errs, err)
 		}
 	}
-	transfers, err := o.store.AcceptedExpiryTransfers(ctx, tenant, now)
+	transfers, err := o.store.PendingExpiryTransfers(ctx, tenant, now)
 	if err != nil {
 		errs = append(errs, err)
 	}
@@ -159,7 +159,11 @@ func (o *Orchestrator) decideExpiry(ctx context.Context, tenant string, id int64
 		} else if row.OutboxStatus == "processing" {
 			return nil
 		} else if row.ExpiryDue == nil {
-			if row.Decision != "accepted" || row.NextNoticeID != nil || row.OutboxStatus != "delivered" {
+			if row.AwaitingTransfer {
+				if !row.ExpiryTransferred {
+					return nil
+				}
+			} else if row.Decision != "accepted" || row.NextNoticeID != nil || row.OutboxStatus != "delivered" {
 				return nil
 			}
 		} else if row.ExpiryDue.After(now) && !row.ExpiryTransferred {
@@ -171,11 +175,19 @@ func (o *Orchestrator) decideExpiry(ctx context.Context, tenant string, id int64
 			}
 			return ErrExpiryState
 		}
+		// A crash after projection can leave the original timer armed.
+		// Recover its original decision before attempting a new transfer.
+		resumeTransfer := automatic && row.AwaitingTransfer && row.ExpiryDue == nil
 		afterAccept := row.Decision == "accepted" && (handoff || automatic)
 		if !automatic && row.ExpiryDue == nil && !afterAccept {
 			return ErrExpiryState
 		}
 		eventID := uuid.NewSHA1(uuid.NameSpaceOID, []byte(fmt.Sprintf("expiry-response/v1\x00%s\x00%s\x00%t", tenant, row.IdempotencyKey, afterAccept))).String()
+		if resumeTransfer {
+			// The decision retiring the original link is immutable. A different
+			// event links its eventual replacement once, including on append retry.
+			eventID = uuid.NewSHA1(uuid.NameSpaceOID, []byte("expiry-transfer-ready/v1\x00"+tenant+"\x00"+row.IdempotencyKey)).String()
+		}
 		ev, found, err := o.log.EventByID(ctx, eventID)
 		if err != nil {
 			return err
@@ -197,7 +209,8 @@ func (o *Orchestrator) decideExpiry(ctx context.Context, tenant string, id int64
 				return err
 			}
 			next := plan.Next
-			if automatic && afterAccept && (!plan.Valid || (plan.ReplacementOwner != "" && (next == nil || !next.Request.DueAt.After(now))) || (plan.ReplacementOwner == "" && !lostAccess)) {
+			waitingForOwner := plan.ReplacementOwner != "" && (next == nil || !next.Request.DueAt.After(now))
+			if automatic && (afterAccept || resumeTransfer) && (!plan.Valid || waitingForOwner || (plan.ReplacementOwner == "" && !lostAccess)) {
 				// Keep the original record until the new owner has a usable
 				// contact. No event or delivery is warranted on a failed check.
 				return o.store.DeferAcceptedExpiryTransferTx(ctx, tx, tenant, id, now)

@@ -12,6 +12,7 @@ import (
 
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/notify"
+	"trstctl.com/trstctl/internal/outboxgc"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -201,6 +202,67 @@ func TestServedExpiryTransferAfterAcceptance(t *testing.T) {
 		decisions[1].State != "changed" || decisions[1].ActorRef != "" || decisions[1].NoticeKey != first.IdempotencyKey || decisions[1].NextKey != fresh.IdempotencyKey ||
 		decisions[2].State != "accepted" || decisions[2].NoticeKey != fresh.IdempotencyKey || decisions[2].ActorRef != fresh.ResponderRef {
 		t.Fatal("missing or misattributed acceptance and transfer history")
+	}
+}
+
+// A transfer can occur before anyone clicks Accept. If the new owner is
+// still waiting for attestation, the original deadline must not drop the case.
+func TestServedExpiryPendingTransferWaitsForAttestation(t *testing.T) {
+	f := setupWritableResponder(t)
+	f.run(t)
+	f.checkMail(t, 1, 1, 0)
+	first := f.notice(t, "expiry-person:"+f.cert.ID)
+	replacement := servedCreateID(t, f.h, f.admin, "pending-owner", "/api/v1/owners", map[string]any{
+		"kind": "user", "name": "Incoming", "email": responseBackup, "application_id": "orders", "service": "orders", "environment": "drill", "business_unit": "commerce",
+	})
+	f.reassign(t, replacement)
+	f.run(t)
+	f.respond(t, first, "alex", "accept", "past-respondent", http.StatusForbidden)
+	f.respond(t, first, "robin", "accept", "incoming-old-link", http.StatusForbidden)
+	f.checkResponse(t, first, "changed", "")
+	f.advance(t, first.ExpiryDue.Add(time.Second))
+	if len(f.relay.envelopes) != 0 {
+		t.Fatal("unverified replacement or previous backup was contacted")
+	}
+	prior := f.notice(t, first.IdempotencyKey)
+	if prior.Decision != "changed" || prior.NextNoticeID != nil || prior.ExpiryDue != nil {
+		t.Fatal("retired link must stay closed while the replacement is unverified")
+	}
+	if _, err := outboxgc.New(f.h.store, time.Nanosecond).Sweep(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if f.notice(t, first.IdempotencyKey).ID != first.ID {
+		t.Fatal("collection lost the pending transfer")
+	}
+	f.restart(t)
+	if code, _ := secretsReqKey(t, f.h, http.MethodPost, "/api/v1/owners/"+replacement+"/attest", f.admin, "verify-incoming", map[string]any{}); code != http.StatusOK {
+		t.Fatalf("attest replacement: %d", code)
+	}
+	start := make(chan struct{})
+	done := make(chan error, 2)
+	for range 2 {
+		go func() { <-start; _, err := f.h.srv.runLifecycleAlertsOnce(t.Context()); done <- err }()
+	}
+	close(start)
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.run(t)
+	if n := len(f.relay.envelopes); n != 1 {
+		t.Fatalf("pending transfer after attestation sent %d messages, want one request for the incoming owner", n)
+	}
+	fresh := f.transferReceipt(t, first, replacement, responseBackup)
+	f.respond(t, fresh, "alex", "accept", "former-responder", http.StatusForbidden)
+	f.respond(t, fresh, "robin", "accept", "new-responder", http.StatusOK)
+	if err := f.h.srv.proj.Rebuild(t.Context(), f.h.log); err != nil {
+		t.Fatal(err)
+	}
+	f.run(t)
+	f.checkResponse(t, fresh, "accepted", "robin")
+	if len(f.relay.envelopes) != 0 {
+		t.Fatal("replay duplicated the new request")
 	}
 }
 

@@ -1482,6 +1482,14 @@ similar names. **Review alert contacts** opens that exact record in a
 new tab. A blank or unmatched ID cannot establish who can respond.
 Check the assigned owner again after importing.
 
+If ownership changes while an expiry request is waiting for a reply, the
+old link stops working. Check the new owner's attestation and alert
+contacts. While the certificate is active and unexpired, the scheduler
+rechecks the assignment even after the old reply deadline. Once a
+contact qualifies, look for a new request with its own deadline. A
+changed assignment alone does not prove that anyone received or
+accepted that request.
+
 If the alert appears in **Alerts and delivery** with read-only access,
 contact the on-call backup now and ask an administrator to review the
 notification permissions. Reading a notice leaves the deadline running.

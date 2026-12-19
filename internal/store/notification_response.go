@@ -186,32 +186,33 @@ func (s *Store) RecoveryDeliveryTx(ctx context.Context, tx pgx.Tx, tenant, key, 
 	return current, err
 }
 
-// A person's acceptance stops that person's timer. A later transfer of
-// the same active certificate starts a separate decision for the new owner.
-// A changed directory member or role warrants a fresh access check.
-// Join the projected decision to its exact original receipt so already
-// accepted notices work across an upgrade without manufacturing history.
-const acceptedTransferFrom = ` FROM notification_responses d
+// A transfer can retire a pending notice before its replacement is
+// eligible. A changed decision with no successor keeps that obligation
+// open, even across an upgrade. Only actual assignment changes can
+// revive it. Directory access changes matter for accepted decisions only.
+const expiryTransferFrom = ` FROM notification_responses d
  JOIN outbox o ON o.tenant_id=d.tenant_id AND o.idempotency_key=d.notice_key
  JOIN certificates c ON c.tenant_id=d.tenant_id AND c.id=d.certificate_id
  LEFT JOIN tenant_members m ON m.tenant_id=d.tenant_id AND m.subject_ref=d.actor_ref`
-const acceptedTransferFilter = `d.state='accepted' AND d.next_key='' AND o.expiry_due_at IS NULL
- AND o.status='delivered' AND o.expiry_responder_ref=d.actor_ref
+const expiryTransferFilter = `d.next_key='' AND o.expiry_due_at IS NULL
+ AND ((d.state='accepted' AND o.status='delivered' AND o.expiry_responder_ref=d.actor_ref)
+      OR (d.state='changed' AND o.status<>'processing'))
  AND (o.expiry_certificate_id=c.id OR (o.expiry_certificate_id IS NULL AND split_part(o.idempotency_key,':',2)=c.id::text))
  AND ((c.status='active' AND c.not_after>$1) OR
       (c.status='superseded' AND c.not_after IS NOT NULL AND
         (d.recovery->>'state'='reopened' OR o.idempotency_key LIKE '` + ExpiryRecoveryRequestPrefix + `%')))
  AND c.issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
- AND o.destination='notification.expiry_owner' AND (` + expiryAssignmentChangedSQL + ` OR ` + acceptedResponderChanged + `)`
+ AND o.destination='notification.expiry_owner' AND (` + expiryAssignmentChangedSQL + `
+ OR (d.state='accepted' AND ` + acceptedResponderChanged + `))`
 
 // Keep this batch separate from expiring deadlines. An assignment with
 // no attested contact can wait for a correction without blocking other
 // transfers, earlier alerts or the ordinary deadline queue.
-func (s *Store) AcceptedExpiryTransfers(ctx context.Context, tenant string, now time.Time) ([]int64, error) {
+func (s *Store) PendingExpiryTransfers(ctx context.Context, tenant string, now time.Time) ([]int64, error) {
 	var ids []int64
 	err := s.WithTenant(ctx, tenant, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT o.id`+acceptedTransferFrom+`
- WHERE d.tenant_id=$2 AND `+acceptedTransferFilter+`
+		rows, err := tx.Query(ctx, `SELECT o.id`+expiryTransferFrom+`
+ WHERE d.tenant_id=$2 AND `+expiryTransferFilter+`
  ORDER BY o.expiry_contact_checked_at NULLS FIRST,o.id LIMIT 100`, now, tenant)
 		if err != nil {
 			return err
@@ -223,8 +224,8 @@ func (s *Store) AcceptedExpiryTransfers(ctx context.Context, tenant string, now 
 	return ids, err
 }
 
-// This operational cursor only orders retries. It never changes an
-// acceptance, recipient or delivery receipt.
+// This operational cursor only orders retries. It never changes a
+// decision, recipient or delivery receipt.
 func (s *Store) DeferAcceptedExpiryTransferTx(ctx context.Context, tx pgx.Tx, tenant string, id int64, now time.Time) error {
 	_, err := tx.Exec(ctx, `UPDATE outbox SET expiry_contact_checked_at=$3
  WHERE tenant_id=$1 AND id=$2 AND destination='notification.expiry_owner' AND expiry_due_at IS NULL`, tenant, id, now)

@@ -128,7 +128,7 @@ func (s *Store) TenantsWithAlertableCertificates(ctx context.Context, now, befor
             UNION
             SELECT d.tenant_id::text`+resolvedExpiryFrom+`
             UNION
-            SELECT d.tenant_id::text`+acceptedTransferFrom+` WHERE `+acceptedTransferFilter+`
+            SELECT d.tenant_id::text`+expiryTransferFrom+` WHERE `+expiryTransferFilter+`
             UNION
             SELECT o.tenant_id::text`+pendingExpiryContactSQL+`
           ORDER BY 1`, now, before)
