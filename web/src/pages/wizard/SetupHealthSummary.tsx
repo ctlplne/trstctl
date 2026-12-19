@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
+import { RenewalPolicy } from "@/pages/connectors/DestinationFields";
 import { useAuth } from "@/auth/AuthProvider";
 import { Button } from "@/components/ui/button";
 import { useTranslation } from "@/i18n/I18nProvider";
@@ -58,6 +59,7 @@ export function SetupHealthSummary() {
           </div>
         ))}
       </dl>
+      <RenewalPolicy setup />
       {sources.map(
         ({ error }, index) =>
           error && (

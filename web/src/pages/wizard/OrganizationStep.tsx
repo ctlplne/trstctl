@@ -7,6 +7,7 @@ import { useApiQuery, useQueryClient } from "@/lib/query";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { singleOperatorQueryKey } from "@/components/SingleOperatorApproval";
 import { SecretChangePolicy } from "@/components/SecretChangePolicy";
+import { RenewalPolicy } from "@/pages/connectors/DestinationFields";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -112,6 +113,7 @@ export function OrganizationStep({ checklist, readError, canConfigure, preview, 
         </p>
         <SecretChangePolicy required={policy.secret_change_approval_required} />
       </div>
+      <RenewalPolicy setup />
       {canConfigure ? (
         <Button type="submit" className="justify-self-start" disabled={busy || !name.trim()}>
           {t("wizard.organization.save")}

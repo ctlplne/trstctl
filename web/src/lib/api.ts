@@ -2724,7 +2724,7 @@ export interface Api {
   replaceCloudAccessKey(id: string, input: CloudKeyReplaceRequest): Promise<CloudKeyActionResult>;
   connectorCatalog(options?: { limit?: number; cursor?: string }): Promise<ConnectorCatalog>;
   connectorTargets(init?: Pick<RequestInit, "headers" | "signal">): Promise<DeploymentTargetList>;
-  createConnectorTarget(input: DeploymentTargetRequest): Promise<DeploymentTarget>;
+  createConnectorTarget(input: DeploymentTargetRequest, idempotencyKey?: string): Promise<DeploymentTarget>;
   previewEndpointBinding(input: EndpointBindingPlanRequest): Promise<EndpointBindingPreview>;
   createEndpointBinding(input: EndpointBindingRequest, idempotencyKey?: string): Promise<EndpointBinding>;
   bindIdentityConnectorTarget(id: string, input: IdentityConnectorTargetRequest): Promise<Identity>;
@@ -3872,7 +3872,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   replaceCloudAccessKey: (id, input) => mutate<CloudKeyActionResult>("POST", `/api/v1/discovery/findings/${encodeURIComponent(id)}/cloud-key/replace`, input),
   connectorCatalog: (options) => req<ConnectorCatalog>("/api/v1/connectors/catalog" + pageQueryString(options)),
   connectorTargets: (init) => req<DeploymentTargetList>("/api/v1/connectors/targets", init),
-  createConnectorTarget: (input) => mutate<DeploymentTarget>("POST", "/api/v1/connectors/targets", input),
+  createConnectorTarget: (input, key) => mutate<DeploymentTarget>("POST", "/api/v1/connectors/targets", input, key),
   previewEndpointBinding: (input) => postRead<EndpointBindingPreview>("/api/v1/lifecycle/endpoint-bindings/preview", input),
   createEndpointBinding: (input, key) => mutate<EndpointBinding>("POST", "/api/v1/lifecycle/endpoint-bindings", input, key),
   bindIdentityConnectorTarget: (id, input) => mutate<Identity>("POST", `/api/v1/identities/${encodeURIComponent(id)}/connector-target`, input),

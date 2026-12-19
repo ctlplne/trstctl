@@ -23,6 +23,13 @@ const { apiMock } = vi.hoisted(() => ({
     attestOwner: vi.fn(),
     transitionIdentity: vi.fn(),
     connectorCatalog: vi.fn(),
+    controlPlaneKeygen: vi.fn(),
+    agentPage: vi.fn(),
+    owners: vi.fn(),
+    caAuthorities: vi.fn(),
+    profiles: vi.fn(),
+    previewEndpointBinding: vi.fn(),
+    createEndpointBinding: vi.fn(),
     createConnectorTarget: vi.fn(),
     deployConnectorTarget: vi.fn(),
     externalCAs: vi.fn(),
@@ -69,24 +76,55 @@ describe("first-run served capability journey", () => {
       status: "issued",
     });
     apiMock.connectorCatalog.mockResolvedValue({
-      items: [{ kind: "nginx", name: "NGINX", delivery_mode: "native", rollback: "verified" }],
+      items: [
+        { kind: "file/process", name: "nginx", target_vantage: "host_agent" },
+        { kind: "cloud", name: "azure-keyvault" },
+        { kind: "cloud", name: "gcp-certificate-manager" },
+        { kind: "appliance", name: "f5", appliance_key_generation: true },
+      ],
     });
-    apiMock.createConnectorTarget.mockResolvedValue({
+    apiMock.controlPlaneKeygen.mockResolvedValue({ decided: true, enabled: false });
+    apiMock.agentPage.mockResolvedValue({ agents: [{ id: "host-1", name: "Edge", status: "online", roles: ["host"] }] });
+    apiMock.owners.mockResolvedValue([{ id: "owner-1", name: "Payments", ownership_complete: true, ownership_current: true }]);
+    apiMock.caAuthorities.mockResolvedValue({ items: [] });
+    apiMock.profiles.mockResolvedValue([]);
+    const target = {
       id: "target-1",
       tenant_id: "tenant-1",
       name: "first-nginx",
       connector: "nginx",
-      config: { base_url: "https://nginx.example" },
-      created_at: "2026-07-12T00:00:00Z",
-    });
-    apiMock.deployConnectorTarget.mockResolvedValue({
-      id: "identity-1",
-      name: "payments",
+      enabled: true,
+      config: { verify_server_name: "service.example.com", required_agent_id: "host-1" },
+    };
+    const issuer = { source: "external", id: "step-ca", name: "Step CA", type: "step", availability: "available" };
+    const intents = ["ca.issue", "connector.deploy"];
+    apiMock.createConnectorTarget.mockResolvedValue(target);
+    apiMock.previewEndpointBinding.mockResolvedValue({
+      capability: "F7",
+      ready: true,
+      effect_free: true,
+      request_fingerprint: "sha256:plan",
       owner_id: "owner-1",
-      kind: "x509_certificate",
-      status: "issued",
+      identity_name: "service.example.com",
+      issuer,
+      target,
+      custody: { key_origin: "host_agent", private_key_enters_control_plane: false, detail: "The host creates its key." },
+      changes: ["Enroll one certificate."],
+      queued_lifecycle_intents: intents,
+      recovery_steps: [],
+      verification_steps: [],
+      preview_writes: [],
+      preview_external_effects: [],
     });
-    apiMock.externalCAs.mockResolvedValue([{ id: "step-ca", name: "Step CA", type: "step", status: "ready" }]);
+    apiMock.createEndpointBinding.mockResolvedValue({
+      identity: { id: "new-identity", name: "service.example.com", owner_id: "owner-1", kind: "x509_certificate", status: "issued" },
+      target,
+      issuer,
+      preview_fingerprint: "sha256:plan",
+      queued_lifecycle_intents: intents,
+      renewal_intent: "ca.renew",
+    });
+    apiMock.externalCAs.mockResolvedValue([{ id: "step-ca", name: "Step CA", type: "step", status: "available" }]);
     apiMock.issueExternalCA.mockResolvedValue({
       certificate_pem: "-----BEGIN CERTIFICATE-----\nleaf\n-----END CERTIFICATE-----",
       issuer: "Step CA",
@@ -112,7 +150,9 @@ describe("first-run served capability journey", () => {
     apiMock.agents.mockResolvedValue([{ id: "agent-1", name: "edge-01", status: "online", first_heartbeat_at: "2026-12-02T00:00:10Z" }]);
   });
 
-  it("issues, deploys, exercises an upstream CA and lease backend, then enrolls", async () => {
+  it("issues, authorizes a new deployment, exercises an upstream CA and lease backend, then enrolls", async () => {
+    // Operators paste complete PEM requests. Preserve all newlines and assert the
+    // exact transmitted values instead of dispatching a render per character.
     const user = userEvent.setup();
     render(
       <MemoryRouter>
@@ -122,6 +162,10 @@ describe("first-run served capability journey", () => {
       </MemoryRouter>,
     );
 
+    expect(await screen.findByText("Plan for automatic renewal")).toBeInTheDocument();
+    expect(screen.getByText(/FortiGate, BIG-IP pairs/)).toBeInTheDocument();
+    expect(await screen.findByText(/renewal is blocked/i)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Review key generation" })).toHaveAttribute("href", "/admin/system#keygen-heading");
     await user.click(screen.getByRole("button", { name: "Skip for now" }));
     await user.click(screen.getByRole("button", { name: /check signing health/i }));
     await screen.findByText(/separate signer health check passed/i);
@@ -136,7 +180,8 @@ describe("first-run served capability journey", () => {
     await user.type(screen.getByLabelText("Environment"), "production");
     await user.type(screen.getByLabelText("Alert contact"), "web-team@example.test");
     await user.click(screen.getByLabelText("I confirm this application owns the certificate"));
-    await user.type(screen.getByLabelText("Public certificate request (CSR)"), wizardFixtureCSR);
+    await user.click(screen.getByLabelText("Public certificate request (CSR)"));
+    await user.paste(wizardFixtureCSR);
     await user.click(screen.getByRole("button", { name: /^issue certificate$/i }));
     await waitFor(() => expect(apiMock.transitionIdentity).toHaveBeenCalledWith(expect.objectContaining({ to: "issued", subject_csr_pem: wizardFixtureCSR })));
     await screen.findByRole("button", { name: "Download leaf certificate" });
@@ -147,23 +192,64 @@ describe("first-run served capability journey", () => {
     await waitFor(() => expect(apiMock.connectorCatalog).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(apiMock.externalCAs).toHaveBeenCalledTimes(1));
 
-    expect(screen.getByLabelText(/connector target config/i)).toHaveValue('{"base_url":"https://nginx.example"}');
-    await user.click(screen.getByRole("button", { name: /deploy through connector/i }));
+    const selector = screen.getByRole("combobox", { name: /^connector$/i });
+    const config = () => JSON.parse((screen.getByLabelText(/connector target config/i) as HTMLTextAreaElement).value);
+    expect(selector).toHaveValue("nginx");
+    await user.selectOptions(selector, "azure-keyvault");
+    expect(config().endpoint).toBe("https://vault.vault.azure.net");
+    expect(await screen.findByText(/renewal is blocked/i)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Review key generation" })).toHaveAttribute("href", "/admin/system#keygen-heading");
+    await user.selectOptions(selector, "gcp-certificate-manager");
+    expect(config().project).toBeTruthy();
+    expect(config().endpoint).not.toContain("vault.azure.net");
+    await user.selectOptions(selector, "nginx");
+    expect(screen.queryByText(/renewal is blocked/i)).not.toBeInTheDocument();
+    const hostConfig = {
+      executor: "agent",
+      required_agent_role: "host",
+      cert_path: "/etc/nginx/tls/server.crt",
+      key_path: "/etc/nginx/tls/server.key",
+      verify_address: "service.example.com:443",
+      verify_server_name: "service.example.com",
+    };
+    expect(config()).toEqual(hostConfig);
+    await user.selectOptions(screen.getByRole("combobox", { name: "Host agent" }), "host-1");
+    expect(apiMock.createConnectorTarget).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Save destination for review" }));
     await waitFor(() =>
-      expect(apiMock.createConnectorTarget).toHaveBeenCalledWith({
-        name: "first-nginx",
-        connector: "nginx",
-        config: { base_url: "https://nginx.example" },
-      }),
+      expect(apiMock.createConnectorTarget).toHaveBeenCalledWith(
+        {
+          name: "first-nginx",
+          connector: "nginx",
+          config: { ...hostConfig, required_agent_id: "host-1" },
+        },
+        expect.any(String),
+      ),
     );
-    await waitFor(() =>
-      expect(apiMock.deployConnectorTarget).toHaveBeenCalledWith("target-1", {
-        identity_id: "identity-1",
-        reason: "first-run connector verification",
-      }),
-    );
+    expect(apiMock.deployConnectorTarget).not.toHaveBeenCalled();
+    await user.selectOptions(await screen.findByLabelText("Destination"), "target-1");
+    await waitFor(() => expect(screen.getByLabelText("Owner")).toHaveValue("owner-1"));
+    await user.click(screen.getByLabelText("Enrollment reason"));
+    await user.paste("first-run connector verification");
+    await user.click(screen.getByRole("button", { name: "Choose CA" }));
+    await user.selectOptions(await screen.findByLabelText("Issuing CA"), "external:step-ca");
+    await user.click(screen.getByRole("button", { name: "Build safe preview" }));
+    const authorize = await screen.findByRole("button", { name: "Authorize issuance and deployment" });
+    const request = {
+      target_id: "target-1",
+      owner_id: "owner-1",
+      identity_name: "service.example.com",
+      issuer: { source: "external", id: "step-ca" },
+      reason: "first-run connector verification",
+    };
+    expect(apiMock.previewEndpointBinding).toHaveBeenCalledWith(request);
+    expect(apiMock.createEndpointBinding).not.toHaveBeenCalled();
+    await user.click(authorize);
+    await waitFor(() => expect(apiMock.createEndpointBinding).toHaveBeenCalledWith({ ...request, preview_fingerprint: "sha256:plan" }, expect.any(String)));
+    expect(await screen.findByText(/delivery is still unverified/i)).toBeInTheDocument();
 
-    await user.type(screen.getByLabelText(/external ca csr/i), "-----BEGIN CERTIFICATE REQUEST-----\nrequest\n-----END CERTIFICATE REQUEST-----");
+    await user.click(screen.getByLabelText(/external ca csr/i));
+    await user.paste("-----BEGIN CERTIFICATE REQUEST-----\nrequest\n-----END CERTIFICATE REQUEST-----");
     await user.type(screen.getByLabelText(/external ca dns names/i), "payments.example.com");
     await user.click(screen.getByRole("button", { name: /issue through external ca/i }));
     await waitFor(() =>
@@ -186,7 +272,9 @@ describe("first-run served capability journey", () => {
     expect(apiMock.agents).toHaveBeenCalledWith("edge-01");
     expect(apiMock.createEnrollmentToken).toHaveBeenCalledWith({ allowed_identity: "edge-01", require_unused_identity: true });
 
-    expect(apiMock.deployConnectorTarget).toHaveBeenCalledTimes(1);
+    expect(apiMock.deployConnectorTarget).not.toHaveBeenCalled();
+    expect(apiMock.createEndpointBinding).toHaveBeenCalledTimes(1);
+    expect(apiMock.createConnectorTarget).toHaveBeenCalledTimes(1);
     expect(apiMock.issueExternalCA).toHaveBeenCalledTimes(1);
     expect(apiMock.issueDynamicLease).toHaveBeenCalledTimes(1);
   });

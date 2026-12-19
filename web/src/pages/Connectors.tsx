@@ -32,9 +32,8 @@ import { RecoveryResult } from "@/pages/connectors/RecoveryResult";
 import { EndpointContainment } from "@/pages/connectors/EndpointContainment";
 import { EndpointPurge } from "@/pages/connectors/EndpointPurge";
 import { VerificationAddressSuggestions } from "@/pages/connectors/VerificationAddressSuggestions";
-import { DestinationHostField } from "@/pages/connectors/DestinationHostField";
 import { ModuleSetupFields } from "@/pages/connectors/ModuleSetupFields";
-import { ApplianceKeyGenerationField } from "@/pages/connectors/ApplianceKeyGenerationField";
+import { DestinationFields } from "@/pages/connectors/DestinationFields";
 import { defaultTargetConfig } from "@/lib/connectorTargetTemplates";
 
 // VantageBadge names where a connector's deploy work executes (epic A3), read
@@ -1596,12 +1595,12 @@ export function Connectors() {
               <span className="mt-1 block text-muted-foreground">{t("connectors.targetReadiness.enableNowHelp")}</span>
             </span>
           </label>
-          {catalog?.find((item) => item.name === connectorName)?.target_vantage === "host_agent" && (
-            <DestinationHostField config={targetConfig} onChange={setTargetConfig} required={targetEnabled} />
-          )}
-          {catalog?.find((item) => item.name === connectorName)?.appliance_key_generation && (
-            <ApplianceKeyGenerationField connector={connectorName} config={targetConfig} onChange={setTargetConfig} required={targetEnabled} />
-          )}
+          <DestinationFields
+            item={catalog?.find((item) => item.name === connectorName)}
+            config={targetConfig}
+            onChange={setTargetConfig}
+            required={targetEnabled}
+          />
           {(loadedModules.get(connectorName)?.inputs ?? []).length > 0 && (
             <ModuleSetupFields inputs={loadedModules.get(connectorName)?.inputs ?? []} config={targetConfig} onChange={setTargetConfig} />
           )}
@@ -1683,12 +1682,12 @@ export function Connectors() {
                 <span className="mt-1 block text-muted-foreground">{t("connectors.targetReadiness.enableNowHelp")}</span>
               </span>
             </label>
-            {catalog?.find((item) => item.name === editConnector)?.target_vantage === "host_agent" && (
-              <DestinationHostField config={editConfig} onChange={setEditConfig} required={editEnabled} />
-            )}
-            {catalog?.find((item) => item.name === editConnector)?.appliance_key_generation && (
-              <ApplianceKeyGenerationField connector={editConnector} config={editConfig} onChange={setEditConfig} required={editEnabled} />
-            )}
+            <DestinationFields
+              item={catalog?.find((item) => item.name === editConnector)}
+              config={editConfig}
+              onChange={setEditConfig}
+              required={editEnabled}
+            />
             {editError && (
               <p role="alert" className="text-sm text-destructive">
                 {editError}

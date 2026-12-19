@@ -103,7 +103,7 @@ export function defaultTargetConfigObject(connector: string): Record<string, str
       return { endpoint: "https://fortigate.example.com", token_ref: "secret://connectors/fortigate-token", bind_to: "admin" };
     case "paloalto":
       return {
-        endpoint: "https://panorama.example.com",
+        endpoint: "https://firewall.example.com",
         api_key_ref: "secret://connectors/paloalto-api-key",
         ssl_tls_profile: "web-tls",
         commit_admin: "trstctl",

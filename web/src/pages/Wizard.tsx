@@ -1,7 +1,16 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { Cable, CheckCircle2, KeyRound, Loader2, Network, RotateCcw, Server, ShieldCheck } from "lucide-react";
-import { ApiError, api, type Agent, type EnrollmentToken, type Identity, type ProtocolProfileStatus } from "@/lib/api";
+import {
+  ApiError,
+  api,
+  type Agent,
+  type ConnectorCatalogItem,
+  type DeploymentTarget,
+  type EnrollmentToken,
+  type Identity,
+  type ProtocolProfileStatus,
+} from "@/lib/api";
 import { useAuth } from "@/auth/AuthProvider";
 import { FirstCertificateStep } from "@/pages/wizard/FirstCertificateStep";
 import type { WizardRecordedCertificate } from "@/lib/wizardFirstCertificate";
@@ -15,6 +24,9 @@ import { newIdempotencyKey } from "@/lib/apiTransport";
 import { hasPermission } from "@/lib/access";
 import { useCan } from "@/components/rbac";
 import { OrganizationStep } from "@/pages/wizard/OrganizationStep";
+import { DestinationFields } from "@/pages/connectors/DestinationFields";
+import { EndpointBindingWorkflow } from "@/pages/connectors/EndpointBindingWorkflow";
+import { defaultTargetConfig } from "@/lib/connectorTargetTemplates";
 import { SetupHealthSummary } from "@/pages/wizard/SetupHealthSummary";
 import { SetupIssuerChoice } from "@/pages/wizard/SetupIssuerChoice";
 import { SetupKeyBackup } from "@/pages/wizard/SetupKeyBackup";
@@ -519,11 +531,14 @@ function IntegrationProofStep({ identity, onReady }: { identity: Identity; onRea
   const { t } = useTranslation();
   const externalCAList = useCapabilityExecution("F4", "listExternalCAs");
   const externalCAIssue = useCapabilityExecution("F4", "issueExternalCA");
-  const [connectorKinds, setConnectorKinds] = useState<Array<{ kind: string; name: string }>>([]);
+  const [connectorKinds, setConnectorKinds] = useState<ConnectorCatalogItem[]>([]);
   const [externalCAs, setExternalCAs] = useState<Array<{ id: string; name: string }>>([]);
   const [connectorKind, setConnectorKind] = useState("nginx");
   const [targetName, setTargetName] = useState("first-nginx");
-  const [targetConfig, setTargetConfig] = useState('{"base_url":"https://nginx.example"}');
+  const [targetConfig, setTargetConfig] = useState(() => defaultTargetConfig("nginx"));
+  const [savedDestination, setSavedDestination] = useState<DeploymentTarget | null>(null);
+  const targetAttempt = useRef<{ body: string; key: string } | null>(null);
+  const destination = connectorKinds.find((item) => item.name === connectorKind);
   const [externalCAID, setExternalCAID] = useState("");
   const [csrPEM, setCSRPEM] = useState("");
   const [dnsNames, setDNSNames] = useState("");
@@ -550,15 +565,14 @@ function IntegrationProofStep({ identity, onReady }: { identity: Identity; onRea
       .then(([catalogResult, caResult]) => {
         if (!active) return;
         try {
-          const kinds = (optionalCatalog(catalogResult)?.items ?? []).map(({ kind, name }) => ({ kind, name }));
+          const kinds = optionalCatalog(catalogResult)?.items ?? [];
           const availableCAs = (optionalCatalog(caResult) ?? []).map(({ id, name }) => ({ id, name }));
           setConnectorKinds(kinds);
           if (kinds.length > 0) {
-            setConnectorKind((current) => {
-              const next = kinds.some((item) => item.kind === current) ? current : kinds[0].kind;
-              setTargetName(`first-${next}`);
-              return next;
-            });
+            const name = kinds.find((item) => item.name === "nginx")?.name ?? kinds[0].name;
+            setConnectorKind(name);
+            setTargetName("first-" + name);
+            setTargetConfig(defaultTargetConfig(name));
           }
           setExternalCAs(availableCAs);
           setExternalCAID(availableCAs[0]?.id ?? "");
@@ -578,22 +592,27 @@ function IntegrationProofStep({ identity, onReady }: { identity: Identity; onRea
 
   useEffect(() => {
     if (connectorStatus && externalCAStatus && leaseStatus) {
-      onReady("Connector deployment, upstream-CA issuance, and dynamic-secret lease proven");
+      onReady(t("wizard.destination.result"));
     }
-  }, [connectorStatus, externalCAStatus, leaseStatus, onReady]);
+  }, [connectorStatus, externalCAStatus, leaseStatus, onReady, t]);
 
-  async function deployConnector(event: FormEvent<HTMLFormElement>) {
+  async function saveDestination(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy || savedDestination || !destination) return;
     setBusy("connector");
     setError(null);
     try {
       const parsed = JSON.parse(targetConfig) as unknown;
-      if (!parsed || Array.isArray(parsed) || typeof parsed !== "object") throw new Error("target config must be a JSON object");
-      const target = await api.createConnectorTarget({ name: targetName.trim(), connector: connectorKind, config: parsed as Record<string, unknown> });
-      await api.deployConnectorTarget(target.id, { identity_id: identity.id, reason: "first-run connector verification" });
-      setConnectorStatus(`${connectorKind} target ${target.name} accepted the deployment`);
+      if (!parsed || Array.isArray(parsed) || typeof parsed !== "object") throw new Error(t("connectors.host.invalidConfig"));
+      const payload = { name: targetName.trim(), connector: destination.name, config: parsed as Record<string, unknown> };
+      const body = JSON.stringify(payload);
+      if (targetAttempt.current?.body !== body) targetAttempt.current = { body, key: newIdempotencyKey() };
+      const target = await api.createConnectorTarget(payload, targetAttempt.current.key);
+      if (!target.id || target.name !== payload.name || target.connector !== destination.name || !target.enabled)
+        throw new Error(t("wizard.destination.review"));
+      setSavedDestination(target);
     } catch (err) {
-      setError(`Connector deployment failed: ${String(err instanceof Error ? err.message : err)}`);
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(null);
     }
@@ -680,60 +699,90 @@ function IntegrationProofStep({ identity, onReady }: { identity: Identity; onRea
         </div>
       ) : null}
 
-      {connectorKinds.length > 0 ? (
-        <form onSubmit={deployConnector} className="grid gap-3 rounded-control border border-border p-4" aria-labelledby="connector-proof-heading">
+      {savedDestination ? (
+        <section className="grid gap-3" aria-label={translateNow("source.deploy.through.connector.47966b95ca")}>
+          <EndpointBindingWorkflow
+            targets={[savedDestination]}
+            identities={[]}
+            defaults={{ owner_id: identity.owner_id }}
+            onComplete={(binding) => {
+              if (
+                binding.target.id !== savedDestination.id ||
+                binding.target.connector !== savedDestination.connector ||
+                !binding.identity.id ||
+                binding.identity.id === identity.id ||
+                !binding.queued_lifecycle_intents.includes("ca.issue") ||
+                !binding.queued_lifecycle_intents.includes("connector.deploy")
+              ) {
+                setError(t("wizard.destination.review"));
+                return;
+              }
+              setConnectorStatus(binding.identity.id);
+            }}
+          />
+          {connectorStatus && (
+            <p role="status">
+              {t("wizard.destination.queued")}{" "}
+              <Link className="text-link underline" to={"/identities?identity=" + encodeURIComponent(connectorStatus)}>
+                {connectorStatus}
+              </Link>
+            </p>
+          )}
+        </section>
+      ) : connectorKinds.length > 0 ? (
+        <form onSubmit={saveDestination} className="grid gap-3 rounded-control border border-border p-4" aria-labelledby="connector-proof-heading">
           <h4 id="connector-proof-heading" className="font-semibold">
             {t("wizard.integrations.connector.heading")}
           </h4>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label htmlFor="wizard-connector-kind" className="grid gap-1 text-sm font-medium">
-              {translateNow("source.connector.8f0d706fff")}
-              <select
-                id="wizard-connector-kind"
-                value={connectorKind}
-                onChange={(event) => {
-                  setConnectorKind(event.target.value);
-                  setTargetName(`first-${event.target.value}`);
-                }}
-                className="rounded-control border border-border bg-background px-3 py-2"
-              >
-                {connectorKinds.length === 0 && <option value={connectorKind}>{connectorKind}</option>}
-                {connectorKinds.map((item) => (
-                  <option key={item.kind} value={item.kind}>
-                    {item.name} ({item.kind})
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label htmlFor="wizard-connector-target" className="grid gap-1 text-sm font-medium">
-              {t("wizard.integrations.connector.targetName")}
-              <input
-                id="wizard-connector-target"
-                value={targetName}
-                onChange={(event) => setTargetName(event.target.value)}
-                className="rounded-control border border-border bg-background px-3 py-2"
+          <p className="text-sm">{t("wizard.destination.custody")}</p>
+          <fieldset className="grid gap-3" disabled={busy !== null}>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label htmlFor="wizard-connector-kind" className="grid gap-1 text-sm font-medium">
+                {translateNow("source.connector.8f0d706fff")}
+                <select
+                  id="wizard-connector-kind"
+                  value={connectorKind}
+                  onChange={(event) => {
+                    setConnectorKind(event.target.value);
+                    setTargetConfig(defaultTargetConfig(event.target.value));
+                    setTargetName(`first-${event.target.value}`);
+                  }}
+                  className="rounded-control border border-border bg-background px-3 py-2"
+                >
+                  {connectorKinds.map((item) => (
+                    <option key={item.name} value={item.name}>
+                      {item.name} ({item.kind})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label htmlFor="wizard-connector-target" className="grid gap-1 text-sm font-medium">
+                {t("wizard.integrations.connector.targetName")}
+                <input
+                  id="wizard-connector-target"
+                  value={targetName}
+                  onChange={(event) => setTargetName(event.target.value)}
+                  className="rounded-control border border-border bg-background px-3 py-2"
+                />
+              </label>
+            </div>
+            <label htmlFor="wizard-connector-config" className="grid gap-1 text-sm font-medium">
+              {t("wizard.integrations.connector.config")}
+              <textarea
+                id="wizard-connector-config"
+                value={targetConfig}
+                onChange={(event) => setTargetConfig(event.target.value)}
+                rows={3}
+                spellCheck={false}
+                className="rounded-control border border-border bg-background px-3 py-2 font-mono text-caption"
               />
             </label>
-          </div>
-          <label htmlFor="wizard-connector-config" className="grid gap-1 text-sm font-medium">
-            {t("wizard.integrations.connector.config")}
-            <textarea
-              id="wizard-connector-config"
-              value={targetConfig}
-              onChange={(event) => setTargetConfig(event.target.value)}
-              rows={3}
-              spellCheck={false}
-              className="rounded-control border border-border bg-background px-3 py-2 font-mono text-caption"
-            />
-          </label>
-          {connectorStatus ? (
-            <ProofStatus text={connectorStatus} />
-          ) : (
-            <Button type="submit" className="justify-self-start" disabled={busy !== null || !targetName.trim()}>
-              {busy === "connector" && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}{" "}
-              {translateNow("source.deploy.through.connector.47966b95ca")}
+            <DestinationFields item={destination} config={targetConfig} onChange={setTargetConfig} required />
+            <Button type="submit" className="justify-self-start" disabled={busy !== null || !targetName.trim() || !destination}>
+              {busy === "connector" && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+              {t("wizard.destination.save")}
             </Button>
-          )}
+          </fieldset>
         </form>
       ) : null}
 

@@ -67,6 +67,26 @@ export default defineConfig({
               includeDependenciesRecursively: false,
               priority: 2,
             },
+            // These subforms share a page and its validation helpers.
+            // Keep the page entry modules separate for the page size checks.
+            {
+              name: "destination-enrollment",
+              test: (id) =>
+                /\/src\/(?:pages\/connectors\/(?:ApplianceKeyGenerationField|DestinationFields|DestinationHostField|EndpointBindingWorkflow|EndpointRecoveryReadinessPanel)|lib\/connectorTargetTemplates)\.tsx?$/.test(
+                  id,
+                ),
+              includeDependenciesRecursively: false,
+              priority: 2,
+            },
+            {
+              name: "secret-settings",
+              test: (id) =>
+                /\/src\/(?:pages\/secrets\/(?:DeletedSecrets|SecretSharingWorkflow|SecretRotationScheduleTableParts|ThirdPartyScanResult)|components\/(?:SecretChangePolicy|secrets\/SecretImport))\.tsx$/.test(
+                  id,
+                ),
+              includeDependenciesRecursively: false,
+              priority: 2,
+            },
             {
               name: "route-support",
               // Keep small route helpers lazy, but compress them as one shared
@@ -74,6 +94,19 @@ export default defineConfig({
               // certificate helpers off the initial sign-in path.
               test: (id) =>
                 [
+                  "/src/components/AgentInstallInstructions.tsx",
+                  "/src/components/CycloneDXVersionField.tsx",
+                  "/src/components/DataGridToolbar.tsx",
+                  "/src/components/DataGrid.tsx",
+                  "/src/components/Dialog.tsx",
+                  "/src/components/SingleOperatorApproval.tsx",
+                  "/src/components/wizard/StepShell.tsx",
+                  "/src/lib/billingPeriod.ts",
+                  "/src/lib/issuanceRequestRecovery.ts",
+                  "/src/lib/notificationAttention.ts",
+                  "/src/lib/approvalActions.ts",
+                  "/src/lib/useProtocolOperation.ts",
+                  "/src/lib/backendReview.ts",
                   "/src/components/IdentityPicker.tsx",
                   "/src/components/ShortcutsHelp.tsx",
                   "/src/components/CredentialChip.tsx",
