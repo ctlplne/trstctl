@@ -145,7 +145,7 @@ func (a *API) proposeCloudMachineChange(w http.ResponseWriter, r *http.Request) 
 		id := googleuuid.NewSHA1(googleuuid.NameSpaceOID, []byte("cloud-change-request\x00"+tenantID+"\x00"+key)).String()
 		result, err := a.cloudChanges.ProposeCloudMachineChange(ctx, tenantID, id, principal.Subject, req)
 		if err != nil {
-			return 0, nil, cloudChangeError(err)
+			return 0, nil, classifyCloudChangeError(err, true)
 		}
 		return http.StatusCreated, result, nil
 	})
@@ -230,20 +230,27 @@ func (a *API) executeCloudMachineChange(w http.ResponseWriter, r *http.Request) 
 		}
 		result, err := a.cloudChanges.ExecuteCloudMachineChange(ctx, tenantID, r.PathValue("id"), principal.Subject)
 		if err != nil {
-			return 0, nil, cloudChangeError(err)
+			return 0, nil, classifyCloudChangeError(err, false)
 		}
 		return http.StatusAccepted, result, nil
 	})
 }
-func cloudChangeError(err error) error {
+
+// A proposal can contain invalid input. Execution acts on an already reviewed
+// intent. Let the standard error handler redact internal failures and preserve
+// retry guidance for a busy database.
+func classifyCloudChangeError(err error, proposal bool) error {
+	var sqlErr interface{ SQLState() string }
 	switch {
+	case errors.As(err, &sqlErr):
+		return err
 	case errors.Is(err, store.ErrApprovalNotReady), errors.Is(err, store.ErrApprovalExpired), errors.Is(err, store.ErrApprovalSuperseded), errors.Is(err, store.ErrApprovalConsumed):
 		return errStatusFrom(http.StatusPreconditionRequired, err)
 	case errors.Is(err, store.ErrAccessChangeActorUnauthorized):
 		return errStatusFrom(http.StatusForbidden, err)
 	case errors.Is(err, store.ErrIdempotencyConflict):
 		return errStatusFrom(http.StatusConflict, err)
-	case store.IsNotFound(err):
+	case store.IsNotFound(err), !proposal:
 		return err
 	default:
 		return errStatusFrom(http.StatusUnprocessableEntity, err)
