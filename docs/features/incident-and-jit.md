@@ -667,11 +667,18 @@ unless it names `$db`. The gateway refuses a sign-in sent through a console (AUT
 AUTH and RESET on Redis; `saslStart` and its kin on MongoDB), and the console keeps the
 session's account. On a Kubernetes session the pod form lists the pods the
 session's service account can see, with their containers, and opens a terminal in the one you
-choose as that account. The list starts in the provider's namespace; name another namespace
-and choose **List pods** to read that one, which the cluster refuses where the account may not
-list pods. The control plane reads the list through the session's gateway, as kubectl would,
-so the gateway records it; when the account may not list pods, type the pod and container
-instead. The API is `POST /api/v1/access/sessions/{id}/terminals` (output by long-poll, typed
+choose as that account. The list starts in the provider's namespace. Changing the namespace
+clears the selected pod and container. Choose **List pods** and check both names before
+opening the terminal. A fresh lookup also clears any names you entered by hand. An earlier
+reply cannot fill in a different namespace.
+The control plane reads the list through the session's gateway, which records the request.
+If the account cannot list pods, enter the pod and container yourself. Kubernetes still
+checks whether the session's account may open a terminal there.
+
+Browser terminals send one batch of input at a time, in the order you typed it. If the
+gateway does not confirm a batch, the terminal stops accepting input. A command may have
+run even if the reply was lost. Check the target or the recording before repeating it.
+Close the terminal and open a new one to resume. Keep pending input within 64 KiB. The API is `POST /api/v1/access/sessions/{id}/terminals` (output by long-poll, typed
 input, resize, close), `GET /api/v1/access/sessions/{id}/pods` (`namespace` optional; the
 first 500 pods, marked `truncated` when there are more) and
 `POST /api/v1/access/sessions/{id}/queries` (`sql` for PostgreSQL and MySQL, `command` for

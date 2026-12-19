@@ -15,6 +15,8 @@ import { api } from "@/lib/api";
 const COLS = 100;
 const ROWS = 30;
 const INPUT_FLUSH_MS = 30;
+// Matches pamTerminalInputMax. Bound the queue while a previous request is outstanding.
+const INPUT_LIMIT_BYTES = 64 << 10;
 
 type XtermTerminal = {
   open(element: HTMLElement): void;
@@ -58,7 +60,7 @@ export function BrowserTerminal({
   const pod = exec?.pod;
   const container = exec?.container;
   const host = useRef<HTMLDivElement | null>(null);
-  const [state, setState] = useState<"opening" | "open" | "ended" | "failed">("opening");
+  const [state, setState] = useState<"opening" | "open" | "ended" | "failed" | "disconnected" | "unconfirmed" | "tooLarge">("opening");
   const [exitStatus, setExitStatus] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -70,13 +72,38 @@ export function BrowserTerminal({
     let pending = "";
     let flushTimer: ReturnType<typeof setTimeout> | null = null;
     let typed = 0;
-    const flush = () => {
+    let sending = false;
+    let inputStopped = false;
+    let queuedBytes = 0;
+    const encoder = new TextEncoder();
+    const stopInput = () => {
+      inputStopped = true;
+      if (flushTimer) clearTimeout(flushTimer);
       flushTimer = null;
-      if (!terminalID || !pending) return;
+      pending = "";
+      queuedBytes = 0;
+    };
+    // A delayed POST must not let Enter overtake the text of a command.
+    // If delivery is uncertain, never send the rest of the line or retry it.
+    const flush = async () => {
+      flushTimer = null;
+      if (inputStopped || sending || !terminalID || !pending) return;
       const data = encodeBase64(pending);
       pending = "";
+      queuedBytes = 0;
       typed += 1;
-      void api.writePAMTerminal(sessionID, terminalID, data, `pam-terminal-input-${terminalID}-${typed}`).catch(() => undefined);
+      sending = true;
+      try {
+        await api.writePAMTerminal(sessionID, terminalID, data, `pam-terminal-input-${terminalID}-${typed}`);
+      } catch {
+        if (!inputStopped) {
+          stopInput();
+          setState("unconfirmed");
+        }
+      } finally {
+        sending = false;
+        if (!inputStopped && pending && !flushTimer) void flush();
+      }
     };
     (async () => {
       try {
@@ -102,8 +129,17 @@ export function BrowserTerminal({
         terminalID = opened.id;
         setState("open");
         terminal.onData((data) => {
+          if (inputStopped) return;
+          const remaining = INPUT_LIMIT_BYTES - queuedBytes;
+          const size = data.length > remaining ? data.length : encoder.encode(data).byteLength;
+          if (size > remaining) {
+            stopInput();
+            setState("tooLarge");
+            return;
+          }
+          queuedBytes += size;
           pending += data;
-          if (!flushTimer) flushTimer = setTimeout(flush, INPUT_FLUSH_MS);
+          if (!flushTimer) flushTimer = setTimeout(() => void flush(), INPUT_FLUSH_MS);
         });
         terminal.focus();
         let next = 0;
@@ -113,27 +149,53 @@ export function BrowserTerminal({
           if (out.data) terminal.write(decodeBase64(out.data));
           next = out.next;
           if (out.closed) {
-            setExitStatus(out.exit_status ?? null);
-            setState("ended");
+            if (!inputStopped) {
+              stopInput();
+              setExitStatus(out.exit_status ?? null);
+              setState("ended");
+            }
             break;
           }
         }
       } catch (err) {
-        if (!stopped) {
-          setError(err instanceof Error ? err.message : String(err));
-          setState("failed");
+        if (!inputStopped) {
+          stopInput();
+          if (terminalID) {
+            setState("disconnected");
+          } else {
+            setError(err instanceof Error ? err.message : String(err));
+            setState("failed");
+          }
         }
       }
     })();
     return () => {
       stopped = true;
       opening.abort();
-      if (flushTimer) clearTimeout(flushTimer);
+      stopInput();
       if (terminalID) void api.closePAMTerminal(sessionID, terminalID).catch(() => undefined);
       terminal?.dispose();
     };
   }, [sessionID, namespace, pod, container, sshCommand]);
 
+  function statusMessage() {
+    switch (state) {
+      case "opening":
+        return t("admin.access.terminal.opening");
+      case "open":
+        return t("admin.access.terminal.open");
+      case "ended":
+        return exitStatus === null ? t("admin.access.terminal.ended") : t("admin.access.terminal.exited", { status: exitStatus });
+      case "disconnected":
+        return t("admin.access.terminal.disconnected");
+      case "unconfirmed":
+        return t("admin.access.terminal.unconfirmed");
+      case "tooLarge":
+        return t("admin.access.terminal.tooLarge");
+      case "failed":
+        return t("admin.access.terminal.failed", { error: error ?? "" });
+    }
+  }
   return (
     <section aria-labelledby={`pam-terminal-${sessionID}`} className="grid gap-2">
       <div className="flex items-center justify-between gap-2">
@@ -145,15 +207,7 @@ export function BrowserTerminal({
         </Button>
       </div>
       <p role="status" aria-live="polite" className="text-sm text-muted-foreground">
-        {state === "opening"
-          ? t("admin.access.terminal.opening")
-          : state === "open"
-            ? t("admin.access.terminal.open")
-            : state === "ended"
-              ? exitStatus === null
-                ? t("admin.access.terminal.ended")
-                : t("admin.access.terminal.exited", { status: exitStatus })
-              : t("admin.access.terminal.failed", { error: error ?? "" })}
+        {statusMessage()}
       </p>
       {commandRules ? (
         <>

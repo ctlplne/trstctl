@@ -10442,6 +10442,18 @@ export const messages = {
     defaultMessage: "Listing the pods this session's account can see…",
     description: "Status while the pods are listed through the session's gateway (A259-L4).",
   },
+  "admin.access.pod.relist": {
+    defaultMessage: "Choose List pods to see the pods in this namespace.",
+    description: "Next step after a namespace change clears the previous pod selection.",
+  },
+  "admin.access.pod.manual": {
+    defaultMessage: "Enter the pod and container for this namespace or choose List pods to try again.",
+    description: "Instructions after changing namespaces while entering a pod manually.",
+  },
+  "admin.access.pod.mismatch": {
+    defaultMessage: "The gateway returned pods from a different namespace. Check the namespace and choose List pods again.",
+    description: "The pod picker refuses results that belong to a different namespace.",
+  },
   "admin.access.pod.noAnswer": {
     defaultMessage: "the session's gateway did not answer",
     description: "Reason shown when listing pods failed without a reason from the server (A259-L4).",
@@ -10490,9 +10502,21 @@ export const messages = {
     defaultMessage: "The shell exited with status {status}.",
     description: "Browser terminal status after the shell exited; status is its exit status (A259).",
   },
+  "admin.access.terminal.disconnected": {
+    defaultMessage: "The terminal connection was lost. Input stopped. Close the terminal and check what ran before repeating a command.",
+    description: "The browser stopped receiving output after opening a terminal.",
+  },
+  "admin.access.terminal.unconfirmed": {
+    defaultMessage: "Input stopped. The gateway did not confirm your last input. Close the terminal and check what ran before repeating a command.",
+    description: "A write failed after the shell connected. Further typing is disabled.",
+  },
+  "admin.access.terminal.tooLarge": {
+    defaultMessage: "Input stopped. The pending text exceeded 64 KiB. Close the terminal and check what ran before sending smaller amounts.",
+    description: "The browser refuses to send a partial paste to the shell.",
+  },
   "admin.access.terminal.failed": {
     defaultMessage: "The terminal could not be opened: {error}",
-    description: "Browser terminal status when opening or reading failed; error is the server's message (A259).",
+    description: "Browser terminal status when opening failed (A259).",
   },
   "admin.access.revocationFailure": { defaultMessage: "Target removal failure", description: "PAM provider removal failure classification." },
   "admin.access.revocationFailedAt": { defaultMessage: "Removal failed at", description: "PAM provider removal failure timestamp." },
