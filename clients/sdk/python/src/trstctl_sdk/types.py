@@ -15563,6 +15563,7 @@ ProfileList = TypedDict(
 ProfileRequest = TypedDict(
     'ProfileRequest',
     {
+        'expected_active_version': int,
         'name': str,
         'spec': dict[str, Any],
     },
@@ -18509,6 +18510,7 @@ SingleOperator = TypedDict(
         'secret_change_approval_required': bool,
         'set_at': str,
         'set_by': str,
+        'sole_operator_standing': bool,
         'zero_trust_approval': bool,
     },
     total=False,

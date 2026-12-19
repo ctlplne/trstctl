@@ -21,7 +21,7 @@ export const singleOperatorQueryKey = ["tenant", "single-operator"] as const;
 export function useSingleOperatorMode(wanted: boolean): boolean {
   const available = typeof api.singleOperator === "function";
   const setting = useApiQuery(singleOperatorQueryKey, () => api.singleOperator(), { enabled: wanted && available, retry: false });
-  return Boolean(wanted && available && setting.data?.enabled && setting.data.available !== false);
+  return Boolean(wanted && available && setting.data?.enabled && setting.data.available !== false && setting.data.sole_operator_standing !== false);
 }
 
 /** The distinct "Approve as the only operator" action. It is shown only to the

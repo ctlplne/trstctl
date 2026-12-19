@@ -140,6 +140,15 @@ describe("single-operator approval in the approvals inbox", () => {
     expect(apiMock.singleOperator).not.toHaveBeenCalled();
   });
 
+  it("requires current standing even if the tenant still has the switch on", async () => {
+    apiMock.singleOperator.mockResolvedValue({ available: true, configured: true, enabled: true, sole_operator_standing: false });
+    const { dialog } = await openReview("dev@example.test");
+    await waitFor(() => expect(apiMock.singleOperator).toHaveBeenCalled());
+    expect(within(dialog).queryByRole("button", { name: "Approve as the only operator" })).not.toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Approve request" })).toBeDisabled();
+    expect(apiMock.approveApprovalRequest).not.toHaveBeenCalled();
+  });
+
   it("does not offer it while single-operator mode is off", async () => {
     apiMock.singleOperator.mockResolvedValue({ available: true, configured: false, enabled: false, guidance: "", set_at: "", set_by: "" });
     const { dialog } = await openReview("dev@example.test");
@@ -179,6 +188,7 @@ describe("single-operator approval in the approvals inbox", () => {
 
   it.each([
     { enabled: false, permissions: ["*"] },
+    { enabled: true, permissions: ["certs:read", "access:read"] },
     { enabled: true, permissions: ["certs:read"] },
   ])("keeps a requester's certificate decision closed with mode=$enabled, permissions=$permissions", async ({ enabled, permissions }) => {
     apiMock.me.mockResolvedValue({ permissions, subject: "dev-1", tenant_id: "t1", email: "dev@example.test" });
@@ -192,7 +202,12 @@ describe("single-operator approval in the approvals inbox", () => {
     const user = userEvent.setup();
     renderAt("/approvals");
     await screen.findByRole("heading", { name: "1 request is waiting" });
-    await waitFor(() => expect(apiMock.singleOperator).toHaveBeenCalled());
+    // Only an authorized reader can learn whether this switch is on.
+    if (permissions.includes("*") || permissions.includes("access:read")) {
+      await waitFor(() => expect(apiMock.singleOperator).toHaveBeenCalled());
+    } else {
+      expect(apiMock.singleOperator).not.toHaveBeenCalled();
+    }
     expect(screen.getByRole("button", { name: "Review request" })).toBeDisabled();
     await user.click(screen.getByText("Decision lifecycle and history"));
     expect(screen.queryByRole("button", { name: /Review your certificate request/ })).not.toBeInTheDocument();

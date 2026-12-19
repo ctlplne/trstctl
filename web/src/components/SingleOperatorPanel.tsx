@@ -53,6 +53,7 @@ export function SingleOperatorPanel() {
       ) : null}
       {s ? <p className="text-sm font-medium">{translateNow(s.enabled ? "singleOperator.state.on" : "singleOperator.state.off")}</p> : null}
       {unavailable ? <p className="text-sm">{translateNow("singleOperator.unavailable")}</p> : null}
+      {s?.enabled && s.available && s.sole_operator_standing === false ? <p className="text-sm">{translateNow("singleOperator.noStanding")}</p> : null}
       {s ? (
         <p className="text-caption text-muted-foreground">
           {s.configured && s.set_at

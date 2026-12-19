@@ -280,6 +280,68 @@ describe("operational console surface", () => {
     expect(screen.queryByRole("button", { name: "View payments version 1" })).toBeNull();
   });
 
+  it("proposes a lifetime change against the displayed version and keeps every other policy field", async () => {
+    const spec = {
+      max_validity: "168h",
+      requires_approval: true,
+      allowed_protocols: ["acme"],
+      allowed_dns_suffixes: ["ridge.test"],
+      acme_device_attestation: { enabled: true, format: "tpm", identifiers: ["node.ridge.test"] },
+    };
+    const current = { id: "p2", name: "ridge-web", version: 2, active: true, spec };
+    apiMock.me.mockResolvedValue({ permissions: ["profiles:read", "profiles:write"], subject: "author", tenant_id: "t1" });
+    apiMock.profiles.mockResolvedValue([current]);
+    apiMock.getProfileVersion.mockResolvedValueOnce(current);
+    apiMock.createProfile
+      .mockRejectedValueOnce(new Error("The active rule changed. Reopen the latest version."))
+      .mockResolvedValueOnce({ approval_id: "reviewed-rule", state: "awaiting_approval", resource: "ridge-web" });
+    const user = userEvent.setup();
+    renderAt("/profiles");
+    await user.click(await screen.findByRole("button", { name: "View ridge-web version 2" }));
+    await user.click(await screen.findByRole("button", { name: "Propose a change" }));
+    const lifetime = screen.getByRole("textbox", { name: "Maximum lifetime" });
+    expect(lifetime).toHaveValue("168h");
+    expect(screen.getByLabelText(/Rule name/i)).toHaveAttribute("readonly");
+    expect(screen.getByRole("button", { name: "Submit for review" })).toBeDisabled();
+    await user.clear(lifetime);
+    await user.type(lifetime, "192h");
+    expect(JSON.parse(screen.getByTestId("profile-spec-preview").textContent!)).toEqual({ ...spec, max_validity: "192h" });
+    await user.click(screen.getByRole("button", { name: "Submit for review" }));
+    expect(await screen.findByText(/The active rule changed/)).toBeVisible();
+    expect(lifetime).toHaveValue("192h");
+    expect(apiMock.createProfile).toHaveBeenCalledWith({ name: "ridge-web", spec: { ...spec, max_validity: "192h" }, expected_active_version: 2 });
+    await user.click(screen.getByRole("button", { name: "Submit for review" }));
+    expect(await screen.findByText(/reviewed-rule/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Submit for review" })).not.toBeInTheDocument();
+  });
+
+  it("explains the disabled creation action and hides edits for a read-only operator", async () => {
+    const current = { id: "p2", name: "reader-web", version: 2, active: true, spec: { max_validity: "216h" } };
+    apiMock.me.mockResolvedValue({ permissions: ["profiles:read"], subject: "reader", tenant_id: "t1" });
+    apiMock.profiles.mockResolvedValue([current]);
+    apiMock.getProfileVersion
+      .mockResolvedValueOnce(current)
+      .mockResolvedValueOnce({ ...current, id: "p1", version: 1, active: false, spec: { max_validity: "168h" } });
+    const user = userEvent.setup();
+    renderAt("/profiles");
+    await user.click(await screen.findByRole("button", { name: "View reader-web version 2" }));
+    expect(await screen.findByRole("region", { name: /reader-web.*version 2/i })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Propose a change" })).not.toBeInTheDocument();
+    const create = screen.getByRole("button", { name: "Create rule" });
+    expect(create).toBeDisabled();
+    expect(create).toHaveAccessibleDescription(/profiles:write/);
+    await user.click(create);
+    expect(screen.queryByLabelText(/Rule name/i)).not.toBeInTheDocument();
+    expect(apiMock.createProfile).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Diff version" }));
+    expect(await screen.findByRole("cell", { name: "168h" })).toBeVisible();
+    expect(screen.getByRole("cell", { name: "216h" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Review recovery" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Why is recovery needed?" })).not.toBeInTheDocument();
+    expect(apiMock.previewProfileRestore).not.toHaveBeenCalled();
+    expect(apiMock.restoreProfileVersion).not.toHaveBeenCalled();
+  });
+
   it("shows active and historical approval settings from the exact rule version", async () => {
     const active = { id: "p2", name: "payments", active: true, version: 2, spec: { requires_approval: true } };
     const prior = { id: "p1", name: "payments", active: false, version: 1, spec: {} };
@@ -292,6 +354,7 @@ describe("operational console surface", () => {
     expect(screen.getByText("Rule settings unavailable")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "View payments version 1" }));
     const detail = await screen.findByRole("region", { name: /payments.*version 1/i });
+    expect(screen.queryByRole("button", { name: "Propose a change" })).not.toBeInTheDocument();
     expect(within(detail).getByText("Issuance and revocation review")).toBeVisible();
     expect(within(detail).getByText("Follow deployment policy")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "View payments version 2" }));

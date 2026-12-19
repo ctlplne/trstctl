@@ -22,8 +22,10 @@ import (
 // a profile.created/updated audit event via the orchestrator.
 
 type profileRequest struct {
-	Name string          `json:"name"`
-	Spec json.RawMessage `json:"spec"`
+	// Preserve the distinction between an omitted legacy precondition and null.
+	ExpectedActiveVersion json.RawMessage `json:"expected_active_version,omitempty"`
+	Name                  string          `json:"name"`
+	Spec                  json.RawMessage `json:"spec"`
 }
 
 type profileResponse struct {
@@ -61,13 +63,20 @@ func (a *API) createProfile(w http.ResponseWriter, r *http.Request) {
 		if req.Name == "" || len(req.Spec) == 0 {
 			return 0, nil, errStatus(http.StatusBadRequest, "name and spec are required")
 		}
+		var expected int
+		if len(req.ExpectedActiveVersion) != 0 && (json.Unmarshal(req.ExpectedActiveVersion, &expected) != nil || expected < 1) {
+			return 0, nil, errStatus(http.StatusBadRequest, "expected_active_version must be a positive integer")
+		}
 		if err := profile.ValidateSpec(req.Spec); err != nil {
 			return 0, nil, errStatusFrom(http.StatusBadRequest, err)
 		}
 		if err := a.checkProfileUpstream(ctx, tenantID, req.Spec); err != nil {
 			return 0, nil, err
 		}
-		rec, err := a.orch.CreateProfile(ctx, tenantID, req.Name, req.Spec)
+		rec, err := a.orch.CreateProfileAtVersion(ctx, tenantID, req.Name, req.Spec, expected)
+		if errors.Is(err, orchestrator.ErrProfileRestoreStale) {
+			return 0, nil, errStatus(http.StatusConflict, "The active rule changed. Reopen the current version and compare your draft before submitting it again.")
+		}
 		if err != nil {
 			var pending *orchestrator.ProfileEditPendingError
 			if errors.As(err, &pending) {

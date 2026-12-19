@@ -11187,6 +11187,7 @@ export interface ProfileList {
 }
 
 export interface ProfileRequest {
+  expected_active_version?: number;
   name: string;
   spec: CertificateProfileSpec;
 }
@@ -13321,6 +13322,7 @@ export interface SingleOperator {
   secret_change_approval_required?: boolean;
   set_at: string;
   set_by: string;
+  sole_operator_standing?: boolean;
   zero_trust_approval?: boolean;
 }
 

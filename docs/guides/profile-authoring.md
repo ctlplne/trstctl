@@ -20,6 +20,25 @@ under them. A read-model rebuild restores profile versions from the event log. E
 create/update and every profile-gated issuance decision is recorded with the actor who
 made it.
 
+## Change an active rule
+
+Open **Certificate rules**, select the active version and choose **Propose a change**.
+The editor keeps the name and starts with every saved setting. For example,
+to change a seven-day limit to eight days, set **Maximum lifetime** to
+`192h`. The preview should show only the change from `168h` to `192h`.
+You can edit other settings in the JSON. Check the preview and choose
+**Submit for review**. The reviewer sees the proposed changes alongside
+the complete proposed rule in **Requests waiting for approval**.
+
+When using `POST /api/v1/profiles` for an edit, send the positive integer
+`expected_active_version` with the name and full spec. Use the version
+you read. The server checks it while opening the review. If another edit
+won the race, HTTP 409 means no review was created. Keep your draft, open
+the latest rule separately and compare the settings before starting a fresh
+proposal. Clients that omit this field retain the original behavior of
+using the version active at submission. The server checks the base again
+when the reviewer approves.
+
 ## Require approval for a rule
 
 In **Certificate rules**, choose **Create rule**, enter the name and constraints,

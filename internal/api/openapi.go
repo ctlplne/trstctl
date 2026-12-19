@@ -7091,6 +7091,7 @@ func componentSchemas() map[string]*Schema {
 	secretMetaList := list("SecretMeta")
 	secretMetaList.Properties["secret_change_approval_required"] = secretChangePolicy
 	singleOperator := object(map[string]*Schema{
+		"sole_operator_standing":          {Type: "boolean", Description: "True when the caller currently has sole-operator standing. Each approval still checks its required permission and tenant membership at decision time."},
 		"secret_change_approval_required": secretChangePolicy,
 		"configured":                      {Type: "boolean", Description: "True once an administrator has made the setting; false means it was never made and reads as off."},
 		"enabled":                         {Type: "boolean", Description: "True when the only operator of this tenant may approve their own requests."},
@@ -7710,7 +7711,8 @@ func componentSchemas() map[string]*Schema {
 		"active": {Type: "boolean"}, "created_by": str(), "spec": ref("CertificateProfileSpec"),
 	}, "id", "name", "version")
 	profileReq := object(map[string]*Schema{
-		"name": str(), "spec": ref("CertificateProfileSpec"),
+		"expected_active_version": {Type: "integer", Description: "Positive active version used to prepare an edit. The server returns 409 without opening a review if the version is missing or has changed. Omit for a new rule."},
+		"name":                    str(), "spec": ref("CertificateProfileSpec"),
 	}, "name", "spec")
 	profileEditApprovalDecision := &Schema{Type: "object", Properties: map[string]*Schema{
 		"approver": str(), "decision": {Type: "string", Enum: []string{"approve"}}, "at": timestamp(),

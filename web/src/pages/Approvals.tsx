@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type
 import { Link, useSearchParams } from "react-router-dom";
 import { Info } from "lucide-react";
 import { useInfiniteQuery } from "@tanstack/react-query";
+import { RuleChanges } from "@/components/RuleChanges";
+import { diffProfileSpecs } from "@/lib/profileDiff";
 import { useAuth } from "@/auth/AuthProvider";
 import { IssuanceRequestsPanel, issuanceRequestsQueryKey, readIssuanceRequests, signingNeedsAttention } from "@/components/IssuanceRequestsPanel";
 import { CertificateReview } from "@/components/issuance/CertificateReview";
@@ -105,6 +107,20 @@ export function Approvals() {
   const [issuanceRejectionOpen, setIssuanceRejectionOpen] = useState(false);
   const [issuanceRejectionReason, setIssuanceRejectionReason] = useState("");
   const [selectedProfile, setSelectedProfile] = useState<ProfileEditApprovalRecord | null>(null);
+  const baseVersion = selectedProfile?.expected_active_version;
+  const baseRule = useApiQuery(
+    ["profile-review-base", user?.tenant_id, user?.subject, selectedProfile?.id, selectedProfile?.profile_name, baseVersion],
+    () => api.getProfileVersion(selectedProfile?.profile_name ?? "", baseVersion ?? 0),
+    { enabled: canReadProfiles && Boolean(baseVersion), retry: false },
+  );
+  const baseUnavailable = Boolean(
+    baseVersion &&
+    (baseRule.error ||
+      !baseRule.data?.active ||
+      !baseRule.data.spec ||
+      baseRule.data.version !== baseVersion ||
+      baseRule.data.name !== selectedProfile?.profile_name),
+  );
   const profileReviewHeadingRef = useRef<HTMLHeadingElement>(null);
   const [open, setOpen] = useState<OpenSections>({ queue: false, history: false, specialized: false, slack: false });
   const generalHistory = useInfiniteQuery({
@@ -136,7 +152,7 @@ export function Approvals() {
     rows.some((row) => row.resource_kind !== "mcp_tool" && requesterMatchesPrincipal(row, user)) ||
     waitingIssuance.some((request) => issuanceRequesterMatchesPrincipal(request, user)) ||
     waitingProfiles.some((request) => profileRequesterMatchesPrincipal(request, user));
-  const singleOperatorOn = useSingleOperatorMode(hasOwnRequest);
+  const singleOperatorOn = useSingleOperatorMode(hasOwnRequest && hasPermission(user, "access:read"));
   const ownIssuance = singleOperatorOn && canApproveIssuance ? waitingIssuance.find((request) => issuanceRequesterMatchesPrincipal(request, user)) : undefined;
   const reviewableIssuance = independentIssuance ?? ownIssuance;
   const selectedOwnIssuance = Boolean(selectedIssuance && issuanceRequesterMatchesPrincipal(selectedIssuance, user));
@@ -883,6 +899,13 @@ export function Approvals() {
               {selectedProfile.restore_reason ? <ReviewFact label={t("approvals.profile.restoreReason")} value={selectedProfile.restore_reason} /> : null}
             </dl>
             <section className="grid gap-2">
+              {baseVersion ? (
+                baseUnavailable ? (
+                  <p role="status">{baseRule.loading ? t("profiles.edit.loading") : t("profiles.edit.missing")}</p>
+                ) : (
+                  <RuleChanges rows={diffProfileSpecs(baseRule.data?.spec, selectedProfile.spec)} />
+                )
+              ) : null}
               <h3 className="font-semibold">{t("approvals.profile.proposedSpec")}</h3>
               <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-control border border-border bg-muted/20 p-3 font-mono text-xs">
                 {JSON.stringify(selectedProfile.spec, null, 2)}
@@ -908,6 +931,7 @@ export function Approvals() {
                 disabled={
                   busyKey === `profile:${selectedProfile.id}` ||
                   !canApproveProfiles ||
+                  baseUnavailable ||
                   profileRequesterMatchesPrincipal(selectedProfile, user) ||
                   selectedProfile.state !== "awaiting_approval"
                 }
@@ -916,6 +940,7 @@ export function Approvals() {
                 {t("approvals.design.approve")}
               </Button>
               {singleOperatorOn &&
+              !baseUnavailable &&
               canApproveProfiles &&
               profileRequesterMatchesPrincipal(selectedProfile, user) &&
               selectedProfile.state === "awaiting_approval" ? (

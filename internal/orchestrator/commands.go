@@ -444,10 +444,16 @@ func (o *Orchestrator) RecordAuthzDecision(ctx context.Context, tenantID string,
 // certificate_profiles read model. The event is the source of truth (AN-2): a rebuild
 // from the log restores every version and active-state transition.
 func (o *Orchestrator) CreateProfile(ctx context.Context, tenantID, name string, spec json.RawMessage) (store.ProfileRecord, error) {
+	return o.CreateProfileAtVersion(ctx, tenantID, name, spec, 0)
+}
+
+// CreateProfileAtVersion binds an edit to the active version read by its author.
+// Zero preserves the existing behavior for new rules and callers without a base.
+func (o *Orchestrator) CreateProfileAtVersion(ctx context.Context, tenantID, name string, spec json.RawMessage, expected int) (store.ProfileRecord, error) {
 	if err := profile.ValidateSpec(spec); err != nil {
 		return store.ProfileRecord{}, err
 	}
-	return o.createProfileVersionWithOptions(ctx, tenantID, name, spec, profileVersionOptions{})
+	return o.createProfileVersionWithOptions(ctx, tenantID, name, spec, profileVersionOptions{ExpectedActiveVersion: expected})
 }
 
 func (o *Orchestrator) createProfileVersionWithOptions(ctx context.Context, tenantID, name string, spec json.RawMessage, opts profileVersionOptions) (store.ProfileRecord, error) {
@@ -463,6 +469,11 @@ func (o *Orchestrator) createProfileVersionWithOptions(ctx context.Context, tena
 			gated, base, err := o.profileEditPolicy(ctx, tenantID, name, spec)
 			if err != nil {
 				return err
+			}
+			// Compare under the same lock as the review request. Never
+			// relabel a draft with a version the author did not select.
+			if opts.ExpectedActiveVersion != 0 && opts.ExpectedActiveVersion != base {
+				return ErrProfileRestoreStale
 			}
 			if gated {
 				opts.ExpectedActiveVersion = base

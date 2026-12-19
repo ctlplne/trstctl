@@ -12,6 +12,7 @@ import { ApiError, UnauthorizedError, type PendingApprovalRequest } from "@/lib/
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
     me: vi.fn(),
+    singleOperator: vi.fn().mockResolvedValue({ enabled: false }),
     authMethods: vi.fn().mockResolvedValue({ oidc: true, saml: false, ldap: false }),
     identities: vi.fn(),
     approvalRequests: vi.fn(),
@@ -19,6 +20,7 @@ const { apiMock } = vi.hoisted(() => ({
     pamServiceReconciliationReviewPage: vi.fn(),
     pamServiceDependentReviewPage: vi.fn(),
     approvalRequestHistory: vi.fn(),
+    getProfileVersion: vi.fn(),
     profileEditApprovals: vi.fn(),
     approveProfileEditApproval: vi.fn(),
     issuanceRequests: vi.fn(),
@@ -147,6 +149,50 @@ describe("dedicated approvals inbox", () => {
     apiMock.auditEvents.mockResolvedValue([]);
     apiMock.auditWindow.mockResolvedValue({ events: [] });
     apiMock.exportAudit.mockResolvedValue({ format: "jws", bundle: "sealed" });
+  });
+
+  it.each([true, false])("compares a proposed rule with its pinned version and checks whether it is still active (%s)", async (active) => {
+    apiMock.profileEditApprovals.mockResolvedValue({
+      items: [
+        {
+          id: "pinned",
+          kind: "profile_edit",
+          resource: "profile:ridge",
+          profile_name: "ridge",
+          requester: "someone-else",
+          spec: { max_validity: "192h", allowed_protocols: ["api"] },
+          spec_sha256: "sha256:abcd",
+          required_approvals: 1,
+          approvals: [],
+          state: "awaiting_approval",
+          expected_active_version: 2,
+          created_at: "2026-06-19T17:00:00Z",
+          expires_at: "2026-06-19T18:00:00Z",
+        },
+      ],
+    });
+    apiMock.getProfileVersion.mockResolvedValue({
+      id: "version-2",
+      name: "ridge",
+      version: 2,
+      active,
+      spec: { max_validity: "168h", allowed_protocols: ["api"] },
+    });
+    const user = userEvent.setup();
+    renderAt("/approvals");
+    await user.click(await screen.findByRole("button", { name: "Review request" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Review request" }));
+    if (active) {
+      expect(await dialog.findByText("168h")).toBeVisible();
+      expect(dialog.getByText("192h")).toBeVisible();
+      expect(dialog.getByText("Maximum lifetime")).toBeVisible();
+      expect(dialog.getByRole("button", { name: "Approve request" })).toBeEnabled();
+    } else {
+      expect(await dialog.findByText(/Cannot confirm the current rule/)).toBeVisible();
+      expect(dialog.getByRole("button", { name: "Approve request" })).toBeDisabled();
+    }
+    expect(apiMock.getProfileVersion).toHaveBeenCalledWith("ridge", 2);
+    expect(apiMock.approveProfileEditApproval).not.toHaveBeenCalled();
   });
 
   it("offers exact governed profile changes to an independent reviewer", async () => {
@@ -288,6 +334,33 @@ describe("dedicated approvals inbox", () => {
     expect(screen.getByRole("button", { name: "Review request" })).toBeEnabled();
     expect(apiMock.approvalRequests).not.toHaveBeenCalled();
     expect(apiMock.issuanceRequests).not.toHaveBeenCalled();
+  });
+
+  it("never asks a restricted author to read the tenant's administrator setting", async () => {
+    apiMock.me.mockResolvedValue({ permissions: ["profiles:read", "profiles:write"], subject: "author", tenant_id: "t1" });
+    apiMock.singleOperator.mockResolvedValue({ enabled: true, available: true });
+    apiMock.profileEditApprovals.mockResolvedValue({
+      items: [
+        {
+          id: "own-draft",
+          kind: "profile_edit",
+          resource: "profile:ridge-web",
+          profile_name: "ridge-web",
+          requester: "author",
+          spec: { max_validity: "168h" },
+          spec_sha256: "sha256:abcd",
+          required_approvals: 1,
+          approvals: [],
+          state: "awaiting_approval",
+          created_at: "2026-06-19T17:00:00Z",
+          expires_at: "2026-06-19T18:00:00Z",
+        },
+      ],
+    });
+    renderAt("/approvals");
+    expect(await screen.findByText("1 request is waiting for a decision")).toBeInTheDocument();
+    expect(apiMock.singleOperator).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /approve as the only operator/i })).not.toBeInTheDocument();
   });
 
   it("lets a profile reader inspect a request but does not offer a decision", async () => {

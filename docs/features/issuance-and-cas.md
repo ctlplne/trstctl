@@ -937,6 +937,14 @@ signing vote. This applies to the shared approval inbox and to reviews on
 the identity itself. The tenant's explicit single-operator procedure remains
 separate and records that exception.
 
+An enabled single-operator setting alone cannot authorize a decision.
+The exception stops applying when another operator joins. The request
+preview and list show the exception only to an eligible issuer. The
+`GET /api/v1/tenant/single-operator` response distinguishes the tenant
+setting (`enabled`) from the caller's current eligibility
+(`sole_operator_standing`). Every decision rechecks permissions and
+membership. A registration officer still needs a separate issuer.
+
 If an older pending operation included the applicant's vote, that decision
 stays in the audit history. The request still needs its full independent
 quorum. Open **Operations** and select **Requests waiting for approval**.

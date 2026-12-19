@@ -33,11 +33,12 @@ type singleOperatorBody struct {
 }
 
 type singleOperatorResponse struct {
-	Configured bool   `json:"configured"`
-	Enabled    bool   `json:"enabled"`
-	SetBy      string `json:"set_by"`
-	SetAt      string `json:"set_at"`
-	Available  bool   `json:"available"`
+	Configured           bool   `json:"configured"`
+	Enabled              bool   `json:"enabled"`
+	SetBy                string `json:"set_by"`
+	SetAt                string `json:"set_at"`
+	Available            bool   `json:"available"`
+	SoleOperatorStanding bool   `json:"sole_operator_standing"`
 	// ZeroTrustApproval is true while this tenant runs zero-trust approval
 	// mode (its own approver key is pinned in the signer). The setting then
 	// cannot be turned on and gives no standing.
@@ -46,10 +47,11 @@ type singleOperatorResponse struct {
 	SecretChangeApprovalRequired *bool  `json:"secret_change_approval_required,omitempty"`
 }
 
-func (a *API) singleOperatorFrom(p store.SingleOperatorPolicy, found bool) singleOperatorResponse {
+func (a *API) singleOperatorFrom(ctx context.Context, p store.SingleOperatorPolicy, found bool) singleOperatorResponse {
 	zeroTrust := a.store != nil && a.store.TenantApprovalPinned(p.TenantID)
 	out := singleOperatorResponse{Configured: found, Enabled: p.Enabled, SetBy: p.SetBy,
 		Available: !a.regulatedGovernance && !zeroTrust, ZeroTrustApproval: zeroTrust, Guidance: singleOperatorGuidance}
+	out.SoleOperatorStanding = out.Enabled && out.Available && a.hasSingleOperatorStanding(ctx, p.TenantID)
 	if a.secrets != nil {
 		required := a.gate.RequireApproval
 		out.SecretChangeApprovalRequired = &required
@@ -72,7 +74,7 @@ func (a *API) getSingleOperator(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	policy.TenantID = tenantID
-	a.writeJSON(w, http.StatusOK, a.singleOperatorFrom(policy, found))
+	a.writeJSON(w, http.StatusOK, a.singleOperatorFrom(r.Context(), policy, found))
 }
 
 //trstctl:mutation
@@ -99,9 +101,19 @@ func (a *API) putSingleOperator(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
-		return http.StatusOK, a.singleOperatorFrom(store.SingleOperatorPolicy{TenantID: tenantID, Enabled: set.Enabled,
+		return http.StatusOK, a.singleOperatorFrom(ctx, store.SingleOperatorPolicy{TenantID: tenantID, Enabled: set.Enabled,
 			SetBy: set.SetBy, SetAt: set.SetAt}, true), nil
 	})
+}
+
+// Use the same membership and tenant checks as the approval transaction.
+// A read failure must never suggest that the exception is available.
+func (a *API) hasSingleOperatorStanding(ctx context.Context, tenantID string) bool {
+	if a.store == nil || a.regulatedGovernance {
+		return false
+	}
+	ok, err := a.store.SingleOperatorStanding(ctx, tenantID, principalSubject(ctx))
+	return err == nil && ok
 }
 
 // singleOperatorHint is the sentence a refusal appends when the caller tried to
@@ -109,11 +121,7 @@ func (a *API) putSingleOperator(w http.ResponseWriter, r *http.Request) {
 // single-operator mode on and this deployment allows it. It is empty otherwise,
 // so a two-person tenant never hears about an option it does not have.
 func (a *API) singleOperatorHint(ctx context.Context, tenantID string) string {
-	if a.store == nil || a.regulatedGovernance || a.store.TenantApprovalPinned(tenantID) {
-		return ""
-	}
-	policy, found, err := a.store.SingleOperatorPolicyFor(ctx, tenantID)
-	if err != nil || !found || !policy.Enabled {
+	if !a.hasSingleOperatorStanding(ctx, tenantID) {
 		return ""
 	}
 	return `; single-operator mode is on for this tenant, so if you are its only operator, send "single_operator": true with this approval`

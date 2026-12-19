@@ -1,3 +1,5 @@
+import { RuleChanges } from "@/components/RuleChanges";
+import { diffProfileSpecs, isPlainObject } from "@/lib/profileDiff";
 import { useAuth } from "@/auth/AuthProvider";
 import { Select } from "@/components/ui/select";
 import { hasPermission } from "@/lib/access";
@@ -85,7 +87,10 @@ export function Profiles() {
   const [items, setItems] = useState<Profile[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<{ name: string; id: string } | null>(null);
-  const [showForm, setShowForm] = useState(false);
+  const { user } = useAuth();
+  const canWrite = hasPermission(user, "profiles:write");
+  const [draft, setDraft] = useState<Profile | "new" | null>(null);
+  const showForm = canWrite && draft !== null;
   const [selected, setSelected] = useState<Profile | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
@@ -183,10 +188,22 @@ export function Profiles() {
         description="Control what machines may request: key strength, allowed names and uses, certificate lifetime, and renewal method. Every active rule change waits for a second operator's review and creates a new version, so an old decision stays explainable."
         technicalDetails="Exact evidence includes the versioned JSON spec, allowed algorithms and minimum strengths, extended key usages, maximum validity, enrollment protocols, DNS suffix constraints, device attestation, policy binding, author, and event history."
         actions={
-          <Button type="button" onClick={() => setShowForm((s) => !s)}>
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            {showForm ? t("profiles.action.closeForm") : t("profiles.action.createRule")}
-          </Button>
+          <div className="grid justify-items-start gap-1">
+            <Button
+              type="button"
+              disabled={!canWrite}
+              aria-describedby={!canWrite ? "profile-write-hint" : undefined}
+              onClick={() => setDraft(showForm ? null : "new")}
+            >
+              {showForm ? <X className="h-4 w-4" aria-hidden="true" /> : <Plus className="h-4 w-4" aria-hidden="true" />}
+              {showForm ? t("profiles.action.closeForm") : t("profiles.action.createRule")}
+            </Button>
+            {!canWrite && (
+              <span className="max-w-64 text-caption text-muted-foreground" id="profile-write-hint">
+                {t("profiles.edit.permission")}
+              </span>
+            )}
+          </div>
         }
       />
 
@@ -200,9 +217,10 @@ export function Profiles() {
       )}
       {showForm && (
         <ProfileForm
+          base={draft === "new" ? null : draft}
           onDone={(name, id) => {
             setPending(id ? { name, id } : null);
-            setShowForm(false);
+            setDraft(null);
             void load();
           }}
         />
@@ -227,6 +245,7 @@ export function Profiles() {
       {selected && (
         <ProfileVersionDetail
           profile={selected}
+          onEdit={canWrite && !showForm ? setDraft : undefined}
           listedProfiles={items ?? []}
           onRecovered={(restored) => {
             setSelected(restored);
@@ -238,11 +257,27 @@ export function Profiles() {
   );
 }
 
-function ProfileForm({ onDone }: { onDone: (name: string, approvalID?: string) => void }) {
-  const [name, setName] = useState("");
-  const [mode, setMode] = useState<BuilderMode>("guided");
+function ProfileForm({ base, onDone }: { base: Profile | null; onDone: (name: string, approvalID?: string) => void }) {
+  const [name, setName] = useState(base?.name ?? "");
+  const [mode, setMode] = useState<BuilderMode>(base ? "json" : "guided");
   const [fields, setFields] = useState<BuilderFields>(defaultBuilder);
-  const [specText, setSpecText] = useState(formatSpec(buildProfileSpec(defaultBuilder)));
+  // Start from the full stored rule. Guided defaults could silently replace
+  // issuer, attestation or protocol restrictions they cannot represent.
+  const [specText, setSpecText] = useState(() => formatSpec(base?.spec ?? buildProfileSpec(defaultBuilder)));
+  const lifetimeRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (base) lifetimeRef.current?.focus();
+  }, [base]);
+  let edited: ProfileSpec | null = null;
+  if (base) {
+    try {
+      edited = parseSpecText(specText);
+    } catch {
+      /* Keep invalid text visible while the author types. */
+    }
+  }
+  const changes = base && edited ? diffProfileSpecs(base.spec, edited) : [];
+
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const builderSpec = buildProfileSpec(fields);
@@ -278,7 +313,7 @@ function ProfileForm({ onDone }: { onDone: (name: string, approvalID?: string) =
   async function submit(e: FormEvent) {
     e.preventDefault();
     setError(null);
-    const profileName = name.trim();
+    const profileName = base?.name ?? name.trim();
     if (!profileName) {
       setError("Rule name is required.");
       return;
@@ -298,10 +333,10 @@ function ProfileForm({ onDone }: { onDone: (name: string, approvalID?: string) =
 
     setBusy(true);
     try {
-      const result = await api.createProfile({ name: profileName, spec });
+      const result = await api.createProfile({ name: profileName, spec, ...(base ? { expected_active_version: base.version } : {}) });
       onDone(profileName, "approval_id" in result ? result.approval_id : undefined);
     } catch (err) {
-      setError(apiProblemMessage(err, "Could not create rule"));
+      setError(apiProblemMessage(err, base ? translateNow("profiles.edit.failed") : "Could not create rule"));
     } finally {
       setBusy(false);
     }
@@ -317,6 +352,7 @@ function ProfileForm({ onDone }: { onDone: (name: string, approvalID?: string) =
             </label>
             <input
               id="profile-name"
+              readOnly={Boolean(base)}
               value={name}
               onChange={(e) => setName(e.target.value)}
               className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
@@ -325,14 +361,36 @@ function ProfileForm({ onDone }: { onDone: (name: string, approvalID?: string) =
             />
           </div>
 
-          <div className="flex flex-wrap gap-2" role="group" aria-label={translateNow("source.profile.authoring.mode.4bba88d160")}>
-            <Button type="button" variant={mode === "guided" ? "default" : "outline"} size="sm" onClick={() => switchMode("guided")}>
-              {translateNow("source.guided.builder.16111a6ae3")}
-            </Button>
-            <Button type="button" variant={mode === "json" ? "default" : "outline"} size="sm" onClick={() => switchMode("json")}>
-              {translateNow("source.json.editor.b58c887f78")}
-            </Button>
-          </div>
+          {base ? (
+            <div className="space-y-2">
+              <p className="text-sm">{translateNow("profiles.edit.basis", { version: base.version })}</p>
+              <label className="block text-sm font-medium" htmlFor="edit-rule-lifetime">
+                {translateNow("profiles.edit.lifetime")}
+              </label>
+              <Input
+                id="edit-rule-lifetime"
+                ref={lifetimeRef}
+                aria-describedby="edit-rule-lifetime-hint"
+                value={typeof edited?.max_validity === "string" ? edited.max_validity : ""}
+                disabled={!edited}
+                onChange={(e) => {
+                  if (edited) setSpecText(formatSpec({ ...edited, max_validity: e.target.value }));
+                }}
+              />
+              <p id="edit-rule-lifetime-hint" className="text-sm text-muted-foreground">
+                {translateNow("profiles.edit.hint")}
+              </p>
+            </div>
+          ) : (
+            <div className="flex flex-wrap gap-2" role="group" aria-label={translateNow("source.profile.authoring.mode.4bba88d160")}>
+              <Button type="button" variant={mode === "guided" ? "default" : "outline"} size="sm" onClick={() => switchMode("guided")}>
+                {translateNow("source.guided.builder.16111a6ae3")}
+              </Button>
+              <Button type="button" variant={mode === "json" ? "default" : "outline"} size="sm" onClick={() => switchMode("json")}>
+                {translateNow("source.json.editor.b58c887f78")}
+              </Button>
+            </div>
+          )}
 
           {mode === "guided" ? (
             <GuidedFields fields={fields} onChange={setFields} />
@@ -357,6 +415,17 @@ function ProfileForm({ onDone }: { onDone: (name: string, approvalID?: string) =
             {translateNow("source.spec.preview.73cee36c4b")}
           </h2>
           <p className="mt-1 text-xs text-muted-foreground">{translateNow("source.this.json.is.sent.to.the.profile.workflow.37a80f1c5b")}</p>
+          {base && (
+            <div className="my-3 text-sm">
+              {!edited ? (
+                <p role="alert">{translateNow("profiles.edit.invalid")}</p>
+              ) : changes.length === 0 ? (
+                <p>{translateNow("profiles.edit.unchanged")}</p>
+              ) : (
+                <RuleChanges rows={changes} />
+              )}
+            </div>
+          )}
           <pre data-testid="profile-spec-preview" className="mt-3 max-h-96 overflow-auto rounded-md bg-muted p-3 text-xs">
             {mode === "guided" ? formatSpec(builderSpec) : specText}
           </pre>
@@ -364,8 +433,8 @@ function ProfileForm({ onDone }: { onDone: (name: string, approvalID?: string) =
       </div>
 
       {error && <ErrorState title={translateNow("source.profile.rejected.e9c8593d8e")}>{error}</ErrorState>}
-      <Button type="submit" disabled={busy}>
-        {translateNow("source.create.profile.61d30d997d")}
+      <Button type="submit" disabled={busy || Boolean(base && !changes.length)}>
+        {base ? translateNow("profiles.edit.submit") : translateNow("source.create.profile.61d30d997d")}
       </Button>
     </form>
   );
@@ -666,12 +735,16 @@ function CheckboxSet({
 function ProfileVersionDetail({
   profile,
   listedProfiles,
+  onEdit,
   onRecovered,
 }: {
   profile: Profile;
   listedProfiles: Profile[];
+  onEdit?: (profile: Profile) => void;
   onRecovered: (profile: Profile) => void;
 }) {
+  const { user } = useAuth();
+  const canRecover = hasPermission(user, "profiles:write");
   const [compareVersion, setCompareVersion] = useState(defaultCompareVersion(profile, listedProfiles));
   const [compare, setCompare] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(false);
@@ -719,7 +792,7 @@ function ProfileVersionDetail({
   }
 
   async function reviewRestore() {
-    if (!recoverySource || !activeProfile) return;
+    if (!canRecover || !recoverySource || !activeProfile) return;
     const reason = restoreReason.trim();
     if (!reason) {
       setRestoreError(translateNow("profiles.restore.reasonRequired"));
@@ -745,7 +818,7 @@ function ProfileVersionDetail({
   }
 
   async function confirmRestore() {
-    if (!restorePreview) return;
+    if (!canRecover || !restorePreview) return;
     setRestoreBusy(true);
     setRestoreError(null);
     try {
@@ -773,6 +846,11 @@ function ProfileVersionDetail({
         <h2 id="profile-detail-heading" className="text-title font-semibold">
           {profile.name} {translateNow("source.version.5ca4f3850c")} {profile.version}
         </h2>
+        {onEdit && profile.active && profile.spec && activeProfile?.version === profile.version && (
+          <Button type="button" className="mt-3" onClick={() => onEdit(profile)}>
+            {translateNow("profiles.edit.open")}
+          </Button>
+        )}
         <dl className="mt-2 grid grid-cols-1 gap-x-3 gap-y-1 text-sm sm:grid-cols-[auto_1fr]">
           <dt>{translateNow("profiles.approval.column")}</dt>
           <dd className="font-medium">{approvalSetting(profile)}</dd>
@@ -850,7 +928,7 @@ function ProfileVersionDetail({
                   </table>
                 </div>
               )}
-              {recoverySource && activeProfile ? (
+              {canRecover && recoverySource && activeProfile ? (
                 <section className="mt-4 grid gap-3 border-t border-border pt-4" aria-labelledby="profile-recovery-heading">
                   <div>
                     <h4 id="profile-recovery-heading" className="text-sm font-semibold">
@@ -895,7 +973,7 @@ function ProfileVersionDetail({
         </p>
       ) : null}
       {restoreError && !restorePreview ? <ErrorState title={translateNow("profiles.restore.unavailable")}>{restoreError}</ErrorState> : null}
-      {restorePreview ? (
+      {canRecover && restorePreview ? (
         <ProfileRestoreDialog
           preview={restorePreview}
           busy={restoreBusy}
@@ -1148,55 +1226,4 @@ function defaultCompareVersion(profile: Profile, listedProfiles: Profile[]): str
   if (active) return String(active.version);
   const closest = sameName.slice().sort((a, b) => Math.abs(a.version - profile.version) - Math.abs(b.version - profile.version))[0];
   return closest ? String(closest.version) : String(Math.max(1, profile.version - 1 || profile.version + 1));
-}
-
-interface DiffRow {
-  kind: "Added" | "Removed" | "Changed";
-  path: string;
-  before: string;
-  after: string;
-}
-
-function diffProfileSpecs(before: unknown, after: unknown): DiffRow[] {
-  const left = flattenSpec(before);
-  const right = flattenSpec(after);
-  const paths = Array.from(new Set([...left.keys(), ...right.keys()])).sort();
-  const rows: DiffRow[] = [];
-  for (const pathName of paths) {
-    const beforeValue = left.get(pathName);
-    const afterValue = right.get(pathName);
-    if (beforeValue === afterValue) continue;
-    if (beforeValue == null) {
-      rows.push({ kind: "Added", path: pathName, before: "-", after: afterValue ?? "-" });
-      continue;
-    }
-    if (afterValue == null) {
-      rows.push({ kind: "Removed", path: pathName, before: beforeValue, after: "-" });
-      continue;
-    }
-    rows.push({ kind: "Changed", path: pathName, before: beforeValue, after: afterValue });
-  }
-  return rows;
-}
-
-function flattenSpec(value: unknown, prefix = "", out = new Map<string, string>()): Map<string, string> {
-  if (isPlainObject(value)) {
-    const entries = Object.entries(value);
-    if (entries.length === 0 && prefix) out.set(prefix, "{}");
-    for (const [key, child] of entries) {
-      flattenSpec(child, prefix ? `${prefix}.${key}` : key, out);
-    }
-    return out;
-  }
-  out.set(prefix || "(root)", formatFlatValue(value));
-  return out;
-}
-
-function formatFlatValue(value: unknown): string {
-  if (typeof value === "string") return value;
-  return JSON.stringify(value);
-}
-
-function isPlainObject(value: unknown): value is ProfileSpec {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

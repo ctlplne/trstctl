@@ -287,6 +287,11 @@ func principalSubject(ctx context.Context) string {
 	return principal.Subject
 }
 
+func (a *API) canSuggestSoleIssuance(ctx context.Context, tenantID string) bool {
+	principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
+	return principal.Can(authz.CertsIssue, authz.Scope{TenantID: tenantID}) && a.hasSingleOperatorStanding(ctx, tenantID)
+}
+
 func (a *API) issuanceRequestPreview(ctx context.Context, tenantID string, body issuanceRequestBody) (issuanceRequestPreviewResponse, error) {
 	subject := strings.TrimSpace(body.Subject)
 	if subject == "" {
@@ -328,7 +333,7 @@ func (a *API) issuanceRequestPreview(ctx context.Context, tenantID string, body 
 		Warnings: []string{}, Blockers: []string{},
 		Guidance: "This preview performed no write and contacted no certificate authority. Submitting opens a request only; it does not approve or mint a certificate.",
 	}
-	if a.singleOperatorHint(ctx, tenantID) != "" {
+	if a.canSuggestSoleIssuance(ctx, tenantID) {
 		preview.SubmissionEffects[1] = soleOperatorIssuanceGuidance
 		preview.Steps[1] = soleOperatorIssuanceGuidance
 	}
@@ -532,7 +537,7 @@ func (a *API) listIssuanceRequests(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := issuanceRequestList{Items: []issuanceRequestResponse{}, Guidance: issuanceRequestGuidance}
-	if a.singleOperatorHint(r.Context(), tenantID) != "" {
+	if a.canSuggestSoleIssuance(r.Context(), tenantID) {
 		out.Guidance += " " + soleOperatorIssuanceGuidance
 	} else {
 		out.Guidance += " A different principal with certs:issue must decide the request."

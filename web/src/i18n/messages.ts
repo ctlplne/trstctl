@@ -16841,6 +16841,31 @@ export const messages = {
     defaultMessage: "To keep your changes, finish in Expert JSON or restore the original fields before switching back to the guided form.",
     description: "Explain how to preserve JSON changes that cannot be represented safely by the guided fields.",
   },
+  "profiles.edit.before": { defaultMessage: "Current value", description: "Screen reader label for the old field." },
+  "profiles.edit.after": { defaultMessage: "Proposed value", description: "Screen reader label for the new field." },
+  "profiles.edit.loading": { defaultMessage: "Checking the current rule…", description: "Loading the version the author used." },
+  "profiles.edit.missing": {
+    defaultMessage: "Cannot confirm the current rule. Reopen the request and check which version is active before approving.",
+    description: "Block decisions when the proposed change cannot be compared safely.",
+  },
+  "profiles.edit.permission": {
+    defaultMessage: "Ask a registration officer to change this rule. Creating or editing rules requires profiles:write.",
+    description: "Explain the disabled action to a rule reader.",
+  },
+  "profiles.edit.open": { defaultMessage: "Propose a change", description: "Start editing the selected active rule." },
+  "profiles.edit.basis": {
+    defaultMessage: "Editing version {version}. The current rule stays active until this proposal is approved.",
+    description: "Version used to start the change.",
+  },
+  "profiles.edit.lifetime": { defaultMessage: "Maximum lifetime", description: "Maximum signed certificate lifetime in the rule being edited." },
+  "profiles.edit.hint": {
+    defaultMessage: "For example, 168h allows seven days. Use the JSON below to change other settings. Check every change in the preview.",
+    description: "Units and other rule controls.",
+  },
+  "profiles.edit.invalid": { defaultMessage: "Enter a valid JSON object to preview and submit the change.", description: "Malformed certificate rule draft." },
+  "profiles.edit.unchanged": { defaultMessage: "No settings have changed yet.", description: "Nothing for a reviewer to decide." },
+  "profiles.edit.failed": { defaultMessage: "Could not submit the proposed change", description: "Context for submission errors." },
+  "profiles.edit.submit": { defaultMessage: "Submit for review", description: "Send a change to an existing certificate rule for approval." },
   "profiles.action.createRule": {
     defaultMessage: "Create rule",
     description: "Primary action that opens the certificate rule builder.",
@@ -40320,6 +40345,10 @@ export const messages = {
     defaultMessage:
       "Lets the only operator of this tenant approve their own requests. It applies only while no other member can operate the tenant, so it stops applying as soon as a second operator exists. Each such approval is recorded as a single-operator approval in this tenant's history, and nobody uses it by accident: the approver has to choose it each time.",
     description: "Plain-language explanation of the tenant's single-operator mode setting.",
+  },
+  "singleOperator.noStanding": {
+    defaultMessage: "You need another operator to review your requests. The current membership check does not allow you to approve your own work.",
+    description: "The setting is enabled but the current caller has no sole-operator standing.",
   },
   "singleOperator.state.on": {
     defaultMessage: "On: the only operator may approve their own requests.",

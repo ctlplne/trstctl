@@ -28158,6 +28158,8 @@ export interface components {
             next_cursor?: string;
         };
         ProfileRequest: {
+            /** @description Positive active version used to prepare an edit. The server returns 409 without opening a review if the version is missing or has changed. Omit for a new rule. */
+            expected_active_version?: number;
             name: string;
             spec: components["schemas"]["CertificateProfileSpec"];
         };
@@ -30964,6 +30966,8 @@ export interface components {
             /** Format: date-time */
             set_at: string;
             set_by: string;
+            /** @description True when the caller currently has sole-operator standing. Each approval still checks its required permission and tenant membership at decision time. */
+            sole_operator_standing?: boolean;
             /** @description True while this tenant's own approver key is pinned in the signer. The setting then cannot be turned on and gives no standing. */
             zero_trust_approval?: boolean;
         };
