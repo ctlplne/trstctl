@@ -2535,6 +2535,19 @@ role authority, source configurations, provider revision, current secret version
 consumer and actual authentication subject. Native role or policy drift blocks
 retirement. A provider restart requires a new approval.
 
+Choose a consumer label already used by the intended workload or an unused one.
+The service checks that assignment when you propose the replacement and again
+when you execute it. If another application claimed the label during review,
+execution returns HTTP 409. The current key remains in place and the approval
+remains unused. Check the delivery history, correct the label or reporter in
+a new proposal and submit it for review.
+
+Once execution has queued the replacement, the label for that secret is
+reserved for the approved subject. A report from another identity receives
+HTTP 403 even if it arrives first or the sender can write secrets. The
+other application can still report under its own label. Its report cannot
+confirm adoption for the approved workload.
+
 `preparing_replacement` means the durable child command is issuing, publishing and
 checking the temporary session. `waiting_adoption` names the exact next secret
 version that the named subject must report verified through

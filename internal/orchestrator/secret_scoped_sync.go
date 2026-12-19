@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
+
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
@@ -42,8 +44,26 @@ func (o *Orchestrator) RecordSecretScopedSyncReconciled(ctx context.Context, ten
 }
 
 // ReportSecretDelivery records a consumer's delivery report (A238).
-func (o *Orchestrator) ReportSecretDelivery(ctx context.Context, tenantID string, reported projections.SecretDeliveryReported) error {
-	return o.emitSecretProjectEvent(ctx, tenantID, projections.EventSecretDeliveryReported, reported)
+func (o *Orchestrator) ReportSecretDelivery(ctx context.Context, tenantID string, reported projections.SecretDeliveryReported, writer bool) error {
+	reported.KeepFirstReporter = true
+	data, err := json.Marshal(reported)
+	if err != nil {
+		return err
+	}
+	names := make([]string, len(reported.Items))
+	for i, item := range reported.Items {
+		names[i] = item.Name
+	}
+	return o.withTenantCommand(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		if err := o.store.LockSecretDeliveryLabelTx(ctx, tx, tenantID, reported.Consumer); err != nil {
+			return err
+		}
+		if err := o.store.CheckSecretDeliveryClaimTx(ctx, tx, tenantID, reported.Consumer, reported.ReportedBy, names, writer); err != nil {
+			return err
+		}
+		var stored events.Event
+		return o.emitPreparedTx(ctx, tx, events.Event{TenantID: tenantID, Type: projections.EventSecretDeliveryReported, Data: data}, false, &stored)
+	})
 }
 
 // RecordSecretScopedSyncApplied records an applied plan under its stable event

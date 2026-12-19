@@ -118,9 +118,14 @@ func (a *API) reportSecretDelivery(w http.ResponseWriter, r *http.Request) {
 		if err := a.requireConsumerLabelOwner(ctx, tenantID, subject, req); err != nil {
 			return 0, nil, err
 		}
+		principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
+		writer := principal.Can(authz.SecretsWrite, authz.Scope{TenantID: tenantID})
 		if err := a.orch.ReportSecretDelivery(ctx, tenantID, projections.SecretDeliveryReported{
 			Consumer: req.Consumer, State: req.State, Items: req.Secrets, ReportedBy: subject,
-		}); err != nil {
+		}, writer); err != nil {
+			if errors.Is(err, store.ErrSecretDeliveryClaim) {
+				return 0, nil, errStatus(http.StatusForbidden, "Use the reporting identity approved for this consumer or a separate label.")
+			}
 			return 0, nil, err
 		}
 		if req.State == store.SecretDeliveryVerified {

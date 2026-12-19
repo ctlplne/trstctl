@@ -27,6 +27,9 @@ type SecretDeliveryReported struct {
 	State      string               `json:"state"`
 	Items      []SecretDeliveryItem `json:"items"`
 	ReportedBy string               `json:"reported_by"`
+	// Events produced before label ownership was enforced recorded the last
+	// reporter. Retain their replay semantics through snapshots and rebuilds.
+	KeepFirstReporter bool `json:"keep_first_reporter,omitempty"`
 }
 
 func init() {
@@ -47,7 +50,7 @@ func (p *Projector) applySecretDeliveryTx(ctx context.Context, tx pgx.Tx, e even
 	}
 	for _, item := range pl.Items {
 		if err := p.store.ApplySecretDeliveryReportedTx(ctx, tx, e.TenantID, pl.Consumer, pl.State, item.Name, item.Version,
-			pl.ReportedBy, e.Time, e.Sequence); err != nil {
+			pl.ReportedBy, e.Time, e.Sequence, pl.KeepFirstReporter); err != nil {
 			return true, err
 		}
 		if pl.State == "verified" {
@@ -65,7 +68,7 @@ func addSecretDeliveryPrivacyPolicies(policies map[privacyEventPolicyKey]events.
 	policies[privacyEventPolicyKey{EventSecretDeliveryReported, 1}] = privacyRules(
 		privacyRule("/consumer", events.PrivacyFieldOpaqueExact), privacyRule("/state", events.PrivacyFieldOpaqueExact),
 		privacyRule("/items/*/name", events.PrivacyFieldOpaqueExact), privacyRule("/items/*/version", events.PrivacyFieldOpaqueExact),
-		privacyRule("/reported_by", events.PrivacyFieldIdentityExact))
+		privacyRule("/reported_by", events.PrivacyFieldIdentityExact), privacyRule("/keep_first_reporter", events.PrivacyFieldOpaqueExact))
 }
 
 func addSecretDeliveryPrivacyShapes(shapes map[privacyEventPolicyKey]events.PrivacyPayloadShape) {

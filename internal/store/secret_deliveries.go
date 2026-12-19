@@ -32,7 +32,7 @@ type SecretDelivery struct {
 
 // ApplySecretDeliveryReportedTx records a report. A version only moves forward;
 // a verified version also counts as injected.
-func (s *Store) ApplySecretDeliveryReportedTx(ctx context.Context, tx pgx.Tx, tenantID, consumer, state, name string, version int, reportedBy string, at time.Time, sequence uint64) error {
+func (s *Store) ApplySecretDeliveryReportedTx(ctx context.Context, tx pgx.Tx, tenantID, consumer, state, name string, version int, reportedBy string, at time.Time, sequence uint64, keepFirstReporter bool) error {
 	seq, err := secretProjectSequence(sequence)
 	if err != nil {
 		return err
@@ -55,9 +55,11 @@ func (s *Store) ApplySecretDeliveryReportedTx(ctx context.Context, tx pgx.Tx, te
 		       verified_version = GREATEST(secret_deliveries.verified_version, excluded.verified_version),
 		       verified_at = CASE WHEN excluded.verified_version > secret_deliveries.verified_version
 		                          THEN excluded.verified_at ELSE secret_deliveries.verified_at END,
-		       reported_by = excluded.reported_by, event_sequence = excluded.event_sequence
+		       reported_by = CASE WHEN $9::boolean AND secret_deliveries.reported_by <> ''
+                                  THEN secret_deliveries.reported_by ELSE excluded.reported_by END,
+               event_sequence = excluded.event_sequence
 		 WHERE secret_deliveries.event_sequence < excluded.event_sequence`,
-		tenantID, consumer, name, version, at.UTC(), verified, reportedBy, seq)
+		tenantID, consumer, name, version, at.UTC(), verified, reportedBy, seq, keepFirstReporter)
 	return err
 }
 

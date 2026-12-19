@@ -83,6 +83,37 @@ func TestServedApprovedCloudReplacementWaitsForExactConsumerA264(t *testing.T) {
 		}
 	}
 	request := map[string]any{"finding_id": userFinding, "action": "replace_key", "access_key_id": keyID, "replacement_role_finding_id": roleFinding, "replacement_provider_id": "replacement-sts", "replacement_role": "orders-554", "ttl_seconds": 900, "consumer": "orders-554", "consumer_subject": "replacement-workload", "writer_session_file_ref": "env:TRSTCTL_A264_REPLACEMENT_WRITER_PATH", "reason": "Adopt the exact temporary role session before retiring this permanent key", "required_approvals": 1}
+	// A valid proposal cannot silently transfer a consumer label while a
+	// human is reviewing it. The competing report concerns version one.
+	request["consumer"] = "orders-taken"
+	status, body = secretsReqKey(t, h, http.MethodPost, "/api/v1/cloud-entitlements/changes", operator, "a264-racing-label", request)
+	var conflict change.Record
+	if status != http.StatusCreated || json.Unmarshal(body, &conflict) != nil {
+		t.Fatalf("competing proposal: %d", status)
+	}
+	status, _ = secretsReqKey(t, h, http.MethodPost, "/api/v1/approval-requests/"+conflict.ApprovalRequestID+"/approvals", reviewer, "a264-claim-review", map[string]any{"intent_digest": conflict.IntentDigest})
+	if status != http.StatusOK {
+		t.Fatalf("competing approval: %d", status)
+	}
+	status, _ = secretsReqKey(t, h, http.MethodPost, "/api/v1/secrets/deliveries", other, "a264-prior-claim", map[string]any{"consumer": "orders-taken", "state": "verified", "secrets": []map[string]any{{"name": "orders-554", "version": 1}}})
+	if status != http.StatusOK {
+		t.Fatalf("prior claim on an unreserved label: %d", status)
+	}
+	status, _ = secretsReqKey(t, h, http.MethodPost, "/api/v1/cloud-entitlements/changes/"+conflict.ID+"/execute", operator, "a264-conflicting-claim", nil)
+	if status != http.StatusConflict {
+		t.Fatalf("conflicting replacement returned %d, want 409", status)
+	}
+	if approval, err := h.store.GetOperationApproval(t.Context(), h.tenant, conflict.ApprovalRequestID); err != nil || approval.Status != "approved" || approval.ConsumedEventID != "" {
+		t.Fatal("label conflict consumed a reviewed grant")
+	}
+	if current, err := h.store.GetCloudMachineChange(t.Context(), h.tenant, conflict.ID); err != nil || current.State != change.AwaitingApproval {
+		t.Fatal("label conflict started a replacement")
+	}
+	status, _ = secretsReqKey(t, h, http.MethodPost, "/api/v1/cloud-entitlements/changes", operator, "a264-already-claimed", request)
+	if status != http.StatusConflict {
+		t.Fatalf("proposal using an already claimed label returned %d, want 409", status)
+	}
+	request["consumer"] = "orders-554"
 	status, body = secretsReqKey(t, h, http.MethodPost, "/api/v1/cloud-entitlements/changes", operator, "a264-reviewed-replacement", request)
 	var plan change.Record
 	if status != http.StatusCreated || json.Unmarshal(body, &plan) != nil || plan.State != change.AwaitingApproval {
@@ -129,14 +160,28 @@ func TestServedApprovedCloudReplacementWaitsForExactConsumerA264(t *testing.T) {
 		}
 	}
 	assertKeys(1)
-	report := func(token, key, state string, version int) {
+	expectReport := func(token, key, label, state string, version, want int) {
 		t.Helper()
-		status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/secrets/deliveries", token, key, map[string]any{"consumer": "orders-554", "state": state, "secrets": []map[string]any{{"name": "orders-554", "version": version}}})
-		if status != http.StatusOK {
-			t.Fatalf("consumer report: %d %s", status, body)
+		status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/secrets/deliveries", token, key, map[string]any{"consumer": label, "state": state, "secrets": []map[string]any{{"name": "orders-554", "version": version}}})
+		if status != want {
+			t.Fatalf("consumer report %s: got %d want %d", key, status, want)
+		}
+		if want == http.StatusForbidden && bytes.Contains(body, []byte("replacement-workload")) {
+			t.Fatal("refusal disclosed the nominated principal")
 		}
 	}
-	report(other, "a264-wrong-reporter", "verified", 2)
+	report := func(token, key, state string, version int) {
+		t.Helper()
+		expectReport(token, key, "orders-554", state, version, http.StatusOK)
+	}
+	// The approved subject must own the label even before its first report.
+	// A second consumer can report the very same version under its own label.
+	expectReport(other, "a264-wrong-reporter", "orders-554", "verified", 2, http.StatusForbidden)
+	expectReport(operator, "a264-wrong-writer", "orders-554", "verified", 2, http.StatusForbidden)
+	if rows, err := h.store.ListSecretDeliveries(t.Context(), h.tenant, "orders-554"); err != nil || len(rows) != 1 || rows[0].Consumer != "orders-taken" || rows[0].ReportedBy != "other-workload" || rows[0].VerifiedVersion != 1 {
+		t.Fatalf("a refused first report left delivery evidence: rows=%d err=%v", len(rows), err)
+	}
+	expectReport(other, "a264-other-consumer", "unrelated-554", "verified", 2, http.StatusOK)
 	report(consumer, "a264-injected-only", "injected", 2)
 	report(consumer, "a264-wrong-version", "verified", 1)
 	_, adoptionRaw := secretsReq(t, h, http.MethodGet, "/api/v1/cloud-entitlements/changes/"+plan.ID, operator, nil)
@@ -155,12 +200,12 @@ func TestServedApprovedCloudReplacementWaitsForExactConsumerA264(t *testing.T) {
 	assertKeys(1)
 	// Roll back the adoption projection after its source event is retained. The
 	// key and its retirement intent must remain untouched until replay heals it.
-	if _, err := h.store.SystemPool().Exec(t.Context(), `CREATE FUNCTION cloud_adoption_fault() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'owned adoption rollback'; END $$; CREATE TRIGGER cloud_adoption_fault BEFORE UPDATE ON cloud_machine_changes FOR EACH ROW WHEN (OLD.adoption IS NULL AND NEW.adoption IS NOT NULL) EXECUTE FUNCTION cloud_adoption_fault()`); err != nil {
+	if _, err := h.store.SystemPool().Exec(t.Context(), `CREATE FUNCTION cloud_adoption_fault() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'owned adoption rollback'; END $$; CREATE CONSTRAINT TRIGGER cloud_adoption_fault AFTER UPDATE ON cloud_machine_changes DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (OLD.adoption IS NULL AND NEW.adoption IS NOT NULL) EXECUTE FUNCTION cloud_adoption_fault()`); err != nil {
 		t.Fatal(err)
 	}
 	status, body = secretsReqKey(t, h, http.MethodPost, "/api/v1/secrets/deliveries", consumer, "a264-exact-adoption", map[string]any{"consumer": "orders-554", "state": "verified", "secrets": []map[string]any{{"name": "orders-554", "version": 2}}})
-	if status != http.StatusInternalServerError {
-		t.Fatalf("adoption SQL rollback was not exercised: %d %s", status, body)
+	if status != http.StatusInternalServerError || bytes.Contains(body, []byte("owned adoption rollback")) {
+		t.Fatalf("adoption rollback must return a safe server error, got %d", status)
 	}
 	assertKeys(1)
 	if current := readPlan(); current.Adoption != nil || current.State != change.WaitingAdoption {
@@ -176,7 +221,8 @@ func TestServedApprovedCloudReplacementWaitsForExactConsumerA264(t *testing.T) {
 		t.Fatal("retained exact consumer report did not recover adoption authority")
 	}
 
-	report(other, "a264-later-injected-actor", "injected", 2)
+	expectReport(other, "a264-later-injected-actor", "orders-554", "injected", 2, http.StatusForbidden)
+	expectReport(other, "a264-later-own-label", "unrelated-554", "injected", 2, http.StatusOK)
 	deadline = time.Now().Add(30 * time.Second)
 	for {
 		plan = readPlan()
@@ -194,6 +240,13 @@ func TestServedApprovedCloudReplacementWaitsForExactConsumerA264(t *testing.T) {
 	assertKeys(0)
 	if plan.Adoption == nil || plan.Adoption.Subject != "replacement-workload" || plan.Adoption.Version != 2 || plan.Adoption.EventID == "" {
 		t.Fatal("replacement lost the original exact verified actor/version source receipt")
+	}
+	// Once the approved plan is complete, exercise an authorized writer's
+	// late injected report under that same label. It must never reassign the
+	// earlier adoption or change the source of the verified receipt.
+	report(operator, "a264-authorized-later-injected", "injected", 2)
+	if current := readPlan(); current.Adoption == nil || current.Adoption.EventID != plan.Adoption.EventID || current.Adoption.Subject != plan.Adoption.Subject {
+		t.Fatal("later authorized reporting changed the original adoption")
 	}
 	assertNativeAbsentKeyGraphA264(t, h, operator, keyID, plan.ID)
 	retained, err := h.store.GetCloudMachineChange(t.Context(), h.tenant, plan.ID)

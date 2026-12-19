@@ -248,6 +248,8 @@ func classifyCloudChangeError(err error, proposal bool) error {
 		return errStatusFrom(http.StatusPreconditionRequired, err)
 	case errors.Is(err, store.ErrAccessChangeActorUnauthorized):
 		return errStatusFrom(http.StatusForbidden, err)
+	case errors.Is(err, store.ErrSecretDeliveryClaim):
+		return errStatus(http.StatusConflict, "This consumer label belongs to a different reporter. Review the secret deliveries and propose a matching consumer and identity.")
 	case errors.Is(err, store.ErrIdempotencyConflict):
 		return errStatusFrom(http.StatusConflict, err)
 	case store.IsNotFound(err), !proposal:

@@ -32,6 +32,18 @@ func (o *Orchestrator) ProposeCloudMachineChange(ctx context.Context, tenantID, 
 	if id == "" || requester == "" || required < 1 || required > 5 {
 		return change.Record{}, errors.New("incomplete cloud change proposal")
 	}
+	// Explain a known mismatch before sending the plan for human review.
+	// Execution checks again under the same lock as incoming delivery reports.
+	if intent.Action == change.ReplaceKey {
+		if err := o.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+			if err := o.store.LockSecretDeliveryLabelTx(ctx, tx, tenantID, intent.Consumer); err != nil {
+				return err
+			}
+			return o.store.CheckSecretDeliveryClaimTx(ctx, tx, tenantID, intent.Consumer, intent.ConsumerSubject, []string{intent.ReplacementRole}, false)
+		}); err != nil {
+			return change.Record{}, err
+		}
+	}
 	digest, err := change.Digest(intent)
 	if err != nil {
 		return change.Record{}, err
@@ -100,6 +112,11 @@ func (o *Orchestrator) ExecuteCloudMachineChange(ctx context.Context, tenantID, 
 		next = events.Event{ID: eventID, Type: projections.EventCloudMachineChangeProgressed, TenantID: tenantID, Data: raw}
 	}
 	err = o.withTenantCommand(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		if value.Intent.Action == change.ReplaceKey {
+			if err := o.store.LockSecretDeliveryLabelTx(ctx, tx, tenantID, value.Intent.Consumer); err != nil {
+				return err
+			}
+		}
 		current, err := o.store.GetCloudMachineChangeTx(ctx, tx, tenantID, id)
 		if err != nil {
 			return err
@@ -121,6 +138,11 @@ func (o *Orchestrator) ExecuteCloudMachineChange(ctx context.Context, tenantID, 
 			}
 			next = canonical
 		} else {
+			if current.Intent.Action == change.ReplaceKey {
+				if err := o.store.CheckSecretDeliveryClaimTx(ctx, tx, tenantID, current.Intent.Consumer, current.Intent.ConsumerSubject, []string{current.Intent.ReplacementRole}, false); err != nil {
+					return err
+				}
+			}
 			if json.Unmarshal(next.Data, &payload) != nil || payload.Approval == nil {
 				return store.ErrIdempotencyConflict
 			}

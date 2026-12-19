@@ -2519,6 +2519,18 @@ those versions were first reported. A past verification cannot detect a later
 rollback on its own. A missing consumer or an unavailable report leaves delivery
 unconfirmed.
 
+The first accepted report assigns a label to one reporting identity for
+that secret in this tenant. Competing first reports from other identities
+must use different labels. A writer can update an ordinary delivery on an
+application's behalf without taking its label. For existing histories,
+the reporter recorded at upgrade remains the starting owner.
+
+A [cloud key replacement](discovery-and-inventory.md) reserves the label
+when the reviewed change is queued. Only the approved workload can report
+under it while the change is active. On HTTP 403, check the identity the
+application authenticates as. A rejected batch updates none of its entries.
+Send the corrected report with a new request key.
+
 The console checks access to each scan, integration and delivery report separately.
 A team can have permission to inspect scans even when the native store is off.
 If you can read a secret’s metadata but cannot read the owner directory, an existing
