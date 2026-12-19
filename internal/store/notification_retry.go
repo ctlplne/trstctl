@@ -36,9 +36,9 @@ type NotificationRetry struct {
 	PreviousRetry    string `json:"previous_retry,omitempty"`
 }
 
-// Older rows can contain provider error text. Only known, non-secret
-// delivery categories can enter the audit log.
-func notificationFailureClass(raw string) string {
+// NotificationFailureClass limits provider errors to known delivery categories
+// before they enter audit or MCP evidence. Older rows can contain private text.
+func NotificationFailureClass(raw string) string {
 	switch raw {
 	case "notification_receiver_not_configured", "notification_destination_blocked",
 		"notification_expiry_contact_changed", "notification_test_destination_changed",
@@ -81,7 +81,7 @@ func (s *Store) LockNotificationRetryTx(ctx context.Context, tx pgx.Tx, tenant s
 		return r, false, ErrIdempotencyConflict
 	}
 	r.NotificationID = strconv.FormatInt(masked, 10)
-	r.FailureClass = notificationFailureClass(reason)
+	r.FailureClass = NotificationFailureClass(reason)
 	// PostgreSQL text cannot contain a NUL. Keep the delivery key, message
 	// and destination out of the event while binding all three to this row.
 	r.DeliveryDigest = crypto.SHA256Hex([]byte(tenant + "\x00" + destination + "\x00" + key + "\x00" + crypto.SHA256Hex(payload)))
@@ -94,7 +94,7 @@ func (s *Store) LockNotificationRetryTx(ctx context.Context, tx pgx.Tx, tenant s
 func (s *Store) ApplyNotificationRetryTx(ctx context.Context, tx pgx.Tx, tenant, eventID string, r NotificationRetry) error {
 	masked, err := strconv.ParseInt(r.NotificationID, 10, 64)
 	id, ok := tenantview.UnmaskID(tenant, tenantview.OutboxID, masked)
-	if err != nil || !ok || id <= 0 || eventID == "" || eventID == r.PreviousRetry || r.PreviousAttempts < 0 || r.FailureClass != notificationFailureClass(r.FailureClass) || len(r.DeliveryDigest) != 64 {
+	if err != nil || !ok || id <= 0 || eventID == "" || eventID == r.PreviousRetry || r.PreviousAttempts < 0 || r.FailureClass != NotificationFailureClass(r.FailureClass) || len(r.DeliveryDigest) != 64 {
 		return fmt.Errorf("store: invalid notification retry")
 	}
 	current, eligible, err := s.LockNotificationRetryTx(ctx, tx, tenant, id)

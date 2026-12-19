@@ -22201,6 +22201,155 @@ export const messages = {
     defaultMessage: "Open owner record for {owner}",
     description: "Accessible name for a link to the exact owner ID in this result.",
   },
+  "assistant.records.inbox": {
+    defaultMessage: "Filter alert history by inbox status. Start with failed deliveries. Use Next page for older results.",
+    description: "Inbox and personal response evidence in read-only Product help.",
+  },
+  "assistant.records.notice": {
+    defaultMessage: "Enter the notification ID to check delivery attempts, when the alert was read and whether someone accepted responsibility.",
+    description: "Inbox and personal response evidence in read-only Product help.",
+  },
+  "assistant.records.noticeID": {
+    defaultMessage: "Notification ID",
+    description: "Inbox and personal response evidence in read-only Product help.",
+  },
+  "assistant.records.noticeType": {
+    defaultMessage: "Alert type",
+    description: "Inbox and personal response evidence in read-only Product help.",
+  },
+  "assistant.records.noticeStatus": {
+    defaultMessage: "Inbox status",
+    description: "Inbox and personal response evidence in read-only Product help.",
+  },
+  "assistant.records.noticeFailed": {
+    defaultMessage: "Failed delivery",
+    description: "Inbox and personal response evidence in read-only Product help.",
+  },
+  "assistant.records.noticeSent": {
+    defaultMessage: "Sent",
+    description: "Inbox and personal response evidence in read-only Product help.",
+  },
+  "assistant.records.noticeRead": {
+    defaultMessage: "Read",
+    description: "Inbox and personal response evidence in read-only Product help.",
+  },
+  "assistant.records.noticePending": {
+    defaultMessage: "Pending delivery",
+    description: "Inbox and personal response evidence in read-only Product help.",
+  },
+  "assistant.records.noticeDue": {
+    defaultMessage: "Response due",
+    description: "Inbox and personal response evidence in read-only Product help.",
+  },
+  "assistant.records.noticeAccepted": {
+    defaultMessage: "Accepted at",
+    description: "Inbox and personal response evidence in read-only Product help.",
+  },
+  "assistant.records.noticeResponse": {
+    defaultMessage: "Personal response",
+    description: "Inbox and personal response evidence in read-only Product help.",
+  },
+  "assistant.records.noticeAssignee": {
+    defaultMessage: "Assigned to you",
+    description: "Inbox and personal response evidence in read-only Product help.",
+  },
+  "assistant.records.noticeFailure": {
+    defaultMessage: "Delivery problem",
+    description: "Inbox and personal response evidence in read-only Product help.",
+  },
+  "assistant.records.noticeAttempted": {
+    defaultMessage: "Previously retried by an operator",
+    description: "Inbox and personal response evidence in read-only Product help.",
+  },
+  "assistant.records.noticeOpened": {
+    defaultMessage: "Read at",
+    description: "Inbox and personal response evidence in read-only Product help.",
+  },
+  "assistant.records.noticeDelivered": {
+    defaultMessage: "Delivered at",
+    description: "Inbox and personal response evidence in read-only Product help.",
+  },
+  "assistant.records.noticeSeverity": {
+    defaultMessage: "Severity",
+    description: "Inbox and personal response evidence in read-only Product help.",
+  },
+  "assistant.records.noticeOwnership": {
+    defaultMessage: "Ownership review requested",
+    description: "Inbox and personal response evidence in read-only Product help.",
+  },
+  "assistant.records.noticeHandoff": {
+    defaultMessage: "Ownership changed",
+    description: "Inbox and personal response evidence in read-only Product help.",
+  },
+  "assistant.records.noticeExpiry": {
+    defaultMessage: "Certificate expiry",
+    description: "Inbox and personal response evidence in read-only Product help.",
+  },
+  "assistant.records.noticeRenewal": {
+    defaultMessage: "Renewal failed",
+    description: "Inbox and personal response evidence in read-only Product help.",
+  },
+  "assistant.records.noticeWait": {
+    defaultMessage: "Awaiting a response",
+    description: "Inbox and personal response evidence in read-only Product help.",
+  },
+  "assistant.records.noticeTaken": {
+    defaultMessage: "Responsibility accepted",
+    description: "Inbox and personal response evidence in read-only Product help.",
+  },
+  "assistant.records.noticeChange": {
+    defaultMessage: "Assignment or certificate changed",
+    description: "Inbox and personal response evidence in read-only Product help.",
+  },
+  "assistant.records.noticeEscalated": {
+    defaultMessage: "Escalated to a backup",
+    description: "Inbox and personal response evidence in read-only Product help.",
+  },
+  "assistant.records.noticeHanded": {
+    defaultMessage: "Passed to a backup",
+    description: "Inbox and personal response evidence in read-only Product help.",
+  },
+  "assistant.records.noticeExhausted": {
+    defaultMessage: "No eligible backup remains",
+    description: "Inbox and personal response evidence in read-only Product help.",
+  },
+  "assistant.records.noticeResolved": {
+    defaultMessage: "Resolved",
+    description: "Inbox and personal response evidence in read-only Product help.",
+  },
+  "assistant.records.noticeTimeout": {
+    defaultMessage: "Delivery timed out",
+    description: "Inbox and personal response evidence in read-only Product help.",
+  },
+  "assistant.records.noticeCanceled": {
+    defaultMessage: "Delivery canceled",
+    description: "Inbox and personal response evidence in read-only Product help.",
+  },
+  "assistant.records.noticeDeferred": {
+    defaultMessage: "Delivery deferred",
+    description: "Inbox and personal response evidence in read-only Product help.",
+  },
+  "assistant.records.noticeBlocked": {
+    defaultMessage: "Destination blocked",
+    description: "Inbox and personal response evidence in read-only Product help.",
+  },
+  "assistant.records.noticeContact": {
+    defaultMessage: "Expiry contact changed",
+    description: "Inbox and personal response evidence in read-only Product help.",
+  },
+  "assistant.records.noticeConflict": {
+    defaultMessage: "Delivery receipt does not match",
+    description: "Inbox and personal response evidence in read-only Product help.",
+  },
+  "assistant.records.noticeProvider": {
+    defaultMessage: "External delivery failed",
+    description: "Inbox and personal response evidence in read-only Product help.",
+  },
+  "assistant.records.noticeTip": {
+    defaultMessage:
+      "Check the destination in Alerts and delivery. A successful channel test confirms delivery to the channel. Check separately that a person has accepted responsibility.",
+    description: "Inbox and personal response evidence in read-only Product help.",
+  },
   "assistant.records.findTool": { defaultMessage: "Find a tool", description: "Read-only tool selection or ownership evidence in Product help." },
   "assistant.records.noTools": {
     defaultMessage: "No available tools match this search.",

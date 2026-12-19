@@ -440,6 +440,60 @@ describe("assistant console workflow", () => {
     expect(screen.queryByLabelText("Subject")).not.toBeInTheDocument();
   });
 
+  it("keeps the failed-delivery filter across pages and preserves the notification ID as text", async () => {
+    const list = "rest_list_notifications";
+    const detail = "rest_get_notification";
+    const id = "9007199254740993";
+    apiMock.mcpTools.mockResolvedValue({ read_only: true, tools: [list, detail] });
+    const finding = {
+      kind: "notification",
+      finding_id: "notification:" + id,
+      summary: "Notification " + id,
+      attributes: {
+        notification_id: id,
+        owner_id: "team-1",
+        kind: "ownership.reattestation_requested",
+        delivery_status: "dead",
+        failure_class: "notification_receiver_not_configured",
+        attempts: "10",
+        response_state: "waiting",
+        owner_email: "hidden@example.test",
+        last_error: "private provider error",
+      },
+    };
+    apiMock.callMCPTool
+      .mockResolvedValueOnce({ tool: list, text: "1 record", findings: [finding], next_cursor: "remaining", truncated: true, sufficient: false })
+      .mockResolvedValueOnce({ tool: list, text: "Last page", findings: [], sufficient: true })
+      .mockResolvedValueOnce({ tool: detail, text: finding.summary, findings: [finding] });
+    const user = userEvent.setup();
+    renderAssistant();
+    await openProductHelp(user);
+    await user.click(screen.getByRole("button", { name: "Use read-only tools" }));
+    await screen.findByRole("button", { name: "Invoke" });
+    const status = screen.getByLabelText("Inbox status");
+    expect(screen.queryByLabelText("Subject")).toBeNull();
+    await user.selectOptions(status, "dead");
+    const invoke = () => user.click(screen.getByRole("button", { name: "Invoke" }));
+    await invoke();
+    expect(await screen.findByText(id)).toBeInTheDocument();
+    expect(screen.getByText("Ownership review requested")).toBeInTheDocument();
+    expect(screen.getByText("Receiver missing")).toBeInTheDocument();
+    expect(screen.getByText("Awaiting a response")).toBeInTheDocument();
+    expect(screen.getByText("10")).toBeInTheDocument();
+    expect(screen.queryByText(/hidden@example|private provider|notification_receiver_not_configured/)).toBeNull();
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith(list, { query: { status: "dead", order: "desc", limit: "20" } });
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith(list, { query: { status: "dead", order: "desc", limit: "20", cursor: "remaining" } });
+    await user.selectOptions(status, "read");
+    expect(screen.queryByRole("button", { name: "Previous page" })).toBeNull();
+    await user.selectOptions(screen.getByLabelText("Tool"), detail);
+    expect(screen.getByRole("button", { name: "Invoke" })).toBeDisabled();
+    await user.type(screen.getByLabelText("Notification ID"), id);
+    await invoke();
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith(detail, { path_params: { id } });
+    expect(await screen.findByText(id)).toBeInTheDocument();
+  });
+
   it("explains the owner queue using visible controls and finds it by both task and server description", async () => {
     apiMock.mcpTools.mockResolvedValue({
       read_only: true,

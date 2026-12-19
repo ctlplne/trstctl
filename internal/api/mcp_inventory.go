@@ -67,6 +67,16 @@ type mcpInventoryView struct {
 }
 
 var mcpInventoryViews = map[string]mcpInventoryView{
+	"rest_list_notifications": {
+		page: true, keys: []string{"status", "order", "limit", "cursor"}, defaultLimit: "20",
+		usage:   "Filter inbox records by query.status. Keep query.order and query.status when paging with query.cursor. Message text and recipient contacts are withheld.",
+		project: mcpNotificationFinding,
+	},
+	"rest_get_notification": {
+		byID:    true,
+		usage:   "Set path_params.id to the notification ID. Check delivery, read and personal response evidence separately. Contact details and message text are withheld.",
+		project: mcpNotificationFinding,
+	},
 	"rest_list_unowned_identities": {
 		page: true, keys: []string{"limit", "cursor"}, defaultLimit: "20",
 		usage:   "Show each affected identity and the reason to review its owner. Page with query.limit and query.cursor.",

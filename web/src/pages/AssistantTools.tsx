@@ -14,6 +14,8 @@ import { useTranslation } from "@/i18n/I18nProvider";
 import type { MCPFinding, MCPToolCall, MCPToolList, MCPToolResult } from "@/lib/api-types.gen";
 
 type Mode =
+  | "inbox"
+  | "notice"
   | "schedule"
   | "exceptions"
   | "owners"
@@ -28,6 +30,8 @@ type Mode =
   | "result"
   | "subject";
 const tools = new Map<string, { mode: Mode; help: MessageKey }>([
+  ["rest_list_notifications", { mode: "inbox", help: "assistant.records.inbox" }],
+  ["rest_get_notification", { mode: "notice", help: "assistant.records.notice" }],
   ["rest_list_certificates", { mode: "certificates", help: "assistant.read.certificates" }],
   ["rest_get_certificate", { mode: "certificate", help: "assistant.read.certificate" }],
   ["rest_get_certificate_by_fingerprint", { mode: "fingerprint", help: "assistant.read.fingerprint" }],
@@ -45,6 +49,36 @@ const tools = new Map<string, { mode: Mode; help: MessageKey }>([
   ["rest_get_identity_issuance_result", { mode: "result", help: "assistant.read.result" }],
 ]);
 const statuses = { requested: "awaiting", approved: "approved", denied: "denied", expired: "expired", cancelled: "cancelled", issued: "done" } as const;
+const inboxStatuses = { dead: "noticeFailed", pending: "noticePending", sent: "noticeSent", read: "noticeRead" } as const;
+const noticeValues = new Map<string, MessageKey>([
+  ["kind:ownership.reattestation_requested", "assistant.records.noticeOwnership"],
+  ["kind:ownership.handoff", "assistant.records.noticeHandoff"],
+  ["kind:certificate.expiry", "assistant.records.noticeExpiry"],
+  ["kind:identity.renewal_failed", "assistant.records.noticeRenewal"],
+  ["response_state:waiting", "assistant.records.noticeWait"],
+  ["response_state:accepted", "assistant.records.noticeTaken"],
+  ["response_state:handed_off", "assistant.records.noticeHanded"],
+  ["response_state:escalated", "assistant.records.noticeEscalated"],
+  ["response_state:changed", "assistant.records.noticeChange"],
+  ["response_state:exhausted", "assistant.records.noticeExhausted"],
+  ["response_state:resolved", "assistant.records.noticeResolved"],
+  ["failure_class:notification_destination_blocked", "assistant.records.noticeBlocked"],
+  ["failure_class:notification_expiry_contact_changed", "assistant.records.noticeContact"],
+  ["failure_class:notification_receipt_binding_conflict", "assistant.records.noticeConflict"],
+  ["failure_class:external_delivery_timeout", "assistant.records.noticeTimeout"],
+  ["failure_class:external_delivery_canceled", "assistant.records.noticeCanceled"],
+  ["failure_class:delivery_deferred", "assistant.records.noticeDeferred"],
+  ["failure_class:external_delivery_failed", "assistant.records.noticeProvider"],
+  ["failure_class:notification_receiver_not_configured", "notifications.failure.missing"],
+  ["failure_class:notification_test_destination_changed", "notifications.failure.changed"],
+]);
+function noticeMeaning(key: string, value: string): MessageKey | undefined {
+  if ((key === "status" || key === "delivery_status") && Object.prototype.hasOwnProperty.call(inboxStatuses, value)) {
+    return `assistant.records.${inboxStatuses[value as keyof typeof inboxStatuses]}`;
+  }
+  return noticeValues.get(key + ":" + value);
+}
+
 const kinds = {
   x509_certificate: "x509",
   ssh_certificate: "sshCert",
@@ -54,6 +88,16 @@ const kinds = {
   workload_identity: "workload",
 } as const;
 const labels = {
+  notification_id: "noticeID",
+  severity: "noticeSeverity",
+  failure_class: "noticeFailure",
+  has_retry_history: "noticeAttempted",
+  delivered_at: "noticeDelivered",
+  read_at: "noticeOpened",
+  response_state: "noticeResponse",
+  assigned_to_you: "noticeAssignee",
+  response_due_at: "noticeDue",
+  accepted_at: "noticeAccepted",
   subject: "subject",
   name: "name",
   kind: "kind",
@@ -139,9 +183,24 @@ function Evidence({ finding, answer }: { finding: MCPFinding; answer: string }) 
         {Object.entries(labels).map(([key, label]) => {
           const value = attrs[key];
           if (typeof value !== "string" || !value) return null;
-          const meaning = key === "ownership_gap" ? gapReasons.get(value) : key === "coverage_status" ? syncStates.get(value) : undefined;
+          const notice = finding.kind === "notification";
+          const meaning = notice
+            ? noticeMeaning(key, value)
+            : key === "ownership_gap"
+              ? gapReasons.get(value)
+              : key === "coverage_status"
+                ? syncStates.get(value)
+                : undefined;
           const display =
-            key === "kind" && finding.kind === "owner" ? "ownerKind" : key === "status" && finding.kind === "issuance_request" ? "decision" : label;
+            notice && key === "status"
+              ? "noticeStatus"
+              : notice && key === "kind"
+                ? "noticeType"
+                : key === "kind" && finding.kind === "owner"
+                  ? "ownerKind"
+                  : key === "status" && finding.kind === "issuance_request"
+                    ? "decision"
+                    : label;
           return (
             <div key={key} className={key === "fingerprint" || key === "owner_id" ? "col-span-full min-w-0" : "min-w-0"}>
               <dt className="text-caption text-muted-foreground">{t(`assistant.records.${display}`)}</dt>
@@ -161,6 +220,7 @@ function Evidence({ finding, answer }: { finding: MCPFinding; answer: string }) 
           );
         })}
       </dl>
+      {finding.kind === "notification" && attrs.delivery_status === "dead" && <p className="mt-3 text-body">{t("assistant.records.noticeTip")}</p>}
     </li>
   );
 }
@@ -177,12 +237,15 @@ function readArguments(mode: Mode, subject: string, filter: string, requestKey: 
     case "certificates":
     case "identities":
       return { query: { limit: "20", ...(value ? { q: value } : {}), ...(filter ? { kind: filter } : {}), ...(cursor ? { cursor } : {}) } };
+    case "inbox":
+      return { query: { limit: "20", order: "desc", ...(filter ? { status: filter } : {}), ...(cursor ? { cursor } : {}) } };
     case "requests":
       return { query: filter ? { status: filter } : {} };
     case "fingerprint":
       return { query: { sha256: value.replace(/[:\s]/g, "").toLowerCase() } };
     case "result":
       return { path_params: { id: value }, query: { request_key: requestKey.trim() } };
+    case "notice":
     case "owner":
     case "identity":
     case "certificate":
@@ -262,13 +325,15 @@ function ToolRead({ tool, runnable, recheck }: { tool: string; runnable: boolean
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const busy = useRef(false);
-  const paged = mode === "exceptions" || mode === "owners" || mode === "certificates" || mode === "identities";
+  const paged = mode === "inbox" || mode === "exceptions" || mode === "owners" || mode === "certificates" || mode === "identities";
   const required = mode === "exceptions" || !(paged || mode === "subject" || mode === "requests" || mode === "schedule");
   const valid =
     (!required || !!subject.trim()) &&
+    (mode !== "notice" || /^[1-9][0-9]{0,18}$/.test(subject.trim())) &&
     (mode !== "result" || !!requestKey.trim()) &&
     (mode !== "fingerprint" || /^[a-fA-F0-9]{64}$/.test(subject.replace(/[:\s]/g, "")));
   const inputLabels = {
+    notice: "noticeID",
     certificates: "searchCertificates",
     identities: "searchIdentities",
     certificate: "certificateId",
@@ -316,7 +381,7 @@ function ToolRead({ tool, runnable, recheck }: { tool: string; runnable: boolean
   }
   const findings = response?.findings ?? [];
   const receipt = findings.some((f) => f.kind === "rest_response");
-  const options = mode === "requests" ? statuses : kinds;
+  const options = mode === "inbox" ? inboxStatuses : mode === "requests" ? statuses : kinds;
   return (
     <>
       <form
@@ -327,7 +392,7 @@ function ToolRead({ tool, runnable, recheck }: { tool: string; runnable: boolean
         className="space-y-3"
       >
         <div className="grid min-w-0 items-start gap-3 sm:grid-cols-2">
-          {mode !== "requests" && mode !== "owners" && mode !== "schedule" && (
+          {mode !== "inbox" && mode !== "requests" && mode !== "owners" && mode !== "schedule" && (
             <Field
               label={t(`assistant.records.${inputLabels[mode]}`)}
               className="min-w-0"
@@ -368,8 +433,13 @@ function ToolRead({ tool, runnable, recheck }: { tool: string; runnable: boolean
               )}
             </Field>
           )}
-          {(mode === "requests" || mode === "identities") && (
-            <Field label={t(mode === "requests" ? "assistant.records.requestFilter" : "assistant.records.kindFilter")} className="min-w-0">
+          {(mode === "inbox" || mode === "requests" || mode === "identities") && (
+            <Field
+              label={t(
+                mode === "inbox" ? "assistant.records.noticeStatus" : mode === "requests" ? "assistant.records.requestFilter" : "assistant.records.kindFilter",
+              )}
+              className="min-w-0"
+            >
               {(control) => (
                 <Select
                   {...control}

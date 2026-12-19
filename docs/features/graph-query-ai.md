@@ -284,6 +284,22 @@ readiness if you have `owners:write` and `notifications:read`. Eligibility
 appears only when the contact check ran. Eligibility alone cannot confirm
 message delivery.
 
+In **Product help → Use read-only tools**, search for **failed deliveries**.
+With `notifications:read`, choose **Failed delivery** under **Inbox status** and
+select **Invoke**. Use **Next page** to keep the same filter and see older alerts.
+Compare delivery attempts with the read time and personal response. A read time
+can predate the last failed attempt. A delivered alert can still need a response.
+Open the owner record if your role allows it. Check the route in **Alerts and
+delivery** before retrying a failed dispatch.
+
+MCP clients can pass `status` (pending, sent, dead or read), `order`, `limit` and
+`cursor` in the query to `rest_list_notifications`. Keep the same filters and
+order when following each returned cursor. Give `rest_get_notification` the exact
+notification ID as text in `path_params.id`. Both reads retain the inbox state,
+delivery state, recorded confirmations and safe failure category. They do not
+mark a notice as read. Contact addresses, retry keys, provider text and private
+messages stay out of these results.
+
 In **Product help → Use read-only tools**, search by task, tool name or description.
 Only the signed-in account's tools appear. With `owners:read`, search for
 **needs confirmation** and choose **Invoke**. Check why each identity needs
