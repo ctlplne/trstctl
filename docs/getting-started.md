@@ -792,6 +792,38 @@ starts with inventory only. To let it deploy certificates, select **Deploy
 certificates on this host** after minting the token. The server must grant
 the host role for this option to appear. Network relay is a separate grant.
 
+**Standalone setup on the same computer.** The standalone service starts
+with its agent channel off. If **Review exact enrollment plan** asks for
+an agent address, a TLS name or a renewal listener, stop the evaluation
+with Ctrl-C. Keep the same account, data directory and startup environment.
+For a local trial, choose two free ports. The first carries inventory and
+heartbeats. The second accepts renewals with a verified client certificate.
+Both listeners below stay on this computer.
+
+```bash
+export TRSTCTL_AGENT_CHANNEL_ENABLED=true
+export TRSTCTL_AGENT_CHANNEL_ADDR=127.0.0.1:19443
+export TRSTCTL_AGENT_CHANNEL_PUBLIC_ADDRESS=localhost:19443
+export TRSTCTL_AGENT_CHANNEL_SERVER_NAME=localhost
+export TRSTCTL_AGENT_CHANNEL_HTTP_RENEWAL_ADDR=127.0.0.1:19444
+"$HOME/.local/share/trstctl/bin/trstctl-eval"
+```
+
+For a manually extracted archive, use the same five exports and replace
+the final command with `"$BIN/trstctl"` in the original working directory.
+Use these settings again on subsequent starts. After startup, review the
+plan again. Check that it shows the chosen address and TLS name and
+allows enrollment. The service creates the agent CA certificate when the
+channel starts. For the installer, both `data/` paths below are relative
+to `$HOME/.local/share/trstctl/evaluation`. For Compose, keep its supplied
+channel settings and use the Compose instructions below.
+
+For a limited inventory trial, use one dedicated folder of public certificates
+with `--inventory-cert-roots`. Omit the private key and trust store scan
+options if you have not selected those sources. After the first heartbeat
+remove the spent token file. On restart, keep the agent working directory,
+certificate and key and omit `--bootstrap-token-file`.
+
 Use a private working directory on the Linux host. The console keeps the two
 public certificates separate. For the default standalone evaluation copy
 `data/tls/internal-server.crt` to `./trstctl-https-ca.pem` and

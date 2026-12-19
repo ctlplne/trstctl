@@ -267,6 +267,14 @@ func TestAgentInventoryReportsMetadataOnlyAcrossSources(t *testing.T) {
 	if got := channel.requests[0]; got.SourceKind != agentdiscovery.SourceFilesystem || len(got.Findings) != 1 {
 		t.Fatalf("filesystem report = %+v", got)
 	}
+	for _, report := range channel.requests[:2] {
+		for _, f := range report.Findings {
+			start, err := time.Parse(time.RFC3339, f.Metadata["not_before"])
+			if err != nil || start.IsZero() || (f.Metadata["is_ca"] != "true" && f.Metadata["is_ca"] != "false") {
+				t.Fatal("missing certificate validity start or CA classification")
+			}
+		}
+	}
 	if got := channel.requests[1]; got.SourceKind != agentdiscovery.SourceTrustStore || len(got.Findings) != 3 {
 		t.Fatalf("trust-store report = %+v", got)
 	} else {

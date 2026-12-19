@@ -630,6 +630,22 @@ For Linux certificate files, the shipped agent can inventory public certificate 
 startup with `--inventory-cert-roots`, reporting references, fingerprints, and
 certificate metadata only — never private keys or secret values.
 
+After an agent reports a public certificate, compare its fingerprint in
+**Discover** with the record in **Certificates**. A complete report from
+a file, Kubernetes Secret, token, Windows store or trust store creates an
+inventory observation for a new fingerprint. A rescan reports sightings
+without replacing the saved owner, deployment location, issuance evidence
+or revocation. A trust store report alone does not grant trust to a CA.
+
+Expiry warnings use the inventory expiration date. Configure an interim
+responder and backup in **Owners** for certificates without a permanent
+owner. Then assign the permanent owner and confirm delivery. Older agents
+can omit the start date. A finding without a usable fingerprint or expiry
+cannot start this workflow. After upgrading, run the agent again against
+the original folders to pick up certificates previously visible only in
+**Discover**. Verify the live service separately before treating a
+certificate change as complete.
+
 Inventory scans read only regular files: a symbolic link is followed only to a
 regular file (the hash links in `/etc/ssl/certs` still work), and a FIFO, device or
 endless link under a scanned root is skipped, never opened. One file contributes at

@@ -7,6 +7,22 @@ import (
 	"testing"
 )
 
+func TestGettingStartedStandaloneAgentListeners(t *testing.T) {
+	body := read(t, "getting-started.md")
+	start := strings.Index(body, "**Standalone setup on the same computer.**")
+	end := strings.Index(body, "Use a private working directory on the Linux host.")
+	if start < 0 || end <= start {
+		t.Fatal("describe the standalone listeners before copying the new CA certificate")
+	}
+	if !containsAll(body[start:end], []string{
+		"TRSTCTL_AGENT_CHANNEL_ENABLED=true", "TRSTCTL_AGENT_CHANNEL_ADDR=127.0.0.1:19443",
+		"TRSTCTL_AGENT_CHANNEL_PUBLIC_ADDRESS=localhost:19443", "TRSTCTL_AGENT_CHANNEL_SERVER_NAME=localhost",
+		"TRSTCTL_AGENT_CHANNEL_HTTP_RENEWAL_ADDR=127.0.0.1:19444", "--inventory-cert-roots", "--bootstrap-token-file",
+	}) {
+		t.Fatal("the local example must enable both listeners on loopback and describe the first scan and restart")
+	}
+}
+
 func TestGettingStartedAgentChannelMatchesBlankCompose(t *testing.T) {
 	gettingStarted := read(t, "getting-started.md")
 	compose := read(t, "../deploy/docker/docker-compose.yml")

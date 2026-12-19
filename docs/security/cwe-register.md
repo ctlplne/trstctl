@@ -1167,7 +1167,7 @@ not this file.
 
 | Location | Reason |
 |---|---|
-| `cmd/trstctl-agent/bootstrap_token_test.go:587` | loopback-only assembled test listener (CWE-918) |
+| `cmd/trstctl-agent/bootstrap_token_test.go:595` | loopback-only assembled test listener (CWE-918) |
 | `ee/auditcompliance/protected_archive_minio_fixture_test.go:55` | loopback URL of the container this test started (CWE-88) |
 | `internal/crypto/ctlog/sct_test.go:27` | loopback test log (CWE-918) |
 | `internal/crypto/ctlog/sct_test.go:45` | loopback test log (CWE-918) |
@@ -1187,7 +1187,7 @@ not this file.
 
 | Location | Reason |
 |---|---|
-| `cmd/trstctl-agent/bootstrap_token_test.go:460` | local test listener owned and torn down by the test (CWE-400) |
+| `cmd/trstctl-agent/bootstrap_token_test.go:468` | local test listener owned and torn down by the test (CWE-400) |
 | `cmd/trstctl-agent/role_grant_renewal_test.go:66` | local test listener owned and torn down by the test (CWE-400) |
 | `cmd/trstctl/healthprobe_test.go:31` | local test listener owned and torn down by the test (CWE-400) |
 | `internal/agent/http_enroll_test.go:168` | local test listener owned and torn down by the test (CWE-400) |
@@ -2785,7 +2785,7 @@ not this file.
 | `cmd/trstctl-agent/inventory_hostcrypto.go:89` | operator-configured keystore password file (CWE-22) |
 | `cmd/trstctl-agent/main.go:876` | configured public enrollment trust (CWE-22) |
 | `cmd/trstctl-agent/main.go:1470` | operator-supplied PIN file path, read at their instruction (CWE-22) |
-| `cmd/trstctl-agent/main.go:2194` | operator-named key file (CWE-22) |
+| `cmd/trstctl-agent/main.go:2196` | operator-named key file (CWE-22) |
 | `cmd/trstctl-agent/observe.go:105` | the operator names the capture file on the command line (CWE-22) |
 | `cmd/trstctl-agent/pluginruntime.go:217` | operator-supplied trust key path (CWE-22) |
 | `cmd/trstctl-agent/pluginruntime.go:487` | operator-supplied runtime configuration path (CWE-22) |
@@ -3919,9 +3919,9 @@ not this file.
 | `cmd/trstctl-agent/backoff_test.go:86` | test jitter/shuffle, not a security decision (CWE-338) |
 | `cmd/trstctl-agent/backoff_test.go:95` | test jitter/shuffle, not a security decision (CWE-338) |
 | `cmd/trstctl-agent/backoff_test.go:113` | test jitter/shuffle, not a security decision (CWE-338) |
-| `cmd/trstctl-agent/bootstrap_token_test.go:407` | test jitter/shuffle, not a security decision (CWE-338) |
-| `cmd/trstctl-agent/bootstrap_token_test.go:413` | test jitter/shuffle, not a security decision (CWE-338) |
+| `cmd/trstctl-agent/bootstrap_token_test.go:415` | test jitter/shuffle, not a security decision (CWE-338) |
 | `cmd/trstctl-agent/bootstrap_token_test.go:421` | test jitter/shuffle, not a security decision (CWE-338) |
+| `cmd/trstctl-agent/bootstrap_token_test.go:429` | test jitter/shuffle, not a security decision (CWE-338) |
 | `cmd/trstctl-agent/main.go:1027` | reconnect jitter, not a security decision (CWE-338) |
 | `cmd/trstctl-agent/rotation_schedule_test.go:28` | jitter spread, not a security decision (CWE-338) |
 | `cmd/trstctl-agent/rotation_schedule_test.go:61` | jitter spread (CWE-338) |

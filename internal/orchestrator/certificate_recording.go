@@ -43,6 +43,12 @@ func (o *Orchestrator) RecordCertificateEvent(ctx context.Context, event events.
 }
 
 func (o *Orchestrator) emitCertificateRecording(ctx context.Context, next events.Event) (events.Event, error) {
+	return o.appendCertificateRecording(ctx, next, false)
+}
+
+// A host observation may introduce a missing fingerprint. Test this under the
+// same lock as issuance, after recovering any append whose SQL commit failed.
+func (o *Orchestrator) appendCertificateRecording(ctx context.Context, next events.Event, onlyIfMissing bool) (events.Event, error) {
 	ctx, releaseTenant, admissionErr := o.beginTenantCommand(ctx, next.TenantID)
 	if admissionErr != nil {
 		return events.Event{}, admissionErr
@@ -65,6 +71,15 @@ func (o *Orchestrator) emitCertificateRecording(ctx context.Context, next events
 			retained, found, err := o.catchUpCertificateRecordingAndLookupTx(readCtx, tx, next.TenantID, material.Fingerprint, next.ID)
 			if err != nil {
 				return err
+			}
+			if onlyIfMissing {
+				head, err := o.store.CertificateRecordingHeadTx(readCtx, tx, next.TenantID, material.Fingerprint)
+				if err != nil {
+					return err
+				}
+				if head.Exists {
+					return nil
+				}
 			}
 			if err := o.store.ValidateCertificateIssuanceBindingTx(readCtx, tx, next.TenantID, material); err != nil {
 				return err

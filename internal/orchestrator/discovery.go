@@ -1241,6 +1241,9 @@ func (o *Orchestrator) RecordAgentInventoryWithCoverage(ctx context.Context, ten
 		if _, err := o.RecordDiscoveryFinding(ctx, tenantID, f); err != nil {
 			return store.DiscoveryRun{}, recorded, rejected, err
 		}
+		if err := o.recordAgentCertificate(ctx, tenantID, sourceKind, f); err != nil {
+			return store.DiscoveryRun{}, recorded, rejected, fmt.Errorf("orchestrator: record agent certificate observation: %w", err)
+		}
 		recorded++
 	}
 

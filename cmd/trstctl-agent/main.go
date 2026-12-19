@@ -1595,6 +1595,8 @@ func foundInventoryFindings(sourceKind string, found []agentdiscovery.Found, ris
 			"serial":           f.Cert.SerialNumber,
 			"key_algorithm":    f.Cert.KeyAlgorithm,
 			"public_key_bits":  strconv.Itoa(f.Cert.PublicKeyBits),
+			"not_before":       f.Cert.NotBefore.Format(time.RFC3339),
+			"is_ca":            strconv.FormatBool(f.Cert.IsCA),
 			"not_after":        f.Cert.NotAfter.Format(time.RFC3339),
 			"spki_sha256":      f.Cert.SPKISHA256,
 			"subject_key_id":   f.Cert.SubjectKeyID,
