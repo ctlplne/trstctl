@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -31,7 +32,7 @@ const prepareSourceUsage = "trstctl prepare-source --tenant TENANT --type TYPE -
 var sourceName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$`)
 
 func sourceArguments(args []string, out io.Writer) (config.DynamicSecretProviderConfig, bool, error) {
-	p := config.DynamicSecretProviderConfig{AllowedRoles: []string{"reader"}, MaxTTL: "15m"}
+	var p config.DynamicSecretProviderConfig
 	f := flag.NewFlagSet("prepare-source", flag.ContinueOnError)
 	// Keep arbitrary flag contents out of error reports.
 	f.SetOutput(io.Discard)
@@ -45,7 +46,7 @@ func sourceArguments(args []string, out io.Writer) (config.DynamicSecretProvider
 			if _, err := fmt.Fprintln(out, prepareSourceUsage); err != nil {
 				return p, false, err
 			}
-			if _, err := fmt.Fprintln(out, "Prepare a private candidate file for a postgresql, mysql, mongodb, redis or kubernetes reader. Run as the service account. Use the current TRSTCTL_CONFIG_FILE or specify the file when prompted. The command never contacts a provider or changes the running service."); err != nil {
+			if _, err := fmt.Fprintln(out, "Prepare a private candidate file for a postgresql, mysql, mongodb, redis or kubernetes reader. Run as the service account. Use the current TRSTCTL_CONFIG_FILE or specify the file when prompted. At the output path prompt, type add for another temporary reader in the same tenant. The command never contacts a provider or changes the running service."); err != nil {
 				return p, false, err
 			}
 			if _, err := fmt.Fprintln(out, "--enable-api enables the store installation-wide. --allow-static-rotation lets a database reader issue long-lived credentials. Use only with approval."); err != nil {
@@ -55,21 +56,33 @@ func sourceArguments(args []string, out io.Writer) (config.DynamicSecretProvider
 		}
 		return p, false, errors.New(prepareSourceUsage)
 	}
-	if f.NArg() != 0 || !sourceName.MatchString(p.ID) || !sourceName.MatchString(p.TenantID) {
+	if f.NArg() != 0 {
 		return p, false, errors.New(prepareSourceUsage)
 	}
+	if err := setReaderDefaults(&p); err != nil {
+		return p, false, err
+	}
+	return p, *enable, nil
+}
+
+func setReaderDefaults(p *config.DynamicSecretProviderConfig) error {
+	if !sourceName.MatchString(p.ID) || !sourceName.MatchString(p.TenantID) {
+		return errors.New(prepareSourceUsage)
+	}
+	p.AllowedRoles = []string{"reader"}
+	p.MaxTTL = "15m"
 	switch p.Type {
 	case "postgresql", "mysql", "mongodb":
 	case "kubernetes":
 		p.MaxTTL = "30m"
 	case "redis":
 	default:
-		return p, false, errors.New("choose postgresql, mysql, mongodb, redis or kubernetes")
+		return errors.New("choose postgresql, mysql, mongodb, redis or kubernetes")
 	}
 	if p.AllowStaticRotation && !config.StaticRotationProviderTypes[p.Type] {
-		return p, false, errors.New("stored rotation requires a supported database type")
+		return errors.New("stored rotation requires a supported database type")
 	}
-	return p, *enable, nil
+	return nil
 }
 
 type sourcePrompt struct {
@@ -216,6 +229,8 @@ func (q *sourcePrompt) populate(p *config.DynamicSecretProviderConfig) {
 type sourceBase struct {
 	path   string
 	digest string
+	// Only source IDs in the selected tenant are needed between prompts.
+	existing map[string]bool
 }
 
 func (b sourceBase) read() ([]byte, error) {
@@ -261,10 +276,14 @@ func (q *sourcePrompt) base(path string, p config.DynamicSecretProviderConfig) (
 	if err != nil {
 		return sourceBase{}, errors.New("check the current configuration with trstctl --check-config before adding a source")
 	}
+	b.existing = make(map[string]bool)
 	for _, old := range current.SecretIntegrations.DynamicProviders {
-		if strings.TrimSpace(old.TenantID) == p.TenantID && strings.TrimSpace(old.ID) == p.ID {
-			return sourceBase{}, errors.New("this tenant already has that source ID. Check the running source or choose a new ID")
+		if strings.TrimSpace(old.TenantID) == p.TenantID {
+			b.existing[strings.TrimSpace(old.ID)] = true
 		}
+	}
+	if b.existing[p.ID] {
+		return sourceBase{}, errors.New("this tenant already has that source ID. Check the running source or choose a new ID")
 	}
 	b.digest = crypto.SHA256Hex(data)
 	return b, nil
@@ -272,17 +291,20 @@ func (q *sourcePrompt) base(path string, p config.DynamicSecretProviderConfig) (
 
 // An empty destination is a preview. Regenerate and recheck file custody
 // after confirmation so no private bytes need to survive the review.
-func (b sourceBase) plan(p config.DynamicSecretProviderConfig, enable bool, getenv func(string) string, dest string) (int, error) {
+func (b sourceBase) plan(readers []config.DynamicSecretProviderConfig, enable bool, getenv func(string) string, dest string) (int, error) {
 	data, err := b.read()
 	if err != nil {
 		return 0, err
 	}
 	defer secret.Wipe(data)
-	plan, cfg, err := config.PrepareSource(data, p, enable, getenv)
+	plan, cfg, err := config.PrepareSources(data, readers, enable, getenv)
 	if err != nil {
 		return 0, err
 	}
 	defer secret.Wipe(plan)
+	if len(plan) > 16<<20 {
+		return 0, errors.New("the proposed service configuration exceeds 16 MiB. No proposal saved")
+	}
 	if err := checkSourceSetup(cfg.SecretIntegrations.DynamicProviders); err != nil {
 		return 0, err
 	}
@@ -312,36 +334,70 @@ func prepareSource(args []string, getenv func(string) string, in io.Reader, out 
 	if err != nil {
 		return err
 	}
-	q.say("Add %s reader %s in tenant %s. Maximum temporary lifetime %s.\n", p.Type, p.ID, p.TenantID, p.MaxTTL)
 	if enable {
 		q.say("This proposal enables the secret store across the installation.\n")
 	}
-	if p.AllowStaticRotation {
-		q.say("This proposal also allows issuing long-lived stored credentials. The temporary lifetime does not apply to them.\n")
-	}
-	q.populate(&p)
-	if q.err != nil {
-		return q.err
-	}
-	count, err := base.plan(p, enable, getenv, "")
-	if err != nil {
-		return err
-	}
-	if p.SecretEnvironment == "" {
-		q.say("Tenant scope selected. There is no project or environment restriction on this source.\n")
-	} else {
-		q.say("Restricted to %s.\n", p.SecretEnvironment)
-	}
-	q.say("Offline source checks passed. The proposal contains %d source entries and the full service configuration. Protect it like the original. No provider has been contacted.\n", count)
-	dest := q.ask("Absolute path for a new private proposal file", false)
-	if q.err != nil {
-		return q.err
+	var readers []config.DynamicSecretProviderConfig
+	var dest string
+	for {
+		q.say("Add %s reader %s in tenant %s. Maximum temporary lifetime %s.\n", p.Type, p.ID, p.TenantID, p.MaxTTL)
+		if p.AllowStaticRotation {
+			q.say("This proposal also allows issuing long-lived stored credentials for %s. The temporary lifetime does not apply to them.\n", p.ID)
+		}
+		q.populate(&p)
+		if q.err != nil {
+			return q.err
+		}
+		readers = append(readers, p)
+		count, err := base.plan(readers, enable, getenv, "")
+		if err != nil {
+			return err
+		}
+		if p.SecretEnvironment == "" {
+			q.say("Tenant scope selected. There is no project or environment restriction on this source.\n")
+		} else {
+			q.say("Restricted to %s.\n", p.SecretEnvironment)
+		}
+		q.say("Offline source checks passed. The proposal contains the full service configuration. Total configured sources after this change = %d. No provider has been contacted.\n", count)
+		dest = q.ask("Absolute path for a new private proposal file, or type add for another temporary reader in this tenant", false)
+		if q.err != nil {
+			return q.err
+		}
+		if dest != "add" {
+			break
+		}
+		// Never carry an issuer, address exception, scope or static grant from the
+		// previous source. Each additional reader starts with its own settings.
+		p = config.DynamicSecretProviderConfig{TenantID: p.TenantID}
+		p.Type = q.ask("Source type (postgresql, mysql, mongodb, redis or kubernetes)", false)
+		p.ID = q.ask("New source ID", false)
+		if q.err != nil {
+			return q.err
+		}
+		if err := setReaderDefaults(&p); err != nil {
+			return err
+		}
+		if base.existing[p.ID] || slices.ContainsFunc(readers, func(added config.DynamicSecretProviderConfig) bool { return added.ID == p.ID }) {
+			return errors.New("this tenant already has that source ID in the configuration or proposal. Choose a new ID")
+		}
 	}
 	if !filepath.IsAbs(dest) || filepath.Clean(dest) != dest {
 		return errors.New("choose a clean absolute path for the new file")
 	}
 	if _, err := os.Lstat(dest); !errors.Is(err, os.ErrNotExist) {
 		return errors.New("choose an unused proposal path in a private directory")
+	}
+	q.say("Review the additions for tenant %s. The service will keep using its current settings until you deploy the checked file.\n", p.TenantID)
+	for _, r := range readers {
+		scope := "tenant"
+		if r.SecretEnvironment != "" {
+			scope = "project/environment " + r.SecretEnvironment
+		}
+		grant := "temporary access only"
+		if r.AllowStaticRotation {
+			grant = "temporary and long-lived credentials"
+		}
+		q.say("  %s (%s), %s, temporary limit %s, %s\n", r.ID, r.Type, scope, r.MaxTTL, grant)
 	}
 	decision := q.ask("Type save to write only the proposal", false)
 	if q.err != nil {
@@ -350,10 +406,10 @@ func prepareSource(args []string, getenv func(string) string, in io.Reader, out 
 	if decision != "save" {
 		return errors.New("setup cancelled. No proposal saved")
 	}
-	if _, err := base.plan(p, enable, getenv, dest); err != nil {
+	if _, err := base.plan(readers, enable, getenv, dest); err != nil {
 		return err
 	}
-	q.say("Saved the private proposal. The service is unchanged. Set TRSTCTL_CONFIG_FILE to the proposal and run trstctl --check-config with the service environment before restart. Keep the original for rollback. Verify both source IDs and test a short lease after restart.\n")
+	q.say("Saved the private proposal. The service is unchanged. Set TRSTCTL_CONFIG_FILE to the proposal and run trstctl --check-config with the service environment before restart. Keep the original for rollback. Restart once on the same storage. Confirm the previous sources remain available. For each new source, issue a short lease, test a permitted read and verify that revocation ends access.\n")
 	if q.err != nil {
 		return fmt.Errorf("the proposal was saved but the final instructions could not be displayed: %w", q.err)
 	}

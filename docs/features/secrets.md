@@ -615,18 +615,27 @@ trstctl prepare-source --tenant 93000000-0000-4000-8000-000000000001 --type post
    or `/128` entry for each address. TLS verification remains required.
    The offline check does not resolve DNS. If the API moves, review the
    new address and update the private rules before switching traffic.
-4. Review the scope and the number of sources. Choose an unused private
-   output path and type `save`. This creates a **complete proposed service
+4. To set up several readers in one restart, type `add` at the output path
+   prompt. Enter the next source type and a new source ID. Each reader belongs
+   to the same tenant. Choose its scope, credentials and network settings
+   separately. Additional readers allow temporary access only. The optional
+   `--allow-static-rotation` flag applies only to the source named on the
+   command line.
+5. Choose an unused private output path. Review the source IDs, scopes,
+   lifetime limits and long-lived credential permissions before typing
+   `save`. Cancelling leaves all changes unsaved. Saving creates a **complete proposed service
    configuration**, including the original settings, without overwriting the
    input or restarting the service. If the input changes during review,
-   the command stops before saving. Treat the proposal as sensitive. Cancel before
-   saving to leave the host untouched.
-5. Check the proposed file as shown below. If another person has changed the
+   the command stops before saving. Treat the proposal as sensitive.
+6. Check the proposed file as shown below. If another person has changed the
    service configuration in the meantime, prepare the proposal again from
    the new version. Deploy the checked proposal through your normal service
    configuration process. Keep the previous version for rollback. Restart
-   on the same storage and confirm that both the new and previous sources
-   still work. File checks alone cannot confirm live access.
+   once on the same storage. Check that previous sources still work.
+   For each new reader, issue a short lease and test a permitted read with
+   the provider's own client. Confirm a read outside the approved scope fails.
+   Revoke the lease and verify the client loses access. File checks alone
+   cannot confirm live access.
 
 **Manual setup**
 

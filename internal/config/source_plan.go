@@ -16,15 +16,26 @@ import (
 // and environment overrides and could discard unrelated or future fields.
 // The caller owns and wipes both byte slices.
 func PrepareSource(base []byte, provider DynamicSecretProviderConfig, enable bool, getenv func(string) string) ([]byte, *Config, error) {
+	return PrepareSources(base, []DynamicSecretProviderConfig{provider}, enable, getenv)
+}
+
+// PrepareSources appends a set of readers to the same snapshot. Keep the original
+// bytes intact, even for unknown settings and integers too large for float64.
+func PrepareSources(base []byte, providers []DynamicSecretProviderConfig, enable bool, getenv func(string) string) ([]byte, *Config, error) {
+	if len(providers) == 0 {
+		return nil, nil, errors.New("add at least one source")
+	}
 	if _, err := Parse(base); err != nil || !bytes.HasPrefix(bytes.TrimSpace(base), []byte("{")) {
 		return nil, nil, errors.New("the current configuration must be one valid JSON object without repeated settings")
 	}
-	row, err := json.MarshalIndent(provider, "      ", "  ")
+	rows, err := json.MarshalIndent(providers, "    ", "  ")
 	if err != nil {
 		return nil, nil, errors.New("could not encode source settings")
 	}
-	defer secret.Wipe(row)
-	plan, err := editSourceField(base, "secret_integrations", "dynamic_providers", row)
+	defer secret.Wipe(rows)
+	// MarshalIndent encodes this non-empty slice as one array. The destination
+	// may already contain entries, so splice only the comma-separated elements.
+	plan, err := editSourceField(base, "secret_integrations", "dynamic_providers", bytes.TrimSpace(rows[1:len(rows)-1]))
 	if err != nil {
 		return nil, nil, err
 	}

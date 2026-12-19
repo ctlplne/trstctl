@@ -123,6 +123,103 @@ func TestPrepareSourceCommand(t *testing.T) {
 	}
 }
 
+func TestPrepareSourceBatch(t *testing.T) {
+	dir := t.TempDir()
+	if err := secretfile.SecurePrivateDirectory(dir); err != nil {
+		t.Fatal(err)
+	}
+	ref := filepath.Join(dir, "credential-not-for-display")
+	if err := secretfile.Create(ref, []byte("never-print-issuer")); err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Join(dir, "current.json")
+	original := []byte(`{"future":{"number":9007199254740993},"secrets":{"enable_api":true}}`)
+	if err := secretfile.Create(base, original); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"--tenant", "team", "--type", "postgresql", "--id", "reports", "--allow-static-rotation"}
+	env := envFunc(map[string]string{"TRSTCTL_CONFIG_FILE": base})
+	start := "orders/prod\ndaily\nsales\n" + ref + "\n\n"
+	second := "add\nmysql\norders\n\norders\ndb.example.test:3306\n192.0.2.7\n" + ref + "\n" + ref + "\n"
+	third := "add\nkubernetes\ncluster\n\nhttps://127.0.0.1:7443\n127.0.0.1\nleased\ncluster\nlease-reader\n" + ref + "\n" + ref + "\n"
+	for _, c := range []struct {
+		name, more, answer string
+		want               int
+	}{
+		{"single", "", "save", 1},
+		{"combined", second + third, "save", 3},
+		{"cancel", second, "cancel", 0},
+		{"duplicate", second + "add\nmongodb\nreports\n", "save", 0},
+		{"missing", second + "add\npostgresql\nlater\n\ndaily\nsales\n" + filepath.Join(dir, "missing") + "\n\n", "save", 0},
+		{"unknown", second + "add\nunknown\nother\n", "save", 0},
+		{"invalid id", "add\npostgresql\n--allow-static-rotation\n", "save", 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dest := filepath.Join(dir, c.name+".json")
+			var out bytes.Buffer
+			err := prepareSource(args, env, strings.NewReader(start+c.more+dest+"\n"+c.answer+"\n"), &out)
+			output := out.String()
+			if strings.Contains(output, "never-print-issuer") || strings.Contains(output, ref) {
+				t.Fatal("credential value or reference disclosed")
+			}
+			after, readErr := secretfile.Load(base)
+			if readErr != nil || !bytes.Equal(after, original) {
+				t.Fatal("source file changed")
+			}
+			if c.want == 0 {
+				if err == nil {
+					t.Fatal("accepted invalid or cancelled batch")
+				}
+				if _, statErr := os.Stat(dest); !errors.Is(statErr, os.ErrNotExist) {
+					t.Fatal("unexpected partial proposal")
+				}
+				if c.name == "duplicate" && !strings.Contains(err.Error(), "already") {
+					t.Fatal("no duplicate guidance")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(output, "both source IDs") || !strings.Contains(output, "each new source") || !strings.Contains(output, "--check-config") {
+				t.Fatal("verification guidance does not fit the proposal")
+			}
+			saved, err := secretfile.Load(dest)
+			if err != nil || !bytes.Contains(saved, []byte("9007199254740993")) || bytes.Contains(saved, []byte("never-print-issuer")) {
+				t.Fatal("unrelated configuration lost or secret in file")
+			}
+			cfg, err := config.Parse(saved)
+			if err != nil {
+				t.Fatal(err)
+			}
+			entries := cfg.SecretIntegrations.DynamicProviders
+			if len(entries) != c.want {
+				t.Fatalf("readers %d, want %d", len(entries), c.want)
+			}
+			for i, src := range entries {
+				if src.TenantID != "team" || src.ID != []string{"reports", "orders", "cluster"}[i] || !slices.Equal(src.AllowedRoles, []string{"reader"}) || src.AllowStaticRotation != (i == 0) {
+					t.Fatal("reader scope changed")
+				}
+			}
+			if c.want == 3 && (entries[2].MaxTTL != "30m" || !slices.Equal(entries[2].PrivateEgressCIDRs, []string{"127.0.0.1/32"}) || entries[1].SecretEnvironment != "" || entries[0].SecretEnvironment != "orders/prod") {
+				t.Fatal("provider-specific policies lost")
+			}
+			if err := run(t.Context(), []string{"--check-config"}, envFunc(map[string]string{"TRSTCTL_CONFIG_FILE": dest}), &out, &out); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	dest := filepath.Join(dir, "raced.json")
+	review := &editDuringReview{path: base}
+	err := prepareSource(args, env, strings.NewReader(start+second+dest+"\nsave\n"), review)
+	if !review.triggered || review.err != nil || err == nil || !strings.Contains(err.Error(), "changed during review") {
+		t.Fatal("accepted a stale batch")
+	}
+	if _, err := os.Stat(dest); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("wrote a stale batch")
+	}
+}
+
 func TestPrepareReaderPlan(t *testing.T) {
 	dir := t.TempDir()
 	if err := secretfile.SecurePrivateDirectory(dir); err != nil {

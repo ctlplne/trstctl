@@ -11742,7 +11742,7 @@ export const messages = {
   },
   "secrets.source.guidedHelp": {
     defaultMessage:
-      "Run this command as the service account with its current settings. Enter paths to credential files. Never paste credentials. The guide keeps existing sources and saves a separate file for review. Check that file in step 2 before restarting.",
+      "Run this command as the service account with its current settings. Enter paths to credential files. Never paste credentials. At the output path prompt, type add to include more temporary readers for this tenant in one restart. The guide keeps existing sources. Review the additions and check the separate file in step 2.",
     description: "How to prepare a candidate without copying the host configuration into the browser.",
   },
   "secrets.source.manual": {

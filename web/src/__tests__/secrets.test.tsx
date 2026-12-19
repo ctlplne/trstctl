@@ -1375,6 +1375,7 @@ describe("secrets surface", () => {
     await user.click(guide.getByRole("checkbox", { name: "Include stored credential rotation" }));
     expect(config().allow_static_rotation).toBe(true);
     const command = "trstctl prepare-source --tenant t1 --type postgresql --id reports --enable-api";
+    expect(guide.getByText(/type add .*one restart/i)).toBeVisible();
     expect(guide.getByText(command + " --allow-static-rotation")).toBeVisible();
     await user.click(guide.getByRole("button", { name: "Copy Guided setup on the server" }));
     expect(await navigator.clipboard.readText()).toBe(command + " --allow-static-rotation");
@@ -1775,6 +1776,7 @@ describe("secrets surface", () => {
     const id = panel.getByRole("textbox", { name: /Source ID/ });
     await user.type(id, "orders-reports");
     expect(panel.getByText("trstctl prepare-source --tenant t1 --type postgresql --id orders-reports")).toBeVisible();
+    expect(panel.getByText(/type add .*one restart/i)).toBeVisible();
     expect(panel.queryByText(/--enable-api/)).toBeNull();
     const json = panel.getByRole("textbox", { name: "PostgreSQL configuration example" });
     expect(json).toHaveAttribute("readonly");
