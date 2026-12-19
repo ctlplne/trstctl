@@ -1853,7 +1853,10 @@ named action in the host's exec profile, and configure `verify_address` and
 `verify_server_name` so the agent checks the certificate served after that action.
 The console's Java destination example includes these fields. Omit `reload_action`
 only when file delivery is the intended outcome or the application itself watches
-the keystore; a file write alone is never proof of a successful TLS switch.
+the keystore. For a watched store, configure both verification fields. The agent
+retries mismatched handshakes within its eight-second verification window so a
+five-second file poll can finish. A service still serving the previous leaf fails
+verification. An explicit reload action keeps the three-second handoff window.
 
 Both JKS and PKCS#12 preserve `alias`; it must match the application's configured
 key alias. PKCS#12 aliases use BMP characters without NUL, up to 1024 UTF-8 bytes.

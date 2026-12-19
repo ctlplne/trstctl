@@ -404,3 +404,52 @@ func TestWorkerReloadVerifiesLateHandoff(t *testing.T) {
 		t.Fatalf("handoff proof does not match new leaf: %+v (%v)", tr, err)
 	}
 }
+
+func TestKeystoreWatcherVerifiesOnlyTheServedLeaf(t *testing.T) {
+	const name = "search.example.test"
+	old, err := tlsprobe.NewServingTestServer(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(old.Close)
+	next, err := tlsprobe.NewServingTestServer(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(next.Close)
+	want, err := certinfo.ExpectationFromChain(next.LeafPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, action string
+		delay        time.Duration
+		want         string
+	}{
+		{"watcher activates", "", 5 * time.Second, transport.OutcomeVerified},
+		{"watcher ignores replacement", "", time.Hour, transport.OutcomeVerifyFailed},
+		{"explicit reload keeps the short check", "reload-keystore", 6 * time.Second, transport.OutcomeVerifyFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config, err := json.Marshal(HostTargetConfig{KeystorePath: "/srv/search/http.p12", KeystorePasswordRef: "secret://search/store", Alias: "node", Format: "pkcs12", ReloadAction: tc.action})
+			if err != nil {
+				t.Fatal(err)
+			}
+			addr := watchedTLSListener(t, old.Addr, next.Addr, tc.delay, 0)
+			intent := DeployIntent{Connector: "java-keystore", TargetConfig: config, TargetID: "search", VerifyAddress: addr, VerifyServerName: name}
+			start := time.Now()
+			outcome, detail, digest := postDeployVerification(t.Context(), intent, Material{"credential.cert_pem": next.LeafPEM})
+			if elapsed := time.Since(start); outcome != tc.want || elapsed > 10*time.Second {
+				t.Fatalf("keystore verification = %s in %s, want %s inside 10s", outcome, elapsed, tc.want)
+			}
+			var result EndpointVerifyReport
+			if err := json.Unmarshal([]byte(detail), &result); err != nil || len(result.Results) != 1 || result.Results[0].EndpointID != intent.TargetID {
+				t.Fatal("missing listener evidence")
+			}
+			tr := result.Results[0].Transcript
+			if err := tr.Validate(); err != nil || !tr.Reached || tr.Digest() != digest || digest == "" || tr.ExpectedFingerprint != want.SHA256Fingerprint || (tr.ObservedFingerprint == want.SHA256Fingerprint) != (tc.want == transport.OutcomeVerified) {
+				t.Fatalf("wrong keystore listener evidence: %v", err)
+			}
+		})
+	}
+}

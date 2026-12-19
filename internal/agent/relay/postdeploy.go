@@ -20,6 +20,17 @@ import (
 
 const postDeployConvergenceWindow = 3 * time.Second
 
+// A keystore with an explicit reload command keeps the normal handoff
+// window. A watched store has no command to signal that a reload started.
+func watchesKeystore(intent DeployIntent) bool {
+	if intent.Connector != "java-keystore" {
+		return false
+	}
+	var target HostTargetConfig
+	return json.Unmarshal(intent.TargetConfig, &target) == nil &&
+		target.KeystorePath != "" && target.ReloadAction == ""
+}
+
 // Verifying a deploy against the listener it just changed (epic D2).
 //
 // This runs in the one window where it can: after the connector wrote its files
@@ -109,11 +120,11 @@ func postDeployVerificationWithNative(ctx context.Context, intent DeployIntent, 
 	// signal. Retry only inside this small, fixed window; a killed or ignored
 	// reload still fails closed with the final signed observation.
 	convergenceWindow := postDeployConvergenceWindow
-	if intent.Connector == "elasticsearch" || intent.Connector == "traefik" {
-		// Elasticsearch polls certificate files. Traefik can throttle file
-		// provider events across successive updates. Allow both watchers
-		// the existing eight-second probe budget, still inside the ten-second
-		// overall bound. Every success requires a matching live handshake.
+	if intent.Connector == "elasticsearch" || intent.Connector == "traefik" || watchesKeystore(intent) {
+		// Elasticsearch polls both PEM and single-file keystores. Traefik
+		// can throttle file events. A watcher can take five seconds to see
+		// a change. Use the existing probe budget inside the same ten-second
+		// bound. Only a matching live handshake can establish success.
 		convergenceWindow = verify.DefaultTimeout
 	}
 	strictChain := StrictChainVerification(intent.TargetConfig)
