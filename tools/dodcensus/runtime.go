@@ -23,6 +23,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	internalcrypto "trstctl.com/trstctl/internal/crypto"
@@ -291,7 +292,7 @@ const (
 func literalTaint(value string) runtimeTaint { return runtimeTaint("literal:" + value) }
 
 func inspectRuntimeBinding(repo string, entry Entry, substrates map[string]Substrate, profiles ...BuildProfile) checkEvidence {
-	return inspectRuntimeBindingMode(repo, entry, substrates, entry.ID, profiles...)
+	return inspectRuntimeBindingMode(repo, entry, substrates, entry.ID, &runtimeSource{}, profiles...)
 }
 
 // inspectRuntimeBindingForGroup audits both concrete values returned by
@@ -317,7 +318,11 @@ func inspectRuntimeBindingForGroup(repo string, entry Entry, substrates map[stri
 		return checkEvidence{Detail: "runtime source full-manifest group omits the inspected entry"}
 	}
 
-	focused := inspectRuntimeBindingMode(repo, entry, substrates, entry.ID, profiles...)
+	// Both modes inspect the same source revision. Parse the package once per
+	// entry, then run two independent traces. Do not reuse a trace
+	// or a verdict across entries or calls.
+	source := &runtimeSource{}
+	focused := inspectRuntimeBindingMode(repo, entry, substrates, entry.ID, source, profiles...)
 	if !focused.OK {
 		focused.Detail = "focused runtime source: " + focused.Detail
 		return focused
@@ -326,7 +331,7 @@ func inspectRuntimeBindingForGroup(repo string, entry Entry, substrates map[stri
 		focused.Detail += "; singleton full execution returns the same exact expectation"
 		return focused
 	}
-	full := inspectRuntimeBindingMode(repo, entry, substrates, "", profiles...)
+	full := inspectRuntimeBindingMode(repo, entry, substrates, "", source, profiles...)
 	if !full.OK {
 		full.Detail = "full-group runtime source: " + full.Detail
 		return full
@@ -335,7 +340,11 @@ func inspectRuntimeBindingForGroup(repo string, entry Entry, substrates map[stri
 	return focused
 }
 
-func inspectRuntimeBindingMode(repo string, entry Entry, substrates map[string]Substrate, onlyExpectation string, profiles ...BuildProfile) checkEvidence {
+type runtimeSource struct {
+	functions map[string]runtimeFunction
+}
+
+func inspectRuntimeBindingMode(repo string, entry Entry, substrates map[string]Substrate, onlyExpectation string, source *runtimeSource, profiles ...BuildProfile) checkEvidence {
 	proof := entry.Runtime
 	if !runtimeConfigured(proof) {
 		return checkEvidence{Detail: "runtime proof is not configured; compiled/assembled is still a stub until a served test exists"}
@@ -354,10 +363,14 @@ func inspectRuntimeBindingMode(repo string, entry Entry, substrates map[string]S
 	if len(profiles) > 0 {
 		profile = profiles[0]
 	}
-	functions, err := parseRuntimeFunctions(repo, proof.File, profile)
-	if err != nil {
-		return checkEvidence{Detail: err.Error()}
+	if source.functions == nil {
+		functions, err := parseRuntimeFunctions(repo, proof.File, profile)
+		if err != nil {
+			return checkEvidence{Detail: err.Error()}
+		}
+		source.functions = functions
 	}
+	functions := source.functions
 	if functions[proof.Test].decl == nil {
 		return checkEvidence{Detail: fmt.Sprintf("runtime test %s is not declared in %s", proof.Test, proof.File)}
 	}
@@ -447,6 +460,46 @@ func requireDODProofBuildConstraint(repo, name string) error {
 	return nil
 }
 
+// A manifest checks many routes implemented by the same package. Read all
+// files again and match build constraints on every inspection. Only reuse
+// immutable syntax for identical bytes. Limit retention to one directory.
+// Rebuild the function table and all proof state for every entry.
+type runtimeSyntaxCache struct {
+	mu    sync.Mutex
+	dir   string
+	files map[string]runtimeSyntaxFile
+}
+type runtimeSyntaxFile struct {
+	digest string
+	parsed *ast.File
+}
+
+func (c *runtimeSyntaxCache) parse(root *os.Root, path string) (*ast.File, error) {
+	data, err := root.ReadFile(filepath.Base(path))
+	if err != nil {
+		return nil, err
+	}
+	mode := parser.SkipObjectResolution
+	if c == nil {
+		return parser.ParseFile(token.NewFileSet(), path, data, mode)
+	}
+	digest := internalcrypto.SHA256Hex(data)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.dir != root.Name() || c.files == nil {
+		c.dir = root.Name()
+		c.files = make(map[string]runtimeSyntaxFile)
+	}
+	if prior, ok := c.files[path]; ok && prior.digest == digest {
+		return prior.parsed, nil
+	}
+	parsed, err := parser.ParseFile(token.NewFileSet(), path, data, mode)
+	if err == nil {
+		c.files[path] = runtimeSyntaxFile{digest: digest, parsed: parsed}
+	}
+	return parsed, err
+}
+
 func parseRuntimeFunctions(repo, rootFile string, profile BuildProfile) (map[string]runtimeFunction, error) {
 	rootPath, err := safeRepoPath(repo, rootFile)
 	if err != nil {
@@ -457,6 +510,11 @@ func parseRuntimeFunctions(repo, rootFile string, profile BuildProfile) (map[str
 		return nil, fmt.Errorf("parse runtime proof: %w", err)
 	}
 	rootPackage := rootParsed.Name.Name
+	root, err := os.OpenRoot(filepath.Dir(rootPath))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
 	paths, err := filepath.Glob(filepath.Join(filepath.Dir(rootPath), "*_test.go"))
 	if err != nil {
 		return nil, fmt.Errorf("enumerate runtime helpers: %w", err)
@@ -475,7 +533,9 @@ func parseRuntimeFunctions(repo, rootFile string, profile BuildProfile) (map[str
 		if !matched {
 			continue
 		}
-		parsed, parseErr := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		// The trace resolves its own imports and helpers by name. It never
+		// reads the parser's deprecated identifier object links.
+		parsed, parseErr := profile.testSyntax.parse(root, path)
 		if parseErr != nil {
 			return nil, fmt.Errorf("parse runtime helper %s: %w", path, parseErr)
 		}

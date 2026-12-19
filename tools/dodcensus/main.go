@@ -87,6 +87,7 @@ type BuildProfile struct {
 	RuntimeRunnerImage string             `json:"-"`
 	RuntimeScratchDir  string             `json:"-"`
 	RuntimeBroker      *substrateBroker   `json:"-"`
+	testSyntax         *runtimeSyntaxCache
 }
 
 // RuntimeRunnerProof pins the native execution environment used when the
@@ -559,6 +560,12 @@ func loadManifest(path string) (Manifest, error) {
 	}
 	if err := validateManifest(manifest); err != nil {
 		return Manifest{}, fmt.Errorf("validate manifest %s: %w", path, err)
+	}
+	// Each manifest owns its syntax cache. Only parsed source is shared.
+	syntax := &runtimeSyntaxCache{}
+	for name, profile := range manifest.BuildProfiles {
+		profile.testSyntax = syntax
+		manifest.BuildProfiles[name] = profile
 	}
 	return manifest, nil
 }
