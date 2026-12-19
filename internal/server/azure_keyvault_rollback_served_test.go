@@ -6,10 +6,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
+	"net/url"
+	"sync/atomic"
+
 	"strings"
 	"testing"
 	"time"
+	connectorwasm "trstctl.com/trstctl/internal/connector/wasm/host"
 
 	"github.com/jackc/pgx/v5"
 
@@ -28,6 +33,53 @@ import (
 // and the receipt says so. Before, the route refused Key Vault ("serves the
 // newest version").
 func TestServedAzureKeyVaultRollbackReimportsThePredecessorVersionA166L1(t *testing.T) {
+	exerciseVaultRecovery(t, false)
+}
+
+func TestServedAzureKeyVaultRenewableApplicationAccess(t *testing.T) {
+	// Production starts compiling the embedded module while assembling the
+	// registry. This fixture builds only one factory, so do the same work
+	// explicitly before the first timed outbox delivery. The worker must
+	// still run the real module and meet its normal deadline.
+	started := time.Now()
+	if _, err := connectorwasm.Builtin(); err != nil {
+		t.Fatalf("compile the connector sandbox: %v", err)
+	}
+	t.Logf("embedded connector ready in %v", time.Since(started))
+	exerciseVaultRecovery(t, true)
+}
+
+type azureGrantTransport struct {
+	vault     *azurekvtest.Server
+	exchanges atomic.Int32
+}
+
+func (rt *azureGrantTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.String() == "https://login.microsoftonline.com/88a04298-9892-4598-89c7-4892d6212081/oauth2/v2.0/token" {
+		defer func() { _ = req.Body.Close() }()
+		if req.Method != "POST" || req.ParseForm() != nil || req.PostForm.Get("scope") != "https://vault.azure.net/.default" || req.PostForm.Get("client_secret") != "test-app-value" {
+			return nil, io.ErrUnexpectedEOF
+		}
+		rt.exchanges.Add(1)
+		return &http.Response{Request: req, StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"access_token":"stand-in-vault-token","expires_in":3600,"token_type":"Bearer"}`))}, nil
+	}
+	if req.URL.Scheme != "https" || req.URL.Host != "storefront.vault.azure.net" {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return nil, io.ErrUnexpectedEOF
+	}
+	local, err := url.Parse(rt.vault.URL())
+	if err != nil {
+		return nil, err
+	}
+	outgoing := req.Clone(req.Context())
+	outgoing.URL.Scheme, outgoing.URL.Host, outgoing.Host = local.Scheme, local.Host, local.Host
+	return rt.vault.Client().Do(outgoing)
+}
+
+func exerciseVaultRecovery(t *testing.T, renewable bool) {
+	t.Helper()
 	const (
 		kvToken = "stand-in-vault-token" // #nosec G101 -- a stand-in fixture value, not a credential (CWE-798)
 		certID  = "web-prod"
@@ -35,18 +87,45 @@ func TestServedAzureKeyVaultRollbackReimportsThePredecessorVersionA166L1(t *test
 	vault := azurekvtest.New(kvToken)
 	t.Cleanup(vault.Close)
 	registry := connector.NewRegistry(func(string) connector.Ops { return connector.NewHTTPOps(vault.Client()) })
-	registry.Register(azurekv.New(vault.URL(), azurekv.StaticToken([]byte(kvToken))))
+	if !renewable {
+		registry.Register(azurekv.New(vault.URL(), azurekv.StaticToken([]byte(kvToken))))
+	}
 	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
 		d.LifecycleRenewBefore = 31 * 24 * time.Hour
 		d.ConnectorRegistry = registry
+		if renewable {
+			withSecretsEnabled(t, nil)(d)
+		}
 	})
+	endpoint, field := vault.URL(), "bearer_token_ref"
+	stub := &azureGrantTransport{vault: vault}
+	if renewable {
+		endpoint, field = "https://storefront.vault.azure.net", "oauth_credentials_ref"
+		runtime := nativeConnectorRuntime{cfg: config.Connectors{}, store: h.store, kek: h.kek, crypto: h.srv.tenantCrypto, httpClient: &http.Client{Transport: stub}, sandbox: connectorwasm.Builtin}
+		factory, err := nativeConnectorFactory(runtime, "azure-keyvault")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := registry.RegisterFactory("azure-keyvault", factory); err != nil {
+			t.Fatal(err)
+		}
+		if err := registry.DeclareTargetVantage("azure-keyvault", nativeConnectorVantage("azure-keyvault")); err != nil {
+			t.Fatal(err)
+		}
+		const label = "connectors/akv/a166l1"
+		writer := seedScopedToken(t, h.store, h.tenant, "secrets:write", "secrets:read")
+		status, _ := secretsReq(t, h, http.MethodPost, "/api/v1/secrets/store", writer, map[string]any{"name": label, "value": `{"vault":"storefront","tenant_id":"88a04298-9892-4598-89c7-4892d6212081","client_id":"b59109d1-31b5-461c-8e75-0cb6a51eca44","client_secret":"test-app-value"}`})
+		if status != http.StatusCreated {
+			t.Fatalf("storing the application grant returned %d", status)
+		}
+	}
 	tok := seedScopedToken(t, h.store, h.tenant,
 		"owners:read", "owners:write", "identities:read", "identities:write",
 		"certs:read", "certs:issue", "connectors:read", "connectors:write", "lifecycle:read", "secrets:read",
 	)
 	status, body := secretsReq(t, h, http.MethodPost, "/api/v1/connectors/targets", tok, map[string]any{
 		"name": certID, "connector": "azure-keyvault",
-		"config": map[string]any{"endpoint": vault.URL(), "bearer_token_ref": "secret://connectors/akv/a166l1"},
+		"config": map[string]any{"endpoint": endpoint, field: "secret://connectors/akv/a166l1"},
 	})
 	if status != http.StatusCreated {
 		t.Fatalf("create target: status %d body %s", status, body)
@@ -144,5 +223,8 @@ func TestServedAzureKeyVaultRollbackReimportsThePredecessorVersionA166L1(t *test
 	}
 	if !found {
 		t.Fatalf("no rollback result receipt was recorded: %s", afterRollback.Raw)
+	}
+	if renewable && stub.exchanges.Load() < 3 {
+		t.Fatalf("expected fresh Azure access across deploy, renewal and recovery, got %d exchanges", stub.exchanges.Load())
 	}
 }

@@ -166,15 +166,16 @@ type TargetConfig struct {
 	// Cloud certificate stores (A59). The access key id, project, location,
 	// region and API version are routing facts; every credential is a
 	// secret:// reference the relay redeems for one attempt.
-	Region             string `json:"region,omitempty"`
-	AccessKeyID        string `json:"access_key_id,omitempty"`
-	SecretAccessKeyRef string `json:"secret_access_key_ref,omitempty"`
-	SessionTokenRef    string `json:"session_token_ref,omitempty"`
-	BearerTokenRef     string `json:"bearer_token_ref,omitempty"`
-	APIVersion         string `json:"api_version,omitempty"`
-	Project            string `json:"project,omitempty"`
-	Location           string `json:"location,omitempty"`
-	PollInterval       string `json:"poll_interval,omitempty"`
+	Region              string `json:"region,omitempty"`
+	AccessKeyID         string `json:"access_key_id,omitempty"`
+	SecretAccessKeyRef  string `json:"secret_access_key_ref,omitempty"`
+	SessionTokenRef     string `json:"session_token_ref,omitempty"`
+	BearerTokenRef      string `json:"bearer_token_ref,omitempty"`
+	OAuthCredentialsRef string `json:"oauth_credentials_ref,omitempty"`
+	APIVersion          string `json:"api_version,omitempty"`
+	Project             string `json:"project,omitempty"`
+	Location            string `json:"location,omitempty"`
+	PollInterval        string `json:"poll_interval,omitempty"`
 	// CertificateMapEntry ("map/entry") makes gcp-certificate-manager deploys
 	// fingerprint-named and bound, which is what makes the target
 	// rollback-capable (A58).
@@ -264,6 +265,7 @@ func Execute(ctx context.Context, client *http.Client, intent DeployIntent, mate
 	if err != nil {
 		return connector.Stats{}, err
 	}
+	defer closeBuilt(built, nil)
 	return connector.Run(ctx, built, connector.NewHTTPOps(client), connector.Deployment{
 		Target:      intent.Target,
 		CertPEM:     certPEM,
@@ -355,6 +357,7 @@ func RollbackWithResult(ctx context.Context, client *http.Client, intent Rollbac
 	if err != nil {
 		return connector.Stats{}, connector.RollbackResult{}, err
 	}
+	defer closeBuilt(built, nil)
 	return connector.RunRollbackWithResult(ctx, built, connector.NewHTTPOps(client), connector.Rollback{
 		Target:                 intent.Target,
 		PredecessorFingerprint: intent.PredecessorFingerprint,

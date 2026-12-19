@@ -92,7 +92,7 @@ func relayTarget(t TargetConfig) native.Target {
 		NodeHostname: t.NodeHostname, CertificateRoles: append([]string(nil), t.CertificateRoles...),
 		PeerEndpoint: t.PeerEndpoint, PeerObjectName: t.PeerObjectName,
 		Region: t.Region, AccessKeyID: t.AccessKeyID, SecretAccessKeyRef: t.SecretAccessKeyRef,
-		SessionTokenRef: t.SessionTokenRef, BearerTokenRef: t.BearerTokenRef, APIVersion: t.APIVersion,
+		SessionTokenRef: t.SessionTokenRef, BearerTokenRef: t.BearerTokenRef, OAuthCredentialsRef: t.OAuthCredentialsRef, APIVersion: t.APIVersion,
 		Project: t.Project, Location: t.Location, PollInterval: t.PollInterval,
 		CertificateMapEntry: t.CertificateMapEntry, Vantage: t.Vantage,
 	}

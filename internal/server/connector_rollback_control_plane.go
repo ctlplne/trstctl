@@ -68,6 +68,7 @@ type controlPlaneRollbackCommand struct {
 	Connector              string          `json:"connector"`
 	Target                 string          `json:"target"`
 	TargetID               string          `json:"target_id"`
+	TargetRevision         string          `json:"target_revision"`
 	IdentityID             string          `json:"identity_id"`
 	TargetConfig           json.RawMessage `json:"target_config"`
 	PredecessorFingerprint string          `json:"predecessor_fingerprint"`
@@ -144,10 +145,19 @@ func (d *issuanceDispatcher) handleControlPlaneConnectorRollback(ctx context.Con
 
 	payload := connector.DeployPayload{
 		IdentityID: req.IdentityID, TargetID: req.TargetID, Connector: req.Connector, Target: req.Target,
-		TargetConfig: append(json.RawMessage(nil), req.TargetConfig...), TenantID: m.TenantID,
+		// The credential lease checks the approved snapshot even when the
+		// command already carries the config. Never substitute a later edit.
+		TargetRevision: req.TargetRevision,
+		TargetConfig:   append(json.RawMessage(nil), req.TargetConfig...), TenantID: m.TenantID,
 	}
 	if len(payload.TargetConfig) == 0 && req.TargetID != "" && d.store != nil {
-		configured, err := d.store.GetDeploymentTarget(ctx, m.TenantID, req.TargetID)
+		var configured store.DeploymentTarget
+		var err error
+		if req.TargetRevision != "" {
+			configured, err = d.store.GetDeploymentTargetRevision(ctx, m.TenantID, req.TargetID, req.TargetRevision)
+		} else {
+			configured, err = d.store.GetDeploymentTarget(ctx, m.TenantID, req.TargetID)
+		}
 		if err != nil {
 			return orchestrator.DeferDelivery(fmt.Errorf("server: load deployment target for rollback: %w", err))
 		}

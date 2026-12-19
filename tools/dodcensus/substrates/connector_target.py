@@ -251,8 +251,12 @@ class State:
             "connector.fortigate": [("PUT", "/api/v2/cmdb/vpn.certificate/local/dod-target")],
             "connector.paloalto": [("POST", "/api/")],
             "connector.acm": [("POST", "/")],
-            "connector.azurekv": [("PUT", "/certificates/dod-target/import")],
-            "connector.gcpcm": [("PATCH", "/v1/projects/dod-project/locations/global/certificates/dod-target")],
+            "connector.azurekv": [("GET", "/certificates"), ("PUT", "/certificates/dod-target/import")],
+            "connector.gcpcm": [
+                ("GET", "/v1/projects/dod-project/locations/global/certificates"),
+                ("PATCH", "/v1/projects/dod-project/locations/global/certificates/dod-target"),
+                ("GET", "/v1/projects/dod-project/locations/global/operations/dod-op"),
+            ],
         }
         if entry == "connector.kemp":
             upload = re.compile(r"^/access/certificates/dod-target-trstctl-[0-9a-f]{12}$")
@@ -434,6 +438,19 @@ def auth_ok(state: State, method: str, headers, path: str, body: bytes) -> bool:
     return True
 
 
+def cloud_list_reply(entry: str, path: str) -> bytes | None:
+    """A successful authenticated list must look like that provider's response."""
+    resource = urlparse(path)
+    query = parse_qs(resource.query, keep_blank_values=True)
+    if entry == "connector.azurekv" and resource.path == "/certificates":
+        if query == {"api-version": ["7.4"], "maxresults": ["1"]}:
+            return b'{"value":[]}'
+    if entry == "connector.gcpcm" and resource.path == "/v1/projects/dod-project/locations/global/certificates":
+        if query == {"pageSize": ["1"]}:
+            return b'{"certificates":[]}'
+    return None
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "trstctl-dod-connector/1"
 
@@ -499,6 +516,17 @@ class Handler(BaseHTTPRequestHandler):
         if not auth_ok(self.state, "GET", self.headers, self.path, body):
             self._send(401, b'{"error":"authentication required"}')
             return
+        if self.state.entry_id in {"connector.azurekv", "connector.gcpcm"}:
+            reply = cloud_list_reply(self.state.entry_id, self.path)
+            if (self.state.entry_id == "connector.gcpcm"
+                    and self.path == "/v1/projects/dod-project/locations/global/operations/dod-op"):
+                reply = b'{"name":"projects/dod-project/locations/global/operations/dod-op","done":true}'
+            if reply is None:
+                self._send(404, b'{"error":"unexpected cloud resource or query"}')
+                return
+            self.state.record("GET", self.path, self.headers, body)
+            self._send(200, reply)
+            return
         self.state.record("GET", self.path, self.headers, body)
         if self.path.startswith("/v1/sds/secrets/"):
             self._send(404)
@@ -541,7 +569,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, b'{"sessionid":"dod-nitro-session"}')
             return
         if self.state.entry_id == "connector.gcpcm" and method == "PATCH":
-            self._send(200, b'{"name":"operations/dod-op","done":false}')
+            self._send(200, b'{"name":"projects/dod-project/locations/global/operations/dod-op","done":false}')
             return
         if self.state.entry_id == "connector.paloalto":
             self._send(200, b'<response status="success"><result>ok</result></response>', "application/xml")

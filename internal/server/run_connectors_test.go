@@ -395,6 +395,18 @@ func TestRelayCollectorRetainsNoncanonicalReferencesForRejection(t *testing.T) {
 	}
 }
 
+func TestAzureKeyVaultRenewalRejectsNoncanonicalNamesBeforeCustody(t *testing.T) {
+	for _, ref := range []string{"secret://vault/%61pp", "secret://vault/application?version=0", "secret://ops/../application"} {
+		raw, err := json.Marshal(map[string]string{"endpoint": "https://storefront.vault.azure.net", "oauth_credentials_ref": ref})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := validatedHTTPConnectorTarget(config.Connectors{}, "azure-keyvault", raw); err == nil {
+			t.Error("accepted ambiguous secret identity")
+		}
+	}
+}
+
 func TestAzureKeyVaultChecksStoredReferenceBeforeCustody(t *testing.T) {
 	lease := &connectorCredentialLease{}
 	_, _, err := native.Build("azure-keyvault", native.Target{

@@ -116,13 +116,13 @@ export function defaultTargetConfigObject(connector: string): Record<string, str
         secret_access_key_ref: "secret://connectors/aws-secret-access-key",
       };
     case "azure-keyvault":
-      return { endpoint: "https://vault.vault.azure.net", bearer_token_ref: "secret://connectors/azure-bearer-token" };
+      return { endpoint: "https://vault.vault.azure.net", oauth_credentials_ref: "secret://connectors/azure-application" };
     case "gcp-certificate-manager":
       return {
         endpoint: "https://certificatemanager.googleapis.com",
         project: "my-project",
         location: "global",
-        bearer_token_ref: "secret://connectors/gcp-bearer-token",
+        oauth_credentials_ref: "secret://connectors/google-offline",
         certificate_map_entry: "web-map/web-entry",
       };
     default:

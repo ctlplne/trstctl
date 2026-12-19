@@ -713,9 +713,9 @@ before its first deploy to a target as its retained predecessor.
 `certificate_map_entry` deploys each renewal as a new fingerprint-named
 Certificate resource and points the map entry at it, so the predecessor stays
 in the project and the served rollback route re-points the entry back to it
-without uploading a key; the rollback executes on the control plane's outbox
-worker, where that family's deploys also run, and its receipt reads
-`rolled_back` the same way an agent's would. A target without the map entry
+without uploading a key. The enrolled network relay handles this job. When the
+tenant has no network relay, the control plane's outbox worker handles it.
+Both executors record a successful rollback as `rolled_back`. A target without the map entry
 patches the named certificate in place and its rollback is refused as not
 configured. An `aws-acm` target that names its load balancer's `listener_arn`
 imports each deploy as a new certificate tagged with its fingerprint and points
@@ -1174,8 +1174,8 @@ A successful management response alone cannot prove behavior after a reboot.
 
 For a PAN-OS shared profile use a dedicated commit administrator. The connector
 checks the partial commit job and the active binding. Import-only configurations
-leave the change staged. The native Azure and Google cloud connectors require an
-external source to keep their referenced bearer tokens current.
+leave the change staged. For cloud credentials, see
+[automatic token renewal](#renew-azure-and-google-access-automatically).
 
 A ready
 test returns `dry_run_planned` with the later mutation list; an unreachable target,
@@ -1355,8 +1355,8 @@ instead of being ignored:
 | `fortigate` | `endpoint`, `token_ref`; optional `bind_to` (`admin` or `ssl-vpn`) makes deploys fingerprint-named and the target rollback-capable (target name 22 characters or fewer) |
 | `paloalto` | `endpoint`, `api_key_ref`; optional `ssl_tls_profile` with `commit_admin` makes imports fingerprint-named, points the shared SSL/TLS service profile at them with a partial commit, and makes the target rollback-capable |
 | `aws-acm` | `endpoint`, `region`, `access_key_id`, `secret_access_key_ref`; optional `session_token_ref` |
-| `azure-keyvault` | `endpoint`, `bearer_token_ref`; optional `api_version` |
-| `gcp-certificate-manager` | `endpoint`, `project`, `location`, `bearer_token_ref`; optional `poll_interval`; optional `certificate_map_entry` (`<map>/<entry>`) makes deploys create fingerprint-named certificates bound through that map entry and the target rollback-capable (target name 50 characters or fewer) |
+| `azure-keyvault` | `endpoint`, one of `oauth_credentials_ref` or `bearer_token_ref`, optional `api_version` |
+| `gcp-certificate-manager` | `endpoint`, `project`, `location`, one of `oauth_credentials_ref` or `bearer_token_ref`, optional `poll_interval`; optional `certificate_map_entry` (`<map>/<entry>`) makes deploys create fingerprint-named certificates bound through that map entry and the target rollback-capable (target name 50 characters or fewer) |
 
 A relay connection test needs a complete current binding for an appliance change.
 For Cisco ISE, one certificate must hold all the requested roles on the selected node.
@@ -1364,6 +1364,74 @@ For FortiGate, the selected administration interface or SSL-VPN portal must name
 a certificate. A successful management read cannot prove write permission or
 which certificate a client receives. Import-only Cisco, FortiGate and PAN-OS
 targets have no service binding to check and cannot pass this test.
+
+### Renew Azure and Google access automatically
+
+Open **Secrets** first. On a fresh installation the native store is off.
+A host administrator can enable it by setting `secrets.enable_api` to `true` in the
+configuration or `TRSTCTL_SECRETS_ENABLE_API=true` in the service environment.
+Validate the configuration and restart trstctl. Refresh **Secrets** and
+confirm the page shows the store inventory. This step does not change the
+tenant policy for generating certificate keys.
+
+Choose **Add secret**, store one JSON object, select **Review exact plan**,
+then **Create reviewed secret**. In **Add destination**, choose **Automatic
+token renewal**. Paste only its `secret://` reference
+into the destination. Never put a client secret or refresh token in the
+destination JSON. The reference must name a secret in this tenant. Changing
+the access mode clears the old reference. It does not change the stored secret.
+
+- **Azure Key Vault.** Store the fields `vault` (the bare vault name),
+  `tenant_id` and `client_id` (Microsoft Entra directory and application
+  GUIDs), and `client_secret` (the application secret value). Use the
+  [Microsoft client credentials flow](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-client-creds-grant-flow)
+  with the public Azure vault scope `https://vault.azure.net/.default`.
+  Allow HTTPS to `login.microsoftonline.com` and that exact vault. Grant
+  certificate list, import and read access. Rollback also needs the
+  predecessor's retained exportable key and permission to read its secret.
+- **Google Certificate Manager.** Store `project`, `location`, `client_id`,
+  `client_secret` and `refresh_token`. Use a Google web application OAuth
+  client with [offline access](https://developers.google.com/identity/protocols/oauth2/web-server#offline)
+  and the [cloud-platform scope](https://docs.cloud.google.com/certificate-manager/docs/reference/certificate-manager/rest/v1/projects.locations.certificates/list).
+  Authorize only the necessary certificate and operation permissions. Add map
+  entry access for a mapped target. The provider must return operations under
+  the configured project and location. Allow HTTPS to `oauth2.googleapis.com`
+  and `certificatemanager.googleapis.com`.
+
+Example destination configurations for the public clouds follow. The Azure
+vault or Google project and location must match the stored object exactly.
+
+```json
+{
+  "endpoint": "https://storefront.vault.azure.net",
+  "oauth_credentials_ref": "secret://connectors/azure-application"
+}
+```
+
+```json
+{
+  "endpoint": "https://certificatemanager.googleapis.com",
+  "project": "storefront-production",
+  "location": "global",
+  "certificate_map_entry": "web-map/web-entry",
+  "oauth_credentials_ref": "secret://connectors/google-offline"
+}
+```
+
+Start with **Enable lifecycle actions** unchecked to save a paused destination.
+Reopen **Destinations and safe actions** and check the reference before enabling
+it. Test the destination before scheduling renewals. A successful list verifies
+read access. Verify deployment, the live listener and recovery separately.
+The executing host requests an access token per attempt, checks the expiry
+before each provider request and refreshes once on an unauthorized read.
+It refuses redirects and never automatically resends a write on a 401.
+If a write fails, inspect the latest provider version or map entry before
+retrying. Replace an expired application secret or revoked offline grant
+in Secrets and retest. Automatic renewal covers access tokens only.
+
+Existing `bearer_token_ref` destinations still require an external process to
+update the token. Use exactly one credential reference. Automatic renewal
+does not use the host's cloud identity or accept a custom token endpoint.
 
 ### Host-executed keys
 
@@ -2106,6 +2174,18 @@ trstctl doesn't ship, follow the [connector authoring guide](../guides/connector
   replaces one file. A watcher can still see a mixed pair between renames.
   [Elastic's rotation guide](https://www.elastic.co/docs/deploy-manage/security/updating-certificates)
   describes the rolling restart option. Check fresh TLS connections to each node.
+  To avoid exposing two different generations on disk, consider a dedicated
+  single-entry PKCS#12 file on a local filesystem with atomic rename. This
+  requires a planned configuration change. See
+  [Elastic's HTTP TLS settings](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/security-settings).
+  Configure `xpack.security.http.ssl.keystore.path` in place of the separate
+  HTTP certificate and key settings. Keep any client trust anchors separate.
+  Use the `java-keystore` destination with `format` set to `pkcs12`, the same
+  absolute file path and a password reference matching the node's secure
+  setting. The agent replaces the **whole file** with owner-only permissions.
+  Never point it at a shared keystore. Verify that the service can read the
+  replacement before switching traffic. A single rename keeps the key and
+  certificate together. Verify the served leaf independently on each node.
 
 Host rollback never sends predecessor key material back through the control
 plane. Run the host agent with `--relay-claim --host-exec-profile <file>`; it
@@ -2117,10 +2197,12 @@ target, restores files, runs the allowlisted reload, and re-handshakes
 and a10 always, fortigate, paloalto and cisco when the target names its binding
 (for cisco, `node_hostname` with `certificate_roles`: a rollback moves the roles
 back to the predecessor's ISE system certificate), and GCP Certificate Manager
-when the target names a `certificate_map_entry`. AWS ACM and Azure Key Vault have
-no executable rollback because their APIs cannot address an installed object
-separately from uploading one; their support rows say so, the refusal names the
-reason, and no rollback-shaped success is recorded.
+when the target names a `certificate_map_entry`. AWS ACM can restore the default
+certificate on a configured `listener_arn`. An in-place import without a listener
+has no previous version to restore. Azure Key Vault can make a retained version
+current again by re-importing its exportable key and certificate. This requires
+permission to read the version's secret. A consumer pinned to a specific vault
+version keeps using that version. Confirm what the application actually serves.
 
 While the enrolled host finishes a certificate change, the target shows that rollback is waiting for the current job. If the rollback request returns HTTP 503, wait for the `Retry-After` interval and resend it with the same `Idempotency-Key`. The agent can then restore the certificate immediately preceding the completed change.
 
@@ -2172,7 +2254,7 @@ register|list|update`, `trstctl observations record|list`.
   is a plan, not proof that a certificate was installed.
 - **Cloud target execution and testing:** AWS ACM, Azure Key Vault, and GCP
   Certificate Manager are network-relay work: an enrolled network relay claims
-  their deploys, previews and (for GCP) re-bind rollbacks and redeems the
+  their deploys, previews and supported rollbacks and redeems the
   target's credential references for one attempt, and the control plane refuses
   the deploy while a relay is enrolled. A tenant with no network relay keeps the
   control plane's egress-guarded client as the executor, so previews then run on

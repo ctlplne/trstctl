@@ -21,6 +21,23 @@ sys.dont_write_bytecode = True
 ns = runpy.run_path(sys.argv[1])
 State = ns["State"]
 
+cloud_list = ns["cloud_list_reply"]
+azure_list = "/certificates?api-version=7.4&maxresults=1"
+google_list = "/v1/projects/dod-project/locations/global/certificates?pageSize=1"
+assert cloud_list("connector.azurekv", azure_list) == b'{"value":[]}'
+assert cloud_list("connector.gcpcm", google_list) == b'{"certificates":[]}'
+assert cloud_list("connector.azurekv", azure_list.replace("maxresults=1", "maxresults=2")) is None
+assert cloud_list("connector.gcpcm", google_list.replace("dod-project", "other")) is None
+assert cloud_list("connector.gcpcm", google_list.replace("pageSize=1", "pageSize=100")) is None
+for entry, path in [("connector.azurekv", azure_list), ("connector.gcpcm", google_list)]:
+    with tempfile.TemporaryDirectory() as folder:
+        state = State(entry, pathlib.Path(folder))
+        assert not ns["auth_ok"](state, "GET", {}, path, b"")
+        before = state.effect_digest()
+        state.record("GET", path, {}, b"")
+        assert state.effect_digest() == before
+        assert not state.passed(), "a list alone is not a deployment"
+
 sequences = {
     "connector.nginx": [("nginx", ["-t"]), ("nginx", ["-s", "reload"])],
     "connector.apache": [("apachectl", ["configtest"]), ("apachectl", ["graceful"])],

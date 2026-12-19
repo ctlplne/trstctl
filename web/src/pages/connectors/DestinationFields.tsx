@@ -46,6 +46,85 @@ export function RenewalPolicy({ setup = false, device = false }: { setup?: boole
   );
 }
 
+function CloudAccess({
+  provider,
+  config,
+  required,
+  onChange,
+}: {
+  provider: string;
+  config: Record<string, unknown>;
+  required: boolean;
+  onChange: (value: string) => void;
+}) {
+  const { t } = useTranslation();
+  const canViewSecrets = useCan("secrets:read");
+  const hasStored = "oauth_credentials_ref" in config;
+  const hasToken = "bearer_token_ref" in config;
+  const mixed = hasStored && hasToken;
+  const field = mixed ? "" : hasToken ? "bearer_token_ref" : "oauth_credentials_ref";
+  const reference = config[field];
+  const isReference = (value: string) => /^secret:\/\/[^\s"{}#]+$/.test(value);
+  const value = typeof reference === "string" && (isReference(reference) || "secret://".startsWith(reference)) ? reference : "";
+  const change = (key: string, ref: string) => {
+    const next = { ...config };
+    delete next.oauth_credentials_ref;
+    delete next.bearer_token_ref;
+    next[key] = ref;
+    onChange(JSON.stringify(next, null, 2));
+  };
+  return (
+    <div className="grid gap-2 rounded-control border border-border p-3">
+      <Field
+        label={t("renewal.cloudMode")}
+        error={mixed ? t("renewal.cloudMixed") : undefined}
+        description={
+          mixed ? undefined : hasToken ? t("renewal.cloudBearer") : provider === "azure-keyvault" ? t("renewal.cloudAzure") : t("renewal.cloudGoogle")
+        }
+      >
+        {(control) => (
+          <Select {...control} required={required} value={field} onChange={(event) => change(event.target.value, "")}>
+            {mixed && (
+              <option disabled value="">
+                {t("renewal.cloudMixed")}
+              </option>
+            )}
+            <option value="oauth_credentials_ref">{t("renewal.cloudAutomatic")}</option>
+            <option value="bearer_token_ref">{t("renewal.cloudExternal")}</option>
+          </Select>
+        )}
+      </Field>
+      {!mixed && (
+        <Field
+          label={t("renewal.cloudReference")}
+          description={t("renewal.cloudHelp")}
+          error={reference !== undefined && !isReference(value) ? t("renewal.cloudInvalid") : undefined}
+        >
+          {(control) => (
+            <Input
+              {...control}
+              required={required}
+              placeholder={t("renewal.cloudExample")}
+              autoComplete="off"
+              spellCheck={false}
+              pattern="secret://.+"
+              value={value}
+              onChange={(event) => {
+                const next = event.target.value;
+                change(field, isReference(next) || "secret://".startsWith(next) ? next : "");
+              }}
+            />
+          )}
+        </Field>
+      )}
+      {canViewSecrets && (
+        <Link className="text-sm text-link underline" to="/secrets" target="_blank" rel="noopener noreferrer">
+          {t("renewal.cloudStore")}
+        </Link>
+      )}
+    </div>
+  );
+}
 export function DestinationFields({
   item,
   config,
@@ -86,6 +165,9 @@ export function DestinationFields({
       {item.appliance_key_generation && <ApplianceKeyGenerationField connector={item.name} config={config} onChange={onChange} required={required} />}
       {pair && parsed?.key_generation !== "appliance" && <p className="text-sm">{t("connectors.keyGeneration.f5Pair")}</p>}
       {!onAppliance && <RenewalPolicy device={device} />}
+      {parsed && (item.name === "azure-keyvault" || item.name === "gcp-certificate-manager") && (
+        <CloudAccess provider={item.name} config={parsed} onChange={onChange} required={required} />
+      )}
       {f5 && (
         <Field label={t("renewal.slot")} description={t("renewal.slotHelp")}>
           {(control) => (

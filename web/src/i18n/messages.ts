@@ -12740,6 +12740,35 @@ export const messages = {
     defaultMessage: "Ask a tenant administrator to review key generation in System health.",
     description: "Destination setup and renewal guidance.",
   },
+  "renewal.cloudExample": { defaultMessage: "secret://connectors/cloud-access", description: "Example of a stored reference for cloud access." },
+  "renewal.cloudMode": { defaultMessage: "Cloud access", description: "Cloud destination credential setup." },
+  "renewal.cloudAutomatic": { defaultMessage: "Automatic token renewal", description: "Cloud destination credential setup." },
+  "renewal.cloudExternal": { defaultMessage: "Externally updated bearer token", description: "Cloud destination credential setup." },
+  "renewal.cloudMixed": { defaultMessage: "Choose one credential type. The configuration names both.", description: "Cloud destination credential setup." },
+  "renewal.cloudGoogle": {
+    defaultMessage:
+      "Store one JSON secret with project, location, client_id, client_secret and refresh_token. Use a Google OAuth client with offline access. The project and location must match this destination.",
+    description: "Cloud destination credential setup.",
+  },
+  "renewal.cloudAzure": {
+    defaultMessage:
+      "Store one JSON secret with vault, tenant_id, client_id and client_secret. Use the vault name alone and the two Microsoft Entra IDs. The vault must match this destination.",
+    description: "Cloud destination credential setup.",
+  },
+  "renewal.cloudBearer": {
+    defaultMessage: "An external process must replace this token before it expires. Changing the credential type clears its reference.",
+    description: "Cloud destination credential setup.",
+  },
+  "renewal.cloudReference": { defaultMessage: "Stored credential reference", description: "Cloud destination credential setup." },
+  "renewal.cloudHelp": {
+    defaultMessage: "Enter only a secret:// reference. Keep the credential value in Secrets. Changing the credential type clears its reference.",
+    description: "Cloud destination credential setup.",
+  },
+  "renewal.cloudInvalid": {
+    defaultMessage: "Enter a stored secret reference such as secret://connectors/cloud-access.",
+    description: "Cloud destination credential setup.",
+  },
+  "renewal.cloudStore": { defaultMessage: "Open Secrets in a new tab", description: "Cloud destination credential setup." },
   "renewal.slot": { defaultMessage: "Client SSL certificate entry", description: "Destination setup and renewal guidance." },
   "renewal.slotHelp": {
     defaultMessage: "For a shared profile, enter the exact certKeyChain entry name. A single entry can be selected automatically.",

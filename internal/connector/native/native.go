@@ -93,15 +93,16 @@ type Target struct {
 	NodeHostname     string   `json:"node_hostname,omitempty"`
 	CertificateRoles []string `json:"certificate_roles,omitempty"`
 
-	Region             string `json:"region,omitempty"`
-	AccessKeyID        string `json:"access_key_id,omitempty"`
-	SecretAccessKeyRef string `json:"secret_access_key_ref,omitempty"`
-	SessionTokenRef    string `json:"session_token_ref,omitempty"`
-	Project            string `json:"project,omitempty"`
-	Location           string `json:"location,omitempty"`
-	BearerTokenRef     string `json:"bearer_token_ref,omitempty"`
-	APIVersion         string `json:"api_version,omitempty"`
-	PollInterval       string `json:"poll_interval,omitempty"`
+	Region              string `json:"region,omitempty"`
+	AccessKeyID         string `json:"access_key_id,omitempty"`
+	SecretAccessKeyRef  string `json:"secret_access_key_ref,omitempty"`
+	SessionTokenRef     string `json:"session_token_ref,omitempty"`
+	Project             string `json:"project,omitempty"`
+	Location            string `json:"location,omitempty"`
+	BearerTokenRef      string `json:"bearer_token_ref,omitempty"`
+	OAuthCredentialsRef string `json:"oauth_credentials_ref,omitempty"`
+	APIVersion          string `json:"api_version,omitempty"`
+	PollInterval        string `json:"poll_interval,omitempty"`
 	// CertificateMapEntry ("map/entry") makes gcp-certificate-manager deploys
 	// fingerprint-named and bound, which is what makes the target
 	// rollback-capable (A58).
@@ -155,8 +156,8 @@ var targetFields = map[string]map[string]bool{
 	"fortigate":               fields("endpoint", "token_ref"),
 	"paloalto":                fields("endpoint", "api_key_ref"),
 	"aws-acm":                 fields("endpoint", "region", "access_key_id", "secret_access_key_ref", "session_token_ref", "listener_arn", "elb_endpoint"),
-	"azure-keyvault":          fields("endpoint", "bearer_token_ref", "api_version"),
-	"gcp-certificate-manager": fields("endpoint", "project", "location", "bearer_token_ref", "poll_interval", "certificate_map_entry"),
+	"azure-keyvault":          fields("endpoint", "bearer_token_ref", "oauth_credentials_ref", "api_version"),
+	"gcp-certificate-manager": fields("endpoint", "project", "location", "bearer_token_ref", "oauth_credentials_ref", "poll_interval", "certificate_map_entry"),
 }
 
 // DecodeTarget decodes and validates family's closed target schema: a field
@@ -260,6 +261,9 @@ func validateSavePolicy(name, policy string) error {
 }
 
 func validateTarget(name string, target Target) error {
+	if err := validateCloudAuthorization(name, target); err != nil {
+		return err
+	}
 	if err := validateSavePolicy(name, target.ConfigurationSave); err != nil {
 		return err
 	}
@@ -353,12 +357,12 @@ func validateTarget(name string, target Target) error {
 			return fmt.Errorf("connector: aws-acm elb_endpoint needs a listener_arn")
 		}
 	case "azure-keyvault":
-		if !require(target.Endpoint, target.BearerTokenRef) {
-			return fmt.Errorf("connector: azure-keyvault requires endpoint and bearer_token_ref")
+		if target.OAuthCredentialsRef == "" && !require(target.Endpoint, target.BearerTokenRef) {
+			return fmt.Errorf("connector: azure-keyvault requires endpoint and bearer_token_ref or oauth_credentials_ref")
 		}
 	case "gcp-certificate-manager":
-		if !require(target.Endpoint, target.Project, target.Location, target.BearerTokenRef) {
-			return fmt.Errorf("connector: gcp-certificate-manager requires endpoint/project/location/bearer_token_ref")
+		if target.OAuthCredentialsRef == "" && !require(target.Endpoint, target.Project, target.Location, target.BearerTokenRef) {
+			return fmt.Errorf("connector: gcp-certificate-manager requires endpoint/project/location and bearer_token_ref or oauth_credentials_ref")
 		}
 		if _, err := gcpcm.ParseCertificateMapEntry(target.CertificateMapEntry); err != nil {
 			return err
@@ -378,6 +382,9 @@ type Require func(ref, label string) ([]byte, error)
 // credential material the connector owns; the caller runs them, with the
 // connector's own Close if it has one, when the attempt ends.
 func Build(family string, target Target, require Require) (connector.Connector, []interface{ Destroy() }, error) {
+	if err := validateCloudAuthorization(family, target); err != nil {
+		return nil, nil, err
+	}
 	if err := validateSavePolicy(family, target.ConfigurationSave); err != nil {
 		return nil, nil, err
 	}
@@ -402,6 +409,9 @@ func Build(family string, target Target, require Require) (connector.Connector, 
 		}
 		return java, nil, nil
 	case "aws-acm", "azure-keyvault", "gcp-certificate-manager":
+		if target.OAuthCredentialsRef != "" {
+			return buildRenewable(family, target, require)
+		}
 		return buildCloud(family, target, require)
 	}
 	built, err := buildAppliance(family, target, require)

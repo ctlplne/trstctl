@@ -298,6 +298,11 @@ func validatedHTTPConnectorTarget(cfg config.Connectors, name string, raw json.R
 	if err != nil {
 		return native.Target{}, err
 	}
+	if target.OAuthCredentialsRef != "" {
+		if _, err := credref.Parse(target.OAuthCredentialsRef); err != nil {
+			return native.Target{}, err
+		}
+	}
 	if err := validateConnectorEndpoint(target.Endpoint, cfg); err != nil {
 		return native.Target{}, err
 	}

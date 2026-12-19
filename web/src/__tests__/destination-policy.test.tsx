@@ -56,6 +56,36 @@ describe("renewal choices", () => {
       expect(write).not.toHaveBeenCalled();
     },
   );
+  it.each(["azure-keyvault", "gcp-certificate-manager"])("keeps the selected credential type and only its reference for %s", async (name) => {
+    const user = userEvent.setup();
+    page(name, ["secrets:read"], '{"endpoint":"https://example.test","bearer_token_ref":"secret://ops/old"}');
+    const mode = screen.getByRole("combobox", { name: "Cloud access" });
+    expect(mode).toHaveValue("bearer_token_ref");
+    expect(screen.getByText(/external process must replace/i)).toBeInTheDocument();
+    await user.selectOptions(mode, "oauth_credentials_ref");
+    expect(screen.getByText(name === "azure-keyvault" ? /Microsoft Entra IDs/ : /offline access/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Open Secrets/ })).toHaveAttribute("href", "/secrets");
+    const ref = screen.getByLabelText(/Stored credential reference/);
+    expect(ref).toHaveValue("");
+    await user.click(ref);
+    await user.paste('{"client_secret":"private-value"}');
+    expect(screen.getByTestId("config")).not.toHaveTextContent("private-value");
+    if (name === "azure-keyvault") await user.paste("secret://ops/renew");
+    else await user.type(ref, "secret://ops/renew");
+    expect(JSON.parse(screen.getByTestId("config").textContent ?? "")).toEqual({
+      endpoint: "https://example.test",
+      oauth_credentials_ref: "secret://ops/renew",
+    });
+    await user.selectOptions(mode, "bearer_token_ref");
+    expect(JSON.parse(screen.getByTestId("config").textContent ?? "")).toEqual({ endpoint: "https://example.test", bearer_token_ref: "" });
+    expect(write).not.toHaveBeenCalled();
+  });
+  it("requires a choice for a mixed configuration without advertising unavailable Secrets access", async () => {
+    page("azure-keyvault", [], '{"bearer_token_ref":"secret://ops/a","oauth_credentials_ref":"secret://ops/b"}');
+    expect(screen.getByRole("combobox", { name: "Cloud access" })).toHaveValue("");
+    expect(screen.queryByRole("link", { name: /Open Secrets/ })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Stored credential reference/)).not.toBeInTheDocument();
+  });
   it("does not request policy without permission", () => {
     page("setup", []);
     expect(screen.getByText(/policy is unconfirmed/)).toBeInTheDocument();

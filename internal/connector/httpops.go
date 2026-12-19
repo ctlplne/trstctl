@@ -3,6 +3,7 @@
 package connector
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"time"
@@ -31,8 +32,22 @@ func NewHTTPOps(client *http.Client) Ops {
 	return &httpOps{client: client}
 }
 
+type noRedirect struct{}
+
+// RequestNoRedirect marks a request whose body or authority is bound to
+// exactly one endpoint. The host HTTP client must never follow a redirect.
+func RequestNoRedirect(sb Sandbox, req *http.Request) (*http.Response, error) {
+	return sb.Request(req.WithContext(context.WithValue(req.Context(), noRedirect{}, true)))
+}
+
 // Request performs the HTTP request.
 func (h *httpOps) Request(req *http.Request) (*http.Response, error) {
+	if stop, _ := req.Context().Value(noRedirect{}).(bool); stop {
+		client := *h.client
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		client.Jar = nil
+		return client.Do(req)
+	}
 	return h.client.Do(req)
 }
 

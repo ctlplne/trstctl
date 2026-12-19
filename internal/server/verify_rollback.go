@@ -58,6 +58,11 @@ func (a *agentService) maybeAutoRollbackAfterVerifyFailure(ctx context.Context, 
 	if err != nil || !target.Enabled || target.Type != intent.Connector {
 		return
 	}
+	if !connector.CanRollbackOnHost(target.Type) && intent.Revision != "" && intent.Revision != target.RevisionID {
+		// A failed verification for a previous destination cannot authorize
+		// an automatic change to a newly edited appliance or cloud store.
+		return
+	}
 	if !autoRollbackEnabled(target.Config) {
 		// The operator has not asked for this. Detection already alerted; doing
 		// more without being asked would be the platform deciding on its own to
@@ -110,7 +115,7 @@ func (a *agentService) maybeAutoRollbackAfterVerifyFailure(ctx context.Context, 
 	}
 	_, _ = a.orch.RequestConnectorRollback(ctx, tenantID, orchestrator.ConnectorRollbackRequest{
 		Connector: target.Type, Target: route, TargetID: target.ID,
-		IdentityID: intent.IdentityID, TargetConfig: target.Config,
+		IdentityID: intent.IdentityID, TargetConfig: target.Config, TargetRevision: target.RevisionID,
 		PredecessorFingerprint: predecessor.Fingerprint,
 		PredecessorSerial:      predecessor.Serial,
 		SuccessorFingerprint:   intent.Fingerprint,

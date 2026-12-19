@@ -460,11 +460,39 @@ func (c *Connector) Preview(ctx context.Context, sb connector.Sandbox, target st
 		return connector.Preview{}, fmt.Errorf("gcpcm: preview certificate access: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode/100 != 2 {
+	if resp.StatusCode != http.StatusOK {
 		_ = secret.DrainBounded(resp.Body, 4<<10)
 		return connector.Preview{}, fmt.Errorf("gcpcm: preview certificate access: status %d (response body redacted)", resp.StatusCode)
 	}
-	_ = secret.DrainBounded(resp.Body, 1<<20)
+	invalid := errors.New("gcpcm: expected a complete certificate list from the configured destination")
+	data, readErr := secret.ReadBounded(resp.Body, 1<<20)
+	if readErr != nil {
+		return connector.Preview{}, invalid
+	}
+	defer secret.Wipe(data)
+	var list struct {
+		Certificates []struct {
+			Name string `json:"name"`
+		} `json:"certificates"`
+		Error       json.RawMessage `json:"error"`
+		Unreachable []string        `json:"unreachable"`
+	}
+	if json.Unmarshal(data, &list) != nil || len(list.Error) > 0 || len(list.Unreachable) > 0 {
+		return connector.Preview{}, invalid
+	}
+	// The Google API omits repeated fields for an empty collection. Accept
+	// an empty object, but never mistake an unrelated object for an empty list.
+	if list.Certificates == nil {
+		trimmed := bytes.TrimSpace(data)
+		if len(trimmed) < 2 || trimmed[0] != '{' || trimmed[len(trimmed)-1] != '}' || len(bytes.TrimSpace(trimmed[1:len(trimmed)-1])) > 0 {
+			return connector.Preview{}, invalid
+		}
+	}
+	for _, item := range list.Certificates {
+		if !strings.HasPrefix(item.Name, "projects/") || !strings.Contains(item.Name, "/locations/"+c.location+"/certificates/") {
+			return connector.Preview{}, invalid
+		}
+	}
 	resource := collection + "/" + url.PathEscape(target)
 	return connector.Preview{
 		Endpoint:    resource,

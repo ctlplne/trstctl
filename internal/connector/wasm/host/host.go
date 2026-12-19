@@ -305,6 +305,15 @@ func (r *Runtime) Bind(built connector.Connector, family string, config native.T
 	if r == nil || built == nil {
 		return nil, errors.New("connector sandbox: nothing to bind")
 	}
+	if cloud, ok := built.(*native.RenewableCloud); ok {
+		if cloud.Name() != family {
+			return nil, errors.New("connector sandbox: cloud family mismatch")
+		}
+		return cloud.BindGuest(r.Bind)
+	}
+	if config.OAuthCredentialsRef != "" {
+		return nil, errors.New("connector sandbox: renewable credential must stay on the host")
+	}
 	b := &bound{rt: r, native: built, family: family, config: config, credentials: credentials}
 	return b.withOperations(built)
 }

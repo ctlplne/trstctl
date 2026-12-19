@@ -378,11 +378,30 @@ func (c *Connector) Preview(ctx context.Context, sb connector.Sandbox, target st
 		return connector.Preview{}, fmt.Errorf("azurekv: preview certificate access: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode/100 != 2 {
+	if resp.StatusCode != http.StatusOK {
 		_ = secret.DrainBounded(resp.Body, 4<<10)
 		return connector.Preview{}, fmt.Errorf("azurekv: preview certificate access: status %d (response body redacted)", resp.StatusCode)
 	}
-	_ = secret.DrainBounded(resp.Body, 1<<20)
+	invalid := errors.New("azurekv: expected a complete certificate list from the configured destination")
+	data, readErr := secret.ReadBounded(resp.Body, 1<<20)
+	if readErr != nil {
+		return connector.Preview{}, invalid
+	}
+	defer secret.Wipe(data)
+	var list struct {
+		Value []struct {
+			ID string `json:"id"`
+		} `json:"value"`
+		Error json.RawMessage `json:"error"`
+	}
+	if json.Unmarshal(data, &list) != nil || list.Value == nil || len(list.Error) > 0 {
+		return connector.Preview{}, invalid
+	}
+	for _, item := range list.Value {
+		if !strings.HasPrefix(item.ID, c.vaultURL+"/certificates/") {
+			return connector.Preview{}, invalid
+		}
+	}
 	return connector.Preview{
 		Endpoint:    c.vaultURL + "/certificates/" + url.PathEscape(target),
 		WouldMutate: []string{"import a new version of certificate " + target + " with its renewed private key"},

@@ -3,9 +3,12 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +29,11 @@ type queuedCloudDelivery struct {
 }
 
 func queueCloudDelivery(t *testing.T) queuedCloudDelivery {
+	t.Helper()
+	return queueCloudWithAccess(t, false)
+}
+
+func queueCloudWithAccess(t *testing.T, renewable bool) queuedCloudDelivery {
 	t.Helper()
 	const (
 		gcpToken   = "a59-gcp-bearer-token" // #nosec G101 -- fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798)
@@ -54,7 +62,12 @@ func queueCloudDelivery(t *testing.T) queuedCloudDelivery {
 		d.ConnectorRegistry = registry
 	})
 	ctx := context.Background()
-	sealed, err := h.srv.sealTenantSecretForTest(ctx, h.tenant, secretName, []byte(gcpToken))
+	endpoint, refField, stored := provider.URL(), "bearer_token_ref", []byte(gcpToken)
+	if renewable {
+		endpoint, refField = "https://certificatemanager.googleapis.com", "oauth_credentials_ref"
+		stored = []byte(`{"project":"a59-project","location":"global","client_id":"relay.apps.googleusercontent.com","client_secret":"sample-only","refresh_token":"fixture-only"}`)
+	}
+	sealed, err := h.srv.sealTenantSecretForTest(ctx, h.tenant, secretName, stored)
 	if err != nil {
 		t.Fatalf("seal tenant secret: %v", err)
 	}
@@ -76,8 +89,8 @@ func queueCloudDelivery(t *testing.T) queuedCloudDelivery {
 	status, body := secretsReq(t, h.servedHarness, http.MethodPost, "/api/v1/connectors/targets", tok, map[string]any{
 		"name": certID, "connector": "gcp-certificate-manager",
 		"config": map[string]any{
-			"endpoint": provider.URL(), "project": "a59-project", "location": "global",
-			"bearer_token_ref": "secret://" + secretName, "certificate_map_entry": mapEntry, "poll_interval": "1ms",
+			"endpoint": endpoint, "project": "a59-project", "location": "global",
+			refField: "secret://" + secretName, "certificate_map_entry": mapEntry, "poll_interval": "1ms",
 		},
 	})
 	if status != http.StatusCreated {
@@ -182,8 +195,53 @@ func TestServedDeleteCancelsUnclaimedCloudDeployment(t *testing.T) {
 // receipt. A rollback follows the same path: the relay redeems only the bearer
 // token, re-points the map entry, and the receipt reads rolled_back.
 func TestServedCloudStoreDeployAndRollbackExecuteOnAnEnrolledRelay(t *testing.T) {
+	exerciseEnrolledCloudRelay(t, false)
+}
 
-	setup := queueCloudDelivery(t)
+func TestServedCloudStoreRenewsGrantForDeployRenewalAndRollback(t *testing.T) {
+	exerciseEnrolledCloudRelay(t, true)
+}
+
+// Only the two provider endpoints are substituted. The API, issuer, store,
+// lifecycle worker, job transport, redemption and connector run normally.
+type renewableRelayTransport struct {
+	provider  *gcpcmtest.Server
+	exchanges int
+}
+
+func (rt *renewableRelayTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.String() == "https://oauth2.googleapis.com/token" {
+		defer func() { _ = req.Body.Close() }()
+		if req.Method != http.MethodPost || req.ParseForm() != nil || req.PostForm.Get("refresh_token") != "fixture-only" || req.PostForm.Get("client_secret") != "sample-only" {
+			return nil, io.ErrUnexpectedEOF
+		}
+		rt.exchanges++
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Request: req,
+			Body: io.NopCloser(strings.NewReader(`{"access_token":"a59-gcp-bearer-token","token_type":"Bearer","expires_in":3600}`))}, nil
+	}
+	if req.URL.Scheme != "https" || req.URL.Host != "certificatemanager.googleapis.com" {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return nil, io.ErrUnexpectedEOF
+	}
+	local, err := url.Parse(rt.provider.URL())
+	if err != nil {
+		return nil, err
+	}
+	proxy := req.Clone(req.Context())
+	proxy.URL.Scheme, proxy.URL.Host, proxy.Host = local.Scheme, local.Host, local.Host
+	return rt.provider.Client().Do(proxy)
+}
+
+func exerciseEnrolledCloudRelay(t *testing.T, renewable bool) {
+	t.Helper()
+	setup := queueCloudWithAccess(t, renewable)
+	client := setup.provider.Client()
+	transportStub := &renewableRelayTransport{provider: setup.provider}
+	if renewable {
+		client = &http.Client{Transport: transportStub}
+	}
 	ctx := t.Context()
 	h, provider, tok := setup.harness, setup.provider, setup.token
 	secretName, certID, mapEntry := setup.secretName, setup.certID, setup.mapEntry
@@ -199,6 +257,9 @@ func TestServedCloudStoreDeployAndRollbackExecuteOnAnEnrolledRelay(t *testing.T)
 			t.Fatalf("relay claimed %d %s jobs, want 1", len(claimed.Jobs), kind)
 		}
 		job := claimed.Jobs[0]
+		if renewable && (!bytes.Contains(job.Payload, []byte("oauth_credentials_ref")) || bytes.Contains(job.Payload, []byte("fixture-only")) || bytes.Contains(job.Payload, []byte("sample-only"))) {
+			t.Fatal("queued command must carry only a credential reference")
+		}
 		redeemed, err := h.client.RedeemJobCredential(ctx, &transport.RedeemJobCredentialRequest{JobID: job.JobID, Attempt: job.Attempt})
 		if err != nil {
 			t.Fatalf("redeem for %s: %v", kind, err)
@@ -208,7 +269,7 @@ func TestServedCloudStoreDeployAndRollbackExecuteOnAnEnrolledRelay(t *testing.T)
 			material[item.Name] = item.Value
 		}
 		if len(material["secret://"+secretName]) == 0 {
-			t.Fatalf("redemption for %s did not carry the bearer token reference; got %d items", kind, len(redeemed.Items))
+			t.Fatalf("redemption for %s did not carry the selected secret reference; got %d items", kind, len(redeemed.Items))
 		}
 		switch kind {
 		case "connector.deploy":
@@ -219,7 +280,7 @@ func TestServedCloudStoreDeployAndRollbackExecuteOnAnEnrolledRelay(t *testing.T)
 			if intent.Connector != "gcp-certificate-manager" || intent.Target != certID || intent.Fingerprint == "" {
 				t.Fatalf("deploy intent = %+v", intent)
 			}
-			if _, err := relay.Execute(ctx, provider.Client(), intent, material); err != nil {
+			if _, err := relay.Execute(ctx, client, intent, material); err != nil {
 				t.Fatalf("relay deploy: %v", err)
 			}
 		case "connector.rollback":
@@ -230,7 +291,7 @@ func TestServedCloudStoreDeployAndRollbackExecuteOnAnEnrolledRelay(t *testing.T)
 			if len(material["credential.key_pem"]) != 0 {
 				t.Fatal("a rollback redemption carried a private key")
 			}
-			if _, _, err := relay.RollbackWithResult(ctx, provider.Client(), intent, material); err != nil {
+			if _, _, err := relay.RollbackWithResult(ctx, client, intent, material); err != nil {
 				t.Fatalf("relay rollback: %v", err)
 			}
 		}
@@ -301,6 +362,9 @@ func TestServedCloudStoreDeployAndRollbackExecuteOnAnEnrolledRelay(t *testing.T)
 				t.Fatalf("rollback result receipt = %+v", item)
 			}
 		}
+	}
+	if renewable && transportStub.exchanges != 3 {
+		t.Fatalf("got %d grant exchanges for deployment, renewal and rollback", transportStub.exchanges)
 	}
 	if !found {
 		t.Fatalf("no rolled_back receipt after the relay rollback: %s", afterRollback.Raw)

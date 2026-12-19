@@ -81,11 +81,11 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 - deploy: import a PEM certificate and an exportable key as a new version of a named vault certificate
 - rollback: find the predecessor's version by fingerprint, read that version's retained secret and import it as the newest version (A166-L1)
 - readback: the fingerprint of the version the vault serves by name
-- authentication contract: use the bearer token resolved from bearer_token_ref for this attempt
+- authentication: obtain a Key Vault access token from Microsoft Entra using the stored oauth_credentials_ref application grant, or use bearer_token_ref
 
 **Known limits:**
 
-- the native target does not renew its bearer token. Arrange for an external process to update the reference before expiry
+- automatic access token renewal requires a public Azure vault and a valid application secret. An external process must update bearer_token_ref
 - rollback re-imports the predecessor's key from the vault's own copy, so it needs that version's key to be exportable and the identity to be allowed to read secrets; consumers that read a certificate by version, not by name, are not re-pointed
 - proven against a Key Vault stand-in written from the REST API; a live vault is not yet proven
 
@@ -180,10 +180,11 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 - rollback: re-point the certificate map entry at a previously created fingerprint-named certificate, uploading nothing (targets with certificate_map_entry only); a predecessor the project no longer holds fails rather than reporting success
 - readback: report the certificate the map entry points at (targets with certificate_map_entry only)
 - completion: poll the returned long-running operation until it succeeds or reaches a bounded failure
+- authentication: renew access with the stored oauth_credentials_ref Google offline grant, or use bearer_token_ref
 
 **Known limits:**
 
-- the native target uses bearer_token_ref and does not renew its token. Arrange for an external process to update the reference before expiry
+- automatic token renewal requires a Google OAuth client with offline access for the configured project and location. An external process must update bearer_token_ref
 - a target without certificate_map_entry patches the target-named certificate in place, so no predecessor survives and its rollback is refused as not configured
 - objects accumulate one certificate per deploy on a map-entry target and nothing prunes them
 - E1 migrated: an enrolled network relay executes deploys, re-binds and readbacks and the control plane refuses the deploy while a relay is enrolled; where none is enrolled the control plane's egress-guarded client executes them, including the re-bind rollback
