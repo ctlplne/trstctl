@@ -103,7 +103,20 @@ func TestEndpointEnrollmentHonorsIssuanceAuthority(t *testing.T) {
 				}
 				request["preview_fingerprint"] = preview.RequestFingerprint
 				if scenario == "profile changed after preview" {
-					create("/api/v1/profiles", map[string]any{"name": "endpoint-short-life", "spec": map[string]any{"max_validity": "10m", "allowed_protocols": []string{"api"}, "allowed_dns_suffixes": []string{"endpoint.test"}}})
+					edit := map[string]any{"name": "endpoint-short-life", "spec": map[string]any{"max_validity": "10m", "allowed_protocols": []string{"api"}, "allowed_dns_suffixes": []string{"endpoint.test"}}}
+					requester := seedScopedTokenSubject(t, h.store, h.tenant, "endpoint-requester", "profiles:read", "profiles:write")
+					reviewer := seedScopedTokenSubject(t, h.store, h.tenant, "endpoint-reviewer", "profiles:read", "profiles:write")
+					status, proposal := secretsReqKey(t, h, http.MethodPost, "/api/v1/profiles", requester, "change-previewed-profile", edit)
+					if status != http.StatusAccepted {
+						t.Fatalf("profile edit must wait for review, got %d", status)
+					}
+					if active, err := h.store.GetActiveProfile(t.Context(), h.tenant, "endpoint-short-life"); err != nil || active.Version != 1 {
+						t.Fatalf("profile changed before approval: %v", err)
+					}
+					approveServedProfileChange(t, h, reviewer, proposal)
+					if active, err := h.store.GetActiveProfile(t.Context(), h.tenant, "endpoint-short-life"); err != nil || active.Version != 2 {
+						t.Fatalf("profile approval failed to advance the rule: %v", err)
+					}
 				}
 
 				path := "/api/v1/lifecycle/endpoint-bindings"

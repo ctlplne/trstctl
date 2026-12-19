@@ -35,6 +35,7 @@ func TestGitHubEvidencePreservesLegacyCommandBindings(t *testing.T) {
 	}
 	attempt := attestedIssuerService{caID: "test-ca", caCertDER: []byte("public-ca-fixture")}
 	pam := pamService{
+		targetDeps: pamDeps{SSHWorkflowAvailable: func(workspace string) bool { return workspace == tenant }},
 		defaultTTL: time.Minute, maxTTL: time.Hour,
 		sshTargets: map[pamTargetID]PAMSSHTarget{
 			{tenant, "bastion"}: {TenantID: tenant, ID: "bastion", Host: "bastion.example.test", Port: 22},

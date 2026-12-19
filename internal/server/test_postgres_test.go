@@ -297,6 +297,26 @@ func newServerTestStore(t *testing.T, options ...store.OpenOption) *store.Store 
 	return st
 }
 
+func TestServerTestResetClearsOnlyPriorSCEPFixtures(t *testing.T) {
+	st := newServerTestStore(t)
+	nonce := "fixture-replay-check"
+	expires := time.Now().UTC().Add(time.Minute)
+	claim := func(want bool) {
+		t.Helper()
+		claimed, err := st.ConsumeMDMSCEPNonce(t.Context(), servedTestTenant, nonce, expires)
+		if err != nil || claimed != want {
+			t.Fatalf("SCEP fixture claim=%v want %v err=%v", claimed, want, err)
+		}
+	}
+	// Two requests in one installation must still reject the replay.
+	claim(true)
+	claim(false)
+	// A new test represents an independent installation.
+	resetServerTestStore(t, st)
+	claim(true)
+	claim(false)
+}
+
 func TestServerTestResetClearsProfileEditApprovals(t *testing.T) {
 	st := newServerTestStore(t)
 	now := time.Now().UTC()
@@ -505,7 +525,7 @@ func resetServerTestStore(t *testing.T, st *store.Store) {
 		          enrollment_diagnostic_observations, enrollment_diagnostics,
 		          acme_dns01_provider_configs,
 		          audit_feed_deliveries, audit_feed_destinations,
-		          mdm_scep_policies, mdm_poll_schedules, mdm_device_correlations, agent_upgrade_campaigns,
+		          mdm_scep_policies, mdm_scep_nonce_fences, mdm_poll_schedules, mdm_device_correlations, agent_upgrade_campaigns,
 		          provider_breakglass_grants, provider_tenants, provider_operator_delegations, provider_suspend_commands,
 		          provider_tenant_quotas, provider_usage_coverage, provider_usage_meters, provider_billing_companies,
 		          provider_billing_sync_pushes, provider_psa_tickets, provider_rmm_devices, provider_doc_records,
