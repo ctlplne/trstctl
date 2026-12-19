@@ -17,6 +17,16 @@ vi.mock("@/lib/api", async (original) => {
   return { ...actual, api: { ...actual.api, ...apiMock } };
 });
 
+// jsdom has no download manager. Capture the actual links handed to it
+// while retaining the byte and key checks on the corresponding blobs.
+function observeDownloads() {
+  const links: { name: string; url: string }[] = [];
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+    links.push({ name: this.download, url: this.href });
+  });
+  return { links, click };
+}
+
 function renderPanel() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
@@ -59,6 +69,7 @@ describe("A234 archived audit segments panel", () => {
     });
     const revokeObjectURL = vi.fn();
     vi.stubGlobal("URL", { ...URL, createObjectURL, revokeObjectURL });
+    const { links, click } = observeDownloads();
     try {
       const user = userEvent.setup();
       renderPanel();
@@ -74,8 +85,12 @@ describe("A234 archived audit segments panel", () => {
         reader.readAsText(created[0]);
       });
       expect(saved).toBe("header.payload.signature");
+      expect(created[0].type).toBe("application/jose");
+      expect(links).toEqual([{ name: "audit-segment-1-42.jws", url: "blob:segment" }]);
       expect(revokeObjectURL).toHaveBeenCalledWith("blob:segment");
+      expect(click).toHaveBeenCalledBefore(revokeObjectURL);
     } finally {
+      click.mockRestore();
       vi.unstubAllGlobals();
     }
   });
@@ -110,7 +125,9 @@ describe("A234 archived audit segments panel", () => {
       signer_jwks: signerJWKS,
     });
     const created: Blob[] = [];
-    vi.stubGlobal("URL", { ...URL, createObjectURL: vi.fn((blob: Blob) => (created.push(blob), "blob:segment")), revokeObjectURL: vi.fn() });
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal("URL", { ...URL, createObjectURL: vi.fn((blob: Blob) => `blob:segment-${created.push(blob)}`), revokeObjectURL });
+    const { links, click } = observeDownloads();
     try {
       const user = userEvent.setup();
       renderPanel();
@@ -124,7 +141,15 @@ describe("A234 archived audit segments panel", () => {
         reader.readAsText(created[1]);
       });
       expect(JSON.parse(savedKey)).toEqual(signerJWKS);
+      expect(created.map((blob) => blob.type)).toEqual(["application/jose", "application/json"]);
+      expect(links).toEqual([
+        { name: "audit-segment-1-42.jws", url: "blob:segment-1" },
+        { name: "audit-segment-1-42.signer-jwks.json", url: "blob:segment-2" },
+      ]);
+      expect(revokeObjectURL.mock.calls).toEqual([["blob:segment-1"], ["blob:segment-2"]]);
+      for (const i of [0, 1]) expect(click.mock.invocationCallOrder[i]).toBeLessThan(revokeObjectURL.mock.invocationCallOrder[i]);
     } finally {
+      click.mockRestore();
       vi.unstubAllGlobals();
     }
   });
