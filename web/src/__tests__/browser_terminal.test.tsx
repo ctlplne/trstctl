@@ -97,6 +97,17 @@ describe("browser terminal", () => {
     expect(fake.disposed).toBe(1);
   });
 
+  it("does not present an interrupted connection as an ordinary shell exit", async () => {
+    apiMock.openPAMTerminal.mockResolvedValue({ id: "term-stop", session_id: "s-stop", cols: 100, rows: 30 });
+    apiMock.readPAMTerminal.mockResolvedValue({ data: "", next: 0, closed: true, exit_status: -1 });
+    apiMock.closePAMTerminal.mockResolvedValue({ id: "term-stop", session_id: "s-stop" });
+    render(<BrowserTerminal sessionID="s-stop" onClose={() => undefined} />);
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/Check the privileged session status/));
+    expect(screen.getByRole("status")).not.toHaveTextContent("-1");
+    fake.typed?.("echo ignored");
+    expect(apiMock.writePAMTerminal).not.toHaveBeenCalled();
+  });
+
   it("says why a terminal could not be opened", async () => {
     apiMock.openPAMTerminal.mockRejectedValue(new Error("the session was not opened for the browser"));
     render(<BrowserTerminal sessionID="s-2" onClose={() => undefined} />);

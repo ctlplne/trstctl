@@ -154,15 +154,25 @@ function errorMessage(err: unknown): string {
 
 /** Tenant target registration is separate from the requester form. A caller
  * with access:write can request a session but cannot change its destination. */
-export function PAMTargetsPanel({ canManage, canAssignOwner = false }: { canManage: boolean; canAssignOwner?: boolean }) {
+export function PAMTargetsPanel({
+  canManage,
+  canAssignOwner = false,
+  canReadOwners = false,
+}: {
+  canManage: boolean;
+  canAssignOwner?: boolean;
+  canReadOwners?: boolean;
+}) {
+  const allowAssignment = canReadOwners && canAssignOwner;
   const { locale, timeZone, t } = useTranslation();
   const policy = useMemo<FormatPolicy>(() => ({ locale, timeZone }), [locale, timeZone]);
   const [formOpen, setFormOpen] = useState(false);
   const query = useApiQuery(["pam-targets"], api.pamTargets, { retry: false });
   // A276: every brokered account has an accountable owner, assigned to its
   // inventory record pam-account/<type>/<id>.
-  const owners = useApiQuery(["owners"], api.owners, { enabled: !!query.data?.items.length, retry: false });
-  const ownerName = (id?: string) => (id ? (owners.data?.find((owner) => owner.id === id)?.name ?? id) : "");
+  const owners = useApiQuery(["owners"], api.owners, { enabled: canReadOwners && !!query.data?.items.length, retry: false });
+  const directory = canReadOwners ? owners.data : null;
+  const ownerName = (id?: string) => (id ? (directory?.find((owner) => owner.id === id)?.name ?? id) : "");
   const [ownerTarget, setOwnerTarget] = useState<PAMTarget | null>(null);
   const [ownerChoice, setOwnerChoice] = useState({ owner: "", reason: "" });
   const folders = useApiQuery(["pam-folders"], api.pamFolders, { enabled: formOpen, retry: false });
@@ -233,7 +243,7 @@ export function PAMTargetsPanel({ canManage, canAssignOwner = false }: { canMana
   }
 
   async function assignOwner() {
-    if (!ownerTarget || !ownerChoice.owner || !ownerChoice.reason.trim()) return;
+    if (!allowAssignment || !ownerTarget || !ownerChoice.owner || !ownerChoice.reason.trim()) return;
     setBusy(true);
     setError(null);
     try {
@@ -371,7 +381,7 @@ export function PAMTargetsPanel({ canManage, canAssignOwner = false }: { canMana
                   </td>
                   <td>{target.owner_id ? ownerName(target.owner_id) : <span className="text-status-warning">{t("admin.access.targetNoOwner")}</span>}</td>
                   <td className="flex flex-wrap gap-2">
-                    {canAssignOwner ? (
+                    {allowAssignment ? (
                       <Button
                         type="button"
                         variant="outline"
@@ -666,7 +676,7 @@ export function PAMTargetsPanel({ canManage, canAssignOwner = false }: { canMana
         </form>
       </Dialog>
       <Dialog
-        open={ownerTarget !== null}
+        open={allowAssignment && ownerTarget !== null}
         onClose={() => {
           if (!busy) setOwnerTarget(null);
         }}
@@ -688,7 +698,7 @@ export function PAMTargetsPanel({ canManage, canAssignOwner = false }: { canMana
           {t("admin.access.targetOwner")}
           <Select value={ownerChoice.owner} onChange={(event) => setOwnerChoice({ ...ownerChoice, owner: event.target.value })}>
             <option value="">{t("admin.access.chooseTargetOwner")}</option>
-            {(owners.data ?? []).map((owner) => (
+            {(directory ?? []).map((owner) => (
               <option key={owner.id} value={owner.id}>
                 {owner.name}
               </option>

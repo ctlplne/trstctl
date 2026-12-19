@@ -30,11 +30,11 @@ beforeEach(() => {
   apiMock.assignOwnership.mockResolvedValue({ owner_id: owner.id, inventory_ids: ["pam-account/postgres/orders-pg"] });
 });
 
-function mount(canAssignOwner: boolean) {
+function mount(canAssignOwner: boolean, canReadOwners = true) {
   return render(
     <AppQueryProvider>
       <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
-        <PAMTargetsPanel canManage={false} canAssignOwner={canAssignOwner} />
+        <PAMTargetsPanel canManage={false} canAssignOwner={canAssignOwner} canReadOwners={canReadOwners} />
       </IntlProvider>
     </AppQueryProvider>,
   );
@@ -63,6 +63,14 @@ it("shows each brokered account's owner and assigns one with a reason (A276)", a
   );
   expect(await screen.findByRole("status")).toHaveTextContent("Orders platform now owns orders-pg.");
   expect(await axe(container)).toHaveNoViolations();
+});
+
+it("never reads the owner directory for a session-only operator", async () => {
+  mount(false, false);
+  expect(await screen.findByText(owner.id)).toBeInTheDocument();
+  expect(apiMock.owners).not.toHaveBeenCalled();
+  expect(screen.queryByText(owner.name)).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Assign the owner/ })).not.toBeInTheDocument();
 });
 
 it("offers no assignment without owners:write (A276)", async () => {

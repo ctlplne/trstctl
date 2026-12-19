@@ -16,6 +16,7 @@ const { apiMock } = vi.hoisted(() => ({
     members: vi.fn(),
     apiTokens: vi.fn(),
     pamSessions: vi.fn(),
+    pamSession: vi.fn(),
     pamTargets: vi.fn(),
     upsertMember: vi.fn(),
     offboardMember: vi.fn(),
@@ -28,14 +29,23 @@ const { apiMock } = vi.hoisted(() => ({
   },
 }));
 
-const { authFixture } = vi.hoisted(() => ({ authFixture: { subject: "" } }));
+const { authFixture } = vi.hoisted(() => ({ authFixture: { subject: "", readSessions: false } }));
 vi.mock("@/auth/AuthProvider", async (original) => {
   const actual = await original<typeof import("@/auth/AuthProvider")>();
   return {
     ...actual,
     useAuth: () => {
       const state = actual.useAuth();
-      return authFixture.subject ? { ...state, user: { subject: authFixture.subject, tenant_id: "tenant-a", permissions: ["access:write"] } } : state;
+      return authFixture.subject
+        ? {
+            ...state,
+            user: {
+              subject: authFixture.subject,
+              tenant_id: "tenant-a",
+              permissions: authFixture.readSessions ? ["access:write", "access:read"] : ["access:write"],
+            },
+          }
+        : state;
     },
   };
 });
@@ -82,6 +92,7 @@ const member = {
 describe("DESIGN-ROUTE-040 People and roles", () => {
   beforeEach(() => {
     authFixture.subject = "";
+    authFixture.readSessions = false;
     for (const mock of Object.values(apiMock)) mock.mockReset();
     apiMock.accessRoles.mockResolvedValue({
       items: [
@@ -265,6 +276,67 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     expect(apiMock.openPAMSession).not.toHaveBeenCalled();
   });
 
+  it("drops a one-time credential that arrives after its request dialog has closed", async () => {
+    authFixture.subject = member.subject;
+    const user = userEvent.setup();
+    apiMock.requestPAMSession.mockResolvedValue({
+      request_id: "22222222-2222-4222-8222-222222222222",
+      approval_request_id: "33333333-3333-4333-8333-333333333333",
+      intent_digest: "reviewed-command",
+      status: "approved",
+      approval_count: 2,
+      required_approvals: 2,
+      target_type: "postgres",
+      target_id: "late-database",
+      role: "readonly",
+    });
+    let finish!: () => void;
+    apiMock.openPAMSession.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = () =>
+            resolve({
+              id: "44444444-4444-4444-8444-444444444444",
+              target_type: "postgres",
+              target_id: "late-database",
+              role: "readonly",
+              status: "active",
+              subject: "operator",
+              requested_by: "operator",
+              started_at: "2026-10-08T10:00:00Z",
+              expires_at: "2026-10-08T10:10:00Z",
+              postgres: { username: "temporary", dsn: "example-only" },
+            });
+        }),
+    );
+    renderPage();
+    await screen.findByRole("heading", { level: 1, name: "People and roles" });
+    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    const start = await screen.findByRole("button", { name: "Request privileged session" });
+    await user.click(start);
+    const form = within(screen.getByRole("dialog", { name: "Request privileged session" }));
+    for (const [name, value] of [
+      ["Target ID", "late-database"],
+      ["Role", "readonly"],
+      ["Method", "oidc"],
+      ["Payload (base64)", "Z2VudWluZQ=="],
+    ]) {
+      await user.type(form.getByRole("textbox", { name }), value);
+    }
+    await user.click(form.getByRole("button", { name: "Request review" }));
+    await user.click(await form.findByRole("button", { name: "Activate approved session" }));
+    await waitFor(() => expect(apiMock.openPAMSession).toHaveBeenCalledTimes(1));
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await user.click(start);
+    finish();
+    expect(await screen.findByText("late-database")).toBeInTheDocument();
+    const reopened = within(screen.getByRole("dialog", { name: "Request privileged session" }));
+    expect(reopened.queryByRole("button", { name: "Reveal one-time credential" })).not.toBeInTheDocument();
+    expect(reopened.getByRole("textbox", { name: "Target ID" })).toHaveValue("");
+    expect(apiMock.openPAMSession).toHaveBeenCalledTimes(1);
+  });
+
   it("requests review before creating access and clears the one-time database credential on close", async () => {
     authFixture.subject = member.subject;
     const user = userEvent.setup();
@@ -399,6 +471,8 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     expect(apiMock.openPAMSession.mock.calls[0][0].browser).toBe(true);
     await user.click(within(dialog).getByRole("button", { name: "Open terminal" }));
     expect(within(dialog).getByText("terminal on 77777777-7777-4777-8777-777777777777")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Reveal one-time credential" })).not.toBeInTheDocument();
+    expect(apiMock.pamSession).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -444,6 +518,19 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
       approval_count: 2,
       required_approvals: 2,
     };
+    authFixture.readSessions = true;
+    const current = {
+      id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      status: "active",
+      target_type: "kubernetes",
+      target_id: "k8s",
+      role: "operator",
+      requested_by: "operator",
+      subject: "operator",
+      delivery: "gateway",
+      expires_at: "2026-11-05T10:10:00Z",
+    };
+    apiMock.pamSession.mockResolvedValue(current);
     apiMock.listPAMSessionPods.mockResolvedValue({ namespace: "team-a", pods: [{ name: "web-0", phase: "Running", containers: ["app"] }] });
     apiMock.pamRequestProgress.mockResolvedValue({ ...review, status: "approved", expires_at: "2026-11-05T10:05:00Z" });
     apiMock.requestPAMSession.mockResolvedValue({
@@ -488,6 +575,20 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     expect(within(dialog).getByRole("textbox", { name: "Namespace" })).toHaveValue("team-a");
     await user.click(within(dialog).getByRole("button", { name: "Open terminal" }));
     expect(within(dialog).getByText("terminal on aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Reveal one-time credential" })).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(/Copy this credential now/)).not.toBeInTheDocument();
+    expect(apiMock.pamSession).toHaveBeenCalledWith(current.id);
+    const refresh = within(dialog).getByRole("button", { name: "Refresh session status" });
+    apiMock.pamSession.mockResolvedValue({ ...current, status: "revoking", revocation_requested_at: "2026-11-05T10:03:00Z" });
+    await user.click(refresh);
+    expect(await within(dialog).findByText(/Revocation requested. Waiting for target confirmation/)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/terminal on/)).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("Session opened")).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Open terminal" })).not.toBeInTheDocument();
+    apiMock.pamSession.mockResolvedValue({ ...current, status: "revoked", gateway_end: { ended: "recalled", ended_at: "2026-11-05T10:03:01Z" } });
+    await user.click(refresh);
+    expect(await within(dialog).findByText(/The gateway confirmed that it ended this connection/)).toBeInTheDocument();
+    expect(apiMock.listPAMSessionPods).toHaveBeenCalledTimes(1);
   });
 
   it("opens a Redis session for the browser and its database console takes a command (A259-L5)", async () => {

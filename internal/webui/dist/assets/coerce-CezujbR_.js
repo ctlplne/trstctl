@@ -1,0 +1,1 @@
+import{g as s,n as t}from"./schemas-BZG-oCdS.js";function r(r){return s(t,r)}export{r as t};

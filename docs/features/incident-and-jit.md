@@ -664,7 +664,14 @@ configuring database TLS.
 A session can be worked in from the console instead (A259). Open it with `"browser": true`
 (Request privileged session → "Open in the browser"): the control plane keeps the session's
 ticket for the person who opened it, the reply carries none, and the gateway still signs in,
-records and masks. On an SSH session "Open terminal" opens a shell in the browser. On a
+records and masks. Browser delivery has no credential to reveal or copy. If you can read
+sessions, the request window checks the current session every five seconds while visible.
+**Refresh session status** checks it immediately. A stopped shell alone does not confirm
+revocation. Check the gateway's report in session details. If activation finishes after
+you close the request, find the session in **Privileged sessions** and revoke it if you
+no longer need it. A new request window cannot recover the previous credential.
+
+On an SSH session "Open terminal" opens a shell in the browser. On a
 PostgreSQL, MySQL, MongoDB or Redis session "Open database console" runs what the session's
 database takes and shows the last result (at most 1,000 rows) or the database's own refusal.
 Each query has a 1 MiB inbound reply budget; a larger reply ends the console connection.

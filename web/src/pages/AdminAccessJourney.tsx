@@ -43,6 +43,8 @@ import {
   ReauthenticationRequiredError,
 } from "@/lib/api";
 import { apiProblemMessage } from "@/lib/apiProblem";
+import { isAccessDenied } from "@/lib/apiTransport";
+import { browserGrantState, sessionSummary } from "@/lib/pamSession";
 import { useApiQuery } from "@/lib/query";
 import { PAMAutoApprovalPanel } from "@/pages/PAMAutoApprovalPanel";
 import { PAMFoldersPanel } from "@/pages/PAMFoldersPanel";
@@ -555,7 +557,12 @@ export function AdminAccess() {
     setOffboardConfirmed(false);
   }
 
+  // A response can arrive after Escape and even after another form opens.
+  // Retain the existence of a grant, but never send its credential to a different dialog.
+  const pamDialogEpoch = useRef(0);
   function closePAMDialog() {
+    pamDialogEpoch.current++;
+    setPAMBusy(false);
     setPAMFormOpen(false);
     setPAMFormError(null);
     setPAMReauth(null);
@@ -567,7 +574,16 @@ export function AdminAccess() {
     setPAMCopied(false);
   }
 
+  function recordPAMActivation(created: PAMSession, epoch: number) {
+    const summary = sessionSummary(created);
+    setPAMRows((current) => [summary, ...(current ?? []).filter((item) => item.id !== summary.id)]);
+    if (epoch === pamDialogEpoch.current) return true;
+    setNotice(t("admin.access.grantAfterClose", { id: summary.id }));
+    return false;
+  }
+
   async function requestPrivilegedSession(form: PAMSessionFormState) {
+    const epoch = pamDialogEpoch.current;
     setPAMBusy(true);
     setPAMFormError(null);
     try {
@@ -589,15 +605,17 @@ export function AdminAccess() {
       };
       if (!pamExact) setPAMBrowser(form.browser && PAM_BROWSER_TYPES.has(form.target_type));
       setPAMExact(input);
-      setPAMPending(await api.requestPAMSession(input, `pam-request-${requestID}`));
+      const pending = await api.requestPAMSession(input, `pam-request-${requestID}`);
+      if (epoch === pamDialogEpoch.current) setPAMPending(pending);
     } catch (err) {
+      if (epoch !== pamDialogEpoch.current) return;
       if (err instanceof ReauthenticationRequiredError) {
         setPAMReauth(err.maxAgeSeconds);
       } else {
         setPAMFormError(accessProblemMessage(err, t("admin.access.sessionOpenFailed")));
       }
     } finally {
-      setPAMBusy(false);
+      if (epoch === pamDialogEpoch.current) setPAMBusy(false);
     }
   }
 
@@ -613,6 +631,7 @@ export function AdminAccess() {
       setPAMFormError(t("admin.access.emergency.noBrowser"));
       return;
     }
+    const epoch = pamDialogEpoch.current;
     setPAMBusy(true);
     setPAMFormError(null);
     setPAMReauth(null);
@@ -632,18 +651,19 @@ export function AdminAccess() {
         emergencyKey.current,
       );
       emergencyKey.current = crypto.randomUUID();
-      setPAMCreated(created);
-      setPAMRows((current) => [created, ...(current ?? []).filter((item) => item.id !== created.id)]);
+      if (recordPAMActivation(created, epoch)) setPAMCreated(created);
     } catch (err) {
+      if (epoch !== pamDialogEpoch.current) return;
       if (err instanceof ReauthenticationRequiredError) setPAMReauth(err.maxAgeSeconds);
       else setPAMFormError(accessProblemMessage(err, t("admin.access.sessionOpenFailed")));
     } finally {
-      setPAMBusy(false);
+      if (epoch === pamDialogEpoch.current) setPAMBusy(false);
     }
   }
 
   async function activatePrivilegedSession() {
     if (!pamPending || !pamExact) return;
+    const epoch = pamDialogEpoch.current;
     setPAMBusy(true);
     setPAMFormError(null);
     setPAMReauth(null);
@@ -657,14 +677,15 @@ export function AdminAccess() {
         },
         `pam-activate-${pamExact.request_id}`,
       );
-      setPAMCreated(created);
-      setPAMRows((current) => [created, ...(current ?? []).filter((item) => item.id !== created.id)]);
+      if (!recordPAMActivation(created, epoch)) return;
+      setPAMCreated(pamBrowser ? sessionSummary(created) : created);
       setPAMExact(null);
     } catch (err) {
+      if (epoch !== pamDialogEpoch.current) return;
       if (err instanceof ReauthenticationRequiredError) setPAMReauth(err.maxAgeSeconds);
       else setPAMFormError(accessProblemMessage(err, t("admin.access.sessionOpenFailed")));
     } finally {
-      setPAMBusy(false);
+      if (epoch === pamDialogEpoch.current) setPAMBusy(false);
     }
   }
 
@@ -1104,7 +1125,8 @@ export function AdminAccess() {
                   <PAMGatewayPoolsPanel canManage={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:targets.write")} />
                   <PAMTargetsPanel
                     canManage={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:targets.write")}
-                    canAssignOwner={!!user?.permissions?.some((permission) => permission === "*" || permission === "owners:write")}
+                    canReadOwners={hasPermission(user, "owners:read")}
+                    canAssignOwner={hasPermission(user, "owners:write")}
                   />
                 </>
               ) : null}
@@ -1420,6 +1442,8 @@ export function AdminAccess() {
           reauth={pamReauth}
           pending={pamPending}
           created={pamCreated}
+          onSessionUpdate={updatePAMSession}
+          canRead={hasPermission(user, "access:read")}
           browser={pamBrowser}
           copied={pamCopied}
           returnFocusRef={pamTriggerRef}
@@ -1684,6 +1708,8 @@ function PAMDetailDialog({
 }
 
 function PAMFormDialog({
+  canRead,
+  onSessionUpdate,
   locked,
   busy,
   error,
@@ -1701,6 +1727,8 @@ function PAMFormDialog({
   onCopy,
   formatPolicy,
 }: {
+  canRead: boolean;
+  onSessionUpdate: (session: PAMSession) => void;
   locked: boolean;
   busy: boolean;
   error: string | null;
@@ -1720,6 +1748,36 @@ function PAMFormDialog({
 }) {
   const { t } = useTranslation();
   const [showCredential, setShowCredential] = useState(false);
+  const canReveal = !browser && !!(created?.postgres?.dsn || created?.ssh?.certificate || created?.gateway?.ticket);
+  const watchID = browser && canRead ? created?.id : undefined;
+  const grant = useApiQuery(
+    ["browser-pam-session", watchID],
+    async () => {
+      const session = await api.pamSession(watchID!);
+      if (session.id !== watchID) throw new Error("PAM session response mismatch");
+      return sessionSummary(session);
+    },
+    { enabled: !!watchID, retry: false, gcTime: 0, live: { intervalMs: 5000 } },
+  );
+  const snapshot = watchID && grant.data?.id === watchID ? grant.data : null;
+  useEffect(() => {
+    if (snapshot) onSessionUpdate(snapshot);
+  }, [snapshot, onSessionUpdate]);
+  const grantState = browser && created ? browserGrantState(snapshot ?? created) : "active";
+  const readFailed = !!watchID && !!grant.errorValue;
+  const denied = readFailed && isAccessDenied(grant.errorValue);
+  const showBrowser = browser && grantState === "active" && !denied;
+  const grantMessage = {
+    active: t("admin.access.sessionOpened"),
+    deadline: t("admin.access.grantDeadline"),
+    recalled: t("admin.access.grantRecalled"),
+    revoking: t("admin.access.revokingPending"),
+    failed: t("admin.access.grantRemovalFailed"),
+    revoked: t("admin.access.gatewayRevocation"),
+    expired: t("admin.access.grantExpired"),
+    lost: t("admin.access.grantLost"),
+    unknown: t("admin.access.grantUnknown"),
+  }[grantState];
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [emergencyConfirm, setEmergencyConfirm] = useState(false);
   const review = useApiQuery(["pam-request-progress", pending?.approval_request_id], () => api.pamRequestProgress(pending?.approval_request_id ?? ""), {
@@ -1806,9 +1864,21 @@ function PAMFormDialog({
       ) : null}
       {created ? (
         <div className="grid gap-3 p-5 text-sm">
-          <p role="status" className="rounded-control border border-status-success/30 bg-status-success/10 px-3 py-2 text-status-success">
-            {t("admin.access.sessionOpened")}
+          <p
+            role="status"
+            className={
+              grantState === "active" && !readFailed
+                ? "rounded-control border border-status-success/30 bg-status-success/10 px-3 py-2 text-status-success"
+                : "rounded-control border border-border bg-muted px-3 py-2"
+            }
+          >
+            {readFailed && grantState === "active" ? t("admin.access.grantUnknown") : grantMessage}
           </p>
+          {watchID && !denied ? (
+            <Button type="button" size="sm" variant="outline" disabled={grant.fetching} onClick={grant.refetch}>
+              {t("admin.access.refreshSession")}
+            </Button>
+          ) : null}
           <DetailRow term={t("admin.access.sessionId")}>
             <span className="inline-flex flex-wrap items-center gap-2">
               <span className="break-all font-mono text-xs">{created.id}</span>
@@ -1818,7 +1888,7 @@ function PAMFormDialog({
             </span>
           </DetailRow>
           <DetailRow term={t("admin.access.expires")}>{formatOptionalDate(created.expires_at, formatPolicy)}</DetailRow>
-          {browser && created.target_type === "ssh" ? (
+          {showBrowser && created.target_type === "ssh" ? (
             created.command_policy?.rules.length ? (
               <SSHCommandConsole sessionID={created.id} />
             ) : terminalOpen ? (
@@ -1829,8 +1899,8 @@ function PAMFormDialog({
               </Button>
             )
           ) : null}
-          {browser && created.target_type === "kubernetes" ? <PodTerminal sessionID={created.id} /> : null}
-          {browser && PAM_CONSOLE_TYPES.has(created.target_type) ? (
+          {showBrowser && created.target_type === "kubernetes" ? <PodTerminal sessionID={created.id} /> : null}
+          {showBrowser && PAM_CONSOLE_TYPES.has(created.target_type) ? (
             terminalOpen ? (
               <SqlConsole
                 sessionID={created.id}
@@ -1844,15 +1914,17 @@ function PAMFormDialog({
               </Button>
             )
           ) : null}
-          <Button type="button" size="sm" variant="outline" onClick={() => setShowCredential((visible) => !visible)}>
-            {showCredential ? t("admin.access.hideCredential") : t("admin.access.revealCredential")}
-          </Button>
-          {showCredential && created.postgres ? (
+          {canReveal ? (
+            <Button type="button" size="sm" variant="outline" onClick={() => setShowCredential((visible) => !visible)}>
+              {showCredential ? t("admin.access.hideCredential") : t("admin.access.revealCredential")}
+            </Button>
+          ) : null}
+          {canReveal && showCredential && created.postgres ? (
             <DetailRow term={t("admin.access.postgresCredential")}>
               <code className="break-all font-mono text-xs">{created.postgres.dsn}</code>
             </DetailRow>
           ) : null}
-          {showCredential && created.ssh ? (
+          {canReveal && showCredential && created.ssh ? (
             <DetailRow term={t("admin.access.sshCertificate")}>
               <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all font-mono text-xs">{created.ssh.certificate}</pre>
             </DetailRow>
@@ -1870,7 +1942,7 @@ function PAMFormDialog({
               <code className="break-all font-mono text-xs">{created.gateway.ticket}</code>
             </DetailRow>
           ) : null}
-          <p className="text-xs text-muted-foreground">{t("admin.access.credentialOnce")}</p>
+          {canReveal ? <p className="text-xs text-muted-foreground">{t("admin.access.credentialOnce")}</p> : null}
           <div className="flex justify-end">
             <Button type="button" variant="outline" onClick={onClose}>
               {translateNow("source.close.7d9eb7acb1")}

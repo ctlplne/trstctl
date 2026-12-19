@@ -185,6 +185,7 @@ export function BrowserTerminal({
       case "open":
         return t("admin.access.terminal.open");
       case "ended":
+        if (exitStatus !== null && exitStatus < 0) return t("admin.access.terminal.interrupted");
         return exitStatus === null ? t("admin.access.terminal.ended") : t("admin.access.terminal.exited", { status: exitStatus });
       case "disconnected":
         return t("admin.access.terminal.disconnected");

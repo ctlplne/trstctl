@@ -10494,6 +10494,34 @@ export const messages = {
     defaultMessage: "Connected. The gateway signs in for you and records the session.",
     description: "Browser terminal status once the shell is open (A259).",
   },
+  "admin.access.terminal.interrupted": {
+    defaultMessage: "The terminal connection stopped. Check the privileged session status before reconnecting.",
+    description: "The shell did not provide a normal exit code.",
+  },
+  "admin.access.grantDeadline": {
+    defaultMessage: "The gateway ended this connection at the approved deadline. Request a new session if you still need access.",
+    description: "The gateway confirmed expiry.",
+  },
+  "admin.access.grantRecalled": {
+    defaultMessage: "The gateway confirmed that it ended this connection after a recall. Check session details for the revocation record.",
+    description: "Confirmed end of a recalled gateway connection.",
+  },
+  "admin.access.grantRemovalFailed": {
+    defaultMessage: "Revocation failed. Access may still work. Open session details to check the failure and retry.",
+    description: "The provider has not completed revocation.",
+  },
+  "admin.access.grantExpired": {
+    defaultMessage: "The approved time has expired. Check session details for gateway confirmation before assuming the connection has closed.",
+    description: "The broker reports expiry without gateway evidence.",
+  },
+  "admin.access.grantLost": {
+    defaultMessage: "The gateway lost contact. Check session details to see how long access could remain available.",
+    description: "Gateway confirmation is unavailable.",
+  },
+  "admin.access.grantUnknown": {
+    defaultMessage: "Unable to verify the current access state. Check session details before continuing.",
+    description: "Session status could not be confirmed.",
+  },
   "admin.access.terminal.ended": {
     defaultMessage: "The session ended.",
     description: "Browser terminal status after the session ended without an exit status (A259).",
@@ -10674,6 +10702,11 @@ export const messages = {
     description: "Explains why an older privileged session has no retained attestation method or verification time.",
   },
   "admin.access.audit": { defaultMessage: "Audit", description: "Privileged-session audit evidence label." },
+  "admin.access.grantAfterClose": {
+    defaultMessage:
+      "Session {id} opened after you closed its request. Its credential was discarded. Review the session in Privileged sessions and revoke it if it is no longer needed.",
+    description: "Activation completed after the request window was dismissed.",
+  },
   "admin.access.sessionOpened": { defaultMessage: "Session opened", description: "Successful privileged-session creation status." },
   "admin.access.sessionId": { defaultMessage: "Session ID", description: "Privileged-session identifier label." },
   "admin.access.sessionOpenFailed": {
