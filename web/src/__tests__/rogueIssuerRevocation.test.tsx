@@ -1,3 +1,6 @@
+import { CapabilityFixtureProvider } from "@/lib/capabilities";
+import { externalCAUnavailableRuntime } from "./externalCAFixture";
+import { AppQueryProvider } from "@/lib/query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { RogueCertificatePanel } from "@/pages/certificates/RogueCertificatePanel";
@@ -113,7 +116,11 @@ describe("A163 revoke a rogue certificate at its issuer", () => {
       status: "queued",
       attempts: 0,
     });
-    render(<RogueCertificatePanel posture={posture} />);
+    render(
+      <AppQueryProvider>
+        <RogueCertificatePanel posture={posture} />
+      </AppQueryProvider>,
+    );
     expect(within(rowOf("gone.corp.example")).getByText("Revoked at corp-digicert")).toBeInTheDocument();
     const shadow = rowOf("shadow.corp.example");
     await within(shadow).findByRole("option", { name: "Corp DigiCert" });
@@ -133,6 +140,32 @@ describe("A163 revoke a rogue certificate at its issuer", () => {
       ),
     );
     expect(await screen.findByText("Revocation queued at corp-digicert.")).toBeInTheDocument();
+  });
+
+  it("rejects a stale issuing authority after the operator loses the list", async () => {
+    const view = externalCAUnavailableRuntime();
+    const actions = view.items[0].actions;
+    actions.unavailable = [];
+    actions.allowed.push("listExternalCAs");
+    const route = (allowed: boolean) => (
+      <AppQueryProvider>
+        <CapabilityFixtureProvider view={allowed ? view : null}>
+          <RogueCertificatePanel posture={posture} />
+        </CapabilityFixtureProvider>
+      </AppQueryProvider>
+    );
+    const ui = render(route(true));
+    const row = rowOf("shadow.corp.example");
+    await within(row).findByRole("option", { name: "Corp DigiCert" });
+    fireEvent.change(screen.getByLabelText("Revocation reason"), { target: { value: "keyCompromise" } });
+    fireEvent.change(within(row).getByLabelText("Issuing CA"), { target: { value: "corp-digicert" } });
+    const submit = within(row).getByRole("button", { name: "Revoke at issuer" });
+    expect(submit).toBeEnabled();
+    ui.rerender(route(false));
+    expect(within(row).queryByRole("option", { name: "Corp DigiCert" })).not.toBeInTheDocument();
+    expect(submit).toBeDisabled();
+    fireEvent.click(submit);
+    expect(apiMock.revokeRogueCertificateAtIssuer).not.toHaveBeenCalled();
   });
 
   // OD-7: a Venafi authority that revokes by the certificate object's DN says so.
@@ -157,7 +190,11 @@ describe("A163 revoke a rogue certificate at its issuer", () => {
         revoke_by: "thumbprint",
       },
     ]);
-    render(<RogueCertificatePanel posture={posture} />);
+    render(
+      <AppQueryProvider>
+        <RogueCertificatePanel posture={posture} />
+      </AppQueryProvider>,
+    );
     const shadow = rowOf("shadow.corp.example");
     expect(await within(shadow).findByRole("option", { name: "Corp Venafi (revokes by certificate DN)" })).toBeInTheDocument();
     expect(within(shadow).getByRole("option", { name: "Corp Venafi (thumbprint)" })).toBeInTheDocument();
@@ -178,7 +215,11 @@ describe("A163 revoke a rogue certificate at its issuer", () => {
       status: "queued",
       attempts: 0,
     });
-    render(<RogueCertificatePanel posture={posture} />);
+    render(
+      <AppQueryProvider>
+        <RogueCertificatePanel posture={posture} />
+      </AppQueryProvider>,
+    );
     const shadow = rowOf("shadow.corp.example");
     await within(shadow).findByRole("option", { name: "Corp AD CS" });
     fireEvent.change(screen.getByLabelText("Revocation reason"), { target: { value: "privilegeWithdrawn" } });
@@ -199,7 +240,11 @@ describe("A163 revoke a rogue certificate at its issuer", () => {
 
   it("revokes an inventory finding through the exact revocation", async () => {
     apiMock.bulkRevokeCertificates.mockResolvedValue({ total_matched: 1, total_queued: 1, total_revoked: 0, total_skipped: 0, total_failed: 0, items: [] });
-    render(<RogueCertificatePanel posture={posture} />);
+    render(
+      <AppQueryProvider>
+        <RogueCertificatePanel posture={posture} />
+      </AppQueryProvider>,
+    );
     const kept = rowOf("kept.corp.example");
     expect(within(kept).getByRole("button", { name: "Revoke at issuer" })).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Revocation reason"), { target: { value: "superseded" } });
@@ -212,12 +257,20 @@ describe("A163 revoke a rogue certificate at its issuer", () => {
 // A184-L1: a posture that read a full page says the estate is not fully rated.
 describe("rogue certificate posture read limit", () => {
   it("says a full page was rated, and only then", () => {
-    const { unmount } = render(<RogueCertificatePanel posture={{ ...posture, read_limited: true }} />);
+    const { unmount } = render(
+      <AppQueryProvider>
+        <RogueCertificatePanel posture={{ ...posture, read_limited: true }} />
+      </AppQueryProvider>,
+    );
     expect(screen.getByRole("status")).toHaveTextContent(
       "This posture rated the first 500 certificates and the first 500 discovery findings. A larger inventory is not fully rated here",
     );
     unmount();
-    render(<RogueCertificatePanel posture={posture} />);
+    render(
+      <AppQueryProvider>
+        <RogueCertificatePanel posture={posture} />
+      </AppQueryProvider>,
+    );
     expect(screen.queryByText(/is not fully rated here/)).not.toBeInTheDocument();
   });
 });

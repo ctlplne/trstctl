@@ -245,6 +245,18 @@ type, and the connector's exact JSON configuration; credential fields must be
 `secret://` references. Cancel closes the dialog without an API mutation. Binding,
 testing, deploying, and rolling back remain separate reviewed actions.
 
+If your organization uses its own certificate authority (CA), open **Destinations
+and safe actions**. On a fresh installation, **Set up an external CA** opens the
+provider guides in another tab so you can keep your draft. Follow the provider's
+instructions, including any host configuration and restart. Refresh after setup
+and confirm the exact issuer appears before requesting a certificate. A refresh
+can clear unsaved fields.
+
+If the console asks for issuer read access, ask a workspace administrator for
+that permission. If a configured issuer list fails to load, **Retry external CA
+list** retries only that read and keeps the draft. If a selected issuer disappears,
+verify the intended CA with your administrator before continuing.
+
 Endpoint enrollment preview checks the DNS name, API enrollment protocol, and
 effective validity against the exact certificate-profile revision shown in the
 review. A mismatch is refused before an identity is created or issuance is queued.

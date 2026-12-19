@@ -1,3 +1,5 @@
+import { ExternalCAStatus } from "@/components/ExternalCAStatus";
+import { useExternalCAChoices } from "@/lib/useExternalCAChoices";
 import { SourceRouteSummary } from "./SourceRouteSummary";
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -43,10 +45,11 @@ export function HandoffForm({
   const targets = useApiQuery(["handoff-targets", ...scope], ({ signal }) => api.connectorTargets(init(signal)), { retry: false });
   const canReadCA = hasPermission(user, "issuers:read"),
     canReadProfile = hasPermission(user, "profiles:read");
-  const external = useApiQuery(["handoff-external-cas", ...scope], ({ signal }) => api.externalCAs(init(signal)), { retry: false, enabled: canReadCA });
+  const external = useExternalCAChoices(["handoff", ...scope], { tenant: user.tenant_id, enabled: canReadCA });
   const privateCAs = useApiQuery(["handoff-private-cas", ...scope], ({ signal }) => api.caAuthorities(init(signal)), { retry: false, enabled: canReadCA });
   const profiles = useApiQuery(["handoff-profiles", ...scope], ({ signal }) => api.profiles(init(signal)), { retry: false, enabled: canReadProfile });
-  const issuers = endpointIssuers(external.error ? [] : (external.data ?? []), privateCAs.error ? [] : (privateCAs.data?.items ?? []));
+  const issuers = endpointIssuers(external.items, privateCAs.error ? [] : (privateCAs.data?.items ?? []));
+  const staleReview = review?.issuer?.source === "external" && !external.items.some((item) => item.id === review.issuer?.id && item.status === "available");
   const choices = rows.filter((row) => row.outcome === "mapped" || row.outcome === "mapped_with_gaps");
   const required = z.string().trim().min(1, t("certHandoff.required"));
   const schema = z.object({
@@ -187,7 +190,8 @@ export function HandoffForm({
                   </ul>
                 </div>
               )}
-              <Button type="button" disabled={busy || review.rows.length === 0} onClick={onApply}>
+              {staleReview && external.state !== "loading" && <p role="alert">{t("externalChoices.changed")}</p>}
+              <Button type="button" disabled={busy || staleReview || review.rows.length === 0} onClick={onApply}>
                 {t("certHandoff.apply")}
               </Button>
             </>
@@ -291,15 +295,14 @@ export function HandoffForm({
           ) : (
             <>
               {!canReadCA && <p>{t("certHandoff.noSource")}</p>}
-              {[external, privateCAs].map((query, i) =>
-                query.error ? (
-                  <p key={i} role="alert">
-                    {query.error}{" "}
-                    <Button type="button" onClick={query.refetch}>
-                      {t("certImport.retry")}
-                    </Button>
-                  </p>
-                ) : null,
+              {canReadCA && <ExternalCAStatus choices={external} />}
+              {canReadCA && privateCAs.error && (
+                <p role="alert">
+                  {privateCAs.error}{" "}
+                  <Button type="button" onClick={privateCAs.refetch}>
+                    {t("certImport.retry")}
+                  </Button>
+                </p>
               )}
               <Field label={t("certHandoff.issuer")} required error={errors.issuer?.message}>
                 {(props) => (

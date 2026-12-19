@@ -21766,7 +21766,7 @@ export const messages = {
     description: "Missing entities needed for guided migration planning.",
   },
   "migration.form.needAuthority": {
-    defaultMessage: "Create an active CA authority.",
+    defaultMessage: "Choose an active local CA or connect an external CA.",
     description: "Missing migration authority remedy.",
   },
   "migration.form.needIdentity": {
@@ -21774,7 +21774,7 @@ export const messages = {
     description: "Missing migration identity remedy.",
   },
   "migration.form.needAgent": {
-    defaultMessage: "Enroll an active host agent.",
+    defaultMessage: "No host agents are enrolled. Use the control plane only for a supported cloud certificate store. Enroll an agent for a host.",
     description: "Missing migration agent remedy.",
   },
   "migration.form.progress": {
@@ -29136,6 +29136,27 @@ export const messages = {
   },
   "connectors.binding.loading": { defaultMessage: "Loading owners and available CAs…", description: "Endpoint setup roster loading state." },
   "connectors.binding.loadFailed": { defaultMessage: "Endpoint setup is not ready", description: "Endpoint setup roster failure title." },
+  "externalChoices.guide": {
+    defaultMessage: "Set up an external CA",
+    description: "Open the authority setup catalog in a separate tab so the form is preserved.",
+  },
+  "externalChoices.setup": {
+    defaultMessage: "No external CA is configured. To use your own issuer, open its setup guide.",
+    description: "An optional external CA service is explicitly absent.",
+  },
+  "externalChoices.denied": {
+    defaultMessage: "You need permission to list external CAs. Ask a workspace administrator for issuer read access.",
+    description: "The current account cannot read configured external CAs.",
+  },
+  "externalChoices.unknown": {
+    defaultMessage: "Could not confirm access to external CAs. Refresh the page to check again.",
+    description: "Access could not be established from the server capability view.",
+  },
+  "externalChoices.retry": { defaultMessage: "Retry external CA list", description: "Reload the external issuer list without resetting the rest of the form." },
+  "externalChoices.changed": {
+    defaultMessage: "The selected CA is no longer available. Check the issuer list and review the selection again.",
+    description: "A removed or unavailable issuer cannot be substituted during a review.",
+  },
   "connectors.binding.externalUnavailable": { defaultMessage: "External CA choices could not be loaded.", description: "Partial external CA roster warning." },
   "connectors.binding.privateUnavailable": { defaultMessage: "Private CA choices could not be loaded.", description: "Partial private CA roster warning." },
   "connectors.binding.progress": { defaultMessage: "Endpoint lifecycle setup progress", description: "Accessible endpoint setup progress label." },

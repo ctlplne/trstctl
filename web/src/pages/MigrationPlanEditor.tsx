@@ -1,3 +1,5 @@
+import { ExternalCAStatus } from "@/components/ExternalCAStatus";
+import { useExternalCAChoices } from "@/lib/useExternalCAChoices";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
@@ -115,7 +117,7 @@ export function MigrationPlanEditor({
   const [editorError, setEditorError] = useState<string | null>(null);
   const authoritiesQuery = useApiQuery(["migration-plan", "authorities"], api.caAuthorities, { retry: false });
   // Vendor issuers are optional: a registry that cannot be read offers none.
-  const vendorsQuery = useApiQuery(["migration-plan", "external-cas"], api.externalCAs, { retry: false });
+  const external = useExternalCAChoices(["migration-plan"]);
   const identitiesQuery = useApiQuery(["migration-plan", "identities"], api.identities, { retry: false });
   const agentsQuery = useApiQuery(["migration-plan", "agents"], () => api.agents(), { retry: false });
   const schema = useMemo(() => {
@@ -178,14 +180,15 @@ export function MigrationPlanEditor({
   }, [watched, onPlanChanged]);
 
   const authorities = (authoritiesQuery.data?.items ?? []).filter((authority) => authority.status === "active");
-  const vendors = (vendorsQuery.data ?? []).filter((vendor) => vendor.status === "available");
+  const vendors = external.items.filter((vendor) => vendor.status === "available");
   const identities = (identitiesQuery.data ?? []).filter(
     (identity) => identity.kind === "x509_certificate" && ["issued", "deployed", "renewing"].includes(identity.status),
   );
   const agents = (agentsQuery.data ?? []).filter((agent) => agent.status !== "offboarded");
-  const loading = authoritiesQuery.loading || identitiesQuery.loading || agentsQuery.loading;
+  const loading = authoritiesQuery.loading || identitiesQuery.loading || agentsQuery.loading || (authorities.length === 0 && external.state === "loading");
   const rosterError = authoritiesQuery.error || identitiesQuery.error || agentsQuery.error;
-  const setupBlocked = authorities.length === 0 || identities.length === 0 || agents.length === 0;
+  const noAuthority = authorities.length === 0 && vendors.length === 0;
+  const setupBlocked = noAuthority || identities.length === 0;
   const setupReady = !loading && !rosterError && !setupBlocked;
 
   useEffect(() => {
@@ -199,6 +202,7 @@ export function MigrationPlanEditor({
   const selectedVendor = vendors.find((vendor) => EXTERNAL_ISSUER + vendor.id === planForReview.new_authority_id);
   const selectedAuthority = authorities.find((authority) => authority.id === planForReview.new_authority_id);
   const vendorSelected = (watched.new_authority_id ?? "").startsWith(EXTERNAL_ISSUER);
+  const vendorMissing = vendorSelected && !selectedVendor;
   const steps: CarouselStep[] = [
     { id: "authority", label: t("migration.form.scopeStep"), description: t("migration.form.scopeHelp") },
     { id: "waves", label: t("migration.form.mapStep"), description: t("migration.form.mapHelp") },
@@ -302,14 +306,16 @@ export function MigrationPlanEditor({
         </form>
       ) : (
         <>
+          <ExternalCAStatus choices={external} />
+          {!loading && !rosterError && !setupBlocked && agents.length === 0 && <p className="text-sm text-muted-foreground">{t("migration.form.needAgent")}</p>}
+          {vendorMissing && external.state !== "loading" && <p role="alert">{t("externalChoices.changed")}</p>}
           {loading ? <LoadingState>{t("migration.form.loadingRosters")}</LoadingState> : null}
           {rosterError ? <ErrorState title={t("migration.form.rosterUnavailable")}>{rosterError}</ErrorState> : null}
           {!loading && !rosterError && setupBlocked ? (
             <UnavailableState title={t("migration.form.setupIncomplete")}>
               <ul className="list-disc ps-5">
-                {authorities.length === 0 ? <li>{t("migration.form.needAuthority")}</li> : null}
+                {noAuthority ? <li>{t("migration.form.needAuthority")}</li> : null}
                 {identities.length === 0 ? <li>{t("migration.form.needIdentity")}</li> : null}
-                {agents.length === 0 ? <li>{t("migration.form.needAgent")}</li> : null}
               </ul>
             </UnavailableState>
           ) : null}
@@ -320,7 +326,7 @@ export function MigrationPlanEditor({
               progressLabel={t("migration.form.progress")}
               onPrevious={step > 0 ? () => setStep((current) => current - 1) : undefined}
               onNext={step < 2 ? () => void advance() : undefined}
-              nextDisabled={!setupReady || busy}
+              nextDisabled={!setupReady || busy || vendorMissing}
               nextLabel={step === 0 ? t("migration.form.mapStep") : t("migration.form.reviewStep")}
             >
               {step === 0 ? (
@@ -539,7 +545,12 @@ export function MigrationPlanEditor({
                       </CardContent>
                     </Card>
                   ))}
-                  <Button type="button" loading={busy} disabled={!setupReady} onClick={handleSubmit((form) => onAssess(requestFromForm(form)))}>
+                  <Button
+                    type="button"
+                    loading={busy}
+                    disabled={!setupReady || vendorMissing}
+                    onClick={handleSubmit((form) => onAssess(requestFromForm(form)))}
+                  >
                     {t("migration.design.assess")}
                   </Button>
                   <p className="text-caption text-muted-foreground">{t("migration.design.readOnly")}</p>

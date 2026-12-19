@@ -91,35 +91,39 @@ describe("migration operator plan", () => {
     expect(screen.queryByRole("button", { name: "Start migration" })).not.toBeInTheDocument();
   });
 
-  it("maps a cloud certificate store to the control plane and starts it with no agent or trust path", async () => {
-    const user = userEvent.setup();
-    apiMock.assessMigration.mockResolvedValue({
-      plan_id: "cloud-cutover",
-      members: 1,
-      migratable: 1,
-      guidance: "Any unknown blocks the start of a migration.",
-      unknowns: [],
-      waves: [{ id: "canary", ordinal: 1, members: [identityID] }],
-    });
-    apiMock.startMigrationRun.mockResolvedValue({ id: "run-cloud", plan_id: "cloud-cutover", status: "running", waves: [] });
-    renderRoute();
-    await user.click(await screen.findByRole("button", { name: "Start migration plan" }));
-    await user.type(screen.getByLabelText("Plan ID"), "cloud-cutover");
-    await user.selectOptions(await screen.findByLabelText("New CA authority"), authorityID);
-    await user.click(screen.getByRole("button", { name: "Map waves" }));
-    await user.selectOptions(screen.getByLabelText("Identity"), identityID);
-    await user.selectOptions(screen.getByLabelText("Host agent"), "control-plane");
-    await user.click(screen.getByRole("button", { name: "Review exact plan" }));
-    expect(screen.getByText(/Control plane \(cloud certificate store, no agent\)/)).toBeInTheDocument();
-    expect(screen.queryByText("/etc/trstctl/next-root.pem")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Check cutover readiness" }));
-    await user.click(await screen.findByRole("button", { name: "Start migration" }));
-    expect(apiMock.startMigrationRun).toHaveBeenCalledWith({
-      plan_id: "cloud-cutover",
-      new_authority_id: authorityID,
-      waves: [{ id: "canary", ordinal: 1, members: [{ identity_id: identityID }] }],
-    });
-  });
+  it.each([true, false])(
+    "maps a cloud certificate store to the control plane and starts it with no agent or trust path (agent enrolled: %s)",
+    async (agentEnrolled) => {
+      if (!agentEnrolled) apiMock.agents.mockResolvedValue([]);
+      const user = userEvent.setup();
+      apiMock.assessMigration.mockResolvedValue({
+        plan_id: "cloud-cutover",
+        members: 1,
+        migratable: 1,
+        guidance: "Any unknown blocks the start of a migration.",
+        unknowns: [],
+        waves: [{ id: "canary", ordinal: 1, members: [identityID] }],
+      });
+      apiMock.startMigrationRun.mockResolvedValue({ id: "run-cloud", plan_id: "cloud-cutover", status: "running", waves: [] });
+      renderRoute();
+      await user.click(await screen.findByRole("button", { name: "Start migration plan" }));
+      await user.type(screen.getByLabelText("Plan ID"), "cloud-cutover");
+      await user.selectOptions(await screen.findByLabelText("New CA authority"), authorityID);
+      await user.click(screen.getByRole("button", { name: "Map waves" }));
+      await user.selectOptions(screen.getByLabelText("Identity"), identityID);
+      await user.selectOptions(screen.getByLabelText("Host agent"), "control-plane");
+      await user.click(screen.getByRole("button", { name: "Review exact plan" }));
+      expect(screen.getByText(/Control plane \(cloud certificate store, no agent\)/)).toBeInTheDocument();
+      expect(screen.queryByText("/etc/trstctl/next-root.pem")).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Check cutover readiness" }));
+      await user.click(await screen.findByRole("button", { name: "Start migration" }));
+      expect(apiMock.startMigrationRun).toHaveBeenCalledWith({
+        plan_id: "cloud-cutover",
+        new_authority_id: authorityID,
+        waves: [{ id: "canary", ordinal: 1, members: [{ identity_id: identityID }] }],
+      });
+    },
+  );
 
   // P3-L3: a planned CA switch can revoke each predecessor once its successor
   // is verified live; the choice is reviewed, sent, and shown on the run.
@@ -158,9 +162,22 @@ describe("migration operator plan", () => {
     });
   });
 
+  it("offers the configured vendor without first creating an unrelated local CA", async () => {
+    const user = userEvent.setup();
+    apiMock.caAuthorities.mockResolvedValue({ items: [] });
+    apiMock.externalCAs.mockResolvedValue([{ id: "vendor-only", name: "Only issuer", status: "available", type: "digicert" }]);
+    renderRoute();
+    await user.click(await screen.findByRole("button", { name: "Start migration plan" }));
+    const choice = await screen.findByRole("option", { name: /Only issuer/ });
+    expect(choice).toHaveValue("external:vendor-only");
+    expect(screen.getByLabelText("New CA authority")).toHaveValue("");
+    expect(apiMock.startMigrationRun).not.toHaveBeenCalled();
+  });
+
   // P3-L2 part 2: a vendor CA from the external registry can be the new
   // issuer; its root is required, reviewed, and sent apart from the authority.
-  it("starts a switch to a vendor CA with the vendor's root", async () => {
+  it.each([true, false])("starts a switch to a vendor CA with the vendor's root (local CA present: %s)", async (localCA) => {
+    if (!localCA) apiMock.caAuthorities.mockResolvedValue({ items: [] });
     const user = userEvent.setup();
     const root = "-----BEGIN CERTIFICATE-----\nMIIBvendorroot\n-----END CERTIFICATE-----";
     apiMock.externalCAs.mockResolvedValue([

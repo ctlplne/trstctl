@@ -1,11 +1,13 @@
-import { useEffect, useState } from "react";
+import { ExternalCAStatus } from "@/components/ExternalCAStatus";
+import { useExternalCAChoices } from "@/lib/useExternalCAChoices";
+import { useState } from "react";
 import { AlertTriangle, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { formatNumber as formatNumberPolicy } from "@/i18n/format";
 import type { MessageKey } from "@/i18n/messages";
-import { api, type ExternalCA, type RogueCertificatePosture } from "@/lib/api";
+import { api, type RogueCertificatePosture } from "@/lib/api";
 import { newIdempotencyKey } from "@/lib/apiTransport";
 import { HealthStat } from "./HealthStat";
 import { ROGUE_REVOCATION_REASONS, RogueIssuerRevocationCell, type RogueRevocationReason } from "./RogueIssuerRevocation";
@@ -89,13 +91,8 @@ export function RogueCertificatePanel({ posture }: { posture: RogueCertificatePo
   const [takedownResult, setTakedownResult] = useState<string | null>(null);
   // A163: revoke at the issuer, with an RFC 5280 reason.
   const [revocationReason, setRevocationReason] = useState<RogueRevocationReason | "">("");
-  const [authorities, setAuthorities] = useState<ExternalCA[]>([]);
-  useEffect(() => {
-    api
-      .externalCAs()
-      .then(setAuthorities)
-      .catch(() => setAuthorities([]));
-  }, []);
+  const needsExternal = findings.some((finding) => finding.discovery_id && !finding.certificate_id && !finding.issuer_revocation);
+  const external = useExternalCAChoices(["rogue-revocation"], { enabled: needsExternal });
   const takedown = async (fingerprint: string, targetId: string, targetName: string) => {
     if (!fingerprint || !takedownReason.trim() || takedownBusy) return;
     setTakedownBusy(targetId);
@@ -110,6 +107,7 @@ export function RogueCertificatePanel({ posture }: { posture: RogueCertificatePo
   };
   return (
     <section aria-labelledby="rogue-certificates-heading" className="border-y border-border py-4">
+      {needsExternal && <ExternalCAStatus choices={external} />}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 id="rogue-certificates-heading" className="text-base font-semibold">
@@ -257,7 +255,7 @@ export function RogueCertificatePanel({ posture }: { posture: RogueCertificatePo
                     )}
                   </td>
                   <td className="pl-4 py-2 align-top">
-                    <RogueIssuerRevocationCell finding={finding} reason={revocationReason} authorities={authorities} onDone={setTakedownResult} />
+                    <RogueIssuerRevocationCell finding={finding} reason={revocationReason} authorities={external.items} onDone={setTakedownResult} />
                   </td>
                 </tr>
               ))}

@@ -1,3 +1,4 @@
+import { externalCAUnavailableRuntime } from "./externalCAFixture";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within, fireEvent } from "@testing-library/react";
 import { createHash, webcrypto } from "node:crypto";
@@ -100,44 +101,6 @@ function renderCAHierarchy(initialEntry = "/ca-hierarchy", runtime?: CapabilityV
     </MemoryRouter>
   );
   return render(runtime ? <CapabilityFixtureProvider view={runtime}>{page}</CapabilityFixtureProvider> : page);
-}
-
-function externalCAUnavailableRuntime(): CapabilityView {
-  const detail = "No external CA service is configured in this deployment.";
-  return {
-    schema_version: 2,
-    contract_schema_version: 3,
-    enforcement_note: "The server checks again at execution.",
-    license: { tier: "community", state: "community" },
-    operations: [],
-    items: [
-      {
-        capability_id: "F4",
-        name: "CA-agnostic outbound issuance",
-        purpose: "Issue through configured authorities.",
-        tool: "certificates",
-        classification: "primary",
-        console_route: "/ca-hierarchy",
-        maturity: "partial_workflow",
-        release_blocking: false,
-        edition: "core_with_licensed_extensions",
-        runtime_state: "partially_available",
-        authorization_state: "full",
-        dependency_state: "none",
-        dependencies: [],
-        stages: [{ name: "observe", completion: "complete" }],
-        actions: {
-          allowed: ["listIssuers"],
-          scoped: [],
-          denied: [],
-          unavailable: [
-            { operation_id: "listExternalCAs", code: "dependency_not_configured", detail },
-            { operation_id: "issueExternalCA", code: "dependency_not_configured", detail },
-          ],
-        },
-      },
-    ],
-  };
 }
 
 // Each case here is a whole multi-step ceremony (generate, review, approve,
@@ -2192,10 +2155,43 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     expect(screen.queryByText("External CA registry is unavailable")).not.toBeInTheDocument();
   });
 
+  it("keeps a scoped refusal separate from a registry outage on the authorities overview", async () => {
+    apiMock.externalCAs.mockRejectedValue(new ApiError(403, JSON.stringify({ status: 403, detail: "Insufficient issuer permissions" })));
+    renderCAHierarchy();
+    expect(await screen.findByText(/need permission to list external CAs/i)).toBeInTheDocument();
+    expect(screen.queryByText("External CA registry is unavailable")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Set up an external CA" })).not.toBeInTheDocument();
+    expect(apiMock.externalCAs).toHaveBeenCalledOnce();
+  });
+
+  it("respects the server's issuer permission decision without making a second request", async () => {
+    const runtime = externalCAUnavailableRuntime();
+    const actions = runtime.items[0].actions;
+    actions.unavailable = [];
+    actions.denied.push("listExternalCAs");
+    renderCAHierarchy("/ca-hierarchy", runtime);
+    expect(await screen.findByText(/need permission to list external CAs/i)).toBeInTheDocument();
+    expect(apiMock.externalCAs).not.toHaveBeenCalled();
+    expect(screen.queryByText("External CA registry is unavailable")).not.toBeInTheDocument();
+  });
+
+  it("keeps provider failures visible when the detail mentions a disabled account", async () => {
+    apiMock.externalCAs.mockRejectedValue(new ApiError(503, JSON.stringify({ status: 503, detail: "The provider account is disabled" })));
+    renderCAHierarchy();
+    expect(await screen.findByText("External CA registry is unavailable")).toBeInTheDocument();
+    expect(screen.getByText("The provider account is disabled")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Set up an external CA" })).not.toBeInTheDocument();
+  });
+
   it("uses runtime capability truth instead of probing an unavailable external CA service", async () => {
     renderCAHierarchy("/ca-hierarchy", externalCAUnavailableRuntime());
 
     expect(await screen.findByText("No external CA service is configured in this deployment.")).toBeInTheDocument();
+    expect(screen.queryByText("External CA registry is unavailable")).not.toBeInTheDocument();
+    expect(screen.getByText(/External CA registry is not connected/)).toBeInTheDocument();
+    const guide = screen.getByRole("link", { name: "Set up an external CA" });
+    expect(guide).toHaveAttribute("href", "/ca-hierarchy?tab=authorities");
+
     expect(apiMock.externalCAs).not.toHaveBeenCalled();
     expect(apiMock.issuers).toHaveBeenCalledTimes(1);
     expect(apiMock.caAuthorities).toHaveBeenCalledTimes(1);

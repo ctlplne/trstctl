@@ -92,7 +92,7 @@ export function RogueIssuerRevocationCell({
             failed: result.total_failed ?? 0,
           }),
         );
-      } else if (finding.discovery_id && authority) {
+      } else if (finding.discovery_id && chosen && !reasonRefused) {
         const queued = await api.revokeRogueCertificateAtIssuer({ discovery_id: finding.discovery_id, authority_id: authority, reason }, newIdempotencyKey());
         onDone(t("certificates.rogue.issuerQueuedResult", { authority: queued.authority_id }));
       }
@@ -129,7 +129,7 @@ export function RogueIssuerRevocationCell({
         </Select>
       </label>
       {reasonRefused ? <span className="text-destructive">{t("certificates.rogue.adcsReason")}</span> : null}
-      <Button type="button" size="sm" variant="outline" disabled={busy || !reason || !authority || reasonRefused} onClick={() => void revoke()}>
+      <Button type="button" size="sm" variant="outline" disabled={busy || !reason || !chosen || reasonRefused} onClick={() => void revoke()}>
         {t("certificates.rogue.revokeAtIssuer")}
       </Button>
     </span>

@@ -1,3 +1,4 @@
+import { ExternalCASetupLink } from "@/components/ExternalCAStatus";
 import { rootCeremonyRequest } from "@/lib/rootCeremony";
 import { hasPermission } from "@/lib/access";
 import { useAuth } from "@/auth/AuthProvider";
@@ -79,6 +80,7 @@ import type { CAExistingImportCSR } from "@/lib/api-types.gen";
 import { getExistingImportCSR, prepareExistingImportCSR as prepareExistingImportCSRRequest } from "@/lib/caHierarchyImportClient";
 import { issuerTypes, type IssuerTypeConfig } from "@/lib/issuerCatalog";
 import { apiProblemMessage } from "@/lib/apiProblem";
+import { isAccessDenied } from "@/lib/apiTransport";
 import { useCapabilityExecution } from "@/lib/capabilities";
 
 type Notice = { kind: "permission" | "error"; message: string };
@@ -170,7 +172,7 @@ export function CAHierarchy() {
   // "matrix unavailable", which told the operator the census was broken when it
   // was the lookup that was.
   const [externalCARegistry, setExternalCARegistry] = useState<ExternalCA[]>([]);
-  const [externalCAError, setExternalCAError] = useState<string | null>(null);
+  const [externalCAError, setExternalCAError] = useState<{ detail: string; denied: boolean } | null>(null);
   const [caDiscovery, setCADiscovery] = useState<CADiscovery | null>(null);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [loading, setLoading] = useState(true);
@@ -266,7 +268,10 @@ export function CAHierarchy() {
       setExternalCAError(null);
     } else {
       setExternalCARegistry([]);
-      setExternalCAError(apiProblemMessage(externalCAResult.reason, "Could not load the external CA registry"));
+      setExternalCAError({
+        detail: apiProblemMessage(externalCAResult.reason, "Could not load the external CA registry"),
+        denied: externalCAList.state === "denied" || isAccessDenied(externalCAResult.reason),
+      });
     }
     if (issuerResult.status === "fulfilled") {
       setIssuers(issuerResult.value);
@@ -771,7 +776,8 @@ export function CAHierarchy() {
 
   const hasOverviewInventory = authorities.length > 0 || sortedIssuers.length > 0 || (caDiscovery?.items?.length ?? 0) > 0;
   const showOverviewInventory = hasOverviewInventory || loading || Boolean(authoritiesError);
-  const externalRegistryExpectedAbsent = Boolean(externalCAError && /not enabled|not configured|disabled/i.test(externalCAError));
+  const externalRegistryExpectedAbsent =
+    externalCAList.unavailable?.code === "dependency_not_configured" || externalCAError?.detail === "external CA registry is not enabled";
 
   return (
     <section aria-labelledby="ca-heading" className="grid gap-6">
@@ -812,12 +818,22 @@ export function CAHierarchy() {
           onRefresh={() => void load()}
         />
         {externalCAError &&
-          (externalRegistryExpectedAbsent ? (
-            <p className="text-sm text-muted-foreground">
-              {t("caHierarchy.workspace.externalExpected")} <span className="font-mono text-xs">{externalCAError}</span>
-            </p>
+          (externalCAError.denied || externalRegistryExpectedAbsent ? (
+            <div className="grid gap-1 text-sm text-muted-foreground">
+              {externalCAError.denied ? (
+                <p>{t("externalChoices.denied")}</p>
+              ) : (
+                <p>
+                  {t("caHierarchy.workspace.externalExpected")} <ExternalCASetupLink />
+                </p>
+              )}
+              <details>
+                <summary className="cursor-pointer">{t("pageHeader.prove")}</summary>
+                <p className="break-words font-mono text-xs">{externalCAError.detail}</p>
+              </details>
+            </div>
           ) : (
-            <UnavailableState title={t("caHierarchy.externalRegistryUnavailableTitle")}>{externalCAError}</UnavailableState>
+            <UnavailableState title={t("caHierarchy.externalRegistryUnavailableTitle")}>{externalCAError.detail}</UnavailableState>
           ))}
 
         {!showOverviewInventory ? (

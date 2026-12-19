@@ -1,3 +1,5 @@
+import { ExternalCAStatus } from "@/components/ExternalCAStatus";
+import { useExternalCAChoices } from "@/lib/useExternalCAChoices";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -12,15 +14,12 @@ import { Select } from "@/components/ui/select";
 import { ApiError, api } from "@/lib/api";
 import { useApiQuery } from "@/lib/query";
 import type {
-  CAAuthority,
   DeploymentTarget,
   EndpointBinding,
   EndpointBindingPreview,
   EndpointBindingPlanRequest,
   EndpointRecoveryReadiness,
-  ExternalCA,
   Identity,
-  Owner,
 } from "@/lib/api-types.gen";
 import { EndpointRecoveryReadinessPanel } from "./EndpointRecoveryReadinessPanel";
 import { useTranslation } from "@/i18n/I18nProvider";
@@ -69,12 +68,13 @@ export function EndpointBindingWorkflow({
   const { t } = useTranslation();
   const profiles = useApiQuery(["endpoint-binding-profiles"], () => api.profiles(), { retry: false });
   const [step, setStep] = useState(0);
-  const [owners, setOwners] = useState<Owner[]>([]);
-  const [externalCAs, setExternalCAs] = useState<ExternalCA[]>([]);
-  const [privateCAs, setPrivateCAs] = useState<CAAuthority[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [rosterError, setRosterError] = useState<string | null>(null);
-  const [issuerWarning, setIssuerWarning] = useState<string | null>(null);
+  const ownerQuery = useApiQuery(["endpoint-binding-owners"], ({ signal }) => api.owners({ signal }), { retry: false, gcTime: 0 });
+  const external = useExternalCAChoices(["endpoint-binding"]);
+  const privateQuery = useApiQuery(["endpoint-binding-private-cas"], ({ signal }) => api.caAuthorities({ signal }), { retry: false, gcTime: 0 });
+  const loading = ownerQuery.loading || privateQuery.loading;
+  const rosterError = ownerQuery.error;
+  const issuerWarning = privateQuery.error ? t("connectors.binding.privateUnavailable") : null;
+  const owners = ownerQuery.data;
   const [preview, setPreview] = useState<EndpointBindingPreview | null>(null);
   const [recovery, setRecovery] = useState<EndpointRecoveryReadiness | null>(null);
   const [busy, setBusy] = useState<"preview" | "execute" | null>(null);
@@ -138,53 +138,21 @@ export function EndpointBindingWorkflow({
   const mode = useWatch({ control, name: "mode" });
   const originalID = useWatch({ control, name: "source_id" });
 
-  useEffect(() => {
-    let cancelled = false;
-    async function load() {
-      // A roster call that throws synchronously (a missing method in a stubbed
-      // client, a broken build) must land in the same settled slot as a
-      // rejected request, so the page shows the error instead of dying quietly.
-      const settle = <T,>(call: () => Promise<T>): Promise<T> => {
-        try {
-          return call();
-        } catch (err) {
-          return Promise.reject(err instanceof Error ? err : new Error(String(err)));
-        }
-      };
-      const [ownerResult, externalResult, privateResult] = await Promise.allSettled([
-        settle(() => api.owners()),
-        settle(() => api.externalCAs()),
-        settle(() => api.caAuthorities()),
-      ]);
-      if (cancelled) return;
-      if (ownerResult.status === "fulfilled") setOwners(ownerResult.value ?? []);
-      else setRosterError(ownerResult.reason instanceof Error ? ownerResult.reason.message : String(ownerResult.reason));
-      const unavailable: string[] = [];
-      if (externalResult.status === "fulfilled") setExternalCAs(externalResult.value ?? []);
-      else unavailable.push(t("connectors.binding.externalUnavailable"));
-      if (privateResult.status === "fulfilled") setPrivateCAs(privateResult.value.items ?? []);
-      else unavailable.push(t("connectors.binding.privateUnavailable"));
-      setIssuerWarning(unavailable.length > 0 ? unavailable.join(" ") : null);
-      setLoading(false);
-    }
-    void load();
-    return () => {
-      cancelled = true;
-    };
-  }, [t]);
-
-  const issuerOptions = useMemo(() => endpointIssuers(externalCAs, privateCAs), [externalCAs, privateCAs]);
+  const issuerOptions = useMemo(
+    () => endpointIssuers(external.items, privateQuery.error ? [] : (privateQuery.data?.items ?? [])),
+    [external.items, privateQuery.data, privateQuery.error],
+  );
   // Reused defaults (A244) apply once, when the roster that offers each value
   // has loaded; a value no longer offered stays unselected.
   const appliedRosterDefaults = useRef(false);
   useEffect(() => {
-    if (!defaults || loading || appliedRosterDefaults.current) return;
+    if (!defaults || loading || external.state === "loading" || appliedRosterDefaults.current) return;
     appliedRosterDefaults.current = true;
-    if (defaults.owner_id && owners.some((owner) => owner.id === defaults.owner_id)) setValue("owner_id", defaults.owner_id, { shouldDirty: true });
+    if (defaults.owner_id && owners?.some((owner) => owner.id === defaults.owner_id)) setValue("owner_id", defaults.owner_id, { shouldDirty: true });
     if (defaults.issuer_key && issuerOptions.some((issuer) => issuer.available && encodeIssuer(issuer) === defaults.issuer_key)) {
       setValue("issuer_key", defaults.issuer_key, { shouldDirty: true });
     }
-  }, [defaults, loading, owners, issuerOptions, setValue]);
+  }, [defaults, loading, owners, issuerOptions, setValue, external.state]);
   const appliedProfileDefault = useRef(false);
   useEffect(() => {
     if (!defaults?.profile_name || !profiles.data || appliedProfileDefault.current) return;
@@ -256,7 +224,10 @@ export function EndpointBindingWorkflow({
     if (!(await trigger(["issuer_key", "profile_name", "subject_key_algorithm"]))) return;
     const values = getValues();
     const issuer = decodeIssuer(values.issuer_key);
-    if (!issuer) return;
+    if (!issuer || !issuerOptions.some((option) => option.available && encodeIssuer(option) === values.issuer_key)) {
+      setActionError(t("externalChoices.changed"));
+      return;
+    }
     setBusy("preview");
     try {
       const reviewed = await api.previewEndpointBinding({
@@ -308,7 +279,10 @@ export function EndpointBindingWorkflow({
     if (!preview || !requestKey || busy) return;
     const values = getValues();
     const issuer = decodeIssuer(values.issuer_key);
-    if (!issuer) return;
+    if (!issuer || !issuerOptions.some((option) => option.available && encodeIssuer(option) === values.issuer_key)) {
+      setActionError(t("externalChoices.changed"));
+      return;
+    }
     setActionError(null);
     setBusy("execute");
     setAttempted(true);
@@ -360,6 +334,7 @@ export function EndpointBindingWorkflow({
 
   return (
     <div className="grid gap-3">
+      <ExternalCAStatus choices={external} />
       {issuerWarning ? <p className="rounded-control border border-status-warning/30 bg-status-warning/10 px-3 py-2 text-sm">{issuerWarning}</p> : null}
       <StepShell
         steps={steps}
@@ -367,7 +342,7 @@ export function EndpointBindingWorkflow({
         progressLabel={t("connectors.binding.progress")}
         onPrevious={step > 0 && !completed && !approvalPending ? previous : undefined}
         onNext={step < 2 ? () => void advance() : undefined}
-        nextDisabled={Boolean(busy) || owners.length === 0 || targets.every((target) => !target.enabled)}
+        nextDisabled={Boolean(busy) || !owners?.length || targets.every((target) => !target.enabled)}
         nextLabel={
           step === 0 ? t("connectors.binding.chooseIssuer") : busy === "preview" ? t("connectors.binding.previewing") : t("connectors.binding.preview")
         }
@@ -435,7 +410,7 @@ export function EndpointBindingWorkflow({
               {(field) => (
                 <Select {...field} {...register("owner_id")}>
                   <option value="">{t("connectors.binding.selectOwner")}</option>
-                  {owners.map((owner) => (
+                  {owners?.map((owner) => (
                     <option key={owner.id} value={owner.id}>
                       {owner.name} — {owner.kind}
                     </option>
@@ -570,7 +545,7 @@ export function EndpointBindingWorkflow({
               <Fact label={t("connectors.binding.issuer")} value={`${sourceLabel(preview.issuer.source, t)}: ${preview.issuer.name ?? preview.issuer.id}`} />
               <Fact label={t("connectors.binding.keyCustody")} value={preview.custody.key_origin} />
               <Fact label={t("connectors.binding.subjectAlgorithm")} value={preview.subject_key_algorithm ?? t("connectors.binding.keepSubjectAlgorithm")} />
-              <Fact label={t("connectors.binding.owner")} value={owners.find((owner) => owner.id === preview.owner_id)?.name ?? preview.owner_id} />
+              <Fact label={t("connectors.binding.owner")} value={owners?.find((owner) => owner.id === preview.owner_id)?.name ?? preview.owner_id} />
             </dl>
             {preview.issuance ? (
               <dl className="grid gap-3 text-sm sm:grid-cols-2">
