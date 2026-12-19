@@ -375,6 +375,32 @@ For MCP clients, the three lists accept `query.limit` from 1 to 500 and default 
 `next_cursor` back as `query.cursor` for the same tenant, tool and identity.
 Counts apply to the current page. Refresh the first page to see newer changes.
 
+For a certificate, open **Product help → Use read-only tools**, search for
+`rest_get_identity_application_view` and enter the identity ID. Compare the
+active certificate with the observed fingerprint and the server review. A
+single server can serve the previous certificate while the inventory lists
+its replacement. During rollback, compare the servers with the fingerprint
+expected for that rollback. With certificate and connector read access, each
+reviewed server has a separate result with its target ID, status and latest
+available observation. The review can include up to 100 servers. The result
+is a snapshot. Choose **Open this identity** to inspect the review and request
+fresh readings when authorized.
+
+All three application tools require `identities:read` and take `path_params.id`.
+The summary contains only available sections. Missing details may reflect
+permissions. Check each history separately, starting without a cursor.
+
+- `rest_list_identity_application_approvals` requires `certs:issue`. Permission to review a privileged session alone does not grant access to certificate decisions.
+  Check the action, decision, expiry and fields that changed since the request.
+- `rest_list_identity_application_alerts` requires `notifications:read`.
+  A read alert can still have a failed delivery. Check the notification ID
+  with `rest_get_notification` to see delivery attempts.
+
+Each page holds at most ten entries. An alert search checks up to 5,000
+notifications per call and can return an empty page with more to search.
+Choose **Next page** or pass `next_cursor` as `query.cursor` on the same
+identity and tool until it is absent. Neither tool accepts a page size.
+
 `query_credentials` reads the identity inventory and requires
 `identities:read`. It accepts `query.q` or `subject` as a
 name search, plus `query.kind`, `query.limit` and `query.cursor`. Its findings

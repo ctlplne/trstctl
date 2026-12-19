@@ -1,14 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
-import { AppQueryProvider } from "@/lib/query";
+import { AppQueryProvider, invalidateAppQueryKeys } from "@/lib/query";
 import { IntlProvider } from "@/i18n/I18nProvider";
 import type { IdentityApplicationView } from "@/lib/api";
 import { endpointBindingDefaultsFromSearch } from "@/lib/endpointBindingDefaults";
 import { ApplicationBackends } from "@/pages/identities/ApplicationBackends";
 import { IdentityApplicationPanel } from "@/pages/identities/IdentityApplicationPanel";
 import { api } from "@/lib/api";
+import { ApiError } from "@/lib/apiTransport";
 
 const { requestRead, auth } = vi.hoisted(() => ({
   requestRead: vi.fn(),
@@ -803,6 +804,86 @@ describe("certificate application view (A244)", () => {
     expect(section.getByText("What execution checks and how to confirm it")).toBeInTheDocument();
     expect(section.getByText("Certificate profile, quota, approval, CSR, and signer checks run again at execution.")).toBeInTheDocument();
     expect(section.getByText("Read /api/v1/identities/app-1 and confirm status is issued.")).toBeInTheDocument();
+  });
+
+  it("drops previously loaded history and late replies when a refresh withdraws its cursors", async () => {
+    const view = fixture();
+    view.approvals_next_cursor = "ap-a";
+    view.alerts_next_cursor = "al-a";
+    const old = { id: "ap-older", status: "approved", action: "revoke", created_at: "2029-05-01T00:00:00Z", expires_at: "2029-05-03T00:00:00Z", changed: [] };
+    const notice = { id: "88", kind: "renewal_failed", destination: "notification.webhook", status: "sent", created_at: "2029-05-01T00:00:00Z" };
+    let finish!: (value: { items: (typeof old)[] }) => void;
+    const pending = new Promise<{ items: (typeof old)[] }>((resolve) => {
+      finish = resolve;
+    });
+    approvalsPage.mockResolvedValueOnce({ items: [old], next_cursor: "ap-b" }).mockReturnValueOnce(pending);
+    alertsPage.mockResolvedValueOnce({ items: [notice], next_cursor: "al-b" });
+    read.mockResolvedValue(view);
+    const user = userEvent.setup();
+    show();
+    const region = within(await screen.findByRole("region", { name: "Application view" }));
+    await user.click(await region.findByRole("button", { name: "Show older approvals" }));
+    await region.findByText(/^revoke, asked/);
+    await user.click(region.getByRole("button", { name: "Show older alerts" }));
+    await region.findByText(/renewal_failed/);
+    await user.click(region.getByRole("button", { name: "Show older approvals" }));
+    expect(approvalsPage).toHaveBeenLastCalledWith("app-1", "ap-b");
+    const withdrawn = fixture();
+    withdrawn.owner = { id: "owner-2", kind: "workload", name: "New observer" };
+    read.mockResolvedValue(withdrawn);
+    act(() => invalidateAppQueryKeys([["identity-application", "app-1"]]));
+    await region.findByText(/New observer/);
+    await act(async () => {
+      finish({ items: [{ ...old, id: "late", action: "issue" }] });
+      await pending;
+    });
+    expect(region.queryAllByText(/^(revoke|issue), asked/)).toHaveLength(0);
+    expect(region.queryByText(/renewal_failed/)).not.toBeInTheDocument();
+    expect(region.queryByRole("button", { name: /Show older/ })).not.toBeInTheDocument();
+    expect(region.getByText("No operation approvals are visible here.")).toBeInTheDocument();
+  });
+
+  it.each([401, 403])("hides the affected list after a history page returns %s", async (status) => {
+    const view = fixture();
+    view.approvals = [
+      { id: "ap-new", status: "approved", action: "revoke", created_at: "2029-05-01T00:00:00Z", expires_at: "2029-05-03T00:00:00Z", changed: [] },
+    ];
+    view.approvals_next_cursor = "a";
+    view.alerts = [{ id: "77", kind: "renewal_failed", destination: "notification.webhook", status: "sent", created_at: "2029-05-01T00:00:00Z" }];
+    view.alerts_next_cursor = "b";
+    read.mockResolvedValue(view);
+    approvalsPage.mockRejectedValueOnce(new ApiError(status, ""));
+    alertsPage.mockRejectedValueOnce(new ApiError(status, ""));
+    const user = userEvent.setup();
+    show();
+    const region = within(await screen.findByRole("region", { name: "Application view" }));
+    await region.findByText(/^revoke, asked/);
+    await user.click(region.getByRole("button", { name: "Show older approvals" }));
+    await region.findByText(/Access to this history was denied/);
+    expect(region.queryByText(/^revoke, asked/)).not.toBeInTheDocument();
+    expect(region.queryByRole("button", { name: "Show older approvals" })).not.toBeInTheDocument();
+    expect(region.getByText(/renewal_failed/)).toBeVisible();
+    await user.click(region.getByRole("button", { name: "Show older alerts" }));
+    expect(region.queryByText(/renewal_failed/)).not.toBeInTheDocument();
+    expect(region.getAllByText(/Access to this history was denied/)).toHaveLength(2);
+    expect(region.queryByRole("button", { name: "Show older alerts" })).not.toBeInTheDocument();
+  });
+
+  it("lets a reviewer retry a transient history failure without hiding the current page", async () => {
+    const view = fixture();
+    view.approvals = [{ id: "new", status: "pending", action: "issue", created_at: "2029-05-01T00:00:00Z", expires_at: "2029-05-03T00:00:00Z", changed: [] }];
+    view.approvals_next_cursor = "a";
+    read.mockResolvedValue(view);
+    approvalsPage.mockRejectedValueOnce(new ApiError(503, "")).mockResolvedValueOnce({ items: [{ ...view.approvals[0], id: "older", action: "rotate" }] });
+    const user = userEvent.setup();
+    show();
+    const region = within(await screen.findByRole("region", { name: "Application view" }));
+    await user.click(await region.findByRole("button", { name: "Show older approvals" }));
+    await region.findByText("Could not load more. Try again.");
+    expect(region.getByText(/^issue, asked/)).toBeVisible();
+    await user.click(region.getByRole("button", { name: "Show older approvals" }));
+    expect(await region.findByText(/^rotate, asked/)).toBeVisible();
+    expect(region.queryByText("Could not load more. Try again.")).not.toBeInTheDocument();
   });
 
   it("shows older approvals and alerts from the view's cursors (A244-L3)", async () => {

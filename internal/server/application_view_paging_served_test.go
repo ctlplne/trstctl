@@ -3,6 +3,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -13,8 +14,24 @@ import (
 
 	"github.com/google/uuid"
 
+	"trstctl.com/trstctl/internal/cbom"
 	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/crypto/jose"
+	"trstctl.com/trstctl/internal/mcpserver"
 )
+
+// Read the application through the operator's scoped MCP session, so
+// an HTTP receipt or an omitted section cannot satisfy a history check.
+func readApplicationMCP(t *testing.T, h *servedHarness, tok, id string) []mcpFinding {
+	t.Helper()
+	const tool = "rest_get_identity_application_view"
+	code, raw := aiReq(t, h, http.MethodPost, "/api/v1/mcp/tools/"+tool, tok, map[string]any{"path_params": map[string]string{"id": id}})
+	var r mcpToolResult
+	if code != http.StatusOK || json.Unmarshal(raw, &r) != nil || r.Tool != tool || r.Sufficient == nil || !*r.Sufficient || len(r.Findings) == 0 || r.Findings[0].Kind != "identity_application" || r.Findings[0].Attributes["identity_id"] != id || len(mcpSchemaProblems(t, mcpserver.ResultSchema(), raw)) != 0 {
+		t.Fatalf("missing application evidence, HTTP %d", code)
+	}
+	return r.Findings
+}
 
 // TestServedApplicationViewPagesEveryApprovalAndAlertA244L3 is A244-L3's
 // Done-when (served): the application view read the identity's newest ten
@@ -30,7 +47,15 @@ import (
 // the identity's, none twice; a bad cursor is refused; another identity's
 // pages are not found.
 func TestServedApplicationViewPagesEveryApprovalAndAlertA244L3(t *testing.T) {
-	h := newOperatingServedHarness(t, config.Protocols{})
+	signer, err := jose.GenerateRSASigningKey("application-history")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin, err := signer.PublicJWKS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newOperatingServedHarness(t, config.Protocols{}, withAIEnabled(), func(d *Deps) { d.AIRateMax = 40; d.AuditSigningKey = signer })
 	ctx := t.Context()
 	// Its own tenant: it writes thousands of notifications.
 	const tenant = "a2440003-44a3-4a44-8a44-0000a2440003"
@@ -109,6 +134,53 @@ func TestServedApplicationViewPagesEveryApprovalAndAlertA244L3(t *testing.T) {
 		t.Fatalf("approvals are not newest first: %+v", view.Approvals)
 	}
 
+	// Two auditors can export the same inventory. Only the one who
+	// reviews certificate operations should see the ten newest decisions
+	// or learn that the export omitted older approvals.
+	t.Run("signed application history", func(t *testing.T) {
+		for _, tc := range []struct {
+			role string
+			want bool
+		}{{"access:approve", false}, {"certs:issue", true}} {
+			reader := seedScopedTokenSubject(t, h.store, tenant, "inventory-"+tc.role, "identities:read", "certs:read", "connectors:read", "risk:read", tc.role)
+			signed := servedCycloneDX17(t, h, reader, "/api/v1/identities/"+id+"/application/cbom", pin, 0)
+			var export struct {
+				Bill cbom.CycloneDXBOM `json:"bom"`
+			}
+			if json.Unmarshal(signed, &export) != nil {
+				t.Fatal("invalid inventory envelope")
+			}
+			found := false
+			for _, property := range export.Bill.Metadata.Properties {
+				if property.Name != cbom.ApplicationEvidenceProperty {
+					continue
+				}
+				var record struct {
+					Identity  string     `json:"identity_id"`
+					Approvals []approval `json:"approvals"`
+					Unknown   []string   `json:"unknown"`
+				}
+				if found || json.Unmarshal([]byte(property.Value), &record) != nil || record.Identity != id {
+					t.Fatal("missing or repeated identity in signed inventory")
+				}
+				found = true
+				if slices.Contains(record.Unknown, "approvals_unavailable") == tc.want || slices.Contains(record.Unknown, "older_approvals_excluded") != tc.want {
+					t.Errorf("incorrect approval coverage for %s", tc.role)
+				}
+				if tc.want {
+					if !slices.Equal(record.Approvals, view.Approvals) {
+						t.Error("signed approval history differs from application view")
+					}
+				} else if len(record.Approvals) != 0 || bytes.Contains(signed, []byte(view.Approvals[0].ID)) {
+					t.Error("privileged access reviewer received certificate decisions in the signed export")
+				}
+			}
+			if !found {
+				t.Fatal("missing signed application evidence")
+			}
+		}
+	})
+
 	// Approvals: the next page holds the other two, older, and ends.
 	var approvals struct {
 		Items      []approval `json:"items"`
@@ -167,6 +239,183 @@ func TestServedApplicationViewPagesEveryApprovalAndAlertA244L3(t *testing.T) {
 			t.Fatalf("another identity's %s = %d %s; want 404", path, status, raw)
 		}
 	}
+
+	// The application view must preserve the identity permission checks. Test the
+	// two independent cursors against the same sparse history as the REST client.
+	t.Run("MCP application history", func(t *testing.T) {
+		onlyID := seedScopedTokenSubject(t, h.store, tenant, "application-basic", "identities:read")
+		other := seedScopedTokenSubject(t, h.store, h.tenant, "application-neighbor", "identities:read", "certs:issue", "notifications:read")
+		const summary = "rest_get_identity_application_view"
+		const alertsTool = "rest_list_identity_application_alerts"
+		const approvalsTool = "rest_list_identity_application_approvals"
+		checkCall := func(t *testing.T, token, tool string, query map[string]string, want int) ([]mcpFinding, string) {
+			t.Helper()
+			c, b := aiReq(t, h, http.MethodPost, "/api/v1/mcp/tools/"+tool, token, map[string]any{"path_params": map[string]string{"id": id}, "query": query})
+			if c != want {
+				t.Fatalf("%s HTTP %d want %d", tool, c, want)
+			}
+			if bytes.Contains(b, []byte("a244l3-requester")) || bytes.Contains(b, []byte("a244l3-other-")) || bytes.Contains(b, []byte("intent_digest")) {
+				t.Fatalf("%s exposed requester, operation digest or unrelated metadata", tool)
+			}
+			if c != http.StatusOK {
+				return nil, ""
+			}
+			var result struct {
+				mcpToolResult
+				NextCursor string `json:"next_cursor"`
+				Truncated  bool   `json:"truncated"`
+			}
+			if json.Unmarshal(b, &result) != nil || result.Tool != tool || result.Sufficient == nil || *result.Sufficient != (result.NextCursor == "") || result.Truncated != (result.NextCursor != "") || len(mcpSchemaProblems(t, mcpserver.ResultSchema(), b)) != 0 {
+				t.Fatalf("%s did not return a complete page or valid continuation", tool)
+			}
+			for _, f := range result.Findings {
+				if f.Kind == "rest_response" {
+					t.Fatalf("%s returned a receipt instead of application evidence", tool)
+				}
+			}
+			return result.Findings, result.NextCursor
+		}
+		// A separate reviewer role may approve access sessions without being
+		// allowed to inspect certificate decisions. Do not suggest unusable tools.
+		for _, test := range []struct {
+			role, token       string
+			alerts, approvals bool
+		}{
+			{"basic", onlyID, false, false},
+			{"all", tok, true, true},
+			{"alerts", seedScopedTokenSubject(t, h.store, tenant, "application-notices", "identities:read", "notifications:read"), true, false},
+			{"certificates", seedScopedTokenSubject(t, h.store, tenant, "application-issuer", "identities:read", "certs:issue"), false, true},
+			{"secrets", seedScopedTokenSubject(t, h.store, tenant, "application-secrets", "identities:read", "secrets:write"), false, false},
+			{"keys", seedScopedTokenSubject(t, h.store, tenant, "application-keys", "identities:read", "keys:approve"), false, false},
+			{"ssh", seedScopedTokenSubject(t, h.store, tenant, "application-ssh", "identities:read", "ssh:krl.adopt"), false, false},
+			{"access", seedScopedTokenSubject(t, h.store, tenant, "application-access", "identities:read", "access:approve"), false, false},
+		} {
+			t.Run(test.role, func(t *testing.T) {
+				code, raw := aiReq(t, h, http.MethodGet, "/api/v1/mcp/tools", test.token, nil)
+				var catalog struct {
+					Tools        []string          `json:"tools"`
+					Descriptions map[string]string `json:"descriptions"`
+					Impact       map[string]any    `json:"impact"`
+				}
+				if code != http.StatusOK || json.Unmarshal(raw, &catalog) != nil {
+					t.Fatalf("tools HTTP %d", code)
+				}
+				for name, visible := range map[string]bool{summary: true, alertsTool: test.alerts, approvalsTool: test.approvals} {
+					_, impact := catalog.Impact[name]
+					if slices.Contains(catalog.Tools, name) != visible || (catalog.Descriptions[name] != "") != visible || impact != visible {
+						t.Errorf("catalog and history access disagree for %s, expected visible=%v", name, visible)
+					}
+				}
+				app := "/api/v1/identities/" + id + "/application"
+				var sections struct {
+					Approvals       []approval `json:"approvals"`
+					Alerts          []alert    `json:"alerts"`
+					ApprovalsCursor string     `json:"approvals_next_cursor"`
+					AlertsCursor    string     `json:"alerts_next_cursor"`
+				}
+				code, raw = secretsReq(t, h, http.MethodGet, app, test.token, nil)
+				if code != http.StatusOK || json.Unmarshal(raw, &sections) != nil {
+					t.Fatalf("application %d", code)
+				}
+				if (len(sections.Alerts) > 0) != test.alerts || (sections.AlertsCursor != "") != test.alerts ||
+					(len(sections.Approvals) > 0) != test.approvals || (sections.ApprovalsCursor != "") != test.approvals {
+					t.Errorf("unexpected application sections. Alerts %d, approvals %d", len(sections.Alerts), len(sections.Approvals))
+				}
+				for route, visible := range map[string]bool{"/alerts": test.alerts, "/approvals": test.approvals} {
+					want := http.StatusForbidden
+					if visible {
+						want = http.StatusOK
+					}
+					code, _ = secretsReq(t, h, http.MethodGet, app+route, test.token, nil)
+					if code != want {
+						t.Errorf("REST %s HTTP %d want %d", route, code, want)
+					}
+					name := alertsTool
+					if route == "/approvals" {
+						name = approvalsTool
+					}
+					checkCall(t, test.token, name, nil, want)
+				}
+			})
+		}
+		call := func(token, tool string, query map[string]string, want int) ([]mcpFinding, string) {
+			t.Helper()
+			return checkCall(t, token, tool, query, want)
+		}
+		for _, tool := range []string{alertsTool, approvalsTool} {
+			call(onlyID, tool, nil, 403)
+			call(other, tool, nil, 404)
+			call(tok, tool, map[string]string{"cursor": "not-a-cursor"}, 400)
+			call(tok, tool, map[string]string{"limit": "1"}, 400)
+		}
+		call(other, summary, nil, 404)
+		call(tok, summary, map[string]string{"cursor": "not-a-cursor"}, 400)
+		records, next := call(onlyID, summary, nil, 200)
+		if len(records) != 1 || next != "" {
+			t.Fatal("expected one application")
+		}
+		basics := records[0].Attributes
+		if basics["identity_id"] != id || basics["issuer_source"] != "platform" || basics["issuer_id"] != "trstctl-issuing-ca" || basics["inventory_state"] != "requested" {
+			t.Fatal("lost application scope or issuer")
+		}
+		for _, key := range []string{"owner_id", "backend_state", "approval_count", "alert_count", "renewal_due", "target_id"} {
+			if _, ok := basics[key]; ok {
+				t.Fatalf("absent or restricted %s must not imply a known state", key)
+			}
+		}
+		collect := func(tool string) ([]mcpFinding, []int) {
+			t.Helper()
+			var out []mcpFinding
+			var sizes []int
+			q := map[string]string{}
+			for {
+				rows, next := call(tok, tool, q, 200)
+				out = append(out, rows...)
+				sizes = append(sizes, len(rows))
+				if next == "" {
+					return out, sizes
+				}
+				if len(sizes) > 4 || next == q["cursor"] {
+					t.Fatal("application history cursor loop")
+				}
+				q["cursor"] = next
+			}
+		}
+		notices, ns := collect(alertsTool)
+		if !slices.Equal(ns, []int{10, 2, 1}) {
+			t.Fatalf("sparse alert page sizes %v", ns)
+		}
+		for _, f := range notices {
+			key := f.Attributes["notification_id"]
+			if !seen[key] || f.Kind != "application_alert" || f.Attributes["status"] != "sent" {
+				t.Fatalf("unexpected or repeated alert with status %q", f.Attributes["status"])
+			}
+			delete(seen, key)
+		}
+		if len(seen) != 0 {
+			t.Fatal("lost alerts")
+		}
+		decisions, ds := collect(approvalsTool)
+		if !slices.Equal(ds, []int{10, 2}) {
+			t.Fatalf("approval page sizes %v", ds)
+		}
+		for i, item := range append(view.Approvals, approvals.Items...) {
+			a := decisions[i].Attributes
+			if decisions[i].Kind != "application_approval" || a["approval_id"] != item.ID || a["approval_status"] != "pending" || a["approval_action"] != "issue" || a["created_at"] != item.CreatedAt.UTC().Format(time.RFC3339Nano) {
+				t.Fatalf("MCP changed the approval at index %d", i)
+			}
+		}
+		if err := h.log.Close(); err != nil {
+			t.Fatal(err)
+		}
+		for _, tool := range []string{summary, alertsTool, approvalsTool} {
+			code, raw := aiReq(t, h, http.MethodPost, "/api/v1/mcp/tools/"+tool, tok, map[string]any{"path_params": map[string]string{"id": id}})
+			if code != http.StatusServiceUnavailable || bytes.Contains(raw, []byte("findings")) {
+				t.Errorf("MCP %s returned application data without audit, HTTP %d", tool, code)
+			}
+		}
+	})
+
 	t.Log("A244L3_OK")
 }
 

@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { RoutePreviewFields, initialRoutePreview, routePreviewArgs } from "./notifications/RoutePreviewFields";
 import { Wrench } from "lucide-react";
+import { backendLabels } from "@/lib/backendReview";
 import { Link } from "react-router-dom";
 import { useAuth } from "@/auth/AuthProvider";
 import { hasPermission } from "@/lib/access";
@@ -22,6 +23,7 @@ type Mode =
   | "route"
   | "routePreview"
   | "routeDraft"
+  | "history"
   | "exceptions"
   | "owners"
   | "owner"
@@ -52,6 +54,9 @@ const tools = new Map<string, { mode: Mode; help: MessageKey }>([
   ["rest_list_owners", { mode: "owners", help: "assistant.read.owners" }],
   ["rest_list_unowned_identities", { mode: "owners", help: "assistant.read.gaps" }],
   ["rest_list_ownership_conflicts", { mode: "owners", help: "assistant.read.conflicts" }],
+  ["rest_get_identity_application_view", { mode: "identity", help: "assistant.records.applicationView" }],
+  ["rest_list_identity_application_alerts", { mode: "history", help: "assistant.records.applicationAlerts" }],
+  ["rest_list_identity_application_approvals", { mode: "history", help: "assistant.records.applicationApprovals" }],
   ["rest_list_ownership_exceptions", { mode: "exceptions", help: "assistant.read.exceptions" }],
   ["rest_get_cmdb_reconcile_schedule", { mode: "noArgs", help: "assistant.read.schedule" }],
   ["rest_get_owner", { mode: "owner", help: "assistant.read.owner" }],
@@ -101,6 +106,27 @@ const kinds = {
   workload_identity: "workload",
 } as const;
 const labels = {
+  backend_id: "reviewedServer",
+  server_state: "observedState",
+  target_id: "boundTarget",
+  target_enabled: "targetEnabled",
+  renewal_due: "renewalDue",
+  next_action: "nextAutomated",
+  blockers: "blockedBy",
+  observed_fingerprint: "observedLeaf",
+  observed_from: "observedFrom",
+  observed_at: "observedAt",
+  matches_current: "observedMatch",
+  backend_state: "backendState",
+  backend_direction: "backendDirection",
+  backend_expected: "backendExpected",
+  backend_verified: "backendVerified",
+  backend_as_of: "backendAsOf",
+  expected_fingerprint: "reviewGoal",
+  approval_id: "approvalId",
+  approval_action: "approvalAction",
+  changed_fields: "approvalChanged",
+  approval_status: "decision",
   channel_id: "channelID",
   channel_ref: "channelRef",
   channel_source: "channelSource",
@@ -218,15 +244,19 @@ function Evidence({ finding, answer }: { finding: MCPFinding; answer: string }) 
         {Object.entries(labels).map(([key, label]) => {
           const value = attrs[key];
           if (typeof value !== "string" || !value) return null;
-          const notice = finding.kind === "notification";
+          const notice = finding.kind === "notification" || finding.kind === "application_alert";
           const meaning =
-            notice || finding.kind === "notification_channel"
-              ? noticeMeaning(key, value)
-              : key === "ownership_gap"
-                ? gapReasons.get(value)
-                : key === "coverage_status"
-                  ? syncStates.get(value)
-                  : undefined;
+            key === "server_state"
+              ? Object.prototype.hasOwnProperty.call(backendLabels, value)
+                ? backendLabels[value as keyof typeof backendLabels]
+                : "identities.backends.unknown"
+              : notice || finding.kind === "notification_channel"
+                ? noticeMeaning(key, value)
+                : key === "ownership_gap"
+                  ? gapReasons.get(value)
+                  : key === "coverage_status"
+                    ? syncStates.get(value)
+                    : undefined;
           const display =
             notice && key === "status"
               ? "noticeStatus"
@@ -238,7 +268,7 @@ function Evidence({ finding, answer }: { finding: MCPFinding; answer: string }) 
                     ? "decision"
                     : label;
           return (
-            <div key={key} className={key === "fingerprint" || key === "owner_id" ? "col-span-full min-w-0" : "min-w-0"}>
+            <div key={key} className={key === "fingerprint" || key.endsWith("_fingerprint") || key === "owner_id" ? "col-span-full min-w-0" : "min-w-0"}>
               <dt className="text-caption text-muted-foreground">{t(`assistant.records.${display}`)}</dt>
               <dd className="break-all text-body">
                 {meaning ? t(meaning) : value === "true" ? t("assistant.records.positive") : value === "false" ? t("assistant.records.negative") : value}
@@ -259,6 +289,16 @@ function Evidence({ finding, answer }: { finding: MCPFinding; answer: string }) 
       {(finding.kind === "notification_routing_preview" || finding.kind === "notification_routing_draft") && (
         <p className="mt-3 text-body">{t("assistant.records.previewHelp")}</p>
       )}
+      {finding.kind === "identity_application" && (
+        <div className="mt-3 space-y-2">
+          <p>{t("assistant.records.applicationCoverage")}</p>
+          {typeof attrs.identity_id === "string" && attrs.identity_id && hasPermission(user, "identities:read") && (
+            <Link className="block w-fit break-words text-primary underline" to={`/identities?identity=${encodeURIComponent(attrs.identity_id)}`}>
+              {t("assistant.records.applicationOpen")}
+            </Link>
+          )}
+        </div>
+      )}
       {finding.kind === "notification_routing_policy" && <p className="mt-3 text-body">{t("assistant.records.routeHint")}</p>}
       {finding.kind === "notification" && attrs.delivery_status === "dead" && <p className="mt-3 text-body">{t("assistant.records.noticeTip")}</p>}
     </li>
@@ -270,6 +310,8 @@ function readArguments(mode: Mode, subject: string, filter: string, requestKey: 
   switch (mode) {
     case "noArgs":
       return {};
+    case "history":
+      return { path_params: { id: value }, ...(cursor ? { query: { cursor } } : {}) };
     case "exceptions":
       return { path_params: { id: value }, query: { limit: "20", ...(cursor ? { cursor } : {}) } };
     case "owners":
@@ -370,8 +412,8 @@ function ToolRead({ tool, runnable, recheck }: { tool: string; runnable: boolean
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const busy = useRef(false);
-  const paged = mode === "inbox" || mode === "exceptions" || mode === "owners" || mode === "certificates" || mode === "identities";
-  const required = mode === "exceptions" || !(paged || mode === "subject" || mode === "requests" || mode === "noArgs");
+  const paged = mode === "history" || mode === "inbox" || mode === "exceptions" || mode === "owners" || mode === "certificates" || mode === "identities";
+  const required = mode === "history" || mode === "exceptions" || !(paged || mode === "subject" || mode === "requests" || mode === "noArgs");
   const valid = preview
     ? routeArgs !== null
     : (!required || !!subject.trim()) &&
@@ -387,6 +429,7 @@ function ToolRead({ tool, runnable, recheck }: { tool: string; runnable: boolean
     certificate: "certificateId",
     identity: "identity",
     owner: "owner",
+    history: "identity",
     exceptions: "identity",
     result: "identity",
     request: "requestId",
@@ -546,11 +589,11 @@ function ToolRead({ tool, runnable, recheck }: { tool: string; runnable: boolean
             {receipt ? (
               <p>{t("assistant.records.receipt")}</p>
             ) : response.next_cursor ? (
-              <p>{t("assistant.records.partial")}</p>
+              <p>{t(tool === "rest_list_identity_application_alerts" ? "assistant.records.applicationContinue" : "assistant.records.partial")}</p>
             ) : response.sufficient === false || response.truncated ? (
               <p>{t("assistant.records.incomplete")}</p>
             ) : mode !== "subject" && !findings.length ? (
-              <p>{t("assistant.records.noMatch")}</p>
+              <p>{t(mode === "history" && pages.length > 1 ? "assistant.records.applicationEnd" : "assistant.records.noMatch")}</p>
             ) : null}
             {mode === "result" && !receipt && <p>{t("assistant.records.signedHint")}</p>}
           </div>

@@ -719,6 +719,81 @@ describe("assistant console workflow", () => {
     expect(apiMock.callMCPTool).toHaveBeenCalledTimes(1);
   });
 
+  it("distinguishes inventory from a rollback and scopes application history to the selected identity", async () => {
+    const tools = ["rest_get_identity_application_view", "rest_list_identity_application_alerts", "rest_list_identity_application_approvals"];
+    apiMock.mcpTools.mockResolvedValue({ read_only: true, tools });
+    const evidence = (kind: string, attributes: Record<string, string>) => ({
+      kind,
+      finding_id: kind + ":1",
+      summary: kind + " result",
+      attributes: { ...attributes, destination: "hidden-private-target", requester: "hidden-private-actor" },
+    });
+    apiMock.callMCPTool
+      .mockResolvedValueOnce({
+        tool: tools[0],
+        text: "Application",
+        findings: [
+          evidence("identity_application", {
+            identity_id: "app-1",
+            issuer_id: "vault-orders",
+            fingerprint: "active-leaf",
+            observed_fingerprint: "previous-leaf",
+            matches_current: "false",
+            backend_direction: "rollback",
+            backend_verified: "2",
+            backend_expected: "3",
+            backend_state: "open",
+          }),
+          evidence("application_backend", { backend_id: "wrong-server", server_state: "different", observed_fingerprint: "other-leaf" }),
+        ],
+      })
+      .mockResolvedValueOnce({ tool: tools[1], text: "0 records on this page", findings: [], next_cursor: "older", truncated: true })
+      .mockResolvedValueOnce({ tool: tools[1], text: "One alert", findings: [evidence("application_alert", { notification_id: "418", status: "read" })] })
+      .mockResolvedValueOnce({
+        tool: tools[2],
+        text: "One approval",
+        findings: [evidence("application_approval", { approval_action: "issue", approval_status: "superseded", changed_fields: "issuer, profile" })],
+      });
+    const user = userEvent.setup();
+    renderAssistant();
+    await openProductHelp(user);
+    await user.click(screen.getByRole("button", { name: "Use read-only tools" }));
+    const run = () => user.click(screen.getByRole("button", { name: "Invoke" }));
+    const enter = async () => {
+      expect(await screen.findByRole("button", { name: "Invoke" })).toBeDisabled();
+      await user.type(screen.getByLabelText("Identity ID"), "app-1");
+      await run();
+    };
+    await enter();
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith(tools[0], { path_params: { id: "app-1" } });
+    expect(await screen.findByRole("link", { name: "Open this identity" })).toHaveAttribute("href", "/identities?identity=app-1");
+    expect(screen.getByText("wrong-server")).toBeInTheDocument();
+    expect(screen.getByText("other-leaf")).toBeInTheDocument();
+    expect(screen.getByText("Different certificate")).toBeInTheDocument();
+    expect(screen.getByText("Server result")).toBeInTheDocument();
+    for (const value of ["vault-orders", "active-leaf", "previous-leaf", "No", "rollback", "Servers verified", "2", "Servers expected", "3", "open"])
+      expect(screen.getByText(value)).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Tool"), tools[1]);
+    await enter();
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith(tools[1], { path_params: { id: "app-1" } });
+    expect(screen.queryByText("wrong-server")).not.toBeInTheDocument();
+    expect(await screen.findByText(/The search stopped before the oldest alerts/)).toBeInTheDocument();
+    expect(screen.queryByText("No matching records were found.")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    expect(await screen.findByText("418")).toBeInTheDocument();
+    expect(screen.getByText("Inbox status")).toBeInTheDocument();
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith(tools[1], { path_params: { id: "app-1" }, query: { cursor: "older" } });
+    await user.clear(screen.getByLabelText("Identity ID"));
+    expect(screen.queryByText("418")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Previous page" })).not.toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Tool"), tools[2]);
+    await enter();
+    expect(await screen.findByText("issuer, profile")).toBeInTheDocument();
+    expect(screen.getByText("superseded")).toBeInTheDocument();
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith(tools[2], { path_params: { id: "app-1" } });
+    expect(screen.queryByText(/hidden-private/)).not.toBeInTheDocument();
+  });
+
   it("filters the current tool list and keeps the owner review evidence scoped to the selected read", async () => {
     const tools = [
       "rest_list_unowned_identities",

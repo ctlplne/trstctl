@@ -1632,6 +1632,10 @@ everything one certificate's application depends on in one answer:
 - **the next automated action** (renew now, renew before expiry, retry, blocked,
   nothing scheduled) with any failed prerequisite, the latest run, recent alerts,
   and the **recover, revoke and retire** actions with whether each applies now.
+  The view and its history pages require `identities:read`. Each history also
+  requires its own permission, `certs:issue` for certificate decisions and
+  `notifications:read` for alerts. The view omits restricted entries and their
+  cursors. A direct request for a restricted history returns HTTP 403.
   The view lists the newest ten approvals and the newest ten alerts, and
   `approvals_next_cursor` and `alerts_next_cursor` continue them (A244-L3):
   `GET /api/v1/identities/{id}/application/approvals?cursor=` pages the identity's
@@ -1640,7 +1644,9 @@ everything one certificate's application depends on in one answer:
   cursor where the read stopped, so no alert is out of reach however many
   notifications came after it. The console's **Show older approvals** and **Show
   older alerts** continue each list, and say when a stretch of notifications held
-  no alert for the certificate;
+  no alert for the certificate. If a refresh removes the continuation, the console
+  discards older pages and late replies. If access is denied during a read, the
+  console hides that history. A temporary service error leaves a retry available.
 - a **value-free review plan** — approve, issue from the CA, deploy to the
   destination, verify from the vantage that saw it last — naming exactly what each
   step acts on, never a value. Each step carries the effect-free transition

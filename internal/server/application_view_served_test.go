@@ -41,7 +41,8 @@ func TestServedApplicationViewKeepsTheExternalCAThroughTwoRenewalsA244(t *testin
 		t.Fatal(err)
 	}
 	t.Cleanup(dc.Close)
-	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
+	h := newOperatingServedHarness(t, config.Protocols{}, withAIEnabled(), func(d *Deps) {
+		d.AIRateMax = 40
 		d.LifecycleRenewBefore = 31 * 24 * time.Hour
 		d.ConnectorRegistry = registry
 		d.ExternalCAs = []ExternalCA{{
@@ -97,6 +98,20 @@ func TestServedApplicationViewKeepsTheExternalCAThroughTwoRenewalsA244(t *testin
 		if out["destination"].(map[string]any)["connector"] != "aws-acm" || out["owner"].(map[string]any)["name"] != "a244-orders-app" {
 			t.Fatalf("%s: destination/owner = %v / %v", stage, out["destination"], out["owner"])
 		}
+		rows := readApplicationMCP(t, h, tok, identityID)
+		info := rows[0].Attributes
+		if len(rows) != 1 || info["issuer_source"] != "external" || info["issuer_id"] != "a244-digicert" || info["owner_id"] != owner["id"] || info["target_id"] != target["id"] || info["inventory_state"] != out["inventory_state"] {
+			t.Fatalf("%s: the MCP view lost the selected issuer, owner, target or state", stage)
+		}
+		leaf, _ := out["certificate"].(map[string]any)
+		if leaf != nil && (info["certificate_id"] != leaf["id"] || info["fingerprint"] != leaf["fingerprint"]) || leaf == nil && info["certificate_id"] != "" {
+			t.Fatalf("%s: MCP certificate mismatch", stage)
+		}
+		served, _ := out["served"].(map[string]any)
+		if served != nil && (info["observed_from"] != served["vantage"] || info["observed_fingerprint"] != served["fingerprint"]) || served == nil && info["observed_fingerprint"] != "" {
+			t.Fatalf("%s: MCP observation mismatch", stage)
+		}
+		t.Logf("MCP retained the external issuer, target and inventory state %s", stage)
 		return out
 	}
 	before := view("before issuance")

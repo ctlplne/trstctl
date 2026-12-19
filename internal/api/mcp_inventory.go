@@ -4,7 +4,6 @@ package api
 
 import (
 	"bytes"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -65,11 +64,27 @@ type mcpInventoryView struct {
 	keys         []string
 	usage        string
 	project      func(json.RawMessage) (mcpserver.Finding, error)
+	detail       func(string, []byte) (mcpCallResponse, error)
 	draft        bool
 	preview      func(mcpCallRequest, json.RawMessage) (mcpserver.Finding, error)
 }
 
 var mcpInventoryViews = map[string]mcpInventoryView{
+	"rest_get_identity_application_view": {
+		byID:   true,
+		usage:  "Use path_params.id for the identity. Compare inventory, a single observation and reviewed servers separately. Missing sections may require additional permissions. Use the alert and approval tools for history.",
+		detail: mcpApplicationResult,
+	},
+	"rest_list_identity_application_alerts": {
+		byID: true, page: true, keys: []string{"cursor"},
+		usage:   "Use path_params.id for the identity. Requires notifications:read. Pass next_cursor as query.cursor even after an empty page. Check delivery in the notification record.",
+		project: mcpApplicationAlert,
+	},
+	"rest_list_identity_application_approvals": {
+		byID: true, page: true, keys: []string{"cursor"},
+		usage:   "Use path_params.id for the identity. Requires certs:issue to read certificate decisions. Follow next_cursor in query.cursor to see older decisions. Approval does not prove issuance.",
+		project: mcpApplicationApproval,
+	},
 	"rest_preview_notification_routing": {
 		keys:    []string{"severity", "workspace", "asset_ref", "owner_ref"},
 		usage:   "Set query.severity (default informational). Optional query.asset_ref, query.owner_ref and query.workspace select the most specific automatic rule. Check delivery receipts separately.",
@@ -249,6 +264,9 @@ func (v mcpInventoryView) query(req mcpCallRequest) (map[string]string, error) {
 // fields, private notes, certificate material or arbitrary attributes pass through.
 func mcpInventoryResult(tool string, body []byte) (mcpCallResponse, error) {
 	view, ok := mcpInventoryViews[tool]
+	if view.detail != nil {
+		return view.detail(tool, body)
+	}
 	if !ok || view.project == nil {
 		return mcpCallResponse{}, fmt.Errorf("unknown inventory read")
 	}
@@ -306,10 +324,8 @@ func mcpInventoryRecord(kind, id, source, summary string, at time.Time, attrs ma
 			delete(attrs, k)
 			continue
 		}
-		if k == "fingerprint" && len(val) == 64 {
-			if _, err := hex.DecodeString(val); err == nil {
-				continue
-			}
+		if (k == "fingerprint" || kind == "identity_application" && (k == "observed_fingerprint" || k == "expected_fingerprint") || kind == "application_backend" && k == "observed_fingerprint") && mcpPublicFingerprint(val) {
+			continue
 		}
 		attrs[k] = aimodel.DefaultRedactor(val)
 	}

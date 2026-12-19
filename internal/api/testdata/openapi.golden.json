@@ -97322,6 +97322,12 @@
           }
         ],
         "summary": "List one certificate's alerts past where the application view stopped, newest first, reading a bounded share of the tenant's notifications per call",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "notifications:read",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "identities:read"
       }
     },
@@ -97388,6 +97394,12 @@
           }
         ],
         "summary": "List one certificate's approval requests past the application view's newest ten, newest first, each naming what changed since it was asked",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:issue",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "identities:read"
       }
     },
@@ -97608,6 +97620,20 @@
           }
         ],
         "summary": "Export one identity's current and previous certificate evidence and reviewed listener readings as a signed CycloneDX 1.6 or 1.7 CBOM",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "identities:read",
+            "when": "always"
+          },
+          {
+            "permission": "certs:read",
+            "when": "always"
+          },
+          {
+            "permission": "connectors:read",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "risk:read"
       }
     },

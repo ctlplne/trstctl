@@ -1100,6 +1100,17 @@ func openapiPath(p string) string { return strings.ReplaceAll(p, "...}", "}") }
 type conditionalPermission struct {
 	Permission authz.Permission
 	When       string
+	// tenantRequired lets catalogs check mandatory tenant-wide grants
+	// without interpreting the human-readable conditions in When.
+	tenantRequired bool
+}
+
+func requiredTenantPermissions(permissions ...authz.Permission) []conditionalPermission {
+	result := make([]conditionalPermission, 0, len(permissions))
+	for _, perm := range permissions {
+		result = append(result, conditionalPermission{Permission: perm, When: "always", tenantRequired: true})
+	}
+	return result
 }
 
 type param struct {

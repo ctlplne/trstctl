@@ -13,6 +13,7 @@ import { vaultSigningGuidance } from "@/lib/vaultSigning";
 import { api, type IdentityApplicationView } from "@/lib/api";
 import { endpointBindingDefaultsHref } from "@/lib/endpointBindingDefaults";
 import { useApiQuery } from "@/lib/query";
+import { isAccessDenied } from "@/lib/apiTransport";
 import { ApplicationBackends } from "./ApplicationBackends";
 import { ApplicationHostPool } from "./ApplicationHostPool";
 import { ApplicationBill } from "./ApplicationBill";
@@ -203,9 +204,10 @@ function useMore<T extends { id: string }>(
   const [extra, setExtra] = useState<{ items: T[]; cursor?: string; emptyStretch: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [denied, setDenied] = useState(false);
   const seen = new Set<string>();
-  const items = [...first, ...(extra?.items ?? [])].filter((item) => !seen.has(item.id) && seen.add(item.id) !== undefined);
-  const cursor = extra ? extra.cursor : firstCursor;
+  const items = denied ? [] : [...first, ...(extra?.items ?? [])].filter((item) => !seen.has(item.id) && seen.add(item.id) !== undefined);
+  const cursor = denied ? undefined : extra ? extra.cursor : firstCursor;
   const more = async () => {
     if (!cursor) return;
     setBusy(true);
@@ -213,21 +215,24 @@ function useMore<T extends { id: string }>(
     try {
       const page = await load(cursor);
       setExtra((prev) => ({ items: [...(prev?.items ?? []), ...page.items], cursor: page.next_cursor, emptyStretch: page.items.length === 0 }));
-    } catch {
-      setFailed(true);
+    } catch (error) {
+      if (isAccessDenied(error)) {
+        setExtra(null);
+        setDenied(true);
+      } else {
+        setFailed(true);
+      }
     } finally {
       setBusy(false);
     }
   };
-  return { items, cursor, more, busy, failed, emptyStretch: extra?.emptyStretch ?? false };
+  return { items, cursor, more, busy, failed, denied, emptyStretch: extra?.emptyStretch ?? false };
 }
 
 function ApplicationDetails({ view, formatDateTime }: { view: IdentityApplicationView; formatDateTime: (value?: string) => string }) {
   const { t } = useTranslation();
   const { owner, profile, issuer, certificate, destination, served, renewal } = view;
   const unresolved = unresolvedIssuance(view.identity.status);
-  const approvals = useMore(view.approvals, view.approvals_next_cursor, (cursor) => api.identityApplicationApprovals(view.identity.id, cursor));
-  const alerts = useMore(view.alerts, view.alerts_next_cursor, (cursor) => api.identityApplicationAlerts(view.identity.id, cursor));
   const reuse = endpointBindingDefaultsHref(view.defaults);
   return (
     <div className="mt-3 grid gap-4">
@@ -349,43 +354,10 @@ function ApplicationDetails({ view, formatDateTime }: { view: IdentityApplicatio
         )}
       </div>
       <OriginalDecision identity={view.identity} />
-      <div>
-        <h4 className="font-medium">{t("identities.application.approvals")}</h4>
-        {approvals.items.length === 0 ? (
-          <p className="text-muted-foreground">{t("identities.application.noApprovals")}</p>
-        ) : (
-          <ul className="mt-1 grid gap-1">
-            {approvals.items.map((approval) => (
-              <li key={approval.id}>
-                <StatusBadge value={approval.status} />{" "}
-                {t("identities.application.approval", { action: approval.action, at: formatDateTime(approval.created_at) })}
-                {approval.changed.length > 0 && (
-                  <span className="block text-xs text-destructive">
-                    {t("identities.application.changed", { changes: approval.changed.map((change) => t(changeCopy[change])).join(", ") })}
-                  </span>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-        <MoreButton list={approvals} label={t("identities.application.moreApprovals")} />
-      </div>
-      <div>
-        <h4 className="font-medium">{t("identities.application.alerts")}</h4>
-        {alerts.items.length === 0 ? (
-          <p className="text-muted-foreground">{t("identities.application.noAlerts")}</p>
-        ) : (
-          <ul className="mt-1 grid gap-1">
-            {alerts.items.map((alert) => (
-              <li key={alert.id}>
-                <StatusBadge vocabulary="delivery" value={alert.status} /> {alert.kind ?? alert.destination} · {formatDateTime(alert.created_at)}
-              </li>
-            ))}
-          </ul>
-        )}
-        {alerts.emptyStretch && alerts.cursor && <p className="text-xs text-muted-foreground">{t("identities.application.moreAlertsEmptyStretch")}</p>}
-        <MoreButton list={alerts} label={t("identities.application.moreAlerts")} />
-      </div>
+      {/* A new cursor starts a new history. Unmount the old page, including
+          requests that might finish after authorization has changed. */}
+      <ApprovalHistory key={`approvals:${view.identity.id}:${view.approvals_next_cursor ?? ""}`} view={view} />
+      <AlertHistory key={`alerts:${view.identity.id}:${view.alerts_next_cursor ?? ""}`} view={view} />
       <div>
         <h4 className="font-medium">{t("identities.application.actions")}</h4>
         <ul className="mt-1 grid gap-1">
@@ -487,6 +459,61 @@ function PlanStepPreview({
         </details>
       )}
     </>
+  );
+}
+
+function ApprovalHistory({ view }: { view: IdentityApplicationView }) {
+  const { t, formatDateTime } = useTranslation();
+  const approvals = useMore(view.approvals, view.approvals_next_cursor, (cursor) => api.identityApplicationApprovals(view.identity.id, cursor));
+  return (
+    <div>
+      <h4 className="font-medium">{t("identities.application.approvals")}</h4>
+      {approvals.denied ? (
+        <p role="alert">{t("identities.application.historyDenied")}</p>
+      ) : approvals.items.length === 0 ? (
+        <p className="text-muted-foreground">{t("identities.application.noApprovals")}</p>
+      ) : (
+        <ul className="mt-1 grid gap-1">
+          {approvals.items.map((approval) => (
+            <li key={approval.id}>
+              <StatusBadge value={approval.status} />{" "}
+              {t("identities.application.approval", { action: approval.action, at: formatDateTime(approval.created_at) })}
+              {approval.changed.length > 0 && (
+                <span className="block text-xs text-destructive">
+                  {t("identities.application.changed", { changes: approval.changed.map((change) => t(changeCopy[change])).join(", ") })}
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <MoreButton list={approvals} label={t("identities.application.moreApprovals")} />
+    </div>
+  );
+}
+
+function AlertHistory({ view }: { view: IdentityApplicationView }) {
+  const { t, formatDateTime } = useTranslation();
+  const alerts = useMore(view.alerts, view.alerts_next_cursor, (cursor) => api.identityApplicationAlerts(view.identity.id, cursor));
+  return (
+    <div>
+      <h4 className="font-medium">{t("identities.application.alerts")}</h4>
+      {alerts.denied ? (
+        <p role="alert">{t("identities.application.historyDenied")}</p>
+      ) : alerts.items.length === 0 ? (
+        <p className="text-muted-foreground">{t("identities.application.noAlerts")}</p>
+      ) : (
+        <ul className="mt-1 grid gap-1">
+          {alerts.items.map((alert) => (
+            <li key={alert.id}>
+              <StatusBadge vocabulary="delivery" value={alert.status} /> {alert.kind ?? alert.destination} · {formatDateTime(alert.created_at)}
+            </li>
+          ))}
+        </ul>
+      )}
+      {alerts.emptyStretch && alerts.cursor && <p className="text-xs text-muted-foreground">{t("identities.application.moreAlertsEmptyStretch")}</p>}
+      <MoreButton list={alerts} label={t("identities.application.moreAlerts")} />
+    </div>
   );
 }
 

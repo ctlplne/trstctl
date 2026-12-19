@@ -13,6 +13,45 @@ import (
 	"trstctl.com/trstctl/internal/authz"
 )
 
+func TestMCPApplicationHistoryHonorsPolicy(t *testing.T) {
+	const tenant = "11111111-1111-1111-1111-111111111111"
+	rule := &approvalQueueABAC{denyReasons: map[string]string{}}
+	api := New(nil, nil, nil, WithInsecureHeaderResolver(), WithAISurface(AISurfaceBackend{}), WithABACDenyOverlay(rule, nil, nil))
+	list := func() mcpToolsResponse {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, "/api/v1/mcp/tools", nil)
+		r.Header.Set("X-Tenant-ID", tenant)
+		r.Header.Set("X-Subject", "reviewer")
+		r.Header.Set("X-Roles", "admin")
+		w := httptest.NewRecorder()
+		api.ServeHTTP(w, r)
+		var result mcpToolsResponse
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &result) != nil {
+			t.Fatalf("catalog HTTP %d", w.Code)
+		}
+		return result
+	}
+	const decisions = "rest_list_identity_application_approvals"
+	const notices = "rest_list_identity_application_alerts"
+	initial := list()
+	if !slices.Contains(initial.Tools, decisions) || !slices.Contains(initial.Tools, notices) {
+		t.Fatal("histories missing before policy change")
+	}
+	for perm, tool := range map[authz.Permission]string{authz.CertsIssue: decisions, authz.NotificationsRead: notices} {
+		rule.denyReasons[string(perm)] = "restricted history"
+		current := list()
+		delete(rule.denyReasons, string(perm))
+		if slices.Contains(current.Tools, tool) || current.Descriptions[tool] != "" {
+			t.Errorf("advertised blocked %s", tool)
+		}
+		for _, other := range []string{"rest_get_identity_application_view", notices, decisions} {
+			if other != tool && !slices.Contains(current.Tools, other) {
+				t.Errorf("lost %s when denying %s", other, perm)
+			}
+		}
+	}
+}
+
 func TestMCPRESTCatalogHonorsGraphPolicyAndRechecksAtCall(t *testing.T) {
 	const tenant = "11111111-1111-1111-1111-111111111111"
 	rule := &approvalQueueABAC{denyReasons: map[string]string{}}

@@ -22345,6 +22345,58 @@ export const messages = {
     defaultMessage: "External delivery failed",
     description: "Inbox and personal response evidence in read-only Product help.",
   },
+  "assistant.records.reviewedServer": { defaultMessage: "Reviewed server ID", description: "Server in the current application review in Product help." },
+  "assistant.records.observedState": { defaultMessage: "Server result", description: "Point-in-time state of one reviewed listener in Product help." },
+  "assistant.records.boundTarget": { defaultMessage: "Bound target ID", description: "Certificate application evidence in Product help." },
+  "assistant.records.targetEnabled": { defaultMessage: "Target enabled", description: "Certificate application evidence in Product help." },
+  "assistant.records.renewalDue": { defaultMessage: "Renewal due", description: "Certificate application evidence in Product help." },
+  "assistant.records.nextAutomated": { defaultMessage: "Next automated action", description: "Certificate application evidence in Product help." },
+  "assistant.records.blockedBy": { defaultMessage: "Renewal blockers", description: "Certificate application evidence in Product help." },
+  "assistant.records.observedLeaf": { defaultMessage: "Observed certificate fingerprint", description: "Certificate application evidence in Product help." },
+  "assistant.records.observedFrom": { defaultMessage: "Observation source", description: "Certificate application evidence in Product help." },
+  "assistant.records.observedAt": { defaultMessage: "Observed at", description: "Certificate application evidence in Product help." },
+  "assistant.records.observedMatch": {
+    defaultMessage: "Observed certificate matches the active certificate",
+    description: "Certificate application evidence in Product help.",
+  },
+  "assistant.records.backendState": { defaultMessage: "Reviewed server status", description: "Certificate application evidence in Product help." },
+  "assistant.records.backendDirection": { defaultMessage: "Change direction", description: "Certificate application evidence in Product help." },
+  "assistant.records.backendExpected": { defaultMessage: "Servers expected", description: "Certificate application evidence in Product help." },
+  "assistant.records.backendVerified": { defaultMessage: "Servers verified", description: "Certificate application evidence in Product help." },
+  "assistant.records.backendAsOf": { defaultMessage: "Server review as of", description: "Certificate application evidence in Product help." },
+  "assistant.records.reviewGoal": {
+    defaultMessage: "Certificate fingerprint expected on the servers",
+    description: "Certificate application evidence in Product help.",
+  },
+  "assistant.records.approvalId": { defaultMessage: "Approval ID", description: "Certificate application evidence in Product help." },
+  "assistant.records.approvalAction": { defaultMessage: "Requested action", description: "Certificate application evidence in Product help." },
+  "assistant.records.approvalChanged": { defaultMessage: "Changed since the request", description: "Certificate application evidence in Product help." },
+  "assistant.records.applicationView": {
+    defaultMessage:
+      "Check the identity’s owner, issuer, renewal and deployment. One observation describes a single endpoint. Check the reviewed server count to see whether the entire change is verified.",
+    description: "Certificate application evidence in Product help.",
+  },
+  "assistant.records.applicationAlerts": {
+    defaultMessage:
+      "Look up alert history for one identity. Requires notification read access. Use the notification ID in Alerts and delivery to confirm receipt.",
+    description: "Certificate application evidence in Product help.",
+  },
+  "assistant.records.applicationApprovals": {
+    defaultMessage:
+      "Look up approval history for one identity. Requires certificate issuance access. A decision alone does not confirm that a certificate was issued.",
+    description: "Certificate application evidence in Product help.",
+  },
+  "assistant.records.applicationContinue": {
+    defaultMessage: "The search stopped before the oldest alerts. Use Next page to continue, even if this page has no matches.",
+    description: "Certificate application evidence in Product help.",
+  },
+  "assistant.records.applicationEnd": { defaultMessage: "No older matches on this page.", description: "Certificate application evidence in Product help." },
+  "assistant.records.applicationOpen": { defaultMessage: "Open this identity", description: "Certificate application evidence in Product help." },
+  "assistant.records.applicationCoverage": {
+    defaultMessage:
+      "This is a snapshot. Run the tool again for fresh results. Some sections require additional permissions. Open the identity to review the servers, alerts and approvals.",
+    description: "Certificate application evidence in Product help.",
+  },
   "assistant.records.effectiveRoute": {
     defaultMessage:
       "Preview alert routing for a severity. Supply the workspace, owner and asset when known. An asset rule wins over the owner, workspace and global rules in that order. A preview sends nothing.",
@@ -44797,7 +44849,11 @@ export const messages = {
     description: "Application view of one certificate in identity detail: older approvals and alerts past the first page (A244-L3).",
   },
   "identities.application.alerts": { defaultMessage: "Recent alerts", description: "Application view of one certificate in identity detail." },
-  "identities.application.noAlerts": { defaultMessage: "No alerts.", description: "Application view of one certificate in identity detail." },
+  "identities.application.historyDenied": {
+    defaultMessage: "Access to this history was denied. Reload after your permissions are restored.",
+    description: "An application history read was refused. Do not show previously loaded entries.",
+  },
+  "identities.application.noAlerts": { defaultMessage: "No alerts are visible here.", description: "Application view of one certificate in identity detail." },
   "identities.application.actions": { defaultMessage: "Actions", description: "Application view of one certificate in identity detail." },
   "identities.application.action.recover": { defaultMessage: "Recover", description: "Application view of one certificate in identity detail." },
   "identities.application.action.revoke": { defaultMessage: "Revoke", description: "Application view of one certificate in identity detail." },

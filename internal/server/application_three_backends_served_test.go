@@ -108,6 +108,10 @@ func testServedApplicationThreeLiveBackends(t *testing.T, scenario ordersScenari
 		d.EndpointVerificationInterval = time.Second
 		d.AuditSigningKey = signer
 		d.ConnectorRegistry = registry
+		if !personal {
+			withAIEnabled()(d)
+			d.AIRateMax = 40
+		}
 		applicationDeps = *d
 	})
 	h := network.servedHarness
@@ -235,6 +239,31 @@ func testServedApplicationThreeLiveBackends(t *testing.T, scenario ordersScenari
 	for _, lb := range backends[1:] {
 		lb.serve(before)
 	}
+	checkMCP := func(v cbom.ApplicationVerification) {
+		t.Helper()
+		if personal {
+			return
+		}
+		rows := readApplicationMCP(t, h, tok, id)
+		info := rows[0].Attributes
+		if len(rows) != len(v.Backends)+1 || info["backend_state"] != v.State || info["backend_verified"] != fmt.Sprint(v.Verified) || info["backend_expected"] != fmt.Sprint(v.Expected) || info["expected_fingerprint"] != v.Fingerprint || info["backend_direction"] != v.Direction {
+			t.Fatalf("MCP missed a reviewed server or changed the %d/%d %s decision, got %d server results", v.Verified, v.Expected, v.State, len(rows)-1)
+		}
+		for i, backend := range v.Backends {
+			f := rows[i+1]
+			attrs := f.Attributes
+			if f.Kind != "application_backend" || attrs["backend_id"] != backend.TargetID || attrs["server_state"] != backend.State || attrs["observed_fingerprint"] != backend.ObservedFingerprint || backend.CheckedAt == nil || attrs["observed_at"] != backend.CheckedAt.UTC().Format(time.RFC3339Nano) {
+				t.Fatalf("MCP mismatch for reviewed service %d in %s", i, v.Direction)
+			}
+			for _, key := range []string{"address", "name", "server_name", "agent", "evidence_digest", "revision"} {
+				if _, ok := attrs[key]; ok {
+					t.Fatalf("unexpected backend %s", key)
+				}
+			}
+		}
+		t.Logf("MCP matched the observations on every server during %s (%d/%d %s)", v.Direction, v.Verified, v.Expected, v.State)
+	}
+
 	// No scheduler is running here. A completed delivery must request an
 	// independent check of the reviewed listeners, including after a restore.
 	readAfterDelivery := func(fingerprint, direction string, count int, state string) {
@@ -275,6 +304,7 @@ func testServedApplicationThreeLiveBackends(t *testing.T, scenario ordersScenari
 		if n, err := relay.RunOnce(ctx, channel, http.DefaultClient, 1, 60); err != nil || n != 0 {
 			t.Fatalf("extra automatic work %d err=%v", n, err)
 		}
+		checkMCP(v)
 		t.Logf("automatic %s readback matched all three independent observations at %d/3 %s", v.Direction, v.Verified, v.State)
 	}
 	readAfterDelivery(old.Fingerprint, "replace", 3, "verified")
@@ -418,6 +448,7 @@ func testServedApplicationThreeLiveBackends(t *testing.T, scenario ordersScenari
 		if observe != nil {
 			observe(next, v)
 		}
+		checkMCP(v)
 		snapshot := verifyApplicationBill(t, h, tok, id, v, old.Fingerprint, next.Fingerprint)
 		checkOfflineApplication(t, catalog, pinned, snapshot, count, state)
 		checkOfflineApplication(t, catalog, pinned, servedCycloneDX17(t, h, tok, base+"/application/cbom", pinned, 2), count, state)

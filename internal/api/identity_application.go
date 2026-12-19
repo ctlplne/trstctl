@@ -282,7 +282,7 @@ func (a *API) getIdentityApplicationView(w http.ResponseWriter, r *http.Request)
 		a.writeProblem(w, problemUnauthorized())
 		return
 	}
-	view, err := a.identityApplicationView(r.Context(), tenantID, r.PathValue("id"))
+	view, err := a.identityApplicationView(r, tenantID, r.PathValue("id"))
 	if err != nil {
 		a.writeError(w, err)
 		return
@@ -305,19 +305,34 @@ func applicationSectionAllowed(ctx context.Context, tenantID string, perm authz.
 	return ok && p.Can(perm, authz.Scope{TenantID: tenantID})
 }
 
+// An application repeats records from separate domains. A reviewer of
+// privileged sessions, secrets or keys cannot read certificate decisions
+// on the strength of the general approval queue permission.
+func (a *API) applicationHistoryAccess(r *http.Request, tenantID string, perm authz.Permission) error {
+	p, ok := a.principalFor(r)
+	scope := authz.Scope{TenantID: tenantID}
+	if !ok || !p.Can(perm, scope) {
+		return errStatus(http.StatusForbidden, "reading this application history requires "+string(perm))
+	}
+	return a.checkABAC(r.Context(), r, p, perm, scope)
+}
+
 // identityApplicationView is the whole view: its core, then the newest
 // approvals and alerts, the renewal, the actions and the review plan.
-func (a *API) identityApplicationView(ctx context.Context, tenantID, id string) (identityApplicationView, error) {
+func (a *API) identityApplicationView(r *http.Request, tenantID, id string) (identityApplicationView, error) {
+	ctx := r.Context()
 	view, identity, err := a.identityApplicationCore(ctx, tenantID, id)
 	if err != nil {
 		return identityApplicationView{}, err
 	}
-	approvals, next, err := a.applicationApprovals(ctx, tenantID, view, identity, nil)
-	if err != nil {
-		return identityApplicationView{}, err
+	view.Approvals = []applicationApproval{}
+	if a.applicationHistoryAccess(r, tenantID, authz.CertsIssue) == nil {
+		view.Approvals, view.ApprovalsNextCursor, err = a.applicationApprovals(ctx, tenantID, view, identity, nil)
+		if err != nil {
+			return identityApplicationView{}, err
+		}
 	}
-	view.Approvals, view.ApprovalsNextCursor = approvals, next
-	return a.identityApplicationRest(ctx, tenantID, view, identity)
+	return a.identityApplicationRest(r, tenantID, view, identity)
 }
 
 // identityApplicationCore is what the view and its approvals page share:
@@ -468,8 +483,8 @@ const (
 // requests after cursor, each naming what changed since it was asked, and
 // the cursor that continues it (empty when none are older).
 func (a *API) applicationApprovals(ctx context.Context, tenantID string, view identityApplicationView, identity store.Identity, after *store.IdentityApprovalCursor) ([]applicationApproval, string, error) {
-	if !applicationSectionAllowed(ctx, tenantID, authz.ApprovalsReview) {
-		return []applicationApproval{}, "", nil // C0328: the approval queue's own permission
+	if !applicationSectionAllowed(ctx, tenantID, authz.CertsIssue) {
+		return []applicationApproval{}, "", nil // C0328: certificate approval records
 	}
 	requests, err := a.store.IdentityApprovalsPage(ctx, tenantID, identity.ID, after, applicationListPage+1)
 	if err != nil {
@@ -546,7 +561,8 @@ func (a *API) identityAlertsPage(ctx context.Context, tenantID, id string, befor
 
 // identityApplicationRest completes the view: the renewal, the newest
 // alerts, the actions and the review plan with its preview.
-func (a *API) identityApplicationRest(ctx context.Context, tenantID string, view identityApplicationView, identity store.Identity) (identityApplicationView, error) {
+func (a *API) identityApplicationRest(r *http.Request, tenantID string, view identityApplicationView, identity store.Identity) (identityApplicationView, error) {
+	ctx := r.Context()
 	id := identity.ID
 	if a.lifecycleAutomationPlan != nil && applicationSectionAllowed(ctx, tenantID, authz.LifecycleRead) {
 		plan, err := a.lifecycleAutomationPlan.LifecycleAutomationPlan(ctx, tenantID, time.Now().UTC())
@@ -563,7 +579,7 @@ func (a *API) identityApplicationRest(ctx context.Context, tenantID string, view
 		}
 	}
 	view.Renewal.NextAction = nextAutomatedAction(view.Identity.Status, view.Renewal)
-	if applicationSectionAllowed(ctx, tenantID, authz.NotificationsRead) {
+	if a.applicationHistoryAccess(r, tenantID, authz.NotificationsRead) == nil {
 		alerts, next, err := a.identityAlertsPage(ctx, tenantID, id, 0)
 		if err != nil {
 			return identityApplicationView{}, err
@@ -875,8 +891,8 @@ func (a *API) listIdentityApplicationApprovals(w http.ResponseWriter, r *http.Re
 		a.writeError(w, err)
 		return
 	}
-	if !applicationSectionAllowed(r.Context(), tenantID, authz.ApprovalsReview) {
-		a.writeError(w, errStatus(http.StatusForbidden, "reading an identity's approval requests needs approvals:review"))
+	if err := a.applicationHistoryAccess(r, tenantID, authz.CertsIssue); err != nil {
+		a.writeError(w, err)
 		return
 	}
 	items, next, err := a.applicationApprovals(r.Context(), tenantID, view, identity, after)
@@ -907,8 +923,8 @@ func (a *API) listIdentityApplicationAlerts(w http.ResponseWriter, r *http.Reque
 		a.writeError(w, err)
 		return
 	}
-	if !applicationSectionAllowed(r.Context(), tenantID, authz.NotificationsRead) {
-		a.writeError(w, errStatus(http.StatusForbidden, "reading an identity's alerts needs notifications:read"))
+	if err := a.applicationHistoryAccess(r, tenantID, authz.NotificationsRead); err != nil {
+		a.writeError(w, err)
 		return
 	}
 	items, next, err := a.identityAlertsPage(r.Context(), tenantID, id, before)
@@ -937,12 +953,14 @@ func identityApplicationRoutes(a *API) []route {
 			summary: "List one certificate's approval requests past the application view's newest ten, newest first, each naming what changed since it was asked",
 			handler: a.listIdentityApplicationApprovals, pathParams: []param{pathString("id", "identity ID")},
 			query:     []param{{name: "cursor", typ: "string", desc: "approvals_next_cursor from the view, or next_cursor from a page"}},
-			resSchema: "IdentityApplicationApprovalPage", successCode: "200", perm: authz.IdentitiesRead},
+			resSchema: "IdentityApplicationApprovalPage", successCode: "200", perm: authz.IdentitiesRead,
+			alsoRequires: requiredTenantPermissions(authz.CertsIssue)},
 		{method: "GET", path: "/api/v1/identities/{id}/application/alerts", opID: "listIdentityApplicationAlerts",
 			summary: "List one certificate's alerts past where the application view stopped, newest first, reading a bounded share of the tenant's notifications per call",
 			handler: a.listIdentityApplicationAlerts, pathParams: []param{pathString("id", "identity ID")},
 			query:     []param{{name: "cursor", typ: "string", desc: "alerts_next_cursor from the view, or next_cursor from a page"}},
-			resSchema: "IdentityApplicationAlertPage", successCode: "200", perm: authz.IdentitiesRead},
+			resSchema: "IdentityApplicationAlertPage", successCode: "200", perm: authz.IdentitiesRead,
+			alsoRequires: requiredTenantPermissions(authz.NotificationsRead)},
 	}
 }
 

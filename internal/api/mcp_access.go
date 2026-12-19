@@ -87,6 +87,11 @@ func (a *API) mcpVisibleTools(r *http.Request, p authz.Principal, srv *mcpserver
 			default:
 				continue
 			}
+			for _, extra := range rt.alsoRequires {
+				if extra.tenantRequired {
+					perms = append(perms, extra.Permission)
+				}
+			}
 		}
 		show := scoped || len(perms) > 0
 		for _, permission := range perms {
