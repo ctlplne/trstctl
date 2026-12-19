@@ -401,6 +401,13 @@ Creating, editing, re-attesting, deleting, assigning and resolving conflicts
 require `owners:write`. The console hides these controls from viewers and
 the API checks each request independently.
 
+In **Coverage gaps and temporary exceptions**, use **Review owner** on an
+identity with an assigned owner to open that exact directory record. Compare
+the application, environment and responder before confirming anything.
+Opening the record leaves the assignment unchanged. A temporary exception
+keeps the gap visible. The REST and MCP ownership lists return `owner_id`
+when the identity has a matching owner in the same tenant.
+
 The ownership gaps and disagreements panels show 25 records per page.
 Use **Next page** to continue and **Previous page** to go back. A reviewer
 may have resolved an item since you opened the queue. Refresh the first

@@ -22137,6 +22137,70 @@ export const messages = {
     defaultMessage: "Identity type",
     description: "Read-only inventory tool in Product help.",
   },
+  "assistant.read.certificates": {
+    defaultMessage: "Search the certificate inventory.",
+    description: "Instructions for a read-only tool in Product help.",
+  },
+  "assistant.read.certificate": {
+    defaultMessage: "Enter a certificate ID to review its details. The public chain is excluded.",
+    description: "Instructions for a read-only tool in Product help.",
+  },
+  "assistant.read.fingerprint": {
+    defaultMessage: "Find a certificate by its SHA-256 fingerprint.",
+    description: "Instructions for a read-only tool in Product help.",
+  },
+  "assistant.read.identities": {
+    defaultMessage: "Search identities by name or filter by type. Use Next page to see more results.",
+    description: "Instructions for a read-only tool in Product help.",
+  },
+  "assistant.read.identity": {
+    defaultMessage: "Enter an identity ID to review its details. Values and custom attributes stay private.",
+    description: "Instructions for a read-only tool in Product help.",
+  },
+  "assistant.read.owners": {
+    defaultMessage: "Browse the owner directory. Use Next page to see more owners. Contact details stay private.",
+    description: "Instructions for a read-only tool in Product help.",
+  },
+  "assistant.read.gaps": {
+    defaultMessage: "Find missing owners and see whose assignment needs confirmation. Use Next page to review more identities.",
+    description: "Instructions for a read-only tool in Product help.",
+  },
+  "assistant.read.conflicts": {
+    defaultMessage: "See which owner fields disagree and which changes were refused. Open the owner record to compare the values.",
+    description: "Instructions for a read-only tool in Product help.",
+  },
+  "assistant.read.exceptions": {
+    defaultMessage: "Enter an identity ID to review active and past ownership exceptions. Notes and names stay in the restricted history.",
+    description: "Instructions for a read-only tool in Product help.",
+  },
+  "assistant.read.schedule": {
+    defaultMessage: "Check the directory sync schedule, last attempt and coverage. Connection details and error text stay private.",
+    description: "Instructions for a read-only tool in Product help.",
+  },
+  "assistant.read.owner": {
+    defaultMessage: "Enter an owner ID to check the last ownership review. Your role determines which expiry details you can see.",
+    description: "Instructions for a read-only tool in Product help.",
+  },
+  "assistant.read.requests": {
+    defaultMessage: "Filter the latest 200 matching requests by status. Check the signing result separately from approval.",
+    description: "Instructions for a read-only tool in Product help.",
+  },
+  "assistant.read.request": {
+    defaultMessage: "Enter a request ID to check approval and signing for that request.",
+    description: "Instructions for a read-only tool in Product help.",
+  },
+  "assistant.read.result": {
+    defaultMessage: "Enter the identity ID and request key to check signing and delivery. Verify the certificate at the live endpoint separately.",
+    description: "Instructions for a read-only tool in Product help.",
+  },
+  "assistant.read.openOwner": {
+    defaultMessage: "Open owner record",
+    description: "Open this owner in the directory from read-only tool results.",
+  },
+  "assistant.read.openOwnerFor": {
+    defaultMessage: "Open owner record for {owner}",
+    description: "Accessible name for a link to the exact owner ID in this result.",
+  },
   "assistant.records.findTool": { defaultMessage: "Find a tool", description: "Read-only tool selection or ownership evidence in Product help." },
   "assistant.records.noTools": {
     defaultMessage: "No available tools match this search.",
@@ -22172,6 +22236,8 @@ export const messages = {
     defaultMessage: "This page is empty. Go back to review earlier records.",
     description: "A previously populated page of ownership issues is now empty.",
   },
+  "owners.readiness.reviewFor": { defaultMessage: "Review owner {owner} for {identity}", description: "Open only the named owner record for this identity." },
+  "owners.readiness.reviewOwner": { defaultMessage: "Review owner {owner}", description: "Focus the owner directory without changing the assignment." },
   "owners.readiness.pageScope": { defaultMessage: "Page {number}. Counts refer to this page.", description: "Scope of counts in the ownership queues." },
   "owners.readiness.pageUnavailable": {
     defaultMessage: "Could not load this page. Retry or return to an earlier page.",
@@ -26337,6 +26403,14 @@ export const messages = {
   "owners.design.noOwnersHelp": {
     defaultMessage: "Assign an owner to start tracking who is accountable.",
     description: "Owner directory empty-state recovery guidance.",
+  },
+  "owners.design.unavailableOwner": {
+    defaultMessage: "This owner record is unavailable",
+    description: "A direct link did not match an accessible owner.",
+  },
+  "owners.design.unavailableOwnerHelp": {
+    defaultMessage: "Refresh the original result to check the assignment or clear the search to browse your directory.",
+    description: "Recovery when the linked owner is no longer available.",
   },
   "owners.design.noOwnerMatches": {
     defaultMessage: "No owner records match these filters",

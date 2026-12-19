@@ -22,6 +22,7 @@ import (
 
 // UnownedIdentity is one row of the queue.
 type UnownedIdentity struct {
+	OwnerID    string `json:"owner_id,omitempty"`
 	IdentityID string `json:"identity_id"`
 	Name       string `json:"name"`
 	Status     string `json:"status"`
@@ -43,26 +44,20 @@ type UnownedQueue struct {
 	Guidance string         `json:"guidance"`
 }
 
-const unownedGuidance = "Counts cover this page of managed identities. Follow next_cursor until it is absent. " +
-	"For no_owner assign an owner. For owner_missing_application_model add the application and environment. " +
-	"For ownership_never_attested confirm who is responsible. For ownership_attestation_stale renew the confirmation. " +
-	"This queue covers only identities already managed here."
+const unownedGuidance = "Counts cover this page of managed identities. Review each gap and continue through the remaining pages. " +
+	"A temporary exception leaves the ownership gap open."
 
 // unownedReasonDetail turns a closed-set reason into the action that clears it.
 func unownedReasonDetail(reason string) string {
 	switch reason {
 	case store.UnownedNoOwner:
-		return "no owner record is attached; assign one, or log an exception if this identity is " +
-			"deliberately unowned"
+		return "No owner is assigned. Assign an owner and confirm who will respond."
 	case store.UnownedIncompleteOwner:
-		return "the owner names a person but no application or environment, so this identity " +
-			"cannot be placed in a blast radius during an incident"
+		return "The owner record is incomplete. Check the application and environment, add any missing details and confirm the assignment."
 	case store.UnownedUnattested:
-		return "nobody has confirmed this ownership is still correct; an owner recorded once and " +
-			"never re-checked is the one most likely to have moved on"
+		return "Nobody has confirmed this assignment. Check who is responsible for the application and confirm the owner."
 	case store.UnownedStale:
-		return "the last ownership confirmation is older than the configured cadence; re-attest " +
-			"the application and environment before another steady-state deployment"
+		return "The last confirmation has expired. Check the owner, application and environment again before the next deployment."
 	default:
 		return ""
 	}
@@ -113,7 +108,7 @@ func (a *API) listUnownedIdentities(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, row := range rows {
 		out.Items = append(out.Items, UnownedIdentity{
-			IdentityID: row.IdentityID, Name: row.Name, Status: row.Status,
+			IdentityID: row.IdentityID, OwnerID: row.OwnerID, Name: row.Name, Status: row.Status,
 			Reason: row.Reason, Detail: unownedReasonDetail(row.Reason),
 		})
 		out.Counts[row.Reason]++

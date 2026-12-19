@@ -284,9 +284,14 @@ readiness if you have `owners:write` and `notifications:read`. Eligibility
 appears only when the contact check ran. Eligibility alone cannot confirm
 message delivery.
 
-In **Product help → Use read-only tools**, search by tool name or description.
-Only the signed-in account's tools appear. With `owners:read` you can check why
-an identity needs attention and whether an import tried to change its owner.
+In **Product help → Use read-only tools**, search by task, tool name or description.
+Only the signed-in account's tools appear. With `owners:read`, search for
+**needs confirmation** and choose **Invoke**. Check why each identity needs
+attention. **Next page** shows more results. For an assigned owner, choose
+**Open owner record** to review that exact directory entry. Opening it leaves the
+assignment and its confirmation unchanged. A missing owner has no link. If the
+linked entry is unavailable, refresh the original result to check who owns the
+identity now. The directory keeps unrelated names out of that lookup.
 
 - `rest_list_unowned_identities` returns the identity, its status and the
   `ownership_gap` reason. A missing owner, missing application or environment,
@@ -302,7 +307,7 @@ an identity needs attention and whether an import tried to change its owner.
   An incomplete run can still have read records. Connection details, the
   upstream cursor, filters and raw error text are withheld.
 
-The three lists accept `query.limit` from 1 to 500 and default to 20. Pass
+For MCP clients, the three lists accept `query.limit` from 1 to 500 and default to 20. Pass
 `next_cursor` back as `query.cursor` for the same tenant, tool and identity.
 Counts apply to the current page. Refresh the first page to see newer changes.
 

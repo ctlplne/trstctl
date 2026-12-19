@@ -440,6 +440,59 @@ describe("assistant console workflow", () => {
     expect(screen.queryByLabelText("Subject")).not.toBeInTheDocument();
   });
 
+  it("explains the owner queue using visible controls and finds it by both task and server description", async () => {
+    apiMock.mcpTools.mockResolvedValue({
+      read_only: true,
+      tools: ["rest_list_unowned_identities", "rest_list_ownership_conflicts", "extension.example"],
+      descriptions: {
+        rest_list_unowned_identities: "Incident response. Page with query.limit and query.cursor.",
+        "extension.example": "Investigate a custom record.",
+      },
+    });
+    const user = userEvent.setup();
+    renderAssistant();
+    await openProductHelp(user);
+    await user.click(screen.getByRole("button", { name: "Use read-only tools" }));
+    const search = await screen.findByLabelText("Find a tool");
+    await user.type(search, "needs confirmation");
+    expect(screen.getByLabelText("Tool")).toHaveValue("rest_list_unowned_identities");
+    expect(screen.getByText(/Use Next page to review more identities/)).toBeInTheDocument();
+    expect(screen.queryByText(/query\.cursor/)).not.toBeInTheDocument();
+    await user.clear(search);
+    await user.type(search, "incident response");
+    expect(screen.getByLabelText("Tool")).toHaveValue("rest_list_unowned_identities");
+    await user.clear(search);
+    await user.type(search, "custom record");
+    expect(screen.getByText("Investigate a custom record.")).toBeInTheDocument();
+    expect(apiMock.callMCPTool).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])("only offers the exact owner route with directory access (%s)", async (allowed) => {
+    const tool = "rest_list_unowned_identities";
+    const owner = "Orders + Billing&kind=other";
+    const permissions = ["graph:read", "access:read", ...(allowed ? ["owners:read"] : [])];
+    apiMock.me.mockResolvedValue({ permissions, subject: "reader", tenant_id: "t1" });
+    apiMock.mcpTools.mockResolvedValue({ read_only: true, tools: [tool] });
+    apiMock.callMCPTool.mockResolvedValue({
+      tool,
+      text: "Two identities",
+      findings: [
+        { finding_id: "identity:a", kind: "identity", summary: "Assigned", attributes: { owner_id: owner } },
+        { finding_id: "identity:b", kind: "identity", summary: "Missing", attributes: { ownership_gap: "no_owner" } },
+      ],
+    });
+    const user = userEvent.setup();
+    renderAssistant();
+    await openProductHelp(user);
+    await user.click(screen.getByRole("button", { name: "Use read-only tools" }));
+    await user.click(await screen.findByRole("button", { name: "Invoke" }));
+    expect(await screen.findByText(owner)).toBeInTheDocument();
+    const links = screen.queryAllByRole("link", { name: /^Open owner record/ });
+    expect(links).toHaveLength(allowed ? 1 : 0);
+    if (allowed) expect(links[0]).toHaveAttribute("href", "/owners?owner=" + encodeURIComponent(owner));
+    expect(apiMock.callMCPTool).toHaveBeenCalledTimes(1);
+  });
+
   it("filters the current tool list and keeps the owner review evidence scoped to the selected read", async () => {
     const tools = [
       "rest_list_unowned_identities",

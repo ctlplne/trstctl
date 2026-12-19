@@ -34,9 +34,9 @@ vi.mock("@/lib/api", async (original) => {
   return { ...actual, api: apiMock };
 });
 
-function renderOwners(timeZone?: string) {
+function renderOwners(timeZone?: string, initialEntry = "/owners") {
   const routes = (
-    <MemoryRouter initialEntries={["/owners"]}>
+    <MemoryRouter initialEntries={[initialEntry]}>
       <AppRoutes />
     </MemoryRouter>
   );
@@ -100,6 +100,73 @@ describe("route 029 decision-first ownership design", () => {
       items: [{ identity_id: "unowned", name: "unowned deployer token", reason: "no_owner", detail: "No owner is assigned." }],
       guidance: "Assign a durable owner.",
     });
+  });
+
+  it.each([
+    ["operator", ["*"]],
+    ["viewer", ["owners:read"]],
+  ] as const)("opens the exact owner behind an unconfirmed identity with the %s role without changing it", async (_role, permissions) => {
+    apiMock.me.mockResolvedValue({ permissions, subject: "reviewer", tenant_id: "tenant-29" });
+    const ownerID = "40000000-0000-4000-8000-000000000001";
+    const otherID = "40000000-0000-4000-8000-000000000002";
+    const owner = {
+      id: ownerID,
+      tenant_id: "tenant-29",
+      name: "Orders",
+      kind: "team",
+      application_id: "Orders checkout",
+      environment: "production",
+      ownership_complete: true,
+    };
+    apiMock.owners.mockResolvedValue([owner, { ...owner, id: otherID, name: ownerID, application_id: "Wrong record" }]);
+    apiMock.unownedIdentities.mockResolvedValue({
+      items: [
+        { identity_id: "a", name: "Checkout", reason: "ownership_never_attested", owner_id: ownerID, detail: "Review and confirm the owner." },
+        { identity_id: "b", name: "Unknown", reason: "no_owner", detail: "Assign a person." },
+        { identity_id: "c", name: "Former service", reason: "ownership_attestation_stale", owner_id: "unavailable", detail: "Review again." },
+      ],
+      counts: { ownership_never_attested: 1, no_owner: 1, ownership_attestation_stale: 1 },
+      guidance: "Counts cover this page of managed identities.",
+    });
+    const user = userEvent.setup();
+    renderOwners();
+    await user.click(await screen.findByText("Coverage gaps and temporary exceptions", { exact: true }));
+    const gaps = within(await screen.findByRole("region", { name: "Ownership gaps" }));
+    const review = gaps.getByRole("button", { name: "Review owner Orders for Checkout" });
+    expect(gaps.getAllByRole("button", { name: /^Review owner / })).toHaveLength(1);
+    await user.click(review);
+    const search = await screen.findByRole("searchbox", { name: "Search owners" });
+    expect(search).toHaveValue(ownerID);
+    await waitFor(() => expect(search).toHaveFocus());
+    const directory = screen.getByRole("table", { name: "Credential owners" });
+    expect(directory).toHaveTextContent("Orders checkout");
+    expect(directory).not.toHaveTextContent("Wrong record");
+    expect(apiMock.attestOwner).not.toHaveBeenCalled();
+    expect(apiMock.updateOwner).not.toHaveBeenCalled();
+    if (_role === "viewer") expect(within(directory).queryByRole("button", { name: /^Edit$|^Attest$/ })).toBeNull();
+    else expect(within(directory).getByRole("button", { name: "Attest" })).toBeInTheDocument();
+  });
+
+  it("opens the assigned owner from Product help immediately for a reader and keeps the record read-only", async () => {
+    apiMock.me.mockResolvedValue({ permissions: ["owners:read"], subject: "reader", tenant_id: "tenant-29" });
+    apiMock.owners.mockResolvedValue([
+      { id: "owner-a", tenant_id: "tenant-29", name: "Orders", kind: "team", application_id: "Checkout" },
+      { id: "owner-b", tenant_id: "tenant-29", name: "owner-a", kind: "team", application_id: "Another team" },
+    ]);
+    renderOwners(undefined, "/owners?owner=owner-a");
+    const table = within(await screen.findByRole("table", { name: "Credential owners" }));
+    expect(table.getByText("Checkout")).toBeVisible();
+    expect(table.queryByText("Another team")).toBeNull();
+    expect(table.queryByRole("button", { name: /Edit|Attest|Delete/ })).toBeNull();
+    expect(apiMock.attestOwner).not.toHaveBeenCalled();
+  });
+
+  it("does not substitute a similar owner name when the linked record no longer exists", async () => {
+    apiMock.owners.mockResolvedValue([{ id: "other", tenant_id: "tenant-29", name: "deleted-owner", kind: "team", application_id: "Unrelated" }]);
+    renderOwners(undefined, "/owners?owner=deleted-owner");
+    expect(await screen.findByText("This owner record is unavailable")).toBeVisible();
+    expect(screen.queryByRole("table", { name: "Credential owners" })).toBeNull();
+    expect(apiMock.attestOwner).not.toHaveBeenCalled();
   });
 
   it("keeps later ownership gaps and conflicts reachable, including a queue emptied by another operator", async () => {

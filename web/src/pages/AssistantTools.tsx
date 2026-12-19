@@ -1,5 +1,8 @@
 import { useRef, useState } from "react";
 import { Wrench } from "lucide-react";
+import { Link } from "react-router-dom";
+import { useAuth } from "@/auth/AuthProvider";
+import { hasPermission } from "@/lib/access";
 import { api, ApiError } from "@/lib/api";
 import { apiProblemMessage } from "@/lib/apiProblem";
 import { Button } from "@/components/ui/button";
@@ -24,22 +27,22 @@ type Mode =
   | "request"
   | "result"
   | "subject";
-const modes = new Map<string, Mode>([
-  ["rest_list_certificates", "certificates"],
-  ["rest_get_certificate", "certificate"],
-  ["rest_get_certificate_by_fingerprint", "fingerprint"],
-  ["query_credentials", "identities"],
-  ["rest_list_identities", "identities"],
-  ["rest_get_identity", "identity"],
-  ["rest_list_owners", "owners"],
-  ["rest_list_unowned_identities", "owners"],
-  ["rest_list_ownership_conflicts", "owners"],
-  ["rest_list_ownership_exceptions", "exceptions"],
-  ["rest_get_cmdb_reconcile_schedule", "schedule"],
-  ["rest_get_owner", "owner"],
-  ["rest_list_issuance_requests", "requests"],
-  ["rest_get_issuance_request", "request"],
-  ["rest_get_identity_issuance_result", "result"],
+const tools = new Map<string, { mode: Mode; help: MessageKey }>([
+  ["rest_list_certificates", { mode: "certificates", help: "assistant.read.certificates" }],
+  ["rest_get_certificate", { mode: "certificate", help: "assistant.read.certificate" }],
+  ["rest_get_certificate_by_fingerprint", { mode: "fingerprint", help: "assistant.read.fingerprint" }],
+  ["query_credentials", { mode: "identities", help: "assistant.read.identities" }],
+  ["rest_list_identities", { mode: "identities", help: "assistant.read.identities" }],
+  ["rest_get_identity", { mode: "identity", help: "assistant.read.identity" }],
+  ["rest_list_owners", { mode: "owners", help: "assistant.read.owners" }],
+  ["rest_list_unowned_identities", { mode: "owners", help: "assistant.read.gaps" }],
+  ["rest_list_ownership_conflicts", { mode: "owners", help: "assistant.read.conflicts" }],
+  ["rest_list_ownership_exceptions", { mode: "exceptions", help: "assistant.read.exceptions" }],
+  ["rest_get_cmdb_reconcile_schedule", { mode: "schedule", help: "assistant.read.schedule" }],
+  ["rest_get_owner", { mode: "owner", help: "assistant.read.owner" }],
+  ["rest_list_issuance_requests", { mode: "requests", help: "assistant.read.requests" }],
+  ["rest_get_issuance_request", { mode: "request", help: "assistant.read.request" }],
+  ["rest_get_identity_issuance_result", { mode: "result", help: "assistant.read.result" }],
 ]);
 const statuses = { requested: "awaiting", approved: "approved", denied: "denied", expired: "expired", cancelled: "cancelled", issued: "done" } as const;
 const kinds = {
@@ -127,6 +130,7 @@ const syncStates = new Map<string, MessageKey>([
 
 function Evidence({ finding, answer }: { finding: MCPFinding; answer: string }) {
   const { t } = useTranslation();
+  const { user } = useAuth();
   const attrs = finding.attributes ?? {};
   return (
     <li className="min-w-0 rounded-control border border-border p-3">
@@ -139,10 +143,19 @@ function Evidence({ finding, answer }: { finding: MCPFinding; answer: string }) 
           const display =
             key === "kind" && finding.kind === "owner" ? "ownerKind" : key === "status" && finding.kind === "issuance_request" ? "decision" : label;
           return (
-            <div key={key} className={key === "fingerprint" ? "col-span-full min-w-0" : "min-w-0"}>
+            <div key={key} className={key === "fingerprint" || key === "owner_id" ? "col-span-full min-w-0" : "min-w-0"}>
               <dt className="text-caption text-muted-foreground">{t(`assistant.records.${display}`)}</dt>
               <dd className="break-all text-body">
                 {meaning ? t(meaning) : value === "true" ? t("assistant.records.positive") : value === "false" ? t("assistant.records.negative") : value}
+                {key === "owner_id" && hasPermission(user, "owners:read") && (
+                  <Link
+                    className="block w-fit break-words text-primary underline"
+                    to={`/owners?owner=${encodeURIComponent(value)}`}
+                    aria-label={t("assistant.read.openOwnerFor", { owner: value })}
+                  >
+                    {t("assistant.read.openOwner")}
+                  </Link>
+                )}
               </dd>
             </div>
           );
@@ -185,14 +198,18 @@ export function AssistantTools({ catalog, runnable, recheck }: { catalog: MCPToo
   const [selected, setSelected] = useState(catalog.tools[0] ?? "");
   const [search, setSearch] = useState("");
   const words = search.trim().toLowerCase().split(/\s+/);
+  const instructions = (name: string) => {
+    const tool = tools.get(name);
+    return tool ? t(tool.help) : catalog.descriptions?.[name];
+  };
   const available = catalog.tools.filter((name) => {
-    const info = (name + " " + (catalog.descriptions?.[name] ?? "")).toLowerCase();
+    const info = [name, catalog.descriptions?.[name], instructions(name)].join(" ").toLowerCase();
     return words.every((word) => info.includes(word));
   });
   const tool = available.includes(selected) ? selected : (available[0] ?? "");
-  const primary = available.filter((item) => modes.has(item));
-  const other = available.filter((item) => !modes.has(item));
-  const description = catalog.descriptions?.[tool];
+  const primary = available.filter((item) => tools.has(item));
+  const other = available.filter((item) => !tools.has(item));
+  const description = instructions(tool);
   if (!catalog.read_only || !catalog.tools.length) return null;
   return (
     <div className="min-w-0 space-y-4">
@@ -236,7 +253,7 @@ export function AssistantTools({ catalog, runnable, recheck }: { catalog: MCPToo
 
 function ToolRead({ tool, runnable, recheck }: { tool: string; runnable: boolean; recheck: () => Promise<void> }) {
   const { t } = useTranslation();
-  const mode = modes.get(tool) ?? "subject";
+  const mode = tools.get(tool)?.mode ?? "subject";
   const [subject, setSubject] = useState("");
   const [filter, setFilter] = useState("");
   const [requestKey, setRequestKey] = useState("");

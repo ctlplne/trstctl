@@ -130,6 +130,9 @@ func TestServedMCPOwnershipQueues(t *testing.T) {
 					a := f.Attributes
 					switch f.Kind {
 					case "identity":
+						if row["owner_id"] != owner.ID || a["owner_id"] != owner.ID {
+							t.Fatal("ownership review cannot identify the responsible directory entry")
+						}
 						if a["ownership_gap"] != row["reason"] || a["name"] != row["name"] {
 							t.Fatal("missing gap or identity")
 						}

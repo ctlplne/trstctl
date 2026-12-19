@@ -438,6 +438,7 @@ func nullableJSON(v json.RawMessage) any {
 
 // UnownedIdentity is a managed identity with no usable ownership (epic I1).
 type UnownedIdentity struct {
+	OwnerID    string // Only an owner resolved by the tenant-scoped join.
 	CreatedAt  time.Time
 	IdentityID string
 	Name       string
@@ -505,7 +506,7 @@ func (s *Store) ListUnownedPage(ctx context.Context, tenantID string, now time.T
 			// LEFT JOIN, so an identity whose owner row is missing entirely
 			// still appears. An INNER JOIN would silently drop exactly the worst
 			// case — an identity pointing at an owner that no longer exists.
-			`SELECT i.id::text, i.name, i.status, i.created_at,
+			`SELECT i.id::text, i.name, i.status, i.created_at, coalesce(o.id::text, ''),
 			        CASE
 			          WHEN o.id IS NULL THEN $2
 			          WHEN coalesce(o.application_id, '') = '' OR coalesce(o.environment, '') = '' THEN $3
@@ -535,7 +536,7 @@ func (s *Store) ListUnownedPage(ctx context.Context, tenantID string, now time.T
 		defer rows.Close()
 		for rows.Next() {
 			var u UnownedIdentity
-			if err := rows.Scan(&u.IdentityID, &u.Name, &u.Status, &u.CreatedAt, &u.Reason); err != nil {
+			if err := rows.Scan(&u.IdentityID, &u.Name, &u.Status, &u.CreatedAt, &u.OwnerID, &u.Reason); err != nil {
 				return err
 			}
 			out = append(out, u)

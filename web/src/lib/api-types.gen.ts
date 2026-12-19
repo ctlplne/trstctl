@@ -13979,6 +13979,7 @@ export interface UnownedIdentity {
   detail?: string;
   identity_id: string;
   name: string;
+  owner_id?: string;
   reason: "no_owner" | "owner_missing_application_model" | "ownership_never_attested" | "ownership_attestation_stale";
   status?: string;
 }

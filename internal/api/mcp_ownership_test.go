@@ -11,6 +11,27 @@ import (
 	"trstctl.com/trstctl/internal/store"
 )
 
+func TestOwnershipGapGuidanceNamesTheOperatorAction(t *testing.T) {
+	for _, term := range []string{"next_cursor", store.UnownedNoOwner, store.UnownedIncompleteOwner, store.UnownedUnattested, store.UnownedStale} {
+		if strings.Contains(unownedGuidance, term) {
+			t.Errorf("operator guidance contains API field %q", term)
+		}
+	}
+	if !strings.Contains(unownedGuidance, "this page") {
+		t.Error("guidance lost the scope of the counts")
+	}
+	for reason, action := range map[string]string{
+		store.UnownedNoOwner:         "Assign",
+		store.UnownedIncompleteOwner: "application and environment",
+		store.UnownedUnattested:      "confirm",
+		store.UnownedStale:           "expired",
+	} {
+		if detail := unownedReasonDetail(reason); !strings.Contains(detail, action) {
+			t.Errorf("missing action for %s: %q", reason, detail)
+		}
+	}
+}
+
 func TestMCPOwnershipQueueFields(t *testing.T) {
 	for _, reason := range []string{store.UnownedNoOwner, store.UnownedIncompleteOwner, store.UnownedUnattested, store.UnownedStale} {
 		row, _ := json.Marshal(UnownedIdentity{IdentityID: "alpha", Status: "issued", Name: "private@example.test", Reason: reason, Detail: "private-detail"})

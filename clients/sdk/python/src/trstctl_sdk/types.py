@@ -19479,6 +19479,7 @@ UnownedIdentity = TypedDict(
         'detail': str,
         'identity_id': str,
         'name': str,
+        'owner_id': str,
         'reason': str,
         'status': str,
     },

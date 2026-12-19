@@ -20,6 +20,9 @@ func mcpOwnershipGap(raw json.RawMessage) (mcpserver.Finding, error) {
 		return mcpserver.Finding{}, errors.New("invalid ownership gap")
 	}
 	attrs := map[string]string{"ownership_gap": row.Reason, "status": row.Status}
+	if row.OwnerID != "" {
+		attrs["owner_id"] = row.OwnerID
+	}
 	if !strings.Contains(row.Name, "@") {
 		attrs["name"] = row.Name
 	}

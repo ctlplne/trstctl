@@ -68780,6 +68780,10 @@
           "name": {
             "type": "string"
           },
+          "owner_id": {
+            "description": "ID of the owner record to review. Omitted if the identity has no matching owner in this tenant.",
+            "type": "string"
+          },
           "reason": {
             "enum": [
               "no_owner",

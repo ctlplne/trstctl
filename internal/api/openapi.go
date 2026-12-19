@@ -6400,6 +6400,7 @@ func componentSchemas() map[string]*Schema {
 	}, "target", "reachers", "by_kind", "paths", "access", "coverage")
 	// I1: managed identities whose ownership cannot answer an incident question.
 	unownedIdentity := object(map[string]*Schema{
+		"owner_id":    {Type: "string", Description: "ID of the owner record to review. Omitted if the identity has no matching owner in this tenant."},
 		"identity_id": str(), "name": str(), "status": str(),
 		"reason": {Type: "string", Enum: []string{
 			"no_owner", "owner_missing_application_model", "ownership_never_attested", "ownership_attestation_stale",
