@@ -8737,7 +8737,8 @@ export const messages = {
     description: "Plain task name for a dynamic secret lease.",
   },
   "secrets.tasks.dynamic.description": {
-    defaultMessage: "Ask a configured provider for a credential that expires and can be renewed or revoked.",
+    defaultMessage:
+      "Request a temporary credential, renew it or revoke it. Open My lease requests here to check an earlier request, including one that timed out.",
     description: "Outcome summary for dynamic secret leases.",
   },
   "secrets.tasks.dynamic.action": {
@@ -11586,7 +11587,7 @@ export const messages = {
   },
   "secrets.source.rotation.includeHelp": {
     defaultMessage:
-      "Use this only if this source should also issue long-lived logins. It enables rotation for the allowed roles. The lease time limit does not expire those logins. Checking this box changes only the example.",
+      "Use this only if this source should also issue long-lived logins. It enables rotation for the allowed roles. The lease time limit does not expire those logins. Checking this box updates the setup command and example. It leaves the running source unchanged.",
     description: "Stored credential rotation guidance for a PostgreSQL source.",
   },
   "secrets.source.rotation.heading": {
@@ -11636,7 +11637,7 @@ export const messages = {
   },
   "secrets.source.activationHelp": {
     defaultMessage:
-      "The host administrator can enable the secret store for this installation. Merge the setting below into the service configuration and preserve all existing settings. For a new installation, save it in a private JSON file. This page makes no changes.",
+      "The host administrator can enable the secret store for this installation. Enter a source ID below for guided setup. To enable only the store, merge this setting into the service configuration. This page makes no changes.",
     description: "Prepare an installation for dynamic sources without sending a catalog request.",
   },
   "secrets.source.activationDatabase": {
@@ -11645,7 +11646,7 @@ export const messages = {
   },
   "secrets.source.activationScope": {
     defaultMessage:
-      "Choose a source type and enter a new ID to add a reader for tenant {tenant}. The example includes the store setting above. Check the host configuration for duplicate IDs before merging it. Other source types are available after restart.",
+      "Choose a source type and enter a new ID to add a reader for tenant {tenant}. The setup command and example both include the store setting above. Other source types are available after restart.",
     description: "This template is local and cannot confirm a running source.",
   },
   "secrets.source.pgName": { defaultMessage: "PostgreSQL", description: "Local database example for initial setup." },
@@ -11731,18 +11732,31 @@ export const messages = {
     defaultMessage: "Source settings and requirements",
     description: "Guide to configuring a tenant credential source and checking the running provider.",
   },
+  "secrets.source.guided": {
+    defaultMessage: "Guided setup on the server",
+    description: "Copy a local command to prepare a private proposal for a reader.",
+  },
+  "secrets.source.guidedHelp": {
+    defaultMessage:
+      "Run this command as the service account with its current settings. Enter paths to credential files. Never paste credentials. The guide keeps existing sources and saves a separate file for review. Check that file in step 2 before restarting.",
+    description: "How to prepare a candidate without copying the host configuration into the browser.",
+  },
+  "secrets.source.manual": {
+    defaultMessage: "Prefer to edit the configuration yourself? Use this example.",
+    description: "Offer the manual alternative to guided setup.",
+  },
   "secrets.source.validate": {
     defaultMessage: "2. Validate and restart",
     description: "Guide to configuring a tenant credential source and checking the running provider.",
   },
   "secrets.source.combine": {
     defaultMessage:
-      "Keep one secret_integrations section with one dynamic_providers array. Append just the new source object inside the existing array. On the server, fill in all settings marked REPLACE before checking the file.",
+      "For manual setup, keep one secret_integrations section with one dynamic_providers array. Append just the new source object and fill in all settings marked REPLACE on the server. Guided setup handles this for you.",
     description: "Keep the original providers when merging the new configuration.",
   },
   "secrets.source.apply": {
     defaultMessage:
-      "Replace the example path with the service configuration file. Run this command as the service account with the same mounts and environment. It checks settings and credential file metadata offline. It cannot verify provider access.",
+      "Replace the example path with the service configuration file you plan to use. For guided setup, check the new proposal before switching over. Run this command as the service account with the same mounts and environment. It checks settings and credential file metadata offline. It cannot verify provider access.",
     description: "Guide to configuring a tenant credential source and checking the running provider.",
   },
   "secrets.source.restart": {
@@ -11932,6 +11946,29 @@ export const messages = {
   },
   "secrets.dynamic.previewBlocked": { defaultMessage: "The server did not mark this plan ready.", description: "Blocked dynamic preview fallback." },
   "secrets.dynamic.previewFailed": { defaultMessage: "Could not review this credential plan", description: "Dynamic preview request error title." },
+  "secrets.dynamic.savedTitle": {
+    defaultMessage: "Request saved. Check for a late credential.",
+    description: "Server saved the operation but did not return a credential yet.",
+  },
+  "secrets.dynamic.submitting": { defaultMessage: "Request in progress", description: "A credential has been requested." },
+  "secrets.dynamic.unknownTitle": { defaultMessage: "Credential result unknown", description: "An interrupted response without a confirmation." },
+  "secrets.dynamic.awaiting": { defaultMessage: "Awaiting confirmation", description: "Do not assume the provider completed this operation." },
+  "secrets.dynamic.stopped": { defaultMessage: "Action required", description: "Operator must resolve a refused request before continuing." },
+  "secrets.dynamic.refused": { defaultMessage: "Request refused", description: "The provider request was refused." },
+  "secrets.dynamic.waitHelp": {
+    defaultMessage: "Keep this tab open while the provider responds. The request can finish even if the connection drops.",
+    description: "Wait for issue or retry.",
+  },
+  "secrets.dynamic.refusedHelp": {
+    defaultMessage: "Review the reason below. Return to the previous step to review your settings and permissions.",
+    description: "Next action after a known refusal.",
+  },
+  "secrets.dynamic.retryHelp": {
+    defaultMessage:
+      "Retry the exact request in this tab to get its result. To check access or revoke a late grant, open My lease requests. Starting a new request could create another login.",
+    description: "Recover safely from an interrupted issue.",
+  },
+  "secrets.dynamic.requestNumber": { defaultMessage: "Request ID {id}", description: "Identifier to look up in personal lease history." },
   "secrets.dynamic.readyTitle": { defaultMessage: "Ready to create one credential", description: "Ready dynamic lease preview heading." },
   "secrets.dynamic.ready": { defaultMessage: "Ready", description: "Ready dynamic lease preview badge." },
   "secrets.dynamic.noPreviewEffects": {

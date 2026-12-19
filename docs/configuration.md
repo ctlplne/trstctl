@@ -15,7 +15,10 @@ Use one JSON member per setting. On startup and during `--check-config`, a
 repeated setting stops configuration loading. The error gives the location
 and byte offset. Capitalization or a JSON escape can still name the same
 setting. Operator-defined map keys such as role names keep their case.
-When adding another source, append its object to the existing
+Use [guided source setup](features/secrets.md#dynamic-secrets-f65-and-pki-as-a-secrets-engine-f67)
+to prepare a private configuration. Run `trstctl prepare-source --help` for
+command options. The program leaves the current file and service unchanged.
+For a manual edit, append the new source to the existing
 `secret_integrations.dynamic_providers` array. Keep every earlier entry.
 
 Before upgrading, check the existing file with the new binary as the

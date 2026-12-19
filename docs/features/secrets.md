@@ -575,6 +575,52 @@ requirements for that provider on the running server. The guide reads only
 providers visible to your account. If a source is missing, check your tenant
 and environment access with the administrator before adding a second entry.
 
+**Guided setup on the server**
+
+Use **Add source** to prepare a PostgreSQL, MySQL, MongoDB, Redis or Kubernetes
+reader. Copy the command from the console for your tenant and source. Run it
+on the control plane host as the service account with the same environment
+and file mounts. Container operators should use the paths inside the service
+container and keep the proposed file on persistent storage.
+
+For example, a PostgreSQL reader on an installation with an active store uses
+
+```bash
+trstctl prepare-source --tenant 93000000-0000-4000-8000-000000000001 --type postgresql --id reports
+```
+
+1. Confirm that the tenant and source in the command match the intended
+   installation. If the store is off, the console includes `--enable-api`.
+   This enables the store across the installation. A service environment
+   override still takes precedence. For PostgreSQL, MySQL and MongoDB, only
+   include `--allow-static-rotation` when authorized to issue long-lived
+   credentials. The default grants only a temporary reader.
+2. Use the current `TRSTCTL_CONFIG_FILE`. If unset, enter the absolute path
+   when prompted. Type `new` only if the service currently runs without a
+   configuration file. The guide requires a private service-owned file up to
+   16 MiB and a protected directory. For a read-only deployment managed by
+   another system, use its private staging copy and deployment procedure.
+3. Enter the intended project/environment for restricted access. Leaving it
+   blank uses tenant scope. Follow the provider prompts. Enter absolute file
+   paths for credentials. Keep passwords, tokens and connection strings out
+   of the terminal, clipboard and browser. For PostgreSQL, enter the database
+   and schema, the issuer connection file and the private CA file if needed.
+   The grant applies to every table in the selected schema.
+4. Review the scope and the number of sources. Choose an unused private
+   output path and type `save`. This creates a **complete proposed service
+   configuration**, including the original settings, without overwriting the
+   input or restarting the service. If the input changes during review,
+   the command stops before saving. Treat the proposal as sensitive. Cancel before
+   saving to leave the host untouched.
+5. Check the proposed file as shown below. If another person has changed the
+   service configuration in the meantime, prepare the proposal again from
+   the new version. Deploy the checked proposal through your normal service
+   configuration process. Keep the previous version for rollback. Restart
+   on the same storage and confirm that both the new and previous sources
+   still work. File checks alone cannot confirm live access.
+
+**Manual setup**
+
 If **Secret store is off** appears, **Add source** shows a configuration
 example without querying the disabled service. Enabling `secrets.enable_api`
 is an installation-wide host change. Merge the setting into the existing
@@ -586,11 +632,15 @@ Check for duplicate IDs before merging. For other types, validate and restart
 as described below, then return to **Add source**. A missing route or
 insufficient permission needs separate investigation.
 
-On the server, fill in all settings marked `REPLACE`. Append each new source
+For a manual edit, fill in all settings marked `REPLACE`. Append each new source
 object to the same `secret_integrations.dynamic_providers` array. Repeating
 a setting can hide one source behind another. Both startup and
 `--check-config` now reject repeated settings. Keep the working file for
-rollback. Check the proposed file as the service account before restarting.
+rollback.
+
+**Check either setup before restart**
+
+Replace the path below with the proposed file. Run as the service account.
 
 ```bash
 TRSTCTL_CONFIG_FILE=/etc/trstctl/config.json trstctl --check-config
@@ -1047,6 +1097,13 @@ SCRAM-SHA-256 verifier for both create and rotate; a target configured with
 bytea encoding. Workload PostgreSQL clients must support SCRAM-SHA-256.
 
 If the page closes or a request times out, the database may still grant access.
+If your tab is still open and you want the credential, choose **Retry the exact
+request**. The console repeats the same operation with the original request
+key. Starting a different request can create a second login. If the response
+contains a saved request ID, use it to identify the original grant. A review
+marked ready before submission cannot establish that the provider issued it.
+
+After reopening **Automatic secret sources**, choose **Open temporary credential**.
 Open **My lease requests** under Temporary backend credentials or Dynamic secret
 leases. Find the provider, role and request time, then load the lease. A pending
 request can still finish. If you no longer need the access, revoke it once active

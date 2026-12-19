@@ -76,6 +76,9 @@ func main() {
 // error before the control plane boots, so a bad deployment fails fast rather
 // than starting half-configured.
 func run(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
+	if len(args) > 0 && args[0] == "prepare-source" {
+		return prepareSource(args[1:], getenv, os.Stdin, stdout)
+	}
 	if len(args) > 0 && args[0] == "standalone" {
 		return runStandalone(ctx, args[1:], stdout, stderr)
 	}
@@ -230,7 +233,7 @@ func parseRootFlags(args []string, stderr io.Writer) (rootFlags, bool, error) {
 			"Enables the agent channel and a conservative claimable-job set, and reports every "+
 			"setting it changes. Refuses to start rather than serving a control plane with no agent.")
 	fs.BoolVar(&flags.showVersion, "version", false, "print version information and exit")
-	fs.BoolVar(&flags.checkConfig, "check-config", false, "resolve and print the effective configuration, then exit")
+	fs.BoolVar(&flags.checkConfig, "check-config", false, "resolve and print the effective configuration, then exit. See trstctl prepare-source --help to add a secret source offline")
 	fs.BoolVar(&flags.healthCheck, "health-check", false, "probe the local control plane's /healthz and exit 0/1 (container health check)")
 	fs.BoolVar(&flags.readyCheck, "ready-check", false, "probe the local control plane's /readyz and exit 0/1 (Kubernetes readiness check)")
 	fs.StringVar(&flags.backupPath, "backup", "", "back up the event log using external NATS + PostgreSQL history coordination to FILE, then exit")

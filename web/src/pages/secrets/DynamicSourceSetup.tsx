@@ -8,6 +8,7 @@ import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useTranslation } from "@/i18n/I18nProvider";
 import type { DynamicSecretProviderCatalog } from "@/lib/api";
+import { Snippet } from "./SecretsPageParts";
 
 type SetupProps = {
   catalog: DynamicSecretProviderCatalog;
@@ -127,6 +128,22 @@ function SourceExample({ kind, tenantID, id, activate = false }: { kind: Example
     kubernetes: t("secrets.source.kubernetesExample"),
   }[kind];
   const example = sourceExample(kind, tenantID, id, allowRotation, activate);
+  // A pasted command must contain only inert names. Never put an endpoint,
+  // private path or credential on the clipboard.
+  const command =
+    validSourceID(tenantID) && validSourceID(id)
+      ? [
+          "trstctl prepare-source",
+          "--tenant",
+          tenantID,
+          "--type",
+          kind,
+          "--id",
+          id,
+          ...(activate ? ["--enable-api"] : []),
+          ...(supportsStoredRotation(kind) && allowRotation ? ["--allow-static-rotation"] : []),
+        ].join(" ")
+      : "";
   return (
     <>
       {kind === "mysql" && (
@@ -156,6 +173,13 @@ function SourceExample({ kind, tenantID, id, activate = false }: { kind: Example
             {t("secrets.source.rotation.includeHelp")}
           </p>
         </>
+      )}
+      {command && (
+        <div className="min-w-0 space-y-2">
+          <Snippet key={command} title={t("secrets.source.guided")} text={command} />
+          <p>{t("secrets.source.guidedHelp")}</p>
+          <p className="font-medium">{t("secrets.source.manual")}</p>
+        </div>
       )}
       <Field label={label}>
         {(control) => (

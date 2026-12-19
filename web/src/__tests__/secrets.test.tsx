@@ -1364,6 +1364,7 @@ describe("secrets surface", () => {
     expect(guide.queryByLabelText("PostgreSQL configuration example")).toBeNull();
     await user.type(id, "bad/id");
     expect(guide.queryByLabelText("PostgreSQL configuration example")).toBeNull();
+    expect(guide.queryByText(/trstctl prepare-source/)).toBeNull();
     await user.clear(id);
     await user.type(id, "reports");
     const example = () => JSON.parse((guide.getByLabelText("PostgreSQL configuration example") as HTMLTextAreaElement).value);
@@ -1373,7 +1374,13 @@ describe("secrets surface", () => {
     expect(config().allow_static_rotation).toBeUndefined();
     await user.click(guide.getByRole("checkbox", { name: "Include stored credential rotation" }));
     expect(config().allow_static_rotation).toBe(true);
+    const command = "trstctl prepare-source --tenant t1 --type postgresql --id reports --enable-api";
+    expect(guide.getByText(command + " --allow-static-rotation")).toBeVisible();
+    await user.click(guide.getByRole("button", { name: "Copy Guided setup on the server" }));
+    expect(await navigator.clipboard.readText()).toBe(command + " --allow-static-rotation");
     await user.type(id, "-new");
+    expect(guide.getByText(command.replace("reports", "reports-new"))).toBeVisible();
+    expect(guide.queryByText(/--allow-static-rotation/)).toBeNull();
     expect(config().allow_static_rotation).toBeUndefined();
     expect(apiMock.dynamicSecretProviders).not.toHaveBeenCalled();
     expect(apiMock.previewDynamicLease).not.toHaveBeenCalled();
@@ -1467,6 +1474,7 @@ describe("secrets surface", () => {
     await user.type(id, "orders");
     await user.click(guide.getByRole("checkbox", { name: "Include stored credential rotation" }));
     await user.selectOptions(kind, "kubernetes");
+    expect(guide.getByText("trstctl prepare-source --tenant t1 --type kubernetes --id orders --enable-api")).toBeVisible();
     const field = guide.getByLabelText("Kubernetes configuration example") as HTMLTextAreaElement;
     expect(field.readOnly).toBe(true);
     expect(JSON.parse(field.value)).toEqual({
@@ -1766,6 +1774,8 @@ describe("secrets surface", () => {
     await user.selectOptions(kind, "postgresql");
     const id = panel.getByRole("textbox", { name: /Source ID/ });
     await user.type(id, "orders-reports");
+    expect(panel.getByText("trstctl prepare-source --tenant t1 --type postgresql --id orders-reports")).toBeVisible();
+    expect(panel.queryByText(/--enable-api/)).toBeNull();
     const json = panel.getByRole("textbox", { name: "PostgreSQL configuration example" });
     expect(json).toHaveAttribute("readonly");
     expect(json).toHaveClass("ui-input");
@@ -3439,6 +3449,67 @@ describe("secrets surface", () => {
     expect(sessionStorage.length).toBe(0);
   });
 
+  it("reuses a saved request and releases the source selector after confirmed recovery", async () => {
+    const user = userEvent.setup();
+    const catalog = await apiMock.dynamicSecretProviders();
+    apiMock.dynamicSecretProviders.mockResolvedValue({
+      ...catalog,
+      configured_providers: [...catalog.configured_providers, { ...catalog.configured_providers[0], id: "orders-reader" }],
+    });
+    apiMock.issueDynamicLease.mockRejectedValueOnce(
+      new ApiError(504, JSON.stringify({ code: "lease_request_pending", lease_id: "lease-postgres-1", detail: "Request saved" })),
+    );
+    renderSecrets("/secrets/engines");
+    await user.click(await screen.findByRole("button", { name: "Open temporary credential" }));
+    await user.selectOptions(await screen.findByLabelText("Configured provider"), "payments-db");
+    await user.clear(screen.getByLabelText("Lifetime in seconds"));
+    await user.type(screen.getByLabelText("Lifetime in seconds"), "1200");
+    await user.click(screen.getByRole("button", { name: "Review without creating" }));
+    await user.click(await screen.findByRole("button", { name: "Create reviewed credential" }));
+    await user.click(await screen.findByRole("button", { name: "Retry the exact request" }));
+    expect(await screen.findByText("postgres://lease-secret")).toBeVisible();
+    expect(apiMock.issueDynamicLease).toHaveBeenCalledTimes(2);
+    expect(apiMock.issueDynamicLease.mock.calls[0][1]).toEqual(expect.any(String));
+    expect(apiMock.issueDynamicLease.mock.calls[1]).toEqual(apiMock.issueDynamicLease.mock.calls[0]);
+    await user.click(screen.getByRole("button", { name: /dismiss/i }));
+    await user.click(screen.getByRole("button", { name: "Revoke lease" }));
+    expect(await screen.findByText("Revocation queued; provider removal pending")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Create another credential" }));
+    await user.click(screen.getByRole("button", { name: "Add source" }));
+    const guide = within(await screen.findByRole("region", { name: "Set up a temporary credential source" }));
+    await user.selectOptions(guide.getByRole("combobox", { name: "Source type" }), "postgresql");
+    await user.type(guide.getByRole("textbox", { name: /Source ID/ }), "orders-reader");
+    await user.click(guide.getByRole("button", { name: "Use this source" }));
+    expect(screen.getByLabelText("Configured provider")).toHaveValue("orders-reader");
+    expect(screen.queryByText(/Saved request lease-postgres-1/)).toBeNull();
+    expect(apiMock.issueDynamicLease).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["lost reply", new Error("offline")],
+    ["refused", new ApiError(403, JSON.stringify({ detail: "Denied" }))],
+  ] as const)("replaces preview readiness after a %s", async (state, cause) => {
+    const user = userEvent.setup();
+    apiMock.issueDynamicLease.mockRejectedValueOnce(cause);
+    renderSecrets("/secrets/engines");
+    await user.click(await screen.findByRole("button", { name: "Open temporary credential" }));
+    await user.selectOptions(await screen.findByLabelText("Configured provider"), "payments-db");
+    await user.clear(screen.getByLabelText("Lifetime in seconds"));
+    await user.type(screen.getByLabelText("Lifetime in seconds"), "1200");
+    await user.click(screen.getByRole("button", { name: "Review without creating" }));
+    expect(await screen.findByText("Ready to create one credential")).toBeVisible();
+    await user.click(await screen.findByRole("button", { name: "Create reviewed credential" }));
+    expect(await screen.findByText("Temporary credential needs attention")).toBeVisible();
+    expect(screen.queryByText("Ready to create one credential")).toBeNull();
+    if (state === "lost reply") {
+      expect(screen.getByText("Credential result unknown")).toBeVisible();
+      expect(screen.getByRole("button", { name: "Retry the exact request" })).toBeEnabled();
+    } else {
+      expect(screen.getByText("Request refused")).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Retry the exact request" })).toBeNull();
+    }
+  });
+
   it("finds a late grant after a new login without replaying the password and revokes that exact grant", async () => {
     const user = userEvent.setup();
     apiMock.myDynamicLeases.mockResolvedValue({
@@ -3465,6 +3536,9 @@ describe("secrets surface", () => {
     await user.click(screen.getByRole("button", { name: "Review without creating" }));
     await user.click(await screen.findByRole("button", { name: "Create reviewed credential" }));
     expect(await screen.findByText(/Saved request lease-postgres-1/)).toBeInTheDocument();
+    expect(screen.queryByText("Ready to create one credential")).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Request saved. Check for a late credential." })).toBeVisible();
+    expect(screen.getByText("Awaiting confirmation")).toBeVisible();
     expect(screen.getByRole("button", { name: "Retry the exact request" })).toBeEnabled();
     expect(localStorage.length).toBe(0);
     expect(sessionStorage.length).toBe(0);
