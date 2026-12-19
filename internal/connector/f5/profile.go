@@ -239,5 +239,18 @@ func (c *Connector) bindProfile(ctx context.Context, sb connector.Sandbox, befor
 	if !p.matches(live) {
 		return errors.New("f5: profile readback differs from the requested bindings, inspect every certificate slot")
 	}
+	if !c.saveDevice {
+		return nil
+	}
+	if err := c.saveConfiguration(ctx, sb); err != nil {
+		return err
+	}
+	after, err := c.readProfile(ctx, sb, c.profile)
+	if err != nil {
+		return fmt.Errorf("%w: f5: read back profile after save: %w", connector.ErrSaveUnconfirmed, err)
+	}
+	if !p.matches(after) {
+		return fmt.Errorf("%w: f5: profile changed during save, inspect the running and startup configurations", connector.ErrSaveUnconfirmed)
+	}
 	return nil
 }

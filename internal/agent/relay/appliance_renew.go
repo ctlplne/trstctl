@@ -182,7 +182,7 @@ func runApplianceRenew(ctx context.Context, ch Channel, client *http.Client, job
 		return false
 	}
 	if err != nil {
-		failDeploy(ctx, ch, job, intent, DeployStepConnector, "the certificate was issued but the appliance did not install it against its key", nil, nil)
+		failDeploy(ctx, ch, job, intent, DeployStepConnector, applianceFailurePhrase(err, "the certificate was issued but the appliance did not install it against its key"), nil, nil)
 		return false
 	}
 

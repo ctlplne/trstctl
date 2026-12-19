@@ -183,7 +183,7 @@ func runTakedown(ctx context.Context, ch Channel, client *http.Client, job Job) 
 	case execErr != nil:
 		// The connector's error can carry whatever the appliance echoed,
 		// including the credential. Never forwarded.
-		report(ctx, ch, job, OutcomeFailed, transport.TakedownFailedAtTarget)
+		report(ctx, ch, job, OutcomeFailed, applianceFailurePhrase(execErr, transport.TakedownFailedAtTarget))
 		return false
 	}
 	if stats.Denied > 0 {

@@ -131,16 +131,17 @@ type DeployIntent struct {
 // control plane's. RelayConnectorKinds is the census this must stay aligned
 // with, and a guard test fails if the two drift.
 type TargetConfig struct {
-	Endpoint         string `json:"endpoint,omitempty"`
-	Username         string `json:"username,omitempty"`
-	PasswordRef      string `json:"password_ref,omitempty"`
-	TokenRef         string `json:"token_ref,omitempty"`
-	APIKeyRef        string `json:"api_key_ref,omitempty"`
-	ObjectName       string `json:"object_name,omitempty"`
-	ClientSSLProfile string `json:"client_ssl_profile,omitempty"`
-	CertKeyChainName string `json:"cert_key_chain_name,omitempty"`
-	FileLocation     string `json:"file_location,omitempty"`
-	SecretName       string `json:"secret_name,omitempty"`
+	Endpoint          string `json:"endpoint,omitempty"`
+	Username          string `json:"username,omitempty"`
+	PasswordRef       string `json:"password_ref,omitempty"`
+	TokenRef          string `json:"token_ref,omitempty"`
+	APIKeyRef         string `json:"api_key_ref,omitempty"`
+	ObjectName        string `json:"object_name,omitempty"`
+	ClientSSLProfile  string `json:"client_ssl_profile,omitempty"`
+	CertKeyChainName  string `json:"cert_key_chain_name,omitempty"`
+	ConfigurationSave string `json:"configuration_save,omitempty"`
+	FileLocation      string `json:"file_location,omitempty"`
+	SecretName        string `json:"secret_name,omitempty"`
 	// BindTo (fortigate: admin or ssl-vpn) and SSLTLSProfile (paloalto) name
 	// the binding a deploy points at a fingerprint-named object, which is what
 	// makes those targets rollback-capable (A44). Empty keeps the legacy

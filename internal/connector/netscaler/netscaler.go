@@ -42,6 +42,7 @@ const defaultFileLocation = "/nsconfig/ssl"
 // The NITRO password is held as []byte, never a string, so it can be wiped and is
 // not freely copied by the GC (AN-8). Close zeroizes it.
 type Connector struct {
+	saveDevice   bool
 	baseURL      string // NSIP management base, e.g. https://ns.example (no trailing slash)
 	host         string // host of baseURL, for the net.dial grant
 	user         string
@@ -111,6 +112,9 @@ func (c *Connector) Deploy(ctx context.Context, sb connector.Sandbox, dep connec
 	defer secret.Wipe(token)
 	defer func() { _ = c.logout(ctx, sb, token) }()
 
+	if err := c.requireClean(ctx, sb, token); err != nil {
+		return err
+	}
 	// D4: the uploaded FILE names carry the certificate's fingerprint, so a
 	// second deployment does not overwrite the first. The sslcertkey object
 	// name stays dep.Target — that is what vservers are bound to, and changing
@@ -203,6 +207,10 @@ func (c *Connector) Readback(ctx context.Context, sb connector.Sandbox, target s
 	defer secret.Wipe(token)
 	defer func() { _ = c.logout(ctx, sb, token) }()
 
+	return c.readInstalled(ctx, sb, token, target)
+}
+
+func (c *Connector) readInstalled(ctx context.Context, sb connector.Sandbox, token []byte, target string) (connector.Installed, error) {
 	var certkeys struct {
 		Sslcertkey []struct {
 			Certkey string `json:"certkey"`
@@ -215,6 +223,9 @@ func (c *Connector) Readback(ctx context.Context, sb connector.Sandbox, target s
 	}
 	if !found || len(certkeys.Sslcertkey) == 0 {
 		return connector.Installed{}, nil
+	}
+	if len(certkeys.Sslcertkey) != 1 || certkeys.Sslcertkey[0].Certkey != target {
+		return connector.Installed{}, errors.New("netscaler: certkey read returned an unexpected object")
 	}
 	if certkeys.Sslcertkey[0].Cert == "" {
 		return connector.Installed{ObjectName: target}, nil
@@ -319,11 +330,20 @@ func (c *Connector) upload(ctx context.Context, sb connector.Sandbox, token []by
 }
 
 func (c *Connector) rebind(ctx context.Context, sb connector.Sandbox, token []byte, certkey, certFile, keyFile string) error {
+	if err := c.requireClean(ctx, sb, token); err != nil {
+		return err
+	}
 	data, err := c.call(ctx, sb, http.MethodPut, "/nitro/v1/config/sslcertkey", token, sslcertkeyReq{
 		Sslcertkey: sslcertkey{Certkey: certkey, Cert: certFile, Key: keyFile, NoDomainCheck: true},
 	})
 	secret.Wipe(data)
-	return err
+	if err != nil {
+		return err
+	}
+	if err := c.persist(ctx, sb, token, certkey, certFile, keyFile); err != nil {
+		return fmt.Errorf("%w: %w", connector.ErrSaveUnconfirmed, err)
+	}
+	return nil
 }
 
 // logout closes the NITRO session. It is best-effort: the certificate is already
@@ -340,11 +360,15 @@ func (c *Connector) logout(ctx context.Context, sb connector.Sandbox, token []by
 // call performs a NITRO request through the sandbox, attaching the session token
 // (when present) as the NITRO_AUTH_TOKEN cookie, and returns the response body.
 func (c *Connector) call(ctx context.Context, sb connector.Sandbox, method, path string, token []byte, payload any) ([]byte, error) {
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return nil, fmt.Errorf("encode request: %w", err)
+	var body []byte
+	if payload != nil {
+		var err error
+		body, err = json.Marshal(payload)
+		if err != nil {
+			return nil, fmt.Errorf("encode request: %w", err)
+		}
+		defer secret.Wipe(body)
 	}
-	defer secret.Wipe(body)
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -359,13 +383,19 @@ func (c *Connector) call(ctx context.Context, sb connector.Sandbox, method, path
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode/100 != 2 {
+	if resp.StatusCode/100 != 2 || resp.StatusCode == http.StatusAccepted {
 		_ = secret.DrainBounded(resp.Body, 4<<10)
 		return nil, &statusError{code: resp.StatusCode}
 	}
-	data, err := secret.ReadBounded(resp.Body, 1<<20)
-	if err != nil {
+	const limit = 1 << 20
+	data, err := secret.ReadBounded(resp.Body, limit+1)
+	if err != nil || len(data) > limit {
+		secret.Wipe(data)
 		return nil, fmt.Errorf("read response (details redacted)")
+	}
+	if err := checkNITRO(data); err != nil {
+		secret.Wipe(data)
+		return nil, err
 	}
 	return data, nil
 }

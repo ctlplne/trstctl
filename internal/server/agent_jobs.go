@@ -1484,6 +1484,25 @@ func (a *agentService) recordFailedJobOutcome(ctx context.Context, info mtls.Pee
 	return migrationHandled, detail, nil
 }
 
+// Only return a fixed public phrase for the exact matching failure and job
+// kind. Do not retain any extra agent text after a credential redemption.
+func deviceSaveFailure(kind, detail string) string {
+	switch kind {
+	case "connector.deploy", agentJobKindEndpointRenew, relay.KindConnectorRollback:
+		switch detail {
+		case transport.DeviceSaveBlocked:
+			return transport.DeviceSaveBlocked
+		case transport.DeviceSaveUnconfirmed:
+			return transport.DeviceSaveUnconfirmed
+		}
+	case relay.KindConnectorTakedown:
+		if detail == transport.DeviceSaveUnconfirmed {
+			return transport.DeviceSaveUnconfirmed
+		}
+	}
+	return ""
+}
+
 // failedJobDisposition decides whether a failed report retires the job or
 // releases it for another attempt, and the terminal reason recorded when it
 // retires.
@@ -1503,6 +1522,11 @@ func (a *agentService) failedJobDisposition(ctx context.Context, info mtls.PeerC
 		claim.Destination == relay.KindEndpointPurge || claim.Destination == relay.KindConnectorTakedown ||
 		claim.Destination == relay.KindPQCPosture || claim.Destination == relay.KindPQCPostureRollback
 	terminalReason := detail
+	// Never replay a device-wide save across an operator review boundary.
+	// A new deployment or rollback must be authorized after reconciliation.
+	if reason := deviceSaveFailure(claim.Destination, req.Detail); reason != "" {
+		return true, reason
+	}
 	if claim.Destination == relay.KindEndpointContain {
 		terminalReason = "containment_failed"
 	}
@@ -2244,6 +2268,12 @@ func (a *agentService) projectClaimedJobPayloadContext(ctx context.Context, job 
 // flows through redaction as before.
 func (a *agentService) agentDetailForHistory(ctx context.Context, tenantID, agentID string, req *transport.ReportJobResultRequest) string {
 	if a.store != nil {
+		if req.Outcome == transport.JobOutcomeFailed && (req.Detail == transport.DeviceSaveBlocked || req.Detail == transport.DeviceSaveUnconfirmed) {
+			kind, err := a.store.AgentJobDestination(ctx, tenantID, req.JobID)
+			if reason := deviceSaveFailure(kind, req.Detail); err == nil && reason != "" {
+				return reason
+			}
+		}
 		if req.Outcome == transport.JobOutcomeFailed && req.Detail == transport.CSRValidityRefusalDetail {
 			kind, err := a.store.AgentJobDestination(ctx, tenantID, req.JobID)
 			if err == nil && kind == agentJobKindEndpointRenew {

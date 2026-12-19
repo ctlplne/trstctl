@@ -196,7 +196,7 @@ not this file.
 | `internal/agent/transport/agentservice.go:970` | an RPC method name, not a credential. The material this |
 | `internal/agent/transport/agentservice.go:977` | an RPC method name. This call carries a CSR up and returns |
 | `internal/agent/transport/receipt.go:235` | an operator-facing refusal phrase matching the secret-name heuristic; no credential value present (CWE-798) |
-| `internal/agent/transport/receipt.go:280` | an operator-facing refusal phrase matching the secret-name heuristic; no credential value present (CWE-798) |
+| `internal/agent/transport/receipt.go:283` | an operator-facing refusal phrase matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/agent/transport/receipt_custody_test.go:15` | the credential fingerprint is public fixture metadata, not a credential (CWE-798). |
 | `internal/aimodel/redactor_test.go:39` | fixture: AWS's documented example key id; the redactor must catch it (CWE-798) |
 | `internal/aimodel/redactor_test.go:69` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
@@ -2045,7 +2045,7 @@ not this file.
 | `internal/api/local_device.go:148` | HttpOnly, SameSite=Strict and (under TLS) Secure with the __Host- prefix are set; the cookie only selects which counter judges a passphrase (CWE-1004) |
 | `internal/api/local_device_test.go:26` | a request cookie built by a test; attributes apply only to Set-Cookie responses (CWE-1004) |
 | `internal/api/rate_limit_guard_test.go:50` | test cookie against the test's own local server (CWE-1004) |
-| `internal/connector/netscaler/netscaler.go:354` | cookie on an outbound API request; response-cookie attributes do not apply (CWE-1004) |
+| `internal/connector/netscaler/netscaler.go:378` | cookie on an outbound API request; response-cookie attributes do not apply (CWE-1004) |
 | `internal/crypto/infratest/webconsole.go:284` | a double-submit CSRF token the page's scripts must read (CWE-1004) |
 | `internal/projections/auth_resolver_test.go:170` | test cookie against the test's own local server (CWE-1004) |
 | `internal/projections/auth_resolver_test.go:179` | test cookie against the test's own local server (CWE-1004) |

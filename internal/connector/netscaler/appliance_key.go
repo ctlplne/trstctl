@@ -98,6 +98,9 @@ func (c *Connector) InstallWithApplianceKey(ctx context.Context, sb connector.Sa
 	defer secret.Wipe(token)
 	defer func() { _ = c.logout(ctx, sb, token) }()
 
+	if err := c.requireClean(ctx, sb, token); err != nil {
+		return err
+	}
 	certFile := connector.DeployedObjectName(dep.Target, dep.Fingerprint) + ".crt"
 	if err := c.upload(ctx, sb, token, certFile, dep.CertPEM); err != nil {
 		return fmt.Errorf("netscaler: upload certificate: %w", err)

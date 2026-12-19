@@ -1149,12 +1149,28 @@ at a time if the appliance cannot enforce conditional updates. Check both
 certificate types on the live listener after a change. Profile readback
 alone cannot prove which certificate a client received.
 
-With NetScaler,
-first create the SSL certkey and bind it to the intended SSL virtual server. The
-connector updates the existing certkey. After a change on either appliance,
-review any unrelated pending changes with the device administrator and save the
-running configuration using the approved device procedure. An automatic
-device-wide save could persist other administrators' work.
+With NetScaler, first create the SSL certkey and bind it to the intended
+SSL virtual server. The connector updates the existing certkey.
+
+**Choose how changes survive a restart.** On both appliances,
+`"configuration_save":"manual"` is the default. After deployment or rollback,
+review pending edits with the device administrator and save the running
+configuration before reboot. Test the target to see the planned save scope.
+
+Use `"configuration_save":"exclusive_device"` only when trstctl owns the
+device configuration and you can exclude other writers for the entire
+operation. Even a single certificate update can save other pending edits.
+BIG-IP saves the device configuration after checking the profile and
+rechecks it after the save. A paired relay checks each peer separately.
+If one save fails the peers can differ. Inspect both before failover.
+NetScaler checks for unsaved edits before upload and again before rebinding.
+It verifies both file names, saves the current partition, and checks the
+save state and both names again. A missing save-state flag blocks automation.
+
+A blocked save preflight means you should check permissions and pending edits.
+An unconfirmed save means the certificate may already be live. Compare the
+listener, running configuration and startup configuration before retrying.
+A successful management response alone cannot prove behavior after a reboot.
 
 For a PAN-OS shared profile use a dedicated commit administrator. The connector
 checks the partial commit job and the active binding. Import-only configurations
@@ -1331,8 +1347,8 @@ instead of being ignored:
 | `postfix` | `profile`, `postfix_cert_path`, `postfix_key_path`, `dovecot_cert_path`, `dovecot_key_path` |
 | `java-keystore` | `profile`, `keystore_path`, `keystore_password_ref`, `alias`; optional `format` (`jks` or `pkcs12`) and `reload_action` |
 | `envoy` | `endpoint`, `secret_name`; `token_ref` (required unless the endpoint is loopback) is sent as `Authorization: Bearer` on every SDS and TLS-posture call; optional `vantage` (`network`) makes a remote SDS endpoint relay work instead of co-resident host-agent work |
-| `f5` | `endpoint`, `client_ssl_profile`, `username`, `password_ref`, optional `object_name` and `cert_key_chain_name` |
-| `netscaler` | `endpoint`, `username`, `password_ref`; optional `file_location` |
+| `f5` | `endpoint`, `client_ssl_profile`, `username`, `password_ref`, optional `object_name`, `cert_key_chain_name` and `configuration_save` |
+| `netscaler` | `endpoint`, `username`, `password_ref`, optional `file_location` and `configuration_save` |
 | `a10` | `endpoint`, `username`, `password_ref` |
 | `cisco` | `endpoint`, `username`, `password_ref`; optional `node_hostname` with `certificate_roles` (ISE roles: `admin`, `eap`, `radius`, `pxgrid`, `portal`, `saml`, `ims`) makes deploys ISE system certificates named for their fingerprint and bound to those roles on that node, and the target rollback- and readback-capable |
 | `kemp` | `endpoint`, `token_ref` |

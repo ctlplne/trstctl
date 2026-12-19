@@ -101,6 +101,8 @@ func (a *agentService) recordConnectorTakedownFailure(ctx context.Context,
 		summary = "the relay reached the appliance and the removal did not succeed"
 	}
 	switch reason {
+	case transport.DeviceSaveUnconfirmed:
+		summary = "the appliance may have removed the object in its running configuration. Check startup configuration before retrying"
 	case transport.TakedownRefusedBadPayload, transport.TakedownRefusedUnsupported, transport.TakedownRefusedNoFingerprint,
 		transport.TakedownFailedAtTarget, transport.RollbackRefusedNotExecutable, transport.RollbackRefusedNoCredential,
 		transport.RollbackRefusedNoLockedMemory, transport.RollbackRefusedCapability:

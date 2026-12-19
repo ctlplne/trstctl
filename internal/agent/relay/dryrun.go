@@ -176,6 +176,12 @@ func checkTargetAccess(ctx context.Context, client *http.Client, built connector
 	ops := connector.NewHTTPOps(client)
 	if _, ok := built.(connector.Previewer); ok {
 		preview, err := connector.RunPreview(ctx, built, ops, intent.Target)
+		if err != nil && intent.Connector == "netscaler" {
+			if errors.Is(err, connector.ErrSaveBlocked) {
+				return "", nil, errors.New("check for pending changes and nsconfig read permission before saving")
+			}
+			return "", nil, errors.New("check NetScaler credentials, certkey and virtual server binding")
+		}
 		if err != nil {
 			return "", nil, errors.New("the provider read failed. Check the endpoint, credential lifetime and read permission")
 		}
@@ -205,6 +211,13 @@ func checkTargetAccess(ctx context.Context, client *http.Client, built connector
 		return "", nil, errors.New("verify the existing service binding on every device before replacing the certificate")
 	}
 	return "The management account read the configured target. Write access and live traffic still need verification.", wouldMutate(intent.Connector, target), nil
+}
+
+func configurationSavePlan(target TargetConfig) string {
+	if target.ConfigurationSave == "exclusive_device" {
+		return "request a device-wide configuration save after binding verification. Exclude other administrators for the whole change"
+	}
+	return "review pending changes and save the configuration manually before reboot"
 }
 
 // probeEndpoint checks transport reachability. GET, no body, no
@@ -289,7 +302,7 @@ func wouldMutate(connectorName string, target TargetConfig) []string {
 		steps := []string{
 			"upload the certificate and key to /mgmt/shared/file-transfer as " + object,
 			"create or replace the sys crypto cert and key objects for " + object,
-			"point client-SSL profile " + profile + " at the new certificate",
+			"point client-SSL profile " + profile + " at the new certificate", configurationSavePlan(target),
 		}
 		if peer := strings.TrimSpace(target.PeerEndpoint); peer != "" {
 			// HA pair (E1): the same three changes happen on the standby too,
@@ -306,7 +319,7 @@ func wouldMutate(connectorName string, target TargetConfig) []string {
 		}
 		return []string{
 			"upload the certificate and key into " + location,
-			"update the sslcertkey binding for " + object,
+			"update the sslcertkey binding for " + object, configurationSavePlan(target),
 		}
 	case "a10":
 		return []string{

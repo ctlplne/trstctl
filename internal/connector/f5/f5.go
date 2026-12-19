@@ -26,13 +26,14 @@ import (
 
 // Connector deploys certificates to an F5 BIG-IP over iControl REST.
 type Connector struct {
-	baseURL string // the management base, e.g. "https://bigip.example"
-	host    string // host[:port] of baseURL, for the net.dial grant
-	profile string // the Client SSL profile to bind
-	slot    string // selected existing certKeyChain entry
-	name    string // the crypto object base name (default: the profile)
-	user    string
-	pass    []byte
+	saveDevice bool
+	baseURL    string // the management base, e.g. "https://bigip.example"
+	host       string // host[:port] of baseURL, for the net.dial grant
+	profile    string // the Client SSL profile to bind
+	slot       string // selected existing certKeyChain entry
+	name       string // the crypto object base name (default: the profile)
+	user       string
+	pass       []byte
 }
 
 var _ connector.Connector = (*Connector)(nil)
@@ -321,7 +322,7 @@ func (c *Connector) Takedown(ctx context.Context, sb connector.Sandbox, td conne
 	if !certFound && !keyFound {
 		return connector.ErrTakedownNotInstalled
 	}
-	return nil
+	return c.saveConfiguration(ctx, sb)
 }
 
 // deleteObject issues one DELETE. It reports whether the object existed and

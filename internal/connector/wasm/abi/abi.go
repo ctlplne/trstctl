@@ -176,6 +176,8 @@ var sentinels = map[string]error{
 	"rollback_not_configured":      connector.ErrRollbackNotConfigured,
 	"takedown_unsupported":         connector.ErrTakedownUnsupported,
 	"takedown_object_bound":        connector.ErrTakedownObjectBound,
+	"save_unconfirmed":             connector.ErrSaveUnconfirmed,
+	"save_blocked":                 connector.ErrSaveBlocked,
 	"takedown_not_installed":       connector.ErrTakedownNotInstalled,
 	"appliance_key_unsupported":    connector.ErrApplianceKeyUnsupported,
 	"appliance_key_already_placed": connector.ErrApplianceKeyAlreadyInstalled,

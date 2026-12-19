@@ -74,19 +74,20 @@ type Target struct {
 	Format              string `json:"format,omitempty"`
 	ReloadAction        string `json:"reload_action,omitempty"`
 
-	Endpoint         string `json:"endpoint,omitempty"`
-	SecretName       string `json:"secret_name,omitempty"`
-	Username         string `json:"username,omitempty"`
-	PasswordRef      string `json:"password_ref,omitempty"`
-	TokenRef         string `json:"token_ref,omitempty"`
-	APIKeyRef        string `json:"api_key_ref,omitempty"`
-	ObjectName       string `json:"object_name,omitempty"`
-	ClientSSLProfile string `json:"client_ssl_profile,omitempty"`
-	CertKeyChainName string `json:"cert_key_chain_name,omitempty"`
-	FileLocation     string `json:"file_location,omitempty"`
-	BindTo           string `json:"bind_to,omitempty"`
-	SSLTLSProfile    string `json:"ssl_tls_profile,omitempty"`
-	CommitAdmin      string `json:"commit_admin,omitempty"`
+	Endpoint          string `json:"endpoint,omitempty"`
+	SecretName        string `json:"secret_name,omitempty"`
+	Username          string `json:"username,omitempty"`
+	PasswordRef       string `json:"password_ref,omitempty"`
+	TokenRef          string `json:"token_ref,omitempty"`
+	APIKeyRef         string `json:"api_key_ref,omitempty"`
+	ObjectName        string `json:"object_name,omitempty"`
+	ClientSSLProfile  string `json:"client_ssl_profile,omitempty"`
+	CertKeyChainName  string `json:"cert_key_chain_name,omitempty"`
+	ConfigurationSave string `json:"configuration_save,omitempty"`
+	FileLocation      string `json:"file_location,omitempty"`
+	BindTo            string `json:"bind_to,omitempty"`
+	SSLTLSProfile     string `json:"ssl_tls_profile,omitempty"`
+	CommitAdmin       string `json:"commit_admin,omitempty"`
 	// NodeHostname and CertificateRoles select the cisco connector's ISE mode
 	// (A122): role-bound, fingerprint-named system certificates.
 	NodeHostname     string   `json:"node_hostname,omitempty"`
@@ -147,8 +148,8 @@ var targetFields = map[string]map[string]bool{
 	"tomcat":                  fields("profile", "cert_path", "key_path"),
 	"envoy":                   fields("endpoint", "secret_name", "vantage", "token_ref"),
 	"a10":                     fields("endpoint", "username", "password_ref"),
-	"f5":                      fields("endpoint", "client_ssl_profile", "cert_key_chain_name", "object_name", "username", "password_ref"),
-	"netscaler":               fields("endpoint", "username", "password_ref", "file_location"),
+	"f5":                      fields("endpoint", "client_ssl_profile", "cert_key_chain_name", "configuration_save", "object_name", "username", "password_ref"),
+	"netscaler":               fields("endpoint", "username", "password_ref", "file_location", "configuration_save"),
 	"kemp":                    fields("endpoint", "token_ref"),
 	"cisco":                   fields("endpoint", "username", "password_ref", "node_hostname", "certificate_roles"),
 	"fortigate":               fields("endpoint", "token_ref"),
@@ -248,7 +249,20 @@ func validateSecondaryURL(field, raw string) error {
 	return nil
 }
 
+func validateSavePolicy(name, policy string) error {
+	if policy == "" {
+		return nil
+	}
+	if (name != "f5" && name != "netscaler") || (policy != "manual" && policy != "exclusive_device") {
+		return fmt.Errorf("connector: configuration_save must be manual or exclusive_device on f5 or netscaler")
+	}
+	return nil
+}
+
 func validateTarget(name string, target Target) error {
+	if err := validateSavePolicy(name, target.ConfigurationSave); err != nil {
+		return err
+	}
 	require := func(values ...string) bool {
 		for _, value := range values {
 			if strings.TrimSpace(value) == "" {
@@ -364,6 +378,9 @@ type Require func(ref, label string) ([]byte, error)
 // credential material the connector owns; the caller runs them, with the
 // connector's own Close if it has one, when the attempt ends.
 func Build(family string, target Target, require Require) (connector.Connector, []interface{ Destroy() }, error) {
+	if err := validateSavePolicy(family, target.ConfigurationSave); err != nil {
+		return nil, nil, err
+	}
 	if built, ok := buildLocal(family, target); ok {
 		return built, nil, nil
 	}
@@ -487,6 +504,9 @@ func buildAppliance(family string, target Target, require Require) (connector.Co
 			return nil, err
 		}
 		options := []f5.Option{f5.WithBasicAuthBytes(target.Username, password), f5.WithCertKeyChainName(target.CertKeyChainName)}
+		if target.ConfigurationSave == "exclusive_device" {
+			options = append(options, f5.WithExclusiveDeviceSave())
+		}
 		if target.ObjectName != "" {
 			options = append(options, f5.WithName(target.ObjectName))
 		}
@@ -497,6 +517,9 @@ func buildAppliance(family string, target Target, require Require) (connector.Co
 		// HA pair: the standby shares the synced admin credential (E1), and
 		// both peers must converge.
 		peerOptions := []f5.Option{f5.WithBasicAuthBytes(target.Username, password), f5.WithCertKeyChainName(target.CertKeyChainName)}
+		if target.ConfigurationSave == "exclusive_device" {
+			peerOptions = append(peerOptions, f5.WithExclusiveDeviceSave())
+		}
 		peerName := target.ObjectName
 		if target.PeerObjectName != "" {
 			peerName = target.PeerObjectName
@@ -511,6 +534,9 @@ func buildAppliance(family string, target Target, require Require) (connector.Co
 			return nil, err
 		}
 		options := []netscaler.Option{}
+		if target.ConfigurationSave == "exclusive_device" {
+			options = append(options, netscaler.WithExclusiveDeviceSave())
+		}
 		if target.FileLocation != "" {
 			options = append(options, netscaler.WithFileLocation(target.FileLocation))
 		}

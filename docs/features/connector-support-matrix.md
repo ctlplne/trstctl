@@ -147,7 +147,7 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 - an HA pair keeps control-plane keys: each BIG-IP keeps its own crypto objects, so each peer would generate a different key for one certificate
 - the HA peer shares the pair's synced admin credential; a pair with per-peer credentials is not modeled
 - a shared profile requires cert_key_chain_name. Use existing, uniquely named slots without protected keys or unsupported settings. Serialize profile edits when the device lacks conditional writes
-- save the running configuration using the appliance change process. The connector does not request a device-wide save
+- configuration_save defaults to manual. exclusive_device requests a device-wide save and verifies each peer separately. Keep other writers out for the entire change
 - partition (folder) routing is not modeled beyond the default
 
 ## fortigate
@@ -235,7 +235,7 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 **Known limits:**
 
 - create the SSL certkey and bind it to the intended virtual server before deployment. A binding to any virtual server does not prove which listener serves the certificate
-- save the running configuration using the appliance change process. The connector does not save it to startup configuration
+- configuration_save defaults to manual. exclusive_device checks for pending changes, verifies the certkey files and saves only the current partition. A busy or unreadable configuration blocks the change
 - cluster and HA-pair propagation is not performed; one NSIP is addressed
 
 ## paloalto

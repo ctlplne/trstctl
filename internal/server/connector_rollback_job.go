@@ -149,6 +149,9 @@ func (s *Server) rollbackReceipt(ctx context.Context, tenantID, agentName string
 			status = servedstatus.ConnectorRollbackFailed
 			receiptReason = "rollback_failed"
 			detail = "the agent reached the target and the rollback operation did not succeed: " + reason
+			if save := deviceSaveFailure("connector.rollback", reason); save != "" {
+				detail = save
+			}
 		} else {
 			status = servedstatus.ConnectorRollbackRefused
 			receiptReason = "rollback_refused"

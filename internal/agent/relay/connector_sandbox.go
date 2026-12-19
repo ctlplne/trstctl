@@ -87,7 +87,7 @@ func relayTarget(t TargetConfig) native.Target {
 	return native.Target{
 		Endpoint: t.Endpoint, Username: t.Username, PasswordRef: t.PasswordRef, TokenRef: t.TokenRef,
 		APIKeyRef: t.APIKeyRef, ObjectName: t.ObjectName, ClientSSLProfile: t.ClientSSLProfile, CertKeyChainName: t.CertKeyChainName,
-		FileLocation: t.FileLocation, SecretName: t.SecretName, BindTo: t.BindTo,
+		ConfigurationSave: t.ConfigurationSave, FileLocation: t.FileLocation, SecretName: t.SecretName, BindTo: t.BindTo,
 		SSLTLSProfile: t.SSLTLSProfile, CommitAdmin: t.CommitAdmin,
 		NodeHostname: t.NodeHostname, CertificateRoles: append([]string(nil), t.CertificateRoles...),
 		PeerEndpoint: t.PeerEndpoint, PeerObjectName: t.PeerObjectName,

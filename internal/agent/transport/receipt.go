@@ -249,6 +249,9 @@ const (
 	// Failures that happened AGAINST the target: the relay reached it.
 	RollbackFailedPredecessorGone = "the predecessor certificate is no longer installed on the target"
 	RollbackFailedAtTarget        = "connector rollback failed against the target"
+	// Both phrases are closed. Neither contains an appliance response.
+	DeviceSaveUnconfirmed = "device change may be live but saving was not confirmed. Check the listener and startup configuration before retrying"
+	DeviceSaveBlocked     = "device save blocked. Check for pending changes and configuration read permission before retrying"
 )
 
 // RollbackExecutedLegacyObject is the executed-report detail a relay sends when
@@ -294,7 +297,7 @@ const (
 // means the relay actually reached the appliance. Unknown reasons answer
 // false, the fail-closed direction.
 func TakedownReasonContactedTarget(reason string) bool {
-	return reason == TakedownFailedAtTarget
+	return reason == TakedownFailedAtTarget || reason == DeviceSaveUnconfirmed
 }
 
 // RollbackReasonContactedTarget reports whether a rollback failure reason means
@@ -305,7 +308,7 @@ func TakedownReasonContactedTarget(reason string) bool {
 // assert contact it cannot substantiate.
 func RollbackReasonContactedTarget(reason string) bool {
 	switch reason {
-	case RollbackFailedPredecessorGone, RollbackFailedAtTarget:
+	case RollbackFailedPredecessorGone, RollbackFailedAtTarget, DeviceSaveUnconfirmed, DeviceSaveBlocked:
 		return true
 	default:
 		return false

@@ -600,7 +600,7 @@ func runJob(ctx context.Context, ch Channel, client *http.Client, hostProfile co
 			recordHostInstallFailure(job, intent, execErr)
 			report(ctx, ch, job, OutcomeFailed, "connector deploy failed against the target")
 		} else {
-			failDeploy(ctx, ch, job, intent, DeployStepConnector, "connector deploy failed against the target", execErr, material)
+			failDeploy(ctx, ch, job, intent, DeployStepConnector, applianceFailurePhrase(execErr, "connector deploy failed against the target"), execErr, material)
 		}
 		return false
 	}
@@ -964,7 +964,7 @@ func runRollback(ctx context.Context, ch Channel, client *http.Client, hostProfi
 	case execErr != nil:
 		// The connector's error can carry whatever the appliance echoed,
 		// including the credential. Never forwarded.
-		report(ctx, ch, job, OutcomeFailed, transport.RollbackFailedAtTarget)
+		report(ctx, ch, job, OutcomeFailed, applianceFailurePhrase(execErr, transport.RollbackFailedAtTarget))
 		return false
 	}
 	if stats.Denied > 0 {
@@ -980,6 +980,17 @@ func runRollback(ctx context.Context, ch Channel, client *http.Client, hostProfi
 	}
 	report(ctx, ch, job, OutcomeExecuted, "")
 	return true
+}
+
+func applianceFailurePhrase(err error, fallback string) string {
+	switch {
+	case errors.Is(err, connector.ErrSaveUnconfirmed):
+		return transport.DeviceSaveUnconfirmed
+	case errors.Is(err, connector.ErrSaveBlocked):
+		return transport.DeviceSaveBlocked
+	default:
+		return fallback
+	}
 }
 
 // Ask immediately before opening local predecessor material or redeeming an
