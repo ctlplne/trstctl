@@ -1358,6 +1358,13 @@ instead of being ignored:
 | `azure-keyvault` | `endpoint`, `bearer_token_ref`; optional `api_version` |
 | `gcp-certificate-manager` | `endpoint`, `project`, `location`, `bearer_token_ref`; optional `poll_interval`; optional `certificate_map_entry` (`<map>/<entry>`) makes deploys create fingerprint-named certificates bound through that map entry and the target rollback-capable (target name 50 characters or fewer) |
 
+A relay connection test needs a complete current binding for an appliance change.
+For Cisco ISE, one certificate must hold all the requested roles on the selected node.
+For FortiGate, the selected administration interface or SSL-VPN portal must name
+a certificate. A successful management read cannot prove write permission or
+which certificate a client receives. Import-only Cisco, FortiGate and PAN-OS
+targets have no service binding to check and cannot pass this test.
+
 ### Host-executed keys
 
 Host-executed targets (the file-and-reload families above) also accept the custody

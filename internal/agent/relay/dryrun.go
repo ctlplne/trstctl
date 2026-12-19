@@ -207,7 +207,13 @@ func checkTargetAccess(ctx context.Context, client *http.Client, built connector
 	if current.ObjectName == "" {
 		return "", nil, errors.New("the configured target was not found. Check the object name and read permission")
 	}
-	if (intent.Connector == "netscaler" || intent.Connector == "f5" && target.PeerEndpoint != "") && !current.Bound {
+	if !current.Bound {
+		switch intent.Connector {
+		case "cisco":
+			return "", nil, errors.New("check that one certificate holds all requested roles on the ISE node before replacing it")
+		case "fortigate":
+			return "", nil, errors.New("check the existing FortiGate certificate for the selected administrator or SSL-VPN setting before replacing it")
+		}
 		return "", nil, errors.New("verify the existing service binding on every device before replacing the certificate")
 	}
 	return "The management account read the configured target. Write access and live traffic still need verification.", wouldMutate(intent.Connector, target), nil
@@ -337,7 +343,13 @@ func wouldMutate(connectorName string, target TargetConfig) []string {
 	case "kemp":
 		return []string{"replace the certificate on virtual service " + object}
 	case "fortigate":
-		return []string{"import the certificate as " + object + " and rebind the SSL profile"}
+		switch strings.TrimSpace(target.BindTo) {
+		case "admin":
+			return []string{"import a fingerprint-named certificate and key", "set admin-server-cert on the FortiGate administration interface"}
+		case "ssl-vpn":
+			return []string{"import a fingerprint-named certificate and key", "set servercert on the FortiGate SSL-VPN portal"}
+		}
+		return []string{"import the certificate and key as " + object + " without changing a service binding"}
 	case "paloalto":
 		if target.SSLTLSProfile == "" {
 			return []string{"import the certificate as " + object + " and leave it staged for an operator commit"}
