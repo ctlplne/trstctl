@@ -1371,6 +1371,13 @@ than it is.
 
 ### Secret rotation (F37)
 
+To check a rotation from **Product help**, choose **Use read-only tools**
+and look up the rotation ID. Compare provider verification with the named
+applications' confirmations. Check the [delivery report](graph-query-ai.md#the-trstctl-mcp-server-f78)
+for the exact secret name. A finished job can leave an application behind.
+For example, if the store is at version 6 and an application last verified
+version 3, check its reload and health before declaring recovery.
+
 Provider rotation runs through durable commands: the request commits the command
 and returns queued, non-secret evidence; a bounded worker performs every provider
 effect and a restart resumes from the last persisted phase. Before execution,

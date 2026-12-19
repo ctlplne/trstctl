@@ -58,20 +58,47 @@ func (m *mcpReview) applyPublicSerials(findings []mcpserver.Finding) {
 // Each read has one argument contract and one safe response projection. Keep
 // REST responsible for permissions, record lookup and tenant isolation.
 type mcpInventoryView struct {
-	defaultLimit string
-	page         bool
-	byID         bool
-	pathKey      string
-	validateBody func(json.RawMessage) error
-	keys         []string
-	usage        string
-	project      func(json.RawMessage) (mcpserver.Finding, error)
-	detail       func(string, []byte) (mcpCallResponse, error)
-	draft        bool
-	preview      func(mcpCallRequest, json.RawMessage) (mcpserver.Finding, error)
+	defaultLimit      string
+	page              bool
+	byID              bool
+	pathKey           string
+	validateBody      func(json.RawMessage) error
+	validateSelectors func(mcpCallRequest) error
+	scoped            func(string, mcpCallRequest, []byte) (mcpCallResponse, error)
+	keys              []string
+	usage             string
+	project           func(json.RawMessage) (mcpserver.Finding, error)
+	detail            func(string, []byte) (mcpCallResponse, error)
+	draft             bool
+	preview           func(mcpCallRequest, json.RawMessage) (mcpserver.Finding, error)
 }
 
 var mcpInventoryViews = map[string]mcpInventoryView{
+	"rest_list_static_secret_rotations": {
+		page: true, keys: []string{"key", "limit", "cursor"}, defaultLimit: "20", validateSelectors: mcpRotationSelectors,
+		usage: "List visible rotation jobs. Optional query.key matches one exact secret name. Continue with query.cursor even after an empty page. Credential validity and application adoption are separate.", project: mcpRotationJob,
+	},
+	"rest_get_static_secret_rotation": {
+		byID: true, validateSelectors: mcpRotationID,
+		usage: "Pass path_params.id for one rotation. Check the provider outcome, requested applications and their latest verified versions separately.", project: mcpRotationJob,
+	},
+	"rest_list_secret_deliveries": {
+		keys: []string{"name"}, validateSelectors: mcpDeliverySelector, scoped: mcpRotationDeliveries,
+		usage: "Supply query.name for one secret. Compare the stored version with what each reporting application loaded and verified. Unreported applications are unknown.",
+	},
+	"rest_list_secret_rotation_schedules": {
+		page: true, keys: []string{"limit", "cursor"}, defaultLimit: "20",
+		usage: "List visible schedules with current state and last recorded run. Continue with query.cursor even after an empty page.", project: mcpRotationSchedule,
+	},
+	"rest_get_secret_rotation_schedule": {
+		byID: true, validateSelectors: mcpRotationID,
+		usage: "Pass path_params.id for a rotation schedule. Check status before interpreting the next run.", project: mcpRotationSchedule,
+	},
+	"rest_preview_static_secret_rotation": {
+		validateBody: mcpRotationBody, preview: mcpRotationPlan,
+		usage: "Check a rotation without running it. Use body.provider, body.key and body.old_ref (a reference, never a password). Include the same consumer and deadline settings as the intended change. Requires secrets:write.",
+	},
+
 	"rest_list_dynamic_secret_providers": {
 		usage:  "List configured sources visible to this caller, role names and lifetime limits. No arguments. This does not test a connection.",
 		detail: mcpLeaseSources,
@@ -292,6 +319,11 @@ func (v mcpInventoryView) query(req mcpCallRequest) (map[string]string, error) {
 		}
 	case subject != "":
 		return bad("this inventory read requires a named query filter instead of subject")
+	}
+	if v.validateSelectors != nil {
+		if err := v.validateSelectors(req); err != nil {
+			return nil, err
+		}
 	}
 	return query, nil
 }

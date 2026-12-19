@@ -612,6 +612,119 @@ describe("assistant console workflow", () => {
     expect(await screen.findByText(id)).toBeInTheDocument();
   });
 
+  it("separates a valid replacement from a stale application, scoped to one secret", async () => {
+    const jobs = "rest_list_static_secret_rotations",
+      job = "rest_get_static_secret_rotation",
+      deliveries = "rest_list_secret_deliveries",
+      schedules = "rest_list_secret_rotation_schedules",
+      schedule = "rest_get_secret_rotation_schedule";
+    apiMock.mcpTools.mockResolvedValue({ read_only: true, tools: [jobs, job, deliveries, schedules, schedule] });
+    const id = "f5320a3d-b2ce-43c8-a5c6-fe39c8181c08";
+    const finding = {
+      kind: "secret_rotation",
+      finding_id: "rotation:" + id,
+      summary: "Provider confirmed the credential.",
+      attributes: { rotation_id: id, credential_valid: "true", consumer_adoption: "pending", new_ref: "never-display", error: "never-display" },
+    };
+    apiMock.callMCPTool
+      .mockResolvedValueOnce({ tool: jobs, text: "Found", findings: [finding], truncated: true, next_cursor: "more", sufficient: false })
+      .mockResolvedValueOnce({ tool: jobs, text: "Last page", findings: [], sufficient: true })
+      .mockResolvedValueOnce({ tool: job, text: "Details", findings: [finding] })
+      .mockResolvedValueOnce({
+        tool: deliveries,
+        text: "Stored version 6",
+        findings: [
+          {
+            kind: "secret_delivery",
+            finding_id: "d:1",
+            summary: "Application behind",
+            attributes: { consumer: "billing/api", application_state: "behind", current_version: "6", verified_version: "3", credential: "never-display" },
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        tool: schedules,
+        text: "Schedules",
+        findings: [
+          {
+            kind: "secret_rotation_schedule",
+            finding_id: "sched:1",
+            summary: "Inactive",
+            attributes: { schedule_id: id, schedule_state: "paused", old_ref: "never-display" },
+          },
+        ],
+      })
+      .mockResolvedValueOnce({ tool: schedule, text: "Paused schedule", findings: [] });
+    const user = userEvent.setup();
+    renderAssistant();
+    await openProductHelp(user);
+    await user.click(screen.getByRole("button", { name: "Use read-only tools" }));
+    const choose = async (name: string) => user.selectOptions(screen.getByLabelText("Tool"), name);
+    const run = () => user.click(screen.getByRole("button", { name: "Invoke" }));
+    await user.type(await screen.findByLabelText("Secret name"), "db/reader");
+    await run();
+    expect(await screen.findByText("pending")).toBeInTheDocument();
+    expect(screen.queryByText("never-display")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith(jobs, { query: { key: "db/reader", limit: "20", cursor: "more" } });
+    await choose(job);
+    await user.type(screen.getByLabelText("Rotation ID"), id);
+    await run();
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith(job, { path_params: { id } });
+    await choose(deliveries);
+    expect(screen.getByRole("button", { name: "Invoke" })).toBeDisabled();
+    await user.type(screen.getByLabelText("Secret name"), "db/reader");
+    await run();
+    expect(await screen.findByText("billing/api")).toBeInTheDocument();
+    expect(screen.getByText("behind")).toBeInTheDocument();
+    expect(screen.getByText("3")).toBeInTheDocument();
+    expect(screen.getByText("6")).toBeInTheDocument();
+    expect(screen.queryByText("never-display")).toBeNull();
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith(deliveries, { query: { name: "db/reader" } });
+    await choose(schedules);
+    await run();
+    expect(await screen.findByText("paused")).toBeInTheDocument();
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith(schedules, { query: { limit: "20" } });
+    await choose(schedule);
+    await user.type(screen.getByLabelText("Schedule ID"), id);
+    await run();
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith(schedule, { path_params: { id } });
+  });
+
+  it("previews a rotation with the intended application and deadline without returning private references", async () => {
+    const plan = "rest_preview_static_secret_rotation";
+    apiMock.mcpTools.mockResolvedValue({ read_only: true, tools: [plan] });
+    apiMock.callMCPTool.mockResolvedValueOnce({
+      tool: plan,
+      text: "Check the current reference",
+      findings: [
+        {
+          kind: "secret_rotation_preview",
+          finding_id: "preview:1",
+          summary: "Blocked",
+          attributes: { ready: "false", next_version: "7", old_ref: "never-display", request_fingerprint: "never-display" },
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    renderAssistant();
+    await openProductHelp(user);
+    await user.click(screen.getByRole("button", { name: "Use read-only tools" }));
+    await user.type(await screen.findByLabelText("Source ID"), "orders");
+    await user.type(screen.getByLabelText("Secret name"), "reader");
+    await user.type(screen.getByLabelText("Current reference"), "account");
+    await user.type(screen.getByLabelText("Applications to confirm"), "billing/api");
+    expect(screen.getByRole("button", { name: "Invoke" })).toBeDisabled();
+    await user.type(screen.getByLabelText("Retirement deadline in seconds"), "900");
+    await user.click(screen.getByRole("button", { name: "Invoke" }));
+    expect(await screen.findByText("7")).toBeInTheDocument();
+    expect(apiMock.callMCPTool).toHaveBeenCalledExactlyOnceWith(plan, {
+      body: { provider: "orders", key: "reader", old_ref: "account", consumers: ["billing/api"], retire_after_seconds: 900 },
+    });
+    expect(screen.queryByText("never-display")).toBeNull();
+    expect(apiMock.aiQuery).not.toHaveBeenCalled();
+  });
+
   it("opens scoped lease history without requesting access to graph or support data", async () => {
     apiMock.me.mockResolvedValue({ permissions: ["secrets:read", "capabilities:read"], subject: "reader", tenant_id: "t1" });
     const list = "rest_list_my_dynamic_secret_leases";

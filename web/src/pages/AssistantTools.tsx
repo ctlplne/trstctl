@@ -16,6 +16,11 @@ import { useTranslation } from "@/i18n/I18nProvider";
 import type { MCPFinding, MCPToolCall, MCPToolList, MCPToolResult } from "@/lib/api-types.gen";
 
 type Mode =
+  | "rotations"
+  | "rotation"
+  | "deliveries"
+  | "schedule"
+  | "rotationPreview"
   | "lease"
   | "leasePreview"
   | "inbox"
@@ -39,6 +44,12 @@ type Mode =
   | "result"
   | "subject";
 const tools = new Map<string, { mode: Mode; help: MessageKey }>([
+  ["rest_list_static_secret_rotations", { mode: "rotations", help: "assistant.records.rotationHelp" }],
+  ["rest_get_static_secret_rotation", { mode: "rotation", help: "assistant.records.jobHelp" }],
+  ["rest_list_secret_deliveries", { mode: "deliveries", help: "assistant.records.deliveryHelp" }],
+  ["rest_list_secret_rotation_schedules", { mode: "owners", help: "assistant.records.scheduleHelp" }],
+  ["rest_get_secret_rotation_schedule", { mode: "schedule", help: "assistant.records.timingHelp" }],
+  ["rest_preview_static_secret_rotation", { mode: "rotationPreview", help: "assistant.records.planRotationHelp" }],
   ["rest_list_dynamic_secret_providers", { mode: "noArgs", help: "assistant.records.sourcesHelp" }],
   ["rest_list_my_dynamic_secret_leases", { mode: "owners", help: "assistant.records.myLeases" }],
   ["rest_get_dynamic_secret_lease", { mode: "lease", help: "assistant.records.leaseHelp" }],
@@ -112,6 +123,37 @@ const kinds = {
   workload_identity: "workload",
 } as const;
 const labels = {
+  secret_name: "secretName",
+  rotation_id: "jobID",
+  rotation_state: "jobState",
+  ready: "ready",
+  rotation_model: "rotationModel",
+  credential_valid: "validCredential",
+  terminal: "jobEnd",
+  result_version: "jobVersion",
+  restored_version: "oldVersion",
+  consumer_adoption: "adoption",
+  applications_requested: "wantedApps",
+  applications_confirmed: "doneApps",
+  applications_waiting: "waitingApps",
+  retirement_issue: "retirementIssue",
+  retire_not_before: "retirementAt",
+  retire_after_seconds: "deadlineSeconds",
+  terminal_at: "jobFinished",
+  consumer: "consumer",
+  application_state: "appState",
+  current_version: "storedVersion",
+  next_version: "newVersion",
+  injected_version: "loadedVersion",
+  verified_version: "checkedVersion",
+  injected_at: "loadedTime",
+  verified_at: "checkedTime",
+  schedule_id: "scheduleID",
+  schedule_name: "scheduleName",
+  schedule_state: "timing",
+  last_run_status: "lastOutcome",
+  next_run_at: "nextRun",
+  retired_at: "ended",
   lease_id: "leaseID",
   provider: "leaseSource",
   provider_type: "sourceType",
@@ -280,15 +322,19 @@ function Evidence({ finding, answer }: { finding: MCPFinding; answer: string }) 
                     ? syncStates.get(value)
                     : undefined;
           const display =
-            notice && key === "status"
-              ? "noticeStatus"
-              : notice && key === "kind"
-                ? "noticeType"
-                : key === "kind" && finding.kind === "owner"
-                  ? "ownerKind"
-                  : key === "status" && finding.kind === "issuance_request"
-                    ? "decision"
-                    : label;
+            finding.kind === "secret_rotation_schedule" && key === "last_run_at"
+              ? "lastScheduleRun"
+              : finding.kind === "secret_rotation" && key === "updated_at"
+                ? "jobTime"
+                : notice && key === "status"
+                  ? "noticeStatus"
+                  : notice && key === "kind"
+                    ? "noticeType"
+                    : key === "kind" && finding.kind === "owner"
+                      ? "ownerKind"
+                      : key === "status" && finding.kind === "issuance_request"
+                        ? "decision"
+                        : label;
           return (
             <div key={key} className={key === "fingerprint" || key.endsWith("_fingerprint") || key === "owner_id" ? "col-span-full min-w-0" : "min-w-0"}>
               <dt className="text-caption text-muted-foreground">{t(`assistant.records.${display}`)}</dt>
@@ -330,6 +376,10 @@ function Evidence({ finding, answer }: { finding: MCPFinding; answer: string }) 
 function readArguments(mode: Mode, subject: string, filter: string, requestKey: string, cursor: string): MCPToolCall {
   const value = subject.trim();
   switch (mode) {
+    case "rotations":
+      return { query: { limit: "20", ...(value ? { key: value } : {}), ...(cursor ? { cursor } : {}) } };
+    case "deliveries":
+      return { query: { name: value } };
     case "lease":
       return { path_params: { lease_id: value } };
     case "leasePreview":
@@ -353,6 +403,8 @@ function readArguments(mode: Mode, subject: string, filter: string, requestKey: 
       return { query: { sha256: value.replace(/[:\s]/g, "").toLowerCase() } };
     case "result":
       return { path_params: { id: value }, query: { request_key: requestKey.trim() } };
+    case "rotation":
+    case "schedule":
     case "route":
     case "channel":
     case "notice":
@@ -430,6 +482,10 @@ function ToolRead({ tool, runnable, recheck }: { tool: string; runnable: boolean
   const [subject, setSubject] = useState("");
   const [filter, setFilter] = useState("");
   const [requestKey, setRequestKey] = useState("");
+  const [applications, setApplications] = useState("");
+  const [deadline, setDeadline] = useState("");
+  const consumers = applications.trim() ? applications.split(",").map((name) => name.trim()) : [];
+  const rotation = mode === "rotationPreview";
   const [routeFields, setRouteFields] = useState(initialRoutePreview);
   const preview = mode === "routePreview" || mode === "routeDraft";
   const routeArgs = preview ? routePreviewArgs(mode === "routeDraft", routeFields) : null;
@@ -438,16 +494,35 @@ function ToolRead({ tool, runnable, recheck }: { tool: string; runnable: boolean
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const busy = useRef(false);
-  const paged = mode === "history" || mode === "inbox" || mode === "exceptions" || mode === "owners" || mode === "certificates" || mode === "identities";
+  const paged =
+    mode === "rotations" ||
+    mode === "history" ||
+    mode === "inbox" ||
+    mode === "exceptions" ||
+    mode === "owners" ||
+    mode === "certificates" ||
+    mode === "identities";
   const required = mode === "history" || mode === "exceptions" || !(paged || mode === "subject" || mode === "requests" || mode === "noArgs");
   const valid = preview
     ? routeArgs !== null
     : (!required || !!subject.trim()) &&
+      (!rotation ||
+        (!!filter.trim() &&
+          !!requestKey.trim() &&
+          consumers.length <= 32 &&
+          new Set(consumers).size === consumers.length &&
+          consumers.every((name) => /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$/.test(name)) &&
+          ((!deadline && !consumers.length) || (/^[1-9][0-9]*$/.test(deadline) && Number(deadline) <= 2592000)))) &&
       (mode !== "leasePreview" || (!!filter.trim() && /^[1-9][0-9]{0,8}$/.test(requestKey))) &&
       (mode !== "notice" || /^[1-9][0-9]{0,18}$/.test(subject.trim())) &&
       (mode !== "result" || !!requestKey.trim()) &&
       (mode !== "fingerprint" || /^[a-fA-F0-9]{64}$/.test(subject.replace(/[:\s]/g, "")));
   const inputLabels = {
+    rotations: "secretName",
+    rotation: "jobID",
+    deliveries: "secretName",
+    schedule: "scheduleID",
+    rotationPreview: "leaseSource",
     lease: "leaseID",
     leasePreview: "leaseSource",
     route: "routeID",
@@ -476,7 +551,18 @@ function ToolRead({ tool, runnable, recheck }: { tool: string; runnable: boolean
     setLoading(true);
     setError("");
     try {
-      const result = await api.callMCPTool(tool, routeArgs ?? readArguments(mode, subject, filter, requestKey, next[next.length - 1]));
+      const args: MCPToolCall = rotation
+        ? {
+            body: {
+              provider: subject.trim(),
+              key: filter.trim(),
+              old_ref: requestKey.trim(),
+              ...(consumers.length ? { consumers } : {}),
+              ...(deadline ? { retire_after_seconds: Number(deadline) } : {}),
+            },
+          }
+        : (routeArgs ?? readArguments(mode, subject, filter, requestKey, next[next.length - 1]));
+      const result = await api.callMCPTool(tool, args);
       if (result.tool !== tool) {
         setResponse(null);
         setError(t("assistant.records.mismatch"));
@@ -548,6 +634,71 @@ function ToolRead({ tool, runnable, recheck }: { tool: string; runnable: boolean
                 )}
               </Field>
             )
+          )}
+          {rotation && (
+            <>
+              <Field label={t("assistant.records.secretName")}>
+                {(control) => (
+                  <Input
+                    {...control}
+                    required
+                    autoComplete="off"
+                    disabled={loading}
+                    value={filter}
+                    onChange={(event) => {
+                      setFilter(event.target.value);
+                      clear();
+                    }}
+                  />
+                )}
+              </Field>
+              <Field label={t("assistant.records.reference")}>
+                {(control) => (
+                  <Input
+                    {...control}
+                    required
+                    type="password"
+                    autoComplete="off"
+                    disabled={loading}
+                    value={requestKey}
+                    onChange={(event) => {
+                      setRequestKey(event.target.value);
+                      clear();
+                    }}
+                  />
+                )}
+              </Field>
+              <Field label={t("assistant.records.apps")} description={t("assistant.records.appsHelp")}>
+                {(control) => (
+                  <Input
+                    {...control}
+                    autoComplete="off"
+                    disabled={loading}
+                    value={applications}
+                    onChange={(event) => {
+                      setApplications(event.target.value);
+                      clear();
+                    }}
+                  />
+                )}
+              </Field>
+              <Field label={t("assistant.records.deadlineSeconds")}>
+                {(control) => (
+                  <Input
+                    {...control}
+                    required={!!consumers.length}
+                    inputMode="numeric"
+                    autoComplete="off"
+                    disabled={loading}
+                    value={deadline}
+                    onChange={(event) => {
+                      setDeadline(event.target.value);
+                      clear();
+                    }}
+                  />
+                )}
+              </Field>
+            </>
           )}
           {mode === "leasePreview" && (
             <>

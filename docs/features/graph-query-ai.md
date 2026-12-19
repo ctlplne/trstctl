@@ -300,6 +300,37 @@ The other three tools require `secrets:read`. Environment restrictions still
 apply. Use [Automatic secret sources](secrets.md#dynamic-secrets-f65-and-pki-as-a-secrets-engine-f67)
 to revoke a login or retry removal.
 
+To investigate a rotation, open the same tools in **Product help**. The five
+lookups below require `secrets:read`. Each uses the same environment access
+checks as Secrets. Continue with the returned `next_cursor` as `query.cursor`
+on both lists, even after an empty page. Retain the same filters.
+
+1. Use `rest_list_static_secret_rotations` with an optional exact `query.key`
+   and `query.limit` (default 20). Open `rest_get_static_secret_rotation`
+   with the returned `rotation_id` as `path_params.id`. Check `credential_valid`
+   separately from `consumer_adoption`. The provider can validate a credential
+   before the application uses it. The retirement deadline can expire with
+   an application still behind. A later verified version can satisfy an older job.
+2. Run `rest_list_secret_deliveries` with `{"query":{"name":"db/reader"}}`,
+   replacing the example name. Compare the stored version with each reporting
+   application's loaded and verified versions. An injected version still needs
+   verification. An application that never reported is absent from this list.
+   Confirm the live application separately.
+3. Use `rest_list_secret_rotation_schedules` to find the schedule ID. Pass it
+   as `path_params.id` to `rest_get_secret_rotation_schedule`. Paused and
+   retired schedules have no upcoming execution. A queued run still needs its
+   own outcome check.
+
+To preview a change, `rest_preview_static_secret_rotation` requires
+`secrets:write`. Supply the same draft as the rotation API inside `body`,
+including `provider`, `key` and `old_ref`. Use the current reference from
+Secrets. Never enter a password or token. The console supports a provider
+reference, a comma-separated list of applications and a retirement deadline.
+Review other options in [Secrets](secrets.md#secret-rotation-f37). The
+preview returns readiness and blockers without executing the rotation.
+These tools omit raw errors, credential values and predecessor and successor
+references. Use the IDs for follow-up when labels are redacted.
+
 An account with only `owners:read` can use `rest_list_owners` with
 `query.limit` and `query.cursor`. Pass the returned `next_cursor` to read the
 next page. The directory rejects name filters. To look up the owner of a

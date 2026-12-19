@@ -18,6 +18,9 @@ import (
 // A preview answers a specific question. Bind the response to the selectors
 // the caller supplied, without reflecting private selectors into the result.
 func (v mcpInventoryView) result(tool string, req mcpCallRequest, body []byte) (mcpCallResponse, error) {
+	if v.scoped != nil {
+		return v.scoped(tool, req, body)
+	}
 	if v.preview == nil {
 		return mcpInventoryResult(tool, body)
 	}
