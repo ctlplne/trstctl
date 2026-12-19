@@ -90,7 +90,7 @@ func (a *API) kubernetesDecoyRoutes() []route {
 			handler: a.reportKubernetesAuditEvents, pathParams: []param{
 				{name: "cluster", typ: "string", desc: "the cluster as its decoys were registered"},
 			}, reqSchema: "KubernetesAuditEventList", resSchema: "KubernetesAuditReport", successCode: "200",
-			perm: authz.DecoyEventsReport},
+			mutation: true, perm: authz.DecoyEventsReport},
 	}
 }
 
@@ -378,9 +378,25 @@ func boundedAuditText(s string, n int) string {
 	return s
 }
 
+// The stock Kubernetes webhook transport sends EventLists without a
+// caller-supplied key. Keep its per-reader coalescing and outbox deduplication.
+// Keyed API requests additionally replay the exact report. The MCP review
+// guard requires a key and an independent decision before entering here.
+//
+//trstctl:mutation
 func (a *API) reportKubernetesAuditEvents(w http.ResponseWriter, r *http.Request) {
 	if a.orch == nil {
 		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "decoys are not configured"))
+		return
+	}
+	if keys := r.Header.Values("Idempotency-Key"); len(keys) != 0 {
+		if len(keys) != 1 || strings.TrimSpace(keys[0]) == "" {
+			a.writeError(w, errStatus(http.StatusBadRequest, "one nonempty Idempotency-Key is required"))
+			return
+		}
+		a.mutateWithBodyLimit(w, r, r.Header.Get("Idempotency-Key"), kubernetesAuditBodyLimit, func(ctx context.Context, tenantID string) (int, any, error) {
+			return a.processKubernetesAuditEvents(r.WithContext(ctx), tenantID)
+		})
 		return
 	}
 	tenantID, ok := a.tenant(r)
@@ -388,24 +404,29 @@ func (a *API) reportKubernetesAuditEvents(w http.ResponseWriter, r *http.Request
 		a.writeProblem(w, problemUnauthorized())
 		return
 	}
-	cluster := r.PathValue("cluster")
-	if !kubernetesClusterName.MatchString(cluster) {
-		a.writeError(w, errStatus(http.StatusBadRequest, "cluster must name the cluster as its decoys were registered"))
-		return
-	}
-	var batch kubernetesAuditEventList
-	if err := decodeJSONWithLimit(r, &batch, kubernetesAuditBodyLimit); err != nil {
-		a.writeError(w, errWithStatus(http.StatusBadRequest, err))
-		return
-	}
-	if len(batch.Items) > maxKubernetesAuditEvents {
-		a.writeError(w, errStatus(http.StatusRequestEntityTooLarge, fmt.Sprintf("an audit batch carries at most %d events", maxKubernetesAuditEvents)))
-		return
-	}
-	decoys, err := a.store.LiveKubernetesDecoys(r.Context(), tenantID, cluster)
+	code, report, err := a.processKubernetesAuditEvents(r, tenantID)
 	if err != nil {
 		a.writeError(w, err)
 		return
+	}
+	a.writeJSON(w, code, report)
+}
+
+func (a *API) processKubernetesAuditEvents(r *http.Request, tenantID string) (int, any, error) {
+	cluster := r.PathValue("cluster")
+	if !kubernetesClusterName.MatchString(cluster) {
+		return 0, nil, errStatus(http.StatusBadRequest, "cluster must name the cluster as its decoys were registered")
+	}
+	var batch kubernetesAuditEventList
+	if err := decodeJSONWithLimit(r, &batch, kubernetesAuditBodyLimit); err != nil {
+		return 0, nil, errWithStatus(http.StatusBadRequest, err)
+	}
+	if len(batch.Items) > maxKubernetesAuditEvents {
+		return 0, nil, errStatus(http.StatusRequestEntityTooLarge, fmt.Sprintf("an audit batch carries at most %d events", maxKubernetesAuditEvents))
+	}
+	decoys, err := a.store.LiveKubernetesDecoys(r.Context(), tenantID, cluster)
+	if err != nil {
+		return 0, nil, err
 	}
 	report := kubernetesAuditReport{Events: len(batch.Items)}
 	hits := matchKubernetesDecoyEvents(decoys, batch.Items)
@@ -421,11 +442,10 @@ func (a *API) reportKubernetesAuditEvents(w http.ResponseWriter, r *http.Request
 		if err := a.orch.RecordKubernetesDecoyEvent(r.Context(), tenantID, hit.decoyID, hit.reader, hit.method, hit.requestURI); err != nil {
 			// The API server sends the batch again on an error; an alert
 			// already queued for a reader is not queued twice.
-			a.writeError(w, err)
-			return
+			return 0, nil, err
 		}
 		a.decoyReaders.mark(now, tenantID, hit.decoyID, hit.reader)
 		report.Recorded++
 	}
-	a.writeJSON(w, http.StatusOK, report)
+	return http.StatusOK, report, nil
 }

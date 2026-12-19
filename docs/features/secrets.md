@@ -3057,6 +3057,16 @@ the manifest to apply — the service account, which mounts no token, and its
 audit policy rules the cluster needs, ahead of any rule that would drop these requests.
 trstctl never holds the token. One service account has one live decoy (409).
 
+Reporting audit events can record a decoy hit and queue an alert. The read-only
+MCP catalog omits this operation. With MCP writes enabled, reporting still
+requires `decoys:events.report`, an idempotency key and independent approval of
+the exact request. For a managed API client, supply a distinct `Idempotency-Key`
+per batch. Repeating that key with the same request returns the recorded report.
+Changing the batch under that key returns HTTP 409.
+
+The native Kubernetes audit webhook sends no such header. It keeps the existing
+per-reader alert deduplication described below.
+
 The cluster's API server sends its audit events to trstctl through its audit webhook
 (`--audit-webhook-config-file`): a kubeconfig whose server is
 `https://<trstctl>/api/v1/secrets/honeytokens/kubernetes/clusters/<cluster>/audit-events`

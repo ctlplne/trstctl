@@ -116169,6 +116169,15 @@
         "operationId": "reportKubernetesAuditEvents",
         "parameters": [
           {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "the cluster as its decoys were registered",
             "in": "path",
             "name": "cluster",

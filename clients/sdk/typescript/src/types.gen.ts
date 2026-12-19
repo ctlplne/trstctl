@@ -63112,7 +63112,10 @@ export interface operations {
     reportKubernetesAuditEvents: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
             path: {
                 /** @description the cluster as its decoys were registered */
                 cluster: string;
