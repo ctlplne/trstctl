@@ -131,8 +131,8 @@ func TestServedBrowserKubernetesPodsOnKindA259L4(t *testing.T) {
 	}
 	// No reply the browser or the CLI received carries the session's token
 	// (a JWT, "eyJ...") or the cluster credential.
-	if text := replies.String(); strings.Contains(text, "eyJ") || strings.Contains(text, c.adminToken) {
-		t.Fatalf("a reply carries a credential: %s", text)
+	if text := replies.String(); strings.Contains(text, "eyJ") || strings.Contains(text, c.adminToken) || strings.Contains(text, "/.trstctl/") {
+		t.Fatal("a reply carries a credential or gateway proof")
 	}
 
 	// The gateway recorded the list as the session's own request.
@@ -150,7 +150,7 @@ func TestServedBrowserKubernetesPodsOnKindA259L4(t *testing.T) {
 			t.Fatalf("the Kubernetes recording lacks %q:\n%s", want, text)
 		}
 	}
-	if strings.Contains(text, c.adminToken) {
+	if strings.Contains(text, c.adminToken) || strings.Contains(text, "/.trstctl/") {
 		t.Fatalf("the Kubernetes recording kept the cluster credential")
 	}
 	a201Await(t, "the session's service account is deleted", func() bool { return len(c.serviceAccounts()) == 0 })

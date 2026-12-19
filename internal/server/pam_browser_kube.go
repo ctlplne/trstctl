@@ -22,6 +22,7 @@ import (
 
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/secret"
 )
 
 // A259 part 3: Kubernetes exec in the browser. For a Kubernetes session the
@@ -48,9 +49,41 @@ type kubeExec struct {
 	exit    int
 }
 
+// writeKubeGatewayRequest is the control plane's HTTP leg of an admitted
+// browser session. Present the same per-session proof as the stock client.
+// This virtual authority names the local side of the tunnel. It is never
+// dialed. The connection has already verified the gateway's identity.
+func writeKubeGatewayRequest(conn net.Conn, ticket *secret.Buffer, path, headers string) error {
+	if ticket == nil {
+		return errors.New("the Kubernetes session has no gateway ticket")
+	}
+	const prefix = "GET /.trstctl/"
+	const authority = " HTTP/1.1\r\nHost: localhost:443\r\n"
+	request := make([]byte, 0, len(prefix)+64+len(path)+len(authority)+len(headers))
+	request = append(request, prefix...)
+	if err := ticket.Use(func(raw []byte) error {
+		if len(raw) == 0 {
+			return errors.New("the Kubernetes session has an empty gateway ticket")
+		}
+		request = crypto.AppendLocalTunnelCapability(request, raw)
+		return nil
+	}); err != nil {
+		return err
+	}
+	request = append(request, path...)
+	request = append(request, authority...)
+	request = append(request, headers...)
+	defer secret.Wipe(request)
+	n, err := conn.Write(request)
+	if err == nil && n != len(request) {
+		return io.ErrShortWrite
+	}
+	return err
+}
+
 // openKubeExec upgrades the admitted connection to an exec of command in the
 // pod's container with a terminal of cols x rows.
-func openKubeExec(conn net.Conn, namespace, pod, container string, command []string, cols, rows int) (*kubeExec, error) {
+func openKubeExec(conn net.Conn, ticket *secret.Buffer, namespace, pod, container string, command []string, cols, rows int) (*kubeExec, error) {
 	if cols < 1 || rows < 1 || cols > 1000 || rows > 1000 {
 		return nil, errors.New("terminal size must be 1-1000 columns and rows")
 	}
@@ -66,13 +99,13 @@ func openKubeExec(conn net.Conn, namespace, pod, container string, command []str
 		return nil, err
 	}
 	path := "/api/v1/namespaces/" + url.PathEscape(namespace) + "/pods/" + url.PathEscape(pod) + "/exec?" + query.Encode()
-	request := "GET " + path + " HTTP/1.1\r\nHost: trstctl-gateway\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+	headers := "Upgrade: websocket\r\nConnection: Upgrade\r\n" +
 		"Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: " + base64.StdEncoding.EncodeToString(key) + "\r\n" +
 		"Sec-WebSocket-Protocol: v5.channel.k8s.io\r\n\r\n"
 	if err := conn.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
 		return nil, err
 	}
-	if _, err := io.WriteString(conn, request); err != nil {
+	if err := writeKubeGatewayRequest(conn, ticket, path, headers); err != nil {
 		return nil, err
 	}
 	br := bufio.NewReader(conn)
@@ -314,7 +347,7 @@ func (s *pamService) ListPAMSessionPods(ctx context.Context, tenantID, sessionID
 	if _, err := admitAtGateway(conn, sessionID, held.ticket); err != nil {
 		return api.PAMSessionPods{}, fmt.Errorf("%w: %v", api.ErrPAMRejected, err)
 	}
-	return listKubePods(conn, namespace)
+	return listKubePods(conn, held.ticket, namespace)
 }
 
 // kubernetesSessionNamespace is the namespace a Kubernetes target's provider
@@ -340,12 +373,12 @@ func (s *pamService) kubernetesSessionNamespace(ctx context.Context, tenantID, t
 
 // listKubePods asks the API server, on a connection the gateway admitted, for
 // the first page of a namespace's pods.
-func listKubePods(conn net.Conn, namespace string) (api.PAMSessionPods, error) {
+func listKubePods(conn net.Conn, ticket *secret.Buffer, namespace string) (api.PAMSessionPods, error) {
 	if err := conn.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
 		return api.PAMSessionPods{}, err
 	}
 	path := "/api/v1/namespaces/" + url.PathEscape(namespace) + "/pods?limit=" + strconv.Itoa(kubePodListLimit)
-	if _, err := io.WriteString(conn, "GET "+path+" HTTP/1.1\r\nHost: trstctl-gateway\r\nAccept: application/json\r\nConnection: close\r\n\r\n"); err != nil {
+	if err := writeKubeGatewayRequest(conn, ticket, path, "Accept: application/json\r\nConnection: close\r\n\r\n"); err != nil {
 		return api.PAMSessionPods{}, fmt.Errorf("%w: the pods list: %v", api.ErrPAMRejected, err)
 	}
 	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)

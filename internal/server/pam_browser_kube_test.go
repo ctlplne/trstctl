@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/secret"
 )
 
 // kubeExecPeer plays the gateway's side of a browser terminal's exec: the
@@ -100,6 +102,21 @@ func (p kubeExecPeer) upgrade(answer string) (*http.Request, error) {
 
 const kubeExecSwitched = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Protocol: v5.channel.k8s.io\r\n\r\n"
 
+// Verify the full session-specific gateway request, including the original
+// upstream path. The caller's ticket itself must not appear on the HTTP leg.
+func testBrowserKubeTicket(t *testing.T) (*secret.Buffer, string) {
+	t.Helper()
+	raw := []byte("isolated-kube-browser-unit-ticket")
+	defer secret.Wipe(raw)
+	want := "/.trstctl/" + crypto.LocalTunnelCapability(raw)
+	ticket, err := secret.NewFrom(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(ticket.Destroy)
+	return ticket, want
+}
+
 // TestKubeExecStreamA259: the browser terminal's exec upgrades the admitted
 // connection with the pod, container and command it names, reads output
 // from channels 1 and 2 across fragments and long frames while answering
@@ -163,7 +180,8 @@ func TestKubeExecStreamA259(t *testing.T) {
 		result <- got
 	}()
 
-	exec, err := openKubeExec(client, "team-a", "web-0", "app", []string{"sh", "-c", "echo hi"}, 100, 30)
+	ticket, prefix := testBrowserKubeTicket(t)
+	exec, err := openKubeExec(client, ticket, "team-a", "web-0", "app", []string{"sh", "-c", "echo hi"}, 100, 30)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,8 +227,8 @@ func TestKubeExecStreamA259(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the gateway side did not finish")
 	}
-	if got.req.Method != http.MethodGet || got.req.URL.Path != "/api/v1/namespaces/team-a/pods/web-0/exec" {
-		t.Fatalf("exec request = %s %s", got.req.Method, got.req.URL.Path)
+	if got.req.Method != http.MethodGet || got.req.Host != "localhost:443" || got.req.URL.Path != prefix+"/api/v1/namespaces/team-a/pods/web-0/exec" || got.req.URL.RawPath != "" {
+		t.Fatal("exec request is missing its session proof, local authority or exact pod path")
 	}
 	query := got.req.URL.Query()
 	if !reflect.DeepEqual(query["command"], []string{"sh", "-c", "echo hi"}) || query.Get("container") != "app" ||
@@ -235,11 +253,22 @@ func TestKubeExecStreamA259(t *testing.T) {
 	}
 }
 
+func TestBrowserKubeRequestNeedsLiveTicket(t *testing.T) {
+	ticket, _ := testBrowserKubeTicket(t)
+	ticket.Destroy()
+	for _, missing := range []*secret.Buffer{nil, ticket} {
+		if err := writeKubeGatewayRequest(nil, missing, "/api/v1/namespaces/team-a/pods", "Connection: close\r\n\r\n"); err == nil {
+			t.Fatal("sent a Kubernetes request without a live session")
+		}
+	}
+}
+
 // TestKubeExecRefusalsA259: a refused upgrade, a masked or oversized server
 // frame and a terminal size out of bounds end the exec, with no exit
 // status.
 func TestKubeExecRefusalsA259(t *testing.T) {
-	if _, err := openKubeExec(nil, "ns", "pod", "", []string{"sh"}, 0, 30); err == nil {
+	ticket, _ := testBrowserKubeTicket(t)
+	if _, err := openKubeExec(nil, ticket, "ns", "pod", "", []string{"sh"}, 0, 30); err == nil {
 		t.Fatal("a terminal with no columns was accepted")
 	}
 	run := func(answer string, frame func(kubeExecPeer) error) (*kubeExec, error) {
@@ -252,7 +281,7 @@ func TestKubeExecRefusalsA259(t *testing.T) {
 				_ = frame(peer)
 			}
 		}()
-		return openKubeExec(client, "ns", "pod", "", []string{"sh"}, 80, 24)
+		return openKubeExec(client, ticket, "ns", "pod", "", []string{"sh"}, 80, 24)
 	}
 	if _, err := run("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n", nil); err == nil || !strings.Contains(err.Error(), "HTTP 403") {
 		t.Fatalf("a refused exec = %v", err)
@@ -304,6 +333,7 @@ func TestKubeExitStatusA259(t *testing.T) {
 // the list truncated, and a refusal or an answer that is not a PodList is the
 // session's refusal.
 func TestListKubePodsReadsTheFirstPageA259L4(t *testing.T) {
+	ticket, prefix := testBrowserKubeTicket(t)
 	answer := func(status int, body string) net.Conn {
 		client, server := net.Pipe()
 		go func() {
@@ -312,7 +342,7 @@ func TestListKubePodsReadsTheFirstPageA259L4(t *testing.T) {
 			if err != nil {
 				return
 			}
-			if req.Method != http.MethodGet || req.URL.Path != "/api/v1/namespaces/team-a/pods" || req.URL.Query().Get("limit") != "500" {
+			if req.Method != http.MethodGet || req.Host != "localhost:443" || req.URL.Path != prefix+"/api/v1/namespaces/team-a/pods" || req.URL.RawPath != "" || req.Header.Get("Authorization") != "" || req.URL.Query().Get("limit") != "500" {
 				status, body = http.StatusBadRequest, "{}"
 			}
 			_, _ = fmt.Fprintf(server, "HTTP/1.1 %d X\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", status, len(body), body)
@@ -323,7 +353,7 @@ func TestListKubePodsReadsTheFirstPageA259L4(t *testing.T) {
 		`{"metadata":{"name":"web-2"},"spec":{"containers":[{"name":"app"},{"name":"proxy"}]},"status":{"phase":"Running"}},` +
 		`{"metadata":{"name":"Bad_Name"},"spec":{"containers":[{"name":"x"}]}},` +
 		`{"metadata":{"name":"batch-1"},"spec":{"containers":[{"name":"job"}]},"status":{"phase":"Succeeded"}}]}`
-	got, err := listKubePods(answer(http.StatusOK, list), "team-a")
+	got, err := listKubePods(answer(http.StatusOK, list), ticket, "team-a")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,11 +367,11 @@ func TestListKubePodsReadsTheFirstPageA259L4(t *testing.T) {
 		http.StatusUnauthorized:        "may not list pods in team-a",
 		http.StatusInternalServerError: "HTTP 500",
 	} {
-		if _, err := listKubePods(answer(status, `{"kind":"Status"}`), "team-a"); !errors.Is(err, api.ErrPAMRejected) || !strings.Contains(err.Error(), want) {
+		if _, err := listKubePods(answer(status, `{"kind":"Status"}`), ticket, "team-a"); !errors.Is(err, api.ErrPAMRejected) || !strings.Contains(err.Error(), want) {
 			t.Fatalf("HTTP %d = %v, want %q", status, err, want)
 		}
 	}
-	if _, err := listKubePods(answer(http.StatusOK, "not json"), "team-a"); !errors.Is(err, api.ErrPAMRejected) || !strings.Contains(err.Error(), "not a PodList") {
+	if _, err := listKubePods(answer(http.StatusOK, "not json"), ticket, "team-a"); !errors.Is(err, api.ErrPAMRejected) || !strings.Contains(err.Error(), "not a PodList") {
 		t.Fatalf("a non-PodList answer = %v", err)
 	}
 }

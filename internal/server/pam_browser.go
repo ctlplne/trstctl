@@ -197,7 +197,7 @@ func (s *pamService) OpenPAMTerminal(ctx context.Context, tenantID, sessionID, p
 	}
 	var shell pamShell
 	if rec.TargetType == pamTargetK8s {
-		shell, err = openKubeExec(conn, req.Namespace, req.Pod, req.Container, req.Command, cols, rows)
+		shell, err = openKubeExec(conn, held.ticket, req.Namespace, req.Pod, req.Container, req.Command, cols, rows)
 	} else if req.SSHCommand != "" {
 		command := []byte(req.SSHCommand)
 		shell, err = sshgateway.OpenCommand(conn, hostKey, cols, rows, command)
