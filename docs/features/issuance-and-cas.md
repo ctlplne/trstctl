@@ -1192,6 +1192,14 @@ be reviewed again. After success, the center links directly to the immutable
 and outbox remain the only mutation authority; the console does not invent a second
 browser-only revocation path.
 
+When you select an **exact certificate record** issued by an external CA,
+**Open immutable audit evidence** shows who requested revocation and whether
+the server queued it. After confirmation, **Open issuer confirmation** finds
+the worker's separate `certificate.revoked` receipt by fingerprint. Compare the
+serial and reason. The worker time is when trstctl recorded the issuer's reply.
+Older worker records with a zero payload date use the event timestamp.
+Check the signed CRL or OCSP response to establish relying-party rejection.
+
 For reason `keyCompromise`, a serving managed X.509 identity takes the compound
 response in [deployment connectors](deployment-connectors.md#one-reviewed-key-compromise-response).
 The preview binds the issuing CA and served leaf before one confirmation queues

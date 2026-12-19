@@ -56,7 +56,7 @@ type CompromiseReview = ReviewBase & {
 
 type ReviewState = CertificateReview | IdentityReview | CompromiseReview;
 type CompletedState =
-  | { certificate: Certificate; kind: "certificate"; queued?: boolean }
+  | { certificate: Certificate; kind: "certificate"; queued?: boolean; issuerConfirmed?: boolean }
   | { identity: Identity; kind: "identity" }
   | { identity: Identity; result: KeyCompromiseResult; requestKey: string; kind: "compromise" };
 type RevocationTarget =
@@ -730,7 +730,7 @@ export function RevocationCenter({
                   certificate={completed.certificate}
                   onConfirmed={(certificate) => {
                     setLinkedCertificate(certificate);
-                    setCompleted({ kind: "certificate", certificate });
+                    setCompleted({ kind: "certificate", certificate, issuerConfirmed: true });
                     onCertificateRevoked?.(certificate);
                   }}
                 />
@@ -750,6 +750,11 @@ export function RevocationCenter({
                 >
                   {t("certificates.revocation.auditLink")}
                 </Link>
+                {completed.kind === "certificate" && completed.issuerConfirmed && completed.certificate.fingerprint ? (
+                  <Link className="text-primary underline" to={`/audit?type=certificate.revoked&q=${encodeURIComponent(completed.certificate.fingerprint)}`}>
+                    {t("certificates.revocation.issuerConfirmation")}
+                  </Link>
+                ) : null}
                 {completed.kind !== "certificate" && graphNodeIdForIdentity(completed.identity) ? (
                   <Link className="text-primary underline" to={`/graph?node=${encodeURIComponent(graphNodeIdForIdentity(completed.identity) ?? "")}`}>
                     {t("certificates.revocation.graphLink")}

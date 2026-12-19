@@ -810,11 +810,20 @@ describe("RevocationCenter", () => {
     await waitFor(() => expect(apiMock.getCertificate).toHaveBeenCalled());
     expect(onCertificateRevoked).not.toHaveBeenCalled();
     expect(screen.getByRole("status")).toHaveTextContent("the issuing CA has not yet confirmed it");
+    expect(screen.queryByRole("link", { name: "Open issuer confirmation" })).not.toBeInTheDocument();
 
     const revoked = { ...brokerCertificate, status: "revoked", revocation_reason: "keyCompromise" };
     apiMock.getCertificate.mockResolvedValue(revoked);
     // The visibility-aware live query detects the issuer result without another mutation.
     expect(await screen.findByText("Revocation accepted and the exact certificate now reads revoked.", {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open issuer confirmation" })).toHaveAttribute(
+      "href",
+      `/audit?type=certificate.revoked&q=${brokerCertificate.fingerprint}`,
+    );
+    expect(screen.getByRole("link", { name: "Open immutable audit evidence" })).toHaveAttribute(
+      "href",
+      `/audit?type=certificate.revocation.batch.applied&q=${brokerCertificate.id}`,
+    );
     expect(onCertificateRevoked).toHaveBeenCalledExactlyOnceWith(revoked);
     expect(apiMock.bulkRevokeCertificates).toHaveBeenCalledTimes(1);
   });

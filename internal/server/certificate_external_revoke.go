@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 
-	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
@@ -44,7 +43,7 @@ func (d *issuanceDispatcher) handleExternalCertificateRevocation(ctx context.Con
 	if !matched {
 		return errors.New("server: external revocation differs from retained selection")
 	}
-	resultID := "certificate.external-revoked:" + crypto.SHA256Hex([]byte(message.TenantID+"\x00"+command.EventID+"\x00"+command.CertificateID))
+	resultID := orchestrator.ExternalRevocationResultID(message.TenantID, command)
 	_, err = d.idem.Do(ctx, message.TenantID, "revoke-exact:"+resultID, func(ctx context.Context) ([]byte, error) {
 		certificate, err := d.store.GetCertificate(ctx, message.TenantID, command.CertificateID)
 		if err != nil {
@@ -71,8 +70,7 @@ func (d *issuanceDispatcher) handleExternalCertificateRevocation(ctx context.Con
 		} else if prior.TenantID != message.TenantID || prior.Type != projections.EventCertificateRevoked {
 			return nil, errors.New("server: external revocation result identity conflicts")
 		}
-		if err := d.orch.RevokeCertificateForCAWithEventID(ctx, message.TenantID, resultID, certificate.Fingerprint,
-			certificate.Serial, "", command.Reason, crypto.CRLReasonCode(crypto.RevocationReason(command.Reason))); err != nil {
+		if err := d.orch.RecordExternalRevocation(ctx, message.TenantID, command); err != nil {
 			return nil, err
 		}
 		return []byte(`{"revoked":true}`), nil

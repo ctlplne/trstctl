@@ -15493,6 +15493,10 @@ export const messages = {
       "Revoking “{identity}” with reason “{reason}” changes its lifecycle state and queues revocation publication. Clients may stop trusting it as CRL and OCSP evidence propagates.",
     description: "Exact credential and reason warning before revocation execution.",
   },
+  "certificates.revocation.issuerConfirmation": {
+    defaultMessage: "Open issuer confirmation",
+    description: "Audit record of the confirmed external revocation, separate from the operator's queued request.",
+  },
   "certificates.revocation.confirmName": { defaultMessage: "Type the exact credential label", description: "Typed-label revocation confirmation field label." },
   "certificates.revocation.executeAction": {
     defaultMessage: "Revoke reviewed credential",

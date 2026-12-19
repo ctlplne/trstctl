@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -108,6 +109,18 @@ func TestServedExactExternalCertificateRevocationWaitsForItsCA(t *testing.T) {
 	// A rebuilt worker must use the immutable result after its finite cache
 	// disappears. Reapplying the command cannot enqueue a second logical effect.
 	resultID := "certificate.external-revoked:" + crypto.SHA256Hex([]byte(h.tenant+"\x00"+command.EventID+"\x00"+command.CertificateID))
+	receipt, ok, err := h.log.EventByID(t.Context(), resultID)
+	var result projections.CertificateRevoked
+	if err != nil || !ok || receipt.TenantID != h.tenant || receipt.Type != projections.EventCertificateRevoked || json.Unmarshal(receipt.Data, &result) != nil {
+		t.Fatalf("missing issuer confirmation: %v", err)
+	}
+	if receipt.Actor == nil || receipt.Actor.Subject != "trstctl:external-revocation-worker" || result.RevokedAt.IsZero() || !result.RevokedAt.Equal(receipt.Time) ||
+		result.Fingerprint != selected.Fingerprint || result.Serial != selected.Serial || result.CAID != "" || result.Reason != "superseded" || result.ReasonCode != 4 {
+		t.Fatal("issuer result lacks the exact certificate, worker, reason or confirmation time")
+	}
+	if current.RevokedAt == nil || !current.RevokedAt.UTC().Truncate(time.Microsecond).Equal(receipt.Time.UTC().Truncate(time.Microsecond)) {
+		t.Fatal("inventory revocation time differs from the confirmation")
+	}
 	if err := h.store.WithTenant(t.Context(), h.tenant, func(tx pgx.Tx) error {
 		_, err := tx.Exec(t.Context(), `DELETE FROM idempotency_keys WHERE tenant_id=$1 AND key=$2`, h.tenant, "revoke-exact:"+resultID)
 		return err
@@ -124,6 +137,10 @@ func TestServedExactExternalCertificateRevocationWaitsForItsCA(t *testing.T) {
 	}
 	if err := dispatcher.Deliver(t.Context(), message); err != nil || calls != 2 {
 		t.Fatalf("cache loss repeated the accepted CA action: %v, calls=%d", err, calls)
+	}
+	replayed, found, err := h.log.EventByID(t.Context(), resultID)
+	if err != nil || !found || !replayed.Time.Equal(receipt.Time) || !bytes.Equal(replayed.Data, receipt.Data) {
+		t.Fatal("retry rewrote the original issuer confirmation")
 	}
 	var commandCount int
 	if err := h.store.SystemPool().QueryRow(t.Context(), `SELECT count(*) FROM outbox WHERE tenant_id=$1 AND idempotency_key=$2`, h.tenant, row.IdempotencyKey).Scan(&commandCount); err != nil || commandCount != 1 {
@@ -195,5 +212,38 @@ func TestServedExactVaultRevocationRefusalDoesNotBecomeRevoked(t *testing.T) {
 	current, err = h.store.GetCertificate(t.Context(), h.tenant, selected.ID)
 	if err != nil || current.Status != "revoked" || calls.Load() != 2 {
 		t.Fatalf("confirmed result: %s calls=%d err=%v", current.Status, calls.Load(), err)
+	}
+}
+
+// A legacy issuer result has no worker actor and a zero payload timestamp.
+// Replaying it may restore its projection, but may not change its bytes or
+// infer a different reason from the command currently being delivered.
+func TestExternalRevocationReceiptPreservesLegacyEvidence(t *testing.T) {
+	h, _, _ := servedPublicBrokerRevocationFixture(t, func(d *Deps) {})
+	i := &issuanceDispatcherHarness{store: h.store, log: h.log, orch: h.srv.orch, outbox: h.srv.outbox, tenant: h.tenant}
+	owner, err := h.srv.orch.CreateOwner(t.Context(), h.tenant, "service", "Prior receipt", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf := recordRevocationTestLeaf(t, i, owner.ID, "prior.example.test", "retained-vault", "legacy", "")
+	cmd := store.ExternalCertificateRevocation{EventID: "legacy-batch", CertificateID: leaf.ID, Fingerprint: leaf.Fingerprint, Serial: leaf.Serial, ExternalCAID: "retained-vault", Reason: "superseded"}
+	id := orchestrator.ExternalRevocationResultID(h.tenant, cmd)
+	if err := h.srv.orch.RevokeCertificateForCAWithEventID(t.Context(), h.tenant, id, leaf.Fingerprint, leaf.Serial, "", cmd.Reason, 4); err != nil {
+		t.Fatal(err)
+	}
+	prior, found, err := h.log.EventByID(t.Context(), id)
+	if err != nil || !found {
+		t.Fatal("missing legacy revocation")
+	}
+	if err := h.srv.orch.RecordExternalRevocation(t.Context(), h.tenant, cmd); err != nil {
+		t.Fatal(err)
+	}
+	cmd.Reason = "cessationOfOperation"
+	if err := h.srv.orch.RecordExternalRevocation(t.Context(), h.tenant, cmd); !errors.Is(err, store.ErrIdempotencyConflict) {
+		t.Fatalf("different reason accepted: %v", err)
+	}
+	replayed, found, err := h.log.EventByID(t.Context(), id)
+	if err != nil || !found || !replayed.Time.Equal(prior.Time) || replayed.Actor != nil || !bytes.Equal(prior.Data, replayed.Data) {
+		t.Fatal("replay altered historical evidence")
 	}
 }
