@@ -24,7 +24,7 @@ var predecessorCert = []byte("-----BEGIN CERTIFICATE-----\nf5-previous\n-----END
 // The whole loop: deploy, deploy again, roll back, and the profile is serving
 // the first certificate.
 func TestRollbackRebindsTheProfileToThePredecessor(t *testing.T) {
-	srv := f5test.New(user, pass)
+	srv := f5test.New(user, pass, profile)
 	defer srv.Close()
 	c := f5.New(srv.URL(), profile, f5.WithBasicAuthBytes(user, []byte(pass)))
 	ops := connector.NewHTTPOps(srv.Client())
@@ -81,7 +81,7 @@ func TestRollbackRebindsTheProfileToThePredecessor(t *testing.T) {
 // This is the case where a silent success is actively dangerous: the operator
 // is told the bad certificate has stopped serving traffic, and it has not.
 func TestRollbackRefusesWhenThePredecessorIsGone(t *testing.T) {
-	srv := f5test.New(user, pass)
+	srv := f5test.New(user, pass, profile)
 	defer srv.Close()
 	c := f5.New(srv.URL(), profile, f5.WithBasicAuthBytes(user, []byte(pass)))
 	ops := connector.NewHTTPOps(srv.Client())
@@ -123,7 +123,7 @@ func TestRollbackRefusesWhenThePredecessorIsGone(t *testing.T) {
 // object named after nothing would either 404 confusingly or, worse, match
 // something.
 func TestRollbackRefusesWithoutAPredecessor(t *testing.T) {
-	srv := f5test.New(user, pass)
+	srv := f5test.New(user, pass, profile)
 	defer srv.Close()
 	c := f5.New(srv.URL(), profile, f5.WithBasicAuthBytes(user, []byte(pass)))
 	ops := connector.NewHTTPOps(srv.Client())

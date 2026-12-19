@@ -193,6 +193,9 @@ func checkTargetAccess(ctx context.Context, client *http.Client, built connector
 		return "", nil, errors.New("this target has no configured read-only check. Configure the binding before relying on a connection test")
 	}
 	if err != nil {
+		if intent.Connector == "f5" {
+			return "", nil, errors.New("the management read failed. Check credentials, read permission and the Client SSL profile. Set cert_key_chain_name to one existing server slot on a shared profile")
+		}
 		return "", nil, errors.New("the management read failed. Check the credentials, read permission and target binding")
 	}
 	if current.ObjectName == "" {
@@ -279,6 +282,9 @@ func wouldMutate(connectorName string, target TargetConfig) []string {
 		profile := strings.TrimSpace(target.ClientSSLProfile)
 		if profile == "" {
 			profile = "the configured client-SSL profile"
+		}
+		if target.CertKeyChainName != "" {
+			profile += " slot " + target.CertKeyChainName
 		}
 		steps := []string{
 			"upload the certificate and key to /mgmt/shared/file-transfer as " + object,

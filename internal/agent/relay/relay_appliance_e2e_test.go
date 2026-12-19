@@ -69,7 +69,7 @@ func TestARelayDeployReachesEveryApplianceItAdvertises(t *testing.T) {
 		{
 			connector: "f5", target: "app",
 			start: func(t *testing.T) (string, *http.Client, relay.Material, relay.TargetConfig, func(*testing.T, string, string)) {
-				srv := f5test.New(user, pass)
+				srv := f5test.New(user, pass, "clientssl-app")
 				t.Cleanup(srv.Close)
 				return srv.URL(), srv.Client(),
 					relay.Material{"credential.f5_password": []byte(pass)},
@@ -362,9 +362,9 @@ func TestARelayF5DeployReachesBothHAPeers(t *testing.T) {
 		user = "svc-trstctl"
 		pass = "appliance-secret"
 	)
-	active := f5test.New(user, pass)
+	active := f5test.New(user, pass, "clientssl-app")
 	t.Cleanup(active.Close)
-	standby := f5test.New(user, pass)
+	standby := f5test.New(user, pass, "clientssl-app")
 	t.Cleanup(standby.Close)
 
 	cfg, err := json.Marshal(relay.TargetConfig{ // #nosec G101 -- credential REFERENCE NAMES, not credentials: the relay looks values up in redeemed material by these keys (CWE-798)

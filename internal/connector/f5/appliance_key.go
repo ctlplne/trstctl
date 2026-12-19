@@ -31,6 +31,13 @@ func (c *Connector) GenerateApplianceKey(ctx context.Context, sb connector.Sandb
 	if strings.TrimSpace(req.CommonName) == "" && len(req.DNSNames) == 0 && len(req.IPAddresses) == 0 {
 		return connector.ApplianceKey{}, errors.New("f5: an appliance key request names nothing to certify")
 	}
+	before, err := c.readProfile(ctx, sb, c.profile)
+	if err != nil {
+		return connector.ApplianceKey{}, err
+	}
+	if err := before.checkSiblingObjects("", object+".key"); err != nil {
+		return connector.ApplianceKey{}, err
+	}
 	csrPEM, found, err := c.readCSR(ctx, sb, object)
 	if err != nil {
 		return connector.ApplianceKey{}, fmt.Errorf("f5: read CSR %q: %w", object, err)
@@ -73,6 +80,13 @@ func (c *Connector) InstallWithApplianceKey(ctx context.Context, sb connector.Sa
 	}
 	base := connector.DeployedObjectName(c.name, dep.Fingerprint)
 	certName := base + ".crt"
+	before, err := c.readProfile(ctx, sb, c.profile)
+	if err != nil {
+		return err
+	}
+	if err := before.checkSiblingObjects(certName, object+".key"); err != nil {
+		return err
+	}
 	if err := c.call(ctx, sb, http.MethodPost, "/mgmt/shared/file-transfer/uploads/"+certName, "application/octet-stream", dep.CertPEM); err != nil {
 		return fmt.Errorf("f5: upload certificate: %w", err)
 	}
@@ -81,7 +95,7 @@ func (c *Connector) InstallWithApplianceKey(ctx context.Context, sb connector.Sa
 	}); err != nil {
 		return fmt.Errorf("f5: install certificate: %w", err)
 	}
-	if err := c.bindProfile(ctx, sb, base, certName, object+".key"); err != nil {
+	if err := c.bindProfile(ctx, sb, &before, base, certName, object+".key"); err != nil {
 		return fmt.Errorf("f5: bind to profile %q with the appliance key: %w", c.profile, err)
 	}
 	return nil

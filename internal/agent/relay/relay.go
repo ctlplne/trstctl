@@ -138,6 +138,7 @@ type TargetConfig struct {
 	APIKeyRef        string `json:"api_key_ref,omitempty"`
 	ObjectName       string `json:"object_name,omitempty"`
 	ClientSSLProfile string `json:"client_ssl_profile,omitempty"`
+	CertKeyChainName string `json:"cert_key_chain_name,omitempty"`
 	FileLocation     string `json:"file_location,omitempty"`
 	SecretName       string `json:"secret_name,omitempty"`
 	// BindTo (fortigate: admin or ssl-vpn) and SSLTLSProfile (paloalto) name

@@ -82,6 +82,7 @@ type Target struct {
 	APIKeyRef        string `json:"api_key_ref,omitempty"`
 	ObjectName       string `json:"object_name,omitempty"`
 	ClientSSLProfile string `json:"client_ssl_profile,omitempty"`
+	CertKeyChainName string `json:"cert_key_chain_name,omitempty"`
 	FileLocation     string `json:"file_location,omitempty"`
 	BindTo           string `json:"bind_to,omitempty"`
 	SSLTLSProfile    string `json:"ssl_tls_profile,omitempty"`
@@ -146,7 +147,7 @@ var targetFields = map[string]map[string]bool{
 	"tomcat":                  fields("profile", "cert_path", "key_path"),
 	"envoy":                   fields("endpoint", "secret_name", "vantage", "token_ref"),
 	"a10":                     fields("endpoint", "username", "password_ref"),
-	"f5":                      fields("endpoint", "client_ssl_profile", "object_name", "username", "password_ref"),
+	"f5":                      fields("endpoint", "client_ssl_profile", "cert_key_chain_name", "object_name", "username", "password_ref"),
 	"netscaler":               fields("endpoint", "username", "password_ref", "file_location"),
 	"kemp":                    fields("endpoint", "token_ref"),
 	"cisco":                   fields("endpoint", "username", "password_ref", "node_hostname", "certificate_roles"),
@@ -305,6 +306,9 @@ func validateTarget(name string, target Target) error {
 	case "f5":
 		if !require(target.Endpoint, target.ClientSSLProfile, target.Username, target.PasswordRef) {
 			return fmt.Errorf("connector: f5 requires endpoint, client_ssl_profile, username, and password_ref")
+		}
+		if err := f5.ValidateCertKeyChainName(target.CertKeyChainName); err != nil {
+			return err
 		}
 		if err := validateSecondaryURL("f5 peer_endpoint", target.PeerEndpoint); err != nil {
 			return err
@@ -475,11 +479,14 @@ func buildAppliance(family string, target Target, require Require) (connector.Co
 		}
 		return a10.New(target.Endpoint, target.Username, password), nil
 	case "f5":
+		if err := f5.ValidateCertKeyChainName(target.CertKeyChainName); err != nil {
+			return nil, err
+		}
 		password, err := credential(require, target.PasswordRef, "f5 password")
 		if err != nil {
 			return nil, err
 		}
-		options := []f5.Option{f5.WithBasicAuthBytes(target.Username, password)}
+		options := []f5.Option{f5.WithBasicAuthBytes(target.Username, password), f5.WithCertKeyChainName(target.CertKeyChainName)}
 		if target.ObjectName != "" {
 			options = append(options, f5.WithName(target.ObjectName))
 		}
@@ -489,7 +496,7 @@ func buildAppliance(family string, target Target, require Require) (connector.Co
 		}
 		// HA pair: the standby shares the synced admin credential (E1), and
 		// both peers must converge.
-		peerOptions := []f5.Option{f5.WithBasicAuthBytes(target.Username, password)}
+		peerOptions := []f5.Option{f5.WithBasicAuthBytes(target.Username, password), f5.WithCertKeyChainName(target.CertKeyChainName)}
 		peerName := target.ObjectName
 		if target.PeerObjectName != "" {
 			peerName = target.PeerObjectName

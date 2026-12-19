@@ -121,6 +121,9 @@ func (o *conformanceTargetOps) Request(req *http.Request) (*http.Response, error
 	switch {
 	case req.Method == http.MethodGet && strings.HasPrefix(req.URL.Path, "/mgmt/tm/ltm/profile/client-ssl/"):
 		data = `{"certKeyChain":[{"name":"existing","cert":"existing.crt","key":"existing.key"}]}`
+		if patch := o.Requests()[http.MethodPatch+" "+req.URL.String()]; len(patch) > 0 {
+			data = string(patch)
+		}
 	case req.Method == http.MethodPatch && strings.HasPrefix(req.URL.Path, "/v1/projects/") && strings.Contains(req.URL.Path, "/certificates/"):
 		data = `{"name":"projects/example/locations/global/operations/1","done":true,"response":{}}`
 	default:

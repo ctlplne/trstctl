@@ -77,6 +77,9 @@ func (h *HAPair) Deploy(ctx context.Context, sb connector.Sandbox, dep connector
 	if len(h.peers) == 0 {
 		return fmt.Errorf("f5 ha: no peers configured")
 	}
+	if err := h.checkProfiles(ctx, sb); err != nil {
+		return err
+	}
 	for i, p := range h.peers {
 		if err := p.Deploy(ctx, sb, dep); err != nil {
 			return fmt.Errorf("f5 ha: peer %d (%s): %w", i, p.host, err)
@@ -91,6 +94,9 @@ func (h *HAPair) Deploy(ctx context.Context, sb connector.Sandbox, dep connector
 func (h *HAPair) Rollback(ctx context.Context, sb connector.Sandbox, rb connector.Rollback) error {
 	if len(h.peers) == 0 {
 		return fmt.Errorf("f5 ha: no peers configured")
+	}
+	if err := h.checkProfiles(ctx, sb); err != nil {
+		return err
 	}
 	for i, p := range h.peers {
 		if err := p.Rollback(ctx, sb, rb); err != nil {
@@ -133,6 +139,16 @@ func (h *HAPair) Readback(ctx context.Context, sb connector.Sandbox, target stri
 		}
 	}
 	return first, nil
+}
+
+// Reject an absent or ambiguous slot before changing either member.
+func (h *HAPair) checkProfiles(ctx context.Context, sb connector.Sandbox) error {
+	for i, p := range h.peers {
+		if _, err := p.readProfile(ctx, sb, p.profile); err != nil {
+			return fmt.Errorf("f5 ha: preflight peer %d (%s): %w", i, p.host, err)
+		}
+	}
+	return nil
 }
 
 // Close zeroizes every peer's held credential.

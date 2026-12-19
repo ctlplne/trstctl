@@ -48,7 +48,7 @@ func signF5CSR(t *testing.T, csrPEM []byte) []byte {
 // sees it serving, and a rollback to an earlier appliance-generated
 // predecessor re-binds the profile to that certificate and its own key.
 func TestF5GeneratesTheKeyOnTheBigIPAndRollsBackToItsOwnKey(t *testing.T) {
-	srv := f5test.New(user, pass)
+	srv := f5test.New(user, pass, profile)
 	defer srv.Close()
 	c := f5.New(srv.URL(), profile, f5.WithBasicAuthBytes(user, []byte(pass)))
 	ops := connector.NewHTTPOps(srv.Client())
@@ -107,7 +107,7 @@ func TestF5GeneratesTheKeyOnTheBigIPAndRollsBackToItsOwnKey(t *testing.T) {
 // A certificate for any other key is refused by the BIG-IP, and an
 // appliance-key install that carries a private key is refused before any call.
 func TestF5ApplianceKeyInstallRefusesAMismatchedCertificate(t *testing.T) {
-	srv := f5test.New(user, pass)
+	srv := f5test.New(user, pass, profile)
 	defer srv.Close()
 	c := f5.New(srv.URL(), profile, f5.WithBasicAuthBytes(user, []byte(pass)))
 	ops := connector.NewHTTPOps(srv.Client())
@@ -143,7 +143,7 @@ func TestF5ApplianceKeyInstallRefusesAMismatchedCertificate(t *testing.T) {
 // the bound certificate is refused with its key and CSR left in place; a key
 // object that is not a job's is refused before any deletion.
 func TestF5TakedownRemovesTheJobsKeyAndCSRISEO1(t *testing.T) {
-	srv := f5test.New(user, pass)
+	srv := f5test.New(user, pass, profile)
 	defer srv.Close()
 	c := f5.New(srv.URL(), profile, f5.WithBasicAuthBytes(user, []byte(pass)))
 	ops := connector.NewHTTPOps(srv.Client())

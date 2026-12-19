@@ -19,9 +19,9 @@ import (
 func haOps() connector.Ops { return connector.NewHTTPOps(http.DefaultClient) }
 
 func TestF5HADeployReachesBothPeers(t *testing.T) {
-	active := f5test.New(user, pass)
+	active := f5test.New(user, pass, profile)
 	defer active.Close()
-	standby := f5test.New(user, pass)
+	standby := f5test.New(user, pass, profile)
 	defer standby.Close()
 
 	pair := f5.NewHAPair(
@@ -49,9 +49,9 @@ func TestF5HADeployReachesBothPeers(t *testing.T) {
 // A pair deploy that cannot reach the standby FAILS. Reporting success while
 // one peer is behind is the exact defect this type exists to prevent.
 func TestF5HADeployFailsWhenAPeerIsUnreachable(t *testing.T) {
-	active := f5test.New(user, pass)
+	active := f5test.New(user, pass, profile)
 	defer active.Close()
-	standby := f5test.New(user, pass)
+	standby := f5test.New(user, pass, profile)
 	standby.Close() // the standby is down before the deploy
 
 	pair := f5.NewHAPair(
@@ -66,9 +66,9 @@ func TestF5HADeployFailsWhenAPeerIsUnreachable(t *testing.T) {
 // Readback reports the pair serving only when BOTH peers are bound to the
 // deployed certificate. A pair where the standby is behind reads not-bound.
 func TestF5HAReadbackCatchesADivergentPeer(t *testing.T) {
-	active := f5test.New(user, pass)
+	active := f5test.New(user, pass, profile)
 	defer active.Close()
-	standby := f5test.New(user, pass)
+	standby := f5test.New(user, pass, profile)
 	defer standby.Close()
 
 	pair := f5.NewHAPair(

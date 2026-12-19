@@ -15,7 +15,7 @@ import (
 // A43: the bound object is refused, the unbound predecessor's cert and key
 // objects are deleted, and a second takedown reports nothing installed.
 func TestTakedownRemovesUnboundObjectsAndRefusesTheBoundOne(t *testing.T) {
-	srv := f5test.New(user, pass)
+	srv := f5test.New(user, pass, profile)
 	defer srv.Close()
 	c := f5.New(srv.URL(), profile, f5.WithBasicAuthBytes(user, []byte(pass)))
 	ops := connector.NewHTTPOps(srv.Client())

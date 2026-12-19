@@ -1132,7 +1132,24 @@ Some devices open a temporary management session to perform this read. A
 successful read does not prove write permission, persistence across reboot or
 what clients receive from the live listener.
 
-Use a dedicated single-certificate Client SSL profile on BIG-IP. With NetScaler,
+On BIG-IP, point `client_ssl_profile` at an existing Client SSL profile.
+For a profile with both RSA and ECDSA, add `"cert_key_chain_name":"payments-ec"`
+to the target JSON, replacing `payments-ec` with the exact name of the server
+entry you intend to renew. Match the existing key type and issuing chain.
+The name is case-sensitive and accepts 1–255 letters, digits, underscores,
+periods and hyphens. Start with a letter, digit or underscore. Omit the
+selector for a dedicated profile with at most one entry.
+
+Test the target before deployment. An absent, ambiguous or protected binding
+blocks the change. Deployment and rollback keep the other entries, preserve
+the selected entry's issuer chain and usage, and verify the full list after
+the change. A changed profile during upload stops the bind. The connector
+sends `If-Match` when it receives a strong entity tag. Schedule one editor
+at a time if the appliance cannot enforce conditional updates. Check both
+certificate types on the live listener after a change. Profile readback
+alone cannot prove which certificate a client received.
+
+With NetScaler,
 first create the SSL certkey and bind it to the intended SSL virtual server. The
 connector updates the existing certkey. After a change on either appliance,
 review any unrelated pending changes with the device administrator and save the
@@ -1314,7 +1331,7 @@ instead of being ignored:
 | `postfix` | `profile`, `postfix_cert_path`, `postfix_key_path`, `dovecot_cert_path`, `dovecot_key_path` |
 | `java-keystore` | `profile`, `keystore_path`, `keystore_password_ref`, `alias`; optional `format` (`jks` or `pkcs12`) and `reload_action` |
 | `envoy` | `endpoint`, `secret_name`; `token_ref` (required unless the endpoint is loopback) is sent as `Authorization: Bearer` on every SDS and TLS-posture call; optional `vantage` (`network`) makes a remote SDS endpoint relay work instead of co-resident host-agent work |
-| `f5` | `endpoint`, `client_ssl_profile`, `username`, `password_ref`; optional `object_name` |
+| `f5` | `endpoint`, `client_ssl_profile`, `username`, `password_ref`, optional `object_name` and `cert_key_chain_name` |
 | `netscaler` | `endpoint`, `username`, `password_ref`; optional `file_location` |
 | `a10` | `endpoint`, `username`, `password_ref` |
 | `cisco` | `endpoint`, `username`, `password_ref`; optional `node_hostname` with `certificate_roles` (ISE roles: `admin`, `eap`, `radius`, `pxgrid`, `portal`, `saml`, `ims`) makes deploys ISE system certificates named for their fingerprint and bound to those roles on that node, and the target rollback- and readback-capable |

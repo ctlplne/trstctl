@@ -86,7 +86,7 @@ func closeBuilt(built connector.Connector, destroy []interface{ Destroy() }) {
 func relayTarget(t TargetConfig) native.Target {
 	return native.Target{
 		Endpoint: t.Endpoint, Username: t.Username, PasswordRef: t.PasswordRef, TokenRef: t.TokenRef,
-		APIKeyRef: t.APIKeyRef, ObjectName: t.ObjectName, ClientSSLProfile: t.ClientSSLProfile,
+		APIKeyRef: t.APIKeyRef, ObjectName: t.ObjectName, ClientSSLProfile: t.ClientSSLProfile, CertKeyChainName: t.CertKeyChainName,
 		FileLocation: t.FileLocation, SecretName: t.SecretName, BindTo: t.BindTo,
 		SSLTLSProfile: t.SSLTLSProfile, CommitAdmin: t.CommitAdmin,
 		NodeHostname: t.NodeHostname, CertificateRoles: append([]string(nil), t.CertificateRoles...),

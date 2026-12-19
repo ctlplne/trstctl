@@ -155,7 +155,7 @@ var supportMatrix = []SupportRow{
 		ProvenOperations: []string{
 			"deploy: upload, crypto-install, and bind to a Client SSL profile",
 			"rollback: re-bind the profile to a previously installed crypto object",
-			"readback: report the certificate the Client SSL profile is bound to",
+			"readback: report the selected Client SSL certificate. Deploy and rollback preserve the other slots and verify the complete binding list",
 			"HA-peer sync: deploy, rollback, and readback reach BOTH peers when a peer " +
 				"endpoint is configured — a pair whose certificate stores do not replicate " +
 				"is treated as one target, and a readback reports serving only when both " +
@@ -169,7 +169,7 @@ var supportMatrix = []SupportRow{
 				"would generate a different key for one certificate",
 			"the HA peer shares the pair's synced admin credential; a pair with per-peer " +
 				"credentials is not modeled",
-			"use a dedicated profile with a single certificate binding. The connector refuses ambiguous profiles before changing their bindings",
+			"a shared profile requires cert_key_chain_name. Use existing, uniquely named slots without protected keys or unsupported settings. Serialize profile edits when the device lacks conditional writes",
 			"save the running configuration using the appliance change process. The connector does not request a device-wide save",
 			"partition (folder) routing is not modeled beyond the default",
 		},

@@ -23,6 +23,7 @@ import (
 
 // Chain is the cert/key pair a Client SSL profile references.
 type Chain struct {
+	Name string
 	Cert string
 	Key  string
 }
@@ -45,8 +46,9 @@ type Server struct {
 	csrs       map[string][]byte
 }
 
-// New starts a fake BIG-IP requiring the given basic-auth credentials.
-func New(user, pass string) *Server {
+// New starts a fake BIG-IP with the specified existing, unbound profiles.
+// A request for any other unconfigured profile returns 404.
+func New(user, pass string, profiles ...string) *Server {
 	s := &Server{
 		user: user, pass: pass,
 		uploads:  map[string][]byte{},
@@ -56,6 +58,9 @@ func New(user, pass string) *Server {
 
 		deviceKeys: map[string]*crypto.LockedSigner{},
 		csrs:       map[string][]byte{},
+	}
+	for _, name := range profiles {
+		s.profiles[name] = Chain{}
 	}
 	s.srv = httptest.NewServer(http.HandlerFunc(s.handle))
 	return s
@@ -108,7 +113,7 @@ func (s *Server) Profile(name string) (Chain, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c, ok := s.profiles[name]
-	return c, ok
+	return c, ok && c.Cert != ""
 }
 
 // BindProfile sets what a Client SSL profile is bound to, without a deploy.
@@ -121,7 +126,7 @@ func (s *Server) Profile(name string) (Chain, bool) {
 func (s *Server) BindProfile(profile, cert string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.profiles[profile] = Chain{Cert: cert, Key: cert}
+	s.profiles[profile] = Chain{Name: cert, Cert: cert, Key: cert}
 }
 
 // RemoveCert deletes an installed crypto cert object, so a test can model the
@@ -257,10 +262,14 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, `{"message":"not found"}`, http.StatusNotFound)
 			return
 		}
+		if chain.Cert == "" {
+			s.ok(w, map[string]any{"name": profile, "certKeyChain": []Chain{}})
+			return
+		}
 		s.ok(w, map[string]any{
 			"name": profile,
 			"certKeyChain": []map[string]string{
-				{"name": chain.Cert, "cert": chain.Cert, "key": chain.Key},
+				{"name": chain.Name, "cert": chain.Cert, "key": chain.Key},
 			},
 		})
 
@@ -311,6 +320,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		profile := strings.TrimPrefix(r.URL.Path, "/mgmt/tm/ltm/profile/client-ssl/")
 		var patch struct {
 			CertKeyChain []struct {
+				Name string `json:"name"`
 				Cert string `json:"cert"`
 				Key  string `json:"key"`
 			} `json:"certKeyChain"`
@@ -319,9 +329,13 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, `{"message":"malformed certKeyChain"}`, http.StatusBadRequest)
 			return
 		}
-		chain := Chain{Cert: patch.CertKeyChain[0].Cert, Key: patch.CertKeyChain[0].Key}
+		chain := Chain{Name: patch.CertKeyChain[0].Name, Cert: patch.CertKeyChain[0].Cert, Key: patch.CertKeyChain[0].Key}
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		if _, exists := s.profiles[profile]; !exists {
+			http.Error(w, "missing Client SSL profile", http.StatusNotFound)
+			return
+		}
 		if key, device := s.deviceKeys[chain.Key]; device {
 			// The BIG-IP refuses a chain whose certificate is not the key's.
 			info, err := certinfo.Inspect(s.uploads[chain.Cert])

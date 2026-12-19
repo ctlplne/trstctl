@@ -63,7 +63,7 @@ func TestRelayRefusesTakedownForAnUnsupportedFamilyBeforeRedeeming(t *testing.T)
 // bound one as bound, both as signed executed reports whose digest the
 // receiver can re-derive.
 func TestRelayTakedownRemovesUnboundObjectsAndReportsBoundOnes(t *testing.T) {
-	srv := f5test.New("admin", appliancePassword)
+	srv := f5test.New("admin", appliancePassword, "clientssl-app")
 	defer srv.Close()
 	const profile = "clientssl-app"
 	c := f5.New(srv.URL(), profile, f5.WithBasicAuthBytes("admin", []byte(appliancePassword)))

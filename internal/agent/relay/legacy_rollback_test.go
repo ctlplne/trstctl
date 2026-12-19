@@ -18,7 +18,7 @@ import (
 // fingerprint naming, the relay re-binds to it only when the intent allows the
 // legacy fallback, and says so in its signed executed report.
 func TestRelayRollbackReportsTheLegacyObjectReBind(t *testing.T) {
-	srv := f5test.New("admin", appliancePassword)
+	srv := f5test.New("admin", appliancePassword, "clientssl-legacy")
 	defer srv.Close()
 	const profile = "clientssl-legacy"
 	c := f5.New(srv.URL(), profile, f5.WithBasicAuthBytes("admin", []byte(appliancePassword)))
