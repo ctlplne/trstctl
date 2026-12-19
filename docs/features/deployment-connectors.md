@@ -2167,7 +2167,11 @@ trstctl doesn't ship, follow the [connector authoring guide](../guides/connector
   [netsh http update sslcert](https://learn.microsoft.com/en-us/windows-server/networking/technologies/netsh/netsh-http).
   If that fails, it tries a create-only add. It never deletes the old binding.
   Check the thumbprint and a fresh TLS connection after a change. Keep the
-  existing PowerShell import restrictions.
+  existing PowerShell import restrictions. The agent clears the temporary
+  PFX and password before changing the binding. If either cleanup fails, the
+  existing binding stays in place. Treat the staging directory as sensitive.
+  Restrict access, clear the affected files and check the machine store for
+  an already imported certificate before retrying.
 - Mail delivery restores the previous files on a failed reload. It retries
   the reload of every service that could have accepted the failed change
   once the entire previous set is restored. On any recovery failure, inspect
