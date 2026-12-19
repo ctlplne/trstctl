@@ -223,6 +223,7 @@ describe("Evidence after accepting an expiry alert", () => {
     async (inventory_state) => {
       identityApplication.mockResolvedValue({ ...reading(), inventory_state });
       await setup()();
+      if (inventory_state === "issuance_unconfirmed") expect(await screen.findByText(/issuance request has no confirmed result/)).toBeInTheDocument();
       expect(await screen.findByText(/Recovery unverified/)).toBeInTheDocument();
       expect(screen.queryByText(/Replacement observed on all/)).not.toBeInTheDocument();
     },
@@ -304,6 +305,94 @@ describe("Evidence after accepting an expiry alert", () => {
   const assigned = { ...notice, response: { ...notice.response!, assigned_to_you: true, accepted_at: stamp(-120000) } };
   const recovery = { state: "resolved" as const, version: "saved", evidence_sha256: "c".repeat(64), servers: 3, resolved_at: stamp(-1000) };
   const writable = [...access, "notifications:write"];
+  function readyShared() {
+    const current = { ...successor, identity_ids: ["app", "receipts"] };
+    getCertificate.mockImplementation(async (id: string) => (id === "old" ? { ...expiredSoon, identity_ids: current.identity_ids } : current));
+    identityApplication.mockImplementation(async (id: string) => ({
+      ...reading(),
+      identity: { ...reading().identity, id, name: id + ".test" },
+      certificate: current,
+    }));
+    const shared = {
+      applications: current.identity_ids.map((identity_id) => ({
+        identity_id,
+        name: identity_id + ".test",
+        successor_id: "next",
+        review_id: identity_id + "-review",
+        current_fingerprint: fresh,
+        servers: 3,
+        renewals: 1,
+      })),
+      evidence_sha256: "b".repeat(64),
+      servers: 6,
+      valid_until: stamp(100000),
+    };
+    return { ...assigned, response: { ...assigned.response, shared_recovery: shared } };
+  }
+  async function openShared() {
+    await setup(writable, assigned)();
+    await userEvent.click(await screen.findByRole("button", { name: "Review linked identities (2)" }));
+    await screen.findByText("receipts.test");
+    expect(screen.queryByRole("button", { name: "Resolve expiry warning" })).not.toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("button", { name: "Check all applications together" }));
+    expect(notification).toHaveBeenCalledWith(assigned.id, { include_renewal_path: true });
+  }
+  it("binds joint closure to the exact complete review and verifies the joint receipt", async () => {
+    const updated = readyShared();
+    notification.mockResolvedValue(updated);
+    resolveExpiryNotice.mockResolvedValue({
+      ...assigned,
+      response: { ...assigned.response, recovery: { ...recovery, servers: 6, evidence_sha256: updated.response.shared_recovery.evidence_sha256 } },
+    });
+    await openShared();
+    expect(await screen.findByText(/All 6 servers across 2 applications/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Resolve expiry warning" }));
+    expect(resolveExpiryNotice).toHaveBeenCalledWith("197", {
+      identity_id: "app",
+      successor_id: "next",
+      review_id: "app-review",
+      expected_fingerprint: fresh,
+      shared_evidence_sha256: "b".repeat(64),
+    });
+    expect(await screen.findByText(/Resolution recorded/)).toBeInTheDocument();
+  });
+  it.each(["subset", "duplicate", "tenant", "expiry", "count", "assignment", "fingerprint", "version", "withheld"])(
+    "withholds joint resolution on %s",
+    async (reason) => {
+      const updated = readyShared();
+      const review = updated.response.shared_recovery;
+      if (reason === "subset") {
+        review.applications.pop();
+        review.servers = 3;
+      }
+      if (reason === "duplicate") review.applications[1].identity_id = "app";
+      if (reason === "tenant") updated.tenant_id = "other";
+      if (reason === "expiry") review.valid_until = stamp(-100);
+      if (reason === "count") review.servers = 3;
+      if (reason === "assignment") updated.response.assigned_to_you = false;
+      if (reason === "fingerprint") review.applications[1].current_fingerprint = old;
+      if (reason === "version") updated.response.recovery = recovery;
+      notification.mockResolvedValue(reason === "withheld" ? assigned : updated);
+      await openShared();
+      expect(await screen.findByText(/Joint recovery remains unverified/)).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Resolve expiry warning" })).not.toBeInTheDocument();
+      expect(resolveExpiryNotice).not.toHaveBeenCalled();
+    },
+  );
+  it.each(["changed", "wrong receipt"])("removes the prior joint verdict after %s and requires a fresh check", async (reason) => {
+    const updated = readyShared();
+    notification.mockResolvedValue(updated);
+    if (reason === "changed") resolveExpiryNotice.mockRejectedValue(new Error("stale proof"));
+    else resolveExpiryNotice.mockResolvedValue({ ...assigned, response: { ...assigned.response, recovery: { ...recovery, servers: 6 } } });
+    await openShared();
+    await userEvent.click(await screen.findByRole("button", { name: "Resolve expiry warning" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Check all applications together again/);
+    expect(screen.queryByText(/All 6 servers across 2 applications/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Resolve expiry warning" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Check all applications together" }));
+    expect(await screen.findByRole("button", { name: "Resolve expiry warning" })).toBeInTheDocument();
+    expect(notification).toHaveBeenCalledTimes(2);
+  });
   function sharedServices() {
     const shared = { ...expiredSoon, identity_ids: ["app", "receipts"] };
     getCertificate.mockImplementation(async (id: string) => (id === "old" ? shared : successor));

@@ -5803,6 +5803,7 @@ export interface ExpiryResolutionRequest {
   identity_id: string;
   previous_version?: string;
   review_id: string;
+  shared_evidence_sha256?: string;
   successor_id: string;
 }
 
@@ -5816,6 +5817,7 @@ export interface ExpiryResponse {
   recovery?: { evidence_sha256: string; reopened_at?: string; resolved_at: string; servers: number; state: "resolved" | "reopened"; version: string };
   renewal_path?: { current_fingerprint: string; identity_id: string; original_fingerprint: string; previous_fingerprint: string; renewals: number; review_id: string; successor_id: string };
   responder?: string;
+  shared_recovery?: { applications: { current_fingerprint: string; identity_id: string; name: string; renewals: number; review_id: string; servers: number; successor_id: string }[]; evidence_sha256: string; servers: number; valid_until: string };
   state: "waiting" | "accepted" | "escalated" | "handed_off" | "exhausted" | "changed";
 }
 

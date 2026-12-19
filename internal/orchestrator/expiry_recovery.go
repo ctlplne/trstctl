@@ -31,6 +31,7 @@ type ExpirySelection struct {
 	ReviewID        string `json:"review_id"`
 	Fingerprint     string `json:"expected_fingerprint"`
 	PreviousVersion string `json:"previous_version,omitempty"`
+	SharedEvidence  string `json:"shared_evidence_sha256,omitempty"`
 }
 
 func (o *Orchestrator) ResolveExpiry(ctx context.Context, tenant string, id int64, owners *notify.ExpiryOwners, subject string, selection ExpirySelection) error {
@@ -66,7 +67,7 @@ func (o *Orchestrator) observeExpiryRecovery(ctx context.Context, tenant string,
 		return ErrExpiryState
 	}
 	var conflict error
-	snapshot, visible, err := o.store.ExpiryRecoverySnapshot(ctx, tenant, id, actor)
+	snapshot, err := o.store.ExpiryRecoveryApplications(ctx, tenant, id, actor)
 	if err != nil {
 		return err
 	}
@@ -115,13 +116,13 @@ func (o *Orchestrator) observeExpiryRecovery(ctx context.Context, tenant string,
 			return err
 		}
 		if !found {
-			facts, available, err := o.store.ExpiryRecoveryFactsTx(ctx, tx, tenant, a.CertificateID)
+			facts, err := o.store.ExpiryRecoveryApplicationsTx(ctx, tx, tenant, a.CertificateID)
 			if err != nil {
 				return err
 			}
-			proof, verified := cbom.ExpiryRecovery(now, *row.ExpiryAcceptedAt, tenant, a.CertificateID, facts)
-			earlier, confirmed := cbom.ExpiryRecovery(now, *row.ExpiryAcceptedAt, tenant, a.CertificateID, snapshot)
-			if visible != available || verified != confirmed || proof != earlier {
+			proof, verified := cbom.ExpiryRecoveryScope(now, *row.ExpiryAcceptedAt, tenant, a.CertificateID, facts)
+			earlier, confirmed := cbom.ExpiryRecoveryScope(now, *row.ExpiryAcceptedAt, tenant, a.CertificateID, snapshot)
+			if len(snapshot) != len(facts) || verified != confirmed || proof.EvidenceSHA256 != earlier.EvidenceSHA256 {
 				if automatic {
 					return o.store.DeferAcceptedExpiryTransferTx(ctx, tx, tenant, id, now)
 				}
@@ -129,18 +130,17 @@ func (o *Orchestrator) observeExpiryRecovery(ctx context.Context, tenant string,
 			}
 			var recovery store.ExpiryRecovery
 			if automatic {
-				if available && verified && !row.ExpiryTransferred && proof.IdentityID == prior.IdentityID && proof.SuccessorID == prior.SuccessorID && proof.ReviewID == prior.ReviewID && proof.Servers == prior.Servers {
+				if verified && !row.ExpiryTransferred && sameRecoveryScope(proof, *prior) {
 					return o.store.DeferAcceptedExpiryTransferTx(ctx, tx, tenant, id, now)
 				}
 				recovery = *prior
 				recovery.State, recovery.Version, recovery.ReopenedAt = "reopened", eventID, &now
 			} else {
-				if !available || !verified || selection.IdentityID != proof.IdentityID || selection.SuccessorID != proof.SuccessorID ||
-					selection.ReviewID != proof.ReviewID || !strings.EqualFold(selection.Fingerprint, facts.Current.Fingerprint) {
+				if !verified || !selection.matches(proof) || !strings.EqualFold(selection.Fingerprint, facts[0].Current.Fingerprint) {
 					return ErrExpiryUnverified
 				}
-				recovery = store.ExpiryRecovery{State: "resolved", Version: eventID, IdentityID: proof.IdentityID, SuccessorID: proof.SuccessorID,
-					ReviewID: proof.ReviewID, Servers: proof.Servers, EvidenceSHA256: proof.EvidenceSHA256, ResolvedAt: now}
+				recovery = proof
+				recovery.State, recovery.Version, recovery.ResolvedAt = "resolved", eventID, now
 			}
 			d := store.ExpiryDecision{NoticeKey: row.IdempotencyKey, CertificateID: a.CertificateID, OwnerID: a.OwnerID, At: now.UTC(), ActorRef: actor, State: recovery.State, Recovery: &recovery}
 			raw, err := json.Marshal(d)
@@ -158,7 +158,7 @@ func (o *Orchestrator) observeExpiryRecovery(ctx context.Context, tenant string,
 			d.ActorRef != actor || automatic != (d.State == "reopened") {
 			return store.ErrIdempotencyConflict
 		}
-		if !automatic && (d.Recovery.SuccessorID != selection.SuccessorID || d.Recovery.ReviewID != selection.ReviewID || d.Recovery.IdentityID != selection.IdentityID) {
+		if !automatic && !selection.matches(*d.Recovery) {
 			conflict = ErrExpiryState
 		}
 		if err := o.proj.ApplyTx(ctx, tx, ev); err != nil {
@@ -195,4 +195,29 @@ func (o *Orchestrator) observeExpiryRecovery(ctx context.Context, tenant string,
 		return err
 	}
 	return conflict
+}
+
+func (s ExpirySelection) matches(p store.ExpiryRecovery) bool {
+	if s.IdentityID != p.IdentityID || s.SuccessorID != p.SuccessorID || s.ReviewID != p.ReviewID {
+		return false
+	}
+	if len(p.Applications) == 0 {
+		return s.SharedEvidence == ""
+	}
+	return s.SharedEvidence != "" && s.SharedEvidence == p.EvidenceSHA256
+}
+
+// Fresh readings for unchanged, healthy members do not reopen an
+// incident. A different successor, reviewed set or member always does.
+func sameRecoveryScope(a, b store.ExpiryRecovery) bool {
+	if a.IdentityID != b.IdentityID || a.SuccessorID != b.SuccessorID || a.ReviewID != b.ReviewID || a.Servers != b.Servers || len(a.Applications) != len(b.Applications) {
+		return false
+	}
+	for i, x := range a.Applications {
+		y := b.Applications[i]
+		if x.IdentityID != y.IdentityID || x.SuccessorID != y.SuccessorID || x.ReviewID != y.ReviewID || x.Servers != y.Servers {
+			return false
+		}
+	}
+	return true
 }

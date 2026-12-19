@@ -57,8 +57,18 @@ func (a *API) addExpiryRenewalPath(r *http.Request, tenant string, id int64, res
 	if reply == nil || !reply.Assigned || reply.State != "accepted" {
 		return errStatus(http.StatusForbidden, "Only the assigned responder can check the renewal path on an accepted expiry warning.")
 	}
-	f, ok, err := a.store.ExpiryRecoverySnapshot(r.Context(), tenant, id, privacyref.SubjectRef(tenant, actor))
-	if err != nil || !ok || f.Review.ReviewID == "" || !cbom.ExpiryRenewalPath(tenant, response.CertificateID, f) {
+	facts, err := a.store.ExpiryRecoveryApplications(r.Context(), tenant, id, privacyref.SubjectRef(tenant, actor))
+	if err != nil || len(facts) == 0 {
+		return err
+	}
+	if len(facts) > 1 {
+		if reply.AcceptedAt != nil && (reply.Recovery == nil || reply.Recovery.State == "reopened") {
+			reply.Shared = sharedReplacement(time.Now().UTC(), *reply.AcceptedAt, tenant, response.CertificateID, facts)
+		}
+		return nil
+	}
+	f := facts[0]
+	if f.Review.ReviewID == "" || !cbom.ExpiryRenewalPath(tenant, response.CertificateID, f) {
 		return err
 	}
 	original := f.Previous.Fingerprint
@@ -67,6 +77,47 @@ func (a *API) addExpiryRenewalPath(r *http.Request, tenant string, id int64, res
 	}
 	reply.RenewalPath = &expiryRenewalPath{IdentityID: f.ID, SuccessorID: f.Current.ID, ReviewID: f.Review.ReviewID, Original: original, Previous: f.Previous.Fingerprint, Current: f.Current.Fingerprint, Renewals: 1 + len(f.ExpiryAncestors)}
 	return nil
+}
+
+// This short-lived review is returned only on an explicit read by the
+// assigned responder. It is neither a persistent receipt nor permission to
+// write. Resolution obtains the evidence again and compares its digest.
+type sharedExpiryApplication struct {
+	IdentityID  string `json:"identity_id"`
+	Name        string `json:"name"`
+	SuccessorID string `json:"successor_id"`
+	ReviewID    string `json:"review_id"`
+	Current     string `json:"current_fingerprint"`
+	Servers     int    `json:"servers"`
+	Renewals    int    `json:"renewals"`
+}
+type sharedExpiryReview struct {
+	Applications []sharedExpiryApplication `json:"applications"`
+	Servers      int                       `json:"servers"`
+	Evidence     string                    `json:"evidence_sha256"`
+	ValidUntil   time.Time                 `json:"valid_until"`
+}
+
+func sharedReplacement(now, accepted time.Time, tenant, original string, facts []store.ApplicationIdentityFacts) *sharedExpiryReview {
+	proof, ok := cbom.ExpiryRecoveryScope(now, accepted, tenant, original, facts)
+	if !ok || len(proof.Applications) < 2 {
+		return nil
+	}
+	result := &sharedExpiryReview{Servers: proof.Servers, Evidence: proof.EvidenceSHA256, ValidUntil: now.Add(cbom.ApplicationObservationLifetime)}
+	for i, p := range proof.Applications {
+		f := facts[i]
+		result.Applications = append(result.Applications, sharedExpiryApplication{IdentityID: p.IdentityID, Name: f.Name, SuccessorID: p.SuccessorID, ReviewID: p.ReviewID, Current: f.Current.Fingerprint, Servers: p.Servers, Renewals: 1 + len(f.ExpiryAncestors)})
+		if f.Current.NotAfter.Before(result.ValidUntil) {
+			result.ValidUntil = *f.Current.NotAfter
+		}
+		v := cbom.EvaluateApplication(now, tenant, f.Bound, f.Review, f.Members, f.Current, f.Previous, true, f.Delivery, f.Readings)
+		for _, b := range v.Backends {
+			if end := b.CheckedAt.Add(cbom.ApplicationObservationLifetime); end.Before(result.ValidUntil) {
+				result.ValidUntil = end
+			}
+		}
+	}
+	return result
 }
 
 type expiryRecoveryReceipt struct {
@@ -91,6 +142,7 @@ type expiryRenewalPath struct {
 }
 
 type expiryResponse struct {
+	Shared      *sharedExpiryReview    `json:"shared_recovery,omitempty"`
 	RenewalPath *expiryRenewalPath     `json:"renewal_path,omitempty"`
 	Recovery    *expiryRecoveryReceipt `json:"recovery,omitempty"`
 	State       string                 `json:"state"`
@@ -223,6 +275,12 @@ func (a *API) resolveExpiryNotice(w http.ResponseWriter, r *http.Request) {
 	if err := decodeJSONWithLimitOptions(r, &input, defaultRESTJSONBodyLimit, true); err != nil {
 		a.writeError(w, errWithStatus(http.StatusBadRequest, err))
 		return
+	}
+	if input.SharedEvidence != "" {
+		if _, err := hex.DecodeString(input.SharedEvidence); err != nil || len(input.SharedEvidence) != 64 {
+			a.writeError(w, errStatus(http.StatusBadRequest, "Review all linked applications together and supply the resulting evidence digest."))
+			return
+		}
 	}
 	if _, err := hex.DecodeString(input.Fingerprint); err != nil || len(input.Fingerprint) != 64 || !validUUIDText(input.IdentityID) || !validUUIDText(input.SuccessorID) ||
 		strings.TrimSpace(input.ReviewID) == "" || len(input.ReviewID) > 256 || input.PreviousVersion != "" && !validUUIDText(input.PreviousVersion) {

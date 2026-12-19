@@ -117,6 +117,46 @@ func TestExpiryRecoveryFollowsOnlyAContinuousRenewalPath(t *testing.T) {
 	}
 }
 
+func TestExpiryRecoveryScopeRequiresEveryApplication(t *testing.T) {
+	now, accepted, first := expiryTrial()
+	_, _, second := expiryTrial()
+	second.ID = "warehouse"
+	second.Review.ReviewID = "warehouse-review"
+	all := []store.ApplicationIdentityFacts{first, second}
+	evaluate := func(facts []store.ApplicationIdentityFacts) (store.ExpiryRecovery, bool) {
+		return ExpiryRecoveryScope(now, accepted, "shop", "leaf-1", facts)
+	}
+	one, ok := evaluate(all[:1])
+	if !ok || one.Servers != 3 || len(one.Applications) != 0 {
+		t.Fatal("lost compatibility with existing decisions")
+	}
+	both, ok := evaluate(all)
+	if !ok || both.Servers != 6 || len(both.Applications) != 2 || both.EvidenceSHA256 == one.EvidenceSHA256 || both.Applications[0].EvidenceSHA256 != one.EvidenceSHA256 {
+		t.Fatal("incomplete aggregate")
+	}
+	for _, scope := range [][]store.ApplicationIdentityFacts{nil, {second, first}, {first, first}} {
+		if _, ok := evaluate(scope); ok {
+			t.Fatal("accepted a noncanonical scope")
+		}
+	}
+	for label, mutate := range map[string]func(*store.ApplicationIdentityFacts){
+		"other tenant":   func(f *store.ApplicationIdentityFacts) { f.Current.TenantID = "other" },
+		"changed review": func(f *store.ApplicationIdentityFacts) { f.Members[0].Current = false },
+		"missing":        func(f *store.ApplicationIdentityFacts) { f.Readings = nil },
+		"stale":          func(f *store.ApplicationIdentityFacts) { f.Readings[0].LastCheckedAt = accepted.Add(-time.Second) },
+		"rollback":       func(f *store.ApplicationIdentityFacts) { f.Delivery.ReceiptStatus = "rolled_back" },
+		"unrelated":      func(f *store.ApplicationIdentityFacts) { f.Previous.ID = "other" },
+	} {
+		t.Run(label, func(t *testing.T) {
+			_, _, bad := expiryTrial()
+			bad.ID = "warehouse"
+			mutate(&bad)
+			if _, ok := evaluate([]store.ApplicationIdentityFacts{first, bad}); ok {
+				t.Fatal("first application masked a problem in the second")
+			}
+		})
+	}
+}
 func TestExpiryRecoveryRefusesContradictoryEvidence(t *testing.T) {
 	for name, change := range map[string]func(*store.ApplicationIdentityFacts){
 		"zero receipt":             func(f *store.ApplicationIdentityFacts) { f.Readings[1].EvidenceDigest = strings.Repeat("0", 64) },

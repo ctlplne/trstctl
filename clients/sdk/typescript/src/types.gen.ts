@@ -21330,6 +21330,8 @@ export interface components {
             /** @description For a reopened incident, supply its most recent recovery version. */
             previous_version?: string;
             review_id: string;
+            /** @description Required for a shared warning. Use the digest returned by shared_recovery and the first application's identity, successor, review and fingerprint from the same ordered response. A changed observation requires a fresh review. */
+            shared_evidence_sha256?: string;
             successor_id: string;
         };
         ExpiryResponse: {
@@ -21364,6 +21366,21 @@ export interface components {
                 successor_id: string;
             };
             responder?: string;
+            shared_recovery?: {
+                applications: {
+                    current_fingerprint: string;
+                    identity_id: string;
+                    name: string;
+                    renewals: number;
+                    review_id: string;
+                    servers: number;
+                    successor_id: string;
+                }[];
+                evidence_sha256: string;
+                servers: number;
+                /** Format: date-time */
+                valid_until: string;
+            };
             /** @enum {string} */
             state: "waiting" | "accepted" | "escalated" | "handed_off" | "exhausted" | "changed";
         };

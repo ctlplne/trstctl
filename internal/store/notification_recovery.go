@@ -10,27 +10,75 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"trstctl.com/trstctl/internal/crypto"
 )
+
+// ExpiryApplicationProof carries the exact server evidence for one
+// identity. It contains no contact details, endpoint addresses or key data.
+type ExpiryApplicationProof struct {
+	IdentityID     string `json:"identity_id"`
+	SuccessorID    string `json:"successor_id"`
+	ReviewID       string `json:"review_id"`
+	Servers        int    `json:"servers"`
+	EvidenceSHA256 string `json:"evidence_sha256"`
+}
+
+// SharedExpiryDigest commits to every application in identity order.
+// Each member digest binds its tenant, acceptance, renewal path and readings.
+func SharedExpiryDigest(apps []ExpiryApplicationProof) string {
+	raw, err := json.Marshal(apps)
+	if err != nil {
+		return ""
+	}
+	return crypto.SHA256Hex(raw)
+}
 
 // ExpiryRecovery is independent of the original, personal acceptance.
 // A reopened case retains who accepted it, the earlier proof and both times.
 // Version identifies this exact transition without revealing stream offsets.
 type ExpiryRecovery struct {
-	State          string     `json:"state"`
-	Version        string     `json:"version"`
-	IdentityID     string     `json:"identity_id"`
-	SuccessorID    string     `json:"successor_id"`
-	ReviewID       string     `json:"review_id"`
-	Servers        int        `json:"servers"`
-	EvidenceSHA256 string     `json:"evidence_sha256"`
-	ResolvedAt     time.Time  `json:"resolved_at"`
-	ReopenedAt     *time.Time `json:"reopened_at,omitempty"`
+	Applications   []ExpiryApplicationProof `json:"applications,omitempty"`
+	State          string                   `json:"state"`
+	Version        string                   `json:"version"`
+	IdentityID     string                   `json:"identity_id"`
+	SuccessorID    string                   `json:"successor_id"`
+	ReviewID       string                   `json:"review_id"`
+	Servers        int                      `json:"servers"`
+	EvidenceSHA256 string                   `json:"evidence_sha256"`
+	ResolvedAt     time.Time                `json:"resolved_at"`
+	ReopenedAt     *time.Time               `json:"reopened_at,omitempty"`
+}
+
+func (r *ExpiryRecovery) validScope(original string) bool {
+	if len(r.Applications) == 0 {
+		return r.Servers > 0 && r.Servers <= MaxApplicationBackends
+	}
+	if len(r.Applications) < 2 || len(r.Applications) > MaxApplicationIdentities || r.Servers > MaxApplicationListeners {
+		return false
+	}
+	first := r.Applications[0]
+	if first.IdentityID != r.IdentityID || first.SuccessorID != r.SuccessorID || first.ReviewID != r.ReviewID {
+		return false
+	}
+	last, total := "", 0
+	for _, m := range r.Applications {
+		if m.IdentityID <= last || m.SuccessorID == "" || m.SuccessorID == original || m.ReviewID == "" || m.Servers < 1 || m.Servers > MaxApplicationBackends || len(m.EvidenceSHA256) != 64 {
+			return false
+		}
+		if _, err := hex.DecodeString(m.EvidenceSHA256); err != nil {
+			return false
+		}
+		last = m.IdentityID
+		total += m.Servers
+	}
+	return total == r.Servers && SharedExpiryDigest(r.Applications) == r.EvidenceSHA256
 }
 
 func (s *Store) applyExpiryRecoveryTx(ctx context.Context, tx pgx.Tx, tenant string, d ExpiryDecision, seq uint64) error {
 	r := d.Recovery
 	if r == nil || r.State != d.State || r.IdentityID == "" || r.SuccessorID == "" || r.SuccessorID == d.CertificateID ||
-		r.ReviewID == "" || r.Version == "" || r.Servers < 1 || r.Servers > MaxApplicationBackends || len(r.EvidenceSHA256) != 64 ||
+		r.ReviewID == "" || r.Version == "" || !r.validScope(d.CertificateID) || len(r.EvidenceSHA256) != 64 ||
 		r.ResolvedAt.IsZero() || d.NextKey != "" || d.NextDue != nil || d.NextRef != "" || d.Transfer != nil || d.NextPosition != 0 || d.NextBinding != "" {
 		return errors.New("store: incomplete expiry recovery evidence")
 	}

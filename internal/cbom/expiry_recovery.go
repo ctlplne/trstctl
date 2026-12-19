@@ -53,16 +53,10 @@ func EvaluateApplication(now time.Time, tenantID, bound string, review store.App
 
 // ExpiryRecoveryProof binds a responder's decision to the specific successor,
 // approved scope and relay readings, without retaining addresses in the decision.
-type ExpiryRecoveryProof struct {
-	IdentityID     string `json:"identity_id"`
-	SuccessorID    string `json:"successor_id"`
-	ReviewID       string `json:"review_id"`
-	Servers        int    `json:"servers"`
-	EvidenceSHA256 string `json:"evidence_sha256"`
-}
+type ExpiryRecoveryProof = store.ExpiryApplicationProof
 
 // ExpiryRenewalPath requires every recorded replacement to lead back to
-// this warning. The store has checked the unique identity at every step.
+// this warning. The store has checked identity membership at every step.
 // This says nothing about deployment, which requires separate live evidence.
 func ExpiryRenewalPath(tenant, originalID string, f store.ApplicationIdentityFacts) bool {
 	old, next := f.Previous, f.Current
@@ -95,7 +89,7 @@ func ExpiryRenewalPath(tenant, originalID string, f store.ApplicationIdentityFac
 }
 
 // ExpiryRecovery accepts a verified replacement after a named acceptance.
-// The caller supplies current, single-identity facts from one tenant snapshot.
+// The caller supplies one identity's current facts from one tenant snapshot.
 // An older deployment, different certificate or rollback leaves the case open.
 func ExpiryRecovery(now, accepted time.Time, tenant, originalID string, f store.ApplicationIdentityFacts) (ExpiryRecoveryProof, bool) {
 	var none ExpiryRecoveryProof
@@ -146,4 +140,37 @@ func ExpiryRecovery(now, accepted time.Time, tenant, originalID string, f store.
 		return none, false
 	}
 	return ExpiryRecoveryProof{IdentityID: f.ID, SuccessorID: next.ID, ReviewID: v.ReviewID, Servers: v.Expected, EvidenceSHA256: crypto.SHA256Hex(payload)}, true
+}
+
+// ExpiryRecoveryScope verifies the complete retained set in the same
+// snapshot and at the same time. The first identity is the canonical
+// anchor on the existing API; it never suffices to close a shared warning.
+func ExpiryRecoveryScope(now, accepted time.Time, tenant, original string, facts []store.ApplicationIdentityFacts) (store.ExpiryRecovery, bool) {
+	var none store.ExpiryRecovery
+	if len(facts) == 0 || len(facts) > store.MaxApplicationIdentities {
+		return none, false
+	}
+	members := make([]store.ExpiryApplicationProof, 0, len(facts))
+	total := 0
+	for i, f := range facts {
+		if i > 0 && f.ID <= facts[i-1].ID {
+			return none, false
+		}
+		proof, ok := ExpiryRecovery(now, accepted, tenant, original, f)
+		if !ok {
+			return none, false
+		}
+		total += proof.Servers
+		if total > store.MaxApplicationListeners {
+			return none, false
+		}
+		members = append(members, proof)
+	}
+	first := members[0]
+	out := store.ExpiryRecovery{IdentityID: first.IdentityID, SuccessorID: first.SuccessorID, ReviewID: first.ReviewID, Servers: total, EvidenceSHA256: first.EvidenceSHA256}
+	if len(members) > 1 {
+		out.Applications = members
+		out.EvidenceSHA256 = store.SharedExpiryDigest(members)
+	}
+	return out, true
 }

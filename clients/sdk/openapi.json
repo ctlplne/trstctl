@@ -30400,6 +30400,10 @@
           "review_id": {
             "type": "string"
           },
+          "shared_evidence_sha256": {
+            "description": "Required for a shared warning. Use the digest returned by shared_recovery and the first application's identity, successor, review and fingerprint from the same ordered response. A changed observation requires a fresh review.",
+            "type": "string"
+          },
           "successor_id": {
             "type": "string"
           }
@@ -30509,6 +30513,65 @@
           },
           "responder": {
             "type": "string"
+          },
+          "shared_recovery": {
+            "properties": {
+              "applications": {
+                "items": {
+                  "properties": {
+                    "current_fingerprint": {
+                      "type": "string"
+                    },
+                    "identity_id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "renewals": {
+                      "type": "integer"
+                    },
+                    "review_id": {
+                      "type": "string"
+                    },
+                    "servers": {
+                      "type": "integer"
+                    },
+                    "successor_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "identity_id",
+                    "name",
+                    "successor_id",
+                    "review_id",
+                    "current_fingerprint",
+                    "servers",
+                    "renewals"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "evidence_sha256": {
+                "type": "string"
+              },
+              "servers": {
+                "type": "integer"
+              },
+              "valid_until": {
+                "format": "date-time",
+                "type": "string"
+              }
+            },
+            "required": [
+              "evidence_sha256",
+              "valid_until",
+              "servers",
+              "applications"
+            ],
+            "type": "object"
           },
           "state": {
             "enum": [

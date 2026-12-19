@@ -5,6 +5,8 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -43,29 +45,62 @@ func expiryAncestorsTx(ctx context.Context, tx pgx.Tx, tenant, original, start s
 	})
 }
 
-// ExpiryRecoveryFactsTx follows the original certificate's retained binding.
-// The transaction must cover the complete review. A hostname, matching owner
-// or shared issuer cannot establish which service replaced this certificate.
-func (s *Store) ExpiryRecoveryFactsTx(ctx context.Context, tx pgx.Tx, tenant, original string) (ApplicationIdentityFacts, bool, error) {
-	var empty, f ApplicationIdentityFacts
+// ExpiryRecoveryApplicationsTx follows every retained binding, in canonical
+// identity order. Missing evidence on any one service closes no part of a
+// shared incident. Never truncate a review to the limits of a page.
+func (s *Store) ExpiryRecoveryApplicationsTx(ctx context.Context, tx pgx.Tx, tenant, original string) ([]ApplicationIdentityFacts, error) {
 	bindings, err := s.CertificateIdentityBindingsTx(ctx, tx, tenant, []string{original})
-	if err != nil || len(bindings[original]) != 1 {
-		return empty, false, err
+	ids := bindings[original]
+	if err != nil || len(ids) == 0 || len(ids) > MaxApplicationIdentities {
+		return nil, err
 	}
-	f.ID = bindings[original][0]
-	err = tx.QueryRow(ctx, `SELECT i.status,coalesce(i.attributes->>'deployment_target_id',''),coalesce(d.enabled,false)
+	facts := make([]ApplicationIdentityFacts, 0, len(ids))
+	listeners := make(map[[2]string]bool)
+	for _, id := range ids {
+		f, ok, err := s.expiryIdentityTx(ctx, tx, tenant, original, id, ids)
+		if err != nil || !ok {
+			return nil, err
+		}
+		for _, m := range f.Members {
+			key := [2]string{backendAddressKey(m.Address), strings.ToLower(strings.TrimSuffix(strings.TrimSpace(m.ServerName), "."))}
+			if key[0] == "" || listeners[key] || len(listeners) >= MaxApplicationListeners {
+				return nil, nil
+			}
+			listeners[key] = true
+		}
+		facts = append(facts, f)
+	}
+	return facts, nil
+}
+
+func (s *Store) expiryIdentityTx(ctx context.Context, tx pgx.Tx, tenant, original, identity string, scope []string) (ApplicationIdentityFacts, bool, error) {
+	var empty, f ApplicationIdentityFacts
+	f.ID = identity
+	err := tx.QueryRow(ctx, `SELECT i.name,i.status,coalesce(i.attributes->>'deployment_target_id',''),coalesce(d.enabled,false)
   FROM identities i
   LEFT JOIN deployment_targets d ON d.tenant_id=i.tenant_id AND d.id::text=i.attributes->>'deployment_target_id'
   WHERE i.tenant_id=$1 AND i.id=$2 AND i.kind IN ('x509_certificate','x509')
   AND NOT EXISTS(SELECT 1 FROM identity_terminal_commands t WHERE t.tenant_id=i.tenant_id AND t.identity_id=i.id AND t.status='pending')
   AND NOT EXISTS(SELECT 1 FROM identities sibling WHERE sibling.tenant_id=i.tenant_id AND sibling.id<>i.id
    AND coalesce(nullif(sibling.attributes->>'endpoint_pool_identity_id',''),sibling.id::text)
-      =coalesce(nullif(i.attributes->>'endpoint_pool_identity_id',''),i.id::text))`, tenant, f.ID).Scan(&f.Status, &f.Bound, &f.Enabled)
+      =coalesce(nullif(i.attributes->>'endpoint_pool_identity_id',''),i.id::text))`, tenant, f.ID).Scan(&f.Name, &f.Status, &f.Bound, &f.Enabled)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return empty, false, nil
 	}
 	if err != nil {
 		return empty, false, err
+	}
+	// The issued edge can mean only that a signing request was accepted.
+	// Match the application's inventory status before trusting a relay
+	// reading. A different target's successful receipt cannot fulfill it.
+	if f.Status == "issued" {
+		states := make(map[string]IdentityIssuanceState, 1)
+		if err := issuanceStatesTx(ctx, tx, tenant, []string{identity}, states); err != nil {
+			return empty, false, err
+		}
+		if states[identity].Status != "issued" {
+			return empty, false, nil
+		}
 	}
 	if err = readApplicationIdentityTx(ctx, tx, tenant, &f); err != nil {
 		return empty, false, err
@@ -91,8 +126,15 @@ func (s *Store) ExpiryRecoveryFactsTx(ctx context.Context, tx pgx.Tx, tenant, or
 		return empty, false, err
 	}
 	for _, id := range links {
-		if len(identities[id]) != 1 || identities[id][0] != f.ID {
+		// A renewal may split a shared certificate. Every link must
+		// still include this identity and nobody outside the original set.
+		if !slices.Contains(identities[id], f.ID) {
 			return empty, false, nil
+		}
+		for _, linked := range identities[id] {
+			if _, found := slices.BinarySearch(scope, linked); !found {
+				return empty, false, nil
+			}
 		}
 	}
 	var pending bool
@@ -116,13 +158,22 @@ func (s *Store) ExpiryRecoveryFactsTx(ctx context.Context, tx pgx.Tx, tenant, or
 	return f, true, nil
 }
 
-// ExpiryRecoverySnapshot reads the accepted notice and every credential,
+// ExpiryRecoverySnapshot is the single-identity read. A shared certificate
+// must never be represented by just one of its applications.
+func (s *Store) ExpiryRecoverySnapshot(ctx context.Context, tenant string, id int64, actor string) (ApplicationIdentityFacts, bool, error) {
+	facts, err := s.ExpiryRecoveryApplications(ctx, tenant, id, actor)
+	if err != nil || len(facts) != 1 {
+		return ApplicationIdentityFacts{}, false, err
+	}
+	return facts[0], true, nil
+}
+
+// ExpiryRecoveryApplications reads the accepted notice and every credential,
 // review and relay row at the same point in time. Complete this read before
 // admission so a single-connection request pool cannot deadlock. The writer
 // locks the notice, checks access and compares the live proof again.
-func (s *Store) ExpiryRecoverySnapshot(ctx context.Context, tenant string, id int64, actor string) (ApplicationIdentityFacts, bool, error) {
-	var f ApplicationIdentityFacts
-	var ok bool
+func (s *Store) ExpiryRecoveryApplications(ctx context.Context, tenant string, id int64, actor string) ([]ApplicationIdentityFacts, error) {
+	var facts []ApplicationIdentityFacts
 	err := s.withTenantTxOptions(ctx, tenant, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		var original string
 		err := tx.QueryRow(ctx, `SELECT d.certificate_id::text FROM notification_responses d JOIN outbox o
@@ -135,8 +186,8 @@ func (s *Store) ExpiryRecoverySnapshot(ctx context.Context, tenant string, id in
 		if err != nil {
 			return err
 		}
-		f, ok, err = s.ExpiryRecoveryFactsTx(ctx, tx, tenant, original)
+		facts, err = s.ExpiryRecoveryApplicationsTx(ctx, tx, tenant, original)
 		return err
 	})
-	return f, ok, err
+	return facts, err
 }

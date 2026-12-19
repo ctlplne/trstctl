@@ -81,27 +81,43 @@ async function snapshot(
   return { original, view, successor, renewals: path.renewals };
 }
 
-function Resolution({ notice, view, successor }: { notice: Notification; view: IdentityApplicationView; successor: Certificate }) {
+function SingleResolution({ notice, view, successor }: { notice: Notification; view: IdentityApplicationView; successor: Certificate }) {
+  const review = view.backend_verification;
+  const fingerprint = digest(successor.fingerprint);
+  const previous = notice.response?.recovery;
+  if (!review?.review_id || !fingerprint || !view.identity.id || !successor.id || successor.identity_ids?.length !== 1) return null;
+  return (
+    <Resolution
+      notice={notice}
+      expected={review.expected}
+      selection={{
+        identity_id: view.identity.id,
+        review_id: review.review_id,
+        successor_id: successor.id,
+        expected_fingerprint: fingerprint,
+        ...(previous ? { previous_version: previous.version } : {}),
+      }}
+    />
+  );
+}
+function Resolution({
+  notice,
+  expected,
+  selection,
+  invalidateReview,
+}: {
+  invalidateReview?: () => void;
+  notice: Notification;
+  expected: number;
+  selection: Parameters<typeof api.resolveExpiryNotice>[1];
+}) {
   const { t } = useTranslation();
   const query = useQueryClient();
   const canWrite = useCan("notifications:write");
   const [result, setResult] = useState<"ready" | "busy" | "saved" | "failed">("ready");
   const [error, setError] = useState("");
   const previous = notice.response?.recovery;
-  const review = view.backend_verification?.review_id;
-  const fingerprint = digest(successor.fingerprint);
-  if (
-    !notice.delivered_at ||
-    !notice.response?.assigned_to_you ||
-    !canWrite ||
-    !review ||
-    !fingerprint ||
-    !view.identity.id ||
-    !successor.id ||
-    successor.identity_ids?.length !== 1 ||
-    (previous && (previous.state !== "reopened" || !previous.version))
-  )
-    return null;
+  if (!notice.delivered_at || !notice.response?.assigned_to_you || !canWrite || (previous && (previous.state !== "reopened" || !previous.version))) return null;
   if (result === "saved") return <p>{t("notifications.recovery.recorded")}</p>;
   if (result === "failed")
     return (
@@ -109,13 +125,6 @@ function Resolution({ notice, view, successor }: { notice: Notification; view: I
         {error}
       </p>
     );
-  const selection = {
-    identity_id: view.identity.id,
-    review_id: review,
-    successor_id: successor.id,
-    expected_fingerprint: fingerprint,
-    ...(previous ? { previous_version: previous.version } : {}),
-  };
   async function resolve() {
     if (result !== "ready") return;
     setResult("busy");
@@ -132,13 +141,15 @@ function Resolution({ notice, view, successor }: { notice: Notification; view: I
         !receipt.version ||
         receipt.version === previous?.version ||
         !digest(receipt.evidence_sha256) ||
-        receipt.servers !== view.backend_verification?.expected ||
+        receipt.servers !== expected ||
+        (selection.shared_evidence_sha256 && receipt.evidence_sha256 !== selection.shared_evidence_sha256) ||
         !Number.isFinite(Date.parse(receipt.resolved_at))
       )
         throw new Error(t("notifications.recovery.refused"));
       setResult("saved");
       query.setQueryData(queryKey, updated);
     } catch (e) {
+      invalidateReview?.();
       setError(e instanceof Error ? e.message : t("notifications.recovery.refused"));
       setResult("failed");
     } finally {
@@ -194,6 +205,141 @@ function SharedApplication({ original, identity, notice, accepted }: { original:
   );
 }
 
+type SharedReport = NonNullable<NonNullable<Notification["response"]>["shared_recovery"]>;
+
+function checkedGroup(current: Notification, notice: Notification, original: Certificate): SharedReport | undefined {
+  const response = current.response;
+  const review = response?.shared_recovery;
+  const ids = [...(original.identity_ids ?? [])].sort();
+  if (
+    !response?.assigned_to_you ||
+    response.state !== "accepted" ||
+    response.accepted_at !== notice.response?.accepted_at ||
+    response.recovery?.version !== notice.response?.recovery?.version ||
+    response.recovery?.state !== notice.response?.recovery?.state ||
+    current.id !== notice.id ||
+    current.tenant_id !== notice.tenant_id ||
+    current.certificate_id !== original.id ||
+    !review ||
+    !digest(review.evidence_sha256) ||
+    !(Date.parse(review.valid_until) > Date.now()) ||
+    !Array.isArray(review.applications) ||
+    review.applications.length !== ids.length ||
+    ids.length < 2
+  )
+    return;
+  let servers = 0;
+  for (const [i, a] of review.applications.entries()) {
+    if (
+      a.identity_id !== ids[i] ||
+      !a.review_id?.trim() ||
+      !a.successor_id ||
+      a.successor_id === original.id ||
+      !digest(a.current_fingerprint) ||
+      digest(a.current_fingerprint) === digest(original.fingerprint) ||
+      !Number.isSafeInteger(a.servers) ||
+      a.servers < 1 ||
+      !Number.isSafeInteger(a.renewals) ||
+      a.renewals < 1
+    )
+      return;
+    servers += a.servers;
+  }
+  if (servers === review.servers) return review;
+}
+
+// This request covers the complete set, even when detail reads were paged.
+// Keep the checked list visible and invalidate it on change or expiry.
+function JointReview({ notice, original }: { notice: Notification; original: Certificate }) {
+  const { t, formatDateTime } = useTranslation();
+  const writable = useCan("notifications:write");
+  const [state, setState] = useState<"idle" | "loading" | "unverified" | "refused" | SharedReport>("idle");
+  const previous = notice.response?.recovery;
+  const result = typeof state === "object" ? state : undefined;
+  useEffect(() => {
+    if (!result) return;
+    const expire = () => {
+      if (Date.now() >= Date.parse(result.valid_until)) setState("unverified");
+    };
+    const timer = window.setTimeout(expire, Math.max(0, Date.parse(result.valid_until) - Date.now() + 1));
+    window.addEventListener("focus", expire);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", expire);
+    };
+  }, [result]);
+  if (
+    !writable ||
+    !notice.delivered_at ||
+    !notice.response?.assigned_to_you ||
+    !notice.response.accepted_at ||
+    (previous && (previous.state !== "reopened" || !previous.version))
+  )
+    return null;
+  async function check() {
+    if (state === "loading") return;
+    setState("loading");
+    try {
+      const current = await api.notification(notice.id, { include_renewal_path: true });
+      setState(checkedGroup(current, notice, original) ?? "unverified");
+    } catch {
+      setState("unverified");
+    }
+  }
+  const first = result?.applications[0];
+  return (
+    <div className="grid gap-2">
+      <Button size="sm" variant="outline" type="button" disabled={state === "loading"} onClick={() => void check()}>
+        {t(state === "loading" ? "notifications.recovery.checking" : "notifications.recovery.joint")}
+      </Button>
+      {state === "refused" ? (
+        <p role="alert" className="text-risk-critical">
+          {t("notifications.recovery.jointRefused")}
+        </p>
+      ) : null}
+      {state === "unverified" ? <p role="status">{t("notifications.recovery.jointMissing")}</p> : null}
+      {result && first ? (
+        <div className="grid gap-2 rounded-md border p-3">
+          <p>
+            {t("notifications.recovery.jointReady", {
+              servers: String(result.servers),
+              apps: String(result.applications.length),
+              until: formatDateTime(result.valid_until),
+            })}
+          </p>
+          <ul className="grid gap-2">
+            {result.applications.map((a) => (
+              <li key={a.identity_id} className="grid gap-1">
+                <Link
+                  className="text-primary underline underline-offset-4"
+                  to={"/identities?identity=" + encodeURIComponent(a.identity_id) + "#backend-verification"}
+                >
+                  {a.name || a.identity_id}
+                </Link>
+                <span>{t("notifications.recovery.jointMember", { servers: String(a.servers), renewals: String(a.renewals) })}</span>
+                <code className="break-all text-xs">{a.current_fingerprint}</code>
+              </li>
+            ))}
+          </ul>
+          <Resolution
+            notice={notice}
+            invalidateReview={() => setState("refused")}
+            expected={result.servers}
+            selection={{
+              identity_id: first.identity_id,
+              successor_id: first.successor_id,
+              review_id: first.review_id,
+              expected_fingerprint: first.current_fingerprint,
+              shared_evidence_sha256: result.evidence_sha256,
+              ...(previous ? { previous_version: previous.version } : {}),
+            }}
+          />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function SharedReview({ original, notice, accepted }: { original: Certificate; notice: Notification; accepted: number }) {
   const { t } = useTranslation();
   const [page, setPage] = useState<number | null>(null);
@@ -231,6 +377,7 @@ function SharedReview({ original, notice, accepted }: { original: Certificate; n
               <SharedApplication key={identity} original={original} identity={identity} notice={notice} accepted={accepted} />
             ))}
           </ul>
+          <JointReview key={JSON.stringify([notice.id, accepted, notice.response?.recovery?.version, ids])} notice={notice} original={original} />
         </div>
       )}
     </>
@@ -272,6 +419,7 @@ function Evidence({ data, accepted, notice }: { data: Snapshot; accepted: number
     !(Date.parse(successor.not_before ?? "") <= now)
   )
     return <p>{t("notifications.recovery.invalid")}</p>;
+  if (view.inventory_state === "issuance_unconfirmed") return <p>{t("notifications.recovery.unconfirmed")}</p>;
   if (!check || !check.expected || view.identity.terminal_pending || !["served", "delivered", "issued"].includes(view.inventory_state))
     return <p>{t("notifications.recovery.unknown")}</p>;
   // The preceding leaf may itself be a renewal. Only fresh listener
@@ -302,7 +450,7 @@ function Evidence({ data, accepted, notice }: { data: Snapshot; accepted: number
     return (
       <>
         <p>{t("notifications.recovery.verified", { expected: String(review.expected), time: formatDateTime(review.as_of) })}</p>
-        {original.identity_ids?.length === 1 ? <Resolution notice={notice} view={view} successor={successor} /> : null}
+        {original.identity_ids?.length === 1 ? <SingleResolution notice={notice} view={view} successor={successor} /> : null}
       </>
     );
   }

@@ -27495,6 +27495,34 @@ export const messages = {
   "notifications.recovery.prev": { defaultMessage: "Previous identities", description: "Previous group of linked applications." },
   "notifications.recovery.next": { defaultMessage: "Next identities", description: "Next group of linked applications." },
   "notifications.recovery.unknownOwner": { defaultMessage: "Unknown owner", description: "The application record did not include an owner name." },
+  "notifications.recovery.unconfirmed": {
+    defaultMessage:
+      "Recovery unverified. The issuance request has no confirmed result. Open the application to review its issuance and deployment history. A matching server reading alone cannot close this warning.",
+    description: "A matching observation does not prove that a pending signing request completed.",
+  },
+  "notifications.recovery.joint": {
+    defaultMessage: "Check all applications together",
+    description: "Checking an accepted expiry warning for all linked applications.",
+  },
+  "notifications.recovery.jointMissing": {
+    defaultMessage:
+      "Joint recovery remains unverified. Check your assignment, the replacement and fresh readings for every application. Refresh the warning before trying again.",
+    description: "Checking an accepted expiry warning for all linked applications.",
+  },
+  "notifications.recovery.jointRefused": {
+    defaultMessage:
+      "Resolution could not be confirmed. The evidence or your assignment may have changed. Refresh the warning and select Check all applications together again.",
+    description: "Next step after the server declines the reviewed shared proof or returns an unexpected receipt.",
+  },
+  "notifications.recovery.jointReady": {
+    defaultMessage:
+      "All {servers} servers across {apps} applications showed their replacements. Review the fingerprints below. These results expire by {until}.",
+    description: "Checking an accepted expiry warning for all linked applications.",
+  },
+  "notifications.recovery.jointMember": {
+    defaultMessage: "Verified servers {servers} · Recorded renewals {renewals} · SHA-256",
+    description: "Checking an accepted expiry warning for all linked applications.",
+  },
   "notifications.recovery.multiple": {
     defaultMessage: "This certificate is linked to multiple identities. Review each application. One result cannot close the warning.",
     description: "Live replacement evidence for the accepted certificate expiry alert.",

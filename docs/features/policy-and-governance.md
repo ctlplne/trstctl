@@ -581,6 +581,37 @@ leaves that application unverified. Use **Check replacement** to start a
 fresh review after a change. These reads leave the warning open. A single
 application cannot establish recovery for a shared certificate.
 
+**When two or more applications use the certificate**, the assigned
+responder can select **Check all applications together**. This reads the
+latest evidence across every linked identity, including those on other
+pages. It never deploys a certificate or starts a probe. If even one server
+still presents the old certificate, open that application's evidence and
+request a new reading after repairing the deployment. A missing review,
+an unconfirmed issuance, an unconfirmed delivery to a configured target
+or a broken renewal path also leaves the warning open. A matching TLS
+reading alone cannot prove that the application's signing request finished.
+
+Compare the application names, server counts and SHA-256 fingerprints in
+the joint review. The time shown is the earliest point when its evidence
+expires. Select **Resolve expiry warning** only when the results match the
+intended rollout. A new observation between review and submission means
+you must check again. An incomplete review cannot close the warning.
+A later rollback, a new binding or a changed review reopens the warning
+even when the other applications remain healthy. The earlier acceptance,
+the prior evidence digest and both decision times remain available.
+
+For automation, fetch the accepted notification with
+`include_renewal_path=true`. Only the assigned responder with resolution
+permissions can read this review. For a shared warning, wait for
+`response.shared_recovery`. Send its `evidence_sha256` as
+`shared_evidence_sha256` to the same notification's `/resolve` action,
+along with the first listed identity, successor, review and expected
+fingerprint. Use the current `previous_version` after reopening and an
+`Idempotency-Key` for each decision. The server checks every application
+again. Never send a partial set or choose an application by hostname.
+A snapshot supports up to 250 identities and 1,500 distinct listeners,
+with up to 100 per identity. Larger sets stay unverified.
+
 For hosts with separate keys, check each host's own certificate and delivery
 receipt. Never infer the state of a server from its neighbor.
 
