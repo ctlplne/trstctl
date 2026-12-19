@@ -44,6 +44,7 @@ import {
 } from "@/lib/api";
 import { apiProblemMessage } from "@/lib/apiProblem";
 import { isAccessDenied } from "@/lib/apiTransport";
+import { useCapabilities, useRuntimeOperationExecution } from "@/lib/capabilities";
 import { browserGrantState, sessionSummary } from "@/lib/pamSession";
 import { useApiQuery } from "@/lib/query";
 import { PAMAutoApprovalPanel } from "@/pages/PAMAutoApprovalPanel";
@@ -148,6 +149,18 @@ const defaultPAMSessionForm: PAMSessionFormState = {
  * the first screen into an error wall. */
 export function AdminAccess() {
   const { user } = useAuth();
+  const providers = useRuntimeOperationExecution("listDynamicSecretProviders");
+  const capabilities = useCapabilities();
+  const providerAccess =
+    !hasPermission(user, "secrets:read") || providers.state === "denied"
+      ? "denied"
+      : capabilities.error || providers.checking
+        ? "unknown"
+        : providers.runnable
+          ? "available"
+          : providers.state === "unavailable"
+            ? "unavailable"
+            : "unknown";
   const { locale, timeZone, t } = useTranslation();
   const tRef = useRef(t);
   useEffect(() => {
@@ -1125,13 +1138,17 @@ export function AdminAccess() {
                   <PAMGatewayPoolsPanel canManage={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:targets.write")} />
                   <PAMTargetsPanel
                     canManage={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:targets.write")}
+                    canReadProviders={providerAccess === "available"}
                     canReadOwners={hasPermission(user, "owners:read")}
                     canAssignOwner={hasPermission(user, "owners:write")}
                   />
                 </>
               ) : null}
               {pamRows ? (
-                <PAMDiscoveryPanel canManage={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:targets.write")} />
+                <PAMDiscoveryPanel
+                  providerAccess={providerAccess}
+                  canManage={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:targets.write")}
+                />
               ) : null}
               {pamRows ? (
                 <PAMCheckoutPanel
@@ -1634,6 +1651,16 @@ function PAMDetailDialog({
         ) : null}
         {current.ended_at ? <DetailRow term={t("admin.access.ended")}>{formatOptionalDate(current.ended_at, formatPolicy)}</DetailRow> : null}
         {current.delivery === "gateway" ? <PAMRecordingRow sessionID={current.id} /> : null}
+        {current.gateway_end ? (
+          <DetailRow term={t("admin.access.gatewayEnded")}>
+            <span className="grid gap-1">
+              <span>{t(current.gateway_end.ended === "deadline" ? "admin.access.gatewayDeadline" : "admin.access.gatewayRecalled")}</span>
+              <time className="break-all font-mono text-xs" dateTime={current.gateway_end.ended_at}>
+                {current.gateway_end.ended_at}
+              </time>
+            </span>
+          </DetailRow>
+        ) : null}
         {current.gateway_lost ? (
           <DetailRow term={t("admin.access.gatewayLost")}>
             {t("admin.access.gatewayLostBody", { until: formatOptionalDate(current.uncertain_until, formatPolicy) })}
@@ -1666,7 +1693,7 @@ function PAMDetailDialog({
             </Link>
           ) : null}
         </div>
-      ) : current.status === "revoked" ? (
+      ) : current.status === "revoked" && !current.gateway_end ? (
         <p className="px-5 pb-3 text-sm" role="status">
           {t(current.delivery === "gateway" ? "admin.access.gatewayRevocation" : "admin.access.revokedConfirmed")}
         </p>

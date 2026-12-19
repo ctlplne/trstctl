@@ -86,17 +86,27 @@ type pamTerminal struct {
 	exit   *int
 }
 
+// Keep only the identities needed to recognize a late DELETE. A receipt
+// cannot read, write or reopen a terminal, and has no shell or output.
+type expiredPAMTerminal struct {
+	tenantID, sessionID, opener string
+	until                       time.Time
+}
+
+const maxExpiredPAMTerminals = 256
+
 type pamBrowser struct {
 	mu        sync.Mutex
 	tickets   map[pamBrowserKey]*pamBrowserTicket
 	terminals map[string]*pamTerminal
+	expired   map[string]expiredPAMTerminal
 	opening   map[pamBrowserKey]int
 	consoles  map[pamBrowserKey]*pamConsole
 	dial      func(ctx context.Context, addr string, caPEM []byte, spiffeID string) (net.Conn, error)
 }
 
 func newPAMBrowser() *pamBrowser {
-	return &pamBrowser{tickets: map[pamBrowserKey]*pamBrowserTicket{}, terminals: map[string]*pamTerminal{}, opening: map[pamBrowserKey]int{},
+	return &pamBrowser{tickets: map[pamBrowserKey]*pamBrowserTicket{}, terminals: map[string]*pamTerminal{}, expired: map[string]expiredPAMTerminal{}, opening: map[pamBrowserKey]int{},
 		consoles: map[pamBrowserKey]*pamConsole{}, dial: mtls.GatewayDial}
 }
 
@@ -301,8 +311,12 @@ func (t *pamTerminal) notifyLocked() {
 
 func (s *pamService) terminal(tenantID, sessionID, terminalID, principal string) (*pamTerminal, error) {
 	s.browser.mu.Lock()
-	t := s.browser.terminals[terminalID]
-	s.browser.mu.Unlock()
+	defer s.browser.mu.Unlock()
+	return s.browser.terminalLocked(tenantID, sessionID, terminalID, principal)
+}
+
+func (b *pamBrowser) terminalLocked(tenantID, sessionID, terminalID, principal string) (*pamTerminal, error) {
+	t := b.terminals[terminalID]
 	if t == nil || t.tenantID != tenantID || t.sessionID != sessionID {
 		return nil, fmt.Errorf("%w: no such terminal", api.ErrPAMInvalid)
 	}
@@ -389,21 +403,36 @@ func (s *pamService) ResizePAMTerminal(_ context.Context, tenantID, sessionID, t
 
 // ClosePAMTerminal ends a terminal; the session stays open.
 func (s *pamService) ClosePAMTerminal(_ context.Context, tenantID, sessionID, terminalID, principal string) error {
-	t, err := s.terminal(tenantID, sessionID, terminalID, principal)
+	// Resolve and detach under the same lock as the expiry worker. A
+	// concurrent sweep cannot close this shell a second time.
+	b := s.browser
+	b.mu.Lock()
+	t, err := b.terminalLocked(tenantID, sessionID, terminalID, principal)
 	if err != nil {
+		receipt, ok := b.expired[terminalID]
+		b.mu.Unlock()
+		if ok && receipt.tenantID == tenantID && receipt.sessionID == sessionID && receipt.opener == principal && s.clock().Before(receipt.until) {
+			return api.ErrPAMTerminal
+		}
 		return err
 	}
-	s.browser.mu.Lock()
-	delete(s.browser.terminals, terminalID)
-	s.browser.mu.Unlock()
+	delete(b.terminals, terminalID)
+	b.mu.Unlock()
 	return t.shell.Close()
 }
 
 // sweepBrowser forgets the tickets of sessions past their deadline and ends
-// their terminals, and drops terminals whose shells ended long ago.
+// their terminals. Two long polls allow a visible browser to learn the
+// deadline and acknowledge cleanup. Saturation keeps the existing unknown
+// terminal response without delaying cleanup or retaining credentials.
 func (s *pamService) sweepBrowser(now time.Time) {
 	s.browser.mu.Lock()
 	defer s.browser.mu.Unlock()
+	for id, receipt := range s.browser.expired {
+		if !now.Before(receipt.until) {
+			delete(s.browser.expired, id)
+		}
+	}
 	for key, held := range s.browser.tickets {
 		if now.Before(held.expires) {
 			continue
@@ -412,6 +441,9 @@ func (s *pamService) sweepBrowser(now time.Time) {
 		delete(s.browser.tickets, key)
 		for id, t := range s.browser.terminals {
 			if t.tenantID == key.tenantID && t.sessionID == key.sessionID {
+				if len(s.browser.expired) < maxExpiredPAMTerminals {
+					s.browser.expired[id] = expiredPAMTerminal{tenantID: t.tenantID, sessionID: t.sessionID, opener: t.opener, until: now.Add(2 * pamTerminalWaitMax)}
+				}
 				_ = t.shell.Close()
 				delete(s.browser.terminals, id)
 			}

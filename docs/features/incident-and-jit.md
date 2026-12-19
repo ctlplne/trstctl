@@ -701,6 +701,20 @@ Redis and MongoDB); the CLI has `trstctl-cli access sessions pods` and
 The control plane must reach the gateway's address; only the opener can use a session's
 terminals and list its pods.
 
+Check **Gateway connection ended** to see when the gateway observed the disconnect.
+The approved deadline tells you when permission runs out. The gateway reports its own
+time and reason, including **Approved time elapsed** or **Connection recalled**.
+If the expiry worker removes a terminal before the browser closes it, the server can
+acknowledge that late close for up to 50 seconds. It keeps at most 256 receipts
+and matches the tenant, opener, session and terminal. A receipt cannot reopen the
+shell or read its output. Retry the same close with its original idempotency key.
+
+To add a source under **Privileged account discovery**, check that the native secret
+store is enabled and that you can read the provider catalog (`secrets:read`).
+If the catalog is empty, first configure a supported provider in **Secrets**.
+If access or service availability cannot be confirmed, resolve the message shown
+in the panel and reload before choosing a provider.
+
 Privileged accounts the gateway does not broker yet can be found first (A260). Make one of
 the tenant's dynamic-secret providers a discovery source and scan it: the scan reads the
 target read-only through the provider's administrator connection and lists its privileged

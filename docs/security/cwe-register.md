@@ -1594,7 +1594,7 @@ not this file.
 | `internal/server/decoy_failed_login_served_test.go:42` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/server/managedkeys_pkcs11_served_test.go:47` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/server/pam_breakglass_served_test.go:180` | a positive clock step in a test (CWE-190) |
-| `internal/server/pam_browser.go:337` | offsets within the ring, at most 1 MiB apart (CWE-190) |
+| `internal/server/pam_browser.go:351` | offsets within the ring, at most 1 MiB apart (CWE-190) |
 | `internal/server/pam_browser_console.go:461` | an opcode's two's-complement bits (CWE-190) |
 | `internal/server/pam_browser_console.go:468` | a request id's two's-complement bits (CWE-190) |
 | `internal/server/pam_browser_kube.go:218` | a 7-bit length below 126 (CWE-190) |

@@ -89,6 +89,32 @@ it("opens the session an alert links and drops the link when closed (A275)", asy
   expect(screen.getByRole("status", { name: "location" })).toHaveTextContent(/^\/admin\/access$/);
 });
 
+it.each([
+  ["deadline", "Approved time elapsed"],
+  ["recalled", "Connection recalled"],
+])("shows the gateway's own %s time separately from the broker", async (ended, label) => {
+  apiMock.pamSession.mockResolvedValue({
+    id: sessionID,
+    target_type: "kubernetes",
+    target_id: "cluster",
+    role: "operator",
+    status: "revoked",
+    subject: "alice",
+    requested_by: "alice",
+    started_at: "2026-11-07T20:00:00Z",
+    expires_at: "2026-11-07T20:15:00Z",
+    delivery: "gateway",
+    ended_at: "2026-11-07T20:14:01Z",
+    gateway_end: { ended, ended_at: "2026-11-07T20:13:52Z" },
+  });
+  mount(`/admin/access?session=${sessionID}`);
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.getByText("Gateway connection ended")).toBeInTheDocument();
+  expect(dialog.getByText(label)).toBeInTheDocument();
+  expect(dialog.getByText("2026-11-07T20:13:52Z")).toBeInTheDocument();
+  expect(dialog.queryByText(/Check the gateway session evidence/)).not.toBeInTheDocument();
+});
+
 it("says when the linked session cannot be opened (A275)", async () => {
   apiMock.pamSession.mockRejectedValue(new Error("not found"));
   mount(`/admin/access?session=${sessionID}`);

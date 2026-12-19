@@ -158,10 +158,12 @@ export function PAMTargetsPanel({
   canManage,
   canAssignOwner = false,
   canReadOwners = false,
+  canReadProviders = false,
 }: {
   canManage: boolean;
   canAssignOwner?: boolean;
   canReadOwners?: boolean;
+  canReadProviders?: boolean;
 }) {
   const allowAssignment = canReadOwners && canAssignOwner;
   const { locale, timeZone, t } = useTranslation();
@@ -176,7 +178,8 @@ export function PAMTargetsPanel({
   const [ownerTarget, setOwnerTarget] = useState<PAMTarget | null>(null);
   const [ownerChoice, setOwnerChoice] = useState({ owner: "", reason: "" });
   const folders = useApiQuery(["pam-folders"], api.pamFolders, { enabled: formOpen, retry: false });
-  const providers = useApiQuery(["dynamic-secret-providers"], api.dynamicSecretProviders, { enabled: formOpen, retry: false });
+  const providers = useApiQuery(["dynamic-secret-providers"], api.dynamicSecretProviders, { enabled: formOpen && canReadProviders, retry: false });
+  const availableProviders = canReadProviders && !providers.error ? providers.data?.configured_providers : undefined;
   const queryClient = useQueryClient();
   const [disableTarget, setDisableTarget] = useState<PAMTarget | null>(null);
   const [disableReason, setDisableReason] = useState("");
@@ -524,8 +527,8 @@ export function PAMTargetsPanel({
               </label>
               <p className="text-caption text-muted-foreground">{t("admin.access.webconsole.rotationProviderHelp")}</p>
               <datalist id="pam-webconsole-rotation-providers">
-                {providers.data?.configured_providers
-                  .filter((provider) => (CHECKOUT_PROVIDER_TYPES.account ?? []).includes(provider.type) && provider.ready)
+                {availableProviders
+                  ?.filter((provider) => (CHECKOUT_PROVIDER_TYPES.account ?? []).includes(provider.type) && provider.ready)
                   .map((provider) => (
                     <option key={provider.id} value={provider.id}>
                       {provider.label}
@@ -550,8 +553,8 @@ export function PAMTargetsPanel({
                 {errors.provider_id ? <span role="alert">{t("admin.access.providerRequired")}</span> : null}
               </label>
               <datalist id="pam-postgres-providers">
-                {providers.data?.configured_providers
-                  .filter(
+                {availableProviders
+                  ?.filter(
                     (provider) =>
                       (targetType === "rdp"
                         ? ["unix", "windows", "ldap"].includes(provider.type)
@@ -593,8 +596,8 @@ export function PAMTargetsPanel({
               </label>
               {targetType === "rdp" || targetType === "netdevice" || isCheckoutAccount(targetType) ? (
                 <datalist id="pam-desktop-accounts">
-                  {providers.data?.configured_providers
-                    .find((p) => p.id === providerID)
+                  {availableProviders
+                    ?.find((p) => p.id === providerID)
                     ?.allowed_roles.map((role) => (
                       <option key={role} value={role} />
                     ))}

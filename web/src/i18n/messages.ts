@@ -4693,6 +4693,29 @@ export const messages = {
     description: "Privileged access, setup and recovery.",
   },
   "admin.access.krlHosts": { defaultMessage: "Check SSH host reports", description: "Privileged access, setup and recovery." },
+  "admin.access.gatewayEnded": { defaultMessage: "Gateway connection ended", description: "Timestamp reported by the session gateway." },
+  "admin.access.gatewayDeadline": { defaultMessage: "Approved time elapsed", description: "The gateway ended the connection at the deadline." },
+  "admin.access.gatewayRecalled": { defaultMessage: "Connection recalled", description: "The gateway ended the connection early." },
+  "admin.access.catalogDenied": {
+    defaultMessage: "To add a discovery source, ask for read access to the secret provider catalog.",
+    description: "The operator cannot list secret providers.",
+  },
+  "admin.access.catalogDisabled": {
+    defaultMessage: "The secret provider catalog is disabled. Ask an administrator to enable the native secret store before adding a discovery source.",
+    description: "The catalog operation is unavailable.",
+  },
+  "admin.access.catalogUnknown": {
+    defaultMessage: "Cannot confirm access to the secret provider catalog. Check service availability before adding a discovery source.",
+    description: "The console lacks a current capability report.",
+  },
+  "admin.access.catalogFailed": {
+    defaultMessage: "Could not load the secret provider catalog. Check access and service health, then reload this page.",
+    description: "The provider lookup failed.",
+  },
+  "admin.access.catalogEmpty": {
+    defaultMessage: "Configure a supported database, Unix or directory provider in Secrets before adding a discovery source.",
+    description: "No configured provider supports privileged account discovery.",
+  },
   "admin.access.gatewayRevocation": {
     defaultMessage: "The broker recorded revocation. Check the gateway session evidence for the connection end time.",
     description: "Privileged access, setup and recovery.",
