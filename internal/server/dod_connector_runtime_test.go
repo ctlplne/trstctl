@@ -1211,15 +1211,44 @@ func dodRunConnector(t *testing.T, entryID, connectorName string, external *proo
 	if agentRuntime != nil {
 		targetConfig = dodConnectorAssignAgent(t, srv, agentRuntime, targetConfig)
 	}
-	targetBody := dodConnectorRequest(t, srv, token, http.MethodPost, "/api/v1/connectors/targets", "dod-target-"+stem, map[string]any{
-		"name": target, "connector": connectorName, "config": targetConfig,
-	}, http.StatusCreated)
-	var configured struct {
-		ID string `json:"id"`
+	register := func(key, name string, config json.RawMessage) string {
+		t.Helper()
+		body := dodConnectorRequest(t, srv, token, http.MethodPost, "/api/v1/connectors/targets", "dod-target-"+key, map[string]any{
+			"name": name, "connector": connectorName, "config": config,
+		}, http.StatusCreated)
+		var saved struct {
+			ID string `json:"id"`
+		}
+		if json.Unmarshal(body, &saved) != nil || saved.ID == "" {
+			t.Fatalf("decode %s target: %s", entryID, body)
+		}
+		return saved.ID
 	}
-	if json.Unmarshal(targetBody, &configured) != nil || configured.ID == "" {
-		t.Fatalf("decode %s target: %s", entryID, targetBody)
+	// An import-only destination cannot prove a live service binding. Exercise
+	// that original wire contract separately, and require a successful preview
+	// and deployment on the same fully specified destination.
+	var importID string
+	const importStemSuffix = "-import"
+	if connectorName == "cisco" || connectorName == "fortigate" || connectorName == "paloalto" {
+		importID = register(stem+importStemSuffix, target, targetConfig)
+		var fields map[string]any
+		if err := json.Unmarshal(targetConfig, &fields); err != nil {
+			t.Fatal(err)
+		}
+		switch connectorName {
+		case "cisco":
+			fields["node_hostname"] = "ise.dod.test"
+			fields["certificate_roles"] = []string{"admin"}
+		case "fortigate":
+			fields["bind_to"] = "admin"
+		case "paloalto":
+			fields["ssl_tls_profile"] = "dod-profile"
+			fields["commit_admin"] = "dod-admin"
+		}
+		targetConfig = dodJSON(t, fields)
+		target = "dod-bound"
 	}
+	targetID := register(stem, target, targetConfig)
 
 	// F27 preview gate: every shipped connector must perform a real target-
 	// vantage dress rehearsal before credential issuance/deploy. The target
@@ -1228,7 +1257,7 @@ func dodRunConnector(t *testing.T, entryID, connectorName string, external *proo
 	// terminal receipt proves it still reached and authenticated where required.
 	beforePreview := dodConnectorEffectDigest(t, external)
 	previewBody := dodConnectorRequest(t, srv, token, http.MethodPost,
-		"/api/v1/connectors/targets/"+configured.ID+"/test", "dod-preview-"+stem, nil, http.StatusAccepted)
+		"/api/v1/connectors/targets/"+targetID+"/test", "dod-preview-"+stem, nil, http.StatusAccepted)
 	var queuedPreview struct {
 		Status         string `json:"status"`
 		IdempotencyKey string `json:"idempotency_key"`
@@ -1284,6 +1313,30 @@ func dodRunConnector(t *testing.T, entryID, connectorName string, external *proo
 		t.Fatalf("%s terminal zero-write preview receipts=%d, want exactly one; body=%s", entryID, previewMatched, previewReceipts)
 	}
 
+	request, err := http.NewRequest(http.MethodGet, "/api/v1/connectors/deliveries?limit=100", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Authorization", "Bearer "+token)
+
+	if importID != "" {
+		verifyImport := dodDeployConnector(t, entryID, connectorName, external, srv, token, ownerID, agentRuntime, stem+importStemSuffix, "dod-target", importID, readbackPath)
+		verifyImport(dodConnectorRequest(t, srv, token, http.MethodGet, request.URL.RequestURI(), "", nil, http.StatusOK))
+	}
+	verifyDelivery := dodDeployConnector(t, entryID, connectorName, external, srv, token, ownerID, agentRuntime, stem, target, targetID, readbackPath)
+	session := proof.Start(t, entryID, srv.Handler(), request)
+	written, readback := verifyDelivery(session.ResponseBody())
+	executionReceipt := external.StopAndReceipt()
+	session.Complete(proof.ExternalWrite(proof.ExternalWriteProbe{
+		Destination: []byte("native-connector://" + entryID + "/" + target),
+		Written:     written, ReadBack: readback, ExecutionReceipt: executionReceipt,
+	}))
+}
+
+// dodDeployConnector runs the real job. Check the HTTP receipt and the
+// independent receiver's bytes before the next deployment can change them.
+func dodDeployConnector(t *testing.T, entryID, connectorName string, external *proof.ExternalSubstrate, srv *Server, token, ownerID string, agentRuntime *dodConnectorAgentRuntime, stem, target, targetID, readbackPath string) func([]byte) ([]byte, []byte) {
+	t.Helper()
 	identityBody := dodConnectorRequest(t, srv, token, http.MethodPost, "/api/v1/identities", "dod-identity-"+stem, map[string]any{
 		"kind": "x509_certificate", "name": stem + ".dod.test", "owner_id": ownerID,
 	}, http.StatusCreated)
@@ -1294,16 +1347,16 @@ func dodRunConnector(t *testing.T, entryID, connectorName string, external *proo
 		t.Fatalf("decode %s identity: %s", entryID, identityBody)
 	}
 	dodConnectorRequest(t, srv, token, http.MethodPost, "/api/v1/identities/"+identity.ID+"/connector-target", "dod-bind-"+stem, map[string]any{
-		"target_id": configured.ID,
+		"target_id": targetID,
 	}, http.StatusOK)
-	dodConnectorRequest(t, srv, token, http.MethodPost, "/api/v1/connectors/targets/"+configured.ID+"/deploy", "dod-deploy-"+stem, map[string]any{
+	dodConnectorRequest(t, srv, token, http.MethodPost, "/api/v1/connectors/targets/"+targetID+"/deploy", "dod-deploy-"+stem, map[string]any{
 		"identity_id": identity.ID, "reason": "DoD production connector deployment",
 	}, http.StatusOK)
 	diagnostic := &dodConnectorDispatchDiagnostic{
 		inner: srv.obHandler, classes: make(map[string]string),
 	}
 	srv.obHandler = diagnostic
-	vantage = nativeConnectorVantage(connectorName)
+	vantage := nativeConnectorVantage(connectorName)
 	// Relay-vantage is the target topology, while RelayMigrated is the switch
 	// that has actually retired control-plane fallback. Cisco, FortiGate, and
 	// Palo Alto deliberately retain that fallback until their device APIs can
@@ -1338,60 +1391,54 @@ func dodRunConnector(t *testing.T, entryID, connectorName string, external *proo
 				entryID, err, dodConnectorFailureDiagnostic(external), states, pendingErr, diagnostic.errorClass("ca.issue"))
 		}
 	}
-	request, err := http.NewRequest(http.MethodGet, "/api/v1/connectors/deliveries?limit=100", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	request.Header.Set("Authorization", "Bearer "+token)
-	session := proof.Start(t, entryID, srv.Handler(), request)
-	var deliveries struct {
-		Items []struct {
-			OutboxID       *int64  `json:"outbox_id"`
-			IdentityID     *string `json:"identity_id"`
-			Connector      string  `json:"connector"`
-			Target         string  `json:"target"`
-			Status         string  `json:"status"`
-			IdempotencyKey string  `json:"idempotency_key"`
-		} `json:"items"`
-	}
-	decodeErr := json.Unmarshal(session.ResponseBody(), &deliveries)
-	matched := 0
-	for _, item := range deliveries.Items {
-		if item.IdentityID != nil && *item.IdentityID == identity.ID &&
-			item.OutboxID != nil && item.Connector == connectorName && item.Target == target &&
-			item.Status == "delivered" && strings.TrimSpace(item.IdempotencyKey) != "" {
-			matched++
+	return func(receiptBody []byte) ([]byte, []byte) {
+		t.Helper()
+		var deliveries struct {
+			Items []struct {
+				OutboxID       *int64  `json:"outbox_id"`
+				IdentityID     *string `json:"identity_id"`
+				Connector      string  `json:"connector"`
+				Target         string  `json:"target"`
+				Status         string  `json:"status"`
+				IdempotencyKey string  `json:"idempotency_key"`
+			} `json:"items"`
 		}
-	}
-	if decodeErr != nil || matched != 1 {
-		pending, pendingErr := srv.outbox.Pending(context.Background(), dodConnectorTenant)
-		states := make([]string, 0, len(pending))
-		for _, item := range pending {
-			states = append(states, fmt.Sprintf("%s:%s:%d", item.Destination, item.Status, item.Attempts))
+		decodeErr := json.Unmarshal(receiptBody, &deliveries)
+		matched := 0
+		for _, item := range deliveries.Items {
+			if item.IdentityID != nil && *item.IdentityID == identity.ID &&
+				item.OutboxID != nil && item.Connector == connectorName && item.Target == target &&
+				item.Status == "delivered" && strings.TrimSpace(item.IdempotencyKey) != "" {
+				matched++
+			}
 		}
-		t.Fatalf("%s delivery receipt is not exact user-visible delivered evidence: matches=%d decode_err=%v body=%s pending=%v pending_err=%v ca_issue_error_class=%s",
-			entryID, matched, decodeErr, session.ResponseBody(), states, pendingErr, diagnostic.errorClass("ca.issue"))
+		if decodeErr != nil || matched != 1 {
+			pending, pendingErr := srv.outbox.Pending(context.Background(), dodConnectorTenant)
+			states := make([]string, 0, len(pending))
+			for _, item := range pending {
+				states = append(states, fmt.Sprintf("%s:%s:%d", item.Destination, item.Status, item.Attempts))
+			}
+			t.Fatalf("%s delivery receipt is not exact user-visible delivered evidence: matches=%d decode_err=%v body=%s pending=%v pending_err=%v ca_issue_error_class=%s",
+				entryID, matched, decodeErr, receiptBody, states, pendingErr, diagnostic.errorClass("ca.issue"))
+		}
+		ident, err := srv.store.GetIdentity(context.Background(), dodConnectorTenant, identity.ID)
+		if err != nil {
+			t.Fatalf("load %s identity after deploy: %v", entryID, err)
+		}
+		certificates, err := srv.store.ListActiveIssuedCertificatesForIdentity(context.Background(), dodConnectorTenant, ident.OwnerID, ident.Name)
+		if err != nil || len(certificates) != 1 || len(certificates[0].CertificateDER) == 0 {
+			t.Fatalf("load %s issued certificate after deploy: count=%d err=%v", entryID, len(certificates), err)
+		}
+		written := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certificates[0].CertificateDER})
+		readback := dodConnectorReadback(t, external.Endpoint(), readbackPath)
+		if !bytes.Equal(written, readback) {
+			first := firstDifferentByte(written, readback)
+			leftEnd, rightEnd := min(first+8, len(written)), min(first+8, len(readback))
+			t.Fatalf("%s independent readback differs from issued leaf: written_bytes=%d readback_bytes=%d first_difference=%d written_window=%q readback_window=%q", entryID, len(written), len(readback), first, written[max(0, first-3):leftEnd], readback[max(0, first-3):rightEnd])
+		}
+		return written, readback
 	}
-	ident, err := srv.store.GetIdentity(context.Background(), dodConnectorTenant, identity.ID)
-	if err != nil {
-		t.Fatalf("load %s identity after deploy: %v", entryID, err)
-	}
-	certificates, err := srv.store.ListActiveIssuedCertificatesForIdentity(context.Background(), dodConnectorTenant, ident.OwnerID, ident.Name)
-	if err != nil || len(certificates) != 1 || len(certificates[0].CertificateDER) == 0 {
-		t.Fatalf("load %s issued certificate after deploy: count=%d err=%v", entryID, len(certificates), err)
-	}
-	written := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certificates[0].CertificateDER})
-	readback := dodConnectorReadback(t, external.Endpoint(), readbackPath)
-	if !bytes.Equal(written, readback) {
-		first := firstDifferentByte(written, readback)
-		leftEnd, rightEnd := min(first+8, len(written)), min(first+8, len(readback))
-		t.Fatalf("%s independent readback differs from issued leaf: written_bytes=%d readback_bytes=%d first_difference=%d written_window=%q readback_window=%q", entryID, len(written), len(readback), first, written[max(0, first-3):leftEnd], readback[max(0, first-3):rightEnd])
-	}
-	executionReceipt := external.StopAndReceipt()
-	session.Complete(proof.ExternalWrite(proof.ExternalWriteProbe{
-		Destination: []byte("native-connector://" + entryID + "/" + target),
-		Written:     written, ReadBack: readback, ExecutionReceipt: executionReceipt,
-	}))
+
 }
 
 func dodConnectorEffectDigest(t *testing.T, external *proof.ExternalSubstrate) string {

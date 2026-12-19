@@ -181,6 +181,33 @@ def verify_sigv4(method: str, raw_path: str, headers, body: bytes, *, access_key
         return False
 
 
+F5_PROFILE = "/mgmt/tm/ltm/profile/client-ssl/dod-profile"
+NS_CERT = "/nitro/v1/config/sslcertkey/dod-target"
+NS_BIND = "/nitro/v1/config/sslcertkey_sslvserver_binding/dod-target"
+A10_PROFILE = "/axapi/v3/slb/template/client-ssl/dod-target"
+KEMP_PROFILE = "/access/virtual-services/dod-target/certificate"
+ISE_NODE = "/api/v1/certs/system-certificate/ise.dod.test?page=1&size=100"
+ISE_IMPORT = "/api/v1/certs/system-certificate/import"
+FORTI_ADMIN = "/api/v2/cmdb/system/global"
+FORTI_CERT = "/api/v2/cmdb/vpn.certificate/local/"
+PAN_PROFILE = "/config/shared/ssl-tls-service-profile/entry[@name='dod-profile']"
+PAN_PARTIAL = "<commit><partial><admin><member>dod-admin</member></admin></partial></commit>"
+DUAL_TARGETS = {"connector.cisco", "connector.fortigate", "connector.paloalto"}
+BINDING_READS = {
+    "connector.registry": {A10_PROFILE},
+    "connector.a10": {A10_PROFILE},
+    "connector.f5": {F5_PROFILE},
+    "connector.netscaler": {NS_CERT, NS_BIND},
+    "connector.kemp": {KEMP_PROFILE},
+    "connector.cisco": {ISE_NODE},
+    "connector.fortigate": {FORTI_ADMIN},
+}
+
+
+def bound_name(value: str) -> bool:
+    return isinstance(value, str) and re.fullmatch("dod-bound-[0-9a-f]{12}", value) is not None
+
+
 class State:
     def __init__(self, entry_id: str, root: Path):
         self.entry_id = entry_id
@@ -191,12 +218,123 @@ class State:
         self.cert = b""
         self.readback = b""
         self.lock = threading.Lock()
+        self.profile = {"certKeyChain": [{"name": "default", "cert": "prior.crt", "key": "prior.key"}]}
+        self.active = "prior"
+        self.upload = ""
+        self.pending = ""
+        self.commit_started = False
+        self.active_checked = False
+        self.first_readback = b""
+        self.preview_reads = set()
+
+    def binding_reply(self, path: str) -> bytes | None:
+        """Only expose the named appliance object after authentication."""
+        if path not in BINDING_READS.get(self.entry_id, set()):
+            return None
+        with self.lock:
+            if not self.cert:
+                self.preview_reads.add(path)
+            result = {
+                F5_PROFILE: self.profile,
+                A10_PROFILE: {"client-ssl": {"name": "dod-target", "cert": self.active}},
+                KEMP_PROFILE: {"cert_name": self.active},
+                NS_CERT: {"sslcertkey": [{"certkey": "dod-target", "cert": self.active + ".crt"}]},
+                NS_BIND: {"sslcertkey_sslvserver_binding": [{"servername": "dod-vserver"}]},
+                ISE_NODE: {"response": [{"id": "1", "friendlyName": self.active, "usedBy": "Admin"}]},
+                FORTI_ADMIN: {"results": {"admin-server-cert": self.active}},
+            }[path]
+            if path == F5_PROFILE and self.active != "prior":
+                self.active_checked = True
+            return json.dumps(result).encode()
+
+    def pan_response(self, raw_path: str) -> bytes | None:
+        """The candidate becomes active only when the submitted job succeeds."""
+        parsed = urlparse(raw_path)
+        if parsed.path != "/api/":
+            return None
+        q = parse_qs(parsed.query, keep_blank_values=True)
+        with self.lock:
+            if q == {"type": ["config"], "action": ["show"], "xpath": [PAN_PROFILE]}:
+                if not self.cert:
+                    self.preview_reads.add(PAN_PROFILE)
+                if self.active != "prior":
+                    self.active_checked = True
+                result = f'<entry name="dod-profile"><certificate>{self.active}</certificate></entry>'
+            elif q.get("type") == ["import"]:
+                name = q.get("certificate-name", [""])[0]
+                if name != "dod-target" and not bound_name(name):
+                    return None
+                if q.get("category") == ["certificate"]:
+                    self.upload = name
+                elif q.get("category") != ["private-key"] or name != self.upload:
+                    return None
+                result = "ok"
+            elif bound_name(self.upload) and q == {"type": ["config"], "action": ["set"],
+                    "xpath": [PAN_PROFILE], "element": [f"<certificate>{self.upload}</certificate>"]}:
+                self.pending = self.upload
+                result = "ok"
+            elif self.pending and q == {"type": ["commit"], "action": ["partial"], "cmd": [PAN_PARTIAL]}:
+                self.commit_started = True
+                result = "<job>37</job>"
+            elif self.commit_started and q == {"type": ["op"], "cmd": ["<show><jobs><id>37</id></jobs></show>"]}:
+                self.active = self.pending
+                result = "<job><id>37</id><status>FIN</status><result>OK</result></job>"
+            else:
+                return None
+            return f'<response status="success"><result>{result}</result></response>'.encode()
+
+    def binding_write(self, method: str, path: str, body: bytes) -> bool:
+        with self.lock:
+            try:
+                if self.entry_id == "connector.f5" and method == "PATCH" and path == F5_PROFILE:
+                    profile = json.loads(body)
+                    slot, = profile["certKeyChain"]
+                    if slot["name"] != "default" or not slot["cert"] or not slot["key"]:
+                        return False
+                    self.profile = profile
+                    self.active = slot["cert"]
+                elif self.entry_id == "connector.cisco" and method == "POST" and path == ISE_IMPORT:
+                    item = json.loads(body)
+                    if not bound_name(item["name"]) or item["admin"] is not True or not item["data"] or not item["privateKeyData"]:
+                        return False
+                    self.active = item["name"]
+                elif self.entry_id == "connector.fortigate" and method == "PUT":
+                    if path.startswith(FORTI_CERT):
+                        self.upload = json.loads(body)["name"]
+                        return path == FORTI_CERT + self.upload
+                    if path != FORTI_ADMIN or not bound_name(self.upload) or json.loads(body)["admin-server-cert"] != self.upload:
+                        return False
+                    self.active = self.upload
+                elif self.entry_id in {"connector.registry", "connector.a10"} and method == "PUT" and path == A10_PROFILE:
+                    self.active = json.loads(body)["client-ssl"]["cert"]
+                elif self.entry_id == "connector.kemp" and method == "PATCH" and path == KEMP_PROFILE:
+                    self.active = json.loads(body)["cert_name"]
+                elif self.entry_id == "connector.netscaler" and method == "PUT" and path == "/nitro/v1/config/sslcertkey":
+                    item = json.loads(body)["sslcertkey"]
+                    if item["certkey"] != "dod-target":
+                        return False
+                    self.active = item["cert"].removesuffix(".crt")
+            except (ValueError, TypeError, KeyError):
+                return False
+            return True
+
+    def binding_proof(self) -> bool:
+        """Require an authenticated read before uploads and both distinct imports where supported."""
+        if self.entry_id == "connector.paloalto":
+            return PAN_PROFILE in self.preview_reads and self.active_checked and self.commit_started
+        if self.entry_id not in BINDING_READS:
+            return True
+        if self.entry_id == "connector.f5" and not self.active_checked:
+            return False
+        return (self.preview_reads == BINDING_READS[self.entry_id]
+                and bool(self.active) and self.active != "prior")
 
     def record(self, method: str, path: str, headers, body: bytes) -> None:
         with self.lock:
             self.requests.append((method, path, {k.lower(): v for k, v in headers.items()}, body))
-            if not self.cert:
-                self.cert = extract_certificate(body)
+            cert = extract_certificate(body)
+            if cert and (not self.cert or self.entry_id in DUAL_TARGETS):
+                self.cert = cert
 
     def paths(self) -> list[tuple[str, str]]:
         with self.lock:
@@ -229,6 +367,10 @@ class State:
     def passed(self) -> bool:
         paths = self.paths()
         entry = self.entry_id
+        if entry in DUAL_TARGETS and not (
+                self.first_readback and self.readback and self.first_readback != self.readback
+                and bound_name(self.active)):
+            return False
         if entry in {"connector.registry", "connector.a10"}:
             return all(item in paths for item in [
                 ("POST", "/axapi/v3/auth"),
@@ -247,8 +389,8 @@ class State:
                 ("PUT", "/nitro/v1/config/sslcertkey"),
                 ("POST", "/nitro/v1/config/logout"),
             ],
-            "connector.cisco": [("POST", "/api/certificate/import")],
-            "connector.fortigate": [("PUT", "/api/v2/cmdb/vpn.certificate/local/dod-target")],
+            "connector.cisco": [("POST", "/api/certificate/import"), ("POST", ISE_IMPORT)],
+            "connector.fortigate": [("PUT", "/api/v2/cmdb/vpn.certificate/local/dod-target"), ("PUT", FORTI_ADMIN)],
             "connector.paloalto": [("POST", "/api/")],
             "connector.acm": [("POST", "/")],
             "connector.azurekv": [("GET", "/certificates"), ("PUT", "/certificates/dod-target/import")],
@@ -277,8 +419,10 @@ class State:
             if entry == "connector.paloalto":
                 with self.lock:
                     raw_paths = [path for method, path, _, _ in self.requests if method == "POST"]
-                categories = {parse_qs(urlparse(path).query).get("category", [""])[0] for path in raw_paths}
-                return {"certificate", "private-key"}.issubset(categories)
+                imports = [parse_qs(urlparse(path).query) for path in raw_paths]
+                return all({"certificate", "private-key"}.issubset(
+                    q.get("category", [""])[0] for q in imports if q.get("certificate-name") == [name]
+                ) for name in ("dod-target", self.active))
             return True
         # Local/shared-volume connectors must cross the filesystem boundary and
         # be read back by this process. Connectors with activation also produce
@@ -310,6 +454,8 @@ class State:
         with self.lock:
             digest.update(b"cert\0" + self.cert)
             digest.update(b"readback\0" + self.readback)
+            digest.update(json.dumps([self.profile, self.active, self.upload, self.pending,
+                                      self.commit_started], sort_keys=True).encode())
         for candidate in sorted(self.root.rglob("*")):
             if not candidate.is_file() or candidate.is_symlink():
                 continue
@@ -510,11 +656,21 @@ class Handler(BaseHTTPRequestHandler):
                 return
             data = self.state.cert or self.state.readback
             self.state.readback = data
+            if self.state.entry_id in DUAL_TARGETS and not self.state.first_readback:
+                self.state.first_readback = data
             self._send(200 if data else 404, data or b"readback missing", "application/octet-stream")
             return
         body = b""
         if not auth_ok(self.state, "GET", self.headers, self.path, body):
             self._send(401, b'{"error":"authentication required"}')
+            return
+        if self.state.entry_id in BINDING_READS:
+            reply = self.state.binding_reply(self.path)
+            if reply is None:
+                self._send(404)
+                return
+            self.state.record("GET", self.path, self.headers, body)
+            self._send(200, reply)
             return
         if self.state.entry_id in {"connector.azurekv", "connector.gcpcm"}:
             reply = cloud_list_reply(self.state.entry_id, self.path)
@@ -560,6 +716,9 @@ class Handler(BaseHTTPRequestHandler):
         if not auth_ok(self.state, method, self.headers, self.path, body):
             self._send(401, b'{"error":"authentication required"}')
             return
+        if not self.state.binding_write(method, self.path, body):
+            self._send(400)
+            return
         self.state.record(method, self.path, self.headers, body)
         parsed = urlparse(self.path)
         if parsed.path == "/axapi/v3/auth":
@@ -572,7 +731,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, b'{"name":"projects/dod-project/locations/global/operations/dod-op","done":false}')
             return
         if self.state.entry_id == "connector.paloalto":
-            self._send(200, b'<response status="success"><result>ok</result></response>', "application/xml")
+            reply = self.state.pan_response(self.path) if method == "POST" else None
+            self._send(200 if reply else 400, reply or b'<response status="error"/>', "application/xml")
             return
         self._send(200)
 
@@ -608,7 +768,7 @@ def serve() -> int:
     server.shutdown()
     server.server_close()
     thread.join(timeout=2)
-    passed = state.passed()
+    passed = state.passed() and state.binding_proof()
     if not passed:
         print(
             "DOD_SUBSTRATE_FAILURE "

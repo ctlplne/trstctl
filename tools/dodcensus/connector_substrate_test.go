@@ -38,6 +38,54 @@ for entry, path in [("connector.azurekv", azure_list), ("connector.gcpcm", googl
         assert state.effect_digest() == before
         assert not state.passed(), "a list alone is not a deployment"
 
+from urllib.parse import urlencode
+
+with tempfile.TemporaryDirectory() as folder:
+    for entry, paths in ns["BINDING_READS"].items():
+        state = State(entry, pathlib.Path(folder))
+        before = state.effect_digest()
+        for path in paths:
+            assert not ns["auth_ok"](state, "GET", {}, path, b"")
+            assert state.binding_reply(path + "/wrong") is None
+            assert state.binding_reply(path)
+        assert before == state.effect_digest()
+        assert not state.binding_proof()
+        assert not state.passed()
+
+    state = State("connector.f5", pathlib.Path(folder))
+    assert state.binding_reply(ns["F5_PROFILE"])
+    before = state.effect_digest()
+    assert not state.binding_write("PATCH", ns["F5_PROFILE"], b'{"certKeyChain":[]}')
+    assert state.binding_write("PATCH", ns["F5_PROFILE"],
+        b'{"certKeyChain":[{"name":"default","cert":"new.crt","key":"new.key"}]}')
+    assert before != state.effect_digest()
+    assert not state.binding_proof()
+    assert b"new.crt" in state.binding_reply(ns["F5_PROFILE"])
+    assert state.binding_proof()
+
+    state = State("connector.paloalto", pathlib.Path(folder))
+    def call(**params):
+        return state.pan_response("/api/?" + urlencode(params))
+    def show():
+        return call(type="config", action="show", xpath=ns["PAN_PROFILE"])
+    before = state.effect_digest()
+    assert b"prior" in show()
+    assert state.effect_digest() == before
+    assert call(type="config", action="get", xpath=ns["PAN_PROFILE"]) is None
+    name = "dod-bound-012345abcdef"
+    assert call(type="import", category="certificate", **{"certificate-name": name})
+    assert call(type="config", action="set", xpath=ns["PAN_PROFILE"], element=f"<certificate>{name}</certificate>")
+    assert call(type="commit", action="full", cmd=ns["PAN_PARTIAL"]) is None
+    assert call(type="commit", action="partial", cmd=ns["PAN_PARTIAL"])
+    assert call(type="op", cmd="<show><jobs><id>11</id></jobs></show>") is None
+    assert b"prior" in show()
+    assert not state.binding_proof()
+    assert call(type="op", cmd="<show><jobs><id>37</id></jobs></show>")
+    assert not state.binding_proof()
+    assert name.encode() in show()
+    assert state.binding_proof()
+    assert not state.passed(), "a profile change without both uploads and independent readbacks cannot pass"
+
 sequences = {
     "connector.nginx": [("nginx", ["-t"]), ("nginx", ["-s", "reload"])],
     "connector.apache": [("apachectl", ["configtest"]), ("apachectl", ["graceful"])],
