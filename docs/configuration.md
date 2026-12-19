@@ -4523,6 +4523,13 @@ original lease's renewal limit. Example:
 }
 ```
 
+The [guided setup](features/secrets.md) asks for the private API addresses
+as individual IPs. Enter `10.45.0.7` for the private address in this
+example. Leave the answer blank for public APIs. `--check-config` checks
+literal addresses against the same outbound rules used at startup. It
+does not contact the cluster or resolve host names. The live connection
+checks the resolved address and verifies the TLS certificate.
+
 Both file references must be mode 0600 and readable by the control-plane user.
 If the endpoint is an internal alias that is absent from the API certificate,
 set `kubernetes_tls_server_name` to a certificate SAN; this setting requires

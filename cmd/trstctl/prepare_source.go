@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/crypto/secretfile"
+	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/redisacl"
 )
 
@@ -114,6 +116,46 @@ func (q *sourcePrompt) file(label string, optional bool) string {
 	return "file:" + path
 }
 
+// Require an explicit choice even for a literal private IP. For DNS names the
+// administrator supplies the approved addresses. Never resolve a name at setup
+// or authorize a network from an address inferred from the endpoint.
+func (q *sourcePrompt) kubernetesAddresses(p *config.DynamicSecretProviderConfig, host string) {
+	input := q.ask("Approved private API server IPs, separated by commas (press Enter for a public server)", true)
+	if q.err != nil {
+		return
+	}
+	literal, err := netip.ParseAddr(host)
+	if input == "" {
+		if !kubernetesSourceAddress(*p) || netsec.IsLoopbackHost(host) {
+			q.err = errors.New("this Kubernetes endpoint needs explicit private access. Confirm the exact API server IP with the cluster administrator")
+		}
+		return
+	}
+	seen := make(map[netip.Addr]bool)
+	for _, raw := range strings.Split(input, ",") {
+		addr, parseErr := netip.ParseAddr(strings.TrimSpace(raw))
+		if parseErr != nil || addr.Zone() != "" {
+			q.err = errors.New("enter only individual private Kubernetes API IPs without a network prefix or zone")
+			return
+		}
+		addr = addr.Unmap()
+		if seen[addr] || (!addr.IsPrivate() && !addr.IsLoopback()) || (err == nil && addr != literal.Unmap()) {
+			q.err = errors.New("use distinct private IPs for this Kubernetes API only. An IP in the URL must match exactly")
+			return
+		}
+		seen[addr] = true
+		prefix := netip.PrefixFrom(addr, addr.BitLen())
+		opts := netsec.SafeClientOptions{AllowPrivateCIDRs: []netip.Prefix{prefix}}
+		if netsec.ValidatePublicHTTPSURLWithOptions("https://"+net.JoinHostPort(addr.String(), "443"), opts) != nil {
+			q.err = errors.New("the outbound network policy forbids this Kubernetes API address")
+			return
+		}
+		p.PrivateEgressCIDRs = append(p.PrivateEgressCIDRs, prefix.String())
+	}
+	p.AllowPrivate = true
+	q.say("Private access for this Kubernetes source is limited to %d approved IP addresses. TLS verification remains required.\n", len(seen))
+}
+
 func (q *sourcePrompt) populate(p *config.DynamicSecretProviderConfig) {
 	p.SecretEnvironment = q.ask("Restricted project/environment, or press Enter for tenant scope", true)
 	switch p.Type {
@@ -137,16 +179,28 @@ func (q *sourcePrompt) populate(p *config.DynamicSecretProviderConfig) {
 		p.RedisTLSCARef = q.file("Absolute path to the Redis CA file", false)
 	case "kubernetes":
 		p.Endpoint = q.ask("HTTPS URL of the Kubernetes API", false)
+		if q.err != nil {
+			return
+		}
+		u, err := url.Parse(p.Endpoint)
+		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Path != "" && u.Path != "/" || strings.Contains(u.Hostname(), "%") {
+			q.err = errors.New("use an HTTPS API origin without credentials, path or query")
+			return
+		}
+		if u.Port() != "" || strings.HasSuffix(u.Host, ":") {
+			port, portErr := strconv.ParseUint(u.Port(), 10, 16)
+			if portErr != nil || port == 0 {
+				q.err = errors.New("enter a Kubernetes API port from 1 to 65535")
+				return
+			}
+		}
+		q.kubernetesAddresses(p, u.Hostname())
 		p.Namespace = q.ask("Namespace for temporary service accounts", false)
 		p.KubernetesAudience = q.ask("Token audience", false)
 		role := q.ask("Name of the existing namespace reader Role", false)
 		p.RoleBindings = map[string]string{"reader": "Role/" + role}
 		p.BearerTokenRef = q.file("Absolute path to the issuer token file", false)
 		p.KubernetesTLSCARef = q.file("Private CA file, or press Enter for system roots", true)
-		u, err := url.Parse(p.Endpoint)
-		if q.err == nil && (err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" && u.Path != "/") {
-			q.err = errors.New("use an HTTPS API origin without credentials, path or query")
-		}
 	}
 	if p.Addr != "" && q.err == nil {
 		host, port, err := net.SplitHostPort(p.Addr)

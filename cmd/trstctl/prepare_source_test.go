@@ -16,6 +16,106 @@ import (
 	"trstctl.com/trstctl/internal/crypto/secretfile"
 )
 
+func TestKubernetesSourceAddressPreflight(t *testing.T) {
+	for _, tc := range []struct {
+		name, api string
+		cidrs     []string
+		want      bool
+	}{
+		{"loopback hostname missing rule", "https://localhost:6443", nil, false},
+		{"loopback hostname mismatch", "https://localhost:6443", []string{"10.45.0.7/32"}, false},
+		{"loopback hostname approved", "https://localhost:6443", []string{"127.0.0.1/32"}, true},
+		{"public DNS stays offline", "https://api.example.test", nil, true},
+		{"loopback missing rule", "https://127.0.0.1:6443", nil, false},
+		{"private address missing rule", "https://10.45.0.7:6443", nil, false},
+		{"private address wrong rule", "https://10.45.0.7:6443", []string{"10.45.0.8/32"}, false},
+		{"matching rule", "https://10.45.0.7:6443", []string{"10.45.0.7/32"}, true},
+		{"existing approved subnet", "https://10.45.0.7:6443", []string{"10.45.0.0/24"}, true},
+		{"loopback local lab", "https://127.0.0.1:6443", []string{"127.0.0.1/32"}, true},
+		{"reserved endpoint", "https://169.254.169.254", []string{"169.254.169.254/32"}, false},
+		{"private v6", "https://[fd12::15]:6443", []string{"fd12::15/128"}, true},
+		{"v6 mismatch", "https://[fd12::15]:6443", []string{"fd12::16/128"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := config.DynamicSecretProviderConfig{Type: "kubernetes", Endpoint: tc.api, AllowPrivate: len(tc.cidrs) > 0, PrivateEgressCIDRs: tc.cidrs}
+			err := checkSourceSetup([]config.DynamicSecretProviderConfig{p})
+			if (err == nil) != tc.want {
+				t.Fatalf("address check %v, want accepted %t", err, tc.want)
+			}
+			if err != nil && (!strings.Contains(err.Error(), "private_egress_cidrs") || strings.Contains(err.Error(), tc.api)) {
+				t.Fatal("missing safe configuration guidance")
+			}
+		})
+	}
+}
+
+func TestPrepareKubernetesPrivateReader(t *testing.T) {
+	dir := t.TempDir()
+	if err := secretfile.SecurePrivateDirectory(dir); err != nil {
+		t.Fatal(err)
+	}
+	private := filepath.Join(dir, "issuer-private")
+	if err := secretfile.Create(private, []byte("fixture-data-never-print")); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"--tenant", "93000000-0000-4000-8000-000000000001", "--type", "kubernetes", "--id", "reports", "--enable-api"}
+	for _, tc := range []struct {
+		name, api, addresses string
+		want                 []string
+	}{
+		{"literal", "https://127.0.0.1:6443", "127.0.0.1", []string{"127.0.0.1/32"}},
+		{"literal6", "https://[fd12::15]:6443", "fd12::15", []string{"fd12::15/128"}},
+		{"cluster", "https://api.example.test:443", "10.2.3.4, fd12::15", []string{"10.2.3.4/32", "fd12::15/128"}},
+		{"invalid port", "https://10.45.0.7:65536", "10.45.0.7", nil},
+		{"no implicit grant", "https://10.45.0.7:6443", "", nil},
+		{"wrong literal", "https://10.45.0.7:6443", "10.45.0.8", nil},
+		{"extra literal", "https://10.45.0.7:6443", "10.45.0.7,10.45.0.8", nil},
+		{"network", "https://api.example.test", "10.0.0.0/8", nil},
+		{"duplicate", "https://api.example.test", "10.2.3.4,10.2.3.4", nil},
+		{"reserved", "https://api.example.test", "169.254.169.254", nil},
+		{"zone", "https://api.example.test", "fd04::12%lo", nil},
+		{"public", "https://api.example.test", "8.8.8.8", nil},
+		{"invalid", "https://api.example.test", "private-label", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			file := filepath.Join(dir, tc.name+".json")
+			input := strings.Join([]string{"new", "", tc.api, tc.addresses, "leased", "cluster", "lease-reader", private, private, file, "save", ""}, "\n")
+			var log bytes.Buffer
+			err := prepareSource(args, envFunc(nil), strings.NewReader(input), &log)
+			if strings.Contains(log.String(), "fixture-data-never-print") || strings.Contains(log.String(), "private-label") {
+				t.Fatal("unsafe output")
+			}
+			if len(tc.want) == 0 {
+				if err == nil || strings.Contains(err.Error(), "private-label") {
+					t.Fatal("expected safe rejection")
+				}
+				if _, statErr := os.Stat(file); !errors.Is(statErr, os.ErrNotExist) {
+					t.Fatal("unexpected proposal")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := secretfile.Load(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := config.Parse(b)
+			if err != nil || len(cfg.SecretIntegrations.DynamicProviders) != 1 {
+				t.Fatal("expected one source")
+			}
+			p := cfg.SecretIntegrations.DynamicProviders[0]
+			if !p.AllowPrivate || p.AllowInsecureLoopback || !slices.Equal(p.PrivateEgressCIDRs, tc.want) || p.Endpoint != tc.api || p.Namespace != "leased" {
+				t.Fatal("unexpected private access")
+			}
+			if err := run(t.Context(), []string{"--check-config"}, envFunc(map[string]string{"TRSTCTL_CONFIG_FILE": file}), &log, &log); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestPrepareSourceCommand(t *testing.T) {
 	var log bytes.Buffer
 	if err := run(t.Context(), []string{"prepare-source", "--help"}, envFunc(nil), &log, &log); err != nil || !strings.Contains(log.String(), "--tenant") || !strings.Contains(log.String(), "--id") || !strings.Contains(log.String(), "--type") {
@@ -45,7 +145,7 @@ func TestPrepareReaderPlan(t *testing.T) {
 		{"mysql", []string{"daily", "db.example.test:3306", "192.0.2.7", private, private}},
 		{"mongodb", []string{"daily", private, private}},
 		{"redis", []string{"cache.example.test:6379", "cache.example.test", "daily:", private, private}},
-		{"kubernetes", []string{"https://cluster.example.test:6443", "leased", "cluster", "lease-reader", private, private}},
+		{"kubernetes", []string{"https://cluster.example.test:6443", "", "leased", "cluster", "lease-reader", private, private}},
 	} {
 		t.Run(c.kind, func(t *testing.T) {
 			file := filepath.Join(dir, c.kind+".json")
@@ -78,6 +178,9 @@ func TestPrepareReaderPlan(t *testing.T) {
 				t.Fatal("missing provider")
 			}
 			src := cfg.SecretIntegrations.DynamicProviders[0]
+			if src.AllowPrivate || len(src.PrivateEgressCIDRs) > 0 {
+				t.Fatal("public setup must never grant private access")
+			}
 			if src.ID != "reports" || src.SecretEnvironment != "orders/test" || src.Type != c.kind || src.AllowStaticRotation != (c.kind == "mysql") || !slices.Equal(src.AllowedRoles, []string{"reader"}) {
 				t.Fatal("provider scope changed")
 			}

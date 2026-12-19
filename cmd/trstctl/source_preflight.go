@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -15,7 +16,46 @@ import (
 
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto/secretfile"
+	"trstctl.com/trstctl/internal/netsec"
 )
+
+// Match the live Kubernetes transport's static endpoint policy. DNS resolution
+// and the check of each actual connection still belong to the guarded dialer.
+func kubernetesSourceAddress(s config.DynamicSecretProviderConfig) bool {
+	if s.AllowInsecureLoopback && netsec.IsInsecureLoopbackHTTPURL(s.Endpoint) {
+		return true
+	}
+	opts := netsec.SafeClientOptions{}
+	if s.AllowPrivate {
+		for _, raw := range s.PrivateEgressCIDRs {
+			prefix, err := netsec.ParseEgressAllowPrefix(raw)
+			if err != nil {
+				return false
+			}
+			opts.AllowPrivateCIDRs = append(opts.AllowPrivateCIDRs, prefix)
+		}
+		if len(opts.AllowPrivateCIDRs) == 0 {
+			return false
+		}
+	}
+	if netsec.ValidatePublicHTTPSURLWithOptions(s.Endpoint, opts) != nil {
+		return false
+	}
+	// A localhost hostname is known to target loopback even without a DNS lookup.
+	u, err := url.Parse(s.Endpoint)
+	if err != nil {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSuffix(u.Hostname(), "."), "localhost") {
+		for _, prefix := range opts.AllowPrivateCIDRs {
+			if prefix.Contains(netip.MustParseAddr("127.0.0.1")) || prefix.Contains(netip.IPv6Loopback()) {
+				return true
+			}
+		}
+		return false
+	}
+	return true
+}
 
 // An offline check can catch unfinished setup and bad mounts. It must
 // never read credentials, resolve tenant secrets or contact a provider.
@@ -38,6 +78,9 @@ func checkSourceSetup(sources []config.DynamicSecretProviderConfig) error {
 		}
 		if s.RedisTLSServerName == "REPLACE_HOST" {
 			placeholder("redis_tls_server_name")
+		}
+		if s.Type == "kubernetes" && !kubernetesSourceAddress(s) {
+			report("endpoint", "Kubernetes API blocked by the network policy. Verify the endpoint, allow_private_endpoint and private_egress_cidrs for the intended API server")
 		}
 		if s.KubernetesAudience == "REPLACE_AUDIENCE" {
 			placeholder("kubernetes_audience")

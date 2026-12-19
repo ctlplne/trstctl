@@ -606,6 +606,15 @@ trstctl prepare-source --tenant 93000000-0000-4000-8000-000000000001 --type post
    of the terminal, clipboard and browser. For PostgreSQL, enter the database
    and schema, the issuer connection file and the private CA file if needed.
    The grant applies to every table in the selected schema.
+   For Kubernetes, enter the HTTPS API origin. Press Enter at the private IP
+   prompt for a public cluster. For a private cluster, confirm the API IPs
+   with the cluster administrator. Enter individual addresses separated by
+   commas, without network prefixes. For example, an API URL of
+   `https://10.45.0.7:6443` requires exactly `10.45.0.7`. For an internal DNS
+   name, enter each approved address. The guide writes a separate `/32`
+   or `/128` entry for each address. TLS verification remains required.
+   The offline check does not resolve DNS. If the API moves, review the
+   new address and update the private rules before switching traffic.
 4. Review the scope and the number of sources. Choose an unused private
    output path and type `save`. This creates a **complete proposed service
    configuration**, including the original settings, without overwriting the
