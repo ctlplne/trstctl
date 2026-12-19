@@ -92,26 +92,10 @@ func (o *Orchestrator) requireExpiryBackupTx(ctx context.Context, tx pgx.Tx, ten
 	if err != nil {
 		return err
 	}
-	if !expiryPermissions(roles, grants) {
+	if !notify.ExpiryPermissions(roles, grants) {
 		return ErrExpiryBackupAccess
 	}
 	return nil
-}
-
-func expiryPermissions(roles *authz.Registry, grants map[string][]string) bool {
-	var read, write bool
-	for name, permissions := range grants {
-		role, known := roles.Role(name)
-		if !known {
-			role = authz.Role{Name: name}
-			for _, permission := range permissions {
-				role.Permissions = append(role.Permissions, authz.Permission(permission))
-			}
-		}
-		read = read || role.Allows(authz.NotificationsRead)
-		write = write || role.Allows(authz.NotificationsWrite)
-	}
-	return read && write
 }
 
 // Distinguish an explicit revocation from missing or unsettled
@@ -125,7 +109,7 @@ func (o *Orchestrator) expiryResponderLostAccessTx(ctx context.Context, tx pgx.T
 	if err != nil || len(grants) == 0 {
 		return false, err
 	}
-	return !expiryPermissions(roles, grants), nil
+	return !notify.ExpiryPermissions(roles, grants), nil
 }
 
 // Lock the original delivery before checking the command. The timer and
@@ -243,7 +227,7 @@ func (o *Orchestrator) decideExpiry(ctx context.Context, tenant string, id int64
 			case plan.ReplacementOwner != "":
 				d.State = "changed"
 				if next != nil && next.Request.DueAt.After(now) {
-					d.Transfer = &store.ExpiryTransfer{OwnerID: plan.ReplacementOwner, Assignment: next.Request.Assignment, Ownership: *next.Request.Ownership}
+					d.Transfer = &store.ExpiryTransfer{FromInterim: a.Response.Ownership != nil && a.Response.Ownership.Interim, OwnerID: plan.ReplacementOwner, Assignment: next.Request.Assignment, Ownership: *next.Request.Ownership}
 					d.NextKey = "expiry-transfer:" + a.CertificateID + ":" + eventID
 					d.NextPosition, d.NextRef = next.Request.Position, next.Request.ResponderRef
 					d.NextBinding, d.NextDue = next.Recipient.Subject, &next.Request.DueAt
@@ -306,12 +290,22 @@ func (o *Orchestrator) queueExpiryFollowup(ctx context.Context, tx pgx.Tx, a not
 	dest := notify.DestinationExpiryOwner
 	if d.State == "exhausted" {
 		dest = notify.DestinationExpiry
+		interim := a.Response != nil && a.Response.Ownership != nil && a.Response.Ownership.Interim
 		a.Response = nil
 		a.Recipient = nil
 		a.ThresholdDays = nil
 		a.Detail = "Nobody accepted the latest request before its deadline. The backup list is exhausted. Contact the current owner and assign a responder now."
 		if afterAccept {
 			a.Detail = "The person who accepted can no longer respond. The backup list is exhausted. Check permissions and assign a responder now."
+		}
+		if interim {
+			a.OwnerID = ""
+			a = a.WithoutUnassignedContacts()
+			cause := "Nobody accepted the latest request before its deadline."
+			if afterAccept {
+				cause = "The person who accepted can no longer respond."
+			}
+			a.Detail = cause + " The backup list is exhausted. This certificate has no permanent owner. Assign an owner and verify a responder now."
 		}
 	} else {
 		a.Response = &notify.ExpiryRequest{ResponderRef: d.NextRef, Position: d.NextPosition, DueAt: *d.NextDue, Assignment: a.Response.Assignment, Ownership: a.Response.Ownership}
@@ -327,6 +321,9 @@ func (o *Orchestrator) queueExpiryFollowup(ctx context.Context, tx pgx.Tx, a not
 				a.Recipient.Kind = "certificate_owner"
 			}
 			a.Detail = "Certificate ownership changed. " + a.Detail
+		}
+		if a.Response.Ownership != nil && a.Response.Ownership.Interim {
+			a.Detail = notify.InterimExpiryInstructions(d.NextPosition, *d.NextDue)
 		}
 		if strings.HasPrefix(d.NextKey, store.ExpiryRecoveryRequestPrefix) {
 			a.ThresholdDays = nil

@@ -1442,6 +1442,33 @@ describe("protocol surface", () => {
     }
   });
 
+  it("keeps mutual TLS rekey, retry and issuer verification separate from initial enrollment", async () => {
+    const writeText = installClipboardSpy();
+    await renderProtocols();
+    const setup = within(screen.getByRole("region", { name: "EST" }));
+    for (const label of ["Prepare renewal", "Renew device", "Verify replacement"]) {
+      fireEvent.click(setup.getByRole("button", { name: `Copy EST ${label} command` }));
+    }
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(3));
+    const [prepare, send, verify] = writeText.mock.calls.map(([value]) => value);
+    expect(setup.getByText(/clientAuth.*serverAuth/)).toBeVisible();
+    expect(prepare).toContain("-purpose sslclient");
+    expect(prepare).toContain("mkdir -m 700 renew &&");
+    expect(prepare).toContain("string_mask = default");
+    expect(prepare).toContain("-keyout renew/device-key.pem");
+    expect(prepare).toContain("EST_RENEWAL_ID=$(uuidgen)");
+    expect(send).toContain("--cert device.pem --key device-key.pem");
+    expect(send).toContain("EST_MTLS_ORIGIN");
+    expect(send).toContain("Idempotency-Key: ${EST_RENEWAL_ID");
+    expect(send).toContain("/.well-known/est/simplereenroll");
+    expect(send).toContain("--data-binary @renew/request.b64");
+    expect(send).toContain("--output renew/issued.p7");
+    expect(send).not.toMatch(/--insecure|uuidgen|Bearer|--location/);
+    expect(verify).toContain("-purpose sslclient");
+    expect(verify).toContain("cmp renew/requested.pub renew/issued.pub");
+    expect(verify).toContain("-fingerprint -sha256");
+  });
+
   it("copies separate EST setup, authenticated retry and certificate verification steps", async () => {
     const writeText = installClipboardSpy();
     await renderProtocols();

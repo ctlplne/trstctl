@@ -13,7 +13,20 @@ import (
 
 const EventExpiryResponse = "notification.expiry.response"
 
-func init() { knownSchemaVersions[EventExpiryResponse] = map[int]bool{1: true} }
+const EventExpiryCoverageChanged = "notification.expiry.coverage_changed"
+
+func init() {
+	knownSchemaVersions[EventExpiryResponse] = map[int]bool{1: true}
+	knownSchemaVersions[EventExpiryCoverageChanged] = map[int]bool{1: true}
+}
+
+func (p *Projector) applyExpiryCoverageTx(ctx context.Context, tx pgx.Tx, e events.Event) error {
+	var d store.ExpiryCoverageChanged
+	if err := json.Unmarshal(e.Data, &d); err != nil {
+		return err
+	}
+	return p.store.ApplyExpiryCoverageTx(ctx, tx, e.TenantID, e.ID, e.Sequence, d)
+}
 
 func (p *Projector) applyExpiryResponseTx(ctx context.Context, tx pgx.Tx, e events.Event) error {
 	var d store.ExpiryDecision
@@ -24,6 +37,10 @@ func (p *Projector) applyExpiryResponseTx(ctx context.Context, tx pgx.Tx, e even
 }
 
 func addExpiryResponsePrivacyPolicies(policies map[privacyEventPolicyKey]events.PrivacyEventPolicy) {
+	policies[privacyEventPolicyKey{EventExpiryCoverageChanged, 1}] = privacyRules(
+		privacyRule("/responder_id", events.PrivacyFieldOpaqueExact),
+		privacyRule("/actor_ref", events.PrivacyFieldOpaqueExact),
+	)
 	policies[privacyEventPolicyKey{EventExpiryResponse, 1}] = privacyRules(
 		privacyRule("/recovery/applications/*/identity_id", events.PrivacyFieldOpaqueExact),
 		privacyRule("/recovery/applications/*/successor_id", events.PrivacyFieldOpaqueExact),
@@ -51,11 +68,14 @@ func addExpiryResponsePrivacyPolicies(policies map[privacyEventPolicyKey]events.
 		privacyRule("/next_ref", events.PrivacyFieldOpaqueExact),
 		privacyRule("/next_due", events.PrivacyFieldOpaqueExact),
 		privacyRule("/transfer/owner_id", events.PrivacyFieldOpaqueExact),
+		privacyRule("/transfer/from_interim", events.PrivacyFieldOpaqueExact),
 		privacyRule("/transfer/assignment", events.PrivacyFieldOpaqueExact),
 		privacyRule("/transfer/ownership/identity_id", events.PrivacyFieldOpaqueExact),
 		privacyRule("/transfer/ownership/sequence", events.PrivacyFieldOpaqueExact),
+		privacyRule("/transfer/ownership/interim", events.PrivacyFieldOpaqueExact),
 	)
 }
 func addExpiryResponsePrivacyShapes(shapes map[privacyEventPolicyKey]events.PrivacyPayloadShape) {
+	shapes[privacyEventPolicyKey{EventExpiryCoverageChanged, 1}] = privacyPayloadShape[store.ExpiryCoverageChanged]()
 	shapes[privacyEventPolicyKey{EventExpiryResponse, 1}] = privacyPayloadShape[store.ExpiryDecision]()
 }

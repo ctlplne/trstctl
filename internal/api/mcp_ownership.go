@@ -110,3 +110,21 @@ func mcpCMDBSchedule(raw json.RawMessage) (mcpserver.Finding, error) {
 	}
 	return mcpInventoryRecord("cmdb_schedule", "ownership", "cmdb_schedule", "Ownership synchronization schedule", time.Time{}, attrs), nil
 }
+
+func mcpExpiryCoverage(raw json.RawMessage) (mcpserver.Finding, error) {
+	var row struct {
+		Responder *string `json:"responder_id"`
+		Revision  *string `json:"revision"`
+	}
+	if json.Unmarshal(raw, &row) != nil || row.Responder == nil || row.Revision == nil || (*row.Revision != "" && !validUUIDText(*row.Revision)) || (*row.Responder != "" && (!validUUIDText(*row.Responder) || *row.Revision == "")) {
+		return mcpserver.Finding{}, errors.New("invalid interim expiry coverage")
+	}
+	attrs := map[string]string{"configured": strconv.FormatBool(*row.Responder != "")}
+	if *row.Responder != "" {
+		attrs["responder_id"] = *row.Responder
+	}
+	if *row.Revision != "" {
+		attrs["revision"] = *row.Revision
+	}
+	return mcpInventoryRecord("expiry_coverage", "unassigned", "expiry_coverage", "Interim expiry responsibility for unassigned certificates", time.Time{}, attrs), nil
+}

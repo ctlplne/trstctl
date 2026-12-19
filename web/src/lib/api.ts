@@ -552,6 +552,8 @@ import type {
   OutboxCircuit,
   OutboxCircuitList,
   Owner as GenOwner,
+  ExpiryCoverage,
+  ExpiryCoverageChange,
   OwnerRemediationAcceptRequest,
   OwnerRemediationQueue,
   OwnerRemediationRun,
@@ -2573,6 +2575,8 @@ export interface Api {
   ingestCertificate(input: CertificateIngestRequest): Promise<Certificate>;
   owners(init?: RequestInit): Promise<Owner[]>;
   createOwner(input: OwnerRequest, idempotencyKey?: string, expectedPrincipal?: Pick<Me, "tenant_id" | "subject">): Promise<Owner>;
+  expiryCoverage(init?: RequestInit): Promise<ExpiryCoverage>;
+  changeExpiryCoverage(input: ExpiryCoverageChange, key: string, reviewedBy: Pick<Me, "tenant_id" | "subject">): Promise<ExpiryCoverage>;
   assignOwnership(
     input: OwnershipAssignmentRequest,
     idempotencyKey?: string,
@@ -3634,6 +3638,8 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   ingestCertificate: (input) => mutate<Certificate>("POST", "/api/v1/certificates", input),
   owners: allOwners,
   createOwner: (input, idempotencyKey, expectedPrincipal) => mutate<Owner>("POST", "/api/v1/owners", input, idempotencyKey, expectedPrincipal),
+  expiryCoverage: (init) => req<ExpiryCoverage>("/api/v1/ownership/expiry-coverage", init),
+  changeExpiryCoverage: (input, key, expected) => mutate<ExpiryCoverage>("PUT", "/api/v1/ownership/expiry-coverage", input, key, expected),
   assignOwnership: (input, idempotencyKey, expectedPrincipal) =>
     mutate<OwnershipAssignmentResult>("POST", "/api/v1/ownership/assignments", input, idempotencyKey, expectedPrincipal),
   attestOwner: (id, idempotencyKey, expectedPrincipal) =>

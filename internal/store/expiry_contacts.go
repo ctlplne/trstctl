@@ -100,8 +100,9 @@ func (s *Store) ExpiryContactsTx(ctx context.Context, tx pgx.Tx, tenantID, prima
 }
 
 // ExpiryAssignment identifies the ownership in effect when a personal
-// notice was addressed. An empty identity means direct certificate ownership.
+// notice was addressed. Interim coverage stays separate from both kinds of ownership.
 type ExpiryAssignment struct {
+	Interim    bool   `json:"interim,omitempty"`
 	IdentityID string `json:"identity_id,omitempty"`
 	Sequence   int64  `json:"sequence"`
 }
@@ -122,20 +123,26 @@ func (s *Store) ExpirySubjectTx(ctx context.Context, tx pgx.Tx, tenant, certific
 	if c.OwnerID != nil {
 		id = *c.OwnerID
 	}
-	if id == "" {
-		if c.Fingerprint == "" {
-			return c, o, binding, pgx.ErrNoRows
-		}
+	if id == "" && c.Fingerprint != "" {
 		err = tx.QueryRow(ctx, `SELECT coalesce(i.owner_id::text,''),i.id::text FROM discovery_findings f
  JOIN identities i ON i.tenant_id=f.tenant_id AND i.id=f.managed_identity_id
  WHERE f.tenant_id=$1 AND f.fingerprint=$2 AND f.managed_identity_id IS NOT NULL
  ORDER BY f.discovered_at DESC LIMIT 1 FOR SHARE OF f,i`, tenant, c.Fingerprint).Scan(&id, &binding.IdentityID)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return c, o, binding, err
+		}
+	}
+	if id == "" {
+		// A missing or expired attestation on an assigned asset does not
+		// authorize the interim contact to take over that owner's case.
+		err = tx.QueryRow(ctx, `SELECT responder_id::text,last_event_sequence FROM expiry_interim_responders
+  WHERE tenant_id=$1 AND responder_id IS NOT NULL FOR SHARE`, tenant).Scan(&id, &binding.Sequence)
 		if err != nil {
 			return c, o, binding, err
 		}
-		if id == "" {
-			return c, o, binding, pgx.ErrNoRows
-		}
+		binding.Interim = true
+		err = scanOwnerRecord(tx.QueryRow(ctx, ownerByIDQuery+" FOR SHARE", tenant, id), &o)
+		return c, o, binding, err
 	}
 	// The certificate or identity row above is locked against reassignment
 	// for the rest of this transaction. Do not lock the override first.

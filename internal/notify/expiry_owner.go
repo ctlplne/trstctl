@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/privacyref"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -26,6 +27,7 @@ type NamedAddressPolicy interface {
 // ExpiryOwners selects a person separately from ordinary tenant routing.
 // Only an operator-enabled channel can decide an address is eligible.
 type ExpiryOwners struct {
+	roles   *authz.Registry
 	store   *store.Store
 	cadence time.Duration
 	window  time.Duration
@@ -33,12 +35,16 @@ type ExpiryOwners struct {
 }
 
 func (d *Dispatcher) EnableExpiryOwners(s *store.Store, cadence, window time.Duration) {
+	d.EnableExpiryOwnersWithRoles(s, cadence, window, authz.NewRegistry())
+}
+
+func (d *Dispatcher) EnableExpiryOwnersWithRoles(s *store.Store, cadence, window time.Duration, roles *authz.Registry) {
 	if cadence <= 0 {
 		cadence = store.DefaultOwnershipAttestationCadence
 	}
 	for _, ch := range d.channels {
 		if email, ok := ch.(NamedAddressPolicy); ok && ch.Name() == "email" && email.AddressesRecipients() {
-			d.expiryOwners = &ExpiryOwners{store: s, cadence: cadence, window: window, accepts: email.AcceptsNamedAddress}
+			d.expiryOwners = &ExpiryOwners{roles: roles, store: s, cadence: cadence, window: window, accepts: email.AcceptsNamedAddress}
 			return
 		}
 	}
@@ -74,7 +80,15 @@ type ExpiryTarget struct {
 
 func (e *ExpiryOwners) Notice(ctx context.Context, group Alert, now time.Time) (*Alert, error) {
 	if group.OwnerID == "" {
-		return nil, nil
+		// Resolve an optional interim contact without changing the team
+		// warning or assigning a permanent owner to the live certificate.
+		var personal *Alert
+		err := e.store.WithTenant(ctx, group.TenantID, func(tx pgx.Tx) error {
+			var err error
+			personal, err = e.FirstContactTx(ctx, tx, group, now)
+			return err
+		})
+		return personal, err
 	}
 	var next *ExpiryTarget
 	err := e.store.WithTenant(ctx, group.TenantID, func(tx pgx.Tx) error {
@@ -114,6 +128,9 @@ func firstExpiryNotice(group Alert, next *ExpiryTarget) *Alert {
 		OwnerID: group.OwnerID, Subject: group.Subject, Serial: group.Serial, NotAfter: group.NotAfter,
 		Severity: group.Severity, ThresholdDays: group.ThresholdDays, Recipient: &next.Recipient, Response: &next.Request}
 	a.Detail = ExpiryInstructions(next.Request.Position, false, next.Request.DueAt)
+	if b := next.Request.Ownership; b != nil && b.Interim {
+		a.Detail = InterimExpiryInstructions(next.Request.Position, next.Request.DueAt)
+	}
 	return &a
 }
 
@@ -169,7 +186,7 @@ func (e *ExpiryOwners) planTx(ctx context.Context, tx pgx.Tx, a Alert, now time.
 	}
 	if a.Response != nil {
 		prior := a.Response.Ownership
-		if transferred || (prior != nil && binding.Sequence > prior.Sequence) {
+		if transferred || (prior != nil && (binding.Sequence > prior.Sequence || prior.Interim != binding.Interim)) {
 			// Start with the current owner, never with an old recipient or
 			// their backup list. Dispatch and human decisions require Current.
 			a.OwnerID, a.Recipient, a.Response = owner.ID, nil, nil
@@ -312,7 +329,7 @@ func (e *ExpiryOwners) matchContactsTx(ctx context.Context, tx pgx.Tx, a Alert, 
 	}
 	pos := -1
 	if a.Response != nil {
-		if prior := a.Response.Ownership; prior != nil && (prior.IdentityID != binding.IdentityID || binding.Sequence > prior.Sequence) {
+		if prior := a.Response.Ownership; prior != nil && (prior.Interim != binding.Interim || (!binding.Interim && prior.IdentityID != binding.IdentityID) || binding.Sequence > prior.Sequence) {
 			return nil, nil, false, nil
 		}
 		if a.Response.Assignment != owner.OwnershipModelDigest || a.Response.Position < 0 || a.Response.Position > len(chain) {
@@ -325,6 +342,15 @@ func (e *ExpiryOwners) matchContactsTx(ctx context.Context, tx pgx.Tx, a Alert, 
 		return nil, nil, false, err
 	}
 	for _, c := range contacts {
+		if binding.Interim {
+			permitted, err := e.interimContactTx(ctx, tx, a.TenantID, c)
+			if err != nil {
+				return nil, nil, false, err
+			}
+			if !permitted {
+				continue
+			}
+		}
 		if c.Position < pos {
 			continue
 		}

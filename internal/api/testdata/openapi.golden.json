@@ -30389,6 +30389,46 @@
         ],
         "type": "object"
       },
+      "ExpiryCoverage": {
+        "properties": {
+          "responder_id": {
+            "description": "Interim responder owner ID, empty when no responder is configured. This does not assign certificates.",
+            "type": "string"
+          },
+          "revision": {
+            "description": "Reviewed revision. Empty before the first assignment.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "responder_id",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "ExpiryCoverageChange": {
+        "properties": {
+          "action": {
+            "enum": [
+              "assign",
+              "clear"
+            ],
+            "type": "string"
+          },
+          "previous_revision": {
+            "description": "The revision from the last read. Empty before the first assignment.",
+            "type": "string"
+          },
+          "responder_id": {
+            "description": "Attested person with an eligible backup for assign. Omit for clear.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
       "ExpiryResolutionRequest": {
         "properties": {
           "expected_fingerprint": {
@@ -109053,6 +109093,136 @@
         ],
         "summary": "List NHI ownership attribution across human, team, vendor, and orphaned records",
         "x-trstctl-permission": "nhi:read"
+      }
+    },
+    "/api/v1/ownership/expiry-coverage": {
+      "get": {
+        "operationId": "getExpiryCoverage",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExpiryCoverage"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Read interim expiry responsibility for unassigned certificates with ownership and notification read access",
+        "x-trstctl-permission": "owners:read"
+      },
+      "put": {
+        "operationId": "changeExpiryCoverage",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tenant that reviewed the selection. When supplied, it must match the authenticated tenant.",
+            "in": "header",
+            "name": "X-Tenant-ID",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded subject that reviewed the selection. A changed account returns 409 before saving the decision or replaying its receipt.",
+            "in": "header",
+            "name": "X-Trstctl-Expected-Subject",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExpiryCoverageChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExpiryCoverage"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Set or clear interim expiry responsibility with ownership and notification read and write access",
+        "x-trstctl-permission": "owners:write"
       }
     },
     "/api/v1/platform/deployment-kek": {

@@ -2704,7 +2704,7 @@ func (s *Server) configureOutboxHandler(d Deps, orch *orchestrator.Orchestrator,
 		if d.Store != nil {
 			s.notifications.SetPolicyResolver(notify.NewStorePolicyResolver(d.Store))
 			if d.CertificateOwnerNotices {
-				s.notifications.EnableExpiryOwners(d.Store, d.OwnershipAttestationCadence, d.CertificateResponseWindow)
+				s.notifications.EnableExpiryOwnersWithRoles(d.Store, d.OwnershipAttestationCadence, d.CertificateResponseWindow, s.api.ExpiryRoleRegistry())
 			}
 			tenantChannels := notify.NewStoreChannelResolver(d.Store)
 			tenantChannelSeal := integrationCredentialResolver{store: d.Store, kek: d.KEK, crypto: d.TenantCrypto}

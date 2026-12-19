@@ -493,6 +493,39 @@ the queue below it. The browser retains the same idempotency key with the
 selected file after an uncertain response, so retrying does not make a second
 decision.
 
+#### Who answers when a certificate has no owner
+
+After enabling personal expiry email, open **Ownership → Unassigned
+certificate alerts → Review coverage**. Choose an attested person with a
+verified address and a distinct backup. Check the contact preview and
+select **Save coverage**. The saved name identifies who should respond.
+Check **Alerts and delivery** for actual delivery and acknowledgement.
+
+The team still receives its warning. If there is no certificate owner and
+no owner inherited from discovery, the interim responder also receives a
+personal request. A missed deadline passes the request to an eligible
+backup. Unassigned certificates stay visible in the ownership queue.
+Interim coverage gives nobody permission to issue, deploy or renew.
+An existing owner with an overdue attestation still needs review.
+
+Assign the permanent owner from the ownership queue. The interim link
+stops accepting decisions. An open warning gets a fresh request for
+the permanent owner, even when the same person covered the gap.
+To stop this arrangement, select **Remove interim coverage** in the
+responder list and confirm removal. Team notifications continue.
+
+For automation, read `GET /api/v1/ownership/expiry-coverage` with
+`owners:read` and `notifications:read`. The response contains
+`responder_id` and `revision`. An empty responder means no interim
+coverage. To edit, also grant `owners:write` and `notifications:write`.
+Send a `PUT` to the same path with an `Idempotency-Key`, the returned
+revision in `previous_revision`, and either `action: "assign"` with the
+person's directory ID in `responder_id` or `action: "clear"` without an ID.
+After a lost reply, repeat the identical request with the same key.
+HTTP 409 means another change won. Read and review the new setting first.
+HTTP 422 means the selected pair could not be verified. Check account
+access, address verification, allowed mail domains and current attestation.
+
 #### Personal expiry email
 
 If several devices have the same hostname, find the certificate by its

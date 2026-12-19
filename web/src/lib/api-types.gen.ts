@@ -5799,6 +5799,17 @@ export interface EvidenceReport {
   window_through: string;
 }
 
+export interface ExpiryCoverage {
+  responder_id: string;
+  revision: string;
+}
+
+export interface ExpiryCoverageChange {
+  action: "assign" | "clear";
+  previous_revision?: string;
+  responder_id?: string;
+}
+
 export interface ExpiryResolutionRequest {
   expected_fingerprint: string;
   identity_id: string;

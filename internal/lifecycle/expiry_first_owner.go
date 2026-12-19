@@ -55,11 +55,14 @@ func (m *Manager) ResolveExpiryContacts(ctx context.Context, tenant string, now 
 				// Recheck the effective assignment under the certificate lock. A
 				// concurrent move may have changed the source of inherited ownership.
 				r := notice.Response
-				if r == nil || r.Ownership == nil || r.Ownership.Sequence <= work.PriorSequence {
+				if r == nil || r.Ownership == nil || (!work.PriorInterim && r.Ownership.Interim) || (work.PriorInterim == r.Ownership.Interim && r.Ownership.Sequence <= work.PriorSequence) {
 					return m.store.FinishExpiryContactCheckTx(ctx, tx, tenant, id, &now)
 				}
 				key = "expiry-reassigned:" + notice.CertificateID + ":" + r.AssignmentRef(tenant)
 				notice.Detail = "Certificate ownership changed after the last unanswered warning. " + notify.ExpiryInstructions(r.Position, true, r.DueAt)
+				if r.Ownership.Interim {
+					notice.Detail = notify.InterimExpiryInstructions(r.Position, r.DueAt)
+				}
 			}
 			if err := m.queueExpiryRequest(ctx, tx, *notice, key); err != nil {
 				return err

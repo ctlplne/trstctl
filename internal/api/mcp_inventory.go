@@ -74,6 +74,10 @@ type mcpInventoryView struct {
 }
 
 var mcpInventoryViews = map[string]mcpInventoryView{
+	"rest_get_expiry_coverage": {
+		usage:   "Check the configured interim responder for unassigned certificates. Requires ownership and notifications read access. Configuration does not prove delivery or acceptance.",
+		project: mcpExpiryCoverage,
+	},
 	"rest_list_static_secret_rotations": {
 		page: true, keys: []string{"key", "limit", "cursor"}, defaultLimit: "20", validateSelectors: mcpRotationSelectors,
 		usage: "List visible rotation jobs. Optional query.key matches one exact secret name. Continue with query.cursor even after an empty page. Credential validity and application adoption are separate.", project: mcpRotationJob,

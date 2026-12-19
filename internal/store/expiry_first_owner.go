@@ -27,7 +27,7 @@ func (s *Store) TrackExpiryContactTx(ctx context.Context, tx pgx.Tx, tenant, cer
 func (s *Store) TrackUnansweredExpiryTx(ctx context.Context, tx pgx.Tx, tenant string, d ExpiryDecision) error {
 	tag, err := tx.Exec(ctx, `UPDATE outbox AS team
  SET expiry_certificate_id=$2::uuid,expiry_identity_id=prior.expiry_identity_id,
-     expiry_owner_since_seq=prior.expiry_owner_since_seq,expiry_contact_checked_at=$5
+     expiry_owner_since_seq=prior.expiry_owner_since_seq,expiry_interim=prior.expiry_interim,expiry_contact_checked_at=$5
  FROM outbox AS prior
  WHERE team.tenant_id=$1 AND team.destination='notification.expiry' AND team.idempotency_key=$3
    AND prior.tenant_id=$1 AND prior.destination='notification.expiry_owner' AND prior.idempotency_key=$4
@@ -52,7 +52,7 @@ const pendingExpiryContactFilter = `o.expiry_contact_checked_at IS NOT NULL AND 
  AND c.status='active'
  AND c.issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
  AND c.not_after > $1 AND c.not_after < $2
- AND (c.owner_id IS NOT NULL OR EXISTS (
+ AND (c.owner_id IS NOT NULL OR EXISTS (SELECT 1 FROM expiry_interim_responders ir WHERE ir.tenant_id=c.tenant_id AND ir.responder_id IS NOT NULL) OR EXISTS (
    SELECT 1 FROM discovery_findings f JOIN identities i
      ON i.tenant_id=f.tenant_id AND i.id=f.managed_identity_id
    WHERE f.tenant_id=c.tenant_id AND f.fingerprint=c.fingerprint AND i.owner_id IS NOT NULL))`
@@ -82,6 +82,7 @@ type ExpiryContactWork struct {
 	Payload       []byte
 	Exhausted     bool
 	PriorSequence int64
+	PriorInterim  bool
 }
 
 // LockPendingExpiryContactTx serializes competing sweeps on the original
@@ -89,8 +90,8 @@ type ExpiryContactWork struct {
 func (s *Store) LockPendingExpiryContactTx(ctx context.Context, tx pgx.Tx, tenant string, id int64, now, before time.Time) (ExpiryContactWork, error) {
 	var work ExpiryContactWork
 	err := tx.QueryRow(ctx, `SELECT c.id::text,o.payload,split_part(o.idempotency_key,':',1)='expiry-unanswered',
- coalesce(o.expiry_owner_since_seq,0)`+pendingExpiryContactFrom+`
- WHERE o.tenant_id=$3 AND o.id=$4 AND `+pendingExpiryContactFilter+` FOR UPDATE OF o SKIP LOCKED`, now, before, tenant, id).Scan(&work.CertificateID, &work.Payload, &work.Exhausted, &work.PriorSequence)
+ coalesce(o.expiry_owner_since_seq,0),o.expiry_interim`+pendingExpiryContactFrom+`
+ WHERE o.tenant_id=$3 AND o.id=$4 AND `+pendingExpiryContactFilter+` FOR UPDATE OF o SKIP LOCKED`, now, before, tenant, id).Scan(&work.CertificateID, &work.Payload, &work.Exhausted, &work.PriorSequence, &work.PriorInterim)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ExpiryContactWork{}, nil
 	}

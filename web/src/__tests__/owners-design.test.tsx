@@ -12,6 +12,9 @@ const { apiMock } = vi.hoisted(() => ({
     me: vi.fn(),
     authMethods: vi.fn(),
     owners: vi.fn(),
+    owner: vi.fn(),
+    expiryCoverage: vi.fn(),
+    changeExpiryCoverage: vi.fn(),
     ownershipAttribution: vi.fn(),
     unownedIdentities: vi.fn(),
     createOwner: vi.fn(),
@@ -50,6 +53,7 @@ function renderOwners(timeZone?: string, initialEntry = "/owners") {
 describe("route 029 decision-first ownership design", () => {
   beforeEach(() => {
     for (const mock of Object.values(apiMock)) mock.mockReset();
+    apiMock.expiryCoverage.mockResolvedValue({ responder_id: "", revision: "" });
     apiMock.authMethods.mockResolvedValue({ oidc: true, saml: false, ldap: false });
     apiMock.me.mockResolvedValue({ permissions: ["*"], subject: "operator-29", tenant_id: "tenant-29" });
     apiMock.ownershipConflicts.mockResolvedValue({ items: [], refused: 0, guidance: "" });
@@ -200,6 +204,65 @@ describe("route 029 decision-first ownership design", () => {
     expect(apiMock.ownershipConflicts).toHaveBeenCalledWith({ limit: 25, cursor: "conflict-next" });
     await user.click(conflicts().getByRole("button", { name: "Previous page" }));
     expect(await screen.findByText("Ownership changed")).toBeInTheDocument();
+  });
+
+  it("saves one reviewed interim responder without assigning inventory and keeps the request key across a lost response", async () => {
+    const user = userEvent.setup();
+    const id = "976859ee-8691-4a4a-b26e-201c844fddbb";
+    const owner = {
+      tenant_id: "tenant-29",
+      kind: "user",
+      id,
+      name: "Noor",
+      email: "noor@example.test",
+      escalation_chain: ["backup"],
+      ownership_current: true,
+      application_id: "payments",
+    };
+    apiMock.owners.mockResolvedValue([
+      owner,
+      { ...owner, id: "other", tenant_id: "different", name: "Other workspace" },
+      { ...owner, id: "unattested", name: "Incomplete", ownership_current: false },
+    ]);
+    apiMock.owner.mockResolvedValue({ ...owner, expiry_readiness: { status: "checked", primary_eligible: true, backup_eligible: true } });
+    apiMock.changeExpiryCoverage.mockRejectedValueOnce(new Error("Connection closed")).mockResolvedValue({ responder_id: id, revision: "r1" });
+    renderOwners();
+    const panel = within(await screen.findByRole("region", { name: "Unassigned certificate alerts" }));
+    await user.click(await panel.findByRole("button", { name: "Review coverage" }));
+    const list = panel.getByRole("combobox", { name: "Interim responder" });
+    expect(within(list).queryByRole("option", { name: /Other workspace|Incomplete/ })).toBeNull();
+    await user.selectOptions(list, id);
+    expect(await panel.findByText(/Primary and backup are eligible/i)).toBeInTheDocument();
+    expect(apiMock.changeExpiryCoverage).not.toHaveBeenCalled();
+    const save = panel.getByRole("button", { name: "Save coverage" });
+    await user.click(save);
+    expect(await panel.findByRole("alert")).toBeInTheDocument();
+    apiMock.expiryCoverage.mockResolvedValue({ responder_id: id, revision: "r1" });
+    await user.click(save);
+    expect(await panel.findByText("Interim responder is Noor.")).toBeInTheDocument();
+    expect(apiMock.changeExpiryCoverage).toHaveBeenCalledTimes(2);
+    expect(apiMock.changeExpiryCoverage.mock.calls[0]).toEqual([
+      { action: "assign", responder_id: id, previous_revision: "" },
+      expect.any(String),
+      { tenant_id: "tenant-29", subject: "operator-29" },
+    ]);
+    expect(apiMock.changeExpiryCoverage.mock.calls[1]).toEqual(apiMock.changeExpiryCoverage.mock.calls[0]);
+    expect(apiMock.createOwner).not.toHaveBeenCalled();
+  });
+  it("keeps an unreadable coverage setting distinct from an empty one", async () => {
+    apiMock.expiryCoverage.mockRejectedValue(new Error("unavailable"));
+    renderOwners();
+    const panel = within(await screen.findByRole("region", { name: "Unassigned certificate alerts" }));
+    expect(await panel.findByText("Could not check interim coverage.")).toBeInTheDocument();
+    expect(panel.queryByText("No interim responder assigned.")).toBeNull();
+    expect(panel.queryByRole("button", { name: "Review coverage" })).toBeNull();
+  });
+  it("does not read interim coverage without notification access", async () => {
+    apiMock.me.mockResolvedValue({ permissions: ["owners:read", "owners:write"], subject: "editor", tenant_id: "tenant-29" });
+    renderOwners();
+    await screen.findByRole("heading", { level: 1, name: "Ownership" });
+    expect(screen.queryByRole("region", { name: "Unassigned certificate alerts" })).toBeNull();
+    expect(apiMock.expiryCoverage).not.toHaveBeenCalled();
   });
 
   it("answers accountability before revealing owner machinery", async () => {

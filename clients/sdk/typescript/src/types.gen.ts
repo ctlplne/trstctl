@@ -8738,6 +8738,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ownership/expiry-coverage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read interim expiry responsibility for unassigned certificates with ownership and notification read access */
+        get: operations["getExpiryCoverage"];
+        /** Set or clear interim expiry responsibility with ownership and notification read and write access */
+        put: operations["changeExpiryCoverage"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/platform/deployment-kek": {
         parameters: {
             query?: never;
@@ -21325,6 +21343,20 @@ export interface components {
             window_from: string;
             /** Format: date-time */
             window_through: string;
+        };
+        ExpiryCoverage: {
+            /** @description Interim responder owner ID, empty when no responder is configured. This does not assign certificates. */
+            responder_id: string;
+            /** @description Reviewed revision. Empty before the first assignment. */
+            revision: string;
+        };
+        ExpiryCoverageChange: {
+            /** @enum {string} */
+            action: "assign" | "clear";
+            /** @description The revision from the last read. Empty before the first assignment. */
+            previous_revision?: string;
+            /** @description Attested person with an eligible backup for assign. Omit for clear. */
+            responder_id?: string;
         };
         ExpiryResolutionRequest: {
             expected_fingerprint: string;
@@ -58054,6 +58086,93 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OwnershipAttribution"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getExpiryCoverage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExpiryCoverage"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeExpiryCoverage: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+                /** @description Tenant that reviewed the selection. When supplied, it must match the authenticated tenant. */
+                "X-Tenant-ID"?: string;
+                /** @description Percent-encoded subject that reviewed the selection. A changed account returns 409 before saving the decision or replaying its receipt. */
+                "X-Trstctl-Expected-Subject"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExpiryCoverageChange"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExpiryCoverage"];
                 };
             };
             /** @description client error */

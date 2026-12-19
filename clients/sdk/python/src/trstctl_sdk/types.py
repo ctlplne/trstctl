@@ -8017,6 +8017,25 @@ EvidenceReport = TypedDict(
     total=False,
 )
 
+ExpiryCoverage = TypedDict(
+    'ExpiryCoverage',
+    {
+        'responder_id': str,
+        'revision': str,
+    },
+    total=False,
+)
+
+ExpiryCoverageChange = TypedDict(
+    'ExpiryCoverageChange',
+    {
+        'action': str,
+        'previous_revision': str,
+        'responder_id': str,
+    },
+    total=False,
+)
+
 ExpiryResolutionRequest = TypedDict(
     'ExpiryResolutionRequest',
     {

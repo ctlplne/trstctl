@@ -442,6 +442,45 @@ describe("Global Alert Center", () => {
     expect(dialog.queryByRole("button", { name: "Accept responsibility" })).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["", "No backup left. Check ownership and assign a responder now. Last responder Alex"],
+    ["owner-311", "No backup left. Contact the owner now. Last responder Alex"],
+  ])("shows a safe next step in both views after the last deadline with owner %s", async (owner, label) => {
+    const user = userEvent.setup();
+    const item = {
+      id: "697",
+      tenant_id: "tenant",
+      subject: "device",
+      kind: "certificate.expiry",
+      certificate_id: "one",
+      ...(owner ? { owner_id: owner } : {}),
+      destination: "notification.expiry_owner",
+      severity: "critical",
+      status: "sent",
+      attempts: 1,
+      created_at: "2026-12-16T01:00:00Z",
+      delivered_at: "2026-12-16T01:01:00Z",
+      response: {
+        due_at: "2026-12-16T01:25:00Z",
+        decided_at: "2026-12-16T01:26:00Z",
+        state: "exhausted",
+        responder: "Alex",
+        next_id: "698",
+      },
+    };
+    apiMock.notifications.mockResolvedValue({ items: [item] });
+    apiMock.notification.mockResolvedValue(item);
+    renderNotifications();
+    const open = await screen.findByRole("button", { name: "Review details" });
+    expect(screen.getByText(label)).toBeVisible();
+    await user.click(open);
+    const dialog = within(await screen.findByRole("dialog", { name: "Notification 697" }));
+    expect(await dialog.findByText(label)).toBeVisible();
+    expect(dialog.getByRole("button", { name: "View follow-up" })).toBeVisible();
+    expect(dialog.queryByRole("button", { name: "Accept responsibility" })).not.toBeInTheDocument();
+    if (!owner) expect(screen.queryByText(/Contact the owner now/)).toBeNull();
+  });
+
   it("shows the separate backup and primary even to a reader without response authority", async () => {
     const user = userEvent.setup();
     const row = {

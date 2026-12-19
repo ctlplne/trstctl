@@ -392,7 +392,7 @@ func (d *Dispatcher) dispatchAlert(ctx context.Context, message DeliveryMessage,
 	alert.PoweredBy = branding.PoweredByLine(ctx, alert.TenantID)
 	// The failed host job is shown as the tenant's own number, whichever shape
 	// the retained alert was written in (C0543).
-	alert = alert.ForTenant(alert.TenantID)
+	alert = alert.ForTenant(alert.TenantID).WithoutUnassignedContacts()
 	channels, route, err := d.effectiveChannels(ctx, alert)
 	// The binding authorizes delivery only. Generic webhooks serialize
 	// the alert and must never receive an internal routing identifier.

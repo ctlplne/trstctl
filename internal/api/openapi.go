@@ -351,7 +351,7 @@ func buildSpec(routes []route, extraSchemas map[string]*Schema) *Document {
 			)
 		}
 		switch r.opID {
-		case "assignOwnership", "claimDiscoveryFinding", "createOwner", "updateOwner", "attestOwner":
+		case "changeExpiryCoverage", "assignOwnership", "claimDiscoveryFinding", "createOwner", "updateOwner", "attestOwner":
 			op.Parameters = append(op.Parameters,
 				Parameter{Name: "X-Tenant-ID", In: "header", Schema: uuid(), Description: "Tenant that reviewed the selection. When supplied, it must match the authenticated tenant."},
 				Parameter{Name: "X-Trstctl-Expected-Subject", In: "header", Schema: str(), Description: "Percent-encoded subject that reviewed the selection. A changed account returns 409 before saving the decision or replaying its receipt."},
@@ -507,6 +507,15 @@ func componentSchemas() map[string]*Schema {
 		"application_id": str(), "service": str(), "business_unit": str(), "environment": str(),
 		"escalation_chain": {Type: "array", Items: str()},
 	}, "kind", "name")
+	expiryCoverage := object(map[string]*Schema{
+		"responder_id": {Type: "string", Description: "Interim responder owner ID, empty when no responder is configured. This does not assign certificates."},
+		"revision":     {Type: "string", Description: "Reviewed revision. Empty before the first assignment."},
+	}, "responder_id", "revision")
+	expiryCoverageChange := object(map[string]*Schema{
+		"action":            {Type: "string", Enum: []string{"assign", "clear"}},
+		"responder_id":      {Type: "string", Description: "Attested person with an eligible backup for assign. Omit for clear."},
+		"previous_revision": {Type: "string", Description: "The revision from the last read. Empty before the first assignment."},
+	}, "action")
 	ownershipAssignmentReq := object(map[string]*Schema{
 		"owner_id": uuid(),
 		"inventory_ids": {
@@ -10068,6 +10077,8 @@ func componentSchemas() map[string]*Schema {
 		"OwnerExpiryResponseAccess":          ownerExpiryResponseAccess,
 		"OwnerRequest":                       ownerReq,
 		"OwnerList":                          list("Owner"),
+		"ExpiryCoverage":                     expiryCoverage,
+		"ExpiryCoverageChange":               expiryCoverageChange,
 		"OwnershipAssignmentRequest":         ownershipAssignmentReq,
 		"OwnershipAssignmentResult":          ownershipAssignmentResult,
 		"OwnershipException":                 ownershipException,

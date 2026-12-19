@@ -74,8 +74,10 @@ against its rules, and hands back a signed certificate.
    from the installation directory. Stop if the fingerprints differ.
 
 3. Enroll a device. Set `DEVICE_DNS` to a permitted DNS name you control.
-   For this local example use a rule that allows EST, ECDSA P-256, server
-   authentication and that DNS suffix. Create a new private key on the device.
+   For this local renewal trial use a rule that allows EST, ECDSA P-256,
+   client authentication (`clientAuth`) and that DNS suffix. A server-only
+   certificate (`serverAuth`) cannot authenticate the device for step 4.
+   Create a new private key on the device.
    For a hardware-backed key, skip the key generation block below. Save the
    device's DER request as `request.der` for the public key check and run
    `openssl base64 -in request.der -out request.b64` to prepare it for EST.
@@ -140,11 +142,67 @@ against its rules, and hands back a signed certificate.
    evaluation key under Sessions and access keys. For rule details see
    [Issuance and certificate authorities](../features/issuance-and-cas.md).
 
-4. Renew before expiry. Before the certificate expires, the device re-enrolls
-   over the same protocol — for EST that is a `POST` to `/simplereenroll`, the same
-   request and response shapes as the first enroll. You should see a fresh
-   certificate issued the same way. Because issuance is idempotent, a retried
-   enrollment never mints two certificates.
+4. Renew before expiry. The device can use its current certificate to
+   authenticate a new key. A temporary responder can answer an alert while
+   ownership is missing. Only a permanent owner assigned to the authenticated
+   certificate carries over on this path. Match its SHA-256 fingerprint under
+   **Certificates**, then check the owner under **Ownership**.
+
+   Configure `TRSTCTL_PROTOCOLS_EST_MTLS_ADDR` on a separate address such as
+   `127.0.0.1:9445` for a local trial. Restart and verify that the dedicated
+   listener started. Set `EST_MTLS_ORIGIN` in the same Bash shell to the
+   trusted HTTPS origin of that listener, for example `https://localhost:9445`.
+   Keep the TLS trust settings from step 2. A matching DNS name and a bearer
+   key alone cannot establish that this device owns the existing certificate.
+
+   This example covers the built-in issuing CA with a single ASCII DNS name
+   as its only common name and only SAN. It preserves the PrintableString
+   encoding used for that name. For other certificates use your device's EST
+   client to preserve the [complete subject and identifiers](../features/enrollment-protocols.md#est-f22-the-modern-enrollment-protocol).
+   Keep the previous files. Stop if any command fails. The first block refuses
+   to overwrite an existing renewal directory.
+
+   ```bash
+   umask 077
+   unset EST_RENEWAL_ID
+   [[ $DEVICE_DNS =~ ^[a-zA-Z0-9.-]+$ ]] &&
+   openssl verify -purpose sslclient -CAfile chain.pem -verify_hostname "$DEVICE_DNS" device.pem &&
+   mkdir -m 700 renew &&
+   printf '%s\n' '[req]' 'string_mask = default' 'distinguished_name = device' '[device]' > renew/request.cnf &&
+   openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -noenc \
+     -config renew/request.cnf -keyout renew/device-key.pem -subj "/CN=$DEVICE_DNS" \
+     -addext "subjectAltName=DNS:$DEVICE_DNS" -outform DER -out renew/request.der &&
+   openssl base64 -in renew/request.der -out renew/request.b64 &&
+   EST_RENEWAL_ID=$(uuidgen)
+   ```
+
+   This request issues a replacement. If the response is lost, repeat just
+   this block with the same request and ID.
+
+   ```bash
+   curl -q --proto '=https' --fail --silent --show-error --max-time 30 \
+     --cert device.pem --key device-key.pem --header 'Content-Type: application/pkcs10' \
+     --header "Idempotency-Key: ${EST_RENEWAL_ID:?Prepare renewal first}" \
+     --data-binary @renew/request.b64 --output renew/issued.p7 \
+     "${EST_MTLS_ORIGIN:?Set EST_MTLS_ORIGIN}/.well-known/est/simplereenroll"
+   ```
+
+   Confirm the new certificate matches the requested key, issuer and name.
+
+   ```bash
+   openssl base64 -d -in renew/issued.p7 -out renew/issued.der &&
+   openssl pkcs7 -inform DER -in renew/issued.der -print_certs -quiet -out renew/device.pem &&
+   openssl verify -purpose sslclient -CAfile chain.pem -verify_hostname "$DEVICE_DNS" renew/device.pem &&
+   openssl req -inform DER -in renew/request.der -pubkey -noout -out renew/requested.pub &&
+   openssl x509 -in renew/device.pem -pubkey -noout -out renew/issued.pub &&
+   cmp renew/requested.pub renew/issued.pub &&
+   openssl x509 -in renew/device.pem -noout -issuer -serial -dates -fingerprint -sha256
+   ```
+
+   Match the new fingerprint and owner in inventory. Install and verify the
+   new credential on the device before retiring the old one. For a second
+   renewal use a fresh private directory containing the current pair named
+   `device.pem` and `device-key.pem`, plus the trusted `chain.pem`.
 
 5. For the smallest devices, bootstrap with a one-time token. Constrained IoT
    hardware that cannot run a full agent bootstraps with a single-use token over the

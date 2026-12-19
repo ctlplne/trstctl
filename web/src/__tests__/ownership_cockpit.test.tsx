@@ -12,6 +12,8 @@ const { apiMock } = vi.hoisted(() => ({
     me: vi.fn(),
     authMethods: vi.fn(),
     owners: vi.fn(),
+    expiryCoverage: vi.fn(),
+    changeExpiryCoverage: vi.fn(),
     owner: vi.fn(),
     ownershipAttribution: vi.fn(),
     unownedIdentities: vi.fn(),
@@ -48,6 +50,7 @@ function renderOwners(path = "/owners") {
 describe("ownership operations cockpit", () => {
   beforeEach(() => {
     for (const mock of Object.values(apiMock)) mock.mockReset();
+    apiMock.expiryCoverage.mockResolvedValue({ responder_id: "", revision: "" });
     apiMock.authMethods.mockResolvedValue({ oidc: true, saml: false, ldap: false });
     apiMock.me.mockResolvedValue({ permissions: ["*"], subject: "operator-ownership", tenant_id: "tenant-1" });
     apiMock.owners.mockResolvedValue([

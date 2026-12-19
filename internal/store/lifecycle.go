@@ -188,23 +188,30 @@ func (s *Store) CertificateOwnerIDViaClaim(ctx context.Context, tenantID, finger
 // produces an expiry alert, just without owner contact fields.
 func (s *Store) CertificateAlertContextForOwner(ctx context.Context, tenantID, ownerID string) (CertificateAlertContext, error) {
 	out := CertificateAlertContext{}
+	// A group warning without an owner does not authorize publishing the
+	// operator directory. Interim contacts are resolved privately at dispatch.
+	if ownerID == "" {
+		return out, nil
+	}
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		if ownerID != "" {
-			var (
-				owner Owner
-				kind  string
-			)
-			err := tx.QueryRow(ctx,
-				`SELECT id::text, tenant_id::text, kind, name, email, created_at
+
+		var (
+			owner Owner
+			kind  string
+		)
+		err := tx.QueryRow(ctx,
+			`SELECT id::text, tenant_id::text, kind, name, email, created_at
 				   FROM owners WHERE tenant_id = $1 AND id = $2`,
-				tenantID, ownerID).Scan(&owner.ID, &owner.TenantID, &kind, &owner.Name, &owner.Email, &owner.CreatedAt)
-			if err != nil && err != pgx.ErrNoRows {
-				return err
-			}
-			if err == nil {
-				owner.Kind = OwnerKind(kind)
-				out.Owner = &owner
-			}
+			tenantID, ownerID).Scan(&owner.ID, &owner.TenantID, &kind, &owner.Name, &owner.Email, &owner.CreatedAt)
+		if err != nil && err != pgx.ErrNoRows {
+			return err
+		}
+		if err == nil {
+			owner.Kind = OwnerKind(kind)
+			out.Owner = &owner
+		}
+		if out.Owner == nil {
+			return nil
 		}
 
 		rows, err := tx.Query(ctx,

@@ -432,6 +432,8 @@ func openAPIOperationIDs(t *testing.T, doc map[string]any) map[string]bool {
 	// The application view adds a membership decision, a scoped recheck and a signed report.
 	// Pin both method and path so an unrelated operation cannot replace one.
 	for _, want := range []struct{ method, path, id string }{
+		{"get", "/api/v1/ownership/expiry-coverage", "getExpiryCoverage"},
+		{"put", "/api/v1/ownership/expiry-coverage", "changeExpiryCoverage"},
 		{"post", "/api/v1/notifications/{id}/accept", "acceptExpiryNotice"},
 		{"post", "/api/v1/notifications/{id}/handoff", "handOffExpiryNotice"},
 		{"post", "/api/v1/notifications/{id}/resolve", "resolveExpiryNotice"},
@@ -452,8 +454,8 @@ func openAPIOperationIDs(t *testing.T, doc map[string]any) map[string]bool {
 			t.Fatalf("OpenAPI %s %s = %v, want %s", want.method, want.path, op["operationId"], want.id)
 		}
 	}
-	if len(out) != 886 {
-		t.Fatalf("OpenAPI operationIds = %d, want 886", len(out))
+	if len(out) != 888 {
+		t.Fatalf("OpenAPI operationIds = %d, want 888", len(out))
 	}
 	return out
 }

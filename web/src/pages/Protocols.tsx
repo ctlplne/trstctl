@@ -167,6 +167,21 @@ const protocolSurfaces: ProtocolSurface[] = [
         helpKey: "protocols.estCheck.verifyHelp",
         command: estCommands.verify.join("\n"),
       },
+      {
+        label: translateNow("protocols.estCheck.prepareRenewal"),
+        helpKey: "protocols.estCheck.prepareRenewalHelp",
+        command: estCommands.prepareRenewal.join("\n"),
+      },
+      {
+        label: translateNow("protocols.estCheck.renew"),
+        helpKey: "protocols.estCheck.renewHelp",
+        command: estCommands.renew.join("\n"),
+      },
+      {
+        label: translateNow("protocols.estCheck.verifyRenewal"),
+        helpKey: "protocols.estCheck.verifyRenewalHelp",
+        command: estCommands.verifyRenewal.join("\n"),
+      },
     ],
   },
   {

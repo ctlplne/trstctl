@@ -19969,6 +19969,24 @@ export const messages = {
   "protocols.estCheck.request": { defaultMessage: "Device request", description: "Create a device CSR." },
   "protocols.estCheck.key": { defaultMessage: "Issuance key", description: "Read a scoped EST access key." },
   "protocols.estCheck.verify": { defaultMessage: "Verify certificate", description: "Verify the resulting device certificate." },
+  "protocols.estCheck.prepareRenewal": { defaultMessage: "Prepare renewal", description: "EST device renewal command." },
+  "protocols.estCheck.prepareRenewalHelp": {
+    defaultMessage:
+      "For mutual TLS renewal, choose clientAuth before enrollment. A serverAuth-only certificate cannot authenticate the device. This example uses the built-in issuer and one ASCII DNS name. Assign its permanent owner first.",
+    description: "Guidance for EST device renewal.",
+  },
+  "protocols.estCheck.renew": { defaultMessage: "Renew device", description: "EST device renewal command." },
+  "protocols.estCheck.renewHelp": {
+    defaultMessage:
+      "In the same Bash shell, set EST_MTLS_ORIGIN to the trusted HTTPS address and port for mutual TLS renewal. If the reply is lost, repeat only this step.",
+    description: "Guidance for EST device renewal.",
+  },
+  "protocols.estCheck.verifyRenewal": { defaultMessage: "Verify replacement", description: "EST device renewal command." },
+  "protocols.estCheck.verifyRenewalHelp": {
+    defaultMessage:
+      "Check the new key, issuer, name and fingerprint. Confirm the owner in Certificates. Verify the live device before retiring the previous certificate.",
+    description: "Guidance for EST device renewal.",
+  },
   "protocols.estCheck.trustHelp": {
     defaultMessage:
       "In a private Bash directory, set EST_ORIGIN to the trusted HTTPS server without a trailing slash. For private TLS, export CURL_CA_BUNDLE with the verified CA file. Check the displayed issuer fingerprint against an independent source before continuing.",
@@ -26973,6 +26991,50 @@ export const messages = {
     description: "Personal expiry notice eligibility when reviewing a certificate owner.",
   },
   "owners.expiry.refresh": { defaultMessage: "Check again", description: "Personal expiry notice eligibility when reviewing a certificate owner." },
+  "owners.cover.title": {
+    defaultMessage: "Unassigned certificate alerts",
+    description: "Interim response to certificate expiry while ownership is unassigned.",
+  },
+  "owners.cover.help": {
+    defaultMessage:
+      "Until a permanent owner takes over, expiry warnings go to an interim responder and then to their backup if nobody answers. These certificates stay in the ownership queue.",
+    description: "Interim response to certificate expiry while ownership is unassigned.",
+  },
+  "owners.cover.unknown": {
+    defaultMessage: "Could not check interim coverage.",
+    description: "Interim response to certificate expiry while ownership is unassigned.",
+  },
+  "owners.cover.current": {
+    defaultMessage: "Interim responder is {name}.",
+    description: "Interim response to certificate expiry while ownership is unassigned.",
+  },
+  "owners.cover.missing": {
+    defaultMessage: "The saved responder is missing from the directory. Review coverage.",
+    description: "Interim response to certificate expiry while ownership is unassigned.",
+  },
+  "owners.cover.empty": {
+    defaultMessage: "No interim responder assigned.",
+    description: "Interim response to certificate expiry while ownership is unassigned.",
+  },
+  "owners.cover.review": { defaultMessage: "Review coverage", description: "Interim response to certificate expiry while ownership is unassigned." },
+  "owners.cover.person": { defaultMessage: "Interim responder", description: "Interim response to certificate expiry while ownership is unassigned." },
+  "owners.cover.choose": { defaultMessage: "Choose a person", description: "Interim response to certificate expiry while ownership is unassigned." },
+  "owners.cover.pair": {
+    defaultMessage:
+      "Choose an attested person with a backup. Both need verified email and permission to read and answer alerts. Use Add owner to create a record.",
+    description: "Interim response to certificate expiry while ownership is unassigned.",
+  },
+  "owners.cover.save": { defaultMessage: "Save coverage", description: "Interim response to certificate expiry while ownership is unassigned." },
+  "owners.cover.refresh": { defaultMessage: "Reload coverage", description: "Interim response to certificate expiry while ownership is unassigned." },
+  "owners.cover.clear": { defaultMessage: "Remove interim coverage", description: "Interim response to certificate expiry while ownership is unassigned." },
+  "owners.cover.warning": {
+    defaultMessage: "This stops personal alerts for unassigned certificates and retires existing interim links. Team alerts continue.",
+    description: "Interim response to certificate expiry while ownership is unassigned.",
+  },
+  "owners.cover.uncertain": {
+    defaultMessage: "Could not confirm the change. Retry the same choice or reload coverage to check what was saved.",
+    description: "Interim response to certificate expiry while ownership is unassigned.",
+  },
   "owners.expiry.focus": { defaultMessage: "Alert contacts for {name}", description: "Personal expiry notice eligibility when reviewing a certificate owner." },
   "owners.expiry.edit": { defaultMessage: "Edit alert contacts", description: "Personal expiry notice eligibility when reviewing a certificate owner." },
   "owners.expiry.missing": { defaultMessage: "No saved email", description: "Personal expiry notice eligibility when reviewing a certificate owner." },
@@ -28180,6 +28242,10 @@ export const messages = {
   "notifications.response.changed": {
     defaultMessage: "Assignment or certificate changed. Check the current owner. Previous responder",
     description: "Personal certificate expiry response in the alert center.",
+  },
+  "notifications.response.unassignedExhausted": {
+    defaultMessage: "No backup left. Check ownership and assign a responder now. Last responder",
+    description: "Neither the interim responder nor the backup replied before ownership was assigned.",
   },
   "notifications.response.exhausted": {
     defaultMessage: "No backup left. Contact the owner now. Last responder",

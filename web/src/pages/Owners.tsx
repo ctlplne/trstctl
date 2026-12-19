@@ -2,6 +2,7 @@ import { type ReactNode, useMemo, useState } from "react";
 import { useAuth } from "@/auth/AuthProvider";
 import { hasPermission } from "@/lib/access";
 import { useOwnershipPage } from "@/components/ownership/useOwnershipPage";
+import { ExpiryCoverage } from "@/components/ownership/ExpiryCoverage";
 import { OwnerExpiryCheck } from "@/components/ownership/OwnerExpiryCheck";
 import { newIdempotencyKey } from "@/lib/apiTransport";
 import { useSearchParams } from "react-router-dom";
@@ -623,6 +624,14 @@ function OwnerWorkspace({ canWrite }: { canWrite: boolean }) {
         </section>
       )}
       {!ownerID && coverage}
+      {user && hasPermission(user, "owners:read") && hasPermission(user, "notifications:read") && !loading && !error && (
+        <ExpiryCoverage
+          key={JSON.stringify([user.tenant_id, user.subject, canWrite, hasPermission(user, "notifications:write")])}
+          user={user}
+          directory={directory}
+          canEdit={canWrite}
+        />
+      )}
 
       <OwnerDetails
         title={t("owners.design.disclosure.directory")}

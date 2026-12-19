@@ -1672,6 +1672,12 @@ func decodeNotificationCursor(tenantID, cursor string) (int64, error) {
 func toNotificationResponse(row store.NotificationOutboxRecord) notificationResponse {
 	var alert notify.Alert
 	_ = json.Unmarshal(row.Payload, &alert)
+	// The private routing binding can name an interim responder.
+	// Only an actual owner belongs in the public certificate owner fields.
+	if alert.Response != nil && alert.Response.Ownership != nil && alert.Response.Ownership.Interim {
+		alert.OwnerID = ""
+	}
+	alert = alert.WithoutUnassignedContacts()
 	var notAfter *time.Time
 	if !alert.NotAfter.IsZero() {
 		t := alert.NotAfter

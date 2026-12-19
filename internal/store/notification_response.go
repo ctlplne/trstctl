@@ -14,9 +14,12 @@ import (
 // ExpiryTransfer records the independent, freshly resolved owner and
 // attestation for a replacement notice. It carries no mailbox or username.
 type ExpiryTransfer struct {
-	OwnerID    string           `json:"owner_id"`
-	Assignment string           `json:"assignment"`
-	Ownership  ExpiryAssignment `json:"ownership"`
+	// A newly claimed discovery can inherit the identity's original (version
+	// zero) native owner, without ever having had an explicit override.
+	FromInterim bool             `json:"from_interim,omitempty"`
+	OwnerID     string           `json:"owner_id"`
+	Assignment  string           `json:"assignment"`
+	Ownership   ExpiryAssignment `json:"ownership"`
 }
 
 // ExpiryDecision is the immutable decision for a single personal delivery.
@@ -63,7 +66,8 @@ func (s *Store) ApplyExpiryDecisionTx(ctx context.Context, tx pgx.Tx, tenant str
 		return errors.New("store: incomplete backup destination")
 	}
 	if t := d.Transfer; t != nil {
-		if d.State != "changed" || t.OwnerID == "" || t.Assignment == "" || t.Ownership.Sequence <= 0 ||
+		nativeClaim := t.FromInterim && !t.Ownership.Interim && t.Ownership.IdentityID != "" && t.Ownership.Sequence == 0
+		if d.State != "changed" || t.OwnerID == "" || t.Assignment == "" || (!nativeClaim && t.Ownership.Sequence <= 0) ||
 			d.NextDue == nil || !d.NextDue.After(d.At) || d.NextPosition < 0 || d.NextPosition > 32 ||
 			d.NextBinding == "" || d.NextRef == "" || d.NextKey == d.NoticeKey {
 			return errors.New("store: incomplete replacement certificate responder")
@@ -95,7 +99,21 @@ const expiryTransferredSQL = `(o.destination='notification.expiry_owner' AND ` +
 
 // Also used by the final team warning, which carries the exact binding
 // of the unanswered personal notice. Re-attestation alone is not a move.
-const expiryAssignmentChangedSQL = `EXISTS (
+// Only an interim notice follows changes to the tenant's on-call choice.
+// A direct owner or the latest discovery claim overrides it even when
+// the same person answers both roles or the claim predates this shift.
+const expiryAssignmentChangedSQL = `(CASE WHEN o.expiry_interim THEN
+ NOT EXISTS (SELECT 1 FROM expiry_interim_responders ir
+   WHERE ir.tenant_id=o.tenant_id AND ir.responder_id IS NOT NULL
+     AND ir.last_event_sequence=o.expiry_owner_since_seq)
+ OR EXISTS (SELECT 1 FROM certificates binding_cert
+   WHERE binding_cert.tenant_id=o.tenant_id AND binding_cert.id=o.expiry_certificate_id
+    AND (binding_cert.owner_id IS NOT NULL OR (binding_cert.fingerprint<>'' AND
+      (SELECT claimed.owner_id FROM discovery_findings finding
+       JOIN identities claimed ON claimed.tenant_id=finding.tenant_id AND claimed.id=finding.managed_identity_id
+       WHERE finding.tenant_id=binding_cert.tenant_id AND finding.fingerprint=binding_cert.fingerprint
+       ORDER BY finding.discovered_at DESC LIMIT 1) IS NOT NULL)))
+ ELSE EXISTS (
  SELECT 1 FROM ownership_assignments a
  WHERE a.tenant_id=o.tenant_id
    AND a.inventory_id IN (
@@ -103,7 +121,7 @@ const expiryAssignmentChangedSQL = `EXISTS (
      'identity/' || o.expiry_identity_id::text)
    AND (CASE WHEN o.expiry_owner_since_seq IS NULL THEN a.assigned_at > o.created_at AND a.owner_since_seq IS DISTINCT FROM 0
              ELSE coalesce(a.owner_since_seq,a.last_event_seq) > o.expiry_owner_since_seq END)
-)`
+) END)`
 
 // ScheduleExpiryResponseTx arms a timer on the same outbox transaction as the notice.
 // The timer stays armed until both the decision and any follow-up intent commit.
@@ -117,9 +135,9 @@ func (s *Store) ScheduleExpiryResponseTx(ctx context.Context, tx pgx.Tx, tenant,
 		identity, seq = binding.IdentityID, &binding.Sequence
 	}
 	tag, err := tx.Exec(ctx, `UPDATE outbox SET expiry_due_at=$3,expiry_responder_ref=$4,
-    expiry_certificate_id=$5,expiry_identity_id=nullif($6,'')::uuid,expiry_owner_since_seq=$7
+    expiry_certificate_id=$5,expiry_identity_id=nullif($6,'')::uuid,expiry_owner_since_seq=$7,expiry_interim=$8
   WHERE tenant_id=$1 AND destination='notification.expiry_owner' AND idempotency_key=$2
-  AND expiry_responder_ref IS NULL`, tenant, key, due, ref, certificate, identity, seq)
+  AND expiry_responder_ref IS NULL`, tenant, key, due, ref, certificate, identity, seq, binding != nil && binding.Interim)
 	if err == nil && tag.RowsAffected() != 1 {
 		return errors.New("store: missing personal expiry delivery")
 	}

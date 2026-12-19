@@ -14,7 +14,7 @@ func TestESTConsoleCommandsMatchDeviceWalkthrough(t *testing.T) {
 	if err := json.Unmarshal([]byte(read(t, "../web/src/pages/protocols/estClientSetup.json")), &commands); err != nil {
 		t.Fatal(err)
 	}
-	for _, step := range []string{"fetch", "csr", "key", "issue", "verify"} {
+	for _, step := range []string{"fetch", "csr", "key", "issue", "verify", "prepareRenewal", "renew", "verifyRenewal"} {
 		example := strings.Join(commands[step], "\n   ")
 		if example == "" || !strings.Contains(guide, "   ```bash\n   "+example+"\n   ```") {
 			t.Errorf("console %s command differs from the tested walkthrough", step)

@@ -38,5 +38,34 @@
     "openssl x509 -in device.pem -pubkey -noout -out issued.pub &&",
     "cmp requested.pub issued.pub &&",
     "openssl x509 -in device.pem -noout -issuer -serial -dates -fingerprint -sha256"
+  ],
+  "prepareRenewal": [
+    "umask 077",
+    "unset EST_RENEWAL_ID",
+    "[[ $DEVICE_DNS =~ ^[a-zA-Z0-9.-]+$ ]] &&",
+    "openssl verify -purpose sslclient -CAfile chain.pem -verify_hostname \"$DEVICE_DNS\" device.pem &&",
+    "mkdir -m 700 renew &&",
+    "printf '%s\\n' '[req]' 'string_mask = default' 'distinguished_name = device' '[device]' > renew/request.cnf &&",
+    "openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -noenc \\",
+    "  -config renew/request.cnf -keyout renew/device-key.pem -subj \"/CN=$DEVICE_DNS\" \\",
+    "  -addext \"subjectAltName=DNS:$DEVICE_DNS\" -outform DER -out renew/request.der &&",
+    "openssl base64 -in renew/request.der -out renew/request.b64 &&",
+    "EST_RENEWAL_ID=$(uuidgen)"
+  ],
+  "renew": [
+    "curl -q --proto '=https' --fail --silent --show-error --max-time 30 \\",
+    "  --cert device.pem --key device-key.pem --header 'Content-Type: application/pkcs10' \\",
+    "  --header \"Idempotency-Key: ${EST_RENEWAL_ID:?Prepare renewal first}\" \\",
+    "  --data-binary @renew/request.b64 --output renew/issued.p7 \\",
+    "  \"${EST_MTLS_ORIGIN:?Set EST_MTLS_ORIGIN}/.well-known/est/simplereenroll\""
+  ],
+  "verifyRenewal": [
+    "openssl base64 -d -in renew/issued.p7 -out renew/issued.der &&",
+    "openssl pkcs7 -inform DER -in renew/issued.der -print_certs -quiet -out renew/device.pem &&",
+    "openssl verify -purpose sslclient -CAfile chain.pem -verify_hostname \"$DEVICE_DNS\" renew/device.pem &&",
+    "openssl req -inform DER -in renew/request.der -pubkey -noout -out renew/requested.pub &&",
+    "openssl x509 -in renew/device.pem -pubkey -noout -out renew/issued.pub &&",
+    "cmp renew/requested.pub renew/issued.pub &&",
+    "openssl x509 -in renew/device.pem -noout -issuer -serial -dates -fingerprint -sha256"
   ]
 }

@@ -6578,6 +6578,8 @@ export const canonicalCapabilities = [
             "OpenAPI operationId: issuePKISecret",
             "OpenAPI operationId: listOwnershipAttribution",
             "OpenAPI operationId: assignOwnership",
+            "OpenAPI operationId: getExpiryCoverage",
+            "OpenAPI operationId: changeExpiryCoverage",
             "OpenAPI operationId: attestOwner",
             "OpenAPI operationId: listOwnershipExceptions",
             "OpenAPI operationId: grantOwnershipException",

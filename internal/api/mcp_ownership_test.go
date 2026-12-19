@@ -11,6 +11,23 @@ import (
 	"trstctl.com/trstctl/internal/store"
 )
 
+func TestMCPInterimExpiryResult(t *testing.T) {
+	const owner = "a641859b-1db0-4283-9376-078dfbd52220"
+	const revision = "5fd6de91-924b-4213-8d28-0b6fe2e3d133"
+	for _, body := range []string{`{}`, `{"responder_id":"other@example.test","revision":""}`, `{"responder_id":"` + owner + `","revision":""}`} {
+		if _, err := mcpExpiryCoverage([]byte(body)); err == nil {
+			t.Fatal("accepted incomplete or unsafe coverage result")
+		}
+	}
+	for _, id := range []string{"", owner} {
+		row, err := mcpExpiryCoverage([]byte(`{"responder_id":"` + id + `","revision":"` + revision + `","email":"hidden@example.test"}`))
+		b, _ := json.Marshal(row)
+		if err != nil || row.Attributes["responder_id"] != id || row.Attributes["revision"] != revision || (row.Attributes["configured"] == "true") != (id != "") || strings.Contains(string(b), "@") {
+			t.Fatal("wrong or unsafe coverage result")
+		}
+	}
+}
+
 func TestOwnershipGapGuidanceNamesTheOperatorAction(t *testing.T) {
 	for _, term := range []string{"next_cursor", store.UnownedNoOwner, store.UnownedIncompleteOwner, store.UnownedUnattested, store.UnownedStale} {
 		if strings.Contains(unownedGuidance, term) {

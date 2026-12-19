@@ -89,7 +89,7 @@ export function ExpiryResponsePanel({ notification, onFollow }: Props) {
     <section aria-label={t("notifications.response.title")} className="grid gap-2 rounded-md border bg-muted/30 p-4 text-sm">
       <h3 className="font-semibold">{t("notifications.response.title")}</h3>
       <p aria-live="polite" className="wrap-anywhere">
-        {t(expiryResponseLabel(r))} {r.actor || r.responder || t("notifications.response.unavailable")}
+        {t(expiryResponseLabel(r, notification.owner_id))} {r.actor || r.responder || t("notifications.response.unavailable")}
       </p>
       <p className="text-muted-foreground">{t("notifications.response.deadline", { time: formatDateTime(r.due_at) })}</p>
       {r.accepted_at && r.state !== "accepted" ? (
