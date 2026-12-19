@@ -21,7 +21,27 @@ type SetupProps = {
 
 // Generate only a local example. No credentials, live file references or
 // connection strings are read from the provider, submitted or persisted.
-type DatabaseKind = "postgresql" | "mysql";
+type DatabaseKind = "postgresql" | "mysql" | "mongodb" | "redis";
+
+function connectionExample(kind: DatabaseKind) {
+  if (kind === "redis") {
+    return {
+      addr: "REPLACE_HOST:6379",
+      password_ref: "file:/REPLACE/redis-password",
+      redis_tls_ca_ref: "file:/REPLACE/root.crt",
+      redis_tls_server_name: "REPLACE_HOST",
+      redis_acl_roles: { reader: { key_prefixes: ["REPLACE_PREFIX:"], commands: ["get"] } },
+    };
+  }
+  const files = { postgresql: "postgres-dsn", mysql: "mysql-dsn", mongodb: "mongodb-uri" };
+  return {
+    admin_dsn_ref: "file:/REPLACE/" + files[kind],
+    tls_ca_ref: "file:/REPLACE/root.crt",
+    database: "REPLACE_DATABASE",
+    ...(kind === "mysql" ? { addr: "REPLACE_HOST:3306", account_host: "REPLACE-CLIENT-IP" } : {}),
+    ...(kind === "postgresql" ? { schema: "REPLACE_SCHEMA" } : {}),
+  };
+}
 
 function databaseExample(kind: DatabaseKind, tenantID: string, id: string, allowRotation: boolean, activate: boolean) {
   return JSON.stringify(
@@ -33,13 +53,10 @@ function databaseExample(kind: DatabaseKind, tenantID: string, id: string, allow
             tenant_id: tenantID,
             id,
             type: kind,
-            admin_dsn_ref: kind === "mysql" ? "file:/REPLACE/mysql-dsn" : "file:/REPLACE/postgres-dsn",
-            tls_ca_ref: "file:/REPLACE/root.crt",
-            database: "REPLACE_DATABASE",
-            ...(kind === "mysql" ? { addr: "REPLACE_HOST:3306", account_host: "REPLACE-CLIENT-IP" } : { schema: "REPLACE_SCHEMA" }),
+            ...connectionExample(kind),
             allowed_roles: ["reader"],
             max_ttl: "15m",
-            ...(allowRotation ? { allow_static_rotation: true } : {}),
+            ...(kind !== "redis" && allowRotation ? { allow_static_rotation: true } : {}),
           },
         ],
       },
@@ -84,32 +101,44 @@ function StoredRotation({ source }: { source: DynamicSecretProviderCatalog["conf
 function DatabaseExample({ kind, tenantID, id, activate = false }: { kind: DatabaseKind; tenantID: string; id: string; activate?: boolean }) {
   const { t } = useTranslation();
   const [allowRotation, setAllowRotation] = useState(false);
+  const label = {
+    postgresql: t("secrets.source.example"),
+    mysql: t("secrets.source.mysqlExample"),
+    mongodb: t("secrets.source.mongoExample"),
+    redis: t("secrets.source.redisExample"),
+  }[kind];
+  const example = databaseExample(kind, tenantID, id, allowRotation, activate);
   return (
     <>
-      {kind === "mysql" ? (
+      {kind === "mysql" && (
         <div className="space-y-2">
           <p>{t("secrets.source.mysql")}</p>
           <p>{t("secrets.source.mysqlAccess")}</p>
         </div>
-      ) : (
-        <p>{t("secrets.source.postgres")}</p>
       )}
-      <label className="flex items-center gap-2 font-medium">
-        <Checkbox aria-describedby="source-static-risk" checked={allowRotation} onChange={(e) => setAllowRotation(e.target.checked)} />
-        {t("secrets.source.rotation.include")}
-      </label>
-      <p id="source-static-risk" className="text-muted-foreground">
-        {t("secrets.source.rotation.includeHelp")}
-      </p>
-      <Field label={kind === "mysql" ? t("secrets.source.mysqlExample") : t("secrets.source.example")}>
+      {kind === "postgresql" && <p>{t("secrets.source.postgres")}</p>}
+      {kind === "mongodb" && <p>{t("secrets.source.mongo")}</p>}
+      {kind === "redis" && <p>{t("secrets.source.redis")}</p>}
+      {kind !== "redis" && (
+        <>
+          <label className="flex items-center gap-2 font-medium">
+            <Checkbox aria-describedby="source-static-risk" checked={allowRotation} onChange={(e) => setAllowRotation(e.target.checked)} />
+            {t("secrets.source.rotation.include")}
+          </label>
+          <p id="source-static-risk" className="text-muted-foreground">
+            {t("secrets.source.rotation.includeHelp")}
+          </p>
+        </>
+      )}
+      <Field label={label}>
         {(control) => (
           <Textarea
             {...control}
             readOnly
             spellCheck={false}
-            rows={(allowRotation ? 15 : 14) + (kind === "mysql" ? 1 : 0)}
+            rows={Math.min(22, example.split("\n").length)}
             className="font-mono text-caption"
-            value={databaseExample(kind, tenantID, id, allowRotation, activate)}
+            value={example}
           />
         )}
       </Field>
@@ -157,9 +186,18 @@ export function SourceActivation({ request }: { request: number }) {
           <p>{t("secrets.source.activationScope", { tenant: user.tenant_id })}</p>
           <Field label={t("secrets.source.kind")}>
             {(field) => (
-              <Select {...field} value={kind} onChange={(event) => setKind(event.target.value === "mysql" ? "mysql" : "postgresql")}>
+              <Select
+                {...field}
+                value={kind}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  if (value === "postgresql" || value === "mysql" || value === "mongodb" || value === "redis") setKind(value);
+                }}
+              >
                 <option value="postgresql">{t("secrets.source.pgName")}</option>
                 <option value="mysql">{t("secrets.source.mysqlName")}</option>
+                <option value="mongodb">{t("secrets.source.mongoName")}</option>
+                <option value="redis">{t("secrets.source.redisName")}</option>
               </Select>
             )}
           </Field>
@@ -176,15 +214,22 @@ export function SourceActivation({ request }: { request: number }) {
   );
 }
 
-// Only offer the MySQL example when the running provider advertises its
-// host restriction, trust reference and explicit rotation permission. Older
-// servers still have their own field list. Never guess a new required field.
+// Use the running server's contract. An older or extended provider may
+// require different settings, in which case keep the field list visible.
 function databaseKind(recipe: DynamicSecretProviderCatalog["supported_providers"][number] | undefined): DatabaseKind | undefined {
-  if (recipe?.type === "postgresql") return "postgresql";
-  if (recipe?.type !== "mysql") return;
-  const keys = ["admin_dsn_ref", "addr", "database", "account_host", "tls_ca_ref", "allow_static_rotation"];
+  if (!recipe) return;
+  const kind = recipe.type;
+  if (kind !== "postgresql" && kind !== "mysql" && kind !== "redis" && kind !== "mongodb") return;
+  const keys = Object.keys(connectionExample(kind));
+  if (kind !== "redis") keys.push("allow_static_rotation");
   const known = new Set([...keys, "tenant_id", "id", "allowed_roles", "max_ttl"]);
-  if (keys.every((key) => recipe.requirements.some((r) => r.key === key)) && recipe.requirements.every((r) => !r.required || known.has(r.key))) return "mysql";
+  // PostgreSQL can also advertise a single generic credential reference.
+  if (kind === "postgresql" && recipe.requirements.some((r) => r.key === "credential_ref" && r.kind === "credential_reference")) {
+    known.add("credential_ref");
+  }
+  if (recipe.requirements.some((r) => r.required && !known.has(r.key))) return;
+  if (kind === "postgresql") return kind;
+  if (keys.every((key) => recipe.requirements.some((r) => r.key === key && (!key.endsWith("_ref") || r.kind === "credential_reference")))) return kind;
 }
 
 export function DynamicSourceSetup({ catalog, refreshing, refresh, close, request, canSelect, select }: SetupProps) {
@@ -283,7 +328,7 @@ export function DynamicSourceSetup({ catalog, refreshing, refresh, close, reques
                 ))}
             </div>
             <p className="text-muted-foreground">{t("secrets.source.proof")}</p>
-            {current && current.type === kind && database && usable && !refreshing && <StoredRotation source={current} />}
+            {current && current.type === kind && database && database !== "redis" && usable && !refreshing && <StoredRotation source={current} />}
           </div>
         </>
       )}

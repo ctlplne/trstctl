@@ -928,6 +928,42 @@ an x86 CI runner, since the image is x86 only; Azure SQL is exercised through SQ
 Server's contained database users, the same T-SQL Azure SQL Database runs, with no
 Azure proof yet.
 
+For a MongoDB or Redis reader, open **Automatic secret sources**, choose
+**Add source**, pick the database type and enter a new source ID. The example
+uses your current tenant and a 15-minute renewal ceiling. A disabled store
+also includes the setting that enables the API. Merge the entry into the host
+configuration without replacing other sources. Replace every placeholder.
+Keep credentials on the host in files readable only by the service account
+(mode `0600`). For a private CA, use a separate PEM file and give the
+application its own copy of the public CA certificate.
+
+- **MongoDB** uses `admin_dsn_ref` for the administrative URI. Use
+  `tls=true` and the correct `authSource` for the administrator. Set
+  `database` to the application database. The provider needs permission to
+  create users, grant the built-in `read` role and drop users there. Supply
+  `tls_ca_ref` for a private CA. If the connection address differs from the
+  certificate name, set `tls_server_name` to the verified name. Leave stored
+  rotation off for temporary readers.
+- **Redis** uses `addr` for the TLS host and port, `redis_tls_server_name`
+  for the certificate identity and `redis_tls_ca_ref` for a private CA.
+  Reference the password of the Redis `default` user in `password_ref`.
+  This provider authenticates with a password only. It needs `ACL SETUSER`,
+  `ACL DELUSER`, `ACL SAVE` and a writable ACL file to persist grants and
+  removals. Use a literal key prefix such as `orders:`. A lease can run
+  `GET` on matching keys and `PING`. It cannot write, change database or
+  read another namespace. This example uses database 0 and offers temporary
+  access only.
+
+Run `trstctl --check-config` with the service's configuration and environment.
+Restart with the same storage and check the running source in **Add source**.
+If the field list differs from the example, check the running version before
+changing the configuration. Choose **Use this source**, select `reader` and
+review before creating a credential. A preview should leave the database
+unchanged. Test the issued login with a TLS client, read a known record and
+confirm another scope is denied. After expiry or revocation, wait for the
+provider receipt and check the existing connection and a fresh login. A lease
+deadline can pass before the worker finishes removing the account.
+
 For a MySQL reader, open **Automatic secret sources**, choose **Add source**,
 select **MySQL / MariaDB** and enter a new source ID. The local example
 includes the store setting when the store is off. Merge the example on the

@@ -196,8 +196,11 @@ func dynamicSecretSupportedProviders() []dynamicSecretSupportedProvider {
 			roleAccess,
 		)},
 		{Type: "mongodb", Label: "MongoDB", Purpose: "Creates and drops a scoped MongoDB database user.", Requirements: dynamicSecretProviderRequirements(
-			credential("admin_dsn_ref", "Admin URI reference", "Credential reference containing the least-privilege administrative MongoDB URI.", true),
-			value("database", "Database", "Database in which the generated user is created.", true),
+			credential("admin_dsn_ref", "Admin URI reference", "Reference a MongoDB URI with tls=true. Use a dedicated user with permission to create users, grant the requested role and drop users in this database.", true),
+			credential("tls_ca_ref", "Private database CA", "Optional 0600 file reference to the private CA certificate. Omit for system roots.", false),
+			value("tls_server_name", "Database certificate name", "Optional server name to verify when connecting by a different address.", false),
+			value("database", "Database", "Database where the account is created. The reader example grants the built-in read role here.", true),
+			value("allow_static_rotation", "Stored credential rotation", "Optional. Enable only for long-lived accounts. Check that clients can reload the new credential.", false),
 			roleAccess,
 		)},
 		{Type: "aws-sts", Label: "AWS STS", Purpose: "Assumes a bounded IAM role and returns an expiring AWS session that can't assume other roles unless allow_role_chaining is set. Early lease revocation remains pending until AWS session expiry, unless revoke_with_deny_policy denies the revoked session through an inline policy on its role.", Requirements: dynamicSecretAWSRequirements(
@@ -248,7 +251,7 @@ func dynamicSecretSupportedProviders() []dynamicSecretSupportedProvider {
 		)},
 		{Type: "redis", Label: "Redis", Purpose: "Creates and deletes a scoped Redis ACL user.", Requirements: dynamicSecretProviderRequirements(
 			value("addr", "Redis address", "Redis host and port.", true),
-			credential("password_ref", "Admin password reference", "Required 0600 file: or tenant secret:// reference for the Redis ACL administrator.", true),
+			credential("password_ref", "Admin password reference", "Reference the Redis default user's password with a 0600 file: or tenant secret:// reference. This account needs ACL SETUSER, ACL DELUSER and ACL SAVE.", true),
 			value("redis_acl_roles", "Redis role policies", "For every allowed role, set literal key_prefixes and explicit safe commands. Raw ACL rules, categories, and global key access are refused. Redis must have a writable ACL file so ACL SAVE makes issue and revoke durable.", true),
 			value("redis_tls_server_name", "Verified Redis TLS name", "Required server certificate DNS name or IP identity. TLS is used by default and the lease URI is rediss://.", true),
 			credential("redis_tls_ca_ref", "Redis TLS CA reference", "Optional 0600 file: or tenant secret:// reference to the private Redis CA. When absent, system roots are used.", false),

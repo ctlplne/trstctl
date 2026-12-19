@@ -1453,6 +1453,106 @@ describe("secrets surface", () => {
     expect(apiMock.issueDynamicLease).not.toHaveBeenCalled();
   });
 
+  it("offers scoped Redis and MongoDB readers before activation without copying a previous rotation choice", async () => {
+    const user = userEvent.setup();
+    const view = secretsRuntime(false);
+    view.items.push(secretsCapabilityItem("F65", ["listDynamicSecretProviders"], false));
+    renderSecretsWithRuntime(view, "/secrets/engines");
+    await user.click(await screen.findByRole("button", { name: "Add source" }));
+    const guide = within(await screen.findByRole("region", { name: "Enable the secret store before adding a source" }));
+    const kind = guide.getByRole("combobox", { name: "Source type" });
+    const id = guide.getByRole("textbox", { name: /Source ID/ });
+    const rotation = () => guide.queryByRole("checkbox", { name: "Include stored credential rotation" });
+    await user.type(id, "orders");
+    await user.click(guide.getByRole("checkbox", { name: "Include stored credential rotation" }));
+    const example = (name: string) => {
+      const input = guide.getByLabelText(name + " configuration example") as HTMLTextAreaElement;
+      expect(input.readOnly).toBe(true);
+      const template = JSON.parse(input.value);
+      expect(template.secrets).toEqual({ enable_api: true });
+      expect(template.secret_integrations.dynamic_providers).toHaveLength(1);
+      return template.secret_integrations.dynamic_providers[0];
+    };
+    const common = { tenant_id: "t1", id: "orders", allowed_roles: ["reader"], max_ttl: "15m" };
+    await user.selectOptions(kind, "redis");
+    expect(rotation()).toBeNull();
+    expect(example("Redis")).toEqual({
+      ...common,
+      type: "redis",
+      addr: "REPLACE_HOST:6379",
+      password_ref: "file:/REPLACE/redis-password",
+      redis_tls_ca_ref: "file:/REPLACE/root.crt",
+      redis_tls_server_name: "REPLACE_HOST",
+      redis_acl_roles: { reader: { key_prefixes: ["REPLACE_PREFIX:"], commands: ["get"] } },
+    });
+    expect(guide.getByText(/ACL SAVE/)).toBeVisible();
+    await user.selectOptions(kind, "mongodb");
+    expect(guide.queryByLabelText("Redis configuration example")).toBeNull();
+    expect(rotation()).not.toBeChecked();
+    expect(example("MongoDB")).toEqual({
+      ...common,
+      type: "mongodb",
+      database: "REPLACE_DATABASE",
+      admin_dsn_ref: "file:/REPLACE/mongodb-uri",
+      tls_ca_ref: "file:/REPLACE/root.crt",
+    });
+    expect(guide.getByText(/tls=true/)).toBeVisible();
+    await user.click(guide.getByRole("checkbox", { name: "Include stored credential rotation" }));
+    expect(example("MongoDB").allow_static_rotation).toBe(true);
+    await user.selectOptions(kind, "redis");
+    expect(example("Redis")).not.toHaveProperty("allow_static_rotation");
+    await user.type(id, "/bad");
+    expect(guide.queryByLabelText("Redis configuration example")).toBeNull();
+    expect(apiMock.dynamicSecretProviders).not.toHaveBeenCalled();
+    expect(apiMock.issueDynamicLease).not.toHaveBeenCalled();
+    expect(apiMock.previewDynamicLease).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["redis", "Redis", ["addr", "password_ref", "redis_acl_roles", "redis_tls_ca_ref", "redis_tls_server_name"]],
+    ["mongodb", "MongoDB", ["database", "admin_dsn_ref", "tls_ca_ref", "allow_static_rotation"]],
+  ] as const)("offers %s examples only for a matching catalog, before registration", async (type, label, keys) => {
+    const user = userEvent.setup();
+    const base = await apiMock.dynamicSecretProviders();
+    const requirements = keys.map((key) => ({
+      key,
+      label: key,
+      kind: key.endsWith("_ref") ? "credential_reference" : "value",
+      description: key,
+      required: !["tls_ca_ref", "redis_tls_ca_ref", "allow_static_rotation"].includes(key),
+    }));
+    const source = { ...base.configured_providers[0], id: "orders", type, allowed_roles: ["reader"], static_rotation_roles: [] };
+    const provider = { type, label, purpose: "Prepare a reader.", requirements };
+    apiMock.dynamicSecretProviders.mockResolvedValue({ ...base, configured_providers: [source], supported_providers: [provider] });
+    renderSecrets("/secrets/engines");
+    await user.click(await screen.findByRole("button", { name: "Add source" }));
+    const guide = within(await screen.findByRole("region", { name: "Set up a temporary credential source" }));
+    await user.selectOptions(guide.getByRole("combobox", { name: /Source type/ }), type);
+    const id = guide.getByRole("textbox", { name: /Source ID/ });
+    await user.type(id, "orders2");
+    const example = () => guide.queryByLabelText(label + " configuration example") as HTMLTextAreaElement | null;
+    const tpl = JSON.parse(example()?.value ?? "{}");
+    expect(tpl).not.toHaveProperty("secrets");
+    expect(tpl.secret_integrations.dynamic_providers[0]).toMatchObject({ type, id: "orders2", tenant_id: "t1" });
+    await user.clear(id);
+    await user.type(id, "orders");
+    expect(example()).toBeNull();
+    expect(guide.getByRole("button", { name: "Use this source" })).toBeEnabled();
+    if (type === "redis") expect(guide.queryByText(/stored credential rotation/i)).toBeNull();
+    await user.type(id, "3");
+    expect(example()).not.toBeNull();
+    const extra = { key: "required_option", label: "New required field", kind: "value", description: "Contact the administrator", required: true };
+    apiMock.dynamicSecretProviders.mockResolvedValue({
+      ...base,
+      configured_providers: [],
+      supported_providers: [{ ...provider, requirements: [...requirements, extra] }],
+    });
+    await user.click(guide.getByRole("button", { name: "Check running sources" }));
+    await waitFor(() => expect(example()).toBeNull());
+    expect(guide.getByText("New required field")).toBeVisible();
+    expect(apiMock.issueDynamicLease).not.toHaveBeenCalled();
+  });
+
   it("checks the running MySQL catalog before offering a template and does not replace a live source", async () => {
     const user = userEvent.setup();
     const base = await apiMock.dynamicSecretProviders();

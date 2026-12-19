@@ -11565,6 +11565,20 @@ export const messages = {
     description: "This template is local and cannot confirm a running source.",
   },
   "secrets.source.pgName": { defaultMessage: "PostgreSQL", description: "Local database example for initial setup." },
+  "secrets.source.mongoName": { defaultMessage: "MongoDB", description: "Database offered during store setup." },
+  "secrets.source.redisName": { defaultMessage: "Redis", description: "Cache offered during store setup." },
+  "secrets.source.mongoExample": { defaultMessage: "MongoDB configuration example", description: "Local template for a temporary reader." },
+  "secrets.source.redisExample": { defaultMessage: "Redis configuration example", description: "Local template for a temporary reader." },
+  "secrets.source.mongo": {
+    defaultMessage:
+      "Store the admin URI with tls=true in a 0600 file. The account must create users, grant read and drop users in the selected database. Use your private CA file or omit tls_ca_ref for system trust.",
+    description: "Database scope and trust for the MongoDB reader.",
+  },
+  "secrets.source.redis": {
+    defaultMessage:
+      "Use the TLS endpoint and certificate name. Store the default user’s password in a 0600 file. It needs ACL SETUSER, ACL DELUSER, ACL SAVE and a writable ACL file. Replace the prefix with a literal namespace. The reader can run GET there and PING on database 0.",
+    description: "Transport, ACL persistence and scope for the Redis reader.",
+  },
   "secrets.source.mysqlName": { defaultMessage: "MySQL / MariaDB", description: "Local database example for initial setup." },
   "secrets.source.mysqlExample": { defaultMessage: "MySQL configuration example", description: "Local example with file references only." },
   "secrets.source.mysql": {
