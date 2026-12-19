@@ -72,6 +72,7 @@ func TestMCPInventoryReadSerialProofScope(t *testing.T) {
 }
 
 func TestMCPInventoryReadProjections(t *testing.T) {
+	const owner = `{"id":"o-1","name":"Orders","kind":"team","email":"blocked-material","escalation_chain":["blocked-material"],"ownership_verified_by":"blocked-material","ownership_source_ref":"blocked-material","ownership_complete":true,"ownership_attested":true,"ownership_current":false,"ownership_attestation_due_at":"2026-11-01T15:00:00Z","expiry_readiness":{"status":"checked","primary_eligible":false,"backup_eligible":true},"expiry_response_access":{"primary":"blocked-material"}}`
 	const identity = `{"id":"id-1","kind":"secret","name":"staging","status":"active","owner_id":"o-1","attributes":{"private_key":"blocked-material"}}`
 	const leaf = `{"id":"cert-1","status":"revoked","subject":"CN=test","fingerprint":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","certificate_pem":"blocked-material"}`
 	const approval = `{"id":"approval-1","identity_id":"id-1","subject":"order.test","owner_id":"o-1","status":"approved","issuance_status":"issuance_failed","issuance_failure_code":"issuer_refusal","created_at":"2026-12-01T00:00:00Z","issuer":{"id":"issuer-1","source":"external"},"requester":"blocked-material","justification":"blocked-material","decision_reason":"blocked-material","vault_audit_reference":"blocked-material","csr_identifiers":{"common_name":"blocked-material"}}`
@@ -79,6 +80,8 @@ func TestMCPInventoryReadProjections(t *testing.T) {
 		tool, raw, ref string
 		attrs          map[string]string
 	}{
+		{"rest_list_owners", `{"items":[` + owner + `],"next_cursor":"another-page"}`, "owner:o-1", map[string]string{"kind": "team", "name": "Orders", "ownership_current": "false", "ownership_complete": "true", "ownership_attested": "true", "ownership_attestation_due_at": "2026-11-01T15:00:00Z"}},
+		{"rest_get_owner", owner, "owner:o-1", map[string]string{"name": "Orders", "expiry_readiness": "checked", "primary_eligible": "false", "backup_eligible": "true"}},
 		{"rest_get_certificate", leaf, "certificate:cert-1", map[string]string{"subject": "CN=test", "status": "revoked"}},
 		{"rest_get_certificate_by_fingerprint", leaf, "certificate:cert-1", map[string]string{"subject": "CN=test", "fingerprint": strings.Repeat("0123456789abcdef", 4)}},
 		{"rest_list_identities", `{"items":[` + identity + `],"next_cursor":"another-page"}`, "identity:id-1", map[string]string{"name": "staging", "kind": "secret"}},
@@ -113,8 +116,21 @@ func TestMCPInventoryReadProjections(t *testing.T) {
 	}
 }
 
+func TestMCPOwnerDirectoryPrivacy(t *testing.T) {
+	result, err := mcpInventoryResult("rest_get_owner", []byte(`{"id":"o-1","kind":"user","name":"user@example.test","email":"user@example.test","expiry_readiness":{"status":"disabled"}}`))
+	if err != nil || len(result.Findings) != 1 {
+		t.Fatal("missing owner record")
+	}
+	f := result.Findings[0]
+	if f.Attributes["expiry_readiness"] != "disabled" || f.Attributes["primary_eligible"] != "" || f.Attributes["backup_eligible"] != "" || f.Attributes["name"] != "" {
+		t.Fatal("reported untested contacts or exposed a contact address")
+	}
+}
+
 func TestMCPInventoryReadFailsClosed(t *testing.T) {
 	for _, tc := range []struct{ tool, body string }{
+		{"rest_get_owner", `{"id":"o-1"}`},
+		{"rest_list_owners", `{"items":[null]}`},
 		{"rest_list_identities", `{"unrecognized":[]}`},
 		{"rest_list_certificates", `{"items":null}`},
 		{"rest_get_identity", `{"items":[]}`},
@@ -137,6 +153,9 @@ func TestMCPInventoryReadLimitsAndFilters(t *testing.T) {
 		req  mcpCallRequest
 	}{
 		{"rest_list_identities", mcpCallRequest{Subject: "first", Query: map[string]string{"filter": "second"}}},
+		{"rest_list_owners", mcpCallRequest{Query: map[string]string{"q": "orders"}}},
+		{"rest_list_owners", mcpCallRequest{Subject: "orders"}},
+		{"rest_get_owner", mcpCallRequest{Subject: "one", PathParams: map[string]string{"id": "two"}}},
 		{"rest_get_certificate", mcpCallRequest{Query: map[string]string{"include_public_chain": "true"}}},
 		{"rest_get_certificate_by_fingerprint", mcpCallRequest{Subject: "not a query"}},
 		{"rest_get_identity", mcpCallRequest{Subject: "one", PathParams: map[string]string{"id": "two"}}},

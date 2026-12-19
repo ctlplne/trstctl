@@ -440,6 +440,55 @@ describe("assistant console workflow", () => {
     expect(screen.queryByLabelText("Subject")).not.toBeInTheDocument();
   });
 
+  it("pages through owner records and asks for one exact ID without revealing addresses or unsupported filters", async () => {
+    apiMock.mcpTools.mockResolvedValue({ read_only: true, tools: ["rest_list_owners", "rest_get_owner"] });
+    const record = (name: string) => ({
+      kind: "owner",
+      finding_id: "owner:" + name,
+      summary: "Owner record " + name,
+      attributes: { name, kind: "team", ownership_current: "false", email: "never-render-this@example.test" },
+    });
+    apiMock.callMCPTool
+      .mockResolvedValueOnce({
+        tool: "rest_list_owners",
+        text: "1 record on this page",
+        next_cursor: "page-two",
+        findings: [record("Orders")],
+      })
+      .mockResolvedValueOnce({
+        tool: "rest_list_owners",
+        text: "1 record on this page",
+        findings: [record("Receipts")],
+      })
+      .mockResolvedValueOnce({
+        tool: "rest_get_owner",
+        text: "One owner",
+        findings: [record("Billing")],
+      });
+    const user = userEvent.setup();
+    renderAssistant();
+    await openProductHelp(user);
+    await user.click(screen.getByRole("button", { name: "Use read-only tools" }));
+    const invoke = await screen.findByRole("button", { name: "Invoke" });
+    expect(screen.queryByLabelText("Subject")).not.toBeInTheDocument();
+    await user.click(invoke);
+    expect(await screen.findByText("Orders")).toBeInTheDocument();
+    expect(screen.getByText("Owner type")).toBeInTheDocument();
+    expect(screen.getByText("Ownership review current")).toBeInTheDocument();
+    expect(screen.queryByText(/never-render-this/)).not.toBeInTheDocument();
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith("rest_list_owners", { query: { limit: "20" } });
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    expect(await screen.findByText("Receipts")).toBeInTheDocument();
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith("rest_list_owners", { query: { limit: "20", cursor: "page-two" } });
+    await user.selectOptions(screen.getByLabelText("Tool"), "rest_get_owner");
+    expect(screen.queryByText("Receipts")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Invoke" })).toBeDisabled();
+    await user.type(screen.getByLabelText("Owner ID"), "o-1");
+    await user.click(screen.getByRole("button", { name: "Invoke" }));
+    expect(await screen.findByText("Billing")).toBeInTheDocument();
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith("rest_get_owner", { path_params: { id: "o-1" } });
+  });
+
   it("renders cited certificate fields and pages with the original search, excluding unexpected attributes", async () => {
     apiMock.mcpTools.mockResolvedValue({
       read_only: true,

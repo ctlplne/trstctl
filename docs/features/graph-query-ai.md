@@ -273,9 +273,19 @@ With `ai.enable_api` enabled, use `GET /api/v1/mcp/tools` to see the current
 account's tools and `POST /api/v1/mcp/tools/{tool}` to call one. The CLI exposes
 the same list over MCP. By default the tools only read data.
 
-For example, an account with only `owners:read` can list owners. It can do so
-without access to the credential graph. `query_credentials` reads the identity
-inventory and requires `identities:read`; it accepts `query.q` or `subject` as a
+An account with only `owners:read` can use `rest_list_owners` with
+`query.limit` and `query.cursor`. Pass the returned `next_cursor` to read the
+next page. The directory rejects name filters. To look up the owner of a
+certificate, pass its `owner_id` as `path_params.id` to `rest_get_owner`.
+Check `ownership_current` to see whether the ownership review is still valid.
+Both tools omit email addresses, escalation contacts and reviewer identities.
+Names containing `@` are omitted. A single owner lookup also reports expiry
+readiness if you have `owners:write` and `notifications:read`. Eligibility
+appears only when the contact check ran. Eligibility alone cannot confirm
+message delivery.
+
+`query_credentials` reads the identity inventory and requires
+`identities:read`. It accepts `query.q` or `subject` as a
 name search, plus `query.kind`, `query.limit` and `query.cursor`. Its findings
 contain identity metadata and never identity attributes or secret values.
 `rest_list_certificates` requires `certs:read` and accepts `query.q`,

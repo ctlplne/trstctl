@@ -95,6 +95,80 @@ func TestServedMCPReadRecordsMatchRESTAccess(t *testing.T) {
 	}
 }
 
+func TestServedMCPOwnerDirectory(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{}, withAIEnabled(), func(d *Deps) { d.AIRateMax = 40 })
+	reader := seedScopedToken(t, h.store, h.tenant, "owners:read")
+	otherRole := seedScopedToken(t, h.store, h.tenant, "identities:read")
+	const other = "22222222-2222-4222-8222-222222222225"
+	registerServedTenantID(t, h, other, "neighbor")
+	neighbor := seedScopedToken(t, h.store, other, "owners:read")
+	teams := map[string]string{}
+	for _, name := range []string{"Orders", "Billing", "Receipts"} {
+		o, err := h.srv.orch.CreateOwner(t.Context(), h.tenant, "team", name, name+"@example.test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		teams["owner:"+o.ID] = name
+	}
+	const list = "/api/v1/mcp/tools/rest_list_owners"
+	const detail = "/api/v1/mcp/tools/rest_get_owner"
+	var cursor string
+	seen := map[string]bool{}
+	for page := 0; page < 2; page++ {
+		query := map[string]string{"limit": "2"}
+		if cursor != "" {
+			query["cursor"] = cursor
+		}
+		code, raw := aiReq(t, h, http.MethodPost, list, reader, map[string]any{"query": query})
+		var result struct {
+			mcpToolResult
+			Next      string `json:"next_cursor"`
+			Truncated bool   `json:"truncated"`
+		}
+		if code != 200 || json.Unmarshal(raw, &result) != nil || len(mcpSchemaProblems(t, mcpserver.ResultSchema(), raw)) != 0 || len(result.Findings) != 2-page || result.Sufficient == nil || *result.Sufficient != (page == 1) || result.Truncated != (page == 0) || (result.Next != "") != (page == 0) || bytes.Contains(raw, []byte("@example.test")) {
+			t.Fatalf("invalid or unsafe owner page %d HTTP %d", page, code)
+		}
+		cursor = result.Next
+		for _, f := range result.Findings {
+			name, ok := teams[f.FindingID]
+			if !ok || seen[f.FindingID] || f.Attributes["name"] != name || f.Kind != "owner" {
+				t.Fatal("unexpected, duplicate or missing owner")
+			}
+			seen[f.FindingID] = true
+			args := map[string]any{"path_params": map[string]string{"id": strings.TrimPrefix(f.FindingID, "owner:")}}
+			code, row := aiReq(t, h, http.MethodPost, detail, reader, args)
+			var owner mcpToolResult
+			if code != 200 || json.Unmarshal(row, &owner) != nil || len(owner.Findings) != 1 || owner.Findings[0].FindingID != f.FindingID || owner.Findings[0].Attributes["name"] != name || bytes.Contains(row, []byte("@example.test")) || bytes.Contains(row, []byte("primary_eligible")) {
+				t.Fatalf("invalid owner-only detail HTTP %d", code)
+			}
+			for _, access := range []struct {
+				token  string
+				status int
+			}{{otherRole, 403}, {neighbor, 404}} {
+				code, row = aiReq(t, h, http.MethodPost, detail, access.token, args)
+				if code != access.status || bytes.Contains(row, []byte(name)) {
+					t.Fatalf("wrong role or tenant HTTP %d", code)
+				}
+			}
+		}
+	}
+	if code, _ := aiReq(t, h, http.MethodPost, list, reader, map[string]any{"query": map[string]string{"q": "Orders"}}); code != 400 {
+		t.Fatalf("ignored unrecognized filter HTTP %d", code)
+	}
+	if !h.hasEvent(t, "mcp.tool.rest") {
+		t.Fatal("missing read audit")
+	}
+	if err := h.log.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for ref, name := range teams {
+		code, row := aiReq(t, h, http.MethodPost, detail, reader, map[string]any{"path_params": map[string]string{"id": strings.TrimPrefix(ref, "owner:")}})
+		if code != 503 || bytes.Contains(row, []byte(name)) || bytes.Contains(row, []byte(ref)) {
+			t.Fatalf("detail leaked without audit HTTP %d", code)
+		}
+	}
+}
+
 // This public fixture has a long hexadecimal serial. Free-form inventory text
 // with the same appearance must still be redacted when the signed bytes do not match.
 func TestServedMCPVerifiedCertificateSerial(t *testing.T) {

@@ -22137,6 +22137,38 @@ export const messages = {
     defaultMessage: "Identity type",
     description: "Read-only inventory tool in Product help.",
   },
+  "assistant.records.ownerKind": {
+    defaultMessage: "Owner type",
+    description: "Owner directory evidence in Product help.",
+  },
+  "assistant.records.ownershipComplete": {
+    defaultMessage: "Required ownership details present",
+    description: "Owner directory evidence in Product help.",
+  },
+  "assistant.records.ownershipAttested": {
+    defaultMessage: "Ownership reviewed",
+    description: "Owner directory evidence in Product help.",
+  },
+  "assistant.records.ownershipCurrent": {
+    defaultMessage: "Ownership review current",
+    description: "Owner directory evidence in Product help.",
+  },
+  "assistant.records.ownershipDue": {
+    defaultMessage: "Next review due",
+    description: "Owner directory evidence in Product help.",
+  },
+  "assistant.records.expiryReadiness": {
+    defaultMessage: "Expiry alert readiness",
+    description: "Owner directory evidence in Product help.",
+  },
+  "assistant.records.primaryEligible": {
+    defaultMessage: "Primary contact eligible",
+    description: "Owner directory evidence in Product help.",
+  },
+  "assistant.records.backupEligible": {
+    defaultMessage: "Backup contact eligible",
+    description: "Owner directory evidence in Product help.",
+  },
   "assistant.records.owner": {
     defaultMessage: "Owner ID",
     description: "Read-only inventory tool in Product help.",

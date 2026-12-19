@@ -66,6 +66,16 @@ type mcpInventoryView struct {
 }
 
 var mcpInventoryViews = map[string]mcpInventoryView{
+	"rest_list_owners": {
+		page: true, keys: []string{"limit", "cursor"},
+		usage:   "Page through owner records with query.limit and query.cursor. No name filter or contact details.",
+		project: mcpOwnerFinding,
+	},
+	"rest_get_owner": {
+		byID:    true,
+		usage:   "Use path_params.id for one owner and its attestation status. Expiry readiness depends on your permissions.",
+		project: mcpOwnerFinding,
+	},
 	"rest_list_certificates": {
 		page: true, keys: []string{"q", "filter", "limit", "cursor", "order", "expiring_before", "expiring_from"},
 		usage:   "Search with query.q, query.limit and query.cursor. Returns certificate metadata.",
@@ -231,6 +241,37 @@ func mcpInventoryRecord(kind, id, source, summary string, at time.Time, attrs ma
 		FindingID: ref, Kind: kind, Summary: summary, EvidenceIDs: []string{ref},
 		Source: source, ObservedAt: mcpserver.At(at), Confidence: mcpserver.ConfidenceRecorded, Attributes: attrs,
 	}
+}
+
+// Project the same ownership checks as the served directory. Expiry readiness
+// only exists on a detail read with the additional route permissions. Never
+// forward contact addresses, escalation chains, actors or source references.
+func mcpOwnerFinding(raw json.RawMessage) (mcpserver.Finding, error) {
+	var o ownerResponse
+	if err := json.Unmarshal(raw, &o); err != nil || o.ID == "" || o.Kind == "" {
+		return mcpserver.Finding{}, fmt.Errorf("invalid owner inventory row")
+	}
+	attrs := map[string]string{
+		"kind":               o.Kind,
+		"ownership_complete": strconv.FormatBool(o.OwnershipComplete),
+		"ownership_attested": strconv.FormatBool(o.OwnershipAttested),
+		"ownership_current":  strconv.FormatBool(o.OwnershipCurrent),
+	}
+	// Some directories put an address in the display name as well.
+	if !strings.Contains(o.Name, "@") {
+		attrs["name"] = o.Name
+	}
+	if o.OwnershipAttestationDueAt != nil {
+		attrs["ownership_attestation_due_at"] = o.OwnershipAttestationDueAt.UTC().Format(time.RFC3339)
+	}
+	if ready := o.ExpiryReadiness; ready != nil {
+		attrs["expiry_readiness"] = ready.Status
+		if ready.Status == "checked" {
+			attrs["primary_eligible"] = strconv.FormatBool(ready.PrimaryEligible)
+			attrs["backup_eligible"] = strconv.FormatBool(ready.BackupEligible)
+		}
+	}
+	return mcpInventoryRecord("owner", o.ID, "owners", "Owner record "+o.ID, o.CreatedAt, attrs), nil
 }
 
 func mcpCertificateFinding(raw json.RawMessage) (mcpserver.Finding, error) {

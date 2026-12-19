@@ -9,7 +9,7 @@ import { Select } from "@/components/ui/select";
 import { useTranslation } from "@/i18n/I18nProvider";
 import type { MCPFinding, MCPToolCall, MCPToolList, MCPToolResult } from "@/lib/api-types.gen";
 
-type Mode = "certificates" | "identities" | "certificate" | "identity" | "fingerprint" | "requests" | "request" | "result" | "subject";
+type Mode = "owners" | "owner" | "certificates" | "identities" | "certificate" | "identity" | "fingerprint" | "requests" | "request" | "result" | "subject";
 const modes = new Map<string, Mode>([
   ["rest_list_certificates", "certificates"],
   ["rest_get_certificate", "certificate"],
@@ -17,6 +17,8 @@ const modes = new Map<string, Mode>([
   ["query_credentials", "identities"],
   ["rest_list_identities", "identities"],
   ["rest_get_identity", "identity"],
+  ["rest_list_owners", "owners"],
+  ["rest_get_owner", "owner"],
   ["rest_list_issuance_requests", "requests"],
   ["rest_get_issuance_request", "request"],
   ["rest_get_identity_issuance_result", "result"],
@@ -48,6 +50,13 @@ const labels = {
   issuer_source: "issuerSource",
   profile: "profile",
   owner_id: "owner",
+  ownership_complete: "ownershipComplete",
+  ownership_attested: "ownershipAttested",
+  ownership_current: "ownershipCurrent",
+  ownership_attestation_due_at: "ownershipDue",
+  expiry_readiness: "expiryReadiness",
+  primary_eligible: "primaryEligible",
+  backup_eligible: "backupEligible",
   identity_id: "identity",
   certificate_id: "certificateId",
   key_algorithm: "algorithm",
@@ -73,7 +82,8 @@ function Evidence({ finding }: { finding: MCPFinding }) {
         {Object.entries(labels).map(([key, label]) => {
           const value = attrs[key];
           if (typeof value !== "string" || !value) return null;
-          const display = key === "status" && finding.kind === "issuance_request" ? "decision" : label;
+          const display =
+            key === "kind" && finding.kind === "owner" ? "ownerKind" : key === "status" && finding.kind === "issuance_request" ? "decision" : label;
           return (
             <div key={key} className={key === "fingerprint" ? "col-span-full min-w-0" : "min-w-0"}>
               <dt className="text-caption text-muted-foreground">{t(`assistant.records.${display}`)}</dt>
@@ -91,6 +101,8 @@ function Evidence({ finding }: { finding: MCPFinding }) {
 function readArguments(mode: Mode, subject: string, filter: string, requestKey: string, cursor: string): MCPToolCall {
   const value = subject.trim();
   switch (mode) {
+    case "owners":
+      return { query: { limit: "20", ...(cursor ? { cursor } : {}) } };
     case "certificates":
     case "identities":
       return { query: { limit: "20", ...(value ? { q: value } : {}), ...(filter ? { kind: filter } : {}), ...(cursor ? { cursor } : {}) } };
@@ -100,6 +112,7 @@ function readArguments(mode: Mode, subject: string, filter: string, requestKey: 
       return { query: { sha256: value.replace(/[:\s]/g, "").toLowerCase() } };
     case "result":
       return { path_params: { id: value }, query: { request_key: requestKey.trim() } };
+    case "owner":
     case "identity":
     case "certificate":
     case "request":
@@ -159,7 +172,7 @@ function ToolRead({ tool, runnable, recheck }: { tool: string; runnable: boolean
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const busy = useRef(false);
-  const paged = mode === "certificates" || mode === "identities";
+  const paged = mode === "owners" || mode === "certificates" || mode === "identities";
   const required = !(paged || mode === "subject" || mode === "requests");
   const valid =
     (!required || !!subject.trim()) &&
@@ -170,6 +183,7 @@ function ToolRead({ tool, runnable, recheck }: { tool: string; runnable: boolean
     identities: "searchIdentities",
     certificate: "certificateId",
     identity: "identity",
+    owner: "owner",
     result: "identity",
     request: "requestId",
     fingerprint: "fingerprint",
@@ -222,7 +236,7 @@ function ToolRead({ tool, runnable, recheck }: { tool: string; runnable: boolean
         className="space-y-3"
       >
         <div className="grid min-w-0 items-start gap-3 sm:grid-cols-2">
-          {mode !== "requests" && (
+          {mode !== "requests" && mode !== "owners" && (
             <Field
               label={t(`assistant.records.${inputLabels[mode]}`)}
               className="min-w-0"
