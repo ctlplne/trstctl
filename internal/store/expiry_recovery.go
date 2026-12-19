@@ -128,7 +128,7 @@ func (s *Store) ExpiryRecoverySnapshot(ctx context.Context, tenant string, id in
 		err := tx.QueryRow(ctx, `SELECT d.certificate_id::text FROM notification_responses d JOIN outbox o
    ON o.tenant_id=d.tenant_id AND o.idempotency_key=d.notice_key
    WHERE d.tenant_id=$1 AND o.id=$2 AND d.state='accepted' AND d.actor_ref=o.expiry_responder_ref
-    AND o.destination='notification.expiry_owner' AND ($3='' OR d.actor_ref=$3)`, tenant, id, actor).Scan(&original)
+    AND o.destination='notification.expiry_owner' AND ($3='' OR (d.actor_ref=$3 AND NOT `+expiryTransferredSQL+`))`, tenant, id, actor).Scan(&original)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}

@@ -610,6 +610,16 @@ responder only if the assignment and recipient still match at dispatch.
 A delayed retry cannot direct the email to a different person. A reopened
 warning requires a fresh check and another explicit resolution.
 
+If the original certificate changes owners during a reopened incident,
+choose **View follow-up** on the previous request. The previous responder
+loses access to the renewal check immediately. After the next expiry scan,
+the current attested owner or an eligible backup receives a separate request.
+If the link is missing, check the assignment, attestation, mailbox and
+permissions. The new responder must accept and obtain fresh readings from
+every reviewed server before resolving the warning. The earlier acceptance
+stays in history. This follows an open incident across renewals. An ordinary
+warning for a superseded certificate does not start another response timer.
+
 If a later decision makes a queued reopening obsolete, trstctl stops the
 old team and personal reminders before contacting the next receiver.
 Look in **Notifications → History** for **Expiry reminder no longer current**.

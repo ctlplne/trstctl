@@ -78,7 +78,7 @@ func (e *ExpiryOwners) Notice(ctx context.Context, group Alert, now time.Time) (
 	}
 	var next *ExpiryTarget
 	err := e.store.WithTenant(ctx, group.TenantID, func(tx pgx.Tx) error {
-		plan, err := e.PlanTx(ctx, tx, group, now, false)
+		plan, err := e.planTx(ctx, tx, group, now, false, false)
 		next = plan.Next
 		return err
 	})
@@ -117,13 +117,16 @@ func firstExpiryNotice(group Alert, next *ExpiryTarget) *Alert {
 	return &a
 }
 
+func (e *ExpiryOwners) responseWindow() time.Duration {
+	if e.window <= 0 {
+		return 24 * time.Hour
+	}
+	return e.window
+}
+
 // Keep time for a backup before expiry, even for short-lived credentials.
 func (e *ExpiryOwners) deadline(now, notAfter time.Time) time.Time {
-	window := e.window
-	if window <= 0 {
-		window = 24 * time.Hour
-	}
-	return now.Add(min(window, notAfter.Sub(now)/2)).UTC().Truncate(time.Microsecond)
+	return now.Add(min(e.responseWindow(), notAfter.Sub(now)/2)).UTC().Truncate(time.Microsecond)
 }
 
 func ExpiryInstructions(position int, forwarded bool, due time.Time) string {
@@ -148,7 +151,11 @@ type ExpiryPlan struct {
 // PlanTx resolves the certificate and owner once under the assignment lock.
 // The inbox can detect a transfer before this transaction. Check again
 // here in case the transfer committed while the timer waited for the lock.
-func (e *ExpiryOwners) PlanTx(ctx context.Context, tx pgx.Tx, a Alert, now time.Time, transferred bool) (ExpiryPlan, error) {
+func (e *ExpiryOwners) PlanTx(ctx context.Context, tx pgx.Tx, a Alert, now time.Time, row store.NotificationOutboxRecord) (ExpiryPlan, error) {
+	return e.planTx(ctx, tx, a, now, row.ExpiryTransferred, row.RecoveryResponse())
+}
+
+func (e *ExpiryOwners) planTx(ctx context.Context, tx pgx.Tx, a Alert, now time.Time, transferred, recovery bool) (ExpiryPlan, error) {
 	var plan ExpiryPlan
 	if e == nil || a.OwnerID == "" || a.CertificateID == "" {
 		return plan, nil
@@ -168,6 +175,15 @@ func (e *ExpiryOwners) PlanTx(ctx context.Context, tx pgx.Tx, a Alert, now time.
 			a.OwnerID, a.Recipient, a.Response = owner.ID, nil, nil
 			plan.ReplacementOwner = owner.ID
 		}
+	}
+	if recovery && cert.Status == "superseded" {
+		// A reopened incident concerns current service recovery. Its
+		// original certificate can already have passed its expiry date.
+		plan.Current, plan.Next, plan.Valid, err = e.matchContactsTx(ctx, tx, a, now, cert, owner, binding)
+		if plan.Next != nil && !a.NotAfter.After(now) {
+			plan.Next.Request.DueAt = now.Add(e.responseWindow()).UTC().Truncate(time.Microsecond)
+		}
+		return plan, err
 	}
 	plan.Current, plan.Next, plan.Valid, err = e.selectTargets(ctx, tx, a, now, cert, owner, binding)
 	return plan, err
@@ -341,12 +357,25 @@ func (expiryContactChanged) Error() string {
 func (expiryContactChanged) SafeDeliveryClass() string { return "notification_expiry_contact_changed" }
 
 // Re-resolve on every attempt. A retry must never redirect an old message.
-func (e *ExpiryOwners) resolve(ctx context.Context, a *Alert, now time.Time) error {
+func (e *ExpiryOwners) resolve(ctx context.Context, a *Alert, message DeliveryMessage, now time.Time) error {
 	if e == nil || a.Kind != KindCertificateExpiry || a.Recipient == nil || a.Recipient.Email != "" {
 		return expiryContactChanged{}
 	}
 	return e.store.WithTenant(ctx, a.TenantID, func(tx pgx.Tx) error {
-		plan, err := e.PlanTx(ctx, tx, *a, now, false)
+		recovery := strings.HasPrefix(message.IdempotencyKey, store.ExpiryRecoveryRequestPrefix)
+		if recovery {
+			if a.Response == nil {
+				return expiryContactChanged{}
+			}
+			valid, err := e.store.RecoveryDeliveryTx(ctx, tx, a.TenantID, message.IdempotencyKey, a.CertificateID, a.Response.ResponderRef, message.Payload)
+			if err != nil {
+				return err
+			}
+			if !valid {
+				return expiryContactChanged{}
+			}
+		}
+		plan, err := e.planTx(ctx, tx, *a, now, false, recovery)
 		if err != nil {
 			return err
 		}

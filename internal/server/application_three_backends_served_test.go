@@ -49,7 +49,12 @@ const (
 	ordersApplication ordersScenario = iota
 	ordersExpiry
 	ordersRenewals
+	ordersTransfer
 )
+
+func TestServedExpiryRecoveryReassignment(t *testing.T) {
+	testServedApplicationThreeLiveBackends(t, ordersTransfer)
+}
 
 func TestServedExpiryRecoveryLaterRenewals(t *testing.T) {
 	testServedApplicationThreeLiveBackends(t, ordersRenewals)
@@ -511,7 +516,7 @@ func testServedApplicationThreeLiveBackends(t *testing.T, scenario ordersScenari
 	t.Log("one request, one relay job, and all three listeners now verified before any scheduled sweep")
 
 	check(next.Fingerprint, 3, "verified")
-	if scenario == ordersRenewals {
+	if scenario == ordersRenewals || scenario == ordersTransfer {
 		// The first replacement has already resolved the original warning.
 		// A second and third renewal must leave that warning actionable.
 		for round := 2; round <= 3; round++ {
@@ -556,6 +561,11 @@ func testServedApplicationThreeLiveBackends(t *testing.T, scenario ordersScenari
 				checkServedRenewalPath(t, f, old, previous, next, id, round, app.Verification.ReviewID)
 			}
 			review()
+			var afterTransfer func()
+			if scenario == ordersTransfer {
+				f.cert = old
+				afterTransfer = transferReopenedExpiry(t, f, id, next)
+			}
 			backends[2].serve(live)
 			refreshThree()
 			for i, lb := range backends {
@@ -563,6 +573,10 @@ func testServedApplicationThreeLiveBackends(t *testing.T, scenario ordersScenari
 				if err != nil || !result.Transcript.Reached || result.Transcript.ObservedFingerprint != next.Fingerprint {
 					t.Fatalf("cycle %d listener %d does not serve the replacement", round, i)
 				}
+			}
+			if afterTransfer != nil {
+				afterTransfer()
+				return
 			}
 			review()
 		}
@@ -990,6 +1004,142 @@ func testServedApplicationThreeLiveBackends(t *testing.T, scenario ordersScenari
 	}
 	if personal {
 		verifyRecoveryHistory(t, h, old, mailbox)
+	}
+}
+
+// Reassignment must start a fresh decision even when the original warning
+// follows a superseded leaf through a second renewal. The previous responder
+// must never inherit access to the replacement decision.
+func transferReopenedExpiry(t *testing.T, f responseFixture, id string, next store.Certificate) func() {
+	t.Helper()
+	h := f.h
+	first := f.notice(t, "expiry-person:"+f.cert.ID)
+	if first.ExpiryRecovery == nil || first.ExpiryRecovery.State != "reopened" || first.Decision != "accepted" {
+		t.Fatal("no reopened acceptance")
+	}
+	replacement := f.transferOwner(t)
+	permissions := []string{"notifications:read", "notifications:write", "certs:read", "identities:read", "connectors:read"}
+	alex := seedScopedTokenSubject(t, h.store, h.tenant, "alex", permissions...)
+	robin := seedScopedTokenSubject(t, h.store, h.tenant, "robin", permissions...)
+	prior := len(f.relay.envelopes)
+	code, _ := secretsReqKey(t, h, http.MethodPost, "/api/v1/ownership/assignments", f.admin, "orders-reassignment", map[string]any{"owner_id": replacement, "inventory_ids": []string{"certificate/" + f.cert.ID}, "reason": "Switch the on-call owner during a renewal."})
+	if code != 200 {
+		t.Fatalf("ownership assignment HTTP %d", code)
+	}
+	path := func(row store.NotificationOutboxRecord) string {
+		return fmt.Sprintf("/api/v1/notifications/%d", shownOutboxID(h.tenant, row.ID))
+	}
+	read := func(row store.NotificationOutboxRecord, token string, want int) string {
+		t.Helper()
+		code, raw := secretsReq(t, h, http.MethodGet, path(row)+"?include_renewal_path=true", token, nil)
+		if code != want {
+			t.Fatalf("renewal path HTTP %d want %d", code, want)
+		}
+		if want != 200 {
+			return ""
+		}
+		var v struct {
+			Response struct {
+				Path struct {
+					Review    string `json:"review_id"`
+					Successor string `json:"successor_id"`
+					Renewals  int    `json:"renewals"`
+				} `json:"renewal_path"`
+			} `json:"response"`
+		}
+		if json.Unmarshal(raw, &v) != nil || v.Response.Path.Review == "" || v.Response.Path.Successor != next.ID || v.Response.Path.Renewals != 2 {
+			t.Fatal("incoming responder lost the chain")
+		}
+		return v.Response.Path.Review
+	}
+	read(first, alex, 403)
+	read(first, robin, 403)
+	if _, visible, err := h.store.ExpiryRecoverySnapshot(t.Context(), h.tenant, first.ID, first.ResponderRef); err != nil || visible {
+		t.Fatal("prior responder retained access in a fresh snapshot")
+	}
+	f.respond(t, first, "alex", "handoff", "reassigned-prior", 403)
+	f.advance(t, time.Now().UTC())
+	f.advance(t, time.Now().UTC())
+	retired := f.notice(t, first.IdempotencyKey)
+	if retired.NextNoticeID == nil || retired.Decision != "changed" || !retired.ExpiryTransferred || retired.ExpiryAcceptedAt == nil || first.ExpiryAcceptedAt == nil || !retired.ExpiryAcceptedAt.Equal(*first.ExpiryAcceptedAt) {
+		t.Fatal("reopened incident did not transfer with its original acceptance")
+	}
+	fresh, err := h.store.GetNotificationOutbox(t.Context(), h.tenant, *retired.NextNoticeID)
+	if err != nil || fresh.Status != "sent" || fresh.ResponderRef == first.ResponderRef || fresh.ExpiryDue == nil || len(f.relay.envelopes) != prior+1 {
+		t.Fatalf("expected one new delivery, got %d status %q", len(f.relay.envelopes)-prior, fresh.Status)
+	}
+	for i := 0; i < prior; i++ {
+		<-f.relay.envelopes
+	}
+	c := <-f.relay.envelopes
+	msg, err := mail.ReadMessage(strings.NewReader(c.message))
+	if err != nil {
+		t.Fatal(err)
+	}
+	to, err := msg.Header.AddressList("To")
+	if err != nil || len(to) != 1 || to[0].Address != responseBackup || len(c.recipients) != 1 || c.recipients[0] != "<"+responseBackup+">" {
+		t.Fatal("wrong on-call recipient")
+	}
+	text, err := io.ReadAll(quotedprintable.NewReader(msg.Body))
+	if err != nil || !strings.Contains(string(text), f.cert.Serial) || !strings.Contains(string(text), "reopened") || strings.Contains(string(fresh.Payload), "@") {
+		t.Fatal("missing reopening context or unsafe contact")
+	}
+	denyReplay := func(key string, payload []byte) {
+		t.Helper()
+		err := h.srv.notifications.DispatchMessage(t.Context(), notify.DeliveryMessage{TenantID: h.tenant, Destination: fresh.Destination, IdempotencyKey: key, Payload: payload, OutboxID: fresh.ID})
+		if err == nil || len(f.relay.envelopes) != 0 {
+			t.Fatal("unbound or obsolete recovery request could send mail")
+		}
+	}
+	denyReplay(fresh.IdempotencyKey+"-wrong", fresh.Payload)
+	denyReplay(fresh.IdempotencyKey, append([]byte(" "), fresh.Payload...))
+	f.respond(t, fresh, "alex", "accept", "reassigned-wrong", 403)
+	read(fresh, robin, 403)
+	f.respond(t, fresh, "robin", "accept", "reassigned-accept", 200)
+	denyReplay(fresh.IdempotencyKey, fresh.Payload)
+	read(fresh, alex, 403)
+	review := read(fresh, robin, 200)
+	resolve := func(token, key string, want int) {
+		t.Helper()
+		code, _ := secretsReqKey(t, h, http.MethodPost, path(fresh)+"/resolve", token, key, map[string]any{"identity_id": id, "successor_id": next.ID, "review_id": review, "expected_fingerprint": next.Fingerprint})
+		if code != want {
+			t.Fatalf("reassigned resolution %s HTTP %d want %d", key, code, want)
+		}
+	}
+	resolve(robin, "incoming-incomplete", 409)
+	return func() {
+		t.Helper()
+		resolve(alex, "former-resolve", 403)
+		resolve(robin, "incoming-resolve", 200)
+		resolve(robin, "incoming-resolve", 200)
+		if err := h.srv.proj.Rebuild(t.Context(), h.log); err != nil {
+			t.Fatal(err)
+		}
+		f.advance(t, time.Now().UTC())
+		after := f.notice(t, fresh.IdempotencyKey)
+		before := f.notice(t, first.IdempotencyKey)
+		if after.ExpiryRecovery == nil || after.ExpiryRecovery.State != "resolved" || after.ExpiryRecovery.Servers != 3 || after.ExpiryRecovery.SuccessorID != next.ID || after.DecidedBy != "robin" || before.NextNoticeID == nil || *before.NextNoticeID != fresh.ID || len(f.relay.envelopes) != 0 {
+			t.Fatal("lost decision or duplicate notification after replay")
+		}
+		// The intermediate leaf was accepted by a backup, never resolved
+		// or reopened. Moving it must not revive a normal expiry warning.
+		if next.ReplacesID == nil {
+			t.Fatal("missing predecessor")
+		}
+		key := "expiry-backup:" + *next.ReplacesID + ":1"
+		prior := f.notice(t, key)
+		if prior.Decision != "accepted" || prior.ExpiryRecovery != nil {
+			t.Fatal("missing ordinary acceptance")
+		}
+		code, _ := secretsReqKey(t, h, http.MethodPost, "/api/v1/ownership/assignments", f.admin, "ordinary-reassignment", map[string]any{"owner_id": replacement, "inventory_ids": []string{"certificate/" + *next.ReplacesID}, "reason": "Switch on-call responsibility on the intermediate certificate."})
+		if code != 200 {
+			t.Fatalf("intermediate assignment HTTP %d", code)
+		}
+		f.advance(t, time.Now().UTC())
+		if moved := f.notice(t, key); !moved.ExpiryTransferred || moved.NextNoticeID != nil || len(f.relay.envelopes) != 0 {
+			t.Fatal("ordinary superseded expiry request sent again")
+		}
+		t.Log("reopened incident transferred once, incomplete recovery refused, three newly observed servers resolved by the replacement")
 	}
 }
 

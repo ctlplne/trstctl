@@ -375,7 +375,7 @@ func (d *Dispatcher) DispatchMessage(ctx context.Context, message DeliveryMessag
 		if version, followup := strings.CutPrefix(message.IdempotencyKey, ExpiryReopeningPrefix); followup {
 			err = d.expiryOwners.resolveReopening(ctx, &alert, version, time.Now().UTC())
 		} else {
-			err = d.expiryOwners.resolve(ctx, &alert, time.Now().UTC())
+			err = d.expiryOwners.resolve(ctx, &alert, message, time.Now().UTC())
 		}
 		if err != nil {
 			return Settled(err)

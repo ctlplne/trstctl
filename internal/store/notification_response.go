@@ -5,6 +5,7 @@ package store
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -161,6 +162,30 @@ func (s *Store) LockAcceptedResponderTx(ctx context.Context, tx pgx.Tx, tenant, 
 	return sequence, offboarded, err
 }
 
+// ExpiryRecoveryRequestPrefix identifies personal follow-ups to a reopened
+// incident. Its event ID is independent of ordinary expiry and backup keys.
+const ExpiryRecoveryRequestPrefix = "expiry-recovery:"
+
+// RecoveryResponse is used after locking the original outbox row. Only an
+// accepted reopening or its own subsequent requests can follow an old leaf.
+func (r NotificationOutboxRecord) RecoveryResponse() bool {
+	return r.Destination == "notification.expiry_owner" && ((r.Decision == "accepted" && r.ExpiryRecovery != nil && r.ExpiryRecovery.State == "reopened") ||
+		strings.HasPrefix(r.IdempotencyKey, ExpiryRecoveryRequestPrefix))
+}
+
+// RecoveryDeliveryTx binds a follow-up to the recorded decision, recipient
+// and exact outbox bytes. A supplied key alone cannot revive an old warning.
+func (s *Store) RecoveryDeliveryTx(ctx context.Context, tx pgx.Tx, tenant, key, cert, ref string, payload []byte) (bool, error) {
+	var current bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (
+ SELECT 1 FROM outbox o JOIN notification_responses d
+ ON d.tenant_id=o.tenant_id AND d.certificate_id=o.expiry_certificate_id AND d.next_key=o.idempotency_key
+ WHERE o.tenant_id=$1 AND o.idempotency_key=$2 AND o.destination='notification.expiry_owner'
+ AND o.expiry_certificate_id=$3 AND o.expiry_responder_ref=$4 AND o.payload=$5
+ AND o.expiry_due_at IS NOT NULL AND d.state IN ('changed','escalated','handed_off'))`, tenant, key, cert, ref, payload).Scan(&current)
+	return current, err
+}
+
 // A person's acceptance stops that person's timer. A later transfer of
 // the same active certificate starts a separate decision for the new owner.
 // A changed directory member or role warrants a fresh access check.
@@ -173,7 +198,10 @@ const acceptedTransferFrom = ` FROM notification_responses d
 const acceptedTransferFilter = `d.state='accepted' AND d.next_key='' AND o.expiry_due_at IS NULL
  AND o.status='delivered' AND o.expiry_responder_ref=d.actor_ref
  AND (o.expiry_certificate_id=c.id OR (o.expiry_certificate_id IS NULL AND split_part(o.idempotency_key,':',2)=c.id::text))
- AND c.status='active' AND c.not_after>$1 AND c.issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
+ AND ((c.status='active' AND c.not_after>$1) OR
+      (c.status='superseded' AND c.not_after IS NOT NULL AND
+        (d.recovery->>'state'='reopened' OR o.idempotency_key LIKE '` + ExpiryRecoveryRequestPrefix + `%')))
+ AND c.issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
  AND o.destination='notification.expiry_owner' AND (` + expiryAssignmentChangedSQL + ` OR ` + acceptedResponderChanged + `)`
 
 // Keep this batch separate from expiring deadlines. An assignment with

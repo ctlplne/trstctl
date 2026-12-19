@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -191,7 +192,7 @@ func (o *Orchestrator) decideExpiry(ctx context.Context, tenant string, id int64
 					return o.store.DeferAcceptedExpiryTransferTx(ctx, tx, tenant, id, now)
 				}
 			}
-			plan, err := owners.PlanTx(ctx, tx, a, now, row.ExpiryTransferred)
+			plan, err := owners.PlanTx(ctx, tx, a, now, row)
 			if err != nil {
 				return err
 			}
@@ -249,6 +250,9 @@ func (o *Orchestrator) decideExpiry(ctx context.Context, tenant string, id int64
 				d.NextRef = next.Request.ResponderRef
 				d.NextBinding = next.Recipient.Subject
 				d.NextDue = &next.Request.DueAt
+			}
+			if row.RecoveryResponse() && d.NextRef != "" {
+				d.NextKey = store.ExpiryRecoveryRequestPrefix + a.CertificateID + ":" + eventID
 			}
 			raw, err := json.Marshal(d)
 			if err != nil {
@@ -310,6 +314,10 @@ func (o *Orchestrator) queueExpiryFollowup(ctx context.Context, tx pgx.Tx, a not
 				a.Recipient.Kind = "certificate_owner"
 			}
 			a.Detail = "Certificate ownership changed. " + a.Detail
+		}
+		if strings.HasPrefix(d.NextKey, store.ExpiryRecoveryRequestPrefix) {
+			a.ThresholdDays = nil
+			a.Detail = "An expiry warning reopened. Verify the current replacement on every server. " + a.Detail
 		}
 	}
 	payload, err := json.Marshal(a)
