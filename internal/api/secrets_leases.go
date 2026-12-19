@@ -543,12 +543,12 @@ func (s *secretsService) dynamicLeaseEngine(tenantID string) (dynsecret.Lifecycl
 	return engine, nil
 }
 
-func (s *secretsService) dynamicLeaseEngines() []dynsecret.Lifecycle {
+func (s *secretsService) dynamicLeaseEngines() map[string]dynsecret.Lifecycle {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	engines := make([]dynsecret.Lifecycle, 0, len(s.leases))
-	for _, engine := range s.leases {
-		engines = append(engines, engine)
+	engines := make(map[string]dynsecret.Lifecycle, len(s.leases))
+	for tenant, engine := range s.leases {
+		engines[tenant] = engine
 	}
 	return engines
 }
@@ -564,8 +564,27 @@ func (s *secretsService) ensureDynamicLifecycleTenants() {
 
 func (s *secretsService) tickDynamicLeases(ctx context.Context) {
 	s.ensureDynamicLifecycleTenants()
-	for _, engine := range s.dynamicLeaseEngines() {
-		worker := leaseworker.New(engine, s.be.DynamicLeaseWorkerInterval)
-		_, _, _ = worker.Tick(ctx)
+	for tenant, engine := range s.dynamicLeaseEngines() {
+		s.tickDynamicLease(ctx, tenant, engine)
 	}
+}
+
+func (s *secretsService) tickDynamicLease(ctx context.Context, tenant string, engine dynsecret.Lifecycle) {
+	worker := leaseworker.New(engine, s.be.DynamicLeaseWorkerInterval)
+	_, _, err := worker.Tick(ctx)
+	source, ok := engine.(interface {
+		NextLeaseDeadline(context.Context) (time.Time, error)
+	})
+	if !ok || ctx.Err() != nil {
+		return
+	}
+	var at time.Time
+	if err == nil {
+		at, err = source.NextLeaseDeadline(ctx)
+	}
+	if err != nil {
+		// Do not spin on an overdue row while its publication lock is busy.
+		at = time.Now().Add(time.Second)
+	}
+	s.deadlines.offer(tenant, at)
 }

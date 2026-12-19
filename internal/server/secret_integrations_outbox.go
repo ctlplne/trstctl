@@ -36,6 +36,7 @@ import (
 // dispatcher fallback from acknowledging an unknown secret side effect as though
 // it had been delivered.
 type secretIntegrationOutboxDispatcher struct {
+	scheduleLeaseExpiry  func(string, time.Time)
 	discoveryScan        func(context.Context, orchestrator.Message) error
 	discoveryScanFailure func(context.Context, orchestrator.Message) error
 	// recordingUpload stores staged gateway recording chunks (A278);
@@ -543,6 +544,7 @@ func (d *secretIntegrationOutboxDispatcher) issueDynamicSecret(ctx context.Conte
 		if record.BackendRef == "" || len(record.SealedCredential) == 0 {
 			return errors.New("server: active dynamic-secret lease has no sealed result")
 		}
+		d.noteLeaseExpiry(m.TenantID, record.ExpiresAt)
 		return nil // outbox-finalization retry; never call the provider again.
 	case store.DynamicSecretLeaseFailed, store.DynamicSecretLeaseRevoked:
 		return nil
@@ -554,6 +556,7 @@ func (d *secretIntegrationOutboxDispatcher) issueDynamicSecret(ctx context.Conte
 	if recovered, recoverErr := d.recoverDynamicSecretIssued(ctx, issuedEventID, m.TenantID, command); recoverErr != nil {
 		return recoverErr
 	} else if recovered {
+		d.noteLeaseExpiry(m.TenantID, record.ExpiresAt)
 		return nil
 	}
 	// The requested deadline controls whether a new credential may still
@@ -644,11 +647,21 @@ func (d *secretIntegrationOutboxDispatcher) issueDynamicSecret(ctx context.Conte
 		Role: command.Role, BackendRef: credential.BackendRef, SealedCredential: sealedCredential,
 		ExpiresAt: command.ExpiresAt, HardExpiresAt: command.HardExpiresAt,
 	}
+	var payload any = issued
 	if kind := dynsecret.HostedReferenceProviderType(provider); kind != "" {
-		return d.appendAndProjectID(ctx, issuedEventID, m.TenantID, projections.EventDynamicSecretLeaseIssued,
-			projections.DynamicSecretLeaseIssuedV3{DynamicSecretLeaseIssued: issued, HostedProviderType: kind})
+		payload = projections.DynamicSecretLeaseIssuedV3{DynamicSecretLeaseIssued: issued, HostedProviderType: kind}
 	}
-	return d.appendAndProjectID(ctx, issuedEventID, m.TenantID, projections.EventDynamicSecretLeaseIssued, issued)
+	if err := d.appendAndProjectID(ctx, issuedEventID, m.TenantID, projections.EventDynamicSecretLeaseIssued, payload); err != nil {
+		return err
+	}
+	d.noteLeaseExpiry(m.TenantID, issued.ExpiresAt)
+	return nil
+}
+
+func (d *secretIntegrationOutboxDispatcher) noteLeaseExpiry(tenant string, at time.Time) {
+	if d.scheduleLeaseExpiry != nil {
+		d.scheduleLeaseExpiry(tenant, at)
+	}
 }
 
 // verifyCanonicalDynamicSecretIssue binds an old outbox row to its immutable issue event

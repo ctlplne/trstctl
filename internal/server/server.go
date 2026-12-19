@@ -2766,6 +2766,7 @@ func (s *Server) configureOutboxHandler(d Deps, orch *orchestrator.Orchestrator,
 		idem:                     idem,
 	}
 	if s.api != nil {
+		secretIntegrations.scheduleLeaseExpiry = s.api.ScheduleDynamicLeaseExpiry
 		secretIntegrations.staticRotation = s.api.AdvanceStaticSecretRotation
 		secretIntegrations.staticRotationFailure = s.api.FailStaticSecretRotation
 		secretIntegrations.observeMovedSecretDelivery = s.api.ObserveMovedSecretDelivery

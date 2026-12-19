@@ -1065,9 +1065,12 @@ page does not prove cancellation. Refresh before deciding what to do next.
   provider return `409` before a provider call. API clients may omit the fingerprint
   for backward compatibility.
 - `GET /api/v1/secrets/leases/{lease_id}` returns lease metadata only, never replaying
-  the credential after first issue. `expires_at` is the lease deadline: the expiry
-  worker queues revocation on its next pass (normally every 30 seconds), and provider
-  access can continue during delivery or retries. `hard_expires_at` is the original
+  the credential after first issue. Renew before `expires_at`. The issuing
+  server schedules a check at that deadline. On restart the worker reads the
+  next active deadline for each configured tenant from PostgreSQL. A separate
+  sweep (normally every 30 seconds) catches missed updates from other replicas.
+  At expiry the worker queues removal and signals the dispatcher. Access can
+  continue during an outage, delivery or retries. Check the provider result. `hard_expires_at` is the original
   renewal ceiling, not proof of native credential expiry. `revocation_status` is
   `none`, `pending`, `completed`, or `failed`; only `completed` with
   `revocation_completed_at` confirms the provider removal operation, or for AWS

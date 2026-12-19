@@ -799,6 +799,24 @@ func (s *Store) ListDynamicSecretLeasesPage(ctx context.Context, tenantID, provi
 	return out, err
 }
 
+// NextDynamicSecretLeaseExpiry uses the active lease index to rebuild one
+// tenant's next wake without loading credentials or listing the full estate.
+func (s *Store) NextDynamicSecretLeaseExpiry(ctx context.Context, tenantID string) (time.Time, error) {
+	if tenantID == "" {
+		return time.Time{}, fmt.Errorf("store: NextDynamicSecretLeaseExpiry requires a tenant id (AN-1)")
+	}
+	var at time.Time
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `SELECT expires_at FROM dynamic_secret_leases
+ WHERE tenant_id=$1 AND state='active' ORDER BY expires_at, id LIMIT 1`, tenantID).Scan(&at)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return err
+	})
+	return at, err
+}
+
 // ListDueDynamicSecretLeases returns active leases whose expiry has arrived. It
 // is the restart-safe input for the expiry scheduler; the caller emits revocation
 // events and enqueues one outbox intent per returned lease.

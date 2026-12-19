@@ -199,7 +199,8 @@ type SecretsBackend struct {
 // One-time share links are durable rows in PostgreSQL, not process memory, so valid
 // shares survive an API restart.
 type secretsService struct {
-	be SecretsBackend
+	be        SecretsBackend
+	deadlines *leaseDeadlines
 
 	mu     sync.Mutex
 	leases map[string]dynsecret.Lifecycle // tenant -> dynamic lease lifecycle
@@ -328,7 +329,7 @@ func (c legacySecretsCipher) Open(container, aad []byte) ([]byte, error) {
 func WithSecrets(be SecretsBackend) Option {
 	return func(c *config) {
 		c.secrets = &secretsService{
-			be: be, leases: map[string]dynsecret.Lifecycle{},
+			be: be, leases: map[string]dynsecret.Lifecycle{}, deadlines: newLeaseDeadlines(),
 		}
 		if c.tenantCrypto == nil {
 			c.tenantCrypto = be.TenantCrypto
@@ -349,14 +350,44 @@ func (a *API) RunDynamicLeaseWorker(ctx context.Context) {
 		interval = a.secrets.be.DynamicLeaseWorkerInterval
 	}
 	apiTokenWorker := leaseworker.New(apiTokenLeaseEngine{orch: a.orch}, interval)
+	var deadlines *leaseDeadlines
+	var changed <-chan struct{}
 	if a.secrets != nil {
-		a.secrets.ensureDynamicLifecycleTenants()
+		deadlines = a.secrets.deadlines
+		if deadlines != nil {
+			changed = deadlines.changed
+		}
 		a.secrets.tickDynamicLeases(ctx)
 	}
+	// Keep the periodic sweep for peer writes, missed wakes and API tokens.
 	t := time.NewTicker(interval)
 	defer t.Stop()
+	alarm := time.NewTimer(interval)
+	alarm.Stop()
+	defer alarm.Stop()
 	for {
+		var due <-chan time.Time
+		if deadlines != nil {
+			if at := deadlines.next(); !at.IsZero() {
+				alarm.Reset(time.Until(at))
+				due = alarm.C
+			}
+		}
 		select {
+		case <-changed:
+			continue
+		case <-due:
+			for _, tenant := range deadlines.ready(time.Now()) {
+				if ctx.Err() != nil {
+					break
+				}
+				engine, err := a.secrets.dynamicLeaseEngine(tenant)
+				if err != nil {
+					deadlines.offer(tenant, time.Now().Add(time.Second))
+					continue
+				}
+				a.secrets.tickDynamicLease(ctx, tenant, engine)
+			}
 		case <-ctx.Done():
 			if a.secrets != nil {
 				for _, engine := range a.secrets.dynamicLeaseEngines() {
