@@ -1179,6 +1179,7 @@ func TestMigration0197KeepsExistingRoutesManualAndConstrainsAutomaticScopes(t *t
 const contentPrefixVersion = 31
 
 var valueChangingMigrationContentHarnesses = map[int]bool{
+	636: true, // TestMigrationDataContentBackfills/0636_expiry_interim
 	624: true, // TestMigrationDataContentBackfills/0624_pam_personal_sessions_require_opt_in
 	617: true, // TestMigrationDataContentBackfills/0617_application_backends_start_unreviewed
 	609: true, // TestMigrationDataContentBackfills/0609_switching_wave_authority
@@ -2650,6 +2651,7 @@ func testMigration0527MemberRecoveryStateStartsClear(t *testing.T) {
 
 // TestMigrationDataContentBackfills checks each SCHEMA-002 value change on populated tenants at the exact N-1 -> N boundary.
 func TestMigrationDataContentBackfills(t *testing.T) {
+	t.Run("0636_expiry_interim", testMigration0636RetainsExpiryRouting)
 	t.Run("0624_pam_personal_sessions_require_opt_in", testMigration0624PAMPersonalSessionsRequireOptIn)
 	t.Run("0617_application_backends_start_unreviewed", testMigration0617ApplicationBackendsStartUnreviewed)
 	t.Run("0609_switching_wave_authority", TestMigration0609PreservesHistoricalWaveAuthority)
@@ -7731,6 +7733,39 @@ func testMigration0599AdministratorInvitations(t *testing.T) {
 			t.Fatal("accepted an unbound invitation credential")
 		}
 	}
+}
+
+// Existing alerts must retain their original recipient, deadline and retry state.
+// The new interim responder policy only applies to explicitly routed messages.
+func testMigration0636RetainsExpiryRouting(t *testing.T) {
+	const stable = `SELECT (to_jsonb(o) - 'expiry_interim')::text FROM outbox o ORDER BY tenant_id, id`
+	runPopulatedDefaultMigrationHarness(t, 636, stable,
+		func(ctx context.Context, pool *pgxpool.Pool) {
+			seedOutboxClaimContent(t, ctx, pool)
+			for i, tenantID := range []string{tenantA, tenantB} {
+				if _, err := pool.Exec(ctx, `INSERT INTO outbox
+                    (tenant_id,destination,payload,idempotency_key,status,attempts,expiry_due_at,
+                     expiry_responder_ref,expiry_certificate_id,expiry_identity_id,expiry_owner_since_seq)
+                    VALUES ($1,'notification.expiry_owner',$2,'historical-owner','pending',1,
+                            '2026-12-19T23:00:00Z',$3,$4,$5,$6)`,
+					tenantID, []byte(`{"message":"renew"}`), fmt.Sprintf("responder-%d", i), tenantID, tenantID, 42+i); err != nil {
+					t.Fatalf("seed pre-0636 owner alert: %v", err)
+				}
+			}
+		},
+		func(ctx context.Context, pool *pgxpool.Pool, want int) {
+			var original, policies int
+			err := pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE expiry_interim IS FALSE),
+                    (SELECT count(*) FROM expiry_interim_responders) FROM outbox`).Scan(&original, &policies)
+			if err != nil || original != want || policies != 0 {
+				t.Fatalf("0636 unchanged routing on %d/%d deliveries, interim policies=%d: %v", original, want, policies, err)
+			}
+			var interim bool
+			if err := pool.QueryRow(ctx, `INSERT INTO outbox (tenant_id,destination,payload,idempotency_key,status)
+              VALUES ($1,'notification.expiry_owner',$2,'new-owner','pending') RETURNING expiry_interim`, tenantB, []byte("{}")).Scan(&interim); err != nil || interim {
+				t.Fatalf("0636 ordinary new owner message interim=%t: %v", interim, err)
+			}
+		})
 }
 
 func testMigration0624PAMPersonalSessionsRequireOptIn(t *testing.T) {

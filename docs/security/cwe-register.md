@@ -2058,7 +2058,7 @@ not this file.
 
 | Location | Reason |
 |---|---|
-| `internal/store/migration_content_test.go:5290` | closed test table list above |
+| `internal/store/migration_content_test.go:5292` | closed test table list above |
 
 ### G202 — CWE-? (unmapped rule) (2 sites)
 
