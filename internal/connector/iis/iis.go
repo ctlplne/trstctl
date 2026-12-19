@@ -122,12 +122,16 @@ func (c *Connector) Deploy(_ context.Context, sb connector.Sandbox, dep connecto
 		return fmt.Errorf("iis: import certificate: %w", err)
 	}
 
-	// Rebind idempotently: remove any existing binding (best effort — it may not
-	// exist), then add the new one.
-	_ = sb.Exec(c.netsh, "http", "delete", "sslcert", "ipport="+c.binding)
-	if err := sb.Exec(c.netsh, "http", "add", "sslcert",
-		"ipport="+c.binding, "certhash="+thumb, "appid="+c.appID, "certstorename="+c.store); err != nil {
-		return fmt.Errorf("iis: bind certificate: %w", err)
+	// Never delete a listener to install a replacement. HTTP.sys updates an
+	// existing binding in place. Add is create-only and cannot overwrite a
+	// binding when the update was refused. Preserve both failures.
+	bind := func(verb string) error {
+		return sb.Exec(c.netsh, "http", verb, "sslcert", "ipport="+c.binding, "certhash="+thumb, "appid="+c.appID, "certstorename="+c.store)
+	}
+	if updateErr := bind("update"); updateErr != nil {
+		if addErr := bind("add"); addErr != nil {
+			return fmt.Errorf("iis: update binding: %w, add missing binding: %w", updateErr, addErr)
+		}
 	}
 	return nil
 }

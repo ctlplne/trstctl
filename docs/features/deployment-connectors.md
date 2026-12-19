@@ -2085,6 +2085,28 @@ dry-run copy; the `--host-exec-profile` file is the authority enforced where the
 effect runs, so operators keep their roots and actions aligned. To add a target
 trstctl doesn't ship, follow the [connector authoring guide](../guides/connector-authoring.md).
 
+### Verify host activation and recovery
+
+- RabbitMQ uses [the broker's PEM cache refresh](https://www.rabbitmq.com/docs/ssl).
+  In a profile with pinned arguments set `logical_args` to
+  `["eval", "ssl:clear_pem_cache()."]` for `rabbitmqctl`. Use the service account
+  with access to that node. The host sandbox accepts only this exact operation.
+  Verify the new leaf on a fresh TLS connection to each broker.
+- On Windows, IIS replaces an existing HTTP.sys IP binding with
+  [netsh http update sslcert](https://learn.microsoft.com/en-us/windows-server/networking/technologies/netsh/netsh-http).
+  If that fails, it tries a create-only add. It never deletes the old binding.
+  Check the thumbprint and a fresh TLS connection after a change. Keep the
+  existing PowerShell import restrictions.
+- Mail delivery restores the previous files on a failed reload. It retries
+  the reload of every service that could have accepted the failed change
+  once the entire previous set is restored. On any recovery failure, inspect
+  both Postfix and Dovecot and test each listener before retrying.
+- Elasticsearch watches individual paths. The local agent prepares both files
+  before the first rename and keeps the original files for recovery. Each rename
+  replaces one file. A watcher can still see a mixed pair between renames.
+  [Elastic's rotation guide](https://www.elastic.co/docs/deploy-manage/security/updating-certificates)
+  describes the rolling restart option. Check fresh TLS connections to each node.
+
 Host rollback never sends predecessor key material back through the control
 plane. Run the host agent with `--relay-claim --host-exec-profile <file>`; it
 keeps active plus one predecessor in an encrypted local ledger at

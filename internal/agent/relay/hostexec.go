@@ -826,7 +826,7 @@ func hostPreflightActions(name string, target HostTargetConfig) ([]connector.Loc
 		if err := require(field("cert_path", target.CertPath), field("key_path", target.KeyPath)); err != nil {
 			return nil, err
 		}
-		return []connector.LocalActionInvocation{action("rabbitmqctl", "rotate_certs")}, nil
+		return []connector.LocalActionInvocation{action("rabbitmqctl", "eval", "ssl:clear_pem_cache().")}, nil
 	case "tomcat":
 		if err := require(field("cert_path", target.CertPath), field("key_path", target.KeyPath)); err != nil {
 			return nil, err

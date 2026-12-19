@@ -169,7 +169,9 @@ func (s *sandbox) WriteFile(path string, data []byte) error {
 }
 
 func (s *sandbox) Exec(name string, args ...string) error {
-	if !s.grant.Has(CapExec) {
+	// The RabbitMQ CLI can evaluate arbitrary Erlang. The host authorizes
+	// exactly the cache operation even when a guest supplies the arguments.
+	if !s.grant.Has(CapExec) || name == "rabbitmqctl" && (len(args) != 2 || args[0] != "eval" || args[1] != "ssl:clear_pem_cache().") {
 		s.denied++
 		return ErrDenied
 	}
@@ -207,7 +209,7 @@ func Run(ctx context.Context, c Connector, ops Ops, dep Deployment) (Stats, erro
 	sb := &sandbox{ctx: ctx, grant: c.Capabilities(), ops: ops}
 	if local, ok := ops.(*localOps); ok {
 		switch c.Name() {
-		case "apache", "nginx", "haproxy":
+		case "apache", "nginx", "haproxy", "elasticsearch":
 			// These connectors write a complete set, validate it at its
 			// configured paths, then activate it. Keep recovery in the host
 			// so even a failed guest can be unwound without granting reads.

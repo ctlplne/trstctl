@@ -29,7 +29,7 @@ sequences = {
     "connector.postfix": [("postfix", ["check"]), ("doveconf", ["-n"]), ("postfix", ["reload"]), ("doveadm", ["reload"])],
     "connector.postgresql": [("pg_ctl", ["reload"])],
     "connector.mysql": [("mysql-tls-reload", [])],
-    "connector.rabbitmq": [("rabbitmqctl", ["rotate_certs"])],
+    "connector.rabbitmq": [("rabbitmqctl", ["eval", "ssl:clear_pem_cache()."])],
     "connector.tomcat": [("tomcat-tls-reload", [])],
 }
 
@@ -70,13 +70,21 @@ command = (
 iis = State("connector.iis", iis_root)
 valid = [
     ("powershell", ["-NoProfile", "-NonInteractive", "-Command", command]),
-    ("netsh", ["http", "delete", "sslcert", "ipport=0.0.0.0:443"]),
-    ("netsh", ["http", "add", "sslcert", "ipport=0.0.0.0:443", "certhash=" + "A" * 40, "appid={4dc3e181-e14b-4a21-b022-59fc669b0914}", "certstorename=MY"]),
+    ("netsh", ["http", "update", "sslcert", "ipport=0.0.0.0:443", "certhash=" + "A" * 40, "appid={4dc3e181-e14b-4a21-b022-59fc669b0914}", "certstorename=MY"]),
 ]
 for logical, args in valid:
     assert iis.record_signal({"entry_id": "connector.iis", "logical": logical, "args": args})
 iis.readback = b"imported certificate"
 assert iis.passed()
+
+unsafe = State("connector.iis", iis_root)
+assert unsafe.record_signal({"entry_id": "connector.iis", "logical": valid[0][0], "args": valid[0][1]})
+assert not unsafe.record_signal({"entry_id": "connector.iis", "logical": "netsh", "args": ["http", "delete", "sslcert", "ipport=0.0.0.0:443"]})
+assert not unsafe.passed()
+for bad_args in (["rotate_certs"], ["eval","other()."]):
+    bad = State("connector.rabbitmq", iis_root)
+    assert not bad.record_signal({"entry_id": "connector.rabbitmq","logical":"rabbitmqctl", "args":bad_args})
+    assert not bad.passed()
 
 outside = State("connector.iis", iis_root)
 bad_command = command.replace(str(import_dir), str(iis_root / "attacker"))

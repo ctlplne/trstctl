@@ -106,7 +106,7 @@ func (c *Connector) Deploy(_ context.Context, sb connector.Sandbox, dep connecto
 	}
 	for _, f := range files {
 		if err := sb.WriteFile(f.path, f.data); err != nil {
-			return c.failWithRollback(sb, old, dep.Target, "write "+f.label, err)
+			return c.failWithRollback(sb, old, dep.Target, "write "+f.label, err, nil)
 		}
 	}
 	for _, svc := range c.services() {
@@ -115,16 +115,18 @@ func (c *Connector) Deploy(_ context.Context, sb connector.Sandbox, dep connecto
 		}
 		cmd := svc.cfg.ValidateCommand
 		if err := sb.Exec(cmd[0], cmd[1:]...); err != nil {
-			return c.failWithRollback(sb, old, dep.Target, svc.name+" validate", err)
+			return c.failWithRollback(sb, old, dep.Target, svc.name+" validate", err, nil)
 		}
 	}
+	var attempted []namedService
 	for _, svc := range c.services() {
 		if len(svc.cfg.ReloadCommand) == 0 {
 			continue
 		}
+		attempted = append(attempted, svc)
 		cmd := svc.cfg.ReloadCommand
 		if err := sb.Exec(cmd[0], cmd[1:]...); err != nil {
-			return c.failWithRollback(sb, old, dep.Target, svc.name+" reload", err)
+			return c.failWithRollback(sb, old, dep.Target, svc.name+" reload", err, attempted)
 		}
 	}
 	c.observe(dep.Target, "deployed")
@@ -267,25 +269,37 @@ func allSame(old map[string]fileState, files []desiredFile, dep connector.Deploy
 	return true
 }
 
-func (c *Connector) failWithRollback(sb connector.Sandbox, old map[string]fileState, target, stage string, err error) error {
+func (c *Connector) failWithRollback(sb connector.Sandbox, old map[string]fileState, target, stage string, err error, attempted []namedService) error {
 	rollbackErr := rollback(sb, old)
+	// Only restart a complete predecessor. A reload can take effect before it
+	// reports a failure, so include the daemon that failed and try every service.
+	if rollbackErr == nil {
+		for _, svc := range attempted {
+			cmd := svc.cfg.ReloadCommand
+			if reloadErr := sb.Exec(cmd[0], cmd[1:]...); reloadErr != nil {
+				rollbackErr = errors.Join(rollbackErr, fmt.Errorf("%s reload after restore: %w", svc.name, reloadErr))
+			}
+		}
+	}
 	c.observe(target, "rollback")
 	if rollbackErr != nil {
-		return fmt.Errorf("postfix: %s failed and rollback failed: %w rollback=%v", stage, err, rollbackErr)
+		return fmt.Errorf("postfix: %s failed and rollback failed: %w rollback=%w", stage, err, rollbackErr)
 	}
 	return fmt.Errorf("postfix: %s failed; rollback complete: %w", stage, err)
 }
 
 func rollback(sb connector.Sandbox, old map[string]fileState) error {
+	var result error
 	for _, st := range old {
 		if !st.had {
+			result = errors.Join(result, fmt.Errorf("no previous file at %s, inspect the initial installation", st.path))
 			continue
 		}
 		if err := sb.WriteFile(st.path, st.data); err != nil {
-			return fmt.Errorf("restore %s: %w", st.path, err)
+			result = errors.Join(result, fmt.Errorf("restore %s: %w", st.path, err))
 		}
 	}
-	return nil
+	return result
 }
 
 func (c *Connector) observe(target, result string) {

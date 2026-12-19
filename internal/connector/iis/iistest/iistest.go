@@ -52,6 +52,13 @@ func (s *Server) Exec(name string, args []string) error {
 		}
 		switch args[1] {
 		case "add", "update":
+			_, exists := s.bindings[ipport]
+			if args[1] == "add" && exists {
+				return fmt.Errorf("iistest: duplicate binding")
+			}
+			if args[1] == "update" && !exists {
+				return fmt.Errorf("iistest: missing binding")
+			}
 			certhash := argValue(args, "certhash=")
 			if certhash == "" {
 				return fmt.Errorf("iistest: netsh %s sslcert without a certhash", args[1])

@@ -13,7 +13,6 @@ import (
 	"io/fs"
 
 	"trstctl.com/trstctl/internal/connector"
-	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/pluginhost"
 )
@@ -56,7 +55,7 @@ func deployFiles(prefix, certPath, keyPath string, sb connector.Sandbox, dep con
 		return fmt.Errorf("%s: read current key: %w", prefix, err)
 	}
 	defer secret.Wipe(oldKey)
-	if hadCert && crypto.SHA256Hex(oldCert) == dep.Fingerprint && (len(dep.KeyPEM) == 0 || hadKey && bytes.Equal(oldKey, dep.KeyPEM)) {
+	if hadCert && bytes.Equal(oldCert, dep.CertPEM) && (len(dep.KeyPEM) == 0 || hadKey && bytes.Equal(oldKey, dep.KeyPEM)) {
 		return nil
 	}
 	if err := sb.WriteFile(certPath, dep.CertPEM); err != nil {
@@ -64,8 +63,7 @@ func deployFiles(prefix, certPath, keyPath string, sb connector.Sandbox, dep con
 	}
 	if len(dep.KeyPEM) > 0 {
 		if err := sb.WriteFile(keyPath, dep.KeyPEM); err != nil {
-			_ = rollback(sb, certPath, oldCert, hadCert, keyPath, oldKey, hadKey)
-			return fmt.Errorf("%s: write key: %w", prefix, err)
+			return errors.Join(fmt.Errorf("%s: write key: %w", prefix, err), rollback(sb, certPath, oldCert, hadCert, keyPath, oldKey, hadKey))
 		}
 	}
 	return nil
@@ -83,17 +81,20 @@ func readExisting(sb connector.Sandbox, file string) ([]byte, bool, error) {
 }
 
 func rollback(sb connector.Sandbox, certPath string, oldCert []byte, hadCert bool, keyPath string, oldKey []byte, hadKey bool) error {
+	var result error
 	if hadCert {
 		if err := sb.WriteFile(certPath, oldCert); err != nil {
-			return fmt.Errorf("restore certificate: %w", err)
+			result = fmt.Errorf("restore certificate: %w", err)
 		}
+	} else {
+		result = errors.New("no previous certificate to restore, inspect the first installation")
 	}
 	if hadKey {
 		if err := sb.WriteFile(keyPath, oldKey); err != nil {
-			return fmt.Errorf("restore key: %w", err)
+			result = errors.Join(result, fmt.Errorf("restore key: %w", err))
 		}
 	}
-	return nil
+	return result
 }
 
 func fileGrant(certPath, keyPath string) pluginhost.Grant {

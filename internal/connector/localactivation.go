@@ -44,6 +44,17 @@ func (o *localOps) activate(ctx context.Context, c Connector, sb *sandbox, dep D
 	if err := c.Deploy(ctx, sb, dep); err != nil {
 		return err
 	}
+	// A watched Elasticsearch pair has no activation command. Stage both
+	// files before the first rename. The host owns rollback even when the
+	// connector exits early. Zero writes means an unchanged pair.
+	if batch.family == "elasticsearch" {
+		if len(batch.files) == 0 {
+			return nil
+		}
+		if err := batch.publish(ctx); err != nil {
+			return err
+		}
+	}
 	if !batch.published {
 		return errors.New("connector: missing local configuration check")
 	}
@@ -117,6 +128,13 @@ func (f *activationFile) check(path string, expected os.FileInfo) error {
 }
 
 func (a *localActivation) ExecContext(ctx context.Context, name string, args []string) error {
+	if err := a.publish(ctx); err != nil {
+		return err
+	}
+	return a.localOps.ExecContext(ctx, name, args)
+}
+
+func (a *localActivation) publish(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -141,7 +159,8 @@ func (a *localActivation) ExecContext(ctx context.Context, name string, args []s
 		}
 		a.published = true
 	}
-	return a.localOps.ExecContext(ctx, name, args)
+
+	return nil
 }
 
 func (a *localActivation) finish(commit bool) error {

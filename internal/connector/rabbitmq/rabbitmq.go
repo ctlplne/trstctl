@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Package rabbitmq deploys renewed TLS files to RabbitMQ and asks the broker to
-// rotate certificates through rabbitmqctl.
+// refresh its PEM cache through a fixed rabbitmqctl invocation.
 package rabbitmq
 
 import (
@@ -12,7 +12,6 @@ import (
 	"io/fs"
 
 	"trstctl.com/trstctl/internal/connector"
-	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/pluginhost"
 )
@@ -28,7 +27,7 @@ var _ connector.Connector = (*Connector)(nil)
 
 // New returns a RabbitMQ connector for the configured server cert and key.
 func New(certPath, keyPath string) *Connector {
-	return &Connector{certPath: certPath, keyPath: keyPath, reload: []string{"rabbitmqctl", "rotate_certs"}}
+	return &Connector{certPath: certPath, keyPath: keyPath, reload: []string{"rabbitmqctl", "eval", "ssl:clear_pem_cache()."}}
 }
 
 // Name identifies the connector.
@@ -56,7 +55,7 @@ func deployFiles(prefix, certPath, keyPath string, reload []string, sb connector
 		return fmt.Errorf("%s: read current key: %w", prefix, err)
 	}
 	defer secret.Wipe(oldKey)
-	if hadCert && crypto.SHA256Hex(oldCert) == dep.Fingerprint && (len(dep.KeyPEM) == 0 || hadKey && bytes.Equal(oldKey, dep.KeyPEM)) {
+	if hadCert && bytes.Equal(oldCert, dep.CertPEM) && (len(dep.KeyPEM) == 0 || hadKey && bytes.Equal(oldKey, dep.KeyPEM)) {
 		return nil
 	}
 	if err := sb.WriteFile(certPath, dep.CertPEM); err != nil {
@@ -64,16 +63,19 @@ func deployFiles(prefix, certPath, keyPath string, reload []string, sb connector
 	}
 	if len(dep.KeyPEM) > 0 {
 		if err := sb.WriteFile(keyPath, dep.KeyPEM); err != nil {
-			_ = rollback(sb, certPath, oldCert, hadCert, keyPath, oldKey, hadKey)
-			return fmt.Errorf("%s: write key: %w", prefix, err)
+			return errors.Join(fmt.Errorf("%s: write key: %w", prefix, err), rollback(sb, certPath, oldCert, hadCert, keyPath, oldKey, hadKey))
 		}
 	}
 	if len(reload) > 0 {
 		if err := sb.Exec(reload[0], reload[1:]...); err != nil {
 			if rb := rollback(sb, certPath, oldCert, hadCert, keyPath, oldKey, hadKey); rb != nil {
-				return fmt.Errorf("%s: reload failed and rollback failed: reload=%w rollback=%v", prefix, err, rb)
+				return fmt.Errorf("%s: reload failed and rollback failed: reload=%w rollback=%w", prefix, err, rb)
 			}
-			return fmt.Errorf("%s: reload failed; rollback complete: %w", prefix, err)
+			// A failed call may have cleared the cache before losing its reply.
+			if retry := sb.Exec(reload[0], reload[1:]...); retry != nil {
+				return fmt.Errorf("%s: reload failed: %w, files restored but cache refresh failed: %w", prefix, err, retry)
+			}
+			return fmt.Errorf("%s: reload failed, previous files restored and cache cleared: %w", prefix, err)
 		}
 	}
 	return nil
@@ -91,17 +93,20 @@ func readExisting(sb connector.Sandbox, file string) ([]byte, bool, error) {
 }
 
 func rollback(sb connector.Sandbox, certPath string, oldCert []byte, hadCert bool, keyPath string, oldKey []byte, hadKey bool) error {
+	var result error
 	if hadCert {
 		if err := sb.WriteFile(certPath, oldCert); err != nil {
-			return fmt.Errorf("restore certificate: %w", err)
+			result = fmt.Errorf("restore certificate: %w", err)
 		}
+	} else {
+		result = errors.New("no previous certificate to restore, inspect the first installation")
 	}
 	if hadKey {
 		if err := sb.WriteFile(keyPath, oldKey); err != nil {
-			return fmt.Errorf("restore key: %w", err)
+			result = errors.Join(result, fmt.Errorf("restore key: %w", err))
 		}
 	}
-	return nil
+	return result
 }
 
 func fileGrant(certPath, keyPath string, exec bool) pluginhost.Grant {

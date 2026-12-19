@@ -62,17 +62,12 @@ def _iis_import(payload: dict) -> bool:
     )
 
 
-def _iis_netsh_delete(payload: dict) -> bool:
-    args = payload.get("args")
-    return payload.get("logical") == "netsh" and args == ["http", "delete", "sslcert", "ipport=0.0.0.0:443"]
-
-
-def _iis_netsh_add(payload: dict) -> bool:
+def _iis_netsh_update(payload: dict) -> bool:
     args = payload.get("args")
     if payload.get("logical") != "netsh" or not isinstance(args, list) or len(args) != 7:
         return False
     return (
-        args[:3] == ["http", "add", "sslcert"]
+        args[:3] == ["http", "update", "sslcert"]
         and args[3] == "ipport=0.0.0.0:443"
         and isinstance(args[4], str) and re.fullmatch(r"certhash=[0-9A-F]{40}", args[4]) is not None
         and args[5] == "appid={4dc3e181-e14b-4a21-b022-59fc669b0914}"
@@ -87,7 +82,7 @@ SIGNAL_CONTRACTS = {
     "connector.nginx": [_exact("nginx", "-t"), _exact("nginx", "-s", "reload")],
     "connector.apache": [_exact("apachectl", "configtest"), _exact("apachectl", "graceful")],
     "connector.caddy": [_exact("caddy", "reload", "--force")],
-    "connector.iis": [_iis_import, _iis_netsh_delete, _iis_netsh_add],
+    "connector.iis": [_iis_import, _iis_netsh_update],
     "connector.haproxy": [_haproxy_validate, _exact("systemctl", "reload", "haproxy")],
     "connector.postfix": [
         _exact("postfix", "check"), _exact("doveconf", "-n"),
@@ -95,7 +90,7 @@ SIGNAL_CONTRACTS = {
     ],
     "connector.postgresql": [_exact("pg_ctl", "reload")],
     "connector.mysql": [_exact("mysql-tls-reload")],
-    "connector.rabbitmq": [_exact("rabbitmqctl", "rotate_certs")],
+    "connector.rabbitmq": [_exact("rabbitmqctl", "eval", "ssl:clear_pem_cache().")],
     "connector.tomcat": [_exact("tomcat-tls-reload")],
 }
 
