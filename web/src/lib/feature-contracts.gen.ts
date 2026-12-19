@@ -6608,6 +6608,8 @@ export const canonicalCapabilities = [
             "CLI command: secrets pki",
             "CLI command: owners attribution",
             "CLI command: owners assign",
+            "CLI command: owners expiry-coverage show",
+            "CLI command: owners expiry-coverage set",
             "CLI command: owners attest",
             "CLI command: owners exceptions list",
             "CLI command: owners exceptions grant",

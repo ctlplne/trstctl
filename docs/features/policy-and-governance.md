@@ -514,6 +514,10 @@ the permanent owner, even when the same person covered the gap.
 To stop this arrangement, select **Remove interim coverage** in the
 responder list and confirm removal. Team notifications continue.
 
+Run `trstctl-cli owners expiry-coverage show` to review the responder and
+revision. Use `trstctl-cli owners expiry-coverage set -f request.json` to
+assign or clear the responder with the same JSON fields as the API.
+
 For automation, read `GET /api/v1/ownership/expiry-coverage` with
 `owners:read` and `notifications:read`. The response contains
 `responder_id` and `revision`. An empty responder means no interim

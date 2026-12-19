@@ -504,8 +504,13 @@ func cliCommandSet(t *testing.T) map[string]bool {
 			t.Fatalf("missing operator response command %q", command)
 		}
 	}
-	if len(out) != 959 {
-		t.Fatalf("CLI commands = %d, want 959", len(out))
+	for _, command := range []string{"owners expiry-coverage show", "owners expiry-coverage set"} {
+		if !out[command] {
+			t.Fatalf("missing expiry coverage command %q", command)
+		}
+	}
+	if len(out) != 961 {
+		t.Fatalf("CLI commands = %d, want 961", len(out))
 	}
 	return out
 }
