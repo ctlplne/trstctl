@@ -6,13 +6,12 @@ ARG APACHE_IMAGE=httpd:2.4-alpine3.24@sha256:32bd0639bcc4917ef1fd9363a1d9dd2dd9c
 FROM ${TRSTCTL_IMAGE} AS trstctl
 FROM ${APACHE_IMAGE}
 
-# Alpine 3.24 publishes each architecture separately. Its x86_64 index has
-# replaced r32 with r34 while aarch64 still publishes r32. All three packages
-# come from the same BusyBox build and must have exactly the same revision.
+# Alpine publishes the two architectures independently. Keep all three
+# packages produced from BusyBox on the same revision for each architecture.
 RUN set -eu; \
     case "$(apk --print-arch)" in \
-      x86_64) busybox_ver=1.37.0-r34 ;; \
-      *) busybox_ver=1.37.0-r32 ;; \
+      x86_64) busybox_ver=1.37.0-r35; haproxy_ver=3.4.10-r0 ;; \
+      *) busybox_ver=1.37.0-r32; haproxy_ver=3.4.9-r0 ;; \
     esac; \
     apk add --no-cache \
     busybox="$busybox_ver" \
@@ -21,7 +20,7 @@ RUN set -eu; \
     libexpat=2.11.0-r0 \
     libxml2=2.13.9-r5 \
     nginx=1.30.9-r0 \
-    haproxy=3.4.9-r0 \
+    haproxy="$haproxy_ver" \
     caddy=2.11.9-r0 \
     traefik=3.7.1-r2 \
     postgresql16=16.16-r0 \
