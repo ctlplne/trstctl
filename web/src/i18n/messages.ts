@@ -4444,6 +4444,10 @@ export const messages = {
     defaultMessage: "Skip to main content",
     description: "Keyboard skip-link label.",
   },
+  "capabilities.restricted": {
+    defaultMessage: "Your role cannot read server capabilities. Actions that require this check stay disabled. Ask an administrator about capabilities:read.",
+    description: "Explain restricted access without reporting a service outage.",
+  },
   "capabilities.loading": {
     defaultMessage: "Checking what this server and your role can do...",
     description: "Short route-level status while the authorized runtime capability view is loading.",
@@ -44886,6 +44890,42 @@ export const messages = {
   },
   "identities.application.requestedBy": { defaultMessage: "Requested by {requester}", description: "The original certificate applicant." },
   "identities.application.approvals": { defaultMessage: "Operation approvals", description: "Application view of one certificate in identity detail." },
+  "identities.owner.restricted": {
+    defaultMessage: "Owner details require owners:read.",
+    description: "Explain restricted access without reporting a service outage.",
+  },
+  "identities.application.profileRestricted": {
+    defaultMessage: "Profile details require profiles:read.",
+    description: "Explain restricted access without reporting a service outage.",
+  },
+  "identities.application.approvalsRestricted": {
+    defaultMessage: "Your role cannot view certificate approvals (certs:issue).",
+    description: "Explain restricted access without reporting a service outage.",
+  },
+  "identities.application.alertsRestricted": {
+    defaultMessage: "Alert history requires notifications:read.",
+    description: "Explain restricted access without reporting a service outage.",
+  },
+  "identities.evidence.deliveryRestricted": {
+    defaultMessage: "Delivery receipts require connectors:read.",
+    description: "Explain restricted access without reporting a service outage.",
+  },
+  "identities.evidence.rotationRestricted": {
+    defaultMessage: "Rotation history requires lifecycle:read.",
+    description: "Explain restricted access without reporting a service outage.",
+  },
+  "identities.evidence.limited": {
+    defaultMessage: "History limited by your role",
+    description: "Explain restricted access without reporting a service outage.",
+  },
+  "identities.automation.restricted": {
+    defaultMessage: "The automatic renewal schedule requires lifecycle:read.",
+    description: "Explain restricted access without reporting a service outage.",
+  },
+  "identities.application.destinationRestricted": {
+    defaultMessage: "Deployment target details require connectors:read.",
+    description: "Explain why the deployment target is hidden.",
+  },
   "identities.application.noApprovals": {
     defaultMessage: "No operation approvals are visible here.",
     description: "Application view of one certificate in identity detail.",

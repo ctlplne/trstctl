@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Can, useCan } from "@/components/rbac";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -95,6 +96,10 @@ type TransitionPreviewState = {
   loading: boolean;
   error: string | null;
 };
+
+// Restricted streams are empty, never loading. Keep the reference stable for memoized summaries.
+const noDeliveries: ConnectorDelivery[] = [];
+const noRotations: RotationRun[] = [];
 
 const emptyBlastRadiusState: BlastRadiusState = {
   error: null,
@@ -258,7 +263,7 @@ function shortFingerprint(value?: string): string {
   return value.length <= 16 ? value : `${value.slice(0, 12)}...${value.slice(-8)}`;
 }
 
-function deliverySummary(identity: Identity, delivery?: ConnectorDelivery, rotation?: RotationRun): string {
+function deliverySummary(identity: Identity, delivery: ConnectorDelivery | undefined, rotation: RotationRun | undefined, canReadDeliveries: boolean): string {
   const state = identityState(identity);
   // Historical work can remain pending after issuance has been stopped. Keep
   // that evidence available, but never describe a terminal identity as active.
@@ -275,6 +280,7 @@ function deliverySummary(identity: Identity, delivery?: ConnectorDelivery, rotat
   }
   if (delivery?.status === "failed") return translateNow("identities.delivery.failed");
   if (delivery) return translateNow("identities.delivery.waiting");
+  if (!canReadDeliveries) return translateNow("identities.evidence.deliveryRestricted");
   switch (state) {
     case "requested":
       return translateNow("identities.delivery.awaitingIssue");
@@ -396,25 +402,32 @@ export function Identities() {
       live: { intervalMs: 30_000 },
     },
   );
-  const ownerQuery = useApiQuery(["owners"], api.owners);
-  const deliveries = useApiQuery(["connector-deliveries", { limit: 50 }], () => api.connectorDeliveries({ limit: 50 }), {
+  const canReadOwners = useCan("owners:read");
+  const canReadDeliveries = useCan("connectors:read");
+  const canReadRotations = useCan("lifecycle:read");
+  const ownerQuery = useApiQuery(["owners"], api.owners, { enabled: canReadOwners });
+  const deliveryQuery = useApiQuery(["connector-deliveries", { limit: 50 }], () => api.connectorDeliveries({ limit: 50 }), {
+    enabled: canReadDeliveries,
     live: { intervalMs: 10_000 },
   });
-  const rotations = useApiQuery(["rotation-runs", { limit: 50 }], () => api.rotationRuns({ limit: 50 }), { live: { intervalMs: 10_000 } });
+  const rotationQuery = useApiQuery(["rotation-runs", { limit: 50 }], () => api.rotationRuns({ limit: 50 }), {
+    enabled: canReadRotations,
+    live: { intervalMs: 10_000 },
+  });
   const identityDetail = useApiQuery(["identity", selectedId], () => api.getIdentity(selectedId!), {
     enabled: selectedId !== null,
     live: { intervalMs: 10_000 },
   });
   const items = inventory.data;
-  const owners = ownerQuery.data;
+  const owners = canReadOwners ? ownerQuery.data : null;
   const error = actionError ?? inventory.error;
-  const deliveryReceipts = deliveries.data?.items ?? null;
-  const rotationRuns = rotations.data?.items ?? null;
-  const evidenceError = deliveries.error ?? rotations.error;
-  const evidencePartial = Boolean(deliveries.data?.next_cursor || rotations.data?.next_cursor);
+  const deliveryReceipts = canReadDeliveries ? (deliveryQuery.data?.items ?? null) : noDeliveries;
+  const rotationRuns = canReadRotations ? (rotationQuery.data?.items ?? null) : noRotations;
+  const evidenceError = (canReadDeliveries ? deliveryQuery.error : null) ?? (canReadRotations ? rotationQuery.error : null);
+  const evidencePartial = Boolean((canReadDeliveries && deliveryQuery.data?.next_cursor) || (canReadRotations && rotationQuery.data?.next_cursor));
   const evidenceNotice = evidenceError
     ? translateNow("source.delivery.evidence.failed.to.load.2625e33346")
-    : !deliveries.data || !rotations.data
+    : !deliveryReceipts || !rotationRuns
       ? translateNow("source.loading.delivery.evidence.7f2cdadedd")
       : evidencePartial
         ? translateNow("identities.evidence.partialSummary")
@@ -789,7 +802,13 @@ export function Identities() {
           const environment = ownerEnvironment(owner);
           return (
             <span className="grid gap-0.5">
-              <span className="font-medium">{identity.owner_id ? ownerLabel(owner) : translateNow("identities.owner.unassigned")}</span>
+              <span className="font-medium">
+                {identity.owner_id
+                  ? canReadOwners
+                    ? ownerLabel(owner)
+                    : translateNow("identities.owner.restricted")
+                  : translateNow("identities.owner.unassigned")}
+              </span>
               {environment && <span className="text-xs text-muted-foreground">{environment}</span>}
             </span>
           );
@@ -813,7 +832,10 @@ export function Identities() {
             {["x509_certificate", "x509"].includes(identity.kind) && identity.inventory_state && (
               <StatusBadge className="me-2" vocabulary="inventory" value={identity.inventory_state} />
             )}
-            {evidenceNotice ?? deliverySummary(identity, latestDelivery.get(identity.id), latestRotation.get(identity.id))}
+            {evidenceNotice ?? deliverySummary(identity, latestDelivery.get(identity.id), latestRotation.get(identity.id), canReadDeliveries)}
+            {(!canReadDeliveries || !canReadRotations) && (
+              <span className="block text-xs text-muted-foreground">{translateNow("identities.evidence.limited")}</span>
+            )}
           </span>
         ),
       },
@@ -827,7 +849,7 @@ export function Identities() {
         ),
       },
     ],
-    [evidenceNotice, latestDelivery, latestRotation, openDetail, ownerByID],
+    [canReadOwners, canReadDeliveries, canReadRotations, evidenceNotice, latestDelivery, latestRotation, openDetail, ownerByID],
   );
 
   const observedSigning = transitionPreview.plan?.observed_status ?? pending?.status;
@@ -870,20 +892,24 @@ export function Identities() {
         <LoadingState>{t("identities.health.loading")}</LoadingState>
       )}
 
-      <LifecycleAutomationPanel
-        transitionReason={transitionReason}
-        selectionReason={selectionReason}
-        onAccepted={async (identity) => {
-          await acceptIdentity(identity);
-          await Promise.all([load(), loadEvidence()]);
-        }}
-        failedIssuance={
-          items?.find((item) => item.inventory_state === "issuance_failed") ?? filteredItems.find((item) => item.inventory_state === "issuance_failed")
-        }
-        hasFailedIssuance={(statusSummary.data?.by_status.issuance_failed ?? 0) > 0}
-        failedCheck={items?.find((item) => item.inventory_state === "verify_failed") ?? filteredItems.find((item) => item.inventory_state === "verify_failed")}
-        onReviewRenewal={(identity, label, reason) => request(identity, "renewing", label, reason)}
-      />
+      <Can permission="lifecycle:read" fallback={<p className="mb-4 text-sm text-muted-foreground">{t("identities.automation.restricted")}</p>}>
+        <LifecycleAutomationPanel
+          transitionReason={transitionReason}
+          selectionReason={selectionReason}
+          onAccepted={async (identity) => {
+            await acceptIdentity(identity);
+            await Promise.all([load(), loadEvidence()]);
+          }}
+          failedIssuance={
+            items?.find((item) => item.inventory_state === "issuance_failed") ?? filteredItems.find((item) => item.inventory_state === "issuance_failed")
+          }
+          hasFailedIssuance={(statusSummary.data?.by_status.issuance_failed ?? 0) > 0}
+          failedCheck={
+            items?.find((item) => item.inventory_state === "verify_failed") ?? filteredItems.find((item) => item.inventory_state === "verify_failed")
+          }
+          onReviewRenewal={(identity, label, reason) => request(identity, "renewing", label, reason)}
+        />
+      </Can>
 
       {showForm && canIssue && (
         <NewIdentityForm
@@ -1546,6 +1572,8 @@ function DeliveryEvidencePanel({
   partial: boolean;
   notice: string | null;
 }) {
+  const canReadDeliveries = useCan("connectors:read");
+  const canReadRotations = useCan("lifecycle:read");
   const { locale, timeZone } = useTranslation();
   const formatDate = (value?: string) => formatDateTimePolicy(value, { locale, timeZone });
   const loading = (!deliveries || !rotations) && !error;
@@ -1561,6 +1589,8 @@ function DeliveryEvidencePanel({
         </h2>
         <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{translateNow("source.the.console.reads.projected.connector.deli.091ecd8115")}</p>
       </div>
+      {!canReadDeliveries && <p className="mb-3 text-sm text-muted-foreground">{translateNow("identities.evidence.deliveryRestricted")}</p>}
+      {!canReadRotations && <p className="mb-3 text-sm text-muted-foreground">{translateNow("identities.evidence.rotationRestricted")}</p>}
       {partial && (
         <p role="status" className="mb-3 text-sm text-muted-foreground">
           {translateNow("identities.evidence.globalPartial")}
@@ -1568,93 +1598,97 @@ function DeliveryEvidencePanel({
       )}
       {loading && <LoadingState>{translateNow("source.loading.delivery.evidence.7f2cdadedd")}</LoadingState>}
       {error && <ErrorState title={translateNow("source.delivery.evidence.failed.to.load.2625e33346")}>{error}</ErrorState>}
-      {!loading && !error && !notice && loadedDeliveries.length === 0 && loadedRotations.length === 0 && (
+      {canReadDeliveries && canReadRotations && !loading && !error && !notice && loadedDeliveries.length === 0 && loadedRotations.length === 0 && (
         <EmptyState title={translateNow("source.no.delivery.or.rotation.receipts.yet.21fb574bf8")}>
           {translateNow("source.issue.deploy.or.renew.an.identity.to.produ.722d26ac6c")}
         </EmptyState>
       )}
       {(loadedDeliveries.length > 0 || loadedRotations.length > 0) && (
-        <div className="grid gap-4 xl:grid-cols-2">
-          <div className="ui-panel overflow-x-auto">
-            <table className="ui-table min-w-2xl">
-              <caption className="sr-only">{translateNow("source.recent.connector.delivery.receipts.3a2bf7db18")}</caption>
-              <thead>
-                <tr>
-                  <th scope="col">{translateNow("source.status.920e413c7d")}</th>
-                  <th scope="col">{translateNow("source.connector.8f0d706fff")}</th>
-                  <th scope="col">{translateNow("source.target.978354db0c")}</th>
-                  <th scope="col">{translateNow("source.fingerprint.ba7af0b704")}</th>
-                  <th scope="col">{translateNow("source.reason.f81ab834de")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {loadedDeliveries.length === 0 ? (
+        <div className={canReadDeliveries && canReadRotations ? "grid gap-4 xl:grid-cols-2" : "grid gap-4"}>
+          {canReadDeliveries && (
+            <div className="ui-panel overflow-x-auto">
+              <table className="ui-table min-w-2xl">
+                <caption className="sr-only">{translateNow("source.recent.connector.delivery.receipts.3a2bf7db18")}</caption>
+                <thead>
                   <tr>
-                    <td colSpan={5} className="text-muted-foreground">
-                      {notice ?? translateNow("source.no.connector.receipts.86d1a1527d")}
-                    </td>
+                    <th scope="col">{translateNow("source.status.920e413c7d")}</th>
+                    <th scope="col">{translateNow("source.connector.8f0d706fff")}</th>
+                    <th scope="col">{translateNow("source.target.978354db0c")}</th>
+                    <th scope="col">{translateNow("source.fingerprint.ba7af0b704")}</th>
+                    <th scope="col">{translateNow("source.reason.f81ab834de")}</th>
                   </tr>
-                ) : (
-                  loadedDeliveries.map((receipt) => (
-                    <tr key={receipt.id} className="align-top">
-                      <td className="font-mono text-xs">
-                        {connectorReceiptStatus(receipt) === "verify_failed" ? translateNow("operations.status.verificationFailed") : receipt.status}
-                      </td>
-                      <td>{receipt.connector}</td>
-                      <td>{receipt.target}</td>
-                      <td className="break-all font-mono text-xs">{shortFingerprint(receipt.fingerprint)}</td>
-                      <td>
-                        <span>{connectorReasonSummary(receipt.reason, receipt.detail)}</span>
-                        {(receipt.reason || receipt.detail) && (
-                          <details className="mt-1 text-xs text-muted-foreground">
-                            <summary className="cursor-pointer">{translateNow("identities.evidence.showExactReason")}</summary>
-                            <code className="break-all">{receipt.reason || receipt.detail}</code>
-                          </details>
-                        )}
+                </thead>
+                <tbody>
+                  {loadedDeliveries.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="text-muted-foreground">
+                        {notice ?? translateNow("source.no.connector.receipts.86d1a1527d")}
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-          <div className="ui-panel overflow-x-auto">
-            <table className="ui-table min-w-2xl">
-              <caption className="sr-only">{translateNow("source.recent.lifecycle.rotation.runs.4de11752b6")}</caption>
-              <thead>
-                <tr>
-                  <th scope="col">{translateNow("identities.evidence.identity")}</th>
-                  <th scope="col">{translateNow("source.status.920e413c7d")}</th>
-                  <th scope="col">{translateNow("source.trigger.8b9c643731")}</th>
-                  <th scope="col">{translateNow("source.successor.d29e68e27e")}</th>
-                  <th scope="col">{translateNow("source.rollback.c591f55749")}</th>
-                  <th scope="col">{translateNow("source.completed.22a970d2e5")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {loadedRotations.length === 0 ? (
+                  ) : (
+                    loadedDeliveries.map((receipt) => (
+                      <tr key={receipt.id} className="align-top">
+                        <td className="font-mono text-xs">
+                          {connectorReceiptStatus(receipt) === "verify_failed" ? translateNow("operations.status.verificationFailed") : receipt.status}
+                        </td>
+                        <td>{receipt.connector}</td>
+                        <td>{receipt.target}</td>
+                        <td className="break-all font-mono text-xs">{shortFingerprint(receipt.fingerprint)}</td>
+                        <td>
+                          <span>{connectorReasonSummary(receipt.reason, receipt.detail)}</span>
+                          {(receipt.reason || receipt.detail) && (
+                            <details className="mt-1 text-xs text-muted-foreground">
+                              <summary className="cursor-pointer">{translateNow("identities.evidence.showExactReason")}</summary>
+                              <code className="break-all">{receipt.reason || receipt.detail}</code>
+                            </details>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {canReadRotations && (
+            <div className="ui-panel overflow-x-auto">
+              <table className="ui-table min-w-2xl">
+                <caption className="sr-only">{translateNow("source.recent.lifecycle.rotation.runs.4de11752b6")}</caption>
+                <thead>
                   <tr>
-                    <td colSpan={6} className="text-muted-foreground">
-                      {notice ?? translateNow("source.no.rotation.runs.cf68af2637")}
-                    </td>
+                    <th scope="col">{translateNow("identities.evidence.identity")}</th>
+                    <th scope="col">{translateNow("source.status.920e413c7d")}</th>
+                    <th scope="col">{translateNow("source.trigger.8b9c643731")}</th>
+                    <th scope="col">{translateNow("source.successor.d29e68e27e")}</th>
+                    <th scope="col">{translateNow("source.rollback.c591f55749")}</th>
+                    <th scope="col">{translateNow("source.completed.22a970d2e5")}</th>
                   </tr>
-                ) : (
-                  loadedRotations.map((run) => (
-                    <tr key={run.id} className="align-top">
-                      <td className="break-all font-medium">{identityByID.get(run.identity_id)?.name || run.identity_id}</td>
-                      <td>
-                        <StatusBadge value={run.status} />
+                </thead>
+                <tbody>
+                  {loadedRotations.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="text-muted-foreground">
+                        {notice ?? translateNow("source.no.rotation.runs.cf68af2637")}
                       </td>
-                      <td>{run.trigger}</td>
-                      <td className="break-all font-mono text-xs">{shortFingerprint(run.successor_fingerprint)}</td>
-                      <td>{run.rollback_ref || run.error || "-"}</td>
-                      <td>{formatDate(run.completed_at || run.updated_at)}</td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
+                  ) : (
+                    loadedRotations.map((run) => (
+                      <tr key={run.id} className="align-top">
+                        <td className="break-all font-medium">{identityByID.get(run.identity_id)?.name || run.identity_id}</td>
+                        <td>
+                          <StatusBadge value={run.status} />
+                        </td>
+                        <td>{run.trigger}</td>
+                        <td className="break-all font-mono text-xs">{shortFingerprint(run.successor_fingerprint)}</td>
+                        <td>{run.rollback_ref || run.error || "-"}</td>
+                        <td>{formatDate(run.completed_at || run.updated_at)}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
     </section>
@@ -1811,14 +1845,16 @@ function IdentityDetailPanel({
             <div>
               <dt className="font-medium text-muted-foreground">{translateNow("source.owner.4b1b8aa360")}</dt>
               <dd>
-                <a className="text-primary underline" href={`/owners?owner=${encodeURIComponent(identity.owner_id)}`}>
-                  {ownerLabel(owner)}
-                </a>
-                {ownerEnvironment(owner) && <span className="ms-2 text-xs text-muted-foreground">{ownerEnvironment(owner)}</span>}
-                <details className="mt-1 text-xs text-muted-foreground">
-                  <summary className="cursor-pointer">{translateNow("identities.owner.showId")}</summary>
-                  <code className="break-all">{identity.owner_id}</code>
-                </details>
+                <Can permission="owners:read" fallback={translateNow("identities.owner.restricted")}>
+                  <a className="text-primary underline" href={`/owners?owner=${encodeURIComponent(identity.owner_id)}`}>
+                    {ownerLabel(owner)}
+                  </a>
+                  {ownerEnvironment(owner) && <span className="ms-2 text-xs text-muted-foreground">{ownerEnvironment(owner)}</span>}
+                  <details className="mt-1 text-xs text-muted-foreground">
+                    <summary className="cursor-pointer">{translateNow("identities.owner.showId")}</summary>
+                    <code className="break-all">{identity.owner_id}</code>
+                  </details>
+                </Can>
               </dd>
             </div>
             <IdentityIssuerEvidence identity={identity} />

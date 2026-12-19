@@ -9,7 +9,7 @@ export function AuthenticatedShell() {
   const { user, preview } = useAuth();
   if (!user) return null;
   return (
-    <RbacProvider permissions={user.permissions ?? null}>
+    <RbacProvider permissions={user.permissions ?? []}>
       <CapabilityProvider enabled={!preview}>
         <AppShell />
       </CapabilityProvider>

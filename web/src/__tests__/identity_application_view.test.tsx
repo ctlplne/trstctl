@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
+import { RbacProvider } from "@/components/rbac";
 import { AppQueryProvider, invalidateAppQueryKeys } from "@/lib/query";
 import { IntlProvider } from "@/i18n/I18nProvider";
 import type { IdentityApplicationView } from "@/lib/api";
@@ -884,6 +885,37 @@ describe("certificate application view (A244)", () => {
     await user.click(region.getByRole("button", { name: "Show older approvals" }));
     expect(await region.findByText(/^rotate, asked/)).toBeVisible();
     expect(region.queryByText("Could not load more. Try again.")).not.toBeInTheDocument();
+  });
+
+  it("hides previously authorized evidence and paging controls when a reviewer lacks the grants", async () => {
+    const view = fixture();
+    view.approvals = [{ id: "p1", status: "pending", action: "issue", created_at: "2029-05-01T00:00:00Z", expires_at: "2029-05-03T00:00:00Z", changed: [] }];
+    view.alerts = [{ id: "1", kind: "renewal_failed", destination: "notification.webhook", status: "sent", created_at: "2029-05-01T00:00:00Z" }];
+    view.approvals_next_cursor = "older";
+    view.alerts_next_cursor = "older";
+    read.mockResolvedValue(view);
+    render(
+      <MemoryRouter>
+        <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
+          <AppQueryProvider>
+            <RbacProvider permissions={["identities:read", "certs:read", "access:approve"]}>
+              <IdentityApplicationPanel identityId="app-1" />
+            </RbacProvider>
+          </AppQueryProvider>
+        </IntlProvider>
+      </MemoryRouter>,
+    );
+    await screen.findByText("Operation approvals");
+    expect(screen.queryByText(/pending issue|renewal_failed|notification.webhook|orders-tls/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Show older (approvals|alerts)/ })).toBeNull();
+    expect(screen.getByText(/certs:issue/)).toBeVisible();
+    expect(screen.getByText(/notifications:read/)).toBeVisible();
+    expect(screen.getByText(/profiles:read/)).toBeVisible();
+    expect(screen.getByText(/connectors:read/)).toBeVisible();
+    expect(screen.getByText(/lifecycle:read/)).toBeVisible();
+    expect(screen.queryByText(/arn:aws|orders-app/)).toBeNull();
+    expect(document.querySelector('a[href*="bind_profile"]')).toBeNull();
+    expect(screen.getByText(/owners:read/)).toBeVisible();
   });
 
   it("shows older approvals and alerts from the view's cursors (A244-L3)", async () => {

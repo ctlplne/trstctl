@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { Can, useCan } from "@/components/rbac";
 import { Link } from "react-router-dom";
 import { useAuth } from "@/auth/AuthProvider";
 import { hasPermission } from "@/lib/access";
@@ -146,8 +147,10 @@ function OriginalDecision({ identity }: { identity: IdentityApplicationView["ide
  * next automated action and the recover, revoke and retire actions. */
 export function IdentityApplicationPanel({ identityId }: { identityId: string }) {
   const { t, formatDateTime } = useTranslation();
+  const { user } = useAuth();
+  const canReadOwners = useCan("owners:read");
   const result = useApiQuery(
-    ["identity-application", identityId],
+    ["identity-application", identityId, user?.tenant_id, user?.subject, (user?.permissions ?? []).join("|")],
     async () => {
       const view = await api.identityApplication(identityId);
       if (view.identity.id !== identityId) throw new Error(t("identities.application.mismatch"));
@@ -177,7 +180,7 @@ export function IdentityApplicationPanel({ identityId }: { identityId: string })
           {view.host_pool && <ApplicationHostPool view={view} pool={view.host_pool} refresh={result.refetch} />}
           <ApplicationBackends view={view} refresh={result.refetch} />
           {view.can_export_cbom && <ApplicationBill key={view.identity.id} view={view} />}
-          {view.owner?.application && (
+          {canReadOwners && view.owner?.application && (
             <Link
               to={"/posture?application=" + encodeURIComponent(view.owner.application) + "#application-inventory"}
               className="text-sm font-medium text-primary underline"
@@ -233,7 +236,19 @@ function ApplicationDetails({ view, formatDateTime }: { view: IdentityApplicatio
   const { t } = useTranslation();
   const { owner, profile, issuer, certificate, destination, served, renewal } = view;
   const unresolved = unresolvedIssuance(view.identity.status);
-  const reuse = endpointBindingDefaultsHref(view.defaults);
+  const canReadProfiles = useCan("profiles:read");
+  const canReadOwners = useCan("owners:read");
+  const canReadConnectors = useCan("connectors:read");
+  const reuse =
+    canReadConnectors && (canReadProfiles || !view.defaults.profile_name) && (canReadOwners || !view.defaults.owner_id)
+      ? endpointBindingDefaultsHref(view.defaults)
+      : null;
+  // Profile and target names are also repeated in the preview steps.
+  const steps = view.review_plan.filter(({ action }) => {
+    if (action === "approve") return canReadProfiles;
+    if (action === "deploy" || action === "verify") return canReadConnectors;
+    return true;
+  });
   return (
     <div className="mt-3 grid gap-4">
       <p>
@@ -249,20 +264,24 @@ function ApplicationDetails({ view, formatDateTime }: { view: IdentityApplicatio
           </Fact>
         )}
         <Fact label={t("identities.application.owner")}>
-          {owner ? t("identities.application.ownerDetail", { name: owner.name, kind: owner.kind }) : t("identities.application.noOwner")}
+          <Can permission="owners:read" fallback={t("identities.owner.restricted")}>
+            {owner ? t("identities.application.ownerDetail", { name: owner.name, kind: owner.kind }) : t("identities.application.noOwner")}
+          </Can>
         </Fact>
         <Fact label={t("identities.application.profile")}>
-          {profile
-            ? t("identities.application.profileVersion", { name: profile.name, version: String(profile.version) })
-            : t("identities.application.noProfile")}
-          {profile?.requires_approval && <span className="block text-xs text-muted-foreground">{t("identities.application.approvalRequired")}</span>}
-          {profile && (
-            <span className="block text-xs text-muted-foreground">
-              {profile.enrollment_methods.length > 0
-                ? t("identities.application.enrollment", { methods: profile.enrollment_methods.join(", ") })
-                : t("identities.application.enrollmentAny")}
-            </span>
-          )}
+          <Can permission="profiles:read" fallback={t("identities.application.profileRestricted")}>
+            {profile
+              ? t("identities.application.profileVersion", { name: profile.name, version: String(profile.version) })
+              : t("identities.application.noProfile")}
+            {profile?.requires_approval && <span className="block text-xs text-muted-foreground">{t("identities.application.approvalRequired")}</span>}
+            {profile && (
+              <span className="block text-xs text-muted-foreground">
+                {profile.enrollment_methods.length > 0
+                  ? t("identities.application.enrollment", { methods: profile.enrollment_methods.join(", ") })
+                  : t("identities.application.enrollmentAny")}
+              </span>
+            )}
+          </Can>
         </Fact>
         <Fact label={t("identities.application.issuer")}>
           {t("identities.issuer.selection", { source: t(sourceCopy[issuer.source]), name: issuer.name || issuer.id || "-" })}
@@ -294,25 +313,27 @@ function ApplicationDetails({ view, formatDateTime }: { view: IdentityApplicatio
           )}
         </Fact>
         <Fact label={t("identities.application.destination")}>
-          {destination ? (
-            <>
-              {t("identities.application.destinationDetail", { name: destination.name, connector: destination.connector })}
-              {!destination.enabled && <span className="block text-xs text-muted-foreground">{t("identities.application.destinationDisabled")}</span>}
-              <span className="block text-xs text-muted-foreground">
-                {destination.verify_address
-                  ? t("identities.application.checkedAt", { address: destination.verify_address })
-                  : t("identities.application.unchecked")}
-              </span>
-              {destination.last_delivery_status && (
+          <Can permission="connectors:read" fallback={t("identities.application.destinationRestricted")}>
+            {destination ? (
+              <>
+                {t("identities.application.destinationDetail", { name: destination.name, connector: destination.connector })}
+                {!destination.enabled && <span className="block text-xs text-muted-foreground">{t("identities.application.destinationDisabled")}</span>}
                 <span className="block text-xs text-muted-foreground">
-                  {t("identities.application.lastDelivery", { at: formatDateTime(destination.last_delivery_at) })}{" "}
-                  <StatusBadge vocabulary="delivery" value={destination.last_delivery_status} />
+                  {destination.verify_address
+                    ? t("identities.application.checkedAt", { address: destination.verify_address })
+                    : t("identities.application.unchecked")}
                 </span>
-              )}
-            </>
-          ) : (
-            t("identities.application.noDestination")
-          )}
+                {destination.last_delivery_status && (
+                  <span className="block text-xs text-muted-foreground">
+                    {t("identities.application.lastDelivery", { at: formatDateTime(destination.last_delivery_at) })}{" "}
+                    <StatusBadge vocabulary="delivery" value={destination.last_delivery_status} />
+                  </span>
+                )}
+              </>
+            ) : (
+              t("identities.application.noDestination")
+            )}
+          </Can>
         </Fact>
         <Fact label={t("identities.application.seen")}>
           {served ? (
@@ -326,25 +347,27 @@ function ApplicationDetails({ view, formatDateTime }: { view: IdentityApplicatio
           )}
         </Fact>
         <Fact label={t("identities.application.next")}>
-          {t(nextCopy[renewal.next_action as keyof typeof nextCopy] ?? "identities.application.next.noneScheduled")}
-          {renewal.latest_run_status && (
-            <span className="block text-xs text-muted-foreground">{t("identities.application.latestRun", { status: renewal.latest_run_status })}</span>
-          )}
-          {renewal.blockers.length > 0 && (
-            <span className="block text-xs text-muted-foreground">
-              {t("identities.application.blockers")}: {renewal.blockers.join("; ")}
-            </span>
-          )}
+          <Can permission="lifecycle:read" fallback={t("identities.automation.restricted")}>
+            {t(nextCopy[renewal.next_action as keyof typeof nextCopy] ?? "identities.application.next.noneScheduled")}
+            {renewal.latest_run_status && (
+              <span className="block text-xs text-muted-foreground">{t("identities.application.latestRun", { status: renewal.latest_run_status })}</span>
+            )}
+            {renewal.blockers.length > 0 && (
+              <span className="block text-xs text-muted-foreground">
+                {t("identities.application.blockers")}: {renewal.blockers.join("; ")}
+              </span>
+            )}
+          </Can>
         </Fact>
       </dl>
       <div>
         <h4 className="font-medium">{t("identities.application.plan")}</h4>
         <p className="text-xs text-muted-foreground">{t("identities.application.planHelp")}</p>
-        {view.review_plan.length === 0 ? (
+        {steps.length === 0 ? (
           <p className="text-muted-foreground">{t("identities.application.planNone")}</p>
         ) : (
           <ol className="mt-1 grid list-decimal gap-1 ps-5">
-            {view.review_plan.map((step) => (
+            {steps.map((step) => (
               <li key={step.action}>
                 {planStep(step, t)}
                 <PlanStepPreview preview={step.preview} t={t} pendingIdentity={unresolved ? view.identity.name : undefined} />
@@ -356,8 +379,28 @@ function ApplicationDetails({ view, formatDateTime }: { view: IdentityApplicatio
       <OriginalDecision identity={view.identity} />
       {/* A new cursor starts a new history. Unmount the old page, including
           requests that might finish after authorization has changed. */}
-      <ApprovalHistory key={`approvals:${view.identity.id}:${view.approvals_next_cursor ?? ""}`} view={view} />
-      <AlertHistory key={`alerts:${view.identity.id}:${view.alerts_next_cursor ?? ""}`} view={view} />
+      <Can
+        permission="certs:issue"
+        fallback={
+          <div>
+            <h4 className="font-medium">{t("identities.application.approvals")}</h4>
+            <p className="text-muted-foreground">{t("identities.application.approvalsRestricted")}</p>
+          </div>
+        }
+      >
+        <ApprovalHistory key={`approvals:${view.identity.id}:${view.approvals_next_cursor ?? ""}`} view={view} />
+      </Can>
+      <Can
+        permission="notifications:read"
+        fallback={
+          <div>
+            <h4 className="font-medium">{t("identities.application.alerts")}</h4>
+            <p className="text-muted-foreground">{t("identities.application.alertsRestricted")}</p>
+          </div>
+        }
+      >
+        <AlertHistory key={`alerts:${view.identity.id}:${view.alerts_next_cursor ?? ""}`} view={view} />
+      </Can>
       <div>
         <h4 className="font-medium">{t("identities.application.actions")}</h4>
         <ul className="mt-1 grid gap-1">

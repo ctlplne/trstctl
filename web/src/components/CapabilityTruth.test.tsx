@@ -1,10 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { bootstrapApi } from "@/lib/bootstrapApi";
+import { AppQueryProvider } from "@/lib/query";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
+import { RbacProvider } from "@/components/rbac";
 import { CapabilityNavStatus, CapabilityRouteNotice } from "@/components/CapabilityTruth";
 import { IntlProvider } from "@/i18n/I18nProvider";
-import { CapabilityFixtureProvider } from "@/lib/capabilities";
+import { CapabilityFixtureProvider, CapabilityProvider, useRuntimeOperationExecution } from "@/lib/capabilities";
 import type { CapabilityView, CapabilityViewItem } from "@/lib/api-types.gen";
 import { featureIdsForPath } from "@/lib/navigation";
 
@@ -81,6 +84,42 @@ function renderNotice(view: CapabilityView | null, options?: { error?: boolean; 
 }
 
 describe("capability truth UI", () => {
+  it("explains a restricted catalog without fetching it or allowing unchecked operations", () => {
+    function Probe() {
+      const operation = useRuntimeOperationExecution("executeIncident");
+      return (
+        <button disabled={!operation.enforced || !operation.runnable} data-enforced={operation.enforced}>
+          Run
+        </button>
+      );
+    }
+    const reader = vi.spyOn(bootstrapApi, "capabilities").mockResolvedValue(runtime);
+    try {
+      render(
+        <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
+          <MemoryRouter initialEntries={["/incidents"]}>
+            <AppQueryProvider>
+              <RbacProvider permissions={["identities:read"]}>
+                <CapabilityProvider>
+                  <CapabilityRouteNotice />
+                  <Probe />
+                </CapabilityProvider>
+              </RbacProvider>
+            </AppQueryProvider>
+          </MemoryRouter>
+        </IntlProvider>,
+      );
+      expect(reader).not.toHaveBeenCalled();
+      expect(screen.getByRole("status")).toHaveTextContent("capabilities:read");
+      expect(screen.queryByRole("button", { name: /retry/i })).toBeNull();
+      const button = screen.getByRole("button", { name: "Run" });
+      expect(button).toHaveAttribute("data-enforced", "true");
+      expect(button).toBeDisabled();
+    } finally {
+      reader.mockRestore();
+    }
+  });
+
   it("keeps unavailable federation on System health without blocking license inspection", async () => {
     const federation: CapabilityView = {
       ...runtime,

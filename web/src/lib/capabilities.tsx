@@ -1,4 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react";
+import { useCan } from "@/components/rbac";
 import { bootstrapApi as api } from "@/lib/bootstrapApi";
 import type { Api } from "@/lib/api";
 import type { CapabilityRuntimeOperation, CapabilityUnavailableAction, CapabilityView, CapabilityViewItem } from "@/lib/api-types.gen";
@@ -57,6 +58,7 @@ interface CapabilityContextValue {
   loading: boolean;
   error: boolean;
   enabled: boolean;
+  restricted?: boolean;
   refetch: () => void;
 }
 
@@ -238,9 +240,14 @@ export function capabilityLimitationReason(item: CapabilityViewItem): string | n
 
 export function CapabilityProvider({ children, enabled = true }: { children: ReactNode; enabled?: boolean }) {
   const hasQueryProvider = useHasAppQueryProvider();
+  const canRead = useCan("capabilities:read");
   const capabilityReader = (api as Partial<Api>).capabilities;
   if (!enabled || !hasQueryProvider || typeof capabilityReader !== "function") {
     return <CapabilityContext.Provider value={idleCapabilityContext}>{children}</CapabilityContext.Provider>;
+  }
+  // An unreadable catalog must never select the unenforced preview context.
+  if (!canRead) {
+    return <CapabilityContext.Provider value={{ ...idleCapabilityContext, enabled: true, restricted: true }}>{children}</CapabilityContext.Provider>;
   }
   return <LiveCapabilityProvider reader={capabilityReader.bind(api)}>{children}</LiveCapabilityProvider>;
 }

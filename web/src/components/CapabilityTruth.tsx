@@ -101,10 +101,17 @@ export function CapabilityToolSummary({ featureIds }: { featureIds: readonly Can
 export function CapabilityRouteNotice() {
   const { pathname } = useLocation();
   const featureIds = featureIdsForPath(pathname);
-  const { view, loading, error, enabled, refetch } = useCapabilities();
+  const { view, loading, error, enabled, restricted, refetch } = useCapabilities();
   const { t } = useTranslation();
   if (!enabled || featureIds.length === 0) return null;
 
+  if (restricted) {
+    return (
+      <p role="status" className="mb-4 text-caption text-muted-foreground" data-capability-route-state="restricted">
+        {t("capabilities.restricted")}
+      </p>
+    );
+  }
   if (loading) {
     return (
       <p role="status" className="mb-4 text-caption text-muted-foreground" data-capability-route-state="loading">

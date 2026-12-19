@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
+import { RbacProvider } from "@/components/rbac";
 import { Identities, graphNodeIdForIdentity } from "@/pages/Identities";
 // The real ApiError class (the vi.mock below spreads the real module and only
 // replaces `api`), used to simulate a 429 with a Retry-After hint (SURFACE-007).
@@ -696,6 +697,35 @@ describe("lifecycle actions from the UI", () => {
       for (const identity of items) by_status[identity.status] = (by_status[identity.status] ?? 0) + 1;
       return { total: items.length, by_status };
     });
+  });
+
+  it.each([
+    ["connectors:read", "lifecycle:read", apiMock.connectorDeliveries, apiMock.rotationRuns],
+    ["lifecycle:read", "connectors:read", apiMock.rotationRuns, apiMock.connectorDeliveries],
+  ] as const)("limits evidence requests to %s in both the inventory and details", async (grant, missing, allowed, denied) => {
+    const identity = { id: "restricted", name: "limited.example", kind: "x509_certificate", owner_id: "own-1", status: "deployed" };
+    apiMock.identities.mockResolvedValue([identity]);
+    apiMock.getIdentity.mockResolvedValue(identity);
+    render(
+      <MemoryRouter>
+        <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
+          <AppQueryProvider>
+            <RbacProvider permissions={["identities:read", "certs:read", grant]}>
+              <Identities />
+            </RbacProvider>
+          </AppQueryProvider>
+        </IntlProvider>
+      </MemoryRouter>,
+    );
+    const detail = await openIdentityDetails(userEvent.setup(), identity.name);
+    await waitFor(() => expect(allowed.mock.calls.some(([opts]) => opts.identity_id === identity.id || opts.identityId === identity.id)).toBe(true));
+    expect(denied).not.toHaveBeenCalled();
+    expect(apiMock.owners).not.toHaveBeenCalled();
+    if (missing === "lifecycle:read") expect(apiMock.lifecycleAutomationPlan).not.toHaveBeenCalled();
+    expect(within(detail).getAllByText(new RegExp(missing)).length).toBeGreaterThan(0);
+    expect(within(detail).getAllByText(/owners:read/).length).toBeGreaterThan(0);
+    expect(detail.querySelector('a[href^="/owners"]')).toBeNull();
+    expect(screen.queryByText(/Delivery evidence failed to load/)).toBeNull();
   });
 
   it("keeps each identity row to one review action and moves lifecycle choices into detail", async () => {

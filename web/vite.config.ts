@@ -62,7 +62,8 @@ export default defineConfig({
             {
               name: "route-support",
               // Keep small route helpers lazy, but compress them as one shared
-              // support asset instead of fourteen separately wrapped files.
+              // support asset instead of separately wrapped files. Keep
+              // certificate helpers off the initial sign-in path.
               test: (id) =>
                 [
                   "/src/components/IdentityPicker.tsx",
@@ -86,9 +87,14 @@ export default defineConfig({
                   "/src/lib/auditQuery.ts",
                   "/src/lib/apiProblem.ts",
                   "/src/lib/approvalQueue.ts",
+                  "/src/lib/cyclonedxVersion.ts",
+                  "/src/lib/discoveryAlert.ts",
                   "/src/lib/effectiveOwnership.ts",
+                  "/src/lib/endpointIssuers.ts",
+                  "/src/lib/importJSONKeys.ts",
                   "/src/lib/onboardingState.ts",
                   "/src/lib/optionalApi.ts",
+                  "/src/lib/vaultSigning.ts",
                 ].some((modulePath) => id.includes(modulePath)),
               includeDependenciesRecursively: false,
               priority: 1,
