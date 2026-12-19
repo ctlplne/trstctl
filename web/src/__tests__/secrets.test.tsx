@@ -1357,6 +1357,8 @@ describe("secrets surface", () => {
     const guide = within(await screen.findByRole("region", { name: "Enable the secret store before adding a source" }));
     expect(guide.getByRole("heading", { level: 2 })).toHaveFocus();
     expect(guide.getByText(/trstctl --check-config/)).toBeVisible();
+    expect(guide.getByText(/one dynamic_providers array/)).toBeVisible();
+    expect(guide.getByText(/cannot verify provider access/)).toBeVisible();
     expect(guide.getByText(/Restart the control plane/)).toBeVisible();
     const id = guide.getByRole("textbox", { name: /Source ID/ });
     expect(guide.queryByLabelText("PostgreSQL configuration example")).toBeNull();
@@ -1576,7 +1578,7 @@ describe("secrets surface", () => {
     renderSecrets("/secrets/engines");
     await user.click(await screen.findByRole("button", { name: "Open temporary credential" }));
     const ttl = await screen.findByLabelText("Lifetime in seconds");
-    const source = screen.getByLabelText("Connected provider");
+    const source = screen.getByLabelText("Configured provider");
     const review = screen.getByRole("button", { name: "Review without creating" });
     await waitFor(() => expect(ttl).toHaveValue(600));
     expect(ttl).toHaveAttribute("min", "600");
@@ -1780,6 +1782,8 @@ describe("secrets surface", () => {
       }),
     ]);
     expect(panel.getByText(/trstctl --check-config/)).toBeInTheDocument();
+    expect(panel.getByText(/one dynamic_providers array/)).toBeVisible();
+    expect(panel.getByText(/cannot verify provider access/)).toBeVisible();
     expect(panel.getByText(/Restart the control plane/)).toBeInTheDocument();
     expect(panel.getByText(/No matching source is visible/)).toBeInTheDocument();
     expect(panel.queryByRole("button", { name: "Use this source" })).not.toBeInTheDocument();
@@ -1812,6 +1816,8 @@ describe("secrets surface", () => {
     expect(readExample()).toMatchObject({ allow_static_rotation: true, id: "reports-primary", allowed_roles: ["reader"], tenant_id: "t1" });
     expect(guide.getByText(/TRSTCTL_CONFIG_FILE=/)).toBeVisible();
     expect(guide.getByText("TRSTCTL_CONFIG_FILE=/etc/trstctl/config.json trstctl --check-config", { selector: "code" })).toBeVisible();
+    expect(guide.getByText(/one dynamic_providers array/)).toBeVisible();
+    expect(guide.getByText(/cannot verify provider access/)).toBeVisible();
     expect(guide.getByText(/Replace the example path with the service configuration file/)).toBeVisible();
     await user.type(id, "2");
     expect(option()).not.toBeChecked();
@@ -1877,7 +1883,10 @@ describe("secrets surface", () => {
     await user.click(refresh);
     await user.click(await panel.findByRole("button", { name: "Use this source" }));
     expect(screen.queryByRole("region", { name: "Set up a temporary credential source" })).not.toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: /Connected provider/ })).toHaveValue("orders");
+    expect(screen.getByRole("combobox", { name: /Configured provider/ })).toHaveValue("orders");
+    expect(screen.getByText("Configured source · orders")).toBeVisible();
+    expect(screen.getByText(/To verify access, issue a short-lived credential/)).toBeVisible();
+    expect(screen.queryByText(/Connected now/)).toBeNull();
     expect(screen.getByRole("combobox", { name: /Allowed role/ })).toHaveValue("reader");
     expect(apiMock.previewDynamicLease).not.toHaveBeenCalled();
     expect(apiMock.issueDynamicLease).not.toHaveBeenCalled();
@@ -3222,9 +3231,9 @@ describe("secrets surface", () => {
     expect(await screen.findByRole("heading", { name: "Temporary backend credentials" })).toBeInTheDocument();
     expect(await screen.findByText("When a lease is revoked")).toBeInTheDocument();
     expect(screen.getByText("The provider removes the credential, and the lease records its confirmation.")).toBeInTheDocument();
-    await user.selectOptions(screen.getByLabelText("Connected provider"), "partner-oauth");
+    await user.selectOptions(screen.getByLabelText("Configured provider"), "partner-oauth");
     expect(await screen.findByText(/This provider cannot remove a credential early/)).toBeInTheDocument();
-    await user.selectOptions(screen.getByLabelText("Connected provider"), "aws-sessions");
+    await user.selectOptions(screen.getByLabelText("Configured provider"), "aws-sessions");
     expect(await screen.findByText(/attaches a deny policy that refuses the credential before it expires/)).toBeInTheDocument();
   });
 
@@ -3254,7 +3263,7 @@ describe("secrets surface", () => {
     await user.click(await screen.findByRole("button", { name: "Open temporary credential" }));
     expect(await screen.findByText("When a lease is revoked")).toBeInTheDocument();
     expect(screen.queryByText("When a lease's time runs out")).not.toBeInTheDocument();
-    await user.selectOptions(screen.getByLabelText("Connected provider"), "lab-directory");
+    await user.selectOptions(screen.getByLabelText("Configured provider"), "lab-directory");
     expect(await screen.findByText("When a lease's time runs out")).toBeInTheDocument();
     expect(screen.getByText(/The directory deletes the lease's entry itself, even if trstctl is down/)).toBeInTheDocument();
   });
@@ -3290,12 +3299,12 @@ describe("secrets surface", () => {
     await user.click(await screen.findByRole("button", { name: "Open temporary credential" }));
     expect(await screen.findByText("When a lease is revoked")).toBeInTheDocument();
     expect(screen.queryByText("How the client signs in to the authorization server")).not.toBeInTheDocument();
-    await user.selectOptions(screen.getByLabelText("Connected provider"), "orders-jwt");
+    await user.selectOptions(screen.getByLabelText("Configured provider"), "orders-jwt");
     expect(await screen.findByText("How the client signs in to the authorization server")).toBeInTheDocument();
     expect(screen.getByText(/signs with its private key for each request \(private_key_jwt\), so no secret is sent/)).toBeInTheDocument();
     expect(screen.getByText("Roles drawn with the provider's refresh token")).toBeInTheDocument();
     expect(screen.getByText(/^reader: each lease is an access token drawn with the refresh token/)).toBeInTheDocument();
-    await user.selectOptions(screen.getByLabelText("Connected provider"), "orders-basic");
+    await user.selectOptions(screen.getByLabelText("Configured provider"), "orders-basic");
     expect(await screen.findByText("With its client secret, sent over HTTP Basic.")).toBeInTheDocument();
     expect(screen.queryByText("Roles drawn with the provider's refresh token")).not.toBeInTheDocument();
   });
@@ -3399,7 +3408,7 @@ describe("secrets surface", () => {
     renderSecrets("/secrets/engines");
     await user.click(await screen.findByRole("button", { name: "Open temporary credential" }));
     expect(await screen.findByRole("heading", { name: "Temporary backend credentials" })).toBeInTheDocument();
-    await user.selectOptions(screen.getByLabelText("Connected provider"), "payments-db");
+    await user.selectOptions(screen.getByLabelText("Configured provider"), "payments-db");
     await user.clear(screen.getByLabelText("Lifetime in seconds"));
     await user.type(screen.getByLabelText("Lifetime in seconds"), "1200");
     await user.click(screen.getByRole("button", { name: "Review without creating" }));
@@ -3450,7 +3459,7 @@ describe("secrets surface", () => {
     );
     renderSecrets("/secrets/engines");
     await user.click(await screen.findByRole("button", { name: "Open temporary credential" }));
-    await user.selectOptions(await screen.findByLabelText("Connected provider"), "payments-db");
+    await user.selectOptions(await screen.findByLabelText("Configured provider"), "payments-db");
     await user.clear(screen.getByLabelText("Lifetime in seconds"));
     await user.type(screen.getByLabelText("Lifetime in seconds"), "1200");
     await user.click(screen.getByRole("button", { name: "Review without creating" }));

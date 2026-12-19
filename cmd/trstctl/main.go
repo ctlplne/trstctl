@@ -284,6 +284,12 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 		if err := server.CheckSPIFFESocket(cfg.Protocols); err != nil {
 			return true, err
 		}
+		if sources := cfg.SecretIntegrations.DynamicProviders; len(sources) > 0 {
+			if err := checkSourceSetup(sources); err != nil {
+				return true, err
+			}
+			_, _ = io.WriteString(stdout, "Dynamic sources passed offline configuration and file metadata checks. No provider contact or credential validation was performed. Test access after restart.\n")
+		}
 		_, _ = io.WriteString(stdout, configSummary(cfg))
 		return true, nil
 	}

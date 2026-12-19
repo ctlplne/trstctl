@@ -11735,9 +11735,14 @@ export const messages = {
     defaultMessage: "2. Validate and restart",
     description: "Guide to configuring a tenant credential source and checking the running provider.",
   },
+  "secrets.source.combine": {
+    defaultMessage:
+      "Keep one secret_integrations section with one dynamic_providers array. Append just the new source object inside the existing array. On the server, fill in all settings marked REPLACE before checking the file.",
+    description: "Keep the original providers when merging the new configuration.",
+  },
   "secrets.source.apply": {
     defaultMessage:
-      "Replace the example path with the service configuration file. Run the command as the service account with the same mounted files and environment. Fix any errors before applying the change.",
+      "Replace the example path with the service configuration file. Run this command as the service account with the same mounts and environment. It checks settings and credential file metadata offline. It cannot verify provider access.",
     description: "Guide to configuring a tenant credential source and checking the running provider.",
   },
   "secrets.source.restart": {
@@ -11816,12 +11821,12 @@ export const messages = {
     description: "ELI5 dynamic lease verification step.",
   },
   "secrets.dynamic.progress": { defaultMessage: "Temporary credential workflow progress", description: "Accessible F65 step progress label." },
-  "secrets.dynamic.provider": { defaultMessage: "Connected provider", description: "Configured dynamic provider field label." },
+  "secrets.dynamic.provider": { defaultMessage: "Configured provider", description: "A source listed by the server. Access still requires a live test." },
   "secrets.dynamic.providerHelp": {
-    defaultMessage: "These are server-validated IDs for this tenant, not generic backend names.",
+    defaultMessage: "The server lists these IDs for your tenant. To verify access, issue a short-lived credential and test it in the target service.",
     description: "Configured dynamic provider help.",
   },
-  "secrets.dynamic.chooseProvider": { defaultMessage: "Choose a connected provider", description: "Empty dynamic provider choice." },
+  "secrets.dynamic.chooseProvider": { defaultMessage: "Choose a configured provider", description: "Empty dynamic provider choice." },
   "secrets.dynamic.chooseProviderHelp": {
     defaultMessage: "Choose a provider to see its safe setup checklist.",
     description: "No dynamic provider selected help.",
@@ -11857,7 +11862,7 @@ export const messages = {
   },
   "secrets.dynamic.required": { defaultMessage: "This field is required.", description: "Dynamic lease form required error." },
   "secrets.dynamic.ttlError": { defaultMessage: "Enter a whole number of seconds greater than zero.", description: "Dynamic lease TTL validation error." },
-  "secrets.dynamic.configured": { defaultMessage: "Connected now: {provider}", description: "Selected configured dynamic provider heading." },
+  "secrets.dynamic.configured": { defaultMessage: "Configured source · {provider}", description: "Selected configured dynamic provider heading." },
   "secrets.dynamic.notSelected": { defaultMessage: "No connection selected", description: "No selected dynamic provider heading." },
   "secrets.dynamic.backendType": { defaultMessage: "Backend type", description: "Dynamic provider backend type label." },
   "secrets.dynamic.maxTTL": { defaultMessage: "Maximum lifetime", description: "Dynamic provider maximum TTL label." },

@@ -162,7 +162,7 @@ describe("WIRE-07 dynamic secret lease wiring", () => {
     await user.click(await screen.findByRole("button", { name: "Open temporary credential" }));
     expect(await screen.findByRole("heading", { name: "Temporary backend credentials" })).toBeInTheDocument();
     expect(screen.getByText("View required setup for all 8 built-in backends")).toBeInTheDocument();
-    await user.selectOptions(screen.getByLabelText("Connected provider"), "payments-db");
+    await user.selectOptions(screen.getByLabelText("Configured provider"), "payments-db");
     await user.clear(screen.getByLabelText("Lifetime in seconds"));
     await user.type(screen.getByLabelText("Lifetime in seconds"), "1200");
     await user.click(screen.getByRole("button", { name: "Review without creating" }));
@@ -216,7 +216,7 @@ describe("WIRE-07 dynamic secret lease wiring", () => {
     const user = userEvent.setup();
     renderSecrets("/secrets/engines");
     await user.click(await screen.findByRole("button", { name: "Open temporary credential" }));
-    await user.selectOptions(screen.getByLabelText("Connected provider"), "payments-db");
+    await user.selectOptions(screen.getByLabelText("Configured provider"), "payments-db");
     await user.click(screen.getByRole("button", { name: "Review without creating" }));
     await user.click(await screen.findByRole("button", { name: "Create reviewed credential" }));
     await screen.findByText("lease-postgres-1");
@@ -290,7 +290,7 @@ describe("WIRE-07 dynamic secret lease wiring", () => {
     const user = userEvent.setup();
     renderSecrets("/secrets/engines");
     await user.click(await screen.findByRole("button", { name: "Open temporary credential" }));
-    await user.selectOptions(screen.getByLabelText("Connected provider"), "cluster-reader");
+    await user.selectOptions(screen.getByLabelText("Configured provider"), "cluster-reader");
     await user.click(screen.getByRole("button", { name: "Review without creating" }));
     await user.click(await screen.findByRole("button", { name: "Create reviewed credential" }));
     expect(await screen.findByText("old-token")).toBeInTheDocument();

@@ -11,6 +11,19 @@ Inspect the effective configuration at any time (credentials are redacted):
 trstctl -check-config
 ```
 
+Use one JSON member per setting. On startup and during `--check-config`, a
+repeated setting stops configuration loading. The error gives the location
+and byte offset. Capitalization or a JSON escape can still name the same
+setting. Operator-defined map keys such as role names keep their case.
+When adding another source, append its object to the existing
+`secret_integrations.dynamic_providers` array. Keep every earlier entry.
+
+Before upgrading, check the existing file with the new binary as the
+service account. For [dynamic sources](features/secrets.md), the offline
+check also flags unfinished examples and inspects file references using the
+service’s mounts. Credentials are resolved when used. Validate the running
+source with a scoped credential after restart.
+
 ## Server
 
 | Variable | Default | Meaning |

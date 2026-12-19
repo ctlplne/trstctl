@@ -586,6 +586,25 @@ Check for duplicate IDs before merging. For other types, validate and restart
 as described below, then return to **Add source**. A missing route or
 insufficient permission needs separate investigation.
 
+On the server, fill in all settings marked `REPLACE`. Append each new source
+object to the same `secret_integrations.dynamic_providers` array. Repeating
+a setting can hide one source behind another. Both startup and
+`--check-config` now reject repeated settings. Keep the working file for
+rollback. Check the proposed file as the service account before restarting.
+
+```bash
+TRSTCTL_CONFIG_FILE=/etc/trstctl/config.json trstctl --check-config
+```
+
+The offline check flags sample values and inspects the metadata of local
+credential files. It checks for missing, empty or unsafe files without reading
+their contents, looking up stored credentials or contacting the provider.
+The service still checks custody at use time. After restart, use **Check
+running sources** for both the original and new IDs. A configured source
+means the service loaded its settings. Verify access by using a short-lived
+credential for a permitted action, confirming an out-of-scope action is
+denied and checking rejection again after revocation takes effect.
+
 For Kubernetes, create a dedicated namespace and a narrow `lease-reader`
 Role. Follow the [issuer permission and API configuration steps](../configuration.md)
 before applying the example. Replace the host, port, cluster audience and
@@ -1067,7 +1086,7 @@ page does not prove cancellation. Refresh before deciding what to do next.
   expiry, as an AWS STS session or a TOTP code does. Each configured provider also
   states its own `revocation` (an OAuth provider is confirmed only with a revocation
   endpoint; an AWS STS provider with `revoke_with_deny_policy` is `deny_policy`), and the
-  console says it beside the connected provider ("When a lease is revoked"). The
+  console says it beside the configured provider ("When a lease is revoked"). The
   response also returns
   this tenant's real configured provider IDs, allowed roles, maximum TTLs, and
   runtime configuration revisions. It never returns endpoints, native bindings,

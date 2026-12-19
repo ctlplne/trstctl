@@ -178,6 +178,7 @@ function SourceValidation() {
   return (
     <div className="space-y-2">
       <h3 className="font-semibold">{t("secrets.source.validate")}</h3>
+      <p>{t("secrets.source.combine")}</p>
       <p>{t("secrets.source.apply")}</p>
       <pre className="whitespace-pre-wrap break-all rounded-control bg-muted p-2 text-caption">
         <code>{"TRSTCTL_CONFIG_FILE=/etc/trstctl/config.json trstctl --check-config"}</code>

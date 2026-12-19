@@ -4263,6 +4263,9 @@ func Parse(data []byte) (*Config, error) {
 	if err := json.Unmarshal(data, cfg); err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
 	}
+	if err := checkConfigFields(data); err != nil {
+		return nil, fmt.Errorf("parse config: %w", err)
+	}
 	cfg.normalizeExternalCATypes()
 	return cfg, nil
 }
