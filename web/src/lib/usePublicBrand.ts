@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api } from "./api";
+import { bootstrapApi } from "./bootstrapApi";
 import type { Brand } from "./api-types.gen";
 
 // MSP-1: the console shows a Provider customer's brand (its product name, logo,
@@ -14,7 +14,7 @@ let pending: Promise<Brand> | null = null;
 function loadBrand(): Promise<Brand> {
   if (!pending) {
     try {
-      pending = Promise.resolve(api.getPublicBrand()).then(
+      pending = Promise.resolve(bootstrapApi.getPublicBrand()).then(
         (brand) => (brand && typeof brand.product_name === "string" ? brand : defaultBrand),
         () => defaultBrand,
       );

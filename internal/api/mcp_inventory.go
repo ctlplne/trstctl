@@ -58,14 +58,34 @@ func (m *mcpReview) applyPublicSerials(findings []mcpserver.Finding) {
 // Each read has one argument contract and one safe response projection. Keep
 // REST responsible for permissions, record lookup and tenant isolation.
 type mcpInventoryView struct {
-	page    bool
-	byID    bool
-	keys    []string
-	usage   string
-	project func(json.RawMessage) (mcpserver.Finding, error)
+	defaultLimit string
+	page         bool
+	byID         bool
+	keys         []string
+	usage        string
+	project      func(json.RawMessage) (mcpserver.Finding, error)
 }
 
 var mcpInventoryViews = map[string]mcpInventoryView{
+	"rest_list_unowned_identities": {
+		page: true, keys: []string{"limit", "cursor"}, defaultLimit: "20",
+		usage:   "Show each affected identity and the reason to review its owner. Page with query.limit and query.cursor.",
+		project: mcpOwnershipGap,
+	},
+	"rest_list_ownership_conflicts": {
+		page: true, keys: []string{"limit", "cursor"}, defaultLimit: "20",
+		usage:   "Check which owner fields disagree and which changes were refused. Page with query.limit and query.cursor. Field values are withheld.",
+		project: mcpOwnershipConflict,
+	},
+	"rest_list_ownership_exceptions": {
+		page: true, byID: true, keys: []string{"limit", "cursor"}, defaultLimit: "20",
+		usage:   "Set path_params.id to the identity ID. Page through active and past exceptions with query.limit and query.cursor. Notes and actors are withheld.",
+		project: mcpOwnershipException,
+	},
+	"rest_get_cmdb_reconcile_schedule": {
+		usage:   "Read configuration state, progress and coverage. No arguments. Endpoint, cursor, credentials, query and error text are withheld.",
+		project: mcpCMDBSchedule,
+	},
 	"rest_list_owners": {
 		page: true, keys: []string{"limit", "cursor"},
 		usage:   "Page through owner records with query.limit and query.cursor. No name filter or contact details.",
@@ -140,6 +160,9 @@ func (v mcpInventoryView) query(req mcpCallRequest) (map[string]string, error) {
 			return bad("unsupported inventory filter")
 		}
 		query[k] = strings.TrimSpace(val)
+	}
+	if _, set := query["limit"]; !set && v.defaultLimit != "" {
+		query["limit"] = v.defaultLimit
 	}
 	if chain, ok := query["include_public_chain"]; ok && chain != "false" {
 		return bad("MCP returns certificate metadata only. Use the certificate API for a public chain.")

@@ -438,6 +438,7 @@ func nullableJSON(v json.RawMessage) any {
 
 // UnownedIdentity is a managed identity with no usable ownership (epic I1).
 type UnownedIdentity struct {
+	CreatedAt  time.Time
 	IdentityID string
 	Name       string
 	Status     string
@@ -479,17 +480,32 @@ func (s *Store) ListUnownedIdentitiesAt(ctx context.Context, tenantID string, no
 	if limit <= 0 || limit > 500 {
 		limit = 200
 	}
+	return s.ListUnownedPage(ctx, tenantID, now, cadence, OwnershipPage{Limit: limit})
+}
+
+// OwnershipPage positions reads by timestamp and UUID, even if an earlier
+// record was resolved between requests. Limit includes any lookahead row.
+type OwnershipPage struct {
+	Limit   int
+	AfterAt *time.Time
+	AfterID string
+}
+
+func (s *Store) ListUnownedPage(ctx context.Context, tenantID string, now time.Time, cadence time.Duration, p OwnershipPage) ([]UnownedIdentity, error) {
+	if p.Limit < 1 || p.Limit > 501 {
+		return nil, errors.New("invalid unowned page size")
+	}
 	if cadence <= 0 {
 		cadence = DefaultOwnershipAttestationCadence
 	}
 	now = now.UTC()
-	out := make([]UnownedIdentity, 0, 500)
+	out := make([]UnownedIdentity, 0, p.Limit)
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
 			// LEFT JOIN, so an identity whose owner row is missing entirely
 			// still appears. An INNER JOIN would silently drop exactly the worst
 			// case — an identity pointing at an owner that no longer exists.
-			`SELECT i.id::text, i.name, i.status,
+			`SELECT i.id::text, i.name, i.status, i.created_at,
 			        CASE
 			          WHEN o.id IS NULL THEN $2
 			          WHEN coalesce(o.application_id, '') = '' OR coalesce(o.environment, '') = '' THEN $3
@@ -508,17 +524,18 @@ func (s *Store) ListUnownedIdentitiesAt(ctx context.Context, tenantID string, no
 			         OR coalesce(o.ownership_verified_by, '') = ''
 			         OR coalesce(o.ownership_model_digest, '') = ''
 			         OR o.ownership_verified_at + make_interval(secs => $7) <= $6)
+			    AND ($9::timestamptz IS NULL OR (i.created_at,i.id) > ($9, NULLIF($10::text,'')::uuid))
 			  ORDER BY i.created_at, i.id
 			  LIMIT $8`,
 			tenantID, UnownedNoOwner, UnownedIncompleteOwner, UnownedUnattested, UnownedStale,
-			now, int(cadence/time.Second), limit)
+			now, int(cadence/time.Second), p.Limit, p.AfterAt, p.AfterID)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var u UnownedIdentity
-			if err := rows.Scan(&u.IdentityID, &u.Name, &u.Status, &u.Reason); err != nil {
+			if err := rows.Scan(&u.IdentityID, &u.Name, &u.Status, &u.CreatedAt, &u.Reason); err != nil {
 				return err
 			}
 			out = append(out, u)
@@ -533,6 +550,13 @@ func (s *Store) ListOpenOwnershipConflicts(ctx context.Context, tenantID string,
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
+	return s.ListOpenOwnershipConflictsPage(ctx, tenantID, OwnershipPage{Limit: limit})
+}
+
+func (s *Store) ListOpenOwnershipConflictsPage(ctx context.Context, tenantID string, p OwnershipPage) ([]OwnershipConflict, error) {
+	if p.Limit < 1 || p.Limit > 501 {
+		return nil, errors.New("invalid ownership conflict page size")
+	}
 	var out []OwnershipConflict
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
@@ -541,8 +565,9 @@ func (s *Store) ListOpenOwnershipConflicts(ctx context.Context, tenantID string,
 			        incoming_ref, current_attested, detected_at
 			   FROM owner_ownership_conflicts
 			  WHERE tenant_id = $1 AND resolved_at IS NULL
-			  ORDER BY detected_at DESC
-			  LIMIT $2`, tenantID, limit)
+			    AND ($3::timestamptz IS NULL OR (detected_at,id) < ($3, NULLIF($4::text,'')::uuid))
+			  ORDER BY detected_at DESC, id DESC
+			  LIMIT $2`, tenantID, p.Limit, p.AfterAt, p.AfterID)
 		if err != nil {
 			return err
 		}

@@ -126,7 +126,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"owners", "delete"}, Method: "DELETE", Path: "/api/v1/owners/{id}", Summary: "Delete an owner"},
 	{Name: []string{"owners", "attest"}, Method: "POST", Path: "/api/v1/owners/{id}/attest", Body: bodyOptionalFile, Summary: "Attest the current owner application and environment"},
 	{Name: []string{"owners", "assign"}, Method: "POST", Path: "/api/v1/ownership/assignments", Body: bodyFile, Summary: "Assign one accountable owner to 1-100 NHI inventory records with an attributed reason"},
-	{Name: []string{"owners", "exceptions", "list"}, Method: "GET", Path: "/api/v1/identities/{id}/ownership-exceptions", Summary: "List temporary ownership-readiness exceptions for an identity"},
+	{Name: []string{"owners", "exceptions", "list"}, Method: "GET", Path: "/api/v1/identities/{id}/ownership-exceptions", Query: []string{"limit", "cursor"}, Summary: "List temporary ownership-readiness exceptions for an identity"},
 	{Name: []string{"owners", "exceptions", "grant"}, Method: "POST", Path: "/api/v1/identities/{id}/ownership-exceptions", Body: bodyFile, Summary: "Grant a reasoned, attributed, expiring ownership-readiness exception"},
 	{Name: []string{"owners", "exceptions", "revoke"}, Method: "POST", Path: "/api/v1/identities/{id}/ownership-exceptions/{exception_id}/revoke", Body: bodyFile, Summary: "Revoke an ownership-readiness exception"},
 
@@ -732,7 +732,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"graph", "who-can-reach"}, Method: "GET", Path: "/api/v1/graph/reachers/{id}", Summary: "Who can reach a node: the credentials, their holders and approvers, with evidence"},
 	{Name: []string{"graph", "path"}, Method: "GET", Path: "/api/v1/graph/path", Query: []string{"from", "to"}, RequiredQuery: []string{"from", "to"}, Summary: "The shortest evidence path from one graph node to another"},
 	{Name: []string{"owners", "import"}, Method: "POST", Path: "/api/v1/owners/import", Body: bodyFile, ContentType: "text/csv", ExampleFile: "ownership.csv", Summary: "Import ownership from CSV; fills in what is unrecorded and refuses to overwrite what a human attested"},
-	{Name: []string{"owners", "ownership-conflicts"}, Method: "GET", Path: "/api/v1/owners/ownership-conflicts", Summary: "List unresolved ownership disagreements between recorded owners and an external source"},
+	{Name: []string{"owners", "ownership-conflicts"}, Method: "GET", Path: "/api/v1/owners/ownership-conflicts", Query: []string{"limit", "cursor"}, Summary: "List unresolved ownership disagreements between recorded owners and an external source"},
 	{Name: []string{"owners", "resolve-conflict"}, Method: "POST", Path: "/api/v1/owners/ownership-conflicts/{id}/resolve", Body: bodyFile, Summary: "Close an ownership disagreement with the reason it was decided"},
 	{Name: []string{"cmdb", "certificate-export-bindings", "list"}, Method: "GET", Path: "/api/v1/integrations/cmdb/certificate-export-bindings", Summary: "List operator-configured certificate CI write bindings for this tenant"},
 	{Name: []string{"cmdb", "certificate-exports", "create"}, Method: "POST", Path: "/api/v1/integrations/cmdb/certificate-exports", Body: bodyFile, Summary: "Queue a certificate CI export using its separate write binding"},
@@ -815,7 +815,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"migrations", "resume"}, Method: "POST", Path: "/api/v1/migrations/runs/{id}/resume", Summary: "Resume the current gate without skipping unverified members"},
 	{Name: []string{"migrations", "rollback"}, Method: "POST", Path: "/api/v1/migrations/runs/{id}/rollback", Summary: "Restore predecessor leaves newest-wave-first, then remove successor trust"},
 	{Name: []string{"ca", "keys", "retirement"}, Method: "GET", Path: "/api/v1/ca/keys/{id}/retirement", Summary: "List the dependents blocking a CA key's destruction, and the destruction record once complete"},
-	{Name: []string{"owners", "unowned"}, Method: "GET", Path: "/api/v1/owners/unowned", Summary: "List managed identities whose ownership cannot answer an incident question"},
+	{Name: []string{"owners", "unowned"}, Method: "GET", Path: "/api/v1/owners/unowned", Query: []string{"limit", "cursor"}, Summary: "List managed identities whose ownership cannot answer an incident question"},
 	{Name: []string{"graph", "query"}, Method: "POST", Path: "/api/v1/graph/query", Body: bodyCypher, Summary: "Run a Cypher-style query"},
 
 	{Name: []string{"risk", "credentials"}, Method: "GET", Path: "/api/v1/risk/credentials", Query: []string{"sort", "min_score", "privilege", "owner"}, Summary: "Rank credentials by risk score"},

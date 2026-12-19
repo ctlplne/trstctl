@@ -45962,6 +45962,9 @@
             },
             "type": "array"
           },
+          "next_cursor": {
+            "type": "string"
+          },
           "refused": {
             "type": "integer"
           }
@@ -68747,6 +68750,9 @@
               "$ref": "#/components/schemas/UnownedIdentity"
             },
             "type": "array"
+          },
+          "next_cursor": {
+            "type": "string"
           },
           "total": {
             "type": "integer"
@@ -98184,6 +98190,22 @@
               "format": "uuid",
               "type": "string"
             }
+          },
+          {
+            "description": "Rows per page, 1-500. Without either parameter the entire history is returned. With only a cursor the default is 100.",
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Use next_cursor from this list with the same tenant and path.",
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -108315,6 +108337,24 @@
     "/api/v1/owners/ownership-conflicts": {
       "get": {
         "operationId": "listOwnershipConflicts",
+        "parameters": [
+          {
+            "description": "Rows per page, 1-500, default 100. Refused counts cover this page.",
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Use next_cursor from this list with the same tenant and path.",
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -108432,6 +108472,24 @@
     "/api/v1/owners/unowned": {
       "get": {
         "operationId": "listUnownedIdentities",
+        "parameters": [
+          {
+            "description": "Rows per page, 1-500, default 200. Counts and total cover this page.",
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Use next_cursor from this list with the same tenant and path.",
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {

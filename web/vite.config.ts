@@ -45,9 +45,9 @@ export default defineConfig({
           groups: [
             {
               name: "transport",
-              // Auth and byte-preserving downloads share one compression
-              // dictionary without pulling the full API client into entry.
-              test: (id) => ["/src/lib/apiTransport.ts", "/src/lib/auditExport.ts", "/src/lib/auditQuery.ts"].some((path) => id.includes(path)),
+              // Sign-in needs the transport. Audit selectors and file
+              // downloads are only used after authentication.
+              test: (id) => id.includes("/src/lib/apiTransport.ts"),
               priority: 3,
             },
             {
@@ -82,6 +82,8 @@ export default defineConfig({
                   "/src/components/ui/textarea.tsx",
                   "/src/pages/login/LDAPLoginForm.tsx",
                   "/src/lib/agentInstall.ts",
+                  "/src/lib/auditExport.ts",
+                  "/src/lib/auditQuery.ts",
                   "/src/lib/apiProblem.ts",
                   "/src/lib/approvalQueue.ts",
                   "/src/lib/effectiveOwnership.ts",

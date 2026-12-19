@@ -89,7 +89,24 @@ func (a *API) listOwnershipExceptions(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, problemUnauthorized())
 		return
 	}
-	exceptions, err := a.store.ListOwnershipExceptions(r.Context(), tenantID, r.PathValue("id"))
+	var exceptions []store.OwnershipException
+	var err error
+	var next string
+	if q := r.URL.Query(); q.Has("limit") || q.Has("cursor") {
+		page, pageErr := ownershipPage(r, tenantID, 100)
+		if pageErr != nil {
+			a.writeError(w, pageErr)
+			return
+		}
+		exceptions, err = a.store.ListOwnershipExceptionsPage(r.Context(), tenantID, r.PathValue("id"), page)
+		if err == nil && len(exceptions) == page.Limit {
+			exceptions = exceptions[:len(exceptions)-1]
+			last := exceptions[len(exceptions)-1]
+			next, err = ownershipCursor(r, tenantID, last.ID, last.GrantedAt)
+		}
+	} else {
+		exceptions, err = a.store.ListOwnershipExceptions(r.Context(), tenantID, r.PathValue("id"))
+	}
 	if err != nil {
 		a.writeError(w, err)
 		return
@@ -98,7 +115,11 @@ func (a *API) listOwnershipExceptions(w http.ResponseWriter, r *http.Request) {
 	for _, exception := range exceptions {
 		items = append(items, toOwnershipExceptionResponse(exception))
 	}
-	a.writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	out := map[string]any{"items": items}
+	if next != "" {
+		out["next_cursor"] = next
+	}
+	a.writeJSON(w, http.StatusOK, out)
 }
 
 //trstctl:mutation

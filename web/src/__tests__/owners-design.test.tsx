@@ -102,6 +102,39 @@ describe("route 029 decision-first ownership design", () => {
     });
   });
 
+  it("keeps later ownership gaps and conflicts reachable, including a queue emptied by another operator", async () => {
+    const gaps = "Coverage gaps and temporary exceptions";
+    const review = "Sources, disagreements, and review history";
+    apiMock.unownedIdentities.mockImplementation(async (page?: { cursor?: string }) => ({
+      items: [{ identity_id: page?.cursor ? "b" : "a", name: page?.cursor ? "Last service" : "First service", reason: "no_owner", detail: "Needs assignment" }],
+      counts: { no_owner: 1 },
+      next_cursor: page?.cursor ? undefined : "gaps-next",
+    }));
+    apiMock.ownershipConflicts.mockImplementation(async (page?: { cursor?: string }) => ({
+      items: page?.cursor ? [] : [{ id: "c1", field: "service", why: "Ownership changed", current_attested: true }],
+      next_cursor: page?.cursor ? undefined : "conflict-next",
+    }));
+    const user = userEvent.setup();
+    renderOwners();
+    await user.click(await screen.findByText(gaps, { exact: true }));
+    const gapsRegion = () => within(screen.getByRole("region", { name: "Ownership gaps" }));
+    expect(await screen.findByText("First service")).toBeInTheDocument();
+    await user.click(gapsRegion().getByRole("button", { name: "Next page" }));
+    expect(await screen.findByText("Last service")).toBeInTheDocument();
+    expect(screen.queryByText("First service")).not.toBeInTheDocument();
+    expect(apiMock.unownedIdentities).toHaveBeenCalledWith({ limit: 25, cursor: "gaps-next" });
+    await user.click(gapsRegion().getByRole("button", { name: "Previous page" }));
+    expect(await screen.findByText("First service")).toBeInTheDocument();
+    await user.click(screen.getByText(review, { exact: true }));
+    const conflicts = () => within(screen.getByRole("region", { name: "Ownership disagreements" }));
+    expect(await screen.findByText("Ownership changed")).toBeInTheDocument();
+    await user.click(conflicts().getByRole("button", { name: "Next page" }));
+    expect(await screen.findByText("This page is empty. Go back to review earlier records.")).toBeInTheDocument();
+    expect(apiMock.ownershipConflicts).toHaveBeenCalledWith({ limit: 25, cursor: "conflict-next" });
+    await user.click(conflicts().getByRole("button", { name: "Previous page" }));
+    expect(await screen.findByText("Ownership changed")).toBeInTheDocument();
+  });
+
   it("answers accountability before revealing owner machinery", async () => {
     const user = userEvent.setup();
     renderOwners();

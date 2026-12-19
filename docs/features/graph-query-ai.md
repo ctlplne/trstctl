@@ -284,6 +284,28 @@ readiness if you have `owners:write` and `notifications:read`. Eligibility
 appears only when the contact check ran. Eligibility alone cannot confirm
 message delivery.
 
+In **Product help → Use read-only tools**, search by tool name or description.
+Only the signed-in account's tools appear. With `owners:read` you can check why
+an identity needs attention and whether an import tried to change its owner.
+
+- `rest_list_unowned_identities` returns the identity, its status and the
+  `ownership_gap` reason. A missing owner, missing application or environment,
+  missing confirmation and expired confirmation each require a different response.
+- `rest_list_ownership_conflicts` identifies the owner and field. A true
+  `change_refused` means a human confirmation protected the previous value.
+  Open Ownership to compare values before resolving the disagreement.
+- `rest_list_ownership_exceptions` takes the identity ID in `path_params.id`.
+  Review the active flag, grant, expiry and revocation times. Reasons and actors
+  stay in the restricted history.
+- `rest_get_cmdb_reconcile_schedule` takes no arguments. Check the configuration
+  and coverage status, counts, last attempt and last completed run separately.
+  An incomplete run can still have read records. Connection details, the
+  upstream cursor, filters and raw error text are withheld.
+
+The three lists accept `query.limit` from 1 to 500 and default to 20. Pass
+`next_cursor` back as `query.cursor` for the same tenant, tool and identity.
+Counts apply to the current page. Refresh the first page to see newer changes.
+
 `query_credentials` reads the identity inventory and requires
 `identities:read`. It accepts `query.q` or `subject` as a
 name search, plus `query.kind`, `query.limit` and `query.cursor`. Its findings

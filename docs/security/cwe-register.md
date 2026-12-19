@@ -1764,7 +1764,7 @@ not this file.
 | `internal/store/ownership_readiness.go:205` | event sequences fit PostgreSQL bigint |
 | `internal/store/ownership_readiness.go:226` | event sequences fit PostgreSQL bigint |
 | `internal/store/ownership_readiness.go:254` | persisted event sequences fit PostgreSQL bigint |
-| `internal/store/ownership_readiness.go:312` | database constraint/event writer keeps sequence non-negative |
+| `internal/store/ownership_readiness.go:325` | database constraint/event writer keeps sequence non-negative |
 | `internal/store/pam.go:141` | event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190) |
 | `internal/store/projection.go:791` | event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190) |
 | `internal/store/projection.go:871` | event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190) |

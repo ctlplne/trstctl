@@ -25647,6 +25647,7 @@ export interface components {
         OwnershipConflictList: {
             guidance: string;
             items: components["schemas"]["OwnershipConflict"][];
+            next_cursor?: string;
             refused: number;
         };
         OwnershipException: {
@@ -31945,6 +31946,7 @@ export interface components {
             counts: Record<string, never>;
             guidance: string;
             items: components["schemas"]["UnownedIdentity"][];
+            next_cursor?: string;
             total: number;
         };
         UnrecordedCustodyCertificate: {
@@ -50711,7 +50713,12 @@ export interface operations {
     };
     listOwnershipExceptions: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Rows per page, 1-500. Without either parameter the entire history is returned. With only a cursor the default is 100. */
+                limit?: number;
+                /** @description Use next_cursor from this list with the same tenant and path. */
+                cursor?: string;
+            };
             header?: never;
             path: {
                 id: string;
@@ -57653,7 +57660,12 @@ export interface operations {
     };
     listOwnershipConflicts: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Rows per page, 1-500, default 100. Refused counts cover this page. */
+                limit?: number;
+                /** @description Use next_cursor from this list with the same tenant and path. */
+                cursor?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -57736,7 +57748,12 @@ export interface operations {
     };
     listUnownedIdentities: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Rows per page, 1-500, default 200. Counts and total cover this page. */
+                limit?: number;
+                /** @description Use next_cursor from this list with the same tenant and path. */
+                cursor?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;

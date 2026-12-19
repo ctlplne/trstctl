@@ -6400,9 +6400,10 @@ func componentSchemas() map[string]*Schema {
 		"detail": str(),
 	}, "identity_id", "name", "reason")
 	unownedQueue := object(map[string]*Schema{
-		"items":  {Type: "array", Items: ref("UnownedIdentity")},
-		"counts": {Type: "object"},
-		"total":  {Type: "integer"}, "guidance": str(),
+		"next_cursor": str(),
+		"items":       {Type: "array", Items: ref("UnownedIdentity")},
+		"counts":      {Type: "object"},
+		"total":       {Type: "integer"}, "guidance": str(),
 	}, "items", "counts", "total", "guidance")
 	// H4: what blocks a CA key's destruction.
 	retirementDependent := object(map[string]*Schema{
@@ -7177,9 +7178,10 @@ func componentSchemas() map[string]*Schema {
 	}, "started", "detail", "schedule")
 	ownershipResolveInput := object(map[string]*Schema{"resolution": str()}, "resolution")
 	ownershipConflictList := object(map[string]*Schema{
-		"items":    {Type: "array", Items: ref("OwnershipConflict")},
-		"refused":  {Type: "integer"},
-		"guidance": str(),
+		"next_cursor": str(),
+		"items":       {Type: "array", Items: ref("OwnershipConflict")},
+		"refused":     {Type: "integer"},
+		"guidance":    str(),
 	}, "items", "refused", "guidance")
 	graphImpact := object(map[string]*Schema{
 		"node":     ref("GraphNode"),

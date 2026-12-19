@@ -9172,6 +9172,7 @@ export interface OwnershipConflict {
 export interface OwnershipConflictList {
   guidance: string;
   items: OwnershipConflict[];
+  next_cursor?: string;
   refused: number;
 }
 
@@ -13984,6 +13985,7 @@ export interface UnownedQueue {
   counts: Record<string, unknown>;
   guidance: string;
   items: UnownedIdentity[];
+  next_cursor?: string;
   total: number;
 }
 

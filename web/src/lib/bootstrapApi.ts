@@ -1,11 +1,13 @@
+import { getPublicBrand } from "./brandApi";
 import { createPreviewAwareApi, req } from "./apiTransport";
 import type { Api, Me, AuthMethods, EditionsInfo, CapabilityView, NotificationList, Notification, LogoutResult } from "./api";
 
 // Only the endpoints needed before a customer route loads. The full client
 // reuses these wrapped function objects instead of owning a second transport.
-export type BootstrapApi = Pick<Api, "me" | "authMethods" | "logout" | "capabilities" | "editions" | "notifications">;
+export type BootstrapApi = Pick<Api, "getPublicBrand" | "me" | "authMethods" | "logout" | "capabilities" | "editions" | "notifications">;
 
 export const bootstrapApi: BootstrapApi = createPreviewAwareApi<BootstrapApi>({
+  getPublicBrand,
   me: () => req<Me>("/auth/me"),
   authMethods: () => req<AuthMethods>("/auth/methods"),
   logout: () => req<LogoutResult | void>("/auth/logout", { method: "POST" }),

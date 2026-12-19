@@ -12680,6 +12680,7 @@ OwnershipConflictList = TypedDict(
     {
         'guidance': str,
         'items': list[dict[str, Any]],
+        'next_cursor': str,
         'refused': int,
     },
     total=False,
@@ -19488,6 +19489,7 @@ UnownedQueue = TypedDict(
         'counts': dict[str, Any],
         'guidance': str,
         'items': list[dict[str, Any]],
+        'next_cursor': str,
         'total': int,
     },
     total=False,

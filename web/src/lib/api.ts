@@ -31,7 +31,6 @@ import * as changeSets from "./changeSetsApi";
 import * as agentAccess from "./agentAccessApi";
 import * as decoy from "./decoyApi";
 import * as slack from "./slackApi";
-import * as brandApi from "./brandApi";
 import * as secretProjects from "./secretProjectsApi";
 import * as scopedSyncs from "./scopedSyncsApi";
 import * as secretMigrations from "./secretMigrationsApi";
@@ -2451,7 +2450,7 @@ export interface Api {
   cryptoReadiness(): Promise<CryptoReadiness>;
   cryptoReadinessExport(): Promise<CryptoReadinessExport>;
   /** I2: ownership an import refused to overwrite, and changes it made and recorded. */
-  ownershipConflicts(): Promise<OwnershipConflictList>;
+  ownershipConflicts(page?: { limit: number; cursor?: string }): Promise<OwnershipConflictList>;
   importOwnership(csv: string, idempotencyKey: string): Promise<OwnershipImportResult>;
   /** I2: close a disagreement. The reason is required — see the route's own guard. */
   resolveOwnershipConflict(id: string, resolution: string): Promise<unknown>;
@@ -2916,7 +2915,7 @@ export interface Api {
   resumeMigrationRun(id: string): Promise<MigrationRun>;
   rollbackMigrationRun(id: string, request?: MigrationRunActionRequest): Promise<MigrationRun>;
   // I1: managed identities whose ownership cannot answer an incident question.
-  unownedIdentities(): Promise<UnownedQueue>;
+  unownedIdentities(page?: { limit: number; cursor?: string }): Promise<UnownedQueue>;
   // H4: what blocks a CA key's destruction.
   caRetirementChecklist(keyId: string): Promise<RetirementChecklist>;
   retireCAKey(keyId: string, input: CARetirementRequest): Promise<CARetirementReceipt>;
@@ -3477,7 +3476,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     mutate<MisuseIncident>("POST", `/api/v1/misuse/incidents/${encodeURIComponent(id)}/close`, input, idempotencyKey),
   cryptoReadiness: () => req<CryptoReadiness>("/api/v1/graph/crypto-readiness"),
   cryptoReadinessExport: () => req<CryptoReadinessExport>("/api/v1/graph/crypto-readiness/export"),
-  ownershipConflicts: () => req<OwnershipConflictList>("/api/v1/owners/ownership-conflicts"),
+  ownershipConflicts: (page) => req<OwnershipConflictList>("/api/v1/owners/ownership-conflicts" + pageQueryString(page)),
   importOwnership: (csv, idempotencyKey) =>
     req<OwnershipImportResult>("/api/v1/owners/import", {
       method: "POST",
@@ -4080,7 +4079,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   coverageCandidates: estate.coverageCandidates,
   graphBlastRadius: estate.graphBlastRadius,
   graphTrustStores: estate.graphTrustStores,
-  unownedIdentities: estate.unownedIdentities,
+  unownedIdentities: (page) => estate.unownedIdentities(pageQueryString(page)),
   caRetirementChecklist: estate.caRetirementChecklist,
   retireCAKey: estate.retireCAKey,
   retryCAKeyRetirement: estate.retryCAKeyRetirement,
@@ -4655,7 +4654,6 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   getHoneyToken: (id) => req<HoneyToken>(`/api/v1/secrets/honeytokens/${encodeURIComponent(id)}`),
   revokeHoneyToken: (id) => mutate<HoneyToken>("POST", `/api/v1/secrets/honeytokens/${encodeURIComponent(id)}/revoke`),
   registerDecoySecret: decoy.registerDecoySecret,
-  getPublicBrand: brandApi.getPublicBrand,
   getSlackApp: slack.getSlackApp,
   startSlackInstall: slack.startSlackInstall,
   listSlackChannels: slack.listSlackChannels,

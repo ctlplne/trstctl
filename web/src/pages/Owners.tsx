@@ -1,6 +1,7 @@
 import { type ReactNode, useMemo, useState } from "react";
 import { useAuth } from "@/auth/AuthProvider";
 import { hasPermission } from "@/lib/access";
+import { useOwnershipPage } from "@/components/ownership/useOwnershipPage";
 import { OwnerExpiryCheck } from "@/components/ownership/OwnerExpiryCheck";
 import { newIdempotencyKey } from "@/lib/apiTransport";
 import { useSearchParams } from "react-router-dom";
@@ -43,7 +44,7 @@ function readOwnershipAttribution(): Promise<OwnershipAttribution> {
 // blast radius.
 function UnownedQueuePanel({ canWrite }: { canWrite: boolean }) {
   const { t, formatDate } = useTranslation();
-  const queue = useApiQuery(["unowned-identities"], api.unownedIdentities);
+  const queue = useOwnershipPage("unowned-identities", api.unownedIdentities);
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [exceptionTarget, setExceptionTarget] = useState<{ identity_id: string; name: string; allowGrant: boolean } | null>(null);
@@ -66,6 +67,20 @@ function UnownedQueuePanel({ canWrite }: { canWrite: boolean }) {
   // like, and reading .slice on it takes down the whole Owners page rather than
   // hiding one panel.
   const items = data?.items ?? [];
+  if (queue.error)
+    return (
+      <div role="alert" className="space-y-2">
+        <p>{t("owners.readiness.pageUnavailable")}</p>
+        <Button type="button" variant="outline" onClick={queue.refetch}>
+          {t("owners.readiness.retryPage")}
+        </Button>
+        {queue.previous && (
+          <Button type="button" variant="outline" onClick={queue.previous}>
+            {t("owners.cockpit.queue.previous")}
+          </Button>
+        )}
+      </div>
+    );
   if (!data) return null;
   const activeExceptions = exceptionHistory.data?.filter((entry) => entry.active) ?? [];
   function inspectExceptionHistory() {
@@ -173,9 +188,9 @@ function UnownedQueuePanel({ canWrite }: { canWrite: boolean }) {
             {t("owners.readiness.lookupHistory")}
           </Button>
         </form>
-        {items.length === 0 && <p className="text-sm text-muted-foreground">{t("owners.readiness.noGaps")}</p>}
+        {items.length === 0 && <p className="text-sm text-muted-foreground">{t(queue.previous ? "owners.readiness.emptyPage" : "owners.readiness.noGaps")}</p>}
         <ul className="space-y-2 text-sm">
-          {items.slice(0, 25).map((item) => (
+          {items.map((item) => (
             <li key={item.identity_id} className="border-b border-border pb-2 last:border-0">
               <span className="font-mono text-xs">{item.name}</span>
               <span className="mt-1 block text-caption text-muted-foreground">{item.detail}</span>
@@ -195,6 +210,19 @@ function UnownedQueuePanel({ canWrite }: { canWrite: boolean }) {
             </li>
           ))}
         </ul>
+        {(queue.previous || queue.next) && (
+          <div className="flex flex-wrap gap-2 items-center">
+            <span role="status" className="text-caption text-muted-foreground">
+              {t("owners.readiness.pageScope", { number: String(queue.number) })}
+            </span>
+            <Button type="button" size="sm" variant="outline" disabled={queue.fetching || !queue.previous} onClick={queue.previous}>
+              {t("owners.cockpit.queue.previous")}
+            </Button>
+            <Button type="button" size="sm" variant="outline" disabled={queue.fetching || !queue.next} onClick={queue.next}>
+              {t("owners.cockpit.queue.next")}
+            </Button>
+          </div>
+        )}
         {items.length > 0 && <p className="text-caption text-muted-foreground">{data.guidance}</p>}
       </section>
       <Dialog
@@ -356,7 +384,7 @@ function OwnerWorkspace({ canWrite }: { canWrite: boolean }) {
   const queryClient = useQueryClient();
   const { data, loading, error } = useApiQuery(["owners"], api.owners);
   const attribution = useApiQuery(["ownership-attribution"], readOwnershipAttribution);
-  const readiness = useApiQuery(["unowned-identities"], api.unownedIdentities);
+  const readiness = useApiQuery(["unowned-identities"], () => api.unownedIdentities());
   const { toast } = useToast();
   const rows = data;
   const [editor, setEditor] = useState<{ owner?: Owner; kind: Owner["kind"] } | null>(null);

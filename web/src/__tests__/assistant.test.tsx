@@ -440,6 +440,94 @@ describe("assistant console workflow", () => {
     expect(screen.queryByLabelText("Subject")).not.toBeInTheDocument();
   });
 
+  it("filters the current tool list and keeps the owner review evidence scoped to the selected read", async () => {
+    const tools = [
+      "rest_list_unowned_identities",
+      "rest_get_cmdb_reconcile_schedule",
+      "rest_list_ownership_conflicts",
+      "rest_list_ownership_exceptions",
+      "rest_get_owner",
+    ];
+    apiMock.mcpTools.mockResolvedValue({ read_only: true, tools, descriptions: { rest_list_unowned_identities: "Find unreviewed assignments" } });
+    const evidence = (kind: string, summary: string, attributes: Record<string, string>) => ({
+      finding_id: kind + ":1",
+      kind,
+      summary,
+      attributes: { ...attributes, token_ref: "hidden-endpoint", reason: "private-reason" },
+    });
+    apiMock.callMCPTool
+      .mockResolvedValueOnce({
+        tool: tools[0],
+        text: "1 row",
+        next_cursor: "more",
+        findings: [evidence("identity", "Identity A", { ownership_gap: "ownership_never_attested" })],
+      })
+      .mockResolvedValueOnce({
+        tool: tools[0],
+        text: "1 row",
+        findings: [evidence("identity", "Identity B", { ownership_gap: "ownership_attestation_stale" })],
+      })
+      .mockResolvedValueOnce({
+        tool: tools[1],
+        text: "Directory status",
+        findings: [evidence("cmdb_schedule", "Directory status", { coverage_status: "not_configured" })],
+      })
+      .mockResolvedValueOnce({
+        tool: tools[2],
+        text: "One disagreement",
+        findings: [evidence("ownership_conflict", "Ownership conflict A", { field: "environment", change_refused: "true" })],
+      })
+      .mockResolvedValueOnce({
+        tool: tools[3],
+        text: "One exception",
+        findings: [evidence("ownership_exception", "Exception A", { active: "false", identity_id: "alpha" })],
+      })
+      .mockResolvedValueOnce({ tool: tools[4], text: "Owner record 1", findings: [evidence("owner", "Owner record 1", { name: "Orders" })] });
+    const user = userEvent.setup();
+    renderAssistant();
+    await openProductHelp(user);
+    await user.click(screen.getByRole("button", { name: "Use read-only tools" }));
+    await screen.findByRole("button", { name: "Invoke" });
+    const search = screen.getByLabelText("Find a tool");
+    await user.type(search, "Unreviewed");
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    expect(screen.queryByLabelText("Subject")).not.toBeInTheDocument();
+    expect(apiMock.callMCPTool).not.toHaveBeenCalled();
+    const run = async () => user.click(screen.getByRole("button", { name: "Invoke" }));
+    await run();
+    expect(await screen.findByText("Ownership has never been reviewed")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    expect(await screen.findByText("Ownership review is stale")).toBeInTheDocument();
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith(tools[0], { query: { cursor: "more", limit: "20" } });
+    await user.type(search, "none");
+    expect(screen.queryByText("Identity B")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Invoke" })).not.toBeInTheDocument();
+    expect(screen.getByText("No available tools match this search.")).toBeInTheDocument();
+    await user.clear(search);
+    const choose = (i: number) => user.selectOptions(screen.getByLabelText("Tool"), tools[i]);
+    await choose(1);
+    expect(screen.queryByLabelText("Subject")).not.toBeInTheDocument();
+    await run();
+    expect(await screen.findByText("Not configured")).toBeInTheDocument();
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith(tools[1], {});
+    await choose(2);
+    await run();
+    expect(await screen.findByText("Change refused")).toBeInTheDocument();
+    expect(screen.getByText("environment")).toBeInTheDocument();
+    await choose(3);
+    expect(screen.getByRole("button", { name: "Invoke" })).toBeDisabled();
+    await user.type(screen.getByLabelText("Identity ID"), "alpha");
+    await run();
+    expect(await screen.findByText("Exception active")).toBeInTheDocument();
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith(tools[3], { path_params: { id: "alpha" }, query: { limit: "20" } });
+    await choose(4);
+    await user.type(screen.getByLabelText("Owner ID"), "1");
+    await run();
+    expect(await screen.findByText("Orders")).toBeInTheDocument();
+    expect(screen.getAllByText("Owner record 1")).toHaveLength(1);
+    expect(screen.queryByText(/hidden-endpoint|private-reason/)).not.toBeInTheDocument();
+  });
+
   it("pages through owner records and asks for one exact ID without revealing addresses or unsupported filters", async () => {
     apiMock.mcpTools.mockResolvedValue({ read_only: true, tools: ["rest_list_owners", "rest_get_owner"] });
     const record = (name: string) => ({

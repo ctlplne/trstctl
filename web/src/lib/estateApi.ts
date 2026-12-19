@@ -92,7 +92,7 @@ export const rollbackMigrationRun = (id: string, request?: MigrationRunActionReq
   mutate<MigrationRun>("POST", `/api/v1/migrations/runs/${encodeURIComponent(id)}/rollback`, request);
 
 /** I1: managed identities whose ownership cannot answer an incident question. */
-export const unownedIdentities = () => req<UnownedQueue>("/api/v1/owners/unowned");
+export const unownedIdentities = (query = "") => req<UnownedQueue>("/api/v1/owners/unowned" + query);
 
 /** H4: what blocks a CA key's destruction, and the record once it does not. */
 export const caRetirementChecklist = (keyId: string) => req<RetirementChecklist>(`/api/v1/ca/keys/${encodeURIComponent(keyId)}/retirement`);

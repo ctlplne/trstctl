@@ -401,6 +401,20 @@ Creating, editing, re-attesting, deleting, assigning and resolving conflicts
 require `owners:write`. The console hides these controls from viewers and
 the API checks each request independently.
 
+The ownership gaps and disagreements panels show 25 records per page.
+Use **Next page** to continue and **Previous page** to go back. A reviewer
+may have resolved an item since you opened the queue. Refresh the first
+page to see recent changes.
+
+The `owners unowned`, `owners ownership-conflicts` and `owners exceptions list`
+commands accept `--limit` and `--cursor`. Use the same values as `limit` and
+`cursor` on the corresponding GET routes. The limit is 1 to 500. The default
+is 200 gaps or 100 disagreements. Exception history returns all entries
+unless you request paging. With only a cursor it returns up to 100 entries.
+The returned counts describe one page. Continue with `next_cursor` until it
+is absent. A cursor is bound to the tenant and route, including the identity
+for exception history.
+
 For an urgent identity with incomplete ownership, open **Ownership → Coverage gaps
 and temporary exceptions**, select the exact identity, and review any existing
 exception before granting another. The panel reads the attributed reason,

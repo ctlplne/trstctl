@@ -273,6 +273,18 @@ func (s *Store) GetOwnershipException(ctx context.Context, tenantID, id string) 
 }
 
 func (s *Store) ListOwnershipExceptions(ctx context.Context, tenantID, identityID string) ([]OwnershipException, error) {
+	return s.listOwnershipExceptions(ctx, tenantID, identityID, OwnershipPage{})
+}
+
+func (s *Store) ListOwnershipExceptionsPage(ctx context.Context, tenantID, identityID string, p OwnershipPage) ([]OwnershipException, error) {
+	if p.Limit < 1 || p.Limit > 501 {
+		return nil, errors.New("invalid ownership exception page size")
+	}
+	return s.listOwnershipExceptions(ctx, tenantID, identityID, p)
+}
+
+// The original history endpoint returns the full history when no paging was requested.
+func (s *Store) listOwnershipExceptions(ctx context.Context, tenantID, identityID string, p OwnershipPage) ([]OwnershipException, error) {
 	var out []OwnershipException
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
@@ -281,7 +293,8 @@ func (s *Store) ListOwnershipExceptions(ctx context.Context, tenantID, identityI
 			       coalesce(revocation_reason, ''), created_event_id::text, last_event_seq
 			  FROM ownership_readiness_exceptions
 			 WHERE tenant_id = $1 AND identity_id = $2
-			 ORDER BY granted_at DESC, id`, tenantID, identityID)
+			   AND ($4::timestamptz IS NULL OR granted_at < $4 OR (granted_at = $4 AND id > NULLIF($5::text,'')::uuid))
+			 ORDER BY granted_at DESC, id LIMIT NULLIF($3::int,0)`, tenantID, identityID, p.Limit, p.AfterAt, p.AfterID)
 		if err != nil {
 			return err
 		}

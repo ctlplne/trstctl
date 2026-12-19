@@ -6,10 +6,24 @@ import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import type { MessageKey } from "@/i18n/messages";
 import { useTranslation } from "@/i18n/I18nProvider";
 import type { MCPFinding, MCPToolCall, MCPToolList, MCPToolResult } from "@/lib/api-types.gen";
 
-type Mode = "owners" | "owner" | "certificates" | "identities" | "certificate" | "identity" | "fingerprint" | "requests" | "request" | "result" | "subject";
+type Mode =
+  | "schedule"
+  | "exceptions"
+  | "owners"
+  | "owner"
+  | "certificates"
+  | "identities"
+  | "certificate"
+  | "identity"
+  | "fingerprint"
+  | "requests"
+  | "request"
+  | "result"
+  | "subject";
 const modes = new Map<string, Mode>([
   ["rest_list_certificates", "certificates"],
   ["rest_get_certificate", "certificate"],
@@ -18,6 +32,10 @@ const modes = new Map<string, Mode>([
   ["rest_list_identities", "identities"],
   ["rest_get_identity", "identity"],
   ["rest_list_owners", "owners"],
+  ["rest_list_unowned_identities", "owners"],
+  ["rest_list_ownership_conflicts", "owners"],
+  ["rest_list_ownership_exceptions", "exceptions"],
+  ["rest_get_cmdb_reconcile_schedule", "schedule"],
   ["rest_get_owner", "owner"],
   ["rest_list_issuance_requests", "requests"],
   ["rest_get_issuance_request", "request"],
@@ -50,6 +68,26 @@ const labels = {
   issuer_source: "issuerSource",
   profile: "profile",
   owner_id: "owner",
+  ownership_gap: "gap",
+  field: "field",
+  change_refused: "refused",
+  active: "active",
+  granted_at: "granted",
+  revoked_at: "revoked",
+  coverage_status: "sync",
+  configured: "configured",
+  enabled: "enabled",
+  interval_seconds: "interval",
+  coverage_complete: "complete",
+  has_error: "hasError",
+  read_count: "recordsRead",
+  expected_count: "recordsExpected",
+  changed_count: "recordsChanged",
+  removed_count: "recordsRemoved",
+  pages_completed: "pagesRead",
+  last_run_at: "lastRun",
+  last_attempt_at: "lastAttempt",
+  sweep_started_at: "started",
   ownership_complete: "ownershipComplete",
   ownership_attested: "ownershipAttested",
   ownership_current: "ownershipCurrent",
@@ -72,23 +110,39 @@ const labels = {
   issued_at: "issued",
 } as const;
 
-function Evidence({ finding }: { finding: MCPFinding }) {
+const gapReasons = new Map<string, MessageKey>([
+  ["no_owner", "owners.cockpit.reason.noOwner"],
+  ["owner_missing_application_model", "owners.cockpit.reason.missingScope"],
+  ["ownership_never_attested", "owners.cockpit.reason.neverReviewed"],
+  ["ownership_attestation_stale", "owners.cockpit.reason.staleReview"],
+] as const);
+const syncStates = new Map<string, MessageKey>([
+  ["not_configured", "assistant.records.not_configured"],
+  ["not_started", "assistant.records.not_started"],
+  ["in_progress", "assistant.records.in_progress"],
+  ["paused", "assistant.records.paused"],
+  ["complete", "assistant.records.completed"],
+  ["failed", "assistant.records.failed"],
+] as const);
+
+function Evidence({ finding, answer }: { finding: MCPFinding; answer: string }) {
   const { t } = useTranslation();
   const attrs = finding.attributes ?? {};
   return (
     <li className="min-w-0 rounded-control border border-border p-3">
-      <p className="break-all text-body font-semibold">{finding.summary}</p>
+      {answer !== finding.summary && <p className="break-all text-body font-semibold">{finding.summary}</p>}
       <dl className="mt-3 grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {Object.entries(labels).map(([key, label]) => {
           const value = attrs[key];
           if (typeof value !== "string" || !value) return null;
+          const meaning = key === "ownership_gap" ? gapReasons.get(value) : key === "coverage_status" ? syncStates.get(value) : undefined;
           const display =
             key === "kind" && finding.kind === "owner" ? "ownerKind" : key === "status" && finding.kind === "issuance_request" ? "decision" : label;
           return (
             <div key={key} className={key === "fingerprint" ? "col-span-full min-w-0" : "min-w-0"}>
               <dt className="text-caption text-muted-foreground">{t(`assistant.records.${display}`)}</dt>
               <dd className="break-all text-body">
-                {value === "true" ? t("assistant.records.positive") : value === "false" ? t("assistant.records.negative") : value}
+                {meaning ? t(meaning) : value === "true" ? t("assistant.records.positive") : value === "false" ? t("assistant.records.negative") : value}
               </dd>
             </div>
           );
@@ -101,6 +155,10 @@ function Evidence({ finding }: { finding: MCPFinding }) {
 function readArguments(mode: Mode, subject: string, filter: string, requestKey: string, cursor: string): MCPToolCall {
   const value = subject.trim();
   switch (mode) {
+    case "schedule":
+      return {};
+    case "exceptions":
+      return { path_params: { id: value }, query: { limit: "20", ...(cursor ? { cursor } : {}) } };
     case "owners":
       return { query: { limit: "20", ...(cursor ? { cursor } : {}) } };
     case "certificates":
@@ -125,38 +183,53 @@ function readArguments(mode: Mode, subject: string, filter: string, requestKey: 
 export function AssistantTools({ catalog, runnable, recheck }: { catalog: MCPToolList; runnable: boolean; recheck: () => Promise<void> }) {
   const { t } = useTranslation();
   const [selected, setSelected] = useState(catalog.tools[0] ?? "");
-  const tool = catalog.tools.includes(selected) ? selected : (catalog.tools[0] ?? "");
-  const primary = catalog.tools.filter((item) => modes.has(item));
-  const other = catalog.tools.filter((item) => !modes.has(item));
+  const [search, setSearch] = useState("");
+  const words = search.trim().toLowerCase().split(/\s+/);
+  const available = catalog.tools.filter((name) => {
+    const info = (name + " " + (catalog.descriptions?.[name] ?? "")).toLowerCase();
+    return words.every((word) => info.includes(word));
+  });
+  const tool = available.includes(selected) ? selected : (available[0] ?? "");
+  const primary = available.filter((item) => modes.has(item));
+  const other = available.filter((item) => !modes.has(item));
   const description = catalog.descriptions?.[tool];
-  if (!catalog.read_only || !tool) return null;
+  if (!catalog.read_only || !catalog.tools.length) return null;
   return (
     <div className="min-w-0 space-y-4">
-      <Field label={t("source.tool.2e53bdcd07")} description={typeof description === "string" ? description : undefined} className="min-w-0">
-        {(control) => (
-          <Select {...control} className="min-w-0 max-w-full" value={tool} onChange={(event) => setSelected(event.target.value)}>
-            {primary.length > 0 && (
-              <optgroup label={t("assistant.records.credentialTools")}>
-                {primary.map((name) => (
-                  <option key={name} value={name}>
-                    {name}
-                  </option>
-                ))}
-              </optgroup>
-            )}
-            {other.length > 0 && (
-              <optgroup label={t("assistant.records.otherTools")}>
-                {other.map((name) => (
-                  <option key={name} value={name}>
-                    {name}
-                  </option>
-                ))}
-              </optgroup>
-            )}
-          </Select>
-        )}
+      <Field label={t("assistant.records.findTool")}>
+        {(control) => <Input {...control} type="search" autoComplete="off" value={search} onChange={(event) => setSearch(event.target.value)} />}
       </Field>
-      <ToolRead key={tool} tool={tool} runnable={runnable} recheck={recheck} />
+      {!tool ? (
+        <p role="status">{t("assistant.records.noTools")}</p>
+      ) : (
+        <>
+          <Field label={t("source.tool.2e53bdcd07")} description={typeof description === "string" ? description : undefined} className="min-w-0">
+            {(control) => (
+              <Select {...control} className="min-w-0 max-w-full" value={tool} onChange={(event) => setSelected(event.target.value)}>
+                {primary.length > 0 && (
+                  <optgroup label={t("assistant.records.credentialTools")}>
+                    {primary.map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {other.length > 0 && (
+                  <optgroup label={t("assistant.records.otherTools")}>
+                    {other.map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </Select>
+            )}
+          </Field>
+          <ToolRead key={tool} tool={tool} runnable={runnable} recheck={recheck} />
+        </>
+      )}
     </div>
   );
 }
@@ -172,8 +245,8 @@ function ToolRead({ tool, runnable, recheck }: { tool: string; runnable: boolean
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const busy = useRef(false);
-  const paged = mode === "owners" || mode === "certificates" || mode === "identities";
-  const required = !(paged || mode === "subject" || mode === "requests");
+  const paged = mode === "exceptions" || mode === "owners" || mode === "certificates" || mode === "identities";
+  const required = mode === "exceptions" || !(paged || mode === "subject" || mode === "requests" || mode === "schedule");
   const valid =
     (!required || !!subject.trim()) &&
     (mode !== "result" || !!requestKey.trim()) &&
@@ -184,6 +257,7 @@ function ToolRead({ tool, runnable, recheck }: { tool: string; runnable: boolean
     certificate: "certificateId",
     identity: "identity",
     owner: "owner",
+    exceptions: "identity",
     result: "identity",
     request: "requestId",
     fingerprint: "fingerprint",
@@ -236,7 +310,7 @@ function ToolRead({ tool, runnable, recheck }: { tool: string; runnable: boolean
         className="space-y-3"
       >
         <div className="grid min-w-0 items-start gap-3 sm:grid-cols-2">
-          {mode !== "requests" && mode !== "owners" && (
+          {mode !== "requests" && mode !== "owners" && mode !== "schedule" && (
             <Field
               label={t(`assistant.records.${inputLabels[mode]}`)}
               className="min-w-0"
@@ -333,7 +407,7 @@ function ToolRead({ tool, runnable, recheck }: { tool: string; runnable: boolean
           {findings.length > 0 && !receipt && (
             <ul aria-label={t("assistant.records.supplied")} className="min-w-0 space-y-3">
               {findings.map((f) => (
-                <Evidence key={f.finding_id} finding={f} />
+                <Evidence key={f.finding_id} finding={f} answer={response.text} />
               ))}
             </ul>
           )}
