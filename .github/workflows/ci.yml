@@ -3049,12 +3049,14 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           PUSH_BEFORE: ${{ github.event.before }}
         run: |
-          git fetch --no-tags --force origin +refs/heads/main:refs/remotes/origin/main
+          # The full checkout already fetched origin/main and its history.
+          # Pin the comparison to that snapshot even if main advances mid-job.
           baseline=refs/remotes/origin/main
           if [ "$EVENT_NAME" = push ] && [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != 0000000000000000000000000000000000000000 ]; then
             baseline="$PUSH_BEFORE"
           fi
-          git update-ref refs/heads/contract-baseline "$(git rev-parse --verify "${baseline}^{commit}")"
+          baseline_sha="$(git rev-parse --verify "${baseline}^{commit}")"
+          git update-ref refs/heads/contract-baseline "$baseline_sha"
           git log -1 --format='contract baseline: %H %s' refs/heads/contract-baseline
 
       # Lint the signer proto and fail the build on a wire-incompatible change to the

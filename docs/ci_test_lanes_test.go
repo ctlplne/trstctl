@@ -91,6 +91,36 @@ func TestVersionedCICheckoutsKeepHistoryAndFetchCurrentFiles(t *testing.T) {
 	}
 }
 
+// A second fetch can time out after the complete contract history is already
+// available. A push must still compare against the pre-push revision.
+func TestProtoContractBaselineUsesCheckoutSnapshot(t *testing.T) {
+	job := readCIWorkflow(t).Jobs["proto"]
+	checkedOut, compared := false, false
+	for _, step := range job.Steps {
+		if strings.HasPrefix(step.Uses, "actions/checkout@") {
+			checkedOut = fmt.Sprint(step.With["fetch-depth"]) == "0"
+		}
+		if step.Name != "Materialize the contract baseline" {
+			continue
+		}
+		if !checkedOut || strings.Contains(step.Run, "git fetch") {
+			t.Fatal("resolve the baseline from a complete checkout without fetching again")
+		}
+		if step.Env["PUSH_BEFORE"] != "${{ github.event.before }}" || step.Env["EVENT_NAME"] != "${{ github.event_name }}" {
+			t.Fatal("missing event identity for the protocol baseline")
+		}
+		for _, part := range []string{"baseline=refs/remotes/origin/main", `[ "$EVENT_NAME" = push ]`, `baseline="$PUSH_BEFORE"`, `git rev-parse --verify "${baseline}^{commit}"`, `git update-ref refs/heads/contract-baseline "$baseline_sha"`} {
+			if !strings.Contains(step.Run, part) {
+				t.Errorf("missing contract baseline operation %q", part)
+			}
+		}
+		compared = true
+	}
+	if !compared {
+		t.Fatal("protocol baseline check missing")
+	}
+}
+
 func TestWebUmbrellaChecksOutBeforeRunningCoverageGate(t *testing.T) {
 	job, ok := readCIWorkflow(t).Jobs["web"]
 	if !ok {
