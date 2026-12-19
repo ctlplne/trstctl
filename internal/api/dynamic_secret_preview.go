@@ -797,7 +797,7 @@ func dynamicSecretConfiguredProviderFrom(provider dynsecret.Provider) dynamicSec
 	if bounded, ok := provider.(dynamicSecretMaximumTTL); ok {
 		configured.MaximumTTLSeconds = int64(bounded.MaximumTTL() / time.Second)
 	}
-	configured.MinimumTTLSeconds = dynamicLeaseMinimumSeconds(configured.Type)
+	configured.MinimumTTLSeconds = DynamicLeaseMinimumSeconds(configured.Type)
 	_, configured.Revocation = dynamicSecretProviderAuthority(configured.Type)
 	if stated, ok := provider.(interface{ DynamicSecretRevocation() string }); ok && stated.DynamicSecretRevocation() != "" {
 		configured.Revocation = stated.DynamicSecretRevocation()
@@ -870,10 +870,10 @@ func normalizeDynamicLeaseIssueRequest(req dynamicLeaseIssueRequest) (dynamicLea
 	return req, nil
 }
 
-// Keep catalog defaults and request validation on the same provider rules.
+// DynamicLeaseMinimumSeconds keeps catalog, lease and PAM validation on the same provider rules.
 // Compute the lower bound from the trusted provider type even for callers
 // constructing an internal request without the wire representation.
-func dynamicLeaseMinimumSeconds(providerType string) int {
+func DynamicLeaseMinimumSeconds(providerType string) int {
 	switch providerType {
 	case "kubernetes":
 		return 600
@@ -894,7 +894,7 @@ func validateDynamicLeaseProviderRequest(provider dynamicSecretConfiguredProvide
 	if provider.MaximumTTLSeconds > 0 && int64(req.TTLSeconds) > provider.MaximumTTLSeconds {
 		return errStatus(http.StatusUnprocessableEntity, "ttl_seconds exceeds the configured provider maximum")
 	}
-	if minimum := dynamicLeaseMinimumSeconds(provider.Type); req.TTLSeconds < minimum {
+	if minimum := DynamicLeaseMinimumSeconds(provider.Type); req.TTLSeconds < minimum {
 		service := "Dynamic leases"
 		switch provider.Type {
 		case "kubernetes":

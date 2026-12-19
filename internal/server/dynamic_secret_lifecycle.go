@@ -104,6 +104,15 @@ func (l *durableDynamicSecretLifecycle) IssueBoundNonRenewable(ctx context.Conte
 }
 
 func (l *durableDynamicSecretLifecycle) issue(ctx context.Context, providerID, role string, ttl, nativeTTL time.Duration, idempotencyKey, requestBinding string) (dynsecret.Lease, []byte, error) {
+	return l.issueAt(ctx, providerID, role, ttl, nativeTTL, idempotencyKey, requestBinding, time.Time{})
+}
+
+// issueAt anchors a reviewed grant to the activation event. Ordinary leases
+// use the clock at admission. Replays always keep the original issue event.
+func (l *durableDynamicSecretLifecycle) issueAt(ctx context.Context, providerID, role string, ttl, nativeTTL time.Duration, idempotencyKey, requestBinding string, activatedAt time.Time) (dynsecret.Lease, []byte, error) {
+	if !activatedAt.IsZero() && (requestBinding == "" || nativeTTL != ttl || !time.Now().Before(activatedAt.Add(ttl))) {
+		return dynsecret.Lease{}, nil, errors.New("dynsecret: an active non-renewable grant and authenticated request binding are required")
+	}
 	if idempotencyKey == "" {
 		return dynsecret.Lease{}, nil, errors.New("dynsecret: idempotency key is required")
 	}
@@ -177,7 +186,11 @@ func (l *durableDynamicSecretLifecycle) issue(ctx context.Context, providerID, r
 		// PostgreSQL timestamptz persists microseconds. Canonicalize the immutable
 		// command before it enters the event log/outbox so its binding has one
 		// representation across append, projection, restart, and worker delivery.
-		now := time.Now().UTC().Truncate(time.Microsecond)
+		now := activatedAt
+		if now.IsZero() {
+			now = time.Now()
+		}
+		now = now.UTC().Truncate(time.Microsecond)
 		pending := projections.DynamicSecretLeasePending{
 			TenantEpoch: tenantEpoch, ID: leaseID, IdempotencyKey: idempotencyKey,
 			RequestBinding: requestBinding, Provider: providerID, Role: role,

@@ -401,6 +401,39 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     expect(within(dialog).getByText("terminal on 77777777-7777-4777-8777-777777777777")).toBeInTheDocument();
   });
 
+  it.each([
+    ["kubernetes", 600],
+    ["aws", 900],
+    ["aws-console", 900],
+  ] as const)("explains the minimum for %s before sending a privileged access request", async (kind, seconds) => {
+    authFixture.subject = member.subject;
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("heading", { level: 1, name: "People and roles" });
+    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    await user.click(await screen.findByRole("button", { name: "Request privileged session" }));
+    const dialog = screen.getByRole("dialog", { name: "Request privileged session" });
+    const type = within(dialog).getByRole("combobox", { name: "Target type" });
+    await user.selectOptions(type, kind);
+    const ttl = within(dialog).getByRole("spinbutton", { name: /TTL seconds/ });
+    expect(ttl).toHaveAttribute("min", String(seconds));
+    expect(within(dialog).getByText(new RegExp("At least " + seconds + " seconds"))).toBeInTheDocument();
+    await user.type(within(dialog).getByRole("textbox", { name: "Target ID" }), "lab");
+    await user.type(within(dialog).getByRole("textbox", { name: "Role" }), "reader");
+    await user.type(within(dialog).getByRole("textbox", { name: "Method" }), "oidc");
+    await user.type(within(dialog).getByRole("textbox", { name: "Payload (base64)" }), "Z2VudWluZQ==");
+    await user.type(ttl, String(seconds - 1));
+    expect(ttl).toBeInvalid();
+    await user.click(within(dialog).getByRole("button", { name: "Request review" }));
+    expect(apiMock.requestPAMSession).not.toHaveBeenCalled();
+    await user.clear(ttl);
+    await user.type(ttl, String(seconds));
+    expect(ttl).toBeValid();
+    await user.selectOptions(type, "postgres");
+    expect(ttl).toHaveAttribute("min", "1");
+    expect(within(dialog).queryByText(new RegExp("At least " + seconds + " seconds"))).not.toBeInTheDocument();
+  });
+
   it("opens a Kubernetes session for the browser and its terminal in a listed pod (A259, A259-L4)", async () => {
     authFixture.subject = member.subject;
     const user = userEvent.setup();

@@ -396,6 +396,7 @@ func TestServedPAMPostgresUsesProtectedProviderOutbox(t *testing.T) {
 		t.Fatal("provider-backed PAM did not return one PostgreSQL credential")
 	}
 	assertPAMPostgresAccess(t, issued.Postgres.DSN, pgDSN, true)
+	assertPAMCredentialWindow(t, h, issued.ID, 5*time.Second)
 	if !h.hasEvent(t, "dynsecret.lease.pending") || !h.hasEvent(t, "pam.session.started") {
 		t.Fatal("provider-backed PAM did not record the durable lease request and session start")
 	}

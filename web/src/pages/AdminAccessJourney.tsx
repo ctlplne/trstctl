@@ -81,6 +81,12 @@ const PAM_SESSION_TYPES = [
 const PAM_BROWSER_TYPES = new Set<string>(["postgres", "ssh", "kubernetes", "mysql", "mongodb", "redis"]);
 // A259-L5: the session types with a database console in the browser.
 const PAM_CONSOLE_TYPES = new Set<string>(["postgres", "mysql", "mongodb", "redis"]);
+// Use the issuer's minimum even if the form is submitted with Enter.
+function pamMinimumSeconds(kind: string) {
+  if (kind === "kubernetes") return 600;
+  if (kind === "aws" || kind === "aws-console") return 900;
+  return 1;
+}
 const pamFormSchema = z
   .object({
     target_type: z.enum(PAM_SESSION_TYPES),
@@ -108,6 +114,10 @@ const pamFormSchema = z
       if (!value.method || value.method === "browser_session")
         ctx.addIssue({ code: "custom", path: ["method"], message: translateNow("admin.access.personal.methodHelp") });
       if (!value.payload_base64) ctx.addIssue({ code: "custom", path: ["payload_base64"], message: translateNow("admin.access.fieldRequired") });
+    }
+    const seconds = pamMinimumSeconds(value.target_type);
+    if (seconds > 1 && value.ttl_seconds && Number(value.ttl_seconds) < seconds) {
+      ctx.addIssue({ code: "custom", path: ["ttl_seconds"], message: translateNow("admin.access.minimumSessionTTL", { seconds }) });
     }
     if (value.target_type === "ssh" && !value.browser && !value.ssh_public_key) {
       ctx.addIssue({ code: "custom", path: ["ssh_public_key"], message: translateNow("admin.access.sshKeyRequired") });
@@ -1744,6 +1754,7 @@ function PAMFormDialog({
     defaultValues: defaultPAMSessionForm,
   });
   const targetType = useWatch({ control, name: "target_type" });
+  const minimumSeconds = pamMinimumSeconds(targetType);
   const browserChosen = useWatch({ control, name: "browser" });
   const personal = useWatch({ control, name: "personal" });
   const targetID = useWatch({ control, name: "target_id" });
@@ -2032,8 +2043,11 @@ function PAMFormDialog({
             <FormField label={translateNow("source.reason.f81ab834de")} hint={errors.reason?.message}>
               <Input {...register("reason")} required={personal} aria-invalid={!!errors.reason} />
             </FormField>
-            <FormField label={translateNow("source.ttl.seconds.862d08de5a")} hint={errors.ttl_seconds?.message}>
-              <Input type="number" min={1} {...register("ttl_seconds")} aria-invalid={Boolean(errors.ttl_seconds)} />
+            <FormField
+              label={translateNow("source.ttl.seconds.862d08de5a")}
+              hint={errors.ttl_seconds?.message ?? (minimumSeconds > 1 ? t("admin.access.minimumSessionTTL", { seconds: minimumSeconds }) : undefined)}
+            >
+              <Input type="number" min={minimumSeconds} {...register("ttl_seconds")} aria-invalid={Boolean(errors.ttl_seconds)} />
             </FormField>
           </div>
           {PAM_BROWSER_TYPES.has(targetType) && (!personal || selected?.gateway_agent_id) ? (

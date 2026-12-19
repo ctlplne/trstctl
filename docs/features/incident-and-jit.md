@@ -630,6 +630,13 @@ writes a private kubeconfig that names the tunnel with a local capability path
 removes that prefix and adds the session's cluster token on every
 request, exec and port-forward included. A client's own credential and `--as`
 impersonation are removed. Sessions must last at least ten minutes (`ttl_seconds` ≥ 600).
+AWS API and AWS console sessions require at least 900 seconds. The same limits apply if
+you leave the duration blank and use the configured default. Set an explicit duration if
+the default is too short. A request below the minimum stops before approval.
+
+The session clock starts at activation. Allow time for the gateway to connect. A retry
+keeps the original deadline. The provider lease and the privileged session share that
+deadline, so activation work cannot add time to the approved session.
 
 ```bash
 trstctl-cli access sessions connect <session-id> --ticket-file ticket.txt --listen 127.0.0.1:16443

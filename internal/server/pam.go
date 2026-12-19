@@ -1727,8 +1727,11 @@ func (s *pamService) openDatabaseProvider(ctx context.Context, tenantID, idempot
 	}
 	binding := crypto.SHA256Hex(material)
 	secret.Wipe(material)
-	lease, credential, err := lifecycle.IssueBoundNonRenewable(ctx, target.cfg.ProviderID, req.Role,
-		expiresAt.Sub(s.clock().UTC()), "pam-"+req.TargetType+":"+idempotencyKey, binding)
+	// Both bounds come from the same retained activation. Subtracting a
+	// second clock reading loses part of the approved duration and makes an
+	// exact minimum fail. Starting the full interval again would extend it.
+	duration := expiresAt.Sub(now)
+	lease, credential, err := lifecycle.issueAt(ctx, target.cfg.ProviderID, req.Role, duration, duration, "pam-"+req.TargetType+":"+idempotencyKey, binding, now)
 	if err != nil {
 		return api.PAMSession{}, fmt.Errorf("%w: %s target %q refused session: %v", api.ErrPAMRejected, req.TargetType, req.TargetID, err)
 	}
@@ -1947,6 +1950,14 @@ func (s *pamService) validate(ctx context.Context, tenantID, idempotencyKey, req
 		}
 		if _, allowed := target.roles[req.Role]; !allowed {
 			return fmt.Errorf("%w: role %q is not allowed on %s target %q", api.ErrPAMInvalid, req.Role, req.TargetType, req.TargetID)
+		}
+		// Reject an unusable grant before anyone reviews it. A stored account
+		// has no per-session provider token to mint.
+		if target.cfg.AccountSecret == "" {
+			minimum := api.DynamicLeaseMinimumSeconds(pamDatabaseProviderTypes[req.TargetType])
+			if minimum > 1 && s.ttl(req.TTLSeconds) < time.Duration(minimum)*time.Second {
+				return fmt.Errorf("%w: %s sessions require at least %d seconds. Set ttl_seconds before requesting approval", api.ErrPAMInvalid, pamDatabaseKinds[req.TargetType], minimum)
+			}
 		}
 	case req.TargetType == pamTargetSSH:
 		target, err := s.sshTarget(ctx, tenantID, req.TargetID)

@@ -10893,6 +10893,10 @@ export const messages = {
     description: "PAM credential reveal retention warning.",
   },
   "admin.access.fieldRequired": { defaultMessage: "Enter a value.", description: "Required privileged-session field validation." },
+  "admin.access.minimumSessionTTL": {
+    defaultMessage: "At least {seconds} seconds. Leave blank to use the configured session duration if it meets this minimum.",
+    description: "Minimum time the provider requires for a privileged session, in seconds.",
+  },
   "admin.access.ttlPositiveInteger": { defaultMessage: "Enter a whole number of seconds above zero.", description: "Privileged-session TTL validation." },
   "admin.access.sshKeyRequired": { defaultMessage: "Enter the SSH public key to certify.", description: "SSH privileged-session public key validation." },
   "admin.access.requestOutcomeUnknown": {
