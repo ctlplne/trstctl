@@ -559,9 +559,16 @@ check again. A request for a new reading is still pending until results arrive.
 
 Match the original certificate ID, even if several records share a hostname.
 If **Inspect original certificate** shows no managed identity, confirm the
-deployment with the owner. If there are multiple identities, check each
-application. For hosts with separate keys, check each host's own certificate
-and delivery receipt. Never infer the state of a server from its neighbor.
+deployment with the owner. If there are multiple identities, select **Review
+linked identities**. The console reads up to four applications at a time.
+Compare each identity ID, application owner and server result. Select an
+application name to open its evidence. A missing or inaccessible record
+leaves that application unverified. Use **Check replacement** to start a
+fresh review after a change. These reads leave the warning open. A single
+application cannot establish recovery for a shared certificate.
+
+For hosts with separate keys, check each host's own certificate and delivery
+receipt. Never infer the state of a server from its neighbor.
 
 For one identity with a shared certificate, the count covers only the
 reviewed servers. Compare the replacement with the previous fingerprint and

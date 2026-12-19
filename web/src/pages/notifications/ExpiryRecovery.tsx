@@ -14,20 +14,28 @@ const digest = (s: string | undefined) => (s && /^[a-f0-9]{64}$/i.test(s) ? s.to
 
 // Only follow retained certificate-to-identity bindings. Hostnames are not unique.
 // Never send a read to an identity selected by an alert's free-text fields.
-async function snapshot(tenant: string, id: string, signal: AbortSignal, notice: Notification, writable: boolean): Promise<Snapshot> {
+async function snapshot(
+  tenant: string,
+  id: string,
+  signal: AbortSignal,
+  notice: Notification,
+  writable: boolean,
+  shared?: { original: Certificate; identity: string },
+): Promise<Snapshot> {
   const read = async (key: string) => {
     const row = await api.getCertificate(key, { signal });
     if (row.id !== key || row.tenant_id !== tenant || !digest(row.fingerprint)) throw new Error("certificate");
     return row;
   };
-  const original = await read(id);
+  const original = shared?.original ?? (await read(id));
   const ids = original.identity_ids ?? [];
-  if (ids.length !== 1) return { original };
-  const identity = ids[0];
-  if (!identity) throw new Error("identity");
+  if (!shared && ids.length !== 1) return { original };
+  const identity = shared?.identity ?? ids[0];
+  if (!identity || !ids.includes(identity) || original.tenant_id !== tenant || original.id !== id) throw new Error("identity");
   signal.throwIfAborted();
-  const view = await api.identityApplication(identity);
+  const view = shared ? await api.identityApplication(identity, signal) : await api.identityApplication(identity);
   if (view.identity.tenant_id !== tenant || view.identity.id !== identity || view.identity.kind !== "x509_certificate") throw new Error("identity");
+  signal.throwIfAborted();
   const current = view.certificate;
   if (!current?.id || current.id === original.id) return { original, view };
   const successor = await read(current.id);
@@ -148,6 +156,87 @@ function Resolution({ notice, view, successor }: { notice: Notification; view: I
   );
 }
 
+// A separate read per linked identity lets the other results survive one
+// denied or unavailable application. Keep the fan-out bounded and explicit.
+const groupSize = 4;
+function SharedApplication({ original, identity, notice, accepted }: { original: Certificate; identity: string; notice: Notification; accepted: number }) {
+  const { t } = useTranslation();
+  const { user } = useAuth();
+  const query = useApiQuery(
+    ["shared-expiry", notice.tenant_id, user?.subject, user?.permissions, notice.id, accepted, original.id, original.fingerprint, identity],
+    ({ signal }) => snapshot(original.tenant_id, original.id, signal, notice, false, { identity, original }),
+    { retry: false, gcTime: 0 },
+  );
+  const data = query.data;
+  const view = data?.view;
+  if (query.fetching || query.loading) return <li>{t("notifications.recovery.checking")}</li>;
+  if (query.errorValue || !data || !view)
+    return (
+      <li className="grid gap-1">
+        <code className="text-xs">{identity}</code>
+        <p>{t("notifications.recovery.error")}</p>
+      </li>
+    );
+  return (
+    <li className="grid gap-1 rounded-md border p-3">
+      <Link
+        className="font-medium text-primary underline underline-offset-4"
+        to={"/identities?identity=" + encodeURIComponent(identity) + (view.host_pool ? "" : "#backend-verification")}
+      >
+        {view.identity.name || identity}
+      </Link>
+      {view.identity.name ? <code className="text-xs text-muted-foreground">{identity}</code> : null}
+      <p>
+        {t("notifications.center.owner")} · {view.owner?.name || t("notifications.recovery.unknownOwner")}
+      </p>
+      <Evidence notice={notice} data={data} accepted={accepted} />
+    </li>
+  );
+}
+
+function SharedReview({ original, notice, accepted }: { original: Certificate; notice: Notification; accepted: number }) {
+  const { t } = useTranslation();
+  const [page, setPage] = useState<number | null>(null);
+  const ids = original.identity_ids ?? [];
+  if (ids.some((id) => !id || id.trim() !== id) || new Set(ids).size !== ids.length) return <p>{t("notifications.recovery.error")}</p>;
+  const offset = (page ?? 0) * groupSize;
+  return (
+    <>
+      <p>{t("notifications.recovery.multiple")}</p>
+      {page === null ? (
+        <Button type="button" variant="outline" size="sm" onClick={() => setPage(0)}>
+          {t("notifications.recovery.shared", { count: String(ids.length) })}
+        </Button>
+      ) : (
+        <div className="grid min-w-0 gap-2">
+          {ids.length > groupSize ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <p>
+                {t("notifications.recovery.range", {
+                  first: String(offset + 1),
+                  last: String(Math.min(offset + groupSize, ids.length)),
+                  total: String(ids.length),
+                })}
+              </p>
+              <Button type="button" size="sm" variant="outline" disabled={!page} onClick={() => setPage(page - 1)}>
+                {t("notifications.recovery.prev")}
+              </Button>
+              <Button type="button" size="sm" variant="outline" disabled={offset + groupSize >= ids.length} onClick={() => setPage(page + 1)}>
+                {t("notifications.recovery.next")}
+              </Button>
+            </div>
+          ) : null}
+          <ul className="grid gap-2">
+            {ids.slice(offset, offset + groupSize).map((identity) => (
+              <SharedApplication key={identity} original={original} identity={identity} notice={notice} accepted={accepted} />
+            ))}
+          </ul>
+        </div>
+      )}
+    </>
+  );
+}
+
 function Evidence({ data, accepted, notice }: { data: Snapshot; accepted: number; notice: Notification }) {
   const { t, formatDateTime } = useTranslation();
   const { original, view, successor } = data;
@@ -168,7 +257,7 @@ function Evidence({ data, accepted, notice }: { data: Snapshot; accepted: number
   }, [view, successor, now]);
   if (!view) {
     const ids = original.identity_ids ?? [];
-    return <p>{t(ids.length ? "notifications.recovery.multiple" : "notifications.recovery.unbound")}</p>;
+    return ids.length > 1 ? <SharedReview original={original} notice={notice} accepted={accepted} /> : <p>{t("notifications.recovery.unbound")}</p>;
   }
   if (view.host_pool) return <p>{t("notifications.recovery.pool")}</p>;
   const check = view.backend_verification;
@@ -213,7 +302,7 @@ function Evidence({ data, accepted, notice }: { data: Snapshot; accepted: number
     return (
       <>
         <p>{t("notifications.recovery.verified", { expected: String(review.expected), time: formatDateTime(review.as_of) })}</p>
-        <Resolution notice={notice} view={view} successor={successor} />
+        {original.identity_ids?.length === 1 ? <Resolution notice={notice} view={view} successor={successor} /> : null}
       </>
     );
   }

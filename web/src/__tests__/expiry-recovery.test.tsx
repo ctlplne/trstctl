@@ -304,6 +304,88 @@ describe("Evidence after accepting an expiry alert", () => {
   const assigned = { ...notice, response: { ...notice.response!, assigned_to_you: true, accepted_at: stamp(-120000) } };
   const recovery = { state: "resolved" as const, version: "saved", evidence_sha256: "c".repeat(64), servers: 3, resolved_at: stamp(-1000) };
   const writable = [...access, "notifications:write"];
+  function sharedServices() {
+    const shared = { ...expiredSoon, identity_ids: ["app", "receipts"] };
+    getCertificate.mockImplementation(async (id: string) => (id === "old" ? shared : successor));
+    identityApplication.mockImplementation(async (id: string) => ({
+      ...reading(),
+      identity: { ...reading().identity, id, name: id + ".test" },
+      owner: { name: id === "app" ? "Orders on call" : "Receipts on call" },
+      certificate: id === "app" ? successor : shared,
+    }));
+  }
+  it("lets the responder inspect each linked application without resolving a shared warning from one", async () => {
+    sharedServices();
+    const check = setup(writable, assigned);
+    await check();
+    const button = await screen.findByRole("button", { name: "Review linked identities (2)" });
+    expect(identityApplication).not.toHaveBeenCalled();
+    await userEvent.click(button);
+    expect(await screen.findByText(/Replacement observed on all 3/)).toBeInTheDocument();
+    expect(await screen.findByText(/application still lists the certificate/)).toBeInTheDocument();
+    for (const name of ["app", "receipts"]) {
+      expect(screen.getByRole("link", { name: name + ".test" })).toHaveAttribute("href", "/identities?identity=" + name + "#backend-verification");
+    }
+    expect(screen.getByText(/Orders on call/)).toBeInTheDocument();
+    expect(screen.getByText(/Receipts on call/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Resolve expiry warning" })).not.toBeInTheDocument();
+    expect(notification).not.toHaveBeenCalled();
+    expect(resolveExpiryNotice).not.toHaveBeenCalled();
+    getCertificate.mockResolvedValue({ ...expiredSoon, identity_ids: [] });
+    await check();
+    expect(await screen.findByText(/No managed identity/)).toBeInTheDocument();
+    expect(screen.queryByText(/Orders on call/)).not.toBeInTheDocument();
+  });
+  it.each(["tenant", "id", "denied", "successor"])("isolates a %s mismatch from the other application's evidence", async (reason) => {
+    sharedServices();
+    const view = reading();
+    if (reason === "tenant") view.identity.tenant_id = "other";
+    if (reason === "id") view.identity.id = "receipts";
+    if (reason === "denied") identityApplication.mockRejectedValueOnce(new Error("private error"));
+    else identityApplication.mockResolvedValueOnce({ ...view, owner: { name: "private owner" } });
+    if (reason === "successor")
+      getCertificate.mockImplementation(async (id: string) =>
+        id === "old" ? { ...expiredSoon, identity_ids: ["app", "receipts"] } : { ...successor, tenant_id: "other" },
+      );
+    await setup(writable, assigned)();
+    await userEvent.click(await screen.findByRole("button", { name: "Review linked identities (2)" }));
+    expect(await screen.findByText(/Could not check the replacement/)).toBeInTheDocument();
+    expect(await screen.findByText(/Receipts on call/)).toBeInTheDocument();
+    expect(screen.queryByText(/private owner|private error|Replacement observed on all/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Resolve expiry warning" })).not.toBeInTheDocument();
+  });
+  it("requests only the current page of shared service evidence and never selects by hostname", async () => {
+    const ids = ["app", "b", "c", "d", "e"];
+    getCertificate.mockResolvedValue({ ...expiredSoon, identity_ids: ids });
+    identityApplication.mockImplementation(async (id: string) => ({ identity: { ...reading().identity, id, name: "same.test" } }));
+    await setup()();
+    await userEvent.click(await screen.findByRole("button", { name: "Review linked identities (5)" }));
+    expect(await screen.findByText("Identities 1–4 of 5")).toBeInTheDocument();
+    expect(identityApplication.mock.calls.map(([id]) => id)).toEqual(ids.slice(0, 4));
+    await userEvent.click(screen.getByRole("button", { name: "Next identities" }));
+    expect(await screen.findByText("Identities 5–5 of 5")).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "same.test" })).toHaveAttribute("href", "/identities?identity=e#backend-verification");
+    expect(identityApplication).toHaveBeenCalledTimes(5);
+    await userEvent.click(screen.getByRole("button", { name: "Previous identities" }));
+    expect(await screen.findByText("Identities 1–4 of 5")).toBeInTheDocument();
+  });
+  it("cancels unfinished application reads on a page change", async () => {
+    const ids = ["app", "b", "c", "d", "e"];
+    getCertificate.mockResolvedValue({ ...expiredSoon, identity_ids: ids });
+    const pending: AbortSignal[] = [];
+    identityApplication.mockImplementation(async (id: string, signal?: AbortSignal) => {
+      if (id === "e") return { identity: { ...reading().identity, id, name: "last.test" } };
+      if (!signal) throw new Error("missing signal");
+      pending.push(signal);
+      return new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("cancelled")), { once: true }));
+    });
+    await setup()();
+    await userEvent.click(await screen.findByRole("button", { name: "Review linked identities (5)" }));
+    expect(pending).toHaveLength(4);
+    await userEvent.click(screen.getByRole("button", { name: "Next identities" }));
+    expect(await screen.findByRole("link", { name: "last.test" })).toBeInTheDocument();
+    expect(pending.every((s) => s.aborted)).toBe(true);
+  });
   function laterRenewal() {
     const view = reading();
     const previous = "e".repeat(64);

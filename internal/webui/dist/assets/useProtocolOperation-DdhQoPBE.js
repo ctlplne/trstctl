@@ -1,1 +1,0 @@
-import{l as n,o as a}from"./capabilities-BB2XAakg.js";function o(o){const{error:r}=a(),t=n(o);return r||t.checking?{...t,state:"unknown",runnable:!1,unavailable:null,operation:null}:t}export{o as t};

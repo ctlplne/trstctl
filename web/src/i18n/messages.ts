@@ -27414,8 +27414,16 @@ export const messages = {
     defaultMessage: "No managed identity is linked to this certificate. Check the inventory and confirm where it runs before closing the incident.",
     description: "Live replacement evidence for the accepted certificate expiry alert.",
   },
+  "notifications.recovery.shared": {
+    defaultMessage: "Review linked identities ({count})",
+    description: "Open linked applications for a shared certificate. The number is the total identity count.",
+  },
+  "notifications.recovery.range": { defaultMessage: "Identities {first}–{last} of {total}", description: "Current range of identities under review." },
+  "notifications.recovery.prev": { defaultMessage: "Previous identities", description: "Previous group of linked applications." },
+  "notifications.recovery.next": { defaultMessage: "Next identities", description: "Next group of linked applications." },
+  "notifications.recovery.unknownOwner": { defaultMessage: "Unknown owner", description: "The application record did not include an owner name." },
   "notifications.recovery.multiple": {
-    defaultMessage: "This certificate is linked to multiple identities. Check every deployment before closing the incident.",
+    defaultMessage: "This certificate is linked to multiple identities. Review each application. One result cannot close the warning.",
     description: "Live replacement evidence for the accepted certificate expiry alert.",
   },
   "notifications.recovery.original": {

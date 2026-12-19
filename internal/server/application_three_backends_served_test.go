@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/mail"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -581,6 +582,7 @@ func testServedApplicationThreeLiveBackends(t *testing.T, scenario ordersScenari
 			review()
 		}
 		verifyLaterRenewalReplay(t, h, mailbox, old, next)
+		checkSharedExpiryAfterRecovery(t, h, mailbox, owner, id, old, next)
 		return
 	}
 	backends[2].serve(before)
@@ -1233,6 +1235,55 @@ func verifyLaterRenewalReplay(t *testing.T, h *servedHarness, mailbox *p15SMTPRe
 	}
 	if err := h.srv.Drain(t.Context()); err != nil || len(mailbox.envelopes) != mail {
 		t.Fatalf("rebuild repeated notifications: %v", err)
+	}
+}
+
+// A later delivery can link a second application after the original responder
+// has already resolved the warning. The first application is still healthy.
+// Its evidence must no longer authorize closing the whole incident.
+func checkSharedExpiryAfterRecovery(t *testing.T, h *servedHarness, mailbox *p15SMTPRelay, owner, identity string, original, latest store.Certificate) {
+	t.Helper()
+	ctx := t.Context()
+	f := responseFixture{h: h, relay: mailbox, cert: original}
+	key := "expiry-person:" + original.ID
+	before := f.notice(t, key)
+	if before.ExpiryRecovery == nil || before.ExpiryRecovery.State != "resolved" || before.ExpiryAcceptedAt == nil {
+		t.Fatal("missing original closure")
+	}
+	admin := seedScopedToken(t, h.store, h.tenant, "owners:read", "identities:read", "identities:write")
+	other := servedCreateID(t, h, admin, "receipts-cert", "/api/v1/identities", map[string]any{"kind": "x509_certificate", "name": "receipts.served.test", "owner_id": owner})
+	if _, err := h.srv.orch.RecordConnectorDelivery(ctx, h.tenant, store.ConnectorDeliveryReceipt{
+		IdentityID: &other, Destination: "connector.deploy", Connector: "nginx", Target: "receipts-deployed", Fingerprint: original.Fingerprint, Status: "verified", IdempotencyKey: "receipts-original-verified",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	actor := seedScopedTokenSubject(t, h.store, h.tenant, "alex", "notifications:read", "notifications:write", "certs:read", "identities:read", "connectors:read")
+	code, raw := secretsReq(t, h, http.MethodGet, "/api/v1/certificates/"+original.ID, actor, nil)
+	var cert struct {
+		IDs []string `json:"identity_ids"`
+	}
+	if code != 200 || json.Unmarshal(raw, &cert) != nil || len(cert.IDs) != 2 ||
+		identity == other || !slices.Contains(cert.IDs, identity) || !slices.Contains(cert.IDs, other) {
+		t.Fatalf("shared inventory returned HTTP %d with %d identities", code, len(cert.IDs))
+	}
+	if _, err := h.srv.runLifecycleAlertsOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	after := f.notice(t, key)
+	if after.ExpiryRecovery == nil || after.ExpiryRecovery.State != "reopened" || after.ExpiryRecovery.Version == before.ExpiryRecovery.Version || after.ExpiryRecovery.EvidenceSHA256 != before.ExpiryRecovery.EvidenceSHA256 || after.ExpiryAcceptedAt == nil || !after.ExpiryAcceptedAt.Equal(*before.ExpiryAcceptedAt) {
+		t.Fatal("the second identity did not reopen the original decision with its evidence intact")
+	}
+	path := fmt.Sprintf("/api/v1/notifications/%d/resolve", shownOutboxID(h.tenant, after.ID))
+	body := map[string]any{"identity_id": identity, "successor_id": latest.ID, "review_id": before.ExpiryRecovery.ReviewID, "expected_fingerprint": latest.Fingerprint, "previous_version": after.ExpiryRecovery.Version}
+	if code, _ := secretsReqKey(t, h, http.MethodPost, path, actor, "shared-original-closure", body); code != http.StatusConflict {
+		t.Fatalf("one identity offered to close a shared warning, got HTTP %d", code)
+	}
+	if _, err := h.srv.runLifecycleAlertsOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	again := f.notice(t, key)
+	if again.ExpiryRecovery == nil || again.ExpiryRecovery.State != "reopened" || again.ExpiryRecovery.Version != after.ExpiryRecovery.Version {
+		t.Fatal("a refused decision or repeat check changed the reopened warning")
 	}
 }
 

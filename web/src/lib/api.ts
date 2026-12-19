@@ -2623,7 +2623,7 @@ export interface Api {
   ownershipAttribution(): Promise<OwnershipAttribution>;
   getIdentity(id: string): Promise<Identity>;
   identityDeploymentEvidence(id: string): Promise<IdentityDeploymentEvidence>;
-  identityApplication(id: string): Promise<IdentityApplicationView>;
+  identityApplication(id: string, signal?: AbortSignal): Promise<IdentityApplicationView>;
   exportApplicationCBOM(id: string, version?: CBOMCycloneDXExport["spec_version"]): Promise<CBOMCycloneDXExport>;
   verifyApplicationBackends(id: string, input: ApplicationRecheckRequest, idempotencyKey: string): Promise<ApplicationRecheckReceipt>;
   reviewApplicationBackends(id: string, input: ApplicationBackendReviewRequest, idempotencyKey: string): Promise<ApplicationBackendReview>;
@@ -3712,7 +3712,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   ownershipAttribution: () => req<OwnershipAttribution>("/api/v1/ownership/attribution"),
   getIdentity: (id) => req<Identity>(`/api/v1/identities/${encodeURIComponent(id)}`),
   identityDeploymentEvidence: (id) => req<IdentityDeploymentEvidence>(`/api/v1/identities/${encodeURIComponent(id)}/deployment-evidence`),
-  identityApplication: (id) => req<IdentityApplicationView>(`/api/v1/identities/${encodeURIComponent(id)}/application`),
+  identityApplication: (id, signal) => req<IdentityApplicationView>(`/api/v1/identities/${encodeURIComponent(id)}/application`, { signal }),
   exportApplicationCBOM: (id, version) =>
     req<CBOMCycloneDXExport>(`/api/v1/identities/${encodeURIComponent(id)}/application/cbom` + (version ? "?spec_version=" + encodeURIComponent(version) : "")),
   verifyApplicationBackends: (id, input, key) =>
