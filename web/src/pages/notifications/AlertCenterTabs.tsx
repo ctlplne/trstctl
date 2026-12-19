@@ -2,7 +2,15 @@ import { BellRing, History, RadioTower, RotateCcw, Route, TriangleAlert } from "
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { Notification } from "@/lib/api";
-import { canRetryDelivery, deliveryFailureKey, expiryResponseLabel, heldExpiry, meaningfulAttention, retryingDelivery } from "@/lib/notificationAttention";
+import {
+  canRetryDelivery,
+  deliveryFailureKey,
+  expiryResponseLabel,
+  heldExpiry,
+  meaningfulAttention,
+  notificationSubject,
+  retryingDelivery,
+} from "@/lib/notificationAttention";
 export { meaningfulAttention } from "@/lib/notificationAttention";
 import { Button } from "@/components/ui/button";
 import { useCan } from "@/components/rbac";
@@ -90,7 +98,7 @@ export function NeedsAttention({
     <section aria-labelledby="attention-chain-heading" className="grid min-w-0 max-w-full gap-3">
       <div className="grid gap-1">
         <h2 id="attention-chain-heading" className="text-title font-semibold">
-          {t("notifications.center.attentionCount", { count: urgent.length })}
+          {urgent.length === 1 ? t("notifications.center.attentionOne") : t("notifications.center.attentionCount", { count: urgent.length })}
         </h2>
         <p className="max-w-3xl text-sm text-muted-foreground">{t("notifications.center.attentionHelp")}</p>
       </div>
@@ -105,7 +113,7 @@ export function NeedsAttention({
                   ) : (
                     <BellRing className="h-4 w-4 text-status-warning" aria-hidden="true" />
                   )}
-                  <h3 className="min-w-0 wrap-anywhere font-semibold">{notification.subject || notification.certificate_id || notification.destination}</h3>
+                  <h3 className="min-w-0 wrap-anywhere font-semibold">{notificationSubject(notification, t)}</h3>
                   <StatusBadge
                     value={notification.severity || notification.status}
                     label={notification.severity || notification.status}

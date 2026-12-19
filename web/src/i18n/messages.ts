@@ -22345,6 +22345,58 @@ export const messages = {
     defaultMessage: "External delivery failed",
     description: "Inbox and personal response evidence in read-only Product help.",
   },
+  "assistant.records.routeHasOwner": {
+    defaultMessage: "Rule owner reference present",
+    description: "Whether an owner reference is stored on the notification policy.",
+  },
+  "assistant.records.routeHasContact": { defaultMessage: "Rule contact email present", description: "Only shows whether a routing contact is stored." },
+  "assistant.records.routeHint": {
+    defaultMessage: "Check certificate ownership separately in Ownership. A routing rule does not tell you who has accepted responsibility for a certificate.",
+    description: "Distinguish a notification route from a certificate owner's acceptance.",
+  },
+  "assistant.records.channels": {
+    defaultMessage: "List notification channels. Check which are enabled and configured. A configured destination still needs a successful test delivery.",
+    description: "Notification destination and routing evidence in Product help.",
+  },
+  "assistant.records.channel": {
+    defaultMessage:
+      "Enter the channel ID, such as webhook. A workspace override takes precedence over the server configuration. A disabled override can prevent delivery.",
+    description: "Notification destination and routing evidence in Product help.",
+  },
+  "assistant.records.rules": {
+    defaultMessage: "List routing rules to compare the default and severity-specific channels. Check the destination and delivery receipts separately.",
+    description: "Notification destination and routing evidence in Product help.",
+  },
+  "assistant.records.rule": {
+    defaultMessage:
+      "Enter the routing policy ID. Compare the channels for each severity with the configured destinations. Private names, contacts and scope details stay hidden.",
+    description: "Notification destination and routing evidence in Product help.",
+  },
+  "assistant.records.channelID": { defaultMessage: "Channel ID", description: "Notification destination and routing evidence in Product help." },
+  "assistant.records.channelRef": {
+    defaultMessage: "Custom destination reference",
+    description: "Notification destination and routing evidence in Product help.",
+  },
+  "assistant.records.channelSource": { defaultMessage: "Configuration source", description: "Notification destination and routing evidence in Product help." },
+  "assistant.records.channelTenant": { defaultMessage: "Workspace override", description: "Notification destination and routing evidence in Product help." },
+  "assistant.records.channelProcess": { defaultMessage: "Server configuration", description: "Notification destination and routing evidence in Product help." },
+  "assistant.records.endpointSet": { defaultMessage: "Endpoint configured", description: "Notification destination and routing evidence in Product help." },
+  "assistant.records.hasFallback": {
+    defaultMessage: "Server fallback configured",
+    description: "Notification destination and routing evidence in Product help.",
+  },
+  "assistant.records.routeID": { defaultMessage: "Routing policy ID", description: "Notification destination and routing evidence in Product help." },
+  "assistant.records.routeScope": { defaultMessage: "Rule scope", description: "Notification destination and routing evidence in Product help." },
+  "assistant.records.routeDefault": { defaultMessage: "Default channels", description: "Notification destination and routing evidence in Product help." },
+  "assistant.records.routeLow": { defaultMessage: "Low severity alerts", description: "Notification destination and routing evidence in Product help." },
+  "assistant.records.routeInfo": { defaultMessage: "Informational alerts", description: "Notification destination and routing evidence in Product help." },
+  "assistant.records.routeWarning": { defaultMessage: "Warnings", description: "Notification destination and routing evidence in Product help." },
+  "assistant.records.routeCritical": { defaultMessage: "Critical alerts", description: "Notification destination and routing evidence in Product help." },
+  "assistant.records.routeDigest": {
+    defaultMessage: "Digest interval in seconds",
+    description: "Notification destination and routing evidence in Product help.",
+  },
+  "assistant.records.routeChanged": { defaultMessage: "Rule last changed", description: "Notification destination and routing evidence in Product help." },
   "assistant.records.noticeTip": {
     defaultMessage:
       "Check the destination in Alerts and delivery. A successful channel test confirms delivery to the channel. Check separately that a person has accepted responsibility.",
@@ -26785,6 +26837,7 @@ export const messages = {
     defaultMessage: "No failed delivery, unread critical alert, or unread warning alert was returned. Informational events stay in History.",
     description: "Precise boundary of the Needs attention count.",
   },
+  "notifications.center.attentionOne": { defaultMessage: "1 alert chain needs attention", description: "One incident needs operator attention." },
   "notifications.center.attentionCount": {
     defaultMessage: "{count} alert chains need attention",
     description: "Count of deduplicated meaningful alert chains.",
@@ -27239,6 +27292,23 @@ export const messages = {
   "notifications.design.deliveryStatusCount": {
     defaultMessage: "Delivery status count",
     description: "Visually hidden term for the three alert-delivery summary counts.",
+  },
+  "notifications.design.routePartial": {
+    defaultMessage: "Some destinations unavailable",
+    description: "One or more configured channel IDs do not currently resolve to a ready destination.",
+  },
+  "notifications.design.routeMissing": {
+    defaultMessage: "{label} cannot reach {channels}.",
+    description: "Unavailable channels for one severity or the rule default.",
+  },
+  "notifications.design.partialTitle": {
+    defaultMessage: "Some alert destinations need attention",
+    description: "At least one active destination and at least one unavailable destination across the saved rules.",
+  },
+  "notifications.design.partialBody": {
+    defaultMessage:
+      "Open Routing policies to find missing or disabled destinations. Repair the affected channels and confirm a test arrives before relying on them.",
+    description: "Next action for incomplete delivery coverage.",
   },
   "notifications.design.routeReady": {
     defaultMessage: "Ready destination",
@@ -27980,7 +28050,7 @@ export const messages = {
   },
   "notifications.failure.requeue": {
     defaultMessage:
-      "After confirming delivery of the test, choose Requeue on the failed alert. Check the resulting receipts and confirm someone has taken responsibility.",
+      "After the test arrives, choose Retry delivery in Needs attention or Requeue in Delivery failures for this alert. Check the new receipts and confirm someone has taken responsibility.",
     description: "Manual recovery for a dead notification.",
   },
   "notifications.failure.pending": {

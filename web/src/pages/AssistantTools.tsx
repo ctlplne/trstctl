@@ -16,7 +16,9 @@ import type { MCPFinding, MCPToolCall, MCPToolList, MCPToolResult } from "@/lib/
 type Mode =
   | "inbox"
   | "notice"
-  | "schedule"
+  | "noArgs"
+  | "channel"
+  | "route"
   | "exceptions"
   | "owners"
   | "owner"
@@ -30,6 +32,10 @@ type Mode =
   | "result"
   | "subject";
 const tools = new Map<string, { mode: Mode; help: MessageKey }>([
+  ["rest_list_notification_channels", { mode: "noArgs", help: "assistant.records.channels" }],
+  ["rest_get_notification_channel", { mode: "channel", help: "assistant.records.channel" }],
+  ["rest_list_notification_routing_policies", { mode: "noArgs", help: "assistant.records.rules" }],
+  ["rest_get_notification_routing_policy", { mode: "route", help: "assistant.records.rule" }],
   ["rest_list_notifications", { mode: "inbox", help: "assistant.records.inbox" }],
   ["rest_get_notification", { mode: "notice", help: "assistant.records.notice" }],
   ["rest_list_certificates", { mode: "certificates", help: "assistant.read.certificates" }],
@@ -42,7 +48,7 @@ const tools = new Map<string, { mode: Mode; help: MessageKey }>([
   ["rest_list_unowned_identities", { mode: "owners", help: "assistant.read.gaps" }],
   ["rest_list_ownership_conflicts", { mode: "owners", help: "assistant.read.conflicts" }],
   ["rest_list_ownership_exceptions", { mode: "exceptions", help: "assistant.read.exceptions" }],
-  ["rest_get_cmdb_reconcile_schedule", { mode: "schedule", help: "assistant.read.schedule" }],
+  ["rest_get_cmdb_reconcile_schedule", { mode: "noArgs", help: "assistant.read.schedule" }],
   ["rest_get_owner", { mode: "owner", help: "assistant.read.owner" }],
   ["rest_list_issuance_requests", { mode: "requests", help: "assistant.read.requests" }],
   ["rest_get_issuance_request", { mode: "request", help: "assistant.read.request" }],
@@ -51,6 +57,8 @@ const tools = new Map<string, { mode: Mode; help: MessageKey }>([
 const statuses = { requested: "awaiting", approved: "approved", denied: "denied", expired: "expired", cancelled: "cancelled", issued: "done" } as const;
 const inboxStatuses = { dead: "noticeFailed", pending: "noticePending", sent: "noticeSent", read: "noticeRead" } as const;
 const noticeValues = new Map<string, MessageKey>([
+  ["channel_source:tenant", "assistant.records.channelTenant"],
+  ["channel_source:process", "assistant.records.channelProcess"],
   ["kind:ownership.reattestation_requested", "assistant.records.noticeOwnership"],
   ["kind:ownership.handoff", "assistant.records.noticeHandoff"],
   ["kind:certificate.expiry", "assistant.records.noticeExpiry"],
@@ -88,6 +96,22 @@ const kinds = {
   workload_identity: "workload",
 } as const;
 const labels = {
+  channel_id: "channelID",
+  channel_ref: "channelRef",
+  channel_source: "channelSource",
+  endpoint_configured: "endpointSet",
+  server_fallback_configured: "hasFallback",
+  routing_policy_id: "routeID",
+  route_owner_set: "routeHasOwner",
+  route_contact_set: "routeHasContact",
+  scope_kind: "routeScope",
+  default_channels: "routeDefault",
+  low_channels: "routeLow",
+  informational_channels: "routeInfo",
+  warning_channels: "routeWarning",
+  critical_channels: "routeCritical",
+  digest_interval_seconds: "routeDigest",
+  updated_at: "routeChanged",
   notification_id: "noticeID",
   severity: "noticeSeverity",
   failure_class: "noticeFailure",
@@ -184,13 +208,14 @@ function Evidence({ finding, answer }: { finding: MCPFinding; answer: string }) 
           const value = attrs[key];
           if (typeof value !== "string" || !value) return null;
           const notice = finding.kind === "notification";
-          const meaning = notice
-            ? noticeMeaning(key, value)
-            : key === "ownership_gap"
-              ? gapReasons.get(value)
-              : key === "coverage_status"
-                ? syncStates.get(value)
-                : undefined;
+          const meaning =
+            notice || finding.kind === "notification_channel"
+              ? noticeMeaning(key, value)
+              : key === "ownership_gap"
+                ? gapReasons.get(value)
+                : key === "coverage_status"
+                  ? syncStates.get(value)
+                  : undefined;
           const display =
             notice && key === "status"
               ? "noticeStatus"
@@ -220,6 +245,7 @@ function Evidence({ finding, answer }: { finding: MCPFinding; answer: string }) 
           );
         })}
       </dl>
+      {finding.kind === "notification_routing_policy" && <p className="mt-3 text-body">{t("assistant.records.routeHint")}</p>}
       {finding.kind === "notification" && attrs.delivery_status === "dead" && <p className="mt-3 text-body">{t("assistant.records.noticeTip")}</p>}
     </li>
   );
@@ -228,7 +254,7 @@ function Evidence({ finding, answer }: { finding: MCPFinding; answer: string }) 
 function readArguments(mode: Mode, subject: string, filter: string, requestKey: string, cursor: string): MCPToolCall {
   const value = subject.trim();
   switch (mode) {
-    case "schedule":
+    case "noArgs":
       return {};
     case "exceptions":
       return { path_params: { id: value }, query: { limit: "20", ...(cursor ? { cursor } : {}) } };
@@ -245,6 +271,8 @@ function readArguments(mode: Mode, subject: string, filter: string, requestKey: 
       return { query: { sha256: value.replace(/[:\s]/g, "").toLowerCase() } };
     case "result":
       return { path_params: { id: value }, query: { request_key: requestKey.trim() } };
+    case "route":
+    case "channel":
     case "notice":
     case "owner":
     case "identity":
@@ -326,13 +354,15 @@ function ToolRead({ tool, runnable, recheck }: { tool: string; runnable: boolean
   const [loading, setLoading] = useState(false);
   const busy = useRef(false);
   const paged = mode === "inbox" || mode === "exceptions" || mode === "owners" || mode === "certificates" || mode === "identities";
-  const required = mode === "exceptions" || !(paged || mode === "subject" || mode === "requests" || mode === "schedule");
+  const required = mode === "exceptions" || !(paged || mode === "subject" || mode === "requests" || mode === "noArgs");
   const valid =
     (!required || !!subject.trim()) &&
     (mode !== "notice" || /^[1-9][0-9]{0,18}$/.test(subject.trim())) &&
     (mode !== "result" || !!requestKey.trim()) &&
     (mode !== "fingerprint" || /^[a-fA-F0-9]{64}$/.test(subject.replace(/[:\s]/g, "")));
   const inputLabels = {
+    route: "routeID",
+    channel: "channelID",
     notice: "noticeID",
     certificates: "searchCertificates",
     identities: "searchIdentities",
@@ -392,7 +422,7 @@ function ToolRead({ tool, runnable, recheck }: { tool: string; runnable: boolean
         className="space-y-3"
       >
         <div className="grid min-w-0 items-start gap-3 sm:grid-cols-2">
-          {mode !== "inbox" && mode !== "requests" && mode !== "owners" && mode !== "schedule" && (
+          {mode !== "inbox" && mode !== "requests" && mode !== "owners" && mode !== "noArgs" && (
             <Field
               label={t(`assistant.records.${inputLabels[mode]}`)}
               className="min-w-0"

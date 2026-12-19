@@ -1,5 +1,15 @@
 import type { Notification } from "@/lib/api";
 
+export function notificationSubject(
+  notification: Notification,
+  t: (key: "assistant.records.noticeOwnership" | "assistant.records.noticeHandoff") => string,
+): string {
+  if (notification.subject) return notification.subject;
+  if (notification.kind === "ownership.reattestation_requested") return t("assistant.records.noticeOwnership");
+  if (notification.kind === "ownership.handoff") return t("assistant.records.noticeHandoff");
+  return notification.certificate_id || notification.destination;
+}
+
 // A later escalation may follow an acceptance when the responder
 // loses permission. Do not tell the operator that nobody replied.
 export function expiryResponseLabel(response: NonNullable<Notification["response"]>) {

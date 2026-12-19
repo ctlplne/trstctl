@@ -300,6 +300,25 @@ delivery state, recorded confirmations and safe failure category. They do not
 mark a notice as read. Contact addresses, retry keys, provider text and private
 messages stay out of these results.
 
+To check where an alert should go, search for **routing rules**. Run
+`rest_list_notification_routing_policies` and compare the channels for that
+severity with the default channels. For each severity the tool follows the
+dispatcher’s selection order. It checks that severity, then low, informational
+and the rule default. A rule with no matching channels can still use server
+fallback. Check the actual receipt before claiming delivery. Run `rest_list_notification_channels` to
+check which destinations are configured and enabled. Both lists take no
+arguments. A disabled workspace override can block a configured server channel.
+For one entry use `rest_get_notification_routing_policy` with the policy UUID
+or `rest_get_notification_channel` with the channel ID in `path_params.id`.
+Custom server destinations share a masked reference across these results.
+Use the original configured ID for a detail request. The masked reference is
+only for comparison. Rule names, contact details, scope references, endpoints
+and credentials stay private. Compare the results with the actual receipt in
+**Alerts and delivery**. The rule shows whether it has an owner reference and a contact email. Check
+who accepted responsibility for the certificate separately in **Ownership**.
+A route describes the configuration today. A receipt
+records a specific delivery in the past.
+
 In **Product help → Use read-only tools**, search by task, tool name or description.
 Only the signed-in account's tools appear. With `owners:read`, search for
 **needs confirmation** and choose **Invoke**. Check why each identity needs

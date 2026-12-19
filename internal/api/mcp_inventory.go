@@ -67,6 +67,26 @@ type mcpInventoryView struct {
 }
 
 var mcpInventoryViews = map[string]mcpInventoryView{
+	"rest_list_notification_channels": {
+		page:    true,
+		usage:   "List supported channels with enabled and configured state. No arguments. Custom destinations use a private reference. Configuration does not confirm delivery.",
+		project: mcpNotificationChannel,
+	},
+	"rest_get_notification_channel": {
+		byID:    true,
+		usage:   "Set path_params.id to the channel ID, such as webhook. Check workspace overrides and server fallback. Labels, addresses and credential references are withheld.",
+		project: mcpNotificationChannel,
+	},
+	"rest_list_notification_routing_policies": {
+		page:    true,
+		usage:   "List route IDs, scope, default and severity-specific channels and digest intervals. No arguments. A rule alone does not prove delivery.",
+		project: mcpNotificationPolicy,
+	},
+	"rest_get_notification_routing_policy": {
+		byID:    true,
+		usage:   "Set path_params.id to the policy UUID. Inspect the configured routes without the private name, contacts or scope reference.",
+		project: mcpNotificationPolicy,
+	},
 	"rest_list_notifications": {
 		page: true, keys: []string{"status", "order", "limit", "cursor"}, defaultLimit: "20",
 		usage:   "Filter inbox records by query.status. Keep query.order and query.status when paging with query.cursor. Message text and recipient contacts are withheld.",

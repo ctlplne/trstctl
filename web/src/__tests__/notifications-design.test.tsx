@@ -1571,7 +1571,7 @@ describe("Global Alert Center", () => {
     });
     const user = userEvent.setup();
     renderNotifications();
-    expect(await screen.findByRole("heading", { name: "1 alert chains need attention" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "1 alert chain needs attention" })).toBeInTheDocument();
     const alertHeading = screen.getByRole("heading", { level: 3, name: "payments-api" });
     expect(alertHeading.closest("article")).toHaveClass("min-w-0", "max-w-full");
     expect(alertHeading).toHaveClass("wrap-anywhere");
@@ -1585,6 +1585,64 @@ describe("Global Alert Center", () => {
     await user.click(screen.getByRole("tab", { name: "History" }));
     expect(await screen.findByText("inventory complete")).toBeInTheDocument();
   });
+
+  it.each(["reader", "owner reviewer", "changed owner", "wrong tenant", "operator"])(
+    "shows the precise ownership reminder and safe next action for %s",
+    async (role) => {
+      const id = "1d9ff888-9580-4709-b3e5-4c3a1a0d027c";
+      const row = {
+        id: "173",
+        tenant_id: "t1",
+        kind: "ownership.reattestation_requested",
+        destination: "notification.ownership",
+        owner_id: id,
+        owner_name: "Orders",
+        status: "dead",
+        severity: "warning",
+        attempts: 10,
+        last_error: "notification_receiver_not_configured",
+        created_at: "2026-12-18T00:00:00Z",
+      };
+      apiMock.notifications.mockResolvedValue({ items: [row] });
+      apiMock.notification.mockResolvedValue({
+        ...row,
+        tenant_id: role === "wrong tenant" ? "t2" : "t1",
+        owner_id: role === "changed owner" ? "65b7cb56-e69f-4bca-9d41-81783ad42bdd" : id,
+        deliveries: [],
+      });
+      const user = userEvent.setup();
+      const permissions = ["notifications:read", ...(role !== "reader" ? ["owners:read"] : []), ...(role === "operator" ? ["notifications:write"] : [])];
+      render(
+        <AppQueryProvider>
+          <MemoryRouter>
+            <RbacProvider permissions={permissions}>
+              <ToastProvider>
+                <Notifications />
+              </ToastProvider>
+            </RbacProvider>
+          </MemoryRouter>
+        </AppQueryProvider>,
+      );
+      expect(await screen.findByRole("heading", { name: "1 alert chain needs attention" })).toBeVisible();
+      expect(screen.getByRole("heading", { name: "Ownership review requested" })).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "Review details" }));
+      const panel = within(await screen.findByRole("dialog", { name: "Notification 173" }));
+      await waitFor(() => expect(apiMock.notification).toHaveBeenCalled());
+      if (role === "operator" || role === "owner reviewer") {
+        expect(await panel.findByRole("link", { name: "Open owner record" })).toHaveAttribute("href", "/owners?owner=" + id);
+      } else {
+        expect(panel.queryByRole("link", { name: "Open owner record" })).toBeNull();
+      }
+      if (role === "operator") {
+        expect(panel.getByText(/Retry delivery in Needs attention/)).toHaveTextContent("Requeue in Delivery failures");
+      } else {
+        expect(panel.queryByText(/Retry delivery in Needs attention/)).toBeNull();
+        expect(panel.getByText(/Ask an operator with notification write access/)).toBeVisible();
+      }
+      expect(apiMock.markNotificationRead).not.toHaveBeenCalled();
+      expect(apiMock.requeueNotification).not.toHaveBeenCalled();
+    },
+  );
 
   it("keeps separate renewal failures visible when identities share a hostname", async () => {
     apiMock.notifications.mockResolvedValue({
@@ -1656,6 +1714,56 @@ describe("Global Alert Center", () => {
     renderNotifications();
     expect(await screen.findByText("The listener is serving the wrong leaf.")).toBeInTheDocument();
     expect(screen.getByText("The mail certificate expires soon.")).toBeInTheDocument();
+  });
+
+  it.each([true, false])("keeps a disabled critical alert path visible when ordinary email still works (extra rule %s)", async (extra) => {
+    apiMock.notificationChannels.mockResolvedValue({
+      items: catalog.map((c) => ({ ...c, configured: c.id === "email" || c.id === "slack", enabled: c.id === "email" })),
+    });
+    const rule = {
+      id: "mixed",
+      name: "Mixed route",
+      scope_kind: "global",
+      default_channels: ["email"],
+      channels_by_severity: { critical: ["slack"] },
+      digest_preview: { next_run_at: "2026-12-19T00:00:00Z" },
+    };
+    apiMock.notificationRoutingPolicies.mockResolvedValue({
+      items: [...(extra ? [{ ...rule, id: "good", name: "Email only", channels_by_severity: {} }] : []), rule],
+    });
+    renderNotifications();
+    expect(await screen.findByRole("heading", { name: "Some alert destinations need attention" })).toBeVisible();
+    const preview = within(screen.getByRole("region", { name: "Event-to-recipient preview" }));
+    const item = within(preview.getByText(/Mixed route/).closest("li")!);
+    expect(item.getByText("Some destinations unavailable")).toBeVisible();
+    expect(item.getByText("Critical alerts cannot reach Slack.")).toBeVisible();
+    expect(item.queryByText("Ready destination")).toBeNull();
+    expect(preview.queryAllByText("Ready destination")).toHaveLength(extra ? 1 : 0);
+    expect(screen.queryByText("Alerts have a delivery path")).toBeNull();
+  });
+
+  it.each([{ defaults: null }, { defaults: [] }])("shows a critical-only rule even with a legacy empty default (%j)", async ({ defaults }) => {
+    apiMock.notificationChannels.mockResolvedValue({ items: catalog.map((c) => ({ ...c, configured: c.id === "email", enabled: c.id === "email" })) });
+    apiMock.notificationRoutingPolicies.mockResolvedValue({
+      items: [
+        {
+          id: "critical",
+          scope_kind: "manual",
+          name: "Critical only",
+          default_channels: defaults,
+          channels_by_severity: { critical: ["email"] },
+          digest_preview: { next_run_at: "2026-12-19T00:00:00Z" },
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    renderNotifications();
+    expect(await screen.findByText("Critical only → Email")).toBeVisible();
+    await user.click(screen.getByRole("tab", { name: "Routing policies" }));
+    expect(screen.getByText("Critical only", { exact: true })).toBeVisible();
+    expect(screen.getByText("Critical only", { exact: true })).toHaveClass("wrap-anywhere");
+    expect(screen.getByRole("form", { name: "Create routing rule" })).toHaveClass("grid-cols-1");
+    expect(apiMock.testNotificationChannel).not.toHaveBeenCalled();
   });
 
   it("does not call a route ready when it points only to a missing channel", async () => {

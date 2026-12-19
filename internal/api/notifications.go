@@ -608,7 +608,8 @@ func (a *API) previewNotificationRouting(w http.ResponseWriter, r *http.Request)
 	if found {
 		view := toNotificationRoutingPolicyResponse(policy)
 		response.Matched = &view
-		response.Effective = notify.RoutingPolicy{ChannelsBySeverity: policy.ChannelsBySeverity, DefaultChannels: policy.DefaultChannels}.EffectiveAlertChannels(severity)
+		route := notify.RoutingPolicy{ChannelsBySeverity: policy.ChannelsBySeverity, DefaultChannels: policy.DefaultChannels}
+		response.Effective = append(response.Effective, route.EffectiveAlertChannels(severity)...)
 		channels, loadErr := a.notificationChannelsForTenant(r.Context(), tenantID)
 		if loadErr != nil {
 			a.writeError(w, loadErr)
@@ -626,7 +627,14 @@ func (a *API) previewNotificationRouting(w http.ResponseWriter, r *http.Request)
 			}
 		}
 		response.DeliveryReady = len(response.Effective) > 0 && len(response.Missing) == 0
-		response.Explanation = fmt.Sprintf("The %s rule %q wins because it is the most specific match. It sends %s alerts to %d channel(s).", policy.ScopeKind, policy.Name, severity, len(response.Effective))
+		switch {
+		case len(response.Effective) == 0:
+			response.Explanation = fmt.Sprintf("The %s rule %q does not select any channels for %s alerts. Check the server fallback and delivery receipts.", policy.ScopeKind, policy.Name, severity)
+		case !response.DeliveryReady:
+			response.Explanation = fmt.Sprintf("The %s rule %q selects a missing or disabled destination for %s alerts. Review the unavailable channels before relying on this rule.", policy.ScopeKind, policy.Name, severity)
+		default:
+			response.Explanation = fmt.Sprintf("The %s rule %q wins because it is the most specific match. All destinations selected for %s alerts are configured. Check the receipts to verify delivery.", policy.ScopeKind, policy.Name, severity)
+		}
 	}
 	a.writeJSON(w, http.StatusOK, response)
 }
@@ -1538,7 +1546,7 @@ func toNotificationRoutingPolicyResponse(p store.NotificationRoutingPolicy) noti
 		ScopeKind:          firstNonEmpty(p.ScopeKind, "manual"),
 		ScopeRef:           p.ScopeRef,
 		ChannelsBySeverity: copyChannelMatrix(p.ChannelsBySeverity),
-		DefaultChannels:    append([]string(nil), p.DefaultChannels...),
+		DefaultChannels:    append([]string{}, p.DefaultChannels...),
 		OwnerRef:           p.OwnerRef,
 		OwnerEmail:         p.OwnerEmail,
 		DigestInterval:     interval,
@@ -1565,7 +1573,7 @@ func supportedNotificationWorkspace(workspace string) bool {
 func copyChannelMatrix(in map[string][]string) map[string][]string {
 	out := make(map[string][]string, len(in))
 	for k, v := range in {
-		out[k] = append([]string(nil), v...)
+		out[k] = append([]string{}, v...)
 	}
 	return out
 }

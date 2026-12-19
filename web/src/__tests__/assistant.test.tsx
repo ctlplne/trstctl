@@ -440,6 +440,83 @@ describe("assistant console workflow", () => {
     expect(screen.queryByLabelText("Subject")).not.toBeInTheDocument();
   });
 
+  it("compares configured destinations with the route for critical alerts without exposing contact or credential fields", async () => {
+    const channels = "rest_list_notification_channels",
+      channel = "rest_get_notification_channel",
+      rules = "rest_list_notification_routing_policies",
+      rule = "rest_get_notification_routing_policy";
+    const id = "6317f089-7255-44ca-8fdb-f726faed6812";
+    apiMock.mcpTools.mockResolvedValue({ read_only: true, tools: [channels, channel, rules, rule] });
+    const destination = {
+      kind: "notification_channel",
+      finding_id: "notification_channel:webhook",
+      summary: "Notification channel webhook",
+      attributes: {
+        channel_id: "webhook",
+        channel_source: "tenant",
+        configured: "false",
+        enabled: "false",
+        endpoint_configured: "true",
+        server_fallback_configured: "true",
+        credential_ref: "private-credential",
+      },
+    };
+    const policy = {
+      kind: "notification_routing_policy",
+      finding_id: "notification_routing_policy:" + id,
+      summary: "Routing policy " + id,
+      attributes: {
+        routing_policy_id: id,
+        scope_kind: "asset",
+        route_owner_set: "false",
+        route_contact_set: "false",
+        default_channels: "email",
+        critical_channels: "webhook, slack",
+        digest_interval_seconds: "7200",
+        scope_ref: "private-asset",
+        owner_email: "private-contact@example.test",
+      },
+    };
+    for (const tool of [channels, channel, rules, rule])
+      apiMock.callMCPTool.mockResolvedValueOnce({
+        tool,
+        text: "1 record on this page",
+        findings: [tool === channels || tool === channel ? destination : policy],
+      });
+    const user = userEvent.setup();
+    renderAssistant();
+    await openProductHelp(user);
+    await user.click(screen.getByRole("button", { name: "Use read-only tools" }));
+    const input = await screen.findByLabelText("Tool");
+    const invoke = () => user.click(screen.getByRole("button", { name: "Invoke" }));
+    expect(screen.queryByLabelText("Subject")).not.toBeInTheDocument();
+    await invoke();
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith(channels, {});
+    expect(await screen.findByText("Workspace override")).toBeInTheDocument();
+    expect(screen.getByText("Server fallback configured")).toBeInTheDocument();
+    expect(screen.queryByText(/private-credential/)).toBeNull();
+    await user.selectOptions(input, channel);
+    expect(screen.getByRole("button", { name: "Invoke" })).toBeDisabled();
+    await user.type(screen.getByLabelText("Channel ID"), "webhook");
+    await invoke();
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith(channel, { path_params: { id: "webhook" } });
+    await user.selectOptions(input, rules);
+    expect(screen.queryByLabelText("Channel ID")).toBeNull();
+    await invoke();
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith(rules, {});
+    expect(await screen.findByText("Critical alerts")).toBeInTheDocument();
+    expect(screen.getByText("Rule owner reference present")).toBeInTheDocument();
+    expect(screen.getByText(/Check certificate ownership separately/)).toBeInTheDocument();
+    expect(screen.getByText("webhook, slack")).toBeInTheDocument();
+    expect(screen.getByText("email")).toBeInTheDocument();
+    expect(screen.queryByText(/private-asset|private-contact/)).toBeNull();
+    await user.selectOptions(input, rule);
+    await user.type(screen.getByLabelText("Routing policy ID"), id);
+    await invoke();
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith(rule, { path_params: { id } });
+    expect(await screen.findByText(id)).toBeInTheDocument();
+  });
+
   it("keeps the failed-delivery filter across pages and preserves the notification ID as text", async () => {
     const list = "rest_list_notifications";
     const detail = "rest_get_notification";
