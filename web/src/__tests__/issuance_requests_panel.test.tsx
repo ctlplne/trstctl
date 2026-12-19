@@ -310,6 +310,8 @@ describe("ticket-intake relay visibility", () => {
   });
 
   it.each([
+    ["external_ca_profile_refused", "issuing", "Do not deploy it or submit another request"],
+    ["external_ca_profile_refused", "issuance_failed", "verify revocation"],
     ["external_ca_vault_access_denied", "issuance_failed", "Vault denied access"],
     ["external_ca_vault_request_refused", "issuance_failed", "Vault rejected the request"],
     ["external_ca_vault_route_missing", "issuance_failed", "Vault could not find the signing route"],
@@ -355,6 +357,7 @@ describe("ticket-intake relay visibility", () => {
   it.each([
     ["external_ca_vault_result_unconfirmed", "issuing", true],
     ["external_ca_vault_access_denied", "issuance_failed", true],
+    ["external_ca_profile_refused", "issuance_failed", false],
     ["external_ca_provider_failed", "issuance_failed", false],
     ["external_ca_vault_route_missing", "issued", false],
   ])("binds an audit lookup to the Vault observation %s in %s", async (code, phase, visible) => {

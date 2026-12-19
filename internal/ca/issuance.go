@@ -44,6 +44,7 @@ type IssuanceService struct {
 	wakeOutbox        func()
 	dependentRecorder dependents.Recorder
 	externalReplay    ExternalIssueReplaySafety
+	issuerLifetime    *issuerLifetime
 
 	// lifetimeLogger and lifetimeWarnBelow surface a certificate whose whole
 	// remaining lifetime is shorter than the tenant's expiry alert window. An
@@ -191,17 +192,20 @@ var ErrExternalProfileRefused = errors.New("ca: certificate profile refused issu
 // issuance. It carries the full provider request so the outbox worker, not the
 // request handler, owns issue/poll/download side effects.
 type ExternalIssuePayload struct {
-	ProfileRevision        *ExternalProfileRevision `json:"profile_revision,omitempty"`
-	AuthorityID            string                   `json:"authority_id"`
-	TenantID               string                   `json:"tenant_id"`
-	CSR                    []byte                   `json:"csr_der"`
-	DNSNames               []string                 `json:"dns_names,omitempty"`
-	TTLNanos               int64                    `json:"ttl_nanos"`
-	ProviderIdempotencyKey string                   `json:"provider_idempotency_key"`
-	ProfileName            string                   `json:"profile_name,omitempty"`
-	Protocol               string                   `json:"protocol,omitempty"`
-	RequestedEKUs          []string                 `json:"requested_ekus,omitempty"`
-	RequestBinding         string                   `json:"request_binding"`
+	ProfileRevision *ExternalProfileRevision `json:"profile_revision,omitempty"`
+	AuthorityID     string                   `json:"authority_id"`
+	TenantID        string                   `json:"tenant_id"`
+	CSR             []byte                   `json:"csr_der"`
+	DNSNames        []string                 `json:"dns_names,omitempty"`
+	TTLNanos        int64                    `json:"ttl_nanos"`
+	// A provider TTL accounts for issuer backdating. Keep the reviewed request
+	// intact for conflict detection, including commands queued before this field.
+	ProviderTTLNanos       int64    `json:"provider_ttl_nanos,omitempty"`
+	ProviderIdempotencyKey string   `json:"provider_idempotency_key"`
+	ProfileName            string   `json:"profile_name,omitempty"`
+	Protocol               string   `json:"protocol,omitempty"`
+	RequestedEKUs          []string `json:"requested_ekus,omitempty"`
+	RequestBinding         string   `json:"request_binding"`
 	// KeyOrigin travels with the queued intent so a crash-recovered issue
 	// records the custody its caller stated (A121); older intents carry none.
 	KeyOrigin string `json:"key_origin,omitempty"`
@@ -242,12 +246,16 @@ func newExternalIssuePayload(authorityID string, req IssueRequest) ExternalIssue
 }
 
 func (p ExternalIssuePayload) IssueRequest() IssueRequest {
+	ttl := time.Duration(p.TTLNanos)
+	if p.ProviderTTLNanos > 0 {
+		ttl = time.Duration(p.ProviderTTLNanos)
+	}
 	return IssueRequest{
 		profileRevision:        p.ProfileRevision,
 		TenantID:               p.TenantID,
 		CSR:                    append([]byte(nil), p.CSR...),
 		DNSNames:               append([]string(nil), p.DNSNames...),
-		TTL:                    time.Duration(p.TTLNanos),
+		TTL:                    ttl,
 		ProviderIdempotencyKey: p.ProviderIdempotencyKey,
 		ProfileName:            p.ProfileName,
 		Protocol:               p.Protocol,
@@ -382,7 +390,11 @@ func (s *IssuanceService) issueViaOutbox(ctx context.Context, req IssueRequest, 
 			return Certificate{}, err
 		}
 	}
-	payload, err := json.Marshal(newExternalIssuePayload(s.outboxAuthorityID, req))
+	cmd, err := s.providerPayload(req)
+	if err != nil {
+		return Certificate{}, err
+	}
+	payload, err := json.Marshal(cmd)
 	if err != nil {
 		return Certificate{}, err
 	}
@@ -571,6 +583,9 @@ func (s *IssuanceService) deliverExternalIssue(ctx context.Context, m orchestrat
 	if payload.AuthorityID != s.outboxAuthorityID {
 		return orchestrator.NoRequestSent(fmt.Errorf("ca: external issue for authority %q delivered to %q", payload.AuthorityID, s.outboxAuthorityID))
 	}
+	if payload.ProviderTTLNanos < 0 || payload.ProviderTTLNanos > 0 && (payload.ProfileRevision == nil || payload.ProfileName == "" || payload.TTLNanos > 0 && payload.ProviderTTLNanos > payload.TTLNanos) {
+		return orchestrator.NoRequestSent(errors.New("ca: invalid provider lifetime in external issuance"))
+	}
 	req := payload.IssueRequest()
 	if req.TenantID == "" {
 		req.TenantID = m.TenantID
@@ -689,7 +704,7 @@ func (s *IssuanceService) deliverExternalIssue(ctx context.Context, m orchestrat
 		return safeExternalIssueError("external_ca_result_decode_failed", "external CA result decoding failed", err)
 	}
 	if err := s.validateIssuedCertificate(ctx, req, cert); err != nil {
-		return safeExternalIssueError("external_ca_profile_refused", "external CA certificate violates the pinned profile", err)
+		return safeExternalIssueError(enrollmentdiag.SignedProfileRefused, "external CA certificate violates the pinned profile", err)
 	}
 	// The upstream effect is complete once its exact response is durably
 	// cached. Recording can now retry locally without calling the CA again.
@@ -706,7 +721,7 @@ func (s *IssuanceService) deliverExternalIssue(ctx context.Context, m orchestrat
 // Preserve a bounded signing diagnosis on the parent command. A stored error
 // may predate the allowlist, so its text must never be returned directly.
 func observedIssueError(lastError string, state error) error {
-	if code := enrollmentdiag.VaultSigningClass(lastError); code != "" {
+	if code := enrollmentdiag.ExternalSigningClass(lastError); code != "" {
 		return safeExternalIssueError(code, state.Error(), state)
 	}
 	return state
@@ -716,7 +731,7 @@ func observedIssueError(lastError string, state error) error {
 // upstream error or passing its text through a public API.
 func ExternalIssueObservation(err error) error {
 	var receipt *externalIssueSafeError
-	if !errors.As(err, &receipt) || enrollmentdiag.VaultSigningClass(receipt.class) == "" {
+	if !errors.As(err, &receipt) || enrollmentdiag.ExternalSigningClass(receipt.class) == "" {
 		return nil
 	}
 	switch {
@@ -819,7 +834,8 @@ func (s *IssuanceService) resumeProfiledIntent(ctx context.Context, req IssueReq
 		return Certificate{}, false, store.ErrIdempotencyConflict
 	}
 	var pinned struct {
-		Revision *ExternalProfileRevision `json:"profile_revision"`
+		Revision         *ExternalProfileRevision `json:"profile_revision"`
+		ProviderTTLNanos int64                    `json:"provider_ttl_nanos"`
 	}
 	if err := json.Unmarshal(stored, &pinned); err != nil {
 		return Certificate{}, false, err
@@ -829,6 +845,7 @@ func (s *IssuanceService) resumeProfiledIntent(ctx context.Context, req IssueReq
 	}
 	cmd := newExternalIssuePayload(s.outboxAuthorityID, req)
 	cmd.ProfileRevision = pinned.Revision
+	cmd.ProviderTTLNanos = pinned.ProviderTTLNanos
 	raw, err := json.Marshal(cmd)
 	if err != nil {
 		return Certificate{}, false, err

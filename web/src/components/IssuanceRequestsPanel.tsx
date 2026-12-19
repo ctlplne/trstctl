@@ -15,7 +15,7 @@ import { translateNow } from "@/i18n/I18nProvider";
 import { Button } from "@/components/ui/button";
 import { TicketIntakeSchedulesPanel } from "@/components/issuance/TicketIntakeSchedulesPanel";
 import { Num } from "@/components/typography";
-import { vaultSigningGuidance } from "@/lib/vaultSigning";
+import { externalSigningGuidance, vaultSigningGuidance } from "@/lib/vaultSigning";
 
 export function readIssuanceRequests(): Promise<IssuanceRequestList> {
   return optionalApiCall<IssuanceRequestList>("issuanceRequests", { items: [], open: 0, guidance: "" });
@@ -214,7 +214,7 @@ export function IssuanceRequestsPanel({ currentPrincipal, onReviewOwn, scope }: 
               const ownRequest = requesterMatchesCurrentPrincipal(item.requester, currentPrincipal);
               const recoveryMode = recovery[`${item.tenant_id}:${item.id}`];
               const observed = item.status === "approved" && item.issuance_status;
-              const signingDetail = vaultSigningGuidance(item.issuance_failure_code);
+              const signingDetail = externalSigningGuidance(item.issuance_failure_code);
               const offerReplacement =
                 (recoveryMode === "replace" || (item.profile_inactive && !observed)) &&
                 !signingDetail &&
@@ -239,7 +239,7 @@ export function IssuanceRequestsPanel({ currentPrincipal, onReviewOwn, scope }: 
                         )}
                       </p>
                       {signingDetail ? <p className="text-sm font-medium">{signingDetail}</p> : null}
-                      {signingDetail &&
+                      {vaultSigningGuidance(item.issuance_failure_code) &&
                       item.issuer?.source === "external" &&
                       typeof item.vault_audit_reference === "string" &&
                       /^trstctl-v1-[0-9a-f]{64}$/.test(item.vault_audit_reference) ? (

@@ -230,10 +230,11 @@ type ExternalCAConfig struct {
 	ProvisionerKeyRef string `json:"provisioner_key_ref,omitempty"`
 
 	// Vault PKI.
-	VaultRecovery *VaultRecoveryConfig `json:"vault_recovery,omitempty"`
-	Mount         string               `json:"mount,omitempty"`
-	Role          string               `json:"role,omitempty"`
-	DefaultTTL    string               `json:"default_ttl,omitempty"`
+	NotBeforeDuration string               `json:"not_before_duration,omitempty"`
+	VaultRecovery     *VaultRecoveryConfig `json:"vault_recovery,omitempty"`
+	Mount             string               `json:"mount,omitempty"`
+	Role              string               `json:"role,omitempty"`
+	DefaultTTL        string               `json:"default_ttl,omitempty"`
 
 	// Venafi TPP / TLS Protect.
 	AccessTokenRef string `json:"access_token_ref,omitempty"`
@@ -335,7 +336,20 @@ func (c ExternalCAConfig) PollIntervalDuration() (time.Duration, error) {
 	return d, nil
 }
 
-// DefaultTTLDuration returns zero when Vault should use its own default.
+// VaultBackdate mirrors the signing role. Vault starts validity before the
+// current time but measures its TTL from the current time.
+func (c ExternalCAConfig) VaultBackdate() (time.Duration, error) {
+	if c.NotBeforeDuration == "" {
+		return 30 * time.Second, nil
+	}
+	d, err := time.ParseDuration(c.NotBeforeDuration)
+	if err != nil || d < 0 || d%time.Second != 0 {
+		return 0, errors.New("not_before_duration must be a nonnegative whole number of seconds, for example 30s")
+	}
+	return d, nil
+}
+
+// DefaultTTLDuration returns zero when the adapter should use its own default.
 func (c ExternalCAConfig) DefaultTTLDuration() (time.Duration, error) {
 	if strings.TrimSpace(c.DefaultTTL) == "" {
 		return 0, nil
@@ -582,6 +596,13 @@ func validateExternalCAProvider(where string, c ExternalCAConfig) []error {
 // validation is automated right up until the reuse window closes.
 func validateExternalCAFieldScope(where string, c ExternalCAConfig) []error {
 	var errs []error
+	if c.NotBeforeDuration != "" {
+		if c.Type != "vaultpki" {
+			errs = append(errs, fmt.Errorf("%s.not_before_duration requires vaultpki", where))
+		} else if _, err := c.VaultBackdate(); err != nil {
+			errs = append(errs, fmt.Errorf("%s.%w", where, err))
+		}
+	}
 	if v := c.VaultRecovery; v != nil {
 		if c.Type != "vaultpki" || c.Network.AllowInsecureHTTP || !v.ValidFor(c.Endpoint, c.Mount, c.Role) {
 			errs = append(errs, fmt.Errorf("%s.vault_recovery requires a Vault HTTPS origin, a PKI mount and role without path escapes, an absolute clean directory, a single audit device name and a signing accessor HMAC", where))

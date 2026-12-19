@@ -3684,7 +3684,7 @@ export const messages = {
   },
   "caSetup.restart": {
     defaultMessage:
-      "Run trstctl -check-config, restart the configured control plane, then refresh this page. Configuration validation does not contact the authority.",
+      "Check the same configuration file and registry ID as the service account. The offline check reads local files without contacting the authority. Restart the service and refresh this page.",
     description: "Existing-CA operator setup and public metadata boundary.",
   },
   "caSetup.verify": {
@@ -3708,13 +3708,12 @@ export const messages = {
     description: "Workspace-specific Vault PKI configuration and host verification.",
   },
   "vaultSetup.verify": {
-    defaultMessage:
-      "After restarting, select the exact Vault registry ID and request a test certificate. Check the issuer, DNS name and public key against the request. If Vault refuses the key type, review the role before retrying the original request.",
+    defaultMessage: "Before restarting, replace the example path and registry ID with your own and run this command on the server.",
     description: "Workspace-specific Vault PKI configuration and host verification.",
   },
   "caSetup.vaultExample": {
     defaultMessage:
-      "Vault example: replace the URL, signing mount, role, file paths and single-host CIDR with your inspected values. The token needs permission to sign for that role.",
+      "Replace the Vault URL, mount, role, file paths and network range. Match not_before_duration to the Vault role. Its default of 30s starts the certificate 30 seconds early. That time counts toward the profile limit.",
     description: "Existing-CA operator setup and public metadata boundary.",
   },
   "caSetup.reference": {
@@ -14636,7 +14635,7 @@ export const messages = {
     description: "Label for the issuance request separation-of-duties boundary.",
   },
   "request.preview.approvalValue": {
-    defaultMessage: "Required from a different principal with {permission}.",
+    defaultMessage: "The standard rule requires a different person with {permission}. Check the approval steps below for this workspace.",
     description: "Value explaining the exact permission and independent-principal requirement.",
   },
   "request.configure.heading": {
@@ -45003,6 +45002,16 @@ export const messages = {
   "request.vault.refused": {
     defaultMessage: "Vault rejected the request. Compare the key type, key size, names and lifetime with the signing role.",
     description: "Vault refused the submitted signing parameters.",
+  },
+  "request.signedProfileRefused": {
+    defaultMessage:
+      "The CA returned a certificate outside the approved profile. Do not deploy it or submit another request. Ask the CA operator to match the public key and serial, revoke the rejected certificate and verify revocation. Check the signing role, including the full validity period and backdating.",
+    description: "A signed result failed policy. The operator must reconcile it at the issuer.",
+  },
+  "vaultSetup.prove": {
+    defaultMessage:
+      "After restarting, select that exact Vault registry ID and request a test certificate. Check the issuer, dates, DNS name and public key against the request. The token needs permission to sign for that role.",
+    description: "Confirm live Vault signing after checking local files.",
   },
   "request.vault.denied": {
     defaultMessage: "Vault denied access. Ask the operator to check the token and its permission to sign with this role.",

@@ -201,6 +201,7 @@ func runJournalKey(args []string, getenv func(string) string, stderr io.Writer) 
 type rootFlags struct {
 	showVersion          bool
 	checkConfig          bool
+	expectExternalCA     string
 	healthCheck          bool
 	exportAGIDVerdictKey bool
 	readyCheck           bool
@@ -234,6 +235,13 @@ func parseRootFlags(args []string, stderr io.Writer) (rootFlags, bool, error) {
 			"setting it changes. Refuses to start rather than serving a control plane with no agent.")
 	fs.BoolVar(&flags.showVersion, "version", false, "print version information and exit")
 	fs.BoolVar(&flags.checkConfig, "check-config", false, "resolve and print the effective configuration, then exit. See trstctl prepare-source --help to add a secret source offline")
+	fs.Func("expect-external-ca", "with --check-config, require this exact external CA registry ID in the loaded configuration", func(id string) error {
+		if id == "" || strings.TrimSpace(id) != id || flags.expectExternalCA != "" {
+			return errors.New("provide one nonempty external CA registry ID without surrounding spaces")
+		}
+		flags.expectExternalCA = id
+		return nil
+	})
 	fs.BoolVar(&flags.healthCheck, "health-check", false, "probe the local control plane's /healthz and exit 0/1 (container health check)")
 	fs.BoolVar(&flags.readyCheck, "ready-check", false, "probe the local control plane's /readyz and exit 0/1 (Kubernetes readiness check)")
 	fs.StringVar(&flags.backupPath, "backup", "", "back up the event log using external NATS + PostgreSQL history coordination to FILE, then exit")
@@ -267,6 +275,9 @@ func parseRootFlags(args []string, stderr io.Writer) (rootFlags, bool, error) {
 		}
 		return flags, false, err
 	}
+	if flags.expectExternalCA != "" && (!flags.checkConfig || flags.showVersion) {
+		return flags, false, errors.New("--expect-external-ca requires --check-config and cannot be used with --version")
+	}
 	if fs.NArg() != 0 {
 		return flags, false, errors.New("unexpected command or argument; use --help for usage")
 	}
@@ -281,6 +292,9 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 		cfg.Backup.AllowUnencrypted = true
 	}
 	if flags.checkConfig {
+		if err := checkExternalCASetup(cfg.ExternalCAs, flags.expectExternalCA); err != nil {
+			return true, err
+		}
 		if err := server.CheckCMPClientFiles(cfg.Protocols); err != nil {
 			return true, err
 		}
@@ -293,6 +307,7 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 			}
 			_, _ = io.WriteString(stdout, "Dynamic sources passed offline configuration and file metadata checks. No provider contact or credential validation was performed. Test access after restart.\n")
 		}
+		_, _ = fmt.Fprintf(stdout, "external_cas: %d (offline configuration and file checks only. No provider contact or authorization test.)\n", len(cfg.ExternalCAs))
 		_, _ = io.WriteString(stdout, configSummary(cfg))
 		return true, nil
 	}

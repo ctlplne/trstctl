@@ -11,6 +11,18 @@ const (
 	VaultSigningUnknown = "external_ca_vault_result_unconfirmed"
 )
 
+// A signed leaf that failed policy must never count as evidence that Vault
+// refused to sign. Keep it separate from the Vault recovery allowlist.
+const SignedProfileRefused = "external_ca_profile_refused"
+
+func ExternalSigningClasses() []string { return append(VaultSigningClasses(), SignedProfileRefused) }
+func ExternalSigningClass(value string) string {
+	if value == SignedProfileRefused {
+		return value
+	}
+	return VaultSigningClass(value)
+}
+
 // VaultSigningClasses returns a fresh copy for the worker and read-side filters.
 func VaultSigningClasses() []string {
 	return []string{VaultSigningRefused, VaultSigningDenied, VaultSigningRoute, VaultSigningUnknown}

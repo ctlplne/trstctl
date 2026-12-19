@@ -616,9 +616,22 @@ keep your other configured authorities and settings. Replace these example value
   address. Keep `allow_private_endpoint: true` for a private Vault endpoint. Neither
   setting permits plaintext or disables TLS verification.
 
-Run `trstctl -check-config` with the same environment and mounted files used by the
-service. This checks configuration, not live connectivity. Restart the control
-plane, then confirm `trstctl-cli external-cas list` returns your exact ID and
+Match `not_before_duration` to the [Vault signing role](https://developer.hashicorp.com/vault/api-docs/secret/pki).
+The default is `30s`. Use `0s` if the role disables backdating. Use whole seconds.
+For a seven-day profile, trstctl asks for at most 604770 seconds when the
+role starts the certificate 30 seconds early. The entire signed interval must
+fit within 604800 seconds. A role change does not rewrite queued requests.
+
+Before restarting, use the service account, its mounted files and its actual
+configuration path. Replace `vault-prod` with the exact registry ID.
+
+```sh
+TRSTCTL_CONFIG_FILE=/etc/trstctl/config.json trstctl --check-config --expect-external-ca vault-prod
+```
+
+This offline check verifies the selected ID, local credential files and TLS
+configuration. It cannot prove the token has signing rights or read the role.
+Restart the control plane, then confirm `trstctl-cli external-cas list` returns your exact ID and
 `type: vaultpki`. With the evaluation Compose stack, recreate `trstctl` and
 `oidc-loopback` together so the sign-in companion joins the replacement network
 namespace; keep the existing data and TLS volumes.
@@ -643,6 +656,7 @@ the original key policy in force.
 | `external_ca_vault_request_refused` | Compare the CSR key type, size, DNS names and requested lifetime with the role. A refusal alone cannot identify which field caused it. |
 | `external_ca_vault_access_denied` | Check the referenced token's validity and its permission on the exact signing path. |
 | `external_ca_vault_route_missing` | Check the configured endpoint, mount and role with the Vault operator. |
+| `external_ca_profile_refused` | The CA returned a certificate that failed the approved profile. Do not deploy it or submit another request. Match the CSR public key and serial at the CA, revoke the rejected leaf there, verify revocation and correct the role or profile mismatch. Check the full signed dates including backdating. |
 | `external_ca_vault_result_unconfirmed` | Vault may have issued a certificate. Match the original request and public key against Vault's records before considering any new request. |
 
 Never treat a missing local certificate as proof that signing failed.

@@ -1249,7 +1249,7 @@ func (o *Outbox) claimOne(ctx context.Context, cutoff time.Time, seenTenants, se
 		           COALESCE(o.required_agent_role, ''),o.retry_attempt_limit,o.created_at,COALESCE(o.vault_recovery_sha256,'')`,
 		cutoff, now, o.maxInFlightPerDestination, o.maxInFlightPerTenant,
 		o.workerID, leaseUntil, mapKeys(seenTenants), mapKeys(seenTenantLanes), blockedCircuitKeys,
-		scope.IncludePrefixes, scope.ExcludePrefixes, scope.IncludeDestinations, scope.ExcludeDestinations, enrollmentdiag.VaultSigningClasses(), o.agentOnlyDestinations).
+		scope.IncludePrefixes, scope.ExcludePrefixes, scope.IncludeDestinations, scope.ExcludeDestinations, enrollmentdiag.ExternalSigningClasses(), o.agentOnlyDestinations).
 		Scan(&claim.id, &claim.msg.TenantID, &claim.msg.Destination, &claim.msg.Payload, &claim.msg.IdempotencyKey, &claim.attempts, &claim.msg.EffectLane, &claim.msg.RequiredAgentRole, &claim.retryAttemptLimit, &claim.msg.QueuedAt, &claim.msg.VaultRecoverySHA256)
 	if errors.Is(err, pgx.ErrNoRows) {
 		o.releaseUnclaimedHalfOpenProbes(reservedHalfOpen, circuitKey{}, now, circuitUnclaimedProbeBackoff)
@@ -1320,7 +1320,7 @@ func (o *Outbox) finalizeClaim(ctx context.Context, claim claimedOutboxEntry, de
 			    AND tenant_id = $2
 			    AND status = 'processing'
 			    AND worker_id = $3`,
-			[]any{claim.id, claim.msg.TenantID, o.workerID, persistedDeliveryError(deliverErr), next, status, deferred, enrollmentdiag.VaultSigningClasses()},
+			[]any{claim.id, claim.msg.TenantID, o.workerID, persistedDeliveryError(deliverErr), next, status, deferred, enrollmentdiag.ExternalSigningClasses()},
 			func(tag pgconn.CommandTag, err error, _ store.TxStatements) error {
 				if err != nil {
 					return fmt.Errorf("orchestrator: record failure: %w", err)
@@ -1575,7 +1575,7 @@ func safePersistableDeliveryClass(err error) (string, bool) {
 	var classified interface{ SafeDeliveryClass() string }
 	if errors.As(err, &classified) {
 		class := classified.SafeDeliveryClass()
-		if safe := enrollmentdiag.VaultSigningClass(class); safe != "" {
+		if safe := enrollmentdiag.ExternalSigningClass(class); safe != "" {
 			return safe, true
 		}
 		switch class {

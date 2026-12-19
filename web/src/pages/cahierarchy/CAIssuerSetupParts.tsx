@@ -44,6 +44,10 @@ function VaultExample({ tenant }: { tenant: string }) {
       {result === "copied" && <p role="status">{t("vaultSetup.copied")}</p>}
       {result === "failed" && <p role="alert">{t("vaultSetup.failed")}</p>}
       <p className="text-sm">{t("vaultSetup.verify")}</p>
+      <pre className="whitespace-pre-wrap break-all rounded-control bg-muted p-2 text-caption">
+        <code>{"TRSTCTL_CONFIG_FILE=/etc/trstctl/config.json trstctl --check-config --expect-external-ca vault-prod"}</code>
+      </pre>
+      <p className="text-sm">{t("vaultSetup.prove")}</p>
     </>
   );
 }

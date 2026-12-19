@@ -123,7 +123,7 @@ func TestClassifiedEffectIndeterminateRetainsOnlyClosedSafeClass(t *testing.T) {
 }
 
 func TestVaultOutboxClassesDoNotReleaseSigningClaim(t *testing.T) {
-	for _, code := range []string{"external_ca_vault_request_refused", "external_ca_vault_access_denied", "external_ca_vault_route_missing", "external_ca_vault_result_unconfirmed"} {
+	for _, code := range []string{"external_ca_profile_refused", "external_ca_vault_request_refused", "external_ca_vault_access_denied", "external_ca_vault_route_missing", "external_ca_vault_result_unconfirmed"} {
 		cause := classifiedOutboxTestError{class: code}
 		safe := classifiedEffectIndeterminate(cause)
 		if !errors.Is(safe, ErrEffectIndeterminate) || persistedDeliveryError(safe) != code || strings.Contains(safe.Error(), cause.Error()) {

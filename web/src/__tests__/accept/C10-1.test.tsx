@@ -139,6 +139,9 @@ describe("C10-1 issuer catalog and connection tests", () => {
     expect(within(dialog).queryByRole("button", { name: "Record public CA metadata only" })).not.toBeInTheDocument();
     expect(within(dialog).getByText(/control-plane operator configures/)).toBeInTheDocument();
     expect(within(dialog).getByText(/server JSON configuration selected at startup/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/TRSTCTL_CONFIG_FILE=.*trstctl --check-config --expect-external-ca vault-prod/, { selector: "code" })).toBeVisible();
+    expect(within(dialog).getByTestId("vault-operator-config")).toHaveTextContent('"not_before_duration": "30s"');
+    expect(within(dialog).getByText(/Match not_before_duration to the Vault role/)).toBeVisible();
     expect(within(dialog).getByText(/docs\/configuration.md/)).toBeInTheDocument();
     const example = within(dialog).getByRole("group", { name: "Vault configuration example" });
     const copy = within(dialog).getByRole("button", { name: "Copy Vault configuration" });

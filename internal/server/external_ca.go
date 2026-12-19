@@ -46,11 +46,12 @@ type ExternalCA struct {
 	TenantID string
 	// Endpoint is non-secret operator routing metadata used to bind refusal
 	// diagnostics to the exact D2 prove-fixed target.
-	Endpoint      string
-	CA            ca.CA
-	Factory       ExternalCAFactory
-	vaultRecovery *vaultRecovery
-	ARIFetch      ExternalARIFetch
+	Endpoint       string
+	CA             ca.CA
+	Factory        ExternalCAFactory
+	vaultRecovery  *vaultRecovery
+	issuerLifetime ca.Option
+	ARIFetch       ExternalARIFetch
 	// ARIIssuerKeyIDs are the normalized Subject Key Identifiers of this
 	// authority's issuing intermediates (A51): a discovered leaf whose
 	// Authority Key Identifier is one of them is polled for ARI here.
@@ -283,11 +284,15 @@ func (s *Server) buildExternalCAService(d Deps, idem *orchestrator.Idempotency) 
 			!relay.ValidCAConfig(cfg.ADCSRevocation.CAConfig)) {
 			return nil, fmt.Errorf("server: external CA %q revocation relay needs an adcs issuer, its tenant and its certsrv CA", id)
 		}
+		options := []ca.Option{ca.WithAuditLog(d.Log), ca.WithLifetimeWarning(d.Logger, d.LifecycleAlertBefore),
+			ca.WithOutboxIssueWorker(id, s.wakeOutbox), ca.WithExternalIssueReplaySafety(replaySafety)}
+		if cfg.issuerLifetime != nil {
+			options = append(options, cfg.issuerLifetime)
+		}
 		reg.byID[id] = externalCAEntry{
 			meta: meta, tenantID: strings.TrimSpace(cfg.TenantID), revocationCA: implementation, vaultRecovery: cfg.vaultRecovery,
 			ariFetch: cfg.ARIFetch, ariIssuerKeyIDs: issuerKeyIDs, adcsRevocation: cfg.ADCSRevocation, atlasV2: cfg.AtlasV2, entrustGatewayV1: cfg.EntrustGatewayV1,
-			svc: ca.NewIssuanceService(implementation, idem, s.outbox, d.Store, ca.WithAuditLog(d.Log), ca.WithLifetimeWarning(d.Logger, d.LifecycleAlertBefore),
-				ca.WithOutboxIssueWorker(id, s.wakeOutbox), ca.WithExternalIssueReplaySafety(replaySafety)),
+			svc: ca.NewIssuanceService(implementation, idem, s.outbox, d.Store, options...),
 		}
 		reg.items = append(reg.items, meta)
 	}

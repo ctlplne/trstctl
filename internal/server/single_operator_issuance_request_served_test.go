@@ -36,6 +36,19 @@ func TestServedSingleOperatorApprovesOwnIssuanceRequest(t *testing.T) {
 		}
 	}
 
+	owner := servedCreateID(t, h, solo, "solo-preview-owner", "/api/v1/owners", map[string]any{"kind": "workload", "name": "solo-preview-owner"})
+	checkGuidance := func(enabled bool) {
+		t.Helper()
+		status, preview := secretsReq(t, h, http.MethodPost, "/api/v1/issuance-requests/preview", solo, map[string]any{"subject": "first.solo.example.test", "owner_id": owner, "justification": "test preview"})
+		if status != http.StatusOK || strings.Contains(string(preview), "explicitly confirm sole approval") != enabled || strings.Contains(string(preview), "independent approver") == enabled {
+			t.Fatalf("incorrect preview in single-operator mode %v, HTTP %d", enabled, status)
+		}
+		status, list := secretsReq(t, h, http.MethodGet, "/api/v1/issuance-requests", solo, nil)
+		if status != http.StatusOK || strings.Contains(string(list), "explicitly confirm sole approval") != enabled || strings.Contains(string(list), "A different principal") == enabled {
+			t.Fatalf("incorrect list guidance in single-operator mode %v, HTTP %d", enabled, status)
+		}
+	}
+	checkGuidance(false)
 	first := openRequest(t, h, solo, "solo-issue-first", "first.solo.example.test")
 	if st, body := approve(solo, "solo-plain", first.ID, false); st != http.StatusForbidden || !strings.Contains(body, "cannot decide") {
 		t.Fatalf("own approval without the mark: %d %s", st, body)
@@ -44,6 +57,7 @@ func TestServedSingleOperatorApprovesOwnIssuanceRequest(t *testing.T) {
 		t.Fatalf("single-operator approval while the mode is off: %d %s", st, body)
 	}
 	setMode(true)
+	checkGuidance(true)
 	if st, body := approve(other, "outsider-mark", first.ID, true); st != http.StatusForbidden || !strings.Contains(body, "single_operator is for the requester") {
 		t.Fatalf("another subject using the mark: %d %s", st, body)
 	}

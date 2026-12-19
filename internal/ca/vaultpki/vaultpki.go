@@ -125,6 +125,15 @@ func New(cfg Config, opts ...Option) *catemplate.Plugin {
 	return catemplate.New(b)
 }
 
+// LifetimeOption freezes the adapter fallback alongside the signing role's
+// backdate so profiled outbox deliveries and audit recovery use the same TTL.
+func LifetimeOption(backdate, fallback time.Duration) ca.Option {
+	if fallback <= 0 {
+		fallback = defaultTTL
+	}
+	return ca.WithIssuerLifetime(backdate, fallback)
+}
+
 func normalizeConfig(cfg Config) Config {
 	cfg.Name = strings.TrimSpace(cfg.Name)
 	if cfg.Name == "" {

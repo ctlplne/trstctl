@@ -36,14 +36,14 @@ func signingAttemptCode(status, reason string, agent bool) string {
 		return issuanceFailureCode(reason, agent)
 	}
 	if !agent && (status == "pending" || status == "processing") {
-		return enrollmentdiag.VaultSigningClass(reason)
+		return enrollmentdiag.ExternalSigningClass(reason)
 	}
 	return ""
 }
 
 func issuanceFailureCode(reason string, agent bool) string {
 	if !agent {
-		if code := enrollmentdiag.VaultSigningClass(reason); code != "" {
+		if code := enrollmentdiag.ExternalSigningClass(reason); code != "" {
 			return code
 		}
 	}

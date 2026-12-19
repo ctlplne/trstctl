@@ -217,11 +217,9 @@ func (a *API) listIssuanceRequestIssuers(w http.ResponseWriter, r *http.Request)
 	a.writeJSON(w, http.StatusOK, out)
 }
 
-const issuanceRequestGuidance = "A request has a real lifecycle: requested, then approved, denied, " +
-	"expired, or canceled — and approved is not the end, because issuance can still fail. Denial " +
-	"and expiry are deliberately different: a denial is somebody's decision with a reason, an expiry " +
-	"is nobody's. A requester can withdraw their own request and can never decide it; self-approval " +
-	"would leave an approval record that looks legitimate while nobody independent ever looked."
+const issuanceRequestGuidance = "The requester can withdraw a pending request. A reviewer can deny it with a reason. Expiry means nobody decided before the deadline. Approval permits issuance, which can still fail."
+
+const soleOperatorIssuanceGuidance = "Single-operator mode is enabled. If you are the only operator and have certs:issue, you can explicitly confirm sole approval in Approvals. The audit records this exception. Otherwise a different approver must decide."
 
 // The response gives reviewers the parsed public identifiers and CSR digest.
 // It omits the full PEM so a list stays bounded and useful for decisions.
@@ -329,6 +327,10 @@ func (a *API) issuanceRequestPreview(ctx context.Context, tenantID string, body 
 		},
 		Warnings: []string{}, Blockers: []string{},
 		Guidance: "This preview performed no write and contacted no certificate authority. Submitting opens a request only; it does not approve or mint a certificate.",
+	}
+	if a.singleOperatorHint(ctx, tenantID) != "" {
+		preview.SubmissionEffects[1] = soleOperatorIssuanceGuidance
+		preview.Steps[1] = soleOperatorIssuanceGuidance
 	}
 	issuerRequest := body.Issuer
 	if issuerRequest.Source == "" && issuerRequest.ID == "" {
@@ -530,6 +532,11 @@ func (a *API) listIssuanceRequests(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := issuanceRequestList{Items: []issuanceRequestResponse{}, Guidance: issuanceRequestGuidance}
+	if a.singleOperatorHint(r.Context(), tenantID) != "" {
+		out.Guidance += " " + soleOperatorIssuanceGuidance
+	} else {
+		out.Guidance += " A different principal with certs:issue must decide the request."
+	}
 	for _, row := range rows {
 		if row.Status == issuancerequest.StateRequested {
 			out.Open++
