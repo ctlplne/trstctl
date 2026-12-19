@@ -1128,6 +1128,13 @@ request can still finish. If you no longer need the access, revoke it once activ
 and check that provider removal finishes. Leaving the form does not cancel the
 request. The history never displays a password.
 
+For a read-only check, open **Product help**, select **Use read-only tools**
+and find `rest_list_my_dynamic_secret_leases`. In a role with graph access,
+open **Ask a question** to reach these tools. Copy the lease ID into
+`rest_get_dynamic_secret_lease` to compare the local state with provider
+removal. See the [MCP guide](graph-query-ai.md#the-trstctl-mcp-server-f78)
+for paging and permission requirements.
+
 After a revocation, open the lease to compare **Lease closed at** with the
 provider confirmation time. Closing the lease stops renewal. A database can
 refuse new logins while a previously opened connection still works. Check

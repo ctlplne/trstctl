@@ -16,6 +16,8 @@ import { useTranslation } from "@/i18n/I18nProvider";
 import type { MCPFinding, MCPToolCall, MCPToolList, MCPToolResult } from "@/lib/api-types.gen";
 
 type Mode =
+  | "lease"
+  | "leasePreview"
   | "inbox"
   | "notice"
   | "noArgs"
@@ -37,6 +39,10 @@ type Mode =
   | "result"
   | "subject";
 const tools = new Map<string, { mode: Mode; help: MessageKey }>([
+  ["rest_list_dynamic_secret_providers", { mode: "noArgs", help: "assistant.records.sourcesHelp" }],
+  ["rest_list_my_dynamic_secret_leases", { mode: "owners", help: "assistant.records.myLeases" }],
+  ["rest_get_dynamic_secret_lease", { mode: "lease", help: "assistant.records.leaseHelp" }],
+  ["rest_preview_dynamic_secret_lease", { mode: "leasePreview", help: "assistant.records.planHelp" }],
   ["rest_preview_notification_routing", { mode: "routePreview", help: "assistant.records.effectiveRoute" }],
   ["rest_preview_notification_routing_policy", { mode: "routeDraft", help: "assistant.records.draftRoute" }],
   ["rest_list_notification_channels", { mode: "noArgs", help: "assistant.records.channels" }],
@@ -106,6 +112,22 @@ const kinds = {
   workload_identity: "workload",
 } as const;
 const labels = {
+  lease_id: "leaseID",
+  provider: "leaseSource",
+  provider_type: "sourceType",
+  role: "leaseRole",
+  allowed_roles: "leaseRoles",
+  lease_state: "leaseState",
+  revocation_status: "providerOutcome",
+  revocation_method: "providerMethod",
+  revocation_completed_at: "providerFinished",
+  requested_at: "leaseRequested",
+  minimum_ttl_seconds: "minimumSeconds",
+  maximum_ttl_seconds: "maximumSeconds",
+  effective_ttl_seconds: "ttlSeconds",
+  hard_expires_at: "latestExpiry",
+  native_expires_at: "sourceExpiry",
+  revocation: "sourceRevocation",
   backend_id: "reviewedServer",
   server_state: "observedState",
   target_id: "boundTarget",
@@ -308,6 +330,10 @@ function Evidence({ finding, answer }: { finding: MCPFinding; answer: string }) 
 function readArguments(mode: Mode, subject: string, filter: string, requestKey: string, cursor: string): MCPToolCall {
   const value = subject.trim();
   switch (mode) {
+    case "lease":
+      return { path_params: { lease_id: value } };
+    case "leasePreview":
+      return { body: { provider: value, role: filter.trim(), ttl_seconds: Number(requestKey) } };
     case "noArgs":
       return {};
     case "history":
@@ -417,10 +443,13 @@ function ToolRead({ tool, runnable, recheck }: { tool: string; runnable: boolean
   const valid = preview
     ? routeArgs !== null
     : (!required || !!subject.trim()) &&
+      (mode !== "leasePreview" || (!!filter.trim() && /^[1-9][0-9]{0,8}$/.test(requestKey))) &&
       (mode !== "notice" || /^[1-9][0-9]{0,18}$/.test(subject.trim())) &&
       (mode !== "result" || !!requestKey.trim()) &&
       (mode !== "fingerprint" || /^[a-fA-F0-9]{64}$/.test(subject.replace(/[:\s]/g, "")));
   const inputLabels = {
+    lease: "leaseID",
+    leasePreview: "leaseSource",
     route: "routeID",
     channel: "channelID",
     notice: "noticeID",
@@ -519,6 +548,41 @@ function ToolRead({ tool, runnable, recheck }: { tool: string; runnable: boolean
                 )}
               </Field>
             )
+          )}
+          {mode === "leasePreview" && (
+            <>
+              <Field label={t("assistant.records.leaseRole")}>
+                {(control) => (
+                  <Input
+                    {...control}
+                    required
+                    autoComplete="off"
+                    disabled={loading}
+                    value={filter}
+                    onChange={(event) => {
+                      setFilter(event.target.value);
+                      clear();
+                    }}
+                  />
+                )}
+              </Field>
+              <Field label={t("assistant.records.ttlSeconds")}>
+                {(control) => (
+                  <Input
+                    {...control}
+                    required
+                    autoComplete="off"
+                    inputMode="numeric"
+                    disabled={loading}
+                    value={requestKey}
+                    onChange={(event) => {
+                      setRequestKey(event.target.value);
+                      clear();
+                    }}
+                  />
+                )}
+              </Field>
+            </>
           )}
           {mode === "result" && (
             <Field label={t("assistant.records.requestKey")} description={t("assistant.records.requestHint")} className="min-w-0">

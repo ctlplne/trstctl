@@ -446,7 +446,7 @@ const routePermissionAny: Record<string, string[]> = {
   "/trust-operations": ["risk:read", "incidents:read", "owners:read", "notifications:read", "audit:read", "access:read"],
   "/agents": ["agents:read"],
   "/approvals": ["certs:issue", "secrets:write", "keys:approve", "access:approve", "profiles:read"],
-  "/assistant": ["graph:read"],
+  "/assistant": ["mcp:tools"],
   "/audit": ["audit:read"],
   "/ca-hierarchy": ["issuers:read"],
   "/certificates": ["certs:read"],

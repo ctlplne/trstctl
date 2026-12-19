@@ -61,6 +61,8 @@ type mcpInventoryView struct {
 	defaultLimit string
 	page         bool
 	byID         bool
+	pathKey      string
+	validateBody func(json.RawMessage) error
 	keys         []string
 	usage        string
 	project      func(json.RawMessage) (mcpserver.Finding, error)
@@ -70,6 +72,25 @@ type mcpInventoryView struct {
 }
 
 var mcpInventoryViews = map[string]mcpInventoryView{
+	"rest_list_dynamic_secret_providers": {
+		usage:  "List configured sources visible to this caller, role names and lifetime limits. No arguments. This does not test a connection.",
+		detail: mcpLeaseSources,
+	},
+	"rest_list_my_dynamic_secret_leases": {
+		page: true, keys: []string{"limit", "cursor"}, defaultLimit: "20",
+		usage:   "List your temporary access requests for visible sources. Continue with query.cursor and query.limit. Check revocation_status separately from lease_state.",
+		project: mcpLeaseHistory,
+	},
+	"rest_get_dynamic_secret_lease": {
+		pathKey: "lease_id",
+		usage:   "Use path_params.lease_id for one temporary access record. Compare the lease state, removal method and provider confirmation. No credential is returned.",
+		project: mcpLeaseDetail,
+	},
+	"rest_preview_dynamic_secret_lease": {
+		validateBody: mcpLeaseBody,
+		usage:        "Pass provider, role and ttl_seconds in body. Requires secrets:write. Checks the configured role and lifetime without contacting the source or granting access.",
+		preview:      mcpLeasePlan,
+	},
 	"rest_get_identity_application_view": {
 		byID:   true,
 		usage:  "Use path_params.id for the identity. Compare inventory, a single observation and reviewed servers separately. Missing sections may require additional permissions. Use the alert and approval tools for history.",
@@ -204,7 +225,11 @@ var mcpInventoryViews = map[string]mcpInventoryView{
 // An unknown or conflicting filter must never broaden the requested read.
 func (v mcpInventoryView) query(req mcpCallRequest) (map[string]string, error) {
 	bad := func(message string) (map[string]string, error) { return nil, errStatus(http.StatusBadRequest, message) }
-	if v.draft {
+	if v.validateBody != nil {
+		if err := v.validateBody(req.Body); err != nil {
+			return nil, err
+		}
+	} else if v.draft {
 		if body := bytes.TrimSpace(req.Body); len(body) == 0 || body[0] != '{' {
 			return bad("provide the routing policy draft in body")
 		}
@@ -214,8 +239,12 @@ func (v mcpInventoryView) query(req mcpCallRequest) (map[string]string, error) {
 	if req.IdentityID != "" || req.Reason != "" || req.CSRPem != "" || req.AuthorityID != "" || req.TTLSeconds != 0 || req.PreviousSerial != "" {
 		return bad("inventory reads accept only subject, path_params and query")
 	}
+	pathKey := v.pathKey
+	if v.byID {
+		pathKey = "id"
+	}
 	for k := range req.PathParams {
-		if !v.byID || k != "id" {
+		if pathKey == "" || k != pathKey {
 			return bad("unsupported inventory path parameter")
 		}
 	}
@@ -237,9 +266,16 @@ func (v mcpInventoryView) query(req mcpCallRequest) (map[string]string, error) {
 	}
 	subject := strings.TrimSpace(req.Subject)
 	switch {
-	case v.byID:
-		if id := strings.TrimSpace(req.PathParams["id"]); id != "" && subject != "" && id != subject {
-			return bad("subject and path_params.id must agree")
+	case pathKey != "":
+		id := strings.TrimSpace(req.PathParams[pathKey])
+		if id != "" && subject != "" && id != subject {
+			return bad("subject and path_params." + pathKey + " must agree")
+		}
+		if id == "" {
+			id = subject
+		}
+		if pathKey == "lease_id" && !validMCPLeaseID(id) {
+			return bad("provide a valid lease_id from your request history")
 		}
 	case slices.Contains(v.keys, "q"):
 		for _, k := range []string{"q", "filter"} {

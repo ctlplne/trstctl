@@ -44,6 +44,14 @@ export default defineConfig({
         codeSplitting: {
           groups: [
             {
+              // All six panels mount together when the user opens decoy
+              // credentials. Share one lazy download for this task.
+              name: "HoneyTokenWorkflow",
+              test: (id) => /\/src\/pages\/secrets\/(?:AWSHoneyToken|HoneyToken|Decoy(?:Database|File|Kubernetes|Secret))Workflow\.tsx$/.test(id),
+              includeDependenciesRecursively: false,
+              priority: 2,
+            },
+            {
               name: "transport",
               // Sign-in needs the transport. Audit selectors and file
               // downloads are only used after authentication.

@@ -18,6 +18,16 @@ describe("hasPermission", () => {
     expect(hasPermission({ permissions: [] }, "certs:issue")).toBe(false);
   });
 
+  it("allows tool discovery only with an ordinary grant and keeps each tool permission separate", () => {
+    for (const permissions of [undefined, [], ["approvals:review", "mcp:tools", "secrets:members.manage", "secrets:session.self"]]) {
+      expect(hasPermission({ permissions }, "mcp:tools")).toBe(false);
+    }
+    const reader = { permissions: ["secrets:read"] };
+    expect(hasPermission(reader, "mcp:tools")).toBe(true);
+    expect(hasPermission(reader, "graph:read")).toBe(false);
+    expect(hasPermission(reader, "secrets:write")).toBe(false);
+  });
+
   it("grants only what the user actually holds", () => {
     const user = { permissions: ["certs:read", "audit:read"] };
     expect(hasPermission(user, "certs:read")).toBe(true);

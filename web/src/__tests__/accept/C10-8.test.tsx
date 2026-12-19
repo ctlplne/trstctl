@@ -120,6 +120,30 @@ describe("C10-8 command palette search and actions", () => {
     expect(screen.queryByRole("button", { name: /How machines request credentials/ })).not.toBeInTheDocument();
   });
 
+  it("searches only the inventory a temporary access reader is allowed to read", async () => {
+    const user = userEvent.setup();
+    apiMock.secretPage.mockResolvedValue({ items: [{ name: "payments-db", version: 2 }] });
+    renderPalette(vi.fn(), { ...fullyPermittedOperator, roles: [], permissions: ["secrets:read"] });
+    await user.type(screen.getByRole("searchbox"), "payments");
+    expect(await screen.findByRole("button", { name: /payments-db.*Secret metadata/i })).toBeInTheDocument();
+    expect(apiMock.certificatePage).not.toHaveBeenCalled();
+    expect(apiMock.issuers).not.toHaveBeenCalled();
+    expect(apiMock.identities).not.toHaveBeenCalled();
+    expect(apiMock.agents).not.toHaveBeenCalled();
+  });
+
+  it("keeps real outages visible alongside allowed results for a restricted reader", async () => {
+    const user = userEvent.setup();
+    apiMock.issuers.mockRejectedValue(new Error("issuers offline"));
+    renderPalette(vi.fn(), { ...fullyPermittedOperator, roles: [], permissions: ["issuers:read", "identities:read"] });
+    await user.type(screen.getByRole("searchbox"), "payments");
+    expect(await screen.findByText("Some inventory sources are temporarily unavailable.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /payments-worker.*Identity/i })).toBeInTheDocument();
+    expect(apiMock.certificatePage).not.toHaveBeenCalled();
+    expect(apiMock.secretPage).not.toHaveBeenCalled();
+    expect(apiMock.agents).not.toHaveBeenCalled();
+  });
+
   it("debounces served record search and invokes a served quick action", async () => {
     const user = userEvent.setup();
     renderPalette();

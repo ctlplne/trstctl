@@ -1,0 +1,1 @@
+function s(s,e){const n=s?.permissions;return!!n&&("mcp:tools"===e?n.some(s=>!!s&&!["mcp:tools","approvals:review","secrets:members.manage","secrets:session.self"].includes(s)):n.includes("*")||n.includes(e))}function e(e,n){return!n||0===n.length||n.some(n=>s(e,n))}export{s as n,e as t};

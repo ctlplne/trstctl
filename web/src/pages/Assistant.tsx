@@ -3,6 +3,8 @@ import { Bot, Search, ShieldAlert, Wrench } from "lucide-react";
 import { api, ApiError, type AIAnswer, type AIStatus, type EnterpriseSupportStatus } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { useAuth } from "@/auth/AuthProvider";
+import { hasPermission } from "@/lib/access";
 import { AssistantTools } from "./AssistantTools";
 import { PageHeader } from "@/components/PageHeader";
 import { UnavailableState } from "@/components/StatePrimitives";
@@ -366,6 +368,9 @@ function MCPBoundary({ readOnly }: { readOnly?: boolean }) {
 
 export function Assistant() {
   const { t } = useTranslation();
+  const { user } = useAuth();
+  const graph = hasPermission(user, "graph:read");
+  const supportAllowed = hasPermission(user, "access:read");
   const queryExecution = useCapabilityExecution("F75", "aiQuery");
   const rcaExecution = useCapabilityExecution("F77", "aiRCA");
   const mcpListExecution = useCapabilityExecution("F78", "listMCPTools");
@@ -402,11 +407,12 @@ export function Assistant() {
   const productHelpReady = runtime.data?.enabled === true && availabilityReason == null && queryExecution.runnable;
 
   useEffect(() => {
+    if (!graph) return;
     let cancelled = false;
     runtimeRequestActive.current = true;
-    supportRequestActive.current = true;
+    supportRequestActive.current = supportAllowed;
     setRuntime({ data: null, loading: true, loaded: true, errorCause: null });
-    setSupport({ data: null, loading: true, loaded: true, errorCause: null });
+    if (supportAllowed) setSupport({ data: null, loading: true, loaded: true, errorCause: null });
     void api
       .aiStatus()
       .then(
@@ -420,23 +426,24 @@ export function Assistant() {
       .finally(() => {
         runtimeRequestActive.current = false;
       });
-    void api
-      .enterpriseSupportStatus()
-      .then(
-        (data) => {
-          if (!cancelled) setSupport({ data, loading: false, loaded: true, errorCause: null });
-        },
-        (errorCause) => {
-          if (!cancelled) setSupport({ data: null, loading: false, loaded: true, errorCause });
-        },
-      )
-      .finally(() => {
-        supportRequestActive.current = false;
-      });
+    if (supportAllowed)
+      void api
+        .enterpriseSupportStatus()
+        .then(
+          (data) => {
+            if (!cancelled) setSupport({ data, loading: false, loaded: true, errorCause: null });
+          },
+          (errorCause) => {
+            if (!cancelled) setSupport({ data: null, loading: false, loaded: true, errorCause });
+          },
+        )
+        .finally(() => {
+          supportRequestActive.current = false;
+        });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [graph, supportAllowed]);
 
   useEffect(() => {
     if (workspaceOpen) workspaceHeadingRef.current?.focus();
@@ -461,7 +468,7 @@ export function Assistant() {
   }
 
   async function loadSupport(force = false) {
-    if (supportRequestActive.current || (!force && support.loaded && support.errorCause == null)) return;
+    if (!supportAllowed || supportRequestActive.current || (!force && support.loaded && support.errorCause == null)) return;
     supportRequestActive.current = true;
     setSupport((current) => ({ ...current, loading: true, loaded: true, errorCause: null }));
     try {
@@ -542,6 +549,57 @@ export function Assistant() {
     }
   }
 
+  const toolsCard = (
+    <Card>
+      <CardHeader>
+        <CardTitle>{t("assistant.design.useReadOnlyTools")}</CardTitle>
+      </CardHeader>
+      <CardContent>
+        <MCPBoundary readOnly={tools.data?.read_only} />
+        {tools.loading && (
+          <p role="status" className="text-body text-muted-foreground">
+            {translateNow("source.loading.tools.efc190cd4c")}
+          </p>
+        )}
+        {tools.errorCause != null && (
+          <UnavailableState title={t("assistant.toolsUnavailableTitle")}>
+            <p>{apiProblemMessage(tools.errorCause, t("assistant.design.toolsLoadFailure"))}</p>
+            <Button className="mt-3" type="button" variant="secondary" onClick={() => void loadTools(true)}>
+              {t("assistant.design.retryTools")}
+            </Button>
+          </UnavailableState>
+        )}
+        {tools.data && mcpToolCount === 0 && (
+          <p className="text-body text-muted-foreground">{translateNow("source.no.mcp.tools.are.available.for.this.tenant.66ea7cda3e")}</p>
+        )}
+        {tools.data && !mcpToolsAreReadOnly && mcpToolCount > 0 && (
+          <UnavailableState title={t("assistant.mcp.writeToolsNeedControls")}>{t("assistant.mcp.writeToolsSubjectFormDisabled")}</UnavailableState>
+        )}
+        {tools.data && mcpToolsAreReadOnly && mcpToolCount > 0 && (
+          <AssistantTools
+            catalog={tools.data}
+            runnable={mcpCallExecution.runnable && !runtime.loading}
+            recheck={() => (graph ? loadRuntime(true) : loadTools(true))}
+          />
+        )}
+      </CardContent>
+    </Card>
+  );
+  // Graph access controls natural-language queries. A scoped reader can
+  // still inspect the tool catalog and call an individually authorized read.
+  if (!graph && hasPermission(user, "mcp:tools"))
+    return (
+      <section aria-labelledby="assistant-heading">
+        <PageHeader title={t("assistant.design.title")} titleId="assistant-heading" description={t("assistant.records.scopedTools")} />
+        {tools.loaded ? (
+          toolsCard
+        ) : (
+          <Button type="button" disabled={!mcpListExecution.runnable} onClick={() => void loadTools()}>
+            {t("assistant.design.useReadOnlyTools")}
+          </Button>
+        )}
+      </section>
+    );
   return (
     <section aria-labelledby="assistant-heading">
       <PageHeader
@@ -729,38 +787,7 @@ export function Assistant() {
             </Card>
           )}
 
-          {tab === "mcp" && (
-            <Card>
-              <CardHeader>
-                <CardTitle>{t("assistant.design.useReadOnlyTools")}</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <MCPBoundary readOnly={tools.data?.read_only} />
-                {tools.loading && (
-                  <p role="status" className="text-body text-muted-foreground">
-                    {translateNow("source.loading.tools.efc190cd4c")}
-                  </p>
-                )}
-                {tools.errorCause != null && (
-                  <UnavailableState title={t("assistant.toolsUnavailableTitle")}>
-                    <p>{apiProblemMessage(tools.errorCause, t("assistant.design.toolsLoadFailure"))}</p>
-                    <Button className="mt-3" type="button" variant="secondary" onClick={() => void loadTools(true)}>
-                      {t("assistant.design.retryTools")}
-                    </Button>
-                  </UnavailableState>
-                )}
-                {tools.data && mcpToolCount === 0 && (
-                  <p className="text-body text-muted-foreground">{translateNow("source.no.mcp.tools.are.available.for.this.tenant.66ea7cda3e")}</p>
-                )}
-                {tools.data && !mcpToolsAreReadOnly && mcpToolCount > 0 && (
-                  <UnavailableState title={t("assistant.mcp.writeToolsNeedControls")}>{t("assistant.mcp.writeToolsSubjectFormDisabled")}</UnavailableState>
-                )}
-                {tools.data && mcpToolsAreReadOnly && mcpToolCount > 0 && (
-                  <AssistantTools catalog={tools.data} runnable={mcpCallExecution.runnable && !runtime.loading} recheck={() => loadRuntime(true)} />
-                )}
-              </CardContent>
-            </Card>
-          )}
+          {tab === "mcp" && toolsCard}
 
           <div className="mt-6">
             <AssistantRuntimeDisclosure

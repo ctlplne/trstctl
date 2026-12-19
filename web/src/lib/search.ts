@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { api, type Agent, type Api, type Certificate, type Identity, type Issuer, type SecretMeta } from "@/lib/api";
+import { hasPermission } from "@/lib/access";
+import { api, type Me, type Agent, type Api, type Certificate, type Identity, type Issuer, type SecretMeta } from "@/lib/api";
 
 export type SearchClient = Pick<Api, "certificatePage" | "identities"> & Partial<Pick<Api, "agents" | "issuers" | "secretPage">>;
 export type GlobalSearchKind = "agent" | "certificate" | "identity" | "issuer" | "secret";
@@ -91,7 +92,15 @@ function agentResult(agent: Agent): GlobalSearchResult {
   };
 }
 
-export async function searchInventory(query: string, client: SearchClient = api): Promise<GlobalSearchResponse> {
+function canSearch(user: Me | null | undefined, source: SearchSource): boolean {
+  return hasPermission(user, source === "certificates" ? "certs:read" : `${source}:read`);
+}
+
+export async function searchInventory(
+  query: string,
+  client: SearchClient = api,
+  allowed: (source: SearchSource) => boolean = () => true,
+): Promise<GlobalSearchResponse> {
   const trimmed = query.trim();
   if (!trimmed) return emptyResponse;
 
@@ -156,15 +165,16 @@ export async function searchInventory(query: string, client: SearchClient = api)
       : []),
   ];
 
-  const settled = await Promise.allSettled(tasks.map((task) => task.load().then((results) => ({ source: task.source, results }))));
+  const permitted = tasks.filter((task) => allowed(task.source));
+  const settled = await Promise.allSettled(permitted.map((task) => task.load()));
   const results: GlobalSearchResult[] = [];
   const unavailableSources: SearchSource[] = [];
 
   settled.forEach((entry, index) => {
     if (entry.status === "fulfilled") {
-      results.push(...entry.value.results);
+      results.push(...entry.value);
     } else {
-      unavailableSources.push(tasks[index].source);
+      unavailableSources.push(permitted[index].source);
     }
   });
 
@@ -174,9 +184,9 @@ export async function searchInventory(query: string, client: SearchClient = api)
   };
 }
 
-export function useGlobalSearch(query: string, options: { client?: SearchClient; enabled?: boolean } = {}): GlobalSearchState {
-  const { client = api, enabled = true } = options;
-  const [state, setState] = useState<GlobalSearchState>({ ...emptyResponse, loading: false });
+export function useGlobalSearch(query: string, options: { user: Me | null | undefined; client?: SearchClient; enabled?: boolean }): GlobalSearchState {
+  const { user, client = api, enabled = true } = options;
+  const [state, setState] = useState<GlobalSearchState & { user?: Me | null }>({ ...emptyResponse, loading: false });
 
   useEffect(() => {
     if (!enabled || !query.trim()) {
@@ -185,18 +195,20 @@ export function useGlobalSearch(query: string, options: { client?: SearchClient;
     }
 
     let active = true;
-    setState((current) => ({ ...current, loading: true }));
-    searchInventory(query, client)
+    const allowed = (source: SearchSource) => canSearch(user, source);
+    setState({ ...emptyResponse, user, loading: true });
+    searchInventory(query, client, allowed)
       .then((response) => {
-        if (active) setState({ ...response, loading: false });
+        if (active) setState({ ...response, user, loading: false });
       })
       .catch(() => {
-        if (active) setState({ results: [], unavailableSources: ["certificates", "identities", "secrets", "agents"], loading: false });
+        const sources: SearchSource[] = ["certificates", "issuers", "identities", "secrets", "agents"];
+        if (active) setState({ results: [], unavailableSources: sources.filter(allowed), user, loading: false });
       });
     return () => {
       active = false;
     };
-  }, [client, enabled, query]);
+  }, [client, enabled, query, user]);
 
-  return state;
+  return enabled && state.user === user ? state : { ...emptyResponse, loading: false };
 }

@@ -146,7 +146,7 @@ export function CommandPalette({ open, onClose, returnFocusRef, user }: CommandP
   const [query, setQuery] = useState("");
   const debouncedQuery = useDebouncedValue(query, 250);
   const debouncedTrimmed = debouncedQuery.trim();
-  const search = useGlobalSearch(debouncedQuery, { enabled: open && debouncedTrimmed.length > 0 });
+  const search = useGlobalSearch(debouncedQuery, { user, enabled: open && debouncedTrimmed.length > 0 });
   const commands = useMemo(() => routeCommands(t, user), [t, user]);
   const actions = useMemo<ActionCommand[]>(
     () => [

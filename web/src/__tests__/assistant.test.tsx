@@ -612,6 +612,112 @@ describe("assistant console workflow", () => {
     expect(await screen.findByText(id)).toBeInTheDocument();
   });
 
+  it("opens scoped lease history without requesting access to graph or support data", async () => {
+    apiMock.me.mockResolvedValue({ permissions: ["secrets:read", "capabilities:read"], subject: "reader", tenant_id: "t1" });
+    const list = "rest_list_my_dynamic_secret_leases";
+    const detail = "rest_get_dynamic_secret_lease";
+    const id = "lease-4b102d8f-208e-459f-9124-ae5aeb8cc1a3";
+    apiMock.mcpTools.mockResolvedValue({ read_only: true, tools: [list, detail] });
+    const finding = {
+      kind: "dynamic_secret_lease",
+      finding_id: "dynamic_secret_lease:" + id,
+      summary: "Removal pending",
+      attributes: {
+        lease_id: id,
+        lease_state: "revoked",
+        provider: "orders-db",
+        role: "reporting",
+        revocation_status: "pending",
+        credential: "never-display",
+        requested_by: "never-display",
+      },
+    };
+    apiMock.callMCPTool
+      .mockResolvedValueOnce({ tool: list, text: "1 record", findings: [finding], next_cursor: "remaining", truncated: true, sufficient: false })
+      .mockResolvedValueOnce({ tool: list, text: "Last page", findings: [], sufficient: true })
+      .mockResolvedValueOnce({
+        tool: detail,
+        text: "Completed",
+        findings: [
+          {
+            ...finding,
+            summary: "Completed",
+            attributes: { ...finding.attributes, revocation_status: "completed", revocation_completed_at: "2026-12-19T02:23:00Z" },
+          },
+        ],
+      });
+    const user = userEvent.setup();
+    renderAssistant();
+    await user.click(await screen.findByRole("button", { name: "Use read-only tools" }));
+    expect(screen.queryByRole("button", { name: "Ask a question" })).toBeNull();
+    expect(apiMock.aiStatus).not.toHaveBeenCalled();
+    expect(apiMock.enterpriseSupportStatus).not.toHaveBeenCalled();
+    expect(screen.queryByText("Product help readiness is unknown")).toBeNull();
+    await user.click(await screen.findByRole("button", { name: "Invoke" }));
+    expect(await screen.findByText(id)).toBeInTheDocument();
+    expect(screen.getByText("pending")).toBeInTheDocument();
+    expect(screen.getByText("revoked")).toBeInTheDocument();
+    expect(screen.queryByText("never-display")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith(list, { query: { limit: "20", cursor: "remaining" } });
+    await user.selectOptions(screen.getByLabelText("Tool"), detail);
+    await user.type(screen.getByLabelText("Lease ID"), id);
+    await user.click(screen.getByRole("button", { name: "Invoke" }));
+    expect(await screen.findByText("2026-12-19T02:23:00Z")).toBeInTheDocument();
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith(detail, { path_params: { lease_id: id } });
+    expect(screen.queryByText("never-display")).toBeNull();
+    expect(apiMock.aiQuery).not.toHaveBeenCalled();
+  });
+
+  it("reviews a configured lease without issuing it or returning a credential", async () => {
+    const plan = "rest_preview_dynamic_secret_lease";
+    const catalog = "rest_list_dynamic_secret_providers";
+    apiMock.mcpTools.mockResolvedValue({ read_only: true, tools: [catalog, plan] });
+    apiMock.callMCPTool
+      .mockResolvedValueOnce({
+        tool: catalog,
+        text: "1 source",
+        findings: [
+          {
+            kind: "dynamic_secret_provider",
+            finding_id: "source:1",
+            summary: "Configured",
+            attributes: { provider: "reporting-db", allowed_roles: "reader", maximum_ttl_seconds: "600", configuration_revision: "never-display" },
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        tool: plan,
+        text: "Checked",
+        findings: [
+          {
+            kind: "dynamic_secret_preview",
+            finding_id: "preview:1",
+            summary: "Checked",
+            attributes: { provider: "reporting-db", role: "reader", effective_ttl_seconds: "180", request_fingerprint: "never-display" },
+          },
+        ],
+      });
+    const user = userEvent.setup();
+    renderAssistant();
+    await openProductHelp(user);
+    await user.click(screen.getByRole("button", { name: "Use read-only tools" }));
+    await user.click(await screen.findByRole("button", { name: "Invoke" }));
+    expect(await screen.findByText("reporting-db")).toBeInTheDocument();
+    expect(screen.getByText("reader")).toBeInTheDocument();
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith(catalog, {});
+    expect(screen.queryByText("never-display")).toBeNull();
+    await user.selectOptions(screen.getByLabelText("Tool"), plan);
+    await user.type(screen.getByLabelText("Source ID"), "reporting-db");
+    await user.type(screen.getByLabelText("Role"), "reader");
+    expect(screen.getByRole("button", { name: "Invoke" })).toBeDisabled();
+    await user.type(screen.getByLabelText("Lifetime in seconds"), "180");
+    await user.click(screen.getByRole("button", { name: "Invoke" }));
+    expect(await screen.findByText("180")).toBeInTheDocument();
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith(plan, { body: { provider: "reporting-db", role: "reader", ttl_seconds: 180 } });
+    expect(screen.queryByText("never-display")).toBeNull();
+  });
+
   it("keeps the failed-delivery filter across pages and preserves the notification ID as text", async () => {
     const list = "rest_list_notifications";
     const detail = "rest_get_notification";

@@ -273,6 +273,33 @@ With `ai.enable_api` enabled, use `GET /api/v1/mcp/tools` to see the current
 account's tools and `POST /api/v1/mcp/tools/{tool}` to call one. The CLI exposes
 the same list over MCP. By default the tools only read data.
 
+To check temporary access without seeing a password, open **Product help**
+and choose **Use read-only tools**. If you have access to graph queries,
+open **Ask a question** first. A reader without graph access can go directly
+to the tools available to their account. The same operations are available
+over MCP when the service is enabled.
+
+- `rest_list_dynamic_secret_providers` shows configured sources visible to
+  your account, allowed roles and lifetime limits. Verify connectivity
+  separately. A source ID or role that looks like private data may be redacted.
+- `rest_list_my_dynamic_secret_leases` returns your requests for currently
+  visible sources. Pass `next_cursor` as `query.cursor` with the same
+  `query.limit` to see older requests. The default is 20. This history
+  belongs to the calling identity. A different automation account has
+  its own history.
+- `rest_get_dynamic_secret_lease` takes `path_params.lease_id`. Compare
+  `lease_state` with `revocation_status`. A revoked lease with pending
+  removal can still work at the source. Check the provider confirmation
+  time, method and native expiry, then verify access at the actual service.
+- `rest_preview_dynamic_secret_lease` requires `secrets:write`. Supply
+  `{"body":{"provider":"orders-db","role":"reader","ttl_seconds":180}}`
+  with your own source, role and lifetime. This checks the configuration
+  without contacting the source or creating a login.
+
+The other three tools require `secrets:read`. Environment restrictions still
+apply. Use [Automatic secret sources](secrets.md#dynamic-secrets-f65-and-pki-as-a-secrets-engine-f67)
+to revoke a login or retry removal.
+
 An account with only `owners:read` can use `rest_list_owners` with
 `query.limit` and `query.cursor`. Pass the returned `next_cursor` to read the
 next page. The directory rejects name filters. To look up the owner of a
