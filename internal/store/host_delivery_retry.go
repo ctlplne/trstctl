@@ -27,7 +27,7 @@ var ErrHostRetryChanged = errors.New("the failed attempt is no longer eligible f
 // receipt can start review. Never choose a certificate by owner or DNS name.
 // The original host renewal payload is immutable: its digest protects the
 // agent's encrypted pending key. Changing even one field breaks that binding.
-const hostRetryReviewSQL = `
+const hostRetryEvidenceSQL = `
  SELECT r.identity_id::text, t.id::text, t.revision_id, r.fingerprint, r.attempts,
         o.id, o.status, c.issuance_idempotency_key, signed.statement
  FROM connector_delivery_receipts r
@@ -59,7 +59,6 @@ const hostRetryReviewSQL = `
           AND o.claim_attempts=r.attempts AND o.claimed_by_agent_id=o.required_agent_id)
      OR (o.status='pending' AND o.claim_completed_at IS NULL AND o.delivered_at IS NULL
           AND o.claim_attempts>=r.attempts))
-   AND i.status IN ('issued','renewal_failed')
    AND i.attributes->>'deployment_target_id'=t.id::text
    AND NOT COALESCE(i.attributes->'renewal_paused' ? t.id::text, false)
    AND COALESCE(i.attributes->>'remediation_rotate_run_id','')=''
@@ -67,9 +66,6 @@ const hostRetryReviewSQL = `
    AND j.intent->>'target_revision'=t.revision_id AND j.intent->>'connector'=t.type
    AND j.intent->'target_config'=t.config AND j.intent->>'target'=r.target
    AND j.intent->>'verify_address'<>'' AND j.intent->>'verify_server_name'<>''
-   AND j.intent->>'issuing_authority_source'=COALESCE(i.attributes->>'issuing_authority_source','platform')
-   AND j.intent->>'issuing_authority_id'=COALESCE(i.attributes->>'issuing_authority_id','trstctl-issuing-ca')
-   AND NOT (j.intent ?| ARRAY['pqc_run_id','migration_run_id','reprotect_job_id'])
    AND NOT EXISTS (SELECT 1 FROM identity_terminal_commands stop
                    WHERE stop.tenant_id=r.tenant_id AND stop.identity_id=i.id)
    AND NOT EXISTS (SELECT 1 FROM connector_delivery_receipts newer
@@ -83,6 +79,44 @@ const hostRetryReviewSQL = `
                      THEN convert_from(other.payload,'UTF8')::jsonb->>'target_id' END=t.id::text)
 `
 
+// Manual retry belongs only to an ordinary renewal with the identity's current issuer.
+const hostRetryReviewSQL = hostRetryEvidenceSQL + `
+   AND i.status IN ('issued','renewal_failed')
+   AND j.intent->>'issuing_authority_source'=COALESCE(i.attributes->>'issuing_authority_source','platform')
+   AND j.intent->>'issuing_authority_id'=COALESCE(i.attributes->>'issuing_authority_id','trstctl-issuing-ca')
+   AND NOT (j.intent ?| ARRAY['pqc_run_id','migration_run_id','reprotect_job_id'])`
+
+// A planned CA switch deliberately uses a different issuer. Only a resumed
+// wave can authorize that retry. Compare the exact frozen renewal payload,
+// including names, issuance policy and live readback route. No manual retry
+// endpoint may select this path. The job row is locked by the claim.
+const switchRetryClaimSQL = hostRetryEvidenceSQL + `
+   AND i.status='deployed' AND o.status='pending'
+   AND o.claimed_by_agent_id=o.required_agent_id
+   AND j.intent->>'required_agent_id'=o.required_agent_id::text
+   AND j.intent->>'predecessor_certificate_id'=c.replaces_id::text
+   AND EXISTS (
+     SELECT 1 FROM migration_runs mr
+     CROSS JOIN LATERAL jsonb_array_elements(mr.aggregate->'waves') wave
+     CROSS JOIN LATERAL jsonb_array_elements(wave->'members') member
+     WHERE mr.tenant_id=r.tenant_id AND mr.id::text=j.intent->>'migration_run_id'
+       AND mr.aggregate->>'id'=mr.id::text AND mr.status='running' AND mr.aggregate->>'status'=mr.status
+       AND mr.aggregate->'revoke_predecessors'='true'::jsonb AND NOT (mr.aggregate ? 'incident')
+       AND wave->>'id'=j.intent->>'migration_wave_id' AND wave->'started'='true'::jsonb
+       AND wave->>'phase'='verifying_live' AND member->>'identity_id'=i.id::text
+       AND member->>'trust_verdict'='verified' AND NOT (member ? 'successor_verdict')
+       AND (member->>'attempt')::int>0
+       AND COALESCE(member->'binding'->>'execution_model','host')='host'
+       AND member->'binding'->>'successor_fingerprint'=c.fingerprint
+       AND o.idempotency_key='migration:'||mr.id::text||':'||(wave->>'id')||':'||i.id::text||':issue_successor'
+       AND j.intent - ARRAY['identity_id','migration_run_id','migration_wave_id'] = (
+          SELECT jsonb_object_agg(key,value) FROM jsonb_each(member->'binding')
+          WHERE key = ANY (ARRAY['issuing_authority_id','issuing_authority_source','issuance',
+              'connector','target','target_id','target_revision','target_config','required_agent_id',
+              'verify_address','verify_server_name','subject_common_name','subject_dns_names',
+              'subject_ip_addresses','subject_email_addresses','subject_uris','predecessor_certificate_id']))
+     FOR SHARE OF mr)`
+
 type hostRetryReview struct {
 	HostDeliveryRetry
 	jobID  int64
@@ -90,9 +124,12 @@ type hostRetryReview struct {
 }
 
 func hostRetryReviewTx(ctx context.Context, tx pgx.Tx, tenantID, receiptID string, lock bool) (hostRetryReview, error) {
+	return readHostRetryEvidenceTx(ctx, tx, tenantID, receiptID, hostRetryReviewSQL, lock)
+}
+
+func readHostRetryEvidenceTx(ctx context.Context, tx pgx.Tx, tenantID, receiptID, query string, lock bool) (hostRetryReview, error) {
 	var review hostRetryReview
 	var key, statement string
-	query := hostRetryReviewSQL
 	if lock {
 		query += " FOR UPDATE OF o FOR SHARE OF r,v,i,t,a,c,signed"
 	}
@@ -186,7 +223,11 @@ func admitHostDeliveryRetryTx(ctx context.Context, tx pgx.Tx, job AgentJob) (boo
 		return false, err
 	}
 	if receiptID != "" {
-		review, err := hostRetryReviewTx(ctx, tx, job.TenantID, receiptID, false)
+		query := hostRetryReviewSQL
+		if strings.HasPrefix(job.IdempotencyKey, "migration:") {
+			query = switchRetryClaimSQL
+		}
+		review, err := readHostRetryEvidenceTx(ctx, tx, job.TenantID, receiptID, query, false)
 		if err == nil {
 			return review.jobID == job.ID && review.status == "pending", nil
 		}

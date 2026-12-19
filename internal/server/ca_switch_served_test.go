@@ -34,6 +34,13 @@ import (
 // then is the old certificate revoked (superseded) through the CA that issued
 // it. Starting the same switch again changes nothing.
 func TestServedPlannedCASwitchP3(t *testing.T) {
+	exercisePlannedCASwitch(t, false)
+}
+func TestServedPlannedCASwitchRejectsChangedTarget(t *testing.T) {
+	exercisePlannedCASwitch(t, true)
+}
+func exercisePlannedCASwitch(t *testing.T, changeTarget bool) {
+	t.Helper()
 	ctx := context.Background()
 	h := newRoleHarnessWithDeps(t, []string{mtls.AgentRoleHost},
 		[]string{agentrelay.KindTrustDistribute, agentrelay.KindEndpointRenew, agentrelay.KindConnectorRollback},
@@ -264,7 +271,38 @@ func TestServedPlannedCASwitchP3(t *testing.T) {
 		t.Fatalf("resume: HTTP %d %s", status, body)
 	}
 	assertMigrationOutboxCountAUD40(t, h, started.ID, "issue_successor", 1)
+	receipt, ok, err := h.store.LatestIdentityDeploymentReceipt(ctx, h.tenant, identityID)
+	if err != nil || !ok || receipt.OutboxID == nil || receipt.Reason != "agent_delivered_verification_failed" || receipt.Fingerprint != row.Run.Waves[0].Members[0].Binding.SuccessorFingerprint {
+		t.Fatalf("failed migration has no matching signed delivery, found=%v reason=%q err=%v", ok, receipt.Reason, err)
+	}
+	review, pending, err := h.store.HostDeliveryRetryReview(ctx, h.tenant, receipt.ID)
+	if err != nil || pending || review != nil {
+		t.Fatalf("migration was available to ordinary host retry, pending=%v err=%v", pending, err)
+	}
+	if changeTarget {
+		target.Name = "host/p3-changed"
+		if _, err = h.srv.orch.UpsertDeploymentTarget(ctx, h.tenant, target); err != nil {
+			t.Fatal(err)
+		}
+		jobs, err := channel.ClaimJobs(ctx, []string{agentJobKindEndpointRenew}, 1, 60)
+		if err != nil || len(jobs) != 0 {
+			t.Fatalf("claimed a stale switch, jobs=%d err=%v", len(jobs), err)
+		}
+		assertMigrationOutboxCountAUD40(t, h, started.ID, "revoke_predecessor", 0)
+		if ledger, found, err := h.store.LookupIssuedCert(ctx, h.tenant, IssuingCAID(), old.Serial); err != nil || !found || ledger.Revoked() {
+			t.Fatal("predecessor unavailable after refused retry")
+		}
+		return
+	}
 	runAgentPassAUD40(t, channel, profile, state, transport.JobOutcomeVerified)
+	retried, ok, err := h.store.LatestIdentityDeploymentReceipt(ctx, h.tenant, identityID)
+	if err != nil || !ok || retried.Status != "verified" || retried.IdempotencyKey != receipt.IdempotencyKey+":verified" || retried.BoundTargetID != target.ID || retried.Fingerprint != receipt.Fingerprint || retried.Attempts != receipt.Attempts+1 {
+		t.Fatalf("retry must reuse the deployed successor, found=%v attempt=%d err=%v", ok, retried.Attempts, err)
+	}
+	delivery, err := h.store.GetConnectorDeliveryReceiptForOutbox(ctx, h.tenant, *receipt.OutboxID)
+	if err != nil || delivery.ID != receipt.ID || delivery.OutboxID == nil || *delivery.OutboxID != *receipt.OutboxID || delivery.Attempts != retried.Attempts || delivery.Fingerprint != retried.Fingerprint || delivery.BoundTargetID != target.ID || delivery.Reason != "agent_delivered_and_verified" {
+		t.Fatalf("retry lost the original job or signed delivery, err=%v", err)
+	}
 
 	// The endpoint serves the new chain (the signed live receipt); the old
 	// certificate is superseded but not yet revoked.

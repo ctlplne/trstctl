@@ -1197,7 +1197,7 @@ not this file.
 | `internal/crypto/mtls/server_test.go:215` | local test listener owned and torn down by the test (CWE-400) |
 | `internal/crypto/mtls/server_test.go:289` | local test listener owned and torn down by the test (CWE-400) |
 | `internal/server/ca_switch_from_vendor_served_test.go:111` | loopback fixture closed below (CWE-400) |
-| `internal/server/ca_switch_served_test.go:78` | loopback fixture closed by its stop func (CWE-400) |
+| `internal/server/ca_switch_served_test.go:85` | loopback fixture closed by its stop func (CWE-400) |
 | `internal/server/ca_switch_to_vendor_served_test.go:89` | loopback fixture closed by its stop func (CWE-400) |
 | `internal/server/closed_loop_served_test.go:73` | loopback fixture closed below (CWE-400) |
 | `internal/server/dod_parent_substrate_bridge_runtime_test.go:183` | local test listener owned and torn down by the test (CWE-400) |
