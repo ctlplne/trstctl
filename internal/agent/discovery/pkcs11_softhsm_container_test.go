@@ -179,7 +179,7 @@ func agentSoftHSMDockerOutput(t *testing.T, timeout time.Duration, args ...strin
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput() // #nosec G204 -- fixed Docker test-harness operations bounded by a context deadline (CWE-78)
 	if ctx.Err() == context.DeadlineExceeded {
-		t.Fatalf("docker %s exceeded %s; the daemon may be unresponsive", strings.Join(args, " "), timeout)
+		t.Fatal(tokentest.DockerTimeout(args, timeout, out))
 	}
 	return out, err
 }
