@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import * as auth from "@/auth/AuthProvider";
 import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -12,6 +12,7 @@ const { apiMock } = vi.hoisted(() => ({
   apiMock: {
     certificatePage: vi.fn(),
     getCertificate: vi.fn(),
+    getCertificateByFingerprint: vi.fn(),
     recoverCertificateDER: vi.fn(),
     certificateKeyAttestation: vi.fn(),
     certificateHealth: vi.fn(),
@@ -40,6 +41,28 @@ vi.mock("@/lib/api", async (orig) => {
   const actual = await orig<typeof import("@/lib/api")>();
   return { ...actual, api: apiMock };
 });
+
+function signInWithDirectory(options: { retryRenewal?: boolean } = {}) {
+  const state = renderHook(auth.useAuth).result.current;
+  const permissions = [
+    "certs:read",
+    "owners:read",
+    "owners:write",
+    "identities:read",
+    "notifications:read",
+    "connectors:read",
+    "lifecycle:read",
+    "graph:read",
+    "incidents:read",
+    "certs:issue",
+  ];
+  if (options.retryRenewal) permissions.push("identities:write");
+  const session = vi.spyOn(auth, "useAuth").mockReturnValue({
+    ...state,
+    user: { tenant_id: "tenant-1", subject: "inventory-operator", permissions },
+  });
+  onTestFinished(() => session.mockRestore());
+}
 
 function renderPage(timeZone = "UTC") {
   return render(
@@ -493,6 +516,7 @@ describe("Certificate Lifecycle cockpit", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    signInWithDirectory();
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.setSystemTime(new Date("2026-08-24T12:00:00Z"));
     localStorage.clear();
@@ -774,7 +798,68 @@ describe("Certificate Lifecycle cockpit", () => {
     }
   });
 
+  it.each([true, false])("checks the owner actually saved with directory access %s", async (canRead) => {
+    const state = renderHook(auth.useAuth).result.current;
+    const permissions = ["certs:read", "certs:write"];
+    if (canRead) permissions.push("owners:read", "owners:write", "notifications:read", "access:read");
+    const session = vi.spyOn(auth, "useAuth").mockReturnValue({
+      ...state,
+      user: { tenant_id: "tenant-1", subject: "importer", permissions },
+    });
+    const saved = { id: "original-owner", tenant_id: "tenant-1", kind: "user", name: "Saved contact", email: "saved@example.test" };
+    apiMock.owners.mockResolvedValue([saved, { ...saved, id: "requested-owner", name: "Requested contact" }]);
+    apiMock.owner.mockImplementation(async (id: string) => ({
+      ...saved,
+      id,
+      expiry_readiness: { status: "checked", primary_eligible: true, backup_eligible: false },
+      expiry_response_access: { primary: id === saved.id ? "granted" : "missing" },
+    }));
+    apiMock.ingestCertificate.mockResolvedValue({
+      id: "retained-leaf",
+      tenant_id: "tenant-1",
+      subject: "CN=retained.test",
+      fingerprint: "fp-retained",
+      owner_id: saved.id,
+    });
+    try {
+      renderPage();
+      await screen.findByRole("table", { name: "Certificate action queue" });
+      fireEvent.click(screen.getByRole("button", { name: "Add certificate" }));
+      const form = within(screen.getByRole("form", { name: "Add certificate" }));
+      fireEvent.change(form.getByLabelText("Certificate PEM"), { target: { value: "fixture" } });
+      fireEvent.click(form.getByRole("button", { name: "Next: assign ownership" }));
+      await act(async () => {
+        fireEvent.change(form.getByRole("combobox", { name: "Owner ID" }), { target: { value: "requested-owner" } });
+      });
+      await act(async () => {
+        fireEvent.click(form.getByRole("button", { name: "Next: review" }));
+      });
+      await act(async () => {
+        fireEvent.click(form.getByRole("button", { name: "Ingest certificate" }));
+      });
+      const receipt = screen.getByText(/Ingested CN=retained.test/).closest("section")!;
+      expect(receipt).toHaveTextContent("original-owner");
+      expect(receipt).toHaveTextContent(/different owner/i);
+      expect(receipt).not.toHaveTextContent("Requested contact");
+      expect(receipt).not.toHaveTextContent("Primary lacks alert response permissions.");
+      if (canRead) {
+        expect(receipt).toHaveTextContent("Saved contact");
+        expect(receipt).toHaveTextContent("Primary has alert response permissions.");
+        expect(within(receipt).getByRole("link", { name: "Review certificate ownership" })).toHaveAttribute("href", "/owners?certificate=retained-leaf");
+        expect(within(receipt).getByRole("link", { name: /Review alert contacts/ })).toHaveAttribute("href", "/owners?owner=original-owner");
+      } else {
+        expect(apiMock.owners).not.toHaveBeenCalled();
+        expect(apiMock.owner).not.toHaveBeenCalled();
+        expect(receipt).not.toHaveTextContent("Saved contact");
+        expect(within(receipt).queryByRole("link")).not.toBeInTheDocument();
+      }
+    } finally {
+      session.mockRestore();
+    }
+  });
+
   it("links an owner missing a contact to their record without hiding a failed renewal", async () => {
+    signInWithDirectory({ retryRenewal: true });
     const [owner] = await apiMock.owners();
     apiMock.owners.mockResolvedValue([{ ...owner, kind: "user", name: "Casey Example", email: "", escalation_chain: [] }]);
     renderPage();
@@ -934,6 +1019,7 @@ describe("Certificate Lifecycle cockpit", () => {
   });
 
   it("puts the whole urgent answer, evidence, and next actions in the default first view", async () => {
+    signInWithDirectory({ retryRenewal: true });
     const view = renderPage();
 
     const cockpit = await screen.findByRole("region", { name: "Certificate Lifecycle cockpit" });
@@ -1528,6 +1614,71 @@ describe("Certificate Lifecycle cockpit", () => {
     expect(within(cockpit).getByText(/12 certificates need action/i)).toBeInTheDocument();
     expect(within(cockpit).getByText("12", { selector: "[data-metric='owner-gaps']" })).toBeInTheDocument();
     expect(within(within(cockpit).getByRole("table", { name: "Certificate action queue" })).getAllByRole("row")).toHaveLength(11);
+  });
+
+  it("keeps a certificate-only operator on allowed evidence without reporting false zeroes", async () => {
+    const state = renderHook(auth.useAuth).result.current;
+    const session = vi.spyOn(auth, "useAuth").mockReturnValue({
+      ...state,
+      user: { tenant_id: "tenant-1", subject: "cert-reader", permissions: ["certs:read", "certs:write"] },
+    });
+    try {
+      renderPage();
+      const area = within(await screen.findByRole("region", { name: "Certificate Lifecycle cockpit" }));
+      await area.findByRole("table", { name: "Certificate action queue" });
+      for (const call of [
+        apiMock.owners,
+        apiMock.identities,
+        apiMock.rotationRuns,
+        apiMock.connectorDeliveries,
+        apiMock.notifications,
+        apiMock.notificationChannels,
+        apiMock.notificationRoutingPolicies,
+      ]) {
+        expect(call).not.toHaveBeenCalled();
+      }
+      expect(area.getByText(/Renewal failures were not checked/)).toBeVisible();
+      expect(area.getByText(/Deployment failures were not checked/)).toBeVisible();
+      expect(area.queryByText(/0 renewals failed|0 deployments|0 urgent alerts/i)).not.toBeInTheDocument();
+      for (const link of area.getAllByRole("link")) expect(link.getAttribute("href")).toMatch(/^\/certificates(\?|$)/);
+      const row = area.getByRole("row", { name: /checkout\.prod\.example/i });
+      expect(within(row).getByRole("link", { name: "Review certificate" })).toHaveAttribute("href", "/certificates?fingerprint=fp-expired");
+      apiMock.getCertificateByFingerprint.mockResolvedValue({
+        id: "cert-expired",
+        tenant_id: "tenant-1",
+        subject: "CN=checkout.prod.example",
+        fingerprint: "fp-expired",
+        status: "active",
+      });
+      fireEvent.click(within(row).getByRole("link", { name: "Review certificate" }));
+      const drawer = await screen.findByRole("dialog", { name: /Certificate details/i });
+      await within(drawer).findByRole("link", { name: "Review revocation" });
+      expect(apiMock.getCertificateByFingerprint).toHaveBeenCalledWith("fp-expired");
+      for (const link of within(drawer).getAllByRole("link")) expect(link.getAttribute("href")).toMatch(/^\/certificates(\?|$)/);
+    } finally {
+      session.mockRestore();
+    }
+  });
+
+  it("preserves verified renewal failures if delivery evidence is unavailable", async () => {
+    apiMock.connectorDeliveries.mockRejectedValue(new Error("unavailable"));
+    renderPage();
+    const area = within(await screen.findByRole("region", { name: "Certificate Lifecycle cockpit" }));
+    await area.findByText("1 renewal failed");
+    expect(apiMock.connectorDeliveries).toHaveBeenCalled();
+    expect(area.getByText(/Deployment failures were not checked/)).toBeVisible();
+    expect(area.queryByText(/0 deployments/)).not.toBeInTheDocument();
+    expect(area.getByText(/The outcome chart needs/)).toBeVisible();
+  });
+
+  it("shows measured zeroes when every contributing read returned an empty list", async () => {
+    apiMock.connectorDeliveries.mockResolvedValue({ items: [] });
+    apiMock.rotationRuns.mockResolvedValue({ items: [] });
+    renderPage();
+    const area = within(await screen.findByRole("region", { name: "Certificate Lifecycle cockpit" }));
+    await area.findByText("0 renewals failed");
+    expect(area.getByText(/^0 deployments/)).toBeVisible();
+    expect(area.queryByText(/The outcome chart needs/)).not.toBeInTheDocument();
   });
 
   it("labels owner coverage as not checked when its tenant evidence API is unavailable", async () => {

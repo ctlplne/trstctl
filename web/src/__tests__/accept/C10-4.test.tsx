@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import * as auth from "@/auth/AuthProvider";
+import { render, renderHook, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { ToastProvider } from "@/components/ToastProvider";
@@ -115,6 +116,12 @@ describe("C10-4 certificate inventory filters", () => {
   });
 
   it("filters by issuer, profile, team, and environment while rendering the Team column", async () => {
+    const state = renderHook(auth.useAuth).result.current;
+    const session = vi.spyOn(auth, "useAuth").mockReturnValue({
+      ...state,
+      user: { tenant_id: "t1", subject: "inventory-reader", permissions: ["certs:read", "owners:read"] },
+    });
+    onTestFinished(() => session.mockRestore());
     const user = userEvent.setup();
     renderCerts();
 

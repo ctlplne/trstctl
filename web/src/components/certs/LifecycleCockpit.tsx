@@ -1,4 +1,6 @@
 import { useAuth } from "@/auth/AuthProvider";
+import { hasAnyPermission, hasPermission } from "@/lib/access";
+import { permissionAnyForPath } from "@/lib/navigation";
 import { inactiveExpiryReminder } from "@/lib/notificationAttention";
 import { useLifecycleAccess } from "@/lib/useLifecycleAccess";
 import { connectorReceiptStatus } from "@/lib/statusVocab";
@@ -251,6 +253,8 @@ function outcomeData(
  * job as proof that renewal and deployment actually succeeded. */
 export function LifecycleCockpit(props: LifecycleCockpitProps) {
   const { transitionReason } = useLifecycleAccess();
+  const { user } = useAuth();
+  const canVisit = (path: string) => hasAnyPermission(user, permissionAnyForPath(path));
   const { t, locale, timeZone, formatDateTime } = useTranslation();
   const { certificates, onExpiryBoundary } = props;
   const [now, setNow] = useState(Date.now);
@@ -283,6 +287,7 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
   const deliveries = props.deliveries ?? [];
   const ownerByID = new Map(owners.map((owner) => [owner.id, owner]));
   const evidenceObserved = props.identities !== null && props.rotationRuns !== null;
+  const deliveriesObserved = props.identities !== null && props.deliveries !== null;
   const liveCertificates = props.certificates.filter(isLiveCertificate);
   const certificateFingerprints = new Set(props.certificates.map((certificate) => certificate.fingerprint));
   const certificateIdentityIDs = new Set(
@@ -320,7 +325,7 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
       const deploymentIssueState = deliveryIssue(delivery, now);
       const deploymentFailure = deploymentIssueState !== null;
       const urgentExpiry = expiresWithinDays(certificate.not_after, now, 30);
-      if (!urgentExpiry && !renewalFailure && !deploymentFailure && hasOwner && reachable) return null;
+      if (!urgentExpiry && !renewalFailure && !deploymentFailure && hasOwner && (!ownerObserved || reachable)) return null;
 
       const deadline = certificateDeadline(certificate.not_after, now, t);
 
@@ -347,7 +352,7 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
       let actionLabel = t("certificateCockpit.action.review");
       let actionTo = `/certificates?certificate=${encodeURIComponent(certificate.id)}`;
       if (!hasOwner) {
-        actionLabel = t("owners.design.assign");
+        actionLabel = t(hasPermission(user, "owners:write") ? "owners.design.assign" : "certificates.ingest.reviewOwner");
         actionTo = `/owners?status=orphaned&certificate=${encodeURIComponent(certificate.id)}`;
       } else if (renewalFailure && identity) {
         actionLabel = t(transitionReason ? "certificates.lifecycle.reviewIdentity" : "certificateCockpit.action.retryRenewal");
@@ -372,6 +377,11 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
       } else {
         actionLabel = t(certificate.source?.startsWith("attested:") ? "certificates.lifecycle.replaceAttested" : "certificateCockpit.action.replace");
         actionTo = certificateReplacementPath(certificate);
+      }
+
+      if (!canVisit(actionTo)) {
+        actionLabel = t("certificateCockpit.action.review");
+        actionTo = `/certificates?fingerprint=${encodeURIComponent(certificate.fingerprint)}`;
       }
 
       return {
@@ -484,7 +494,9 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
               ? t("certificateCockpit.snapshot.refreshing")
               : t("certificateCockpit.snapshot.observed", { time: formatDateTime(props.health.generated_at) })}
         </p>
-        <ul className="grid gap-px overflow-hidden rounded-card border border-border bg-border sm:grid-cols-3 xl:grid-cols-7">
+        <ul
+          className={`grid gap-px overflow-hidden rounded-card border border-border bg-border sm:grid-cols-3 ${canVisit("/ca-hierarchy") ? "xl:grid-cols-7" : "xl:grid-cols-6"}`}
+        >
           <MetricLink
             to="/certificates?expiry=7d"
             label={t("source.expired.424a2551d3")}
@@ -525,25 +537,35 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
             value={props.healthUnavailable ? t("source.not.checked.d3tri00006") : props.health.summary.active}
             metric="active"
           />
-          <MetricLink to="/ca-hierarchy" label={t("moduleKpi.certificates.authorities")} value={t("moduleKpi.view")} metric="authorities" />
+          {canVisit("/ca-hierarchy") && (
+            <MetricLink to="/ca-hierarchy" label={t("moduleKpi.certificates.authorities")} value={t("moduleKpi.view")} metric="authorities" />
+          )}
         </ul>
       </section>
 
       <div className="grid gap-3 sm:grid-cols-2">
         <EvidenceLine urgent={renewalFailures > 0} icon={<AlertTriangle className="h-4 w-4" aria-hidden="true" />}>
-          {t(renewalFailures === 1 ? "certificateCockpit.renewalFailure.one" : "certificateCockpit.renewalFailure.many", { count: String(renewalFailures) })}
+          {evidenceObserved
+            ? t(renewalFailures === 1 ? "certificateCockpit.renewalFailure.one" : "certificateCockpit.renewalFailure.many", { count: String(renewalFailures) })
+            : renewalFailures > 0
+              ? t("certificateCockpit.partialRenewal", { count: String(renewalFailures) })
+              : t("certificateCockpit.renewalUnchecked")}
         </EvidenceLine>
         <EvidenceLine urgent={deploymentFailures > 0} icon={<AlertTriangle className="h-4 w-4" aria-hidden="true" />}>
-          {t(
-            onlyExplicitDeploymentFailures
-              ? deploymentFailures === 1
-                ? "certificateCockpit.deploymentFailure.one"
-                : "certificateCockpit.deploymentFailure.many"
-              : deploymentFailures === 1
-                ? "certificateCockpit.deploymentAttention.one"
-                : "certificateCockpit.deploymentAttention.many",
-            { count: String(deploymentFailures) },
-          )}
+          {deliveriesObserved
+            ? t(
+                onlyExplicitDeploymentFailures
+                  ? deploymentFailures === 1
+                    ? "certificateCockpit.deploymentFailure.one"
+                    : "certificateCockpit.deploymentFailure.many"
+                  : deploymentFailures === 1
+                    ? "certificateCockpit.deploymentAttention.one"
+                    : "certificateCockpit.deploymentAttention.many",
+                { count: String(deploymentFailures) },
+              )
+            : deploymentFailures > 0
+              ? t("certificateCockpit.partialDeployment", { count: String(deploymentFailures) })
+              : t("certificateCockpit.deliveryUnchecked")}
         </EvidenceLine>
       </div>
 
@@ -560,19 +582,26 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
           </DataTable>
         </ChartPanel>
         <ChartPanel title={t("certificateCockpit.outcomes.title")} help={t("certificateCockpit.outcomes.help")}>
-          <StackedTimeBarChart ariaLabel={t("certificateCockpit.outcomes.aria")} data={outcomes} />
-          <DataTable
-            label={t("certificateCockpit.outcomes.tableAria")}
-            headings={[t("certificateCockpit.table.week"), t("audit.design.result.succeeded"), t("audit.design.result.failed")]}
-          >
-            {outcomes.map((row) => (
-              <tr key={row.label}>
-                <th scope="row">{row.label}</th>
-                <td>{row.segments[0]?.value ?? 0}</td>
-                <td>{row.segments[1]?.value ?? 0}</td>
-              </tr>
-            ))}
-          </DataTable>
+          {evidenceObserved && deliveriesObserved ? (
+            <>
+              {" "}
+              <StackedTimeBarChart ariaLabel={t("certificateCockpit.outcomes.aria")} data={outcomes} />
+              <DataTable
+                label={t("certificateCockpit.outcomes.tableAria")}
+                headings={[t("certificateCockpit.table.week"), t("audit.design.result.succeeded"), t("audit.design.result.failed")]}
+              >
+                {outcomes.map((row) => (
+                  <tr key={row.label}>
+                    <th scope="row">{row.label}</th>
+                    <td>{row.segments[0]?.value ?? 0}</td>
+                    <td>{row.segments[1]?.value ?? 0}</td>
+                  </tr>
+                ))}
+              </DataTable>
+            </>
+          ) : (
+            <p className="text-sm text-muted-foreground">{t("certificateCockpit.outcomesUnchecked")}</p>
+          )}
         </ChartPanel>
       </div>
 
@@ -667,16 +696,20 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
                   ? t("certificateCockpit.alert.ready", { channels: String(readyChannels), policies: String(policyCount) })
                   : t("certificateCockpit.alert.unsafe", { channels: String(readyChannels), policies: String(policyCount) })}
             </p>
-            <p className={deadUrgent > 0 ? "mt-1 text-sm text-risk-critical" : "mt-1 text-sm text-muted-foreground"}>
-              {t(deadUrgent === 1 ? "certificateCockpit.alert.deadOne" : "certificateCockpit.alert.deadMany", { count: String(deadUrgent) })}
-            </p>
+            {props.notifications !== null && (
+              <p className={deadUrgent > 0 ? "mt-1 text-sm text-risk-critical" : "mt-1 text-sm text-muted-foreground"}>
+                {t(deadUrgent === 1 ? "certificateCockpit.alert.deadOne" : "certificateCockpit.alert.deadMany", { count: String(deadUrgent) })}
+              </p>
+            )}
             <p className="mt-1 text-caption text-muted-foreground">{t("certificateCockpit.alert.humanProof")}</p>
-            <Link
-              to={deadUrgent > 0 ? "/notifications?status=dead" : "/notifications"}
-              className="mt-2 inline-block text-sm font-semibold text-brand-accent hover:underline"
-            >
-              {t(deadUrgent > 0 ? "certificateCockpit.alert.repair" : "certificateCockpit.alert.review")}
-            </Link>
+            {canVisit("/notifications") && (
+              <Link
+                to={deadUrgent > 0 ? "/notifications?status=dead" : "/notifications"}
+                className="mt-2 inline-block text-sm font-semibold text-brand-accent hover:underline"
+              >
+                {t(deadUrgent > 0 ? "certificateCockpit.alert.repair" : "certificateCockpit.alert.review")}
+              </Link>
+            )}
           </div>
         </div>
       </section>
@@ -685,17 +718,28 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
 }
 
 function MetricLink({ label, metric, to, urgent = false, value }: { label: string; metric: string; to: string; urgent?: boolean; value: number | string }) {
+  const { user } = useAuth();
+  const content = (
+    <>
+      {" "}
+      <span className="block text-caption text-muted-foreground">{label}</span>
+      <span
+        data-metric={metric}
+        className={urgent ? "mt-2 block text-2xl font-semibold tabular-nums text-risk-critical" : "mt-2 block text-2xl font-semibold tabular-nums"}
+      >
+        {value}
+      </span>
+    </>
+  );
   return (
     <li className="bg-background">
-      <Link to={to} className="block min-h-24 p-3 hover:bg-muted/40">
-        <span className="block text-caption text-muted-foreground">{label}</span>
-        <span
-          data-metric={metric}
-          className={urgent ? "mt-2 block text-2xl font-semibold tabular-nums text-risk-critical" : "mt-2 block text-2xl font-semibold tabular-nums"}
-        >
-          {value}
-        </span>
-      </Link>
+      {hasAnyPermission(user, permissionAnyForPath(to)) ? (
+        <Link to={to} className="block min-h-24 p-3 hover:bg-muted/40">
+          {content}
+        </Link>
+      ) : (
+        <div className="min-h-24 p-3">{content}</div>
+      )}
     </li>
   );
 }

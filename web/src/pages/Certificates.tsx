@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useId, useMemo, useState } from "react";
 import { useLifecycleAccess } from "@/lib/useLifecycleAccess";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link as RouterLink, useSearchParams, type LinkProps } from "react-router-dom";
+import { permissionAnyForPath } from "@/lib/navigation";
 import { Activity, AlertTriangle, FilePlus2, PlugZap, Send, ShieldCheck } from "lucide-react";
 import {
   ApiError,
@@ -37,7 +38,7 @@ import { PublicCertificateDownload } from "./certificates/PublicCertificateDownl
 import { BulkActionBar } from "@/components/bulk";
 import { useToast } from "@/components/ToastProvider";
 import { CertificateImport } from "@/pages/certificates/CertificateImport";
-import { hasPermission } from "@/lib/access";
+import { hasAnyPermission, hasPermission } from "@/lib/access";
 import { CertificateActivityEvidence } from "@/pages/certificates/CertificateActivityEvidence";
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorState, LoadingState, PermissionDeniedState } from "@/components/StatePrimitives";
@@ -537,6 +538,14 @@ const keyOriginDerivationLabels: Record<string, MessageKey> = {
   external_ca_order: "certificateCockpit.derivation.externalCAOrder",
 };
 
+// Apply the same route permissions as the navigation to links in the
+// inventory, including the detail drawer and optional lifecycle column.
+function CertificateLink({ to, ...props }: Omit<LinkProps, "to"> & { to: string }) {
+  const { user } = useAuth();
+  if (!hasAnyPermission(user, permissionAnyForPath(to.split("#")[0]!))) return null;
+  return <RouterLink {...props} to={to} />;
+}
+
 export function Certificates() {
   // The app supplies a shared cache. Isolated component workbenches use the
   // same provider, never a second implementation of the live read behavior.
@@ -601,7 +610,7 @@ function CertificateWorkspace() {
   const [deploymentLocation, setDeploymentLocation] = useState("");
   const [ingestLoading, setIngestLoading] = useState(false);
   const [ingestError, setIngestError] = useState<Notice | null>(null);
-  const [ingestSuccess, setIngestSuccess] = useState<string | null>(null);
+  const [ingestSuccess, setIngestSuccess] = useState<(Pick<Certificate, "id" | "subject" | "fingerprint" | "owner_id"> & { changed: boolean }) | null>(null);
   const [rotationRuns, setRotationRuns] = useState<RotationRun[]>([]);
   const [deliveries, setDeliveries] = useState<ConnectorDelivery[]>([]);
   const [rotationRunsObserved, setRotationRunsObserved] = useState(false);
@@ -655,7 +664,12 @@ function CertificateWorkspace() {
   const [ctResult, setCTResult] = useState<CTSubmission | null>(null);
   const [ctDialogOpen, setCTDialogOpen] = useState(false);
   const [assignmentIDs, setAssignmentIDs] = useState<string[]>([]);
-  const canAssignOwner = hasPermission(user, "owners:write") && hasPermission(user, "owners:read");
+  const canReadOwners = hasPermission(user, "owners:read");
+  const canReadIdentities = hasPermission(user, "identities:read");
+  const canReadRuns = hasPermission(user, "lifecycle:read");
+  const canReadDeliveries = hasPermission(user, "connectors:read");
+  const canReadAlerts = hasPermission(user, "notifications:read");
+  const canAssignOwner = canReadOwners && hasPermission(user, "owners:write");
   const grantScope = (user?.permissions ?? []).join("|");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   useEffect(() => {
@@ -674,13 +688,13 @@ function CertificateWorkspace() {
     let cancelled = false;
     Promise.all([
       settleOptional(() => api.rogueCertificates()),
-      settleOptional(() => api.rotationRuns({ limit: 100 })),
-      settleOptional(() => api.connectorDeliveries({ limit: 50 })),
-      settleOptional(() => api.owners()),
-      settleOptional(() => api.identities()),
-      settleOptional(() => api.notifications({ limit: 100 })),
-      settleOptional(() => api.notificationChannels()),
-      settleOptional(() => api.notificationRoutingPolicies()),
+      canReadRuns ? settleOptional(() => api.rotationRuns({ limit: 100 })) : undefined,
+      canReadDeliveries ? settleOptional(() => api.connectorDeliveries({ limit: 50 })) : undefined,
+      canReadOwners ? settleOptional(() => api.owners()) : undefined,
+      canReadIdentities ? settleOptional(() => api.identities()) : undefined,
+      canReadAlerts ? settleOptional(() => api.notifications({ limit: 100 })) : undefined,
+      canReadAlerts ? settleOptional(() => api.notificationChannels()) : undefined,
+      canReadAlerts ? settleOptional(() => api.notificationRoutingPolicies()) : undefined,
     ]).then(([rogueResult, rotationResult, deliveryResult, ownerResult, identityResult, notificationResult, channelResult, policyResult]) => {
       if (cancelled) return;
       if (rogueResult) setRoguePosture(rogueResult);
@@ -707,7 +721,7 @@ function CertificateWorkspace() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [canReadOwners, canReadIdentities, canReadRuns, canReadDeliveries, canReadAlerts]);
 
   function selectTab(next: string) {
     const value = tabFromSearchParam(next);
@@ -811,8 +825,8 @@ function CertificateWorkspace() {
 
   async function submitIngest(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (ingestStep !== 2 || ingestLoading) return;
     setIngestError(null);
-    setIngestSuccess(null);
     if (!pem.trim()) {
       setIngestError({ kind: "error", message: translateNow("source.pem.is.required.0a8b6ce9cc") });
       return;
@@ -830,7 +844,15 @@ function CertificateWorkspace() {
       setOwnerID("");
       setDeploymentLocation("");
       setSource("manual-ui");
-      setIngestSuccess(`Ingested ${cert.subject}.`);
+      setIngestSuccess({
+        id: cert.id,
+        subject: cert.subject,
+        fingerprint: cert.fingerprint,
+        owner_id: cert.owner_id,
+        changed: Boolean(ownerID.trim() && ownerID.trim() !== cert.owner_id),
+      });
+      setIngestStep(0);
+      setShowIngest(false);
       healthQuery.refetch();
     } catch (err) {
       setIngestError(noticeForError(err, "ingest a certificate"));
@@ -922,10 +944,13 @@ function CertificateWorkspace() {
 
   const ownerByID = useMemo(() => new Map(owners.map((owner) => [owner.id, owner])), [owners]);
   const importOwner = ownerByID.get(ownerID.trim());
+  const savedOwner = ingestSuccess?.owner_id ? ownerByID.get(ingestSuccess.owner_id) : undefined;
   const alertCheck = importOwner ? (
     <OwnerExpiryCheck owner={importOwner} showLink />
   ) : (
-    <p className="text-sm text-muted-foreground">{t(ownerID.trim() ? "certificates.ingest.unknownContact" : "certificates.ingest.noContact")}</p>
+    <p className="text-sm text-muted-foreground">
+      {t(!ownerID.trim() ? "certificates.ingest.noContact" : canReadOwners ? "certificates.ingest.unknownContact" : "certificates.ingest.restrictedContact")}
+    </p>
   );
 
   const issuerOptions = useMemo(
@@ -1004,13 +1029,49 @@ function CertificateWorkspace() {
                 {t("certImport.open")}
               </Button>
             )}
-            <Button type="button" onClick={() => setShowIngest((v) => !v)}>
+            <Button
+              type="button"
+              disabled={ingestLoading}
+              onClick={() => {
+                setIngestSuccess(null);
+                setShowIngest((v) => !v);
+              }}
+            >
               {showIngest ? translateNow("source.close.ingest.9381182077") : translateNow("source.add.certificate.6fa2cfd67c")}
             </Button>
           </>
         }
       />
       <CertificateImport user={user} />
+
+      {ingestSuccess && (
+        <section className="mb-6 grid gap-2 rounded-panel border border-border p-4 text-sm">
+          <div role="status" className="grid gap-1 wrap-anywhere">
+            <strong>{t("certificates.ingest.saved", { subject: ingestSuccess.subject })}</strong>
+            {ingestSuccess.fingerprint && (
+              <p>
+                {translateNow("source.fingerprint.ba7af0b704")} · <code className="text-xs">{ingestSuccess.fingerprint}</code>
+              </p>
+            )}
+            {ingestSuccess.owner_id ? (
+              <>
+                <p>
+                  {translateNow("source.owner.id.1611f5e055")} · {savedOwner?.name} <code>{ingestSuccess.owner_id}</code>
+                </p>
+                {ingestSuccess.changed && <p>{t("certificates.ingest.differentOwner")}</p>}
+              </>
+            ) : (
+              <p>{t("certificates.ingest.noOwnerSaved")}</p>
+            )}
+          </div>
+          {savedOwner && <OwnerExpiryCheck owner={savedOwner} showLink />}
+          {canReadOwners && (
+            <CertificateLink className="w-fit text-primary underline" to={`/owners?certificate=${encodeURIComponent(ingestSuccess.id)}`}>
+              {t("certificates.ingest.reviewOwner")}
+            </CertificateLink>
+          )}
+        </section>
+      )}
 
       {showIngest && (
         <form onSubmit={submitIngest} aria-labelledby="ingest-heading" className="mb-6 grid gap-4">
@@ -1023,7 +1084,7 @@ function CertificateWorkspace() {
             nextDisabled={ingestStep === 0 ? !pem.trim() : ingestStep >= 2}
             nextLabel={ingestStep === 0 ? t("certificates.ingest.nextPlacement") : t("certificates.ingest.nextReview")}
             onNext={ingestStep < 2 ? () => setIngestStep((current) => Math.min(current + 1, 2)) : undefined}
-            onPrevious={() => setIngestStep((current) => Math.max(current - 1, 0))}
+            onPrevious={ingestLoading ? undefined : () => setIngestStep((current) => Math.max(current - 1, 0))}
           >
             {ingestStep === 0 && (
               <label className="grid gap-1 text-sm font-medium" htmlFor="cert-pem">
@@ -1115,11 +1176,6 @@ function CertificateWorkspace() {
                 {ingestError?.kind === "permission" && <PermissionDeniedState>{ingestError.message}</PermissionDeniedState>}
                 {ingestError?.kind === "error" && (
                   <ErrorState title={translateNow("source.could.not.ingest.certificate.f876a7f9c6")}>{ingestError.message}</ErrorState>
-                )}
-                {ingestSuccess && (
-                  <p role="status" className="text-sm text-status-success">
-                    {ingestSuccess}
-                  </p>
                 )}
                 <div>
                   <Button type="submit" loading={ingestLoading}>
@@ -1598,22 +1654,25 @@ function CertificateWorkspace() {
                 radius) and the incident form are one click away instead of a
                 copied id and two navigations. */}
             <nav aria-label={translateNow("certificates.detail.relatedViews")} className="mb-3 flex flex-wrap gap-3 text-sm">
-              <Link className="text-brand-accent underline" to={`/graph?node=${encodeURIComponent(`cert:${detail.id}`)}`}>
+              <CertificateLink className="text-brand-accent underline" to={`/graph?node=${encodeURIComponent(`cert:${detail.id}`)}`}>
                 {translateNow("certificates.detail.viewInGraph")}
-              </Link>
+              </CertificateLink>
               {certificateIdentity(detail, identities) && (
-                <Link className="text-brand-accent underline" to={`/incidents?identity=${encodeURIComponent(certificateIdentity(detail, identities)!.id)}`}>
+                <CertificateLink
+                  className="text-brand-accent underline"
+                  to={`/incidents?identity=${encodeURIComponent(certificateIdentity(detail, identities)!.id)}`}
+                >
                   {translateNow("certificates.detail.respond")}
-                </Link>
+                </CertificateLink>
               )}
               {detail.status !== "revoked" && (
-                <Link
+                <CertificateLink
                   className="text-brand-accent underline"
                   to={`/certificates?tab=crlct&certificate_id=${encodeURIComponent(detail.id)}`}
                   onClick={() => setDetailID(null)}
                 >
                   {t("certificates.lifecycle.reviewRevocation")}
-                </Link>
+                </CertificateLink>
               )}
             </nav>
             <PublicCertificateDownload key={detail.id} certificate={detail} />
@@ -1745,12 +1804,18 @@ function CertificateWorkspace() {
                 <dd>
                   {(() => {
                     if (!detail.owner_id) return t(detail.expected_ephemeral_expiry ? "certificates.jit.noStandingOwner" : "certificateCockpit.owner.missing");
+                    if (!canReadOwners)
+                      return (
+                        <>
+                          {detail.owner_id} · {t("certificateCockpit.owner.unchecked")}
+                        </>
+                      );
                     const owner = ownerByID.get(detail.owner_id);
                     return (
                       <span className="grid gap-0.5">
-                        <Link className="text-primary underline" to={`/owners?owner=${encodeURIComponent(detail.owner_id)}`}>
+                        <CertificateLink className="text-primary underline" to={`/owners?owner=${encodeURIComponent(detail.owner_id)}`}>
                           {owner?.name || detail.owner_id}
-                        </Link>
+                        </CertificateLink>
                         {owner ? (
                           <span className="text-xs text-muted-foreground">
                             {effectiveOwnershipLabel(owner)} ·{" "}
@@ -1787,33 +1852,33 @@ function CertificateWorkspace() {
                     }
                     if (detail.identity_ids?.length) {
                       return (
-                        <Link to={certificateIdentityPath(detail)} className="text-caption font-medium text-brand-accent hover:underline">
+                        <CertificateLink to={certificateIdentityPath(detail)} className="text-caption font-medium text-brand-accent hover:underline">
                           {t("certificates.lifecycle.reviewIdentity")}
-                        </Link>
+                        </CertificateLink>
                       );
                     }
                     if (detail.kubernetes_provenance?.length) {
                       return (
-                        <Link
+                        <CertificateLink
                           to={`/workloads?kubernetes_request=${encodeURIComponent(detail.kubernetes_provenance[0]!.request_uid)}`}
                           className="text-caption font-medium text-brand-accent hover:underline"
                         >
                           {t("certificates.lifecycle.reviewKubernetes")}
-                        </Link>
+                        </CertificateLink>
                       );
                     }
                     if (certificateLifecycleActive(detail) && detail.expected_ephemeral_expiry) {
                       return (
-                        <Link to="/workloads#ephemeral-credential-heading" className="text-caption font-medium text-brand-accent hover:underline">
+                        <CertificateLink to="/workloads#ephemeral-credential-heading" className="text-caption font-medium text-brand-accent hover:underline">
                           {t("certificates.jit.requestNew")}
-                        </Link>
+                        </CertificateLink>
                       );
                     }
                     if (certificateLifecycleActive(detail)) {
                       return (
-                        <Link to={certificateReplacementPath(detail)} className="text-caption font-medium text-brand-accent hover:underline">
+                        <CertificateLink to={certificateReplacementPath(detail)} className="text-caption font-medium text-brand-accent hover:underline">
                           {t(detail.source?.startsWith("attested:") ? "certificates.lifecycle.replaceAttested" : "certificates.lifecycle.notManaged")}
-                        </Link>
+                        </CertificateLink>
                       );
                     }
                     return null;
@@ -1821,9 +1886,9 @@ function CertificateWorkspace() {
                 </dt>
                 <dd>
                   {detailBackendPath && (
-                    <Link to={detailBackendPath} className="text-sm font-semibold text-brand-accent hover:underline">
+                    <CertificateLink to={detailBackendPath} className="text-sm font-semibold text-brand-accent hover:underline">
                       {t("identities.backends.heading")}
-                    </Link>
+                    </CertificateLink>
                   )}
                   <RenewalHistory
                     runs={rotationRuns.filter((r) => r.predecessor_fingerprint === detail.fingerprint || r.successor_fingerprint === detail.fingerprint)}
@@ -1943,33 +2008,33 @@ function lifecycleColumn(context: LifecycleColumnContext): DataGridColumn<Certif
       }
       if (c.identity_ids?.length) {
         return (
-          <Link to={certificateIdentityPath(c)} className="text-caption font-medium text-brand-accent hover:underline">
+          <CertificateLink to={certificateIdentityPath(c)} className="text-caption font-medium text-brand-accent hover:underline">
             {translateNow("certificates.lifecycle.reviewIdentity")}
-          </Link>
+          </CertificateLink>
         );
       }
       if (c.kubernetes_provenance?.length) {
         return (
-          <Link
+          <CertificateLink
             to={`/workloads?kubernetes_request=${encodeURIComponent(c.kubernetes_provenance[0]!.request_uid)}`}
             className="text-caption font-medium text-brand-accent hover:underline"
           >
             {translateNow("certificates.lifecycle.reviewKubernetes")}
-          </Link>
+          </CertificateLink>
         );
       }
       if (certificateLifecycleActive(c) && c.expected_ephemeral_expiry) {
         return (
-          <Link to="/workloads#ephemeral-credential-heading" className="text-caption font-medium text-brand-accent hover:underline">
+          <CertificateLink to="/workloads#ephemeral-credential-heading" className="text-caption font-medium text-brand-accent hover:underline">
             {translateNow("certificates.jit.requestNew")}
-          </Link>
+          </CertificateLink>
         );
       }
       if (certificateLifecycleActive(c)) {
         return (
-          <Link to={certificateReplacementPath(c)} className="text-caption font-medium text-brand-accent hover:underline">
+          <CertificateLink to={certificateReplacementPath(c)} className="text-caption font-medium text-brand-accent hover:underline">
             {c.source?.startsWith("attested:") ? translateNow("certificates.lifecycle.replaceAttested") : context.replaceLabel}
-          </Link>
+          </CertificateLink>
         );
       }
       return <span className="text-muted-foreground">—</span>;

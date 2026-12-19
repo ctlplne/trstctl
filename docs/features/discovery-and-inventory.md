@@ -1861,6 +1861,20 @@ trstctl-cli certificates health
 trstctl-cli certificates ingest -f ./server.pem
 ```
 
+In the console, use **Certificates → Add certificate** for a single public PEM.
+Review the owner and location before saving. The receipt shows the subject,
+fingerprint and owner returned by the server. If the saved owner differs from
+your choice or no owner is confirmed, check **Review certificate ownership**
+or ask someone with access to the owner directory. Saving the certificate
+does not confirm that its owner receives expiry alerts. **Add certificate**
+starts a fresh form for the next certificate.
+
+The certificate dashboard counts failures only from records your role can read.
+If identity records are missing, a directly matched failure remains visible as a
+minimum count. A missing data source also hides the combined outcomes chart.
+Check the relevant permissions and service availability before treating missing
+data as a successful deployment.
+
 Those map to the served REST routes `GET /api/v1/certificates`,
 `GET /api/v1/certificates/health`, and `POST /api/v1/certificates` (the latter
 requires an `Idempotency-Key` header). For `certificates ingest`, `-f` accepts a

@@ -231,7 +231,21 @@ describe("certificate inventory server search", () => {
     expect(select).toHaveValue("");
   });
 
+  it("does not request lifecycle identities for a certificate reader without the identity grant", async () => {
+    apiMock.identities.mockResolvedValue([{ id: "existing", kind: "x509_certificate", name: "payments", status: "issued" }]);
+    apiMock.certificatePage.mockResolvedValue(page("issued"));
+    mount();
+    await screen.findByText("CN=issued");
+    fireEvent.click(screen.getByRole("tab", { name: "Revocation & CT" }));
+    const center = within(await screen.findByRole("region", { name: "Revocation center" }));
+    const select = center.getByRole("combobox", { name: "Managed certificate" });
+    expect(await within(select).findByRole("option", { name: /CN=issued/ })).toBeInTheDocument();
+    expect(within(select).queryByRole("option", { name: /payments/ })).not.toBeInTheDocument();
+    expect(apiMock.identities).not.toHaveBeenCalled();
+  });
+
   it("never substitutes a lifecycle identity for an empty or failed exact record search", async () => {
+    account.permissions.push("identities:read");
     apiMock.identities.mockResolvedValue([{ id: "existing", kind: "x509_certificate", name: "payments", status: "issued" }]);
     apiMock.certificatePage.mockImplementation(async ({ query }: { query?: string }) => {
       if (query === "broken") throw new Error("Inventory unavailable");

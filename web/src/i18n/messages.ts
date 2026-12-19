@@ -13724,6 +13724,22 @@ export const messages = {
     defaultMessage: "Next: review",
     description: "Add-certificate wizard button from step 2 to step 3.",
   },
+  "certificates.ingest.saved": {
+    defaultMessage: "Ingested {subject}.",
+    description: "Receipt from the server after saving a public certificate.",
+  },
+  "certificates.ingest.noOwnerSaved": {
+    defaultMessage: "No owner confirmed. Check ownership before relying on expiry alerts.",
+    description: "The import response did not confirm a named owner.",
+  },
+  "certificates.ingest.differentOwner": {
+    defaultMessage: "The saved certificate has a different owner. Review the assignment.",
+    description: "The saved owner differs from the owner requested during import.",
+  },
+  "certificates.ingest.reviewOwner": {
+    defaultMessage: "Review certificate ownership",
+    description: "Open the ownership screen for the certificate just saved.",
+  },
   "certificates.ingest.ownerUnassigned": {
     defaultMessage: "No owner (assign later)",
     description: "Owner picker option for ingesting a certificate without an owner.",
@@ -16190,6 +16206,30 @@ export const messages = {
   "certificateCockpit.snapshot.unavailable": {
     defaultMessage: "Expiry totals are unavailable. The inventory remains usable; totals will be checked again automatically.",
     description: "Failed aggregate reads must not leave a stale reassuring zero.",
+  },
+  "certificates.ingest.restrictedContact": {
+    defaultMessage: "Your role cannot check owner contacts. Ask someone with directory access to verify this ID and the alert recipients.",
+    description: "Certificate inventory with missing or restricted evidence.",
+  },
+  "certificateCockpit.renewalUnchecked": {
+    defaultMessage: "Renewal failures were not checked. Renewal or identity records are unavailable.",
+    description: "Certificate inventory with missing or restricted evidence.",
+  },
+  "certificateCockpit.deliveryUnchecked": {
+    defaultMessage: "Deployment failures were not checked. Delivery or identity records are unavailable.",
+    description: "Certificate inventory with missing or restricted evidence.",
+  },
+  "certificateCockpit.outcomesUnchecked": {
+    defaultMessage: "The outcome chart needs renewal, delivery and identity records. Check your access or try again.",
+    description: "Certificate inventory with missing or restricted evidence.",
+  },
+  "certificateCockpit.partialRenewal": {
+    defaultMessage: "At least {count} renewal failures. Some identities could not be checked.",
+    description: "Certificate inventory with missing or restricted evidence.",
+  },
+  "certificateCockpit.partialDeployment": {
+    defaultMessage: "At least {count} deployments need review. Some identities could not be checked.",
+    description: "Certificate inventory with missing or restricted evidence.",
   },
   "certificateCockpit.renewalFailure.one": { defaultMessage: "1 renewal failed", description: "One failed renewal job." },
   "certificateCockpit.renewalFailure.many": { defaultMessage: "{count} renewals failed", description: "Failed renewal job count." },
