@@ -1125,7 +1125,26 @@ not write a file, run a command, call `Deploy`, or redeem certificate/private-ke
 material. A host secret needed to open the target, such as a Java keystore password
 reference, is redeemed only for that one attempt. Network-relay appliance tests
 instead redeem the appliance-management credential and perform the connector's
-read-only probe. A ready
+read-only probe. A response from the base URL establishes network reachability
+only. The relay then reads the configured binding or asks the provider for a
+read-only preview. A missing read path or rejected credential blocks the test.
+Some devices open a temporary management session to perform this read. A
+successful read does not prove write permission, persistence across reboot or
+what clients receive from the live listener.
+
+Use a dedicated single-certificate Client SSL profile on BIG-IP. With NetScaler,
+first create the SSL certkey and bind it to the intended SSL virtual server. The
+connector updates the existing certkey. After a change on either appliance,
+review any unrelated pending changes with the device administrator and save the
+running configuration using the approved device procedure. An automatic
+device-wide save could persist other administrators' work.
+
+For a PAN-OS shared profile use a dedicated commit administrator. The connector
+checks the partial commit job and the active binding. Import-only configurations
+leave the change staged. The native Azure and Google cloud connectors require an
+external source to keep their referenced bearer tokens current.
+
+A ready
 test returns `dry_run_planned` with the later mutation list; an unreachable target,
 missing grant, or other deterministic prerequisite returns terminal
 `dry_run_blocked` rather than retrying forever. A signed relay plugin that exports

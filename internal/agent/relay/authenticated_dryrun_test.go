@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package relay_test
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"trstctl.com/trstctl/internal/agent/relay"
+)
+
+func TestDryRunChecksTheAuthenticatedRead(t *testing.T) {
+	for _, family := range []string{"f5", "paloalto", "azure-keyvault", "gcp-certificate-manager"} {
+		t.Run(family, func(t *testing.T) {
+			var authorized, denied, changes atomic.Int32
+			s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/" {
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
+				good := false
+				reply := "{}"
+				switch family {
+				case "f5":
+					if r.Method != http.MethodGet || r.URL.Path != "/mgmt/tm/ltm/profile/client-ssl/edge" {
+						changes.Add(1)
+					}
+					_, pwd, ok := r.BasicAuth()
+					good = ok && pwd == appliancePassword
+					reply = `{"certKeyChain":[{"cert":"old.crt","key":"old.key"}]}`
+				case "paloalto":
+					q := r.URL.Query()
+					if q.Get("type") != "config" || q.Get("action") != "show" || r.URL.Path != "/api/" {
+						changes.Add(1)
+					}
+					good = r.Header.Get("X-PAN-KEY") == appliancePassword
+					reply = `<response status="success"><result><entry name="edge"><certificate>old</certificate></entry></result></response>`
+				case "azure-keyvault", "gcp-certificate-manager":
+					if r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, "/certificates") {
+						changes.Add(1)
+					}
+					good = r.Header.Get("Authorization") == "Bearer "+appliancePassword
+					reply = `{"value":[],"certificates":[]}`
+				}
+				if !good {
+					denied.Add(1)
+					http.Error(w, "sensitive-example", http.StatusForbidden)
+					return
+				}
+				authorized.Add(1)
+				_, _ = io.WriteString(w, reply)
+			}))
+			defer s.Close()
+			const ref = "secret://appliance-admin"
+			target := relay.TargetConfig{Endpoint: s.URL}
+			switch family {
+			case "f5":
+				target.Username = "admin"
+				target.PasswordRef = ref
+				target.ClientSSLProfile = "edge"
+			case "paloalto":
+				target.APIKeyRef = ref
+				target.SSLTLSProfile = "edge"
+				target.CommitAdmin = "renewals"
+			case "azure-keyvault":
+				target.BearerTokenRef = ref
+			case "gcp-certificate-manager":
+				target.BearerTokenRef = ref
+				target.Project = "lab"
+				target.Location = "global"
+			}
+			raw, err := json.Marshal(target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, valid := range []bool{false, true} {
+				value := []byte("rejected-example")
+				if valid {
+					value = []byte(appliancePassword)
+				}
+				plan, err := relay.DryRun(context.Background(), s.Client(), relay.DeployIntent{Connector: family, Target: "edge", TargetConfig: raw}, relay.Material{ref: value})
+				if err != nil || plan.Ready != valid || (len(plan.WouldMutate) > 0) != valid {
+					t.Errorf("valid=%t ready=%t plan items=%d err=%v", valid, plan.Ready, len(plan.WouldMutate), err)
+				}
+				data, err := json.Marshal(plan)
+				if err != nil || strings.Contains(string(data), "sensitive-example") || strings.Contains(string(data), appliancePassword) {
+					t.Error("dry run exposed credentials or response details")
+				}
+				if family == "paloalto" && valid && !strings.Contains(strings.Join(plan.WouldMutate, " "), "partial commit") {
+					t.Error("missing partial commit scope")
+				}
+			}
+			if denied.Load() != 1 || authorized.Load() != 1 || changes.Load() != 0 {
+				t.Fatalf("denied=%d authorized=%d unexpected requests=%d", denied.Load(), authorized.Load(), changes.Load())
+			}
+		})
+	}
+}

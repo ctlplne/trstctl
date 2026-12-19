@@ -95,9 +95,10 @@ var supportMatrix = []SupportRow{
 			"deploy: import a PEM certificate and an exportable key as a new version of a named vault certificate",
 			"rollback: find the predecessor's version by fingerprint, read that version's retained secret and import it as the newest version (A166-L1)",
 			"readback: the fingerprint of the version the vault serves by name",
-			"authentication contract: acquire and wipe an Entra ID bearer token per operation",
+			"authentication contract: use the bearer token resolved from bearer_token_ref for this attempt",
 		},
 		KnownLimits: []string{
+			"the native target does not renew its bearer token. Arrange for an external process to update the reference before expiry",
 			"rollback re-imports the predecessor's key from the vault's own copy, so it needs that version's key to be " +
 				"exportable and the identity to be allowed to read secrets; consumers that read a certificate by version, " +
 				"not by name, are not re-pointed",
@@ -168,6 +169,8 @@ var supportMatrix = []SupportRow{
 				"would generate a different key for one certificate",
 			"the HA peer shares the pair's synced admin credential; a pair with per-peer " +
 				"credentials is not modeled",
+			"use a dedicated profile with a single certificate binding. The connector refuses ambiguous profiles before changing their bindings",
+			"save the running configuration using the appliance change process. The connector does not request a device-wide save",
 			"partition (folder) routing is not modeled beyond the default",
 		},
 	},
@@ -205,6 +208,7 @@ var supportMatrix = []SupportRow{
 			"completion: poll the returned long-running operation until it succeeds or reaches a bounded failure",
 		},
 		KnownLimits: []string{
+			"the native target uses bearer_token_ref and does not renew its token. Arrange for an external process to update the reference before expiry",
 			"a target without certificate_map_entry patches the target-named certificate in place, so no " +
 				"predecessor survives and its rollback is refused as not configured",
 			"objects accumulate one certificate per deploy on a map-entry target and nothing prunes them",
@@ -241,13 +245,16 @@ var supportMatrix = []SupportRow{
 		Family:      "netscaler",
 		APIContract: "Citrix NetScaler NITRO REST",
 		ProvenOperations: []string{
-			"deploy: upload, create the certkey, and bind it to the SSL virtual server",
-			"rollback: re-bind the virtual server to a previously created certkey",
+			"deploy: upload the certificate and key files, then update an existing SSL certkey to use them",
+			"rollback: point that certkey back to its predecessor files",
+			"readback: check the certificate file on the certkey and whether any SSL virtual server is bound to it",
 			"appliance key (key_generation=appliance): the NetScaler generates an ECDSA P-256 key file and a " +
 				"CSR named for the renewal job, the certkey binds the signed certificate to that key, and a " +
 				"rollback re-binds a predecessor with its own key file, which is never read",
 		},
 		KnownLimits: []string{
+			"create the SSL certkey and bind it to the intended virtual server before deployment. A binding to any virtual server does not prove which listener serves the certificate",
+			"save the running configuration using the appliance change process. The connector does not save it to startup configuration",
 			"cluster and HA-pair propagation is not performed; one NSIP is addressed",
 		},
 	},
@@ -261,7 +268,7 @@ var supportMatrix = []SupportRow{
 				"pushes only that administrator's changes",
 			"rollback: set the SSL/TLS service profile back to a previously imported " +
 				"fingerprint-named certificate and partial-commit it (targets with ssl_tls_profile only)",
-			"readback: report the certificate the SSL/TLS service profile is set to (targets with " +
+			"readback: check the active profile after the partial commit job succeeds (targets with " +
 				"ssl_tls_profile only)",
 			"appliance key (key_generation=appliance, targets with ssl_tls_profile): the firewall generates an " +
 				"ECDSA P-256 key and a CSR for an external authority in a certificate object named for the " +
@@ -273,8 +280,8 @@ var supportMatrix = []SupportRow{
 			"a target without ssl_tls_profile imports in place under the target name and issues no " +
 				"commit, leaving the candidate configuration to the operator's own commit policy; " +
 				"its rollback is refused as not configured rather than reported done",
-			"the partial commit is scoped to commit_admin; other administrators' staged changes " +
-				"are never pushed, and a profile outside the shared location is not modeled",
+			"configure a dedicated commit_admin. A partial commit can include other staged changes by the same administrator",
+			"the connector addresses a firewall directly and supports shared profiles. Panorama pushes are outside this contract",
 			"PAN-OS keeps no CSR once the certificate for it is imported, so an appliance-key renewal " +
 				"reclaimed after that import stops and says so instead of requesting a second signature",
 		},

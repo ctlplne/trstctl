@@ -480,8 +480,14 @@ func TestDryRunNeverMutatesAndNamesTheCause(t *testing.T) {
 		if r.Method != http.MethodGet {
 			writes++
 		}
-		// A management API answering 401 to a bare GET is the normal case, and
-		// must not read as unreachable.
+		// The root still refuses anonymous probes. Only an authenticated,
+		// read-only request to the configured profile can make this plan ready.
+		if r.URL.Path == "/mgmt/tm/ltm/profile/client-ssl/edge" {
+			if name, pwd, ok := r.BasicAuth(); ok && name == "admin" && pwd == appliancePassword {
+				_, _ = io.WriteString(w, `{"certKeyChain":[{"cert":"original.crt","key":"original.key"}]}`)
+				return
+			}
+		}
 		w.WriteHeader(http.StatusUnauthorized)
 	}))
 	defer healthy.Close()
@@ -493,10 +499,11 @@ func TestDryRunNeverMutatesAndNamesTheCause(t *testing.T) {
 	}
 	config := func(endpoint string) []byte {
 		raw, err := json.Marshal(map[string]string{ // #nosec G101 -- reference NAME, not a credential (CWE-798)
-			"endpoint":     endpoint,
-			"username":     "admin",
-			"password_ref": "secret://appliance-admin",
-			"object_name":  "edge-cert",
+			"endpoint":           endpoint,
+			"username":           "admin",
+			"password_ref":       "secret://appliance-admin",
+			"object_name":        "edge-cert",
+			"client_ssl_profile": "edge",
 		})
 		if err != nil {
 			t.Fatal(err)

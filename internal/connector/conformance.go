@@ -5,6 +5,8 @@ package connector
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
 	"sort"
 	"strings"
 
@@ -78,7 +80,7 @@ func Conformance(ctx context.Context, c Connector) Report {
 		grant.Has(pluginhost.CapNetDial) || grant.Has(CapExec)
 	r.add("declares at least one capability", declares, "")
 
-	ops := NewMemoryOps()
+	ops := &conformanceTargetOps{MemoryOps: NewMemoryOps()}
 	dep := NewDeployment(conformanceTarget, conformanceCert, conformanceKey)
 	if _, err := Run(ctx, c, ops, dep); err != nil {
 		r.add("deploys a credential", false, err.Error())
@@ -91,18 +93,42 @@ func Conformance(ctx context.Context, c Connector) Report {
 
 	// Idempotency is over persistent target state (files + sent), not over
 	// side-effecting reloads, which may safely repeat.
-	before := stateSignature(ops)
+	before := stateSignature(ops.MemoryOps)
 	if _, err := Run(ctx, c, ops, dep); err != nil {
 		r.add("redeploy is idempotent", false, err.Error())
 		return r
 	}
-	r.add("redeploy is idempotent", stateSignature(ops) == before, "")
+	r.add("redeploy is idempotent", stateSignature(ops.MemoryOps) == before, "")
 
 	// Least privilege: every capability the connector did not request is denied
 	// by the sandbox, and it requests fewer than all of them.
 	r.add("denies operations outside its grant", deniesUngranted(grant), "")
 
 	return r
+}
+
+// conformanceTargetOps records every request through MemoryOps, including
+// the profile check and the operation result required by appliance and cloud
+// deployments. A bare HTTP 200 is insufficient evidence of either.
+type conformanceTargetOps struct{ *MemoryOps }
+
+func (o *conformanceTargetOps) Request(req *http.Request) (*http.Response, error) {
+	resp, err := o.MemoryOps.Request(req)
+	if err != nil {
+		return nil, err
+	}
+	var data string
+	switch {
+	case req.Method == http.MethodGet && strings.HasPrefix(req.URL.Path, "/mgmt/tm/ltm/profile/client-ssl/"):
+		data = `{"certKeyChain":[{"name":"existing","cert":"existing.crt","key":"existing.key"}]}`
+	case req.Method == http.MethodPatch && strings.HasPrefix(req.URL.Path, "/v1/projects/") && strings.Contains(req.URL.Path, "/certificates/"):
+		data = `{"name":"projects/example/locations/global/operations/1","done":true,"response":{}}`
+	default:
+		return resp, nil
+	}
+	_ = resp.Body.Close()
+	resp.Body = io.NopCloser(strings.NewReader(data))
+	return resp, nil
 }
 
 // deniesUngranted builds a sandbox from grant and confirms that each operation

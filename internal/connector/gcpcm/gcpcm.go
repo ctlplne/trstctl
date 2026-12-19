@@ -473,12 +473,15 @@ func (c *Connector) Preview(ctx context.Context, sb connector.Sandbox, target st
 	}, nil
 }
 
-// awaitOperation polls op until it reports done. An operation with no name (for
-// example a synchronous response) is treated as already complete.
+// awaitOperation follows only the operation returned by this request. An HTTP
+// success is a successful lookup even if the operation itself failed.
 func (c *Connector) awaitOperation(ctx context.Context, sb connector.Sandbox, token []byte, op operation) error {
 	for polls := 0; ; polls++ {
-		if op.Name == "" || op.Done {
+		if op.Done {
 			return nil
+		}
+		if op.Name == "" {
+			return errors.New("gcpcm: unfinished operation has no name")
 		}
 		if polls >= c.maxPolls {
 			return fmt.Errorf("gcpcm: operation %s did not complete after %d polls", op.Name, polls)
@@ -488,18 +491,20 @@ func (c *Connector) awaitOperation(ctx context.Context, sb connector.Sandbox, to
 			return ctx.Err()
 		case <-time.After(c.pollInterval):
 		}
-		var err error
-		op, err = c.call(ctx, sb, http.MethodGet, c.endpoint+"/v1/"+op.Name, token, nil)
+		next, err := c.call(ctx, sb, http.MethodGet, c.endpoint+"/v1/"+op.Name, token, nil)
 		if err != nil {
 			return fmt.Errorf("gcpcm: poll operation: %w", err)
 		}
+		if next.Name != op.Name {
+			return errors.New("gcpcm: poll returned a different operation")
+		}
+		op = next
 	}
 }
 
 // call performs a request through the sandbox and returns the parsed operation.
-// Empty 2xx bodies are treated as synchronous completion; malformed JSON is a
-// hard error because accepting it would hide a broken Certificate Manager
-// response behind a zero operation.
+// Require a result even for a synchronous completion. Error messages and
+// details can contain tenant data, so discard those fields at decode time.
 func (c *Connector) call(ctx context.Context, sb connector.Sandbox, method, endpoint string, token []byte, body []byte) (operation, error) {
 	var rdr io.Reader
 	if body != nil {
@@ -533,11 +538,14 @@ func (c *Connector) call(ctx context.Context, sb connector.Sandbox, method, endp
 	}
 	defer secret.Wipe(data)
 	if len(bytes.TrimSpace(data)) == 0 {
-		return operation{}, nil
+		return operation{}, errors.New("gcpcm: empty operation response")
 	}
 	var op operation
 	if err := json.Unmarshal(data, &op); err != nil {
 		return operation{}, fmt.Errorf("decode operation response failed (details redacted)")
+	}
+	if op.Error != nil {
+		return operation{}, fmt.Errorf("gcpcm: provider operation failed (code %d, details redacted)", op.Error.Code)
 	}
 	return op, nil
 }
@@ -552,6 +560,9 @@ type selfManaged struct {
 }
 
 type operation struct {
-	Name string `json:"name"`
-	Done bool   `json:"done"`
+	Name  string `json:"name"`
+	Done  bool   `json:"done"`
+	Error *struct {
+		Code int `json:"code"`
+	} `json:"error"`
 }

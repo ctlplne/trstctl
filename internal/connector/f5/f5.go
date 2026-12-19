@@ -84,6 +84,11 @@ func (c *Connector) Capabilities() pluginhost.Grant {
 // Deploy uploads the certificate and key, installs them, and binds them to the
 // Client SSL profile.
 func (c *Connector) Deploy(ctx context.Context, sb connector.Sandbox, dep connector.Deployment) error {
+	// Check before sending either file, then recheck just before binding.
+	if _, err := c.Readback(ctx, sb, c.profile); err != nil {
+		return fmt.Errorf("f5: inspect profile before upload: %w", err)
+	}
+
 	// The object name carries the certificate's fingerprint (epic D4), so a
 	// second deployment installs a SECOND crypto object rather than overwriting
 	// the first. That is what leaves a predecessor on the appliance for
@@ -161,7 +166,13 @@ func (c *Connector) Rollback(ctx context.Context, sb connector.Sandbox, rb conne
 // rollback that bound a profile in a subtly different shape than a deploy would
 // be a second code path nobody exercises until an incident.
 func (c *Connector) bindProfile(ctx context.Context, sb connector.Sandbox, chainName, certName, keyName string) error {
-	return c.callJSON(ctx, sb, http.MethodPatch, "/mgmt/tm/ltm/profile/client-ssl/"+c.profile, map[string]any{
+	// The API replaces the entire array. Without a slot selector we cannot
+	// safely choose a member of a multi-certificate profile. The same check
+	// protects deploy, appliance-key installation and both rollback paths.
+	if _, err := c.Readback(ctx, sb, c.profile); err != nil {
+		return fmt.Errorf("inspect current bindings: %w", err)
+	}
+	return c.callJSON(ctx, sb, http.MethodPatch, "/mgmt/tm/ltm/profile/client-ssl/"+url.PathEscape(c.profile), map[string]any{
 		"certKeyChain": []map[string]string{{"name": chainName, "cert": certName, "key": keyName}},
 	})
 }
@@ -288,6 +299,9 @@ func (c *Connector) Readback(ctx context.Context, sb connector.Sandbox, target s
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body); err != nil {
 		return connector.Installed{}, fmt.Errorf("f5: decode profile %q: %w", profile, err)
+	}
+	if len(body.CertKeyChain) > 1 {
+		return connector.Installed{}, fmt.Errorf("f5: profile %q has multiple certificate bindings, use a dedicated single-certificate profile", profile)
 	}
 	if len(body.CertKeyChain) == 0 || body.CertKeyChain[0].Cert == "" {
 		// A profile with no chain is a real state on a BIG-IP, and it is not

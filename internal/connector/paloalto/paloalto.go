@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Package paloalto is the Palo Alto Networks (PAN-OS) deployment connector
-// (S10.10), built from the connector SDK (S5.5). A PAN-OS firewall (and Panorama)
+// (S10.10), built from the connector SDK (S5.5). A PAN-OS firewall
 // is driven over the XML API, so — like the F5 BIG-IP, Citrix ADC, FortiGate, and
 // AWS ACM connectors — it routes every privileged operation through the
 // capability-gated Sandbox (sb.Request) and is conformance-tested and
 // outbox-delivered.
 //
 // Renewal is the PAN-OS certificate *import*: the renewed material is POSTed to
-// the import endpoint, which replaces the named certificate object in place and
-// reloads it. PAN-OS imports the certificate and the private key as two separate
+// the import endpoint. Only a configured shared service profile triggers a
+// partial commit. PAN-OS imports the certificate and private key as two separate
 // objects under the same certificate-name (category=certificate, then
 // category=private-key), so the connector makes one import call per part. Each is
 // the same shape: the import parameters travel in the query string
@@ -59,8 +59,7 @@ const (
 	categoryPrivateKey  = "private-key"
 )
 
-// Connector deploys certificates to a Palo Alto Networks (PAN-OS) firewall or
-// Panorama over the XML API.
+// Connector deploys certificates directly to a PAN-OS firewall over its XML API.
 type Connector struct {
 	baseURL string // PAN-OS management base, e.g. https://fw.example (no trailing slash)
 	host    string // host of baseURL, for the net.dial grant
@@ -225,16 +224,19 @@ func (c *Connector) Readback(ctx context.Context, sb connector.Sandbox, _ string
 	}
 	q := url.Values{}
 	q.Set("type", "config")
-	q.Set("action", "get")
+	q.Set("action", "show")
 	q.Set("xpath", "/config/shared/ssl-tls-service-profile/entry[@name='"+c.sslTLSProfile+"']")
 	body, err := c.api(ctx, sb, q)
 	if err != nil {
 		return connector.Installed{}, fmt.Errorf("paloalto: read back SSL/TLS service profile %q: %w", c.sslTLSProfile, err)
 	}
 	defer secret.Wipe(body)
-	name := strings.TrimSpace(betweenBytes(body, "<certificate>", "</certificate>"))
+	name, err := activeProfileCertificate(body, c.sslTLSProfile)
+	if err != nil {
+		return connector.Installed{}, err
+	}
 	if name == "" {
-		return connector.Installed{ObjectName: c.sslTLSProfile}, nil
+		return connector.Installed{}, nil
 	}
 	if connector.IsApplianceKeyObjectName(name) {
 		// A122: an object the firewall generated the key into is named for its
@@ -250,19 +252,6 @@ func (c *Connector) Readback(ctx context.Context, sb connector.Sandbox, _ string
 		return connector.Installed{Fingerprint: connector.CertificateFingerprint(certPEM), ObjectName: name, Bound: true}, nil
 	}
 	return connector.Installed{Fingerprint: connector.FingerprintFromObjectName(name), ObjectName: name, Bound: true}, nil
-}
-
-func betweenBytes(body []byte, start, end string) string {
-	i := bytes.Index(body, []byte(start))
-	if i < 0 {
-		return ""
-	}
-	rest := body[i+len(start):]
-	j := bytes.Index(rest, []byte(end))
-	if j < 0 {
-		return ""
-	}
-	return string(rest[:j])
 }
 
 // certificateEntryExists reports whether the candidate configuration holds a
@@ -285,7 +274,8 @@ func (c *Connector) certificateEntryExists(ctx context.Context, sb connector.San
 }
 
 // bindAndCommit sets the shared SSL/TLS service profile's certificate and
-// commits the candidate configuration so the listener serves it.
+// checks the administrator-scoped job and then the active profile. The
+// listener still requires independent verification.
 func (c *Connector) bindAndCommit(ctx context.Context, sb connector.Sandbox, name string) error {
 	if err := c.bindingConfigured(); err != nil {
 		return err
@@ -305,12 +295,30 @@ func (c *Connector) bindAndCommit(ctx context.Context, sb connector.Sandbox, nam
 	secret.Wipe(body)
 	commit := url.Values{}
 	commit.Set("type", "commit")
+	commit.Set("action", "partial")
 	commit.Set("cmd", "<commit><partial><admin><member>"+c.commitAdmin+"</member></admin></partial></commit>")
 	body, err = c.api(ctx, sb, commit)
 	if err != nil {
 		return fmt.Errorf("commit: %w", err)
 	}
+	job, err := commitJobID(body)
 	secret.Wipe(body)
+	if err != nil {
+		return err
+	}
+	if job != "" {
+		if err := c.awaitCommit(ctx, sb, job); err != nil {
+			return err
+		}
+	}
+	// Even the "no changes" response to a retry must match the active profile.
+	installed, err := c.Readback(ctx, sb, "")
+	if err != nil {
+		return fmt.Errorf("verify active profile: %w", err)
+	}
+	if !installed.Bound || installed.ObjectName != name {
+		return errors.New("active profile does not reference the requested certificate")
+	}
 	return nil
 }
 

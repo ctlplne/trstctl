@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"trstctl.com/trstctl/internal/connector"
 )
 
 // Dry-run: find out whether a deploy would work, without doing one (epic D5).
@@ -23,11 +25,9 @@ import (
 // had passed. This is the test.
 //
 // Zero writes is a structural property here, not a promise. A dry-run NEVER
-// calls connector.Run — it does not construct the connector's deploy path at
-// all. What it does is resolve everything a deploy would need and probe the
-// endpoint with a read-only request, then describe what a real deploy would
-// change. A connector's Deploy method is the only code that mutates a target,
-// and it is not on this path.
+// calls connector.Run. After the base reachability probe, it asks the connector
+// for a provider preview or reads its existing binding. Appliance authentication
+// can open a session. No deployment, configuration write or commit is allowed.
 
 // PlanStepStatus is the outcome of one dry-run step.
 type PlanStepStatus string
@@ -61,8 +61,8 @@ type Plan struct {
 	// mutation that could not happen would read as a plan rather than as a
 	// failure.
 	WouldMutate []string `json:"would_mutate,omitempty"`
-	// Ready is true when a real deploy would proceed. It is the single answer
-	// the console shows; the steps are why.
+	// Ready confirms that the checks in Steps passed. It cannot guarantee
+	// permission to change configuration or a future deployment result.
 	Ready bool `json:"ready"`
 }
 
@@ -119,7 +119,8 @@ func DryRun(ctx context.Context, client *http.Client, intent DeployIntent, mater
 
 	// Credential resolution, using the SAME require semantics the executor uses,
 	// so a dry-run cannot pass on a credential set a deploy would reject.
-	if _, err := buildRelayConnector(intent.Connector, target, material); err != nil {
+	built, err := buildRelayConnector(intent.Connector, target, material)
+	if err != nil {
 		plan.Steps = append(plan.Steps, PlanStep{
 			Name: "credentials", Status: StepFailed,
 			// The error names which reference is missing, never a value.
@@ -132,6 +133,14 @@ func DryRun(ctx context.Context, client *http.Client, intent DeployIntent, mater
 		Detail: "every credential this connector needs was redeemed for this attempt",
 	})
 
+	defer closeBuilt(built, nil)
+	// Keep authenticated probes on the exact transport and destination. A
+	// redirect must never carry the appliance API key to another endpoint.
+	if client != nil {
+		probeClient := *client
+		probeClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		client = &probeClient
+	}
 	// Reachability. A read-only request: the endpoint either answers or it does
 	// not, and either answer is information. A non-2xx response is NOT a failure
 	// — appliance management APIs routinely return 401 or 404 on a bare GET to
@@ -143,12 +152,59 @@ func DryRun(ctx context.Context, client *http.Client, intent DeployIntent, mater
 		return plan, nil
 	}
 
+	// A response from the base URL proves only reachability. Require the
+	// configured account to perform a specific read through the same sandbox.
+	checkCtx, cancel := context.WithTimeout(ctx, dryRunProbeTimeout)
+	defer cancel()
+	detail, effects, err := checkTargetAccess(checkCtx, client, built, intent, target)
+	if err != nil {
+		plan.Steps = append(plan.Steps, PlanStep{Name: "target-access", Status: StepFailed, Detail: err.Error()})
+		return plan, nil
+	}
+	plan.Steps = append(plan.Steps, PlanStep{Name: "target-access", Status: StepOK, Detail: detail})
 	plan.Ready = true
-	plan.WouldMutate = wouldMutate(intent.Connector, target)
+	plan.WouldMutate = effects
 	return plan, nil
 }
 
-// probeEndpoint performs the one network call a dry-run makes. GET, no body, no
+// checkTargetAccess returns only closed diagnostics. Never put a remote
+// response, URL error or credential in the signed test receipt.
+func checkTargetAccess(ctx context.Context, client *http.Client, built connector.Connector, intent DeployIntent, target TargetConfig) (string, []string, error) {
+	if client == nil || requireApplianceHTTPS(target) != nil {
+		return "", nil, errors.New("authenticated access needs a trusted HTTPS endpoint")
+	}
+	ops := connector.NewHTTPOps(client)
+	if _, ok := built.(connector.Previewer); ok {
+		preview, err := connector.RunPreview(ctx, built, ops, intent.Target)
+		if err != nil {
+			return "", nil, errors.New("the provider read failed. Check the endpoint, credential lifetime and read permission")
+		}
+		return preview.Detail, preview.WouldMutate, nil
+	}
+	name := intent.Target
+	if intent.Connector == "f5" {
+		name = strings.TrimSpace(target.ClientSSLProfile)
+		if name == "" {
+			return "", nil, errors.New("name the Client SSL profile to check")
+		}
+	}
+	current, err := connector.RunReadback(ctx, built, ops, name)
+	if errors.Is(err, connector.ErrReadbackNotConfigured) || errors.Is(err, connector.ErrReadbackUnsupported) {
+		return "", nil, errors.New("this target has no configured read-only check. Configure the binding before relying on a connection test")
+	}
+	if err != nil {
+		return "", nil, errors.New("the management read failed. Check the credentials, read permission and target binding")
+	}
+	if current.ObjectName == "" {
+		return "", nil, errors.New("the configured target was not found. Check the object name and read permission")
+	}
+	if (intent.Connector == "netscaler" || intent.Connector == "f5" && target.PeerEndpoint != "") && !current.Bound {
+		return "", nil, errors.New("verify the existing service binding on every device before replacing the certificate")
+	}
+	return "The management account read the configured target. Write access and live traffic still need verification.", wouldMutate(intent.Connector, target), nil
+}
+
+// probeEndpoint checks transport reachability. GET, no body, no
 // state: the request cannot change anything on the target even if the target
 // wanted it to.
 func probeEndpoint(ctx context.Context, client *http.Client, endpoint string) PlanStep {
@@ -264,7 +320,11 @@ func wouldMutate(connectorName string, target TargetConfig) []string {
 	case "fortigate":
 		return []string{"import the certificate as " + object + " and rebind the SSL profile"}
 	case "paloalto":
-		return []string{"import the certificate as " + object + " and commit the candidate configuration"}
+		if target.SSLTLSProfile == "" {
+			return []string{"import the certificate as " + object + " and leave it staged for an operator commit"}
+		}
+		return []string{"import a fingerprint-named certificate and update shared profile " + target.SSLTLSProfile,
+			"request a partial commit of changes by " + target.CommitAdmin + ", wait for the job and check the active profile"}
 	default:
 		return []string{"replace the certificate bound to " + object}
 	}

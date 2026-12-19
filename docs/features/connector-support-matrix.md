@@ -81,10 +81,11 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 - deploy: import a PEM certificate and an exportable key as a new version of a named vault certificate
 - rollback: find the predecessor's version by fingerprint, read that version's retained secret and import it as the newest version (A166-L1)
 - readback: the fingerprint of the version the vault serves by name
-- authentication contract: acquire and wipe an Entra ID bearer token per operation
+- authentication contract: use the bearer token resolved from bearer_token_ref for this attempt
 
 **Known limits:**
 
+- the native target does not renew its bearer token. Arrange for an external process to update the reference before expiry
 - rollback re-imports the predecessor's key from the vault's own copy, so it needs that version's key to be exportable and the identity to be allowed to read secrets; consumers that read a certificate by version, not by name, are not re-pointed
 - proven against a Key Vault stand-in written from the REST API; a live vault is not yet proven
 
@@ -145,6 +146,8 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 - an HA pair keeps control-plane keys: each BIG-IP keeps its own crypto objects, so each peer would generate a different key for one certificate
 - the HA peer shares the pair's synced admin credential; a pair with per-peer credentials is not modeled
+- use a dedicated profile with a single certificate binding. The connector refuses ambiguous profiles before changing their bindings
+- save the running configuration using the appliance change process. The connector does not request a device-wide save
 - partition (folder) routing is not modeled beyond the default
 
 ## fortigate
@@ -180,6 +183,7 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 **Known limits:**
 
+- the native target uses bearer_token_ref and does not renew its token. Arrange for an external process to update the reference before expiry
 - a target without certificate_map_entry patches the target-named certificate in place, so no predecessor survives and its rollback is refused as not configured
 - objects accumulate one certificate per deploy on a map-entry target and nothing prunes them
 - E1 migrated: an enrolled network relay executes deploys, re-binds and readbacks and the control plane refuses the deploy while a relay is enrolled; where none is enrolled the control plane's egress-guarded client executes them, including the re-bind rollback
@@ -223,12 +227,15 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 **Exercised against a faithful management-API double:**
 
-- deploy: upload, create the certkey, and bind it to the SSL virtual server
-- rollback: re-bind the virtual server to a previously created certkey
+- deploy: upload the certificate and key files, then update an existing SSL certkey to use them
+- rollback: point that certkey back to its predecessor files
+- readback: check the certificate file on the certkey and whether any SSL virtual server is bound to it
 - appliance key (key_generation=appliance): the NetScaler generates an ECDSA P-256 key file and a CSR named for the renewal job, the certkey binds the signed certificate to that key, and a rollback re-binds a predecessor with its own key file, which is never read
 
 **Known limits:**
 
+- create the SSL certkey and bind it to the intended virtual server before deployment. A binding to any virtual server does not prove which listener serves the certificate
+- save the running configuration using the appliance change process. The connector does not save it to startup configuration
 - cluster and HA-pair propagation is not performed; one NSIP is addressed
 
 ## paloalto
@@ -241,13 +248,14 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 - deploy: import the certificate and the private key as separate calls, in order; with ssl_tls_profile the objects are fingerprint-named, the shared SSL/TLS service profile is set to the new certificate and a partial commit scoped to commit_admin pushes only that administrator's changes
 - rollback: set the SSL/TLS service profile back to a previously imported fingerprint-named certificate and partial-commit it (targets with ssl_tls_profile only)
-- readback: report the certificate the SSL/TLS service profile is set to (targets with ssl_tls_profile only)
+- readback: check the active profile after the partial commit job succeeds (targets with ssl_tls_profile only)
 - appliance key (key_generation=appliance, targets with ssl_tls_profile): the firewall generates an ECDSA P-256 key and a CSR for an external authority in a certificate object named for the renewal job, the signed certificate is imported into it and the profile set to it in a partial commit; readback exports the bound certificate, never its key, and a rollback sets the profile back to a predecessor's object after checking it holds that certificate
 
 **Known limits:**
 
 - a target without ssl_tls_profile imports in place under the target name and issues no commit, leaving the candidate configuration to the operator's own commit policy; its rollback is refused as not configured rather than reported done
-- the partial commit is scoped to commit_admin; other administrators' staged changes are never pushed, and a profile outside the shared location is not modeled
+- configure a dedicated commit_admin. A partial commit can include other staged changes by the same administrator
+- the connector addresses a firewall directly and supports shared profiles. Panorama pushes are outside this contract
 - PAN-OS keeps no CSR once the certificate for it is imported, so an appliance-key renewal reclaimed after that import stops and says so instead of requesting a second signature
 
 ## postgresql

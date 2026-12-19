@@ -646,6 +646,24 @@ can save it using `PUT /api/v1/setup/checklist/issuer` and an
 `{"source":"external","id":"<configured CA ID>"}` to select an external CA.
 Use `private` for an active, signer-backed authority from this tenant.
 
+### Choose where a renewal key will be created
+
+A new tenant starts with control-plane key generation off. Before scheduling a
+renewal, check where the destination will create the next private key. A
+successful management login alone cannot answer this.
+
+- A host agent can generate its key locally. A single BIG-IP, NetScaler, A10,
+  PAN-OS or Cisco ISE can use [appliance key generation](features/deployment-connectors.md)
+  with the appropriate binding and relay.
+- FortiGate, a BIG-IP HA pair, Kemp, AWS ACM, Azure Key Vault and Google
+  Certificate Manager use control-plane keys for automated renewals on this path.
+  If your custody policy allows that, an administrator with `access:write` can
+  open **System health → Configuration evidence → Control-plane key generation**
+  at `/admin/system`, record a reason and enable the tenant-wide setting.
+  Confirm the saved decision and test a renewal before depending on it.
+  If policy forbids it, leave the setting off and choose a supported local key
+  path. Providing a CSR for a single issuance does not automate the next renewal.
+
 ### Save the deployment key backup
 
 Under **Back up your deployment key**, check whether the service has loaded

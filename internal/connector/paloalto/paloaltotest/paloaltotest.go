@@ -65,6 +65,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -110,7 +111,8 @@ type Server struct {
 
 	mu           sync.Mutex
 	objects      map[string]Object
-	profiles     map[string]string // ssl-tls-service-profile -> certificate name
+	profiles     map[string]string // active bindings
+	staged       map[string]string
 	commits      int
 	commitAdmins []string
 	imports      []Import
@@ -143,6 +145,7 @@ func New(apiKey []byte) *Server {
 		apiKey:     append([]byte(nil), apiKey...),
 		objects:    map[string]Object{},
 		profiles:   map[string]string{},
+		staged:     map[string]string{},
 		deviceKeys: map[string]*crypto.LockedSigner{},
 		csrs:       map[string][]byte{},
 	}
@@ -379,7 +382,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	case "commit":
 		admin := between(q.Get("cmd"), "<partial><admin><member>", "</member></admin></partial>")
-		if admin == "" {
+		if admin == "" || q.Get("action") != "partial" {
 			// A full commit would push every admin's staged changes; the
 			// connector promises a partial commit, so the double refuses the
 			// unscoped form.
@@ -394,11 +397,28 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.commits++
+		id := strconv.Itoa(s.commits)
+		for profile, cert := range s.staged {
+			s.profiles[profile] = cert
+		}
+		clear(s.staged)
 		s.commitAdmins = append(s.commitAdmins, admin)
 		s.mu.Unlock()
-		writeEnvelope(w, http.StatusOK, `<response status="success" code="19"><result><msg><line>Commit succeeded</line></msg></result></response>`)
+		writeEnvelope(w, http.StatusOK, `<response status="success" code="19"><result><job>`+id+`</job></result></response>`)
 		return
 	case "op":
+		if id := between(q.Get("cmd"), "<show><jobs><id>", "</id></jobs></show>"); id != "" {
+			s.mu.Lock()
+			jobID := strconv.Itoa(s.commits)
+			valid := id == jobID && s.commits > 0
+			s.mu.Unlock()
+			if !valid {
+				writeEnvelope(w, http.StatusBadRequest, `<response status="error"/>`)
+				return
+			}
+			writeEnvelope(w, http.StatusOK, `<response status="success"><result><job><id>`+jobID+`</id><status>FIN</status><result>OK</result></job></result></response>`)
+			return
+		}
 		s.generate(w, q.Get("cmd"))
 		return
 	case "export":
@@ -515,10 +535,13 @@ func (s *Server) handleConfig(w http.ResponseWriter, q map[string][]string) {
 	}
 	xpath := get("xpath")
 	switch get("action") {
-	case "get":
+	case "get", "show":
 		if profile := between(xpath, "/config/shared/ssl-tls-service-profile/entry[@name='", "']"); profile != "" {
 			s.mu.Lock()
 			cert, set := s.profiles[profile]
+			if staged, ok := s.staged[profile]; ok && get("action") == "get" {
+				cert, set = staged, true
+			}
 			s.mu.Unlock()
 			if !set {
 				writeEnvelope(w, http.StatusOK, `<response status="success" code="7"><result/></response>`)
@@ -550,7 +573,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, q map[string][]string) {
 			writeEnvelope(w, http.StatusOK, `<response status="error" code="12"><result><msg>certificate is invalid</msg></result></response>`)
 			return
 		}
-		s.profiles[profile] = cert
+		s.staged[profile] = cert
 		writeEnvelope(w, http.StatusOK, `<response status="success" code="20"><msg>command succeeded</msg></response>`)
 	default:
 		writeEnvelope(w, http.StatusBadRequest, `<response status="error" code="400"><result><msg>Unsupported action</msg></result></response>`)
