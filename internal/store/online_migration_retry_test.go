@@ -71,6 +71,14 @@ func TestHistoricalIndexMigrationRetryKeepsApplicationWritesAvailable(t *testing
 			afterExpansion: `UPDATE issuance_requests SET ticket_source='servicenow' WHERE tenant_id=$1 AND id=$2`,
 		},
 		{
+			version: 635, index: "notification_recovery_watch",
+			seed: `INSERT INTO notification_responses
+			 (notice_key,tenant_id,certificate_id,owner_id,state,decided_at,actor_ref,next_key,last_event_sequence,accepted_at)
+			 VALUES ($1,$2,'71100000-0000-4000-8000-000000000003','71100000-0000-4000-8000-000000000004','accepted',now(),'original-responder','',7,now())`,
+			write:          `UPDATE notification_responses SET last_event_sequence=last_event_sequence+1 WHERE tenant_id=$1 AND notice_key=$2`,
+			afterExpansion: `UPDATE notification_responses SET recovery='{"state":"resolved"}',recovery_sequence=8 WHERE tenant_id=$1 AND notice_key=$2`,
+		},
+		{
 			version: 229, index: "certificate_receipt_issuance_origin",
 			seed: `INSERT INTO certificate_metadata_receipts
 			 (event_id,tenant_id,event_sequence,event_digest,issuance_status,issuance_fingerprint,issuance_time)
@@ -124,7 +132,7 @@ func TestHistoricalIndexMigrationRetryKeepsApplicationWritesAvailable(t *testing
 				if !target.noTx {
 					t.Fatal("index must be a no-transaction migration")
 				}
-			case 416, 417, 504:
+			case 416, 417, 504, 635:
 				execution, err := store.OnlineMigrationExecutionSQLForTest(target.name, []byte(target.body))
 				if err != nil {
 					t.Fatal(err)
@@ -230,6 +238,18 @@ func TestHistoricalIndexMigrationRetryKeepsApplicationWritesAvailable(t *testing
 				t.Fatalf("finish online migration: %v", err)
 			}
 			assertIndexReady(t, ctx, pool, tc.index)
+			if tc.version == 635 {
+				assertHistoricalOnlineLedger(t, pool, target)
+				var valid bool
+				if err := pool.QueryRow(ctx, `SELECT convalidated FROM pg_constraint WHERE conrelid='notification_responses'::regclass AND conname='notification_recovery_version'`).Scan(&valid); err != nil || !valid {
+					t.Fatalf("recovery check not validated: %v", err)
+				}
+				var preserved int
+				if err := pool.QueryRow(ctx, `SELECT count(*) FROM notification_responses WHERE tenant_id IN ($1::uuid,$2::uuid) AND actor_ref='original-responder'
+				 AND last_event_sequence=8 AND recovery_sequence=8 AND recovery->>'state'='resolved'`, tenantA, tenantB).Scan(&preserved); err != nil || preserved != 2 {
+					t.Fatalf("lost in-flight recovery decisions: rows=%d err=%v", preserved, err)
+				}
+			}
 			var name, checksum string
 			if err := pool.QueryRow(ctx, `SELECT name,checksum FROM schema_migrations WHERE version=$1`, tc.version).Scan(&name, &checksum); err != nil {
 				t.Fatal(err)

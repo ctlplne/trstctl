@@ -126,6 +126,13 @@ concurrently. A database that already applied 0504 keeps its ledger row; it
 does not rebuild the index. Historical rows start with an empty source rather
 than an invented ticket origin.
 
+For pending migration 0635, the runner adds the recovery fields and starts
+enforcing the version check for new writes. It builds the partial index
+`notification_recovery_watch` concurrently before validating existing rows.
+This lets operators record decisions during index construction. A restart
+checks the exact column, constraint and index definitions before continuing.
+The SQL file and original checksum stay unchanged on upgraded installations.
+
 For pending migration 0530, the runner builds the notification routing policy
 `(tenant_id, id)` unique index concurrently and attaches it as the primary key
 in a short transaction with a five-second lock-wait limit. Existing policy rows

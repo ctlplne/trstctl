@@ -50,6 +50,9 @@ func prepareHistoricalOnlineUpgrade(t *testing.T, version int) (*store.Store, *p
 			seed = `INSERT INTO notification_delivery_receipts
 			 (id,tenant_id,destination,notification_key_digest,payload_digest,channel,attempts,delivered_at)
 			 VALUES ($1,$2,'notification.send','original-command','original-payload','email',7,now())`
+		case 635:
+			seed = `INSERT INTO notification_responses (notice_key,tenant_id,certificate_id,owner_id,state,decided_at,actor_ref,next_key,last_event_sequence,accepted_at)
+			 VALUES ($1,$2,'71100000-0000-4000-8000-000000000003','71100000-0000-4000-8000-000000000004','accepted',now(),'original-responder','',7,now())`
 		case 253:
 			seed = `INSERT INTO pam_sessions
 			 (id,tenant_id,target_type,target_id,role,status,subject,requested_by,reason,started_at,expires_at)
@@ -216,6 +219,9 @@ func TestHistoricalOnlineMigrationRefusesSchemaLookalikes(t *testing.T) {
 		{219, "partial-columns", `ALTER TABLE notification_delivery_receipts DROP COLUMN routing_source`, "partial column expansion"},
 		{253, "wrong-column", `ALTER TABLE pam_sessions ALTER COLUMN revocation_reason SET DEFAULT 'invented'`, "mismatched column"},
 		{253, "partial-columns", `ALTER TABLE pam_sessions DROP COLUMN revocation_reason`, "partial column expansion"},
+		{635, "wrong-index", `CREATE INDEX notification_recovery_watch ON notification_responses (tenant_id,notice_key) WHERE state='accepted'`, "different definition"},
+		{635, "weaker-check", `ALTER TABLE notification_responses DROP CONSTRAINT notification_recovery_version;
+		 ALTER TABLE notification_responses ADD CONSTRAINT notification_recovery_version CHECK (recovery_sequence>0)`, "mismatched constraint"},
 		{211, "weaker-check", `ALTER TABLE connector_delivery_receipts DROP CONSTRAINT connector_delivery_receipts_latest_event_sequence_check;
 		 ALTER TABLE connector_delivery_receipts ADD CONSTRAINT connector_delivery_receipts_latest_event_sequence_check CHECK (latest_event_sequence>=-1)`, "mismatched constraint"},
 	} {
@@ -281,7 +287,7 @@ func TestHistoricalOnlineMigrationExpansionLockFailureIsRetryable(t *testing.T) 
 }
 
 func TestHistoricalOnlineMigrationPreservesAlreadyAppliedProvenance(t *testing.T) {
-	for _, version := range []int{211, 219} {
+	for _, version := range []int{211, 219, 635} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) {
 			s, pool, target, _ := prepareHistoricalOnlineUpgrade(t, version)
 			applyMigrationFiles(t, t.Context(), pool, []migrationFile{target})
@@ -300,7 +306,11 @@ func TestHistoricalOnlineMigrationPreservesAlreadyAppliedProvenance(t *testing.T
 				t.Fatal(err)
 			}
 			defer func() { _ = writer.Rollback(context.Background()) }()
-			if _, err := writer.Exec(t.Context(), "UPDATE "+table+" SET attempts=attempts+1 WHERE tenant_id=$1", tenantA); err != nil {
+			update := "UPDATE " + table + " SET attempts=attempts+1 WHERE tenant_id=$1"
+			if version == 635 {
+				update = "UPDATE notification_responses SET last_event_sequence=last_event_sequence+1 WHERE tenant_id=$1"
+			}
+			if _, err := writer.Exec(t.Context(), update, tenantA); err != nil {
 				t.Fatal(err)
 			}
 			if err := s.Migrate(t.Context()); err != nil {
