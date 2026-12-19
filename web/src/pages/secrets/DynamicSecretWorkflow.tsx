@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { StepShell } from "@/components/wizard/StepShell";
 import { useTranslation } from "@/i18n/I18nProvider";
-import { ApiError, api, type DynamicLease, type DynamicLeasePreview, type DynamicLeaseRequest } from "@/lib/api";
+import { ApiError, api, type DynamicLease, type DynamicLeasePreview, type DynamicLeaseRequest, type DynamicSecretConfiguredProvider } from "@/lib/api";
 import { apiProblemMessage } from "@/lib/apiProblem";
 import { useCapabilities, useCapabilityAction, useCapabilityExecution } from "@/lib/capabilities";
 import { useApiQuery } from "@/lib/query";
@@ -32,11 +32,23 @@ type DynamicLeaseForm = {
 const preferredLeaseTTLSeconds = 900;
 const preferredRenewalSeconds = 300;
 
-function defaultLeaseTiming(maximumTTLSeconds: number): { ttl: number; renewal: number } {
-  const maximum = Math.max(1, Math.floor(maximumTTLSeconds));
-  if (maximum === 1) return { ttl: 1, renewal: 1 };
-  const renewal = Math.min(preferredRenewalSeconds, Math.max(1, Math.floor(maximum / 3)));
-  return { ttl: Math.max(1, Math.min(preferredLeaseTTLSeconds, maximum - renewal)), renewal };
+function leaseBounds(provider: DynamicSecretConfiguredProvider) {
+  return { minimum: provider.minimum_ttl_seconds ?? 1, maximum: provider.maximum_ttl_seconds };
+}
+
+function validLifetime(provider: DynamicSecretConfiguredProvider, ttl: number) {
+  const { minimum, maximum } = leaseBounds(provider);
+  return Number.isSafeInteger(ttl) && ttl >= minimum && (maximum === 0 || ttl <= maximum);
+}
+
+function defaultLeaseTiming(provider: DynamicSecretConfiguredProvider): { ttl: number; renewal: number } {
+  const { minimum, maximum } = leaseBounds(provider);
+  // An unbounded source reports zero. It still enforces its minimum.
+  if (maximum === 0) return { ttl: Math.max(minimum, preferredLeaseTTLSeconds), renewal: preferredRenewalSeconds };
+  // Leave room for renewal only if the initial credential can still be issued.
+  const reserve = Math.min(preferredRenewalSeconds, Math.max(1, Math.floor(maximum / 3)));
+  const ttl = Math.max(minimum, Math.min(preferredLeaseTTLSeconds, maximum - reserve));
+  return { ttl, renewal: Math.min(reserve, Math.max(0, maximum - ttl)) };
 }
 
 function newDynamicLeaseIdempotencyKey(): string {
@@ -109,14 +121,29 @@ function LiveDynamicSecretWorkflow({ loadBlocked, setupRequest, closeSetup }: Dy
     if (receipt && !metadata.active) setCredential(null);
   }, [receipt, metadata.active]);
 
+  function describeLifetime(source: DynamicSecretConfiguredProvider) {
+    const bounds = leaseBounds(source);
+    if (bounds.maximum === 0) return t("secrets.dynamic.lifetimeMinimum", { minimum: bounds.minimum });
+    if (bounds.minimum > bounds.maximum) return t("secrets.dynamic.lifetimeConflict");
+    if (bounds.minimum === bounds.maximum) return t("secrets.dynamic.lifetimeExact", { seconds: bounds.minimum });
+    return t("secrets.dynamic.lifetimeRange", bounds);
+  }
+
   const schema = useMemo(
     () =>
-      z.object({
-        provider: z.string().trim().min(1, t("secrets.dynamic.required")),
-        role: z.string().trim().min(1, t("secrets.dynamic.required")),
-        ttlSeconds: z.number().int().positive(t("secrets.dynamic.ttlError")),
-      }),
-    [t],
+      z
+        .object({
+          provider: z.string().trim().min(1, t("secrets.dynamic.required")),
+          role: z.string().trim().min(1, t("secrets.dynamic.required")),
+          ttlSeconds: z.number().int().positive(t("secrets.dynamic.ttlError")),
+        })
+        .superRefine((request, ctx) => {
+          const source = catalog?.configured_providers.find((p) => p.id === request.provider);
+          if (source && !validLifetime(source, request.ttlSeconds)) {
+            ctx.addIssue({ code: "custom", path: ["ttlSeconds"], message: t("secrets.dynamic.lifetimeInvalid") });
+          }
+        }),
+    [catalog, t],
   );
   const {
     control,
@@ -139,13 +166,11 @@ function LiveDynamicSecretWorkflow({ loadBlocked, setupRequest, closeSetup }: Dy
   useEffect(() => {
     if (!catalog || catalog.configured_providers.length === 0 || providerID) return;
     const provider = catalog.configured_providers[0];
-    const timing = defaultLeaseTiming(provider.maximum_ttl_seconds);
+    const timing = defaultLeaseTiming(provider);
     setValue("provider", provider.id, { shouldValidate: true });
     setValue("role", provider.allowed_roles[0] ?? "", { shouldValidate: true });
-    if (provider.maximum_ttl_seconds > 0) {
-      setValue("ttlSeconds", timing.ttl, { shouldValidate: true });
-      setExtendSeconds(String(timing.renewal));
-    }
+    setValue("ttlSeconds", timing.ttl, { shouldValidate: true });
+    setExtendSeconds(String(timing.renewal));
   }, [catalog, providerID, setValue]);
 
   function invalidateReview() {
@@ -160,7 +185,7 @@ function LiveDynamicSecretWorkflow({ loadBlocked, setupRequest, closeSetup }: Dy
 
   function selectProvider(id: string) {
     const next = catalog?.configured_providers.find((provider) => provider.id === id);
-    const timing = next ? defaultLeaseTiming(next.maximum_ttl_seconds) : null;
+    const timing = next ? defaultLeaseTiming(next) : null;
     invalidateReview();
     setValue("provider", id, { shouldDirty: true, shouldValidate: true });
     setValue("role", next?.allowed_roles[0] ?? "", { shouldDirty: true, shouldValidate: true });
@@ -284,7 +309,7 @@ function LiveDynamicSecretWorkflow({ loadBlocked, setupRequest, closeSetup }: Dy
 
   function startAgain() {
     const firstProvider = catalog?.configured_providers[0];
-    const timing = firstProvider ? defaultLeaseTiming(firstProvider.maximum_ttl_seconds) : { ttl: 900, renewal: 300 };
+    const timing = firstProvider ? defaultLeaseTiming(firstProvider) : { ttl: 900, renewal: 300 };
     reset({
       provider: firstProvider?.id ?? "",
       role: firstProvider?.allowed_roles[0] ?? "",
@@ -308,7 +333,15 @@ function LiveDynamicSecretWorkflow({ loadBlocked, setupRequest, closeSetup }: Dy
   const configured = catalog.configured_providers;
   const currentRequest: DynamicLeaseRequest = { provider: providerID ?? "", role: role ?? "", ttl_seconds: Number(ttlSeconds) || 0 };
   const currentReview = review?.requestKey === requestKey(currentRequest) ? review.plan : null;
-  const configureReady = Boolean(selectedProvider?.ready && role && Number(ttlSeconds) > 0 && previewRunnable && !loadBlocked);
+  const bounds = selectedProvider ? leaseBounds(selectedProvider) : null;
+  const lifetimeHelp = [
+    selectedProvider && describeLifetime(selectedProvider),
+    bounds && bounds.maximum > 0 && Number(ttlSeconds) === bounds.maximum && t("secrets.dynamic.fullLifetime"),
+    t("secrets.dynamic.ttlHelp"),
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const configureReady = Boolean(selectedProvider?.ready && role && validLifetime(selectedProvider, Number(ttlSeconds)) && previewRunnable && !loadBlocked);
   const renewalHeadroom = metadata.headroom;
   const renewalSeconds = Number(extendSeconds);
   const renewalReady = Number.isSafeInteger(renewalSeconds) && renewalSeconds > 0 && renewalSeconds <= renewalHeadroom;
@@ -420,14 +453,14 @@ function LiveDynamicSecretWorkflow({ loadBlocked, setupRequest, closeSetup }: Dy
                   </Select>
                 )}
               </Field>
-              <Field label={t("secrets.dynamic.ttl")} description={t("secrets.dynamic.ttlHelp")} error={errors.ttlSeconds?.message} required>
+              <Field label={t("secrets.dynamic.ttl")} description={lifetimeHelp} error={errors.ttlSeconds?.message} required>
                 {(field) => (
                   <Input
                     {...field}
                     {...register("ttlSeconds", { valueAsNumber: true, onChange: invalidateReview })}
                     type="number"
-                    min="1"
-                    max={selectedProvider?.maximum_ttl_seconds || undefined}
+                    min={bounds?.minimum ?? 1}
+                    max={bounds?.maximum || undefined}
                     step="1"
                     required
                   />
@@ -579,8 +612,9 @@ function LiveDynamicSecretWorkflow({ loadBlocked, setupRequest, closeSetup }: Dy
                       type="number"
                       min="1"
                       max={renewalHeadroom || undefined}
+                      disabled={renewalHeadroom <= 0}
                       step="1"
-                      value={extendSeconds}
+                      value={renewalHeadroom > 0 ? extendSeconds : ""}
                       onChange={(event) => setExtendSeconds(event.target.value)}
                     />
                   )}

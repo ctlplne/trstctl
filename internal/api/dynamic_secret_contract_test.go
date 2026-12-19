@@ -35,6 +35,14 @@ func TestDynamicSecretContractsExposeProviderConfigurationAndEffectFreePreview(t
 			t.Fatalf("provider catalog does not require %s: %#v", field, catalog["required"])
 		}
 	}
+	configured := schemas["DynamicSecretConfiguredProvider"].(map[string]any)
+	fields := configured["properties"].(map[string]any)
+	for _, key := range []string{"minimum_ttl_seconds", "maximum_ttl_seconds"} {
+		field, ok := fields[key].(map[string]any)
+		if !ok || field["type"] != "integer" {
+			t.Errorf("provider catalog needs an integer %s", key)
+		}
+	}
 	preview := schemas["DynamicLeasePreview"].(map[string]any)
 	for _, field := range []string{"capability", "operation", "ready", "effect_free", "provider_id", "provider_type", "role", "effective_ttl_seconds", "maximum_ttl_seconds", "request_fingerprint", "preview_writes", "preview_external_effects", "execute_writes", "execute_external_effects", "recovery_steps", "verification_steps", "secret_data_handling"} {
 		if !dynamicSecretContractContains(preview["required"], field) {

@@ -1453,6 +1453,166 @@ describe("secrets surface", () => {
     expect(apiMock.issueDynamicLease).not.toHaveBeenCalled();
   });
 
+  it("prepares a Kubernetes reader with the store offline and keeps credentials and private network access out of the example", async () => {
+    const user = userEvent.setup();
+    const view = secretsRuntime(false);
+    view.items.push(secretsCapabilityItem("F65", ["listDynamicSecretProviders"], false));
+    renderSecretsWithRuntime(view, "/secrets/engines");
+    await user.click(await screen.findByRole("button", { name: "Add source" }));
+    const guide = within(await screen.findByRole("region", { name: "Enable the secret store before adding a source" }));
+    const kind = guide.getByRole("combobox", { name: "Source type" });
+    const id = guide.getByRole("textbox", { name: /Source ID/ });
+    await user.type(id, "orders");
+    await user.click(guide.getByRole("checkbox", { name: "Include stored credential rotation" }));
+    await user.selectOptions(kind, "kubernetes");
+    const field = guide.getByLabelText("Kubernetes configuration example") as HTMLTextAreaElement;
+    expect(field.readOnly).toBe(true);
+    expect(JSON.parse(field.value)).toEqual({
+      secrets: { enable_api: true },
+      secret_integrations: {
+        dynamic_providers: [
+          {
+            tenant_id: "t1",
+            id: "orders",
+            type: "kubernetes",
+            endpoint: "https://REPLACE_HOST:6443",
+            namespace: "trstctl-credential-leases",
+            kubernetes_audience: "REPLACE_AUDIENCE",
+            kubernetes_tls_ca_ref: "file:/REPLACE/kubernetes-api-ca.pem",
+            bearer_token_ref: "file:/REPLACE/kubernetes-issuer-token",
+            allowed_roles: ["reader"],
+            role_bindings: { reader: "Role/lease-reader" },
+            max_ttl: "30m",
+          },
+        ],
+      },
+    });
+    expect(guide.queryByRole("checkbox", { name: /stored credential rotation/ })).toBeNull();
+    expect(guide.getByText(/serviceaccounts\/token/)).toBeVisible();
+    expect(guide.getByText(/private_egress_cidrs/)).toBeVisible();
+    await user.type(id, "/bad");
+    expect(guide.queryByLabelText("Kubernetes configuration example")).toBeNull();
+    expect(apiMock.dynamicSecretProviders).not.toHaveBeenCalled();
+    expect(apiMock.previewDynamicLease).not.toHaveBeenCalled();
+    expect(apiMock.issueDynamicLease).not.toHaveBeenCalled();
+  });
+
+  it("offers a live Kubernetes example only when its required fields and credential references match the server", async () => {
+    const user = userEvent.setup();
+    const base = await apiMock.dynamicSecretProviders();
+    const requirements = [
+      { key: "tenant_id", required: true, kind: "tenant" },
+      { key: "id", required: true, kind: "identifier" },
+      { key: "allowed_roles", required: true, kind: "role_allowlist" },
+      { key: "max_ttl", required: false, kind: "duration" },
+      { key: "endpoint", required: true, kind: "value" },
+      { key: "namespace", required: true, kind: "value" },
+      { key: "kubernetes_audience", required: true, kind: "value" },
+      { key: "bearer_token_ref", required: true, kind: "credential_reference" },
+      { key: "kubernetes_tls_ca_ref", required: false, kind: "credential_reference" },
+      { key: "role_bindings", required: true, kind: "role_binding" },
+    ].map((r) => ({ ...r, label: r.key, description: "Check the source" }));
+    const provider = { type: "kubernetes", label: "Kubernetes", purpose: "Read a single ConfigMap.", requirements };
+    const source = { ...base.configured_providers[0], type: "kubernetes", id: "orders", allowed_roles: ["reader"] };
+    apiMock.dynamicSecretProviders.mockResolvedValue({ ...base, configured_providers: [source], supported_providers: [provider] });
+    renderSecrets("/secrets/engines");
+    await user.click(await screen.findByRole("button", { name: "Add source" }));
+    const guide = within(await screen.findByRole("region", { name: "Set up a temporary credential source" }));
+    await user.selectOptions(guide.getByRole("combobox", { name: "Source type" }), "kubernetes");
+    const id = guide.getByRole("textbox", { name: /Source ID/ });
+    const example = () => guide.queryByLabelText("Kubernetes configuration example") as HTMLTextAreaElement | null;
+    await user.type(id, "orders");
+    expect(example()).toBeNull();
+    expect(guide.getByRole("button", { name: "Use this source" })).toBeEnabled();
+    expect(guide.queryByText(/stored credential rotation/i)).toBeNull();
+    await user.type(id, "2");
+    const doc = JSON.parse(example()?.value ?? "{}");
+    expect(doc).not.toHaveProperty("secrets");
+    expect(doc.secret_integrations.dynamic_providers[0]).toMatchObject({
+      tenant_id: "t1",
+      id: "orders2",
+      type: "kubernetes",
+      role_bindings: { reader: "Role/lease-reader" },
+    });
+    for (const bad of [
+      requirements.filter((r) => r.key !== "namespace"),
+      requirements.map((r) => (r.key === "bearer_token_ref" ? { ...r, kind: "value" } : r)),
+      requirements.map((r) => (r.key === "kubernetes_audience" ? { ...r, required: false } : r)),
+      [...requirements, { key: "extra", label: "Extra field", kind: "value", description: "Next version", required: true }],
+    ]) {
+      apiMock.dynamicSecretProviders.mockResolvedValue({ ...base, configured_providers: [], supported_providers: [{ ...provider, requirements: bad }] });
+      await user.click(guide.getByRole("button", { name: "Check running sources" }));
+      await waitFor(() => expect(example()).toBeNull());
+      expect(guide.getByText("Source settings and requirements").closest("details")).toHaveAttribute("open");
+      apiMock.dynamicSecretProviders.mockResolvedValue({ ...base, configured_providers: [source], supported_providers: [provider] });
+      await user.click(guide.getByRole("button", { name: "Check running sources" }));
+      await waitFor(() => expect(example()).not.toBeNull());
+    }
+    expect(apiMock.issueDynamicLease).not.toHaveBeenCalled();
+  });
+
+  it("uses the running provider lifetime bounds for the first selection, changes and preview", async () => {
+    const user = userEvent.setup();
+    const base = await apiMock.dynamicSecretProviders();
+    const make = (type: string, min: number, max: number) => ({
+      ...base.configured_providers[0],
+      id: type,
+      type,
+      minimum_ttl_seconds: min,
+      maximum_ttl_seconds: max,
+    });
+    apiMock.dynamicSecretProviders.mockResolvedValue({
+      ...base,
+      configured_providers: [
+        make("kubernetes", 600, 600),
+        make("aws-sts", 900, 1080),
+        make("aws-iam", 900, 900),
+        make("future", 733, 800),
+        make("invalid", 900, 899),
+        make("no-maximum", 1234, 0),
+        base.configured_providers[0],
+      ],
+    });
+    renderSecrets("/secrets/engines");
+    await user.click(await screen.findByRole("button", { name: "Open temporary credential" }));
+    const ttl = await screen.findByLabelText("Lifetime in seconds");
+    const source = screen.getByLabelText("Connected provider");
+    const review = screen.getByRole("button", { name: "Review without creating" });
+    await waitFor(() => expect(ttl).toHaveValue(600));
+    expect(ttl).toHaveAttribute("min", "600");
+    expect(ttl).toHaveAttribute("max", "600");
+    expect(screen.getByText(/no room to renew/i)).toBeVisible();
+    expect(review).toBeEnabled();
+    await user.selectOptions(source, "aws-iam");
+    expect(ttl).toHaveValue(900);
+    await user.selectOptions(source, "future");
+    expect(ttl).toHaveValue(733);
+    await user.selectOptions(source, "no-maximum");
+    expect(ttl).toHaveValue(1234);
+    expect(ttl).not.toHaveAttribute("max");
+    expect(review).toBeEnabled();
+    await user.selectOptions(source, "invalid");
+    expect(review).toBeDisabled();
+    expect(screen.getByText(/shorter than the provider minimum/i)).toBeVisible();
+    await user.selectOptions(source, "payments-db");
+    expect(ttl).toHaveValue(900);
+    expect(ttl).toHaveAttribute("min", "1");
+    await user.selectOptions(source, "aws-sts");
+    expect(ttl).toHaveValue(900);
+    expect(ttl).toHaveAttribute("min", "900");
+    for (const value of ["899", "1081", "900.5"]) {
+      await user.clear(ttl);
+      await user.type(ttl, value);
+      expect(review).toBeDisabled();
+    }
+    expect(apiMock.previewDynamicLease).not.toHaveBeenCalled();
+    await user.clear(ttl);
+    await user.type(ttl, "900");
+    await user.click(review);
+    await waitFor(() => expect(apiMock.previewDynamicLease).toHaveBeenCalledWith({ provider: "aws-sts", role: "readonly-reporting", ttl_seconds: 900 }));
+    expect(apiMock.issueDynamicLease).not.toHaveBeenCalled();
+  });
+
   it("offers scoped Redis and MongoDB readers before activation without copying a previous rotation choice", async () => {
     const user = userEvent.setup();
     const view = secretsRuntime(false);

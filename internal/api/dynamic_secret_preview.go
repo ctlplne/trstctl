@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"sort"
@@ -44,6 +45,7 @@ type dynamicSecretConfiguredProvider struct {
 	Label                 string   `json:"label"`
 	AllowedRoles          []string `json:"allowed_roles"`
 	StaticRotationRoles   []string `json:"static_rotation_roles"`
+	MinimumTTLSeconds     int      `json:"minimum_ttl_seconds"`
 	MaximumTTLSeconds     int64    `json:"maximum_ttl_seconds"`
 	Ready                 bool     `json:"ready"`
 	ConfigurationRevision string   `json:"configuration_revision"`
@@ -795,6 +797,7 @@ func dynamicSecretConfiguredProviderFrom(provider dynsecret.Provider) dynamicSec
 	if bounded, ok := provider.(dynamicSecretMaximumTTL); ok {
 		configured.MaximumTTLSeconds = int64(bounded.MaximumTTL() / time.Second)
 	}
+	configured.MinimumTTLSeconds = dynamicLeaseMinimumSeconds(configured.Type)
 	_, configured.Revocation = dynamicSecretProviderAuthority(configured.Type)
 	if stated, ok := provider.(interface{ DynamicSecretRevocation() string }); ok && stated.DynamicSecretRevocation() != "" {
 		configured.Revocation = stated.DynamicSecretRevocation()
@@ -867,6 +870,20 @@ func normalizeDynamicLeaseIssueRequest(req dynamicLeaseIssueRequest) (dynamicLea
 	return req, nil
 }
 
+// Keep catalog defaults and request validation on the same provider rules.
+// Compute the lower bound from the trusted provider type even for callers
+// constructing an internal request without the wire representation.
+func dynamicLeaseMinimumSeconds(providerType string) int {
+	switch providerType {
+	case "kubernetes":
+		return 600
+	case "aws-iam", "aws-sts":
+		return 900
+	default:
+		return 1
+	}
+}
+
 func validateDynamicLeaseProviderRequest(provider dynamicSecretConfiguredProvider, req dynamicLeaseIssueRequest) error {
 	if !provider.Ready {
 		return errStatus(http.StatusServiceUnavailable, "dynamic secret provider is not ready; repair its startup configuration and restart")
@@ -877,11 +894,15 @@ func validateDynamicLeaseProviderRequest(provider dynamicSecretConfiguredProvide
 	if provider.MaximumTTLSeconds > 0 && int64(req.TTLSeconds) > provider.MaximumTTLSeconds {
 		return errStatus(http.StatusUnprocessableEntity, "ttl_seconds exceeds the configured provider maximum")
 	}
-	if provider.Type == "kubernetes" && req.TTLSeconds < 600 {
-		return errStatus(http.StatusUnprocessableEntity, "Kubernetes token leases require at least 600 seconds")
-	}
-	if (provider.Type == "aws-iam" || provider.Type == "aws-sts") && req.TTLSeconds < 900 {
-		return errStatus(http.StatusUnprocessableEntity, "AWS STS sessions require at least 900 seconds")
+	if minimum := dynamicLeaseMinimumSeconds(provider.Type); req.TTLSeconds < minimum {
+		service := "Dynamic leases"
+		switch provider.Type {
+		case "kubernetes":
+			service = "Kubernetes token leases"
+		case "aws-iam", "aws-sts":
+			service = "AWS STS sessions"
+		}
+		return errStatus(http.StatusUnprocessableEntity, fmt.Sprintf("%s require at least %d seconds", service, minimum))
 	}
 	return nil
 }

@@ -7045,6 +7045,7 @@ DynamicSecretConfiguredProvider = TypedDict(
         'id': str,
         'label': str,
         'maximum_ttl_seconds': int,
+        'minimum_ttl_seconds': int,
         'ready': bool,
         'refresh_token_roles': list[str],
         'revocation': str,

@@ -579,11 +579,32 @@ If **Secret store is off** appears, **Add source** shows a configuration
 example without querying the disabled service. Enabling `secrets.enable_api`
 is an installation-wide host change. Merge the setting into the existing
 service configuration. On a new installation you can save the example in a
-private JSON file. For PostgreSQL, enter a new source ID to include the
-tenant's reader in the same restart. Check for duplicate IDs before merging.
-The PostgreSQL example already includes the store setting. For other source
-types, validate and restart as described below, then return to **Add source**.
-A missing route or insufficient permission needs separate investigation.
+private JSON file. PostgreSQL, MySQL, MongoDB, Redis and Kubernetes offer
+reader examples in this first step. Enter a new source ID to include the
+tenant's reader in the same restart. Each example includes the store setting.
+Check for duplicate IDs before merging. For other types, validate and restart
+as described below, then return to **Add source**. A missing route or
+insufficient permission needs separate investigation.
+
+For Kubernetes, create a dedicated namespace and a narrow `lease-reader`
+Role. Follow the [issuer permission and API configuration steps](../configuration.md)
+before applying the example. Replace the host, port, cluster audience and
+both file paths on the server. The example grants no private network access.
+For a private cluster, permit only the API server addresses. Keep issuer
+credentials on the server. Verify one permitted read and one forbidden read
+with the temporary token. After renewal switch the workload to the new token
+and lease ID, then check that the cluster rejects the old token. After
+revocation, refresh until the provider confirms removal and check rejection
+again.
+
+The provider catalog at `GET /api/v1/secrets/leases/providers` reports
+`minimum_ttl_seconds` and `maximum_ttl_seconds`. A zero maximum means
+the catalog specifies no upper bound. Preview checks the requested lifetime
+before issuance. Kubernetes requires at least 600 seconds and AWS STS requires
+at least 900. The console reserves time for renewal when possible. If the
+maximum equals the minimum, arrange a replacement before expiry. When
+renewing a token, the minimum applies to the remaining lifetime plus the
+extension.
 
 For PostgreSQL, start with the example for your tenant. Merge the new entry
 into `secret_integrations.dynamic_providers`, preserving the rest of the

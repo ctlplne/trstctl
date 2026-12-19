@@ -27113,6 +27113,10 @@
           "maximum_ttl_seconds": {
             "type": "integer"
           },
+          "minimum_ttl_seconds": {
+            "description": "Shortest initial lifetime accepted by lease preview and issuance, in whole seconds. Earlier servers may omit this field. For a replacement token the limit applies to the total remaining lifetime after extension.",
+            "type": "integer"
+          },
           "ready": {
             "type": "boolean"
           },

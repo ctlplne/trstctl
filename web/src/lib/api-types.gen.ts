@@ -5073,6 +5073,7 @@ export interface DynamicSecretConfiguredProvider {
   id: string;
   label: string;
   maximum_ttl_seconds: number;
+  minimum_ttl_seconds?: number;
   ready: boolean;
   refresh_token_roles?: string[];
   revocation?: "confirmed" | "ttl_only" | "deny_policy";

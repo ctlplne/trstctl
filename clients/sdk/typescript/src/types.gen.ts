@@ -20441,6 +20441,8 @@ export interface components {
             id: string;
             label: string;
             maximum_ttl_seconds: number;
+            /** @description Shortest initial lifetime accepted by lease preview and issuance, in whole seconds. Earlier servers may omit this field. For a replacement token the limit applies to the total remaining lifetime after extension. */
+            minimum_ttl_seconds?: number;
             ready: boolean;
             /** @description An oauth-client-credentials provider's roles whose leases are access tokens drawn with its refresh token (A239-L7, RFC 6749 section 6), narrowed to the role's scopes; the refresh token itself is never handed out or revoked. */
             refresh_token_roles?: string[];

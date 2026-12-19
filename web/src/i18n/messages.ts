@@ -11556,16 +11556,41 @@ export const messages = {
     description: "Prepare an installation for dynamic sources without sending a catalog request.",
   },
   "secrets.source.activationDatabase": {
-    defaultMessage: "Optional database setup in the same restart",
-    description: "Offer a database example while the source catalog is offline.",
+    defaultMessage: "Set up a source in the same restart",
+    description: "Offer a source example while the catalog is offline.",
   },
   "secrets.source.activationScope": {
     defaultMessage:
-      "Choose a database and enter a new source ID to add a reader for tenant {tenant}. The example includes the store setting above. Check the host configuration for duplicate IDs before merging it. Other source types are available after restart.",
+      "Choose a source type and enter a new ID to add a reader for tenant {tenant}. The example includes the store setting above. Check the host configuration for duplicate IDs before merging it. Other source types are available after restart.",
     description: "This template is local and cannot confirm a running source.",
   },
   "secrets.source.pgName": { defaultMessage: "PostgreSQL", description: "Local database example for initial setup." },
   "secrets.source.mongoName": { defaultMessage: "MongoDB", description: "Database offered during store setup." },
+  "secrets.source.kubernetesName": { defaultMessage: "Kubernetes", description: "Cluster source offered during initial setup." },
+  "secrets.source.kubernetesExample": {
+    defaultMessage: "Kubernetes configuration example",
+    description: "Read-only configuration for a temporary Kubernetes reader.",
+  },
+  "secrets.source.kubernetesRole": {
+    defaultMessage:
+      "In a dedicated namespace, create a Role named lease-reader with only the reads the application needs. Give the issuer permission to create, get and delete service accounts, Secrets and RoleBindings there. Allow it to create serviceaccounts/token and bind only that Role.",
+    description: "Prepare a scoped Kubernetes issuer and target role.",
+  },
+  "secrets.source.kubernetesFiles": {
+    defaultMessage:
+      "Replace the host, API port and audience with values from your cluster administrator. On the server, put the issuer token and the API server CA in separate files with mode 0600. Replace both example paths. Keep the token out of this form.",
+    description: "Where to set cluster connection details without exposing a credential.",
+  },
+  "secrets.source.kubernetesNetwork": {
+    defaultMessage:
+      "For a private API server, set allow_private_endpoint to true and limit private_egress_cidrs to the approved API server addresses. Keep TLS verification enabled.",
+    description: "Private endpoints require explicit administrator configuration.",
+  },
+  "secrets.source.kubernetesVerify": {
+    defaultMessage:
+      "Request at least 600 seconds. Check an allowed read and a denied read. Renewal returns a new token and lease ID. Update the application and verify the previous token has lost access.",
+    description: "Test scope and replacement with an independent consumer.",
+  },
   "secrets.source.redisName": { defaultMessage: "Redis", description: "Cache offered during store setup." },
   "secrets.source.mongoExample": { defaultMessage: "MongoDB configuration example", description: "Local template for a temporary reader." },
   "secrets.source.redisExample": { defaultMessage: "Redis configuration example", description: "Local template for a temporary reader." },
@@ -11724,6 +11749,24 @@ export const messages = {
   },
   "secrets.dynamic.chooseRole": { defaultMessage: "Choose an allowed role", description: "Empty dynamic provider role choice." },
   "secrets.dynamic.ttl": { defaultMessage: "Lifetime in seconds", description: "Dynamic lease TTL field label." },
+  "secrets.dynamic.lifetimeInvalid": {
+    defaultMessage: "Choose a whole number of seconds within the source limits.",
+    description: "Lifetime outside the provider interval.",
+  },
+  "secrets.dynamic.lifetimeMinimum": { defaultMessage: "Enter at least {minimum} seconds.", description: "The provider reports only a lower bound." },
+  "secrets.dynamic.lifetimeExact": { defaultMessage: "Use exactly {seconds} seconds.", description: "The source allows one duration." },
+  "secrets.dynamic.lifetimeRange": {
+    defaultMessage: "Enter a whole number from {minimum} to {maximum} seconds.",
+    description: "Inclusive lifetime bounds from the selected provider.",
+  },
+  "secrets.dynamic.fullLifetime": {
+    defaultMessage: "This lifetime leaves no room to renew. Request another credential before it expires.",
+    description: "Explain the consequence of selecting the maximum lifetime.",
+  },
+  "secrets.dynamic.lifetimeConflict": {
+    defaultMessage: "The configured maximum is shorter than the provider minimum. Ask the host administrator to correct the source configuration.",
+    description: "No valid lifetime can be requested from this provider.",
+  },
   "secrets.dynamic.ttlHelp": {
     defaultMessage: "When this lease ends, a worker queues provider revocation. Removal may finish later; check the receipt for confirmation.",
     description: "Dynamic lease TTL help.",
