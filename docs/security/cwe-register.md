@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4003 annotated sites across 35 rules. Each row is
+4002 annotated sites across 35 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -2075,7 +2075,7 @@ not this file.
 | `ee/whitelabel/email.go:126` | raster image data URI with a decodable base64 payload (CWE-79) |
 | `internal/assurance/customer_render.go:186` | the logo matched logoDataURI: a base64 PNG, JPEG, GIF or WebP data URI, never script-capable SVG or another scheme (CWE-79). |
 
-### G204 — CWE-78 OS command injection (493 sites)
+### G204 — CWE-78 OS command injection (492 sites)
 
 | Location | Reason |
 |---|---|
@@ -2354,8 +2354,7 @@ not this file.
 | `internal/server/cr597_redis_native_test.go:25` | reads exact pinned fixture image only (CWE-78) |
 | `internal/server/decoy_files_container_lab_q6o1_test.go:44` | docker with the lab's own arguments and the runner's image (CWE-78) |
 | `internal/server/decoy_files_container_lab_q6o1_test.go:116` | the lab's own container name (CWE-78) |
-| `internal/server/decoy_kubernetes_kind_lab_q6o2_test.go:148` | kind and kubectl with the lab's own arguments (CWE-78) |
-| `internal/server/decoy_kubernetes_kind_lab_q6o2_test.go:158` | the lab's own cluster (CWE-78) |
+| `internal/server/decoy_kubernetes_kind_lab_q6o2_test.go:142` | kind and kubectl with the lab's own arguments (CWE-78) |
 | `internal/server/discovery_certcentral_served_test.go:28` | runs this test executable with fixed arguments and no shell (CWE-78) |
 | `internal/server/discovery_sectigo_served_test.go:25` | test executable with a fixed selector isolates the fixture trust root (CWE-78) |
 | `internal/server/docker_fixture_command_test.go:20` | fixed Docker test-harness operations bounded by a context deadline (CWE-78) |
@@ -2616,7 +2615,7 @@ not this file.
 | `internal/server/agentchannel_served_test.go:1660` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/server/c0466_backup_file_mode_test.go:48` | the test plants a looser directory to prove it is tightened (CWE-276) |
 | `internal/server/decoy_failed_login_served_test.go:35` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
-| `internal/server/decoy_kubernetes_kind_lab_q6o2_test.go:65` | the kind node reads the lab's audit configuration |
+| `internal/server/decoy_kubernetes_kind_lab_q6o2_test.go:59` | the kind node reads the lab's audit configuration |
 | `internal/server/java_sdk_served_test.go:45` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/server/mcp_authorization_keycloak_test.go:245` | the container's keycloak user must read the import directory (CWE-276) |
 | `internal/server/pam_gateway_private_ca_served_test.go:64` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
@@ -3802,7 +3801,7 @@ not this file.
 | `internal/server/codesign_cosign_rekor_lab_p9l2_test.go:88` | public payload, signature, bundle and keys the cosign container reads (CWE-22) |
 | `internal/server/codesign_pkcs11_lab_p9_test.go:40` | public lab inputs the tool containers read (CWE-22) |
 | `internal/server/decoy_files_container_lab_q6o1_test.go:39` | disposable lab inputs the container reads (CWE-22) |
-| `internal/server/decoy_kubernetes_kind_lab_q6o2_test.go:70` | disposable lab configuration the kind node reads (CWE-22) |
+| `internal/server/decoy_kubernetes_kind_lab_q6o2_test.go:64` | disposable lab configuration the kind node reads (CWE-22) |
 | `internal/server/dod_connector_runtime_test.go:895` | public CA fixture (CWE-276) |
 | `internal/server/host_agent_remote_served_test.go:405` | public CA certificate fixture (CWE-276) |
 | `internal/server/host_agent_remote_served_test.go:631` | public CA fixture (CWE-276) |
@@ -4041,7 +4040,7 @@ not this file.
 | `internal/server/codesign_notation_lab_p9_test.go:73` | the lab runner names the verified Notation binary (CWE-78) |
 | `internal/server/codesign_pkcs11_lab_p9_test.go:83` | the lab runner names the local tool images (CWE-78) |
 | `internal/server/decoy_files_container_lab_q6o1_test.go:44` | docker with the lab's own arguments and the runner's image (CWE-78) |
-| `internal/server/decoy_kubernetes_kind_lab_q6o2_test.go:148` | kind and kubectl with the lab's own arguments (CWE-78) |
+| `internal/server/decoy_kubernetes_kind_lab_q6o2_test.go:142` | kind and kubectl with the lab's own arguments (CWE-78) |
 | `internal/server/discovery_certcentral_served_test.go:28` | runs this test executable with fixed arguments and no shell (CWE-78) |
 | `internal/server/discovery_sectigo_served_test.go:25` | test executable with a fixed selector isolates the fixture trust root (CWE-78) |
 | `internal/server/est_libest_served_tls_policy_test.go:71` | test executes a fixed local tool or fixture it built itself (CWE-78) |
@@ -4197,7 +4196,7 @@ not this file.
 | `internal/server/cr039_redis_gateway_tls_served_test.go:25` | fixed fixture file under t.TempDir (CWE-22) |
 | `internal/server/decoy_files_container_lab_q6o1_test.go:39` | disposable lab inputs the container reads (CWE-22) |
 | `internal/server/decoy_files_container_lab_q6o1_test.go:50` | the lab runner's build output (CWE-22) |
-| `internal/server/decoy_kubernetes_kind_lab_q6o2_test.go:70` | disposable lab configuration the kind node reads (CWE-22) |
+| `internal/server/decoy_kubernetes_kind_lab_q6o2_test.go:64` | disposable lab configuration the kind node reads (CWE-22) |
 | `internal/server/enrollment_relay_served_test.go:54` | the parent test supplies a freshly created public-CA fixture path to this helper process (CWE-22). |
 | `internal/server/m0055_private_copy_served_test.go:58` | test-owned temp path |
 | `internal/server/m0055_third_party_swap_served_test.go:31` | test-owned temp path |

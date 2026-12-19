@@ -3078,6 +3078,22 @@ the manifest to apply — the service account, which mounts no token, and its
 audit policy rules the cluster needs, ahead of any rule that would drop these requests.
 trstctl never holds the token. One service account has one live decoy (409).
 
+**Prepare the webhook before registering a live decoy.** On a new cluster,
+use the [audit rules example](../examples/kubernetes-decoy-audit-rules.yaml)
+to prepare the cluster's existing audit policy. Replace both occurrences of
+`ci` with the namespace and `ci-deployer` with the service account name.
+Insert the rules at the beginning of the existing `rules` list. Keep the
+other rules. The example contains only the rules to insert.
+Start the API server with the webhook configured, check that the receiver
+accepts its audit batches and then register the live decoy. Compare the
+returned rules with the installed ones before applying the manifest.
+
+Registration starts monitoring immediately. A cluster-wide list or watch
+can cover the decoy, even if its manifest has yet to be applied. On a local
+Kubernetes 1.31 cluster the API server itself listed all Secrets at startup.
+An alert about a list identifies a request whose scope included the Secret.
+It cannot prove that the response contained the token.
+
 Reporting audit events can record a decoy hit and queue an alert. The read-only
 MCP catalog omits this operation. With MCP writes enabled, reporting still
 requires `decoys:events.report`, an idempotency key and independent approval of
@@ -3105,8 +3121,9 @@ user agent) and its address. Each distinct reader raises one critical
 `notification.honeytoken` alert, for example `Decoy Kubernetes service account
 ci/ci-deployer on cluster prod-eu: token used: list pods (403) /api/v1/namespaces/ci/pods
 by kubectl/v1.35.0 (linux/amd64) from 203.0.113.9`; the decoy keeps its first reader and
-counts the readers and their reads. The token controller filling the Secret, cluster-wide
-informers and other namespaces never alert. `trstctl-cli secrets honeytokens kubernetes
+counts the readers and their reads. Lists and watches across all namespaces can trigger alerts, including
+requests by cluster services. A list restricted to another namespace cannot
+match this decoy. The token controller described above is exempt. `trstctl-cli secrets honeytokens kubernetes
 list` lists the decoys; `retire` stops alerting and leaves the service account and Secret
 in the cluster.
 
