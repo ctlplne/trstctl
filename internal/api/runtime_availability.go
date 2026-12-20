@@ -21,7 +21,9 @@ func (a *API) runtimeRouteAvailability(r route, tenantID string) (bool, string) 
 	case "retryFirstIssuance":
 		return runtimeDependency(a.firstIssuanceRetry != nil,
 			"The first-certificate recovery service is not configured in this deployment.")
-	case "executeIncident", "listIncidentExecutions", "getIncidentExecution",
+	case "executeIncident":
+		return false, retiredIncidentReason
+	case "listIncidentExecutions", "getIncidentExecution",
 		"startFleetReissuance", "listFleetReissuanceRuns", "getFleetReissuanceRun",
 		"pauseFleetReissuance", "resumeFleetReissuance", "rollbackFleetReissuance", "exportFleetReissuanceEvidence",
 		"listRemediationPlaybooks", "runRemediationPlaybook", "listRemediationPlaybookRuns", "getRemediationPlaybookRun",

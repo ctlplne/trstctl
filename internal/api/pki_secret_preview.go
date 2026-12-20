@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/pkisecret"
@@ -36,7 +37,8 @@ type pkiSecretPreviewResponse struct {
 	CSRSHA256              string                  `json:"csr_sha256,omitempty"`
 	SubjectKeyAlgorithm    string                  `json:"subject_key_algorithm"`
 	SubjectKeyBits         int                     `json:"subject_key_bits"`
-	RequiredPermission     string                  `json:"required_permission"`
+	RequiredPermission     string                  `json:"required_permission"` // primary route permission for older clients
+	RequiredPermissions    []string                `json:"required_permissions"`
 	RequestFingerprint     string                  `json:"request_fingerprint"`
 	VaultPath              string                  `json:"vault_path"`
 	Prerequisites          []pkiSecretPrerequisite `json:"prerequisites"`
@@ -211,7 +213,8 @@ func (a *API) previewPKISecret(w http.ResponseWriter, r *http.Request) {
 		CustodyMode: pkiSecretCustodyMode(req), CommonName: plan.CommonName, DNSNames: plan.DNSNames,
 		RequestedTTLSeconds: req.TTLSeconds, EffectiveTTLSeconds: int64(plan.EffectiveTTL.Seconds()), Profile: plan.Profile,
 		CACertificateSHA256: caDigest, CSRSHA256: csrDigest, SubjectKeyAlgorithm: plan.KeyAlgorithm, SubjectKeyBits: plan.KeyBits,
-		RequiredPermission: "secrets:write", RequestFingerprint: fingerprint, VaultPath: pkiSecretVaultPath(req),
+		RequiredPermission: string(authz.SecretsWrite), RequiredPermissions: []string{string(authz.SecretsWrite), string(authz.CertsIssue)},
+		RequestFingerprint: fingerprint, VaultPath: pkiSecretVaultPath(req),
 		Prerequisites: prerequisites, Blockers: blockers, PreviewWrites: []string{}, PreviewExternalEffects: []string{},
 		ExecuteWrites: []string{
 			"record the public leaf in certificate inventory and the tenant revocation pipeline",
@@ -225,6 +228,7 @@ func (a *API) previewPKISecret(w http.ResponseWriter, r *http.Request) {
 		VerificationSteps: []string{
 			"Verify the returned certificate common name, public key, issuer, and lifetime match this plan.",
 			"Confirm certificate_id and serial identify the same leaf in tenant-scoped inventory and revocation tracking.",
+			"Check the owner and alert coverage for that certificate_id in Ownership. Assign a responsible person if the record has none.",
 		},
 		CLIArgv:      []string{"trstctl", "secrets", "pki", "-f", requestFile},
 		DataHandling: "Preview parses only public CSR/subject data in transient memory. It never generates, receives, returns, logs, persists, signs with, or sends a subject private key; legacy execution returns a generated key once and is explicitly deprecated.",

@@ -1339,10 +1339,26 @@ Native issuance returns `certificate_id` alongside the serial and public PEM.
 The event projects that exact leaf into tenant certificate inventory, records its
 subject-key origin, and queues its initial signed CRL publication. Use
 `POST /api/v1/certificates/bulk-revoke` with `certificate_ids: [certificate_id]`
-and a named RFC 5280 reason; then check the certificate row and signed CRL or
-OCSP response. That mutation requires `certs:issue` and `identities:write` in
-addition to `secrets:write` used for issuance. The console keeps a link to the
-exact revocation selection after its one-time certificate reveal is dismissed.
+and a named RFC 5280 reason, then check the certificate row and signed CRL or
+OCSP response. Both preview and issue require `secrets:write` and `certs:issue`.
+Revoking an exact leaf requires `identities:write` and `certs:revoke`. The
+`certs:issue` grant includes `certs:revoke`.
+
+**Confirm who will respond.** Issuing a certificate leaves a separate ownership
+check. Save the one-time result securely. In the legacy key mode, choose
+**Dismiss** to close the private-key panel before opening another page.
+**Verify result** retains the certificate ID and serial. With `owners:read` and
+`nhi:read`, open **Owners** from the receipt. Match `certificate/<id>` to the
+returned ID even when several certificates have the same name. Check who is
+responsible and verify the alert contact and escalation path. If a person is
+missing, an operator with `owners:write` can assign one and record a reason.
+Without directory access, give that operator just the ID and serial in this
+tenant. Keep the key private. A directory entry alone cannot prove delivery.
+
+With `certs:read`, the receipt also links to the exact leaf in **Certificates**
+under **Revocation**. If the receipt has no usable ID, keep the public
+certificate and serial for inventory verification. Issuing another leaf would
+create a separate credential.
 
 The console does not jump from those inputs straight to signing. Its three-step
 journey is **Configure certificate → Review exact plan → Verify result**. The review
@@ -3249,8 +3265,13 @@ in the cluster.
 
 #### AWS IAM decoy keys
 
-**Secrets → Automatic secret sources → Plant a decoy credential** also has an
-AWS IAM decoy workflow. An operator first attaches one AWS account to one tenant
+Go to **Secrets → Automatic secret sources** (`/secrets/engines`). With
+`secrets:read`, choose **Open decoy credentials** on **Plant a decoy credential**.
+With only `decoys:read`, the page opens directly to **AWS IAM decoy keys**.
+This lets a responder investigate decoy use without reading stored secrets.
+Creation, rearming and removal also require `decoys:write` or `secrets:write`.
+
+An operator first attaches one AWS account to one tenant
 with `secret_integrations.honey_aws_accounts`. The browser lists only the account
 ID, configured Regions, polling interval, and key lifetime limit. IAM writer and
 CloudTrail reader authority are separate `file:` or tenant `secret://` references;
@@ -3291,6 +3312,22 @@ For an owned local IAM/CloudTrail fixture, set explicit loopback endpoints and
 `allow_private_endpoint`, `allow_insecure_loopback`, and a narrow
 `private_egress_cidrs` entry. Private overrides are operator-only; tenant webhooks
 retain their public HTTPS rule.
+
+Choose the attachment, enter a name, placement and lifetime, then select
+**Review AWS decoy creation**. Check the account number, Regions, deny-all
+policy step and monitoring scope. The preview makes no AWS calls. **Create
+AWS decoy key** performs the operation. Place the key securely before dismissing
+the one-time display. If the reply is unclear, check the inventory and audit
+history before trying again.
+
+Open **Inspect use and coverage** for the exact access key ID. Compare event
+IDs, event times and detection times against CloudTrail and check for gaps in
+each Region. After investigating a use, **Rearm alarm** lets the next distinct
+use raise a new alarm. To remove the key, choose **Retire IAM key**, check
+the refreshed account and access key ID, then choose **Confirm IAM removal**.
+Use **Refresh incidents** in the investigation until IAM removal reads
+**completed**. If removal fails, resolve the reported problem and select
+**Retry IAM removal** to review the key again.
 
 `trstctl-cli secrets honeytokens aws accounts` lists attachments. Run
 `trstctl-cli secrets honeytokens aws preview -f request.json` to review the
@@ -4484,6 +4521,13 @@ The native API and Vault-compatible issuance and signing routes check the
 tenant's attribute policy for both permissions. An explicit denial of either
 permission blocks the operation. MCP lists the preview only when the native
 service is enabled and the caller holds both permissions.
+
+Check `required_permissions` on the preview for the complete list. Older
+clients can still read the primary permission in `required_permission`.
+After issuance, match the certificate ID and serial to inventory. Check
+the assigned person and their backup under **Ownership**. A caller with
+issuance permission can be a machine account. Issuance alone establishes
+neither an owner nor a working alert channel.
 
 New transit key names reject control and non-printable characters.
 

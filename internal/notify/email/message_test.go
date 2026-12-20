@@ -178,3 +178,40 @@ func TestDirectMailIdentityAndMissingDeliveryBinding(t *testing.T) {
 		t.Fatal("missing dispatch binding must fail before SMTP submission")
 	}
 }
+
+// A group mailbox is not a review grant. Only a canonical request ID may
+// select a console path. The review page enforces current permissions.
+func TestApprovalEmailIdentifiesExactReviewWithoutGrantingAuthority(t *testing.T) {
+	const id = "e88f24de-6231-49cb-9e8f-5cf67db32450"
+	for _, tc := range []struct {
+		name   string
+		kind   string
+		op     string
+		linked bool
+	}{
+		{"pending", notify.KindApprovalRequest, "approval-" + id, true},
+		{"wrong-kind", notify.KindEmergencyAccess, "approval-" + id, false},
+		{"malformed", notify.KindApprovalRequest, "approval-" + id + "&extra=1", false},
+		{"missing", notify.KindApprovalRequest, "", false},
+		{"nil", notify.KindApprovalRequest, "approval-00000000-0000-0000-0000-000000000000", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := &fakeSender{}
+			alert := notify.Alert{Kind: tc.kind, TenantID: "tenant-1", OperationID: tc.op, RequestBinding: "private-binding", Subject: "mcp:opaque"}
+			sender := email.New("unused:25", "alerts@example.test", []string{"oncall@example.test"}, email.WithSender(fake))
+			if err := sender.Notify(t.Context(), alert); err != nil {
+				t.Fatal(err)
+			}
+			_, subject, body := readNotificationMail(t, fake.Message())
+			if strings.Contains(subject, id) || strings.Contains(body, alert.RequestBinding) || strings.Contains(body, "&extra=") {
+				t.Fatal("review routing included a private or untrusted field")
+			}
+			if strings.Contains(body, "/approvals?request=") != tc.linked {
+				t.Fatal("unexpected review link state")
+			}
+			if tc.linked && (!strings.Contains(body, "/approvals?request="+id) || !strings.Contains(body, "sign in")) {
+				t.Fatal("reviewer cannot find the exact request after sign-in")
+			}
+		})
+	}
+}

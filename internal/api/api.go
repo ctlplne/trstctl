@@ -892,6 +892,14 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		if r.mutation || r.method == http.MethodDelete {
 			handler = a.guardMCPReview(r.opID, handler)
 		}
+		// Issuance can also be a mandatory secondary grant. Its tenant scope
+		// and policy must pass before an MCP approval or an idempotent replay.
+		// Conditional grants remain with the handler that knows the target.
+		if slices.ContainsFunc(r.alsoRequires, func(p conditionalPermission) bool {
+			return p.tenantRequired && p.Permission == authz.CertsIssue
+		}) {
+			handler = a.guardTenantIssuance(handler)
+		}
 		if a.tenantCrypto != nil && r.perm != "" && !tenantCryptoExemptOperation(r.opID) {
 			handler = a.guardTenantCrypto(handler)
 		}
@@ -1043,6 +1051,23 @@ func (a *API) routeEnabled(r route) bool {
 		return a.complianceEvidence != nil
 	default:
 		return true
+	}
+}
+
+func (a *API) guardTenantIssuance(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		principal, ok := r.Context().Value(principalCtxKey).(authz.Principal)
+		scope := authz.Scope{TenantID: principal.TenantID}
+		if !ok || !principal.Can(authz.CertsIssue, scope) {
+			w.Header().Set("X-Trstctl-Audit-Status", a.denialAudit.record(r, principal, authz.CertsIssue))
+			a.writeProblem(w, deniedRoutePermission(authz.CertsIssue))
+			return
+		}
+		if err := a.checkABAC(r.Context(), r, principal, authz.CertsIssue, scope); err != nil {
+			a.writeError(w, err)
+			return
+		}
+		next(w, r)
 	}
 }
 
@@ -1635,15 +1660,15 @@ func (a *API) routes() []route {
 		{method: "GET", path: "/api/v1/connectors/deliveries", opID: "listConnectorDeliveries", summary: "List connector delivery receipts", handler: a.listConnectorDeliveries, query: connectorReceiptPage, resSchema: "ConnectorDeliveryList", successCode: "200", perm: authz.ConnectorsRead},
 		{method: "POST", path: "/api/v1/connectors/deliveries/{id}/retry", opID: "retryHostDelivery", summary: "Retry an unverified deployment with the original host key and certificate", handler: a.retryHostDelivery, pathParams: idPath, reqSchema: "HostDeliveryRetry", resSchema: "HostDeliveryRetryAccepted", successCode: "202", mutation: true, perm: authz.ConnectorsWrite},
 		{method: "GET", path: "/api/v1/connectors/deliveries/{id}", opID: "getConnectorDelivery", summary: "Get a connector delivery receipt", handler: a.getConnectorDelivery, pathParams: idPath, resSchema: "ConnectorDelivery", successCode: "200", perm: authz.ConnectorsRead},
-		{method: "POST", path: "/api/v1/lifecycle/endpoint-bindings/preview", opID: "previewEndpointBinding", summary: "Review the exact issuer, custody, destination, and effects without changing state", handler: a.previewEndpointBinding, reqSchema: "EndpointBindingPlanRequest", resSchema: "EndpointBindingPreview", successCode: "200", perm: authz.ConnectorsWrite},
-		{method: "POST", path: "/api/v1/lifecycle/endpoint-bindings", opID: "createEndpointBinding", summary: "Create a preview-bound automated enrollment-to-endpoint binding", handler: a.createEndpointBinding, reqSchema: "EndpointBindingRequest", resSchema: "EndpointBinding", successCode: "201", mutation: true, perm: authz.ConnectorsWrite},
+		{method: "POST", path: "/api/v1/lifecycle/endpoint-bindings/preview", opID: "previewEndpointBinding", summary: "Review the exact issuer, custody, destination, and effects without changing state", handler: a.previewEndpointBinding, reqSchema: "EndpointBindingPlanRequest", resSchema: "EndpointBindingPreview", successCode: "200", perm: authz.ConnectorsWrite, alsoRequires: requiredTenantPermissions(authz.CertsIssue)},
+		{method: "POST", path: "/api/v1/lifecycle/endpoint-bindings", opID: "createEndpointBinding", summary: "Create a preview-bound automated enrollment-to-endpoint binding", handler: a.createEndpointBinding, reqSchema: "EndpointBindingRequest", resSchema: "EndpointBinding", successCode: "201", mutation: true, perm: authz.ConnectorsWrite, alsoRequires: requiredTenantPermissions(authz.CertsIssue)},
 		{method: "GET", path: "/api/v1/lifecycle/automation-plan", opID: "getLifecycleAutomationPlan", summary: "Preview scheduler timing, due work, safe controls, and recovery evidence without effects", handler: a.getLifecycleAutomationPlan, resSchema: "LifecycleAutomationPlan", successCode: "200", perm: authz.LifecycleRead},
 		{method: "GET", path: "/api/v1/lifecycle/rotation-runs", opID: "listRotationRuns", summary: "List lifecycle rotation runs", handler: a.listRotationRuns, query: identityScopedPage, resSchema: "RotationRunList", successCode: "200", perm: authz.LifecycleRead},
 		{method: "GET", path: "/api/v1/lifecycle/rotation-runs/{id}", opID: "getRotationRun", summary: "Get a lifecycle rotation run", handler: a.getRotationRun, pathParams: idPath, resSchema: "RotationRun", successCode: "200", perm: authz.LifecycleRead},
 
 		{method: "POST", path: "/api/v1/incidents/executions", opID: "executeIncident", summary: "Refuse retired single-identity incident execution with H2 guidance", handler: a.executeIncident, reqSchema: "IncidentExecutionRequest", resSchema: "IncidentExecution", successCode: "201", mutation: true, perm: authz.IncidentsWrite},
-		{method: "POST", path: "/api/v1/incidents/fleet-reissuance-runs/preview", opID: "previewFleetReissuance", summary: "Review exact-H1 trust and signed-gate H2 cohort prerequisites without effects", handler: a.previewFleetReissuance, reqSchema: "FleetReissuanceRequest", resSchema: "FleetReissuancePreview", successCode: "200", readOnly: true, perm: authz.IncidentsWrite},
-		{method: "POST", path: "/api/v1/incidents/fleet-reissuance-runs", opID: "startFleetReissuance", summary: "Run exact-H1, signed-gate compromised-issuer H2 cohorts", handler: a.startFleetReissuance, reqSchema: "FleetReissuanceRequest", resSchema: "FleetReissuanceRun", successCode: "201", mutation: true, perm: authz.IncidentsWrite},
+		{method: "POST", path: "/api/v1/incidents/fleet-reissuance-runs/preview", opID: "previewFleetReissuance", summary: "Review exact-H1 trust and signed-gate H2 cohort prerequisites without effects", handler: a.previewFleetReissuance, reqSchema: "FleetReissuanceRequest", resSchema: "FleetReissuancePreview", successCode: "200", readOnly: true, perm: authz.IncidentsWrite, alsoRequires: requiredTenantPermissions(authz.CertsIssue)},
+		{method: "POST", path: "/api/v1/incidents/fleet-reissuance-runs", opID: "startFleetReissuance", summary: "Run exact-H1, signed-gate compromised-issuer H2 cohorts", handler: a.startFleetReissuance, reqSchema: "FleetReissuanceRequest", resSchema: "FleetReissuanceRun", successCode: "201", mutation: true, perm: authz.IncidentsWrite, alsoRequires: requiredTenantPermissions(authz.CertsIssue)},
 		{method: "POST", path: "/api/v1/itsm/servicenow/tickets", opID: "createServiceNowTicket", summary: "Queue a ServiceNow ITSM ticket through the outbox", handler: a.createServiceNowTicket, reqSchema: "ServiceNowTicketRequest", resSchema: "ITSMTicket", successCode: "202", mutation: true, perm: authz.IncidentsWrite},
 		{method: "POST", path: "/api/v1/incidents/response-integrations/dispatch", opID: "dispatchResponseIntegrations", summary: "Dispatch an incident response packet to SIEM, SOAR, chat, and ITSM integrations", handler: a.dispatchResponseIntegrations, reqSchema: "ResponseIntegrationDispatchRequest", resSchema: "ResponseIntegrationDispatch", successCode: "202", mutation: true, perm: authz.IncidentsWrite},
 		{method: "GET", path: "/api/v1/incidents/executions", opID: "listIncidentExecutions", summary: "List incident execution evidence packs", handler: a.listIncidentExecutions, query: incidentScopedPage, resSchema: "IncidentExecutionList", successCode: "200", perm: authz.IncidentsRead},
@@ -1651,7 +1676,7 @@ func (a *API) routes() []route {
 		{method: "GET", path: "/api/v1/incidents/fleet-reissuance-runs", opID: "listFleetReissuanceRuns", summary: "List compromised-issuer fleet reissuance runs", handler: a.listFleetReissuanceRuns, query: issuerScopedPage, resSchema: "FleetReissuanceRunList", successCode: "200", perm: authz.IncidentsRead},
 		{method: "GET", path: "/api/v1/incidents/fleet-reissuance-runs/{id}", opID: "getFleetReissuanceRun", summary: "Get a fleet reissuance run evidence pack", handler: a.getFleetReissuanceRun, pathParams: idPath, resSchema: "FleetReissuanceRun", successCode: "200", perm: authz.IncidentsRead},
 		{method: "POST", path: "/api/v1/incidents/fleet-reissuance-runs/{id}/pause", opID: "pauseFleetReissuance", summary: "Pause H2 incident advancement without recalling leased work", handler: a.pauseFleetReissuance, pathParams: idPath, reqSchema: "FleetReissuanceActionRequest", resSchema: "FleetReissuanceRun", successCode: "200", mutation: true, perm: authz.IncidentsWrite},
-		{method: "POST", path: "/api/v1/incidents/fleet-reissuance-runs/{id}/resume", opID: "resumeFleetReissuance", summary: "Resume the retained signed H2 incident gate", handler: a.resumeFleetReissuance, pathParams: idPath, reqSchema: "FleetReissuanceActionRequest", resSchema: "FleetReissuanceRun", successCode: "200", mutation: true, perm: authz.IncidentsWrite},
+		{method: "POST", path: "/api/v1/incidents/fleet-reissuance-runs/{id}/resume", opID: "resumeFleetReissuance", summary: "Resume the retained signed H2 incident gate", handler: a.resumeFleetReissuance, pathParams: idPath, reqSchema: "FleetReissuanceActionRequest", resSchema: "FleetReissuanceRun", successCode: "200", mutation: true, perm: authz.IncidentsWrite, alsoRequires: requiredTenantPermissions(authz.CertsIssue)},
 		{method: "POST", path: "/api/v1/incidents/fleet-reissuance-runs/{id}/rollback", opID: "rollbackFleetReissuance", summary: "Roll back the current unrevoked incident cohort", handler: a.rollbackFleetReissuance, pathParams: idPath, reqSchema: "FleetReissuanceActionRequest", resSchema: "FleetReissuanceRun", successCode: "200", mutation: true, perm: authz.IncidentsWrite},
 		{method: "GET", path: "/api/v1/incidents/fleet-reissuance-runs/{id}/evidence", opID: "exportFleetReissuanceEvidence", summary: "Export fleet reissuance evidence", handler: a.exportFleetReissuanceEvidence, pathParams: idPath, resSchema: "FleetReissuanceEvidence", successCode: "200", perm: authz.IncidentsRead},
 		{method: "GET", path: "/api/v1/remediation/playbooks", opID: "listRemediationPlaybooks", summary: "List automated remediation playbooks", handler: a.listRemediationPlaybooks, resSchema: "RemediationPlaybookCatalog", successCode: "200", perm: authz.IncidentsRead},
@@ -1757,11 +1782,11 @@ func (a *API) routes() []route {
 			{name: "cohort_size", typ: "integer", desc: "Members in each later cohort (1-500, default 25)."},
 		}, resSchema: "MigrationCohortPlan", successCode: "200", perm: authz.GraphRead},
 		{method: "POST", path: "/api/v1/migrations/assess", opID: "assessMigration", summary: "Assess a migration plan read-only: what it would touch and what is unknown", handler: a.assessMigration, reqSchema: "MigrationAssessRequest", resSchema: "MigrationAssessment", successCode: "200", perm: authz.GraphRead},
-		{method: "POST", path: "/api/v1/migrations/runs", opID: "startMigrationRun", summary: "Start an exact-agent trust-before-leaf migration run", handler: a.startMigrationRun, reqSchema: "MigrationRunStartRequest", resSchema: "MigrationRun", successCode: "201", mutation: true, perm: authz.KeysWrite},
+		{method: "POST", path: "/api/v1/migrations/runs", opID: "startMigrationRun", summary: "Start an exact-agent trust-before-leaf migration run", handler: a.startMigrationRun, reqSchema: "MigrationRunStartRequest", resSchema: "MigrationRun", successCode: "201", mutation: true, perm: authz.KeysWrite, alsoRequires: requiredTenantPermissions(authz.CertsIssue)},
 		{method: "GET", path: "/api/v1/migrations/runs", opID: "listMigrationRuns", summary: "List executable CA migration runs", handler: a.listMigrationRuns, resSchema: "MigrationRunList", successCode: "200", perm: authz.KeysRead},
 		{method: "GET", path: "/api/v1/migrations/runs/{id}", opID: "getMigrationRun", summary: "Get one executable CA migration run", handler: a.getMigrationRun, pathParams: idPath, resSchema: "MigrationRun", successCode: "200", perm: authz.KeysRead},
 		{method: "POST", path: "/api/v1/migrations/runs/{id}/pause", opID: "pauseMigrationRun", summary: "Pause migration advancement after any already-leased effect", handler: a.pauseMigrationRun, pathParams: idPath, reqSchema: "MigrationRunActionRequest", reqOptional: true, resSchema: "MigrationRun", successCode: "200", mutation: true, perm: authz.KeysWrite},
-		{method: "POST", path: "/api/v1/migrations/runs/{id}/resume", opID: "resumeMigrationRun", summary: "Resume the current migration gate without skipping it", handler: a.resumeMigrationRun, pathParams: idPath, reqSchema: "MigrationRunActionRequest", reqOptional: true, resSchema: "MigrationRun", successCode: "200", mutation: true, perm: authz.KeysWrite},
+		{method: "POST", path: "/api/v1/migrations/runs/{id}/resume", opID: "resumeMigrationRun", summary: "Resume the current migration gate without skipping it", handler: a.resumeMigrationRun, pathParams: idPath, reqSchema: "MigrationRunActionRequest", reqOptional: true, resSchema: "MigrationRun", successCode: "200", mutation: true, perm: authz.KeysWrite, alsoRequires: requiredTenantPermissions(authz.CertsIssue)},
 		{method: "POST", path: "/api/v1/migrations/runs/{id}/rollback", opID: "rollbackMigrationRun", summary: "Roll back changed waves newest-first and remove successor trust last", handler: a.rollbackMigrationRun, pathParams: idPath, reqSchema: "MigrationRunActionRequest", reqOptional: true, resSchema: "MigrationRun", successCode: "200", mutation: true, perm: authz.KeysWrite},
 		{method: "GET", path: "/api/v1/graph/trust-stores/{id}", opID: "graphTrustStores", summary: "List the discovered trust stores that carry a CA's anchor, and the hosts they sit on", handler: a.graphTrustStores, pathParams: graphNodePath, resSchema: "GraphTrustStores", successCode: "200", perm: authz.GraphRead},
 

@@ -74,6 +74,34 @@ type mcpInventoryView struct {
 }
 
 var mcpInventoryViews = map[string]mcpInventoryView{
+	"rest_list_approval_requests": {
+		page: true, keys: []string{"status", "limit", "cursor"}, defaultLimit: "20", validateSelectors: mcpReviewPageSelectors, project: mcpApprovalStatus,
+		usage: "List visible review statuses. Use query.status and follow next_cursor with query.cursor. Inspect the exact request in Approvals before voting.",
+	},
+	"rest_get_access_change_request": {
+		byID: true, project: mcpAccessRequestStatus,
+		usage: "Set path_params.id to read one access decision. Approval alone cannot confirm effective privileges.",
+	},
+	"rest_list_access_change_requests": {
+		page: true, keys: []string{"limit", "cursor"}, defaultLimit: "20", validateSelectors: mcpReviewPageSelectors, project: mcpAccessRequestStatus,
+		usage: "List access requests with approval counts. Follow next_cursor with query.cursor. Verify effective access separately.",
+	},
+	"rest_get_rehearsal_scenario": {
+		byID: true, project: mcpScenarioStatus,
+		usage: "Set path_params.id to check a saved scenario revision. Inspect run history to see which revision ran.",
+	},
+	"rest_list_rehearsal_scenarios": {
+		detail: mcpRehearsalHistory,
+		usage:  "List visible scenario IDs, failure kinds and revisions. No arguments. Check truncated before assuming complete coverage.",
+	},
+	"rest_list_rehearsal_runs": {
+		byID: true, detail: mcpRehearsalHistory,
+		usage: "Set path_params.id to the scenario ID. Compare mode, status, verdict and revision across its recent runs.",
+	},
+	"rest_get_rehearsal_run": {
+		byID: true, project: mcpRunStatus,
+		usage: "Set path_params.id to a run ID. A matched mock is evidence about the simulation only.",
+	},
 	"rest_get_control_plane_keygen": {
 		usage:   "Check whether central generation is enabled, whether it was explicitly decided, and how many active certificates depend on it.",
 		project: mcpKeyGeneration,

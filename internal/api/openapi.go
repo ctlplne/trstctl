@@ -8841,7 +8841,9 @@ func componentSchemas() map[string]*Schema {
 		"custody_mode": str(), "common_name": str(), "dns_names": {Type: "array", Items: str()}, "requested_ttl_seconds": {Type: "integer"},
 		"effective_ttl_seconds": {Type: "integer"}, "profile": str(), "ca_certificate_sha256": str(),
 		"csr_sha256": str(), "subject_key_algorithm": str(), "subject_key_bits": {Type: "integer"},
-		"required_permission": str(), "request_fingerprint": str(), "vault_path": str(),
+		"required_permission":  {Type: "string", Description: "Primary route permission retained for existing callers. Use required_permissions for the full set."},
+		"required_permissions": {Type: "array", Items: str(), Description: "All permissions checked for both preview and issuance."},
+		"request_fingerprint":  str(), "vault_path": str(),
 		"prerequisites": {Type: "array", Items: &Schema{Ref: "#/components/schemas/PKISecretPrerequisite"}},
 		"blockers":      {Type: "array", Items: str()}, "preview_writes": {Type: "array", Items: str()},
 		"preview_external_effects": {Type: "array", Items: str()}, "execute_writes": {Type: "array", Items: str()},
@@ -8849,7 +8851,7 @@ func componentSchemas() map[string]*Schema {
 		"verification_steps": {Type: "array", Items: str()}, "cli_argv": {Type: "array", Items: str()},
 		"secret_data_handling": str(),
 	}, "capability", "operation", "ready", "effect_free", "custody_mode", "common_name", "dns_names", "requested_ttl_seconds",
-		"effective_ttl_seconds", "profile", "subject_key_algorithm", "subject_key_bits", "required_permission",
+		"effective_ttl_seconds", "profile", "subject_key_algorithm", "subject_key_bits", "required_permission", "required_permissions",
 		"request_fingerprint", "vault_path", "prerequisites", "blockers", "preview_writes", "preview_external_effects",
 		"execute_writes", "execute_external_effects", "recovery_steps", "verification_steps", "cli_argv", "secret_data_handling")
 	pkiSecret := object(map[string]*Schema{

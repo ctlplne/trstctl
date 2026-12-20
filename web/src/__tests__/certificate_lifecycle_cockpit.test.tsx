@@ -42,7 +42,7 @@ vi.mock("@/lib/api", async (orig) => {
   return { ...actual, api: apiMock };
 });
 
-function signInWithDirectory(options: { retryRenewal?: boolean } = {}) {
+function signInWithDirectory(options: { retryRenewal?: boolean; requestCertificate?: boolean } = {}) {
   const state = renderHook(auth.useAuth).result.current;
   const permissions = [
     "certs:read",
@@ -56,6 +56,7 @@ function signInWithDirectory(options: { retryRenewal?: boolean } = {}) {
     "incidents:read",
     "certs:issue",
   ];
+  if (options.requestCertificate) permissions.push("certs:request");
   if (options.retryRenewal) permissions.push("identities:write");
   const session = vi.spyOn(auth, "useAuth").mockReturnValue({
     ...state,
@@ -1482,6 +1483,110 @@ describe("Certificate Lifecycle cockpit", () => {
     expect(createObjectURL).toHaveBeenCalledTimes(1);
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:key-attestation");
     click.mockRestore();
+  });
+
+  it("keeps an assigned active certificate actionable at expiry with no other incident", async () => {
+    signInWithDirectory({ requestCertificate: true });
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    vi.setSystemTime(new Date("2026-08-24T12:00:00Z"));
+    const [owner] = await apiMock.owners();
+    apiMock.owners.mockResolvedValue([{ ...owner, kind: "user", name: "Casey Example" }]);
+    apiMock.certificatePage.mockResolvedValue({
+      items: [
+        {
+          id: "short-assigned",
+          tenant_id: "tenant-1",
+          owner_id: owner.id,
+          subject: "CN=assigned.example.test",
+          status: "active",
+          lifecycle_status: "active",
+          expected_ephemeral_expiry: false,
+          fingerprint: "short-assigned-fp",
+          not_after: "2026-08-24T12:00:00.500Z",
+        },
+      ],
+    });
+    await act(async () => {
+      renderPage();
+    });
+    const queue = within(screen.getByRole("table", { name: "Certificate action queue" }));
+    expect(queue.getByText("Expires in under 1 min")).toBeVisible();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1100);
+    });
+    const row = within(queue.getByRole("row", { name: /assigned\.example\.test/ }));
+    expect(row.getByText("Already expired")).toBeVisible();
+    expect(row.getByText("Certificate is expired")).toBeVisible();
+    expect(row.getByText("Casey Example")).toBeVisible();
+    expect(row.getByText("certificate/short-assigned")).toBeVisible();
+    expect(row.getByRole("link", { name: /Replace certificate/ })).toHaveAttribute("href", "/request");
+    expect(queue.queryByText("Expires within 7 days")).toBeNull();
+  });
+
+  it("separates assigned overdue leaves from intentionally ephemeral or retired certificates", async () => {
+    const [owner] = await apiMock.owners();
+    const leaf = {
+      tenant_id: "tenant-1",
+      owner_id: owner.id,
+      subject: "CN=shared.example.test",
+      issuer: "CN=Operations",
+      source: "secrets-api",
+      status: "expired",
+      lifecycle_status: "active",
+      expected_ephemeral_expiry: false,
+      not_after: "2026-08-24T11:58:10Z",
+    };
+    const items = [
+      { id: "outstanding" },
+      { id: "cached", status: "active" },
+      { id: "ephemeral", expected_ephemeral_expiry: true },
+      { id: "retired", status: "superseded" },
+      { id: "revoked", status: "revoked" },
+      { id: "lifecycle-retired", lifecycle_status: "superseded" },
+      { id: "lifecycle-revoked", lifecycle_status: "revoked" },
+      { id: "future", status: "active", not_after: "2027-08-24T11:00:00Z" },
+    ].map((item) => ({ ...leaf, ...item, fingerprint: "fp-" + item.id }));
+    apiMock.certificatePage.mockResolvedValue({ items });
+    renderPage();
+    const queue = within(await screen.findByRole("table", { name: "Certificate action queue" }));
+    expect(queue.getByText("certificate/outstanding")).toBeInTheDocument();
+    expect(queue.getByText("certificate/cached")).toBeInTheDocument();
+    expect(queue.queryByRole("link", { name: /Replace certificate/ })).toBeNull();
+    const limitedRow = within(queue.getByText("certificate/outstanding").closest("tr")!);
+    expect(limitedRow.getByRole("link", { name: /Review certificate/ })).toHaveAttribute("href", "/certificates?fingerprint=fp-outstanding");
+    expect(queue.getAllByText("Certificate is expired")).toHaveLength(2);
+    expect(queue.getAllByRole("row")).toHaveLength(3);
+    for (const item of items.slice(2)) expect(queue.queryByText("certificate/" + item.id)).toBeNull();
+  });
+
+  it("lets the operator reach every overdue certificate in the loaded page while preserving estate totals", async () => {
+    const [owner] = await apiMock.owners();
+    const items = Array.from({ length: 12 }, (_, i) => ({
+      id: "batch-" + i,
+      tenant_id: "tenant-1",
+      owner_id: owner.id,
+      subject: "CN=shared.example.test",
+      status: "expired",
+      lifecycle_status: "active",
+      fingerprint: "fp-" + i,
+      not_after: "2026-08-24T11:58:10Z",
+    }));
+    const initial = await apiMock.certificateHealth();
+    apiMock.certificateHealth.mockResolvedValue({ ...initial, summary: { ...initial.summary, total: 73, expired: 36 } });
+    apiMock.certificatePage.mockResolvedValue({ items, next_cursor: "more-on-another-page" });
+    renderPage();
+    const queue = within(await screen.findByRole("table", { name: "Certificate action queue" }));
+    const expand = screen.getByRole("button", { name: "Show all 12 loaded actions" });
+    expect(expand).toHaveAttribute("aria-expanded", "false");
+    expect(queue.getAllByText("Certificate is expired")).toHaveLength(10);
+    fireEvent.click(expand);
+    expect(expand).toHaveAttribute("aria-expanded", "true");
+    expect(queue.getAllByText("Certificate is expired")).toHaveLength(12);
+    for (const item of items) expect(queue.getByText("certificate/" + item.id)).toBeVisible();
+    expect(screen.getByText("36", { selector: "[data-metric='expired']" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Show the first 10 actions" }));
+    expect(queue.getAllByText("Certificate is expired")).toHaveLength(10);
+    expect(apiMock.certificatePage).toHaveBeenCalledTimes(1);
   });
 
   it("updates a short-lived deadline when expiry passes while the page stays open", async () => {

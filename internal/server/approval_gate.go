@@ -281,10 +281,12 @@ func (r storeApprovalRecorder) ListApprovalRequests(ctx context.Context, tenantI
 	rows, err := r.store.ListOperationApprovalsPage(ctx, tenantID, store.OperationApprovalListOptions{
 		Status: options.Status, AfterCreatedAt: options.AfterCreatedAt, AfterID: options.AfterID, Limit: options.Limit,
 		Visibility: store.OperationApprovalDomainVisibility{
-			CertificateOperations: options.CertificateOperations,
-			SecretOperations:      options.SecretOperations,
-			ManagedKeyOperations:  options.ManagedKeyOperations,
-			PAMOperations:         options.PAMOperations,
+			CertificateOperations:   options.CertificateOperations,
+			SecretOperations:        options.SecretOperations,
+			ManagedKeyOperations:    options.ManagedKeyOperations,
+			PAMOperations:           options.PAMOperations,
+			SSHKRLOperations:        options.SSHKRLOperations,
+			AdministratorOperations: options.AdministratorOperations,
 		},
 	})
 	if err != nil {

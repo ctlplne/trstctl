@@ -1036,15 +1036,21 @@ export function Notifications() {
                     ? t("notifications.expiry.message", { text: detail.detail || "-" })
                     : detail.detail || "-"}
                 </NotificationDetailRow>
-                <NotificationDetailRow term="Certificate" mono>
-                  {detail.certificate_id || "-"}
-                </NotificationDetailRow>
-                <NotificationDetailRow term="Serial" mono>
-                  {detail.serial || "-"}
-                </NotificationDetailRow>
-                <NotificationDetailRow term={detail.deployment_recorded_at ? t("notifications.context.historicalDeadline") : "Not after"}>
-                  {detail.not_after ? formatDateTime(detail.not_after) : t("notifications.center.noDeadline")}
-                </NotificationDetailRow>
+                {detail.kind !== "approval.requested" || detail.certificate_id ? (
+                  <NotificationDetailRow term="Certificate" mono>
+                    {detail.certificate_id || "-"}
+                  </NotificationDetailRow>
+                ) : null}
+                {detail.kind !== "approval.requested" || detail.serial ? (
+                  <NotificationDetailRow term="Serial" mono>
+                    {detail.serial || "-"}
+                  </NotificationDetailRow>
+                ) : null}
+                {detail.kind !== "approval.requested" || detail.not_after ? (
+                  <NotificationDetailRow term={detail.deployment_recorded_at ? t("notifications.context.historicalDeadline") : "Not after"}>
+                    {detail.not_after ? formatDateTime(detail.not_after) : t("notifications.center.noDeadline")}
+                  </NotificationDetailRow>
+                ) : null}
                 {detail.deployment_recorded_at || detail.deployment_receipt_id || detail.certificate_fingerprint ? (
                   <>
                     {detail.deployment_recorded_at ? (
@@ -1092,7 +1098,9 @@ export function Notifications() {
                     </NotificationDetailRow>
                   </>
                 ) : null}
-                <NotificationDetailRow term="Threshold days">{detail.threshold_days != null ? String(detail.threshold_days) : "-"}</NotificationDetailRow>
+                {detail.kind !== "approval.requested" || detail.threshold_days != null ? (
+                  <NotificationDetailRow term="Threshold days">{detail.threshold_days != null ? String(detail.threshold_days) : "-"}</NotificationDetailRow>
+                ) : null}
               </dl>
             </section>
             {detailQuery.loading ? (
@@ -1100,18 +1108,20 @@ export function Notifications() {
             ) : verifiedDetail ? (
               <DeliveryReceipts deliveries={verifiedDetail.deliveries} />
             ) : null}
-            <section aria-labelledby="notification-ownership-title">
-              <h3 id="notification-ownership-title" className="text-sm font-semibold">
-                {t(detail.kind === "certificate.expiry" ? "notifications.expiry.previousOwner" : "parity.ownership_3e90e4")}
-              </h3>
-              <dl className="mt-2 grid gap-2 text-sm">
-                <NotificationDetailRow term="Owner">{detail.owner_name || "-"}</NotificationDetailRow>
-                <NotificationDetailRow term="Owner email">{detail.owner_email || "-"}</NotificationDetailRow>
-                <NotificationDetailRow term="Owner ID" mono>
-                  {detail.owner_id || "-"}
-                </NotificationDetailRow>
-              </dl>
-            </section>
+            {detail.kind !== "approval.requested" || detail.owner_id || detail.owner_name || detail.owner_email ? (
+              <section aria-labelledby="notification-ownership-title">
+                <h3 id="notification-ownership-title" className="text-sm font-semibold">
+                  {t(detail.kind === "certificate.expiry" ? "notifications.expiry.previousOwner" : "parity.ownership_3e90e4")}
+                </h3>
+                <dl className="mt-2 grid gap-2 text-sm">
+                  <NotificationDetailRow term="Owner">{detail.owner_name || "-"}</NotificationDetailRow>
+                  <NotificationDetailRow term="Owner email">{detail.owner_email || "-"}</NotificationDetailRow>
+                  <NotificationDetailRow term="Owner ID" mono>
+                    {detail.owner_id || "-"}
+                  </NotificationDetailRow>
+                </dl>
+              </section>
+            ) : null}
             <section aria-label={t("parity.routing_7d15dd")}>
               <h3 className="text-sm font-semibold">{t("parity.routing_7d15dd")}</h3>
               <dl className="mt-2 grid gap-2 text-sm">

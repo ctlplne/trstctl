@@ -8994,6 +8994,34 @@ export const messages = {
   "secrets.honeytokens.readFailed": { defaultMessage: "Could not load decoy credentials", description: "Honeytoken inventory error." },
   "secrets.honeytokens.plantFailed": { defaultMessage: "Could not plant decoy credential", description: "Honeytoken create error." },
   "secrets.honeytokens.revokeFailed": { defaultMessage: "Could not retire decoy credential", description: "Honeytoken revoke error." },
+  "secrets.awsHoney.accessDenied": { defaultMessage: "This account cannot open this Secrets workspace.", description: "AWS IAM decoy access and lifecycle." },
+  "secrets.awsHoney.limited": {
+    defaultMessage: "You have access to AWS IAM decoys here. Other secret engines require separate permissions.",
+    description: "AWS IAM decoy access and lifecycle.",
+  },
+  "secrets.awsHoney.changedPlan": {
+    defaultMessage: "The reviewed account, request or planned safeguards changed. Refresh the inventory and review the request again.",
+    description: "AWS IAM decoy access and lifecycle.",
+  },
+  "secrets.awsHoney.checkInventory": {
+    defaultMessage: "The response does not match the selected decoy. Check the inventory and audit history before trying again.",
+    description: "AWS IAM decoy access and lifecycle.",
+  },
+  "secrets.awsHoney.eventID": { defaultMessage: "Event ID", description: "AWS IAM decoy access and lifecycle." },
+  "secrets.awsHoney.eventTime": { defaultMessage: "Event time {time}", description: "AWS IAM decoy access and lifecycle." },
+  "secrets.awsHoney.detectedAt": { defaultMessage: "Detected at {time}", description: "AWS IAM decoy access and lifecycle." },
+  "secrets.awsHoney.removalTitle": { defaultMessage: "Review IAM removal", description: "AWS IAM decoy access and lifecycle." },
+  "secrets.awsHoney.removalHelp": {
+    defaultMessage:
+      "Remove this decoy key and its dedicated IAM user. Check the account and key ID first. After confirmation, inspect the decoy until IAM removal reads completed.",
+    description: "AWS IAM decoy access and lifecycle.",
+  },
+  "secrets.awsHoney.checkingRemoval": { defaultMessage: "Checking the current IAM decoy record…", description: "AWS IAM decoy access and lifecycle." },
+  "secrets.awsHoney.changedKey": {
+    defaultMessage: "The current decoy could not be confirmed. Refresh the inventory and review the key again.",
+    description: "AWS IAM decoy access and lifecycle.",
+  },
+  "secrets.awsHoney.confirmRemoval": { defaultMessage: "Confirm IAM removal", description: "AWS IAM decoy access and lifecycle." },
   "secrets.awsHoney.heading": { defaultMessage: "AWS IAM decoy keys", description: "AWS honeytoken workflow heading." },
   "secrets.awsHoney.description": {
     defaultMessage:
@@ -9005,6 +9033,7 @@ export const messages = {
       "No AWS decoy account is configured. An operator must add a tenant-bound honey_aws_accounts entry with IAM and CloudTrail credential file references, then restart the control plane.",
     description: "AWS decoy account prerequisite.",
   },
+  "secrets.awsHoney.accountNumber": { defaultMessage: "AWS account ID", description: "Account containing the IAM key under review." },
   "secrets.awsHoney.account": { defaultMessage: "AWS account attachment", description: "AWS honeytoken account selector." },
   "secrets.awsHoney.accountRequired": { defaultMessage: "Choose an AWS account attachment.", description: "AWS decoy account field validation." },
   "secrets.awsHoney.nameInvalid": { defaultMessage: "Enter a decoy name of 1 to 128 characters.", description: "AWS decoy name field validation." },
@@ -12372,7 +12401,7 @@ export const messages = {
   "secrets.pki.lifetime": { defaultMessage: "Effective lifetime", description: "F67 preview lifetime label." },
   "secrets.pki.key": { defaultMessage: "Public key", description: "F67 preview public-key label." },
   "secrets.pki.profile": { defaultMessage: "Certificate rule", description: "F67 preview profile label." },
-  "secrets.pki.permission": { defaultMessage: "Required permission", description: "F67 preview permission label." },
+  "secrets.pki.permission": { defaultMessage: "Required permissions", description: "F67 preview permission label." },
   "secrets.pki.vaultPath": { defaultMessage: "Vault/OpenBao path", description: "F67 compatibility path label." },
   "secrets.pki.signer": { defaultMessage: "Issuing CA fingerprint", description: "F67 CA fingerprint label." },
   "secrets.pki.notConnected": { defaultMessage: "Not connected", description: "F67 missing signer fallback." },
@@ -12385,6 +12414,37 @@ export const messages = {
   "secrets.pki.fingerprint": { defaultMessage: "Reviewed plan fingerprint", description: "F67 preview fingerprint label." },
   "secrets.pki.issueReviewed": { defaultMessage: "Issue reviewed certificate", description: "F67 bound execution action." },
   "secrets.pki.issueFailed": { defaultMessage: "Could not issue this certificate", description: "F67 execution failure heading." },
+  "secrets.pki.access": {
+    defaultMessage: "To review and issue a certificate, request secrets:write and certs:issue in this tenant.",
+    description: "Next steps after PKI secret issuance.",
+  },
+  "secrets.pki.ownership": { defaultMessage: "Confirm who will respond", description: "Next steps after PKI secret issuance." },
+  "secrets.pki.ownershipStep": {
+    defaultMessage:
+      "Issuing a certificate does not assign a person. In Owners, check this certificate ID, assign a person if needed and verify their alert contact and escalation path.",
+    description: "Next steps after PKI secret issuance.",
+  },
+  "secrets.pki.certificateID": { defaultMessage: "Certificate ID", description: "Next steps after PKI secret issuance." },
+  "secrets.pki.retainFirst": {
+    defaultMessage: "Save the one-time bundle securely, then choose Dismiss to continue. Keep the private key out of the handoff.",
+    description: "Next steps after PKI secret issuance.",
+  },
+  "secrets.pki.shareID": {
+    defaultMessage: "Share only the certificate ID and serial with an operator who can review and assign owners in this tenant.",
+    description: "Next steps after PKI secret issuance.",
+  },
+  "secrets.pki.readOnlyOwner": {
+    defaultMessage: "If a person is missing, ask an operator with owners:write to assign one.",
+    description: "Next steps after PKI secret issuance.",
+  },
+  "secrets.pki.reviewOwner": { defaultMessage: "Review the person in Owners", description: "Next steps after PKI secret issuance." },
+  "secrets.pki.assignOwner": { defaultMessage: "Check or assign a person in Owners", description: "Next steps after PKI secret issuance." },
+  "secrets.pki.readCertificate": { defaultMessage: "Review this exact certificate", description: "Next steps after PKI secret issuance." },
+  "secrets.pki.noInventoryID": {
+    defaultMessage:
+      "No usable certificate ID was returned. Keep the public certificate and serial. Ask an inventory operator to verify the exact leaf before assigning an owner. Do not issue a second certificate.",
+    description: "Next steps after PKI secret issuance.",
+  },
   "secrets.pki.verifyLabel": { defaultMessage: "Issued PKI certificate", description: "Accessible F67 verification region label." },
   "secrets.pki.issued": { defaultMessage: "Certificate issued", description: "F67 success heading." },
   "secrets.pki.issuedBadge": { defaultMessage: "Issued", description: "F67 issued status badge." },
@@ -16442,6 +16502,8 @@ export const messages = {
   "certificateCockpit.table.window": { defaultMessage: "Window", description: "Certificate chart window column." },
   "certificateCockpit.table.week": { defaultMessage: "Week", description: "Certificate outcome week column." },
   "certificateCockpit.queue.title": { defaultMessage: "Certificate action queue", description: "Certificate action queue title." },
+  "certificateCockpit.queue.expand": { defaultMessage: "Show all {count} loaded actions", description: "Expand the queue within this loaded inventory page." },
+  "certificateCockpit.queue.collapse": { defaultMessage: "Show the first {count} actions", description: "Restore the shorter certificate action queue." },
   "certificateCockpit.queue.help": {
     defaultMessage: "Deadline, automation proof, accountability, reason, and the safest next action are visible together.",
     description: "Certificate action queue explanation.",

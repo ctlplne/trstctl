@@ -82,6 +82,7 @@ func TestServedPKISecretPreviewIsExactEffectFreeAndBindsExecution(t *testing.T) 
 		SubjectKeyAlgorithm    string   `json:"subject_key_algorithm"`
 		SubjectKeyBits         int      `json:"subject_key_bits"`
 		RequiredPermission     string   `json:"required_permission"`
+		RequiredPermissions    []string `json:"required_permissions"`
 		RequestFingerprint     string   `json:"request_fingerprint"`
 		VaultPath              string   `json:"vault_path"`
 		Blockers               []string `json:"blockers"`
@@ -109,6 +110,7 @@ func TestServedPKISecretPreviewIsExactEffectFreeAndBindsExecution(t *testing.T) 
 		plan.RequestedTTLSeconds != 900 || plan.EffectiveTTLSeconds != 900 || plan.Profile != "secrets-api" ||
 		!strings.HasPrefix(plan.CACertificateSHA256, "sha256:") || !strings.HasPrefix(plan.CSRSHA256, "sha256:") ||
 		plan.SubjectKeyAlgorithm != "ECDSA" || plan.SubjectKeyBits != 256 || plan.RequiredPermission != "secrets:write" ||
+		strings.Join(plan.RequiredPermissions, ",") != "secrets:write,certs:issue" ||
 		!strings.HasPrefix(plan.RequestFingerprint, "sha256:") || plan.VaultPath != "/v1/pki/sign/default" {
 		t.Fatalf("unexpected CSR preview: %+v", plan)
 	}

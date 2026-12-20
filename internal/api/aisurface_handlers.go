@@ -837,6 +837,10 @@ func mcpApprovalProposal(status int, body []byte) (string, bool) {
 // outside it.
 func mcpExclusion(rt route) string {
 	switch {
+	case rt.opID == "executeIncident":
+		// A retained REST endpoint explains the migration to fleet runs.
+		// Never present that refusal as an executable assistant operation.
+		return retiredIncidentReason
 	case rt.consoleOnly != "":
 		return rt.consoleOnly
 	case rt.approval:

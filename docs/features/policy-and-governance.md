@@ -1530,6 +1530,11 @@ decision needs no further delivery. The worker records
 who tries to resend a closed failed request receives HTTP 409. Emergency
 access notices follow their own review process.
 
+An approval email with a verified request identifier includes a path such
+as `/approvals?request=<request-id>`. Open that path on your own trstctl
+console and sign in. Check the target and the proposed action before voting.
+Receiving or forwarding the email grants no permission to view or decide.
+
 Under **Ownership**, check the primary and backup on the exact owner
 record. Email eligibility tells you who can receive a request. A viewer
 can receive it and still be unable to respond. An owner editor with

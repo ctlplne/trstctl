@@ -14734,6 +14734,7 @@ PKISecretPreview = TypedDict(
         'request_fingerprint': str,
         'requested_ttl_seconds': int,
         'required_permission': str,
+        'required_permissions': list[str],
         'secret_data_handling': str,
         'subject_key_algorithm': str,
         'subject_key_bits': int,

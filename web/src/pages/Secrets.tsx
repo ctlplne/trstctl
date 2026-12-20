@@ -14,6 +14,7 @@ import { ProgressiveTaskList } from "@/components/ProgressiveTaskList";
 import { ScrollableTableRegion } from "@/components/ScrollableTableRegion";
 import { useCan } from "@/components/rbac";
 import { useAuth } from "@/auth/AuthProvider";
+import { hasPermission } from "@/lib/access";
 import { SecretRotationHistory } from "./secrets/SecretRotationHistory";
 import { ErrorState } from "@/components/StatePrimitives";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -193,6 +194,29 @@ function SecretsHealthLink({ to, label, urgent, icon }: { to: string; label: str
 }
 
 export function Secrets() {
+  const { user } = useAuth();
+  const { pathname } = useLocation();
+  const { t } = useTranslation();
+  const storeRead = useCan("secrets:read");
+  const decoyRead = useCan("decoys:read");
+  // A responder can inspect decoys without reading a single secret. Do this
+  // before mounting the store, its posture queries or any sibling engines.
+  if (!storeRead || (user && !hasPermission(user, "secrets:read"))) {
+    if (pathname !== "/secrets/engines" || !user?.tenant_id || !user.subject || !decoyRead || !hasPermission(user, "decoys:read")) {
+      return <p role="alert">{t("secrets.awsHoney.accessDenied")}</p>;
+    }
+    return (
+      <Suspense fallback={<SecretsWorkflowFallback />}>
+        <h1 className="text-title font-semibold">{t("secrets.route.engines")}</h1>
+        <p className="text-sm text-muted-foreground">{t("secrets.awsHoney.limited")}</p>
+        <AWSHoneyTokenWorkflow />
+      </Suspense>
+    );
+  }
+  return <SecretsWorkspace />;
+}
+
+function SecretsWorkspace() {
   const { t } = useTranslation();
   const { user } = useAuth();
   const { error: capabilityError, refetch: refreshCapabilities } = useCapabilities();

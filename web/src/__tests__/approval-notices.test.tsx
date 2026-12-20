@@ -266,3 +266,49 @@ it.each(["accepted", "conflict"] as const)("refreshes the authorization-bound ap
   expect(mocks.requeueNotification).toHaveBeenCalledExactlyOnceWith(row.id);
   expect(mocks.notifications).toHaveBeenCalledTimes(2);
 });
+
+it.each(["reviewer", "viewer"])("hides empty certificate fields from a %s reading an approval receipt", async (role) => {
+  if (role === "viewer") principal.permissions = ["notifications:read"];
+  open([row]);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Review details" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  if (role === "reviewer") {
+    expect(await dialog.findByText("Approval deadline")).toBeVisible();
+    expect(dialog.getByText(target)).toBeVisible();
+  } else expect(await dialog.findByText("Approval status unavailable")).toBeVisible();
+  expect(dialog.queryByText("No deadline returned")).toBeNull();
+  expect(dialog.queryByText("Not after")).toBeNull();
+  expect(dialog.queryByText("Certificate")).toBeNull();
+  expect(dialog.queryByText("Owner email")).toBeNull();
+  expect(dialog.queryByText("Threshold days")).toBeNull();
+});
+it("preserves supplied certificate evidence separately from its approval deadline", async () => {
+  const user = userEvent.setup();
+  open([
+    {
+      ...row,
+      subject: "cert-1",
+      certificate_id: "cert-1",
+      serial: "9e13",
+      owner_name: "Responsible person",
+      not_after: "2099-06-13T13:00:00Z",
+      threshold_days: 30,
+      approval: {
+        ...request,
+        resource_id: "cert-1",
+        resource_kind: "certificate",
+        action: "revoke",
+        operation: undefined,
+        resource_name: "Service certificate",
+      },
+    },
+  ]);
+  await user.click(await screen.findByRole("button", { name: "Review details" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(await dialog.findByText("Approval deadline")).toBeVisible();
+  expect(dialog.getByText("Not after")).toBeVisible();
+  expect(dialog.getByText("9e13")).toBeVisible();
+  expect(dialog.getByText("Responsible person")).toBeVisible();
+  expect(dialog.getByText("Threshold days")).toBeVisible();
+});

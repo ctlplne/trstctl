@@ -280,6 +280,20 @@ count unknown. Check another tool that returns selected fields or use the named
 API operation before answering a question about the data. Keep these receipts
 separate from an empty page returned by a tool that actually lists records.
 
+Use `rest_list_approval_requests` with `query.status` to check the reviews
+you may see. Continue from `next_cursor` with `query.cursor`. Open **Approvals**
+to review the exact request before voting. For non-human access changes,
+`rest_list_access_change_requests` and `rest_get_access_change_request`
+show the decision and required approval count. Confirm effective privileges
+on the target separately.
+
+Compare `rest_get_rehearsal_scenario` with `rest_list_rehearsal_runs` using
+the same scenario ID in `path_params.id`. Check the mode and saved revision
+on each run. A matched simulation confirms the simulated result only.
+A full history page has `truncated: true`. Use `rest_get_rehearsal_run`
+with a specific run ID to inspect its outcome. These tools omit actor
+names, request arguments, secret references and observation details.
+
 To check temporary access without seeing a password, open **Product help**
 and choose **Use read-only tools**. If you have access to graph queries,
 open **Ask a question** first. A reader without graph access can go directly
@@ -671,6 +685,13 @@ obsolete owner with `rest_delete_owner` when write tools are enabled.
    or the connection stopped after approval, look at the target and audit
    history before requesting another review. The authorization covers one
    attempt. A completed retry returns the recorded status.
+
+For `rest_start_rehearsal_run`, review the scenario ID, saved revision and
+execution mode. A simulated rehearsal and a live observation are different
+operations. If the scenario changes before the approved call returns to the
+server, expect a fresh proposal for the new revision. If it changes during
+dispatch, the server refuses the changed snapshot. Check the current revision
+and request a new review. A completed retry still returns the original receipt.
 
 The audit records `mcp.tool.rest.proposed` for the review request,
 `mcp.tool.authorized` when approval is spent and `mcp.tool.rest` for the

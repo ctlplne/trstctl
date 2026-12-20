@@ -158,10 +158,12 @@ func (r OperationApprovalRequest) RequiresIndependentDecision() bool {
 // Unknown kind/action pairs match no family and therefore stay hidden until an
 // explicit authorization mapping is added.
 type OperationApprovalDomainVisibility struct {
-	CertificateOperations bool
-	SecretOperations      bool
-	ManagedKeyOperations  bool
-	PAMOperations         bool
+	CertificateOperations   bool
+	SecretOperations        bool
+	ManagedKeyOperations    bool
+	PAMOperations           bool
+	SSHKRLOperations        bool
+	AdministratorOperations bool
 }
 
 // AllOperationApprovalDomains is for trusted internal callers and tests that need
@@ -169,10 +171,12 @@ type OperationApprovalDomainVisibility struct {
 // visibility from the authenticated principal instead.
 func AllOperationApprovalDomains() OperationApprovalDomainVisibility {
 	return OperationApprovalDomainVisibility{
-		CertificateOperations: true,
-		SecretOperations:      true,
-		ManagedKeyOperations:  true,
-		PAMOperations:         true,
+		CertificateOperations:   true,
+		SecretOperations:        true,
+		ManagedKeyOperations:    true,
+		PAMOperations:           true,
+		SSHKRLOperations:        true,
+		AdministratorOperations: true,
 	}
 }
 
@@ -853,7 +857,7 @@ func (s *Store) ListOperationApprovalsPage(ctx context.Context, tenantID string,
 	if options.Limit <= 0 || options.Limit > 500 {
 		options.Limit = 200
 	}
-	if !options.Visibility.CertificateOperations && !options.Visibility.SecretOperations && !options.Visibility.ManagedKeyOperations && !options.Visibility.PAMOperations {
+	if options.Visibility == (OperationApprovalDomainVisibility{}) {
 		return []OperationApprovalRequest{}, nil
 	}
 	afterID := options.AfterID
@@ -915,10 +919,7 @@ func (s *Store) ListOperationApprovalsPage(ctx context.Context, tenantID string,
 			          OR (r.resource_kind = 'ephemeral' AND r.action = 'issue')
 			          OR (r.resource_kind = 'code_signing' AND r.action = 'sign')
 			          OR (r.resource_kind IN ('migration_run', 'pqc_migration_run') AND r.action = 'start')
- OR (r.resource_kind = 'ssh_trust_rollout' AND r.action = 'apply')
-			          OR (r.resource_kind = 'ssh_krl_adoption' AND r.action = 'adopt')
-			          OR (r.resource_kind = 'uncertain_delivery' AND r.action = 'release')
-                      OR (r.resource_kind = 'mcp_tool' AND r.action = 'execute')
+			          OR (r.resource_kind = 'ssh_trust_rollout' AND r.action = 'apply')
 			          OR (r.resource_kind = 'adcs_request' AND r.action IN ('approve', 'deny'))
 			          OR (r.resource_kind = 'mdm_device' AND r.action = 'check_in')
 			          OR (r.resource_kind = 'mdm_check_in_wave' AND r.action = 'check_in')
@@ -930,12 +931,26 @@ func (s *Store) ListOperationApprovalsPage(ctx context.Context, tenantID string,
 		             AND r.action IN ('managedkey:rotate', 'managedkey:revoke', 'managedkey:zeroize'))
 		        OR ($8 AND r.resource_kind = 'code_signing'
 		             AND r.action IN ('csr', 'attach_certificate', 'detach_certificate'))
-		        OR ($9 AND ((r.resource_kind = 'pam' AND r.action = 'activate') OR (r.resource_kind = 'pam_command' AND r.action = 'execute') OR (r.resource_kind = 'pam_service_reconcile' AND r.action = 'reconcile') OR (r.resource_kind = 'cloud_machine' AND r.action IN ('revoke_key','tighten_policy','replace_key'))))
+			        OR ($9 AND (
+			          (r.resource_kind = 'pam' AND r.action = 'activate')
+			          OR (r.resource_kind = 'pam_command' AND r.action = 'execute')
+			          OR (r.resource_kind = 'pam_service_reconcile' AND r.action = 'reconcile')
+			          OR (r.resource_kind = 'cloud_machine' AND r.action IN ('revoke_key','tighten_policy','replace_key'))
+			          OR (r.resource_kind = 'pam_checkout' AND r.action = 'reveal')
+			          OR (r.resource_kind = 'pam_import' AND r.action = 'import')
+			          OR (r.resource_kind = 'pam_account' AND r.action IN ('reassign','rotate_disable'))
+			        ))
+			        OR ($11 AND r.resource_kind = 'ssh_krl_adoption' AND r.action = 'adopt')
+			        OR ($12 AND (
+			          (r.resource_kind = 'uncertain_delivery' AND r.action = 'release')
+			          OR (r.resource_kind = 'mcp_tool' AND r.action = 'execute')
+			        ))
 		       )
 			 ORDER BY r.created_at DESC, r.id DESC LIMIT $5`,
 				tenantID, options.Status, options.AfterCreatedAt, afterID, options.Limit,
 				options.Visibility.CertificateOperations, options.Visibility.SecretOperations,
-				options.Visibility.ManagedKeyOperations, options.Visibility.PAMOperations, options.RequestIDs)
+				options.Visibility.ManagedKeyOperations, options.Visibility.PAMOperations, options.RequestIDs,
+				options.Visibility.SSHKRLOperations, options.Visibility.AdministratorOperations)
 			if err != nil {
 				return err
 			}

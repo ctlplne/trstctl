@@ -27526,7 +27526,10 @@ export interface components {
             recovery_steps: string[];
             request_fingerprint: string;
             requested_ttl_seconds: number;
+            /** @description Primary route permission retained for existing callers. Use required_permissions for the full set. */
             required_permission: string;
+            /** @description All permissions checked for both preview and issuance. */
+            required_permissions: string[];
             secret_data_handling: string;
             subject_key_algorithm: string;
             subject_key_bits: number;

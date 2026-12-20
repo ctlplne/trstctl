@@ -12,6 +12,7 @@ import { Link } from "react-router-dom";
 import { AlertTriangle, BellRing, CheckCircle2 } from "lucide-react";
 import { StackedTimeBarChart, TimeBarChart, type StackedTimeBarDatum, type TimeBarDatum } from "@/components/charts";
 import { arrivalBinIndex, daysUntil, expiresWithinDays } from "@/lib/expiry";
+import { Button } from "@/components/ui/button";
 import { ScrollableTableRegion } from "@/components/ScrollableTableRegion";
 import type {
   Certificate,
@@ -33,11 +34,13 @@ import {
   certificateReplacementPath,
   certificateIdentity,
   certificateCanRenew,
+  certificateLifecycleActive,
   certificateIdentityPath,
 } from "@/lib/certificatePresentation";
 
 const DAY = 86_400_000;
 const WEEK = 7 * DAY;
+const initialActionLimit = 10;
 
 type Evidence<T> = T[] | null;
 
@@ -186,7 +189,7 @@ function automationState(
 // A revoked certificate and a discovery baseline superseded by the managed
 // certificate now verified at its listener (DP2-030) are no longer live work.
 function isLiveCertificate(certificate: Certificate): boolean {
-  return certificate.status !== "revoked" && certificate.status !== "superseded";
+  return certificateLifecycleActive(certificate);
 }
 
 function workArrivalData(certificates: Certificate[], now: number, labelForRange: (start: number, end: number) => string): TimeBarDatum[] {
@@ -258,6 +261,7 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
   const { t, locale, timeZone, formatDateTime } = useTranslation();
   const { certificates, onExpiryBoundary } = props;
   const [now, setNow] = useState(Date.now);
+  const [showAllActions, setShowAllActions] = useState(false);
   const priorClock = useRef(now);
   useEffect(() => {
     // One observed clock drives every deadline. An open page must notice a
@@ -324,13 +328,16 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
       const renewalFailure = run?.status === "failed";
       const deploymentIssueState = deliveryIssue(delivery, now);
       const deploymentFailure = deploymentIssueState !== null;
-      const urgentExpiry = expiresWithinDays(certificate.not_after, now, 30);
+      // The future-only chart window ends at expiry. A reachable contact
+      // does not retire the leaf or prove that a replacement was deployed.
+      const expired = certificate.status === "expired" || (days !== null && days < 0);
+      const urgentExpiry = expired || expiresWithinDays(certificate.not_after, now, 30);
       if (!urgentExpiry && !renewalFailure && !deploymentFailure && hasOwner && (!ownerObserved || reachable)) return null;
 
       const deadline = certificateDeadline(certificate.not_after, now, t);
 
       const reasons: string[] = [];
-      if (days !== null && days < 0) reasons.push(t("certificateCockpit.reason.expired"));
+      if (expired) reasons.push(t("certificateCockpit.reason.expired"));
       else if (expiresWithinDays(certificate.not_after, now, 7)) reasons.push(t("certificateCockpit.reason.sevenDays"));
       else if (expiresWithinDays(certificate.not_after, now, 30)) reasons.push(t("certificateCockpit.reason.thirtyDays"));
       if (renewalFailure) reasons.push(t("certificateCockpit.reason.renewalFailed"));
@@ -405,18 +412,13 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
         reason: reasons.join(" · ") || t("certificateCockpit.reason.review"),
         actionLabel,
         actionTo,
-        priority:
-          (days !== null && days < 0 ? 100 : 0) +
-          (renewalFailure ? 80 : 0) +
-          (deploymentFailure ? 60 : 0) +
-          (!hasOwner ? 40 : 0) +
-          Math.max(0, 30 - (days ?? 30)),
+        priority: (expired ? 100 : 0) + (renewalFailure ? 80 : 0) + (deploymentFailure ? 60 : 0) + (!hasOwner ? 40 : 0) + Math.max(0, 30 - (days ?? 30)),
       };
     })
     .filter((row): row is ActionRow => row !== null)
     .sort((left, right) => right.priority - left.priority);
 
-  const actionRows = allActionRows.slice(0, 10);
+  const actionRows = showAllActions ? allActionRows : allActionRows.slice(0, initialActionLimit);
   const ownerGaps = allActionRows.filter((row) => row.ownerGap).length;
   const renewalFailures = scopedRuns.filter((run) => run.status === "failed").length;
   // The chart keeps historical attempts, but the alert is a current repair
@@ -611,9 +613,24 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
             {t("certificateCockpit.queue.title")}
           </h3>
           <p className="mt-1 text-caption text-muted-foreground">{t("certificateCockpit.queue.help")}</p>
+          {allActionRows.length > initialActionLimit && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="mt-2"
+              aria-expanded={showAllActions}
+              aria-controls="certificate-action-queue"
+              onClick={() => setShowAllActions((shown) => !shown)}
+            >
+              {showAllActions
+                ? t("certificateCockpit.queue.collapse", { count: String(initialActionLimit) })
+                : t("certificateCockpit.queue.expand", { count: String(allActionRows.length) })}
+            </Button>
+          )}
         </div>
         <ScrollableTableRegion label={t("certificateCockpit.queue.title")} className="rounded-none border-0">
-          <table aria-label={t("certificateCockpit.queue.title")} className="w-full min-w-272 text-left text-sm">
+          <table id="certificate-action-queue" aria-label={t("certificateCockpit.queue.title")} className="w-full min-w-272 text-left text-sm">
             <thead className="bg-muted/50 text-caption text-muted-foreground">
               <tr>
                 <th className="px-4 py-2 font-medium" scope="col">

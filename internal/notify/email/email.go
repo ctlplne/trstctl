@@ -41,6 +41,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/notify"
 )
@@ -311,6 +313,15 @@ func (c *Channel) NotifyDelivery(ctx context.Context, alert notify.Alert, delive
 	// The reserved domain is an identifier namespace, not a delivery address.
 	messageID := "<" + crypto.SHA256Base64URL(binding) + "@trstctl.invalid>"
 	body := notify.FormatMessage(alert)
+	// A shared SMTP receiver is not an authenticated reviewer. Include
+	// only a same-console path, never an approval token or a guessed host.
+	if alert.Kind == notify.KindApprovalRequest && alert.TenantID != "" && alert.RequestBinding != "" {
+		if raw, ok := strings.CutPrefix(alert.OperationID, "approval-"); ok {
+			if id, err := uuid.Parse(raw); err == nil && id != uuid.Nil && id.String() == raw {
+				body += "\n\nTo review this request, sign in to your usual trstctl console and open this path on that site. Check the action, target and current decision before responding.\n/approvals?request=" + raw
+			}
+		}
+	}
 	if alert.PoweredBy != "" {
 		// MSP-1: a white-labeled tenant's email carries the line in its header,
 		// ahead of the message.

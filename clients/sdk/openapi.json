@@ -52634,7 +52634,15 @@
             "type": "integer"
           },
           "required_permission": {
+            "description": "Primary route permission retained for existing callers. Use required_permissions for the full set.",
             "type": "string"
+          },
+          "required_permissions": {
+            "description": "All permissions checked for both preview and issuance.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "secret_data_handling": {
             "type": "string"
@@ -52669,6 +52677,7 @@
           "subject_key_algorithm",
           "subject_key_bits",
           "required_permission",
+          "required_permissions",
           "request_fingerprint",
           "vault_path",
           "prerequisites",
@@ -99539,6 +99548,12 @@
           }
         ],
         "summary": "Run exact-H1, signed-gate compromised-issuer H2 cohorts",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:issue",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "incidents:write"
       }
     },
@@ -99596,6 +99611,12 @@
           }
         ],
         "summary": "Review exact-H1 trust and signed-gate H2 cohort prerequisites without effects",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:issue",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "incidents:write",
         "x-trstctl-read-only": true
       }
@@ -99867,6 +99888,12 @@
           }
         ],
         "summary": "Resume the retained signed H2 incident gate",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:issue",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "incidents:write"
       }
     },
@@ -102635,6 +102662,12 @@
           }
         ],
         "summary": "Create a preview-bound automated enrollment-to-endpoint binding",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:issue",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "connectors:write"
       }
     },
@@ -102692,6 +102725,12 @@
           }
         ],
         "summary": "Review the exact issuer, custody, destination, and effects without changing state",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:issue",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "connectors:write"
       }
     },
@@ -105388,6 +105427,12 @@
           }
         ],
         "summary": "Start an exact-agent trust-before-leaf migration run",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:issue",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "keys:write"
       }
     },
@@ -105598,6 +105643,12 @@
           }
         ],
         "summary": "Resume the current migration gate without skipping it",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:issue",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "keys:write"
       }
     },
@@ -125450,6 +125501,10 @@
         "summary": "Cut over a previewed renewal wave: each row's identity is bound to its deployment target and issued through the ordinary issuance policy, and trstctl renews it from then on; a changed plan refuses the stale digest",
         "x-trstctl-also-requires": [
           {
+            "permission": "certs:issue",
+            "when": "always"
+          },
+          {
             "permission": "discovery:read",
             "when": "the import uses a discovered CA account order"
           },
@@ -125681,6 +125736,10 @@
         ],
         "summary": "Continue the original operator's reviewed handoff using the assignments saved with its receipt. Recheck the signing authority, policy, approvals and destinations before issuance.",
         "x-trstctl-also-requires": [
+          {
+            "permission": "certs:issue",
+            "when": "always"
+          },
           {
             "permission": "discovery:read",
             "when": "the import uses a discovered CA account order"

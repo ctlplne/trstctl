@@ -14,6 +14,8 @@ import (
 	"trstctl.com/trstctl/internal/store"
 )
 
+const retiredIncidentReason = "direct single-identity incident execution is retired because it cannot prove trust-before-leaf safety; use POST /api/v1/incidents/fleet-reissuance-runs with explicit H2 cohorts"
+
 type incidentExecutionRequest struct {
 	IdentityID       string `json:"identity_id"`
 	Reason           string `json:"reason"`
@@ -75,8 +77,7 @@ func (a *API) executeIncident(w http.ResponseWriter, r *http.Request) {
 		if err := decodeJSON(r, &req); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
-		return 0, nil, errStatus(http.StatusConflict,
-			"direct single-identity incident execution is retired because it cannot prove trust-before-leaf safety; use POST /api/v1/incidents/fleet-reissuance-runs with explicit H2 cohorts")
+		return 0, nil, errStatus(http.StatusConflict, retiredIncidentReason)
 	})
 }
 

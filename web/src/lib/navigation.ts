@@ -479,7 +479,7 @@ const routePermissionAny: Record<string, string[]> = {
   "/secrets/developer": ["secrets:read"],
   "/secrets/sharing": ["secrets:read"],
   "/secrets/projects": ["secrets:read"],
-  "/secrets/engines": ["secrets:read"],
+  "/secrets/engines": ["secrets:read", "decoys:read"],
   "/secrets/scanning": ["secrets:read"],
   "/secrets/sync": ["secrets:read"],
   "/ssh": ["certs:read"],

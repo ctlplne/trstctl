@@ -1,4 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useAuth } from "@/auth/AuthProvider";
+import { hasPermission } from "@/lib/access";
+import { Dialog } from "@/components/Dialog";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
@@ -28,22 +31,91 @@ function isVisibleState(value: string): value is AWSHoneyToken["state"] {
   return visibleStates.some((state) => state === value);
 }
 
-// The secret access key is kept only in component memory and discarded when the
-// reveal panel closes. Inventory, scan coverage, and incidents are metadata.
+type Account = AWSHoneyAccountCatalog["accounts"][number];
+
+function matchesPlan(plan: AWSHoneyTokenPreview, request: AWSHoneyTokenCreateRequest, account: Account | undefined) {
+  const deny = plan.iam_actions.indexOf("iam.install_and_verify_deny_all");
+  return (
+    account &&
+    request.account_id === account.id &&
+    plan.account_attachment_id === account.id &&
+    plan.aws_account_id === account.account_id &&
+    plan.name === request.name &&
+    plan.placement === request.placement &&
+    plan.ttl_seconds === request.ttl_seconds &&
+    plan.effect_free === true &&
+    plan.remote_authority_checked === false &&
+    plan.preview_fingerprint?.trim() &&
+    JSON.stringify(plan.regions) === JSON.stringify(account.regions) &&
+    deny >= 0 &&
+    plan.iam_actions.indexOf("iam.create_access_key") > deny
+  );
+}
+
+function sameKey(item: AWSHoneyToken, detail: AWSHoneyTokenDetail) {
+  return (
+    item.id === detail.id &&
+    detail.kind === "aws" &&
+    !!item.aws_access_key_id &&
+    item.aws_access_key_id === detail.aws_access_key_id &&
+    !!item.aws_account_config_id &&
+    item.aws_account_config_id === detail.aws_account_config_id &&
+    !!item.aws_account_id &&
+    item.aws_account_id === detail.aws_account_id &&
+    !!item.aws_lease_id &&
+    item.aws_lease_id === detail.aws_lease_id &&
+    detail.lease?.id === item.aws_lease_id
+  );
+}
+
 export function AWSHoneyTokenWorkflow() {
+  const { user } = useAuth();
+  const storeRead = useCan("secrets:read");
+  const storeWrite = useCan("secrets:write");
+  const decoyRead = useCan("decoys:read");
+  const decoyWrite = useCan("decoys:write");
+  const canRead = (storeRead && hasPermission(user, "secrets:read")) || (decoyRead && hasPermission(user, "decoys:read"));
+  const canWrite = (storeWrite && hasPermission(user, "secrets:write")) || (decoyWrite && hasPermission(user, "decoys:write"));
+  if (!user?.tenant_id || !user.subject || !canRead) return null;
+  const scope = JSON.stringify([user.tenant_id, user.subject, [...(user.permissions ?? [])].sort(), [...(user.roles ?? [])].sort(), canWrite]);
+  return <ScopedAWSHoneyTokens key={scope} canWrite={canWrite} />;
+}
+
+// Keep one-time access keys in this mount only. No secret belongs in the
+// query cache, including when a previous user's response arrives late.
+function ScopedAWSHoneyTokens({ canWrite }: { canWrite: boolean }) {
   const { t } = useTranslation();
-  const canWrite = useCan("secrets:write");
+  const [scope] = useState(() => crypto.randomUUID());
+  const current = useRef(true);
+  useLayoutEffect(() => {
+    current.current = true;
+    return () => {
+      current.current = false;
+    };
+  }, []);
+  const [removal, setRemoval] = useState<AWSHoneyToken | null>(null);
   const queryClient = useQueryClient();
-  const accountQuery = useApiQuery(["aws-honey", "accounts"], () => api.listAWSHoneyAccounts());
-  const inventoryQuery = useApiQuery(["aws-honey", "inventory"], () => api.listAWSHoneyTokens());
-  const catalog: AWSHoneyAccountCatalog | null = accountQuery.data;
+  const accountQuery = useApiQuery(["aws-honey", scope, "accounts"], () => api.listAWSHoneyAccounts());
+  const inventoryQuery = useApiQuery(["aws-honey", scope, "inventory"], () => api.listAWSHoneyTokens());
+  const catalog: AWSHoneyAccountCatalog | null = accountQuery.error ? null : accountQuery.data;
   const [extraItems, setExtraItems] = useState<AWSHoneyToken[]>([]);
   const [extraCursor, setExtraCursor] = useState<string | null>(null);
   const [selectedID, setSelectedID] = useState("");
-  const detailQuery = useApiQuery(["aws-honey", "detail", selectedID], () => api.getAWSHoneyToken(selectedID), { enabled: Boolean(selectedID) });
-  const selected: AWSHoneyTokenDetail | null = detailQuery.data;
-  const items = [...(inventoryQuery.data?.items ?? []), ...extraItems.filter((item) => !inventoryQuery.data?.items.some((first) => first.id === item.id))];
-  const nextCursor = extraCursor ?? inventoryQuery.data?.next_cursor ?? "";
+  const detailQuery = useApiQuery(["aws-honey", scope, "detail", selectedID], () => api.getAWSHoneyToken(selectedID), { enabled: Boolean(selectedID) });
+  const records = inventoryQuery.error
+    ? []
+    : [...(inventoryQuery.data?.items ?? []), ...extraItems.filter((item) => !inventoryQuery.data?.items.some((first) => first.id === item.id))];
+  const requested = records.find((item) => item.id === selectedID);
+  const mismatch = !!detailQuery.data && (!requested || !sameKey(requested, detailQuery.data));
+  const selected: AWSHoneyTokenDetail | null = !detailQuery.error && !mismatch ? detailQuery.data : null;
+  // Removal is terminal for this exact key. A fresh investigation can confirm
+  // completion while the loaded inventory still shows a pending retry.
+  const items = records.map((item) =>
+    item.id === selected?.id && selected.state === "revoked" && selected.lease.revocation_status === "completed" && item.state !== "revoked"
+      ? { ...item, state: "revoked" as const }
+      : item,
+  );
+  const nextCursor = inventoryQuery.error ? "" : (extraCursor ?? inventoryQuery.data?.next_cursor ?? "");
   const schema = useMemo(
     () =>
       z
@@ -91,11 +163,11 @@ export function AWSHoneyTokenWorkflow() {
   function refresh() {
     setExtraItems([]);
     setExtraCursor(null);
-    void queryClient.invalidateQueries({ queryKey: ["aws-honey"] });
+    void queryClient.invalidateQueries({ queryKey: ["aws-honey", scope] });
   }
 
   function updateInventory(item: AWSHoneyToken) {
-    queryClient.setQueryData<AWSHoneyTokenList>(["aws-honey", "inventory"], (current) => ({
+    queryClient.setQueryData<AWSHoneyTokenList>(["aws-honey", scope, "inventory"], (current) => ({
       items: [item, ...(current?.items ?? []).filter((other) => other.id !== item.id)],
       next_cursor: current?.next_cursor ?? "",
     }));
@@ -103,7 +175,7 @@ export function AWSHoneyTokenWorkflow() {
 
   function updateInventoryState(id: string, state: string) {
     if (!isVisibleState(state)) return;
-    queryClient.setQueryData<AWSHoneyTokenList>(["aws-honey", "inventory"], (current) =>
+    queryClient.setQueryData<AWSHoneyTokenList>(["aws-honey", scope, "inventory"], (current) =>
       current ? { ...current, items: current.items.map((item) => (item.id === id ? { ...item, state } : item)) } : current,
     );
     setExtraItems((current) => current.map((item) => (item.id === id ? { ...item, state } : item)));
@@ -150,12 +222,19 @@ export function AWSHoneyTokenWorkflow() {
   }
 
   async function review(values: DecoyForm) {
-    if (!catalog?.accounts.some((entry) => entry.id === values.accountID)) return;
+    if (!current.current || !canWrite || busy || !account || account.id !== values.accountID) return;
+    setPreview(null);
+    setReviewedRequest(null);
     setBusy(true);
     setError(null);
     try {
       const request = { account_id: values.accountID, name: values.name, placement: values.placement, ttl_seconds: values.ttlSeconds };
       const result = await api.previewAWSHoneyToken(request);
+      if (!current.current) return;
+      if (!matchesPlan(result, request, account)) {
+        setError(t("secrets.awsHoney.changedPlan"));
+        return;
+      }
       setReviewedRequest(request);
       setPreview(result);
     } catch (cause) {
@@ -166,7 +245,7 @@ export function AWSHoneyTokenWorkflow() {
   }
 
   async function plant() {
-    if (!reviewedRequest || !preview) return;
+    if (!current.current || !canWrite || busy || !reviewedRequest || !preview?.ready || !matchesPlan(preview, reviewedRequest, account)) return;
     setBusy(true);
     setError(null);
     const key = pendingKey ?? crypto.randomUUID();
@@ -179,6 +258,23 @@ export function AWSHoneyTokenWorkflow() {
         },
         key,
       );
+      if (!current.current) return;
+      if (
+        created.aws_account_config_id !== reviewedRequest.account_id ||
+        created.aws_account_id !== preview.aws_account_id ||
+        created.name !== reviewedRequest.name ||
+        created.placement !== reviewedRequest.placement ||
+        !created.id ||
+        !created.secret_access_key ||
+        !created.access_key_id ||
+        created.access_key_id !== created.aws_access_key_id
+      ) {
+        setError(t("secrets.awsHoney.checkInventory"));
+        setPreview(null);
+        setReviewedRequest(null);
+        refresh();
+        return;
+      }
       setRevealed(created);
       setPendingKey(null);
       setPreview(null);
@@ -200,7 +296,7 @@ export function AWSHoneyTokenWorkflow() {
         alarm_generation: created.alarm_generation,
       });
       setSelectedID(created.id);
-      void queryClient.invalidateQueries({ queryKey: ["aws-honey"] });
+      void queryClient.invalidateQueries({ queryKey: ["aws-honey", scope] });
     } catch (cause) {
       setPreview(null);
       setReviewedRequest(null);
@@ -216,28 +312,47 @@ export function AWSHoneyTokenWorkflow() {
     if (selectedID === id) detailQuery.refetch();
   }
 
-  async function retire(id: string) {
+  async function retire(target: AWSHoneyToken) {
+    if (!current.current || !canWrite || busy || removal !== target) return;
+    const { id } = target;
     setBusy(true);
+    setError(null);
     try {
       const detail = await api.retireAWSHoneyToken(id);
-      queryClient.setQueryData(["aws-honey", "detail", id], detail);
+      if (!current.current) return;
+      if (!sameKey(target, detail)) {
+        setError(t("secrets.awsHoney.checkInventory"));
+        refresh();
+        return;
+      }
+      setSelectedID(id);
+      queryClient.setQueryData(["aws-honey", scope, "detail", id], detail);
       updateInventoryState(id, detail.state);
       if (revealed?.id === id) setRevealed(null);
-      void queryClient.invalidateQueries({ queryKey: ["aws-honey"] });
+      void queryClient.invalidateQueries({ queryKey: ["aws-honey", scope] });
     } catch (cause) {
       setError(apiProblemMessage(cause, t("secrets.awsHoney.retireFailed")));
     } finally {
+      setRemoval(null);
       setBusy(false);
     }
   }
 
-  async function rearm(id: string) {
+  async function rearm(target: AWSHoneyToken) {
+    if (!current.current || !canWrite || busy || target.state !== "triggered") return;
+    const { id } = target;
     setBusy(true);
     try {
       const detail = await api.rearmAWSHoneyToken(id);
-      queryClient.setQueryData(["aws-honey", "detail", id], detail);
+      if (!current.current) return;
+      if (!sameKey(target, detail)) {
+        setError(t("secrets.awsHoney.checkInventory"));
+        refresh();
+        return;
+      }
+      queryClient.setQueryData(["aws-honey", scope, "detail", id], detail);
       updateInventoryState(id, detail.state);
-      void queryClient.invalidateQueries({ queryKey: ["aws-honey"] });
+      void queryClient.invalidateQueries({ queryKey: ["aws-honey", scope] });
     } catch (cause) {
       setError(apiProblemMessage(cause, t("secrets.awsHoney.rearmFailed")));
     } finally {
@@ -275,85 +390,87 @@ export function AWSHoneyTokenWorkflow() {
       ) : null}
       {catalog && catalog.accounts.length === 0 ? <p className="text-sm text-muted-foreground">{t("secrets.awsHoney.noAccount")}</p> : null}
       {canWrite && account ? (
-        <form onSubmit={handleSubmit(review)} className="grid max-w-xl gap-3">
-          <label className="grid gap-1 text-sm">
-            <span>{t("secrets.awsHoney.account")}</span>
-            <select
-              className="rounded-md border border-border bg-background px-3 py-2"
-              aria-label={t("secrets.awsHoney.account")}
-              {...register("accountID", {
-                onChange: (event) => {
-                  const next = catalog?.accounts.find((entry) => entry.id === event.target.value);
-                  if (next) setValue("ttlSeconds", Math.min(86400, next.max_ttl_seconds));
-                  invalidatePreview();
-                },
-              })}
-            >
-              {catalog?.accounts.map((entry) => (
-                <option key={entry.id} value={entry.id}>
-                  {entry.id} ({entry.account_id})
-                </option>
-              ))}
-            </select>
-            {formErrors.accountID ? (
-              <span role="alert" className="text-xs text-destructive">
-                {formErrors.accountID.message}
-              </span>
-            ) : null}
-          </label>
-          <p className="text-xs text-muted-foreground">
-            {t("secrets.awsHoney.regions")}: {account.regions.join(", ")}
-          </p>
-          <label className="grid gap-1 text-sm">
-            <span>{t("secrets.honeytokens.name")}</span>
-            <input
-              className="rounded-md border border-border bg-background px-3 py-2"
-              aria-label={t("secrets.honeytokens.name")}
-              maxLength={128}
-              {...register("name", { onChange: invalidatePreview })}
-            />
-            {formErrors.name ? (
-              <span role="alert" className="text-xs text-destructive">
-                {formErrors.name.message}
-              </span>
-            ) : null}
-          </label>
-          <label className="grid gap-1 text-sm">
-            <span>{t("secrets.honeytokens.placement")}</span>
-            <input
-              className="rounded-md border border-border bg-background px-3 py-2"
-              aria-label={t("secrets.honeytokens.placement")}
-              maxLength={256}
-              {...register("placement", { onChange: invalidatePreview })}
-            />
-            {formErrors.placement ? (
-              <span role="alert" className="text-xs text-destructive">
-                {formErrors.placement.message}
-              </span>
-            ) : null}
-          </label>
-          <label className="grid gap-1 text-sm">
-            <span>{t("secrets.awsHoney.ttl")}</span>
-            <input
-              className="rounded-md border border-border bg-background px-3 py-2"
-              aria-label={t("secrets.awsHoney.ttl")}
-              type="number"
-              min={2 * account.poll_interval_seconds}
-              max={account.max_ttl_seconds}
-              {...register("ttlSeconds", { valueAsNumber: true, onChange: invalidatePreview })}
-            />
-            {formErrors.ttlSeconds ? (
-              <span role="alert" className="text-xs text-destructive">
-                {formErrors.ttlSeconds.message}
-              </span>
-            ) : null}
-          </label>
-          <Button type="submit" disabled={busy}>
-            {t("secrets.awsHoney.review")}
-          </Button>
+        <form onSubmit={(event) => void handleSubmit(review)(event)}>
+          <fieldset disabled={busy} className="grid max-w-xl gap-3">
+            <label className="grid gap-1 text-sm">
+              <span>{t("secrets.awsHoney.account")}</span>
+              <select
+                className="rounded-md border border-border bg-background px-3 py-2"
+                aria-label={t("secrets.awsHoney.account")}
+                {...register("accountID", {
+                  onChange: (event) => {
+                    const next = catalog?.accounts.find((entry) => entry.id === event.target.value);
+                    if (next) setValue("ttlSeconds", Math.min(86400, next.max_ttl_seconds));
+                    invalidatePreview();
+                  },
+                })}
+              >
+                {catalog?.accounts.map((entry) => (
+                  <option key={entry.id} value={entry.id}>
+                    {entry.id} ({entry.account_id})
+                  </option>
+                ))}
+              </select>
+              {formErrors.accountID ? (
+                <span role="alert" className="text-xs text-destructive">
+                  {formErrors.accountID.message}
+                </span>
+              ) : null}
+            </label>
+            <p className="text-xs text-muted-foreground">
+              {t("secrets.awsHoney.regions")}: {account.regions.join(", ")}
+            </p>
+            <label className="grid gap-1 text-sm">
+              <span>{t("secrets.honeytokens.name")}</span>
+              <input
+                className="rounded-md border border-border bg-background px-3 py-2"
+                aria-label={t("secrets.honeytokens.name")}
+                maxLength={128}
+                {...register("name", { onChange: invalidatePreview })}
+              />
+              {formErrors.name ? (
+                <span role="alert" className="text-xs text-destructive">
+                  {formErrors.name.message}
+                </span>
+              ) : null}
+            </label>
+            <label className="grid gap-1 text-sm">
+              <span>{t("secrets.honeytokens.placement")}</span>
+              <input
+                className="rounded-md border border-border bg-background px-3 py-2"
+                aria-label={t("secrets.honeytokens.placement")}
+                maxLength={256}
+                {...register("placement", { onChange: invalidatePreview })}
+              />
+              {formErrors.placement ? (
+                <span role="alert" className="text-xs text-destructive">
+                  {formErrors.placement.message}
+                </span>
+              ) : null}
+            </label>
+            <label className="grid gap-1 text-sm">
+              <span>{t("secrets.awsHoney.ttl")}</span>
+              <input
+                className="rounded-md border border-border bg-background px-3 py-2"
+                aria-label={t("secrets.awsHoney.ttl")}
+                type="number"
+                min={2 * account.poll_interval_seconds}
+                max={account.max_ttl_seconds}
+                {...register("ttlSeconds", { valueAsNumber: true, onChange: invalidatePreview })}
+              />
+              {formErrors.ttlSeconds ? (
+                <span role="alert" className="text-xs text-destructive">
+                  {formErrors.ttlSeconds.message}
+                </span>
+              ) : null}
+            </label>
+            <Button type="submit" disabled={busy}>
+              {t("secrets.awsHoney.review")}
+            </Button>
+          </fieldset>
         </form>
       ) : null}
-      {preview ? (
+      {canWrite && preview && reviewedRequest && matchesPlan(preview, reviewedRequest, account) ? (
         <section aria-label={t("secrets.awsHoney.reviewHeading")} className="grid max-w-2xl gap-2 rounded-control border border-border p-4 text-sm">
           <h3 className="font-semibold">{t("secrets.awsHoney.reviewHeading")}</h3>
           <p>{t("secrets.awsHoney.reviewNoEffects")}</p>
@@ -382,7 +499,7 @@ export function AWSHoneyTokenWorkflow() {
           </Button>
         </section>
       ) : null}
-      {revealed ? (
+      {canWrite && revealed ? (
         <div className="grid gap-2">
           <p className="text-sm">
             {t("secrets.awsHoney.accessKeyID")}: <code>{revealed.access_key_id}</code>
@@ -421,12 +538,12 @@ export function AWSHoneyTokenWorkflow() {
                   {t("secrets.awsHoney.inspect")}
                 </Button>
                 {canWrite && item.state !== "revoked" && item.state !== "retiring" ? (
-                  <Button type="button" variant="outline" disabled={busy} onClick={() => void retire(item.id)}>
+                  <Button type="button" variant="outline" disabled={busy || !!inventoryQuery.error} onClick={() => setRemoval(item)}>
                     {t(item.state === "retirement_failed" ? "secrets.awsHoney.retryRetire" : "secrets.awsHoney.retire")}
                   </Button>
                 ) : null}
                 {canWrite && item.state === "triggered" ? (
-                  <Button type="button" variant="outline" disabled={busy} onClick={() => void rearm(item.id)}>
+                  <Button type="button" variant="outline" disabled={busy || !!inventoryQuery.error} onClick={() => void rearm(item)}>
                     {t("secrets.awsHoney.rearm")}
                   </Button>
                 ) : null}
@@ -440,6 +557,16 @@ export function AWSHoneyTokenWorkflow() {
           {t("secrets.honeytokens.loadMore")}
         </Button>
       ) : null}
+      {canWrite && removal ? (
+        <RemovalReview
+          target={removal}
+          listed={!inventoryQuery.error && items.some((item) => item === removal)}
+          busy={busy}
+          close={() => setRemoval(null)}
+          confirm={() => void retire(removal)}
+        />
+      ) : null}
+      {mismatch && !detailQuery.error && !inventoryQuery.error ? <p role="alert">{t("secrets.awsHoney.checkInventory")}</p> : null}
       {selected ? (
         <section aria-label={t("secrets.awsHoney.investigation")} className="grid gap-2 rounded-control border border-border p-3 text-sm">
           <div className="flex items-center justify-between gap-2">
@@ -476,8 +603,12 @@ export function AWSHoneyTokenWorkflow() {
             <ul className="grid gap-2">
               {selected.uses.map((use) => (
                 <li key={use.event_id} className="rounded-sm border border-border p-2">
-                  {formatDateTime(use.event_time)} · {use.region} · {use.event_source}/{use.event_name} · {use.source_ip_address} ·{" "}
-                  {use.error_code || t("secrets.awsHoney.noError")}
+                  <p>
+                    {t("secrets.awsHoney.eventID")} <code className="break-all">{use.event_id}</code>
+                  </p>
+                  <p>{t("secrets.awsHoney.eventTime", { time: formatDateTime(use.event_time) })}</p>
+                  <p>{t("secrets.awsHoney.detectedAt", { time: formatDateTime(use.detected_at) })}</p>
+                  {use.region} · {use.event_source}/{use.event_name} · {use.source_ip_address} · {use.error_code || t("secrets.awsHoney.noError")}
                 </li>
               ))}
             </ul>
@@ -485,5 +616,76 @@ export function AWSHoneyTokenWorkflow() {
         </section>
       ) : null}
     </section>
+  );
+}
+
+function RemovalReview({
+  target,
+  listed,
+  busy,
+  close,
+  confirm,
+}: {
+  target: AWSHoneyToken;
+  listed: boolean;
+  busy: boolean;
+  close: () => void;
+  confirm: () => void;
+}) {
+  const { t } = useTranslation();
+  // Each opening needs a fresh read. A key name can be reused after removal.
+  const [attempt] = useState(() => crypto.randomUUID());
+  const review = useApiQuery(["aws-honey", "removal", attempt, target.id], () => api.getAWSHoneyToken(target.id), { retry: false, gcTime: 0 });
+  const fresh = review.data;
+  const verified =
+    listed &&
+    !review.error &&
+    fresh &&
+    sameKey(target, fresh) &&
+    fresh.name === target.name &&
+    fresh.placement === target.placement &&
+    fresh.state === target.state &&
+    (fresh.alarm_generation ?? 0) === (target.alarm_generation ?? 0) &&
+    (fresh.lease.state === "active" || fresh.lease.revocation_status === "failed");
+  return (
+    <Dialog
+      open
+      role="alertdialog"
+      titleId="aws-removal-heading"
+      descriptionId="aws-removal-help"
+      onClose={() => {
+        if (!busy) close();
+      }}
+    >
+      <h3 id="aws-removal-heading" className="text-title font-semibold">
+        {t("secrets.awsHoney.removalTitle")}
+      </h3>
+      <p id="aws-removal-help">{t("secrets.awsHoney.removalHelp")}</p>
+      <div className="grid gap-1 break-all text-sm">
+        <strong>{target.name}</strong>
+        <span>{target.placement}</span>
+        <p>
+          {t("secrets.awsHoney.accountNumber")} <code>{target.aws_account_id}</code>
+        </p>
+        <p>
+          {t("secrets.awsHoney.accessKeyID")} <code>{target.aws_access_key_id}</code>
+        </p>
+      </div>
+      {review.loading || review.fetching ? (
+        <p role="status">{t("secrets.awsHoney.checkingRemoval")}</p>
+      ) : !verified ? (
+        <p role="alert">{t("secrets.awsHoney.changedKey")}</p>
+      ) : null}
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button type="button" variant="outline" disabled={busy} onClick={close}>
+          {t("source.cancel.19766ed6cc")}
+        </Button>
+        {verified && !review.fetching ? (
+          <Button type="button" variant="destructive" disabled={busy} onClick={confirm}>
+            {t("secrets.awsHoney.confirmRemoval")}
+          </Button>
+        ) : null}
+      </div>
+    </Dialog>
   );
 }

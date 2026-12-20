@@ -10590,6 +10590,7 @@ export interface PKISecretPreview {
   request_fingerprint: string;
   requested_ttl_seconds: number;
   required_permission: string;
+  required_permissions: string[];
   secret_data_handling: string;
   subject_key_algorithm: string;
   subject_key_bits: number;

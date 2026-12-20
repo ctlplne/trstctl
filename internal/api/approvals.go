@@ -76,14 +76,16 @@ type ApprovalRecorder interface {
 // cursor plus the exact domains the authenticated principal may review. The store
 // applies these booleans in SQL; the API independently rechecks every returned row.
 type ApprovalRequestListOptions struct {
-	Status                string
-	AfterCreatedAt        *time.Time
-	AfterID               string
-	Limit                 int
-	CertificateOperations bool
-	SecretOperations      bool
-	ManagedKeyOperations  bool
-	PAMOperations         bool
+	Status                  string
+	AfterCreatedAt          *time.Time
+	AfterID                 string
+	Limit                   int
+	CertificateOperations   bool
+	SecretOperations        bool
+	ManagedKeyOperations    bool
+	PAMOperations           bool
+	SSHKRLOperations        bool
+	AdministratorOperations bool
 }
 
 type ApprovalRequestLister interface {
@@ -167,34 +169,22 @@ func (a *API) listApprovalRequests(w http.ResponseWriter, r *http.Request) {
 	}
 	principal, _ := r.Context().Value(principalCtxKey).(authz.Principal)
 	visibility := a.approvalListVisibility(r, principal, tenantID)
-	if !visibility.CertificateOperations && !visibility.SecretOperations && !visibility.ManagedKeyOperations && !visibility.PAMOperations {
+	if visibility == (approvalDomainVisibility{}) {
 		a.writeError(w, errStatus(http.StatusForbidden, "forbidden: no approval-review domain is authorized"))
 		return
 	}
-	rows, err := lister.ListApprovalRequests(r.Context(), tenantID, ApprovalRequestListOptions{
+	items, next, err := a.visibleApprovalPage(r, principal, tenantID, lister, ApprovalRequestListOptions{
 		Status: status, AfterCreatedAt: afterCreatedAt, AfterID: afterID, Limit: limit,
-		CertificateOperations: visibility.CertificateOperations,
-		SecretOperations:      visibility.SecretOperations,
-		ManagedKeyOperations:  visibility.ManagedKeyOperations,
-		PAMOperations:         visibility.PAMOperations,
+		CertificateOperations:   visibility.CertificateOperations,
+		SecretOperations:        visibility.SecretOperations,
+		ManagedKeyOperations:    visibility.ManagedKeyOperations,
+		PAMOperations:           visibility.PAMOperations,
+		SSHKRLOperations:        visibility.SSHKRLOperations,
+		AdministratorOperations: visibility.AdministratorOperations,
 	})
 	if err != nil {
 		a.writeError(w, err)
 		return
-	}
-	items := make([]ApprovalRequestRecord, 0, len(rows))
-	for _, row := range rows {
-		if !a.approvalRecordAuthorized(r, principal, tenantID, row) {
-			continue
-		}
-		items = append(items, row)
-		if len(items) == limit {
-			break
-		}
-	}
-	next := ""
-	if len(rows) == limit && len(rows) > 0 {
-		next = encodeApprovalRequestCursor(rows[len(rows)-1])
 	}
 	if err := a.describeSigningReviews(r, principal, tenantID, items); err != nil {
 		a.writeError(w, err)
@@ -388,19 +378,16 @@ func (a *API) preflightApprovalDecision(r *http.Request, command ApprovalDecisio
 	return record, nil
 }
 
-type approvalDomainVisibility struct {
-	CertificateOperations bool
-	SecretOperations      bool
-	ManagedKeyOperations  bool
-	PAMOperations         bool
-}
+type approvalDomainVisibility store.OperationApprovalDomainVisibility
 
 func (a *API) approvalListVisibility(r *http.Request, principal authz.Principal, tenantID string) approvalDomainVisibility {
 	return approvalDomainVisibility{
-		CertificateOperations: a.approvalPermissionAuthorized(r, principal, tenantID, authz.CertsIssue),
-		SecretOperations:      a.approvalPermissionAuthorized(r, principal, tenantID, authz.SecretsWrite),
-		ManagedKeyOperations:  a.approvalPermissionAuthorized(r, principal, tenantID, authz.KeysApprove),
-		PAMOperations:         a.approvalPermissionAuthorized(r, principal, tenantID, authz.AccessApprove),
+		CertificateOperations:   a.approvalPermissionAuthorized(r, principal, tenantID, authz.CertsIssue),
+		SecretOperations:        a.approvalPermissionAuthorized(r, principal, tenantID, authz.SecretsWrite),
+		ManagedKeyOperations:    a.approvalPermissionAuthorized(r, principal, tenantID, authz.KeysApprove),
+		PAMOperations:           a.approvalPermissionAuthorized(r, principal, tenantID, authz.AccessApprove),
+		SSHKRLOperations:        a.approvalPermissionAuthorized(r, principal, tenantID, authz.SSHKRLAdopt),
+		AdministratorOperations: a.approvalPermissionAuthorized(r, principal, tenantID, authz.Wildcard),
 	}
 }
 
@@ -568,6 +555,78 @@ func approvalOperationEnums() (kinds, actions []string, byKind map[string][]stri
 		}
 	}
 	return kinds, actions, byKind
+}
+
+// SQL limits each batch to the reviewer's domains. Restricted environments
+// and request policies can still hide individual rows. Fill the public page
+// with authorized records before encoding a cursor. The cursor is reversible
+// and must never contain the ID or time of a row the reviewer cannot see.
+func (a *API) visibleApprovalPage(r *http.Request, principal authz.Principal, tenantID string, lister ApprovalRequestLister, options ApprovalRequestListOptions) ([]ApprovalRequestRecord, string, error) {
+	limit := options.Limit
+	items := make([]ApprovalRequestRecord, 0, limit)
+	ctx, cancel := context.WithTimeout(r.Context(), costlyReadTimeout)
+	defer cancel()
+	r = r.WithContext(ctx)
+	var hidden map[string]bool
+	refill := false
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, "", err
+		}
+		rows, err := lister.ListApprovalRequests(ctx, tenantID, options)
+		if err != nil {
+			return nil, "", err
+		}
+		for _, row := range rows {
+			// Load a deny-only index lazily. A hidden environment may account
+			// for many pages. Check every potentially visible record live below.
+			if name, ok := approvalRecordSecretName(row); ok && a.store != nil {
+				if hidden == nil {
+					prefixes, err := a.hiddenSecretPrefixes(ctx, tenantID)
+					if err != nil {
+						return nil, "", err
+					}
+					hidden = make(map[string]bool, len(prefixes))
+					for _, prefix := range prefixes {
+						hidden[prefix] = true
+					}
+				}
+				if parts := strings.SplitN(name, "/", 3); len(parts) == 3 && hidden[parts[0]+"/"+parts[1]+"/"] {
+					continue
+				}
+			}
+			if !a.approvalRecordAuthorized(r, principal, tenantID, row) {
+				continue
+			}
+			items = append(items, row)
+			if len(items) == limit {
+				return items, encodeApprovalRequestCursor(row), nil
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, "", err
+		}
+		if len(rows) < options.Limit {
+			return items, "", nil
+		}
+		if !refill {
+			// Bound concurrent scans when a tenant has many hidden records.
+			release, ok := a.acquireCostlyRead("approval-page", tenantID)
+			if !ok {
+				return nil, "", errStatus(http.StatusTooManyRequests, "Approval pages are busy. Retry shortly.")
+			}
+			defer release()
+			refill = true
+		}
+		last := rows[len(rows)-1]
+		at, err := time.Parse(time.RFC3339Nano, last.CreatedAt)
+		if err != nil || last.ID == "" || options.AfterCreatedAt != nil && (at.After(*options.AfterCreatedAt) || at.Equal(*options.AfterCreatedAt) && last.ID >= options.AfterID) {
+			return nil, "", errors.New("approval queue failed to advance")
+		}
+		options.AfterCreatedAt, options.AfterID = &at, last.ID
+		// Refill in bounded batches even for callers requesting a single item.
+		options.Limit = 100
+	}
 }
 
 func encodeApprovalRequestCursor(record ApprovalRequestRecord) string {

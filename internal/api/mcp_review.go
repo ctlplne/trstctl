@@ -102,13 +102,22 @@ func (a *API) reviewMCPMutation(w http.ResponseWriter, r *http.Request, m *mcpRe
 	}
 	keyDigest := crypto.SHA256Hex([]byte(key))
 	binding := crypto.SHA256Hex([]byte(strings.Join([]string{"mcp-reviewed-v1", m.tenant, m.route.OperationID, routeBinding, keyDigest, r.Header.Get("If-Match"), r.Header.Get("If-None-Match")}, "\x00")))
-	intent := m.intent(r, binding)
+
 	// The separate, reserved receipt records only the HTTP status. The target
 	// still owns its own native idempotency record under the original key.
 	receiptKey := "mcp-reviewed:" + keyDigest
 	var refused *mcpRESTRecorder
 	pending := errors.New("review pending")
 	raw, err := a.idem.DoBound(r.Context(), m.tenant, receiptKey, binding, func(ctx context.Context) ([]byte, error) {
+		intent := m.intent(r, binding)
+		describeMCPReview(r, m.route.OperationID, body, &intent)
+		if m.route.OperationID == "startRehearsalRun" {
+			bound, err := a.bindRehearsalReview(ctx, r, body, m.tenant, &intent)
+			if err != nil {
+				return nil, err
+			}
+			ctx = bound
+		}
 		row, err := a.orch.EnsureOperationApprovalRequest(ctx, m.tenant, intent)
 		if err != nil {
 			return nil, err
