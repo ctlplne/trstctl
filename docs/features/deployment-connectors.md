@@ -2230,6 +2230,14 @@ PowerShell command only the public file identifier on standard input.
 It checks the entire binding command against the local grant and the approved
 leaf. The private material never appears in the process arguments.
 
+If the agent reports an import deadline, check the last recorded phase.
+`module` means PowerShell was loading PKI. At `staging` the agent opens the
+temporary file exclusively and checks its size. At `encoding` it validates
+each byte and prepares the protected value. `import` identifies the Windows
+certificate store step. `cleanup` follows a successful import. The phase
+alone cannot prove the cause or that the binding changed. Keep staged
+material out of support logs.
+
 Use a test listener first. Install, renew, then roll back. After each step
 compare `netsh http show sslcert ipport=10.0.0.14:443` with the certificate
 a fresh client receives. On failure, check that the old certificate is still

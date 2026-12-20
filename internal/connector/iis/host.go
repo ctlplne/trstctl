@@ -21,16 +21,30 @@ func HostActions(grant connector.IISBinding, fingerprint, thumbprint string) []c
 	// Encode the operator directory as data so quotes and Unicode in a
 	// Windows path never become PowerShell syntax.
 	directory := base64.StdEncoding.EncodeToString([]byte(c.importDir + "/"))
+	// EncodeTransient stages exactly 32 lowercase ASCII hex digits. Read only
+	// those bytes and append one character at a time to the disposable secure
+	// string. This avoids text copies and PowerShell provider and module
+	// discovery during staging. The agent also cleans both paths after a
+	// timeout, when the child's finally blocks may never run.
 	script := "$ErrorActionPreference='Stop'; " +
 		"[Console]::Error.WriteLine('trstctl-iis:input'); $id=[Console]::ReadLine(); if ($id -cnotmatch '\\A[0-9a-f]{64}\\z') { throw 'Invalid certificate identifier' }; " +
 		"$base=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + directory + "'))+$id; " +
-		"$pfx=$base+'.pfx'; $pwPath=$base+'.pw'; " +
+		"$pfx=$base+'.pfx'; $pwPath=$base+'.pw'; $sec=$null; " +
 		"try { " +
 		"[Console]::Error.WriteLine('trstctl-iis:module'); Import-Module -Name PKI -ErrorAction Stop; " +
-		"[Console]::Error.WriteLine('trstctl-iis:staging'); $sec=ConvertTo-SecureString -String (Get-Content -LiteralPath $pwPath -Raw) -AsPlainText -Force; " +
+		"[Console]::Error.WriteLine('trstctl-iis:staging'); " +
+		"$stream=[IO.FileStream]::new($pwPath,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None,1); " +
+		"try { if ($stream.Length -ne 32) { throw 'Invalid staging length' }; " +
+		"[Console]::Error.WriteLine('trstctl-iis:encoding'); $sec=[Security.SecureString]::new(); " +
+		"for ($i=0; $i -lt 32; $i++) { $octet=$stream.ReadByte(); " +
+		"if (-not (($octet -ge 48 -and $octet -le 57) -or ($octet -ge 97 -and $octet -le 102))) { throw 'Invalid staging format' }; " +
+		"$sec.AppendChar([char]$octet) }; $sec.MakeReadOnly() " +
+		"} finally { $octet=0; $stream.Dispose() }; " +
 		"[Console]::Error.WriteLine('trstctl-iis:import'); $cert=Import-PfxCertificate -FilePath $pfx -CertStoreLocation 'Cert:\\LocalMachine\\MY' -Password $sec; " +
 		"if (-not ($cert | Where-Object { $_.HasPrivateKey })) { throw 'IIS import returned no private key' }; " +
-		"[Console]::Error.WriteLine('trstctl-iis:cleanup'); } finally { Remove-Item -LiteralPath $pfx,$pwPath -Force -ErrorAction SilentlyContinue }"
+		"[Console]::Error.WriteLine('trstctl-iis:cleanup'); } finally { " +
+		"try { if ($null -ne $sec) { $sec.Dispose() } } " +
+		"finally { try { [IO.File]::Delete($pfx) } finally { [IO.File]::Delete($pwPath) } } }"
 	bind := func(name, verb string) connector.LocalAction {
 		args := []string{"http", verb, "sslcert", "ipport=" + c.binding, "certhash=" + thumbprint, "appid=" + c.appID, "certstorename=" + c.store}
 		return connector.LocalAction{LogicalName: name, LogicalArgs: args, Command: grant.Netsh, Args: args}

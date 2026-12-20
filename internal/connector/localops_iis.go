@@ -15,7 +15,7 @@ func iisImportFailure(cause error, output []byte) error {
 	for line := range bytes.SplitSeq(output, []byte{'\n'}) {
 		line = bytes.TrimSuffix(line, []byte{'\r'})
 		if marker, ok := bytes.CutPrefix(line, []byte("trstctl-iis:")); ok {
-			for _, known := range []string{"input", "module", "staging", "import", "cleanup"} {
+			for _, known := range []string{"input", "module", "staging", "encoding", "import", "cleanup"} {
 				if bytes.Equal(marker, []byte(known)) {
 					phase = known
 					break
