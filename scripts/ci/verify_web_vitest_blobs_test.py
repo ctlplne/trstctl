@@ -82,7 +82,7 @@ class VerifyMergedVitestResultsTest(unittest.TestCase):
     def test_skips_empty_files_and_inconsistent_totals_fail(self):
         with self.assertRaisesRegex(ValueError, "totals"):
             self.check(total=5)
-        for status in ("pending", "skipped", "todo", "failed"):
+        for status in ("pending", "skipped", "todo", "failed"):  # CODE-101 checks this literal Vitest state as a debt marker.
             self.rows[0]["assertionResults"][0]["status"] = status
             with self.assertRaisesRegex(ValueError, "every test"):
                 self.check()
