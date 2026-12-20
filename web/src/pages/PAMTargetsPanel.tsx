@@ -17,6 +17,20 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog } from "@/components/Dialog";
 import { ErrorState, LoadingState, UnavailableState } from "@/components/StatePrimitives";
 
+// The binding decides delivery. A personal sign-in only changes who can request it.
+function postgresConnection(agent?: string, address?: string): "direct" | "gateway" | "incomplete" {
+  const hasAgent = Boolean(agent?.trim());
+  const hasAddress = Boolean(address?.trim());
+  if (hasAgent !== hasAddress) return "incomplete";
+  return hasAgent ? "gateway" : "direct";
+}
+
+const postgresConnectionKey = {
+  direct: "admin.access.postgresDirect",
+  gateway: "admin.access.postgresGateway",
+  incomplete: "admin.access.postgresIncomplete",
+} as const;
+
 const targetSchema = z
   .object({
     allow_personal_sessions: z.boolean(),
@@ -77,6 +91,13 @@ const targetSchema = z
           path: ["allowed_roles"],
           message: translateNow(value.target_type === "postgres" ? "admin.access.rolesHelp" : "admin.access.providerRolesRequired"),
         });
+      if (value.target_type === "postgres" && postgresConnection(value.gateway_agent_id, value.gateway_address) === "incomplete") {
+        ctx.addIssue({
+          code: "custom",
+          path: [value.gateway_agent_id ? "gateway_address" : "gateway_agent_id"],
+          message: translateNow("admin.access.postgresPairRequired"),
+        });
+      }
       if (
         value.target_type === "snowflake" ||
         value.target_type === "aws" ||
@@ -217,6 +238,8 @@ export function PAMTargetsPanel({
   });
   const targetType = useWatch({ control, name: "target_type" });
   const providerID = useWatch({ control, name: "provider_id" });
+  const [gatewayAgent, gatewayAddress] = useWatch({ control, name: ["gateway_agent_id", "gateway_address"] });
+  const gatewayError = targetType === "postgres" ? t("admin.access.postgresPairRequired") : t("admin.access.gatewayRequired");
 
   async function createTarget(form: TargetForm) {
     const input: PAMTargetRequest =
@@ -379,6 +402,11 @@ export function PAMTargetsPanel({
                   </td>
                   <td className="font-mono text-xs">
                     {target.target_type === "ssh" ? t("admin.access.hostPort", { host: target.host ?? "", port: target.port ?? 0 }) : target.provider_id}
+                    {target.target_type === "postgres" ? (
+                      <p className="font-sans text-xs text-muted-foreground">
+                        {t(postgresConnectionKey[postgresConnection(target.gateway_agent_id, target.gateway_address)])}
+                      </p>
+                    ) : null}
                   </td>
                   <td>{target.target_type === "ssh" ? target.principals?.join(", ") : target.allowed_roles?.join(", ")}</td>
                   <td>{target.source === "tenant" ? t("admin.access.sourceTenant") : t("admin.access.sourceOperator")}</td>
@@ -671,6 +699,7 @@ export function PAMTargetsPanel({
             <>
               <Field
                 label={t("admin.access.gatewayAgent")}
+                description={targetType === "postgres" ? t("admin.access.postgresDirectHelp") : undefined}
                 required={
                   targetType === "snowflake" ||
                   targetType === "aws" ||
@@ -679,12 +708,13 @@ export function PAMTargetsPanel({
                   targetType === "aws-console" ||
                   targetType === "rdp"
                 }
-                error={errors.gateway_agent_id ? t("admin.access.gatewayRequired") : undefined}
+                error={errors.gateway_agent_id ? gatewayError : undefined}
               >
-                {(control) => <Input {...control} {...register("gateway_agent_id")} />}
+                {(control) => <Input {...control} {...register("gateway_agent_id", { deps: targetType === "postgres" ? "gateway_address" : undefined })} />}
               </Field>
               <Field
                 label={t("admin.access.gatewayAddress")}
+                description={targetType === "postgres" ? t("admin.access.postgresGatewayHelp") : undefined}
                 required={
                   targetType === "snowflake" ||
                   targetType === "aws" ||
@@ -693,10 +723,15 @@ export function PAMTargetsPanel({
                   targetType === "aws-console" ||
                   targetType === "rdp"
                 }
-                error={errors.gateway_address ? t("admin.access.gatewayRequired") : undefined}
+                error={errors.gateway_address ? gatewayError : undefined}
               >
-                {(control) => <Input {...control} {...register("gateway_address")} />}
+                {(control) => <Input {...control} {...register("gateway_address", { deps: targetType === "postgres" ? "gateway_agent_id" : undefined })} />}
               </Field>
+              {targetType === "postgres" ? (
+                <p role="status" className="text-sm font-medium">
+                  {t(postgresConnectionKey[postgresConnection(gatewayAgent, gatewayAddress)])}
+                </p>
+              ) : null}
             </>
           )}
           <p className="text-caption text-muted-foreground">{t("admin.access.targetRetryHelp")}</p>

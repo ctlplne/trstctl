@@ -2027,9 +2027,14 @@ function PAMFormDialog({
   const browserChosen = useWatch({ control, name: "browser" });
   const personal = useWatch({ control, name: "personal" });
   const targetID = useWatch({ control, name: "target_id" });
-  const catalog = useApiQuery(["pam-targets"], api.pamTargets, { enabled: personal && !locked && !created, retry: false });
+  const catalog = useApiQuery(["pam-targets"], api.pamTargets, { enabled: !locked && !created, retry: false });
   const personalTargets = (catalog.data?.items ?? []).filter((target) => target.enabled && target.allow_personal_sessions && target.target_type === targetType);
   const selected = personalTargets.find((target) => target.id === targetID);
+  const destination = personal
+    ? selected
+    : catalog.data?.items.find((target) => target.enabled && target.target_type === targetType && target.id === targetID.trim());
+  const direct = !!destination && (targetType === "postgres" || targetType === "ssh") && !destination.gateway_agent_id;
+  const incompatibleBrowser = direct && browserChosen;
   const roles = selected ? (targetType === "ssh" ? ["user"] : (selected.allowed_roles ?? [])) : [];
   function resetDestination() {
     setValue("target_id", "");
@@ -2223,7 +2228,7 @@ function PAMFormDialog({
           </div>
         </div>
       ) : (
-        <form onSubmit={(event) => void handleSubmit(onRequest)(event)} className="grid gap-3 p-5">
+        <form onSubmit={(event) => (incompatibleBrowser ? event.preventDefault() : void handleSubmit(onRequest)(event))} className="grid gap-3 p-5">
           {error ? (
             <ErrorState title={t("admin.access.sessionOpenFailed")}>
               <ProblemDetail message={error} fallback={t("admin.access.sessionOpenFailed")} />
@@ -2333,12 +2338,19 @@ function PAMFormDialog({
               <Input type="number" min={minimumSeconds} {...register("ttl_seconds")} aria-invalid={Boolean(errors.ttl_seconds)} />
             </FormField>
           </div>
-          {PAM_BROWSER_TYPES.has(targetType) && (!personal || selected?.gateway_agent_id) ? (
+          {direct ? (
+            <p role={incompatibleBrowser ? "alert" : "status"} className="text-xs text-muted-foreground">
+              {incompatibleBrowser
+                ? t("admin.access.browserNeedsGateway")
+                : t(targetType === "postgres" ? "admin.access.postgresDirect" : "admin.access.sshDirect")}
+            </p>
+          ) : null}
+          {PAM_BROWSER_TYPES.has(targetType) && (incompatibleBrowser || (!direct && (!personal || selected?.gateway_agent_id))) ? (
             <label className="flex items-center gap-2 text-sm">
               <Checkbox {...register("browser")} />
               {t("admin.access.openInBrowser")}
             </label>
-          ) : personal && !selected?.gateway_agent_id ? null : (
+          ) : direct || (personal && !selected?.gateway_agent_id) ? null : (
             <p className="text-xs text-muted-foreground">{t("admin.access.gatewayClientHint")}</p>
           )}
           {targetType === "ssh" ? (
@@ -2362,7 +2374,7 @@ function PAMFormDialog({
             <Button type="button" variant="ghost" onClick={onClose}>
               {translateNow("source.cancel.19766ed6cc")}
             </Button>
-            <Button type="submit" disabled={busy || (personal && (!selected || !!catalog.error))}>
+            <Button type="submit" disabled={busy || incompatibleBrowser || (personal && (!selected || !!catalog.error))}>
               {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
               {t("admin.access.openSessionSubmit")}
             </Button>

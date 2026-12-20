@@ -1,5 +1,5 @@
 /* eslint-disable jsx-a11y/no-noninteractive-tabindex -- The named table overflow region needs keyboard focus for horizontal scrolling. */
-import { useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { api, type PAMEmergencyCheckout, type PAMEmergencyGrant } from "@/lib/api";
 import { useApiQuery, useQueryClient } from "@/lib/query";
 import { useTranslation } from "@/i18n/I18nProvider";
@@ -22,6 +22,28 @@ const LIFETIMES = [300, 900, 1800, 3600];
 
 type Released = { username?: string; password?: string; totp_code?: string; totp_valid_until?: string };
 
+type ReviewDraft = {
+  actor: string;
+  grant: PAMEmergencyGrant;
+  outcome: "justified" | "unjustified";
+  notes: string;
+  key: string;
+};
+
+// A target can be used repeatedly. Bind the draft to the exact event that the reviewer read.
+function sameGrant(left: PAMEmergencyGrant, right: PAMEmergencyGrant) {
+  return (
+    left.session_id === right.session_id &&
+    left.target_type === right.target_type &&
+    left.target_id === right.target_id &&
+    left.responder === right.responder &&
+    left.reason === right.reason &&
+    left.role === right.role &&
+    left.opened_at === right.opened_at &&
+    left.expires_at === right.expires_at
+  );
+}
+
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
@@ -40,20 +62,21 @@ export function PAMBreakGlassPanel({ subject, canRelease, canReview }: { subject
   const { locale, timeZone, t } = useTranslation();
   const policy = useMemo<FormatPolicy>(() => ({ locale, timeZone }), [locale, timeZone]);
   const queryClient = useQueryClient();
-  const ids = { target: useId(), reason: useId(), lifetime: useId(), outcome: useId(), notes: useId() };
+  const ids = { grant: useId(), target: useId(), reason: useId(), lifetime: useId(), outcome: useId(), notes: useId() };
   const targets = useApiQuery(["pam-targets"], api.pamTargets, { retry: false });
-  const grants = useApiQuery(["pam-emergency-grants"], api.pamEmergencyGrants, { retry: false });
+  const grants = useApiQuery(["pam-emergency-grants", subject], api.pamEmergencyGrants, { retry: false });
   const [form, setForm] = useState({ target: "", reason: "", lifetime: 300 });
   const [confirming, setConfirming] = useState(false);
   const [released, setReleased] = useState<{ result: PAMEmergencyCheckout; account: Released } | null>(null);
-  const [reviewing, setReviewing] = useState<{ grant: PAMEmergencyGrant; outcome: "justified" | "unjustified"; notes: string } | null>(null);
+  const reviewForm = useRef<HTMLFormElement | null>(null);
+  const [draft, setReviewing] = useState<ReviewDraft | null>(null);
   const [busy, setBusy] = useState(false);
   const singleOperatorOn = useSingleOperatorMode(
     canReview && (grants.data?.items ?? []).some((grant) => grant.responder === subject && grant.review.status === "pending"),
   );
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const keys = useRef({ release: crypto.randomUUID(), checkin: crypto.randomUUID(), review: crypto.randomUUID() });
+  const keys = useRef({ release: crypto.randomUUID(), checkin: crypto.randomUUID() });
   const returnFocus = useRef<HTMLButtonElement | null>(null);
 
   async function act(work: () => Promise<string>) {
@@ -90,20 +113,45 @@ export function PAMBreakGlassPanel({ subject, canRelease, canReview }: { subject
       setReleased(null);
       return t("admin.access.breakglass.checkedInNotice", { target });
     });
-  const review = (singleOperator = false) =>
-    act(async () => {
-      if (!reviewing) return "";
-      await api.reviewPAMEmergencyGrant(
-        reviewing.grant.session_id,
-        { outcome: reviewing.outcome, notes: reviewing.notes.trim(), ...(singleOperator ? { single_operator: true } : {}) },
-        keys.current.review,
-      );
-      keys.current.review = crypto.randomUUID();
-      setReviewing(null);
-      return t("admin.access.breakglass.reviewedNotice");
-    });
 
-  const items = grants.data?.items ?? [];
+  const items = grants.error ? [] : (grants.data?.items ?? []);
+  const canDecide = (grant: PAMEmergencyGrant) =>
+    canReview && !!subject && !!grant.session_id && grant.review.status === "pending" && (grant.responder !== subject || singleOperatorOn);
+  const reviewing = draft && draft.actor === subject && items.some((grant) => sameGrant(grant, draft.grant) && canDecide(grant)) ? draft : null;
+  useEffect(() => {
+    reviewForm.current?.focus();
+  }, [reviewing?.grant.session_id]);
+  useEffect(() => {
+    if (draft && !reviewing) {
+      setReviewing(null);
+      if (draft.actor === subject && canReview && !grants.error) setError(t("admin.access.breakglass.changed"));
+    }
+  }, [draft, reviewing, subject, canReview, grants.error, t]);
+
+  async function review(singleOperator = false) {
+    if (!reviewing || busy || grants.fetching || !reviewing.notes.trim()) return;
+    const { grant, outcome, key } = reviewing;
+    if (singleOperator !== (grant.responder === subject) || (singleOperator && !singleOperatorOn)) return;
+    const notes = reviewing.notes.trim();
+    await act(async () => {
+      const result = await api.reviewPAMEmergencyGrant(grant.session_id, { outcome, notes, ...(singleOperator ? { single_operator: true } : {}) }, key);
+      if (
+        !result ||
+        !sameGrant(result, grant) ||
+        result.review?.status !== "reviewed" ||
+        result.review.reviewer !== subject ||
+        result.review.outcome !== outcome ||
+        result.review.notes !== notes ||
+        (result.review.sole_operator ?? false) !== singleOperator ||
+        !Number.isFinite(Date.parse(result.review.reviewed_at ?? ""))
+      ) {
+        throw new Error(t("admin.access.breakglass.unconfirmed"));
+      }
+      setReviewing(null);
+      return [t("admin.access.breakglass.reviewedNotice"), t("admin.access.breakglass.grantID", { id: result.session_id })].join(" ");
+    });
+  }
+
   return (
     <section aria-labelledby="pam-breakglass-heading" className="grid gap-3">
       <div>
@@ -182,9 +230,15 @@ export function PAMBreakGlassPanel({ subject, canRelease, canReview }: { subject
         )
       ) : null}
 
-      <h4 className="text-body font-semibold">{t("admin.access.breakglass.grants")}</h4>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 className="text-body font-semibold">{t("admin.access.breakglass.grants")}</h4>
+        <Button type="button" size="sm" variant="outline" disabled={busy || grants.fetching} onClick={grants.refetch}>
+          {t("admin.access.breakglass.grantsRefresh")}
+        </Button>
+      </div>
+      {grants.error ? <ErrorState title={t("admin.access.breakglass.grantsError")} /> : null}
       {grants.loading ? <LoadingState>{t("admin.access.breakglass.loading")}</LoadingState> : null}
-      {grants.data && items.length === 0 ? <UnavailableState title={t("admin.access.breakglass.noGrants")} /> : null}
+      {!grants.error && grants.data && items.length === 0 ? <UnavailableState title={t("admin.access.breakglass.noGrants")} /> : null}
       {items.length > 0 ? (
         <div className="overflow-auto" tabIndex={0} role="region" aria-label={t("admin.access.breakglass.grants")}>
           <table className="ui-table">
@@ -200,10 +254,13 @@ export function PAMBreakGlassPanel({ subject, canRelease, canReview }: { subject
               </tr>
             </thead>
             <tbody>
-              {items.map((grant) => (
+              {items.map((grant, index) => (
                 <tr key={grant.session_id}>
                   <td>
                     {grant.target_type}/{grant.target_id}
+                    <span id={ids.grant + "-" + index} className="block break-all font-mono text-xs">
+                      {t("admin.access.breakglass.grantID", { id: grant.session_id })}
+                    </span>
                   </td>
                   <td>{grant.responder}</td>
                   <td>{grant.reason}</td>
@@ -211,13 +268,18 @@ export function PAMBreakGlassPanel({ subject, canRelease, canReview }: { subject
                   <td>{grant.notified_approvers?.length ? grant.notified_approvers.join(", ") : t("admin.access.breakglass.notifiedNone")}</td>
                   <td>
                     {grant.review.status === "pending" ? (
-                      canReview && (grant.responder !== subject || singleOperatorOn) ? (
+                      canDecide(grant) ? (
                         <Button
                           type="button"
                           size="sm"
                           variant="outline"
-                          disabled={busy}
-                          onClick={() => setReviewing({ grant, outcome: "justified", notes: "" })}
+                          aria-describedby={ids.grant + "-" + index}
+                          disabled={busy || grants.fetching}
+                          onClick={() => {
+                            setNotice(null);
+                            setError(null);
+                            setReviewing({ grant, actor: subject, outcome: "justified", notes: "", key: crypto.randomUUID() });
+                          }}
                         >
                           {t("admin.access.breakglass.recordReview", { target: grant.target_id })}
                         </Button>
@@ -225,7 +287,15 @@ export function PAMBreakGlassPanel({ subject, canRelease, canReview }: { subject
                         t("admin.access.breakglass.reviewPending")
                       )
                     ) : (
-                      t("admin.access.breakglass.reviewed", { outcome: grant.review.outcome ?? "", reviewer: grant.review.reviewer ?? "" })
+                      <>
+                        {t("admin.access.breakglass.reviewed", { outcome: grant.review.outcome ?? "", reviewer: grant.review.reviewer ?? "" })}
+                        {grant.review.reviewed_at ? (
+                          <time className="block text-xs" dateTime={grant.review.reviewed_at}>
+                            {formatDateTime(grant.review.reviewed_at, policy, { timeStyle: "long" })}
+                          </time>
+                        ) : null}
+                        {grant.review.sole_operator ? <span className="block">{t("admin.access.breakglass.soleReview")}</span> : null}
+                      </>
                     )}
                   </td>
                 </tr>
@@ -237,6 +307,8 @@ export function PAMBreakGlassPanel({ subject, canRelease, canReview }: { subject
 
       {reviewing ? (
         <form
+          ref={reviewForm}
+          tabIndex={-1}
           className="grid gap-2 rounded-panel border border-border p-3 text-sm"
           aria-label={t("admin.access.breakglass.reviewFor", { target: reviewing.grant.target_id })}
           onSubmit={(event) => {
@@ -244,11 +316,29 @@ export function PAMBreakGlassPanel({ subject, canRelease, canReview }: { subject
             void review();
           }}
         >
+          <h4 className="font-semibold">{t("admin.access.breakglass.reviewFor", { target: reviewing.grant.target_id })}</h4>
+          <div className="grid gap-1 break-words">
+            <strong className="break-all">{t("admin.access.breakglass.grantID", { id: reviewing.grant.session_id })}</strong>
+            <p>
+              {reviewing.grant.target_type}/{reviewing.grant.target_id} · {t("admin.access.breakglass.responder")} {reviewing.grant.responder}
+            </p>
+            <p>
+              {t("admin.access.breakglass.opened")} {formatDateTime(reviewing.grant.opened_at, policy, { timeStyle: "long" })}
+            </p>
+            <p>
+              {t("admin.access.breakglass.scheduledExpiry")} {formatDateTime(reviewing.grant.expires_at, policy, { timeStyle: "long" })}
+            </p>
+            <p>
+              {t("admin.access.breakglass.reason")} · {reviewing.grant.reason}
+            </p>
+            <p className="text-muted-foreground">{t("admin.access.breakglass.reviewScope")}</p>
+          </div>
           <label htmlFor={ids.outcome}>{t("admin.access.breakglass.outcome")}</label>
           <Select
             id={ids.outcome}
+            disabled={busy}
             value={reviewing.outcome}
-            onChange={(event) => setReviewing({ ...reviewing, outcome: event.target.value as "justified" | "unjustified" })}
+            onChange={(event) => setReviewing({ ...reviewing, key: crypto.randomUUID(), outcome: event.target.value as "justified" | "unjustified" })}
           >
             <option value="justified">{t("admin.access.breakglass.justified")}</option>
             <option value="unjustified">{t("admin.access.breakglass.unjustified")}</option>
@@ -258,19 +348,26 @@ export function PAMBreakGlassPanel({ subject, canRelease, canReview }: { subject
             id={ids.notes}
             className="min-h-16"
             required
+            disabled={busy}
             value={reviewing.notes}
-            onChange={(event) => setReviewing({ ...reviewing, notes: event.target.value })}
+            onChange={(event) => setReviewing({ ...reviewing, key: crypto.randomUUID(), notes: event.target.value })}
           />
           <div className="flex gap-2">
             {reviewing.grant.responder !== subject ? (
-              <Button type="submit" size="sm" disabled={busy || !reviewing.notes.trim()}>
+              <Button type="submit" size="sm" disabled={busy || grants.fetching || !reviewing.notes.trim()}>
                 {t("admin.access.breakglass.saveReview")}
               </Button>
             ) : null}
             {singleOperatorOn && reviewing.grant.responder === subject ? (
-              <SingleOperatorApproveAction size="sm" busy={busy} disabled={!reviewing.notes.trim()} onConfirm={() => review(true)} />
+              <SingleOperatorApproveAction
+                key={reviewing.key}
+                size="sm"
+                busy={busy}
+                disabled={grants.fetching || !reviewing.notes.trim()}
+                onConfirm={() => review(true)}
+              />
             ) : null}
-            <Button type="button" size="sm" variant="ghost" onClick={() => setReviewing(null)}>
+            <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setReviewing(null)}>
               {t("admin.access.breakglass.cancel")}
             </Button>
           </div>

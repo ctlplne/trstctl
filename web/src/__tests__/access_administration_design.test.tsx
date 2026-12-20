@@ -220,6 +220,44 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     expect(await axe(view.container)).toHaveNoViolations();
   });
 
+  it("stops a browser selection from silently becoming a direct database login when the target changes", async () => {
+    authFixture.subject = member.subject;
+    authFixture.readSessions = true;
+    const user = userEvent.setup();
+    apiMock.pamTargets.mockResolvedValue({
+      items: [
+        { id: "gateway", target_type: "postgres", enabled: true, gateway_agent_id: "gw", gateway_address: "gw.example:443" },
+        { id: "direct", target_type: "postgres", enabled: true },
+        { id: "direct", target_type: "ssh", enabled: true, gateway_agent_id: "gw", gateway_address: "gw.example:443" },
+      ],
+    });
+    renderPage();
+    await screen.findByRole("heading", { level: 1, name: "People and roles" });
+    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    await user.click(await screen.findByRole("button", { name: "Request privileged session" }));
+    const form = within(screen.getByRole("dialog", { name: "Request privileged session" }));
+    const target = form.getByRole("textbox", { name: "Target ID" });
+    const browser = () => form.queryByRole("checkbox", { name: /Open in the browser/ });
+    const submit = form.getByRole("button", { name: "Request review" });
+    await user.type(target, "gateway");
+    await user.click(await form.findByRole("checkbox", { name: /Open in the browser/ }));
+    await user.clear(target);
+    await user.type(target, "direct");
+    expect(await form.findByText(/Clear Open in the browser/)).toBeVisible();
+    expect(browser()).toBeChecked();
+    expect(submit).toBeDisabled();
+    await user.click(submit);
+    expect(apiMock.requestPAMSession).not.toHaveBeenCalled();
+    await user.click(form.getByRole("checkbox", { name: /Open in the browser/ }));
+    expect(browser()).not.toBeInTheDocument();
+    expect(await form.findByText("Direct connection with a PostgreSQL client")).toBeVisible();
+    expect(submit).toBeEnabled();
+    await user.clear(target);
+    await user.type(target, "gateway");
+    expect(browser()).not.toBeChecked();
+    expect(form.queryByText("Direct connection with a PostgreSQL client")).not.toBeInTheDocument();
+  });
+
   it("offers a personal request only for enabled targets and discards any earlier workload proof", async () => {
     authFixture.subject = member.subject;
     const user = userEvent.setup();

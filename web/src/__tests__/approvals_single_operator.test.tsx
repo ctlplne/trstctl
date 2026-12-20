@@ -456,6 +456,69 @@ describe("single-operator approval in the approvals inbox", () => {
     expect(next).toHaveTextContent("Second team");
   });
 
+  const personalSession = {
+    resource_kind: "pam",
+    action: "activate",
+    evidence_refs: ["pam-subject:dev-1", "pam-attestor:browser_session", "pam-ttl-seconds:180"],
+    target_version: "0",
+  } satisfies Partial<PendingApprovalRequest>;
+
+  it("directs a personal PAM requester to independent review without reading the single-operator setting", async () => {
+    const { dialog } = await openReview("dev-1", personalSession);
+    const review = within(dialog);
+    for (const name of ["Approve request", "Reject request"]) {
+      const button = review.getByRole("button", { name });
+      expect(button).toBeDisabled();
+      expect(button).toHaveAccessibleDescription(/personal session needs independent review.*Refresh approval status/i);
+    }
+    expect(review.queryByRole("button", { name: "Approve as the only operator" })).not.toBeInTheDocument();
+    expect(apiMock.singleOperator).not.toHaveBeenCalled();
+    expect(apiMock.approveApprovalRequest).not.toHaveBeenCalled();
+    expect(apiMock.denyApprovalRequest).not.toHaveBeenCalled();
+  });
+
+  it("keeps personal PAM independent when the same inbox has an eligible workload request", async () => {
+    apiMock.approvalRequests.mockResolvedValue([
+      approvalRequest({
+        ...personalSession,
+        resource_name: "postgres/workload-report:reader",
+        evidence_refs: ["pam-attestor:kubernetes", "pam-subject:pam-attestor:browser_session"],
+      }),
+      approvalRequest({
+        ...personalSession,
+        id: "approval-request-2",
+        intent_digest: "sha256:10c633af",
+        resource_id: "pam:personal",
+        resource_name: "postgres/personal-report:reader",
+      }),
+    ]);
+    const user = userEvent.setup();
+    renderAt("/approvals");
+    await user.click(await screen.findByText("All pending requests and evidence", { exact: true }));
+    const review = async (name: RegExp) => {
+      const row = await screen.findByRole("row", { name });
+      await user.click(within(row).getByRole("button", { name: "Review request" }));
+      return within(screen.getByRole("dialog", { name: "Review request" }));
+    };
+    const workload = await review(/workload-report/);
+    expect(await workload.findByRole("button", { name: "Approve as the only operator" })).toBeEnabled();
+    await user.click(workload.getByRole("button", { name: "Cancel" }));
+    const personal = await review(/personal-report/);
+    expect(personal.getByText(/personal session needs independent review/i)).toBeVisible();
+    expect(personal.queryByRole("button", { name: "Approve as the only operator" })).not.toBeInTheDocument();
+    expect(apiMock.approveApprovalRequest).not.toHaveBeenCalled();
+  });
+
+  it("allows an independent PAM reviewer to record an ordinary decision on the exact request", async () => {
+    apiMock.me.mockResolvedValue({ permissions: ["access:approve"], subject: "reviewer", tenant_id: "t1" });
+    const { user, dialog } = await openReview("dev-1", personalSession);
+    expect(within(dialog).queryByRole("button", { name: "Approve as the only operator" })).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Approve request" }));
+    await waitFor(() => expect(apiMock.approveApprovalRequest).toHaveBeenCalledWith("approval-request-1", "sha256:8ec59a9c"));
+    expect(apiMock.approveApprovalRequest).toHaveBeenCalledTimes(1);
+    expect(apiMock.singleOperator).not.toHaveBeenCalled();
+  });
+
   it("keeps a destructive MCP review independent even when single-operator mode is enabled", async () => {
     const { dialog } = await openReview("dev@example.test", { resource_kind: "mcp_tool", action: "execute", required_approvals: 1 });
     expect(await within(dialog).findByText(/another administrator must review this MCP action/i)).toBeInTheDocument();

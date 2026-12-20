@@ -153,6 +153,87 @@ it("lists a gateway-served Redis target by its provider and roles", async () => 
   expect(screen.getByText("redis-writer")).toBeInTheDocument();
 });
 
+it("previews direct or gateway PostgreSQL delivery independently of personal sign-in", async () => {
+  const user = userEvent.setup();
+  let items: Array<Record<string, unknown>> = [];
+  apiMock.pamTargets.mockImplementation(async () => ({ items }));
+  apiMock.registerPAMTarget.mockImplementation(async (input) => {
+    const created = { ...input, source: "tenant", enabled: true };
+    items = [created];
+    return created;
+  });
+  mount(true);
+  await user.click(await screen.findByRole("button", { name: "Register target" }));
+  const form = within(screen.getByRole("dialog", { name: "Register target" }));
+  await user.type(form.getByRole("textbox", { name: "Target ID" }), "reports-web");
+  await user.type(form.getByRole("combobox", { name: "PostgreSQL provider ID" }), "reports-pg");
+  const agent = form.getByRole("textbox", { name: "Gateway agent ID" });
+  const address = form.getByRole("textbox", { name: "Gateway address (host:port)" });
+  const submit = form.getByRole("button", { name: "Register target" });
+  const agentID = "c95d1689-17c5-4ce0-a73b-fe244e53e11f";
+  expect(agent).toHaveAccessibleDescription(/leave both gateway fields blank.*Reveal one-time credential.*psql/i);
+  expect(address).toHaveAccessibleDescription(/enrolled gateway.*Open in the browser.*gateway ticket/i);
+  await user.click(form.getByLabelText("Allow personal sessions"));
+  expect(form.getByRole("status")).toHaveTextContent("Direct connection with a PostgreSQL client");
+  await user.type(agent, agentID);
+  expect(form.getByRole("status")).toHaveTextContent("Incomplete gateway settings");
+  await user.click(submit);
+  await waitFor(() => expect(address).toHaveAccessibleDescription(/complete both gateway fields or clear both/i));
+  expect(apiMock.registerPAMTarget).not.toHaveBeenCalled();
+  await user.clear(agent);
+  expect(form.getByRole("status")).toHaveTextContent("Direct connection with a PostgreSQL client");
+  await waitFor(() => expect(address).not.toHaveAttribute("aria-invalid"));
+  await user.type(address, "gateway.example:8443");
+  await user.click(submit);
+  await waitFor(() => expect(agent).toHaveAccessibleDescription(/complete both gateway fields or clear both/i));
+  expect(apiMock.registerPAMTarget).not.toHaveBeenCalled();
+  await user.type(agent, agentID);
+  expect(form.getByRole("status")).toHaveTextContent("Gateway connection by browser or CLI");
+  await user.click(submit);
+  await waitFor(() =>
+    expect(apiMock.registerPAMTarget).toHaveBeenCalledWith(
+      {
+        id: "reports-web",
+        target_type: "postgres",
+        provider_id: "reports-pg",
+        allowed_roles: ["readonly"],
+        allow_personal_sessions: true,
+        gateway_agent_id: agentID,
+        gateway_address: "gateway.example:8443",
+      },
+      expect.any(String),
+    ),
+  );
+  expect(apiMock.registerPAMTarget).toHaveBeenCalledTimes(1);
+  expect(await screen.findByRole("row", { name: /postgres\/reports-web/ })).toHaveTextContent("Gateway connection by browser or CLI");
+});
+
+it("labels each saved PostgreSQL connection from its binding without displaying gateway endpoint details", async () => {
+  const base = { target_type: "postgres", provider_id: "reports-pg", allowed_roles: ["reader"], source: "tenant", enabled: true };
+  const gateway = { gateway_agent_id: "c95d1689-17c5-4ce0-a73b-fe244e53e11f", gateway_address: "gateway.example:8443" };
+  apiMock.pamTargets.mockResolvedValue({
+    items: [
+      { ...base, id: "direct-db", allow_personal_sessions: true },
+      { ...base, id: "gateway-db", source: "operator", ...gateway },
+      { ...base, id: "partial-db", gateway_agent_id: gateway.gateway_agent_id, enabled: false },
+      { ...base, id: "other-db", target_type: "redis", ...gateway },
+    ],
+  });
+  mount(false);
+  const direct = await screen.findByRole("row", { name: /postgres\/direct-db/ });
+  expect(direct).toHaveTextContent("Direct connection with a PostgreSQL client");
+  expect(direct).toHaveTextContent("Personal sessions allowed");
+  const bound = screen.getByRole("row", { name: /postgres\/gateway-db/ });
+  expect(bound).toHaveTextContent("Gateway connection by browser or CLI");
+  expect(bound).not.toHaveTextContent("Personal sessions allowed");
+  expect(bound).not.toHaveTextContent(gateway.gateway_agent_id);
+  expect(bound).not.toHaveTextContent(gateway.gateway_address);
+  expect(screen.getByRole("row", { name: /postgres\/partial-db/ })).toHaveTextContent("Incomplete gateway settings");
+  expect(screen.getByRole("row", { name: /redis\/other-db/ })).not.toHaveTextContent(/Gateway connection|Direct connection|Incomplete gateway settings/);
+  expect(screen.queryByRole("button", { name: "Register target" })).not.toBeInTheDocument();
+  expect(apiMock.dynamicSecretProviders).not.toHaveBeenCalled();
+});
+
 it("tells the registrar a PostgreSQL target's private CA travels with each gateway session (A256-L1)", async () => {
   const user = userEvent.setup();
   apiMock.pamTargets.mockResolvedValue({ items: [] });

@@ -1149,6 +1149,12 @@ approver records it. In the console, the **Emergency responders** panel names th
 responders (one per line), the session dialog's **Open now in an emergency** opens a session
 after a confirmation that every approver is notified (a reason is required), and the
 **Break-glass accounts** panel's emergency grants table records the post-incident review.
+Match the **Grant ID** to the session in the incident record. Two openings of the
+same account have different IDs. Use **Refresh emergency grants** before you
+review the responder, reason and time window. After saving, match the ID in the
+confirmation to the selected grant. If a response is lost, refresh and inspect
+that grant before retrying. A review records the decision. Verify separately
+that the session ended or the account was checked in and its password rotated.
 
 A template is made high-risk with `reauthenticate_within_seconds` (A277; 60–3600, the
 console's **Fresh sign-in** column offers 5, 15 or 60 minutes): a session through it — an
@@ -2034,7 +2040,10 @@ administrator**: its provider and account secret, no gateway). The **Break-glass
 panel releases it — after a confirmation that every approver is notified — and shows the
 username, password, current one-time code and the hardware key holders once, with a check-in
 that rotates the password; its emergency grants table records another approver's
-post-incident review (never the responder's own).
+post-incident review. Only an eligible sole operator in a tenant with
+single-operator mode enabled can explicitly confirm their own review. Regulated
+governance disallows this exception. The review table marks a single-operator
+decision separately.
 
 The credential health worker (A258) checks each break-glass account by signing in once
 with its vaulted password where the identity provider allows a non-interactive check

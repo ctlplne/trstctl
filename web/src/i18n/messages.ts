@@ -2147,6 +2147,26 @@ export const messages = {
   "admin.access.breakglass.grantTarget": { defaultMessage: "Target", description: "Break-glass release (A272)." },
   "admin.access.breakglass.responder": { defaultMessage: "Responder", description: "Break-glass release (A272)." },
   "admin.access.breakglass.opened": { defaultMessage: "Opened", description: "Break-glass release (A272)." },
+  "admin.access.breakglass.grantID": { defaultMessage: "Grant ID {id}", description: "Match the emergency grant to its session in the audit trail." },
+  "admin.access.breakglass.scheduledExpiry": { defaultMessage: "Scheduled expiry", description: "Grant deadline, independent of actual session closure." },
+  "admin.access.breakglass.reviewScope": {
+    defaultMessage: "This records a decision about the selected grant. It does not end access, check in an account or confirm that its password rotated.",
+    description: "Distinguish an incident review from operational recovery.",
+  },
+  "admin.access.breakglass.grantsError": { defaultMessage: "Could not load emergency grants", description: "Failed emergency grant history request." },
+  "admin.access.breakglass.grantsRefresh": { defaultMessage: "Refresh emergency grants", description: "Reload granted sessions and reviews." },
+  "admin.access.breakglass.changed": {
+    defaultMessage: "The selected grant changed or is no longer pending. Check the current record before starting another review.",
+    description: "A draft no longer matches the current emergency grant.",
+  },
+  "admin.access.breakglass.unconfirmed": {
+    defaultMessage: "The service could not confirm this review. Refresh emergency grants and check the exact grant ID before trying again.",
+    description: "An emergency review receipt did not match the decision.",
+  },
+  "admin.access.breakglass.soleReview": {
+    defaultMessage: "Single-operator review",
+    description: "The responder reviewed this grant under single-operator mode.",
+  },
   "admin.access.breakglass.review": { defaultMessage: "Post-incident review", description: "Break-glass release (A272)." },
   "admin.access.breakglass.recordReview": { defaultMessage: "Review {target}", description: "Break-glass release (A272)." },
   "admin.access.breakglass.reviewPending": { defaultMessage: "Review pending", description: "Break-glass release (A272)." },
@@ -10472,6 +10492,14 @@ export const messages = {
     description: "Qualified PAM revocation completion state.",
   },
   "admin.access.revokeFailed": { defaultMessage: "Could not request revocation", description: "PAM revoke mutation failure title." },
+  "admin.access.sshDirect": {
+    defaultMessage: "Direct connection with an SSH client",
+    description: "The target has no access gateway for a browser terminal.",
+  },
+  "admin.access.browserNeedsGateway": {
+    defaultMessage: "This target requires a direct connection. Clear Open in the browser to use your own client, or choose a target with a gateway.",
+    description: "Operator selected browser access before choosing a direct target.",
+  },
   "admin.access.openInBrowser": {
     defaultMessage: "Open in the browser (the control plane keeps the session's ticket)",
     description: "PAM activation checkbox: open a gateway session for the browser terminal or database console (A259).",
@@ -11225,6 +11253,32 @@ export const messages = {
     description: "A263 cloud account qualification limits.",
   },
   "admin.access.snowflake": { defaultMessage: "Snowflake SQL API", description: "A263 gateway account type." },
+  "admin.access.postgresDirect": {
+    defaultMessage: "Direct connection with a PostgreSQL client",
+    description: "Delivery mode for a PostgreSQL target without a gateway.",
+  },
+  "admin.access.postgresGateway": {
+    defaultMessage: "Gateway connection by browser or CLI",
+    description: "Configured connection mode for PostgreSQL, independent of gateway health and sign-in permissions.",
+  },
+  "admin.access.postgresIncomplete": {
+    defaultMessage: "Incomplete gateway settings",
+    description: "PostgreSQL gateway binding with only one of the two required fields.",
+  },
+  "admin.access.postgresPairRequired": {
+    defaultMessage: "Complete both gateway fields or clear both for a direct connection.",
+    description: "How to correct a partially entered PostgreSQL gateway binding.",
+  },
+  "admin.access.postgresDirectHelp": {
+    defaultMessage:
+      "Leave both gateway fields blank for direct access without the browser console. After activation, choose Reveal one-time credential and connect with a client such as psql.",
+    description: "How the requester uses a PostgreSQL target without a gateway.",
+  },
+  "admin.access.postgresGatewayHelp": {
+    defaultMessage:
+      "For browser SQL, enter the ID and host:port of an enrolled gateway agent. Choose Open in the browser when requesting access, or use a gateway ticket with the CLI.",
+    description: "How to register and request a PostgreSQL session through a gateway.",
+  },
   "admin.access.postgresTLSProof": {
     defaultMessage:
       "Through a gateway, this database's TLS is verified against the CA its provider's administrator connection trusts. trstctl reads that CA and carries it with each session, so a private CA needs no copy on the gateway's host.",
@@ -24861,6 +24915,11 @@ export const messages = {
     defaultMessage:
       "Could not verify the current owner. Check the owner ID and your permission to read owners, then reopen this request. You can still reject it.",
     description: "Safe recovery for an unavailable or mismatched owner record.",
+  },
+  "approvals.design.personalPAMReviewIndependent": {
+    defaultMessage:
+      "Your personal session needs independent review, even in single-operator mode. Ask an access reviewer to check this request. Then return to your open request and select Refresh approval status.",
+    description: "Explain how the requester can continue a personal PAM session after independent review.",
   },
   "approvals.design.mcpReviewIndependent": {
     defaultMessage: "You requested this change. Another administrator must review this MCP action, even in single-operator mode.",

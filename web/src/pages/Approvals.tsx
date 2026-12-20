@@ -50,6 +50,16 @@ type Notice = { kind: "permission" | "error"; message: string };
 type OpenSections = { queue: boolean; history: boolean; specialized: boolean; slack: boolean };
 const profileApprovalsQueryKey = ["profile-edit-approvals"] as const;
 
+// Mirror store.OperationApprovalRequest.RequiresIndependentDecision. A subject
+// or a reason containing the method name is not evidence of personal sign-in.
+function personalPAMApproval(row: ApprovalQueueRow) {
+  return row.resource_kind === "pam" && row.action === "activate" && row.evidence_refs.includes("pam-attestor:browser_session");
+}
+
+function requiresIndependentDecision(row: ApprovalQueueRow) {
+  return row.resource_kind === "mcp_tool" || personalPAMApproval(row);
+}
+
 // mcpReview.intent records only the operation, escaped route digest and public
 // UUID. Resolve a current name separately. Never put the name into the intent.
 function useMCPOwnerReview(row: ApprovalQueueRow | null) {
@@ -219,7 +229,7 @@ function ScopedApprovals({ scope }: { scope: string }) {
   const independentIssuance = waitingIssuance.find((request) => !issuanceRequesterMatchesPrincipal(request, user));
   const reviewableProfile = canApproveProfiles ? (waitingProfiles.find((request) => !profileRequesterMatchesPrincipal(request, user)) ?? null) : null;
   const hasOwnRequest =
-    rows.some((row) => row.resource_kind !== "mcp_tool" && requesterMatchesPrincipal(row, user)) ||
+    rows.some((row) => !requiresIndependentDecision(row) && requesterMatchesPrincipal(row, user)) ||
     waitingIssuance.some((request) => issuanceRequesterMatchesPrincipal(request, user)) ||
     waitingProfiles.some((request) => profileRequesterMatchesPrincipal(request, user));
   const singleOperatorOn = useSingleOperatorMode(hasOwnRequest && hasPermission(user, "access:read"));
@@ -334,6 +344,7 @@ function ScopedApprovals({ scope }: { scope: string }) {
 
   const approve = useCallback(
     async (row: ApprovalQueueRow, singleOperator = false) => {
+      if (singleOperator && requiresIndependentDecision(row)) return;
       if (!approvalActionText(row) || ownerReviewUnavailable || rotationPreview(row) === "") return;
       if (row.resource_kind === "pam_service_reconcile" && (reconcileUnavailable || selectedRequest?.id !== row.id)) return;
       const key = rowKey(row);
@@ -886,7 +897,11 @@ function ScopedApprovals({ scope }: { scope: string }) {
 
             {requesterMatchesPrincipal(selectedRequest, user) ? (
               <p id="self-approval-help" className="rounded-control border border-warning-border bg-warning-subtle p-3 text-sm text-warning-foreground">
-                {selectedRequest.resource_kind === "mcp_tool" ? t("approvals.design.mcpReviewIndependent") : t("approvals.design.selfApproval")}
+                {selectedRequest.resource_kind === "mcp_tool"
+                  ? t("approvals.design.mcpReviewIndependent")
+                  : personalPAMApproval(selectedRequest)
+                    ? t("approvals.design.personalPAMReviewIndependent")
+                    : t("approvals.design.selfApproval")}
               </p>
             ) : null}
 
@@ -943,7 +958,7 @@ function ScopedApprovals({ scope }: { scope: string }) {
                 >
                   {t("approvals.design.approve")}
                 </Button>
-                {singleOperatorOn && selectedRequest.resource_kind !== "mcp_tool" && requesterMatchesPrincipal(selectedRequest, user) ? (
+                {singleOperatorOn && !requiresIndependentDecision(selectedRequest) && requesterMatchesPrincipal(selectedRequest, user) ? (
                   <SingleOperatorApproveAction
                     busy={busyKey === rowKey(selectedRequest)}
                     disabled={Boolean(ownerReviewUnavailable || cloudReviewUnavailable || reconcileUnavailable || !approvalActionText(selectedRequest))}
