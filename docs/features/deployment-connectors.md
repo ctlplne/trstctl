@@ -733,8 +733,18 @@ object's contents were re-read.
 
 **The first rollback on a host.** Before the first deployment, the agent
 looks for an existing certificate and matching key in the configured files.
-It checks the chain and applies the host's certificate policy. A readable
-file alone cannot establish that the service was using that certificate.
+It checks the key, the chain and the host's certificate policy. If the target
+has a verification address, the agent opens a fresh TLS connection before
+replacement. The service must present the same leaf and ordered issuers
+as the files. This check applies even when ordinary deployment allows a
+chain warning. A staged certificate that the service has never loaded is
+not a rollback point.
+
+If the probe fails or the chains differ, the agent can still install the
+replacement. It leaves that unconfirmed pair out of the rollback store and
+the adoption receipt. Without a verification address, the agent can retain
+the checked file pair for recovery, but it has no evidence of what the
+service was presenting.
 
 When the checks pass, the agent saves the supplied chain and key alongside
 the new installation in one encrypted local write. Only the old public leaf

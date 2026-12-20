@@ -42,16 +42,16 @@ func TestFirstHostDeployAdoptsTheInstalledPredecessor(t *testing.T) {
 	intent := DeployIntent{Connector: "nginx", Target: "web", TargetID: "target-1", Fingerprint: successorFP, TargetConfig: config}
 
 	// Same leaf as the one being deployed: nothing to adopt.
-	same := readAdoptablePredecessor(profile, ledger, true, DeployIntent{Connector: "nginx", TargetID: "target-1", Fingerprint: installedFP, TargetConfig: config})
+	same := readAdoptablePredecessor(t.Context(), profile, ledger, true, DeployIntent{Connector: "nginx", TargetID: "target-1", Fingerprint: installedFP, TargetConfig: config})
 	if same.ok {
 		t.Fatal("the leaf being deployed must not be adopted as its own predecessor")
 	}
 	// Not a host job, or no ledger: nothing is read.
-	if readAdoptablePredecessor(profile, ledger, false, intent).ok || readAdoptablePredecessor(profile, nil, true, intent).ok {
+	if readAdoptablePredecessor(t.Context(), profile, ledger, false, intent).ok || readAdoptablePredecessor(t.Context(), profile, nil, true, intent).ok {
 		t.Fatal("adoption must only run for host jobs with a ledger")
 	}
 
-	adopted := readAdoptablePredecessor(profile, ledger, true, intent)
+	adopted := readAdoptablePredecessor(t.Context(), profile, ledger, true, intent)
 	defer adopted.wipe()
 	if !adopted.ok || adopted.fingerprint != installedFP || !bytes.Equal(adopted.keyPEM, installed.key) || !bytes.Equal(adopted.leafPEM, installed.leaf) {
 		t.Fatal("adoption must retain the exact installed pair and leaf fingerprint")
@@ -75,7 +75,7 @@ func TestFirstHostDeployAdoptsTheInstalledPredecessor(t *testing.T) {
 
 	// With state present, a later deploy reads nothing, and adoption never
 	// displaces a predecessor the agent already retains.
-	if readAdoptablePredecessor(profile, ledger, true, intent).ok {
+	if readAdoptablePredecessor(t.Context(), profile, ledger, true, intent).ok {
 		t.Fatal("a target with ledger state must not re-adopt from disk")
 	}
 	if err := ledger.AdoptPredecessor("nginx", "target-1", "ab", []byte("x"), []byte("y")); err != nil {

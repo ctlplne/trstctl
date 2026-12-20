@@ -343,8 +343,11 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 	}
 
 	// Compare against the newly signed leaf, including on a retried install.
-	adopted := readAdoptablePredecessor(profile, hostRollback, true, installIntent)
+	adopted := readAdoptablePredecessor(ctx, profile, hostRollback, true, installIntent)
 	defer adopted.wipe()
+	if ctx.Err() != nil {
+		return false
+	}
 	deployStarted := time.Now()
 	if _, err := ExecuteOnHost(ctx, profile, installIntent, material, client); err != nil {
 		// Issuance completed. Preserve the installation failure locally even

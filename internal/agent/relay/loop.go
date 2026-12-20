@@ -561,8 +561,11 @@ func runJob(ctx context.Context, ch Channel, client *http.Client, hostProfile co
 	// A45: before this agent's first deploy to a host target, keep what the
 	// host already serves so a rollback can restore it. Read only; the bytes
 	// are saved alongside the active generation after a successful deploy.
-	adopted := readAdoptablePredecessor(hostProfile, hostRollback, hostJob, intent)
+	adopted := readAdoptablePredecessor(ctx, hostProfile, hostRollback, hostJob, intent)
 	defer adopted.wipe()
+	if hostJob && ctx.Err() != nil {
+		return false
+	}
 
 	var execErr error
 	var deployStarted time.Time

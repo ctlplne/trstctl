@@ -83,7 +83,7 @@ func installedForAdoption(t *testing.T, cert, key []byte, successor string) (*Ho
 	}
 	profile := connector.LocalOpsConfig{AllowedRoots: []string{root}}
 	intent := DeployIntent{Connector: "nginx", TargetID: "target-a", Target: "test-site", Fingerprint: successor, TargetConfig: config}
-	prior := readAdoptablePredecessor(profile, ledger, true, intent)
+	prior := readAdoptablePredecessor(t.Context(), profile, ledger, true, intent)
 	t.Cleanup(prior.wipe)
 	return ledger, prior, dir
 }

@@ -3,12 +3,15 @@
 package relay
 
 import (
+	"context"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"strings"
 	"time"
 
+	"trstctl.com/trstctl/internal/agent/transport"
+	"trstctl.com/trstctl/internal/agent/verify"
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
@@ -47,7 +50,7 @@ func (a *adoptablePredecessor) wipe() {
 // first deploy to the target, the family has an exact file layout and the
 // installed leaf differs from the one about to be deployed. Every other case
 // returns an empty value; adoption is best effort and never blocks a deploy.
-func readAdoptablePredecessor(profile connector.LocalOpsConfig, ledger *HostRollbackStore, hostJob bool, intent DeployIntent) *adoptablePredecessor {
+func readAdoptablePredecessor(ctx context.Context, profile connector.LocalOpsConfig, ledger *HostRollbackStore, hostJob bool, intent DeployIntent) *adoptablePredecessor {
 	out := &adoptablePredecessor{}
 	if !hostJob || ledger == nil || strings.TrimSpace(intent.TargetID) == "" || len(intent.TargetConfig) == 0 ||
 		!SupportsPQCCertificatePredecessor(intent.Connector) {
@@ -74,7 +77,48 @@ func readAdoptablePredecessor(profile connector.LocalOpsConfig, ledger *HostRoll
 	if err != nil {
 		return out
 	}
+	// A service may have kept its previous in-memory chain after a file
+	// update. Do not promise a rollback to files that differ from a configured
+	// listener, even if the leaf matches and only the intermediates differ.
+	if intent.VerifyAddress != "" {
+		if _, err := verifyInstalledHostChain(ctx, profile, intent, installed.certPEM); err != nil {
+			installed.wipe()
+			return out
+		}
+	}
 	return installed
+}
+
+// verifyInstalledHostChain compares the exact local chain against a fresh
+// handshake. The caller has already checked the installed key and host policy.
+// No signing request, service reload or application credential is needed.
+func verifyInstalledHostChain(ctx context.Context, profile connector.LocalOpsConfig, intent DeployIntent, chain []byte) (transport.ProbeTranscript, error) {
+	var empty transport.ProbeTranscript
+	expect, err := certinfo.ExpectationFromChain(chain)
+	if err != nil {
+		return empty, err
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, verify.DefaultTimeout)
+	defer cancel()
+	if err := egress().CheckHostPort(probeCtx, intent.VerifyAddress); err != nil {
+		return empty, err
+	}
+	result, err := verify.Endpoint(probeCtx, verify.Request{
+		Address: intent.VerifyAddress, ServerName: intent.VerifyServerName,
+		Vantage: transport.VantageLocal, Expect: expect, Timeout: verify.DefaultTimeout,
+		NativeProbeExecutable: profile.TLSProbeOpenSSL,
+		PreHandshake:          connectorTLSNegotiation(intent.Connector),
+	})
+	if err != nil {
+		return empty, err
+	}
+	tr := result.Transcript
+	// Standard verification leaves the chain unchecked when the installed
+	// file contains only a leaf. A rollback would then omit any served issuers.
+	if !result.OK() || tr.ObservedChainDigest != tr.ExpectedChainDigest || tr.Validate() != nil {
+		return empty, errors.New("the listener did not serve the installed certificate and exact chain")
+	}
+	return tr, nil
 }
 
 // installedPredecessor checks the same key binding and host policy used by
