@@ -43,9 +43,15 @@ request**. The request check reads `GET /api/v1/issuance-requests/{id}` with
 The approval check requires a recorded decision by someone other than the
 requester. The inventory check reads that request's identity, exact issuance
 result and certificate ID, then reads the same certificate from inventory. A
-certificate from another request cannot complete these steps. The guide review
-and other manual journey marks live only in this browser. Checklist counts are
-not proof of endpoint installation, renewal or relying-party acceptance.
+certificate from another request cannot complete these steps.
+
+The count records what happened. A certificate that was later revoked still
+counts as issued. Read the current inventory status beside **Track request**.
+**Inspect this certificate** opens the matching fingerprint. If the status is
+unavailable, check your inventory permissions and select **Refresh status**.
+If it is revoked, stop using it and verify the replacement on each endpoint.
+Even an active inventory record does not establish which certificate a service
+presents or whether clients accept it. Manual review marks stay in this browser.
 
 Submitting the identity transition accepts work. It does not mean that a
 certificate exists yet. Keep the page open while it reads the result for that

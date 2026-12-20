@@ -25,6 +25,10 @@ describe("Local installer enrollment recovery", () => {
     expect(screen.getByText(/Worker pools and queue limits/)).toHaveTextContent("Agent job ledger");
     expect(screen.getByText(/agent_channel.claimable_job_kinds/)).toHaveTextContent("Keep every approved entry");
     expect(screen.getByText(/TRSTCTL_AGENT_CHANNEL_CLAIMABLE_JOB_KINDS/)).toHaveTextContent("replaces the entire list");
+    const current = screen.getByText(/TRSTCTL_AGENT_CHANNEL_CLAIMABLE_JOB_KINDS/);
+    expect(current.tagName).toBe("CODE");
+    expect(current.textContent?.split("\n").at(-1)).toBe('TRSTCTL_AGENT_CHANNEL_CLAIMABLE_JOB_KINDS: "discovery.run,endpoint.verify,connector.test"');
+    expect(current).not.toHaveTextContent("endpoint.renew");
     expect(screen.getByText(/discovery.run,endpoint.verify,connector.test,endpoint.renew/)).toBeVisible();
     expect(screen.getByText(/Review the complete list with trstctl --check-config/)).toHaveTextContent("preview again");
     expect(command("Check the local agent settings")).toBe(before);

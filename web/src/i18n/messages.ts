@@ -78,7 +78,7 @@ export const messages = {
   },
   "assistant.evidence.targetHelp": {
     defaultMessage:
-      "Enter the ID from rest_list_connector_targets. Check both the enabled state and rollback prerequisites before planning a restore. Verify the certificate served by the endpoint separately.",
+      "Enter the ID from rest_list_connector_targets. Check both the enabled state and rollback prerequisites before planning a restore. Check which certificate the live endpoint actually presents.",
     description: "Read deployment target settings in Product help.",
   },
   "assistant.evidence.connectorFamily": { defaultMessage: "Connector family", description: "Read deployment target settings in Product help." },
@@ -14642,6 +14642,38 @@ export const messages = {
     defaultMessage: "This request could not be read. Check its ID and your certificate read access, then refresh.",
     description: "Recovery message when an exact issuance request cannot be read.",
   },
+  "journeys.fc.exactRequest.active": {
+    defaultMessage: "Inventory lists this certificate as active. Check what the service presents before relying on it.",
+    description: "Current inventory state cannot prove live service deployment.",
+  },
+  "journeys.fc.exactRequest.revoked": {
+    defaultMessage: "This certificate was revoked. Do not use it. Verify that the service presents a replacement.",
+    description: "Warn that a past issuance was revoked.",
+  },
+  "journeys.fc.exactRequest.pending": {
+    defaultMessage: "Revocation is pending. Check the issuer’s decision and verify the replacement on the service.",
+    description: "Warn that revocation is still in progress.",
+  },
+  "journeys.fc.exactRequest.expired": {
+    defaultMessage: "This certificate has expired. Check which replacement the service presents.",
+    description: "Warn that the tracked certificate has expired.",
+  },
+  "journeys.fc.exactRequest.superseded": {
+    defaultMessage: "This certificate was replaced. Verify the new certificate on the service.",
+    description: "Warn that a newer certificate exists.",
+  },
+  "journeys.fc.exactRequest.future": {
+    defaultMessage: "This certificate is not valid yet. Check its start time before switching the service.",
+    description: "Explain a validity period that has not started.",
+  },
+  "journeys.fc.exactRequest.unmatched": {
+    defaultMessage: "Could not match this request to a certificate. Check your inventory access and refresh the status.",
+    description: "No reliable link between the request and inventory.",
+  },
+  "journeys.fc.exactRequest.inspect": {
+    defaultMessage: "Inspect this certificate",
+    description: "Open inventory filtered by the tracked certificate’s fingerprint.",
+  },
   "journeys.fc.exactRequest.track": {
     defaultMessage: "Track this request in Journeys",
     description: "Accessible suffix for the request table's journey deep link.",
@@ -28047,8 +28079,12 @@ export const messages = {
   },
   "agents.renewal.environment": {
     defaultMessage:
-      "TRSTCTL_AGENT_CHANNEL_CLAIMABLE_JOB_KINDS replaces the entire list. Edit the existing source. In stock Compose this is the trstctl service environment. Leave addresses and TLS settings unchanged.",
-    description: "A CSV environment value overrides the configured array.",
+      "Edit the existing job list where the server reads it. In the default Compose file, find this entry under the trstctl service environment. Keep the addresses and TLS settings unchanged.",
+    description: "Where an administrator can find the existing agent job permissions.",
+  },
+  "agents.renewal.replaceWarning": {
+    defaultMessage: "# Setting this value replaces the entire list. Preserve every authorized job.",
+    description: "YAML comment above the default Compose configuration example. Keep the leading hash.",
   },
   "agents.renewal.example": {
     defaultMessage:
