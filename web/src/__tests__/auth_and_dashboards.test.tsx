@@ -19,6 +19,7 @@ const { apiMock } = vi.hoisted(() => ({
     authMethods: vi.fn(),
     logout: vi.fn(),
     certificates: vi.fn(),
+    certificateHealth: vi.fn(),
     certificatePage: vi.fn(),
     getCertificate: vi.fn(),
     ingestCertificate: vi.fn(),
@@ -229,6 +230,7 @@ describe("auth + dashboards", () => {
     apiMock.authMethods.mockResolvedValue({ oidc: true, saml: false, ldap: false });
     apiMock.logout.mockReset();
     apiMock.certificates.mockReset();
+    apiMock.certificateHealth.mockReset();
     apiMock.certificatePage.mockReset();
     apiMock.getCertificate.mockReset();
     apiMock.ingestCertificate.mockReset();
@@ -466,7 +468,94 @@ describe("auth + dashboards", () => {
     expect(screen.queryByText("late-session")).not.toBeInTheDocument();
   });
 
+  it("keeps read-only Home actions in scope and shows an expired leaf outside the first page", async () => {
+    apiMock.me.mockResolvedValue(sessionForRole("viewer"));
+    apiMock.tenantSetupChecklist.mockResolvedValue({ guide_complete: false, key_backup_confirmed: false });
+    apiMock.certificates.mockResolvedValue([{ id: "other", subject: "healthy.example.test", status: "active", not_after: dayFromNow(60) }]);
+    apiMock.certificateHealth.mockResolvedValue({ summary: { active: 2, expected_ephemeral: 0, expired: 1 } });
+    renderAt("/");
+    const dash = within(await screen.findByRole("region", { name: "Home" }));
+    await waitFor(() => expect(apiMock.tenantSetupChecklist).toHaveBeenCalled());
+    expect(dash.queryByRole("link", { name: "Issue credential" })).toBeNull();
+    expect(dash.queryByRole("link", { name: "Set up trstctl" })).toBeNull();
+    expect(await dash.findByRole("heading", { name: "1 certificate has expired." })).toBeVisible();
+    expect(dash.getByRole("link", { name: "Review expired certificates" })).toHaveAttribute("href", "/certificates?expiry=expired");
+    expect(dash.getByText("Confirm the control-plane key backup.")).toBeVisible();
+    expect(dash.queryByText("No urgent credential risk is reported.")).toBeNull();
+    expect(apiMock.certificateHealth).toHaveBeenCalledTimes(1);
+    expect(within(dash.getByRole("list", { name: "Tool health" })).getByRole("link", { name: /Certificates.*1 expired/ })).toBeVisible();
+  });
+
+  it("keeps known expirations separate from the contextual risk count", async () => {
+    seededTenant();
+    apiMock.certificateHealth.mockResolvedValue({ summary: { active: 7, expected_ephemeral: 2, expired: 3 } });
+    renderAt("/");
+    const dash = within(await screen.findByRole("region", { name: "Home" }));
+    expect(await dash.findByRole("heading", { name: "1 credential needs attention." })).toBeVisible();
+    expect(dash.getByRole("link", { name: "Review top issue" })).toHaveAttribute("href", "/risk?sort=score");
+    expect(await dash.findByRole("link", { name: "3 certificates have expired." })).toHaveAttribute("href", "/certificates?expiry=expired");
+    expect(dash.queryByText("4 credentials need attention.")).toBeNull();
+  });
+
+  it("still offers the expired inventory if the risk projection cannot be read", async () => {
+    apiMock.me.mockResolvedValue(sessionForRole("viewer"));
+    apiMock.contextualRiskPriorities.mockRejectedValue(new ApiError(403, "restricted"));
+    apiMock.certificateHealth.mockResolvedValue({ summary: { active: 4, expected_ephemeral: 1, expired: 2 } });
+    renderAt("/");
+    const dash = within(await screen.findByRole("region", { name: "Home" }));
+    expect(await dash.findByRole("link", { name: "Review expired certificates" })).toHaveAttribute("href", "/certificates?expiry=expired");
+    expect(dash.getByRole("heading", { name: "The attention summary is unavailable." })).toBeVisible();
+    expect(dash.getByText("2 certificates have expired.")).toBeVisible();
+    expect(dash.queryByText("No urgent credential risk is reported.")).toBeNull();
+  });
+
+  it.each([undefined, -1, 0.5, "1", 5])("treats invalid tenant expiry count %j as unknown", async (expired) => {
+    apiMock.me.mockResolvedValue(sessionForRole("viewer"));
+    apiMock.certificateHealth.mockResolvedValue({ summary: { active: 5, expected_ephemeral: 1, expired } });
+    renderAt("/");
+    const dash = within(await screen.findByRole("region", { name: "Home" }));
+    expect(await dash.findByText("Certificate expiry could not be checked. Open the inventory to review it.")).toBeVisible();
+    expect(dash.getByRole("heading", { name: "No high or critical risk scores were reported." })).toBeVisible();
+    expect(dash.queryByRole("link", { name: "Review expired certificates" })).toBeNull();
+    expect(dash.queryByText("No urgent credential risk is reported.")).toBeNull();
+  });
+
+  it("does not fall back to an empty page when the health request fails", async () => {
+    apiMock.me.mockResolvedValue(sessionForRole("viewer"));
+    apiMock.certificateHealth.mockRejectedValue(new ApiError(403, "private role details"));
+    renderAt("/");
+    const dash = within(await screen.findByRole("region", { name: "Home" }));
+    expect(await dash.findByText("Certificate expiry could not be checked. Open the inventory to review it.")).toBeVisible();
+    expect(dash.queryByText(/private role details|No urgent credential risk is reported/)).toBeNull();
+  });
+
+  it("keeps scheduled short-lived expiry and replaced or revoked records out of the expired action count", async () => {
+    apiMock.me.mockResolvedValue(sessionForRole("viewer"));
+    apiMock.certificateHealth.mockResolvedValue({ summary: { active: 1, expected_ephemeral: 1, expired: 0, revoked: 1, superseded: 1 } });
+    apiMock.certificates.mockResolvedValue(
+      [{ status: "expired", expected_ephemeral_expiry: true }, { status: "superseded" }, { status: "revoked" }].map((c, i) => ({
+        ...c,
+        id: String(i),
+        subject: "example.test",
+        not_after: dayFromNow(-1),
+      })),
+    );
+    renderAt("/");
+    const dash = within(await screen.findByRole("region", { name: "Home" }));
+    expect(await dash.findByText("No urgent credential risk is reported.")).toBeVisible();
+    expect(dash.queryByRole("link", { name: "Issue credential" })).toBeNull();
+    expect(dash.queryByRole("link", { name: "Review expired certificates" })).toBeNull();
+  });
+
+  it("never requests certificate health for an auditor without inventory access", async () => {
+    apiMock.me.mockResolvedValue(sessionForRole("auditor"));
+    renderAt("/");
+    await waitFor(() => expect(apiMock.auditEvents).toHaveBeenCalled());
+    expect(apiMock.certificateHealth).not.toHaveBeenCalled();
+    expect(screen.queryByText(/certificate has expired/i)).toBeNull();
+  });
   it("shows the dashboard once authenticated", async () => {
+    apiMock.certificateHealth.mockResolvedValue({ summary: { active: 1, expired: 0, expected_ephemeral: 0 } });
     apiMock.me.mockResolvedValue({ permissions: ["*"], subject: "user-1", tenant_id: "t1", email: "u@example.test" });
     apiMock.certificates.mockResolvedValue([{ id: "c1", tenant_id: "t1", subject: "CN=svc", status: "active", fingerprint: "fp1" }]);
     apiMock.identities.mockResolvedValue([

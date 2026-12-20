@@ -74,6 +74,35 @@ type mcpInventoryView struct {
 }
 
 var mcpInventoryViews = map[string]mcpInventoryView{
+	"rest_preview_switching_import": {
+		validateBody: mcpSwitchingBody, preview: mcpImportPreview,
+		usage: "Supply body.export and any column_map, or the account order. Read outcome counts only. Compare the digest from POST /api/v1/switching/imports/preview before applying.",
+	},
+	"rest_get_switching_import": {
+		byID: true, scoped: mcpSwitchingPage, validateSelectors: mcpSwitchingTarget,
+		usage: "Set path_params.id to an import ID to see intake status and row totals. An import grants no renewal authority.",
+	},
+	"rest_list_switching_imports": {
+		keys: []string{"limit"}, defaultLimit: "20", scoped: mcpSwitchingPage, validateSelectors: mcpSwitchingImportLimit,
+		usage: "List recent imports. query.limit is 1–100. A full list can omit older imports. Look up a known ID directly.",
+	},
+	"rest_list_switching_import_rows": {
+		byID: true, keys: []string{"limit", "after", "outcome", "watch_status"}, defaultLimit: "200", validateSelectors: mcpSwitchingRowSelectors, scoped: mcpSwitchingPage,
+		usage: "Set path_params.id to the import ID. Filter by query.outcome and query.watch_status. Keep both filters and send next_cursor as query.after. query.limit is 1–1000.",
+	},
+	"rest_preview_switching_wave": {
+		byID: true, validateBody: mcpSwitchingBody, validateSelectors: mcpSwitchingTarget, preview: mcpWavePreview,
+		usage: "Set path_params.id to the import ID and supply body.name and body.assignments. Check planned, excluded and approval counts. Inspect the native preview before transferring renewal.",
+	},
+	"rest_list_switching_waves": {
+		byID: true, scoped: mcpSwitchingPage, validateSelectors: mcpSwitchingTarget,
+		usage: "Set path_params.id to the import ID. Read up to 100 recent transfer states. Check truncated. Completion alone does not verify an endpoint.",
+	},
+	"rest_get_switching_wave": {
+		byID: true, scoped: mcpSwitchingPage, validateSelectors: mcpSwitchingTarget,
+		usage: "Set path_params.id to the wave ID. Inspect transfer status, incomplete preparation, rollback and paused renewals. Confirm endpoint state independently.",
+	},
+
 	"rest_list_approval_requests": {
 		page: true, keys: []string{"status", "limit", "cursor"}, defaultLimit: "20", validateSelectors: mcpReviewPageSelectors, project: mcpApprovalStatus,
 		usage: "List visible review statuses. Use query.status and follow next_cursor with query.cursor. Inspect the exact request in Approvals before voting.",

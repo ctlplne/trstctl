@@ -38,6 +38,16 @@ func TestMCPApprovalShowsOnlyPublicAssignmentAndRecoveryFacts(t *testing.T) {
 	if !strings.Contains(view.ResourceName, owner) || !strings.Contains(view.ResourceName, "certificate "+certID) || !slices.Contains(view.EvidenceRefs, "inventory:certificate:"+certID) {
 		t.Error("the single target and proposed owner must be visible")
 	}
+	if !slices.Contains(view.EvidenceRefs, "proposed-owner:"+owner) {
+		t.Fatal("a single public certificate proposal must bind the proposed owner independently of its label")
+	}
+	for _, ids := range [][]string{{"identity/" + certID}, {"secret/" + certID}, {"certificate/" + hidden}, {leaf, leaf}} {
+		candidate := payload
+		candidate.InventoryIDs = ids
+		if slices.Contains(project("assignOwnership", candidate).EvidenceRefs, "proposed-owner:"+owner) {
+			t.Fatal("owner lookup hints must be limited to a single canonical certificate")
+		}
+	}
 	payload.InventoryIDs = append(payload.InventoryIDs, "secret/"+hidden, hidden+"/"+owner)
 	view = project("assignOwnership", payload)
 	if !strings.Contains(view.ResourceName, "3 inventory records") || !strings.Contains(view.ResourceName, "2 private references omitted") || len(view.EvidenceRefs) != 3 {

@@ -16,6 +16,7 @@ import { FirstCertificateStep } from "@/pages/wizard/FirstCertificateStep";
 import type { WizardRecordedCertificate } from "@/lib/wizardFirstCertificate";
 import { PageHeader } from "@/components/PageHeader";
 import { AgentInstallInstructions } from "@/components/AgentInstallInstructions";
+import { AgentChannelSetup } from "@/components/AgentChannelSetup";
 import { Button } from "@/components/ui/button";
 import { StepShell, type CarouselStep } from "@/components/wizard/StepShell";
 import { forgetIssuedIdentity, tenantSetupQueryKey } from "@/lib/onboardingState";
@@ -997,6 +998,7 @@ function AgentStep({
           <code className="mt-1 block break-all rounded-control bg-muted px-3 py-2 text-caption">{token.token}</code>
         </div>
       )}
+      {!token && !agent && <AgentChannelSetup />}
       <p className="text-caption text-muted-foreground">{t("wizard.agent.commandIntro")}</p>
       {!token ? (
         <p className="rounded-control border border-border bg-muted/40 p-3 text-caption text-muted-foreground" role="status">

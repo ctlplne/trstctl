@@ -95,6 +95,7 @@ func agentDiscoveryCapabilities() []agentDiscoveryCapabilityResponse {
 
 // agentResponse is an in-network agent in the API's JSON shape.
 type agentResponse struct {
+	UpgradeRing           string                             `json:"upgrade_ring"`
 	FirstHeartbeatAt      *time.Time                         `json:"first_heartbeat_at,omitempty"`
 	ID                    string                             `json:"id"`
 	Name                  string                             `json:"name"`
@@ -551,6 +552,7 @@ func toAgentResponse(a store.Agent) agentResponse {
 func toAgentResponseAt(a store.Agent, now time.Time, heartbeatInterval time.Duration) agentResponse {
 	out := agentResponse{
 		ID: a.ID, Name: a.Name, Status: a.Status, Version: a.Version,
+		UpgradeRing:           a.UpgradeRing,
 		Presence:              agentPresenceFor(a, now, heartbeatInterval),
 		InventoryReportPath:   agentInventoryReportPath,
 		DiscoveryCapabilities: agentDiscoveryCapabilities(),

@@ -118,6 +118,25 @@ async function openCertificateEvidence() {
 }
 
 describe("Certificate Lifecycle cockpit", () => {
+  it("shows the full SHA-256 fingerprint and serial in Review without hover or clipboard access", async () => {
+    const fingerprint = "0123456789abcdef".repeat(4);
+    const serial = "0000aabbccddeeff0123456789abcdef";
+    prepareCertificateEvidence({ fingerprint });
+    apiMock.getCertificate.mockResolvedValue({
+      id: "history-leaf",
+      tenant_id: "tenant-1",
+      subject: "CN=history.example.test",
+      status: "superseded",
+      serial,
+      fingerprint,
+    });
+    const drawer = within(await openCertificateEvidence());
+    expect(await drawer.findByRole("button", { name: "Copy fingerprint" })).toBeEnabled();
+    expect(drawer.getByText(fingerprint)).toBeVisible();
+    expect(drawer.getByText(serial)).toBeVisible();
+    expect(drawer.getByRole("button", { name: "Copy serial number" })).toBeEnabled();
+  });
+
   it("downloads the selected historical chain and refuses a different serial on a later read", async () => {
     prepareCertificateEvidence();
     const detail = {

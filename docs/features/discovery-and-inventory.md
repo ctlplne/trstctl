@@ -2386,6 +2386,13 @@ withdraws its queued deploys, pauses each identity's renewal on its target and
 returns the rows to watch-only; the receipt lists what trstctl issued. A later
 wave that moves the row again finds the same identity and resumes it.
 
+After rollback, check `GET /api/v1/switching/waves/{id}` or the import’s
+wave history. The optional `withdrawn` count records queued deployments
+withdrawn or recalled during the completed rollback request. Zero means
+that request found no queued work to withdraw. Older rollbacks omit the
+count because the historical event did not record it. Check the live
+endpoint separately to confirm which certificate it serves.
+
 To keep an existing signing authority, include its source and configured ID in
 the wave file, for example `"issuer": {"source": "external", "id": "orders-ca"}`.
 Review the selected authority and each included row before submitting the

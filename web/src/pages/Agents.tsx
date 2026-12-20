@@ -1,8 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Loader2, RefreshCw, ShieldOff, UserCog, UserX, X } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
+import { hasPermission } from "@/lib/access";
+import { useAuth } from "@/auth/AuthProvider";
+import { AgentRollout } from "./AgentRollout";
 import { CredentialChip } from "@/components/CredentialChip";
 import { AgentInstallInstructions } from "@/components/AgentInstallInstructions";
+import { AgentChannelSetup } from "@/components/AgentChannelSetup";
 import { Dialog } from "@/components/Dialog";
 import { useToast } from "@/components/ToastProvider";
 import { EmptyState } from "@/components/EmptyState";
@@ -108,6 +112,12 @@ function AgentRoleBadges({ agent }: { agent: Agent }) {
 }
 
 export function Agents() {
+  const { user, loading, preview } = useAuth();
+  return <ScopedAgents key={JSON.stringify([loading, preview, user?.tenant_id, user?.subject, user?.signed_in_at, user?.permissions])} />;
+}
+
+function ScopedAgents() {
+  const { user } = useAuth();
   const { t, formatDateTime: formatAgentTime, formatDate: formatAgentDate } = useTranslation();
   const [agents, setAgents] = useState<Agent[]>([]);
   const [loading, setLoading] = useState(true);
@@ -189,19 +199,15 @@ export function Agents() {
     setOperationsLoading(true);
     setOperationsError(null);
     try {
-      const [nextCampaign, nextJobPosture] = await Promise.all([
-        optionalApiCall<AgentUpgradeCampaign>("agentUpgradeCampaign", { active: false, rings: {}, versions: {}, guidance: "" }),
-        optionalApiCall<AgentJobPosture>("agentJobPosture", {
-          served: false,
-          claimable_kinds: [],
-          generated_at: "",
-          queues: [],
-          redemptions: { total: 0, live: 0 },
-          receipts: { verified: 0, rejected: 0 },
-        }),
+      // Job ledger access and fleet reads are separate permissions.
+      // A restricted or unavailable ledger must never look like zero jobs.
+      const [nextCampaign, nextJobPosture] = await Promise.allSettled([
+        optionalApiCall<AgentUpgradeCampaign | null>("agentUpgradeCampaign", null),
+        user && !hasPermission(user, "access:read") ? null : optionalApiCall<AgentJobPosture | null>("agentJobPosture", null),
       ]);
-      setCampaign(nextCampaign);
-      setJobPosture(nextJobPosture);
+      setJobPosture(nextJobPosture.status === "fulfilled" ? nextJobPosture.value : null);
+      if (nextCampaign.status === "rejected") throw nextCampaign.reason;
+      setCampaign(nextCampaign.value);
       setOperationsLoaded(true);
     } catch (err) {
       setOperationsError(err instanceof Error ? err.message : String(err));
@@ -545,6 +551,17 @@ export function Agents() {
           </Button>
         </div>
         <AgentOperationsEvidence campaign={campaign} posture={jobPosture} loading={operationsLoading} error={operationsError} />
+        {open.operations && campaign && !operationsLoading && !operationsError && !error && (
+          <AgentRollout
+            campaign={campaign}
+            agents={agents}
+            reload={(verified) => {
+              if (verified) toast({ kind: "success", title: t("agents.rollout.verified") });
+              void load();
+              void loadOperationsEvidence(true);
+            }}
+          />
+        )}
       </AgentDetails>
 
       <Dialog
@@ -671,6 +688,12 @@ export function Agents() {
                   </ul>
                 </div>
               )}
+              {!token &&
+                !currentEnrollmentPlan.ready &&
+                currentEnrollmentPlan.side_effects === false &&
+                !currentEnrollmentPlan.renewal_ready &&
+                !currentEnrollmentPlan.agent_server &&
+                !currentEnrollmentPlan.agent_server_name && <AgentChannelSetup key={enrollmentRequestKey} />}
               <div className="border-t border-border pt-3">
                 <p className="font-medium">{t("agents.enrollment.recoveryHeading")}</p>
                 <p className="mt-1 text-muted-foreground">{t("agents.enrollment.recoveryBody")}</p>
@@ -970,7 +993,7 @@ function AgentOperationsEvidence({
   const { t, formatDateTime: formatAgentTime } = useTranslation();
   if (loading) return <LoadingState>{t("agents.design.operationsLoading")}</LoadingState>;
   if (error) return <ErrorState title={t("agents.design.operationsError")}>{error}</ErrorState>;
-  if (!campaign || !posture) return <p className="text-sm text-muted-foreground">{t("agents.design.operationsWaiting")}</p>;
+  if (!campaign) return <p className="text-sm text-muted-foreground">{t("agents.design.operationsWaiting")}</p>;
 
   const rings = Object.entries(campaign.rings ?? {});
   const versions = Object.entries(campaign.versions ?? {});
@@ -1022,37 +1045,44 @@ function AgentOperationsEvidence({
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">{t("agents.design.queueHelp")}</p>
         </div>
-        {!posture.served ? (
-          <p className="text-sm text-status-warning">{t("agents.design.queueUnavailable")}</p>
-        ) : posture.queues.length === 0 ? (
-          <p className="text-sm text-muted-foreground">{t("agents.design.queueEmpty")}</p>
+        {!posture ? (
+          <p className="text-sm text-status-warning">{t("agents.rollout.ledgerMissing")}</p>
         ) : (
-          <ul className="grid gap-2">
-            {posture.queues.map((queue) => (
-              <li key={queue.kind} className="rounded-control border border-border p-3 text-sm">
-                <span className="font-mono text-xs">{queue.kind}</span>
-                <span className="mt-1 block text-muted-foreground">
-                  {t("agents.design.queueCounts", { pending: String(queue.pending), claimed: String(queue.claimed) })}
-                </span>
-                {!queue.enabled && <span className="mt-1 block text-status-warning">{t("agents.design.queueDisabled")}</span>}
-              </li>
-            ))}
-          </ul>
-        )}
-        <p className="text-sm text-muted-foreground">
-          {t("agents.design.receipts", {
-            verified: String(posture.receipts.verified),
-            rejected: String(posture.receipts.rejected),
-            live: String(posture.redemptions.live),
-          })}
-        </p>
-        {posture.claimable_kinds.length > 0 && (
-          <p className="wrap-break-word text-xs text-muted-foreground">
-            {t("agents.design.claimableKinds")} <span className="font-mono">{posture.claimable_kinds.join(", ")}</span>
-          </p>
-        )}
-        {posture.generated_at && (
-          <p className="text-xs text-muted-foreground">{t("agents.design.measuredAt", { date: formatAgentTime(posture.generated_at) })}</p>
+          <>
+            {" "}
+            {!posture.served ? (
+              <p className="text-sm text-status-warning">{t("agents.design.queueUnavailable")}</p>
+            ) : posture.queues.length === 0 ? (
+              <p className="text-sm text-muted-foreground">{t("agents.design.queueEmpty")}</p>
+            ) : (
+              <ul className="grid gap-2">
+                {posture.queues.map((queue) => (
+                  <li key={queue.kind} className="rounded-control border border-border p-3 text-sm">
+                    <span className="font-mono text-xs">{queue.kind}</span>
+                    <span className="mt-1 block text-muted-foreground">
+                      {t("agents.design.queueCounts", { pending: String(queue.pending), claimed: String(queue.claimed) })}
+                    </span>
+                    {!queue.enabled && <span className="mt-1 block text-status-warning">{t("agents.design.queueDisabled")}</span>}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="text-sm text-muted-foreground">
+              {t("agents.design.receipts", {
+                verified: String(posture.receipts.verified),
+                rejected: String(posture.receipts.rejected),
+                live: String(posture.redemptions.live),
+              })}
+            </p>
+            {posture.claimable_kinds.length > 0 && (
+              <p className="wrap-break-word text-xs text-muted-foreground">
+                {t("agents.design.claimableKinds")} <span className="font-mono">{posture.claimable_kinds.join(", ")}</span>
+              </p>
+            )}
+            {posture.generated_at && (
+              <p className="text-xs text-muted-foreground">{t("agents.design.measuredAt", { date: formatAgentTime(posture.generated_at) })}</p>
+            )}
+          </>
         )}
       </section>
     </div>

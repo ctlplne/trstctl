@@ -2,9 +2,9 @@
 import { defineConfig, normalizePath } from "vite";
 import react from "@vitejs/plugin-react";
 import path from "node:path";
-import { internMessageKeys } from "./src/i18n/internMessageKeys";
+import { internMessageKeys } from "./src/i18n/internMessageKeys.ts";
 
-const webRoot = __dirname;
+const webRoot = import.meta.dirname;
 const repoRoot = path.resolve(webRoot, "..");
 const sourcePrefix = normalizePath(path.resolve(webRoot, "src")) + "/";
 const webModules = path.resolve(webRoot, "node_modules");

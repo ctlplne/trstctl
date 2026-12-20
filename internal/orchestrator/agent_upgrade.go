@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	fleet "trstctl.com/trstctl/internal/agentupgrade"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
@@ -63,9 +64,8 @@ func (o *Orchestrator) OpenAgentUpgradeCampaign(ctx context.Context, tenantID, t
 	next := events.Event{Type: projections.EventAgentUpgradeCampaignOpened, TenantID: tenantID, Data: payload}
 	var ev events.Event
 	err = o.withTenantCommand(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
-			"agent-upgrade-campaign-open\x1f"+tenantID); err != nil {
-			return fmt.Errorf("orchestrator: lock campaign open: %w", err)
+		if err := lockUpgradeCampaign(ctx, tx, tenantID); err != nil {
+			return err
 		}
 		active, found, err := o.store.ActiveAgentUpgradeCampaignTx(ctx, tx, tenantID)
 		if err != nil {
@@ -94,6 +94,42 @@ func (o *Orchestrator) OpenAgentUpgradeCampaign(ctx context.Context, tenantID, t
 		ID: id, TenantID: tenantID, TargetVersion: targetVersion,
 		Status: fleet.StatePending, CreatedBy: createdBy, ArtifactsJSON: encoded, CreatedAt: ev.Time,
 	}, nil
+}
+
+// ErrAgentUpgradeCampaignChanged asks a caller to load the campaign again.
+var ErrAgentUpgradeCampaignChanged = errors.New("the rollout changed after review. Refresh the campaign and review its new state")
+
+// AgentUpgradeReview identifies the operator's snapshot. The reason can change
+// during a soak without changing updated_at, and a resume can revisit a ring.
+func AgentUpgradeReview(c store.AgentUpgradeCampaign) string {
+	return crypto.SHA256Hex([]byte(strings.Join([]string{
+		"upgrade-review-v1", c.TenantID, c.ID, c.TargetVersion, c.Status, c.CurrentRing, c.HaltedAtRing, c.DispatchedRing,
+		fmt.Sprint(c.DispatchRound), fmt.Sprint(c.SoakSeconds), c.Reason, c.UpdatedAt.UTC().Format(time.RFC3339Nano),
+	}, "\x00")))
+}
+
+// Share the existing opener lock with the sweep and both operator controls.
+// Validate inside the same tenant transaction, before appending the event.
+func lockUpgradeCampaign(ctx context.Context, tx pgx.Tx, tenantID string) error {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
+		"agent-upgrade-campaign-open\x1f"+tenantID); err != nil {
+		return fmt.Errorf("orchestrator: lock campaign: %w", err)
+	}
+	return nil
+}
+
+func (o *Orchestrator) checkUpgradeCampaignTx(ctx context.Context, tx pgx.Tx, tenantID string, expected store.AgentUpgradeCampaign) error {
+	if err := lockUpgradeCampaign(ctx, tx, tenantID); err != nil {
+		return err
+	}
+	current, found, err := o.store.ActiveAgentUpgradeCampaignTx(ctx, tx, tenantID)
+	if err != nil {
+		return err
+	}
+	if !found || AgentUpgradeReview(expected) != AgentUpgradeReview(current) {
+		return ErrAgentUpgradeCampaignChanged
+	}
+	return nil
 }
 
 // DispatchAgentUpgradeRing hands every agent in a ring its own agent.upgrade
@@ -131,6 +167,12 @@ func (o *Orchestrator) DispatchAgentUpgradeRing(
 	}
 	eventID := events.NewID()
 	return o.withTenantCommand(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		if err := o.checkUpgradeCampaignTx(ctx, tx, tenantID, c); err != nil {
+			return err
+		}
+		if !fleet.CanDispatch(c.Status) {
+			return ErrAgentUpgradeCampaignChanged
+		}
 		ev, err := o.log.Append(ctx, events.Event{
 			ID: eventID, Type: projections.EventAgentUpgradeRingDispatched,
 			TenantID: tenantID, SchemaVersion: 1, Data: payload,
@@ -172,16 +214,24 @@ var ErrAgentUpgradeRingUnknownAgent = errors.New("orchestrator: agent not found 
 // The decision itself is fleet.Advance's; this only persists it. Keeping the
 // rule in a pure function and the write here means a second caller cannot
 // implement a slightly different halt.
-func (o *Orchestrator) AdvanceAgentUpgradeCampaign(ctx context.Context, tenantID, id string, d fleet.Decision, haltedAt fleet.Ring) error {
+func (o *Orchestrator) AdvanceAgentUpgradeCampaign(ctx context.Context, tenantID string, c store.AgentUpgradeCampaign, d fleet.Decision, haltedAt fleet.Ring) error {
 	payload, err := json.Marshal(projections.AgentUpgradeCampaignAdvanced{
-		ID: id, Status: d.NextState, CurrentRing: string(d.NextRing),
+		ID: c.ID, Status: d.NextState, CurrentRing: string(d.NextRing),
 		HaltedAtRing: string(haltedAt), Reason: d.Reason,
 	})
 	if err != nil {
 		return err
 	}
-	_, err = o.emit(ctx, projections.EventAgentUpgradeCampaignAdvanced, tenantID, payload)
-	return err
+	return o.withTenantCommand(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		if err := o.checkUpgradeCampaignTx(ctx, tx, tenantID, c); err != nil {
+			return err
+		}
+		event, err := o.log.Append(ctx, events.Event{Type: projections.EventAgentUpgradeCampaignAdvanced, TenantID: tenantID, Data: payload})
+		if err != nil {
+			return err
+		}
+		return o.proj.ApplyTx(ctx, tx, event)
+	})
 }
 
 // AssignAgentUpgradeRing places an agent in a rollout ring.

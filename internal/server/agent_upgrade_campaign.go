@@ -72,7 +72,7 @@ func (s *Server) RunAgentUpgradeCampaignOnce(ctx context.Context, tenantID strin
 				"proves nothing, and advancing through it would skip the stage whose failure is " +
 				"supposed to stop this rollout.",
 		}
-		return s.orch.AdvanceAgentUpgradeCampaign(ctx, tenantID, c.ID, d, ring)
+		return s.orch.AdvanceAgentUpgradeCampaign(ctx, tenantID, c, d, ring)
 	}
 
 	artifacts, err := fleet.DecodeArtifacts(c.ArtifactsJSON)
@@ -200,7 +200,7 @@ func (s *Server) stepDispatchingCampaign(
 	s.logger.Info("agent upgrade campaign advanced",
 		slog.String("tenant_id", tenantID), slog.String("campaign_id", c.ID),
 		slog.String("status", d.NextState), slog.String("reason", d.Reason))
-	return s.orch.AdvanceAgentUpgradeCampaign(ctx, tenantID, c.ID, d, haltedAt)
+	return s.orch.AdvanceAgentUpgradeCampaign(ctx, tenantID, c, d, haltedAt)
 }
 
 // stepObserveOnlyCampaign scores a ring for a campaign with no artifacts: the
@@ -270,7 +270,7 @@ func (s *Server) stepObserveOnlyCampaign(
 	s.logger.Info("agent upgrade campaign advanced",
 		slog.String("tenant_id", tenantID), slog.String("campaign_id", c.ID),
 		slog.String("status", d.NextState), slog.String("reason", d.Reason))
-	return s.orch.AdvanceAgentUpgradeCampaign(ctx, tenantID, c.ID, d, haltedAt)
+	return s.orch.AdvanceAgentUpgradeCampaign(ctx, tenantID, c, d, haltedAt)
 }
 
 // RunAgentUpgradeCampaigns is the leader-only ticker.
@@ -319,6 +319,6 @@ func (s *Server) recordSoak(ctx context.Context, tenantID string, c store.AgentU
 	s.logger.Info("agent upgrade ring soaking",
 		slog.String("tenant_id", tenantID), slog.String("campaign_id", c.ID),
 		slog.String("ring", string(ring)), slog.String("until", until.UTC().Format(time.RFC3339)))
-	return s.orch.AdvanceAgentUpgradeCampaign(ctx, tenantID, c.ID,
+	return s.orch.AdvanceAgentUpgradeCampaign(ctx, tenantID, c,
 		fleet.Decision{NextState: fleet.StateRunning, NextRing: ring, Reason: reason}, "")
 }

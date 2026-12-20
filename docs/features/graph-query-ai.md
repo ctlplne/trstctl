@@ -286,6 +286,30 @@ count unknown. Check another tool that returns selected fields or use the named
 API operation before answering a question about the data. Keep these receipts
 separate from an empty page returned by a tool that actually lists records.
 
+To stage existing certificates, use `rest_preview_switching_import`.
+Read the outcome and new owner counts. Check the same export and column
+mapping or CA account order at `POST /api/v1/switching/imports/preview`.
+Inspect the rows, use the current `digest` for `preview_digest` and compare
+it with the approval evidence. Repeat the review if the source or mapping
+changes. Importing a list does not transfer renewal.
+
+Use `rest_list_switching_imports` to see up to 100 recent imports. For
+`rest_get_switching_import` and `rest_list_switching_import_rows`, set
+`path_params.id` to the import ID. The row list accepts `query.outcome`
+and `query.watch_status`. Keep both filters unchanged and send
+`next_cursor` as **`query.after`**. A full page may need one more call
+to confirm there are no rows left.
+
+Use `rest_preview_switching_wave` with that import ID to count planned and
+excluded rows and required approvals. Review the same name, assignments and
+issuer at `POST /api/v1/switching/imports/{id}/waves/preview` and bind its
+current `digest` as `preview_digest`. These summaries omit source records,
+raw digests and destination details. `rest_list_switching_waves` shows up
+to 100 transfers for an import. Check `truncated`. For
+`rest_get_switching_wave`, pass the **wave ID** in `path_params.id`.
+Check incomplete preparation, rollback and paused renewal counts. Verify
+each live endpoint separately.
+
 Use `rest_list_approval_requests` with `query.status` to check the reviews
 you may see. Continue from `next_cursor` with `query.cursor`. Open **Approvals**
 to review the exact request before voting. For non-human access changes,

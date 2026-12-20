@@ -72,6 +72,10 @@ import type {
   TicketIntakeScheduleList,
   TicketIntakeInput,
   AgentUpgradeCampaign,
+  AgentUpgradeCampaignInput,
+  AgentRingAutoAssignment,
+  AgentRingAutoAssignInput,
+  AgentRingInput,
   OwnershipConflictList,
   OwnershipImportResult,
   DRPosture,
@@ -2555,6 +2559,11 @@ export interface Api {
   mdmDeviceTrace(mdm: string, id: string): Promise<MDMDeviceTrace>;
   /** A5: staged rollout state, ring assignment, and the fleet version histogram. */
   agentUpgradeCampaign(): Promise<AgentUpgradeCampaign>;
+  openAgentUpgradeCampaign(input: AgentUpgradeCampaignInput, key: string, account: Me, signal: AbortSignal): Promise<AgentUpgradeCampaign>;
+  pauseAgentUpgradeCampaign(revision: string, key: string, account: Me, signal: AbortSignal): Promise<AgentUpgradeCampaign>;
+  resumeAgentUpgradeCampaign(revision: string, key: string, account: Me, signal: AbortSignal): Promise<AgentUpgradeCampaign>;
+  assignAgentUpgradeRing(input: AgentRingInput, key: string, account: Me, signal: AbortSignal): Promise<AgentRingInput>;
+  autoAssignAgentUpgradeRings(input: AgentRingAutoAssignInput, key: string, account: Me, signal: AbortSignal): Promise<AgentRingAutoAssignment>;
   updateCTMonitoring(input: CTMonitoringRequest): Promise<CTMonitoring>;
   acmeARIPosture(options?: { limit?: number; cursor?: string }): Promise<ACMEARIPosture>;
   /** F5: server-owned, effect-free ACME readiness, next action, and recovery plan. */
@@ -2581,7 +2590,7 @@ export interface Api {
   enrollmentDiagnostics(): Promise<EnrollmentDiagnosticList>;
   /** I4/AUD-49: queue one network relay to re-check the exact failed target. */
   proveEnrollmentDiagnosticFixed(id: string): Promise<EnrollmentDiagnosticVerification>;
-  getCertificate(id: string, options?: { includePublicChain?: boolean; signal?: AbortSignal }): Promise<Certificate>;
+  getCertificate(id: string, options?: { includePublicChain?: boolean; signal?: AbortSignal; review?: true }): Promise<Certificate>;
   getCertificateByFingerprint(sha256: string): Promise<Certificate>;
   previewSwitchingImport: typeof certificateImports.previewSwitchingImport;
   applySwitchingImport: typeof certificateImports.applySwitchingImport;
@@ -3599,6 +3608,29 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   putMDMPollSchedule: (input) => mutate<MDMPollSchedule>("PUT", "/api/v1/mdm/poll-schedule", input),
   mdmDeviceTrace: (mdm, id) => req<MDMDeviceTrace>(`/api/v1/mdm/${encodeURIComponent(mdm)}/devices/${encodeURIComponent(id)}/trace`),
   agentUpgradeCampaign: () => req<AgentUpgradeCampaign>("/api/v1/agents/upgrade-campaign"),
+  openAgentUpgradeCampaign: (input, key, account, signal) =>
+    mutate<AgentUpgradeCampaign>("POST", "/api/v1/agents/upgrade-campaign", input, key, account, signal),
+  pauseAgentUpgradeCampaign: (revision, key, account, signal) =>
+    mutate<AgentUpgradeCampaign>(
+      "POST",
+      "/api/v1/agents/upgrade-campaign/pause?expected_revision=" + encodeURIComponent(revision),
+      undefined,
+      key,
+      account,
+      signal,
+    ),
+  resumeAgentUpgradeCampaign: (revision, key, account, signal) =>
+    mutate<AgentUpgradeCampaign>(
+      "POST",
+      "/api/v1/agents/upgrade-campaign/resume?expected_revision=" + encodeURIComponent(revision),
+      undefined,
+      key,
+      account,
+      signal,
+    ),
+  assignAgentUpgradeRing: (input, key, account, signal) => mutate<AgentRingInput>("POST", "/api/v1/agents/upgrade-ring", input, key, account, signal),
+  autoAssignAgentUpgradeRings: (input, key, account, signal) =>
+    mutate<AgentRingAutoAssignment>("POST", "/api/v1/agents/upgrade-rings/auto-assign", input, key, account, signal),
   tenantKeyDomain: () => req<TenantKeyDomainStatus>("/api/v1/platform/tenant-key-domain"),
   migrateTenantKeyDomain: (input) => mutate<TenantKeyDomainStatus>("POST", "/api/v1/platform/tenant-key-domain/migrate", input),
   sealTenantKeyDomain: () => mutate<TenantKeyDomainSealReceipt>("POST", "/api/v1/platform/tenant-key-domain/seal"),
@@ -3667,6 +3699,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   getCertificate: (id, options) =>
     req<Certificate>(`/api/v1/certificates/${encodeURIComponent(id)}${options?.includePublicChain ? "?include_public_chain=true" : ""}`, {
       signal: options?.signal,
+      ...(options?.review ? ({ cache: "no-store", mode: "same-origin", redirect: "error" } as const) : {}),
     }),
   getCertificateByFingerprint: (sha256) => req<Certificate>(`/api/v1/certificates/by-fingerprint?sha256=${encodeURIComponent(sha256)}`),
   ...certificateImports,

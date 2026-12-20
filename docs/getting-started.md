@@ -129,9 +129,15 @@ the public file as `payments.crt`. Run this command in the folder where you save
 openssl x509 -in payments.crt -noout -subject -issuer -dates -fingerprint -sha256
 ```
 
-Open **Certificates**, find `payments.svc`, and select **Review**. Match the
-SHA-256 fingerprint to the one printed above. In **Change history**, the matching
-`certificate.recorded` event identifies the same certificate.
+Open **Certificates**, find `payments.svc`, and select **Review**. Compare all
+64 hexadecimal digits of the fingerprint with the OpenSSL output. Ignore the
+colons and differences in letter case. On v0.7.5, use **Copy fingerprint** to
+get the full value. Stop if any digit differs.
+
+Note the inventory record ID at the top of **Certificate details**. Close the
+panel and choose **Changes in this space**. In **Change history**, open the
+`certificate.recorded` event and match its certificate ID and fingerprint to
+the inventory record and downloaded certificate.
 
 ## After your first certificate
 
@@ -839,6 +845,23 @@ Choose **Add agent** in Agents or continue here in the wizard. A host agent
 starts with inventory only. To let it deploy certificates, select **Deploy
 certificates on this host** after minting the token. The server must grant
 the host role for this option to appear. Network relay is a separate grant.
+
+**Use the standalone installer's local setup guide.** For the agent and
+server on one computer, choose **Set up a local agent channel** in the
+wizard or on the blocked agent plan. Choose two free ports. In a second
+Bash terminal, run **Check the local agent settings** with the same
+installation directory and environment. Check for a successful result.
+This validates the configuration without starting any listeners.
+If you already use a configuration file or agent settings, update those
+instead. A remote agent needs its own reachable address and TLS name.
+
+After a successful check, confirm the review in the console, stop the
+evaluation with Ctrl-C and run **Start with the local agent channel**.
+Use that command for subsequent starts. Keep the terminal open, sign in,
+select **Add agent** and review the plan again. Verify the advertised
+address, TLS name and renewal status. The command grants no job types.
+To undo the change, stop the evaluation and use the original launcher.
+This disconnects agents using those ports.
 
 **Standalone setup on the same computer.** The standalone service starts
 with its agent channel off. If **Review exact enrollment plan** asks for

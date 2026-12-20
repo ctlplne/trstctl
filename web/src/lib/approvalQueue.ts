@@ -2,6 +2,15 @@ import type { Me, PendingApprovalRequest } from "@/lib/api";
 
 export type ApprovalActionKind = PendingApprovalRequest["action"];
 export type ApprovalQueueRow = PendingApprovalRequest;
+// Mirror authz.ApprovalsReview. The API still checks the allowed domain for each request.
+export const reviewPermissions = ["certs:issue", "secrets:write", "keys:approve", "access:approve", "ssh:krl.adopt"] as const;
+
+// A different reviewer can see a different set of pending and historical decisions.
+// Never retain a prior role's cached list, open review or draft denial.
+export function reviewScope(user: Me | null) {
+  return JSON.stringify([user?.tenant_id, user?.subject, user?.signed_in_at, [...(user?.permissions ?? [])].sort()]);
+}
+
 export const approvalRequestsQueryKey = ["approval-requests", { status: "pending" }] as const;
 export const approvalRequestHistoryQueryKey = ["approval-requests", { status: "all" }] as const;
 

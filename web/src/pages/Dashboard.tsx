@@ -6,6 +6,7 @@ import { isAccessDenied } from "@/lib/apiTransport";
 import { hasAnyPermission, hasPermission } from "@/lib/access";
 import { permissionAnyForPath } from "@/lib/navigation";
 import { useAuth } from "@/auth/AuthProvider";
+import { useCertificateHealth } from "@/lib/useCertificateHealth";
 import { useApiQuery } from "@/lib/query";
 import { useCapabilityExecution } from "@/lib/capabilities";
 import { effectiveOwnerForRisk, type EffectiveOwner } from "@/lib/effectiveOwnership";
@@ -366,6 +367,7 @@ function DashboardOverview() {
   // KPI feeds, 60s for the audit stream), pause entirely while hidden, and
   // catch up the moment the operator returns (certctl PERF-H1 pattern).
   const certs = useApiQuery(["certificates"], api.certificates, { live: { intervalMs: 30_000 } });
+  const health = useCertificateHealth(user);
   const risk = useApiQuery(["risk", { sort: "score" }], () => api.risk({ sort: "score" }), { live: { intervalMs: 30_000 } });
   const urgentRisk = useApiQuery(["risk", "contextual-priorities"], () => api.contextualRiskPriorities(), { live: { intervalMs: 30_000 } });
   const identities = useApiQuery(["identities"], api.identities, { live: { intervalMs: 30_000 } });
@@ -394,15 +396,28 @@ function DashboardOverview() {
   const [dismissed, setDismissed] = useState(false);
 
   const riskRows = risk.data ?? [];
-  const urgentSummary = urgentRisk.data?.urgent_summary;
+  const urgentSummary = dashboardSourceReady(urgentRisk) ? urgentRisk.data?.urgent_summary : undefined;
+  // Risk scores and expired leaves overlap. They cannot be added together.
+  // The server counts only active lifecycle records outside expected ephemeral expiry.
+  const inventory = dashboardSourceReady(health) ? health.data?.summary : undefined;
+  const expired =
+    inventory &&
+    [inventory.active, inventory.expected_ephemeral, inventory.expired].every((n) => Number.isSafeInteger(n) && n >= 0) &&
+    inventory.expired + inventory.expected_ephemeral <= inventory.active
+      ? inventory.expired
+      : null;
+  const expiryWarning =
+    expired && expired > 0 ? t(expired === 1 ? "dashboard.attention.expiredOne" : "dashboard.attention.expiredMany", { count: formatNumber(expired) }) : null;
+  const canRequest = hasAnyPermission(user, permissionAnyForPath("/request"));
+  const canSetUp = hasAnyPermission(user, permissionAnyForPath("/wizard"));
   const recordSummary =
     nhiInventory.data?.record_summary?.counting_mode === "durable_source_records_not_unique_credentials" ? nhiInventory.data.record_summary : null;
   const setup = useApiQuery(tenantSetupQueryKey(user?.tenant_id), () => api.tenantSetupChecklist(), {
     enabled: !preview && Boolean(user?.tenant_id) && hasPermission(user, "access:read"),
     live: { intervalMs: 30_000 },
   });
-  const showOnboarding = !preview && !dismissed && setup.data?.guide_complete === false;
-  const checklist = setup.data;
+  const checklist = !preview && hasPermission(user, "access:read") && !setup.errorValue ? setup.data : null;
+  const showOnboarding = canSetUp && !dismissed && checklist?.guide_complete === false;
   const remainingSetup = checklist
     ? [
         checklist.key_backup_confirmed === false && t("wizard.organization.pendingBackup"),
@@ -469,8 +484,20 @@ function DashboardOverview() {
   const contextualPriorities = urgentRisk.data?.priorities ?? [];
   const criticalAttention = contextualPriorities.filter((row) => row.severity === "critical").length;
   const highAttention = contextualPriorities.filter((row) => row.severity === "high").length;
-  const attentionCount = urgentSummary?.status === "complete" ? urgentSummary.urgent : null;
+  const attentionCount =
+    urgentSummary?.status === "complete" && Number.isSafeInteger(urgentSummary.urgent) && urgentSummary.urgent >= 0 ? urgentSummary.urgent : null;
   const attentionRows = attentionCount && attentionCount > 0 ? rotateFirst.slice(0, 3) : [];
+  let attentionTitle = t("dashboard.attention.unavailable");
+  let attentionDetail = t("dashboard.attention.unavailableHelp");
+  if (attentionCount !== null && attentionCount > 0) {
+    attentionTitle = t(attentionCount === 1 ? "dashboard.attention.needsAttentionOne" : "dashboard.attention.needsAttentionMany", {
+      count: formatNumber(attentionCount),
+    });
+    attentionDetail = t("dashboard.attention.breakdown", { critical: formatNumber(criticalAttention), high: formatNumber(highAttention) });
+  } else if (attentionCount === 0) {
+    attentionTitle = expiryWarning ?? t(expired === null ? "dashboard.attention.quietScores" : "dashboard.attention.healthy");
+    attentionDetail = expiryWarning ? t("dashboard.attention.expiredHelp") : expired === null ? "" : t("dashboard.attention.healthyHelp");
+  }
   const machineIdentityCount = recordSummary?.managed_identity_records ?? 0;
 
   // Nothing observed means no tile. A verified percentage over an estate
@@ -509,11 +536,15 @@ function DashboardOverview() {
             <ActionLink to="/risk?sort=score" icon={<ShieldAlert className="h-4 w-4" aria-hidden="true" />} primary>
               {t("dashboard.attention.reviewTopIssue")}
             </ActionLink>
-          ) : (
+          ) : expiryWarning ? (
+            <ActionLink to="/certificates?expiry=expired" icon={<AlertTriangle className="h-4 w-4" aria-hidden="true" />} primary>
+              {t("dashboard.attention.expiredAction")}
+            </ActionLink>
+          ) : canRequest ? (
             <ActionLink to="/request" icon={<KeyRound className="h-4 w-4" aria-hidden="true" />} primary>
               {translateNow("source.issue.credential.ab0616c48f")}
             </ActionLink>
-          )
+          ) : null
         }
       />
 
@@ -533,6 +564,7 @@ function DashboardOverview() {
           <h2 id="dashboard-setup-remaining" className="text-title font-semibold">
             {t("wizard.organization.remaining")}
           </h2>
+          {!canSetUp && <p className="text-sm">{t("dashboard.attention.setupReadOnly")}</p>}
           <ul className="list-disc space-y-1 ps-5 text-sm">
             {remainingSetup.map((item) => (
               <li key={item}>{item}</li>
@@ -545,24 +577,25 @@ function DashboardOverview() {
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0">
             <h2 id="dashboard-attention-heading" className="text-heading font-semibold">
-              {attentionCount === null
-                ? t("dashboard.attention.unavailable")
-                : attentionCount > 0
-                  ? t(attentionCount === 1 ? "dashboard.attention.needsAttentionOne" : "dashboard.attention.needsAttentionMany", {
-                      count: formatNumber(attentionCount),
-                    })
-                  : t("dashboard.attention.healthy")}
+              {attentionTitle}
             </h2>
-            <p className="mt-1 text-body text-muted-foreground">
-              {attentionCount === null
-                ? t("dashboard.attention.unavailableHelp")
-                : attentionCount > 0
-                  ? t("dashboard.attention.breakdown", {
-                      critical: formatNumber(criticalAttention),
-                      high: formatNumber(highAttention),
-                    })
-                  : t("dashboard.attention.healthyHelp")}
-            </p>
+            {attentionDetail && <p className="mt-1 text-body text-muted-foreground">{attentionDetail}</p>}
+            {expiryWarning && attentionCount !== 0 && (
+              <Link className="mt-1 block text-sm font-semibold text-brand-accent underline" to="/certificates?expiry=expired">
+                {expiryWarning}
+              </Link>
+            )}
+            {expired === null && (
+              <p className="mt-1 text-sm text-status-warning">
+                {health.loading && typeof api.certificateHealth === "function" ? (
+                  t("dashboard.workspaceHealth.loading")
+                ) : (
+                  <Link to="/certificates" className="underline">
+                    {t("dashboard.attention.expiryUnknown")}
+                  </Link>
+                )}
+              </p>
+            )}
           </div>
           <details className="relative">
             <summary className="cursor-pointer rounded-control border border-border px-3 py-2 text-sm font-medium hover:bg-muted/60">
@@ -665,8 +698,14 @@ function DashboardOverview() {
             to="/certificates"
             icon={<ScrollText className="h-4 w-4" aria-hidden="true" />}
             workspace={t("nav.module.certificates")}
-            state={sourceMessage(certs) ?? t("dashboard.workspaceHealth.certificates", { count: String(kpis.expiring7d) })}
-            urgent={certs.error !== null || (typeof kpis.expiring7d === "number" && kpis.expiring7d > 0)}
+            state={
+              expired && expiryWarning
+                ? t("dashboard.attention.expiredMetric", { count: formatNumber(expired) })
+                : expired === null
+                  ? t(health.loading ? "dashboard.workspaceHealth.loading" : "dashboard.workspaceHealth.unavailable")
+                  : (sourceMessage(certs) ?? t("dashboard.workspaceHealth.certificates", { count: String(kpis.expiring7d) }))
+            }
+            urgent={expired !== 0 || certs.error !== null || (typeof kpis.expiring7d === "number" && kpis.expiring7d > 0)}
           />
           <WorkspaceHealthLink
             to="/workloads"

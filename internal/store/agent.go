@@ -21,11 +21,12 @@ import (
 // Agent is an in-network agent that performs discovery, deployment, and drift
 // detection on behalf of the control plane.
 type Agent struct {
-	ID       string
-	TenantID string
-	Name     string
-	Status   string
-	Version  string
+	ID          string
+	TenantID    string
+	Name        string
+	Status      string
+	Version     string
+	UpgradeRing string
 	// Roles is the capability grant projected from the agent's certificate SANs
 	// (epic A2). Display only: the certificate is what the claim path reads, so
 	// editing this column grants nothing.
@@ -618,7 +619,7 @@ func (s *Store) GetAgent(ctx context.Context, tenantID, id string) (Agent, error
 	var relayPlugins, revocationCaches []byte
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx,
-			`SELECT id::text, tenant_id::text, name, status, version, roles, last_seen_at, first_heartbeat_at, created_at,
+			`SELECT id::text, tenant_id::text, name, status, version, coalesce(upgrade_ring, ''), roles, last_seen_at, first_heartbeat_at, created_at,
 			        offboarded_at, COALESCE(offboarded_by, ''), COALESCE(offboard_reason, ''),
 			        workload_api_served, workload_api_svids, workload_api_reported_at,
 			        enrollment_proxy_serving, enrollment_proxy_segment, enrollment_proxy_public_url,
@@ -631,7 +632,7 @@ func (s *Store) GetAgent(ctx context.Context, tenantID, id string) (Agent, error
 			        revocation_caches_signer_fingerprint, revocation_caches_reported_at,
 			        executors, executors_reported_at, clock_skew_ms, clock_skew_observed_at
 			   FROM agents WHERE tenant_id = $1 AND id = $2`, tenantID, id).
-			Scan(&a.ID, &a.TenantID, &a.Name, &a.Status, &a.Version, &a.Roles, &a.LastSeenAt, &a.FirstHeartbeatAt, &a.CreatedAt,
+			Scan(&a.ID, &a.TenantID, &a.Name, &a.Status, &a.Version, &a.UpgradeRing, &a.Roles, &a.LastSeenAt, &a.FirstHeartbeatAt, &a.CreatedAt,
 				&a.OffboardedAt, &a.OffboardedBy, &a.OffboardReason,
 				&a.WorkloadAPIServed, &a.WorkloadAPISVIDs, &a.WorkloadAPIReportedAt,
 				&a.EnrollmentProxyServing, &a.EnrollmentProxySegment, &a.EnrollmentProxyPublicURL,
@@ -722,7 +723,7 @@ func (s *Store) ListAgentsPage(ctx context.Context, tenantID string, afterCreate
 		)
 		if afterCreatedAt != nil {
 			rows, err = tx.Query(ctx,
-				`SELECT id::text, tenant_id::text, name, status, version, roles, last_seen_at, first_heartbeat_at, created_at,
+				`SELECT id::text, tenant_id::text, name, status, version, coalesce(upgrade_ring, ''), roles, last_seen_at, first_heartbeat_at, created_at,
 				        offboarded_at, COALESCE(offboarded_by, ''), COALESCE(offboard_reason, ''),
 				        workload_api_served, workload_api_svids, workload_api_reported_at,
 				        enrollment_proxy_serving, enrollment_proxy_segment, enrollment_proxy_public_url,
@@ -741,7 +742,7 @@ func (s *Store) ListAgentsPage(ctx context.Context, tenantID string, afterCreate
 				tenantID, *afterCreatedAt, afterID, limit)
 		} else {
 			rows, err = tx.Query(ctx,
-				`SELECT id::text, tenant_id::text, name, status, version, roles, last_seen_at, first_heartbeat_at, created_at,
+				`SELECT id::text, tenant_id::text, name, status, version, coalesce(upgrade_ring, ''), roles, last_seen_at, first_heartbeat_at, created_at,
 				        offboarded_at, COALESCE(offboarded_by, ''), COALESCE(offboard_reason, ''),
 				        workload_api_served, workload_api_svids, workload_api_reported_at,
 				        enrollment_proxy_serving, enrollment_proxy_segment, enrollment_proxy_public_url,
@@ -766,7 +767,7 @@ func (s *Store) ListAgentsPage(ctx context.Context, tenantID string, afterCreate
 		for rows.Next() {
 			var a Agent
 			var relayPlugins, revocationCaches []byte
-			if err := rows.Scan(&a.ID, &a.TenantID, &a.Name, &a.Status, &a.Version, &a.Roles, &a.LastSeenAt, &a.FirstHeartbeatAt, &a.CreatedAt,
+			if err := rows.Scan(&a.ID, &a.TenantID, &a.Name, &a.Status, &a.Version, &a.UpgradeRing, &a.Roles, &a.LastSeenAt, &a.FirstHeartbeatAt, &a.CreatedAt,
 				&a.OffboardedAt, &a.OffboardedBy, &a.OffboardReason,
 				&a.WorkloadAPIServed, &a.WorkloadAPISVIDs, &a.WorkloadAPIReportedAt,
 				&a.EnrollmentProxyServing, &a.EnrollmentProxySegment, &a.EnrollmentProxyPublicURL,

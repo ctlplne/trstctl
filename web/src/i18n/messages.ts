@@ -1083,7 +1083,16 @@ export const messages = {
   "certHandoff.controlKey": { defaultMessage: "On the control plane for delivery to this destination", description: "Control-plane-generated private key." },
   "certHandoff.approveLink": { defaultMessage: "Open pending approvals", description: "Certificate renewal handoff." },
   "certHandoff.live": { defaultMessage: "Renewal assigned", description: "Certificate renewal handoff." },
-  "certHandoff.paused": { defaultMessage: "Renewal returned to the previous system", description: "Certificate renewal handoff." },
+  "certHandoff.paused": { defaultMessage: "trstctl renewal paused for this handoff", description: "Certificate renewal handoff rollback." },
+  "certHandoff.withdrawn": { defaultMessage: "Queued deployments withdrawn or recalled · {count}", description: "Certificate renewal handoff rollback." },
+  "certHandoff.withdrawnUnknown": {
+    defaultMessage: "Deployment withdrawal count unavailable for this rollback.",
+    description: "Certificate renewal handoff rollback.",
+  },
+  "certHandoff.operatorRecovery": {
+    defaultMessage: "Resume renewal in the previous system. Connect to each destination and verify its certificate independently.",
+    description: "Certificate renewal handoff rollback.",
+  },
   "certHandoff.reserved": { defaultMessage: "Waiting for issuance or endpoint verification", description: "Certificate renewal handoff." },
   "certHandoff.served": { defaultMessage: "Endpoint observed serving the trstctl replacement", description: "Certificate renewal handoff." },
   "certHandoff.old": { defaultMessage: "Imported certificate fingerprint", description: "Certificate renewal handoff." },
@@ -6236,6 +6245,38 @@ export const messages = {
   "dashboard.attention.needsAttentionMany": {
     defaultMessage: "{count} credentials need attention.",
     description: "Dashboard result sentence when multiple canonical urgent items exist.",
+  },
+  "dashboard.attention.expiredOne": {
+    defaultMessage: "1 certificate has expired.",
+    description: "Home warning from the active lifecycle count, excluding expected short-lived expiry.",
+  },
+  "dashboard.attention.expiredMany": {
+    defaultMessage: "{count} certificates have expired.",
+    description: "Home warning from the active lifecycle count, excluding expected short-lived expiry.",
+  },
+  "dashboard.attention.expiredAction": {
+    defaultMessage: "Review expired certificates",
+    description: "Home action for the expired certificate inventory.",
+  },
+  "dashboard.attention.expiredHelp": {
+    defaultMessage: "Check where each certificate is still in use. Verify the replacement or retire the record.",
+    description: "Home recovery steps when no high or critical scores overlap the expired inventory.",
+  },
+  "dashboard.attention.expiryUnknown": {
+    defaultMessage: "Certificate expiry could not be checked. Open the inventory to review it.",
+    description: "Home warning when there is no reliable expiry count.",
+  },
+  "dashboard.attention.quietScores": {
+    defaultMessage: "No high or critical risk scores were reported.",
+    description: "Home distinguishes a risk projection with zero urgent rows from missing expiry evidence.",
+  },
+  "dashboard.attention.setupReadOnly": {
+    defaultMessage: "Ask a setup administrator to finish these steps.",
+    description: "Read-only guidance for remaining tenant setup tasks.",
+  },
+  "dashboard.attention.expiredMetric": {
+    defaultMessage: "{count} expired",
+    description: "Expired actionable certificates in the Home tool summary.",
   },
   "dashboard.attention.healthy": {
     defaultMessage: "No urgent credential risk is reported.",
@@ -13776,6 +13817,26 @@ export const messages = {
   "operations.attention.disabledWaitingMany": {
     defaultMessage: "{count} waiting jobs cannot be claimed because their queues are disabled. Review agent queue configuration below.",
     description: "Explains disabled queues with retained waiting work.",
+  },
+  "operations.attention.approvalRestricted": {
+    defaultMessage: "Your role cannot view approval requests.",
+    description: "Explains why review work is outside the visible job list.",
+  },
+  "operations.attention.approvalUnavailable": {
+    defaultMessage: "Approval requests are unavailable. Recheck your access or refresh the list.",
+    description: "The approval service did not return current review work.",
+  },
+  "operations.attention.deploymentRestricted": {
+    defaultMessage: "Your role cannot view deployment receipts.",
+    description: "Explains why deployment work is outside the visible job list.",
+  },
+  "operations.attention.deploymentUnavailable": {
+    defaultMessage: "Deployment receipts are unavailable. Recheck your access or refresh the list.",
+    description: "The deployment service did not return delivery records.",
+  },
+  "operations.attention.metricsRestricted": {
+    defaultMessage: "Your role cannot view queue counts or renewal reliability.",
+    description: "Explains why operational telemetry is outside the visible job list.",
   },
   "operations.attention.historyUnavailable": {
     defaultMessage: "Recent job history is unavailable, so trstctl cannot confirm that nothing failed.",
@@ -23952,6 +24013,25 @@ export const messages = {
       "Approval allows one attempt. The original caller must repeat the exact request with the same key. Check the target and the audit history to confirm the result.",
     description: "Explain when a reviewed MCP operation runs and how to verify its outcome.",
   },
+  "approvals.assignment.heading": { defaultMessage: "Current assignment details", description: "Current public labels for an authorized assignment reviewer." },
+  "approvals.assignment.help": {
+    defaultMessage: "These live labels may have changed since the request. Review the exact IDs in the proposal above.",
+    description: "Current public labels for an authorized assignment reviewer.",
+  },
+  "approvals.assignment.owner": { defaultMessage: "Proposed owner today", description: "Current public labels for an authorized assignment reviewer." },
+  "approvals.assignment.certificate": {
+    defaultMessage: "Current certificate subject",
+    description: "Current public labels for an authorized assignment reviewer.",
+  },
+  "approvals.assignment.noOwner": {
+    defaultMessage: "Current proposed owner name is unavailable. Check the owner ID before deciding.",
+    description: "Current public labels for an authorized assignment reviewer.",
+  },
+  "approvals.assignment.noCertificate": {
+    defaultMessage: "Current certificate subject is unavailable. Check the certificate ID before deciding.",
+    description: "Current public labels for an authorized assignment reviewer.",
+  },
+  "approvals.assignment.loading": { defaultMessage: "Looking up current labels…", description: "Current public labels for an authorized assignment reviewer." },
   "approvals.design.mcpCurrentOwner": {
     defaultMessage: "Current owner name",
     description: "Label for a live tenant-bound owner lookup during independent review.",
@@ -27070,6 +27150,56 @@ export const messages = {
     defaultMessage: "Role change recorded for {name}. {detail}",
     description: "Confirmation after recording a role change, with the server's account of when it applies.",
   },
+  "agents.local.setup": {
+    defaultMessage: "Set up a local agent channel",
+    description: "Local agent enrollment guidance for an installed standalone evaluation.",
+  },
+  "agents.local.scope": {
+    defaultMessage:
+      "Use this only with the standalone installer when the agent runs on the same computer. This opens two loopback listeners. It does not grant deployment rights, enroll an agent or change saved settings.",
+    description: "Local agent enrollment guidance for an installed standalone evaluation.",
+  },
+  "agents.local.other": {
+    defaultMessage:
+      "For Docker Compose, check the existing port mapping. For a remote agent or custom configuration, have the host administrator check the advertised address, TLS name and client certificate renewal listener. A remote agent cannot reach this computer through localhost.",
+    description: "Local agent enrollment guidance for an installed standalone evaluation.",
+  },
+  "agents.local.port": { defaultMessage: "Agent port", description: "Local agent enrollment guidance for an installed standalone evaluation." },
+  "agents.local.renewal": {
+    defaultMessage: "Certificate renewal port",
+    description: "Local agent enrollment guidance for an installed standalone evaluation.",
+  },
+  "agents.local.invalid": {
+    defaultMessage: "Choose two different free ports from 1024 to 65535 using digits only.",
+    description: "Local agent enrollment guidance for an installed standalone evaluation.",
+  },
+  "agents.local.preflight": {
+    defaultMessage:
+      "Choose two free ports. In a second Bash terminal use the same installer directory and environment. This command stops if a configuration file or agent channel settings are already selected. A successful check validates settings only. It cannot tell whether a port is free.",
+    description: "Local agent enrollment guidance for an installed standalone evaluation.",
+  },
+  "agents.local.check": {
+    defaultMessage: "Check the local agent settings",
+    description: "Local agent enrollment guidance for an installed standalone evaluation.",
+  },
+  "agents.local.confirm": {
+    defaultMessage: "I checked these settings on the standalone installation and the command succeeded.",
+    description: "Local agent enrollment guidance for an installed standalone evaluation.",
+  },
+  "agents.local.restart": {
+    defaultMessage:
+      "Stop the evaluation in its original terminal with Ctrl-C. Run this in Bash with the same environment. Keep the terminal open and use this command on future starts.",
+    description: "Local agent enrollment guidance for an installed standalone evaluation.",
+  },
+  "agents.local.start": {
+    defaultMessage: "Start with the local agent channel",
+    description: "Local agent enrollment guidance for an installed standalone evaluation.",
+  },
+  "agents.local.verify": {
+    defaultMessage:
+      "Sign in again. Open Agents, select Add agent and review the enrollment plan again. Confirm the address, TLS name and renewal status before minting. To return to the previous settings, stop this service and use the original launcher. This disconnects local agents.",
+    description: "Local agent enrollment guidance for an installed standalone evaluation.",
+  },
   "agents.enrollment.review": { defaultMessage: "Review exact enrollment plan", description: "Effect-free first step before an agent token exists." },
   "agents.enrollment.mint": { defaultMessage: "Mint one-time token", description: "Confirmed second step that creates the agent bootstrap token." },
   "agents.enrollment.planLabel": { defaultMessage: "Agent enrollment plan", description: "Accessible name for the exact agent enrollment preview." },
@@ -27131,6 +27261,117 @@ export const messages = {
   },
   "agents.design.campaignState": { defaultMessage: "Campaign state", description: "Upgrade campaign state label." },
   "agents.design.campaignActive": { defaultMessage: "Active", description: "Fallback state for an active agent upgrade campaign." },
+  "agents.rollout.ledgerMissing": {
+    defaultMessage: "Job queue evidence is unavailable. This separate view requires access:read and a running job ledger.",
+    description: "A missing job count must remain unknown.",
+  },
+  "agents.rollout.title": { defaultMessage: "Staged agent upgrades", description: "Staged agent upgrade workflow." },
+  "agents.rollout.active": { defaultMessage: "Rollout {id} · {state} · Target {target} · Ring {ring}", description: "Staged agent upgrade workflow." },
+  "agents.rollout.unknown": {
+    defaultMessage: "Refresh to retrieve the current rollout before changing it. If the version or ring is still missing, check the server version.",
+    description: "Staged agent upgrade workflow.",
+  },
+  "agents.rollout.round": {
+    defaultMessage: "Job round {round} · Last dispatch {ring} · Health observation {soak} seconds",
+    description: "Staged agent upgrade workflow.",
+  },
+  "agents.rollout.checks": {
+    defaultMessage: "Functional checks · {passed} passed, {pending} pending, {failed} failed",
+    description: "Staged agent upgrade workflow.",
+  },
+  "agents.rollout.noChecks": {
+    defaultMessage: "No functional check results were returned for the current round.",
+    description: "Staged agent upgrade workflow.",
+  },
+  "agents.rollout.pause": { defaultMessage: "Review pause", description: "Staged agent upgrade workflow." },
+  "agents.rollout.resume": { defaultMessage: "Review resume", description: "Staged agent upgrade workflow." },
+  "agents.rollout.cancel": { defaultMessage: "Cancel", description: "Staged agent upgrade workflow." },
+  "agents.rollout.confirm": { defaultMessage: "Confirm rollout change", description: "Staged agent upgrade workflow." },
+  "agents.rollout.assign": { defaultMessage: "Assign a ring", description: "Staged agent upgrade workflow." },
+  "agents.rollout.auto": { defaultMessage: "Assign unassigned agents", description: "Staged agent upgrade workflow." },
+  "agents.rollout.start": { defaultMessage: "Start a rollout", description: "Staged agent upgrade workflow." },
+  "agents.rollout.agent": { defaultMessage: "Agent identity", description: "Staged agent upgrade workflow." },
+  "agents.rollout.choose": { defaultMessage: "Choose an agent", description: "Staged agent upgrade workflow." },
+  "agents.rollout.ring": { defaultMessage: "New rollout ring", description: "Staged agent upgrade workflow." },
+  "agents.rollout.unassigned": { defaultMessage: "Unassigned", description: "Staged agent upgrade workflow." },
+  "agents.rollout.agentError": { defaultMessage: "Select one agent and a different ring.", description: "Staged agent upgrade workflow." },
+  "agents.rollout.placeReview": { defaultMessage: "Review assignment", description: "Staged agent upgrade workflow." },
+  "agents.rollout.canaries": { defaultMessage: "Canary count", description: "Staged agent upgrade workflow." },
+  "agents.rollout.percent": { defaultMessage: "Early share of remaining agents (%)", description: "Staged agent upgrade workflow." },
+  "agents.rollout.autoError": {
+    defaultMessage: "Leave at least one agent for each later ring and enter an early share between 1 and 90 percent.",
+    description: "Staged agent upgrade workflow.",
+  },
+  "agents.rollout.autoPlan": {
+    defaultMessage:
+      "The fleet reports {count} unassigned. Place the first {canary} eligible agents in canary, then {early}% of the remainder in early. The rest go to broad. Recently seen agents come first, followed by longest enrollment. Offboarded agents are excluded. This applies to the eligible set when the server processes the request.",
+    description: "Staged agent upgrade workflow.",
+  },
+  "agents.rollout.agentPlan": { defaultMessage: "Move {name} ({id}) from {from} to {to}.", description: "Staged agent upgrade workflow." },
+  "agents.rollout.shape": {
+    defaultMessage:
+      "The canary group goes first, then early, then broad. Assign at least one agent to each group before starting. Empty groups halt the rollout. There are {count} unassigned agents in the inventory.",
+    description: "Staged agent upgrade workflow.",
+  },
+  "agents.rollout.review": { defaultMessage: "Review the exact change", description: "Staged agent upgrade workflow." },
+  "agents.rollout.pausePlan": {
+    defaultMessage: "Pause at {ring}. The controller will stop sending new upgrade jobs. A running job may still finish.",
+    description: "Staged agent upgrade workflow.",
+  },
+  "agents.rollout.resumePlan": {
+    defaultMessage: "Resume at {ring}. Signed rollouts may send a new job to each agent in this group. Confirm the original problem is resolved.",
+    description: "Staged agent upgrade workflow.",
+  },
+  "agents.rollout.startPlan": {
+    defaultMessage: "Target {target}. Observe each healthy group for {soak} seconds before advancing.",
+    description: "Staged agent upgrade workflow.",
+  },
+  "agents.rollout.target": { defaultMessage: "Target agent version", description: "Staged agent upgrade workflow." },
+  "agents.rollout.targetError": { defaultMessage: "Enter a version reported by the target build.", description: "Staged agent upgrade workflow." },
+  "agents.rollout.soak": { defaultMessage: "Health observation per ring (seconds)", description: "Staged agent upgrade workflow." },
+  "agents.rollout.soakError": { defaultMessage: "Enter a whole number from 0 to 604800 seconds.", description: "Staged agent upgrade workflow." },
+  "agents.rollout.mode": { defaultMessage: "Rollout mode", description: "Staged agent upgrade workflow." },
+  "agents.rollout.dispatch": { defaultMessage: "Deliver signed builds", description: "Staged agent upgrade workflow." },
+  "agents.rollout.observe": { defaultMessage: "Observe an external upgrade", description: "Staged agent upgrade workflow." },
+  "agents.rollout.dispatchHelp": {
+    defaultMessage: "Signed builds are sent to agents one group at a time. An accepted rollout still needs successful checks from each group.",
+    description: "Staged agent upgrade workflow.",
+  },
+  "agents.rollout.observeHelp": {
+    defaultMessage: "No builds are dispatched. Upgrade agents outside the console. This rollout watches versions and health reports.",
+    description: "Staged agent upgrade workflow.",
+  },
+  "agents.rollout.startReview": { defaultMessage: "Review rollout", description: "Staged agent upgrade workflow." },
+  "agents.rollout.buildHelp": {
+    defaultMessage:
+      "Add one signed artifact per platform. The server must already trust its publisher. Use a download URL without embedded credentials, a query or a fragment.",
+    description: "Staged agent upgrade workflow.",
+  },
+  "agents.rollout.build": { defaultMessage: "Build {number}", description: "Staged agent upgrade workflow." },
+  "agents.rollout.os": { defaultMessage: "Operating system", description: "Staged agent upgrade workflow." },
+  "agents.rollout.arch": { defaultMessage: "Processor architecture", description: "Staged agent upgrade workflow." },
+  "agents.rollout.url": { defaultMessage: "Build URL", description: "Staged agent upgrade workflow." },
+  "agents.rollout.sha256": { defaultMessage: "SHA-256 digest", description: "Staged agent upgrade workflow." },
+  "agents.rollout.signature": { defaultMessage: "Publisher signature (base64)", description: "Staged agent upgrade workflow." },
+  "agents.rollout.add": { defaultMessage: "Add another platform", description: "Staged agent upgrade workflow." },
+  "agents.rollout.remove": { defaultMessage: "Remove platform", description: "Staged agent upgrade workflow." },
+  "agents.rollout.artifactError": {
+    defaultMessage: "Check every platform, HTTP or HTTPS URL, 64-digit hexadecimal digest and base64 publisher signature. Each platform must be unique.",
+    description: "Staged agent upgrade workflow.",
+  },
+  "agents.rollout.verified": {
+    defaultMessage: "Saved and verified the updated rollout state. Agent installation still requires separate health checks.",
+    description: "Staged agent upgrade workflow.",
+  },
+  "agents.rollout.changed": {
+    defaultMessage: "The campaign, group or agent changed during review. Refresh and check the new state before acting.",
+    description: "Staged agent upgrade workflow.",
+  },
+  "agents.rollout.unverified": {
+    defaultMessage:
+      "The console could not verify the change. A command may have been accepted. Refresh and check the campaign and agent records before retrying.",
+    description: "Staged agent upgrade workflow.",
+  },
   "agents.design.noCampaign": { defaultMessage: "No rollout is active", description: "Inactive agent upgrade campaign state." },
   "agents.design.targetVersion": { defaultMessage: "Approved target version", description: "Upgrade campaign target-version label." },
   "agents.design.reportedVersions": { defaultMessage: "Reported versions", description: "Fleet version histogram heading." },

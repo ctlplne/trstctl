@@ -27,15 +27,18 @@ import {
   type ProfileEditApprovalRecord,
 } from "@/lib/api";
 import { apiProblemMessage } from "@/lib/apiProblem";
-import { hasPermission } from "@/lib/access";
+import { hasAnyPermission, hasPermission } from "@/lib/access";
 import {
   approvalAuditHref,
   approvalRequestHistoryQueryKey,
+  reviewPermissions,
+  reviewScope,
   approvalRequestsQueryKey,
   approvalRows,
   requesterMatchesPrincipal,
   type ApprovalQueueRow,
 } from "@/lib/approvalQueue";
+import { MCPAssignmentLabels } from "./MCPAssignmentLabels";
 import { PAMReconciliationIntent } from "./PAMReconciliationIntent";
 import { SlackApprovalsPanel } from "./SlackApprovalsPanel";
 import { CloudChangeIntent } from "./discovery/CloudChangeIntent";
@@ -104,6 +107,12 @@ function useMCPOwnerReview(row: ApprovalQueueRow | null) {
 }
 
 export function Approvals() {
+  const { user } = useAuth();
+  const scope = reviewScope(user);
+  return <ScopedApprovals key={scope} scope={scope} />;
+}
+
+function ScopedApprovals({ scope }: { scope: string }) {
   const { formatDate, formatDateTime, t } = useTranslation();
   const [searchParams] = useSearchParams();
   const linkedRequest = searchParams.get("request");
@@ -111,12 +120,12 @@ export function Approvals() {
 
   const { user } = useAuth();
   const queryClient = useQueryClient();
-  const canReadGeneral = ["certs:issue", "secrets:write", "keys:approve", "access:approve"].some((permission) => hasPermission(user, permission));
+  const canReadGeneral = hasAnyPermission(user, reviewPermissions);
   const canApproveIssuance = hasPermission(user, "certs:issue");
   const canReadIssuance = hasPermission(user, "certs:read");
   const canReadProfiles = hasPermission(user, "profiles:read");
   const canApproveProfiles = hasPermission(user, "profiles:write");
-  const requests = useApiQuery(approvalRequestsQueryKey, api.approvalRequests, { enabled: canReadGeneral });
+  const requests = useApiQuery([...approvalRequestsQueryKey, scope], api.approvalRequests, { enabled: canReadGeneral });
   const issuanceRequests = useApiQuery(issuanceRequestsQueryKey, readIssuanceRequests, { enabled: canReadIssuance, live: { intervalMs: 30_000 } });
   const profileApprovals = useApiQuery(profileApprovalsQueryKey, api.profileEditApprovals, { enabled: canReadProfiles });
   const [error, setError] = useState<Notice | null>(null);
@@ -182,7 +191,7 @@ export function Approvals() {
   const profileReviewHeadingRef = useRef<HTMLHeadingElement>(null);
   const [open, setOpen] = useState<OpenSections>({ queue: false, history: false, specialized: false, slack: false });
   const generalHistory = useInfiniteQuery({
-    queryKey: approvalRequestHistoryQueryKey,
+    queryKey: [...approvalRequestHistoryQueryKey, scope],
     queryFn: ({ pageParam }) => api.approvalRequestHistory({ cursor: pageParam, limit: 100 }),
     initialPageParam: "",
     getNextPageParam: (page, _pages, _lastPageParam, pageParams) => (page.next_cursor && !pageParams.includes(page.next_cursor) ? page.next_cursor : undefined),
@@ -195,11 +204,14 @@ export function Approvals() {
   const [ephemeralError, setEphemeralError] = useState<string | null>(null);
   const [ephemeralApproval, setEphemeralApproval] = useState<EphemeralApproval | null>(null);
 
-  const rows = useMemo(() => approvalRows(requests.data ?? []), [requests.data]);
-  const issuanceItems = issuanceRequests.data?.items ?? [];
+  const rows = useMemo(
+    () => approvalRows(canReadGeneral && !requests.errorValue ? (requests.data ?? []) : []),
+    [canReadGeneral, requests.data, requests.errorValue],
+  );
+  const issuanceItems = canReadIssuance ? (issuanceRequests.data?.items ?? []) : [];
   const signingProblems = canReadIssuance && issuanceItems.some(signingNeedsAttention);
   const waitingIssuance = issuanceItems.filter((request) => request.status === "requested");
-  const profileItems = profileApprovals.data?.items ?? [];
+  const profileItems = canReadProfiles ? (profileApprovals.data?.items ?? []) : [];
   const completedGeneral = generalHistory.data?.pages.flatMap((page) => page.items.filter((item) => item.status !== "pending")) ?? [];
   const waitingProfiles = profileItems.filter((request) => request.state === "awaiting_approval");
   const waitingCount = rows.length + waitingIssuance.length + waitingProfiles.length;
@@ -302,7 +314,7 @@ export function Approvals() {
 
   const retainDecision = useCallback(
     (row: ApprovalQueueRow, result: { approval_count: number; required_approvals: number; status: PendingApprovalRequest["status"] }) => {
-      queryClient.setQueryData<PendingApprovalRequest[]>(approvalRequestsQueryKey, (current) =>
+      queryClient.setQueryData<PendingApprovalRequest[]>([...approvalRequestsQueryKey, scope], (current) =>
         current
           ?.map((request) =>
             request.id === row.id
@@ -317,7 +329,7 @@ export function Approvals() {
           .filter((request) => request.status === "pending"),
       );
     },
-    [queryClient],
+    [queryClient, scope],
   );
 
   const approve = useCallback(
@@ -616,9 +628,9 @@ export function Approvals() {
       >
         <div className="grid gap-4">
           <p className="max-w-3xl text-sm text-muted-foreground">{t("approvals.design.queueHelp")}</p>
-          {requests.loading && !visibleError && <LoadingState>{t("source.loading.approvals.192880172b")}</LoadingState>}
-          {requests.data && !visibleError && rows.length === 0 && <EmptyState title={t("approvals.design.emptyQueue")} />}
-          {requests.data && !visibleError && rows.length > 0 && (
+          {canReadGeneral && requests.loading && !visibleError && <LoadingState>{t("source.loading.approvals.192880172b")}</LoadingState>}
+          {canReadGeneral && requests.data && !visibleError && rows.length === 0 && <EmptyState title={t("approvals.design.emptyQueue")} />}
+          {canReadGeneral && requests.data && !visibleError && rows.length > 0 && (
             <DataGrid ariaLabel={t("approvals.design.queueLabel")} rows={rows} columns={columns} getRowId={rowKey} />
           )}
           {canReadProfiles && waitingProfiles.length > 0 ? (
@@ -795,6 +807,9 @@ export function Approvals() {
             </div>
 
             <GenericRequestSummary row={selectedRequest} detailed />
+            {reviewDialogOpen && canReadGeneral && !visibleError && !requests.loading && rows.includes(selectedRequest) && (
+              <MCPAssignmentLabels row={selectedRequest} />
+            )}
             {ownerReview ? (
               <div className="grid gap-1 rounded-control border border-border p-3 text-sm" role="status">
                 {ownerReview.name ? (

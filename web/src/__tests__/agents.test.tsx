@@ -867,6 +867,51 @@ describe("agent fleet surface", () => {
     expect(screen.queryByRole("button", { name: /mint one-time token/i })).not.toBeInTheDocument();
   });
 
+  it("offers local channel recovery on a blank host without issuing an enrollment token", async () => {
+    apiMock.previewEnrollmentPlan.mockResolvedValueOnce({
+      ready: false,
+      side_effects: false,
+      allowed_identity: "edge-local",
+      roles: ["host"],
+      required_permissions: ["agents:write"],
+      enroll_path: "/enroll/bootstrap",
+      agent_server: "",
+      agent_server_name: "",
+      renewal_ready: false,
+      renewal_path: "/enroll/renewal",
+      renewal_authentication: "Current verified agent certificate over mTLS",
+      data_handling: "No one-time token exists yet.",
+      blocked_reasons: ["Advertised address, verified name and renewal listener missing."],
+    });
+    renderAgents();
+    await screen.findByRole("heading", { name: /1 of 3 active agents/i });
+    fireEvent.click(screen.getByRole("button", { name: "Add agent" }));
+    fireEvent.change(screen.getByLabelText(/agent identity/i), { target: { value: "edge-local" } });
+    fireEvent.click(screen.getByRole("button", { name: /review exact enrollment plan/i }));
+    const plan = await screen.findByRole("region", { name: "Agent enrollment plan" });
+    const setup = within(plan).getByRole("button", { name: "Set up a local agent channel" });
+    expect(within(plan).queryByRole("textbox")).toBeNull();
+    fireEvent.click(setup);
+    const check = within(plan).getByLabelText("Check the local agent settings") as HTMLTextAreaElement;
+    expect(check.readOnly).toBe(true);
+    expect(check.value).toContain("TRSTCTL_AGENT_CHANNEL_ENABLED=true");
+    expect(check.value).toContain("TRSTCTL_AGENT_CHANNEL_ADDR=127.0.0.1:19443");
+    expect(check.value).toContain("TRSTCTL_AGENT_CHANNEL_PUBLIC_ADDRESS=localhost:19443");
+    expect(check.value).toContain("TRSTCTL_AGENT_CHANNEL_SERVER_NAME=localhost");
+    expect(check.value).toContain("TRSTCTL_AGENT_CHANNEL_HTTP_RENEWAL_ADDR=127.0.0.1:19444");
+    expect(check.value).toContain("trstctl --check-config");
+    expect(check.value).not.toMatch(/exec |edge-local|0\.0\.0\.0|INSECURE|CLAIMABLE|token/i);
+    expect(within(plan).queryByLabelText("Start with the local agent channel")).toBeNull();
+    fireEvent.click(within(plan).getByLabelText(/I checked these settings/));
+    const restart = within(plan).getByLabelText("Start with the local agent channel") as HTMLTextAreaElement;
+    expect(restart.value).toContain("exec ../bin/trstctl-eval");
+    expect(restart.value).toContain("trstctl --check-config");
+    expect(apiMock.createEnrollmentToken).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /mint one-time token/i })).toBeNull();
+    fireEvent.change(screen.getByLabelText(/agent identity/i), { target: { value: "changed" } });
+    expect(screen.queryByLabelText("Start with the local agent channel")).toBeNull();
+  });
+
   it("explains and blocks a lifecycle whose verified-mTLS renewal listener is unavailable", async () => {
     apiMock.previewEnrollmentPlan.mockResolvedValueOnce({
       ready: false,
@@ -891,6 +936,7 @@ describe("agent fleet surface", () => {
 
     const plan = await screen.findByRole("region", { name: "Agent enrollment plan" });
     expect(plan).toHaveTextContent(/renewal is unavailable/i);
+    expect(within(plan).queryByRole("button", { name: "Set up a local agent channel" })).toBeNull();
     expect(plan).toHaveTextContent(/enable the verified-mtls renewal listener/i);
     expect(screen.queryByRole("button", { name: /mint one-time token/i })).not.toBeInTheDocument();
     expect(apiMock.createEnrollmentToken).not.toHaveBeenCalled();

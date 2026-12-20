@@ -2,8 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type
 import { AlertTriangle, CheckCircle2, ExternalLink, RefreshCw, XCircle } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Num } from "@/components/typography";
+import { useAuth } from "@/auth/AuthProvider";
+import { hasAnyPermission, hasPermission } from "@/lib/access";
 import { approvalActionText } from "@/lib/approvalActions";
-import { approvalRequestsQueryKey, approvalRows, type ApprovalQueueRow } from "@/lib/approvalQueue";
+import { approvalRequestsQueryKey, approvalRows, reviewPermissions, reviewScope, type ApprovalQueueRow } from "@/lib/approvalQueue";
 import { api, ApiError, type BulkheadStats, type ConnectorDelivery, type PendingApprovalRequest, type RenewalSLO, type RotationRun } from "@/lib/api";
 import { connectorReceiptStatus } from "@/lib/statusVocab";
 import { useApiQuery, useQueryClient } from "@/lib/query";
@@ -80,7 +82,28 @@ const typeOptions: Array<{ value: "" | OperationType; label: string }> = [
   { value: "approval", label: translateNow("source.approval.147fb813a2") },
 ];
 
+// These require evidence shown only on the dedicated review screen.
+function needsFullReview(row: ApprovalQueueRow) {
+  return (
+    row.resource_kind === "mcp_tool" ||
+    row.resource_kind === "pam_service_reconcile" ||
+    row.resource_kind === "cloud_machine" ||
+    Boolean(row.certificate_review)
+  );
+}
+
 export function Operations() {
+  const { user } = useAuth();
+  const scope = reviewScope(user);
+  return <ScopedOperations key={scope} scope={scope} />;
+}
+
+function ScopedOperations({ scope }: { scope: string }) {
+  const { user } = useAuth();
+  const canReview = hasAnyPermission(user, reviewPermissions);
+  const canSeeDeliveries = hasPermission(user, "connectors:read");
+  const canSeeMetrics = hasPermission(user, "access:read");
+
   const [searchParams, setSearchParams] = useSearchParams();
   const runId = searchParams.get("run");
   function openRun(id: string | null) {
@@ -93,13 +116,14 @@ export function Operations() {
   const queryClient = useQueryClient();
   const rotations = useApiQuery(["rotation-runs", { limit: 50 }], () => api.rotationRuns({ limit: 50 }), { live: { intervalMs: 10_000 } });
   const deliveries = useApiQuery(["connector-deliveries", { limit: 50 }], () => api.connectorDeliveries({ limit: 50 }), {
+    enabled: canSeeDeliveries,
     live: { intervalMs: 10_000 },
   });
-  const approvals = useApiQuery(approvalRequestsQueryKey, api.approvalRequests, { live: { intervalMs: 10_000 } });
-  const dashboard = useOperationsDashboard();
-  const jobPosture = useApiQuery(["agent-job-posture"], () => api.agentJobPosture(), { live: { intervalMs: 10_000 } });
-  const bulkheads = useApiQuery(["bulkhead-stats"], () => api.bulkheadStats(), { live: { intervalMs: 10_000 } });
-  const renewalSLO = useApiQuery(["renewal-slo"], () => api.renewalSLO(), { live: { intervalMs: 30_000 } });
+  const approvals = useApiQuery([...approvalRequestsQueryKey, scope], api.approvalRequests, { enabled: canReview, live: { intervalMs: 10_000 } });
+  const dashboard = useOperationsDashboard(canSeeMetrics);
+  const jobPosture = useApiQuery(["agent-job-posture"], () => api.agentJobPosture(), { enabled: canSeeMetrics, live: { intervalMs: 10_000 } });
+  const bulkheads = useApiQuery(["bulkhead-stats"], () => api.bulkheadStats(), { enabled: canSeeMetrics, live: { intervalMs: 10_000 } });
+  const renewalSLO = useApiQuery(["renewal-slo"], () => api.renewalSLO(), { enabled: canSeeMetrics, live: { intervalMs: 30_000 } });
   const [error, setError] = useState<Notice | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -108,17 +132,19 @@ export function Operations() {
   const [rejectTarget, setRejectTarget] = useState<RejectTarget>(null);
   const [detailTarget, setDetailTarget] = useState<OperationRow | null>(null);
   const firstFailedReviewRef = useRef<HTMLButtonElement>(null);
+  const pending = canReview && !approvals.errorValue ? approvals.data : null;
+  const receipts = canSeeDeliveries && !deliveries.errorValue ? deliveries.data : null;
   const rows = useMemo<OperationRow[]>(
     () => [
       ...(rotations.data?.items ?? []).map(rotationOperationRow),
-      ...(deliveries.data?.items ?? []).map(deliveryOperationRow),
-      ...approvalRows(approvals.data ?? []).map(approvalOperationRow),
+      ...(receipts?.items ?? []).map(deliveryOperationRow),
+      ...approvalRows(pending ?? []).map(approvalOperationRow),
     ],
-    [approvals.data, deliveries.data, rotations.data],
+    [pending, receipts, rotations.data],
   );
-  const loading = rotations.loading || deliveries.loading || approvals.loading;
-  const loadError = rotations.error ?? deliveries.error ?? approvals.error;
-  const operationsUnavailable = loadError !== null;
+  const loading = rotations.loading || (canSeeDeliveries && deliveries.loading) || (canReview && approvals.loading);
+  const loadError = rotations.error;
+  const operationsUnavailable = loadError !== null || (canSeeDeliveries && !!deliveries.errorValue) || (canReview && !!approvals.errorValue);
   const failedRows = useMemo(() => rows.filter((row) => isFailureStatus(row.statusKey)), [rows]);
   const attentionRows = useMemo(
     () => rows.filter((row) => isFailureStatus(row.statusKey) || isActiveStatus(row.statusKey) || row.statusKey === "awaiting_approval"),
@@ -134,15 +160,23 @@ export function Operations() {
     () => (jobPosture.data?.queues ?? []).reduce((total, queue) => total + (queue.enabled ? 0 : queue.pending), 0),
     [jobPosture.data],
   );
-  const checkingAttention = loading || jobPosture.loading || dashboard.loading;
-  const agentQueueUnavailable = !jobPosture.loading && (jobPosture.error !== null || jobPosture.data?.served !== true);
+  const checkingAttention = loading || (canSeeMetrics && (jobPosture.loading || dashboard.loading));
+  const agentQueueUnavailable = !canSeeMetrics || (!jobPosture.loading && (jobPosture.error !== null || jobPosture.data?.served !== true));
   // Non-operator tenants see claimable kinds but no deployment-wide counters.
   const noAgentCounts = !agentQueueUnavailable && !jobPosture.data?.queues?.length;
   const missingAgentCounts = noAgentCounts && (!jobPosture.data?.queues || jobPosture.data.claimable_kinds?.length !== 0);
-  const queue = tenantQueue(dashboard);
+  const queue = canSeeMetrics ? tenantQueue(dashboard) : null;
   const queueNeedsAttention = queue && (queue.state !== "ok" || queue.failed > 0 || queue.stranded > 0 || queue.pending > 0);
   const clear =
-    !operationsUnavailable && !attentionRows.length && !waitingJobs && !agentQueueUnavailable && !missingAgentCounts && queue && !queueNeedsAttention;
+    canReview &&
+    canSeeDeliveries &&
+    !operationsUnavailable &&
+    !attentionRows.length &&
+    !waitingJobs &&
+    !agentQueueUnavailable &&
+    !missingAgentCounts &&
+    queue &&
+    !queueNeedsAttention;
 
   const filteredRows = useMemo(
     () => rows.filter((row) => (!statusFilter || row.statusKey === statusFilter) && (!typeFilter || row.type === typeFilter)),
@@ -150,13 +184,13 @@ export function Operations() {
   );
 
   async function approve(row: Extract<OperationRow, { type: "approval" }>) {
-    if (!approvalActionText(row.approval)) return;
+    if (!pending?.includes(row.approval) || needsFullReview(row.approval) || !approvalActionText(row.approval)) return;
     setBusyKey(row.id);
     setNotice(null);
     setError(null);
     try {
       const result = await api.approveApprovalRequest(row.approval.id, row.approval.intent_digest);
-      queryClient.setQueryData<PendingApprovalRequest[]>(approvalRequestsQueryKey, (current) =>
+      queryClient.setQueryData<PendingApprovalRequest[]>([...approvalRequestsQueryKey, scope], (current) =>
         current
           ?.map((request) =>
             request.id === row.approval.id
@@ -183,12 +217,15 @@ export function Operations() {
   }
 
   async function reject(row: Extract<OperationRow, { type: "approval" }>, reason: string) {
+    if (!pending?.includes(row.approval) || needsFullReview(row.approval)) return;
     setBusyKey(row.id);
     setNotice(null);
     setError(null);
     try {
       await api.denyApprovalRequest(row.approval.id, row.approval.intent_digest, reason);
-      queryClient.setQueryData<PendingApprovalRequest[]>(approvalRequestsQueryKey, (current) => current?.filter((request) => request.id !== row.approval.id));
+      queryClient.setQueryData<PendingApprovalRequest[]>([...approvalRequestsQueryKey, scope], (current) =>
+        current?.filter((request) => request.id !== row.approval.id),
+      );
       setRejectTarget(null);
       setNotice({ kind: "success", message: `request rejected for ${row.approval.resource_name || row.approval.resource_id}` });
       void queryClient.invalidateQueries({ queryKey: approvalRequestsQueryKey });
@@ -240,7 +277,26 @@ export function Operations() {
               </>
             ) : (
               <div className="mt-1 grid gap-1 text-sm">
-                {!queue ? (
+                {!canReview ? (
+                  <p>{t("operations.attention.approvalRestricted")}</p>
+                ) : approvals.errorValue ? (
+                  <p>{t("operations.attention.approvalUnavailable")}</p>
+                ) : null}
+                {!canSeeDeliveries ? (
+                  <p>{t("operations.attention.deploymentRestricted")}</p>
+                ) : deliveries.errorValue ? (
+                  <p>{t("operations.attention.deploymentUnavailable")}</p>
+                ) : null}
+                {!canSeeMetrics ? (
+                  <div className="grid gap-1">
+                    <p>{t("operations.attention.metricsRestricted")}</p>
+                    <Can permission="notifications:read">
+                      <Link className="underline" to="/notifications">
+                        {t("operations.attention.checkNotifications")}
+                      </Link>
+                    </Can>
+                  </div>
+                ) : !queue ? (
                   <p className="font-medium">{t("operations.attention.queueUnavailable")}</p>
                 ) : queueNeedsAttention ? (
                   <div className="grid gap-1">
@@ -300,16 +356,15 @@ export function Operations() {
                       : t("operations.attention.disabledWaitingMany", { count: disabledWaitingJobs })}
                   </p>
                 ) : null}
-                {agentQueueUnavailable ? <p className="text-muted-foreground">{t("operations.attention.agentUnavailable")}</p> : null}
-                {operationsUnavailable ? <p className="font-medium">{t("operations.attention.historyUnavailable")}</p> : null}
+                {canSeeMetrics && agentQueueUnavailable ? <p className="text-muted-foreground">{t("operations.attention.agentUnavailable")}</p> : null}
+                {loadError ? <p className="font-medium">{t("operations.attention.historyUnavailable")}</p> : null}
               </div>
             )}
           </div>
         </div>
 
-        {loading ? (
-          <LoadingState>{translateNow("source.loading.operations.f0b144434b")}</LoadingState>
-        ) : attentionRows.length > 0 ? (
+        {loading ? <LoadingState>{translateNow("source.loading.operations.f0b144434b")}</LoadingState> : null}
+        {attentionRows.length > 0 ? (
           <OperationWorkList
             ariaLabel={t("operations.list.attention")}
             rows={attentionRows}
@@ -322,18 +377,20 @@ export function Operations() {
         ) : null}
       </section>
 
-      <RenewalReliability data={renewalSLO.data} loading={renewalSLO.loading} error={renewalSLO.error} />
+      {canSeeMetrics && <RenewalReliability data={renewalSLO.data} loading={renewalSLO.loading} error={renewalSLO.error} />}
 
-      <OperationsDashboardView result={dashboard} />
+      {canSeeMetrics && <OperationsDashboardView result={dashboard} />}
 
       <UncertainDeliveriesPanel />
 
       <OperationsLedgerPanel />
 
-      <TechnicalDisclosure title={t("operations.disclosure.pools")}>
-        <BulkheadEvidence stats={bulkheads.data} loading={bulkheads.loading} error={bulkheads.error} />
-        <AgentJobLedgerPanel posture={jobPosture.data ?? null} unavailable={jobPosture.error !== null} />
-      </TechnicalDisclosure>
+      {canSeeMetrics && (
+        <TechnicalDisclosure title={t("operations.disclosure.pools")}>
+          <BulkheadEvidence stats={bulkheads.data} loading={bulkheads.loading} error={bulkheads.error} />
+          <AgentJobLedgerPanel posture={jobPosture.data ?? null} unavailable={jobPosture.error !== null} />
+        </TechnicalDisclosure>
+      )}
 
       <TechnicalDisclosure title={t("operations.disclosure.all")}>
         <div className="grid gap-4">
@@ -346,11 +403,13 @@ export function Operations() {
                 onChange={(event) => setStatusFilter(event.target.value)}
                 className="h-10 rounded-control border border-border bg-background px-3 text-sm outline-hidden focus:border-focus focus:ring-2 focus:ring-focus/20"
               >
-                {statusOptions(t("operations.status.queued")).map((option) => (
-                  <option key={option.value || "all"} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
+                {statusOptions(t("operations.status.queued"))
+                  .filter((option) => canReview || option.value !== "awaiting_approval")
+                  .map((option) => (
+                    <option key={option.value || "all"} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
               </select>
             </label>
             <label className="grid gap-2 text-sm font-medium">
@@ -361,11 +420,13 @@ export function Operations() {
                 onChange={(event) => setTypeFilter(event.target.value as "" | OperationType)}
                 className="h-10 rounded-control border border-border bg-background px-3 text-sm outline-hidden focus:border-focus focus:ring-2 focus:ring-focus/20"
               >
-                {typeOptions.map((option) => (
-                  <option key={option.value || "all"} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
+                {typeOptions
+                  .filter((option) => (canReview || option.value !== "approval") && (canSeeDeliveries || option.value !== "deployment"))
+                  .map((option) => (
+                    <option key={option.value || "all"} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
               </select>
             </label>
             <div className="flex items-end text-sm text-muted-foreground">
@@ -377,11 +438,13 @@ export function Operations() {
               className="sm:col-span-2 lg:col-span-1"
               onClick={() => {
                 rotations.refetch();
-                deliveries.refetch();
-                approvals.refetch();
-                jobPosture.refetch();
-                bulkheads.refetch();
-                renewalSLO.refetch();
+                if (canSeeDeliveries) deliveries.refetch();
+                if (canReview) approvals.refetch();
+                if (canSeeMetrics) {
+                  jobPosture.refetch();
+                  bulkheads.refetch();
+                  renewalSLO.refetch();
+                }
               }}
               disabled={loading}
             >
@@ -389,7 +452,7 @@ export function Operations() {
               {translateNow("source.refresh.0e91610117")}
             </Button>
           </div>
-          {loading ? (
+          {loading && filteredRows.length === 0 ? (
             <LoadingState>{translateNow("source.loading.operations.f0b144434b")}</LoadingState>
           ) : filteredRows.length === 0 ? (
             <p className="rounded-control border border-dashed border-border p-4 text-sm text-muted-foreground">{t("operations.filters.noMatches")}</p>
@@ -410,7 +473,7 @@ export function Operations() {
         <RotationRunsSection onOpenRun={openRun} />
       </TechnicalDisclosure>
 
-      {rejectTarget && (
+      {rejectTarget && pending?.includes(rejectTarget.approval) && (
         <RejectDialog
           row={rejectTarget}
           busy={busyKey === rejectTarget.id}
@@ -498,7 +561,11 @@ function OperationWorkList({
                 ) : null}
                 <p className="mt-1 text-caption text-muted-foreground">{translateNow("operations.list.updated", { date: formatDateTime(row.updatedAt) })}</p>
               </div>
-              {row.type === "approval" ? (
+              {row.type === "approval" && needsFullReview(row.approval) ? (
+                <Link to={"/approvals?request=" + encodeURIComponent(row.approval.id)} className="text-brand-accent underline">
+                  {translateNow("approvals.design.review")}
+                </Link>
+              ) : row.type === "approval" ? (
                 <div className="flex flex-wrap gap-2">
                   <Button
                     type="button"

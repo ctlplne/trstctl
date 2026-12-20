@@ -1,3 +1,4 @@
+import { reviewPermissions } from "@/lib/approvalQueue";
 import type { MessageKey } from "@/i18n/messages";
 import type { CanonicalCapabilityID, CanonicalTool } from "@/lib/feature-contracts.gen";
 
@@ -445,7 +446,7 @@ const routePermissionAny: Record<string, string[]> = {
   "/": ["certs:read", "identities:read", "risk:read"],
   "/trust-operations": ["risk:read", "incidents:read", "owners:read", "notifications:read", "audit:read", "access:read"],
   "/agents": ["agents:read"],
-  "/approvals": ["certs:issue", "secrets:write", "keys:approve", "access:approve", "profiles:read"],
+  "/approvals": [...reviewPermissions, "profiles:read"],
   "/assistant": ["mcp:tools"],
   "/audit": ["audit:read"],
   "/ca-hierarchy": ["issuers:read"],

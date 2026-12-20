@@ -1305,6 +1305,7 @@ export interface Agent {
   role_source: "certificate" | "unreported";
   roles: ("host" | "network" | "observer" | "gateway" | "session-observer")[];
   status: string;
+  upgrade_ring?: string;
   version?: string;
   workload_api: AgentWorkloadAPIStatus;
 }
@@ -1479,6 +1480,7 @@ export interface AgentUpgradeCampaign {
   id?: string;
   observe_only?: boolean;
   reason?: string;
+  review_revision?: string;
   rings: Record<string, unknown>;
   soak_seconds?: number;
   status?: "pending" | "running" | "halted" | "paused" | "complete";

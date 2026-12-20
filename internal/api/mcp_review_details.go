@@ -50,6 +50,9 @@ func describeMCPReview(r *http.Request, op string, body []byte, intent *orchestr
 			intent.EvidenceRefs = append(intent.EvidenceRefs, "inventory:"+ref)
 			if len(req.InventoryIDs) == 1 {
 				intent.ResourceName += " · " + kind + " " + value
+				if kind == "certificate" {
+					intent.EvidenceRefs = append(intent.EvidenceRefs, "proposed-owner:"+owner)
+				}
 			}
 		}
 		if hidden > 0 {

@@ -4,7 +4,9 @@ package api
 
 import (
 	"context"
+	"encoding/hex"
 	"net/http"
+	"net/url"
 	"strings"
 
 	googleuuid "github.com/google/uuid"
@@ -33,8 +35,9 @@ type ringAssignBody struct {
 }
 
 type upgradeCampaignResponse struct {
-	ID            string `json:"id,omitempty"`
-	TargetVersion string `json:"target_version,omitempty"`
+	ReviewRevision string `json:"review_revision,omitempty"`
+	ID             string `json:"id,omitempty"`
+	TargetVersion  string `json:"target_version,omitempty"`
 	// Active distinguishes "no campaign has ever run" from "one is running".
 	Active bool   `json:"active"`
 	Status string `json:"status,omitempty"`
@@ -84,36 +87,60 @@ func (a *API) getUpgradeCampaign(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, problemUnauthorized())
 		return
 	}
-	out := upgradeCampaignResponse{Guidance: upgradeGuidance,
-		Rings: map[string]int{}, Versions: map[string]int{}}
-	if rings, err := a.store.AgentRingCounts(r.Context(), tenantID); err == nil {
-		out.Rings = rings
+	a.serveUpgradeReview(w, r.Context(), tenantID, a.store)
+}
+
+type upgradeReviewReader interface {
+	AgentRingCounts(context.Context, string) (map[string]int, error)
+	AgentVersionHistogram(context.Context, string) (map[string]int, error)
+	ActiveAgentUpgradeCampaign(context.Context, string) (store.AgentUpgradeCampaign, bool, error)
+	AgentSelfCheckSummaryByPrefix(context.Context, string, string) (store.AgentSelfCheckSummary, error)
+}
+
+func (a *API) serveUpgradeReview(w http.ResponseWriter, ctx context.Context, tenantID string, reader upgradeReviewReader) {
+	// Missing statistics are not an empty fleet. Do not issue a review
+	// revision over a partial read that could hide a failed ring.
+	rings, err := reader.AgentRingCounts(ctx, tenantID)
+	if err != nil {
+		a.writeError(w, errStatus(http.StatusServiceUnavailable, "Agent rollout ring counts are unavailable. Refresh before acting."))
+		return
 	}
-	if versions, err := a.store.AgentVersionHistogram(r.Context(), tenantID); err == nil {
-		out.Versions = versions
+	versions, err := reader.AgentVersionHistogram(ctx, tenantID)
+	if err != nil {
+		a.writeError(w, errStatus(http.StatusServiceUnavailable, "Agent rollout version counts are unavailable. Refresh before acting."))
+		return
 	}
-	c, active, err := a.store.ActiveAgentUpgradeCampaign(r.Context(), tenantID)
+	out := upgradeCampaignResponse{Guidance: upgradeGuidance, Rings: rings, Versions: versions}
+	c, active, err := reader.ActiveAgentUpgradeCampaign(ctx, tenantID)
 	if err != nil {
 		a.writeError(w, err)
 		return
 	}
 	if active {
 		out.Active = true
+		out.ReviewRevision = orchestrator.AgentUpgradeReview(c)
 		out.ID, out.TargetVersion, out.Status = c.ID, c.TargetVersion, c.Status
 		out.CurrentRing, out.HaltedAtRing, out.Reason = c.CurrentRing, c.HaltedAtRing, c.Reason
 		out.ObserveOnly = len(c.ArtifactsJSON) == 0
 		out.DispatchedRing, out.DispatchRound = c.DispatchedRing, c.DispatchRound
 		out.SoakSeconds = c.SoakSeconds
 		if prefix := selfCheckPrefixForCampaign(c); prefix != "" {
-			if summary, err := a.store.AgentSelfCheckSummaryByPrefix(r.Context(), tenantID, prefix); err == nil {
-				out.FunctionalChecks = &summary
+			summary, err := reader.AgentSelfCheckSummaryByPrefix(ctx, tenantID, prefix)
+			if err != nil {
+				a.writeError(w, errStatus(http.StatusServiceUnavailable, "Agent rollout functional checks are unavailable. Refresh before acting."))
+				return
 			}
+			out.FunctionalChecks = &summary
 		}
 	}
 	a.writeJSON(w, http.StatusOK, out)
 }
 
 func (a *API) openUpgradeCampaign(w http.ResponseWriter, r *http.Request) {
+	if err := a.checkUpgradeAccount(r); err != nil {
+		a.writeError(w, err)
+		return
+	}
 	idem := r.Header.Get("Idempotency-Key")
 	a.mutate(w, r, idem, func(ctx context.Context, tenantID string) (int, any, error) {
 		var body upgradeCampaignBody
@@ -147,39 +174,99 @@ func (a *API) openUpgradeCampaign(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// A browser can switch operator or tenant between review and submit. Check
+// both before the recorder can return an earlier operator's response.
+func (a *API) checkUpgradeAccount(r *http.Request) error {
+	if _, err := r.Cookie(a.browserSessionCookieName()); err == nil && len(r.Header.Values("X-Trstctl-Expected-Subject")) == 0 {
+		return errStatus(http.StatusConflict, "Reload the console and review the rollout with the original account.")
+	}
+	return a.checkReviewedAccount(r)
+}
+
+func (a *API) reviewedUpgradeRevision(r *http.Request) (string, error) {
+	values, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return "", errStatus(http.StatusBadRequest, "Invalid rollout revision query.")
+	}
+	revisions, supplied := values["expected_revision"]
+	if !supplied {
+		if _, err := r.Cookie(a.browserSessionCookieName()); err == nil {
+			return "", errStatus(http.StatusConflict, "Reload the campaign and review it before changing the rollout.")
+		}
+		return "", nil
+	}
+	if len(revisions) != 1 || len(revisions[0]) != 64 {
+		return "", errStatus(http.StatusBadRequest, "Supply one expected_revision from the active rollout.")
+	}
+	if _, err := hex.DecodeString(revisions[0]); err != nil {
+		return "", errStatus(http.StatusBadRequest, "Invalid expected_revision.")
+	}
+	return revisions[0], nil
+}
+
 // campaignControl handles pause and resume through one constructor, so the
 // state rules cannot be enforced on one verb and forgotten on the other.
 func (a *API) campaignControl(action string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if err := a.checkUpgradeAccount(r); err != nil {
+			a.writeError(w, err)
+			return
+		}
+		expected, err := a.reviewedUpgradeRevision(r)
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
 		idem := r.Header.Get("Idempotency-Key")
 		a.mutate(w, r, idem, func(ctx context.Context, tenantID string) (int, any, error) {
 			c, active, err := a.store.ActiveAgentUpgradeCampaign(ctx, tenantID)
 			if err != nil {
 				return 0, nil, err
 			}
+			if expected != "" && (!active || expected != orchestrator.AgentUpgradeReview(c)) {
+				return 0, nil, errStatusFrom(http.StatusConflict, orchestrator.ErrAgentUpgradeCampaignChanged)
+			}
 			if !active {
 				return 0, nil, errStatus(http.StatusNotFound, "no active upgrade campaign")
 			}
 			var d fleet.Decision
+			at := fleet.Ring(c.CurrentRing)
 			switch action {
 			case "pause":
-				d = fleet.Decision{NextState: fleet.StatePaused, NextRing: fleet.Ring(c.CurrentRing),
-					Reason: "Paused by " + principalSubject(ctx) + "."}
+				if !fleet.CanDispatch(c.Status) {
+					return 0, nil, errStatus(http.StatusConflict, "Only a pending or running rollout can be paused.")
+				}
+				// Preserve an empty ring when nothing has run. A pause is not
+				// evidence that the canary started.
+				d = fleet.Decision{NextState: fleet.StatePaused, NextRing: at, Reason: "Paused by " + principalSubject(ctx) + "."}
 			case "resume":
-				at := fleet.Ring(c.HaltedAtRing)
-				if at == "" {
-					at = fleet.Ring(c.CurrentRing)
+				// A paused rollout may have advanced since an older halt. Use its
+				// current ring. Old pre-dispatch pauses have no recorded ring yet.
+				if c.Status == fleet.StateHalted && c.HaltedAtRing != "" {
+					at = fleet.Ring(c.HaltedAtRing)
+				}
+				if c.Status == fleet.StatePaused && at == "" && c.DispatchRound == 0 && c.DispatchedRing == "" {
+					// No recorded ring to resume. Only a fresh, explicit review
+					// can authorize starting the first ring in this case.
+					if expected == "" {
+						return 0, nil, errStatus(http.StatusConflict, "No rollout ring has started. Review the paused campaign and supply expected_revision to start the canary.")
+					}
+					at = fleet.RingCanary
 				}
 				d, err = fleet.Resume(c.Status, at)
 				if err != nil {
 					return 0, nil, errStatusFrom(http.StatusConflict, err)
 				}
 			}
-			if err := a.orch.AdvanceAgentUpgradeCampaign(ctx, tenantID, c.ID, d, ""); err != nil {
+			if err := a.orch.AdvanceAgentUpgradeCampaign(ctx, tenantID, c, d, ""); err != nil {
+				if errors.Is(err, orchestrator.ErrAgentUpgradeCampaignChanged) {
+					return 0, nil, errStatusFrom(http.StatusConflict, err)
+				}
 				return 0, nil, err
 			}
 			return http.StatusOK, upgradeCampaignResponse{
 				ID: c.ID, TargetVersion: c.TargetVersion, Active: true, Status: d.NextState,
+				ObserveOnly: len(c.ArtifactsJSON) == 0, SoakSeconds: c.SoakSeconds, DispatchRound: c.DispatchRound,
 				CurrentRing: string(d.NextRing), HaltedAtRing: c.HaltedAtRing, Reason: d.Reason,
 				Rings: map[string]int{}, Versions: map[string]int{}, Guidance: upgradeGuidance,
 			}, nil
@@ -188,6 +275,10 @@ func (a *API) campaignControl(action string) http.HandlerFunc {
 }
 
 func (a *API) assignAgentRing(w http.ResponseWriter, r *http.Request) {
+	if err := a.checkUpgradeAccount(r); err != nil {
+		a.writeError(w, err)
+		return
+	}
 	idem := r.Header.Get("Idempotency-Key")
 	a.mutate(w, r, idem, func(ctx context.Context, tenantID string) (int, any, error) {
 		var body ringAssignBody
@@ -197,7 +288,8 @@ func (a *API) assignAgentRing(w http.ResponseWriter, r *http.Request) {
 		if _, err := googleuuid.Parse(body.AgentID); err != nil {
 			return 0, nil, errStatus(http.StatusBadRequest, "agent_id must be a UUID")
 		}
-		if err := a.orch.AssignAgentUpgradeRing(ctx, tenantID, body.AgentID, strings.TrimSpace(body.Ring)); err != nil {
+		body.Ring = strings.TrimSpace(body.Ring)
+		if err := a.orch.AssignAgentUpgradeRing(ctx, tenantID, body.AgentID, body.Ring); err != nil {
 			if errors.Is(err, orchestrator.ErrAgentUpgradeRingUnknownAgent) {
 				return 0, nil, errStatus(http.StatusNotFound, "agent not found")
 			}
@@ -234,6 +326,10 @@ const ringAutoAssignRule = "unassigned agents only; agents heartbeating within t
 
 // autoAssignAgentRings places every unassigned agent deterministically (A69).
 func (a *API) autoAssignAgentRings(w http.ResponseWriter, r *http.Request) {
+	if err := a.checkUpgradeAccount(r); err != nil {
+		a.writeError(w, err)
+		return
+	}
 	idem := r.Header.Get("Idempotency-Key")
 	a.mutate(w, r, idem, func(ctx context.Context, tenantID string) (int, any, error) {
 		var body ringAutoAssignBody

@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useId, useMemo, useState } from "react";
+import { useCertificateHealth } from "@/lib/useCertificateHealth";
 import { useLifecycleAccess } from "@/lib/useLifecycleAccess";
 import { Link as RouterLink, useSearchParams, type LinkProps } from "react-router-dom";
 import { permissionAnyForPath } from "@/lib/navigation";
@@ -625,11 +626,7 @@ function CertificateWorkspace() {
   const [renewalSelection, setRenewalSelection] = useState<string[]>([]);
   const [reviewedDetail, setReviewedDetail] = useState<Certificate | null>(null);
   const renewingIds = useMemo(() => new Set(renewalSelection), [renewalSelection]);
-  const healthQuery = useApiQuery<CertificateHealthDashboard | null>(
-    ["certificate-health", user?.tenant_id ?? null, user?.subject ?? null, (user?.permissions ?? []).join("|")],
-    async ({ signal }) => (await api.certificateHealth(signal)) ?? null,
-    { live: { intervalMs: 30_000 }, enabled: typeof api.certificateHealth === "function" },
-  );
+  const healthQuery = useCertificateHealth(user);
   const health = healthQuery.data;
   const asOf = health?.generated_at;
   const certificates = useMemo(() => inventory.certificates.map((row) => certificateAtSnapshot(row, asOf)), [inventory.certificates, asOf]);
@@ -1695,11 +1692,11 @@ function CertificateWorkspace() {
               </div>
               <div>
                 <dt className="font-medium text-muted-foreground">{translateNow("source.serial.8ea0949377")}</dt>
-                <dd className="mt-0.5">{detail.serial ? <CredentialChip value={detail.serial} label="serial number" /> : "-"}</dd>
+                <dd className="mt-0.5">{detail.serial ? <CredentialChip value={detail.serial} label="serial number" fullValue /> : "-"}</dd>
               </div>
               <div>
                 <dt className="font-medium text-muted-foreground">{translateNow("source.fingerprint.ba7af0b704")}</dt>
-                <dd className="mt-0.5">{detail.fingerprint ? <CredentialChip value={detail.fingerprint} label="fingerprint" head={12} tail={8} /> : "-"}</dd>
+                <dd className="mt-0.5">{detail.fingerprint ? <CredentialChip value={detail.fingerprint} label="fingerprint" fullValue /> : "-"}</dd>
               </div>
               <div>
                 <dt className="font-medium text-muted-foreground">{translateNow("source.validity.9c3050e867")}</dt>

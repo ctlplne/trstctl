@@ -53,6 +53,7 @@ type SwitchingWave struct {
 	RolledBackAt        *time.Time
 	RolledBackBy        string
 	RollbackReason      string
+	Withdrawn           *int
 }
 
 // SwitchingWaveAuthority names the configured signer chosen at cutover.
@@ -123,15 +124,15 @@ func (s *Store) ApplySwitchingWaveCompletedTx(ctx context.Context, tx pgx.Tx, te
 
 // ApplySwitchingWaveRolledBackTx marks a wave rolled back and its rows no
 // longer live.
-func (s *Store) ApplySwitchingWaveRolledBackTx(ctx context.Context, tx pgx.Tx, tenantID, waveID, by, reason string, at time.Time,
+func (s *Store) ApplySwitchingWaveRolledBackTx(ctx context.Context, tx pgx.Tx, tenantID, waveID, by, reason string, withdrawn *int, at time.Time,
 	sequence uint64) error {
 	seq, err := switchingSequence(sequence)
 	if err != nil {
 		return err
 	}
 	tag, err := tx.Exec(ctx, `UPDATE switching_waves SET status = 'rolled_back', rolled_back_at = $3, rolled_back_by = $4,
-		rollback_reason = $5, event_sequence = $6 WHERE tenant_id = $1 AND id = $2 AND status = 'cut_over'`,
-		tenantID, waveID, at.UTC(), by, reason, seq)
+		rollback_reason = $5, event_sequence = $6, rollback_withdrawn = $7 WHERE tenant_id = $1 AND id = $2 AND status = 'cut_over'`,
+		tenantID, waveID, at.UTC(), by, reason, seq, withdrawn)
 	if err != nil || tag.RowsAffected() == 0 {
 		return err
 	}
@@ -168,12 +169,12 @@ func (s *Store) IdentitiesWithIssuanceOrRenewalInFlight(ctx context.Context, ten
 }
 
 const switchingWaveColumns = `id::text, import_id::text, name, status, issuer_id, preview_digest, rows_total,
-	created_by, created_at, rolled_back_at, rolled_back_by, rollback_reason, authority_source, authority_id, reviewed_assignments, handoff_completed_at`
+	created_by, created_at, rolled_back_at, rolled_back_by, rollback_reason, authority_source, authority_id, reviewed_assignments, handoff_completed_at, rollback_withdrawn`
 
 func scanSwitchingWave(row pgx.Row) (SwitchingWave, error) {
 	var w SwitchingWave
 	err := row.Scan(&w.ID, &w.ImportID, &w.Name, &w.Status, &w.IssuerID, &w.PreviewDigest, &w.RowsTotal, &w.CreatedBy,
-		&w.CreatedAt, &w.RolledBackAt, &w.RolledBackBy, &w.RollbackReason, &w.Authority.Source, &w.Authority.ID, &w.ReviewedAssignments, &w.CompletedAt)
+		&w.CreatedAt, &w.RolledBackAt, &w.RolledBackBy, &w.RollbackReason, &w.Authority.Source, &w.Authority.ID, &w.ReviewedAssignments, &w.CompletedAt, &w.Withdrawn)
 	return w, err
 }
 

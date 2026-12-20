@@ -338,7 +338,10 @@ it("keeps the reviewed owner, issuer, target and approval on the same command af
   fireEvent.click(screen.getByRole("button", { name: "Return renewal to the previous system" }));
   fireEvent.change(screen.getByLabelText("Reason for returning renewal"), { target: { value: "Return to existing issuer" } });
   fireEvent.click(screen.getByRole("button", { name: "Confirm return of renewal" }));
-  expect(await screen.findByText("Renewal returned to the previous system")).toBeVisible();
+  expect(await screen.findByText("trstctl renewal paused for this handoff")).toBeVisible();
+  expect(screen.getByText("Deployment withdrawal count unavailable for this rollback.")).toBeVisible();
+  expect(screen.getByText("Resume renewal in the previous system. Connect to each destination and verify its certificate independently.")).toBeVisible();
+  expect(screen.queryByText("Renewal returned to the previous system")).not.toBeInTheDocument();
   expect(mocks.rollbackSwitchingWave).toHaveBeenCalledWith(
     "wave-id",
     { reason: "Return to existing issuer" },
@@ -460,4 +463,32 @@ it("shows the expired certificate and its source without suggesting renewal tran
   expect(screen.getByText("former-policy")).toBeVisible();
   expect(screen.queryByText(/To take over renewal/)).not.toBeInTheDocument();
   expect(screen.getByText(/Expired certificates are for inventory only/)).toBeVisible();
+});
+
+it.each([
+  { withdrawn: 2, expected: "Queued deployments withdrawn or recalled · 2" },
+  { withdrawn: 0, expected: "Queued deployments withdrawn or recalled · 0" },
+  { withdrawn: undefined, expected: "Deployment withdrawal count unavailable for this rollback." },
+  { withdrawn: null, expected: "Deployment withdrawal count unavailable for this rollback." },
+  { withdrawn: -1, expected: "Deployment withdrawal count unavailable for this rollback." },
+  { withdrawn: 1.5, expected: "Deployment withdrawal count unavailable for this rollback." },
+  { withdrawn: "0", expected: "Deployment withdrawal count unavailable for this rollback." },
+])("separates queued deployment count $withdrawn from endpoint recovery in historical receipts", async ({ withdrawn, expected }) => {
+  setupHandoff();
+  const rolled = { ...wave, status: "rolled_back", withdrawn, rollback_reason: "Revert previous routing" };
+  mocks.listSwitchingWaves.mockResolvedValue({ items: [rolled] });
+  render(view({ ...operator, permissions: ["certs:read"] }, "/certificates?import=" + id));
+  expect(await screen.findByText("trstctl renewal paused for this handoff")).toBeVisible();
+  expect(screen.getByText(expected)).toBeVisible();
+  expect(screen.getByText("Resume renewal in the previous system. Connect to each destination and verify its certificate independently.")).toBeVisible();
+  expect(screen.getByText(rolled.rollback_reason)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Return renewal to the previous system" })).toBeNull();
+  expect(mocks.rollbackSwitchingWave).not.toHaveBeenCalled();
+});
+it("never renders historic rollback facts for a handoff still assigned to trstctl", async () => {
+  setupHandoff();
+  mocks.listSwitchingWaves.mockResolvedValue({ items: [{ ...wave, withdrawn: 0 }] });
+  render(handoffView());
+  expect(await screen.findByText("Renewal assigned")).toBeVisible();
+  expect(screen.queryByText(/withdrawn or recalled|withdrawal count unavailable|Resume renewal in the previous system/)).toBeNull();
 });

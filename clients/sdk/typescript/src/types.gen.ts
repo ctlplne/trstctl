@@ -14910,6 +14910,8 @@ export interface components {
             role_source: "certificate" | "unreported";
             roles: ("host" | "network" | "observer" | "gateway" | "session-observer")[];
             status: string;
+            /** @description Assigned rollout ring. Empty means unassigned. An omitted field on an older server means unknown. */
+            upgrade_ring?: string;
             version?: string;
             workload_api: components["schemas"]["AgentWorkloadAPIStatus"];
         };
@@ -15094,6 +15096,8 @@ export interface components {
             id?: string;
             observe_only?: boolean;
             reason?: string;
+            /** @description Active campaign GET only. Return this value in expected_revision when pausing or resuming. */
+            review_revision?: string;
             rings: Record<string, never>;
             soak_seconds?: number;
             /** @enum {string} */
@@ -39577,6 +39581,10 @@ export interface operations {
             header: {
                 /** @description Caller-supplied idempotency key; replays return the original mutation result. */
                 "Idempotency-Key": string;
+                /** @description Tenant that reviewed the rollout change. Required with a browser session. */
+                "X-Tenant-ID"?: string;
+                /** @description Percent-encoded subject that reviewed the rollout change. Required with a browser session. A changed operator returns 409 before mutation or replay. */
+                "X-Trstctl-Expected-Subject"?: string;
             };
             path?: never;
             cookie?: never;
@@ -39618,10 +39626,17 @@ export interface operations {
     };
     pauseAgentUpgradeCampaign: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Exact review_revision from the active campaign GET. Required with a browser session. A changed campaign returns 409 before applying the decision. */
+                expected_revision?: string;
+            };
             header: {
                 /** @description Caller-supplied idempotency key; replays return the original mutation result. */
                 "Idempotency-Key": string;
+                /** @description Tenant that reviewed the rollout change. Required with a browser session. */
+                "X-Tenant-ID"?: string;
+                /** @description Percent-encoded subject that reviewed the rollout change. Required with a browser session. A changed operator returns 409 before mutation or replay. */
+                "X-Trstctl-Expected-Subject"?: string;
             };
             path?: never;
             cookie?: never;
@@ -39659,10 +39674,17 @@ export interface operations {
     };
     resumeAgentUpgradeCampaign: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Exact review_revision from the active campaign GET. Required with a browser session or when resuming a campaign paused before its first ring. A changed campaign returns 409 before applying the decision. */
+                expected_revision?: string;
+            };
             header: {
                 /** @description Caller-supplied idempotency key; replays return the original mutation result. */
                 "Idempotency-Key": string;
+                /** @description Tenant that reviewed the rollout change. Required with a browser session. */
+                "X-Tenant-ID"?: string;
+                /** @description Percent-encoded subject that reviewed the rollout change. Required with a browser session. A changed operator returns 409 before mutation or replay. */
+                "X-Trstctl-Expected-Subject"?: string;
             };
             path?: never;
             cookie?: never;
@@ -39704,6 +39726,10 @@ export interface operations {
             header: {
                 /** @description Caller-supplied idempotency key; replays return the original mutation result. */
                 "Idempotency-Key": string;
+                /** @description Tenant that reviewed the rollout change. Required with a browser session. */
+                "X-Tenant-ID"?: string;
+                /** @description Percent-encoded subject that reviewed the rollout change. Required with a browser session. A changed operator returns 409 before mutation or replay. */
+                "X-Trstctl-Expected-Subject"?: string;
             };
             path?: never;
             cookie?: never;
@@ -39747,6 +39773,10 @@ export interface operations {
             header: {
                 /** @description Caller-supplied idempotency key; replays return the original mutation result. */
                 "Idempotency-Key": string;
+                /** @description Tenant that reviewed the rollout change. Required with a browser session. */
+                "X-Tenant-ID"?: string;
+                /** @description Percent-encoded subject that reviewed the rollout change. Required with a browser session. A changed operator returns 409 before mutation or replay. */
+                "X-Trstctl-Expected-Subject"?: string;
             };
             path?: never;
             cookie?: never;

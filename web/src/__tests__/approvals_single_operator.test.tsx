@@ -28,6 +28,7 @@ const { apiMock } = vi.hoisted(() => ({
     denyIssuanceRequest: vi.fn(),
     approveEphemeralCredential: vi.fn(),
     owner: vi.fn(),
+    getCertificate: vi.fn(),
     singleOperator: vi.fn(),
     approveIdentityAction: vi.fn(),
     auditEvents: vi.fn(),
@@ -153,6 +154,154 @@ describe("single-operator approval in the approvals inbox", () => {
     const dialog = await review(firstOwner);
     return { dialog, user, review };
   }
+
+  const certificateId = "23866776-bcaf-4174-afb0-ea076fb21a7a";
+  function assignment(id = firstOwner, patch: Partial<PendingApprovalRequest> = {}) {
+    const digest = createHash("sha256").update("t1\0assignOwnership\0/api/v1/ownership/assignments").digest("hex");
+    const request = "request:" + "c".repeat(64);
+    return approvalRequest({
+      id: "assign-" + id,
+      resource_name: "Assign 1 inventory record · proposed owner " + id + " · certificate " + certificateId,
+      resource_kind: "mcp_tool",
+      action: "execute",
+      resource_id: "mcp:" + digest,
+      intent_digest: "sha256:" + digest,
+      from_state: "target:" + digest,
+      to_state: request,
+      requester: "automation",
+      required_approvals: 1,
+      approval_count: 0,
+      expires_at: new Date(Date.now() + 600000).toISOString(),
+      evidence_refs: ["operation:assignOwnership", "target:" + digest, request, "proposed-owner:" + id, "inventory:certificate:" + certificateId],
+      ...patch,
+    });
+  }
+  const currentRecord = { id: firstOwner, tenant_id: "t1", name: "Warehouse responder" };
+  const currentCert = { id: certificateId, tenant_id: "t1", subject: "CN=warehouse.example.test", certificate_pem: "never-render-this" };
+  it("shows current scoped labels beside exact assignment IDs without changing approval bytes", async () => {
+    apiMock.owner.mockResolvedValue(currentRecord);
+    apiMock.getCertificate.mockResolvedValue(currentCert);
+    const row = assignment();
+    const { dialog, user } = await openOwnerReview([row]);
+    expect(await within(dialog).findByText(currentRecord.name)).toBeVisible();
+    expect(await within(dialog).findByText(currentCert.subject)).toBeVisible();
+    expect(dialog).toHaveTextContent(firstOwner);
+    expect(dialog).toHaveTextContent(certificateId);
+    expect(dialog).not.toHaveTextContent(currentCert.certificate_pem);
+    expect(dialog).toHaveTextContent(/live labels may have changed/i);
+    expect(apiMock.getCertificate).toHaveBeenCalledExactlyOnceWith(certificateId, { signal: expect.any(AbortSignal), review: true });
+    expect(apiMock.owner).toHaveBeenCalledExactlyOnceWith(firstOwner, expect.any(AbortSignal));
+    await user.click(within(dialog).getByRole("button", { name: "Approve request" }));
+    await waitFor(() => expect(apiMock.approveApprovalRequest).toHaveBeenCalledExactlyOnceWith(row.id, row.intent_digest));
+  });
+  it.each([["owners:read"], ["certs:read"], ["neither"]])("checks each grant before any lookup for %s", async (grant) => {
+    apiMock.me.mockResolvedValue({ permissions: ["certs:issue", grant], subject: "dev-1", tenant_id: "t1" });
+    apiMock.owner.mockResolvedValue(currentRecord);
+    apiMock.getCertificate.mockResolvedValue(currentCert);
+    const { dialog } = await openOwnerReview([assignment()]);
+    if (grant === "owners:read") await within(dialog).findByText(currentRecord.name);
+    if (grant === "certs:read") await within(dialog).findByText(currentCert.subject);
+    if (grant === "neither") expect(within(dialog).queryByText(/live labels/i)).toBeNull();
+    expect(apiMock.owner).toHaveBeenCalledTimes(grant === "owners:read" ? 1 : 0);
+    expect(apiMock.getCertificate).toHaveBeenCalledTimes(grant === "certs:read" ? 1 : 0);
+    expect(dialog).toHaveTextContent(firstOwner);
+    expect(dialog).toHaveTextContent(certificateId);
+  });
+  it.each(["tenant", "id", "error", "blank"])("withholds unverifiable live labels and lookup errors on %s", async (problem) => {
+    if (problem === "error") {
+      apiMock.getCertificate.mockRejectedValue(new Error("hidden diagnostic"));
+      apiMock.owner.mockRejectedValue(new Error("hidden diagnostic"));
+    } else {
+      const updates = problem === "tenant" ? { tenant_id: "foreign" } : problem === "id" ? { id: secondOwner } : { subject: " ", name: " " };
+      apiMock.getCertificate.mockResolvedValue({ ...currentCert, ...updates });
+      apiMock.owner.mockResolvedValue({ ...currentRecord, ...updates });
+    }
+    const { dialog } = await openOwnerReview([assignment()]);
+    expect(await within(dialog).findByText(/current certificate subject is unavailable/i)).toBeVisible();
+    expect(await within(dialog).findByText(/current proposed owner name is unavailable/i)).toBeVisible();
+    expect(dialog).not.toHaveTextContent(currentRecord.name);
+    expect(dialog).not.toHaveTextContent(currentCert.subject);
+    expect(dialog).not.toHaveTextContent("hidden diagnostic");
+    expect(dialog).toHaveTextContent(certificateId);
+    expect(dialog).toHaveTextContent(firstOwner);
+  });
+  it.each([
+    "previous format",
+    "wrong operation",
+    "wrong request",
+    "wrong certificate",
+    "wrong owner",
+    "cross tenant",
+    "foreign target digest",
+    "duplicate",
+    "expired",
+    "unknown deadline",
+  ])("refuses assignment reads with %s", async (issue) => {
+    const row = assignment();
+    switch (issue) {
+      case "previous format":
+        row.evidence_refs = row.evidence_refs.filter((x) => !x.startsWith("proposed-owner:"));
+        break;
+      case "wrong operation":
+        row.evidence_refs[0] = "operation:issueCertificate";
+        break;
+      case "wrong request":
+        row.to_state = "request:" + "e".repeat(64);
+        break;
+      case "wrong certificate":
+        row.evidence_refs[4] = "inventory:certificate:" + secondOwner;
+        break;
+      case "wrong owner":
+        row.evidence_refs[3] = "proposed-owner:" + secondOwner;
+        break;
+      case "foreign target digest": {
+        const foreign = createHash("sha256").update("t2\0assignOwnership\0/api/v1/ownership/assignments").digest("hex");
+        row.resource_id = "mcp:" + foreign;
+        row.from_state = "target:" + foreign;
+        row.evidence_refs[1] = row.from_state;
+        break;
+      }
+      case "cross tenant":
+        row.resource_id = "mcp:" + "e".repeat(64);
+        break;
+      case "duplicate":
+        row.evidence_refs.push(row.evidence_refs[4]);
+        break;
+      case "expired":
+        row.expires_at = new Date(Date.now() - 1000).toISOString();
+        break;
+      case "unknown deadline":
+        row.expires_at = "";
+        break;
+    }
+    const { dialog } = await openOwnerReview([row]);
+    expect(dialog).toHaveTextContent(firstOwner);
+    await act(async () => {
+      await webcrypto.subtle.digest("SHA-256", new Uint8Array(0));
+    });
+    expect(apiMock.owner).not.toHaveBeenCalled();
+    expect(apiMock.getCertificate).not.toHaveBeenCalled();
+  });
+  it("cancels both lookups when closing or changing the reviewed assignment", async () => {
+    let finish: (value: unknown) => void = () => undefined;
+    const pending = new Promise((resolve) => {
+      finish = resolve;
+    });
+    apiMock.owner.mockResolvedValueOnce(pending).mockResolvedValueOnce({ ...currentRecord, id: secondOwner, name: "Second reviewer" });
+    apiMock.getCertificate.mockResolvedValueOnce(pending).mockResolvedValueOnce(currentCert);
+    const { dialog, user, review } = await openOwnerReview([assignment(), assignment(secondOwner)]);
+    await waitFor(() => expect(apiMock.getCertificate).toHaveBeenCalledTimes(1));
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(apiMock.owner.mock.calls[0][1].aborted).toBe(true);
+    expect(apiMock.getCertificate.mock.calls[0][1].signal.aborted).toBe(true);
+    const next = await review(secondOwner);
+    await within(next).findByText("Second reviewer");
+    await act(async () => {
+      finish(currentRecord);
+      await pending;
+    });
+    expect(next).not.toHaveTextContent(currentRecord.name);
+  });
 
   it("checks the exact current tenant owner without changing the MCP proposal or its independent approval", async () => {
     apiMock.owner.mockResolvedValue({ tenant_id: "t1", id: firstOwner, name: "Payments team" });

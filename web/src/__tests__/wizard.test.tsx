@@ -473,12 +473,18 @@ describe("first-run wizard", () => {
     // Step 5 — install an agent: a one-time token is minted and shown in the
     // install command, then the wizard detects the agent's registration.
     expect(await screen.findByText(/mint a one-time enrollment token to reveal the exact server-verified install command/i)).toBeInTheDocument();
+    const guide = screen.getByRole("button", { name: "Set up a local agent channel" });
+    await user.click(guide);
+    expect((screen.getByLabelText("Check the local agent settings") as HTMLTextAreaElement).value).toContain("127.0.0.1:19444");
+    expect(apiMock.createEnrollmentToken).not.toHaveBeenCalled();
+    await user.click(guide);
     expect(screen.queryByText(/did not publish its agent endpoint/i)).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Runnable Linux agent command")).not.toBeInTheDocument();
     await user.type(await screen.findByLabelText(/agent identity/i), "edge-01");
     await user.click(screen.getByRole("button", { name: /mint enrollment token/i }));
     await waitFor(() => expect(apiMock.createEnrollmentToken).toHaveBeenCalledWith({ allowed_identity: "edge-01", require_unused_identity: true }));
     expect(await screen.findByText(/BOOT-TOKEN-XYZ/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Set up a local agent channel" })).toBeNull();
     const command = screen.getByLabelText("Runnable Linux agent command").textContent ?? "";
     expect(command).toContain("--enroll-url http://localhost");
     expect(command).toContain("--allow-insecure-loopback-enrollment");

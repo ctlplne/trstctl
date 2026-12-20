@@ -18,6 +18,12 @@ const { apiMock } = vi.hoisted(() => ({
   },
 }));
 
+// This direct mount performs a certificate review and reads deployment and job details.
+vi.mock("@/auth/AuthProvider", async (orig) => ({
+  ...(await orig<typeof import("@/auth/AuthProvider")>()),
+  useAuth: () => ({ user: { tenant_id: "trial", subject: "reviewer", permissions: ["certs:issue", "lifecycle:read", "connectors:read", "access:read"] } }),
+}));
+
 vi.mock("@/lib/api", async (orig) => {
   const actual = await orig<typeof import("@/lib/api")>();
   return { ...actual, api: { ...actual.api, ...apiMock } };

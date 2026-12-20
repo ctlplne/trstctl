@@ -311,8 +311,52 @@ Exact work remains in three closed disclosures:
   compiled census (including build-dependent sources) and remain metadata-only;
   the console does not receive private-key bytes.
 
+#### Change an agent rollout safely
+
+Choose **Agents → Versions, queues, and diagnostics → Staged agent upgrades**.
+An agent reader can see rollout status and group counts. The job ledger
+requires `access:read` separately. A missing count is unresolved evidence.
+
+1. **Assign a ring** to place an agent in canary, early or broad. Check its
+   exact name and ID. An unassigned agent does not join a rollout. If three
+   or more agents are unassigned, **Assign unassigned agents** can divide the
+   eligible set when the server receives the request. It prefers recent
+   heartbeats, then the longest enrollment. It leaves existing assignments
+   in place. The console checks the returned counts and each named canary.
+   If assignments changed during review, reload before trying again.
+2. **Start a rollout** only after every group has an agent. Observation mode
+   follows an external upgrade. To deliver signed builds, configure the
+   [publisher key and agent job channel](configuration.md), then enter a build
+   per platform with its URL, SHA-256 digest and publisher signature. Use an
+   address without a password or temporary query token. Check the target
+   version and how many seconds each group must stay healthy before continuing.
+3. **Review pause** stops new dispatches. Previously queued work may still
+   run. If the system halts, examine the reason, failing group and functional
+   checks. Repair any missing membership or failed build before **Review resume**.
+   A pause before the first dispatch restarts at canary. A later pause
+   restarts at its current group even if an earlier group had failed.
+4. Use **Refresh diagnostics** after a change or an interrupted request.
+   Verify the campaign ID, state, ring, version spread and check results.
+   Saving a rollout proves only that the controller recorded the change.
+   Check agent receipts and running versions before declaring success.
+
+All rollout controls require `agents:read` in the console. Pausing also
+requires `agents:write`. Assigning groups, starting and resuming require
+`agents:relay.grant`. The browser sends `X-Tenant-ID` and the percent-encoded
+`X-Trstctl-Expected-Subject` of the reviewing operator. It passes the exact
+`review_revision` from the active campaign GET as `expected_revision` on pause
+and resume. A changed review returns HTTP 409. A failed count or functional
+check lookup returns HTTP 503. Load a new review before a new command.
+Before the first group starts, a pause records no running group. To resume
+from that state, every client must send the current `expected_revision`.
+This starts the canary group. For a later stop at a recorded group,
+authenticated clients without a browser session can opt into the same guard.
+Reuse the original `Idempotency-Key` only for an identical command.
+
 Backed by `/api/v1/agents`, `/api/v1/agents/enrollment-tokens`,
-`/api/v1/agents/upgrade-campaign`, `/api/v1/operations/jobs`,
+`/api/v1/agents/upgrade-campaign`, its `/pause` and `/resume` actions,
+`/api/v1/agents/upgrade-ring`, `/api/v1/agents/upgrade-rings/auto-assign`,
+`/api/v1/operations/jobs`,
 `/api/v1/agents/{id}/offboard`, `/api/v1/agents/{id}/cert-revocations`, and
 `/api/v1/agents/{id}/roles`.
 

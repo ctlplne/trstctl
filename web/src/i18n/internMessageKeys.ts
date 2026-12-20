@@ -2,7 +2,7 @@
 // catalog order. Share those strings across lazy chunks, keeping the same
 // string API for dynamic keys, interpolation and pseudo-locales.
 import ts from "typescript";
-import { orderedMessageKeys } from "./catalog.en-US.runtime.gen";
+import { orderedMessageKeys } from "./catalog.en-US.runtime.gen.ts";
 
 const positions = new Map(orderedMessageKeys.map((key, index) => [key, index]));
 const binding = "__trstctlCatalogKeys";

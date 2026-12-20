@@ -72,7 +72,7 @@ func TestObserveSwitchingRowClassifiesWaveRows(t *testing.T) {
 // withdraws the queued renewal work and returns the rows to watch-only; a
 // later wave finds the same identity and resumes it.
 func TestServedSwitchingWaveA265(t *testing.T) {
-	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) { d.LifecycleRenewBefore = time.Hour })
+	h := newOperatingServedHarness(t, config.Protocols{}, withAIEnabled(), func(d *Deps) { d.LifecycleRenewBefore = time.Hour })
 	ctx := t.Context()
 	admin := seedScopedTokenSubject(t, h.store, h.tenant, "a265-wave-admin", "*")
 	call := func(method, path, key string, body any, want int) []byte {
@@ -185,6 +185,34 @@ func TestServedSwitchingWaveA265(t *testing.T) {
 		plan.StopRenewing[0] != fp("1") || plan.StopRenewing[1] != fp("2") {
 		t.Fatalf("wave plan = %+v", plan)
 	}
+	// The operator sees the same plan through the read-only MCP surface.
+	// Never forward private draft details or the source fingerprints.
+	readTransfer := func(op, id string, body map[string]any) map[string]string {
+		t.Helper()
+		args := map[string]any{"path_params": map[string]string{"id": id}}
+		if body != nil {
+			args["body"] = body
+		}
+		raw := call(http.MethodPost, "/api/v1/mcp/tools/rest_"+op, "", args, http.StatusOK)
+		var result struct {
+			Findings   []struct{ Attributes map[string]string }
+			Sufficient bool
+		}
+		if json.Unmarshal(raw, &result) != nil || !result.Sufficient || len(result.Findings) != 1 {
+			t.Fatalf("%s missing transfer evidence", op)
+		}
+		for _, private := range []string{fp("1"), fp("2"), targets[1].ID, targets[2].ID, plan.Digest, "edge wave"} {
+			if strings.Contains(string(raw), private) {
+				t.Fatalf("%s included private transfer details", op)
+			}
+		}
+		return result.Findings[0].Attributes
+	}
+	summary := readTransfer("preview_switching_wave", imp.ID, waveReq)
+	if summary["import_id"] != imp.ID || summary["planned"] != "2" || summary["excluded"] != "1" {
+		t.Fatal("MCP transfer preview differs from the reviewed plan")
+	}
+
 	identities := []string{plan.Rows[0].IdentityID, plan.Rows[1].IdentityID}
 	if identities[0] != orchestrator.SwitchingRowIdentityID(h.tenant, imp.ID, 1) {
 		t.Fatalf("row 1's identity = %s", identities[0])
@@ -220,6 +248,10 @@ func TestServedSwitchingWaveA265(t *testing.T) {
 	}
 	if wave.Status != "cut_over" || len(wave.Rows) != 2 {
 		t.Fatalf("wave = %+v", wave)
+	}
+	active := readTransfer("get_switching_wave", wave.ID, nil)
+	if active["wave_id"] != wave.ID || active["import_id"] != imp.ID || active["status"] != "cut_over" || active["rows"] != "2" || active["preparing"] != "false" {
+		t.Fatal("MCP wave detail differs from the committed transfer")
 	}
 	issued := map[string]store.Certificate{}
 	targetOf := map[string]store.DeploymentTarget{}
@@ -334,6 +366,11 @@ func TestServedSwitchingWaveA265(t *testing.T) {
 	}
 	if rolled.Status != "rolled_back" || rolled.Withdrawn == 0 {
 		t.Fatalf("rolled back wave = %+v (withdrew %d)", rolled, rolled.Withdrawn)
+	}
+	history := readTransfer("list_switching_waves", imp.ID, nil)
+	if history["wave_id"] != wave.ID || history["status"] != "rolled_back" || history["renewals_paused"] != "2" ||
+		history["deploys_withdrawn"] != strconv.Itoa(rolled.Withdrawn) {
+		t.Fatal("MCP transfer history lost rollback or withdrawal evidence")
 	}
 	for _, r := range rolled.Rows {
 		if r.Live || !r.RenewalPaused {

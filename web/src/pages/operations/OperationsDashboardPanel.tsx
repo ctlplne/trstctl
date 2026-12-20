@@ -6,8 +6,8 @@ import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type OperationsDashboard } from "@/lib/api";
 import { useApiQuery } from "@/lib/query";
 
-export function useOperationsDashboard() {
-  return useApiQuery(["operations-dashboard"], () => api.operationsDashboard(), { retry: false, live: { intervalMs: 15_000 } });
+export function useOperationsDashboard(enabled = true) {
+  return useApiQuery(["operations-dashboard"], () => api.operationsDashboard(), { enabled, retry: false, live: { intervalMs: 15_000 } });
 }
 
 // Do not turn a missing, hidden or partial queue snapshot into zero failures.

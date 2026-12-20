@@ -7265,6 +7265,10 @@
           "status": {
             "type": "string"
           },
+          "upgrade_ring": {
+            "description": "Assigned rollout ring. Empty means unassigned. An omitted field on an older server means unknown.",
+            "type": "string"
+          },
           "version": {
             "type": "string"
           },
@@ -7923,6 +7927,10 @@
             "type": "boolean"
           },
           "reason": {
+            "type": "string"
+          },
+          "review_revision": {
+            "description": "Active campaign GET only. Return this value in expected_revision when pausing or resuming.",
             "type": "string"
           },
           "rings": {
@@ -81406,6 +81414,23 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Tenant that reviewed the rollout change. Required with a browser session.",
+            "in": "header",
+            "name": "X-Tenant-ID",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded subject that reviewed the rollout change. Required with a browser session. A changed operator returns 409 before mutation or replay.",
+            "in": "header",
+            "name": "X-Trstctl-Expected-Subject",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -81474,6 +81499,31 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Tenant that reviewed the rollout change. Required with a browser session.",
+            "in": "header",
+            "name": "X-Tenant-ID",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded subject that reviewed the rollout change. Required with a browser session. A changed operator returns 409 before mutation or replay.",
+            "in": "header",
+            "name": "X-Trstctl-Expected-Subject",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exact review_revision from the active campaign GET. Required with a browser session. A changed campaign returns 409 before applying the decision.",
+            "in": "query",
+            "name": "expected_revision",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -81529,6 +81579,31 @@
             "in": "header",
             "name": "Idempotency-Key",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tenant that reviewed the rollout change. Required with a browser session.",
+            "in": "header",
+            "name": "X-Tenant-ID",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded subject that reviewed the rollout change. Required with a browser session. A changed operator returns 409 before mutation or replay.",
+            "in": "header",
+            "name": "X-Trstctl-Expected-Subject",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exact review_revision from the active campaign GET. Required with a browser session or when resuming a campaign paused before its first ring. A changed campaign returns 409 before applying the decision.",
+            "in": "query",
+            "name": "expected_revision",
             "schema": {
               "type": "string"
             }
@@ -81590,6 +81665,23 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Tenant that reviewed the rollout change. Required with a browser session.",
+            "in": "header",
+            "name": "X-Tenant-ID",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded subject that reviewed the rollout change. Required with a browser session. A changed operator returns 409 before mutation or replay.",
+            "in": "header",
+            "name": "X-Trstctl-Expected-Subject",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -81648,6 +81740,23 @@
             "in": "header",
             "name": "Idempotency-Key",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tenant that reviewed the rollout change. Required with a browser session.",
+            "in": "header",
+            "name": "X-Tenant-ID",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded subject that reviewed the rollout change. Required with a browser session. A changed operator returns 409 before mutation or replay.",
+            "in": "header",
+            "name": "X-Trstctl-Expected-Subject",
             "schema": {
               "type": "string"
             }

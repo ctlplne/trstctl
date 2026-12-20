@@ -351,6 +351,10 @@ func buildSpec(routes []route, extraSchemas map[string]*Schema) *Document {
 			)
 		}
 		switch r.opID {
+		case "openAgentUpgradeCampaign", "pauseAgentUpgradeCampaign", "resumeAgentUpgradeCampaign", "assignAgentUpgradeRing", "autoAssignAgentUpgradeRings":
+			op.Parameters = append(op.Parameters,
+				Parameter{Name: "X-Tenant-ID", In: "header", Schema: uuid(), Description: "Tenant that reviewed the rollout change. Required with a browser session."},
+				Parameter{Name: "X-Trstctl-Expected-Subject", In: "header", Schema: str(), Description: "Percent-encoded subject that reviewed the rollout change. Required with a browser session. A changed operator returns 409 before mutation or replay."})
 		case "changeExpiryCoverage", "assignOwnership", "claimDiscoveryFinding", "createOwner", "updateOwner", "attestOwner",
 			"putProviderAccessPolicy", "consentProviderAccess", "putProviderPermissions", "changeLocalPassphrase":
 			op.Parameters = append(op.Parameters,
@@ -6646,7 +6650,8 @@ func componentSchemas() map[string]*Schema {
 		"custom": {Type: "boolean"},
 	}, "product_name", "custom")
 	agentUpgradeCampaignSchema := object(map[string]*Schema{
-		"id": uuid(), "target_version": str(),
+		"review_revision": {Type: "string", Description: "Active campaign GET only. Return this value in expected_revision when pausing or resuming."},
+		"id":              uuid(), "target_version": str(),
 		// active separates "no campaign has ever run" from "one is running".
 		"active": {Type: "boolean"},
 		"status": {Type: "string", Enum: []string{"pending", "running", "halted", "paused", "complete"}},
@@ -7340,6 +7345,7 @@ func componentSchemas() map[string]*Schema {
 		"capability_source":             {Type: "string", Enum: []string{"reported", "server_census"}},
 		"capabilities_reported_at":      timestamp(),
 		"reported_executor_version":     str(),
+		"upgrade_ring":                  {Type: "string", Description: "Assigned rollout ring. Empty means unassigned. An omitted field on an older server means unknown."},
 		"reported_host_tls_probe":       {Type: "boolean"},
 		"reported_ssh_trust_readiness":  ref("SSHTrustReadiness"),
 		"reported_host_profile_error":   {Type: "string", Description: "The enrolled binary's own reason its host execution profile could not be loaded; absent when it loaded."},

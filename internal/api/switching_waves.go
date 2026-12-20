@@ -694,7 +694,8 @@ type switchingWaveView struct {
 	RollbackReason string                        `json:"rollback_reason,omitempty"`
 	Rows           []switchingWaveRowView        `json:"rows"`
 	// Withdrawn counts the queued deploys a rollback withdrew or recalled.
-	Withdrawn int `json:"withdrawn,omitempty"`
+	// Historical rollbacks and active transfers omit this count.
+	Withdrawn *int `json:"withdrawn,omitempty"`
 }
 
 func switchingWaveNotFound(err error) error {
@@ -733,7 +734,7 @@ func (a *API) switchingWaveDetail(ctx context.Context, tenantID, waveID string) 
 	}
 	view := switchingWaveView{ID: wave.ID, ImportID: wave.ImportID, Name: wave.Name, Status: wave.Status,
 		IssuerID: wave.IssuerID, PreviewDigest: wave.PreviewDigest, CreatedBy: wave.CreatedBy, CreatedAt: wave.CreatedAt,
-		RolledBackAt: wave.RolledBackAt, RolledBackBy: wave.RolledBackBy, RollbackReason: wave.RollbackReason,
+		RolledBackAt: wave.RolledBackAt, RolledBackBy: wave.RolledBackBy, RollbackReason: wave.RollbackReason, Withdrawn: wave.Withdrawn,
 		Rows: make([]switchingWaveRowView, 0, len(rows))}
 	if wave.Authority.Source != "" {
 		view.Issuer = &wave.Authority
@@ -888,12 +889,14 @@ func (a *API) undoSwitchingWave(ctx context.Context, tenantID, waveID string, re
 		return 0, nil, errStatus(http.StatusConflict, fmt.Sprintf(
 			"a renewal of identity %s started while the wave was rolling back; its renewals are paused now, so retry the rollback once it settles", busy[0]))
 	}
-	if err := a.orch.RecordSwitchingWaveRolledBack(ctx, tenantID, projections.SwitchingWaveRolledBack{WaveID: waveID,
-		Reason: req.Reason, RolledBackBy: principal.Subject}); err != nil {
+	rolled := projections.SwitchingWaveRolledBackWithCount{
+		SwitchingWaveRolledBack: projections.SwitchingWaveRolledBack{WaveID: waveID, Reason: req.Reason, RolledBackBy: principal.Subject},
+		Withdrawn:               withdrawn,
+	}
+	if err := a.orch.RecordSwitchingWaveRolledBack(ctx, tenantID, rolled); err != nil {
 		return 0, nil, err
 	}
 	view, err := a.switchingWaveDetail(ctx, tenantID, waveID)
-	view.Withdrawn = withdrawn
 	return http.StatusOK, view, err
 }
 
