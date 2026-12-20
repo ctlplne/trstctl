@@ -446,6 +446,11 @@ func (a *API) deleteOwner(w http.ResponseWriter, r *http.Request) {
 // deleteOwnerError answers a refused owner deletion: an owner that still owns
 // identities is a 409 that says how many, not a datastore constraint's 500.
 func deleteOwnerError(err error) error {
+	if errors.Is(err, store.ErrOwnerInUse) {
+		conflict := errStatus(http.StatusConflict, "This owner is still in use. Transfer credentials and expiry coverage. Keep this owner while a project, request or recoverable secret still refers to it.")
+		conflict.ext = map[string]any{"code": "owner_in_use"}
+		return conflict
+	}
 	var owns *orchestrator.OwnerHasIdentitiesError
 	if !errors.As(err, &owns) {
 		return err

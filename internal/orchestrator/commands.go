@@ -378,6 +378,28 @@ func (o *Orchestrator) emitPreparedTx(ctx context.Context, tx pgx.Tx, next event
 		previous = found
 	}
 	if !previous && !events.RequiresExclusiveKeyStateAdmission(next.Type) {
+		// Protect the owner through append and projection. These checks depend
+		// on current assignments, so they never run on replay.
+		switch next.Type {
+		case projections.EventOwnerDeleted:
+			var deletion projections.OwnerDeleted
+			if err := json.Unmarshal(next.Data, &deletion); err != nil {
+				return err
+			}
+			if err := o.store.CheckOwnerDeletionTx(ctx, tx, next.TenantID, deletion.ID); err != nil {
+				return err
+			}
+		case projections.EventSecretProjectCreated:
+			var project projections.SecretProjectCreated
+			if err := json.Unmarshal(next.Data, &project); err != nil {
+				return err
+			}
+			if project.OwnerID != "" {
+				if err := o.store.LockOwnerBindingTx(ctx, tx, next.TenantID, project.OwnerID); err != nil {
+					return err
+				}
+			}
+		}
 		if next.ID == "" {
 			// Drawn here, appended below with this context: the append may trust
 			// that nothing retains the ID yet (events.MintEventID).

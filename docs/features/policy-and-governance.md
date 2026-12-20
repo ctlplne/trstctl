@@ -349,6 +349,15 @@ unresolved as `orphaned` rather than counted as accountability. See
 kinds, and evidence-ref shape; the same data is available via
 `trstctl-cli owners attribution` and the Owners console.
 
+Before deleting a directory owner, transfer responsibility for credentials,
+inventory assignments and projects. Replace or explicitly clear interim expiry
+coverage. A pending secret creation or a deleted secret still within its
+recovery window keeps its owner. Retain the directory entry when an issuance
+request or project still names it. The delete command returns HTTP 409 with
+`owner_in_use` for these links without disclosing restricted resource names.
+An owner with linked identities keeps the existing `owner_has_identities`
+response. Removing the person's sign-in rights is a separate operation.
+
 To find certificates without a named person, open **Ownership → Review missing
 people**. The count includes the returned certificate inventory, managed identity
 and discovery records. These sources can describe the same certificate. A team

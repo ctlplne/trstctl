@@ -466,6 +466,21 @@ func (s *Store) claimApplicationSecretMutationFenceUnbarriered(
 		if importReserved {
 			return fmt.Errorf("%w: application-secret name is reserved by a batch import", ErrApplicationSecretMutationInFlight)
 		}
+		// The creation fence may outlive this process. Keep the owner
+		// available until the sealed command materializes or is released.
+		if candidate.Operation == "create" {
+			var binding struct {
+				OwnerID string `json:"owner_id"`
+			}
+			if err := json.Unmarshal(candidate.Payload, &binding); err != nil {
+				return err
+			}
+			if binding.OwnerID != "" {
+				if err := s.LockOwnerBindingTx(ctx, tx, candidate.TenantID, binding.OwnerID); err != nil {
+					return err
+				}
+			}
+		}
 		if candidate.Tombstone != nil {
 			if err := requireApplicationSecretTombstoneTx(ctx, tx, candidate.TenantID, candidate.Name, *candidate.Tombstone); err != nil {
 				return err
