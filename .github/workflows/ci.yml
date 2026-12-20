@@ -1224,6 +1224,7 @@ jobs:
           $iisBinding | ForEach-Object { Write-Output $_ }
           if ($LASTEXITCODE -ne 0) { throw 'Native HTTP.sys lifecycle failed' }
           if (($iisBinding -join "`n") -notmatch 'IIS_HTTP_SYS_RENEWAL_OK') { throw 'Missing HTTP.sys renewal evidence' }
+          if (($iisBinding -join "`n") -notmatch 'IIS_HTTP_SYS_REJECTED_RENEWAL_KEPT_PRIOR') { throw 'Missing HTTP.sys failed renewal recovery evidence' }
       - name: Native task execution journal (A267)
         if: ${{ !cancelled() && steps.prefetch.outcome == 'success' }}
         shell: pwsh

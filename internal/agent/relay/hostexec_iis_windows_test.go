@@ -109,6 +109,25 @@ func TestNativeIISCertificateBinding(t *testing.T) {
 			t.Errorf("remove test binding: %v", err)
 		}
 	})
+	// A failed import can leave staging material even before a binding
+	// exists. Check before the test's temporary directory is removed.
+	checkStaging := func() error {
+		files, err := os.ReadDir(stage)
+		if err != nil {
+			return err
+		}
+		for _, f := range files {
+			if stat, err := f.Info(); err != nil || !stat.Mode().IsRegular() || stat.Size() != 0 {
+				return fmt.Errorf("unexpected staging entry or sensitive material left after IIS operation")
+			}
+		}
+		return nil
+	}
+	t.Cleanup(func() {
+		if err := checkStaging(); err != nil {
+			t.Error(err)
+		}
+	})
 	for n, index := range []int{0, 1, 0} {
 		cert := pairs[index]["credential.cert_pem"]
 		der, err := certinfo.LeafDER(cert)
@@ -120,6 +139,43 @@ func TestNativeIISCertificateBinding(t *testing.T) {
 			t.Fatal(err)
 		}
 		intent.Fingerprint = info.SHA256Fingerprint
+		if n == 1 {
+			// Fail the second staging write on this runner before attempting
+			// a real renewal. No change to the host grant or the old binding.
+			blocker := filepath.Join(stage, intent.Fingerprint+".pw")
+			if err := os.Mkdir(blocker, 0700); err != nil {
+				t.Fatal(err)
+			}
+			owned, err := os.Lstat(blocker)
+			if err != nil || !owned.IsDir() {
+				t.Fatal("could not establish the test staging obstacle")
+			}
+			_, refused := relay.ExecuteOnHost(ctx, profile, intent, pairs[index])
+			if current, err := os.Lstat(blocker); err != nil || !os.SameFile(owned, current) {
+				t.Fatal("unexpected change to the test staging obstacle")
+			}
+			if err := os.Remove(blocker); err != nil {
+				t.Fatal(err)
+			}
+			if refused == nil || !strings.Contains(refused.Error(), "stage PFX password") || !strings.Contains(refused.Error(), "clear staged password") {
+				t.Fatal("expected both the password staging refusal and the failed cleanup")
+			}
+			if err := checkStaging(); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := binding(); err != nil || !strings.Contains(out, addr) || !strings.Contains(out, thumbs[0]) {
+				t.Fatalf("prior binding lost after failed renewal: %v", err)
+			}
+			prior, err := certinfo.LeafDER(pairs[0]["credential.cert_pem"])
+			if err != nil {
+				t.Fatal(err)
+			}
+			peer, err := tlsprobe.Probe(ctx, addr, tlsprobe.WithServerName("localhost"), tlsprobe.WithTimeout(3*time.Second))
+			if err != nil || len(peer.PeerCertificates) == 0 || !bytes.Equal(peer.PeerCertificates[0], prior) {
+				t.Fatalf("prior leaf no longer served after failed renewal: %v", err)
+			}
+			t.Log("IIS_HTTP_SYS_REJECTED_RENEWAL_KEPT_PRIOR")
+		}
 		if _, err := relay.ExecuteOnHost(ctx, profile, intent, pairs[index]); err != nil {
 			t.Fatalf("change %d: %v", n, err)
 		}
@@ -157,14 +213,8 @@ func TestNativeIISCertificateBinding(t *testing.T) {
 			}
 			time.Sleep(250 * time.Millisecond)
 		}
-		files, err := os.ReadDir(stage)
-		if err != nil {
+		if err := checkStaging(); err != nil {
 			t.Fatal(err)
-		}
-		for _, f := range files {
-			if stat, err := f.Info(); err != nil || stat.Size() != 0 {
-				t.Fatal("sensitive staging material left after binding")
-			}
 		}
 	}
 	t.Log("IIS_HTTP_SYS_RENEWAL_OK")

@@ -65,6 +65,7 @@ var windowsNativeProofMarkers = []string{
 	"A267_WINDOWS_IIS_OK",
 	"--- PASS: TestWindowsLocalActionSystemEnvironment",
 	"IIS_HTTP_SYS_RENEWAL_OK",
+	"IIS_HTTP_SYS_REJECTED_RENEWAL_KEPT_PRIOR",
 	"--- PASS: TestTaskExecutionAbruptProcessExitDoesNotRepeatA267",
 	"A267_WINDOWS_INVENTORY_OK",
 	"A267_WINDOWS_EXECUTOR_OK",
