@@ -1175,14 +1175,22 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
-          fetch-depth: 0 # full history for `git describe` and commit timestamps
+          fetch-depth: 0 # verify the triggering tag and read commit timestamps
 
       - name: Resolve reproducible build metadata
         id: meta
         run: |
+          set -euo pipefail
+          # Several release tags can name one commit. Stamp the one being published.
+          commit="$(git rev-parse HEAD)"
+          tagged="$(git rev-parse --verify "refs/tags/${GITHUB_REF_NAME}^{commit}")"
+          if [[ "$tagged" != "$commit" ]] || ! git diff --quiet HEAD --; then
+            echo "::error::Control image checkout differs from the requested tag." >&2
+            exit 1
+          fi
           {
-            echo "version=$(git describe --tags --always --dirty)"
-            echo "commit=$(git rev-parse --short=12 HEAD)"
+            echo "version=$GITHUB_REF_NAME"
+            echo "commit=${commit:0:12}"
             echo "date=$(git show -s --format=%cI HEAD)"
           } >> "$GITHUB_OUTPUT"
           # Pin file/layer timestamps to the commit for a reproducible image.
@@ -1485,7 +1493,13 @@ jobs:
           set -euo pipefail
           export TRSTCTL_RELEASE_DIR="$PWD/compose-download" TRSTCTL_INSTALL_DIR="$RUNNER_TEMP/compose-eval"
           bash scripts/install-standalone.sh --compose "$GITHUB_REF_NAME"
+          commit="$(git rev-parse HEAD)"
           cd "$TRSTCTL_INSTALL_DIR/compose"
+          running="$(docker compose exec -T trstctl /usr/local/bin/trstctl --version)"
+          if [[ "$running" != "trstctl $GITHUB_REF_NAME (commit ${commit:0:12},"* ]]; then
+            echo "::error::The running Compose control plane does not identify this tag and commit." >&2
+            exit 1
+          fi
           docker compose exec -T trstctl /usr/local/bin/trstctl setup-link | grep -E '^https://(127\.0\.0\.1|localhost):8443/setup#code=[^[:space:]]+$' >/dev/null
           docker compose cp trstctl:/public-trust/control-plane.crt public.crt
           curl --fail --silent --cacert public.crt https://localhost:8443/healthz | jq -e '.status == "ok"'
@@ -1721,8 +1735,14 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist/spire
-          VERSION="$(git describe --tags --always --dirty 2>/dev/null || echo dev)"
-          COMMIT="$(git rev-parse --short=12 HEAD)"
+          commit="$(git rev-parse HEAD)"
+          tagged="$(git rev-parse --verify "refs/tags/${GITHUB_REF_NAME}^{commit}")"
+          if [[ "$tagged" != "$commit" ]] || ! git diff --quiet HEAD --; then
+            echo "::error::SPIRE plugin checkout differs from the requested tag." >&2
+            exit 1
+          fi
+          VERSION="$GITHUB_REF_NAME"
+          COMMIT="${commit:0:12}"
           DATE="$(git show -s --format=%cI HEAD)"
           LDFLAGS="-s -w -buildid= -X trstctl.com/trstctl/internal/buildinfo.version=${VERSION} -X trstctl.com/trstctl/internal/buildinfo.commit=${COMMIT} -X trstctl.com/trstctl/internal/buildinfo.date=${DATE}"
           for arch in amd64 arm64; do
