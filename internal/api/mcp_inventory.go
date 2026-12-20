@@ -74,6 +74,18 @@ type mcpInventoryView struct {
 }
 
 var mcpInventoryViews = map[string]mcpInventoryView{
+	"rest_get_control_plane_keygen": {
+		usage:   "Check whether central generation is enabled, whether it was explicitly decided, and how many active certificates depend on it.",
+		project: mcpKeyGeneration,
+	},
+	"rest_get_single_operator": {
+		usage:   "Distinguish the configured single-operator mode from effective standing and approval constraints.",
+		project: mcpSingleOperator,
+	},
+	"rest_get_tenant_setup_checklist": {
+		usage:   "Check first-run milestones. A completed guide alone does not establish issuance, recovery or access by another administrator.",
+		project: mcpTenantSetup,
+	},
 	"rest_list_cbom_assets": {
 		keys: []string{"limit", "cursor"}, validateSelectors: mcpCBOMSelectors, scoped: mcpCBOMResult,
 		usage: "Scan observations and certificate inventory use separate evidence. Follow next_cursor with query.cursor. query.limit (1–100) controls the certificate page. Only the first page includes scans.",

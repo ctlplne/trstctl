@@ -521,15 +521,17 @@ func (a *API) mcpTools(w http.ResponseWriter, r *http.Request) {
 	descriptions := make(map[string]string, len(tools))
 	impact := make(map[string]mcpserver.Impact, len(tools))
 	for _, tool := range tools {
-		tier, known := srv.Impact(tool)
+		toolImpact, known := srv.Impact(tool)
 		if !known {
 			a.writeError(w, errStatus(http.StatusServiceUnavailable, "tool catalog unavailable"))
 			return
 		}
-		impact[tool] = tier
+		impact[tool] = toolImpact
 		descriptions[tool] = srv.Describe(tool)
 		if view, ok := mcpInventoryViews[tool]; ok {
 			descriptions[tool] += " " + view.usage
+		} else if rt, rest := srv.RESTTool(tool); rest && toolImpact == mcpserver.Read {
+			descriptions[tool] += fmt.Sprintf(" Receipt only. To inspect the response, call %s %s directly with the same permissions.", rt.Method, rt.Path)
 		}
 	}
 	a.writeJSON(w, http.StatusOK, mcpToolsResponse{
@@ -681,14 +683,24 @@ func (a *API) mcpCallREST(w http.ResponseWriter, r *http.Request, principal auth
 	if status == http.StatusNoContent || status == http.StatusResetContent {
 		status = http.StatusOK
 	}
-	a.writeJSON(w, status, mcpResult(tool, text, []string{rt.Method + " " + rt.Path}, []mcpserver.Finding{{
+	result := mcpResult(tool, text, []string{rt.Method + " " + rt.Path}, []mcpserver.Finding{{
 		FindingID: "rest_response:operation:" + rt.OperationID, Kind: "rest_response", Summary: text,
 		EvidenceIDs: []string{"operation:" + rt.OperationID}, Source: "rest", ObservedAt: mcpserver.At(time.Now()),
 		Confidence: mcpserver.ConfidenceRecorded,
-	}}))
+	}})
+	// A successful transport receipt says nothing about which records exist.
+	// Preserve the receipt and status while leaving write outcomes untouched.
+	if rt.Impact() == mcpserver.Read {
+		sufficient := false
+		result.Sufficient = &sufficient
+	}
+	a.writeJSON(w, status, result)
 }
 
 func mcpRESTResponseSummary(rt mcpserver.RESTTool, status int) string {
+	if rt.Impact() == mcpserver.Read {
+		return fmt.Sprintf("Receipt only. %s %s returned HTTP %d. The full response body is omitted from MCP output. Record contents and counts remain unknown.", rt.Method, rt.Path, status)
+	}
 	summary := strings.TrimSpace(rt.Summary)
 	if summary == "" {
 		summary = strings.TrimSpace(rt.OperationID)

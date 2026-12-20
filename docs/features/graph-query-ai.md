@@ -273,6 +273,13 @@ With `ai.enable_api` enabled, use `GET /api/v1/mcp/tools` to see the current
 account's tools and `POST /api/v1/mcp/tools/{tool}` to call one. The CLI exposes
 the same list over MCP. By default the tools only read data.
 
+A read marked **Receipt only** reports the HTTP status and names the operation
+to call directly with the same permissions. The result has `sufficient: false`
+and a `rest_response` finding. A successful call leaves the contents and record
+count unknown. Check another tool that returns selected fields or use the named
+API operation before answering a question about the data. Keep these receipts
+separate from an empty page returned by a tool that actually lists records.
+
 To check temporary access without seeing a password, open **Product help**
 and choose **Use read-only tools**. If you have access to graph queries,
 open **Ask a question** first. A reader without graph access can go directly
@@ -330,6 +337,21 @@ Review other options in [Secrets](secrets.md#secret-rotation-f37). The
 preview returns readiness and blockers without executing the rotation.
 These tools omit raw errors, credential values and predecessor and successor
 references. Use the IDs for follow-up when labels are redacted.
+
+For setup checks, the following reads accept no arguments.
+
+- With `access:read`, use `rest_get_tenant_setup_checklist` to compare guide
+  completion, first workload issuance, agent contact and backup confirmation.
+  Backup confirmation alone does not prove a restore.
+- With the same grant, `rest_get_control_plane_keygen` shows the effective
+  setting and how many active certificates depend on central generation.
+  `rest_get_single_operator` distinguishes the saved choice from effective
+  standing. Check `secret_change_approval_required` only when present.
+- With `owners:read` and `notifications:read`, use `rest_get_expiry_coverage`
+  to see whether an interim responder is assigned for unowned certificates.
+  An empty responder with a saved revision means the assignment was cleared.
+  Look up `responder_id` with `rest_get_owner`. Check delivery receipts
+  separately. Interim routing does not transfer certificate ownership.
 
 To choose a certificate authority through MCP, distinguish the choices your
 account may request from the capabilities of the installed build.
