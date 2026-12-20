@@ -199,10 +199,10 @@ Use the original installation root. For removal, follow the
 
 The four direct download links in the README keep the same filenames across releases. The tagged release signs both filenames for the same archive. If you already downloaded it, set `TRSTCTL_DOWNLOADED_ARCHIVE` to its absolute path before running these commands, for example `export TRSTCTL_DOWNLOADED_ARCHIVE="$HOME/Downloads/trstctl_linux_amd64.tar.gz"`. The commands verify your copy against the release.
 
-Use `curl`, `jq` and the [SLSA verifier](supply-chain.md#signed-reproducible-releases) on your installation host. The public downloads work without a GitHub account. These commands find the latest published version, check that the archive and verification files are available, and verify them before extraction.
+Use Bash, `awk`, `curl`, `jq`, `tar`, either `sha256sum` or `shasum`, and the [SLSA verifier](supply-chain.md#signed-reproducible-releases) on your installation host. The public downloads work without a GitHub account. These commands find the latest published version, check that the archive and verification files are available, and verify them before extraction.
 
 ```bash
-set -eu
+set -euo pipefail
 repo=ctlplne/trstctl
 release="$(curl -fsSL "https://api.github.com/repos/$repo/releases/latest")"
 tag="$(printf '%s' "$release" | jq -er '.tag_name | select(test("^v[0-9]+[.][0-9]+[.][0-9]+([-+][A-Za-z0-9.+-]+)?$"))')"
@@ -226,11 +226,21 @@ for asset in "${prefix}.tar.gz" "${prefix}.cdx.json" "${prefix}_SHA256SUMS" trst
     exit 1
   fi
 done
-curl --fail --location --silent --show-error --output verify-release-artifact.sh \
+trstctl_check_sha256() {
+  if command -v sha256sum >/dev/null; then
+    sha256sum -c "$1"
+  else
+    shasum -a 256 -c "$1"
+  fi
+}
+curl --fail --location --proto '=https' --proto-redir '=https' --silent --show-error --output verify-release-artifact.sh \
   https://raw.githubusercontent.com/ctlplne/trstctl/95fbd9ddb849ea4f61e190260d7bb5792bcbda8b/scripts/verify-release-artifact.sh
+printf '%s  %s\n' 1e70b7688e4c70bda74a3ec0b95bb9d7d0eea50e4f6b06ec85e02b17f4ad22bf verify-release-artifact.sh | trstctl_check_sha256 -
 bash verify-release-artifact.sh "$tag" trstctl-standalone.intoto.jsonl \
   "${prefix}.tar.gz" "${prefix}.cdx.json" "${prefix}_SHA256SUMS"
-shasum -a 256 -c "${prefix}_SHA256SUMS"
+for asset in "${prefix}.tar.gz" "${prefix}.cdx.json"; do
+  awk -v asset="$asset" '$2 == asset {print; n++} END {if (n != 1) exit 1}' "${prefix}_SHA256SUMS" | trstctl_check_sha256 -
+done
 tar -xzf "${prefix}.tar.gz"
 ./trstctl --version
 ```
@@ -559,30 +569,65 @@ machine-readable manifest, one `SHA256SUMS` file, and SLSA provenance named
 `trstctl-cli.intoto.jsonl`. The client archive contains no token and no CA
 bundle. You choose both when you connect it to a self-hosted control plane.
 
-This Linux example downloads one exact release, verifies the archive and manifest,
-then checks that the program reports the same full 40-character source commit as
-the manifest. Replace the version and platform deliberately; do not use a moving
-`latest` URL in automation.
+Run this Bash block on the Linux or macOS host where the program will run.
+Set `TRSTCTL_RELEASE_VERSION` to the published tag. A leading `v` is optional.
+Install `awk`, `curl`, `jq`, `tar`, `sha256sum` or `shasum`, and the
+[SLSA verifier](supply-chain.md#verify-release-slsa-provenance) first.
+The block verifies the signed files and checks the extracted program's tag,
+platform and full 40-character source commit before it asks for `sudo`.
 
 ```bash
-version="${TRSTCTL_RELEASE_VERSION:?Select a published release with the CLI archive, manifest, checksums, and provenance}"
-platform=linux_amd64
-base="https://github.com/ctlplne/trstctl/releases/download/v${version}"
+(
+set -euo pipefail
+version="${TRSTCTL_RELEASE_VERSION:?Set TRSTCTL_RELEASE_VERSION to the published release tag}"
+version="${version#v}"
+tag="v$version"
+[[ "$tag" =~ ^v[0-9]+[.][0-9]+[.][0-9]+([-+][A-Za-z0-9.+-]+)?$ ]] || exit 1
+case "$(uname -s)/$(uname -m)" in
+  Linux/x86_64) platform=linux_amd64 ;;
+  Linux/aarch64|Linux/arm64) platform=linux_arm64 ;;
+  Darwin/x86_64) platform=darwin_amd64 ;;
+  Darwin/arm64) platform=darwin_arm64 ;;
+  *) echo "No Unix archive for this platform" >&2; exit 1 ;;
+esac
+base="https://github.com/ctlplne/trstctl/releases/download/$tag"
 archive="trstctl-cli_${version}_${platform}.tar.gz"
 manifest="trstctl-cli_${version}_manifest.json"
-checksums="trstctl-cli_${version}_SHA256SUMS"
-
-curl --fail --location --proto '=https' --tlsv1.2 --remote-name "${base}/${archive}"
-curl --fail --location --proto '=https' --tlsv1.2 --remote-name "${base}/${manifest}"
-curl --fail --location --proto '=https' --tlsv1.2 --remote-name "${base}/${checksums}"
-grep -E " (${archive}|${manifest})$" "$checksums" | sha256sum -c -
-
+sums="trstctl-cli_${version}_SHA256SUMS"
+proof=trstctl-cli.intoto.jsonl
+work="$(mktemp -d)"
+trap 'rm -rf -- "$work"' EXIT
+cd "$work"
+for asset in "$archive" "$manifest" "$sums" "$proof"; do
+  curl --fail --location --proto '=https' --proto-redir '=https' --tlsv1.2 --output "$asset" "$base/$asset"
+done
+trstctl_check_sha256() {
+  if command -v sha256sum >/dev/null; then
+    sha256sum -c "$1"
+  else
+    shasum -a 256 -c "$1"
+  fi
+}
+curl --fail --location --proto '=https' --proto-redir '=https' --silent --show-error --output verify-release-artifact.sh \
+  https://raw.githubusercontent.com/ctlplne/trstctl/95fbd9ddb849ea4f61e190260d7bb5792bcbda8b/scripts/verify-release-artifact.sh
+printf '%s  %s\n' 1e70b7688e4c70bda74a3ec0b95bb9d7d0eea50e4f6b06ec85e02b17f4ad22bf verify-release-artifact.sh | trstctl_check_sha256 -
+bash verify-release-artifact.sh "$tag" "$proof" "$archive" "$manifest" "$sums"
+for asset in "$archive" "$manifest"; do
+  awk -v asset="$asset" '$2 == asset {print; n++} END {if (n != 1) exit 1}' "$sums" | trstctl_check_sha256 -
+done
+expected_commit="$(jq -er --arg tag "$tag" --arg file "$archive" '
+  select(.product == "trstctl-cli" and .version == $tag and (.artifacts | index($file))) |
+  .source_commit | select(test("^[0-9a-f]{40}$"))' "$manifest")"
 tar -xzf "$archive"
-expected_commit="$(jq -r .source_commit "$manifest")"
-case "$expected_commit" in (*[!0-9a-f]*|'') exit 1;; esac
-[ "${#expected_commit}" -eq 40 ]
-trstctl-cli --version | grep -F "commit ${expected_commit}"
+banner="$(./trstctl-cli --version)"
+target="${platform%_*}/${platform#*_}"
+if [[ "$banner" != "trstctl-cli $tag (commit $expected_commit,"*", $target, "* ]]; then
+  echo "The extracted trstctl-cli does not match $tag, $target and the manifest commit." >&2
+  exit 1
+fi
+printf '%s\n' "$banner"
 sudo install -m 0755 trstctl-cli /usr/local/bin/trstctl-cli
+)
 ```
 
 Before the first authenticated request, inspect the server certificate and set
@@ -691,35 +736,70 @@ image also contains the agent for container and Kubernetes deployments; a
 container does not give a macOS host connector access to the host keychain or
 Apache files.
 
-Check the selected release's asset list before using this path. A tag alone does
-not prove the archive and its provenance were published. As of 2026-10-02, the
-published `v0.6.0` release has no assets, so it cannot supply an agent download;
-see [the release limitation](limitations.md#agent-release-distribution).
+Run this Bash block on the Linux or macOS host where the program will run.
+Set `TRSTCTL_RELEASE_VERSION` to the published tag. A leading `v` is optional.
+Install `awk`, `curl`, `jq`, `tar`, `sha256sum` or `shasum`, and the
+[SLSA verifier](supply-chain.md#verify-release-slsa-provenance) first.
+The block verifies the signed files and checks the extracted program's tag,
+platform and full 40-character source commit before it asks for `sudo`.
 
 ```bash
-version="${TRSTCTL_RELEASE_VERSION:?Select a published release with agent archives, manifest, checksums, and provenance}"
-platform=darwin_arm64            # or linux_amd64, linux_arm64, darwin_amd64
-base="https://github.com/ctlplne/trstctl/releases/download/v${version}"
+(
+set -euo pipefail
+version="${TRSTCTL_RELEASE_VERSION:?Set TRSTCTL_RELEASE_VERSION to the published release tag}"
+version="${version#v}"
+tag="v$version"
+[[ "$tag" =~ ^v[0-9]+[.][0-9]+[.][0-9]+([-+][A-Za-z0-9.+-]+)?$ ]] || exit 1
+case "$(uname -s)/$(uname -m)" in
+  Linux/x86_64) platform=linux_amd64 ;;
+  Linux/aarch64|Linux/arm64) platform=linux_arm64 ;;
+  Darwin/x86_64) platform=darwin_amd64 ;;
+  Darwin/arm64) platform=darwin_arm64 ;;
+  *) echo "No Unix archive for this platform" >&2; exit 1 ;;
+esac
+base="https://github.com/ctlplne/trstctl/releases/download/$tag"
 archive="trstctl-agent_${version}_${platform}.tar.gz"
-sums="trstctl-agent_${version}_SHA256SUMS"
 manifest="trstctl-agent_${version}_manifest.json"
-mkdir -p trstctl-agent-download && cd trstctl-agent-download
-for asset in "$archive" "$sums" "$manifest"; do
-  curl --fail --location --proto '=https' --tlsv1.2 --output "$asset" "$base/$asset"
+sums="trstctl-agent_${version}_SHA256SUMS"
+proof=trstctl-agent-unix.intoto.jsonl
+work="$(mktemp -d)"
+trap 'rm -rf -- "$work"' EXIT
+cd "$work"
+for asset in "$archive" "$manifest" "$sums" "$proof"; do
+  curl --fail --location --proto '=https' --proto-redir '=https' --tlsv1.2 --output "$asset" "$base/$asset"
 done
-awk -v asset="$archive" '$2 == asset {print}' "$sums" | shasum -a 256 -c -
-awk -v asset="$manifest" '$2 == asset {print}' "$sums" | shasum -a 256 -c -
+trstctl_check_sha256() {
+  if command -v sha256sum >/dev/null; then
+    sha256sum -c "$1"
+  else
+    shasum -a 256 -c "$1"
+  fi
+}
+curl --fail --location --proto '=https' --proto-redir '=https' --silent --show-error --output verify-release-artifact.sh \
+  https://raw.githubusercontent.com/ctlplne/trstctl/95fbd9ddb849ea4f61e190260d7bb5792bcbda8b/scripts/verify-release-artifact.sh
+printf '%s  %s\n' 1e70b7688e4c70bda74a3ec0b95bb9d7d0eea50e4f6b06ec85e02b17f4ad22bf verify-release-artifact.sh | trstctl_check_sha256 -
+bash verify-release-artifact.sh "$tag" "$proof" "$archive" "$manifest" "$sums"
+for asset in "$archive" "$manifest"; do
+  awk -v asset="$asset" '$2 == asset {print; n++} END {if (n != 1) exit 1}' "$sums" | trstctl_check_sha256 -
+done
+expected_commit="$(jq -er --arg tag "$tag" --arg file "$archive" '
+  select(.product == "trstctl-agent" and .version == $tag and (.artifacts | index($file))) |
+  .source_commit | select(test("^[0-9a-f]{40}$"))' "$manifest")"
 tar -xzf "$archive"
-./trstctl-agent --version      # compare its full commit with source_commit in the manifest
+banner="$(./trstctl-agent --version)"
+target="${platform%_*}/${platform#*_}"
+if [[ "$banner" != "trstctl-agent $tag (commit $expected_commit,"*", $target, "* ]]; then
+  echo "The extracted trstctl-agent does not match $tag, $target and the manifest commit." >&2
+  exit 1
+fi
+printf '%s\n' "$banner"
 sudo install -m 0755 trstctl-agent /usr/local/bin/trstctl-agent
+)
 ```
 
-The release also publishes `trstctl-agent-unix.intoto.jsonl` provenance for
-the archives and checksum manifest. Validate its source tag and commit against
-the selected release before installing in a managed environment. No enrollment
-token, private key, or CA trust bundle is in the archive. The macOS archive is
-currently not Apple notarized; this download path does not claim Gatekeeper or
-enterprise MDM approval.
+The archive contains no enrollment token, private key or CA trust bundle. Apple
+has not notarized this macOS archive. Confirm that your Gatekeeper or enterprise
+MDM policy allows the download before installation.
 
 ## Linux packages (control plane and agent)
 

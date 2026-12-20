@@ -509,6 +509,7 @@ installer_check = publication.split(browser_step, 1)[1].split('      - name:', 1
 assert 'python3 -I scripts/release/check-public-installers.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME"' in installer_check
 assert all(term not in installer_check for term in ('continue-on-error', 'TRSTCTL_RELEASE_DIR', 'GH_TOKEN', 'if:'))
 subprocess.run(["python3", "-I", str(repo / "scripts/release/check-public-installers_selftest.py")], check=True)
+subprocess.run(["python3", "-I", str(repo / "scripts/release/manual-install_selftest.py")], check=True)
 command = dedent(publish.split("        run: |\n", 1)[1])
 with tempfile.TemporaryDirectory() as temp:
     work = Path(temp)
