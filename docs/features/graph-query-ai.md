@@ -331,6 +331,25 @@ preview returns readiness and blockers without executing the rotation.
 These tools omit raw errors, credential values and predecessor and successor
 references. Use the IDs for follow-up when labels are redacted.
 
+To choose a certificate authority through MCP, distinguish the choices your
+account may request from the capabilities of the installed build.
+
+- With `certs:request`, call `rest_list_issuance_request_issuers` without
+  arguments. Use both `source` and `id` from the same row. Check the reported
+  availability. Only an actual issuance verifies signing.
+- With `issuers:read`, page through `rest_list_issuers` using `query.limit`
+  and `query.cursor`. Use `rest_get_issuer` with `path_params.id` for one
+  directory entry. Keys and certificate chains stay out of the results.
+- The same permission allows `rest_list_ca_authorities` for managed authority
+  status and expiry, and `rest_list_issuer_capabilities` to compare key custody,
+  validation, issuance, renewal and revocation support by issuer type.
+  A supported issuer type can have no configured account.
+
+The request and managed authority lists take no arguments. If either returns
+`truncated: true`, read the full list from `GET /api/v1/issuance-requests/issuers`
+or `GET /api/v1/ca/authorities`, respectively. The console and the API use
+the same account permissions.
+
 An account with only `owners:read` can use `rest_list_owners` with
 `query.limit` and `query.cursor`. Pass the returned `next_cursor` to read the
 next page. The directory rejects name filters. To look up the owner of a

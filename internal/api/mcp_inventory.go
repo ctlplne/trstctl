@@ -74,6 +74,26 @@ type mcpInventoryView struct {
 }
 
 var mcpInventoryViews = map[string]mcpInventoryView{
+	"rest_list_issuers": {
+		page: true, keys: []string{"limit", "cursor"}, defaultLimit: "20", project: mcpIssuerFinding,
+		usage: "Page through the issuer directory with query.limit and query.cursor. Public keys and chains are withheld.",
+	},
+	"rest_get_issuer": {
+		byID: true, project: mcpIssuerFinding,
+		usage: "Set path_params.id to an issuer ID. Returns directory metadata only.",
+	},
+	"rest_list_issuance_request_issuers": {
+		page: true, project: mcpIssuerChoice,
+		usage: "No arguments. Read permitted issuer choices for a request. Use both source and ID. Signing is checked separately.",
+	},
+	"rest_list_ca_authorities": {
+		page: true, project: mcpAuthorityFinding,
+		usage: "No arguments. Read authority status and expiry. Certificates, signer handles and ceremony details are withheld.",
+	},
+	"rest_list_issuer_capabilities": {
+		detail: mcpIssuerCapabilities,
+		usage:  "No arguments. Compare issuer types supported by this build. This does not list configured accounts.",
+	},
 	"rest_get_expiry_coverage": {
 		usage:   "Check the configured interim responder for unassigned certificates. Requires ownership and notifications read access. Configuration does not prove delivery or acceptance.",
 		project: mcpExpiryCoverage,
@@ -354,6 +374,13 @@ func mcpInventoryResult(tool string, body []byte) (mcpCallResponse, error) {
 	} else {
 		page.Items = []json.RawMessage{body}
 	}
+	// These routes send an unpaged listing. Keep the documented evidence limit
+	// and never present a bounded answer as a complete set of authorities.
+	const issuerLimit = 200
+	issuerTruncated := (tool == "rest_list_ca_authorities" || tool == "rest_list_issuance_request_issuers") && len(page.Items) > issuerLimit
+	if issuerTruncated {
+		page.Items = page.Items[:issuerLimit]
+	}
 	findings := make([]mcpserver.Finding, 0, len(page.Items))
 	var refs []string
 	for _, raw := range page.Items {
@@ -374,7 +401,10 @@ func mcpInventoryResult(tool string, body []byte) (mcpCallResponse, error) {
 	if tool == "rest_list_identities" && page.Summary != nil {
 		text += fmt.Sprintf(". The tenant has %d identities before filtering.", page.Summary.Total)
 	}
-	complete := page.NextCursor == ""
+	complete := page.NextCursor == "" && !issuerTruncated
+	if issuerTruncated {
+		text += ". More authorities are available. Use the full API listing."
+	}
 	if tool == "rest_list_issuance_requests" && len(page.Items) >= issuanceRequestListLimit {
 		complete = false
 		text += ". The request list reached its limit. Filter by status or look up a request by ID."
@@ -384,7 +414,7 @@ func mcpInventoryResult(tool string, body []byte) (mcpCallResponse, error) {
 	}
 	result := mcpResult(tool, text, refs, findings)
 	result.NextCursor = page.NextCursor
-	result.Truncated = page.NextCursor != ""
+	result.Truncated = page.NextCursor != "" || issuerTruncated
 	result.Sufficient = &complete
 	return result, nil
 }
