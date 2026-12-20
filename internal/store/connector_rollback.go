@@ -179,7 +179,7 @@ func (s *Store) TargetDeliveredFingerprint(ctx context.Context, tenantID, target
 // carrying a destination ID must also match that ID. Older receipts still
 // require the configured route or name, connector, identity and fingerprint.
 const targetDeliveryProofSQL = `
-    SELECT r.identity_id, r.fingerprint
+    SELECT r.tenant_id, r.identity_id, r.fingerprint
       FROM connector_delivery_receipts r
       JOIN deployment_targets t ON t.tenant_id = r.tenant_id AND t.id = $2::uuid
      WHERE r.tenant_id = $1 AND r.connector = t.type
@@ -200,7 +200,7 @@ func (s *Store) targetDeliveredFingerprintTx(ctx context.Context, tx pgx.Tx, ten
 	var ok bool
 	err := tx.QueryRow(ctx, `SELECT EXISTS (
         SELECT 1 FROM (`+targetDeliveryProofSQL+`) proof
-         WHERE proof.identity_id = $3::uuid AND proof.fingerprint = $4)`,
+         WHERE proof.tenant_id = $1 AND proof.identity_id = $3::uuid AND proof.fingerprint = $4)`,
 		tenantID, targetID, identityID, fingerprint).Scan(&ok)
 	return ok, err
 }
@@ -226,7 +226,7 @@ func (s *Store) TargetRebindCandidate(ctx context.Context, tenantID, targetID st
                 SELECT i.id, i.created_at, p.serial, p.fingerprint,
                        (p.status = 'revoked' OR p.revoked_at IS NOT NULL) AS revoked,
                        EXISTS (SELECT 1 FROM (`+targetDeliveryProofSQL+`) proof
-                                WHERE proof.identity_id = i.id AND proof.fingerprint = p.fingerprint) AS delivered
+                                WHERE proof.tenant_id = $1 AND proof.identity_id = i.id AND proof.fingerprint = p.fingerprint) AS delivered
                   FROM identities i
                   JOIN deployment_targets t ON t.tenant_id = i.tenant_id AND t.id = $2::uuid
                   LEFT JOIN LATERAL (

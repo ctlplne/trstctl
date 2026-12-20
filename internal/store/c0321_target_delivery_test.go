@@ -61,6 +61,14 @@ func TestC0321TargetDeliveryProofForRebind(t *testing.T) {
 	// destination ID cannot authorize a different destination by name.
 	record(5, mine.ID, "listener-a", "verified", "fp-bound-other", otherTargetID)
 	record(6, mine.ID, "listener-a", "verified", "fp-bound-here", targetID)
+	// A matching identity, target and fingerprint from a different tenant
+	// cannot authorize rollback, including for a receipt with a binding ID.
+	for _, fp := range []string{"fp-delivered", "fp-bound-here"} {
+		ok, err := s.TargetDeliveredFingerprint(ctx, tenantB, targetID, mine.ID, fp)
+		if err != nil || ok {
+			t.Fatalf("other tenant matched delivery %s: got %v err %v", fp, ok, err)
+		}
+	}
 	for _, tc := range []struct {
 		name, identity, target, fp string
 		want                       bool
