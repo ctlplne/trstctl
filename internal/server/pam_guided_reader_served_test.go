@@ -20,6 +20,18 @@ import (
 // prepare-source provisions "reader". A target must keep that exact role
 // through registration, approval, the actual PostgreSQL grant and cleanup.
 func TestServedPAMGuidedPostgresReader(t *testing.T) {
+	checkGuidedPostgresReader(t, 10*time.Millisecond)
+}
+
+// An operator should not have to wait for one periodic sweep to queue a
+// revocation and another to discover the result. Start the worker before
+// registration, just as the installed service does.
+func TestServedPAMRevocationBetweenSweeps(t *testing.T) {
+	checkGuidedPostgresReader(t, 0)
+}
+
+func checkGuidedPostgresReader(t *testing.T, interval time.Duration) {
+	t.Helper()
 	pgDSN, stopPG := startPAMPostgres(t)
 	defer stopPG()
 	seedPAMPostgresTable(t, pgDSN)
@@ -42,9 +54,21 @@ func TestServedPAMGuidedPostgresReader(t *testing.T) {
 			providers = append(providers, newConfiguredDynamicProvider(cfg, map[string]bool{role: true}, time.Minute, base.credentials, nil))
 		}
 		d.TenantDynamicSecretProviders[servedTestTenant] = providers
-		d.PAM = PAMConfig{Enabled: true, MaxTTL: time.Minute, ExpiryInterval: 10 * time.Millisecond, Attestors: []attest.Attestor{servedPAMAttestor{}}}
+		d.PAM = PAMConfig{Enabled: true, MaxTTL: time.Minute, ExpiryInterval: interval, Attestors: []attest.Attestor{servedPAMAttestor{}}}
 	})
 	startServedExternalCADispatcher(t, h)
+	startWorker := func() func() {
+		worker, stop := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { defer close(done); h.srv.RunPAMSessionExpiry(worker) }()
+		return func() { stop(); <-done }
+	}
+	if interval == 0 {
+		if h.srv.pam.expiryInterval != defaultPAMExpiryInterval {
+			t.Fatal("expected the installed expiry interval")
+		}
+		defer startWorker()()
+	}
 	registrar := seedScopedTokenSubject(t, h.store, h.tenant, "guided-registrar", "access:read", "access:targets.write")
 	requester := seedScopedTokenSubject(t, h.store, h.tenant, "guided-requester", "access:write", "access:read")
 	register := func(id, provider, role string, want int) {
@@ -94,10 +118,9 @@ func TestServedPAMGuidedPostgresReader(t *testing.T) {
 	if code, _ := secretsReqKey(t, h, http.MethodPost, "/api/v1/access/sessions/"+issued.ID+"/revoke", requester, "end-guided", map[string]any{"reason": "finished review"}); code != http.StatusAccepted {
 		t.Fatalf("revoke returned HTTP %d", code)
 	}
-	worker, stop := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { defer close(done); h.srv.RunPAMSessionExpiry(worker) }()
-	defer func() { stop(); <-done }()
+	if interval != 0 {
+		defer startWorker()()
+	}
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		if h.hasEvent(t, "pam.session.revoked") && !pamPostgresRoleExists(t, pgDSN, issued.Postgres.Username) {

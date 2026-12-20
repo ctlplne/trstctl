@@ -37,6 +37,7 @@ import (
 // it had been delivered.
 type secretIntegrationOutboxDispatcher struct {
 	scheduleLeaseExpiry  func(string, time.Time)
+	wakePAMRevocations   func()
 	discoveryScan        func(context.Context, orchestrator.Message) error
 	discoveryScanFailure func(context.Context, orchestrator.Message) error
 	// recordingUpload stores staged gateway recording chunks (A278);
@@ -388,14 +389,17 @@ func (d *secretIntegrationOutboxDispatcher) DeliverTerminalFailure(ctx context.C
 			return true, err
 		}
 		if settled, _, err := d.recoverDynamicSecretRevocationOutcome(ctx, m, item, record); err != nil || settled {
+			d.notifyPAMRevocation(record, err)
 			return true, err
 		}
 		outcomeID := item.LeaseID
 		if item.AttemptID != "" {
 			outcomeID = item.AttemptID
 		}
-		return true, d.appendAndProjectID(ctx, dynamicSecretEventID(m.TenantID, item.TenantEpoch, "provider-revocation-failed", outcomeID), m.TenantID, projections.EventDynamicSecretLeaseRevocationFailed,
+		err = d.appendAndProjectID(ctx, dynamicSecretEventID(m.TenantID, item.TenantEpoch, "provider-revocation-failed", outcomeID), m.TenantID, projections.EventDynamicSecretLeaseRevocationFailed,
 			projections.DynamicSecretLeaseFailure{TenantEpoch: item.TenantEpoch, ID: item.LeaseID, AttemptID: item.AttemptID, Error: terminal})
+		d.notifyPAMRevocation(record, err)
+		return true, err
 	case strings.HasPrefix(m.Destination, secretSyncDestinationPrefix):
 		var payload secretSyncOutboxPayload
 		if err := json.Unmarshal(m.Payload, &payload); err != nil || payload.ID == "" || payload.Key == "" || payload.Target == "" || len(payload.Sealed) == 0 {
@@ -1090,12 +1094,22 @@ func (d *secretIntegrationOutboxDispatcher) recoverDynamicSecretRevocationOutcom
 	}
 }
 
+// Wake only for a PAM lease after the outcome has been projected. This is
+// a scheduling hint. The broker independently reads the bound lease before
+// it records success or failure. The prefix alone never authorizes an action.
+func (d *secretIntegrationOutboxDispatcher) notifyPAMRevocation(record store.DynamicSecretLease, err error) {
+	if err == nil && d.wakePAMRevocations != nil && strings.HasPrefix(record.IdempotencyKey, "pam-") {
+		d.wakePAMRevocations()
+	}
+}
+
 func (d *secretIntegrationOutboxDispatcher) revokeDynamicSecret(ctx context.Context, m orchestrator.Message) error {
 	item, record, err := d.bindDynamicSecretRevokeOutbox(ctx, m)
 	if err != nil {
 		return err
 	}
 	if settled, failed, err := d.recoverDynamicSecretRevocationOutcome(ctx, m, item, record); err != nil || settled {
+		d.notifyPAMRevocation(record, err)
 		if err == nil && failed {
 			return errors.New("server: refusing provider call for failed dynamic-secret revocation")
 		}
@@ -1126,9 +1140,11 @@ func (d *secretIntegrationOutboxDispatcher) revokeDynamicSecret(ctx context.Cont
 				}
 				return fmt.Errorf("server: revoke dynamic-secret lease %s with provider %s: %w", item.LeaseID, item.Provider, err)
 			}
-			return d.appendAndProjectID(ctx, completedEventID, m.TenantID, projections.EventDynamicSecretLeaseRevocationCompleted, projections.DynamicSecretLeaseRevocationCompleted{
+			err = d.appendAndProjectID(ctx, completedEventID, m.TenantID, projections.EventDynamicSecretLeaseRevocationCompleted, projections.DynamicSecretLeaseRevocationCompleted{
 				TenantEpoch: item.TenantEpoch, ID: item.LeaseID, AttemptID: item.AttemptID, Method: method,
 			})
+			d.notifyPAMRevocation(record, err)
+			return err
 		}
 	}
 	return fmt.Errorf("server: dynamic-secret provider %q is not configured for tenant", item.Provider)

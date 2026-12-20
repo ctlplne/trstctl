@@ -253,6 +253,7 @@ type pamService struct {
 	defaultTTL                          time.Duration
 	maxTTL                              time.Duration
 	expiryInterval                      time.Duration
+	revocationWake                      chan struct{}
 	// checkoutExpiryMu serializes check-out expiry passes: the keyset cursor
 	// below is shared by every pass, and two overlapping passes would race on
 	// it and could end one check-out twice.
@@ -477,7 +478,8 @@ func newPAMService(d pamDeps) (*pamService, error) {
 		providers: d.Providers, kek: d.KEK, outbox: d.Outbox, wakeOutbox: d.WakeOutbox, tenantCrypto: d.TenantCrypto,
 		sshTargets: sshTargets, sshCA: d.SSHCA, sshProtocol: d.SSHProtocol, defaultTTL: defaultTTL,
 		maxTTL: maxTTL, expiryInterval: expiryInterval, clock: clock,
-		orch: d.Orch, approvalTTL: approvalTTL, requiredApprovals: requiredApprovals, autoApprovalAlone: cfg.AutoApprovalAlone, regulatedGovernance: d.RegulatedGovernance,
+		revocationWake: make(chan struct{}, 1),
+		orch:           d.Orch, approvalTTL: approvalTTL, requiredApprovals: requiredApprovals, autoApprovalAlone: cfg.AutoApprovalAlone, regulatedGovernance: d.RegulatedGovernance,
 		targetDeps: d, agentCAPEM: d.AgentCAPEM, secretReader: d.SecretReader, rotation: d.AccountRotation,
 	}, nil
 }
@@ -1118,7 +1120,20 @@ func (s *pamService) RevokePAMSession(ctx context.Context, tenantID, id, request
 		current.RevocationRequestedBy != requester || current.RevocationReason != reason {
 		return api.PAMSession{}, api.ErrPAMTerminal
 	}
+	if current.Status == store.PAMSessionStatusRevoking {
+		s.wakeRevocations()
+	}
 	return current, nil
+}
+
+// Wake the existing worker after a durable request or provider outcome.
+// A single queued signal covers a burst. The store retains the pending work,
+// including across restarts, missed local signals and delivery on a peer.
+func (s *pamService) wakeRevocations() {
+	select {
+	case s.revocationWake <- struct{}{}:
+	default:
+	}
 }
 
 func (s *pamService) preparePAMSessionOpen(ctx context.Context, tenantID, idempotencyKey, requester string, req api.PAMSessionRequest) (api.PAMSessionRequest, error) {
@@ -1426,36 +1441,51 @@ func (s *pamService) ListPAMSessions(ctx context.Context, tenantID string, limit
 func (s *pamService) RunExpiry(ctx context.Context) {
 	ticker := time.NewTicker(s.expiryInterval)
 	defer ticker.Stop()
+	s.runMaintenance(ctx)
 	for {
-		_ = s.expireOnce(ctx)
-		s.reconcileEmergencyNotices(ctx)
-		s.sweepBrowser(s.clock())
-		s.ensureGatewayJobs(ctx)
-		s.markLostGateways(ctx)
-		s.sealIdleRecordings(ctx)
-		s.deleteExpiredRecordings(ctx)
-		s.purgeExpiredSignIns(ctx)
-		s.scanAccountFlags(ctx)
-		s.certifyPeriodically(ctx)
-		s.expireCheckouts(ctx, s.clock().UTC())
 		select {
 		case <-ctx.Done():
 			return
+		case <-s.revocationWake:
+			_ = s.processRevocations(ctx)
 		case <-ticker.C:
+			s.runMaintenance(ctx)
 		}
 	}
 }
 
-func (s *pamService) expireOnce(ctx context.Context) error {
-	first := s.recoverIncompleteSSHActivations(ctx)
+func (s *pamService) runMaintenance(ctx context.Context) {
+	_ = s.expireOnce(ctx)
+	s.reconcileEmergencyNotices(ctx)
+	s.sweepBrowser(s.clock())
+	s.ensureGatewayJobs(ctx)
+	s.markLostGateways(ctx)
+	s.sealIdleRecordings(ctx)
+	s.deleteExpiredRecordings(ctx)
+	s.purgeExpiredSignIns(ctx)
+	s.scanAccountFlags(ctx)
+	s.certifyPeriodically(ctx)
+	s.expireCheckouts(ctx, s.clock().UTC())
+}
+
+func (s *pamService) processRevocations(ctx context.Context) error {
+	var first error
 	revoking, err := s.store.ListRevokingPAMSessions(ctx, 100)
 	if err != nil {
-		return errors.Join(first, err)
+		return err
 	}
 	for _, rec := range revoking {
 		if err := s.revokeSession(ctx, rec); err != nil && first == nil {
 			first = err
 		}
+	}
+	return first
+}
+
+func (s *pamService) expireOnce(ctx context.Context) error {
+	first := s.recoverIncompleteSSHActivations(ctx)
+	if err := s.processRevocations(ctx); err != nil {
+		first = errors.Join(first, err)
 	}
 	due, err := s.store.ListDuePAMSessions(ctx, s.clock().UTC(), 100)
 	if err != nil {

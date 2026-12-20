@@ -2772,6 +2772,11 @@ func (s *Server) configureOutboxHandler(d Deps, orch *orchestrator.Orchestrator,
 		secretIntegrations.staticRotationFailure = s.api.FailStaticSecretRotation
 		secretIntegrations.observeMovedSecretDelivery = s.api.ObserveMovedSecretDelivery
 	}
+	secretIntegrations.wakePAMRevocations = func() {
+		if s.pam != nil {
+			s.pam.wakeRevocations()
+		}
+	}
 	secretIntegrations.discoveryScan = func(ctx context.Context, m orchestrator.Message) error {
 		if s.pam == nil {
 			return api.ErrPAMUnavailable

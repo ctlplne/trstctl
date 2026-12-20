@@ -406,7 +406,10 @@ requires an `Idempotency-Key` and a nonempty `reason`. The original requester
 can revoke their own session with `access:sessions.open`. Revoking another
 requester's session requires `access:write`. The server first
 records `pam.session.revocation_requested` with the authenticated actor and moves
-the session to `revoking`. The worker marks it `revoked` only after the PostgreSQL
+the session to `revoking`. The server wakes the local worker when it records
+the request and again when it records the PostgreSQL provider’s result.
+The periodic check picks up pending work after a restart or a missed signal.
+The worker marks the session `revoked` only after the PostgreSQL
 provider confirms role removal, or after the tenant's served SSH KRL includes the
 exact PAM certificate serial and key ID. For SSH, `pam.session.revoked` records
 publication. Until each host loads the updated list, it may accept new logins.
