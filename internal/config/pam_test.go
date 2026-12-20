@@ -9,6 +9,16 @@ import (
 	"testing"
 )
 
+func TestPAMGuidedPostgresRole(t *testing.T) {
+	for _, role := range []string{"reader", "readonly", "writer", "Reader", "read", "reader-admin", " reader"} {
+		p := PAM{Enabled: true, PostgresTargets: []PAMPostgresTarget{{TenantID: "22222222-2222-4222-8222-222222222222", ID: "reports", ProviderID: "guided-pg", AllowedRoles: []string{role}}}}
+		want := role == "reader" || role == "readonly" || role == "writer"
+		if got := len(validatePAM(p)) == 0; got != want {
+			t.Errorf("role %q allowed %v, want %v", role, got, want)
+		}
+	}
+}
+
 func TestPAMRequiresCompleteOperatorTargetReferences(t *testing.T) {
 	const tenantID = "22222222-2222-4222-8222-222222222222"
 	valid := PAM{Enabled: true, ApprovalTTL: "15m", RequiredApprovals: 2, SignInRetention: "2160h",

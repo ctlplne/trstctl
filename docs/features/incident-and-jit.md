@@ -476,9 +476,16 @@ The broker resolves attestors from
 the existing tenant-managed workload trust-source API at request time and refuses a
 method with no enabled tenant trust. Operator target configuration and tenant
 registration bind each target to one tenant. PostgreSQL targets require
-an existing tenant PostgreSQL dynamic-secret provider and an explicit role
-allowlist using `readonly` or `writer`; an unlisted role is
-rejected before a credential is created. SSH targets require a host, port, and
+an existing PostgreSQL provider in the same tenant. In **Register target**,
+enter that provider's ID and the exact roles to allow. Guided setup creates
+`reader`. Choose **Use reader** when the console offers it, or enter
+`reader` directly. A provider that offers only `readonly` requires that exact
+name. The broker checks each requested role against the provider before it
+creates a login. Both `reader` and `readonly` require read-only access. If a
+provider assigns either role write access, correct its `role_access` binding.
+For write access, explicitly configure and approve `writer`.
+
+SSH targets require a host, port, and
 principal list; only the `user` role is valid, and an empty principal list grants
 nobody.
 An SSH PAM target must belong to the tenant of the served SSH protocol and KRL;

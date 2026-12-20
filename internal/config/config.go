@@ -6379,6 +6379,12 @@ func validateServedSurfaces(c *Config) []error {
 	return errs
 }
 
+// ValidPAMPostgresRole lists exact names for a PostgreSQL PAM session.
+// The target must also verify the role against its tenant's provider.
+func ValidPAMPostgresRole(role string) bool {
+	return role == "reader" || role == "readonly" || role == "writer"
+}
+
 func validatePAM(p PAM) []error {
 	if !p.Enabled {
 		return nil
@@ -6441,8 +6447,8 @@ func validatePAM(p PAM) []error {
 		}
 		seen[key] = true
 		for _, role := range target.AllowedRoles {
-			if role != "readonly" && role != "writer" {
-				errs = append(errs, fmt.Errorf("%s role %q must be readonly or writer", prefix, role))
+			if !ValidPAMPostgresRole(role) {
+				errs = append(errs, fmt.Errorf("%s role %q must be reader, readonly or writer", prefix, role))
 			}
 		}
 	}

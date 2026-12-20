@@ -2230,7 +2230,13 @@ func (p *configuredDynamicProvider) RotationPhase(role string) string {
 	return dynsecret.RotationTwoPhase
 }
 
-// rotationAccountPairs returns every role's two-user pair for the backend.
+// A provider can explicitly override the access implied by a role name.
+// Use the same classification as the lease backend before admitting a reader.
+func (p *configuredDynamicProvider) readOnlyDatabaseRole(role string) bool {
+	class, ok := dbaccess.OfRole(role, p.cfg.RoleAccess[role])
+	return ok && class == dbaccess.Read
+}
+
 // databaseRoleAccess is the access class role_access gives each role of a
 // PostgreSQL, MySQL or MongoDB provider (A239-L1). Configuration validation
 // already refused a class that is neither read nor readwrite; a role without
@@ -2245,6 +2251,7 @@ func (p *configuredDynamicProvider) databaseRoleAccess() dynsecret.DatabaseRoleA
 	return dynsecret.DatabaseRoleAccess{RoleAccess: bound}
 }
 
+// rotationAccountPairs returns every role's two-user pair for the backend.
 func (p *configuredDynamicProvider) rotationAccountPairs() map[string][2]string {
 	pairs := map[string][2]string{}
 	for role := range p.cfg.RotationAccounts {

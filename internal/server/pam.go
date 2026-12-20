@@ -484,8 +484,8 @@ func newPAMService(d pamDeps) (*pamService, error) {
 
 // buildPAMDatabaseTargets checks every configured database target against
 // its tenant's providers: a provider of the type's kind that enables each
-// allowed role. A PostgreSQL target's roles are the provider's readonly and
-// writer; every other type must name its gateway.
+// allowed role. PostgreSQL roles use exact provider names. Every other
+// database type must name its gateway.
 func buildPAMDatabaseTargets(d pamDeps) (map[pamDatabaseID]*pamDatabaseTarget, error) {
 	cfg := d.Config
 	all := make([]PAMDatabaseTarget, 0, len(cfg.PostgresTargets)+len(cfg.DatabaseTargets))
@@ -543,7 +543,7 @@ func buildPAMDatabaseTargets(d pamDeps) (map[pamDatabaseID]*pamDatabaseTarget, e
 		}
 		roles := make(map[string]struct{}, len(target.AllowedRoles))
 		for _, role := range target.AllowedRoles {
-			if target.TargetType == pamTargetPostgres && target.AccountSecret == "" && role != "readonly" && role != "writer" {
+			if target.TargetType == pamTargetPostgres && target.AccountSecret == "" && !config.ValidPAMPostgresRole(role) {
 				return nil, fmt.Errorf("server: PAM postgres target %q has unsupported role %q", target.ID, role)
 			}
 			if strings.TrimSpace(role) == "" {
@@ -670,6 +670,13 @@ func buildPAMDatabaseTargets(d pamDeps) (map[pamDatabaseID]*pamDatabaseTarget, e
 			for role := range roles {
 				if !providerRoles[role] {
 					return nil, fmt.Errorf("server: PAM target %q role %q is not enabled on its provider", target.ID, role)
+				}
+				if target.TargetType == pamTargetPostgres && target.AccountSecret == "" && (role == "reader" || role == "readonly") {
+					// An explicit role_access binding takes precedence over the name.
+					source, ok := provider.(interface{ readOnlyDatabaseRole(string) bool })
+					if !ok || !source.readOnlyDatabaseRole(role) {
+						return nil, fmt.Errorf("server: PAM target %q requires a read-only provider binding for %q", target.ID, role)
+					}
 				}
 			}
 			if target.AccountSecret != "" {

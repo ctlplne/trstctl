@@ -71,7 +71,7 @@ const targetSchema = z
       const roles = splitList(value.allowed_roles);
       if ((value.target_type === "rdp" || value.target_type === "netdevice" || isCheckoutAccount(value.target_type)) && roles.length !== 1)
         ctx.addIssue({ code: "custom", path: ["allowed_roles"], message: translateNow("admin.access.desktop.oneAccount") });
-      if (roles.length === 0 || (value.target_type === "postgres" && roles.some((role) => role !== "readonly" && role !== "writer")))
+      if (roles.length === 0 || (value.target_type === "postgres" && roles.some((role) => role !== "reader" && role !== "readonly" && role !== "writer")))
         ctx.addIssue({
           code: "custom",
           path: ["allowed_roles"],
@@ -180,6 +180,20 @@ export function PAMTargetsPanel({
   const folders = useApiQuery(["pam-folders"], api.pamFolders, { enabled: formOpen, retry: false });
   const providers = useApiQuery(["dynamic-secret-providers"], api.dynamicSecretProviders, { enabled: formOpen && canReadProviders, retry: false });
   const availableProviders = canReadProviders && !providers.error ? providers.data?.configured_providers : undefined;
+  const pgRoles = useMemo(
+    () => new Map(availableProviders?.filter((p) => p.type === "postgresql" && p.ready).map((p) => [p.id, p.allowed_roles] as const)),
+    [availableProviders],
+  );
+  const registrationSchema = useMemo(
+    () =>
+      targetSchema.superRefine((value, ctx) => {
+        if (value.target_type !== "postgres") return;
+        const roles = pgRoles.get(value.provider_id);
+        if (roles && splitList(value.allowed_roles).some((role) => !roles.includes(role)))
+          ctx.addIssue({ code: "custom", path: ["allowed_roles"], message: translateNow("admin.access.providerRoleMismatch") });
+      }),
+    [pgRoles],
+  );
   const queryClient = useQueryClient();
   const [disableTarget, setDisableTarget] = useState<PAMTarget | null>(null);
   const [disableReason, setDisableReason] = useState("");
@@ -194,10 +208,11 @@ export function PAMTargetsPanel({
     register,
     control,
     handleSubmit,
+    setValue,
     reset,
     formState: { errors },
   } = useForm<TargetForm>({
-    resolver: zodResolver(targetSchema),
+    resolver: zodResolver(registrationSchema),
     defaultValues: emptyTarget,
   });
   const targetType = useWatch({ control, name: "target_type" });
@@ -588,12 +603,29 @@ export function PAMTargetsPanel({
                 <Input
                   list={targetType === "rdp" || targetType === "netdevice" || isCheckoutAccount(targetType) ? "pam-desktop-accounts" : undefined}
                   {...register("allowed_roles")}
+                  aria-describedby={targetType === "postgres" ? "pam-postgres-role-guide" : undefined}
                   aria-invalid={!!errors.allowed_roles}
                 />
-                {errors.allowed_roles ? (
-                  <span role="alert">{t(targetType === "postgres" ? "admin.access.rolesHelp" : "admin.access.providerRolesRequired")}</span>
-                ) : null}
+                {errors.allowed_roles ? <span role="alert">{errors.allowed_roles.message}</span> : null}
               </label>
+              {targetType === "postgres" ? (
+                <div className="grid justify-items-start gap-1">
+                  <p id="pam-postgres-role-guide" className="text-sm">
+                    {t("admin.access.postgresRoleGuide")}
+                  </p>
+                  {pgRoles.get(providerID.trim())?.includes("reader") ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => setValue("allowed_roles", "reader", { shouldDirty: true, shouldValidate: true })}
+                    >
+                      {t("admin.access.useReader")}
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
               {targetType === "rdp" || targetType === "netdevice" || isCheckoutAccount(targetType) ? (
                 <datalist id="pam-desktop-accounts">
                   {availableProviders

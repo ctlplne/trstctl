@@ -11242,7 +11242,19 @@ export const messages = {
     description: "Gateway binding validation.",
   },
   "admin.access.providerRequired": { defaultMessage: "Choose an existing provider of the selected type.", description: "PAM provider validation." },
-  "admin.access.rolesHelp": { defaultMessage: "Enter readonly, writer, or both separated by a comma.", description: "PAM PostgreSQL role allowlist help." },
+  "admin.access.rolesHelp": {
+    defaultMessage: "Enter reader, readonly or writer. Separate multiple roles with commas.",
+    description: "PAM PostgreSQL role allowlist help.",
+  },
+  "admin.access.postgresRoleGuide": {
+    defaultMessage: "Guided setup uses reader. Enter the exact role names enabled on the provider. Use writer only for approved write access.",
+    description: "Explain how to match the PostgreSQL provider before registration.",
+  },
+  "admin.access.providerRoleMismatch": {
+    defaultMessage: "Choose only roles enabled on this provider. Reader roles must match the provider’s spelling.",
+    description: "A PostgreSQL role is absent from the selected provider.",
+  },
+  "admin.access.useReader": { defaultMessage: "Use reader", description: "Set the exact guided PostgreSQL role as the only allowed role." },
   "admin.access.sshHost": { defaultMessage: "SSH host", description: "PAM SSH target host." },
   "admin.access.sshPort": { defaultMessage: "SSH port", description: "PAM SSH target TCP port." },
   "admin.access.hostPort": { defaultMessage: "{host}:{port}", description: "PAM SSH target host and port readback." },

@@ -8,6 +8,7 @@ import { PAMTargetsPanel } from "@/pages/PAMTargetsPanel";
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
     pamTargets: vi.fn(),
+    dynamicSecretProviders: vi.fn(),
     registerPAMTarget: vi.fn(),
     disablePAMTarget: vi.fn(),
     checkPAMTargetHealth: vi.fn(),
@@ -21,11 +22,11 @@ vi.mock("@/lib/api", async (original) => {
 beforeEach(() => {
   for (const mock of Object.values(apiMock)) mock.mockReset();
 });
-function mount(canManage: boolean) {
+function mount(canManage: boolean, canReadProviders = false) {
   render(
     <AppQueryProvider>
       <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
-        <PAMTargetsPanel canManage={canManage} />
+        <PAMTargetsPanel canManage={canManage} canReadProviders={canReadProviders} />
       </IntlProvider>
     </AppQueryProvider>,
   );
@@ -64,6 +65,72 @@ it("lets a target registrar create, read back, and disable a tenant target", asy
   await user.click(within(disableDialog).getByRole("button", { name: "Disable target" }));
   await waitFor(() => expect(apiMock.disablePAMTarget).toHaveBeenCalledWith("postgres", "incident-db", "retired", expect.any(String)));
   expect(await screen.findByText("Target incident-db disabled for new requests.")).toBeInTheDocument();
+});
+
+it("offers the guided PostgreSQL role and requires the selected provider to support that exact role", async () => {
+  const user = userEvent.setup();
+  apiMock.pamTargets.mockResolvedValue({ items: [] });
+  apiMock.dynamicSecretProviders.mockResolvedValue({
+    configured_providers: [
+      { id: "guided", type: "postgresql", ready: true, allowed_roles: ["reader"] },
+      { id: "legacy", type: "postgresql", ready: true, allowed_roles: ["readonly"] },
+    ],
+  });
+  apiMock.registerPAMTarget.mockImplementation(async (input) => ({ ...input, source: "tenant", enabled: true }));
+  mount(true, true);
+  await user.click(await screen.findByRole("button", { name: "Register target" }));
+  const form = within(screen.getByRole("dialog", { name: "Register target" }));
+  await user.type(form.getByRole("textbox", { name: "Target ID" }), "reports");
+  const provider = form.getByRole("combobox", { name: "PostgreSQL provider ID" });
+  const roles = form.getByRole("textbox", { name: "Allowed roles or principals" });
+  const submit = form.getByRole("button", { name: "Register target" });
+  await user.type(provider, "guided");
+  const select = await form.findByRole("button", { name: "Use reader" });
+  expect(roles).toHaveValue("readonly");
+  await user.click(submit);
+  expect(await form.findByText(/Choose only roles enabled on this provider/)).toBeInTheDocument();
+  expect(apiMock.registerPAMTarget).not.toHaveBeenCalled();
+  await user.click(select);
+  expect(roles).toHaveValue("reader");
+  await user.clear(provider);
+  await user.type(provider, "legacy");
+  expect(form.queryByRole("button", { name: "Use reader" })).not.toBeInTheDocument();
+  await user.click(submit);
+  expect(await form.findByText(/Choose only roles enabled on this provider/)).toBeInTheDocument();
+  expect(apiMock.registerPAMTarget).not.toHaveBeenCalled();
+  await user.clear(provider);
+  await user.type(provider, "guided");
+  await user.click(submit);
+  await waitFor(() =>
+    expect(apiMock.registerPAMTarget).toHaveBeenCalledWith(
+      { id: "reports", target_type: "postgres", provider_id: "guided", allowed_roles: ["reader"] },
+      expect.any(String),
+    ),
+  );
+  expect(apiMock.registerPAMTarget).toHaveBeenCalledTimes(1);
+});
+
+it("supports the exact source role without requiring provider directory access", async () => {
+  const user = userEvent.setup();
+  apiMock.pamTargets.mockResolvedValue({ items: [] });
+  apiMock.registerPAMTarget.mockImplementation(async (input) => ({ ...input, source: "tenant", enabled: true }));
+  mount(true);
+  await user.click(await screen.findByRole("button", { name: "Register target" }));
+  const form = within(screen.getByRole("dialog", { name: "Register target" }));
+  await user.type(form.getByRole("textbox", { name: "Target ID" }), "reports");
+  await user.type(form.getByRole("combobox", { name: "PostgreSQL provider ID" }), "guided");
+  const roles = form.getByRole("textbox", { name: "Allowed roles or principals" });
+  expect(roles).toHaveAccessibleDescription(/Guided setup uses reader/);
+  await user.clear(roles);
+  await user.type(roles, "reader");
+  await user.click(form.getByRole("button", { name: "Register target" }));
+  await waitFor(() =>
+    expect(apiMock.registerPAMTarget).toHaveBeenCalledWith(
+      { id: "reports", target_type: "postgres", provider_id: "guided", allowed_roles: ["reader"] },
+      expect.any(String),
+    ),
+  );
+  expect(apiMock.dynamicSecretProviders).not.toHaveBeenCalled();
 });
 
 it("shows target inventory but no registration controls to a session requester", async () => {
