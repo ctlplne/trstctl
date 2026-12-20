@@ -795,6 +795,30 @@ opens the shared HTTP gate/SPIFFE UDS; event replay restores that state after re
 KMIP is part of the free core but stays an mTLS-configured listener the eval shortcut never
 enables.
 
+### Starting from the local release installers
+
+After claiming an empty local installation, open **Review enrollment setup** on
+the enrollment protocols page. If the host manages individual protocols, an
+issuer administrator can choose **Local installer** for a dedicated evaluation.
+Compare the workspace ID to the organization you claimed. Use Bash on the
+installation host, as the installer account. Run the check first and review
+the proposed restart separately. Keep custom settings under host administration.
+
+- **Single binary installer.** The check uses the installed server and a private
+  SPIFFE socket under the evaluation directory (`spiffe/workload.sock`). It
+  creates no listener. The service enforces the private directory and file
+  permissions when it starts. Stop the foreground evaluation before restarting.
+- **Docker Compose installer.** The check reads the running project and gives
+  Compose an in-memory override for the selected tenant. The restart keeps the
+  signed file and volumes and targets only the control plane. The command
+  leaves other services running. A model check cannot confirm client access.
+
+Keep the generated command for restarts. The installer files stay unchanged.
+Using the original settings removes the preset from that running instance.
+An earlier approval can take effect again when that profile returns. After a
+restart, check the profile and public responders again. Activate the group only
+with approval. Confirm client eligibility and perform an actual enrollment.
+
 ## Reference
 
 - **EST:** `GET /.well-known/est/cacerts`, `POST /.well-known/est/simpleenroll`,

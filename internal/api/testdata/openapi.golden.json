@@ -59875,6 +59875,10 @@
           "authority_key": {
             "type": "string"
           },
+          "host_principals_configured": {
+            "description": "The host name allowlist has entries. Preview still checks each requested name.",
+            "type": "boolean"
+          },
           "krl_version": {
             "type": "integer"
           },
@@ -59887,6 +59891,10 @@
           "tenant_id": {
             "format": "uuid",
             "type": "string"
+          },
+          "user_principals_configured": {
+            "description": "The direct SSH login allowlist has entries. Preview still checks each requested login.",
+            "type": "boolean"
           }
         },
         "required": [

@@ -711,6 +711,7 @@ describe("exported API surface census", () => {
     const catalog = JSON.stringify({ version: 1, application_id: "order/entry", tenant_id: tenantId }, null, 2) + "\n";
     const ticket = { application_id: "order/entry", review_id: "first/review", case_id: "case", scope_digest: "scope", action: "reopen" };
     const readInputs: Record<string, unknown[]> = {
+      owner: ["owner/id", signal],
       getApplicationTicketSync: ["request/+one", signal],
       getApplicationEstate: ["order/entry", signal],
       exportApplicationCoverage: ["order/entry", "approval+one", signal],
@@ -755,11 +756,22 @@ describe("exported API surface census", () => {
       syncApplicationTicket: [ticket, "ticket-update"],
       reviewApplicationCatalog: [catalog, "reviewed+digest", "first/review", "save-catalog"],
     };
+    const reviewer = { tenant_id: tenantId, subject: "operator/name" };
+    const statement = { final_epoch: 7, operator: "approver", not_after: 1900000000 };
+    const retirement = {
+      final_epoch: 7,
+      confirm_irreversible: true,
+      approvals: [{ operator: statement.operator, not_after: statement.not_after, signature: "signature" }],
+    };
+    const retirementInputs: Record<string, unknown[]> = {
+      caRetirementStatement: ["authority/id", statement, reviewer],
+      retireCAKey: ["authority/id", retirement, "retirement-key", reviewer],
+    };
     for (const [name, member] of Object.entries(api)) {
       const before = transport.mock.calls.length;
       const operation = member as unknown as GenericOperation;
       await expect(
-        operation(...(readInputs[name] ?? writeInputs[name] ?? [universalInput, optionBag, "operator reason"])),
+        operation(...(readInputs[name] ?? writeInputs[name] ?? retirementInputs[name] ?? [universalInput, optionBag, "operator reason"])),
         `api.${name}`,
       ).resolves.not.toBeUndefined();
       expect(transport.mock.calls.length, `api.${name} bypassed the shared fetch seam`).toBeGreaterThan(before);
@@ -820,7 +832,33 @@ describe("exported API surface census", () => {
     expect(downloadAnchors.map((anchor) => anchor.download)).toContain("trstctl-report-item/id.json");
     for (const anchor of downloadAnchors) expect(anchor.href).toMatch(/^blob:/);
 
+    // The server renders bytes for the reviewer before a separate, idempotent retirement command.
+    const retirePath = "/api/v1/ca/keys/authority%2Fid/retirement";
+    const statementPath = retirePath + "/approval-statement";
+    for (const [path, payload, key] of [
+      [statementPath, statement, null],
+      [retirePath, retirement, "retirement-key"],
+    ] as const) {
+      const calls = transport.mock.calls.filter(([url]) => url === path);
+      expect(calls).toHaveLength(1);
+      const init = calls[0][1];
+      const headers = new Headers(init?.headers);
+      expect(init?.method).toBe("POST");
+      expect(init?.body).toBe(JSON.stringify(payload));
+      expect(headers.get("Content-Type")).toBe("application/json");
+      expect(headers.get("X-Tenant-ID")).toBe(tenantId);
+      expect(headers.get("X-Trstctl-Expected-Subject")).toBe("operator%2Fname");
+      expect(headers.get("X-CSRF-Token")).toBe("csrf-census");
+      expect(headers.get("Idempotency-Key")).toBe(key);
+      if (path === statementPath) {
+        expect(init?.cache).toBe("no-store");
+        expect(init?.mode).toBe("same-origin");
+        expect(init?.redirect).toBe("error");
+      }
+    }
     const readOnlyPosts = new Set([
+      // getCAKeyRetirementApprovalStatement is a KeysRead operation. No signer command is created.
+      statementPath,
       // Computes the column mapping against current inventory. Apply is a separate POST.
       "/api/v1/switching/imports/preview",
       "/api/v1/switching/imports/certificate%2Fid/waves/preview",

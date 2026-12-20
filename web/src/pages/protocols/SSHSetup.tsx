@@ -68,6 +68,7 @@ function SetupChecks({ tenant, subject }: { tenant: string; subject: string }) {
   const catalog = useCapabilities();
   const authority = useProtocolOperation("getSSHStatus");
   const canReadSSH = useCan("certs:read");
+  const canConfigure = useCan("issuers:write");
   const known = catalog.enabled && !catalog.error && !catalog.loading;
   const unavailable = authority.unavailable?.code === "dependency_not_configured";
   const checkAuthority = known && canReadSSH && authority.runnable;
@@ -94,6 +95,10 @@ function SetupChecks({ tenant, subject }: { tenant: string; subject: string }) {
             <pre className="mt-2 whitespace-pre-wrap break-all text-caption">{value.authority_key}</pre>
           </details>
           <p>{t("sshSetup.proof")}</p>
+          {value.host_principals_configured === false && <p>{t("sshTrust.policy.noHosts")}</p>}
+          {value.user_principals_configured === false && <p>{t("sshTrust.policy.noUsers")}</p>}
+          {(value.host_principals_configured === false || value.user_principals_configured === false) &&
+            (canConfigure ? <ServerSettings tenant={tenant} current={value} /> : <p>{t("sshSetup.admin")}</p>)}
           <Link to="/ssh" className={buttonVariants({ className: "justify-self-start" })}>
             {t("sshSetup.open")}
           </Link>
@@ -145,8 +150,10 @@ function literals(value: string, host: boolean) {
   });
 }
 
-function ServerSettings({ tenant }: { tenant: string }) {
+function ServerSettings({ tenant, current }: { tenant: string; current?: SSHStatus }) {
   const { t } = useTranslation();
+  const usersMissing = !current || current.user_principals_configured === false;
+  const hostsMissing = !current || current.host_principals_configured === false;
   const schema = z
     .object({
       users: z
@@ -158,7 +165,7 @@ function ServerSettings({ tenant }: { tenant: string }) {
         .trim()
         .refine((v) => literals(v, true), t("sshSetup.hostsInvalid")),
     })
-    .refine((v) => v.users || v.hosts, { path: ["users"], message: t("sshSetup.required") });
+    .refine((v) => (usersMissing && v.users) || (hostsMissing && v.hosts), { path: [usersMissing ? "users" : "hosts"], message: t("sshSetup.required") });
   const {
     register,
     handleSubmit,
@@ -179,10 +186,9 @@ function ServerSettings({ tenant }: { tenant: string }) {
     reset();
     setSettings(
       [
-        "TRSTCTL_PROTOCOLS_SSH_ENABLED=true",
-        "TRSTCTL_PROTOCOLS_SSH_TENANT_ID=" + tenant,
-        ...(data.users ? ["TRSTCTL_PROTOCOLS_SSH_USER_PRINCIPALS=" + list(data.users).join(",")] : []),
-        ...(data.hosts ? ["TRSTCTL_PROTOCOLS_SSH_HOST_PRINCIPALS=" + list(data.hosts).join(",")] : []),
+        ...(current ? [] : ["TRSTCTL_PROTOCOLS_SSH_ENABLED=true", "TRSTCTL_PROTOCOLS_SSH_TENANT_ID=" + tenant]),
+        ...(usersMissing && data.users ? ["TRSTCTL_PROTOCOLS_SSH_USER_PRINCIPALS=" + list(data.users).join(",")] : []),
+        ...(hostsMissing && data.hosts ? ["TRSTCTL_PROTOCOLS_SSH_HOST_PRINCIPALS=" + list(data.hosts).join(",")] : []),
       ].join("\n"),
     );
   }
@@ -206,14 +212,18 @@ function ServerSettings({ tenant }: { tenant: string }) {
       <h3 id="ssh-settings-heading" className="text-body font-semibold">
         {t("sshSetup.local")}
       </h3>
-      <p className="max-w-3xl text-body">{t("sshSetup.localDetails")}</p>
+      <p className="max-w-3xl text-body">{t(current ? "sshTrust.policy.update" : "sshSetup.localDetails")}</p>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label={t("sshSetup.users")} error={errors.users?.message}>
-          {(control) => <Input {...control} {...register("users")} autoComplete="off" />}
-        </Field>
-        <Field label={t("sshSetup.hosts")} error={errors.hosts?.message}>
-          {(control) => <Input {...control} {...register("hosts")} autoComplete="off" />}
-        </Field>
+        {usersMissing && (
+          <Field label={t("sshSetup.users")} error={errors.users?.message}>
+            {(control) => <Input {...control} {...register("users")} autoComplete="off" />}
+          </Field>
+        )}
+        {hostsMissing && (
+          <Field label={t("sshSetup.hosts")} error={errors.hosts?.message}>
+            {(control) => <Input {...control} {...register("hosts")} autoComplete="off" />}
+          </Field>
+        )}
       </div>
       <p className="text-caption text-muted-foreground">{t("sshSetup.custom")}</p>
       <Button type="submit" className="justify-self-start">

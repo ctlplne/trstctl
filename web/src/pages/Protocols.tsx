@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { SSHSetup } from "@/pages/protocols/SSHSetup";
+import { EnrollmentSetup } from "@/pages/protocols/EnrollmentSetup";
 import { MDMDevicesPanel } from "@/components/MDMDevicesPanel";
 import { MDMCheckInWavePanel } from "@/components/MDMCheckInWavePanel";
 import { Copy, X } from "lucide-react";
@@ -295,6 +296,7 @@ function ProtocolOverview() {
     setCopyResult(null);
     setSPIFFE(result);
   }, []);
+  const [probeRevision, setProbeRevision] = useState(0);
   const [protocolStatuses, setProtocolStatuses] = useState<ProtocolRuntimeStatus[]>([]);
   const [relayAgents, setRelayAgents] = useState<Agent[]>([]);
   const [relayTopologyError, setRelayTopologyError] = useState<string | null>(null);
@@ -384,6 +386,8 @@ function ProtocolOverview() {
     let active = true;
     setStatusLoading(true);
     setStatusError(null);
+    setProtocolStatuses([]);
+    setStatusCheckedAt(null);
     Promise.all([api.protocolStatuses(), api.acmeDNS01Providers(), api.acmeDNS01ProviderConfigs(), api.mdmSCEPStatus()])
       .then(([page, providerCatalog, providerConfigs, mdmStatus]) => {
         if (!active) return;
@@ -403,7 +407,7 @@ function ProtocolOverview() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [probeRevision]);
 
   const statusByProtocol = new Map(protocolStatuses.map((status) => [status.protocol, status]));
   const relaySegments = enrollmentRelaySegments(relayAgents);
@@ -634,6 +638,8 @@ function ProtocolOverview() {
                 ? t("protocols.readiness.next", { method: nextUnreadyMethod.name })
                 : t("protocols.readiness.allReady")}
         </p>
+        {!statusLoading && !statusError && readyMethodCount === 0 && <p className="text-sm">{t("enrollmentGroup.first")}</p>}
+        <EnrollmentSetup method="workspace" onRecheck={() => setProbeRevision((value) => value + 1)} />
       </section>
 
       <section aria-labelledby="protocol-guide-heading" className="border-y border-border">

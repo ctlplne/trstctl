@@ -423,7 +423,33 @@ func TestReprotection_CredentialStartRequiresCurrentReviewedPlanBeforeOutbox(t *
 // anything.
 func TestN0029ApprovalStatementIsTheSignerStatementForTheCallerTenant(t *testing.T) {
 	cs := openStoreOn(t, "vdec_api_approval_statement")
-	served := newServedAPI(t, cs, orchestrator.NewOutbox(cs))
+	outbox := orchestrator.NewOutbox(cs)
+	served := newServedAPI(t, cs, outbox)
+	// The browser renders this document before an operator signs it. A
+	// state change here would also require changing the client contract.
+	for _, tc := range []struct {
+		operation  string
+		path       string
+		permission authz.Permission
+		mutation   bool
+	}{
+		{"getCAKeyRetirementApprovalStatement", "/api/v1/ca/keys/{id}/retirement/approval-statement", authz.KeysRead, false},
+		{"retireCAKey", "/api/v1/ca/keys/{id}/retirement", authz.KeysWrite, true},
+	} {
+		matched := 0
+		for _, route := range decapi.Routes(nil, nil, nil) {
+			if route.OperationID != tc.operation {
+				continue
+			}
+			matched++
+			if route.Method != http.MethodPost || route.Path != tc.path || route.Mutation != tc.mutation || route.ReadOnly == tc.mutation || route.Permission != tc.permission {
+				t.Fatalf("unexpected authorization or side effects for %s", tc.operation)
+			}
+		}
+		if matched != 1 {
+			t.Fatalf("%s matched %d routes, want one", tc.operation, matched)
+		}
+	}
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/ca/keys/key-a/retirement/approval-statement",
 		strings.NewReader(`{"final_epoch":7,"operator":"alice","not_after":1900000000}`))
 	rr := httptest.NewRecorder()
@@ -447,5 +473,8 @@ func TestN0029ApprovalStatementIsTheSignerStatementForTheCallerTenant(t *testing
 		strings.NewReader(`{"final_epoch":7,"operator":"alice"}`)))
 	if rr.Code != http.StatusBadRequest {
 		t.Fatalf("statement without expiry = %d, want 400", rr.Code)
+	}
+	if pending, err := outbox.Pending(t.Context(), tenantA); err != nil || len(pending) != 0 {
+		t.Fatalf("approval statement left %d pending jobs, want zero, error %v", len(pending), err)
 	}
 }

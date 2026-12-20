@@ -2215,9 +2215,16 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
         },
       ],
     });
-    apiMock.caRetirementChecklist.mockRejectedValueOnce(
-      new ApiError(404, JSON.stringify({ status: 404, detail: "no dependency state is recorded for this key in this tenant" })),
-    );
+    apiMock.caRetirementChecklist
+      .mockRejectedValueOnce(new ApiError(404, JSON.stringify({ status: 404, detail: "no dependency state is recorded for this key in this tenant" })))
+      .mockResolvedValueOnce({
+        key_id: "ca-untracked",
+        blocked: true,
+        accounted: 1,
+        total: 2,
+        outstanding: [{ kind: "credential", ref: "leaf-2", detail: "re-issue under the successor" }],
+        guidance: "The isolated signer owns the final decision.",
+      });
 
     renderCAHierarchy("/ca-hierarchy?tab=lifecycle");
     const panel = await screen.findByRole("region", { name: "Key retirement" });
@@ -2288,10 +2295,15 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     await user.click(retire);
 
     await waitFor(() =>
-      expect(apiMock.retireCAKey).toHaveBeenCalledWith("ca-retired", {
-        final_epoch: 7,
-        confirm_irreversible: true,
-      }),
+      expect(apiMock.retireCAKey).toHaveBeenCalledWith(
+        "ca-retired",
+        {
+          final_epoch: 7,
+          confirm_irreversible: true,
+        },
+        expect.any(String),
+        { tenant_id: session.tenant_id, subject: session.subject },
+      ),
     );
     const download = await within(panel).findByRole("link", { name: "Download offline-verifiable destruction record" });
     expect(download).toHaveAttribute("download", "trstctl-ca-key-ca-retired-destruction-record.json");
@@ -2577,10 +2589,15 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     await user.click(within(panel).getByLabelText("I understand this permanently destroys the signer-held key"));
     await user.click(fresh);
     await waitFor(() =>
-      expect(apiMock.retireCAKey).toHaveBeenCalledWith("ca-stale", {
-        final_epoch: 7,
-        confirm_irreversible: true,
-      }),
+      expect(apiMock.retireCAKey).toHaveBeenCalledWith(
+        "ca-stale",
+        {
+          final_epoch: 7,
+          confirm_irreversible: true,
+        },
+        expect.any(String),
+        { tenant_id: session.tenant_id, subject: session.subject },
+      ),
     );
     expect(apiMock.retryCAKeyRetirement).not.toHaveBeenCalled();
   });

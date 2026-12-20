@@ -3,6 +3,7 @@ import { Bell, FileWarning, Radar, ShieldAlert } from "lucide-react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
+import { AuthorityQuarantines } from "@/components/AuthorityQuarantines";
 import { AuthorityAgreementPanel } from "@/components/AuthorityAgreementPanel";
 import { ADCSIssuerHealthPanel } from "@/components/posture/ADCSIssuerHealthPanel";
 import { ADCSTemplatePanel } from "@/components/posture/ADCSTemplatePanel";
@@ -425,6 +426,7 @@ export function Posture() {
           the AD CS template posture because both answer "what does that
           authority actually say", one about policy and one about inventory. */}
           <AuthorityAgreementPanel />
+          <AuthorityQuarantines />
 
           <section aria-labelledby="drift-heading" className="grid gap-3 border-y border-border py-4">
             <div className="flex items-start gap-3">

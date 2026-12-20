@@ -75,6 +75,17 @@ that list. An empty list disables host issuance. OpenSSH pattern syntax such as
 in the configured list. Approve the exact DNS names or IP addresses that this
 CA is allowed to certify before using either the product or raw host route.
 
+Before entering a public key, open **SSH access**. The page checks the CA and
+revocation list separately from the two principal lists. If a list is empty,
+open **Review SSH setup**. An administrator can prepare only the missing settings,
+compare them with the host configuration and restart the service. Check again
+after the restart. A populated list still requires a preview for the exact names.
+
+`GET /api/v1/ssh/status` returns `host_principals_configured` and
+`user_principals_configured` without disclosing individual hostnames or logins.
+An older server may omit these fields. In that case the operator must confirm
+the configuration through the exact request preview.
+
 New SSH user certificates allow a terminal (`permit-pty`) by default. Direct PAM
 sessions also grant only a terminal. For a direct user certificate, request
 `permit-agent-forwarding`, `permit-port-forwarding`, `permit-X11-forwarding` or

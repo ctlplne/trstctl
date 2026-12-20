@@ -47,6 +47,62 @@ type Notice = { kind: "permission" | "error"; message: string };
 type OpenSections = { queue: boolean; history: boolean; specialized: boolean; slack: boolean };
 const profileApprovalsQueryKey = ["profile-edit-approvals"] as const;
 
+// mcpReview.intent records only the operation, escaped route digest and public
+// UUID. Resolve a current name separately. Never put the name into the intent.
+function useMCPOwnerReview(row: ApprovalQueueRow | null) {
+  const { user } = useAuth();
+  const tenant = user?.tenant_id;
+  const subject = user?.subject;
+  const allowed = hasPermission(user, "owners:read");
+  const [result, setResult] = useState<{ row: ApprovalQueueRow; tenant: string; subject: string; name: string | null } | null>(null);
+  const deletion = row?.resource_kind === "mcp_tool" && row.action === "execute" && row.evidence_refs.includes("operation:deleteOwner");
+  const lookup = deletion && allowed && tenant && subject;
+
+  useEffect(() => {
+    if (!lookup || !row || !tenant || !subject) {
+      setResult(null);
+      return;
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    async function resolveName(proposal: ApprovalQueueRow) {
+      // The operation, target and request evidence must all agree. The label
+      // supplies only an ID candidate, never a URL or an authoritative name.
+      const match = /^Delete an owner · id ([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/.exec(proposal.resource_name);
+      if (!match || !proposal.to_state || !/^request:[a-f0-9]{64}$/.test(proposal.to_state)) return null;
+      const id = match[1];
+      const targetBytes = new TextEncoder().encode(tenant + "\0deleteOwner\0/api/v1/owners/" + id);
+      const digest = await crypto.subtle.digest("SHA-256", targetBytes);
+      const target = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+      const expected = ["operation:deleteOwner", "target:" + target, proposal.to_state];
+      if (
+        signal.aborted ||
+        proposal.resource_id !== "mcp:" + target ||
+        proposal.from_state !== "target:" + target ||
+        proposal.evidence_refs.length !== expected.length ||
+        !expected.every((ref) => proposal.evidence_refs.includes(ref))
+      )
+        return null;
+      const owner = await api.owner(id, signal);
+      if (owner.id !== id || owner.tenant_id !== tenant || typeof owner.name !== "string") return null;
+      return owner.name.trim() || null;
+    }
+
+    void resolveName(row)
+      .catch(() => null)
+      .then((name) => {
+        if (!signal.aborted) setResult({ row, tenant, subject, name });
+      });
+    return () => controller.abort();
+  }, [lookup, row, subject, tenant]);
+
+  if (!deletion) return null;
+  if (!lookup) return { pending: false, name: null };
+  if (!result || result.row !== row || result.tenant !== tenant || result.subject !== subject) return { pending: true, name: null };
+  return { pending: false, name: result.name };
+}
+
 export function Approvals() {
   const { formatDate, formatDateTime, t } = useTranslation();
   const [searchParams] = useSearchParams();
@@ -68,6 +124,8 @@ export function Approvals() {
   const [notice, setNotice] = useState<string | null>(null);
   const [selectedRequest, setSelectedRequest] = useState<ApprovalQueueRow | null>(null);
   const [reviewDialogOpen, setReviewDialogOpen] = useState(false);
+  const ownerReview = useMCPOwnerReview(reviewDialogOpen ? selectedRequest : null);
+  const ownerReviewUnavailable = ownerReview !== null && !ownerReview.name;
   const cloudReview = useApiQuery(
     ["cloud-machine-approval", selectedRequest?.resource_id, selectedRequest?.intent_digest],
     ({ signal }) => getCloudMachineChange(selectedRequest?.resource_id ?? "", signal),
@@ -264,7 +322,7 @@ export function Approvals() {
 
   const approve = useCallback(
     async (row: ApprovalQueueRow, singleOperator = false) => {
-      if (!approvalActionText(row)) return;
+      if (!approvalActionText(row) || ownerReviewUnavailable) return;
       if (row.resource_kind === "pam_service_reconcile" && (reconcileUnavailable || selectedRequest?.id !== row.id)) return;
       const key = rowKey(row);
       setBusyKey(key);
@@ -289,7 +347,7 @@ export function Approvals() {
         setBusyKey(null);
       }
     },
-    [closeReview, queryClient, retainDecision, t, reconcileUnavailable, selectedRequest?.id],
+    [closeReview, queryClient, retainDecision, t, ownerReviewUnavailable, reconcileUnavailable, selectedRequest?.id],
   );
 
   async function deny(event: FormEvent<HTMLFormElement>, row: ApprovalQueueRow) {
@@ -737,6 +795,19 @@ export function Approvals() {
             </div>
 
             <GenericRequestSummary row={selectedRequest} detailed />
+            {ownerReview ? (
+              <div className="grid gap-1 rounded-control border border-border p-3 text-sm" role="status">
+                {ownerReview.name ? (
+                  <>
+                    <span className="font-semibold">{t("approvals.design.mcpCurrentOwner")}</span>
+                    <bdi className="break-all">{ownerReview.name}</bdi>
+                    <p>{t("approvals.design.mcpOwnerContext")}</p>
+                  </>
+                ) : (
+                  <p>{t(ownerReview.pending ? "approvals.design.mcpOwnerLoading" : "approvals.design.mcpOwnerUnavailable")}</p>
+                )}
+              </div>
+            ) : null}
             {selectedRequest.resource_kind === "pam_service_reconcile" ? (
               reconcileReview.data && !reconcileSourceUnavailable ? (
                 <PAMReconciliationIntent
@@ -842,7 +913,7 @@ export function Approvals() {
                 <Button
                   type="button"
                   disabled={
-                    Boolean(cloudReviewUnavailable || reconcileUnavailable || !approvalActionText(selectedRequest)) ||
+                    Boolean(ownerReviewUnavailable || cloudReviewUnavailable || reconcileUnavailable || !approvalActionText(selectedRequest)) ||
                     busyKey === rowKey(selectedRequest) ||
                     requesterMatchesPrincipal(selectedRequest, user)
                   }
@@ -854,7 +925,7 @@ export function Approvals() {
                 {singleOperatorOn && selectedRequest.resource_kind !== "mcp_tool" && requesterMatchesPrincipal(selectedRequest, user) ? (
                   <SingleOperatorApproveAction
                     busy={busyKey === rowKey(selectedRequest)}
-                    disabled={Boolean(cloudReviewUnavailable || reconcileUnavailable || !approvalActionText(selectedRequest))}
+                    disabled={Boolean(ownerReviewUnavailable || cloudReviewUnavailable || reconcileUnavailable || !approvalActionText(selectedRequest))}
                     onConfirm={() => approve(selectedRequest, true)}
                   />
                 ) : null}

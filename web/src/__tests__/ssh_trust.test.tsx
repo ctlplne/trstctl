@@ -488,6 +488,34 @@ describe("SSH trust served workflow surface", () => {
     expect(screen.queryByText("1 standing grants")).not.toBeInTheDocument();
   });
 
+  it.each(["host", "user"] as const)("blocks a missing %s policy before preview and keeps the other request available", async (missing) => {
+    apiMock.sshStatus.mockResolvedValue({
+      served: true,
+      tenant_id: "tenant-1",
+      authority_key: "ssh-ed25519 QA",
+      host_principals_configured: missing !== "host",
+      user_principals_configured: missing !== "user",
+      krl_version: 0,
+      revoked_count: 0,
+    });
+    const user = userEvent.setup();
+    renderSSHTrust();
+    expect(await screen.findByText(missing === "host" ? /No hostnames have been approved/ : /No login names have been approved/)).toBeVisible();
+    expect(screen.getByRole("link", { name: "Review SSH setup" })).toHaveAttribute("href", "/protocols?setup=ssh");
+    const chooser = screen.getByRole("heading", { name: "Choose what you want to do" }).closest("section")!;
+    await user.click(within(chooser).getByRole("button", { name: "Issue host or user certificate" }));
+    const select = screen.getByRole("combobox", { name: "Certificate type" });
+    await user.selectOptions(select, missing);
+    await user.type(screen.getByLabelText("SSH public key"), "ssh-ed25519 AAATEST unit");
+    const submit = screen.getByRole("button", { name: "Review exact plan" });
+    expect(submit).toBeDisabled();
+    await user.click(submit);
+    expect(apiMock.previewSSHCertificate).not.toHaveBeenCalled();
+    await user.selectOptions(select, missing === "host" ? "user" : "host");
+    expect(submit).toBeEnabled();
+    expect(apiMock.issueSSHCertificate).not.toHaveBeenCalled();
+  });
+
   it("previews the exact host-certificate plan before issuing and hides raw material by default", async () => {
     const user = userEvent.setup();
     renderSSHTrust();

@@ -2241,7 +2241,24 @@ export interface EditionsInfo {
 // AUD-42: this licensed command is intentionally typed beside the shared HTTP
 // client. Community builds can still compile the thin client, but an unlicensed
 // server has no POST route and therefore fails closed before any command exists.
+export interface CARetirementStatementRequest {
+  final_epoch: number;
+  operator: string;
+  not_after: number;
+}
+export interface CARetirementStatement {
+  statement: string;
+  statement_sha256: string;
+  key_class: string;
+}
+export interface CARetirementApproval {
+  operator: string;
+  not_after: number;
+  signature: string;
+}
+
 export interface CARetirementRequest {
+  approvals?: CARetirementApproval[];
   final_epoch: number;
   confirm_irreversible: true;
 }
@@ -2922,7 +2939,8 @@ export interface Api {
   unownedIdentities(page?: { limit: number; cursor?: string }): Promise<UnownedQueue>;
   // H4: what blocks a CA key's destruction.
   caRetirementChecklist(keyId: string): Promise<RetirementChecklist>;
-  retireCAKey(keyId: string, input: CARetirementRequest): Promise<CARetirementReceipt>;
+  caRetirementStatement(keyId: string, input: CARetirementStatementRequest, reviewer: Pick<Me, "tenant_id" | "subject">): Promise<CARetirementStatement>;
+  retireCAKey(keyId: string, input: CARetirementRequest, key: string, reviewer: Pick<Me, "tenant_id" | "subject">): Promise<CARetirementReceipt>;
   retryCAKeyRetirement(keyId: string, input: CARetirementRetryRequest): Promise<CARetirementRetryReceipt>;
   releaseCAKeyDependent(keyId: string, input: CAKeyDependentReleaseRequest): Promise<CAKeyDependentReleaseReceipt>;
   previewCAKeyReprotectionPlan(keyId: string, input: CAReprotectionSelection): Promise<CAReprotectionPreview>;
@@ -3118,7 +3136,7 @@ export interface Api {
   previewMDMSCEPChallengeRotation(id: string): Promise<MDMSCEPChallengeRotationPreview>;
   rotateMDMSCEPChallenge(id: string): Promise<MDMSCEPChallengeRotated>;
   notification(id: string, options?: { include_renewal_path?: boolean }): Promise<Notification>;
-  owner(id: string): Promise<Owner>;
+  owner(id: string, signal?: AbortSignal): Promise<Owner>;
   updateOwner(id: string, input: OwnerRequest, idempotencyKey?: string, expectedPrincipal?: Pick<Me, "tenant_id" | "subject">): Promise<Owner>;
   deleteOwner(id: string): Promise<void>;
   platformDistribution(): Promise<PlatformDistributionStatus>;
@@ -4087,6 +4105,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   graphTrustStores: estate.graphTrustStores,
   unownedIdentities: (page) => estate.unownedIdentities(pageQueryString(page)),
   caRetirementChecklist: estate.caRetirementChecklist,
+  caRetirementStatement: estate.caRetirementStatement,
   retireCAKey: estate.retireCAKey,
   retryCAKeyRetirement: estate.retryCAKeyRetirement,
   releaseCAKeyDependent: estate.releaseCAKeyDependent,
@@ -4452,7 +4471,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   rotateMDMSCEPChallenge: (id) => mutate<MDMSCEPChallengeRotated>("POST", `/api/v1/mdm/scep/policies/${encodeURIComponent(id)}/rotate-challenge`),
   notification: (id, options) =>
     req<Notification>(`/api/v1/notifications/${encodeURIComponent(id)}${options?.include_renewal_path ? "?include_renewal_path=true" : ""}`),
-  owner: (id) => req<Owner>(`/api/v1/owners/${encodeURIComponent(id)}`),
+  owner: (id, signal) => req<Owner>(`/api/v1/owners/${encodeURIComponent(id)}`, { signal, cache: "no-store", mode: "same-origin", redirect: "error" }),
   updateOwner: (id, input, idempotencyKey, expectedPrincipal) =>
     mutate<Owner>("PUT", `/api/v1/owners/${encodeURIComponent(id)}`, input, idempotencyKey, expectedPrincipal),
   deleteOwner: (id) => mutate<void>("DELETE", `/api/v1/owners/${encodeURIComponent(id)}`),

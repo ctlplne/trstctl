@@ -12147,10 +12147,12 @@ export interface SSHRevokeCertificateRequest {
 export interface SSHStatus {
   attestors?: string[];
   authority_key?: string;
+  host_principals_configured?: boolean;
   krl_version: number;
   revoked_count: number;
   served: boolean;
   tenant_id: string;
+  user_principals_configured?: boolean;
 }
 
 export interface SSHTrustFleetApproval {

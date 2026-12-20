@@ -5857,12 +5857,14 @@ func componentSchemas() map[string]*Schema {
 		"updated_at":                  timestamp(),
 	}, "id", "tenant_id", "name", "provider", "role_arn", "service_account", "azure_tenant_id", "client_id", "target_scope", "audience", "subject", "target_id", "allowed_remote_key_prefixes", "workload_proof_ref", "trust_source_id", "enabled", "status", "status_reason", "created_at", "updated_at")
 	sshStatus := object(map[string]*Schema{
-		"served":        {Type: "boolean"},
-		"tenant_id":     uuid(),
-		"authority_key": str(),
-		"krl_version":   {Type: "integer"},
-		"revoked_count": {Type: "integer"},
-		"attestors":     {Type: "array", Items: str()},
+		"host_principals_configured": {Type: "boolean", Description: "The host name allowlist has entries. Preview still checks each requested name."},
+		"user_principals_configured": {Type: "boolean", Description: "The direct SSH login allowlist has entries. Preview still checks each requested login."},
+		"served":                     {Type: "boolean"},
+		"tenant_id":                  uuid(),
+		"authority_key":              str(),
+		"krl_version":                {Type: "integer"},
+		"revoked_count":              {Type: "integer"},
+		"attestors":                  {Type: "array", Items: str()},
 	}, "served", "tenant_id", "krl_version", "revoked_count")
 	sshTrustRolloutReq := object(map[string]*Schema{
 		"source_id":                uuid(),

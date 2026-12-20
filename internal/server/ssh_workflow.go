@@ -55,12 +55,14 @@ func (s *Server) SSHStatus(ctx context.Context, tenantID string) (api.SSHStatus,
 		return api.SSHStatus{}, sshWorkflowUnavailable("list attester trust sources", err)
 	}
 	return api.SSHStatus{
-		Served:       true,
-		TenantID:     tenantID,
-		AuthorityKey: string(key),
-		KRLVersion:   sp.KRLVersion(),
-		RevokedCount: sp.RevokedCount(),
-		Attestors:    attestors,
+		Served:                   true,
+		TenantID:                 tenantID,
+		AuthorityKey:             string(key),
+		HostPrincipalsConfigured: len(sp.hostPrincipals) > 0,
+		UserPrincipalsConfigured: len(sp.userPrincipals) > 0,
+		KRLVersion:               sp.KRLVersion(),
+		RevokedCount:             sp.RevokedCount(),
+		Attestors:                attestors,
 	}, nil
 }
 

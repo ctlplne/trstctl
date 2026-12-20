@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { CheckCircle2, RotateCcw, ShieldCheck } from "lucide-react";
 import { CapabilityActionNotice } from "@/components/CapabilityTruth";
 import { ErrorState, LoadingState } from "@/components/StatePrimitives";
@@ -9,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useTranslation, type I18nContextValue } from "@/i18n/I18nProvider";
-import { api, type SSHCertificate, type SSHCertificatePreview, type SSHCertificateRequest } from "@/lib/api";
+import { api, type SSHStatus, type SSHCertificate, type SSHCertificatePreview, type SSHCertificateRequest } from "@/lib/api";
 import { apiProblemMessage } from "@/lib/apiProblem";
 import { useCapabilityExecution } from "@/lib/capabilities";
 
@@ -26,12 +27,13 @@ function extensionMap(input: string): Record<string, string> {
   return Object.fromEntries(splitValues(input).map((name) => [name, ""]));
 }
 
-export function SSHCertificateWorkflow({ onIssued }: { onIssued?: (certificate: SSHCertificate) => void }) {
+export function SSHCertificateWorkflow({ onIssued, status }: { onIssued?: (certificate: SSHCertificate) => void; status?: SSHStatus | null }) {
   const { t } = useTranslation();
   const previewAction = useCapabilityExecution("F43", "previewSSHCertificate");
   const issueAction = useCapabilityExecution("F43", "issueSSHCertificate");
   const [step, setStep] = useState(0);
   const [certificateType, setCertificateType] = useState<SSHCertificateRequest["certificate_type"]>("host");
+  const missingPolicy = (certificateType === "host" ? status?.host_principals_configured : status?.user_principals_configured) === false;
   const [publicKey, setPublicKey] = useState("");
   const [keyID, setKeyID] = useState("edge-1.internal");
   const [principals, setPrincipals] = useState("edge-1.internal");
@@ -86,7 +88,7 @@ export function SSHCertificateWorkflow({ onIssued }: { onIssued?: (certificate: 
   }
 
   async function preview() {
-    if (!previewAction.runnable) return;
+    if (missingPolicy || !previewAction.runnable) return;
     setStep(1);
     setReviewed(null);
     setPreviewing(true);
@@ -107,7 +109,7 @@ export function SSHCertificateWorkflow({ onIssued }: { onIssued?: (certificate: 
   }
 
   async function issue() {
-    if (!exactPlan?.ready || !exactPlan.effect_free || !issueAction.runnable) return;
+    if (missingPolicy || !exactPlan?.ready || !exactPlan.effect_free || !issueAction.runnable) return;
     setIssuing(true);
     setError(null);
     try {
@@ -150,13 +152,21 @@ export function SSHCertificateWorkflow({ onIssued }: { onIssued?: (certificate: 
         <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{t("sshTrust.certificate.description")}</p>
       </div>
       <CapabilityActionNotice action={step === 0 ? previewAction : issueAction} />
+      {missingPolicy && step !== 2 && (
+        <p className="text-sm text-status-warning" role="status">
+          {t(certificateType === "host" ? "sshTrust.policy.hostAction" : "sshTrust.policy.userAction")}{" "}
+          <Link to="/protocols?setup=ssh" className="text-primary underline">
+            {t("sshTrust.policy.setup")}
+          </Link>
+        </p>
+      )}
       <StepShell
         steps={steps}
         currentIndex={step}
         progressLabel={t("sshTrust.certificate.progress")}
         onPrevious={step === 1 && !previewing && !issuing ? () => setStep(0) : undefined}
         onNext={step === 0 ? () => void preview() : undefined}
-        nextDisabled={requiredMissing || previewing || issuing || !previewAction.runnable}
+        nextDisabled={missingPolicy || requiredMissing || previewing || issuing || !previewAction.runnable}
         nextLabel={t("sshTrust.certificate.previewAction")}
       >
         {step === 0 ? (
@@ -243,7 +253,7 @@ export function SSHCertificateWorkflow({ onIssued }: { onIssued?: (certificate: 
             {error ? (
               <ErrorState title={t("sshTrust.certificate.previewFailedTitle")}>
                 <p>{error}</p>
-                <Button type="button" size="sm" variant="outline" className="mt-3" onClick={() => void preview()}>
+                <Button type="button" size="sm" variant="outline" disabled={missingPolicy} className="mt-3" onClick={() => void preview()}>
                   <RotateCcw className="h-4 w-4" aria-hidden="true" />
                   {t("sshTrust.certificate.retryPreview")}
                 </Button>
@@ -251,7 +261,11 @@ export function SSHCertificateWorkflow({ onIssued }: { onIssued?: (certificate: 
             ) : null}
             {exactPlan ? <SSHCertificatePlan plan={exactPlan} /> : null}
             <div className="flex justify-end">
-              <Button type="button" disabled={!exactPlan?.ready || !exactPlan.effect_free || issuing || !issueAction.runnable} onClick={() => void issue()}>
+              <Button
+                type="button"
+                disabled={missingPolicy || !exactPlan?.ready || !exactPlan.effect_free || issuing || !issueAction.runnable}
+                onClick={() => void issue()}
+              >
                 {issuing
                   ? t("sshTrust.certificate.issuing")
                   : t(certificateType === "user" ? "sshTrust.certificate.issueUser" : "sshTrust.certificate.issueHost")}

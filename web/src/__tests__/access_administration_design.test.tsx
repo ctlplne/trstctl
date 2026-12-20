@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { axe } from "vitest-axe";
@@ -11,6 +11,7 @@ import { AdminAccess } from "@/pages/AdminAccess";
 
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
+    me: vi.fn(),
     accessRoles: vi.fn(),
     oidcMappingStatus: vi.fn(),
     members: vi.fn(),
@@ -29,7 +30,7 @@ const { apiMock } = vi.hoisted(() => ({
   },
 }));
 
-const { authFixture } = vi.hoisted(() => ({ authFixture: { subject: "", readSessions: false } }));
+const { authFixture } = vi.hoisted(() => ({ authFixture: { subject: "", readSessions: false, grants: undefined as string[] | undefined } }));
 vi.mock("@/auth/AuthProvider", async (original) => {
   const actual = await original<typeof import("@/auth/AuthProvider")>();
   return {
@@ -39,13 +40,16 @@ vi.mock("@/auth/AuthProvider", async (original) => {
       return authFixture.subject
         ? {
             ...state,
+            loading: false,
             user: {
               subject: authFixture.subject,
               tenant_id: "tenant-a",
-              permissions: authFixture.readSessions ? ["access:write", "access:read"] : ["access:write"],
+              permissions: authFixture.grants ?? (authFixture.readSessions ? ["access:write", "access:read"] : ["access:write"]),
             },
           }
-        : state;
+        : // Exercise a resolved session with no supplied grants. A signed-out
+          // session cannot request a roster and is covered with the real provider.
+          { ...state, loading: false, user: { subject: "unresolved-grants", tenant_id: "tenant-a", permissions: undefined } };
     },
   };
 });
@@ -62,6 +66,11 @@ vi.mock("@/lib/api", async (original) => {
   const actual = await original<typeof import("@/lib/api")>();
   return { ...actual, api: { ...actual.api, ...apiMock } };
 });
+
+function useMemberEditorFixture() {
+  authFixture.subject = "member-editor";
+  authFixture.grants = ["access:read", "access:write", "access:role.assign", "audit:read"];
+}
 
 function renderPage() {
   return render(
@@ -93,6 +102,7 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
   beforeEach(() => {
     authFixture.subject = "";
     authFixture.readSessions = false;
+    authFixture.grants = undefined;
     for (const mock of Object.values(apiMock)) mock.mockReset();
     apiMock.accessRoles.mockResolvedValue({
       items: [
@@ -142,6 +152,7 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
   });
 
   it("answers first with one Add person action and no eager administrative form or optional read", async () => {
+    useMemberEditorFixture();
     renderPage();
 
     expect(await screen.findByRole("heading", { level: 1, name: "People and roles" })).toBeInTheDocument();
@@ -696,7 +707,167 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     expect(within(table).queryByText(/^from /)).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["unresolved", undefined],
+    ["viewer", ["access:read"]],
+    ["writer without assignment", ["access:write", "access:read"]],
+    ["assigner without write", ["access:role.assign", "access:read"]],
+  ] as const)("keeps roster details readable without offering membership mutations to %s", async (_name, grants) => {
+    if (grants) {
+      authFixture.subject = "inspector";
+      authFixture.grants = [...grants];
+    }
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByText("SSO groups and role bindings", { exact: true }));
+    const roster = await screen.findByRole("region", { name: "People and role bindings table" });
+    expect(await within(roster).findByText(member.display_name)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Add person" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Offboard person" })).toBeNull();
+    expect(within(roster).queryByRole("button", { name: /Edit roles for/ })).toBeNull();
+    expect(screen.queryByText(/choose Edit roles to update/i)).toBeNull();
+    expect(screen.getByText(/Membership changes require/)).toBeVisible();
+    expect(apiMock.upsertMember).not.toHaveBeenCalled();
+    expect(apiMock.offboardMember).not.toHaveBeenCalled();
+  });
+
+  it("discards elevated roles on cancel and between editing an existing person and adding another", async () => {
+    useMemberEditorFixture();
+    authFixture.grants = ["*"];
+    apiMock.accessRoles.mockResolvedValue({
+      items: [
+        { name: "admin", permissions: ["*"] },
+        { name: "operator", permissions: ["access:read"] },
+      ],
+    });
+    apiMock.members.mockResolvedValue({ items: [{ ...member, roles: ["admin"] }] });
+    const user = userEvent.setup();
+    renderPage();
+    const add = await screen.findByRole("button", { name: "Add person" });
+    await user.click(add);
+    const dialog = screen.getByRole("dialog", { name: "Add person" });
+    await user.click(within(dialog).getByRole("checkbox", { name: "admin" }));
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await user.click(add);
+    expect(screen.getByRole("checkbox", { name: "admin" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "operator" })).toBeChecked();
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByText("SSO groups and role bindings", { exact: true }));
+    await user.click(await screen.findByRole("button", { name: "Edit roles for " + member.subject }));
+    expect(screen.getByRole("checkbox", { name: "admin" })).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(add);
+    expect(screen.getByRole("checkbox", { name: "admin" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "operator" })).toBeChecked();
+    expect(screen.getByRole("textbox", { name: "Subject" })).toHaveValue("");
+    expect(apiMock.upsertMember).not.toHaveBeenCalled();
+  });
+
+  it("never selects the first listed role as a fallback when operator is absent", async () => {
+    useMemberEditorFixture();
+    authFixture.grants = ["*"];
+    apiMock.accessRoles.mockResolvedValue({ items: [{ name: "admin", permissions: ["*"] }] });
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Add person" }));
+    const dialog = screen.getByRole("dialog", { name: "Add person" });
+    expect(within(dialog).getByRole("checkbox", { name: "admin" })).not.toBeChecked();
+    await user.type(within(dialog).getByRole("textbox", { name: "Subject" }), "person");
+    expect(within(dialog).getByRole("button", { name: "Add person" })).toBeDisabled();
+  });
+
+  it("keeps the caller out of the removal list and clears the target, reason and consent after cancellation", async () => {
+    useMemberEditorFixture();
+    apiMock.members.mockResolvedValue({ items: [member, { ...member, subject: authFixture.subject, display_name: "Current user" }] });
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByText("SSO groups and role bindings", { exact: true }));
+    const action = await screen.findByRole("button", { name: "Offboard person" });
+    await user.click(action);
+    const dialog = screen.getByRole("alertdialog");
+    expect(within(dialog).queryByRole("option", { name: "Current user" })).toBeNull();
+    await user.selectOptions(within(dialog).getByRole("combobox"), member.subject);
+    await user.type(within(dialog).getByRole("textbox"), "Old draft");
+    await user.click(within(dialog).getByRole("checkbox"));
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await user.click(action);
+    const next = within(screen.getByRole("alertdialog"));
+    expect(next.getByRole("combobox")).toHaveValue("");
+    expect(next.getByRole("textbox")).toHaveValue("");
+    expect(next.getByRole("checkbox")).not.toBeChecked();
+    expect(apiMock.offboardMember).not.toHaveBeenCalled();
+  });
+
+  it("distinguishes a new refusal from an outage and rechecks the same account when access data is refreshed", async () => {
+    useMemberEditorFixture();
+    const session = { subject: authFixture.subject, tenant_id: "tenant-a", permissions: ["access:read"] };
+    apiMock.upsertMember.mockRejectedValueOnce(new ApiError(403, JSON.stringify({ detail: "private-name" })));
+    apiMock.me.mockResolvedValueOnce(session).mockResolvedValueOnce({ ...session, permissions: ["*"] });
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Add person" }));
+    const dialog = within(screen.getByRole("dialog"));
+    await user.type(dialog.getByRole("textbox", { name: "Subject" }), "person");
+    await user.click(dialog.getByRole("button", { name: "Add person" }));
+    expect(await dialog.findByText(/Permission denied/)).toBeVisible();
+    expect(screen.queryByText(/private-name|People and roles are unavailable/)).toBeNull();
+    await user.click(dialog.getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Refresh access data" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Add person" })).toBeNull());
+    await user.click(screen.getByRole("button", { name: "Refresh access data" }));
+    expect(await screen.findByRole("button", { name: "Add person" })).toBeEnabled();
+    expect(apiMock.me).toHaveBeenCalledTimes(2);
+    expect(apiMock.upsertMember).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks authority over existing and proposed roles, including inherited grants", async () => {
+    useMemberEditorFixture();
+    apiMock.members.mockResolvedValue({
+      items: [
+        member,
+        { ...member, subject: "root", roles: ["admin"] },
+        { ...member, subject: "unknown", roles: ["missing"] },
+        { ...member, subject: "directory", roles: [] },
+      ],
+    });
+    apiMock.accessRoles.mockResolvedValue({
+      items: [
+        { name: "admin", permissions: ["*"] },
+        { name: "issuer", permissions: ["certs:issue"] },
+        { name: "operator", permissions: ["access:sessions.open"] },
+      ],
+    });
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByText("SSO groups and role bindings", { exact: true }));
+    expect(await screen.findByRole("button", { name: "Edit roles for " + member.subject })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Edit roles for (root|unknown|directory)/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Offboard person" }));
+    const removal = within(screen.getByRole("alertdialog"));
+    expect(removal.getAllByRole("option").map((option) => (option as HTMLOptionElement).value)).toEqual(["", member.subject]);
+    await user.click(removal.getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Add person" }));
+    const form = within(screen.getByRole("dialog"));
+    expect(form.queryByRole("checkbox", { name: "admin" })).toBeNull();
+    expect(form.queryByRole("checkbox", { name: "issuer" })).toBeNull();
+    expect(form.getByRole("checkbox", { name: "operator" })).toBeChecked();
+    await user.type(form.getByRole("textbox", { name: "Subject" }), "root");
+    expect(form.getByRole("button", { name: "Add person" })).toBeDisabled();
+    expect(apiMock.upsertMember).not.toHaveBeenCalled();
+  });
+
+  it("cannot borrow a different account's rights on refresh", async () => {
+    useMemberEditorFixture();
+    apiMock.me.mockResolvedValueOnce({ subject: "replacement", tenant_id: "tenant-a", permissions: ["*"] });
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Refresh access data" }));
+    expect(await screen.findByText(/membership permissions could not be verified/i)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Add person" })).toBeNull();
+  });
+
   it("adds a person in a focused dialog and reads the roster back", async () => {
+    useMemberEditorFixture();
     const user = userEvent.setup();
     renderPage();
     const trigger = await screen.findByRole("button", { name: "Add person" });
@@ -726,6 +897,7 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
   });
 
   it("preserves the local sign-in source and exact roles when saving only a contact email", async () => {
+    useMemberEditorFixture();
     const user = userEvent.setup();
     const local = { ...member, subject: "local-operator", source: "local", email: "", roles: ["operator", "auditor"] };
     apiMock.members.mockResolvedValue({ items: [local] });
@@ -747,7 +919,125 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     });
   });
 
+  const nextMember = { ...member, subject: "worker-51", email: "second@test.invalid" };
+  async function openMore() {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByText("SSO groups and role bindings"));
+    await screen.findByRole("button", { name: "Load more people" });
+    return user;
+  }
+
+  it("searches the loaded roster by name, exact subject or email and explains when more pages remain", async () => {
+    useMemberEditorFixture();
+    apiMock.members.mockResolvedValueOnce({ items: [member], next_cursor: "cursor-a" }).mockResolvedValueOnce({ items: [nextMember] });
+    const user = await openMore();
+    const search = screen.getByLabelText("Search loaded people");
+    await user.type(search, "WORKER-51");
+    expect(screen.getByText(/no matches in the loaded people/i)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Load more people" }));
+    expect(apiMock.members).toHaveBeenLastCalledWith({ includeOffboarded: true, limit: 50, cursor: "cursor-a" });
+    expect(await screen.findByRole("button", { name: "Edit roles for worker-51" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Load more people" })).toBeNull();
+    await user.clear(search);
+    await user.type(search, "SECOND@test");
+    expect(screen.queryByRole("button", { name: "Edit roles for " + member.subject })).toBeNull();
+    await user.clear(search);
+    await user.type(search, "example operator");
+    expect(screen.getAllByRole("button", { name: /Edit roles for/ })).toHaveLength(2);
+    await user.click(screen.getByRole("button", { name: "Offboard person" }));
+    const removal = within(await screen.findByRole("alertdialog"));
+    expect(removal.getByRole("option", { name: /worker-51/ })).toHaveValue("worker-51");
+    expect(removal.getByRole("option", { name: /operator@example.test/ })).toHaveValue(member.subject);
+    expect(apiMock.offboardMember).not.toHaveBeenCalled();
+  });
+
+  it("keeps a viewer read-only when the requested person first appears on a later page", async () => {
+    authFixture.subject = "observer";
+    authFixture.grants = ["access:read"];
+    apiMock.members.mockResolvedValueOnce({ items: [member], next_cursor: "cursor-a" }).mockResolvedValueOnce({ items: [nextMember] });
+    const user = await openMore();
+    await user.click(screen.getByRole("button", { name: "Load more people" }));
+    expect(await screen.findByText("worker-51")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Edit roles for/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Offboard person" })).toBeNull();
+  });
+
+  it.each([
+    ["duplicate subject", { items: [member, nextMember], next_cursor: "b" }],
+    ["wrong tenant", { items: [{ ...nextMember, tenant_id: "another" }] }],
+    ["loop", { items: [nextMember], next_cursor: "a" }],
+    ["empty continuation", { items: [], next_cursor: "b" }],
+    ["duplicate within page", { items: [nextMember, nextMember] }],
+  ])("stops on %s without exposing or counting the suspect page", async (_name, page) => {
+    useMemberEditorFixture();
+    apiMock.members.mockResolvedValueOnce({ items: [member], next_cursor: "a" }).mockResolvedValueOnce(page);
+    const user = await openMore();
+    await user.click(screen.getByRole("button", { name: "Load more people" }));
+    expect(await screen.findByText(/roster could not be verified/i)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Load more people" })).toBeNull();
+    expect(screen.getByText(member.subject)).toBeVisible();
+    expect(screen.queryByText("worker-51")).toBeNull();
+  });
+
+  it("rejects a continuation returning to an earlier cursor even with new subjects", async () => {
+    useMemberEditorFixture();
+    apiMock.members
+      .mockResolvedValueOnce({ items: [member], next_cursor: "a" })
+      .mockResolvedValueOnce({ items: [nextMember], next_cursor: "b" })
+      .mockResolvedValueOnce({ items: [{ ...member, subject: "worker-52" }], next_cursor: "a" });
+    const user = await openMore();
+    await user.click(screen.getByRole("button", { name: "Load more people" }));
+    expect(await screen.findByText("worker-51")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Load more people" }));
+    expect(await screen.findByText(/roster could not be verified/i)).toBeVisible();
+    expect(screen.queryByText("worker-52")).toBeNull();
+  });
+
+  it("preserves the first page on a temporary error and retries the same cursor once requested", async () => {
+    useMemberEditorFixture();
+    apiMock.members
+      .mockResolvedValueOnce({ items: [member], next_cursor: "a" })
+      .mockRejectedValueOnce(new Error("private detail"))
+      .mockResolvedValueOnce({ items: [nextMember] });
+    const user = await openMore();
+    await user.click(screen.getByRole("button", { name: "Load more people" }));
+    expect(await screen.findByText(/could not load more people/i)).toBeVisible();
+    expect(screen.queryByText("private detail")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Load more people" }));
+    expect(await screen.findByText("worker-51")).toBeVisible();
+    expect(apiMock.members.mock.calls[1]).toEqual(apiMock.members.mock.calls[2]);
+  });
+
+  it("discards a delayed next page after a role change refreshes the roster", async () => {
+    useMemberEditorFixture();
+    let resolve!: (v: unknown) => void;
+    const page = new Promise((r) => {
+      resolve = r;
+    });
+    apiMock.members
+      .mockResolvedValueOnce({ items: [member], next_cursor: "a" })
+      .mockReturnValueOnce(page)
+      .mockResolvedValueOnce({ items: [{ ...member, roles: ["auditor"] }] });
+    const user = await openMore();
+    await user.click(screen.getByRole("button", { name: "Load more people" }));
+    await user.click(screen.getByRole("button", { name: "Edit roles for " + member.subject }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Edit person's roles" }));
+    await user.click(dialog.getByRole("checkbox", { name: "auditor" }));
+    await user.click(dialog.getByRole("checkbox", { name: "operator" }));
+    await user.click(dialog.getByRole("button", { name: "Save roles" }));
+    await waitFor(() => expect(apiMock.members).toHaveBeenCalledTimes(3));
+    await act(async () => {
+      resolve({ items: [nextMember], next_cursor: "b" });
+      await page;
+    });
+    expect(screen.queryByText("worker-51")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Load more people" })).toBeNull();
+    expect(within(screen.getByRole("region", { name: "People and role bindings table" })).getByText("auditor")).toBeVisible();
+  });
+
   it("edits an existing person's exact roles from the roster", async () => {
+    useMemberEditorFixture();
     const user = userEvent.setup();
     apiMock.members.mockResolvedValue({ items: [{ ...member, roles: ["operator", "auditor"] }] });
     renderPage();
@@ -774,6 +1064,7 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
   });
 
   it("shows a member's live access keys while editing roles", async () => {
+    useMemberEditorFixture();
     const user = userEvent.setup();
     apiMock.apiTokens
       .mockResolvedValueOnce({
@@ -795,6 +1086,7 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
   });
 
   it("uses the full foreground token for small Add person labels and role guidance", async () => {
+    useMemberEditorFixture();
     const user = userEvent.setup();
     renderPage();
     await user.click(await screen.findByRole("button", { name: "Add person" }));
@@ -812,6 +1104,7 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
   });
 
   it("requires an explicit confirmation before offboarding and durably reloads membership", async () => {
+    useMemberEditorFixture();
     const user = userEvent.setup();
     renderPage();
     await screen.findByRole("heading", { level: 1, name: "People and roles" });

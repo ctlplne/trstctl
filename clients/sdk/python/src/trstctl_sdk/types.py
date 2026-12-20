@@ -16879,10 +16879,12 @@ SSHStatus = TypedDict(
     {
         'attestors': list[str],
         'authority_key': str,
+        'host_principals_configured': bool,
         'krl_version': int,
         'revoked_count': int,
         'served': bool,
         'tenant_id': str,
+        'user_principals_configured': bool,
     },
     total=False,
 )

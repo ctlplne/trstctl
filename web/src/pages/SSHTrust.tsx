@@ -366,6 +366,13 @@ export function SSHTrust() {
               {t("sshTrust.readiness.readyHeading")}
             </h2>
             <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{t("sshTrust.readiness.readyBody")}</p>
+            {status.host_principals_configured === false && <p className="mt-2 text-sm text-status-warning">{t("sshTrust.policy.noHosts")}</p>}
+            {status.user_principals_configured === false && <p className="mt-2 text-sm text-status-warning">{t("sshTrust.policy.noUsers")}</p>}
+            {(status.host_principals_configured === false || status.user_principals_configured === false) && (
+              <Link to="/protocols?setup=ssh" className="mt-2 inline-block text-sm text-primary underline">
+                {t("sshTrust.policy.setup")}
+              </Link>
+            )}
           </div>
           <p className="text-sm text-muted-foreground">
             {t("sshTrust.readiness.technicalSummary", { revoked: status.revoked_count, attestors: attestors.length })}
@@ -489,7 +496,7 @@ export function SSHTrust() {
 
           {activeTask === "certificate" && (
             <div id="task-panel-certificate" className="border-y border-border py-4">
-              <SSHCertificateWorkflow onIssued={setRevocationSeed} />
+              <SSHCertificateWorkflow onIssued={setRevocationSeed} status={status} />
             </div>
           )}
 

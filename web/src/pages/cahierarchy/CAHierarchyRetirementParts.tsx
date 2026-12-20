@@ -1,3 +1,6 @@
+import { RetirementApprovals } from "./RetirementApprovals";
+import { useRuntimeOperationExecution } from "@/lib/capabilities";
+import { newIdempotencyKey } from "@/lib/apiTransport";
 import { useAuth } from "@/auth/AuthProvider";
 import { SingleOperatorApproveAction, isSignedInPerson, useSingleOperatorMode } from "@/components/SingleOperatorApproval";
 import { useEffect, useMemo, useState } from "react";
@@ -15,6 +18,7 @@ import {
   type CACeremonyStartRequest,
   type Certificate,
   type RetirementChecklist,
+  type CARetirementApproval,
 } from "@/lib/api";
 import { CACeremonyReviewDialog } from "./CAHierarchyCeremonyParts";
 import { CAReprotectionPanel } from "./CAReprotectionPanel";
@@ -113,9 +117,28 @@ function RetirementChecklistPanel({ keyId }: { keyId: string }) {
   const [checklist, setChecklist] = useState<RetirementChecklist | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [requestError, setRequestError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [sending, setBusy] = useState(false);
+  const [checkingEvidence, setCheckingEvidence] = useState(false);
+  const busy = sending || checkingEvidence;
   const [finalEpoch, setFinalEpoch] = useState("1");
   const [confirmed, setConfirmed] = useState(false);
+  const [approvals, setApprovals] = useState<CARetirementApproval[]>([]);
+  const [editingApproval, setEditingApproval] = useState(false);
+  const [approvalVersion, setApprovalVersion] = useState(0);
+  const [commandKey, setCommandKey] = useState<string | null>(null);
+  const statementAccess = useRuntimeOperationExecution("getCAKeyRetirementApprovalStatement");
+  const retireAccess = useRuntimeOperationExecution("retireCAKey");
+  function changeApprovals(next: CARetirementApproval[], editing: boolean) {
+    setConfirmed(false);
+    setApprovals(next);
+    setEditingApproval(editing);
+    setCommandKey(null);
+    setRequestError(null);
+  }
+  function resetReview() {
+    changeApprovals([], false);
+    setApprovalVersion((version) => version + 1);
+  }
   const [releaseCertificateID, setReleaseCertificateID] = useState("");
   const [releaseCertificate, setReleaseCertificate] = useState<Certificate | null>(null);
   const [releaseRiskAccepted, setReleaseRiskAccepted] = useState(false);
@@ -248,8 +271,11 @@ function RetirementChecklistPanel({ keyId }: { keyId: string }) {
   }
 
   async function refresh() {
+    resetReview();
+    setCheckingEvidence(true);
     try {
       const next = await api.caRetirementChecklist(keyId);
+      if (next.key_id !== keyId) throw new Error("Wrong key");
       setChecklist(next);
       if (Number.isSafeInteger(next.final_epoch) && (next.final_epoch ?? 0) > 0) setFinalEpoch(String(next.final_epoch));
       setLoadError(false);
@@ -258,6 +284,8 @@ function RetirementChecklistPanel({ keyId }: { keyId: string }) {
       setChecklist(null);
       setLoadError(true);
       return null;
+    } finally {
+      setCheckingEvidence(false);
     }
   }
 
@@ -271,6 +299,7 @@ function RetirementChecklistPanel({ keyId }: { keyId: string }) {
       .caRetirementChecklist(keyId)
       .then((res) => {
         if (active) {
+          if (res.key_id !== keyId) throw new Error("Wrong key");
           setChecklist(res);
           if (Number.isSafeInteger(res.final_epoch) && (res.final_epoch ?? 0) > 0) setFinalEpoch(String(res.final_epoch));
           setLoadError(false);
@@ -289,13 +318,23 @@ function RetirementChecklistPanel({ keyId }: { keyId: string }) {
 
   async function requestRetirement() {
     const epoch = Number(finalEpoch);
-    if (!confirmed || !Number.isSafeInteger(epoch) || epoch <= 0) return;
+    if (busy || !confirmed || !canRetire || !user?.subject || !user.tenant_id) return;
+    if (approvals.some((item) => item.not_after <= Math.floor(Date.now() / 1000))) {
+      setConfirmed(false);
+      setRequestError(translateNow("retirementVotes.expired"));
+      return;
+    }
+    const key = commandKey ?? newIdempotencyKey();
+    setCommandKey(key);
+    setConfirmed(false);
     setBusy(true);
     setRequestError(null);
     try {
-      await api.retireCAKey(keyId, { final_epoch: epoch, confirm_irreversible: true });
+      await api.retireCAKey(keyId, { final_epoch: epoch, confirm_irreversible: true, ...(approvals.length ? { approvals } : {}) }, key, {
+        tenant_id: user.tenant_id,
+        subject: user.subject,
+      });
       await refresh();
-      setConfirmed(false);
     } catch (err) {
       setRequestError(errorText(err, translateNow("source.retirement.request.failed.h4ret00015")));
     } finally {
@@ -321,6 +360,15 @@ function RetirementChecklistPanel({ keyId }: { keyId: string }) {
   if (!checklist) return null;
   const epoch = Number(finalEpoch);
   const destroyed = checklist.retirement_status === "destroyed";
+  const validEpoch = Number.isSafeInteger(epoch) && epoch > 0;
+  const canRetire =
+    !!user?.tenant_id &&
+    !!user.subject &&
+    retireAccess.runnable &&
+    validEpoch &&
+    !editingApproval &&
+    !(checklist.recovery_action === "fresh_command" && checklist.blocked) &&
+    (approvals.length === 0 || statementAccess.runnable);
   const recordHref = checklist.destruction_record ? `data:application/json;charset=utf-8,${encodeURIComponent(checklist.destruction_record)}` : "";
   return (
     <section aria-labelledby="retirement-heading" className="ui-panel space-y-3 p-comfortable">
@@ -511,24 +559,35 @@ function RetirementChecklistPanel({ keyId }: { keyId: string }) {
               className="ui-input"
               id={`retirement-final-epoch-${keyId}`}
               min={1}
-              onChange={(event) => setFinalEpoch(event.target.value)}
+              disabled={busy}
+              onChange={(event) => {
+                resetReview();
+                setFinalEpoch(event.target.value);
+              }}
               type="number"
               value={finalEpoch}
             />
           </label>
+          {user?.tenant_id && user.subject && statementAccess.runnable && validEpoch ? (
+            <RetirementApprovals
+              key={JSON.stringify([epoch, approvalVersion])}
+              keyID={keyId}
+              epoch={epoch}
+              reviewer={{ tenant_id: user.tenant_id, subject: user.subject }}
+              approvals={approvals}
+              editing={editingApproval}
+              busy={busy}
+              writable={retireAccess.runnable}
+              change={changeApprovals}
+            />
+          ) : null}
+          {!retireAccess.runnable ? <p className="text-sm">{translateNow("retirementVotes.readonly")}</p> : null}
           <label className="flex items-start gap-2 text-sm">
-            <input checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} type="checkbox" />
+            <input checked={confirmed} disabled={busy || !canRetire} onChange={(event) => setConfirmed(event.target.checked)} type="checkbox" />
             <span>{translateNow("source.retirement.confirm.h4ret00008")}</span>
           </label>
           <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              variant="destructive"
-              disabled={
-                busy || (checklist.recovery_action === "fresh_command" && checklist.blocked) || !confirmed || !Number.isSafeInteger(epoch) || epoch <= 0
-              }
-              onClick={() => void requestRetirement()}
-            >
+            <Button type="button" variant="destructive" disabled={busy || !confirmed || !canRetire} onClick={() => void requestRetirement()}>
               {checklist.recovery_action === "fresh_command"
                 ? translateNow("caHierarchy.retirement.freshCommand")
                 : translateNow("source.retirement.irreversible.action.h4ret00009")}
@@ -550,6 +609,7 @@ function RetirementChecklistPanel({ keyId }: { keyId: string }) {
 }
 
 export function RetirementWorkspace({ candidates }: { candidates: CAAuthority[] }) {
+  const { user } = useAuth();
   const [keyId, setKeyId] = useState(candidates[0]?.id ?? "");
 
   useEffect(() => {
@@ -558,7 +618,7 @@ export function RetirementWorkspace({ candidates }: { candidates: CAAuthority[] 
     }
   }, [candidates, keyId]);
 
-  if (candidates.length === 0 || !keyId) return null;
+  if (!keyId || !candidates.some((candidate) => candidate.id === keyId)) return null;
   return (
     <div className="space-y-3">
       <label className="grid gap-1 text-sm" htmlFor="retirement-key-selector">
@@ -571,7 +631,7 @@ export function RetirementWorkspace({ candidates }: { candidates: CAAuthority[] 
           ))}
         </select>
       </label>
-      <RetirementChecklistPanel key={keyId} keyId={keyId} />
+      <RetirementChecklistPanel key={JSON.stringify([keyId, user?.tenant_id, user?.subject, user?.permissions])} keyId={keyId} />
     </div>
   );
 }

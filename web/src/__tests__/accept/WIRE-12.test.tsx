@@ -425,6 +425,35 @@ describe("WIRE-12 Platform served admin surface", () => {
     expect(document.body.textContent).not.toMatch(/connector-f5\.wasm|unsigned plugin|replication worker|fixture|coming soon|not served yet/i);
   });
 
+  it("never loads the roster if the session cannot be established", async () => {
+    apiMock.me.mockRejectedValueOnce(new Error("private session lookup failed"));
+    renderAdminPage("access");
+    expect(await screen.findByRole("alert")).toHaveTextContent("People and roles are unavailable");
+    expect(screen.queryByText(/private session lookup failed/)).toBeNull();
+    expect(apiMock.members).not.toHaveBeenCalled();
+    expect(apiMock.accessRoles).not.toHaveBeenCalled();
+    expect(apiMock.pamSessions).not.toHaveBeenCalled();
+  });
+
+  it("waits for the operator before requesting or showing a member roster", async () => {
+    let identify!: () => void;
+    apiMock.me.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          identify = () => resolve({ permissions: ["*"], subject: "platform-admin", tenant_id: "tenant-platform" });
+        }),
+    );
+    renderAdminPage("access");
+    await waitFor(() => expect(apiMock.me).toHaveBeenCalledTimes(1));
+    expect(apiMock.members).not.toHaveBeenCalled();
+    expect(apiMock.accessRoles).not.toHaveBeenCalled();
+    expect(screen.queryByRole("heading", { name: "People and roles" })).toBeNull();
+    identify();
+    expect(await screen.findByRole("heading", { name: "People and roles" })).toBeInTheDocument();
+    await waitFor(() => expect(apiMock.members).toHaveBeenCalledTimes(1));
+    expect(apiMock.accessRoles).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps Admin Access usable when an older member record returns null roles", async () => {
     apiMock.members.mockResolvedValue({
       items: [

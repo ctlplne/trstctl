@@ -22,7 +22,8 @@ function verifiedProfile(data: ProtocolProfileStatus | null): data is ProtocolPr
 }
 
 type Props = {
-  method: "SSH" | "EST" | "CMP";
+  method: "SSH" | "EST" | "CMP" | "workspace";
+  onRecheck?: () => void;
   tenant: string;
   subject: string;
   children: ReactNode;
@@ -31,7 +32,7 @@ type Props = {
 // Host-managed settings are available only when the server explicitly reports
 // no evaluation profile. A failed lookup must never imply that editing a
 // tenant binding or turning on a group of responders is safe.
-export function ProtocolProfileSetup({ method, tenant, subject, children }: Props) {
+export function ProtocolProfileSetup({ method, tenant, subject, children, onRecheck }: Props) {
   const { t } = useTranslation();
   const client = useQueryClient();
   const catalog = useCapabilities();
@@ -65,10 +66,12 @@ export function ProtocolProfileSetup({ method, tenant, subject, children }: Prop
     !uncertain &&
     !confirmed;
   const isSSH = method === "SSH";
+  const workspace = method === "workspace";
   function refresh() {
     setUncertain(false);
     catalog.refetch();
     if (checkProfile) query.refetch();
+    onRecheck?.();
   }
   async function activate() {
     if (
@@ -86,6 +89,7 @@ export function ProtocolProfileSetup({ method, tenant, subject, children }: Prop
         return;
       }
       setConfirmed(true);
+      onRecheck?.();
       client.setQueryData(profileKey, result);
       await client.invalidateQueries({ queryKey: profileKey });
       catalog.refetch();
@@ -105,12 +109,13 @@ export function ProtocolProfileSetup({ method, tenant, subject, children }: Prop
     if (query.loading || query.fetching) return <p role="status">{t("enrollSetup.loading")}</p>;
     if (uncertain) return <p role="alert">{t(isSSH ? "sshSetup.uncertain" : "enrollSetup.uncertain")}</p>;
     if (query.error || !verifiedProfile(query.data)) return <p role="alert">{t("sshSetup.noProfile")}</p>;
+    if (query.data.active && workspace) return <p role="status">{t("enrollmentGroup.active")}</p>;
     if (query.data.active) return <p role="status">{t(isSSH ? (confirmed ? "sshSetup.activated" : "sshSetup.active") : "enrollSetup.active", { method })}</p>;
     if (confirmed) return <p role="alert">{t(isSSH ? "sshSetup.uncertain" : "enrollSetup.uncertain")}</p>;
     return (
       <>
         <h3 className="text-body font-semibold">{t("sshSetup.evalHeading")}</h3>
-        <p className="max-w-3xl">{t(isSSH ? "sshSetup.evalBody" : "enrollSetup.evalBody", { method })}</p>
+        <p className="max-w-3xl">{workspace ? t("enrollmentGroup.scope") : t(isSSH ? "sshSetup.evalBody" : "enrollSetup.evalBody", { method })}</p>
         <p className="font-medium">{methods.map((m) => m.toUpperCase()).join(", ")}</p>
         {mayActivate ? <ActivationConsent key={revision} activate={activate} /> : <p>{t("sshSetup.readOnly")}</p>}
       </>
@@ -121,7 +126,7 @@ export function ProtocolProfileSetup({ method, tenant, subject, children }: Prop
     <>
       {outcome()}
       <Button type="button" className="justify-self-start" variant="secondary" disabled={busy || query.fetching || catalog.loading} onClick={refresh}>
-        {t(isSSH ? "sshSetup.again" : "enrollSetup.again", { method })}
+        {workspace ? t("enrollmentGroup.recheck") : t(isSSH ? "sshSetup.again" : "enrollSetup.again", { method })}
       </Button>
     </>
   );

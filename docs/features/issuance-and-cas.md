@@ -42,6 +42,19 @@ are refused unless the server can establish independent observed-state provenanc
 The current issuance path does not establish that independence, so it pauses
 issuance and renewal for the quarantined tenant until the quarantine is released.
 
+In **Algorithms and future readiness**, open **Certificate, AD CS, authority,
+and drift evidence** and choose **Check quarantines**. Match the workspace,
+authority and witness to the incident. The list requires `certs:read`. Check
+whether reconciliation is collecting evidence before interpreting an empty list.
+A later round can release a hold when the compared authorities agree.
+
+If a release cannot wait for convergence, an operator with `policy:write` can
+review a [signed override](../configuration.md#quarantine-release) when the
+service has a matching public key configured. Keep the private key outside the
+console. Check the justification and effect before confirming. The console checks
+the release receipt and reads the holds again. A successful release covers only
+that authority. Resolve any other holds before retrying issuance.
+
 Every certificate trstctl issues goes through a single, uniform interface — a `CA`
 with one real method, `Issue(request)` — no matter who actually signs. The built-in
 signer-backed CA, a CA in your own [hierarchy](#running-your-own-ca-hierarchy-f48), and
@@ -410,6 +423,18 @@ The cutover event updates the identity's selected authority ID and displayed
 authority name together, using the tenant's successor CA record. A warm restart
 repairs names projected by older builds from the retained cutover events without
 changing a later CA selection or recreating an offboarded identity.
+
+### Preparing independent CA retirement approvals
+
+For a signer-backed, superseded or revoked CA, open **Certificate authorities**
+and choose the lifecycle tab. Verify the key and final dependency epoch before
+preparing an approval. If the isolated signer requires a quorum, each operator
+provides their policy ID and a future Unix expiry and signs the downloaded bytes
+without editing them. Keep private keys outside the browser. Attach one base64
+signature per operator and review the separate destruction confirmation.
+Changing the epoch or refreshing the checklist discards approvals. Downloading a
+statement does not retire a key. Only the signer can accept the signatures and
+produce the destruction record.
 
 ### Recovering a failed CA-key retirement delivery
 

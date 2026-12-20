@@ -5,6 +5,7 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { AppQueryProvider } from "@/lib/query";
 import { IntlProvider } from "@/i18n/I18nProvider";
+import { AuthProvider } from "@/auth/AuthProvider";
 import { AdminAccess } from "@/pages/AdminAccess";
 
 // A275: a session risk alert links the session's recording as
@@ -14,6 +15,8 @@ import { AdminAccess } from "@/pages/AdminAccess";
 
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
+    authMethods: vi.fn(),
+    me: vi.fn(),
     accessRoles: vi.fn(),
     oidcMappingStatus: vi.fn(),
     members: vi.fn(),
@@ -37,6 +40,8 @@ const sessionID = "a2750000-0000-4000-8000-000000000001";
 
 beforeEach(() => {
   for (const mock of Object.values(apiMock)) mock.mockReset();
+  apiMock.authMethods.mockResolvedValue({ local: true });
+  apiMock.me.mockResolvedValue({ subject: "alice", tenant_id: "tenant-a", permissions: ["access:read"] });
   apiMock.accessRoles.mockResolvedValue({ items: [{ name: "operator", permissions: ["access:read", "access:write"] }] });
   apiMock.members.mockResolvedValue({ items: [] });
   apiMock.oidcMappingStatus.mockResolvedValue({ configured: false, mappings: [] });
@@ -69,7 +74,9 @@ function mount(entry: string) {
       <ThemeProvider>
         <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
           <MemoryRouter initialEntries={[entry]}>
-            <AdminAccess />
+            <AuthProvider>
+              <AdminAccess />
+            </AuthProvider>
             <Where />
           </MemoryRouter>
         </IntlProvider>
@@ -77,6 +84,16 @@ function mount(entry: string) {
     </AppQueryProvider>,
   );
 }
+
+it("does not read a linked session or recording when the caller could not be authenticated", async () => {
+  apiMock.me.mockRejectedValueOnce(new Error("session unavailable"));
+  mount(`/admin/access?session=${sessionID}`);
+  expect(await screen.findByRole("alert")).toBeInTheDocument();
+  expect(apiMock.me).toHaveBeenCalledTimes(1);
+  expect(apiMock.pamSession).not.toHaveBeenCalled();
+  expect(apiMock.pamRecording).not.toHaveBeenCalled();
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
 
 it("opens the session an alert links and drops the link when closed (A275)", async () => {
   const user = userEvent.setup();

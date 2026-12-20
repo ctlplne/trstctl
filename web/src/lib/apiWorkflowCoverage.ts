@@ -408,11 +408,11 @@ export const apiWorkflowCoverage = [
   },
   {
     path: "/api/v1/privacy/subject-exports",
-    route: "/integrate/api",
+    route: "/privacy",
     owner: "SURFACE/privacy",
-    kind: "api-explorer",
-    workflow: "Privacy subject export",
-    rationale: "The Privacy page covers catalog, erasure, and retention; subject portability exports are available through the API playground.",
+    kind: "console-flow",
+    workflow: "Evidence privacy → Subject rights → Export subject",
+    rationale: "Enter one subject, review the returned counts, and download the complete JSON export for that subject.",
   },
   {
     path: "/api/v1/remediation/playbook-runs",

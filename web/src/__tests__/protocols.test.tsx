@@ -9,6 +9,7 @@ import { AppQueryProvider } from "@/lib/query";
 import { CapabilityFixtureProvider } from "@/lib/capabilities";
 import type { CapabilityView } from "@/lib/api-types.gen";
 import { Protocols } from "@/pages/Protocols";
+import { EnrollmentSetup } from "@/pages/protocols/EnrollmentSetup";
 import { ESTOperatorPanel } from "@/pages/protocols/ESTOperatorPanel";
 import { CMPOperatorPanel } from "@/pages/protocols/CMPOperatorPanel";
 
@@ -1923,6 +1924,130 @@ describe("protocol surface", () => {
     );
   }
 
+  function openInstalledSetup(access: "admin" | "viewer" | "denied" = "admin") {
+    const view: CapabilityView = {
+      schema_version: 2,
+      contract_schema_version: 3,
+      enforcement_note: "Check the live operation",
+      license: { tier: "community", state: "community" },
+      items: [],
+      operations: [
+        {
+          operation_id: "getProtocolProfile",
+          ...(access === "denied" ? { state: "denied" as const } : { state: "unavailable" as const, code: "dependency_not_configured", detail: "Off" }),
+        },
+        { operation_id: "activateProtocolProfile", state: "unavailable", code: "dependency_not_configured", detail: "Off" },
+      ],
+    };
+    return render(
+      <AppQueryProvider>
+        <CapabilityFixtureProvider view={view}>
+          <RbacProvider permissions={access === "viewer" ? ["issuers:read"] : ["issuers:read", "issuers:write"]}>
+            <EnrollmentSetup method="workspace" />
+          </RbacProvider>
+        </CapabilityFixtureProvider>
+      </AppQueryProvider>,
+    );
+  }
+
+  it("gives a private, tenant-bound preflight before a local evaluation restart and forgets confirmation on host change", async () => {
+    openInstalledSetup();
+    await userEvent.click(screen.getByRole("button", { name: "Review enrollment setup" }));
+    const select = screen.getByRole("combobox", { name: "Local installer" });
+    expect(screen.queryByRole("textbox")).toBeNull();
+    await userEvent.selectOptions(select, "standalone");
+    const check = screen.getByRole("textbox", { name: "Check without restarting" }) as HTMLTextAreaElement;
+    expect(check.readOnly).toBe(true);
+    expect(check.value).toContain("TRSTCTL_PROTOCOLS_EVAL_TENANT_ID=" + tenant);
+    expect(check.value).toContain('TRSTCTL_PROTOCOLS_SPIFFE_SOCKET_PATH="$PWD/spiffe/workload.sock"');
+    expect(check.value).toContain("../bin/trstctl --check-config");
+    expect(check.value).not.toContain("exec ../bin/trstctl-eval");
+    expect(screen.queryByRole("textbox", { name: "Restart with evaluation settings" })).toBeNull();
+    await userEvent.click(screen.getByRole("checkbox", { name: /checked the installation/ }));
+    const start = screen.getByRole("textbox", { name: "Restart with evaluation settings" }) as HTMLTextAreaElement;
+    expect(start.value).toContain("exec ../bin/trstctl-eval");
+    expect(start.value.indexOf("--check-config")).toBeLessThan(start.value.indexOf("exec ../bin/trstctl-eval"));
+    await userEvent.selectOptions(select, "compose");
+    expect(screen.getByRole("checkbox", { name: /checked the installation/ })).not.toBeChecked();
+    expect(screen.queryByRole("textbox", { name: "Restart with evaluation settings" })).toBeNull();
+    expect(apiMock.activateProtocolProfile).not.toHaveBeenCalled();
+    expect(apiMock.protocolProfileStatus).not.toHaveBeenCalled();
+  });
+
+  it("checks an existing Compose project and preserves the installer override without changing the signed manifest", async () => {
+    openInstalledSetup();
+    await userEvent.click(screen.getByRole("button", { name: "Review enrollment setup" }));
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Local installer" }), "compose");
+    const check = (screen.getByRole("textbox", { name: "Check without restarting" }) as HTMLTextAreaElement).value;
+    expect(check).toContain("unset COMPOSE_PROJECT_NAME TRSTCTL_EVAL_DB_PASSWORD");
+    expect(check).toContain("compose.override.yaml");
+    expect(check).toContain('TRSTCTL_PROTOCOLS_EVAL_TENANT_ID: "' + tenant + '"');
+    expect(check).toContain("config --quiet");
+    expect(check).not.toContain(" up ");
+    await userEvent.click(screen.getByRole("checkbox", { name: /checked the installation/ }));
+    const start = (screen.getByRole("textbox", { name: "Restart with evaluation settings" }) as HTMLTextAreaElement).value;
+    expect(start).toContain("up --no-build --pull never --no-deps --detach --wait --wait-timeout 300 trstctl");
+    expect(start).toContain("ps --status running -q trstctl");
+    expect(start).not.toMatch(/down|--volumes|> *compose|--force-recreate/);
+    expect(apiMock.activateProtocolProfile).not.toHaveBeenCalled();
+  });
+
+  it.each(["viewer", "denied"] as const)("withholds host enrollment commands for %s", async (access) => {
+    openInstalledSetup(access);
+    await userEvent.click(screen.getByRole("button", { name: "Review enrollment setup" }));
+    expect(screen.queryByRole("combobox", { name: "Local installer" })).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(apiMock.activateProtocolProfile).not.toHaveBeenCalled();
+  });
+
+  it("starts a workspace activation review from the unanswered responder summary and probes again after explicit consent", async () => {
+    apiMock.protocolStatuses.mockResolvedValueOnce({
+      source: "public_responder_probe",
+      checked_at: "",
+      items: [{ protocol: "est", endpoint: "/.well-known/est/cacerts", enabled: false, served: false, status_code: 503 }],
+    });
+    apiMock.protocolProfileStatus.mockResolvedValueOnce(profile).mockResolvedValue({ ...profile, active: true });
+    apiMock.activateProtocolProfile.mockResolvedValue({ ...profile, active: true });
+    const view: CapabilityView = {
+      schema_version: 2,
+      contract_schema_version: 3,
+      enforcement_note: "Check the live operation",
+      license: { tier: "community", state: "community" },
+      items: [],
+      operations: [
+        { operation_id: "getProtocolProfile", state: "allowed" },
+        { operation_id: "activateProtocolProfile", state: "allowed" },
+      ],
+    };
+    render(
+      <AppQueryProvider>
+        <CapabilityFixtureProvider view={view}>
+          <RbacProvider permissions={["issuers:read", "issuers:write"]}>
+            <MemoryRouter>
+              <ToastProvider>
+                <Protocols />
+              </ToastProvider>
+            </MemoryRouter>
+          </RbacProvider>
+        </CapabilityFixtureProvider>
+      </AppQueryProvider>,
+    );
+    expect(await screen.findByText(/No public responder answered/)).toBeVisible();
+    expect(apiMock.protocolProfileStatus).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Review enrollment setup" }));
+    const activate = await screen.findByRole("button", { name: "Activate evaluation protocols" });
+    expect(activate).toBeDisabled();
+    expect(apiMock.activateProtocolProfile).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("checkbox", { name: /all seven/i }));
+    await userEvent.click(activate);
+    await waitFor(() => expect(apiMock.protocolStatuses).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText(/Each client still needs authorization/)).toBeVisible();
+    expect(screen.queryByText(/No public responder answered/)).toBeNull();
+    expect(apiMock.activateProtocolProfile).toHaveBeenCalledTimes(1);
+    expect(apiMock.estQualification).not.toHaveBeenCalled();
+    expect(apiMock.cmpQualification).not.toHaveBeenCalled();
+  });
+
   it("prepares only this tenant's EST settings and requires an enrollment after the connection check", async () => {
     mountEnrollment("startup");
     expect(screen.queryByLabelText("EST settings for the host")).toBeNull();
@@ -2133,6 +2258,7 @@ describe("protocol surface", () => {
     expect(apiMock.activateProtocolProfile).toHaveBeenCalledTimes(1);
     expect(await screen.findByText(/Activation recorded/)).toBeVisible();
     expect(screen.queryByText(/SSH trust is ready/i)).toBeNull();
+    expect(screen.queryByText(/The SSH authority and revocation list are available/i)).toBeNull();
     expect(screen.queryByLabelText("Allowed SSH logins")).toBeNull();
   });
 
@@ -2166,6 +2292,26 @@ describe("protocol surface", () => {
     expect(await screen.findByText(/issuers:read/)).toBeVisible();
     expect(apiMock.protocolProfileStatus).not.toHaveBeenCalled();
     expect(screen.queryByLabelText("Allowed SSH logins")).toBeNull();
+    expect(apiMock.activateProtocolProfile).not.toHaveBeenCalled();
+  });
+
+  it("offers only missing principal settings on an active authority and forgets them when configuration changes", async () => {
+    const status = { served: true, tenant_id: tenant, authority_key: "ssh-ed25519 QA", krl_version: 9, revoked_count: 4, user_principals_configured: true };
+    apiMock.sshStatus
+      .mockResolvedValueOnce({ ...status, host_principals_configured: false })
+      .mockResolvedValue({ ...status, host_principals_configured: true });
+    mountSSHSetup("enabled");
+    const host = await screen.findByLabelText("Allowed SSH hosts");
+    expect(screen.queryByLabelText("Allowed SSH logins")).toBeNull();
+    await userEvent.type(host, "edge.example.test");
+    await userEvent.click(screen.getByRole("button", { name: "Review SSH settings" }));
+    const config = await screen.findByText(/TRSTCTL_PROTOCOLS_SSH_HOST_PRINCIPALS=/);
+    expect(config.textContent).toBe("TRSTCTL_PROTOCOLS_SSH_HOST_PRINCIPALS=edge.example.test");
+    await userEvent.click(screen.getByRole("button", { name: "Check SSH setup again" }));
+    await waitFor(() => expect(apiMock.sshStatus).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText(/Revocation list version 9/)).toBeVisible();
+    expect(screen.queryByText(/TRSTCTL_PROTOCOLS_SSH_HOST_PRINCIPALS=/)).toBeNull();
+    expect(screen.queryByLabelText("Allowed SSH hosts")).toBeNull();
     expect(apiMock.activateProtocolProfile).not.toHaveBeenCalled();
   });
 

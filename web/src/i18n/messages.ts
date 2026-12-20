@@ -9936,6 +9936,31 @@ export const messages = {
       "People are bound to named roles inside this tenant. Add one person first; inspect exact permissions, SSO mappings, sessions, keys, and review history only when you need them.",
     description: "ELI5 explanation of the access model.",
   },
+  "admin.access.membershipReadOnly": {
+    defaultMessage:
+      "Review people and roles here. Membership changes require both access:write and access:role.assign. Ask your administrator if you need to make changes.",
+    description: "Why membership actions are hidden when either permission is missing.",
+  },
+  "admin.access.ssoReadOnly": {
+    defaultMessage: "Review sign-in claims, group mappings and current role assignments.",
+    description: "Membership inspection without permission to change a person's roles.",
+  },
+  "admin.access.targetBlocked": {
+    defaultMessage: "Choose another person. You cannot change your own roles, roles managed by a directory or roles with permissions you do not hold.",
+    description: "Guidance when the person entered manually is not eligible for a role change.",
+  },
+  "admin.access.membershipDenied": {
+    defaultMessage: "Permission denied for this change. Close this dialog and refresh access data to check your current permissions.",
+    description: "Safe explanation when the server refuses a membership change.",
+  },
+  "admin.access.membershipUnknown": {
+    defaultMessage: "Your membership permissions could not be verified. Refresh access data or sign in again before changing roles.",
+    description: "Membership changes unavailable after an unsuccessful session check.",
+  },
+  "admin.access.changeFailed": {
+    defaultMessage: "Membership change failed",
+    description: "Membership submission error separate from loading the roster.",
+  },
   "admin.access.addPerson": { defaultMessage: "Add person", description: "Primary action and dialog title for adding a tenant member." },
   "admin.access.memberActions": { defaultMessage: "Actions", description: "Available actions for a person in the tenant roster." },
   "admin.access.editRoles": { defaultMessage: "Edit roles", description: "Open the exact role editor for an existing tenant member." },
@@ -10021,6 +10046,50 @@ export const messages = {
   "admin.access.deleteCustomRole": { defaultMessage: "Delete {name}", description: "A207: deletes a custom role no member holds." },
   "admin.access.customRoleFailed": { defaultMessage: "The custom role change failed", description: "A207: custom role change error fallback." },
   "admin.access.rolePermissionsRegion": { defaultMessage: "Exact role permissions", description: "Keyboard-scroll region label for role permissions." },
+  "admin.access.searchPeople": {
+    defaultMessage: "Search loaded people",
+    description: "Search and page through the current workspace member roster.",
+  },
+  "admin.access.searchPeopleHint": {
+    defaultMessage: "Filter loaded people by subject, display name or email.",
+    description: "Search and page through the current workspace member roster.",
+  },
+  "admin.access.peopleLimited": {
+    defaultMessage: "More pages may be available. Search and offboarding cover only the people loaded here.",
+    description: "Search and page through the current workspace member roster.",
+  },
+  "admin.access.loadedPeople": {
+    defaultMessage: "People loaded",
+    description: "Search and page through the current workspace member roster.",
+  },
+  "admin.access.morePeople": {
+    defaultMessage: "Load more people",
+    description: "Search and page through the current workspace member roster.",
+  },
+  "admin.access.loadingPeople": {
+    defaultMessage: "Loading more people…",
+    description: "Search and page through the current workspace member roster.",
+  },
+  "admin.access.rosterUnverified": {
+    defaultMessage: "The roster could not be verified. Refresh access data to reload from the first page.",
+    description: "Search and page through the current workspace member roster.",
+  },
+  "admin.access.moreFailed": {
+    defaultMessage: "Could not load more people. Try Load more people again.",
+    description: "Search and page through the current workspace member roster.",
+  },
+  "admin.access.noneLoaded": {
+    defaultMessage: "No matches in the loaded people. Load more people to keep looking.",
+    description: "Search and page through the current workspace member roster.",
+  },
+  "admin.access.noResults": {
+    defaultMessage: "No matches. Change the search or refresh access data.",
+    description: "Search and page through the current workspace member roster.",
+  },
+  "admin.access.personChoice": {
+    defaultMessage: "{name} · {subject}",
+    description: "Search and page through the current workspace member roster.",
+  },
   "admin.access.memberRoster": { defaultMessage: "People and role bindings", description: "Exact member roster heading." },
   "admin.access.memberRosterRegion": { defaultMessage: "People and role bindings table", description: "Keyboard-scroll region label for member bindings." },
   "admin.access.offboardPerson": { defaultMessage: "Offboard person", description: "Secondary destructive workflow action." },
@@ -19848,6 +19917,94 @@ export const messages = {
     defaultMessage: "Public responder status is unavailable.",
     description: "Heading when machine certificate request responder probes cannot be loaded.",
   },
+  "installedEnrollment.heading": {
+    defaultMessage: "Set up the seven evaluation methods together",
+    description: "Local installation enrollment commands and restart guidance.",
+  },
+  "installedEnrollment.scope": {
+    defaultMessage:
+      "Use this only on your own blank evaluation after claiming workspace {tenant}. ACME, EST, SCEP, CMP, SSH, TSA and SPIFFE share one activation. A restarted service can reuse an earlier approval. Keep existing production and custom settings separate.",
+    description: "Local installation enrollment commands and restart guidance.",
+  },
+  "installedEnrollment.installer": { defaultMessage: "Local installer", description: "Local installation enrollment commands and restart guidance." },
+  "installedEnrollment.location": {
+    defaultMessage:
+      "Check the workspace above. Run the commands in Bash under the account that started this installation. If you chose a custom directory, keep the installer’s directory setting in your shell.",
+    description: "Local installation enrollment commands and restart guidance.",
+  },
+  "installedEnrollment.choose": {
+    defaultMessage: "Choose the installer you used",
+    description: "Local installation enrollment commands and restart guidance.",
+  },
+  "installedEnrollment.standalone": { defaultMessage: "Single binary installer", description: "Local installation enrollment commands and restart guidance." },
+  "installedEnrollment.compose": { defaultMessage: "Docker Compose installer", description: "Local installation enrollment commands and restart guidance." },
+  "installedEnrollment.private": {
+    defaultMessage:
+      "This checks the packaged server configuration with a private SPIFFE socket under the evaluation directory. It stops if a configuration file, profile, evaluation tenant or socket is already set in your shell. Compare the tenant in the command and check the private path in the output.",
+    description: "Local installation enrollment commands and restart guidance.",
+  },
+  "installedEnrollment.overlay": {
+    defaultMessage:
+      "This checks the running project and validates a temporary Compose override. It keeps the signed manifest, local agent port and existing volumes. Compose checks the model only. It cannot confirm enrollment.",
+    description: "Local installation enrollment commands and restart guidance.",
+  },
+  "installedEnrollment.check": { defaultMessage: "Check without restarting", description: "Local installation enrollment commands and restart guidance." },
+  "installedEnrollment.confirm": {
+    defaultMessage: "I checked the installation and workspace, and the command succeeded. Show the restart command.",
+    description: "Local installation enrollment commands and restart guidance.",
+  },
+  "installedEnrollment.stop": {
+    defaultMessage:
+      "Stop your evaluation with Ctrl-C in its original terminal. Run this in Bash and keep the new terminal open. Use the same command on future starts.",
+    description: "Local installation enrollment commands and restart guidance.",
+  },
+  "installedEnrollment.recreate": {
+    defaultMessage:
+      "This recreates the control plane if its settings changed. Expect a brief interruption. Use this command again when recreating the service.",
+    description: "Local installation enrollment commands and restart guidance.",
+  },
+  "installedEnrollment.restart": {
+    defaultMessage: "Restart with evaluation settings",
+    description: "Local installation enrollment commands and restart guidance.",
+  },
+  "installedEnrollment.prove": {
+    defaultMessage:
+      "Sign back in, return to Review enrollment setup and check again. Review the seven methods before activating them. Verify a real enrollment for the method you plan to use.",
+    description: "Local installation enrollment commands and restart guidance.",
+  },
+  "installedEnrollment.restore": {
+    defaultMessage: "To return to your previous settings, stop this process and use the original launcher. Activation history stays recorded.",
+    description: "Local installation enrollment commands and restart guidance.",
+  },
+  "installedEnrollment.restoreCompose": {
+    defaultMessage:
+      "To restore the previous settings, run docker compose up -d --wait from the original installer’s compose folder with its original environment. Keep the volumes. Activation history stays recorded.",
+    description: "Local installation enrollment commands and restart guidance.",
+  },
+  "installedEnrollment.copy": { defaultMessage: "Copy command for {label}", description: "Local installation enrollment commands and restart guidance." },
+  "installedEnrollment.copied": {
+    defaultMessage: "Command copied. Review it on the installation host.",
+    description: "Local installation enrollment commands and restart guidance.",
+  },
+  "enrollmentGroup.first": {
+    defaultMessage: "No public responder answered. Check whether this workspace needs activation before setting up a client.",
+    description: "First step when no public probe succeeded.",
+  },
+  "enrollmentGroup.review": { defaultMessage: "Review enrollment setup", description: "Read the workspace activation state before selecting a protocol." },
+  "enrollmentGroup.scope": {
+    defaultMessage:
+      "One recorded change enables all seven methods in this workspace and survives restart. For individual methods, ask the host administrator to configure only the ones you need.",
+    description: "Consent scope for evaluation enrollment.",
+  },
+  "enrollmentGroup.active": {
+    defaultMessage: "The evaluation profile is active. Each client still needs authorization. Open View setup for your method and test an enrollment.",
+    description: "Workspace activation and client authorization are separate.",
+  },
+  "enrollmentGroup.host": {
+    defaultMessage: "The host administrator manages these methods individually. Use View setup for your method to check its settings.",
+    description: "Host-managed protocol installation.",
+  },
+  "enrollmentGroup.recheck": { defaultMessage: "Check setup and responders again", description: "Refresh the profile and enrollment probes." },
   "protocols.readiness.summary": {
     defaultMessage: "{ready} of {total} public responders answered.",
     description: "Summary count of machine certificate request methods whose public responders answered an exact probe; this is not enrollment readiness.",
@@ -21053,12 +21210,34 @@ export const messages = {
     defaultMessage: "No SSH trust change can be submitted from this page. Enable and bind the SSH protocol to this tenant first.",
     description: "Explanation of the disabled SSH workflow.",
   },
+  "sshTrust.policy.noHosts": {
+    defaultMessage: "Host issuance is off. No hostnames have been approved.",
+    description: "Empty SSH host allowlist on a working authority.",
+  },
+  "sshTrust.policy.noUsers": {
+    defaultMessage: "Direct user issuance is off. No login names have been approved.",
+    description: "Empty SSH login allowlist on a working authority.",
+  },
+  "sshTrust.policy.hostAction": {
+    defaultMessage: "Ask an administrator to approve the exact hostname before you request a host certificate.",
+    description: "Next step for SSH host access.",
+  },
+  "sshTrust.policy.userAction": {
+    defaultMessage: "Ask an administrator to approve the login before you request a user certificate.",
+    description: "Next step for SSH user access.",
+  },
+  "sshTrust.policy.setup": { defaultMessage: "Review SSH setup", description: "Link to principal settings before entering a public key." },
+  "sshTrust.policy.update": {
+    defaultMessage:
+      "Prepare only the missing lists for this workspace. Keep the existing authority and workspace binding. Review each name with the host administrator, restart the control plane and check SSH setup again.",
+    description: "Preparing principal lists on a running SSH authority.",
+  },
   "sshTrust.readiness.readyHeading": {
-    defaultMessage: "SSH trust is ready",
+    defaultMessage: "The SSH authority and revocation list are available",
     description: "Readiness heading when the served SSH workflow is available.",
   },
   "sshTrust.readiness.readyBody": {
-    defaultMessage: "The CA and revocation list are available. Record a canary plan before changing host trust.",
+    defaultMessage: "Review each requested name before issuance. Record a canary plan before changing host trust.",
     description: "Explanation of the available SSH workflow.",
   },
   "sshTrust.readiness.technicalSummary": {
@@ -23642,6 +23821,23 @@ export const messages = {
     defaultMessage:
       "Approval allows one attempt. The original caller must repeat the exact request with the same key. Check the target and the audit history to confirm the result.",
     description: "Explain when a reviewed MCP operation runs and how to verify its outcome.",
+  },
+  "approvals.design.mcpCurrentOwner": {
+    defaultMessage: "Current owner name",
+    description: "Label for a live tenant-bound owner lookup during independent review.",
+  },
+  "approvals.design.mcpOwnerContext": {
+    defaultMessage: "This name may have changed since the request. Check the owner ID above before approving deletion.",
+    description: "Distinguish a current directory label from the original proposal.",
+  },
+  "approvals.design.mcpOwnerLoading": {
+    defaultMessage: "Checking the owner ID in this workspace…",
+    description: "Wait for the current owner record before approving deletion.",
+  },
+  "approvals.design.mcpOwnerUnavailable": {
+    defaultMessage:
+      "Could not verify the current owner. Check the owner ID and your permission to read owners, then reopen this request. You can still reject it.",
+    description: "Safe recovery for an unavailable or mismatched owner record.",
   },
   "approvals.design.mcpReviewIndependent": {
     defaultMessage: "You requested this change. Another administrator must review this MCP action, even in single-operator mode.",
@@ -38006,6 +38202,75 @@ export const messages = {
     defaultMessage: "by key type",
     description: "DA-14 sweep: migrated hardcoded copy from src/pages/Dashboard.tsx.",
   },
+  "retirementVotes.title": {
+    defaultMessage: "Operator approvals",
+    description: "Review a tenant-bound CA retirement statement and collect independent signatures.",
+  },
+  "retirementVotes.context": {
+    defaultMessage:
+      "If the signer requires a quorum, each operator signs their own unmodified statement outside the console. Never paste a private key. The signer checks the signatures and policy when it receives the command.",
+    description: "Review a tenant-bound CA retirement statement and collect independent signatures.",
+  },
+  "retirementVotes.scope": {
+    defaultMessage: "Workspace {tenant} · key {key} · final dependency epoch {epoch}",
+    description: "Review a tenant-bound CA retirement statement and collect independent signatures.",
+  },
+  "retirementVotes.prepare": {
+    defaultMessage: "Prepare operator approval",
+    description: "Review a tenant-bound CA retirement statement and collect independent signatures.",
+  },
+  "retirementVotes.operator": {
+    defaultMessage: "Operator ID",
+    description: "Review a tenant-bound CA retirement statement and collect independent signatures.",
+  },
+  "retirementVotes.expiry": {
+    defaultMessage: "Expiry in Unix seconds",
+    description: "Review a tenant-bound CA retirement statement and collect independent signatures.",
+  },
+  "retirementVotes.eligibility": {
+    defaultMessage: "Use an operator listed in the signer policy and a future expiry. Attach only one approval per operator.",
+    description: "Review a tenant-bound CA retirement statement and collect independent signatures.",
+  },
+  "retirementVotes.fetch": {
+    defaultMessage: "Get approval statement",
+    description: "Review a tenant-bound CA retirement statement and collect independent signatures.",
+  },
+  "retirementVotes.download": {
+    defaultMessage: "Download statement bytes",
+    description: "Review a tenant-bound CA retirement statement and collect independent signatures.",
+  },
+  "retirementVotes.digest": {
+    defaultMessage: "Statement SHA-256 · {digest}",
+    description: "Review a tenant-bound CA retirement statement and collect independent signatures.",
+  },
+  "retirementVotes.signature": {
+    defaultMessage: "Operator signature in base64",
+    description: "Review a tenant-bound CA retirement statement and collect independent signatures.",
+  },
+  "retirementVotes.attach": {
+    defaultMessage: "Attach approval",
+    description: "Review a tenant-bound CA retirement statement and collect independent signatures.",
+  },
+  "retirementVotes.attached": {
+    defaultMessage: "Signature supplied for {operator} · expires at Unix time {expiry}",
+    description: "Review a tenant-bound CA retirement statement and collect independent signatures.",
+  },
+  "retirementVotes.remove": {
+    defaultMessage: "Remove approval for {operator}",
+    description: "Review a tenant-bound CA retirement statement and collect independent signatures.",
+  },
+  "retirementVotes.error": {
+    defaultMessage: "Could not verify the approval details. Check the operator, expiry, workspace, key and epoch before trying again.",
+    description: "Review a tenant-bound CA retirement statement and collect independent signatures.",
+  },
+  "retirementVotes.expired": {
+    defaultMessage: "An attached approval has expired. Remove it and obtain a new signature.",
+    description: "Review a tenant-bound CA retirement statement and collect independent signatures.",
+  },
+  "retirementVotes.readonly": {
+    defaultMessage: "You can inspect this key, but retirement needs permission to write keys.",
+    description: "Review a tenant-bound CA retirement statement and collect independent signatures.",
+  },
   "source.retirement.checklist.h4ret00001": {
     defaultMessage: "Key retirement",
     description: "H4: heading for the CA-key retirement checklist.",
@@ -41449,6 +41714,103 @@ export const messages = {
   "posture.design.planUpgrade": {
     defaultMessage: "Plan upgrade",
     description: "Posture page action.",
+  },
+  "quarantine.title": {
+    defaultMessage: "Authority quarantines",
+    description: "Review open authority holds and signed release decisions in Posture.",
+  },
+  "quarantine.why": {
+    defaultMessage:
+      "A disagreement between certificate authorities can pause issuance and renewal across this workspace. Check which authority is held and which witness recorded the disagreement.",
+    description: "Review open authority holds and signed release decisions in Posture.",
+  },
+  "quarantine.check": {
+    defaultMessage: "Check quarantines",
+    description: "Review open authority holds and signed release decisions in Posture.",
+  },
+  "quarantine.checking": {
+    defaultMessage: "Checking with the server…",
+    description: "Review open authority holds and signed release decisions in Posture.",
+  },
+  "quarantine.unverified": {
+    defaultMessage: "Could not verify the quarantine list. Check your connection and permissions, then try again.",
+    description: "Review open authority holds and signed release decisions in Posture.",
+  },
+  "quarantine.none": {
+    defaultMessage:
+      "No open quarantines were returned for this workspace. See Authority agreement above to check whether reconciliation is collecting evidence.",
+    description: "Review open authority holds and signed release decisions in Posture.",
+  },
+  "quarantine.noKey": {
+    defaultMessage: "No override key is configured. A later reconciliation round can release a hold when all compared authorities agree.",
+    description: "Review open authority holds and signed release decisions in Posture.",
+  },
+  "quarantine.select": {
+    defaultMessage: "Select an authority",
+    description: "Review open authority holds and signed release decisions in Posture.",
+  },
+  "quarantine.workspace": {
+    defaultMessage: "Workspace ID",
+    description: "Review open authority holds and signed release decisions in Posture.",
+  },
+  "quarantine.authority": {
+    defaultMessage: "Authority ID",
+    description: "Review open authority holds and signed release decisions in Posture.",
+  },
+  "quarantine.witness": {
+    defaultMessage: "Witness ID",
+    description: "Review open authority holds and signed release decisions in Posture.",
+  },
+  "quarantine.reason": {
+    defaultMessage: "Reason for quarantine",
+    description: "Review open authority holds and signed release decisions in Posture.",
+  },
+  "quarantine.compared": {
+    defaultMessage: "Authorities compared",
+    description: "Review open authority holds and signed release decisions in Posture.",
+  },
+  "quarantine.readOnly": {
+    defaultMessage:
+      "An operator with policy:write and a signed override can request release. A later round can also release this hold when the authorities agree.",
+    description: "Review open authority holds and signed release decisions in Posture.",
+  },
+  "quarantine.instructions": {
+    defaultMessage:
+      "Use a separately signed override for this workspace, authority and witness. Never paste a private key. The server verifies the signature against its configured public keys.",
+    description: "Review open authority holds and signed release decisions in Posture.",
+  },
+  "quarantine.signed": {
+    defaultMessage: "Signed override JSON",
+    description: "Review open authority holds and signed release decisions in Posture.",
+  },
+  "quarantine.preview": {
+    defaultMessage: "Review override",
+    description: "Review open authority holds and signed release decisions in Posture.",
+  },
+  "quarantine.badOverride": {
+    defaultMessage: "Check the signed override fields, workspace, authority and witness. Use the original JSON without extra fields or private keys.",
+    description: "Review open authority holds and signed release decisions in Posture.",
+  },
+  "quarantine.summary": {
+    defaultMessage: "Operator {operator} used key {key} for {ref}. Reason given — {reason}",
+    description: "Review open authority holds and signed release decisions in Posture.",
+  },
+  "quarantine.impact": {
+    defaultMessage: "Releasing this hold can resume issuance and renewal before the authorities agree. Confirm the cause has been addressed.",
+    description: "Review open authority holds and signed release decisions in Posture.",
+  },
+  "quarantine.confirm": {
+    defaultMessage: "Confirm quarantine release",
+    description: "Review open authority holds and signed release decisions in Posture.",
+  },
+  "quarantine.notVerified": {
+    defaultMessage:
+      "Release not verified. Check quarantines again before assuming issuance has resumed. If the request timed out, retry the same reviewed override.",
+    description: "Review open authority holds and signed release decisions in Posture.",
+  },
+  "quarantine.released": {
+    defaultMessage: "Release verified for {authority} and witness {witness}. Check for other holds before retrying issuance.",
+    description: "Review open authority holds and signed release decisions in Posture.",
   },
   "posture.design.disclosure.supporting": {
     defaultMessage: "Certificate, AD CS, authority, and drift evidence",

@@ -165,6 +165,40 @@ describe("Route 036 evidence-privacy hierarchy", () => {
     expect(screen.getByRole("region", { name: "Retention runs scroll area" })).toHaveAttribute("tabindex", "0");
   });
 
+  it("keeps the export subject bound to the request until it finishes, then clears the old download on edit", async () => {
+    const user = userEvent.setup();
+    let resolve!: () => void;
+    const pending = new Promise<void>((done) => {
+      resolve = done;
+    });
+    apiMock.exportPrivacySubject.mockImplementationOnce(async () => {
+      await pending;
+      return {
+        subject: "first",
+        subject_ref: "ref-first",
+        tenant_id: "tenant-qa",
+        generated_at: "2026-10-01T07:43:00Z",
+        counts: { tenant_members: 1 },
+      };
+    });
+    renderPrivacy();
+    await user.click(await screen.findByText("Subject rights", { exact: true }));
+    const field = screen.getByLabelText("Export data subject");
+    await user.type(field, "first");
+    await user.click(screen.getByRole("button", { name: "Export subject" }));
+    expect(apiMock.exportPrivacySubject).toHaveBeenCalledWith({ subject: "first" });
+    expect(field).toBeDisabled();
+    await user.type(field, "second");
+    expect(field).toHaveValue("first");
+    expect(screen.queryByRole("button", { name: "Download export JSON" })).not.toBeInTheDocument();
+    resolve();
+    expect(await screen.findByRole("button", { name: "Download export JSON" })).toBeEnabled();
+    expect(field).toBeEnabled();
+    await user.type(field, "second");
+    expect(field).toHaveValue("second");
+    expect(screen.queryByRole("button", { name: "Download export JSON" })).not.toBeInTheDocument();
+  });
+
   it("states the direct erasure boundary and offers a portable export in the selected time zone", async () => {
     const user = userEvent.setup();
     apiMock.exportPrivacySubject.mockResolvedValue({

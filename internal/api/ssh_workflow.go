@@ -55,12 +55,14 @@ func WithSSHWorkflow(svc SSHWorkflowService) Option {
 }
 
 type SSHStatus struct {
-	Served       bool     `json:"served"`
-	TenantID     string   `json:"tenant_id"`
-	AuthorityKey string   `json:"authority_key,omitempty"`
-	KRLVersion   uint64   `json:"krl_version"`
-	RevokedCount int      `json:"revoked_count"`
-	Attestors    []string `json:"attestors,omitempty"`
+	HostPrincipalsConfigured bool     `json:"host_principals_configured"`
+	UserPrincipalsConfigured bool     `json:"user_principals_configured"`
+	Served                   bool     `json:"served"`
+	TenantID                 string   `json:"tenant_id"`
+	AuthorityKey             string   `json:"authority_key,omitempty"`
+	KRLVersion               uint64   `json:"krl_version"`
+	RevokedCount             int      `json:"revoked_count"`
+	Attestors                []string `json:"attestors,omitempty"`
 }
 
 type SSHTrustRolloutRequest struct {

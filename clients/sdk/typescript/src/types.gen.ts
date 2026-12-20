@@ -29475,11 +29475,15 @@ export interface components {
         SSHStatus: {
             attestors?: string[];
             authority_key?: string;
+            /** @description The host name allowlist has entries. Preview still checks each requested name. */
+            host_principals_configured?: boolean;
             krl_version: number;
             revoked_count: number;
             served: boolean;
             /** Format: uuid */
             tenant_id: string;
+            /** @description The direct SSH login allowlist has entries. Preview still checks each requested login. */
+            user_principals_configured?: boolean;
         };
         SSHTrustFleetApproval: {
             approval_count: number;

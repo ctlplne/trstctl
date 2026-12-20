@@ -334,7 +334,7 @@ export function Privacy() {
 
   async function submitExport(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!exportSubject.trim()) return;
+    if (exportBusy || !exportSubject.trim()) return;
     setExportBusy(true);
     setExportError(null);
     try {
@@ -505,6 +505,7 @@ export function Privacy() {
                   <input
                     id="privacy-export-subject"
                     value={exportSubject}
+                    disabled={exportBusy}
                     onChange={(event) => {
                       setExportSubject(event.target.value);
                       setSubjectExport(null);

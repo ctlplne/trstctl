@@ -17,6 +17,43 @@ import (
 	"trstctl.com/trstctl/internal/events"
 )
 
+func TestServedSSHPrincipalStatus(t *testing.T) {
+	for _, tc := range []struct {
+		label string
+		hosts bool
+		users bool
+	}{
+		{"neither", false, false},
+		{"host", true, false},
+		{"user", false, true},
+		{"both", true, true},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			cfg := config.Protocols{SSH: config.ProtocolToggle{Enabled: true, TenantID: servedTestTenant}}
+			if tc.hosts {
+				cfg.SSHHostPrincipals = []string{"private-host.internal"}
+			}
+			if tc.users {
+				cfg.SSHUserPrincipals = []string{"private-user"}
+			}
+			h := newOperatingServedHarness(t, cfg)
+			token := seedScopedToken(t, h.store, h.tenant, "certs:read")
+			code, body := secretsReq(t, h, http.MethodGet, "/api/v1/ssh/status", token, nil)
+			var status struct {
+				Hosts *bool `json:"host_principals_configured"`
+				Users *bool `json:"user_principals_configured"`
+			}
+			if code != http.StatusOK || json.Unmarshal(body, &status) != nil || status.Hosts == nil || status.Users == nil ||
+				*status.Hosts != tc.hosts || *status.Users != tc.users {
+				t.Fatalf("SSH status %d did not distinguish the configured host and user policies", code)
+			}
+			if bytes.Contains(body, []byte("private-host.internal")) || bytes.Contains(body, []byte("private-user")) {
+				t.Fatal("SSH status disclosed principal names")
+			}
+		})
+	}
+}
+
 // TestServedSSHCertificatePreviewAndIssueF43 proves the product API exposes the
 // signer-backed SSH CA as a reviewable workflow. Preview validates and
 // normalizes the exact request without allocating a serial, emitting an event,

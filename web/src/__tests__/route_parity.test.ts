@@ -339,6 +339,12 @@ describe("route-level product surface parity", () => {
     }
   });
 
+  it("sends subject export operators to the direct Evidence privacy workflow", () => {
+    const entry = apiWorkflowCoverage.find((item) => item.path === "/api/v1/privacy/subject-exports");
+    expect(entry).toMatchObject({ route: "/privacy", kind: "console-flow" });
+    expect(entry?.workflow).toContain("Subject rights");
+  });
+
   it("documents every served path without a domain wrapper as a workflow or explicit exception", () => {
     const spec = servedOpenAPI();
     const servedPaths = new Set(

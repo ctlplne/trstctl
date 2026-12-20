@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { createHash, webcrypto } from "node:crypto";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { ThemeProvider } from "@/components/ThemeProvider";
@@ -26,6 +27,7 @@ const { apiMock } = vi.hoisted(() => ({
     approveIssuanceRequest: vi.fn(),
     denyIssuanceRequest: vi.fn(),
     approveEphemeralCredential: vi.fn(),
+    owner: vi.fn(),
     singleOperator: vi.fn(),
     approveIdentityAction: vi.fn(),
     auditEvents: vi.fn(),
@@ -78,7 +80,12 @@ function approvalRequest(overrides: Partial<PendingApprovalRequest> = {}): Pendi
 }
 
 describe("single-operator approval in the approvals inbox", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   beforeEach(() => {
+    vi.stubGlobal("crypto", webcrypto);
     for (const mock of Object.values(apiMock)) mock.mockReset();
     apiMock.authMethods.mockResolvedValue({ oidc: true, saml: false, ldap: false });
     apiMock.me.mockResolvedValue({ permissions: ["*"], subject: "dev-1", tenant_id: "t1", email: "dev@example.test" });
@@ -107,6 +114,107 @@ describe("single-operator approval in the approvals inbox", () => {
     await user.click(within(row).getByRole("button", { name: "Review request" }));
     return { user, dialog: screen.getByRole("dialog", { name: "Review request" }) };
   }
+
+  const firstOwner = "d05d5a11-a368-4214-8881-166d36c2b11c";
+  const secondOwner = "d05d5a11-a368-4214-8881-166d36c2b22d";
+
+  function ownerDeletion(id: string, overrides: Partial<PendingApprovalRequest> = {}) {
+    const target = createHash("sha256")
+      .update("t1\0deleteOwner\0/api/v1/owners/" + id)
+      .digest("hex");
+    const request = "request:" + "a".repeat(64);
+    return approvalRequest({
+      id: "proposal-" + id,
+      intent_digest: "sha256:" + target,
+      resource_id: "mcp:" + target,
+      resource_name: "Delete an owner · id " + id,
+      resource_kind: "mcp_tool",
+      action: "execute",
+      requester: "automation",
+      required_approvals: 1,
+      approval_count: 0,
+      evidence_refs: ["operation:deleteOwner", request, "target:" + target],
+      from_state: "target:" + target,
+      to_state: request,
+      ...overrides,
+    });
+  }
+
+  async function openOwnerReview(rows: PendingApprovalRequest[]) {
+    apiMock.approvalRequests.mockResolvedValue(rows);
+    const user = userEvent.setup();
+    renderAt("/approvals");
+    await user.click(await screen.findByText("All pending requests and evidence", { exact: true }));
+    const review = async (id: string) => {
+      const row = await screen.findByRole("row", { name: new RegExp(id) });
+      await user.click(within(row).getByRole("button", { name: "Review request" }));
+      return screen.getByRole("dialog", { name: "Review request" });
+    };
+    const dialog = await review(firstOwner);
+    return { dialog, user, review };
+  }
+
+  it("checks the exact current tenant owner without changing the MCP proposal or its independent approval", async () => {
+    apiMock.owner.mockResolvedValue({ tenant_id: "t1", id: firstOwner, name: "Payments team" });
+    const row = ownerDeletion(firstOwner);
+    const { dialog, user } = await openOwnerReview([row]);
+    expect(await within(dialog).findByText("Payments team")).toBeVisible();
+    expect(within(dialog).getByText(/current owner name/i)).toBeVisible();
+    expect(within(dialog).getByText(/may have changed since/i)).toBeVisible();
+    expect(dialog).toHaveTextContent(firstOwner);
+    expect(apiMock.owner).toHaveBeenCalledWith(firstOwner, expect.any(AbortSignal));
+    await user.click(within(dialog).getByRole("button", { name: "Approve request" }));
+    await waitFor(() => expect(apiMock.approveApprovalRequest).toHaveBeenCalledWith(row.id, row.intent_digest));
+  });
+
+  it.each([
+    ["another tenant", { tenant_id: "other", id: firstOwner, name: "Wrong name" }],
+    ["another target", { tenant_id: "t1", id: secondOwner, name: "Wrong name" }],
+    ["an absent owner", null],
+  ] as const)("keeps the original UUID visible and withholds the name for %s", async (_case, record) => {
+    if (record) apiMock.owner.mockResolvedValue(record);
+    else apiMock.owner.mockRejectedValue(new Error("Wrong name"));
+    const { dialog } = await openOwnerReview([ownerDeletion(firstOwner)]);
+    expect(await within(dialog).findByText(/could not verify the current owner/i)).toBeVisible();
+    expect(dialog).toHaveTextContent(firstOwner);
+    expect(dialog).not.toHaveTextContent("Wrong name");
+    expect(within(dialog).getByRole("button", { name: "Approve request" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Reject request" })).toBeEnabled();
+    expect(apiMock.approveApprovalRequest).not.toHaveBeenCalled();
+  });
+
+  it("does not query owners without read permission", async () => {
+    apiMock.me.mockResolvedValue({ permissions: ["certs:read", "certs:issue"], subject: "dev-1", tenant_id: "t1" });
+    const { dialog } = await openOwnerReview([ownerDeletion(firstOwner)]);
+    expect(await within(dialog).findByText(/could not verify the current owner/i)).toBeVisible();
+    expect(apiMock.owner).not.toHaveBeenCalled();
+  });
+
+  it("never uses a display ID that conflicts with the target bound by the server", async () => {
+    const { dialog } = await openOwnerReview([ownerDeletion(secondOwner, { resource_name: "Delete an owner · id " + firstOwner })]);
+    expect(await within(dialog).findByText(/could not verify the current owner/i)).toBeVisible();
+    expect(apiMock.owner).not.toHaveBeenCalled();
+  });
+
+  it("discards a slow first response when the reviewer opens a different owner deletion", async () => {
+    let finish!: (record: unknown) => void;
+    const delayed = new Promise((resolve) => {
+      finish = resolve;
+    });
+    apiMock.owner.mockImplementation((id: string) => (id === firstOwner ? delayed : Promise.resolve({ tenant_id: "t1", id, name: "Second team" })));
+    const { dialog, user, review } = await openOwnerReview([ownerDeletion(firstOwner), ownerDeletion(secondOwner)]);
+    await waitFor(() => expect(apiMock.owner).toHaveBeenCalledWith(firstOwner, expect.any(AbortSignal)));
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(apiMock.owner.mock.calls[0][1].aborted).toBe(true);
+    const next = await review(secondOwner);
+    expect(await within(next).findByText("Second team")).toBeVisible();
+    await act(async () => {
+      finish({ tenant_id: "t1", id: firstOwner, name: "First team" });
+      await delayed;
+    });
+    expect(next).not.toHaveTextContent("First team");
+    expect(next).toHaveTextContent("Second team");
+  });
 
   it("keeps a destructive MCP review independent even when single-operator mode is enabled", async () => {
     const { dialog } = await openReview("dev@example.test", { resource_kind: "mcp_tool", action: "execute", required_approvals: 1 });

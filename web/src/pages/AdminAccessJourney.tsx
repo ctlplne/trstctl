@@ -148,6 +148,24 @@ const defaultPAMSessionForm: PAMSessionFormState = {
  * access-key reads are lazy so an unavailable expert integration cannot turn
  * the first screen into an error wall. */
 export function AdminAccess() {
+  const { user, loading } = useAuth();
+  const { t } = useTranslation();
+  // Do not request a roster for an unresolved caller or reuse it across tenants.
+  if (!user) return loading ? <LoadingState>{t("admin.access.loadingOverview")}</LoadingState> : <p role="alert">{t("admin.access.loadFailed")}</p>;
+  return <AccessWorkspace key={JSON.stringify([user.tenant_id, user.subject])} />;
+}
+
+function validMemberPage(rows: Member[], tenant: string | undefined, previous: Member[], cursor: string | undefined, seen: Set<string>) {
+  if (!Array.isArray(rows) || (cursor && (rows.length === 0 || seen.has(cursor)))) return false;
+  const names = new Set(previous.map((row) => row.subject));
+  for (const row of rows) {
+    if (!row?.subject || names.has(row.subject) || (tenant && row.tenant_id !== tenant)) return false;
+    names.add(row.subject);
+  }
+  return true;
+}
+
+function AccessWorkspace() {
   const { user } = useAuth();
   const providers = useRuntimeOperationExecution("listDynamicSecretProviders");
   const capabilities = useCapabilities();
@@ -169,6 +187,20 @@ export function AdminAccess() {
   const formatPolicy = useMemo<FormatPolicy>(() => ({ locale, timeZone }), [locale, timeZone]);
   const [roles, setRoles] = useState<RoleList | null>(null);
   const [members, setMembers] = useState<Member[]>([]);
+  const [memberCursor, setMemberCursor] = useState<string>();
+  const [memberSearch, setMemberSearch] = useState("");
+  const [rosterShown, setRosterShown] = useState(false);
+  const [moreMembersBusy, setMoreMembersBusy] = useState(false);
+  const [moreMembersError, setMoreMembersError] = useState<"invalid" | "transport" | null>(null);
+  const memberPages = useRef(new Set<string>());
+  const rosterGeneration = useRef({ value: 0 });
+  const rosterTenant = user?.tenant_id;
+  const visibleMembers = useMemo(() => {
+    const query = memberSearch.trim().toLowerCase();
+    return query
+      ? members.filter((person) => [person.subject, person.display_name, person.email].some((value) => value?.toLowerCase().includes(query)))
+      : members;
+  }, [memberSearch, members]);
   const [overviewLoading, setOverviewLoading] = useState(true);
   const [overviewError, setOverviewError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -333,6 +365,35 @@ export function AdminAccess() {
   const pamTriggerRef = useRef<HTMLButtonElement>(null);
   const roleRows = useMemo(() => roles?.items ?? [], [roles]);
   const canWriteAccess = hasPermission(user, "access:write");
+  // Both the HTTP route and memberAdmission check the caller. The server
+  // additionally checks the target and both sets of roles on every write.
+  const membershipScope = JSON.stringify([user?.tenant_id, user?.subject, user?.permissions]);
+  const [membershipCheck, setMembershipCheck] = useState<{ scope: string; permissions: string[] | null } | null>(null);
+  const membershipPermissions = membershipCheck?.scope === membershipScope ? membershipCheck.permissions : user?.permissions;
+  const [checkingMembership, setCheckingMembership] = useState(false);
+  const membershipRequest = useRef(0);
+  const grants = new Set(membershipPermissions ?? []);
+  // Mirror the four narrower permissions included by authz.Role.Allows.
+  if (grants.has("access:write")) grants.add("access:sessions.open");
+  if (grants.has("certs:issue")) grants.add("certs:revoke");
+  if (grants.has("secrets:read")) grants.add("decoys:read");
+  if (grants.has("secrets:write")) grants.add("decoys:write");
+  const unrestricted = grants.has("*");
+  const canManageMembers = unrestricted || (grants.has("access:write") && grants.has("access:role.assign"));
+  const assignableRoles = roleRows.filter((role) => unrestricted || role.permissions.every((permission) => grants.has(permission)));
+  const assignableNames = new Set(assignableRoles.map((role) => role.name));
+  const holdsExistingRoles = (member: Member) =>
+    member.subject !== user?.subject && (member.roles?.length ? member.roles.every((role) => assignableNames.has(role)) : unrestricted);
+  const permittedToOffboard = members.filter((member) => member.status === "active" && holdsExistingRoles(member));
+  const existingPerson = members.find((member) => member.subject === memberSubject.trim());
+  const memberBlocked = memberSubject.trim() === user?.subject || (existingPerson && (!holdsExistingRoles(existingPerson) || existingPerson.source === "scim"));
+  const canSaveMember =
+    canManageMembers &&
+    !checkingMembership &&
+    !!memberSubject.trim() &&
+    !memberBlocked &&
+    memberRoles.length > 0 &&
+    memberRoles.every((role) => assignableNames.has(role));
   // AccessWrite includes AccessSessionsOpen on the server. The latter only
   // authorizes withdrawal of requests made by this principal.
   const canRequestSession = canWriteAccess || hasPermission(user, "access:sessions.open");
@@ -367,22 +428,83 @@ export function AdminAccess() {
   );
 
   const loadOverview = useCallback(async () => {
+    // A new overview supersedes any outstanding continuation, including a
+    // page requested before a successful role change or offboarding.
+    const generation = ++rosterGeneration.current.value;
+    memberPages.current.clear();
+    setMemberCursor(undefined);
+    setMoreMembersError(null);
+    setMoreMembersBusy(false);
     setOverviewLoading(true);
     setOverviewError(null);
     try {
-      const [roleCatalog, memberPage] = await Promise.all([api.accessRoles(), api.members({ includeOffboarded: true, limit: 50 })]);
+      const [roleCatalog, page] = await Promise.all([api.accessRoles(), api.members({ includeOffboarded: true, limit: 50 })]);
+      if (generation !== rosterGeneration.current.value) return;
+      if (!validMemberPage(page.items, rosterTenant, [], page.next_cursor, memberPages.current)) throw new Error("Invalid member page");
+      if (page.next_cursor) memberPages.current.add(page.next_cursor);
       setRoles(roleCatalog);
-      setMembers(memberPage.items ?? []);
+      setMembers(page.items);
+      setMemberCursor(page.next_cursor);
     } catch (err) {
+      if (generation !== rosterGeneration.current.value) return;
+      setMembers([]);
+      setRoles(null);
       setOverviewError(accessProblemMessage(err, tRef.current("admin.access.loadFailed")));
     } finally {
-      setOverviewLoading(false);
+      if (generation === rosterGeneration.current.value) setOverviewLoading(false);
     }
-  }, []);
+  }, [rosterTenant]);
 
   useEffect(() => {
+    const generation = rosterGeneration.current;
     void loadOverview();
+    return () => {
+      generation.value++;
+    };
   }, [loadOverview]);
+
+  async function loadMoreMembers() {
+    if (!memberCursor || overviewLoading || moreMembersBusy || moreMembersError === "invalid") return;
+    const generation = rosterGeneration.current.value;
+    setMoreMembersBusy(true);
+    setMoreMembersError(null);
+    try {
+      const page = await api.members({ includeOffboarded: true, limit: 50, cursor: memberCursor });
+      if (generation !== rosterGeneration.current.value) return;
+      if (!validMemberPage(page.items, rosterTenant, members, page.next_cursor, memberPages.current)) {
+        setMoreMembersError("invalid");
+        return;
+      }
+      if (page.next_cursor) memberPages.current.add(page.next_cursor);
+      setMembers([...members, ...page.items]);
+      setMemberCursor(page.next_cursor);
+    } catch {
+      if (generation === rosterGeneration.current.value) setMoreMembersError("transport");
+    } finally {
+      if (generation === rosterGeneration.current.value) setMoreMembersBusy(false);
+    }
+  }
+
+  async function refreshAccess() {
+    const request = ++membershipRequest.current;
+    setCheckingMembership(true);
+    const overview = loadOverview();
+    try {
+      const current = await api.me();
+      if (request !== membershipRequest.current) return;
+      const sameCaller = user && current.tenant_id === user.tenant_id && current.subject === user.subject;
+      setMembershipCheck({
+        scope: membershipScope,
+        permissions: sameCaller ? (current.permissions ?? []) : null,
+      });
+      capabilities.refetch();
+    } catch {
+      if (request === membershipRequest.current) setMembershipCheck({ scope: membershipScope, permissions: null });
+    } finally {
+      await overview;
+      if (request === membershipRequest.current) setCheckingMembership(false);
+    }
+  }
 
   async function deleteCustomRole(name: string) {
     setRoleNotice(null);
@@ -434,6 +556,7 @@ export function AdminAccess() {
   }
 
   function loadSSOWhenOpened(event: SyntheticEvent<HTMLDetailsElement>) {
+    setRosterShown(event.currentTarget.open);
     if (event.currentTarget.open) void loadSSODetails();
   }
 
@@ -458,6 +581,7 @@ export function AdminAccess() {
 
   async function onboardMember(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!canSaveMember || busy) return;
     setBusy(true);
     setMemberFormError(null);
     setNotice(null);
@@ -478,7 +602,7 @@ export function AdminAccess() {
       setAddPersonOpen(false);
       setEditingMember(null);
     } catch (err) {
-      setMemberFormError(accessProblemMessage(err, t("admin.access.loadFailed")));
+      setMemberFormError(isAccessDenied(err) ? t("admin.access.membershipDenied") : accessProblemMessage(err, t("admin.access.changeFailed")));
     } finally {
       setBusy(false);
     }
@@ -505,7 +629,7 @@ export function AdminAccess() {
 
   async function offboardMember(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!offboardConfirmed) return;
+    if (!canManageMembers || checkingMembership || !offboardConfirmed || !permittedToOffboard.some((member) => member.subject === offboardSubject)) return;
     setBusy(true);
     setOffboardFormError(null);
     setNotice(null);
@@ -520,7 +644,7 @@ export function AdminAccess() {
       setOffboardConfirmed(false);
       setOffboardOpen(false);
     } catch (err) {
-      setOffboardFormError(accessProblemMessage(err, t("admin.access.loadFailed")));
+      setOffboardFormError(isAccessDenied(err) ? t("admin.access.membershipDenied") : accessProblemMessage(err, t("admin.access.changeFailed")));
     } finally {
       setBusy(false);
     }
@@ -537,13 +661,10 @@ export function AdminAccess() {
     setMemberSubject("");
     setMemberDisplayName("");
     setMemberEmail("");
-    const available = new Set(roleRows.map((role) => role.name));
-    setMemberRoles((current) => {
-      const stillAvailable = current.filter((role) => available.has(role));
-      if (stillAvailable.length) return stillAvailable;
-      const firstChoice = roleRows.find((role) => role.name === "operator") ?? roleRows[0];
-      return firstChoice ? [firstChoice.name] : [];
-    });
+    // A new person never inherits a previous editor's roles or the first
+    // catalog entry, which may be an administrator.
+    setMemberFormError(null);
+    setMemberRoles(assignableNames.has("operator") ? ["operator"] : []);
     setAddPersonOpen(true);
   }
 
@@ -566,6 +687,8 @@ export function AdminAccess() {
 
   function closeOffboardDialog() {
     setOffboardOpen(false);
+    setOffboardSubject("");
+    setOffboardReason("");
     setOffboardFormError(null);
     setOffboardConfirmed(false);
   }
@@ -729,12 +852,22 @@ export function AdminAccess() {
             <h2 id="access-overview-heading" className="mt-1 text-title font-semibold">
               {t("admin.access.overviewTitle")}
             </h2>
-            <p className="mt-2 text-sm text-muted-foreground">{t("admin.access.overviewBody")}</p>
+            <p className="mt-2 text-sm text-muted-foreground">
+              {t(
+                membershipPermissions === null
+                  ? "admin.access.membershipUnknown"
+                  : canManageMembers
+                    ? "admin.access.overviewBody"
+                    : "admin.access.membershipReadOnly",
+              )}
+            </p>
           </div>
-          <Button ref={addPersonTriggerRef} type="button" onClick={openAddPersonDialog}>
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            {t("admin.access.addPerson")}
-          </Button>
+          {canManageMembers ? (
+            <Button ref={addPersonTriggerRef} type="button" onClick={openAddPersonDialog} disabled={checkingMembership}>
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              {t("admin.access.addPerson")}
+            </Button>
+          ) : null}
         </div>
 
         {overviewLoading ? <LoadingState>{t("admin.access.loadingOverview")}</LoadingState> : null}
@@ -750,7 +883,7 @@ export function AdminAccess() {
           <dl className="grid gap-3 sm:grid-cols-3">
             <OverviewFact
               icon={<Users className="h-4 w-4" aria-hidden="true" />}
-              label={t("admin.access.people")}
+              label={t(memberCursor ? "admin.access.loadedPeople" : "admin.access.people")}
               value={<Num>{members.length}</Num>}
               detail={t("admin.access.activePeople", { count: activeMembers.length })}
             />
@@ -780,7 +913,7 @@ export function AdminAccess() {
           </p>
         ) : null}
         <div>
-          <Button type="button" size="sm" variant="ghost" onClick={() => void loadOverview()} disabled={overviewLoading}>
+          <Button type="button" size="sm" variant="ghost" onClick={() => void refreshAccess()} disabled={overviewLoading || checkingMembership}>
             <RefreshCw className={`h-4 w-4 ${overviewLoading ? "animate-spin" : ""}`} aria-hidden="true" />
             {t("admin.access.refresh")}
           </Button>
@@ -789,7 +922,11 @@ export function AdminAccess() {
 
       <div className="grid gap-3">
         {user?.can_invite_administrator && <AdministratorInvitation />}
-        <AccessDisclosure title={t("admin.access.ssoSummary")} description={t("admin.access.ssoBody")} onToggle={loadSSOWhenOpened}>
+        <AccessDisclosure
+          title={t("admin.access.ssoSummary")}
+          description={t(canManageMembers ? "admin.access.ssoBody" : "admin.access.ssoReadOnly")}
+          onToggle={loadSSOWhenOpened}
+        >
           {user?.subject ? (
             <div className="rounded-control border border-border bg-background p-3 text-sm">
               <p className="font-medium">{t("admin.access.exactSignInSubject")}</p>
@@ -928,18 +1065,48 @@ export function AdminAccess() {
               <h3 id="member-roster-heading" className="text-body font-semibold">
                 {t("admin.access.memberRoster")}
               </h3>
-              <Button
-                ref={offboardTriggerRef}
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => setOffboardOpen(true)}
-                disabled={activeMembers.length === 0}
-              >
-                <UserMinus className="h-4 w-4" aria-hidden="true" />
-                {t("admin.access.offboardPerson")}
-              </Button>
+              {canManageMembers ? (
+                <Button
+                  ref={offboardTriggerRef}
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setOffboardOpen(true)}
+                  disabled={checkingMembership || permittedToOffboard.length === 0}
+                >
+                  <UserMinus className="h-4 w-4" aria-hidden="true" />
+                  {t("admin.access.offboardPerson")}
+                </Button>
+              ) : null}
             </div>
+            {rosterShown ? (
+              <>
+                <div className="flex flex-wrap items-end gap-2">
+                  <label className="grid min-w-0 flex-1 gap-1 text-sm">
+                    {t("admin.access.searchPeople")}
+                    <Input type="search" value={memberSearch} onChange={(event) => setMemberSearch(event.target.value)} aria-describedby="member-search-help" />
+                  </label>
+                  {memberCursor && moreMembersError !== "invalid" ? (
+                    <Button type="button" size="sm" variant="outline" onClick={() => void loadMoreMembers()} disabled={moreMembersBusy || overviewLoading}>
+                      {t(moreMembersBusy ? "admin.access.loadingPeople" : "admin.access.morePeople")}
+                    </Button>
+                  ) : null}
+                </div>
+                <p id="member-search-help" className="text-sm text-muted-foreground">
+                  {t("admin.access.searchPeopleHint")} {memberCursor ? t("admin.access.peopleLimited") : null}
+                </p>
+                {moreMembersError ? (
+                  <p className="text-sm text-status-danger" role="alert">
+                    {t(moreMembersError === "invalid" ? "admin.access.rosterUnverified" : "admin.access.moreFailed")}
+                  </p>
+                ) : null}
+                {memberSearch.trim() && !visibleMembers.length && !moreMembersError && !overviewLoading && !overviewError ? (
+                  <p role="status" className="text-sm">
+                    {t(memberCursor ? "admin.access.noneLoaded" : "admin.access.noResults")}
+                  </p>
+                ) : null}
+              </>
+            ) : null}
             {/* A named horizontal overflow region needs a keyboard entry point; axe enforces this behavior. */}
             <div
               role="region"
@@ -959,7 +1126,7 @@ export function AdminAccess() {
                   </tr>
                 </thead>
                 <tbody>
-                  {members.map((member) => (
+                  {visibleMembers.map((member) => (
                     <tr key={member.subject} className="align-top">
                       <td>
                         <span className="font-medium">{member.display_name || member.subject}</span>
@@ -986,12 +1153,13 @@ export function AdminAccess() {
                         )}
                       </td>
                       <td>
-                        {member.status === "active" && member.source !== "scim" && member.subject !== user?.subject ? (
+                        {canManageMembers && member.status === "active" && member.source !== "scim" && holdsExistingRoles(member) ? (
                           <Button
                             type="button"
                             size="sm"
                             variant="outline"
                             aria-label={t("admin.access.editRolesFor", { subject: member.subject })}
+                            disabled={checkingMembership}
                             onClick={(event) => openEditMemberDialog(member, event.currentTarget)}
                           >
                             <Pencil className="h-4 w-4" aria-hidden="true" />
@@ -1213,7 +1381,7 @@ export function AdminAccess() {
           }}
         />
       ) : null}
-      {addPersonOpen ? (
+      {canManageMembers && addPersonOpen ? (
         <Dialog
           open
           onClose={closeAddPersonDialog}
@@ -1234,8 +1402,8 @@ export function AdminAccess() {
           </header>
           <form onSubmit={(event) => void onboardMember(event)} className="grid gap-3 p-5">
             {memberFormError ? (
-              <ErrorState title={t("admin.access.loadFailed")}>
-                <ProblemDetail message={memberFormError} fallback={t("admin.access.loadFailed")} />
+              <ErrorState title={t("admin.access.changeFailed")}>
+                <ProblemDetail message={memberFormError} fallback={t("admin.access.changeFailed")} />
               </ErrorState>
             ) : null}
             <FormField label={translateNow("source.subject.6897128384")}>
@@ -1250,9 +1418,14 @@ export function AdminAccess() {
             <fieldset className="grid gap-2 rounded-control border border-border p-3">
               <legend className="px-1 text-sm font-medium text-foreground">{translateNow("source.roles.c253370554")}</legend>
               <p className="text-xs text-foreground">{t("admin.access.rolesHint")}</p>
-              {roleRows.length ? (
+              {memberBlocked ? (
+                <p role="status" className="text-sm">
+                  {t("admin.access.targetBlocked")}
+                </p>
+              ) : null}
+              {assignableRoles.length ? (
                 <div className="grid gap-2 sm:grid-cols-2">
-                  {roleRows.map((role) => (
+                  {assignableRoles.map((role) => (
                     <label key={role.name} className="flex items-center gap-2 rounded-control border border-border bg-background px-3 py-2 text-sm">
                       <Checkbox
                         checked={memberRoles.includes(role.name)}
@@ -1314,7 +1487,7 @@ export function AdminAccess() {
               <Button type="button" variant="ghost" onClick={closeAddPersonDialog}>
                 {translateNow("source.cancel.19766ed6cc")}
               </Button>
-              <Button type="submit" disabled={busy || !memberSubject.trim() || memberRoles.length === 0}>
+              <Button type="submit" disabled={busy || !canSaveMember}>
                 {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Plus className="h-4 w-4" aria-hidden="true" />}
                 {t(editingMember ? "admin.access.saveRoles" : "admin.access.addPerson")}
               </Button>
@@ -1384,7 +1557,7 @@ export function AdminAccess() {
         </Dialog>
       ) : null}
 
-      {offboardOpen ? (
+      {canManageMembers && offboardOpen ? (
         <Dialog
           open
           role="alertdialog"
@@ -1407,21 +1580,32 @@ export function AdminAccess() {
           </header>
           <form onSubmit={(event) => void offboardMember(event)} className="grid gap-3 p-5">
             {offboardFormError ? (
-              <ErrorState title={t("admin.access.loadFailed")}>
-                <ProblemDetail message={offboardFormError} fallback={t("admin.access.loadFailed")} />
+              <ErrorState title={t("admin.access.changeFailed")}>
+                <ProblemDetail message={offboardFormError} fallback={t("admin.access.changeFailed")} />
               </ErrorState>
             ) : null}
             <FormField label={t("admin.access.person")}>
-              <Select value={offboardSubject} onChange={(event) => setOffboardSubject(event.target.value)} required>
+              <Select
+                value={offboardSubject}
+                onChange={(event) => {
+                  setOffboardSubject(event.target.value);
+                  setOffboardReason("");
+                  setOffboardFormError(null);
+                  setOffboardConfirmed(false);
+                }}
+                required
+              >
                 <option value="">{t("admin.access.person")}</option>
-                {activeMembers.map((member) => (
+                {permittedToOffboard.map((member) => (
                   <option key={member.subject} value={member.subject}>
-                    {member.display_name || member.email || member.subject}
+                    {member.display_name || member.email
+                      ? t("admin.access.personChoice", { name: member.display_name || member.email || "", subject: member.subject })
+                      : member.subject}
                   </option>
                 ))}
               </Select>
             </FormField>
-            {activeMembers.length === 0 ? <UnavailableState title={t("admin.access.noEligiblePeople")} /> : null}
+            {permittedToOffboard.length === 0 ? <UnavailableState title={t("admin.access.noEligiblePeople")} /> : null}
             <FormField label={translateNow("source.reason.f81ab834de")}>
               <Input value={offboardReason} onChange={(event) => setOffboardReason(event.target.value)} />
             </FormField>
