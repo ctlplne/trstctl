@@ -22,9 +22,15 @@ that home. External files, hardware keys and remote services require their
 own recovery plans.
 Never run two copies of the same installation at once.
 
-Use a version whose `trstctl standalone --help` lists these commands.
-With an older installation, run that newer binary directly against the
-stopped directory. It does not have to start the old site to take a backup.
+Run `"$HOME/.local/share/trstctl/bin/trstctl-eval" --help` first. Use the
+launcher commands below only if it lists backup, verify, preflight and restore.
+The v0.7.5 binary predates these operations. Updating the installer alone
+cannot add them. Keep the old installation stopped and unchanged. Install a
+newer verified release in a separate directory without `--start`. Check that
+its `bin/trstctl standalone --help` lists all four operations. Use that binary
+as `tool` in the direct commands below with `root` pointing to the original
+installation. This lets you take a backup before running the new version on
+your data.
 
 ```sh
 set -eu
@@ -63,12 +69,15 @@ starting the new service. Keep the original stopped while testing.
 For a new installation created with the installer without `--start`, run
 `bin/trstctl-eval restore "$archive" "$key"` before its first start.
 The launcher restores into that installation's new `evaluation` directory.
-For direct use, set `tool` to the verified recovery-capable control plane and
-choose one of these commands. The backup command requires a new archive name.
+For direct use, set `tool` to the verified recovery-capable control plane.
+Set `root` to the stopped installation and create the separate private
+`safe` directory and `key` file as shown above. Reuse an existing recovery key
+when reading an existing backup. Choose a new archive name for each backup.
 
 ```sh
-tool="$root/bin/trstctl"
-"$tool" standalone backup --home "$root/evaluation" --archive "$safe/second.trstctl" --key-file "$key"
+: "${tool:?Set tool to the absolute path of the verified trstctl binary}"
+archive="$safe/second.trstctl"
+"$tool" standalone backup --home "$root/evaluation" --archive "$archive" --key-file "$key"
 "$tool" standalone verify --archive "$archive" --key-file "$key"
 "$tool" standalone preflight --archive "$archive" --key-file "$key"
 "$tool" standalone restore --archive "$archive" --key-file "$key" --home "$safe/restored"

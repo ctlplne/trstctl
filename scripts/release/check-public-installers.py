@@ -129,6 +129,37 @@ def compose(command, env, home, tag, commit):
             run([*client, "down", "--volumes"], env, stack, timeout=120)
 
 
+def verify_guides(root, work):
+    """Fail before publication if the commands a reader copies install stale code."""
+    pins = set()
+    prefix = ("installer=$(curl -fsSL --proto '=https' --proto-redir '=https' "
+              "https://raw.githubusercontent.com/ctlplne/trstctl/")
+    suffix = '/scripts/install-standalone.sh) && bash -c "$installer" -- --'
+    pattern = re.compile(re.escape(prefix) + r"([0-9a-f]{40})" + re.escape(suffix) + r"(start|compose)")
+    for guide in ("README.md", "docs/install.md", "docs/getting-started.md"):
+        modes = []
+        for line in (root / guide).read_text().splitlines():
+            if not line.lstrip().startswith("installer=$("):
+                continue
+            match = pattern.fullmatch(line.strip())
+            if not match:
+                raise ValueError(f"{guide} has an unexpected public installer command")
+            pins.add(match[1])
+            modes.append(match[2])
+        if sorted(modes) != ["compose", "start"]:
+            raise ValueError(f"{guide} needs one standalone and one Compose command")
+    if len(pins) != 1:
+        raise ValueError("public installation guides disagree on the installer revision")
+    pin = pins.pop()
+    url = f"https://raw.githubusercontent.com/ctlplne/trstctl/{pin}/scripts/install-standalone.sh"
+    public = run(["curl", "-qfsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", "20",
+                  "--retry", "3", "--retry-all-errors", url], {"HOME": str(work), "PATH": os.environ["PATH"]},
+                 work, timeout=110)
+    if public != (root / "scripts/install-standalone.sh").read_bytes():
+        raise ValueError("the documented installer differs from the release checkout")
+    print(f"Both commands in all three guides pin the release installer at {pin}")
+
+
 def verify(repository, tag, commit, work):
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository) or not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError("expected a repository and exact commit")
@@ -165,8 +196,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("repository")
     parser.add_argument("tag")
+    parser.add_argument("--check-guides", action="store_true", help="Compare the documented installer with this checkout before publication")
     args = parser.parse_args()
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     os.umask(0o077)
     with tempfile.TemporaryDirectory() as directory:
-        verify(args.repository, args.tag, revision, Path(directory))
+        if args.check_guides:
+            verify_guides(ROOT, Path(directory))
+        else:
+            verify(args.repository, args.tag, revision, Path(directory))

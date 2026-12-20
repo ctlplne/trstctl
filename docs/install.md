@@ -31,7 +31,7 @@ forms must support `up --wait-timeout`. If the installer prints a command with
 To select the latest published release automatically, run this command.
 
 ```bash
-installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/df526e02175f313fe554cca592f265cfdc7bfc46/scripts/install-standalone.sh) && bash -c "$installer" -- --compose
+installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/22897247820065f37f41586dd4c68366ce2cf0e4/scripts/install-standalone.sh) && bash -c "$installer" -- --compose
 ```
 
 To start a specific published release, replace the final `--compose` with
@@ -112,7 +112,7 @@ The release workflow packages four executables together so the control plane can
 **Install and start the latest published bundle** under your own account. The installer uses Bash, curl, tar and the system SHA-256 utility. It obtains the pinned verifier automatically.
 
 ```bash
-installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/df526e02175f313fe554cca592f265cfdc7bfc46/scripts/install-standalone.sh) && bash -c "$installer" -- --start
+installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/22897247820065f37f41586dd4c68366ce2cf0e4/scripts/install-standalone.sh) && bash -c "$installer" -- --start
 ```
 
 To choose a published version, replace the final `--start` with `--start v0.7.4`

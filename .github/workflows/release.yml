@@ -2355,6 +2355,9 @@ jobs:
           done
           exit "$missing"
 
+      - name: Verify the public installer pinned by the three guides
+        run: python3 -I scripts/release/check-public-installers.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" --check-guides
+
       - name: Save the draft inventory for signed-out checks
         if: ${{ steps.published.outputs.verify_only != 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

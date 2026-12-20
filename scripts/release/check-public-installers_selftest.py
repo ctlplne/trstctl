@@ -117,4 +117,45 @@ for defect in (None, "installer", "revision-evaluation", "revision-compose", "li
                "skip-compose", "no-issuance", "no-import"):
     with tempfile.TemporaryDirectory() as directory:
         trial(Path(directory), defect)
+# Check both commands in the three real documents. A pin mismatch must
+# stop the release before anything is executed from the downloaded file.
+check_guides = runpy.run_path(str(script))["verify_guides"]
+with tempfile.TemporaryDirectory() as directory:
+    base = Path(directory)
+    (base / "scripts").mkdir()
+    (base / "docs").mkdir()
+    (base / "scripts/install-standalone.sh").write_bytes(source)
+    for name in ("README.md", "docs/install.md", "docs/getting-started.md"):
+        (base / name).write_bytes((root / name).read_bytes())
+    page = base / "docs/install.md"
+    original = page.read_text()
+    start = next(line for line in original.splitlines() if line.endswith(' -- --start'))
+    revision = start.split("trstctl/", 1)[1].split("/", 1)[0]
+    for defect, content in [
+        ("", original),
+        ("old-launcher", original),
+        ("missing", original.replace(start, "")),
+        ("duplicate", original.replace(start, start.replace("--start", "--compose"))),
+        ("floating", original.replace(revision, "main")),
+        ("divergent", original.replace(revision, "9" * 40, 1)),
+        ("different-host", original.replace("raw.githubusercontent.com", "outside.invalid")),
+        ("appended", original.replace(start, start + " && true")),
+    ]:
+        page.write_text(content)
+        response = source if defect != "old-launcher" else source + b"unexpected"
+        with patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, stdout=response)) as client:
+            try:
+                check_guides(base, base)
+            except ValueError:
+                assert defect
+            else:
+                assert not defect, defect
+            if defect in ("", "old-launcher"):
+                client.assert_called_once()
+                call = client.call_args
+                assert call.args[0][-1] == f"https://raw.githubusercontent.com/ctlplne/trstctl/{revision}/scripts/install-standalone.sh"
+                assert set(call.kwargs["env"]) == {"PATH", "HOME"}
+            else:
+                client.assert_not_called()
+
 print("Public installer verification fixtures passed")

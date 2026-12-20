@@ -483,6 +483,11 @@ assert 'set -euo pipefail' in public
 assert 'manifest="$RUNNER_TEMP/release-assets.json"' in jobs["publish-release"]
 subprocess.run(["python3", str(repo / "scripts/release/check-public-downloads_selftest.py")], check=True)
 
+guide_check = '      - name: Verify the public installer pinned by the three guides'
+assert publication.index(guide_check) < publication.index("      - name: Publish the release")
+guide_step = publication.split(guide_check, 1)[1].split("      - name:", 1)[0]
+assert 'python3 -I scripts/release/check-public-installers.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" --check-guides' in guide_step
+assert all(term not in guide_step for term in ('continue-on-error', 'GH_TOKEN', 'github.token', 'if:'))
 # Both public installers must issue a first certificate and support a
 # second login on a native Linux runner. Retry the
 # checks against the same published tag even if only this last step failed.
