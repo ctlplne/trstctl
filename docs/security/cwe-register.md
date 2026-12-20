@@ -2996,7 +2996,7 @@ not this file.
 | `internal/agent/relay/hostrenew_tpm_test.go:566` | the test's own temp directory (CWE-22) |
 | `internal/agent/relay/hostrenew_tpm_test.go:583` | the test's own temp directory (CWE-22) |
 | `internal/agent/relay/hostrenew_tpm_test.go:588` | the test's own temp directory (CWE-22) |
-| `internal/agent/relay/hostrollback.go:915` | validated agent-local state directory (CWE-22) |
+| `internal/agent/relay/hostrollback.go:960` | validated agent-local state directory (CWE-22) |
 | `internal/agent/relay/hostrollback_test.go:46` | test-owned temporary directory (CWE-22) |
 | `internal/agent/relay/hostrollback_test.go:193` | test-owned state root (CWE-22) |
 | `internal/agent/relay/hostrollback_test.go:300` | test-owned state root (CWE-22) |
@@ -4108,7 +4108,7 @@ not this file.
 | `internal/agent/relay/host_renew_pending.go:225` | derived agent-owned state path |
 | `internal/agent/relay/host_renew_pending.go:256` | derived agent-owned state path |
 | `internal/agent/relay/host_renew_pending.go:288` | derived agent-owned state path |
-| `internal/agent/relay/hostrollback.go:939` | both paths are inside the validated agent-local state directory (CWE-22) |
+| `internal/agent/relay/hostrollback.go:984` | both paths are inside the validated agent-local state directory (CWE-22) |
 | `internal/agent/relay/k8ssecret_kind_e2e_test.go:84` | the cluster CA file the kind job exports (CWE-22) |
 | `internal/agent/sessionobserve/observer_linux.go:369` | a cgroup directory named by the kernel in /proc, under the cgroup mount (CWE-22) |
 | `internal/agent/sessionobserve/observer_linux_test.go:133` | the proof names its report path in the environment, never a request (CWE-22) |

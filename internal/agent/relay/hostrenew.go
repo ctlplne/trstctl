@@ -342,11 +342,8 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 		installIntent.Fingerprint = fingerprint
 	}
 
-	// A45: before this agent's first deploy to the target, keep what the host
-	// already serves so a rollback can restore it. Adopted after the deploy and
-	// its ledger record succeed; reported with the receipt so the control
-	// plane can name it.
-	adopted := readAdoptablePredecessor(profile, hostRollback, true, intent)
+	// Compare against the newly signed leaf, including on a retried install.
+	adopted := readAdoptablePredecessor(profile, hostRollback, true, installIntent)
 	defer adopted.wipe()
 	deployStarted := time.Now()
 	if _, err := ExecuteOnHost(ctx, profile, installIntent, material, client); err != nil {
@@ -372,15 +369,9 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 			failDeploy(ctx, ch, job, intent, DeployStepPredecessor, "host predecessor state could not be assembled", nil, nil)
 			return false
 		}
-		if err := hostRollback.RecordDeploy(intent.Connector, intent.TargetID, fingerprint, servingCertPEM, keyPEM); err != nil {
+		if err := hostRollback.recordHostDeploy(intent.Connector, intent.TargetID, fingerprint, servingCertPEM, keyPEM, adopted, job); err != nil {
 			failDeploy(ctx, ch, job, intent, DeployStepPredecessor, "host predecessor state could not be committed", nil, nil)
 			return false
-		}
-		if adopted.ok {
-			if err := hostRollback.AdoptPredecessor(intent.Connector, intent.TargetID, adopted.fingerprint, adopted.certPEM, adopted.keyPEM); err != nil {
-				log.Printf("trstctl-agent: job %d: installed predecessor could not be adopted into the rollback ledger: %v", job.JobID, err)
-				adopted.ok = false
-			}
 		}
 	}
 
@@ -403,9 +394,9 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 	if claim != nil {
 		claim.reporting.Store(true)
 	}
-	if adoptive, ok := hostRenewReporter.(HostRenewAdoptionReceiptChannel); ok && adopted.ok {
+	if adoptive, ok := hostRenewReporter.(HostRenewAdoptionReceiptChannel); ok && adopted.retained {
 		accepted, reportErr = adoptive.ReportHostRenewResultWithAdoption(ctx, job.JobID, job.Attempt,
-			outcome, detail, evidence, fingerprint, record, intent.Connector, intent.TargetID, ordinaryBinding, adopted.fingerprint, adopted.certPEM)
+			outcome, detail, evidence, fingerprint, record, intent.Connector, intent.TargetID, ordinaryBinding, adopted.fingerprint, adopted.leafPEM)
 	} else if hostRenewReporter != nil {
 		accepted, reportErr = hostRenewReporter.ReportHostRenewResultWithCustody(ctx, job.JobID, job.Attempt,
 			outcome, detail, evidence, fingerprint, record, intent.Connector, intent.TargetID, ordinaryBinding)

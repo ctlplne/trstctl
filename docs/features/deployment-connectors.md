@@ -729,8 +729,24 @@ old idempotency key must not be reused for a changed target or reason.
 the fingerprint-named predecessor object first and, when none exists, re-binds
 to the object the earlier deploy installed under the target-derived name; the
 receipt says so (`rolled_back_to_legacy_object`) and does not claim the
-object's contents were re-read. A host agent adopts the pair it finds installed
-before its first deploy to a target as its retained predecessor.
+object's contents were re-read.
+
+**The first rollback on a host.** Before the first deployment, the agent
+looks for an existing certificate and matching key in the configured files.
+It checks the chain and applies the host's certificate policy. A readable
+file alone cannot establish that the service was using that certificate.
+
+When the checks pass, the agent saves the supplied chain and key alongside
+the new installation in one encrypted local write. Only the old public leaf
+and its fingerprint accompany the adoption receipt. If the same job is
+delivered again, the agent can repeat the receipt while the same installation
+and predecessor are retained. A changed job cannot claim it.
+
+If the pair is missing or unusable, the new deployment can still proceed.
+Check for a retained predecessor before relying on rollback. An older
+agent may have kept only the leaf. Upgrading cannot reconstruct missing
+intermediates. After rollback, test the service from a client that trusts
+only the intended root and confirm that it receives the required chain.
 
 **Cloud stores and rollback.** A `gcp-certificate-manager` target that names a
 `certificate_map_entry` deploys each renewal as a new fingerprint-named

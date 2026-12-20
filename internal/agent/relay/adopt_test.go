@@ -3,13 +3,13 @@
 package relay
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"trstctl.com/trstctl/internal/connector"
-	"trstctl.com/trstctl/internal/crypto/tlsprobe"
 )
 
 // A45: before this agent's first deploy to a host target, the pair the host
@@ -18,16 +18,8 @@ import (
 // an installed leaf equal to the one being deployed adopts nothing.
 func TestFirstHostDeployAdoptsTheInstalledPredecessor(t *testing.T) {
 	root := t.TempDir()
-	installed, err := tlsprobe.NewServingTestServer("adopt.example.test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(installed.Close)
-	successor, err := tlsprobe.NewServingTestServer("successor.example.test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(successor.Close)
+	installed := newAdoptionFixture(t, "adopt.example.test")
+	successor := newAdoptionFixture(t, "successor.example.test")
 	ledger, err := NewHostRollbackStore(filepath.Join(root, "ledger"), "tenant-a")
 	if err != nil {
 		t.Fatal(err)
@@ -37,16 +29,16 @@ func TestFirstHostDeployAdoptsTheInstalledPredecessor(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(cert), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(cert, installed.LeafPEM, 0o600); err != nil {
+	if err := os.WriteFile(cert, installed.leaf, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(key, []byte("installed-key"), 0o600); err != nil {
+	if err := os.WriteFile(key, installed.key, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	profile := connector.LocalOpsConfig{AllowedRoots: []string{filepath.Join(root, "tls")}}
 	config, _ := json.Marshal(map[string]string{"cert_path": cert, "key_path": key})
-	installedFP := fingerprintOf(t, installed.LeafPEM)
-	successorFP := fingerprintOf(t, successor.LeafPEM)
+	installedFP := fingerprintOf(t, installed.leaf)
+	successorFP := fingerprintOf(t, successor.leaf)
 	intent := DeployIntent{Connector: "nginx", Target: "web", TargetID: "target-1", Fingerprint: successorFP, TargetConfig: config}
 
 	// Same leaf as the one being deployed: nothing to adopt.
@@ -60,24 +52,25 @@ func TestFirstHostDeployAdoptsTheInstalledPredecessor(t *testing.T) {
 	}
 
 	adopted := readAdoptablePredecessor(profile, ledger, true, intent)
-	if !adopted.ok || adopted.fingerprint != installedFP || string(adopted.keyPEM) != "installed-key" {
-		t.Fatalf("adopted = %+v", adopted)
+	defer adopted.wipe()
+	if !adopted.ok || adopted.fingerprint != installedFP || !bytes.Equal(adopted.keyPEM, installed.key) || !bytes.Equal(adopted.leafPEM, installed.leaf) {
+		t.Fatal("adoption must retain the exact installed pair and leaf fingerprint")
 	}
-	// The deploy records its own pair first, then the adoption lands as the
-	// retained predecessor.
-	if err := ledger.RecordDeploy("nginx", "target-1", successorFP, successor.LeafPEM, []byte("successor-key")); err != nil {
+	// Exercise the separate store operation too. Deploy and renewal callers
+	// use the atomic write covered in the restart test.
+	if err := ledger.RecordDeploy("nginx", "target-1", successorFP, successor.leaf, successor.key); err != nil {
 		t.Fatal(err)
 	}
 	if err := ledger.AdoptPredecessor("nginx", "target-1", adopted.fingerprint, adopted.certPEM, adopted.keyPEM); err != nil {
 		t.Fatal(err)
 	}
 	adopted.wipe()
-	restored := ""
+	restored := false
 	if err := ledger.Restore("nginx", "target-1", installedFP, func(certPEM, keyPEM []byte) (bool, error) {
-		restored = string(keyPEM)
+		restored = bytes.Equal(keyPEM, installed.key) && bytes.Equal(certPEM, installed.leaf)
 		return true, nil
-	}); err != nil || restored != "installed-key" {
-		t.Fatalf("restore of the adopted predecessor = %v restored=%q", err, restored)
+	}); err != nil || !restored {
+		t.Fatalf("restore of the adopted predecessor = %v restored=%t", err, restored)
 	}
 
 	// With state present, a later deploy reads nothing, and adoption never

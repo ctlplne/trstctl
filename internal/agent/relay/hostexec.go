@@ -433,6 +433,23 @@ type HostTargetConfig struct {
 	ReloadAction        string `json:"reload_action,omitempty"`
 }
 
+func resolveHostKeyCustody(intent *DeployIntent, keyPEM []byte) error {
+	// Rollback records retain the provider key file but the rollback intent has
+	// no custody field. Recognize only the TPM format on a TPM-capable service;
+	// validation below still loads that file through this host's TPM and checks
+	// its public key against the certificate before any write or re-exec.
+	if intent.KeyCustody == "" && bytes.HasPrefix(bytes.TrimSpace(keyPEM), []byte("-----BEGIN "+"TSS2 PRIVATE KEY-----")) {
+		if !slices.Contains(tpmHostKeyConnectors, intent.Connector) {
+			return errors.New("relay: this connector cannot restore a TPM host key")
+		}
+		intent.KeyCustody = HostKeyCustodyTPM
+	}
+	if intent.KeyCustody == HostKeyCustodyTPM && !slices.Contains(tpmHostKeyConnectors, intent.Connector) {
+		return errors.New("relay: this connector cannot install a TPM host key")
+	}
+	return nil
+}
+
 // ExecuteOnHost deploys a credential to a service on the machine this agent runs
 // on, through the operator's profile.
 //
@@ -472,18 +489,8 @@ func ExecuteOnHost(
 			return connector.Stats{}, errors.New("relay: haproxy certificate bundle cannot overwrite its config")
 		}
 	}
-	// Rollback records retain the provider key file but the rollback intent has
-	// no custody field. Recognize only the TPM format on a TPM-capable service;
-	// validation below still loads that file through this host's TPM and checks
-	// its public key against the certificate before any write or re-exec.
-	if intent.KeyCustody == "" && bytes.HasPrefix(bytes.TrimSpace(material["credential.key_pem"]), []byte("-----BEGIN "+"TSS2 PRIVATE KEY-----")) {
-		if !slices.Contains(tpmHostKeyConnectors, intent.Connector) {
-			return connector.Stats{}, errors.New("relay: this connector cannot restore a TPM host key")
-		}
-		intent.KeyCustody = HostKeyCustodyTPM
-	}
-	if intent.KeyCustody == HostKeyCustodyTPM && !slices.Contains(tpmHostKeyConnectors, intent.Connector) {
-		return connector.Stats{}, errors.New("relay: this connector cannot install a TPM host key")
+	if err := resolveHostKeyCustody(&intent, material["credential.key_pem"]); err != nil {
+		return connector.Stats{}, err
 	}
 	pinnedIIS := intent.Connector == "iis" && len(profile.IISBindings) > 0
 	if pinnedIIS {

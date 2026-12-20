@@ -560,7 +560,7 @@ func runJob(ctx context.Context, ch Channel, client *http.Client, hostProfile co
 	var stats connector.Stats
 	// A45: before this agent's first deploy to a host target, keep what the
 	// host already serves so a rollback can restore it. Read only; the bytes
-	// are adopted into the ledger after the deploy and its record succeed.
+	// are saved alongside the active generation after a successful deploy.
 	adopted := readAdoptablePredecessor(hostProfile, hostRollback, hostJob, intent)
 	defer adopted.wipe()
 
@@ -617,22 +617,13 @@ func runJob(ctx context.Context, ch Channel, client *http.Client, hostProfile co
 			failDeploy(ctx, ch, job, intent, DeployStepPredecessor, "host predecessor state could not be assembled", servingErr, material)
 			return false
 		}
-		if err := hostRollback.RecordDeploy(intent.Connector, intent.TargetID, intent.Fingerprint,
-			servingCertPEM, material["credential.key_pem"]); err != nil {
+		if err := hostRollback.recordHostDeploy(intent.Connector, intent.TargetID, intent.Fingerprint,
+			servingCertPEM, material["credential.key_pem"], adopted, job); err != nil {
 			// The target changed but its predecessor could not be retained. Do not
 			// claim a complete deploy: a retry is idempotent and gets another chance
 			// to durably bind the rollback state before verification is reported.
 			failDeploy(ctx, ch, job, intent, DeployStepPredecessor, "host predecessor state could not be committed", err, material)
 			return false
-		}
-		if adopted.ok {
-			if err := hostRollback.AdoptPredecessor(intent.Connector, intent.TargetID, adopted.fingerprint,
-				adopted.certPEM, adopted.keyPEM); err != nil {
-				// The deploy landed and its own record is durable; an adoption
-				// that fails loses only the pre-trstctl predecessor. Log it rather
-				// than fail a deploy that happened.
-				log.Printf("trstctl-agent: job %d: installed predecessor could not be adopted into the rollback ledger: %v", job.JobID, err)
-			}
 		}
 	}
 	// D2: the deploy applied. Whether the listener is SERVING it is a different
@@ -685,9 +676,9 @@ func runJob(ctx context.Context, ch Channel, client *http.Client, hostProfile co
 	if deployClaim != nil {
 		deployClaim.reporting.Store(true)
 	}
-	if adopted.ok {
+	if adopted.retained {
 		if adoptive, ok := ch.(AdoptionReceiptChannel); ok {
-			accepted, err := adoptive.ReportJobResultWithAdoption(ctx, job.JobID, job.Attempt, outcome, detail, evidence, adopted.fingerprint, adopted.certPEM)
+			accepted, err := adoptive.ReportJobResultWithAdoption(ctx, job.JobID, job.Attempt, outcome, detail, evidence, adopted.fingerprint, adopted.leafPEM)
 			logReportOutcome(job, outcome, accepted, err)
 			return outcome != transport.OutcomeVerifyFailed
 		}

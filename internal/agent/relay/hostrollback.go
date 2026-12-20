@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"trstctl.com/trstctl/internal/connector"
 	trstcrypto "trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/crypto/secretfile"
@@ -56,6 +57,8 @@ type hostRollbackSnapshot struct {
 	Fingerprint string `json:"fingerprint"`
 	CertPEM     []byte `json:"cert_pem"`
 	KeyPEM      []byte `json:"key_pem"`
+	// Present only for the first installation that retained an on-disk predecessor.
+	AdoptionJob string `json:"adoption_job,omitempty"`
 }
 
 type hostRollbackState struct {
@@ -644,6 +647,16 @@ func NewHostRollbackStore(root, tenantID string) (*HostRollbackStore, error) {
 // slot without shifting generations; a new fingerprint moves active to the
 // sole predecessor slot.
 func (s *HostRollbackStore) RecordDeploy(connectorName, targetID, fingerprint string, certPEM, keyPEM []byte) error {
+	return s.recordHostDeploy(connectorName, targetID, fingerprint, certPEM, keyPEM, nil, Job{})
+}
+
+// recordHostDeploy commits both generations under one lock and one save.
+// A concurrent job that created the ledger first wins. No stale receipt
+// may name a predecessor observed before the lock was acquired.
+func (s *HostRollbackStore) recordHostDeploy(connectorName, targetID, fingerprint string, certPEM, keyPEM []byte, installed *adoptablePredecessor, job Job) error {
+	if installed != nil {
+		installed.retained = false
+	}
 	connectorName, targetID, fingerprint, err := normalizeHostRollbackIdentity(connectorName, targetID, fingerprint)
 	if err != nil {
 		return err
@@ -659,6 +672,7 @@ func (s *HostRollbackStore) RecordDeploy(connectorName, targetID, fingerprint st
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
+	adopt := state == nil && installed != nil && installed.ok && installed.fingerprint != fingerprint
 	if state == nil {
 		state = &hostRollbackState{
 			Version: hostRollbackStateVersion, TenantID: s.tenantID,
@@ -672,6 +686,13 @@ func (s *HostRollbackStore) RecordDeploy(connectorName, targetID, fingerprint st
 		KeyPEM:      append([]byte(nil), keyPEM...),
 	}
 	if state.Active != nil && state.Active.Fingerprint == fingerprint {
+		if installed != nil && state.Previous != nil && state.Active.AdoptionJob != "" && state.Active.AdoptionJob == adoptionJobRef(job, state.Previous.Fingerprint) {
+			if err := installed.recoverReceipt(state.Previous); err != nil {
+				return err
+			}
+			next.AdoptionJob = state.Active.AdoptionJob
+			adopt = true
+		}
 		wipeHostRollbackSnapshot(state.Active)
 		state.Active = next
 	} else {
@@ -679,7 +700,30 @@ func (s *HostRollbackStore) RecordDeploy(connectorName, targetID, fingerprint st
 		state.Previous = state.Active
 		state.Active = next
 	}
-	return s.save(state)
+	if adopt && state.Previous == nil {
+		state.Previous = installed.snapshot()
+		next.AdoptionJob = adoptionJobRef(job, installed.fingerprint)
+	}
+	if err := s.save(state); err != nil {
+		return err
+	}
+	if adopt {
+		installed.retained = true
+	}
+	return nil
+}
+
+// The attempt and lease change on redelivery. Bind the original job to its
+// immutable request. The encrypted ledger already binds tenant and target.
+func adoptionJobRef(job Job, prior string) string {
+	if job.JobID <= 0 || job.Kind == "" || len(job.Payload) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d:%s:%s:%s", job.JobID, job.Kind, prior, trstcrypto.SHA256Hex(job.Payload))
+}
+
+func (a *adoptablePredecessor) snapshot() *hostRollbackSnapshot {
+	return &hostRollbackSnapshot{Fingerprint: a.fingerprint, CertPEM: bytes.Clone(a.certPEM), KeyPEM: bytes.Clone(a.keyPEM)}
 }
 
 // Restore borrows the requested predecessor, under the per-target lock, for a
@@ -764,11 +808,12 @@ func (s *HostRollbackStore) AdoptPredecessor(connectorName, targetID, fingerprin
 	if state.Previous != nil || (state.Active != nil && state.Active.Fingerprint == fingerprint) {
 		return nil
 	}
-	state.Previous = &hostRollbackSnapshot{
-		Fingerprint: fingerprint,
-		CertPEM:     append([]byte(nil), certPEM...),
-		KeyPEM:      append([]byte(nil), keyPEM...),
+	installed, err := installedPredecessor(connector.LocalOpsConfig{}, connectorName, fingerprint, certPEM, keyPEM)
+	if err != nil {
+		return err
 	}
+	defer installed.wipe()
+	state.Previous = installed.snapshot()
 	return s.save(state)
 }
 
