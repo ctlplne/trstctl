@@ -14344,6 +14344,33 @@ export const messages = {
     defaultMessage: "Review certificate ownership",
     description: "Open the ownership screen for the certificate just saved.",
   },
+  "certificates.ingest.findOwner": {
+    defaultMessage: "Find owner by name",
+    description: "Search the signed-in operator's owner directory while adding a public certificate.",
+  },
+  "certificates.ingest.ownerHint": {
+    defaultMessage:
+      "Choose a match or enter an exact ID below. For similar names, compare service, environment and ID. Leave both fields blank to assign later.",
+    description: "The owner search and exact ID are alternatives. Only the chosen ID goes to the server.",
+  },
+  "certificates.ingest.ownerMatches": {
+    defaultMessage: "Showing {first}–{last} of {total}. Choose a record to continue.",
+    description: "Visible range of matching owners in the certificate form.",
+  },
+  "certificates.ingest.noOwnerMatch": {
+    defaultMessage: "No matching owner. Try another name, enter an exact ID below or clear the search to assign later.",
+    description: "The search text cannot be sent as an owner ID.",
+  },
+  "certificates.ingest.chooseOwner": {
+    defaultMessage: "Choose {name}",
+    description: "Select this exact owner. The same button shows the service, environment and full ID.",
+  },
+  "certificates.ingest.exactOwnerID": {
+    defaultMessage: "Enter the exact owner ID or clear the field to assign later.",
+    description: "The exact ID input contains unresolved text.",
+  },
+  "certificates.ingest.previousOwners": { defaultMessage: "Previous owners", description: "Show the previous group of matching owners." },
+  "certificates.ingest.nextOwners": { defaultMessage: "Next owners", description: "Show the next group of matching owners." },
   "certificates.ingest.ownerUnassigned": {
     defaultMessage: "No owner (assign later)",
     description: "Owner picker option for ingesting a certificate without an owner.",

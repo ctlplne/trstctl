@@ -1564,12 +1564,22 @@ after a change. Test signing in and accepting a live request before
 depending on that contact. Session restrictions, reassignment and the
 response deadline still apply.
 
-When adding a PEM under **Certificates**, choose a contact in **Assign
-ownership**. The alert check appears there and on the final review.
-Compare the owner ID as well as the name, especially for people with
-similar names. **Review alert contacts** opens that exact record in a
-new tab. A blank or unmatched ID cannot establish who can respond.
-Check the assigned owner again after importing.
+For one public PEM, open **Certificates → Add certificate → Assign
+ownership**. Under **Find owner by name**, type a name and choose the
+matching record. Use Tab and Enter to choose with the keyboard. When two
+names match, compare the service, environment and full ID before choosing.
+Editing the search clears your earlier choice. Clear the search to
+continue without an owner.
+
+If you know the exact **Owner ID**, you can enter it directly. This also
+works without permission to browse the directory. Ask a directory reader
+to verify the contact if the alert check is unavailable. A blank or
+unmatched ID cannot establish who can respond.
+
+Compare the name and ID before review and on the saved receipt. An existing
+certificate can retain its original owner. **Review alert contacts** opens
+the exact record in a new tab. Eligibility alone cannot prove that a person
+received the alert or accepted responsibility.
 
 If ownership changes while an expiry request is waiting for a reply, the
 old link stops working. Check the new owner's attestation and alert

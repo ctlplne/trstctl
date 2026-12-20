@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import * as auth from "@/auth/AuthProvider";
+import userEvent from "@testing-library/user-event";
 import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { axe } from "vitest-axe";
@@ -849,6 +850,96 @@ describe("Certificate Lifecycle cockpit", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  async function beginOwnerSearch() {
+    const owners = Array.from({ length: 7 }, (_, index) => ({
+      tenant_id: "tenant-1",
+      name: index === 0 ? "Alex Doe" : "Morgan Lee",
+      kind: "user",
+      id: "00000000-0000-4000-8000-00000000000" + index,
+      environment: "region-" + index,
+      service: "Billing",
+      escalation_chain: [],
+    }));
+    apiMock.owners.mockResolvedValue([{ ...owners[0], tenant_id: "other-tenant", id: "foreign", name: "Morgan Lee" }, ...owners]);
+    apiMock.owner.mockImplementation(async (id: string) => owners.find((owner) => owner.id === id));
+    renderPage();
+    await screen.findByRole("table", { name: "Certificate action queue" });
+    fireEvent.click(screen.getByRole("button", { name: "Add certificate" }));
+    const form = within(screen.getByRole("form", { name: "Add certificate" }));
+    fireEvent.change(form.getByLabelText("Certificate PEM"), { target: { value: "fixture" } });
+    fireEvent.click(form.getByRole("button", { name: "Next: assign ownership" }));
+    const search = form.getByRole("searchbox", { name: "Find owner by name" });
+    const idField = form.getByRole("combobox", { name: "Owner ID" });
+    const review = form.getByRole("button", { name: "Next: review" });
+    return { form, owners, search, idField, review };
+  }
+
+  it("keeps a typed name out of the import until the operator chooses its exact owner", async () => {
+    const { form, owners, search, idField, review } = await beginOwnerSearch();
+    const selected = owners[0];
+    apiMock.ingestCertificate.mockResolvedValue({ id: "leaf", subject: "CN=lab", owner_id: selected.id });
+    fireEvent.change(search, { target: { value: "alex doe" } });
+    expect(review).toBeDisabled();
+    expect(idField).toHaveValue("");
+    fireEvent.submit(screen.getByRole("form", { name: "Add certificate" }));
+    expect(apiMock.ingestCertificate).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(form.getByRole("button", { name: /Choose Alex Doe/ }));
+    });
+    expect(search).toHaveValue("");
+    expect(idField).toHaveValue(selected.id);
+    expect(form.getByText("Alex Doe")).toBeVisible();
+    expect(form.getByText(selected.id)).toBeVisible();
+    expect(form.getByRole("link", { name: /Review alert contacts/ })).toHaveAttribute("href", "/owners?owner=" + selected.id);
+    await act(async () => {
+      fireEvent.click(review);
+    });
+    expect(form.getByText("Alex Doe")).toBeVisible();
+    expect(form.getByText(selected.id)).toBeVisible();
+    await act(async () => {
+      fireEvent.click(form.getByRole("button", { name: "Ingest certificate" }));
+    });
+    expect(apiMock.ingestCertificate).toHaveBeenCalledTimes(1);
+    expect(apiMock.ingestCertificate).toHaveBeenCalledWith(expect.objectContaining({ owner_id: selected.id, pem: "fixture" }));
+  });
+
+  it("paginates duplicate names and keeps the exact keyboard choice until an edit clears it", async () => {
+    const { form, owners, search, idField, review } = await beginOwnerSearch();
+    const user = userEvent.setup({ advanceTimers: (ms) => void vi.advanceTimersByTime(ms) });
+    fireEvent.change(search, { target: { value: "Morgan Lee" } });
+    expect(form.getAllByRole("button", { name: /Choose Morgan Lee/ })).toHaveLength(5);
+    expect(form.queryByText("foreign")).not.toBeInTheDocument();
+    expect(review).toBeDisabled();
+    expect(apiMock.owner).not.toHaveBeenCalled();
+    fireEvent.click(form.getByRole("button", { name: "Next owners" }));
+    const last = form.getByRole("button", { name: /Choose Morgan Lee/ });
+    expect(last).toHaveTextContent(owners[6].id);
+    expect(last).toHaveTextContent("region-6");
+    fireEvent.click(form.getByRole("button", { name: "Previous owners" }));
+    search.focus();
+    await user.tab();
+    await user.tab();
+    const second = form.getAllByRole("button", { name: /Choose Morgan Lee/ })[1];
+    expect(second).toHaveFocus();
+    expect(second).toHaveTextContent(owners[2].id);
+    await user.keyboard("{Enter}");
+    expect(idField).toHaveValue(owners[2].id);
+    expect(form.getByText(owners[2].id)).toBeVisible();
+    expect(form.getByRole("link", { name: /Review alert contacts/ })).toHaveAttribute("href", "/owners?owner=" + owners[2].id);
+    expect(review).toBeEnabled();
+    fireEvent.change(search, { target: { value: "No such owner" } });
+    expect(form.getByText(/No matching owner/)).toBeVisible();
+    expect(form.queryByRole("link", { name: /Review alert contacts/ })).not.toBeInTheDocument();
+    expect(idField).toHaveValue("");
+    expect(review).toBeDisabled();
+    fireEvent.change(search, { target: { value: "" } });
+    expect(review).toBeEnabled();
+    expect(idField).toHaveValue("");
+    fireEvent.change(idField, { target: { value: "Morgan Lee" } });
+    expect(review).toBeDisabled();
+    expect(apiMock.ingestCertificate).not.toHaveBeenCalled();
   });
 
   it("checks expiry response access during certificate import without sending the certificate", async () => {

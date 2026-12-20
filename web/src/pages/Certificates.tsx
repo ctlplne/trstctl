@@ -39,6 +39,7 @@ import { PublicCertificateDownload } from "./certificates/PublicCertificateDownl
 import { BulkActionBar } from "@/components/bulk";
 import { useToast } from "@/components/ToastProvider";
 import { CertificateImport } from "@/pages/certificates/CertificateImport";
+import { ImportOwnerPicker } from "./certificates/ImportOwnerPicker";
 import { hasAnyPermission, hasPermission } from "@/lib/access";
 import { CertificateActivityEvidence } from "@/pages/certificates/CertificateActivityEvidence";
 import { EmptyState } from "@/components/EmptyState";
@@ -623,6 +624,7 @@ function CertificateWorkspace() {
   const [ingestStep, setIngestStep] = useState(0);
   const [pem, setPem] = useState("");
   const [ownerID, setOwnerID] = useState("");
+  const [ownerSearch, setOwnerSearch] = useState("");
   const [source, setSource] = useState("manual-ui");
   const [deploymentLocation, setDeploymentLocation] = useState("");
   const [ingestLoading, setIngestLoading] = useState(false);
@@ -678,6 +680,18 @@ function CertificateWorkspace() {
   const [ctDialogOpen, setCTDialogOpen] = useState(false);
   const [assignmentIDs, setAssignmentIDs] = useState<string[]>([]);
   const canReadOwners = hasPermission(user, "owners:read");
+  const directoryTenant = user?.tenant_id;
+  const importContacts = useMemo(
+    () => (canReadOwners && ownersObserved && directoryTenant ? owners.filter((owner) => owner.tenant_id === directoryTenant) : null),
+    [canReadOwners, ownersObserved, owners, directoryTenant],
+  );
+  const exactID = ownerID.trim();
+  const importOwner = importContacts?.find((owner) => owner.id === exactID);
+  // Keep direct IDs usable without directory access. A search draft never
+  // reaches the API, including after editing an earlier selection.
+  const invalidOwnerID =
+    !!exactID && !importOwner && (/\s/.test(exactID) || (importContacts !== null && !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(exactID)));
+  const unresolvedOwner = !!ownerSearch.trim() || invalidOwnerID;
   const canReadIdentities = hasPermission(user, "identities:read");
   const canReadRuns = hasPermission(user, "lifecycle:read");
   const canReadDeliveries = hasPermission(user, "connectors:read");
@@ -838,7 +852,7 @@ function CertificateWorkspace() {
 
   async function submitIngest(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (ingestStep !== 2 || ingestLoading) return;
+    if (ingestStep !== 2 || ingestLoading || unresolvedOwner) return;
     setIngestError(null);
     if (!pem.trim()) {
       setIngestError({ kind: "error", message: translateNow("source.pem.is.required.0a8b6ce9cc") });
@@ -848,13 +862,14 @@ function CertificateWorkspace() {
     try {
       const cert = await api.ingestCertificate({
         pem,
-        owner_id: ownerID.trim() || undefined,
+        owner_id: exactID || undefined,
         source: source.trim() || undefined,
         deployment_location: deploymentLocation.trim() || undefined,
       });
       void inventory.refresh();
       setPem("");
       setOwnerID("");
+      setOwnerSearch("");
       setDeploymentLocation("");
       setSource("manual-ui");
       setIngestSuccess({
@@ -862,7 +877,7 @@ function CertificateWorkspace() {
         subject: cert.subject,
         fingerprint: cert.fingerprint,
         owner_id: cert.owner_id,
-        changed: Boolean(ownerID.trim() && ownerID.trim() !== cert.owner_id),
+        changed: Boolean(exactID && exactID !== cert.owner_id),
       });
       setIngestStep(0);
       setShowIngest(false);
@@ -956,8 +971,7 @@ function CertificateWorkspace() {
   }
 
   const ownerByID = useMemo(() => new Map(owners.map((owner) => [owner.id, owner])), [owners]);
-  const importOwner = ownerByID.get(ownerID.trim());
-  const savedOwner = ingestSuccess?.owner_id ? ownerByID.get(ingestSuccess.owner_id) : undefined;
+  const savedOwner = ingestSuccess?.owner_id ? importContacts?.find((owner) => owner.id === ingestSuccess.owner_id) : undefined;
   const alertCheck = importOwner ? (
     <OwnerExpiryCheck owner={importOwner} showLink />
   ) : (
@@ -1094,7 +1108,7 @@ function CertificateWorkspace() {
           <StepShell
             steps={ingestSteps(t)}
             currentIndex={ingestStep}
-            nextDisabled={ingestStep === 0 ? !pem.trim() : ingestStep >= 2}
+            nextDisabled={ingestStep === 0 ? !pem.trim() : ingestStep >= 2 || unresolvedOwner}
             nextLabel={ingestStep === 0 ? t("certificates.ingest.nextPlacement") : t("certificates.ingest.nextReview")}
             onNext={ingestStep < 2 ? () => setIngestStep((current) => Math.min(current + 1, 2)) : undefined}
             onPrevious={ingestLoading ? undefined : () => setIngestStep((current) => Math.max(current - 1, 0))}
@@ -1113,27 +1127,24 @@ function CertificateWorkspace() {
               </label>
             )}
             {ingestStep === 1 && (
-              <div className="grid gap-3 md:grid-cols-3">
-                <label className="grid gap-1 text-sm font-medium" htmlFor="cert-owner">
-                  {translateNow("source.owner.id.1611f5e055")}
-                  {/* Autocomplete from the loaded owner roster — no pasting owner
-                      UUIDs from another page. */}
-                  <input
-                    id="cert-owner"
-                    value={ownerID}
-                    onChange={(e) => setOwnerID(e.target.value)}
-                    list="cert-owner-options"
-                    className="rounded-md border border-border bg-background px-3 py-2 text-sm font-normal"
-                    placeholder={translateNow("source.optional.ec91fdd925")}
+              <div className="grid gap-3 md:grid-cols-2">
+                <div className="min-w-0 md:col-span-2">
+                  <ImportOwnerPicker
+                    contacts={importContacts}
+                    query={ownerSearch}
+                    ownerID={ownerID}
+                    selected={importOwner}
+                    invalidID={invalidOwnerID}
+                    onSearch={(value) => {
+                      setOwnerID("");
+                      setOwnerSearch(value);
+                    }}
+                    onSelect={(id) => {
+                      setOwnerSearch("");
+                      setOwnerID(id);
+                    }}
                   />
-                  <datalist id="cert-owner-options">
-                    {owners.map((owner) => (
-                      <option key={owner.id} value={owner.id}>
-                        {owner.name}
-                      </option>
-                    ))}
-                  </datalist>
-                </label>
+                </div>
                 <label className="grid gap-1 text-sm font-medium" htmlFor="cert-source">
                   {translateNow("source.source.0e570ca6fa")}
                   <input
@@ -1153,7 +1164,7 @@ function CertificateWorkspace() {
                     placeholder={translateNow("source.cluster.service.path.f9947d11c2")}
                   />
                 </label>
-                <div className="md:col-span-3">{alertCheck}</div>
+                {!ownerSearch.trim() && <div className="md:col-span-2">{alertCheck}</div>}
               </div>
             )}
             {ingestStep === 2 && (
@@ -1191,7 +1202,7 @@ function CertificateWorkspace() {
                   <ErrorState title={translateNow("source.could.not.ingest.certificate.f876a7f9c6")}>{ingestError.message}</ErrorState>
                 )}
                 <div>
-                  <Button type="submit" loading={ingestLoading}>
+                  <Button type="submit" loading={ingestLoading} disabled={unresolvedOwner}>
                     {translateNow("source.ingest.certificate.6c25a63cd4")}
                   </Button>
                 </div>
