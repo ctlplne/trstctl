@@ -107,6 +107,27 @@ try {
     if ($notice -ne '::notice::Installer checkpoint: latest complete stage') {
         throw "the phase did not observe exactly the latest complete checkpoint: $notice"
     }
+    # A resumed step must respect the grant's original deadline, even when
+    # the log, next phase or terminal success receipt is already visible.
+    $accepted = @()
+    foreach ($expired in @(
+        @{Phase='03-repair-prior'; RepairOperation='service-stop'},
+        @{Phase='03-repair-prior'},
+        @{Phase='07-cleanup'}
+    )) {
+        $grant = Join-Path $success ("allow-" + $expired.Phase)
+        $issued = [IO.File]::GetLastWriteTimeUtc($grant)
+        try {
+            [IO.File]::SetLastWriteTimeUtc($grant, [DateTime]::UtcNow.AddMinutes(-16))
+            try {
+                & $phaseScript @expired -EvidenceDirectory $success
+                $accepted += "$($expired.Phase)/$($expired.RepairOperation)"
+            } catch {
+                if ($_.Exception.Message -notmatch 'within the lifecycle deadline') { throw }
+            }
+        } finally { [IO.File]::SetLastWriteTimeUtc($grant, $issued) }
+    }
+    if ($accepted.Count) { throw "Expired grants accepted for $($accepted -join ', ')" }
     # A stop request may still be waiting on the service process. Observe the
     # actual process lifetime using the identity retained before repair.
     $originalService = (Get-Process -Id $PID)

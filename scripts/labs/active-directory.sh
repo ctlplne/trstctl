@@ -112,8 +112,23 @@ docker exec -w /run -e TRSTCTL_AD_RECONCILE_LAB=1 "$client" /run/server-test -te
 grep -q A267_NATIVE_RECONCILE_AUTHORITY_OK "$proof/reconcile.log"
 docker exec -w /run -e TRSTCTL_AD_RECONCILE_LAB=1 "$client" /run/server-test -test.v -test.run '^TestServedNativeADReconciliationCoordinatorA267$' -test.timeout=90s > "$proof/reconcile-coordinator.log" 2>&1
 grep -q A267_NATIVE_RECONCILE_COORDINATOR_OK "$proof/reconcile-coordinator.log"
+docker exec -w /run -e TRSTCTL_AD_RECONCILE_LAB=1 "$client" /run/server-test -test.v -test.run '^TestServedNativePagedADReconciliationCoordinatorA267$' -test.timeout=90s > "$proof/reconcile-paged.log" 2>&1
+grep -q A267_NATIVE_PAGED_RECONCILE_OK "$proof/reconcile-paged.log"
 docker exec -w /run "$client" sh -c 'TRSTCTL_AD_DESKTOP_LAB=1 /run/server-test -test.v -test.run ^TestServedADDesktopA263$ -test.timeout=120s' > "$proof/desktop.log" 2>&1
 docker cp "$client:/run/trstctl-desktop-export.json" "$proof/desktop-export.json"
+
+# Standalone Go test binaries return zero for skipped or unmatched tests.
+# Check every fixture separately, including both directions of reconciliation.
+check=scripts/labs/active-directory/check-passes.sh
+bash "$check" "$proof/native.log" TestActiveDirectoryVaultedPasswordNativeA263 \
+  TestNativeADPreparedResetSurvivesEveryWorkerExitA267 TestNativeADPreparedResetAfterBadBindCR009 TestNativeADPreparedResetRefusesSerialDriftA267
+bash "$check" "$proof/served.log" TestServedADAccountRotationA263 TestServedADStaticRotationRollbackA267 \
+  TestServedADPreparedResponseLossA267 TestServedADImportedUnicodeRecoveryA267 TestServedADServiceAccountDiscoveryA267
+bash "$check" "$proof/coordinator.log" TestServedNativeADDependentCoordinatorA267{,/forward,/dependent_failure}
+bash "$check" "$proof/reconcile.log" TestNativeADDesignatedReconciliationAuthorityA267
+bash "$check" "$proof/reconcile-coordinator.log" TestServedNativeADReconciliationCoordinatorA267{,/forward,/dependent_failure}
+bash "$check" "$proof/reconcile-paged.log" TestServedNativePagedADReconciliationCoordinatorA267{,/forward,/inverse}
+bash "$check" "$proof/desktop.log" TestServedADDesktopA263
 
 docker exec "$dc" sh -c 'samba --version; samba-tool domain passwordsettings show -s /var/lib/trstctl-ad/etc/smb.conf; testparm -s /var/lib/trstctl-ad/etc/smb.conf --parameter-name="old password allowed period" 2>/dev/null' > "$proof/directory-version-policy.txt"
 docker exec "$client" dpkg-query -W > "$proof/client-packages.tsv"

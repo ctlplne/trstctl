@@ -432,7 +432,49 @@ func (f *gatewayFixture) connect(sessionID, ticket string, ready func(string) bo
 			f.t.Fatalf("CLI tunnel not ready: %s", out.String())
 		}
 	}
-	return out.String(), func() { ccancel(); <-done }
+	return out.String(), func() {
+		// A local client can be refused after the tunnel printed its address.
+		// Emit a fixed reason without echoing the CLI transcript or an account.
+		if f.t.Failed() {
+			if reason := gatewayLocalAdmissionDiagnostic(out.String()); reason != "" {
+				f.t.Log(reason)
+			}
+		}
+		ccancel()
+		<-done
+	}
+}
+
+func gatewayLocalAdmissionDiagnostic(output string) string {
+	switch {
+	case strings.Contains(output, "trstctl: refused a local connection:"):
+		return "The CLI could not identify the local client socket owner. The client did not reach the gateway."
+	case strings.Contains(output, "trstctl: refused a connection to the session tunnel from another local user"):
+		return "The CLI refused a local client owned by another account before gateway admission."
+	case strings.Contains(output, "trstctl: gateway refused the connection:"):
+		return "The gateway refused admission after the CLI accepted the local client."
+	case strings.Contains(output, "trstctl: gateway answer:"):
+		return "The CLI could not read the gateway admission reply."
+	case strings.Contains(output, "trstctl: gateway:"):
+		return "The CLI could not establish the protected connection to the gateway."
+	}
+	return ""
+}
+
+func TestGatewayDiagnosticDistinguishesLocalAdmissionFromTargetFailure(t *testing.T) {
+	for _, tc := range []struct{ input, want string }{
+		{"trstctl: refused a local connection: OS error (private-example)", "could not identify"},
+		{"trstctl: refused a connection to the session tunnel from another local user (uid 90125)", "another account"},
+		{"trstctl: gateway refused the connection: private-example", "refused admission"},
+		{"trstctl: gateway answer: private-example", "admission reply"},
+		{"trstctl: gateway: private-example", "protected connection"},
+		{"trstctl: target closed a connection: private-example", ""},
+	} {
+		got := gatewayLocalAdmissionDiagnostic(tc.input)
+		if (tc.want == "" && got != "") || !strings.Contains(got, tc.want) || strings.Contains(got, "90125") || strings.Contains(got, "private-example") {
+			t.Errorf("local admission diagnostic mismatch for %q", tc.want)
+		}
+	}
 }
 
 var fixtureSSHCommand = regexp.MustCompile(`ssh -p (\d+) -o UserKnownHostsFile=(\S+) `)

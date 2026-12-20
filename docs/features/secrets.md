@@ -952,6 +952,26 @@ password and unlocks it, and if a grant fails the new user is dropped again. Onl
 the provider's issued-name shape (its prefix, the role, and the keyed lease suffix) are
 ever dropped.
 
+For an isolated Oracle Free Lite check on Linux ARM64 or Docker Desktop on
+Apple silicon, cache the official image below. From the repository root, run
+the lab with Go, Python 3 and local Docker. It needs the same PostgreSQL
+test bundle as the server tests.
+
+```sh
+docker pull container-registry.oracle.com/database/free@sha256:385337c62bf9f826f84eced4f3a6f4fc06192c845cacf40193bc19566a95a14d
+python3 -I scripts/ci/a239_oracle_lab.py
+```
+
+The lab creates and removes one disposable database. It checks that Oracle
+ends an existing session and refuses a new login, then pauses the database
+during a separate two-account rotation to test recovery. Both named tests
+must pass. It leaves the cached image in place.
+
+Keep Docker's `--init` when running the database through a wrapper. A
+launcher that never collects exited processes can leave sessions marked
+`KILLED` in `V$SESSION`. Oracle then refuses to drop the account with
+`ORA-01940`. A locked account alone does not prove deletion.
+
 The Couchbase backend creates one local user per lease through the cluster's
 management REST API, with a generated password and only its role's roles on the named
 buckets (`"bucket_full_access on orders"`). Couchbase's user PUT replaces an existing

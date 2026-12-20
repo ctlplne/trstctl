@@ -3305,6 +3305,9 @@ jobs:
           command -v "${EST_LIBEST}"
           mkdir -p "${TRSTCTL_INTEROP_TRANSCRIPT_DIR}"
           go test ./internal/protocols/est ./internal/server -run 'TestESTDifferentialVsOpenSSL|TestServedESTLibestSimpleEnroll' -count=1 -v
+          # Require a named pass so a renamed test or an absent fixture cannot turn green.
+          set -euo pipefail
+          go test ./internal/server -run '^TestServedESTLibestAgainstServedTLSPolicy$' -count=1 -json | python3 -I scripts/ci/verify_go_passes.py 'TestServedESTLibestAgainstServedTLSPolicy'
 
       - name: Upload EST libest conformance transcripts
         if: always()
@@ -3478,6 +3481,9 @@ jobs:
           command -v sscep
           mkdir -p "${TRSTCTL_INTEROP_TRANSCRIPT_DIR}"
           go test ./internal/server -run 'TestServedSCEPSSCEPClientEnrollment' -count=1 -v
+          # Require a named pass so a renamed test or an absent fixture cannot turn green.
+          set -euo pipefail
+          go test ./internal/server -run '^TestServedJamfDynamicChallengeStockSSCEPA155$' -count=1 -json | python3 -I scripts/ci/verify_go_passes.py 'TestServedJamfDynamicChallengeStockSSCEPA155'
 
       - name: Upload SCEP conformance transcripts
         if: always()
@@ -4295,6 +4301,21 @@ jobs:
         env:
           TRSTCTL_RUN_SPIRE_E2E: "1"
         run: go test -tags e2e -count=1 -v ./test/e2e/spire/...
+
+      - name: Restore the pinned embedded PostgreSQL archive
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.embedded-postgres-go
+            /tmp/trstctl-pg-archives
+          key: embedded-postgres-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('internal/server/bundled_pg_pins.go', 'third_party/embedded-postgres/version_strategy.go') }}
+      - name: Offer the restored PostgreSQL archive to the bundled server
+        run: scripts/ci/seed-bundled-pg-archive.sh
+
+      - name: Check JWT trust between two SPIRE servers through the served authority
+        run: |
+          set -euo pipefail
+          go test ./internal/server -run '^TestTwoSPIREServersVerifyEachOthersJWTSVIDsThroughTrstctl$' -count=1 -json | python3 -I scripts/ci/verify_go_passes.py 'TestTwoSPIREServersVerifyEachOthersJWTSVIDsThroughTrstctl'
 
   # S-C8: the component workbench must keep building — stories render against
   # the real tokens, so a broken story or token regression fails here. Marked

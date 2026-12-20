@@ -83,11 +83,22 @@ $last = ''
 $checkpointBase = Join-Path $EvidenceDirectory 'checkpoint.txt'
 $checkpointPath = $checkpointBase
 $revision = 0
+
+# All repair observers share one grant. Catch-up and a slow read can consume
+# the remaining budget, so recheck before accepting each type of receipt.
+function Assert-MsiPhaseDeadline {
+    if ($clock.Elapsed -ge $budget) {
+        throw "Installer phase $Phase did not return within the lifecycle deadline. Last checkpoint: $last"
+    }
+}
+
 while ($true) {
+    Assert-MsiPhaseDeadline
     $checkpoint = ''
     # Follow only published names. A new foreground process catches up to
     # the latest revision, then probes just the next name on each poll.
     while ([IO.File]::Exists($checkpointPath)) {
+        Assert-MsiPhaseDeadline
         $checkpoint = [IO.File]::ReadAllText($checkpointPath)
         $revision++
         $checkpointPath = $checkpointBase + ('.{0:D6}' -f $revision)
@@ -102,21 +113,25 @@ while ($true) {
     if ($repairPattern -and [IO.File]::Exists($repairLog) -and
         (Select-String -LiteralPath $repairLog -Pattern $repairPattern -CaseSensitive -Quiet -ErrorAction SilentlyContinue) -and
         ($RepairOperation -ne 'service-exit' -or (Test-PriorServiceExited $prior.processId $prior.processStartUtcTicks))) {
+        Assert-MsiPhaseDeadline
         Write-Host "Native MSI repair reached $RepairOperation"
         return
     }
     if ($advanced) {
+        Assert-MsiPhaseDeadline
         if ($RepairOperation) { throw "Repair ended without the native $RepairOperation record" }
         return
     }
     if ([IO.File]::Exists($resultPath)) {
-        if (-not $next -and [IO.File]::ReadAllText($resultPath) -eq 'passed') { return }
+        if (-not $next -and [IO.File]::ReadAllText($resultPath) -eq 'passed') {
+            Assert-MsiPhaseDeadline
+            return
+        }
         throw "Installer worker ended before $Phase finished. Inspect worker.log and watchdog.txt."
     }
     if (-not (Get-Process -Id $workerId -ErrorAction SilentlyContinue) -and -not [IO.File]::Exists($resultPath)) {
         throw "Installer worker exited without a terminal receipt during $Phase"
     }
-    if ($clock.Elapsed -ge $budget) { break }
+    Assert-MsiPhaseDeadline
     Start-Sleep -Milliseconds 250
 }
-throw "Installer phase $Phase did not return within the lifecycle deadline. Last checkpoint: $last"

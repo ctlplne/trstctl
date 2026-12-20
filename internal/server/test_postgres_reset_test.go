@@ -172,3 +172,45 @@ func TestServerFixtureResetFiresTruncateTriggerOnEmptyTable(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Future tenant tables can have no foreign key to tenants. Check a new one
+// that does not appear in the explicit list of package fixture tables.
+func TestServerFixtureResetClearsUnlinkedTenantTable(t *testing.T) {
+	st := newServerTestStore(t)
+	ctx := t.Context()
+	pool := st.SystemPool()
+	if _, err := pool.Exec(ctx, `CREATE TABLE fixture_reset_unlinked(tenant_id uuid PRIMARY KEY)`); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if _, err := pool.Exec(ctx, `DROP TABLE fixture_reset_unlinked`); err != nil {
+			t.Error(err)
+		}
+	}()
+	if _, err := pool.Exec(ctx, `INSERT INTO fixture_reset_unlinked(tenant_id) VALUES ($1)`, servedTestTenant); err != nil {
+		t.Fatal(err)
+	}
+	count := func(want int) {
+		t.Helper()
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM fixture_reset_unlinked WHERE tenant_id=$1`, servedTestTenant).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != want {
+			t.Fatalf("unlinked tenant rows=%d, want %d", n, want)
+		}
+	}
+	count(1)
+	// A reset requested for only a temporary table must leave the tenant row alone.
+	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `CREATE TEMP TABLE fixture_reset_scoped(id int) ON COMMIT DROP`); err != nil {
+			return err
+		}
+		return resetServerTestRelations(ctx, tx, "pg_temp.fixture_reset_scoped")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	count(1)
+	resetServerTestStore(t, st)
+	count(0)
+}

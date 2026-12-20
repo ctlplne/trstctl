@@ -397,6 +397,43 @@ func TestCR016ServerTestResetClearsCertificateBindings(t *testing.T) {
 	}
 }
 
+func TestServerTestResetClearsSwitchingImports(t *testing.T) {
+	st := newServerTestStore(t)
+	ctx := t.Context()
+	id := uuid.NewString()
+	err := st.WithTenant(ctx, servedTestTenant, func(tx pgx.Tx) error {
+		imp := store.SwitchingImport{
+			ID: id, Name: "fixture import", Format: "csv", PreviewDigest: "fixture",
+			RowsTotal: 1, Counts: map[string]int{"unparseable": 1}, GapCounts: map[string]int{},
+			CreatedBy: "fixture-writer", CreatedAt: time.Now().UTC(),
+		}
+		if err := st.ApplySwitchingImportStartedTx(ctx, tx, servedTestTenant, imp, 1); err != nil {
+			return err
+		}
+		return st.ApplySwitchingImportRowsRecordedTx(ctx, tx, servedTestTenant, id, []store.SwitchingImportRow{{Row: 1, Outcome: "unparseable"}}, 2)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(want int) {
+		t.Helper()
+		imports, err := st.ListSwitchingImports(ctx, servedTestTenant, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, err := st.ListSwitchingImportRows(ctx, servedTestTenant, id, "", "", 0, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(imports) != want || len(rows) != want {
+			t.Fatalf("fixture imports=%d rows=%d, want %d of each", len(imports), len(rows), want)
+		}
+	}
+	check(1)
+	resetServerTestStore(t, st)
+	check(0)
+}
+
 func TestServerTestResetClearsSecretProjects(t *testing.T) {
 	st := newServerTestStore(t)
 	ctx := context.Background()
@@ -495,7 +532,7 @@ func resetServerTestStore(t *testing.T, st *store.Store) {
 		          application_catalog_reviews, cbom_tls_coverage,
 		          agents, agent_certificate_bindings, agent_cert_revocations, agent_role_grants, kmip_clients, agent_removal_commands, agent_bootstrap_tokens, kubernetes_controller_posture, kubernetes_cluster_controllers, ssh_trust_fleet_hosts, ssh_trust_fleet_rollouts, kubernetes_trust_rollout_clusters, kubernetes_trust_rollouts, audit_anchors, tsa_certificates, policy_bindings, tenant_members, attestations, api_tokens, api_token_revocation_commands, oidc_session_locators, oidc_logout_receipts, certificates, acme_upstream_ari, certificate_metadata_watermarks, certificate_metadata_receipts,
 		          identity_terminal_commands, identity_terminal_receipts,
-		          migration_runs, ca_authorities, ca_key_ceremonies, ca_ceremony_approvals, ca_ceremony_cancel_commands, ca_ceremony_effect_commands,
+		          migration_runs, switching_imports, ca_authorities, ca_key_ceremonies, ca_ceremony_approvals, ca_ceremony_cancel_commands, ca_ceremony_effect_commands,
 		          certificate_revocation_authority_commands, certificate_revocation_authority_fences,
 		          ca_issued_certs, ca_crls, ca_crl_parts, ca_ocsp_responders, ssh_keys, ct_watched_domains, ct_log_checkpoints,
 		          crypto_assets, credentials, audit_checkpoints, certificate_profiles, profile_edit_approvals,
@@ -536,7 +573,7 @@ func resetServerTestStore(t *testing.T, st *store.Store) {
 	err := pgx.BeginFunc(ctx, st.SystemPool(), func(tx pgx.Tx) error {
 		observe = watchFixtureReset(ctx, st.SystemPool(), tx.Conn().PgConn().PID(), 5*time.Second)
 		step = "reset tables"
-		if err := resetServerTestRelations(ctx, tx, roots); err != nil {
+		if err := resetFixtureRelations(ctx, tx, roots, true); err != nil {
 			return err
 		}
 		step = "commit transaction"

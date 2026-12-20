@@ -265,6 +265,7 @@ test-selftests: ## The test lanes' own self-tests (server slices, package shards
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/server-test-shards_selftest.py
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/demo-seed-convergence_test.py
 	@bash scripts/ci/seed-bundled-pg-archive_selftest.sh
+	@bash scripts/labs/active-directory/check-passes-test.sh
 	@bash scripts/supply-chain/fetch-maven-central-jar_selftest.sh
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/seed-pg-legacy-cache_test.py
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/wait_outbox_terminal_test.py
@@ -705,6 +706,30 @@ vault-compat-gate: ## Run the Vault/OpenBao shim acceptance against a real CLI (
 	@if [ -z "$${TRSTCTL_VAULT_BIN:-}" ] && ! command -v vault >/dev/null 2>&1; then 		echo "FAIL: TEST-VAULT-001 requires a real vault/openbao CLI; set TRSTCTL_VAULT_BIN or install 'vault'" >&2; 		exit 1; 	fi
 	@set -eo pipefail; $(GO) test ./internal/server -run '^($(VAULT_CLI_CASES))$$' -count=1 -json | \
 		python3 -I scripts/ci/verify_go_passes.py '$(VAULT_CLI_CASES)'
+
+# A parent test can pass even if its engine skipped every review scenario.
+# Require each named decision, disconnect and capacity check independently.
+.PHONY: pam-database-reviews
+pam-database-reviews: ## Exercise command approval on pinned MySQL, MongoDB, Redis and ClickHouse fixtures
+	@set -euo pipefail; \
+	for engine in MySQL Mongo Redis ClickHouse; do \
+		test="TestServed$${engine}CommandReviewWaitsAndCancelsA262"; \
+		children="$$test/approve|$$test/disconnect"; \
+		if [[ "$$engine" == ClickHouse ]]; then children+="|$$test/pipeline_disconnect|$$test/capacity"; fi; \
+		$(GO) test ./internal/server -run "^$$test\$$" -count=1 -json | \
+			python3 -I scripts/ci/verify_go_passes.py "$$test" "$$children"; \
+	done
+
+# A separate stock client must cross the CLI's same-user admission check.
+# The in-process command review tests cannot exercise that OS boundary.
+.PHONY: pam-database-clients
+pam-database-clients: ## Verify gateway sessions and command refusals with four stock database clients
+	@set -euo pipefail; \
+	for engine in MySQL Mongo Redis ClickHouse; do \
+		cases="TestServed$${engine}CommandRuleBlocksAndRecordsA262|TestServedGateway$${engine}SessionsA256"; \
+		$(GO) test ./internal/server -run "^($$cases)\$$" -count=1 -json | \
+			python3 -I scripts/ci/verify_go_passes.py "$$cases"; \
+	done
 
 .PHONY: ee-test
 ee-test: ## Run the ee/ unit tests with a coverage floor (TEST-EE-CI-001)

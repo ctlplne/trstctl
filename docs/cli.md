@@ -2038,6 +2038,15 @@ owner it cannot determine, with a line on stderr. On macOS, a launcher can
 restrict which sockets the CLI can see. If it cannot identify your own SSH client,
 stop the tunnel and run the same connect command directly from a terminal under
 your own account. This keeps the same-user check active.
+For a source checkout on macOS, run `make pam-database-clients` in a terminal
+to test a separate client through the real tunnel. Run `make pam-database-reviews`
+for approval, disconnect and capacity checks. These local labs need Docker Desktop,
+the pinned database images already cached, a working Alpine SSH fixture build,
+Go, Python 3, SSH, SFTP and curl. The MySQL, MongoDB and Redis clients run
+inside disposable containers and reach the host tunnel via `host.docker.internal`.
+A launcher that hides another process's socket can cause the first lab to fail
+even when in-process approval checks succeed.
+
 `--allow-other-local-users` turns the
 check off for a host where another account must use the tunnel; on other operating
 systems the owner cannot be read, so the flag is required there. `access agent` applies

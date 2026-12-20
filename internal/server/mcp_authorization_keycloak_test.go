@@ -73,7 +73,21 @@ func TestServedMCPAuthorizationWithKeycloak(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	jwksURL := fmt.Sprintf("http://host.docker.internal:%s/agent-keys/%s/agent-7/jwks.json", trstctlURL.Port(), h.tenant)
+	path := fmt.Sprintf("/agent-keys/%s/agent-7/jwks.json", h.tenant)
+	jwksURL := "http://host.docker.internal:" + trstctlURL.Port() + path
+	if runtime.GOOS == "linux" {
+		// On a native bridge, host-gateway reaches the bridge address.
+		// httptest listens only on loopback. Expose just this public key set.
+		out, err := dockerFixtureTimedOutput(t, 10*time.Second, "network", "inspect", "--format", "{{range .IPAM.Config}}{{println .Gateway}}{{end}}", "bridge")
+		if err != nil {
+			t.Fatalf("inspect local Docker bridge: %v", err)
+		}
+		gateway, err := keycloakBridgeGateway(string(out))
+		if err != nil {
+			t.Fatal(err)
+		}
+		jwksURL = serveKeycloakBridgeKeys(t, gateway, path, h.ts.Config.Handler)
+	}
 	keycloak := startKeycloakLab(t, dir, keycloakLabRealm(resource, jwksURL))
 	issuer := keycloak + "/realms/agents"
 

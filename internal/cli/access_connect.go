@@ -116,7 +116,8 @@ func runAccessConnect(ctx context.Context, args []string, env Env, stdout, stder
 	if line != "" {
 		_, _ = fmt.Fprintln(stdout, line)
 	}
-	go func() { <-ctx.Done(); _ = ln.Close() }()
+	stopAccept := context.AfterFunc(ctx, func() { _ = ln.Close() })
+	defer stopAccept()
 	var wg sync.WaitGroup
 	for {
 		local, err := ln.Accept()
@@ -346,6 +347,10 @@ func probeGatewayHostKey(ctx context.Context, delivery gatewayDelivery, sessionI
 		return "", fmt.Errorf("gateway: %w", err)
 	}
 	defer func() { _ = remote.Close() }()
+	// DialContext stops tracking the connection once TLS is established.
+	// A stalled host-key reply must not keep the CLI running after cancellation.
+	stopProbe := context.AfterFunc(ctx, func() { _ = remote.Close() })
+	defer stopProbe()
 	if _, err := fmt.Fprintf(remote, "TRSTCTL-GATEWAY/1 %s %s\n", sessionID, ticket); err != nil {
 		return "", err
 	}
@@ -372,6 +377,13 @@ func tunnelToGateway(ctx context.Context, local net.Conn, delivery gatewayDelive
 		return fmt.Errorf("gateway: %w", err)
 	}
 	defer func() { _ = remote.Close() }()
+	// Closing the listener stops new connections only. Interrupt this tunnel's
+	// pending ticket exchange or idle copies without closing any other session.
+	stopTunnel := context.AfterFunc(ctx, func() {
+		_ = local.Close()
+		_ = remote.Close()
+	})
+	defer stopTunnel()
 	if _, err := fmt.Fprintf(remote, "TRSTCTL-GATEWAY/1 %s %s\n", sessionID, ticket); err != nil {
 		return err
 	}
