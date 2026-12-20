@@ -171,7 +171,10 @@ can return Traefik’s default certificate.
 PostgreSQL first needs an SSLRequest before it can start TLS. The scanner
 handles this automatically. For each address, the lab checks the scan outcome
 and compares the reported fingerprint with a separate live TLS connection.
-After deployment and rollback that connection must also trust the lab CA.
+After all six rollbacks, each connection must trust the lab CA and serve the
+exact predecessor confirmed for that address in this run. The check fails if
+a listener switches back to its successor while the others finish, even when
+the scanner and TLS client both see that successor.
 On an existing lab the first updated run adds the new source and preserves
 the five-port v2 source and its history.
 

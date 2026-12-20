@@ -1,6 +1,24 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { matchingAlertReceipt, verifiedDeliveryMatches } from "./delivery-selection.mjs";
+import { dryRunResultMatches, matchingAlertReceipt, verifiedDeliveryMatches } from "./delivery-selection.mjs";
+
+test("fresh and retained dry runs accept only this request's target-vantage plan", () => {
+  const queued = { destination: "connector.test", target: "site", connector: "nginx", status: "dry_run_queued", idempotency_key: "current" };
+  const plan = { ...queued, status: "dry_run_planned", idempotency_key: "current:result" };
+  const matches = (item, request = queued) => dryRunResultMatches(item, request, "site", "nginx");
+  assert.equal(matches(plan), true);
+  for (const changed of [
+    { idempotency_key: "old:result" }, { idempotency_key: "current" }, { status: "dry_run_failed" },
+    { target: "different" }, { connector: "apache" }, { destination: "connector.deploy" },
+  ]) assert.equal(matches({ ...plan, ...changed }), false);
+  for (const changed of [
+    { idempotency_key: "" }, { idempotency_key: undefined }, { status: "validated" },
+    { target: "different" }, { connector: "apache" }, { destination: "connector.deploy" },
+  ]) {
+    const request = { ...queued, ...changed };
+    assert.equal(matches({ ...plan, idempotency_key: `${request.idempotency_key}:result` }, request), false);
+  }
+});
 
 test("retained renewal selects only the current verified transition receipt", () => {
   const expected = {

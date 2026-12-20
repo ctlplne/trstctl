@@ -1,10 +1,10 @@
-import { discoveryAddresses, validateDiscoverySource, verifyDiscoveredListeners } from "./listener-discovery.mjs";
+import { discoveryAddress, discoveryAddresses, validateDiscoverySource, verifyDiscoveredListeners } from "./listener-discovery.mjs";
 import { ensureDNSProvider } from "./dns-provider.mjs";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import tls from "node:tls";
 import { validateRetainedBinding } from "./retained-binding.mjs";
-import { matchingAlertReceipt, verifiedDeliveryMatches } from "./delivery-selection.mjs";
+import { dryRunResultMatches, matchingAlertReceipt, verifiedDeliveryMatches } from "./delivery-selection.mjs";
 
 const server = process.env.TRSTCTL_LAB_SERVER ?? "https://trstctl:8443";
 const bearer = readFileSync("/seed-state/bootstrap.token", "utf8").trim();
@@ -252,7 +252,7 @@ async function ensureNetworkDiscoverySource() {
   return { source, segment, preview };
 }
 
-async function runNetworkDiscovery(source, phase) {
+async function runNetworkDiscovery(source, phase, rollbacks) {
   const queued = await api("POST", "/api/v1/discovery/runs", {
     source_id: source.id,
     dry_run: false,
@@ -266,7 +266,7 @@ async function runNetworkDiscovery(source, phase) {
   // The initial listener certificates are self-signed. Once the deployment
   // and rollback complete, require a valid chain to the lab CA as well.
   const findings = await verifyDiscoveredListeners(targets, source, completed, page.items ?? [],
-    (target) => probeTarget(target, phase === "after-deploy"));
+    (target) => probeTarget(target, phase === "after-deploy"), phase, rollbacks);
   return {
     id: `network-discovery-${phase}`,
     class: "real_local",
@@ -312,8 +312,7 @@ async function runTargetJourney(target, owner, agentID) {
     const dryRun = await api("POST", `/api/v1/connectors/targets/${encodeURIComponent(existingTarget.id)}/test`, {},
       `partner-lab-dry-run-${target.connector}-${existingTarget.id}-${runNonce}`);
     await waitFor(`${target.connector} retained target-vantage dry run`, async () =>
-      findDelivery((item) => item.target === existingTarget.name && item.connector === target.connector &&
-        item.status === "dry_run_planned" && item.idempotency_key === `${dryRun.idempotency_key}:result`), 60000);
+      findDelivery((item) => dryRunResultMatches(item, dryRun, existingTarget.name, target.connector)), 60000);
     return {
       id: target.connector,
       class: "real_local",
@@ -363,7 +362,7 @@ async function runTargetJourney(target, owner, agentID) {
   });
   const dryRun = await api("POST", `/api/v1/connectors/targets/${encodeURIComponent(created.target.id)}/test`, {}, `partner-lab-dry-run-${target.connector}-${created.target.id}`);
   await waitFor(`${target.connector} target-vantage dry run`, async () => {
-    return findDelivery((item) => item.target === created.target.name && item.connector === target.connector && item.status === "dry_run_planned");
+    return findDelivery((item) => dryRunResultMatches(item, dryRun, created.target.name, target.connector));
   }, 60000);
   return {
     id: target.connector,
@@ -440,6 +439,7 @@ async function runRenewAndRollbackJourney(deployed, target) {
     predecessor_fingerprint: deployed.after_fingerprint,
     successor_fingerprint: renewed.fingerprint_sha256,
     restored_fingerprint: restored.fingerprint_sha256,
+    listener: discoveryAddress(target),
     rollback_receipt_id: receipt.id,
     rollback_status: receipt.status,
   };
@@ -462,7 +462,12 @@ try {
 		try { results.push(await runRenewAndRollbackJourney(deployed, target)); }
 		catch (error) { results.push({ id: `${target.connector}-renew-and-rollback`, class: "real_local", status: "fail", error: clean(error.message) }); }
 	}
-  results.push(await runNetworkDiscovery(discovery.source, "after-deploy"));
+  const rollbacks = results.filter((item) => item.id.endsWith("-renew-and-rollback"));
+  try {
+    results.push(await runNetworkDiscovery(discovery.source, "after-deploy", rollbacks));
+  } catch (error) {
+    results.push({ id: "network-discovery-after-deploy", class: "real_local", status: "fail", error: clean(error.message) });
+  }
   try {
     const alertEvidencePath = "/lab-evidence/alerts.ndjson";
     const readAlertReceipts = () => existsSync(alertEvidencePath)
