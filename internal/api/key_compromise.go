@@ -106,13 +106,25 @@ func (a *API) readKeyCompromise(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errStatus(http.StatusForbidden, "key compromise result needs connectors:read authority"))
 		return
 	}
-	key := r.URL.Query().Get("request_key")
-	if key == "" || a.orch == nil {
-		a.writeError(w, errStatus(http.StatusBadRequest, "request_key and key compromise service are required"))
+	keys := r.URL.Query()["request_key"]
+	if len(keys) != 1 || strings.TrimSpace(keys[0]) == "" {
+		a.writeError(w, errStatus(http.StatusBadRequest, "Provide one request_key from the original key compromise command."))
+		return
+	}
+	if a.orch == nil {
+		a.writeError(w, errStatus(http.StatusServiceUnavailable, "Key compromise status is unavailable."))
 		return
 	}
 	identityID := r.PathValue("id")
-	revocation, containment, err := a.orch.KeyCompromiseStatus(r.Context(), tenantID, identityID, key)
+	revocation, containment, err := a.orch.KeyCompromiseStatus(r.Context(), tenantID, identityID, keys[0])
+	if errors.Is(err, orchestrator.ErrKeyCompromiseCommandNotFound) {
+		a.writeError(w, &apiError{status: http.StatusNotFound, detail: "No retained key compromise command matches this identity and request_key. Check the original command receipt.", ext: map[string]any{"code": "key_compromise_command_not_found"}})
+		return
+	}
+	if errors.Is(err, store.ErrIdempotencyConflict) {
+		a.writeError(w, errStatus(http.StatusConflict, "The retained command and its delivery evidence disagree. Verify CA revocation and host containment separately."))
+		return
+	}
 	if err != nil {
 		a.writeError(w, err)
 		return

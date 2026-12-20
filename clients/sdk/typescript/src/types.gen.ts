@@ -50422,7 +50422,10 @@ export interface operations {
     };
     readKeyCompromise: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description Exact original key-compromise command Idempotency-Key */
+                request_key: string;
+            };
             header?: never;
             path: {
                 id: string;

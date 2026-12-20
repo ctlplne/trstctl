@@ -234,13 +234,17 @@ func (a *API) previousScheduledReport(ctx context.Context, tenantID, scheduleID,
 	return envelope.Manifest.Payload, newest.ID, ""
 }
 
-// ReportSigningKey is the governance key scheduled reports are signed with.
-func (a *API) ReportSigningKey() (ReportSigningKey, error) {
+func (a *API) reportSigningPublicKeyDER() []byte {
 	signer, ok := a.complianceEvidence.(ComplianceScheduledSigner)
 	if !ok {
-		return ReportSigningKey{}, ErrReportSignerUnavailable
+		return nil
 	}
-	der := signer.ScheduledVerificationKeyDER()
+	return signer.ScheduledVerificationKeyDER()
+}
+
+// ReportSigningKey is the governance key scheduled reports are signed with.
+func (a *API) ReportSigningKey() (ReportSigningKey, error) {
+	der := a.reportSigningPublicKeyDER()
 	if len(der) == 0 {
 		return ReportSigningKey{}, ErrReportSignerUnavailable
 	}

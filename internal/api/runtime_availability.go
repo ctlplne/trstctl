@@ -181,12 +181,18 @@ func (a *API) runtimeRouteAvailability(r route, tenantID string) (bool, string) 
 		return runtimeDependency(a.ctSubmission != nil,
 			"Certificate Transparency submission is not configured in this deployment.")
 
+	case "previewSecretScan", "scanSecrets":
+		return runtimeDependency(a.secrets != nil && a.secrets.be.SecretScanner != nil,
+			"Secret scanning requires the native secret store and a configured scanner.")
 	case "previewSecretCreate", "previewSecretAccess", "createSecret", "importSecrets", "listSecrets", "getSecret", "getSecretVersion", "recoverSecretAt", "rotateSecret", "deleteSecret",
 		"listDeletedSecrets", "restoreDeletedSecret", "purgeDeletedSecret",
 		"previewStaticSecretRotation", "rotateStaticSecret", "listStaticSecretRotations", "getStaticSecretRotation",
 		"previewAWSHoneyToken", "createAWSHoneyToken", "listAWSHoneyTokens", "getAWSHoneyToken", "rearmAWSHoneyToken", "retireAWSHoneyToken",
-		"createSecretRotationSchedule", "listSecretRotationSchedules", "runDueSecretRotationSchedules",
-		"previewSecretSync", "syncSecret", "receiveSecretRepositoryWebhook", "ingestThirdPartySecretScan", "scanSecrets", "approveSecretChange",
+		"createSecretRotationSchedule", "listSecretRotationSchedules", "getSecretRotationSchedule", "runDueSecretRotationSchedules",
+		"pauseSecretRotationSchedule", "resumeSecretRotationSchedule", "retireSecretRotationSchedule",
+		"registerDecoySecret", "createDatabaseDecoy", "retireDatabaseDecoy",
+		"previewPKISecret", "getSecretSyncJob", "reconcileSecretSync",
+		"previewSecretSync", "syncSecret", "receiveSecretRepositoryWebhook", "ingestThirdPartySecretScan", "approveSecretChange",
 		"listDynamicSecretProviders", "previewDynamicSecretLease", "issueDynamicSecretLease", "listMyDynamicSecretLeases", "getDynamicSecretLease", "renewDynamicSecretLease", "revokeDynamicSecretLease",
 		"previewShare", "createShare", "redeemShare", "issuePKISecret", "previewMachineLogin", "machineLogin", "replaceTOTPProviderSeed", "listMachineAuthMethods", "listMachineSessions",
 		"revokeMachineSession", "revokeOwnMachineSession", "disableMachineAuthMethod", "enableMachineAuthMethod",
@@ -206,6 +212,21 @@ func (a *API) runtimeRouteAvailability(r route, tenantID string) (bool, string) 
 	case "previewCBOMScan", "startCBOMScan", "listCBOMAssets":
 		return runtimeDependency(a.cbom != nil,
 			"The cryptographic inventory scanner is not configured in this deployment.")
+	case "previewEndpointContainment", "containEndpoint", "previewKeyCompromise", "executeKeyCompromise":
+		if err := a.validateContainmentExecutionReady(); err != nil {
+			return false, err.Error()
+		}
+		return true, ""
+	case "previewEndpointPurge", "purgeEndpoint":
+		if err := a.validatePurgeExecutionReady(); err != nil {
+			return false, err.Error()
+		}
+		return true, ""
+	case "readKeyCompromise", "retryKeyCompromiseEffect":
+		// A missing agent must not hide history or prevent a CA-only retry.
+		return runtimeDependency(a.orch != nil, "Key compromise status is unavailable.")
+	case "getReportSigningKey":
+		return runtimeDependency(len(a.reportSigningPublicKeyDER()) != 0, "No governance verification key is attached for signed compliance reports.")
 	case "getComplianceEvidencePack":
 		return runtimeDependency(a.complianceEvidence != nil,
 			"Signed compliance evidence export is not configured in this deployment.")

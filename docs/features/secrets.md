@@ -4479,7 +4479,13 @@ Linking a leaked-secret finding to a stored secret needs `secrets:read` as well 
 
 A secret sync's `remote_key` needs write access to that name's restricted environment when it differs from the source name, and a scoped sync stops exporting when its author is offboarded or no longer holds `secrets:read` (N0107, C0507).
 
-Issuing a PKI secret (native and Vault-compatible routes) needs certs:issue as well as secrets:write; new transit key names reject control and non-printable characters.
+PKI secret previews and issuance require both `secrets:write` and `certs:issue`.
+The native API and Vault-compatible issuance and signing routes check the
+tenant's attribute policy for both permissions. An explicit denial of either
+permission blocks the operation. MCP lists the preview only when the native
+service is enabled and the caller holds both permissions.
+
+New transit key names reject control and non-printable characters.
 
 An ephemeral API key minted with a short-lived bearer expires no later than that bearer.
 

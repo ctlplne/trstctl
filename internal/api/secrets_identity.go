@@ -1422,5 +1422,9 @@ func (a *API) requirePKISecretIssuer(w http.ResponseWriter, r *http.Request) boo
 		a.writeProblem(w, problem.New(http.StatusForbidden, "issuing a PKI secret needs certs:issue as well as secrets:write"))
 		return false
 	}
+	if err := a.checkABAC(r.Context(), r, principal, authz.CertsIssue, authz.Scope{TenantID: principal.TenantID}); err != nil {
+		a.writeError(w, err)
+		return false
+	}
 	return true
 }

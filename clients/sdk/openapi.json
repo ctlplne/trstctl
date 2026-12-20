@@ -97929,6 +97929,15 @@
               "format": "uuid",
               "type": "string"
             }
+          },
+          {
+            "description": "Exact original key-compromise command Idempotency-Key",
+            "in": "query",
+            "name": "request_key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -97972,6 +97981,12 @@
           }
         ],
         "summary": "Read separate CA and host effects for one retained key-compromise command",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "connectors:read",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "identities:read"
       },
       "post": {
@@ -98047,6 +98062,12 @@
           }
         ],
         "summary": "Queue CA revocation and exact host containment in one reviewed command",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "connectors:write",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "identities:write"
       }
     },
@@ -98115,6 +98136,12 @@
           }
         ],
         "summary": "Review exact CA revocation and host containment for one compromised X.509 identity",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "connectors:write",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "identities:write"
       }
     },
@@ -98192,6 +98219,12 @@
           }
         ],
         "summary": "Re-queue the failed host containment or dead-lettered CA publication of one retained key-compromise command",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "connectors:write",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "identities:write"
       }
     },
@@ -118518,6 +118551,12 @@
           }
         ],
         "summary": "Sign a requester CSR or issue a deprecated server-generated PKI keypair",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:issue",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "secrets:write",
         "x-trstctl-sensitive-response": true
       }
@@ -118576,6 +118615,12 @@
           }
         ],
         "summary": "Preview exact PKI issuance prerequisites, custody, effects, recovery, and verification without signing",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:issue",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "secrets:write"
       }
     },

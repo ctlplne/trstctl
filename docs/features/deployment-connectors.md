@@ -964,8 +964,19 @@ that still trust that retired CA must remove it from their trust stores. If the
 served leaf's own CA key was destroyed, the preview refuses with `409` before
 any irreversible command. `GET /api/v1/identities/{id}/compromise?request_key=…` reads
 the CA outbox attempt or retained completed-worker receipt and the exact host
-receipt separately; it requires
-`identities:read` and `connectors:read`. A delivered CA command still needs
+receipt separately. It requires `identities:read` and `connectors:read`.
+Provide exactly one original command key. A missing, blank or repeated
+`request_key` returns 400. A 404 with `key_compromise_command_not_found` means
+no retained command matched this identity and key. Recheck both against the
+original receipt. A 409 means the retained evidence conflicts. Check each
+effect independently before taking further action. Neither response proves
+that the host stopped or the CA published a revocation.
+
+The MCP catalog keeps this lookup available when a host disconnects.
+Containment and purge actions appear only when the agent channel allows the
+corresponding job kind. The key compromise preview and command require
+`identities:write` and `connectors:write` as well as `endpoint.contain`.
+A delivered CA command still needs
 signed CRL/OCSP and a stock client that enforces revocation. A stopped host
 receipt still needs an independent fresh-client TLS check. If one job fails,
 inspect Jobs and queues, its exact receipt, and the live endpoint, then retry

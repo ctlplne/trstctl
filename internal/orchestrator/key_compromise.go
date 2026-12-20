@@ -19,6 +19,11 @@ import (
 	"trstctl.com/trstctl/internal/store"
 )
 
+// ErrKeyCompromiseCommandNotFound distinguishes an absent command from a
+// retained command whose delivery evidence disagrees. A retry against an
+// absent command must still fail the existing idempotency fence.
+var ErrKeyCompromiseCommandNotFound = fmt.Errorf("orchestrator: no retained key compromise command: %w", store.ErrIdempotencyConflict)
+
 // ErrKeyCompromiseContainmentRequired means CA publication alone cannot be
 // reported as a complete response for an X.509 identity that may be serving a
 // compromised leaf. The reviewed compound command retains both effects.
@@ -204,7 +209,10 @@ func (o *Orchestrator) retainedKeyCompromise(ctx context.Context, tenantID, iden
 	if err != nil {
 		return events.Event{}, transitionPayload{}, err
 	}
-	if !found || ev.TenantID != tenantID || ev.Type != projections.EventIdentityRevoked ||
+	if !found {
+		return events.Event{}, transitionPayload{}, ErrKeyCompromiseCommandNotFound
+	}
+	if ev.TenantID != tenantID || ev.Type != projections.EventIdentityRevoked ||
 		!projections.IsKeyCompromiseLifecycleVersion(ev.SchemaVersion) {
 		return events.Event{}, transitionPayload{}, store.ErrIdempotencyConflict
 	}
