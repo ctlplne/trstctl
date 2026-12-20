@@ -5,21 +5,26 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
+import subprocess
 import tarfile
+import tempfile
 
 PROGRAMS = {"trstctl", "trstctl-agent", "trstctl-cli", "trstctl-signer"}
 
 
-def digest(stream):
+def digest(stream, copy_to=None):
     hasher = hashlib.sha256()
     for chunk in iter(lambda: stream.read(1024 * 1024), b""):
         hasher.update(chunk)
+        if copy_to is not None:
+            copy_to.write(chunk)
     return hasher.hexdigest()
 
 
-def archive_hashes(archive, platform):
+def archive_hashes(archive, platform, builds=None):
     # The native build already ran each --version. Check that the archive and
     # the inventory still describe those programs on the requested platform.
     system, arch = platform.split("_")
@@ -40,10 +45,83 @@ def archive_hashes(archive, platform):
                 if len(header) != 20 or not matches:
                     raise ValueError(f"{name} does not match {platform}")
                 stream.seek(0)
-                hashes[name] = digest(stream)
+                if builds is None:
+                    hashes[name] = digest(stream)
+                    continue
+                # Read build metadata from the same bytes we hash. Never execute
+                # a member or open a filename supplied by the scanner.
+                with tempfile.NamedTemporaryFile() as binary:
+                    hashes[name] = digest(stream, binary)
+                    binary.flush()
+                    try:
+                        result = subprocess.run(
+                            ["go", "version", "-m", "-json", binary.name],
+                            env=dict(os.environ, GOTOOLCHAIN="local", GOPROXY="off", GOWORK="off"),
+                            capture_output=True, timeout=30, check=True)
+                        builds["/" + name] = json.loads(result.stdout)
+                    except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as err:
+                        raise ValueError(f"Cannot read Go build metadata for {name}") from err
     if hashes.keys() != PROGRAMS:
         raise ValueError("Incomplete standalone archive")
     return hashes
+
+
+def linked_libraries(builds, platform):
+    expected = {}
+    for location, build in builds.items():
+        settings = {s["Key"]: s["Value"] for s in build["Settings"]}
+        if (build["Main"]["Path"] != "trstctl.com/trstctl"
+                or build["Path"] != "trstctl.com/trstctl/cmd" + location
+                or settings["GOOS"] + "_" + settings["GOARCH"] != platform):
+            raise ValueError(f"Unexpected Go command or build target for {location}")
+        compiler = build["GoVersion"]
+        expected[location, "stdlib"] = (compiler, "", compiler)
+        for dep in build["Deps"]:
+            actual = dep.get("Replace") or dep
+            if dep.get("Replace") and actual.get("Version") in (None, "", "(devel)"):
+                # Syft identifies a local replacement by the requested module
+                # name. There is no released version or module checksum.
+                module, version, checksum = dep["Path"], "UNKNOWN", ""
+            else:
+                module, version, checksum = actual["Path"], actual.get("Version"), actual.get("Sum", "")
+                if not version or not checksum.startswith("h1:"):
+                    raise ValueError(f"Missing Go module identity for {location}: {module}")
+            if (location, module) in expected:
+                raise ValueError(f"Duplicate Go module for {location}: {module}")
+            expected[location, module] = (version, checksum, compiler)
+    return expected
+
+
+def check_libraries(components, builds, platform):
+    expected = linked_libraries(builds, platform)
+    arch = platform.split("_")[1]
+    identity_keys = {"syft:package:type", "syft:metadata:h1Digest",
+                     "syft:metadata:architecture", "syft:metadata:goCompiledVersion"}
+    for item in components:
+        if item["type"] != "library" or item["name"] == "trstctl.com/trstctl":
+            continue
+        props = {}
+        for field in item.get("properties", []):
+            key = field["name"]
+            if key in props and (key.startswith("syft:location:") or key in identity_keys):
+                raise ValueError(f"Repeated library property {key}")
+            props[key] = field["value"]
+        if props.get("syft:package:type", "go-module") != "go-module":
+            # Keep other ecosystems intact. They do not satisfy Go module evidence.
+            continue
+        locations = [v for k, v in props.items() if re.fullmatch(r"syft:location:[0-9]+:path", k)]
+        if not locations or props.get("syft:metadata:architecture", arch) != arch:
+            raise ValueError(f"Missing program or wrong architecture for {item['name']}")
+        for location in locations:
+            identity = expected.pop((location, item["name"]), None)
+            version = item.get("version")
+            observed = ("UNKNOWN" if version is None else version, props.get("syft:metadata:h1Digest", ""),
+                        props.get("syft:metadata:goCompiledVersion"))
+            if identity != observed:
+                raise ValueError(f"Unexpected, duplicate or mismatched library for {location}: {item['name']}")
+    if expected:
+        location, module = next(iter(expected))
+        raise ValueError(f"Missing library for {location}: {module}")
 
 
 def bind(doc, archive, tag, platform, commit):
@@ -56,14 +134,24 @@ def bind(doc, archive, tag, platform, commit):
     if not all(refs) or len(set(refs)) != len(refs):
         raise ValueError("Missing or duplicate component reference")
 
-    files = archive_hashes(archive, platform)
+    # Syft 1.42 uses the scanned directory as the file prefix. Version
+    # 1.57 uses absolute paths inside that directory. Require one complete
+    # set of four paths in the same format, then verify each binary hash.
+    paths = [i["name"] for i in doc["components"] if i["type"] == "file"]
+    if len(paths) != len(PROGRAMS) or not any(
+            set(paths) == {f"{base}/{name}" for name in PROGRAMS}
+            for base in (directory, "")):
+        raise ValueError("Expected four files under one inventory root")
+
+    builds = {}
+    files = archive_hashes(archive, platform, builds)
     modules = {"/" + name for name in PROGRAMS}
     dependencies = 0
     for item in doc["components"]:
         if item["type"] == "file":
             name = Path(item["name"]).name
             hashes = [h["content"] for h in item["hashes"] if h["alg"] == "SHA-256"]
-            if item["name"] != f"{directory}/{name}" or name not in files or hashes != [files[name]]:
+            if name not in files or hashes != [files[name]]:
                 raise ValueError(f"Unexpected or mismatched file in inventory {name}")
             del files[name]
             item["name"] = name
@@ -79,6 +167,8 @@ def bind(doc, archive, tag, platform, commit):
             dependencies += 1
     if files or modules or not dependencies:
         raise ValueError("Inventory is missing programs, Go modules or dependencies")
+
+    check_libraries(doc["components"], builds, platform)
 
     # Preserve bom-ref so every existing relationship still resolves.
     with archive.open("rb") as stream:
