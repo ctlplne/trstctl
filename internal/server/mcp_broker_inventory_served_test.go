@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -65,4 +67,65 @@ func TestServedMCPBrokerInventory(t *testing.T) {
 			}
 		}
 	}
+
+	t.Run("exact target", func(t *testing.T) {
+		const tool = "rest_get_pam_target"
+		const native = "/api/v1/access/targets/postgres/catalog-db"
+		const path = "/api/v1/mcp/tools/" + tool
+		args := map[string]any{"path_params": map[string]string{"target_type": "postgres", "id": "catalog-db"}}
+		for _, tc := range []struct {
+			token string
+			want  int
+		}{{denied, http.StatusForbidden}, {neighbor, http.StatusNotFound}, {reader, http.StatusOK}} {
+			code, catalog := aiReq(t, h, http.MethodGet, "/api/v1/mcp/tools", tc.token, nil)
+			var listing struct {
+				Tools        []string
+				Descriptions map[string]string
+			}
+			visible := tc.want != http.StatusForbidden
+			if code != http.StatusOK || json.Unmarshal(catalog, &listing) != nil ||
+				slices.Contains(listing.Tools, tool) != visible || (listing.Descriptions[tool] != "") != visible {
+				t.Fatal("target lookup visibility disagrees with access:read")
+			}
+			if visible && (!strings.Contains(listing.Descriptions[tool], "path_params.target_type") ||
+				!strings.Contains(listing.Descriptions[tool], "path_params.id") || strings.Contains(listing.Descriptions[tool], "Receipt only")) {
+				t.Fatal("target lookup description does not explain both selectors")
+			}
+			nativeStatus, _ := aiReq(t, h, http.MethodGet, native, tc.token, nil)
+			status, body := aiReq(t, h, http.MethodPost, path, tc.token, args)
+			if nativeStatus != tc.want || status != tc.want {
+				t.Fatalf("target lookup HTTP %d, native HTTP %d, want %d", status, nativeStatus, tc.want)
+			}
+			for _, hidden := range []string{"private-registrar", "pam-pg-provider", "readonly", "registered_by", "allowed_roles", "provider_id"} {
+				if bytes.Contains(body, []byte(hidden)) {
+					t.Fatal("target detail included a private field")
+				}
+			}
+			if status != http.StatusOK {
+				if bytes.Contains(body, []byte("pam_target:")) || bytes.Contains(body, []byte("catalog-db")) {
+					t.Fatal("denied lookup returned a target")
+				}
+				continue
+			}
+			var result mcpToolResult
+			if json.Unmarshal(body, &result) != nil || len(mcpSchemaProblems(t, mcpserver.ResultSchema(), body)) != 0 ||
+				result.Tool != tool || result.Sufficient == nil || !*result.Sufficient || len(result.Findings) != 1 {
+				t.Fatal("missing target detail")
+			}
+			f := result.Findings[0]
+			if f.FindingID != "pam_target:postgres:catalog-db" || f.Kind != "pam_target" ||
+				f.Attributes["target_id"] != "catalog-db" || f.Attributes["target_type"] != "postgres" ||
+				f.Attributes["source"] != "tenant" || f.Attributes["enabled"] != "true" || f.ObservedAt == nil {
+				t.Fatal("target detail does not match the registration")
+			}
+		}
+		for _, args := range []map[string]any{
+			{"path_params": map[string]string{"id": "catalog-db"}},
+			{"path_params": map[string]string{"target_type": "postgres", "id": "catalog-db", "tenant_id": other}},
+		} {
+			if code, _ := aiReq(t, h, http.MethodPost, path, reader, args); code != http.StatusBadRequest {
+				t.Fatalf("incomplete or extra target selectors returned HTTP %d", code)
+			}
+		}
+	})
 }

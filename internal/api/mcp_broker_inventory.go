@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"time"
 
@@ -19,6 +20,50 @@ const (
 )
 
 var errMCPBrokerInventory = errors.New("invalid privileged access inventory")
+
+// A redaction marker is never an addressable record, even when passing
+// the marker itself to the redactor leaves the string unchanged.
+func mcpBrokerTargetLabel(value string) bool {
+	switch value {
+	case "", ".", "..", "[redacted]":
+		return false
+	}
+	return mcpLeaseLabel(value) == value
+}
+
+// The target is identified by both its type and its ID. Require the exact
+// path labels so trimming or subject fallback cannot change the selection.
+func mcpBrokerTargetPath(req mcpCallRequest) error {
+	invalid := func() error {
+		return errStatus(http.StatusBadRequest, "provide exactly path_params.target_type and path_params.id from the privileged access target list")
+	}
+	if req.Subject != "" || len(req.PathParams) != 2 {
+		return invalid()
+	}
+	for _, key := range []string{"target_type", "id"} {
+		value := req.PathParams[key]
+		if !mcpBrokerTargetLabel(value) {
+			return invalid()
+		}
+	}
+	return nil
+}
+
+// The native GET enforces access:read and resolves the caller's tenant.
+// Return the same fields as the listing only for the exact requested pair.
+func mcpBrokerTargetDetail(tool string, req mcpCallRequest, raw []byte) (mcpCallResponse, error) {
+	if mcpBrokerTargetPath(req) != nil || !mcpUniqueObjectKeys(raw) {
+		return mcpCallResponse{}, errMCPBrokerInventory
+	}
+	f, err := mcpBrokerRecord(mcpPAMTargets, raw)
+	if err != nil || f.Attributes["target_type"] != req.PathParams["target_type"] || f.Attributes["target_id"] != req.PathParams["id"] {
+		return mcpCallResponse{}, errMCPBrokerInventory
+	}
+	out := mcpResult(tool, f.Summary, f.EvidenceIDs, []mcpserver.Finding{f})
+	complete := true
+	out.Sufficient = &complete
+	return out, nil
+}
 
 // These three native reads have no cursor. Checkouts can return up to 500
 // records. The emergency grant history stops at 200 without telling the
@@ -91,7 +136,7 @@ func mcpBrokerRecord(tool string, raw json.RawMessage) (mcpserver.Finding, error
 	if tool == mcpPAMTargets {
 		id = row.ID
 	}
-	if id == "" || row.TargetType == "" || mcpLeaseLabel(id) != id || mcpLeaseLabel(row.TargetType) != row.TargetType {
+	if !mcpBrokerTargetLabel(id) || !mcpBrokerTargetLabel(row.TargetType) {
 		return mcpserver.Finding{}, errMCPBrokerInventory
 	}
 	attrs := map[string]string{"target_type": row.TargetType, "target_id": id}

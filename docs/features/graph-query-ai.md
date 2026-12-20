@@ -394,7 +394,7 @@ with a specific run ID to inspect its outcome. These tools omit actor
 names, request arguments, secret references and observation details.
 
 When the privileged access broker is enabled, an operator with
-`access:read` can check its inventory with three read-only tools.
+`access:read` can check its inventory with three list tools.
 Each takes no arguments and returns up to 200 rows. An empty list means
 no matching records were visible. If `truncated` is true, use the broker
 and its audit history to check the remaining records.
@@ -407,6 +407,13 @@ and its audit history to check the remaining records.
 - `rest_list_pam_emergency_grants` identifies each grant by session ID,
   even when several grants share a target. Check the opening time, expiry,
   review status and recorded decision. A review does not close a session.
+
+Use `rest_get_pam_target` to check one registration. Copy both
+`path_params.target_type` and `path_params.id` from the list's
+`target_type` and `target_id` fields. For example, use
+`{"path_params":{"target_type":"postgres","id":"trial-pg"}}`.
+The same `access:read` permission and tenant scope apply. An enabled
+registration alone cannot confirm a working connection.
 
 These tools omit connection details, account names, reasons and review notes.
 Open the exact request or grant in Privileged access for the full review.

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"testing"
 )
 
@@ -114,6 +115,109 @@ func TestMCPBrokerStateConsistency(t *testing.T) {
 		}
 		if _, err := mcpInventoryResult(tc.tool, raw); err == nil {
 			t.Errorf("accepted inconsistent status for %s", tc.tool)
+		}
+	}
+}
+
+func TestMCPBrokerTargetDetail(t *testing.T) {
+	const tool = "rest_get_pam_target"
+	view, ok := mcpInventoryViews[tool]
+	if !ok {
+		t.Fatal("target detail still returns a transport receipt")
+	}
+	for _, tc := range []struct {
+		kind, id, source string
+		state            string
+	}{
+		{"postgres", "trial-pg", "tenant", `"enabled":true,"registered_at":"2026-12-20T10:00:00Z"`},
+		{"ssh", "bastion", "tenant", `"enabled":false,"registered_at":"2026-12-20T10:00:00Z","disabled_at":"2026-12-20T10:10:00Z"`},
+		{"mysql", "reports.eu", "operator", `"enabled":true`},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			req := mcpCallRequest{PathParams: map[string]string{"target_type": tc.kind, "id": tc.id}}
+			if q, err := view.query(req); err != nil || len(q) != 0 {
+				t.Fatal("exact target selectors rejected")
+			}
+			row := []byte(fmt.Sprintf(`{"target_type":%q,"id":%q,"source":%q,%s,
+				"provider_id":"private-provider","registered_by":"private-registrar","disabled_reason":"private-reason",
+				"host":"private-host","allowed_roles":["private-role"],"account_secret":"private-reference",
+				"gateway_agent_id":"private-agent","gateway_address":"private-gateway","host_key_fingerprints":["private-pin"],
+				"principals":["private-principal"],"hardware_key_holders":["private-holder"],"owner_id":"private-owner",
+				"health":{"status":"private-health"},"web":{"origin":"private-origin"}}`, tc.kind, tc.id, tc.source, tc.state))
+			list, err := mcpBrokerInventory(mcpPAMTargets, []byte(`{"items":[`+string(row)+`]}`))
+			if err != nil || len(list.Findings) != 1 {
+				t.Fatal("invalid list fixture")
+			}
+			got, err := view.result(tool, req, row)
+			if err != nil || got.Tool != tool || got.Sufficient == nil || !*got.Sufficient || got.Truncated ||
+				got.Text != list.Findings[0].Summary || !reflect.DeepEqual(got.Findings, list.Findings) ||
+				!reflect.DeepEqual(got.Citations, list.Citations) {
+				t.Fatal("detail does not match the selected list entry")
+			}
+			for key := range got.Findings[0].Attributes {
+				switch key {
+				case "target_type", "target_id", "source", "enabled", "registered_at", "disabled_at":
+				default:
+					t.Fatal("unexpected target attribute")
+				}
+			}
+			if encoded, err := json.Marshal(got); err != nil || bytes.Contains(encoded, []byte("private-")) {
+				t.Fatal("private target metadata reached the result")
+			}
+		})
+	}
+}
+
+func TestMCPBrokerTargetRequiresConcreteLabels(t *testing.T) {
+	for _, bad := range []string{"", "[redacted]", ".", ".."} {
+		for _, pair := range [][2]string{{"postgres", bad}, {bad, "trial-pg"}} {
+			raw, err := json.Marshal(map[string]any{"target_type": pair[0], "id": pair[1], "source": "operator", "enabled": true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := mcpBrokerRecord(mcpPAMTargets, raw); err == nil {
+				t.Error("target list accepted an unusable type or ID")
+			}
+		}
+	}
+}
+
+func TestMCPBrokerTargetDetailRequiresExactScope(t *testing.T) {
+	const tool = "rest_get_pam_target"
+	v, ok := mcpInventoryViews[tool]
+	if !ok {
+		t.Fatal("missing target detail projection")
+	}
+	path := map[string]string{"target_type": "postgres", "id": "trial-pg"}
+	for _, req := range []mcpCallRequest{
+		{}, {PathParams: map[string]string{"id": "trial-pg"}},
+		{PathParams: map[string]string{"target_type": "postgres"}, Subject: "trial-pg"},
+		{PathParams: map[string]string{"target_type": "postgres", "id": ""}},
+		{PathParams: map[string]string{"target_type": " postgres", "id": "trial-pg"}},
+		{PathParams: map[string]string{"target_type": "postgres", "id": "trial-pg "}},
+		{PathParams: map[string]string{"target_type": "postgres", "id": ".."}},
+		{PathParams: map[string]string{"target_type": "postgres", "id": "[redacted]"}},
+		{PathParams: map[string]string{"target_type": "[redacted]", "id": "trial-pg"}},
+		{PathParams: map[string]string{"target_type": "postgres", "id": "one/two"}},
+		{PathParams: map[string]string{"target_type": "postgres", "id": "trial-pg", "other": "ignored"}},
+		{PathParams: path, Subject: "trial-pg"}, {PathParams: path, Query: map[string]string{"limit": "1"}},
+		{PathParams: path, Body: json.RawMessage(`{}`)},
+	} {
+		if _, err := v.query(req); err == nil {
+			t.Error("accepted an incomplete or ambiguous request")
+		}
+	}
+	for _, raw := range []string{
+		"", "null", "{}", `{"items":[]}`,
+		`{"target_type":"postgres","id":"other","source":"operator","enabled":true}`,
+		`{"target_type":"ssh","id":"trial-pg","source":"operator","enabled":true}`,
+		`{"target_type":"postgres","id":"other","ID":"trial-pg","source":"operator","enabled":true}`,
+		`{"target_type":"postgres","id":"trial-pg","source":"operator"}`,
+		`{"target_type":"postgres","id":"trial-pg","source":"tenant","enabled":true}`,
+		`{"target_type":"postgres","id":"trial-pg","source":"operator","enabled":false}`,
+	} {
+		if got, err := v.result(tool, mcpCallRequest{PathParams: path}, []byte(raw)); err == nil || len(got.Findings) != 0 {
+			t.Error("reported a record with missing, ambiguous or mismatched target metadata")
 		}
 	}
 }

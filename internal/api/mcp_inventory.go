@@ -62,6 +62,7 @@ type mcpInventoryView struct {
 	page              bool
 	byID              bool
 	pathKey           string
+	compoundPath      func(mcpCallRequest) error
 	validateBody      func(json.RawMessage) error
 	validateSelectors func(mcpCallRequest) error
 	scoped            func(string, mcpCallRequest, []byte) (mcpCallResponse, error)
@@ -77,6 +78,10 @@ var mcpInventoryViews = map[string]mcpInventoryView{
 	mcpPAMTargets: {
 		detail: mcpBrokerInventory,
 		usage:  "Check up to 200 caller-visible privileged access targets by type and ID. Enabled describes registration. Verify connectivity separately.",
+	},
+	"rest_get_pam_target": {
+		compoundPath: mcpBrokerTargetPath, scoped: mcpBrokerTargetDetail,
+		usage: "Set path_params.target_type and path_params.id from the privileged access target list to check one registration. Verify connectivity separately.",
 	},
 	mcpPAMCheckouts: {
 		detail: mcpBrokerInventory,
@@ -453,9 +458,15 @@ func (v mcpInventoryView) query(req mcpCallRequest) (map[string]string, error) {
 	if v.byID {
 		pathKey = "id"
 	}
-	for k := range req.PathParams {
-		if pathKey == "" || k != pathKey {
-			return bad("unsupported inventory path parameter")
+	if v.compoundPath != nil {
+		if err := v.compoundPath(req); err != nil {
+			return nil, err
+		}
+	} else {
+		for k := range req.PathParams {
+			if pathKey == "" || k != pathKey {
+				return bad("unsupported inventory path parameter")
+			}
 		}
 	}
 	query := make(map[string]string, len(req.Query))
