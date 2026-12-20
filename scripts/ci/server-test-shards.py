@@ -112,8 +112,8 @@ def partition_selected(selected, index, slices):
     # Each cold agent compiles the shipped WebAssembly connector from scratch.
     # In CI 49502873681 its first 90-second pass overlapped the full control
     # plane build in the other process. Keep those sequential Go tests in
-    # one process when their slice coincides. Preserve every other assignment,
-    # the original per-agent deadlines and the single wall for the whole slice.
+    # one process when their slice coincides. Keep the per-agent deadlines
+    # and the single wall for the whole slice.
     agents = {
         "TestServedHostAgentOwnsDeployAndReloadsRemoteListenerAUD30",
         "TestServedHostRollbackG1AutomaticAndManualAcrossAgentRestartsAUD32",
@@ -125,11 +125,29 @@ def partition_selected(selected, index, slices):
         "TestFirstRunOfTheRealBinariesClaimsOverHTTPSAndSignsInWithThePassphrase",
     }
     if agents.intersection(ordinary) and builders.intersection(ordinary):
-        heavy = agents | builders
-        worker = next(i % 2 for i, name in enumerate(ordinary) if name in agents)
-        groups = [[], []]
-        for i, name in enumerate(ordinary):
-            groups[worker if name in heavy else i % 2].append(name)
+        # CI 50666072191 spent 667 seconds in just two serialized tests.
+        # Reserve that work before distributing the rest. These are rounded
+        # scheduling weights from the two mixed slices, never test deadlines.
+        cold = agents | builders
+
+        def weight(name):
+            if name in builders:
+                return 275
+            if name in agents:
+                return 400 if name.endswith("AUD32") else 55
+            return 5 if name.startswith("TestServed") else 2
+
+        first = {name for name in ordinary if name in cold}
+        loads = [sum(map(weight, first)), 0]
+        remaining = (name for name in ordinary if name not in cold)
+        for name in sorted(remaining, key=weight, reverse=True):
+            worker = 0 if loads[0] <= loads[1] else 1
+            loads[worker] += weight(name)
+            if worker == 0:
+                first.add(name)
+        # Preserve the census order within each process.
+        groups = [[name for name in ordinary if (name in first) == chosen]
+                  for chosen in (True, False)]
         groups = [group for group in groups if group]
     else:
         groups = [group for group in (ordinary[::2], ordinary[1::2]) if group]

@@ -406,6 +406,31 @@ class ProcessTests(unittest.TestCase):
         self.assertTrue(any(set(agents + builders) <= set(g) for g in groups))
         self.assertCountEqual([n for g in groups for n in g], selected)
 
+    def test_cold_host_and_build_share_one_worker_with_room_for_the_remaining_cases(self):
+        # Reproduce the simultaneous full build and multi-restart job in
+        # slice 4 of run 50666072191. Every selected name remains mandatory.
+        build = 'TestFirstRunOfTheRealBinariesClaimsOverHTTPSAndSignsInWithThePassphrase'
+        rollback = 'TestServedHostRollbackG1AutomaticAndManualAcrossAgentRestartsAUD32'
+        for shift in (0, 1):
+            selected = sorted([build, rollback] + [f'TestServedCase{n:03d}' for n in range(225)]
+                              + [f'TestCase{n:03d}' for n in range(184 + shift)])
+            groups = runner.partition_selected(selected, 4, 8)
+            self.assertEqual(len(groups), 2)
+            self.assertEqual(groups, runner.partition_selected(selected, 4, 8))
+            self.assertCountEqual([name for group in groups for name in group], selected)
+            self.assertTrue(all(group == sorted(group) for group in groups))
+            cold, other = sorted(groups, key=lambda group: rollback not in group)
+            self.assertIn(build, cold)
+            self.assertIn(rollback, cold)
+            self.assertLess(len(cold), len(other))
+            # Use the observed costs of the two expensive tests and the
+            # approximate averages for the remaining two classes.
+            def budget(group):
+                return sum(404 if n == rollback else 262 if n == build else
+                           5 if n.startswith('TestServed') else 2 for n in group)
+            self.assertLess(abs(budget(cold) - budget(other)), 30)
+            self.assertLess(max(map(budget, groups)), 1320)
+
     def test_long_served_case_gets_its_own_full_wall_without_losing_any_test(self):
         long_case = 'TestServedLargeSealedManifestExecutesEveryDependentA267'
         ordinary = [f'TestCase{index}' for index in range(9)]
