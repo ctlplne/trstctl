@@ -37,7 +37,15 @@ fake_install() {
 #!/usr/bin/env bash
 case "\$1" in
   version) echo "OpenSSL $reported 1 Jul 2026 (Library: OpenSSL $reported 1 Jul 2026)" ;;
-  list) echo "  { 2.16.840.1.101.3.4.3.18, id-ml-dsa-65, ML-DSA-65, MLDSA65 } @ default" ;;
+  list)
+    if [[ "\${LIST_CASE:-}" == missing ]]; then echo "RSA"; exit 0; fi
+    echo "  { 2.16.840.1.101.3.4.3.18, id-ml-dsa-65, ML-DSA-65, MLDSA65 } @ default"
+    # A successful match can arrive long before OpenSSL finishes writing.
+    case "\${LIST_CASE:-}" in
+      long) printf '%1048576s\n' end ;;
+      failed) exit 9 ;;
+    esac
+    ;;
 esac
 FAKE
   chmod +x "$dir/bin/openssl"
@@ -50,6 +58,16 @@ fake_install "$tmp/good" 3.5.7 "$pinned_marker"
 cached "$tmp/good" TRSTCTL_OPENSSL_ACCEPT_CACHED=1 > "$tmp/good.out" 2>&1
 grep -Fq 'using the cached build of checksum-pinned OpenSSL 3.5.7' "$tmp/good.out"
 grep -Fq 'OpenSSL 3.5.7 ' "$tmp/good.out"
+
+for result in missing failed; do
+  if cached "$tmp/good" TRSTCTL_OPENSSL_ACCEPT_CACHED=1 LIST_CASE="$result" > "$tmp/$result.out" 2>&1; then
+    echo "accepted an incomplete OpenSSL capability check ($result)" >&2
+    exit 1
+  fi
+  grep -Fq 'without ML-DSA-65' "$tmp/$result.out"
+done
+cached "$tmp/good" TRSTCTL_OPENSSL_ACCEPT_CACHED=1 LIST_CASE=long > "$tmp/long.out" 2>&1
+grep -Fq 'using the cached build of checksum-pinned OpenSSL 3.5.7' "$tmp/long.out"
 
 if cached "$tmp/good" > "$tmp/noflag.out" 2>&1; then
   echo "expected an existing install directory without TRSTCTL_OPENSSL_ACCEPT_CACHED=1 to fail" >&2

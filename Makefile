@@ -218,7 +218,7 @@ fips-build: ## Build all binaries with the Go FIPS 140-3 Cryptographic Module en
 	@# boundary in --check-config; assert it says module_active:true, and that the
 	@# --fips power-on self-test (POST) boots cleanly rather than failing closed.
 	@echo ">> verify the FIPS module is active in the built binary"
-	@$(BIN_DIR)/trstctl-fips --check-config 2>/dev/null | grep -qx 'crypto.fips.module_active: true' \
+	@set -o pipefail; $(BIN_DIR)/trstctl-fips --check-config 2>/dev/null | grep -Fx 'crypto.fips.module_active: true' >/dev/null \
 		|| { echo "FAIL: fips-build produced a binary whose FIPS module is NOT active" >&2; exit 1; }
 	@echo ">> FIPS build verified: crypto.fips.module_active: true"
 	@echo ">> verify post-quantum operations are refused while the FIPS module is active"

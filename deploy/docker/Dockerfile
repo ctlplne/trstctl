@@ -109,11 +109,13 @@ RUN go build -trimpath -buildvcs=false -ldflags "${LDFLAGS}" -o /out/trstctl-age
 RUN go build -trimpath -buildvcs=false -ldflags "${LDFLAGS}" -o /out/trstctl-operator ./cmd/trstctl-operator
 RUN if [ "${GOFIPS140}" != "off" ]; then \
       if [ "${TARGETOS}/${TARGETARCH}" = "$(go env GOHOSTOS)/$(go env GOHOSTARCH)" ]; then \
-        /out/trstctl --check-config 2>/dev/null | grep -qx 'crypto.fips.module_active: true' \
+        config="$(/out/trstctl --check-config 2>/dev/null)" && \
+          printf '%s\n' "$config" | grep -Fx 'crypto.fips.module_active: true' >/dev/null \
           || { echo 'FIPS image control plane did not activate the Go module' >&2; exit 1; }; \
       fi; \
       for binary in trstctl trstctl-signer trstctl-agent trstctl-operator; do \
-        go version -m "/out/${binary}" | grep -Fq "GOFIPS140=${GOFIPS140}" \
+        modules="$(go version -m "/out/${binary}")" && \
+          printf '%s\n' "$modules" | grep -F "GOFIPS140=${GOFIPS140}" >/dev/null \
           || { echo "FIPS image ${binary} lacks the selected Go module" >&2; exit 1; }; \
       done; \
     fi

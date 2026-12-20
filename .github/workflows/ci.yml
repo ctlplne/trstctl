@@ -3758,9 +3758,10 @@ jobs:
 
       - name: FIPS-capable release image (control plane and signer)
         run: |
+          set -euo pipefail
           make fips-image VERSION=ci
           docker run --rm --entrypoint /usr/local/bin/trstctl trstctl:ci-fips --check-config \
-            | grep -qx 'crypto.fips.module_active: true'
+            | grep -Fx 'crypto.fips.module_active: true' >/dev/null
 
       # The final distroless stage copies only the five stripped binaries and
       # empty owned mount points. Build tools, npm, Go caches, and source files
@@ -4258,7 +4259,7 @@ jobs:
         run: |
           set -euo pipefail
           openssl version
-          if ! openssl list -signature-algorithms | grep -q "ML-DSA-65"; then
+          if ! openssl list -signature-algorithms | grep -F "ML-DSA-65" >/dev/null; then
             echo "::error::runner OpenSSL lacks ML-DSA-65; the PQC census proofs need OpenSSL >= 3.5. Pin a capable runner image or build OpenSSL 3.5 in this job."
             exit 1
           fi

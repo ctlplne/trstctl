@@ -35,7 +35,8 @@ source_marker="version=${pinned_version} sha256=${pinned_sha256}"
 marker_file="$install_dir/.trstctl-openssl-source"
 
 publish() {
-  if ! "$install_dir/bin/openssl" list -signature-algorithms | grep -q 'ML-DSA-65'; then
+  # Drain the full listing so a matching first line cannot interrupt OpenSSL.
+  if ! "$install_dir/bin/openssl" list -signature-algorithms | grep -F 'ML-DSA-65' >/dev/null; then
     echo "::error::checksum-pinned OpenSSL ${version} was built without ML-DSA-65" >&2
     exit 1
   fi
@@ -51,7 +52,7 @@ publish() {
 if [[ -e "$install_dir" ]]; then
   if [[ "${TRSTCTL_OPENSSL_ACCEPT_CACHED:-0}" == "1" && -f "$marker_file" && -x "$install_dir/bin/openssl" ]] &&
     [[ "$(cat "$marker_file")" == "$source_marker" ]] &&
-    "$install_dir/bin/openssl" version | grep -Fq "OpenSSL ${pinned_version} "; then
+    "$install_dir/bin/openssl" version | grep -F "OpenSSL ${pinned_version} " >/dev/null; then
     echo "using the cached build of checksum-pinned OpenSSL ${pinned_version} in $install_dir"
     publish
     exit 0
