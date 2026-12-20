@@ -47111,9 +47111,9 @@ export const messages = {
     description: "Application view of one certificate in identity detail.",
   },
   "identities.application.noProfile": { defaultMessage: "No profile is bound.", description: "Application view of one certificate in identity detail." },
-  "identities.application.issuer": { defaultMessage: "Issuing CA", description: "Application view of one certificate in identity detail." },
+  "identities.application.issuer": { defaultMessage: "CA for future issuance", description: "Explicit authority selected on this identity." },
   "identities.application.certificateIssuer": {
-    defaultMessage: "Issuer named in the certificate",
+    defaultMessage: "Issuer named in the active certificate",
     description: "Application view of one certificate in identity detail.",
   },
   "identities.application.certificate": { defaultMessage: "Active certificate", description: "Application view of one certificate in identity detail." },
@@ -47400,8 +47400,44 @@ export const messages = {
     description: "Application view of one certificate in identity detail.",
   },
   "identities.application.reuseHelp": {
-    defaultMessage: "Opens the destination form with this owner, profile and CA already chosen.",
+    defaultMessage: "Starts a separate enrollment. Check the CA, application owner and profile. Only choices still available can carry over.",
     description: "Application view of one certificate in identity detail.",
+  },
+  "identities.application.reuseWithoutCA": {
+    defaultMessage: "Starts a separate enrollment. An available application owner and profile can carry over. Choose the CA on the form.",
+    description: "An unbound certificate authority must be chosen for a new endpoint.",
+  },
+  "identities.issuer.unselected": {
+    defaultMessage: "No CA is saved on this identity.",
+    description: "The application can supply a platform default without a saved authority.",
+  },
+  "identities.issuer.findLeaf": {
+    defaultMessage: "See Application view below for the issuer named in the active certificate.",
+    description: "Points to the current certificate independently of the next authority.",
+  },
+  "identities.issuer.protocol": {
+    defaultMessage: "Protocol catalog entry",
+    description: "An older issuer link is independent of the authority for renewal.",
+  },
+  "identities.issuer.restricted": {
+    defaultMessage: "Viewing the selected CA requires issuers:read.",
+    description: "The signed-in reader cannot view the next authority.",
+  },
+  "identities.issuer.leafRestricted": {
+    defaultMessage: "Viewing the certificate issuer requires certs:read.",
+    description: "The signed-in reader cannot view the recorded issuer.",
+  },
+  "identities.issuer.leafUnknown": {
+    defaultMessage: "No issuer is available from an active certificate.",
+    description: "The active certificate or its recorded issuer is missing.",
+  },
+  "identities.issuer.planned": {
+    defaultMessage: "The plan uses {subject}. Confirm this CA before issuing.",
+    description: "The authority comes from a matching plan step when there is no saved choice.",
+  },
+  "identities.issuer.review": {
+    defaultMessage: "Confirm the CA in the next issuance preview.",
+    description: "The planned issuer does not identify a saved selection.",
   },
   "identities.issuer.selectedCA": { defaultMessage: "Selected issuance CA", description: "CA selected for the identity's endpoint lifecycle automation." },
   "identities.issuer.selection": {

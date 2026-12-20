@@ -229,6 +229,7 @@ describe("lifecycle actions from the UI", () => {
   it.each([
     { issuing_authority_source: "external", issuing_authority_name: "Incomplete" },
     { issuing_authority_source: "unknown", issuing_authority_id: "not-a-default" },
+    { issuing_authority_id: 42 },
   ])("does not infer a CA from an incomplete selection %j", async (attributes) => {
     const identity = { id: "endpoint-ca", name: "endpoint.example", kind: "x509_certificate", owner_id: "own-1", status: "deployed", attributes };
     apiMock.identities.mockResolvedValue([identity]);
@@ -237,6 +238,19 @@ describe("lifecycle actions from the UI", () => {
     const drawer = await screen.findByRole("dialog", { name: "Identity detail" });
     expect(await within(drawer).findByText("CA selection is incomplete or unsupported")).toBeInTheDocument();
     expect(within(drawer).queryByText("No issuer bound")).not.toBeInTheDocument();
+  });
+
+  it("explains where to find the active issuer when a wizard identity has no saved CA", async () => {
+    const identity = { id: "wizard-ca", name: "wizard.example", kind: "x509_certificate", owner_id: "own-1", status: "issued", issuer_id: null };
+    apiMock.identities.mockResolvedValue([identity]);
+    apiMock.getIdentity.mockResolvedValue(identity);
+    renderIdentities("/identities?identity=wizard-ca");
+    const drawer = within(await screen.findByRole("dialog", { name: "Identity detail" }));
+    expect(await drawer.findByText("No CA is saved on this identity.")).toBeVisible();
+    expect(drawer.getByText("CA for future issuance")).toBeVisible();
+    expect(drawer.getByText(/See Application view below for the issuer/)).toBeVisible();
+    expect(drawer.queryByText("No issuer bound")).toBeNull();
+    expect(drawer.queryByText("Selected issuance CA")).toBeNull();
   });
 
   it("distinguishes revoking the identity from confirming a missing issuer result", async () => {

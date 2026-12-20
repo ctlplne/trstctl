@@ -232,6 +232,19 @@ function useMore<T extends { id: string }>(
   return { items, cursor, more, busy, failed, denied, emptyStretch: extra?.emptyStretch ?? false };
 }
 
+// The API can supply a platform fallback in issuer even when the operator
+// never saved a CA. Only a matching, explicit pair can seed a new enrollment.
+function applicationCA({ defaults, issuer, identity }: IdentityApplicationView) {
+  const { issuer_source: source, issuer_id: id } = defaults;
+  const attrs = identity.attributes;
+  if (attrs?.issuing_authority_source || attrs?.issuing_authority_id || attrs?.issuing_authority_name) {
+    if (!source || !id || attrs.issuing_authority_source !== source || attrs.issuing_authority_id !== id) return "incomplete";
+  }
+  if (!source && !id) return "unselected";
+  if (source !== "platform" && source !== "private" && source !== "external") return "incomplete";
+  return id?.trim() && id === id.trim() && source === issuer.source && id === issuer.id ? "selected" : "incomplete";
+}
+
 function ApplicationDetails({ view, formatDateTime }: { view: IdentityApplicationView; formatDateTime: (value?: string) => string }) {
   const { t } = useTranslation();
   const { owner, profile, issuer, certificate, destination, served, renewal } = view;
@@ -239,13 +252,18 @@ function ApplicationDetails({ view, formatDateTime }: { view: IdentityApplicatio
   const canReadProfiles = useCan("profiles:read");
   const canReadOwners = useCan("owners:read");
   const canReadConnectors = useCan("connectors:read");
+  const canReadIssuers = useCan("issuers:read");
+  const canReadCertificates = useCan("certs:read");
+  const ca = applicationCA(view);
+  const leafIssuer = certificate?.status === "active" && certificate.id?.trim() && issuer.certificate_issuer?.trim();
   const reuse =
-    canReadConnectors && (canReadProfiles || !view.defaults.profile_name) && (canReadOwners || !view.defaults.owner_id)
+    canReadConnectors && canReadIssuers && ca !== "incomplete" && (canReadProfiles || !view.defaults.profile_name) && (canReadOwners || !view.defaults.owner_id)
       ? endpointBindingDefaultsHref(view.defaults)
       : null;
-  // Profile and target names are also repeated in the preview steps.
+  // The plan repeats the profile, authority and target names.
   const steps = view.review_plan.filter(({ action }) => {
     if (action === "approve") return canReadProfiles;
+    if (action === "issue") return canReadIssuers;
     if (action === "deploy" || action === "verify") return canReadConnectors;
     return true;
   });
@@ -284,11 +302,19 @@ function ApplicationDetails({ view, formatDateTime }: { view: IdentityApplicatio
           </Can>
         </Fact>
         <Fact label={t("identities.application.issuer")}>
-          {t("identities.issuer.selection", { source: t(sourceCopy[issuer.source]), name: issuer.name || issuer.id || "-" })}
-          {issuer.certificate_issuer && (
-            <span className="block text-xs text-muted-foreground">
-              {t("identities.application.certificateIssuer")}: <code className="break-all">{issuer.certificate_issuer}</code>
-            </span>
+          <Can permission="issuers:read" fallback={t("identities.issuer.restricted")}>
+            {ca === "selected"
+              ? t("identities.issuer.selection", { source: t(sourceCopy[issuer.source]), name: issuer.name?.trim() || issuer.id || "-" })
+              : t(ca === "unselected" ? "identities.issuer.unselected" : "identities.issuer.incomplete")}
+          </Can>
+        </Fact>
+        <Fact label={t("identities.application.certificateIssuer")}>
+          {!canReadCertificates ? (
+            t("identities.issuer.leafRestricted")
+          ) : leafIssuer ? (
+            <code className="break-all">{leafIssuer}</code>
+          ) : (
+            t("identities.issuer.leafUnknown")
           )}
         </Fact>
         <Fact label={t("identities.application.certificate")}>
@@ -369,7 +395,7 @@ function ApplicationDetails({ view, formatDateTime }: { view: IdentityApplicatio
           <ol className="mt-1 grid list-decimal gap-1 ps-5">
             {steps.map((step) => (
               <li key={step.action}>
-                {planStep(step, t)}
+                {planStep(step, t, issuer, ca)}
                 <PlanStepPreview preview={step.preview} t={t} pendingIdentity={unresolved ? view.identity.name : undefined} />
               </li>
             ))}
@@ -425,19 +451,27 @@ function ApplicationDetails({ view, formatDateTime }: { view: IdentityApplicatio
           <Link className="text-primary underline" to={reuse}>
             {t("identities.application.reuse")}
           </Link>
-          <span className="block text-xs text-muted-foreground">{t("identities.application.reuseHelp")}</span>
+          <span className="block text-xs text-muted-foreground">
+            {t(ca === "selected" ? "identities.application.reuseHelp" : "identities.application.reuseWithoutCA")}
+          </span>
         </p>
       )}
     </div>
   );
 }
 
-function planStep(step: IdentityApplicationView["review_plan"][number], t: ReturnType<typeof useTranslation>["t"]): string {
+function planStep(
+  step: IdentityApplicationView["review_plan"][number],
+  t: ReturnType<typeof useTranslation>["t"],
+  issuer: IdentityApplicationView["issuer"],
+  ca: ReturnType<typeof applicationCA>,
+): string {
   switch (step.action) {
     case "approve":
       return t("identities.application.plan.approve", { subject: step.subject });
     case "issue":
-      return t("identities.application.plan.issue", { subject: step.subject });
+      if (ca === "incomplete" || !issuer.id?.trim() || step.subject !== `${issuer.source}:${issuer.id}`) return t("identities.issuer.review");
+      return t(ca === "selected" ? "identities.application.plan.issue" : "identities.issuer.planned", { subject: step.subject });
     case "deploy":
       return t("identities.application.plan.deploy", { subject: step.subject });
     default:

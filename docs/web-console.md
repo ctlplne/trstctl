@@ -125,6 +125,14 @@ deployed before renewal. A deployed identity, or a failed renewal that can be
 retried, can offer **Renew**. A certificate's details also expose **Review revocation**
 without requiring the operator to find a protocol acronym in navigation.
 
+In **Application view**, compare **Issuer named in the active certificate** with
+**CA for future issuance**. The first comes from the certificate. The second
+shows the authority saved on this identity. A plan can propose the platform
+CA even when no authority has been saved. Check the CA in the issue preview.
+**Use these defaults for another certificate** starts a separate enrollment.
+It can carry over an available owner and profile. If there is no saved CA,
+choose one on the new form. The original identity stays unchanged.
+
 If you supplied a certificate signing request (CSR), the private key remains
 where you created it. Open **Certificates**, select the certificate and download
 the public chain. Install it alongside that key and verify the fingerprint on

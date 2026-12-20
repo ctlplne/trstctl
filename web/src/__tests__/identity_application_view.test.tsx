@@ -676,6 +676,107 @@ describe("certificate application view (A244)", () => {
     }
   });
 
+  it("keeps the wizard leaf issuer separate from an implicit platform plan and reuses only the saved owner", async () => {
+    const view = fixture();
+    view.issuer = { source: "platform", id: "trstctl-issuing-ca", certificate_issuer: "CN=trstctl Issuing CA" };
+    view.defaults = { owner_id: "owner-1" };
+    view.review_plan = [{ action: "issue", subject: "platform:trstctl-issuing-ca", preview: stepPreview({ state: "previewed" }) }];
+    read.mockResolvedValue(view);
+    show();
+    const section = within(await screen.findByRole("region", { name: "Application view" }));
+    expect(await section.findByText("CN=trstctl Issuing CA")).toBeVisible();
+    expect(section.getByText("Issuer named in the active certificate").nextElementSibling).toHaveTextContent("CN=trstctl Issuing CA");
+    expect(section.getByText("CA for future issuance").nextElementSibling).toHaveTextContent("No CA is saved on this identity.");
+    expect(section.getByText("The plan uses platform:trstctl-issuing-ca. Confirm this CA before issuing.")).toBeVisible();
+    expect(section.queryByText(/Issue from platform/)).toBeNull();
+    expect(section.getByRole("link", { name: "Use these defaults for another certificate" })).toHaveAttribute("href", "/connectors?bind_owner=owner-1");
+    expect(section.getByText(/Choose the CA on the form/)).toBeVisible();
+  });
+
+  it("reuses an explicitly selected platform CA without inventing the missing certificate issuer", async () => {
+    const view = fixture();
+    view.issuer = { source: "platform", id: "trstctl-issuing-ca", name: "Built-in", certificate_issuer: " " };
+    view.defaults = { issuer_source: "platform", issuer_id: "trstctl-issuing-ca" };
+    view.review_plan = [{ action: "issue", subject: "platform:trstctl-issuing-ca", preview: stepPreview({ state: "previewed" }) }];
+    read.mockResolvedValue(view);
+    show();
+    expect(await screen.findByText("trstctl platform CA: Built-in")).toBeVisible();
+    expect(screen.getByText("Issue from platform:trstctl-issuing-ca")).toBeVisible();
+    expect(screen.getByText("No issuer is available from an active certificate.")).toBeVisible();
+    const link = screen.getByRole("link", { name: "Use these defaults for another certificate" });
+    expect(link).toHaveAttribute("href", "/connectors?bind_issuer=platform%3Atrstctl-issuing-ca");
+    expect(screen.getByText(/Only choices still available can carry over/)).toBeVisible();
+  });
+
+  it.each(["missing", "superseded"])("never associates a leftover issuer with a %s leaf or offers an empty defaults link", async (status) => {
+    const view = fixture();
+    if (status === "missing") delete view.certificate;
+    else if (view.certificate) view.certificate.status = status;
+    view.defaults = {};
+    read.mockResolvedValue(view);
+    show();
+    expect(await screen.findByText("No issuer is available from an active certificate.")).toBeVisible();
+    expect(screen.queryByText("CN=DigiCert Test Issuing CA")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Use these defaults for another certificate" })).toBeNull();
+  });
+
+  it.each([
+    { issuer_source: "external" },
+    { issuer_id: "corp-digicert" },
+    { issuer_source: "external", issuer_id: "another-ca" },
+    { issuer_source: "private", issuer_id: "corp-digicert" },
+    { issuer_source: "unknown", issuer_id: "corp-digicert" },
+  ])("withholds incomplete or conflicting authority defaults %j while retaining the recorded issuer", async (defaults) => {
+    const view = fixture();
+    view.defaults = { owner_id: "owner-1", ...defaults };
+    read.mockResolvedValue(view);
+    show();
+    expect(await screen.findByText("CA selection is incomplete or unsupported")).toBeVisible();
+    expect(screen.getByText("CN=DigiCert Test Issuing CA")).toBeVisible();
+    expect(screen.queryByText(/Issue from external/)).toBeNull();
+    expect(screen.getByText("Confirm the CA in the next issuance preview.")).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Use these defaults for another certificate" })).toBeNull();
+  });
+
+  it("refuses stale defaults after the identity changed CAs", async () => {
+    const view = fixture();
+    view.identity.attributes = { issuing_authority_source: "private", issuing_authority_id: "replacement" };
+    read.mockResolvedValue(view);
+    show();
+    expect(await screen.findByText("CA selection is incomplete or unsupported")).toBeVisible();
+    expect(screen.queryByText(/Corporate DigiCert|corp-digicert/)).toBeNull();
+    expect(screen.getByText("CN=DigiCert Test Issuing CA")).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Use these defaults for another certificate" })).toBeNull();
+  });
+
+  it.each(["certs:read", "issuers:read"])("separates access to the leaf issuer and future CA for %s", async (grant) => {
+    const permissions = ["identities:read", "owners:read", "profiles:read", "connectors:read", grant];
+    auth.user.permissions = permissions;
+    read.mockResolvedValue(fixture());
+    render(
+      <MemoryRouter>
+        <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
+          <AppQueryProvider>
+            <RbacProvider permissions={permissions}>
+              <IdentityApplicationPanel identityId="app-1" />
+            </RbacProvider>
+          </AppQueryProvider>
+        </IntlProvider>
+      </MemoryRouter>,
+    );
+    await screen.findByText("Seen in use");
+    if (grant === "certs:read") {
+      expect(screen.getByText("CN=DigiCert Test Issuing CA")).toBeVisible();
+      expect(screen.getByText("Viewing the selected CA requires issuers:read.")).toBeVisible();
+      expect(screen.queryByText(/Corporate DigiCert|corp-digicert/)).toBeNull();
+      expect(document.querySelector('a[href*="bind_issuer"]')).toBeNull();
+    } else {
+      expect(screen.getByText("External CA: Corporate DigiCert")).toBeVisible();
+      expect(screen.getByText("Viewing the certificate issuer requires certs:read.")).toBeVisible();
+      expect(screen.queryByText("CN=DigiCert Test Issuing CA")).toBeNull();
+    }
+  });
+
   it("shows the exact CA, destination, what was seen and from where, the next action and the actions", async () => {
     read.mockResolvedValue(fixture());
     show();
