@@ -21,17 +21,21 @@ import (
 	"trstctl.com/trstctl/internal/store"
 )
 
+func applicationCatalogPermissions(write bool) []authz.Permission {
+	required := []authz.Permission{authz.IdentitiesRead, authz.OwnersRead, authz.CertsRead, authz.ConnectorsRead, authz.RiskRead}
+	if write {
+		required = append(required, authz.IdentitiesWrite, authz.OwnersWrite)
+	}
+	return required
+}
+
 func (a *API) allowCatalogAccess(r *http.Request, tenantID string, write bool) bool {
 	principal, err := a.principal(r)
 	if err != nil {
 		return false
 	}
 	scope := authz.Scope{TenantID: tenantID}
-	required := []authz.Permission{authz.IdentitiesRead, authz.OwnersRead, authz.CertsRead, authz.ConnectorsRead, authz.RiskRead}
-	if write {
-		required = append(required, authz.IdentitiesWrite, authz.OwnersWrite)
-	}
-	for _, perm := range required {
+	for _, perm := range applicationCatalogPermissions(write) {
 		if !principal.Can(perm, scope) || a.checkABAC(r.Context(), r, principal, perm, scope) != nil {
 			return false
 		}

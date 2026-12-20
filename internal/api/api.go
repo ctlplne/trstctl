@@ -10,6 +10,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1111,6 +1112,12 @@ func requiredTenantPermissions(permissions ...authz.Permission) []conditionalPer
 		result = append(result, conditionalPermission{Permission: perm, When: "always", tenantRequired: true})
 	}
 	return result
+}
+
+// additionalTenantPermissions derives the catalog contract from the same
+// tenant-wide checks the handler uses. The primary grant is already listed.
+func additionalTenantPermissions(primary authz.Permission, required []authz.Permission) []conditionalPermission {
+	return slices.DeleteFunc(requiredTenantPermissions(required...), func(p conditionalPermission) bool { return p.Permission == primary })
 }
 
 type param struct {

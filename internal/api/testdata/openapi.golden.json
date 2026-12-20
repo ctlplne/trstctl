@@ -86753,6 +86753,24 @@
           }
         ],
         "summary": "Read the certificate identities and listener evidence assigned to one application by its owners",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "identities:read",
+            "when": "always"
+          },
+          {
+            "permission": "owners:read",
+            "when": "always"
+          },
+          {
+            "permission": "certs:read",
+            "when": "always"
+          },
+          {
+            "permission": "connectors:read",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "risk:read"
       }
     },
@@ -86810,6 +86828,24 @@
           }
         ],
         "summary": "Compare an independent application catalog with a current inventory snapshot without changing membership",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "identities:read",
+            "when": "always"
+          },
+          {
+            "permission": "owners:read",
+            "when": "always"
+          },
+          {
+            "permission": "certs:read",
+            "when": "always"
+          },
+          {
+            "permission": "connectors:read",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "risk:read",
         "x-trstctl-read-only": true
       }
@@ -86886,6 +86922,24 @@
           }
         ],
         "summary": "Export a signed CycloneDX application snapshot with the selected review, membership changes, gaps and latest stored readings",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "identities:read",
+            "when": "always"
+          },
+          {
+            "permission": "owners:read",
+            "when": "always"
+          },
+          {
+            "permission": "certs:read",
+            "when": "always"
+          },
+          {
+            "permission": "connectors:read",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "risk:read"
       }
     },
@@ -86893,6 +86947,15 @@
       "post": {
         "operationId": "reviewApplicationCatalog",
         "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "description": "Original file digest returned by the comparison",
             "in": "query",
@@ -86962,6 +87025,32 @@
           }
         ],
         "summary": "Keep a reviewed service list as the expected inventory for an application",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "identities:read",
+            "when": "always"
+          },
+          {
+            "permission": "owners:read",
+            "when": "always"
+          },
+          {
+            "permission": "certs:read",
+            "when": "always"
+          },
+          {
+            "permission": "connectors:read",
+            "when": "always"
+          },
+          {
+            "permission": "risk:read",
+            "when": "always"
+          },
+          {
+            "permission": "identities:write",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "owners:write"
       }
     },
@@ -87020,6 +87109,24 @@
           }
         ],
         "summary": "Inspect the ticket delivery and download the exact inventory revision generated from readback",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "identities:read",
+            "when": "always"
+          },
+          {
+            "permission": "owners:read",
+            "when": "always"
+          },
+          {
+            "permission": "certs:read",
+            "when": "always"
+          },
+          {
+            "permission": "connectors:read",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "risk:read"
       },
       "post": {
@@ -87086,6 +87193,36 @@
           }
         ],
         "summary": "Synchronize one reviewed application ticket through an operator-approved binding",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "identities:read",
+            "when": "always"
+          },
+          {
+            "permission": "owners:read",
+            "when": "always"
+          },
+          {
+            "permission": "certs:read",
+            "when": "always"
+          },
+          {
+            "permission": "connectors:read",
+            "when": "always"
+          },
+          {
+            "permission": "risk:read",
+            "when": "always"
+          },
+          {
+            "permission": "identities:write",
+            "when": "always"
+          },
+          {
+            "permission": "owners:write",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "incidents:write"
       }
     },
@@ -109153,6 +109290,12 @@
           }
         ],
         "summary": "Read interim expiry responsibility for unassigned certificates with ownership and notification read access",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "notifications:read",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "owners:read"
       },
       "put": {
@@ -109236,6 +109379,20 @@
           }
         ],
         "summary": "Set or clear interim expiry responsibility with ownership and notification read and write access",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "owners:read",
+            "when": "always"
+          },
+          {
+            "permission": "notifications:read",
+            "when": "always"
+          },
+          {
+            "permission": "notifications:write",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "owners:write"
       }
     },

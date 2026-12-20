@@ -74,6 +74,10 @@ type mcpInventoryView struct {
 }
 
 var mcpInventoryViews = map[string]mcpInventoryView{
+	"rest_list_cbom_assets": {
+		keys: []string{"limit", "cursor"}, validateSelectors: mcpCBOMSelectors, scoped: mcpCBOMResult,
+		usage: "Scan observations and certificate inventory use separate evidence. Follow next_cursor with query.cursor. query.limit (1–100) controls the certificate page. Only the first page includes scans.",
+	},
 	"rest_list_issuers": {
 		page: true, keys: []string{"limit", "cursor"}, defaultLimit: "20", project: mcpIssuerFinding,
 		usage: "Page through the issuer directory with query.limit and query.cursor. Public keys and chains are withheld.",

@@ -27,6 +27,10 @@ func (a *API) requireRiskInventoryReads(w http.ResponseWriter, r *http.Request, 
 			a.writeProblem(w, problem.New(http.StatusForbidden, "this risk report reads "+string(perm)+" data; the role also needs "+string(perm)))
 			return false
 		}
+		if err := a.checkABAC(r.Context(), r, principal, perm, authz.Scope{TenantID: principal.TenantID}); err != nil {
+			a.writeError(w, err)
+			return false
+		}
 	}
 	return true
 }

@@ -272,7 +272,9 @@ type CBOMCertificateKeyPage struct {
 
 func (a *API) canReadCBOMCertificates(r *http.Request, tenantID string) bool {
 	principal, err := a.principal(r)
-	return err == nil && a.store != nil && principal.Can(authz.CertsRead, authz.Scope{TenantID: tenantID})
+	scope := authz.Scope{TenantID: tenantID}
+	return err == nil && a.store != nil && principal.Can(authz.CertsRead, scope) &&
+		a.checkABAC(r.Context(), r, principal, authz.CertsRead, scope) == nil
 }
 
 // CBOMScanResponse is returned after a served scan completes.

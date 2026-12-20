@@ -18,6 +18,14 @@ type expiryCoverageRequest struct {
 	PreviousRevision string `json:"previous_revision"`
 }
 
+func expiryCoveragePermissions(edit bool) []authz.Permission {
+	perms := []authz.Permission{authz.OwnersRead, authz.NotificationsRead}
+	if edit {
+		perms = append(perms, authz.OwnersWrite, authz.NotificationsWrite)
+	}
+	return perms
+}
+
 func (a *API) expiryCoverageAccess(r *http.Request, edit bool) (string, error) {
 	p, err := a.principal(r)
 	if err != nil {
@@ -28,11 +36,7 @@ func (a *API) expiryCoverageAccess(r *http.Request, edit bool) (string, error) {
 		return "", errStatus(403, "Sign in to review expiry coverage.")
 	}
 	scope := authz.Scope{TenantID: tenant}
-	perms := []authz.Permission{authz.OwnersRead, authz.NotificationsRead}
-	if edit {
-		perms = append(perms, authz.OwnersWrite, authz.NotificationsWrite)
-	}
-	for _, perm := range perms {
+	for _, perm := range expiryCoveragePermissions(edit) {
 		if !p.Can(perm, scope) || a.checkABAC(r.Context(), r, p, perm, scope) != nil {
 			return "", errStatus(403, "Expiry coverage requires access to both ownership and notification settings.")
 		}

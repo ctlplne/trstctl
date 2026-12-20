@@ -34,7 +34,7 @@ func mcpEvidenceTools() map[string]string {
 		"distrust_exposure": "the certificates and host trust stores a distrust-list entry affects; subject is the entry's name or SPKI SHA-256",
 		"assurance_record":  "a certificate's signed lifecycle assurance record as findings, one per stage, with what was independently observed; subject is the certificate ID",
 		"revocation_status": "a certificate's recorded revocation state and the relay's CRL and OCSP observations of it; subject is the certificate ID",
-		"crypto_inventory":  "crypto inventory (CBOM) assets with strength, quantum exposure and migration target; subject narrows by algorithm, location or library",
+		"crypto_inventory":  "CBOM scan observations and retained certificate key metadata. Filter by subject, algorithm, location or library. Follow next_cursor with query.cursor and keep the same subject. query.limit (1–100) controls the certificate page. Only the first page includes scans.",
 	}
 }
 
@@ -51,10 +51,11 @@ const (
 
 // mcpEvidence is what one evidence tool assembled.
 type mcpEvidence struct {
-	text      string
-	citations []string
-	findings  []mcpserver.Finding
-	truncated bool
+	text       string
+	citations  []string
+	findings   []mcpserver.Finding
+	truncated  bool
+	nextCursor string
 	// partial names the reads the caller's token was refused; the answer covers
 	// only what it may read.
 	partial []string
@@ -97,7 +98,7 @@ func (a *API) mcpCallEvidence(w http.ResponseWriter, r *http.Request, principal 
 	case "revocation_status":
 		ev, err = a.mcpRevocationStatus(r, subject)
 	case "crypto_inventory":
-		ev, err = a.mcpCryptoInventory(r, subject)
+		ev, err = a.mcpCryptoInventory(r, req)
 	default:
 		a.writeError(w, errStatus(http.StatusNotFound, "unknown MCP tool"))
 		return
@@ -113,6 +114,17 @@ func (a *API) mcpCallEvidence(w http.ResponseWriter, r *http.Request, principal 
 		a.writeError(w, err)
 		return
 	}
+	if err := auditsink.Emit(r.Context(), a.ai.be.Audit, nil, "mcp.tool.call", principal.TenantID,
+		mcpAuditPayload(map[string]any{"caller": principal.Subject, "tool": tool, "scope": principal.TenantID, "citations": len(ev.citations), "outcome": "ok"})); err != nil {
+		a.writeError(w, mcpserver.ErrAuditUnavailable)
+		return
+	}
+	a.writeJSON(w, http.StatusOK, ev.result(tool))
+}
+
+// Native evidence tools and their REST counterparts use the same limits
+// and partial-read indicators after the caller's audit write succeeds.
+func (ev mcpEvidence) result(tool string) mcpCallResponse {
 	if len(ev.findings) > mcpEvidenceFindingLimit {
 		ev.findings, ev.truncated = ev.findings[:mcpEvidenceFindingLimit], true
 		ev.notes = append(ev.notes, fmt.Sprintf("Only the first %d findings are listed; narrow the subject for the rest.", mcpEvidenceFindingLimit))
@@ -123,15 +135,11 @@ func (a *API) mcpCallEvidence(w http.ResponseWriter, r *http.Request, principal 
 	if len(ev.partial) > 0 {
 		ev.text += "\nThis token could not read " + strings.Join(ev.partial, ", ") + "; the answer covers only what it may read."
 	}
-	if err := auditsink.Emit(r.Context(), a.ai.be.Audit, nil, "mcp.tool.call", principal.TenantID,
-		mcpAuditPayload(map[string]any{"caller": principal.Subject, "tool": tool, "scope": principal.TenantID, "citations": len(ev.citations), "outcome": "ok"})); err != nil {
-		a.writeError(w, mcpserver.ErrAuditUnavailable)
-		return
-	}
 	res := mcpResult(tool, ev.text, ev.citations, ev.findings)
 	sufficient := !ev.truncated && len(ev.partial) == 0
 	res.Sufficient, res.Truncated = &sufficient, ev.truncated
-	a.writeJSON(w, http.StatusOK, res)
+	res.NextCursor = ev.nextCursor
+	return res
 }
 
 // mcpResult is a tool result under the published result schema: every tool, of
@@ -816,15 +824,11 @@ func (a *API) mcpRevocationStatus(r *http.Request, subject string) (mcpEvidence,
 
 // ---- crypto_inventory ----------------------------------------------------------------
 
-func (a *API) mcpCryptoInventory(r *http.Request, subject string) (mcpEvidence, error) {
-	var inv CBOMInventoryResponse
-	if err := a.mcpRead(r, "/api/v1/cbom/assets", &inv); err != nil {
-		return mcpEvidence{}, err
-	}
+func mcpScanEvidence(scans []CBOMAsset, subject string) mcpEvidence {
 	ev := mcpEvidence{citations: []string{"GET /api/v1/cbom/assets"}}
-	items := make([]CBOMAsset, 0, len(inv.Items))
-	for _, it := range inv.Items {
-		if mcpMentions(subject, it.Algorithm, it.Location, it.Library, it.Kind, it.Protocol, it.Cipher) {
+	items := make([]CBOMAsset, 0, len(scans))
+	for _, it := range scans {
+		if mcpMentions(subject, it.Algorithm, it.Location, it.Library, it.Kind, it.Protocol, it.Cipher, it.CertificateFingerprint) {
 			items = append(items, it)
 		}
 	}
@@ -879,8 +883,8 @@ func (a *API) mcpCryptoInventory(r *http.Request, subject string) (mcpEvidence, 
 				"library", it.Library, "migration_target", it.MigrationTarget, "migration_standard", it.MigrationStandard),
 		})
 	}
-	ev.text = fmt.Sprintf("%s%s: %d quantum-vulnerable, %d weak, %d out of policy.", mcpCount(len(items), "crypto inventory asset"), mcpSubjectSuffix(subject), quantum, weak, outOfPolicy)
-	return ev, nil
+	ev.text = fmt.Sprintf("%s%s: %d quantum-vulnerable, %d weak, %d out of policy.", mcpCount(len(items), "scan observation"), mcpSubjectSuffix(subject), quantum, weak, outOfPolicy)
+	return ev
 }
 
 func mcpNonZero(n int) string {

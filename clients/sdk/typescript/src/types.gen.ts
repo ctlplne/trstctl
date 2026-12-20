@@ -43181,7 +43181,10 @@ export interface operations {
                 /** @description Current review ID, required when replacing a saved inventory */
                 previous_review_id?: string;
             };
-            header?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
             path?: never;
             cookie?: never;
         };

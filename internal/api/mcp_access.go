@@ -24,7 +24,7 @@ func mcpNativePermissions(name string) []authz.Permission {
 	case "weak_key_exposure", "distrust_exposure", "assurance_record", "revocation_status":
 		return []authz.Permission{authz.CertsRead}
 	case "crypto_inventory":
-		return []authz.Permission{authz.RiskRead}
+		return []authz.Permission{authz.RiskRead, authz.DiscoveryRead}
 	case "issue_certificate", "rotate_certificate":
 		return []authz.Permission{authz.CertsIssue, authz.IdentitiesWrite}
 	default:
@@ -67,6 +67,9 @@ func (a *API) mcpVisibleTools(r *http.Request, p authz.Principal, srv *mcpserver
 	for _, name := range names {
 		write := srv.IsWriteTool(name)
 		if write && p.Delegated && p.RunID == "" {
+			continue
+		}
+		if name == "crypto_inventory" && a.cbom == nil {
 			continue
 		}
 		perms := mcpNativePermissions(name)

@@ -536,7 +536,22 @@ over REST:
 | `distrust_exposure` | the certificates and host trust stores a distrust-list entry affects | the entry's name or SPKI SHA-256 |
 | `assurance_record` | a certificate's signed lifecycle assurance record, one finding per stage | the certificate ID |
 | `revocation_status` | a certificate's recorded revocation and the relay's CRL and OCSP observations of it | the certificate ID |
-| `crypto_inventory` | crypto inventory assets with strength, quantum exposure and migration target | optional: an algorithm, location or library |
+| `crypto_inventory` | Scan observations and certificate inventory keys | Optional algorithm, endpoint location, library, certificate subject or fingerprint |
+
+Both `crypto_inventory` and `rest_list_cbom_assets` require `risk:read` and
+`discovery:read`. With `certs:read` you also see certificate records. A retained
+certificate can establish a key algorithm and size. A fingerprint alone cannot.
+A `certificate_key` finding describes a stored record. A `crypto_asset` finding
+describes an observation. Match fingerprints to connect the two and keep each
+observed location separate. Confirm deployment with a live endpoint check.
+
+Set `query.limit` from 1 to 100 for a page of certificate records. The first page
+also includes scan observations. Pass `next_cursor` in `query.cursor` to continue
+through the certificates, even if a subject filter matched nothing on a page.
+Use the same `subject` on each `crypto_inventory` call. The REST tool accepts
+only the pagination fields. A missing certificate grant or a result limit makes
+the answer incomplete. If the scan list exceeds the evidence limit, narrow the
+search with `crypto_inventory`.
 
 These evidence tools acknowledge their call or rate-limit refusal in the audit log
 before answering. If that append fails, the API returns a retryable `503` without
