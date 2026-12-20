@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { useTranslation } from "@/i18n/I18nProvider";
 import type { Owner } from "@/lib/api";
 
@@ -37,7 +38,7 @@ export function ImportOwnerPicker({ contacts, query, ownerID, selected, invalidI
           <label className="font-medium" htmlFor="cert-owner-search">
             {t("certificates.ingest.findOwner")}
           </label>
-          <input
+          <Input
             id="cert-owner-search"
             type="search"
             ref={input}
@@ -48,7 +49,7 @@ export function ImportOwnerPicker({ contacts, query, ownerID, selected, invalidI
               setOffset(0);
               onSearch(e.target.value);
             }}
-            className="min-w-0 rounded-md border border-border bg-background px-3 py-2"
+            className="min-w-0"
           />
           <p id="cert-owner-hint" className="text-muted-foreground">
             {t("certificates.ingest.ownerHint")}
@@ -95,14 +96,14 @@ export function ImportOwnerPicker({ contacts, query, ownerID, selected, invalidI
       )}
       <label className="grid min-w-0 gap-1 text-sm font-medium" htmlFor="cert-owner">
         {t("source.owner.id.1611f5e055")}
-        <input
+        <Input
           id="cert-owner"
           value={ownerID}
           onChange={(event) => onSelect(event.target.value)}
           list="cert-owner-options"
           aria-invalid={invalidID}
           aria-describedby={invalidID ? "cert-owner-invalid" : undefined}
-          className="min-w-0 rounded-md border border-border bg-background px-3 py-2 font-mono text-sm font-normal"
+          className="min-w-0 font-mono text-sm font-normal"
           placeholder={t("source.optional.ec91fdd925")}
         />
       </label>
