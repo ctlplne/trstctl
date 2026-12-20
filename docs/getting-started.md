@@ -38,6 +38,17 @@ later — use the setup issuer** for the evaluation. Continue through enrollment
 protocols to **Issue your first certificate**, then [create the public request
 on your workstation](#make-the-public-request).
 
+If setup says **Secret store is off**, continue with your first certificate.
+The store is optional for this step. To use it later, ask the host administrator
+to enable `secrets.enable_api`, validate the configuration and restart the
+control plane. Check **Secrets** for the inventory and its approval policy.
+The reviewer choice in setup controls who can approve a request.
+
+If the host manages enrollment, the wizard shows the protocol setup guide.
+You can still issue the first certificate here. Use the guide to check each
+protocol before connecting a device. Activate an evaluation profile only on
+an evaluation installation that offers that control.
+
 If the download page lists only source archives, use the source-build path below.
 If startup fails, keep the installation and [check service health and logs](troubleshooting.md).
 

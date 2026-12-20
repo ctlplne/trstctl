@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useRef, useState, type FormEvent } from "react";
+import { Link } from "react-router-dom";
 import { api, type TenantSetupChecklist } from "@/lib/api";
+import { useCapabilities, useCapabilityExecution } from "@/lib/capabilities";
 import { newIdempotencyKey } from "@/lib/apiTransport";
 import { useApiQuery, useQueryClient } from "@/lib/query";
 import { useTranslation } from "@/i18n/I18nProvider";
@@ -34,6 +36,15 @@ export function OrganizationStep({ checklist, readError, canConfigure, preview, 
   const rename = useRef<{ name: string; key: string } | null>(null);
   const approval = useRef<{ enabled: boolean; key: string } | null>(null);
   const policy = governance.data;
+  const { error: catalogError } = useCapabilities();
+  const secretList = useCapabilityExecution("F63", "listSecrets");
+  // Older hosts can omit the approval field too. Only an explicit capability
+  // result can explain a missing policy as a disabled store.
+  const storeOff =
+    policy?.secret_change_approval_required === undefined &&
+    !catalogError &&
+    !secretList.checking &&
+    secretList.unavailable?.code === "dependency_not_configured";
   const name = draftName ?? checklist?.organization_name ?? "";
   const selection = choice ?? (policy?.configured ? policy.enabled : null);
 
@@ -111,7 +122,17 @@ export function OrganizationStep({ checklist, readError, canConfigure, preview, 
         <p id="setup-approval-help" className="text-muted-foreground">
           {t("wizard.organization.reviewScope")} {policy.available ? t("wizard.organization.approvalHelp") : t("singleOperator.unavailable")}
         </p>
-        <SecretChangePolicy required={policy.secret_change_approval_required} />
+        {storeOff ? (
+          <div className="grid max-w-3xl gap-1">
+            <p className="font-medium">{t("secrets.store.off")}</p>
+            <p className="text-muted-foreground">{t("wizard.organization.optionalStore")}</p>
+            <Link to="/secrets" target="_blank" rel="noopener noreferrer" className="justify-self-start font-medium underline underline-offset-2">
+              {t("renewal.cloudStore")}
+            </Link>
+          </div>
+        ) : (
+          <SecretChangePolicy required={policy.secret_change_approval_required} />
+        )}
       </div>
       <RenewalPolicy setup />
       {canConfigure ? (

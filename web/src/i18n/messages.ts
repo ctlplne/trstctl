@@ -3808,6 +3808,11 @@ export const messages = {
   "wizard.organization.choose": { defaultMessage: "Choose an approval setting", description: "Empty choice for the first-run approval question." },
   "wizard.organization.justMe": { defaultMessage: "Just me", description: "First-run organization settings." },
   "wizard.organization.others": { defaultMessage: "Me and others", description: "First-run organization settings." },
+  "wizard.organization.optionalStore": {
+    defaultMessage:
+      "You can issue your first certificate without the secret store. To use it later, ask the host administrator to enable secrets.enable_api, validate the configuration and restart the control plane. Then check Secrets.",
+    description: "First-run guidance when the host explicitly reports that the optional secret store is disabled.",
+  },
   "wizard.organization.reviewScope": {
     defaultMessage: "This choice controls who may review requests. Server policies determine which actions require approval.",
     description: "Separates the reviewer choice from the approval policy.",
@@ -12353,7 +12358,7 @@ export const messages = {
     description: "First-run wizard protocol activation step label.",
   },
   "wizard.protocols.stepDescription": {
-    defaultMessage: "Activate the tenant-bound evaluation profile so standard enrollment clients can reach every shipped protocol.",
+    defaultMessage: "Check how this installation enables enrollment for devices and services.",
     description: "First-run wizard protocol activation step description.",
   },
   "wizard.protocols.heading": {

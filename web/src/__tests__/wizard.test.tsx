@@ -1,4 +1,6 @@
 import { ApiError } from "@/lib/api";
+import type { CapabilityView } from "@/lib/api-types.gen";
+import { CapabilityFixtureProvider } from "@/lib/capabilities";
 import { AppQueryProvider } from "@/lib/query";
 import { installWizardWireFixture, wizardFixtureCSR } from "@/test/wizardWireFixture";
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -42,6 +44,41 @@ vi.mock("@/lib/api", async (orig) => {
   const actual = await orig<typeof import("@/lib/api")>();
   return { ...actual, api: apiMock };
 });
+
+function storeView(state: "off" | "denied" | "enabled"): CapabilityView {
+  const off = state === "off";
+  return {
+    schema_version: 2,
+    contract_schema_version: 3,
+    enforcement_note: "Checked on execution.",
+    license: { tier: "community", state: "community" },
+    operations: [],
+    items: [
+      {
+        capability_id: "F63",
+        name: "Native store",
+        purpose: "Manage stored secrets",
+        tool: "secrets",
+        classification: "primary",
+        console_route: "/secrets",
+        maturity: "partial_workflow",
+        release_blocking: true,
+        edition: "core",
+        runtime_state: off ? "unavailable" : "available",
+        authorization_state: state === "enabled" ? "full" : "none",
+        dependency_state: "none",
+        dependencies: [],
+        stages: [{ name: "observe", completion: off ? "blocked" : "complete" }],
+        actions: {
+          allowed: state === "enabled" ? ["listSecrets"] : [],
+          scoped: [],
+          denied: state === "denied" ? ["listSecrets"] : [],
+          unavailable: off ? [{ operation_id: "listSecrets", code: "dependency_not_configured", detail: "Store disabled." }] : [],
+        },
+      },
+    ],
+  };
+}
 
 function renderWizard() {
   return render(
@@ -140,6 +177,44 @@ describe("first-run wizard", () => {
     await user.selectOptions(choice, "self");
     expect(screen.getByText(text)).toBeVisible();
     expect(apiMock.putSingleOperator).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["disabled", storeView("off"), false, false, undefined, "Secret store is off"],
+    ["denied", storeView("denied"), false, false, undefined, "The server did not report its secret approval policy."],
+    ["older host", storeView("enabled"), false, false, undefined, "The server did not report its secret approval policy."],
+    ["unreadable catalog", null, false, false, undefined, "The server did not report its secret approval policy."],
+    ["loading catalog", storeView("off"), true, false, undefined, "The server did not report its secret approval policy."],
+    ["failed refresh", storeView("off"), false, true, undefined, "The server did not report its secret approval policy."],
+    ["explicit policy", storeView("off"), false, false, true, "Stored secret changes require approval."],
+    ["explicit immediate changes", storeView("off"), false, false, false, "Stored secret changes can take effect without approval."],
+  ] as const)("reports the host store separately from approval settings (%s)", async (scenario, view, loading, error, required, message) => {
+    apiMock.singleOperator.mockResolvedValue({ available: true, configured: true, enabled: false, secret_change_approval_required: required });
+    render(
+      <CapabilityFixtureProvider view={view} loading={loading} error={error}>
+        <MemoryRouter>
+          <AppQueryProvider>
+            <Wizard pollMs={50} />
+          </AppQueryProvider>
+        </MemoryRouter>
+      </CapabilityFixtureProvider>,
+    );
+    await screen.findByRole("combobox", { name: "Who approves requests?" });
+    expect(screen.getByText(message)).toBeVisible();
+    if (scenario === "disabled") {
+      expect(screen.getByText(/secrets\.enable_api/)).toBeVisible();
+      const link = screen.getByRole("link", { name: "Open Secrets in a new tab" });
+      expect(link).toHaveAttribute("href", "/secrets");
+      expect(link).toHaveAttribute("target", "_blank");
+      expect(link).toHaveAttribute("rel", "noopener noreferrer");
+      expect(screen.queryByText(/ca\.policy\.require_approval/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/did not report its secret approval policy/)).not.toBeInTheDocument();
+    } else {
+      expect(screen.queryByText("Secret store is off")).not.toBeInTheDocument();
+      expect(screen.queryByText(/secrets\.enable_api/)).not.toBeInTheDocument();
+    }
+    expect(apiMock.putSingleOperator).not.toHaveBeenCalled();
+    expect(apiMock.renameTenant).not.toHaveBeenCalled();
   });
 
   it("saves the tenant name and changes approvals only after an explicit choice", async () => {
@@ -249,6 +324,8 @@ describe("first-run wizard", () => {
     await user.click(await screen.findByRole("button", { name: /decide later.*use the setup issuer/i }));
     await user.click(screen.getByRole("button", { name: /next: enable protocols/i }));
     await screen.findByText(/uses host settings for enrollment protocols/i);
+    expect(screen.queryByText(/activate the tenant-bound evaluation profile/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/the evaluation profile assembles/i)).not.toBeInTheDocument();
     const guide = screen.getByRole("link", { name: /open protocol setup and readiness/i });
     expect(guide).toHaveAttribute("href", "/protocols#protocol-guide-heading");
     expect(guide).toHaveAttribute("target", "_blank");
@@ -361,6 +438,7 @@ describe("first-run wizard", () => {
     // server appends durable tenant state before opening the responders.
     expect(await screen.findByRole("heading", { name: /enable enrollment protocols/i })).toBeInTheDocument();
     await waitFor(() => expect(apiMock.protocolProfileStatus).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText(/the evaluation profile assembles/i)).toBeVisible();
     await user.click(screen.getByRole("button", { name: /activate eval protocol profile/i }));
     await waitFor(() => expect(apiMock.activateProtocolProfile).toHaveBeenCalledTimes(1));
     expect(await screen.findByText(/eval protocol profile is active/i)).toBeInTheDocument();

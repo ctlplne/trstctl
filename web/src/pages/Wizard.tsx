@@ -403,7 +403,7 @@ function ProtocolProfileStep({ onReady }: { onReady: (summary: string) => void }
           <h3 id="step-protocols-heading" className="text-title font-semibold">
             {t("wizard.protocols.heading")}
           </h3>
-          <p className="mt-1 text-sm text-muted-foreground">{t("wizard.protocols.description")}</p>
+          {status && <p className="mt-1 text-sm text-muted-foreground">{t("wizard.protocols.description")}</p>}
         </div>
       </div>
 
