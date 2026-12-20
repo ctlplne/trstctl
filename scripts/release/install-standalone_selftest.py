@@ -39,6 +39,14 @@ if [ "$#" -eq 0 ]; then
   exit 0
 fi
 if [ "$1" = standalone ]; then
+  if [ "$2" = --help ]; then
+    case "${RECOVERY_HELP:-current}" in
+      legacy) echo "unexpected command or argument" >&2; exit 1 ;;
+      unrelated) echo "Usage: trstctl"; exit 0 ;;
+    esac
+    echo "Usage: trstctl standalone <backup|verify|preflight|restore> --archive FILE --key-file FILE [--home DIRECTORY]"
+    exit 0
+  fi
   printf '%s\\n' "$@" > "$ASSETS/recovery-args"
   pwd -P
   exit 0
@@ -210,6 +218,21 @@ esac
         resume(variables=denied, ok=False)
     resume("--start", ok=False)
     assert "preflight" in resume("--help")
+    # An installer can be pinned independently of the requested binary release.
+    # Check the actual program before promising recovery or forwarding paths.
+    for mode in ("legacy", "unrelated"):
+        old = dict(local, RECOVERY_HELP=mode)
+        help_text = resume("--help", variables=old)
+        assert "setup-link" in help_text and "newer verified" in help_text
+        assert "preflight" not in help_text and "KEY_FILE" not in help_text
+        for action in ("backup", "verify", "preflight", "restore"):
+            denied = subprocess.run([launcher, action, "archive one", "key file"], cwd=scratch,
+                                    env=old, capture_output=True, text=True)
+            assert denied.returncode != 0 and "newer verified" in denied.stderr
+            assert "archive one" not in denied.stderr and "key file" not in denied.stderr
+        assert not (files / "recovery-args").exists()
+        assert not (files / "link-lookups").exists()
+        assert len((files / "server-starts").read_text().splitlines()) == 3
     resume("restore", "file", "key", ok=False)
     resume("backup", "file", ok=False)
     resume("backup", "file", "key", "--home=elsewhere", ok=False)

@@ -340,10 +340,10 @@ done
   printf 'platform=%s\n' "$platform"
   declare -f fail check_directory confirm_local_signer
   cat <<'RESUME'
-usage="Usage: trstctl-eval [setup-link] or trstctl-eval {backup|verify|preflight|restore} ARCHIVE KEY_FILE"
+usage="Usage: trstctl-eval [setup-link]. Run trstctl-eval --help for available commands."
 case "$#:${1:-}" in
   0:|1:setup-link|3:backup|3:verify|3:preflight|3:restore) ;;
-  1:--help) printf '%s\n' "$usage"; exit 0 ;;
+  1:--help) ;;
   *) fail "$usage" ;;
 esac
 active="$(cd -P -- "$(dirname -- "$0")" && pwd -P)"
@@ -354,6 +354,23 @@ check_directory "$active"
 [[ "$active" == "$root/versions/"* && -L "$root/bin" && "$root/bin" -ef "$active" ]] ||
   fail "Run the active installation's bin/trstctl-eval."
 evaluation="$root/evaluation"
+# The installer and the downloaded release may be different versions. Check
+# the active program offline before sending it any archive or key paths.
+if [[ $# == 3 || "${1:-}" == --help ]]; then
+  if ! recovery_help="$("$active/trstctl" standalone --help 2>/dev/null)" ||
+    [[ "$recovery_help" != "Usage: trstctl standalone <backup|verify|preflight|restore>"* ]]; then
+    advice="This installation cannot confirm offline recovery support. Keep the stopped installation intact and use a newer verified trstctl binary. See the offline evaluation backup guide."
+    if [[ "$1" == --help ]]; then
+      printf '%s\n' "Usage: trstctl-eval [setup-link]" "$advice"
+      exit 0
+    fi
+    fail "$advice"
+  fi
+  if [[ "$1" == --help ]]; then
+    printf '%s\n' "Usage: trstctl-eval [setup-link] or trstctl-eval {backup|verify|preflight|restore} ARCHIVE KEY_FILE"
+    exit 0
+  fi
+fi
 # Resolve relative archive and key paths against the caller's directory.
 # Restore requires a new home. Never create the evaluation ahead of it.
 if [[ $# == 3 ]]; then
