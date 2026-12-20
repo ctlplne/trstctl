@@ -225,6 +225,58 @@ class SliceTests(unittest.TestCase):
                 self.assertEqual(receipt(events + [{'Test': 'TestAccess/other', 'Action': action}]), [])
 
 
+    @mock.patch.object(runner, 'REQUIRED_ACCESS_CASES', {'TestAccess'})
+    def test_replay_requires_the_matching_part_logs_and_discloses_nested_skips(self):
+        names = ['TestAccess', 'TestOptional', 'TestModes']
+        events = [('TestAccess', 'run'), ('TestAccess', 'pass'),
+                  ('TestOptional', 'run'), ('TestOptional', 'skip'),
+                  ('TestModes', 'run'), ('TestModes/fixture-id', 'run'),
+                  ('TestModes/fixture-id', 'skip'), ('TestModes', 'pass')]
+        with tempfile.TemporaryDirectory(prefix='server-proof-') as directory:
+            result = Path(directory) / 'result.json'
+            log = result.with_name('part-0.ndjson')
+            def write(rows):
+                log.write_text(''.join(json.dumps({'Test': n, 'Action': a}) + '\n' for n, a in rows))
+                return hashlib.sha256(log.read_bytes()).hexdigest()
+
+            digest = write(events)
+            part = runner.complete_run(runner.read_events(log), names)
+            part.update(exit=0, coverage_valid=True, log='/untrusted/part-0.ndjson', log_sha256=digest)
+            record = dict(selected=names, partitions=[names], parts=[part], success=True,
+                          census=names, census_sha256=runner.census_digest(names))
+            result.write_text(json.dumps(record))
+            self.assertEqual(runner.verify_slices([result]), (3, 1))
+            self.assertEqual(runner.verify_execution([result]), (1, {'TestModes': 1}))
+
+            for label, updates in {
+                'access pass claimed twice': {'passed_access_cases': ['TestAccess', 'TestAccess']},
+                'skip hidden': {'skipped': []},
+                'missing digest': {'log_sha256': ''},
+                'nonzero exit': {'exit': 1},
+                'invalid coverage': {'coverage_valid': False},
+            }.items():
+                result.write_text(json.dumps(dict(record, parts=[dict(part, **updates)])))
+                with self.subTest(case=label), self.assertRaises(ValueError):
+                    runner.verify_execution([result])
+            for bad in ([], [names[:-1]], [names, ['TestModes']]):
+                result.write_text(json.dumps(dict(record, partitions=bad)))
+                with self.subTest(partitions=bad), self.assertRaises(ValueError):
+                    runner.verify_execution([result])
+
+            result.write_text(json.dumps(record))
+            write(events[:-1])
+            with self.assertRaisesRegex(ValueError, 'digest'):
+                runner.verify_execution([result])
+            for altered in (events[:-1], events + [('TestModes/child', 'fail')], events + [('', 'fail')]):
+                part['log_sha256'] = write(altered)
+                result.write_text(json.dumps(record))
+                with self.subTest(events=altered), self.assertRaises(ValueError):
+                    runner.verify_execution([result])
+            log.unlink()
+            with self.assertRaisesRegex(ValueError, 'missing'):
+                runner.verify_execution([result])
+
+
 class ProcessTests(unittest.TestCase):
     def test_a_prebuilt_test_binary_runs_from_the_package_directory_through_test2json(self):
         with tempfile.TemporaryDirectory(prefix='binary-selftest-') as directory:

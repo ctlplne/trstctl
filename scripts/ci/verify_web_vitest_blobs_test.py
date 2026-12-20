@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Regression coverage for complete web test report merging."""
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
 
-from verify_web_vitest_blobs import verify
+from verify_web_vitest_blobs import verify, verify_results
 
 
 class VerifyWebVitestBlobsTest(unittest.TestCase):
@@ -45,6 +46,49 @@ class VerifyWebVitestBlobsTest(unittest.TestCase):
         path.symlink_to(self.directory / "web-vitest-shard-1.json")
         with self.assertRaisesRegex(ValueError, "missing or empty"):
             verify(self.directory, 4)
+
+
+class VerifyMergedVitestResultsTest(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.files = Path(temp.name) / "expected.json"
+        self.merged = Path(temp.name) / "merged.json"
+        self.files.write_text(json.dumps([{"file": f"test-{n}"} for n in range(4)]))
+        self.rows = [{"name": f"test-{n}", "status": "passed", "assertionResults": [{"status": "passed"}]}
+                     for n in reversed(range(4))]
+
+    def check(self, total=4):
+        report = dict(success=True, testResults=self.rows, numPassedTests=total, numTotalTests=total)
+        self.merged.write_text(json.dumps(report))
+        return verify_results(self.files, self.merged)
+
+    def test_all_discovered_files_pass_in_any_order(self):
+        self.assertEqual(self.check(), (4, 4))
+
+    def test_one_shard_cannot_replace_another_even_with_the_same_totals(self):
+        self.rows[-1] = self.rows[0]
+        with self.assertRaisesRegex(ValueError, "missing=.*test-0.*repeated=.*test-3"):
+            self.check()
+
+    def test_missing_or_foreign_results_fail(self):
+        self.rows[-1]["name"] = "other"
+        with self.assertRaisesRegex(ValueError, "extra=.*other"):
+            self.check()
+        self.rows.pop()
+        with self.assertRaisesRegex(ValueError, "missing=.*test-0"):
+            self.check(total=3)
+
+    def test_skips_empty_files_and_inconsistent_totals_fail(self):
+        with self.assertRaisesRegex(ValueError, "totals"):
+            self.check(total=5)
+        for status in ("pending", "skipped", "todo", "failed"):
+            self.rows[0]["assertionResults"][0]["status"] = status
+            with self.assertRaisesRegex(ValueError, "every test"):
+                self.check()
+        self.rows[0]["assertionResults"].clear()
+        with self.assertRaisesRegex(ValueError, "every test"):
+            self.check(total=3)
 
 
 if __name__ == "__main__":

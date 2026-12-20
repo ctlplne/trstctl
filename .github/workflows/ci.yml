@@ -2660,7 +2660,9 @@ jobs:
       - name: Merge complete Vitest, axe, and coverage results
         run: |
           python3 ../scripts/ci/verify_web_vitest_blobs.py "$RUNNER_TEMP/web-vitest-blobs" 4
-          ./node_modules/.bin/vitest --merge-reports="$RUNNER_TEMP/web-vitest-blobs" --coverage --reporter=default
+          ./node_modules/.bin/vitest list --filesOnly --json="$RUNNER_TEMP/web-expected.json"
+          ./node_modules/.bin/vitest --merge-reports="$RUNNER_TEMP/web-vitest-blobs" --coverage --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/web-merged.json"
+          python3 ../scripts/ci/verify_web_vitest_blobs.py --results "$RUNNER_TEMP/web-expected.json" "$RUNNER_TEMP/web-merged.json"
 
       - name: Accessibility evidence receipt
         working-directory: .
@@ -2984,6 +2986,11 @@ jobs:
 
       - name: Verify pinned SLSA builder configuration
         run: python3 scripts/release/slsa-workflow_selftest.py
+
+      # Expand the exact release template before a tag is cut. This parses
+      # the Compose model locally and never starts a service or pulls an image.
+      - name: Verify release Compose settings and image binding
+        run: python3 -I scripts/release/render-eval-compose_selftest.py
 
       - name: Exercise standalone installation and failed upgrades
         run: python3 scripts/release/install-standalone_selftest.py

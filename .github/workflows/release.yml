@@ -132,6 +132,8 @@ jobs:
 
   release-evidence:
     name: release evidence / chaos
+    outputs:
+      hashes: ${{ steps.evidence.outputs.hashes }}
     runs-on: ubuntu-latest
     timeout-minutes: 65 # RUNOPS-007 (chaos under the race detector) + the eMudhra Part 3 trust audit (eight image builds)
     permissions:
@@ -243,12 +245,19 @@ jobs:
           if-no-files-found: error
 
       - name: Publish chaos evidence to GitHub Release
+        id: evidence
         if: ${{ github.ref_type == 'tag' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           # Upload to the draft release the draft-release job created; nothing here creates or publishes it.
+          files="$RUNNER_TEMP/evidence.subjects"
+          scripts/release/slsa-subjects.sh files "$files" \
+            dist/release-evidence/trstctl-chaos-evidence.txt \
+            dist/release-evidence/npm-audit-dependency-surfaces.json \
+            dist/release-evidence/embedded-postgres-security-linux-amd64.tar.gz
+          echo "hashes=$(scripts/release/slsa-subjects.sh encode "$files")" >> "$GITHUB_OUTPUT"
           gh release upload "$GITHUB_REF_NAME" dist/release-evidence/trstctl-chaos-evidence.txt --clobber
           gh release upload "$GITHUB_REF_NAME" dist/release-evidence/npm-audit-dependency-surfaces.json --clobber
           gh release upload "$GITHUB_REF_NAME" dist/release-evidence/embedded-postgres-security-linux-amd64.tar.gz --clobber
@@ -1506,6 +1515,7 @@ jobs:
     outputs:
       slsa_subjects: ${{ steps.slsa_subjects.outputs.encoded }}
       distribution: ${{ steps.downloads.outputs.distribution }}
+      signed: ${{ steps.downloads.outputs.signed }}
     permissions:
       contents: write # create/update the tag's GitHub Release assets
       id-token: write # remote Authenticode signer authenticates this job by OIDC
@@ -1651,6 +1661,7 @@ jobs:
               exit 1
             fi
           done
+          echo "signed=$SIGNED" >> "$GITHUB_OUTPUT"
           if [[ "$SIGNED" == true ]]; then
             echo 'distribution=The Windows agent executable and MSI carry verified Authenticode signatures and are attached.' >> "$GITHUB_OUTPUT"
           else
@@ -2278,6 +2289,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ needs.draft-release.outputs.release_id }}
+          CONTROL_DIGEST: ${{ needs.image.outputs.image_digest }}
+          WINDOWS_SIGNED: ${{ needs.agent-windows.outputs.signed }}
+          EVIDENCE_HASHES: ${{ needs.release-evidence.outputs.hashes }}
+          SLSA_TRSTCTL_STANDALONE: ${{ needs.standalone-upload.outputs.slsa_subjects }}
+          SLSA_TRSTCTL_CLI: ${{ needs.cli-client.outputs.slsa_subjects }}
+          SLSA_TRSTCTL_AGENT_UNIX: ${{ needs.agent-unix.outputs.slsa_subjects }}
+          SLSA_TRSTCTL_OS_PACKAGES: ${{ needs.os-packages.outputs.slsa_subjects }}
+          SLSA_TRSTCTL_AGENT_MACOS: ${{ needs.agent-macos-pkg.outputs.slsa_subjects }}
+          SLSA_TRSTCTL_GITHUB_ACTION: ${{ needs.github-action.outputs.slsa_subjects }}
+          SLSA_TRSTCTL_CONTAINER_AND_MANIFEST: ${{ needs.compose-manifest.outputs.slsa_subjects }}
+          SLSA_TRSTCTL_AGENT_WINDOWS: ${{ needs.agent-windows.outputs.slsa_subjects }}
+          SLSA_TRSTCTL_SPIRE_UPSTREAM_AUTHORITY: ${{ needs.spire-upstream-authority.outputs.slsa_subjects }}
+          SLSA_TERRAFORM_PROVIDER_TRSTCTL: ${{ needs.terraform-provider.outputs.slsa_subjects }}
+          SLSA_TRSTCTL_PYTHON_SDK: ${{ needs.python-sdk.outputs.slsa_subjects }}
+          SLSA_TRSTCTL_SDK_PACKAGES: ${{ needs.sdk-packages.outputs.slsa_subjects }}
+          SLSA_TRSTCTL_HELM_CHART: ${{ needs.helm-chart.outputs.slsa_subjects }}
         run: |
           set -euo pipefail
           [ -n "${RELEASE_ID}" ]
@@ -2298,6 +2325,7 @@ jobs:
           gh api --paginate "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?per_page=100" |
             jq -s '[.[][] | {name, size, digest, state}]' > "$manifest"
           jq -e 'length > 0 and all(.[]; .state == "uploaded" and .size > 0 and (.digest | test("^sha256:[a-f0-9]{64}$")))' "$manifest" >/dev/null
+          python3 -I scripts/release/check-draft-subjects.py "$manifest"
           assets="$(jq -r '.[].name' "$manifest")"
           scripts/release/check-standalone-downloads.sh "$GITHUB_REF_NAME" <<<"$assets"
           missing=0

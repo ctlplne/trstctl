@@ -149,6 +149,9 @@ ci = (repo / ".github/workflows/ci.yml").read_text()
 # the real resolver against an offline registry stand-in. One mismatch must
 # fail the check while still reporting all the other mismatches.
 preflight = "bash scripts/ci/verify-release-bases.sh"
+helm_job = re.search(r"(?ms)^  helm:\n(.*?)(?=^  [a-z0-9-]+:)", ci).group(1)
+assert "        run: python3 -I scripts/release/render-eval-compose_selftest.py\n" in helm_job
+assert "          python3 scripts/release/render-eval-compose_selftest.py\n" in jobs["compose-manifest"]
 lint_job = re.search(r"(?ms)^  build-lint:\n(.*?)(?=^  [a-z0-9-]+:)", ci).group(1)
 assert re.search(r"(?m)^        run: " + re.escape(preflight) + "$", lint_job)
 pins = dict(re.findall(r"(?m)^([A-Z0-9_]+)=(sha256:[a-f0-9]{64})$",
@@ -388,6 +391,17 @@ assert publication.index(chart_stage) < publication.index(chart_step) < publicat
 chart_download = publication.split("      - name: " + chart_stage + "\n", 1)[1].split("\n      - name:", 1)[0]
 assert "name: trstctl-helm-chart\n" in chart_download and "path: ${{ runner.temp }}/chart" in chart_download
 inventory = publication.split("      - name: Check the draft holds", 1)[1].split("\n      - name:", 1)[0]
+# Compare all file producers with the exact digests used by their builders.
+assert 'python3 -I scripts/release/check-draft-subjects.py "$manifest"' in inventory
+assert 'EVIDENCE_HASHES: ${{ needs.release-evidence.outputs.hashes }}' in inventory
+assert 'WINDOWS_SIGNED: ${{ needs.agent-windows.outputs.signed }}' in inventory
+assert 'CONTROL_DIGEST: ${{ needs.image.outputs.image_digest }}' in inventory
+for body in jobs.values():
+    if "generator_generic_slsa3.yml@" in body:
+        producer = re.search(r"(?m)^      base64-subjects: (.+)$", body).group(1)
+        name = re.search(r"(?m)^      provenance-name: ([a-z-]+)\.intoto\.jsonl$", body).group(1)
+        assert "SLSA_" + name.upper().replace("-", "_") + ": " + producer in inventory, name
+subprocess.run(["python3", "-I", str(repo / "scripts/release/check-draft-subjects_selftest.py")], check=True)
 required_assets = dedent(inventory.split("          missing=0\n", 1)[1])
 # Get all names from the real loop, then replace each chart file with a near match.
 env = dict(PATH=os.environ["PATH"], GITHUB_REF_NAME="v1.2.3")

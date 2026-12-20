@@ -201,6 +201,43 @@ def complete_run(events, expected):
     }
 
 
+def verify_execution(paths):
+    """Check the published receipts against the test2json logs included in each slice."""
+    skipped = 0
+    skipped_children = collections.Counter()
+    for path in map(Path, paths):
+        record = json.loads(path.read_text())
+        groups, parts = record.get("partitions", []), record.get("parts", [])
+        selected = collections.Counter(name for group in groups for name in group)
+        if not groups or len(parts) != len(groups) or selected != collections.Counter(record["selected"]):
+            raise ValueError(f"{path}: execution partitions differ from the selected tests")
+        for index, (expected, part) in enumerate(zip(groups, parts)):
+            # Workers record their own absolute paths. Read only the sibling in
+            # this artifact, never a path supplied by another runner.
+            log = path.with_name(f"part-{index}.ndjson")
+            if log.is_symlink() or not log.is_file():
+                raise ValueError(f"{log}: missing execution log or unexpected symlink")
+            if hashlib.sha256(log.read_bytes()).hexdigest() != part.get("log_sha256"):
+                raise ValueError(f"{log}: execution log digest mismatch")
+            events = list(read_events(log))
+            observed = complete_run(events, expected)
+            if (part.get("exit") != 0 or part.get("coverage_valid") is not True
+                    or not observed["complete"] or any(part.get(k) != v for k, v in observed.items())):
+                raise ValueError(f"{log}: execution is incomplete or disagrees with the result")
+            skipped += len(observed["skipped"])
+            for event in events:
+                if event.get("Action") == "fail":
+                    raise ValueError(f"{log}: failure in a successful slice")
+                if event.get("Action") == "skip" and "/" in event.get("Test", ""):
+                    # Print only compiled Go test names. Subtest names can
+                    # contain fixture data and must stay in the private log.
+                    parent = event["Test"].split("/", 1)[0]
+                    if parent not in expected or not re.fullmatch(r"(?:Test|Example|Fuzz)\w*", parent):
+                        raise ValueError(f"{log}: skipped child outside the selected tests")
+                    skipped_children[parent] += 1
+    return skipped, skipped_children
+
+
 FAILURE_LINE = re.compile(r"\w\.go:\d+:|panic:|--- FAIL")
 
 
@@ -502,9 +539,14 @@ if __name__ == "__main__":
     if options.verify_slices:
         try:
             tests, slices = verify_slices(options.verify_slices)
+            skipped, children = verify_execution(options.verify_slices)
         except (OSError, ValueError, KeyError) as error:
             raise SystemExit("FAIL: server test slices: " + str(error))
-        print(f">> server census complete across {slices} slices: {tests} tests, each run exactly once")
+        print(f">> server census complete across {slices} slices: {tests} top-level tests, "
+              f"{tests - skipped} passed, {skipped} skipped")
+        print(f">> server subtests skipped: {sum(children.values())}")
+        for parent, count in sorted(children.items()):
+            print(f">> {parent}: {count} subtests skipped")
         print(f">> PAM and secret rotation: all {len(REQUIRED_ACCESS_CASES)} required cases passed")
         raise SystemExit(0)
     for name in ("coverpkg", "coverprofile", "skip"):
