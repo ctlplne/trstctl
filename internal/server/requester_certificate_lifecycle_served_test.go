@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
@@ -73,6 +74,55 @@ func TestServedRequesterDeployRefusesBeforeRecordingDelivery(t *testing.T) {
 	}
 	if identity, err := h.store.GetIdentity(ctx, h.tenant, id); err != nil || identity.Status != "issued" {
 		t.Fatalf("identity after refusal = %q, err=%v", identity.Status, err)
+	}
+}
+
+// Exercise the scheduler and CA dispatcher against the exact receipt chain.
+// The verified delivery events are fixtures, not proof of a live service.
+func TestServedScheduledDirectRenewalPreservesCertificateResponder(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	ctx := t.Context()
+	tok := seedScopedTokenSubject(t, h.store, h.tenant, "scheduler-admin", "*")
+	app := servedCreateID(t, h, tok, "scheduler-owner", "/api/v1/owners", map[string]string{"kind": "workload", "name": "Billing"})
+	person := servedCreateID(t, h, tok, "scheduler-responder", "/api/v1/owners", map[string]string{"kind": "user", "name": "Billing on call"})
+	id, leaf := issueRequesterLeaf(t, h, tok, app, "billing.example.test", "billing")
+	if err := h.srv.orch.Transition(ctx, h.tenant, id, orchestrator.StateDeployed, "legacy deployment"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.srv.Drain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.srv.orch.AssignOwnership(ctx, h.tenant, person, []string{"certificate/" + leaf.ID}, "Respond to billing certificate expiry", "scheduler-admin"); err != nil {
+		t.Fatal(err)
+	}
+	for _, round := range []string{"first", "second"} {
+		if _, err := h.srv.orch.RecordConnectorDelivery(ctx, h.tenant, store.ConnectorDeliveryReceipt{
+			IdentityID: &id, Destination: "connector.deploy", Status: "verified", Connector: "nginx", Target: "billing", Fingerprint: leaf.Fingerprint, IdempotencyKey: "verified-" + round,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if leaf.NotAfter == nil {
+			t.Fatal("missing expiry")
+		}
+		at := leaf.NotAfter.Add(-time.Minute)
+		n, err := h.srv.queueTenantLifecycleRenewals(ctx, h.tenant, at.Add(2*time.Minute), at)
+		if err != nil || n != 1 {
+			t.Fatalf("%s scheduled renewal queued=%d err=%v", round, n, err)
+		}
+		if err := h.srv.Drain(ctx); err != nil {
+			t.Fatal(err)
+		}
+		next, ok, err := h.store.LatestActiveIdentityCertificate(ctx, h.tenant, id)
+		if err != nil || !ok || next.ReplacesID == nil || *next.ReplacesID != leaf.ID || next.Fingerprint == leaf.Fingerprint {
+			t.Fatalf("%s scheduled renewal lost predecessor: found=%t err=%v", round, ok, err)
+		}
+		if next.OwnerID == nil || *next.OwnerID != person || next.KeyOrigin != "requester" {
+			t.Fatalf("%s scheduled renewal lost responder or requester key custody", round)
+		}
+		if state, err := h.store.GetIdentity(ctx, h.tenant, id); err != nil || state.OwnerID != app {
+			t.Fatalf("application ownership changed: %v", err)
+		}
+		leaf = next
 	}
 }
 
@@ -146,6 +196,22 @@ func TestServedSelectedRenewalAfterCertificateReassignment(t *testing.T) {
 		}
 		if got, ok, err := h.store.LatestActiveIdentityCertificate(ctx, h.tenant, otherID); err != nil || !ok || got.ID != other.ID {
 			t.Fatalf("unrelated listener changed: %v", err)
+		}
+		receipts, err := h.store.ListConnectorDeliveryReceiptsPage(ctx, h.tenant, id, store.ZeroUUID, 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var bound bool
+		for _, receipt := range receipts {
+			if receipt.Destination == "connector.deploy" && receipt.Fingerprint == successor.Fingerprint {
+				bound = true
+			}
+			if receipt.Fingerprint == other.Fingerprint {
+				t.Error("a delivery receipt on this identity attributed the same-name sibling certificate to it")
+			}
+		}
+		if !bound {
+			t.Error("missing deployment receipt for the actual successor")
 		}
 		if identity, err := h.store.GetIdentity(ctx, h.tenant, id); err != nil || identity.OwnerID != app {
 			t.Fatalf("managing identity owner changed: %v", err)

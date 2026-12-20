@@ -764,6 +764,8 @@ type RelayDeployIntent struct {
 	//
 	// Empty on a first issuance, which genuinely replaces nothing.
 	PredecessorCertificateID string `json:"predecessor_certificate_id,omitempty"`
+	// ReviewedRenewalOwners binds the application and responder at review time.
+	ReviewedRenewalOwners string `json:"reviewed_renewal_owners,omitempty"`
 	// EndedJobIDs names host renewal jobs for this target that have ended (A36
 	// heal): completed, failed or cancelled, all older than any job still
 	// pending. Its agent may wipe a key one of those jobs left unsigned; a key

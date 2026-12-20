@@ -218,6 +218,13 @@ func (d *issuanceDispatcher) enqueueHostRenewal(
 		Issuance:                  issuance,
 	}
 
+	if reviewed, ok := ctx.Value(selectedRenewalTargetKey{}).(store.CertificateRenewalSelection); ok {
+		if predecessorCertificateID == "" || reviewed.CertificateID != predecessorCertificateID || rotationRunID == "" {
+			return errors.New("server: host renewal does not match the reviewed predecessor")
+		}
+		intent.ReviewedRenewalOwners = renewalOwnerDigest(reviewed.OwnerID, reviewed.CertificateOwnerID)
+	}
+
 	// HOST role demanded per row, not just per kind. The kind-level vantage map
 	// already says endpoint.renew is host work; stamping the demand on the row
 	// too means the claim predicate enforces it against the certificate the

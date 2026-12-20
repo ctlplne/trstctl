@@ -103,6 +103,8 @@ type DeployIntent struct {
 	// PredecessorCertificateID is control-plane bookkeeping the agent never
 	// reads. It is declared so the intent round-trips without loss.
 	PredecessorCertificateID string `json:"predecessor_certificate_id,omitempty"`
+	// ReviewedRenewalOwners binds the application and responder at review time.
+	ReviewedRenewalOwners string `json:"reviewed_renewal_owners,omitempty"`
 	// EndedJobIDs is the control plane's statement that these host renewal
 	// jobs for this target have ended (A36 heal): an unsigned pending key one
 	// of them left is wiped before this job generates its own. A slot an open

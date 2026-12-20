@@ -1109,9 +1109,9 @@ func (d *issuanceDispatcher) executeRenewal(ctx context.Context, m orchestrator.
 			return nil, err
 		}
 		successor := material.publicRecord()
-		if p.SelectedRenewal != nil && p.SelectedRenewal.CertificateOwnerID != "" {
-			// The identity still owns the issuance policy. Carry the reviewed
-			// certificate responder into the immutable successor event.
+		if old.OwnerID != nil {
+			// The identity owns issuance policy. Each successor inherits its
+			// own predecessor's responder, including scheduled renewals.
 			successor.OwnerID = old.OwnerID
 		}
 		successor.IssuanceIdempotencyKey = idemKey
@@ -1848,12 +1848,14 @@ func (d *issuanceDispatcher) resolveDeployPayload(ctx context.Context, m orchest
 		p.TargetRevision = configured.RevisionID
 		p.TargetConfig = append(json.RawMessage(nil), configured.Config...)
 	}
-	certs, err := d.store.ListActiveIssuedCertificatesForIdentity(ctx, m.TenantID, ident.OwnerID, ident.Name)
+	// A responder can differ from the application owner. Match issuance
+	// or delivery evidence for this identity even when a sibling has the same DNS name.
+	cert, found, err := d.store.LatestActiveIdentityCertificate(ctx, m.TenantID, trig.IdentityID)
 	if err != nil {
 		return connector.DeployPayload{}, nil, "", fmt.Errorf("server: load active certificate for deploy receipt %s: %w", trig.IdentityID, err)
 	}
-	if len(certs) > 0 {
-		p.Fingerprint = certs[len(certs)-1].Fingerprint
+	if found {
+		p.Fingerprint = cert.Fingerprint
 	}
 	identityID := trig.IdentityID
 	return p, &identityID, "lifecycle transition deploy payload", nil

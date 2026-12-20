@@ -283,6 +283,10 @@ func (d *issuanceDispatcher) signAgentSubjectCSRUnderFence(
 		if err := d.authorizeAgentCSRMigrationBinding(ctx, tenantID, job.RequiredAgentID, intent); err != nil {
 			return nil, err
 		}
+		responder, err := d.hostRenewalResponder(ctx, tenantID, ident, intent)
+		if err != nil {
+			return nil, err
+		}
 		// One durable job owns one CSR and key across claims. Transport retries
 		// must preserve its serial/time/signature even if recording the result
 		// fails. A different CSR is refused by the job-wide first-writer check.
@@ -302,7 +306,6 @@ func (d *issuanceDispatcher) signAgentSubjectCSRUnderFence(
 			}
 		}
 		var material issuedLeafMaterial
-		var err error
 		origin := agentCSRKeyOrigin(intent)
 		if origin == custody.OriginDevice {
 			// The host agent requested this mint; the device origin its TPM's
@@ -324,6 +327,9 @@ func (d *issuanceDispatcher) signAgentSubjectCSRUnderFence(
 		// No KeyPEM to wipe: the CSR path never produces one. That absence IS
 		// the epic — every other issuance path here has a `defer
 		// secret.Wipe(material.KeyPEM)` because it has key bytes to be rid of.
+		if responder != nil {
+			material.Certificate.OwnerID = responder
+		}
 		recorded, err := d.recordAgentCSRMaterial(ctx, tenantID, agentName, idemKey, intent, material)
 		if err != nil || keyEvidence == nil {
 			return recorded, err
@@ -353,6 +359,42 @@ func (d *issuanceDispatcher) signAgentSubjectCSRUnderFence(
 		ChainPEM:       append([]byte(nil), chainPEM...),
 		Fingerprint:    fingerprint,
 	}, nil
+}
+
+var errHostRenewalOwnerChanged = errors.New("renewal ownership changed after review, review the certificate again")
+
+// Only the control plane needs the owner references. The durable job carries
+// a digest of the two IDs so the agent never needs to handle those references.
+func renewalOwnerDigest(application, responder string) string {
+	if responder == "" {
+		responder = application
+	}
+	return crypto.SHA256Hex([]byte("host-renewal-owners/v1\x00" + application + "\x00" + responder))
+}
+
+// Recheck inside the idempotency callback. A repeated CSR for a completed
+// job still returns the recorded certificate after a later reassignment.
+func (d *issuanceDispatcher) hostRenewalResponder(ctx context.Context, tenantID string, ident store.Identity, intent RelayDeployIntent) (*string, error) {
+	if intent.RotationRunID == "" || intent.PredecessorCertificateID == "" || intent.ReprotectJobID != "" || intent.MigrationRunID != "" {
+		if intent.ReviewedRenewalOwners != "" {
+			return nil, errHostRenewalOwnerChanged
+		}
+		return nil, nil
+	}
+	old, err := d.store.GetCertificate(ctx, tenantID, intent.PredecessorCertificateID)
+	if err != nil {
+		return nil, fmt.Errorf("read host renewal predecessor: %w", err)
+	}
+	if intent.ReviewedRenewalOwners != "" {
+		var responder string
+		if old.OwnerID != nil {
+			responder = *old.OwnerID
+		}
+		if renewalOwnerDigest(ident.OwnerID, responder) != intent.ReviewedRenewalOwners {
+			return nil, errHostRenewalOwnerChanged
+		}
+	}
+	return old.OwnerID, nil
 }
 
 // agentCSRKeyOrigin is where the key behind an agent's CSR was generated: on
@@ -470,6 +512,9 @@ func (d *issuanceDispatcher) authorizeAgentCSRMigrationBinding(
 // Keep retryable pending work distinct from a permanent validity refusal at
 // the RPC boundary. Never infer a validity diagnosis from free-form error text.
 func agentCSRSigningError(err error) error {
+	if errors.Is(err, errHostRenewalOwnerChanged) {
+		return status.Error(codes.FailedPrecondition, errHostRenewalOwnerChanged.Error())
+	}
 	if errors.Is(err, ca.ErrExternalIssuePending) || errors.Is(err, orchestrator.ErrInProgress) {
 		return transport.CSRPendingError()
 	}

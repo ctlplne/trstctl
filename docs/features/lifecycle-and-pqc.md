@@ -235,6 +235,17 @@ before any revocation or retirement of the original. Identities without
 delivery evidence retain the legacy owner-and-name inventory match; that match
 alone does not prove which certificate a listener serves.
 
+The application owner controls issuance policy. A certificate can have a
+different person responsible for expiry alerts. When renewal replaces that
+certificate, the new certificate keeps its assigned responder. Changing the
+responder does not clear a failed delivery check. Verify the repair on the
+affected service before expecting unattended renewal to resume.
+
+If you selected a specific certificate for renewal and the application owner
+or responder changes while a host job waits for signing, review the certificate
+again. The agent needs a fresh decision before it can sign a new request.
+Retrying a request that already completed returns its existing result.
+
 To renew before the scheduled window, open Machine identities and expand
 **Renew a certificate early** under Lifecycle automation. Choose the deployed
 certificate by name, owner and certificate ID. Use Review early renewal to

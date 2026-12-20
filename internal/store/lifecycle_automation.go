@@ -123,7 +123,8 @@ func (s *Store) listLifecycleAutomationInventory(ctx context.Context, tenantID s
 		           ON candidate.tenant_id = $1 AND candidate.tenant_id = receipt.tenant_id
 		          AND candidate.fingerprint = receipt.fingerprint
 		          AND (candidate.source = 'issued' OR candidate.issuance_idempotency_key <> '') AND candidate.status = 'active'
-		          AND candidate.owner_id = i.owner_id AND i.name = ANY(candidate.sans)
+		          -- The receipt already identifies the exact identity and leaf.
+		          -- Reassigning the responder cannot clear the verification hold.
 		        WHERE receipt.tenant_id = $1 AND receipt.tenant_id = i.tenant_id
 		          AND receipt.identity_id = i.id
 		          AND receipt.destination = 'connector.deploy'

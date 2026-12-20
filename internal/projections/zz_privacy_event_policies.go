@@ -1450,7 +1450,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		policies[privacyEventPolicyKey{EventType: eventType, Version: LifecycleApprovalEventSchemaVersion}] = identityTransitionV4
 	}
 	selectedRenewalRules := append([]events.PrivacyFieldRule(nil), identityTransitionV4.Rules...)
-	for _, path := range []string{"certificate_id", "fingerprint", "owner_id", "target_id", "target_revision", "issuer_source", "issuer_id", "identity_digest", "approval_required", "profile/profile_name", "profile/profile_id", "profile/profile_version", "profile/profile_spec_digest", "profile/requested_ttl_seconds", "profile/effective_ttl_seconds"} {
+	for _, path := range []string{"certificate_id", "fingerprint", "owner_id", "certificate_owner_id", "target_id", "target_revision", "issuer_source", "issuer_id", "identity_digest", "approval_required", "profile/profile_name", "profile/profile_id", "profile/profile_version", "profile/profile_spec_digest", "profile/requested_ttl_seconds", "profile/effective_ttl_seconds"} {
 		selectedRenewalRules = append(selectedRenewalRules, privacyRule("/origin/"+path, opaque))
 	}
 	policies[privacyEventPolicyKey{EventType: EventIdentityRenewing, Version: LifecycleSelectedRenewalEventSchemaVersion}] = privacyRules(selectedRenewalRules...)
