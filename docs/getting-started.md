@@ -820,17 +820,13 @@ See [First-certificate recovery](journeys/first-certificate.md).
 
 ### Prove served integrations
 
-This optional screen demonstrates that integration packages are reachable
-from the shipped control plane, not merely present in the source tree.
-Against systems an operator has already configured, it: reads the served
-connector catalog, creates a [deployment target](glossary.md#destination-deployment-target), and deploys the newly issued identity via
-`POST /api/v1/connectors/targets/{id}/deploy`; submits an operator-supplied
-CSR to `POST /api/v1/external-cas/{id}/issue`; and opens a 15-minute
-dynamic-secret lease through `POST /api/v1/secrets/leases`. The wizard
-retains only lease metadata — it never renders or stores the returned
-one-time credential in browser state. A core-only install can choose
-**Skip integration proof for now**; skipping does not claim an integration
-was proven.
+The optional integration checks use configured systems. Choose **Skip integration proof for now** to continue without running them. Skipping leaves any work you already authorized in place.
+
+- **Destination**. Save a [deployment target](glossary.md#destination-deployment-target) and review the plan before you authorize it. `POST /api/v1/lifecycle/endpoint-bindings` requests issuance and deployment of a **new** certificate. Your first certificate’s private key stays with you. Check the job and read the certificate from the live endpoint to confirm delivery.
+- **Upstream CA**. Supply a CSR and select the configured issuer for `POST /api/v1/external-cas/{id}/issue`. Check the returned issuer and serial.
+- **Temporary access**. Open **Test a dynamic secret provider** and follow the link to **Automatic secret sources**. Choose **Add source** to configure a provider. Check its source ID, allowed role and permitted lifetime. **Issue dynamic lease** requests a real 15-minute dynamic-secret lease through `POST /api/v1/secrets/leases`. The wizard keeps only metadata and discards the credential. To test a login, start instead with **Open temporary credential**, review the request and use the credential when it appears.
+
+If the lease reply is interrupted, keep the wizard open. **Retry the exact request** uses the original request key. After a reload, use **Automatic secret sources → Open temporary credential → My lease requests** with the same account. Match the request ID when available, provider, role and timestamp before revoking unwanted access. Verify removal at the provider. A new request could create a second login.
 
 ### Connect an agent (optional)
 

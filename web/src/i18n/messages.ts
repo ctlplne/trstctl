@@ -13337,6 +13337,36 @@ export const messages = {
     defaultMessage: "Issue a short-lived dynamic secret",
     description: "Heading for first-run dynamic-secret lease verification.",
   },
+  "wizard.integrations.lease.required": {
+    defaultMessage: "This field is required.",
+    description: "Identify an empty source ID or role before requesting a short-lived credential.",
+  },
+  "wizard.integrations.lease.open": {
+    defaultMessage: "Open Automatic secret sources in a new tab",
+    description: "Link to a provider setup and recovery workspace while keeping the wizard open.",
+  },
+  "wizard.integrations.lease.guide": {
+    defaultMessage: "Choose {setup} to configure a provider. To check a previous request or revoke access, choose {open}, then {history}.",
+    description: "Use the exact button labels for setting up a source or checking a lease.",
+  },
+  "wizard.integrations.lease.effect": {
+    defaultMessage:
+      "This requests a real credential for 15 minutes. The wizard discards its value. Check the source ID and allowed role before issuing. Use the full workflow to test a login.",
+    description: "Explain the effect of a wizard lease and its credential boundary.",
+  },
+  "wizard.integrations.lease.blocked": {
+    defaultMessage: "This test needs a live secrets service and permission to read and issue leases. You can continue without it.",
+    description: "Explain why the optional wizard lease cannot be issued.",
+  },
+  "wizard.integrations.lease.rejected": {
+    defaultMessage: "The service refused the request. Check the source ID, role, permitted lifetime and access before trying again.",
+    description: "A rejected initial lease request can be corrected before retrying.",
+  },
+  "wizard.integrations.lease.receipt": {
+    defaultMessage:
+      "The service returned lease {id} with expiry {expires}. Check its current state and revoke any unwanted access. This test did not use the credential.",
+    description: "Describe a matching historical issuance receipt without claiming the credential is usable now.",
+  },
   "wizard.integrations.lease.provider": {
     defaultMessage: "Lease provider",
     description: "Label for a configured dynamic-secret provider.",

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
-import { Cable, CheckCircle2, KeyRound, Loader2, Network, RotateCcw, Server, ShieldCheck } from "lucide-react";
+import { Cable, CheckCircle2, Loader2, Network, RotateCcw, Server, ShieldCheck } from "lucide-react";
 import {
   ApiError,
   api,
@@ -12,6 +12,7 @@ import {
   type ProtocolProfileStatus,
 } from "@/lib/api";
 import { useAuth } from "@/auth/AuthProvider";
+import { WizardLeaseProof, type WizardLeaseAttempt } from "@/pages/wizard/WizardLeaseProof";
 import { FirstCertificateStep } from "@/pages/wizard/FirstCertificateStep";
 import type { WizardRecordedCertificate } from "@/lib/wizardFirstCertificate";
 import { PageHeader } from "@/components/PageHeader";
@@ -102,6 +103,7 @@ function WizardBody({ pollMs }: { pollMs: number }) {
   const certificate = recorded?.result.certificate.status === "active" ? recorded.identity : null;
   const onRecorded = useCallback((value: WizardRecordedCertificate | null) => setRecorded(value), []);
   const [integrationSummary, setIntegrationSummary] = useState<string | null>(null);
+  const [lease, setLease] = useState<WizardLeaseAttempt | null>(null);
   const [agent, setAgent] = useState<Agent | null>(null);
   const [agentDeferred, setAgentDeferred] = useState(false);
   const onAgent = useCallback(
@@ -325,7 +327,9 @@ function WizardBody({ pollMs }: { pollMs: number }) {
           ) : (
             <FirstCertificateStep onRecorded={onRecorded} onAgentFirst={startWithAgent} />
           ))}
-        {currentStep === "integrations" && certificate && <IntegrationProofStep identity={certificate} onReady={setIntegrationSummary} />}
+        {currentStep === "integrations" && certificate && (
+          <IntegrationProofStep identity={certificate} onReady={setIntegrationSummary} lease={lease} setLease={setLease} />
+        )}
         {currentStep === "agent" && <AgentStep pollMs={pollMs} agent={agent} deferred={agentDeferred} onAgent={onAgent} onDefer={setAgentDeferred} />}
         {currentStep === "complete" && (
           <CompleteStep
@@ -528,7 +532,17 @@ function IssuerStep({
   );
 }
 
-function IntegrationProofStep({ identity, onReady }: { identity: Identity; onReady: (summary: string) => void }) {
+function IntegrationProofStep({
+  identity,
+  onReady,
+  lease,
+  setLease,
+}: {
+  identity: Identity;
+  onReady: (summary: string) => void;
+  lease: WizardLeaseAttempt | null;
+  setLease: (attempt: WizardLeaseAttempt | null) => void;
+}) {
   const { t } = useTranslation();
   const externalCAList = useCapabilityExecution("F4", "listExternalCAs");
   const externalCAIssue = useCapabilityExecution("F4", "issueExternalCA");
@@ -543,15 +557,14 @@ function IntegrationProofStep({ identity, onReady }: { identity: Identity; onRea
   const [externalCAID, setExternalCAID] = useState("");
   const [csrPEM, setCSRPEM] = useState("");
   const [dnsNames, setDNSNames] = useState("");
-  const [leaseProvider, setLeaseProvider] = useState("postgres");
-  const [leaseRole, setLeaseRole] = useState("readonly");
   const [connectorStatus, setConnectorStatus] = useState<string | null>(null);
   const [externalCAStatus, setExternalCAStatus] = useState<string | null>(null);
-  const [leaseStatus, setLeaseStatus] = useState<string | null>(null);
+  const leaseStatus = lease?.state === "issued";
   const [loadingCatalogs, setLoadingCatalogs] = useState(true);
   const [catalogFailed, setCatalogFailed] = useState(false);
   const [catalogAttempt, setCatalogAttempt] = useState(0);
-  const [busy, setBusy] = useState<"connector" | "external-ca" | "lease" | null>(null);
+  const [otherBusy, setBusy] = useState<"connector" | "external-ca" | null>(null);
+  const busy = lease?.state === "sending" ? "lease" : otherBusy;
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -649,23 +662,7 @@ function IntegrationProofStep({ identity, onReady }: { identity: Identity; onRea
     }
   }
 
-  async function issueLease(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setBusy("lease");
-    setError(null);
-    try {
-      const lease = await api.issueDynamicLease({ provider: leaseProvider.trim(), role: leaseRole.trim(), ttl_seconds: 900 });
-      // Deliberately retain only metadata. The one-time credential returned by
-      // the API is neither rendered nor copied into component state.
-      setLeaseStatus(`${lease.provider}/${lease.role} lease ${lease.id} is ${lease.state}`);
-    } catch (err) {
-      setError(`Dynamic-secret lease failed: ${String(err instanceof Error ? err.message : err)}`);
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  const noConfiguredCatalogs = !loadingCatalogs && !catalogFailed && connectorKinds.length === 0 && externalCAs.length === 0;
+  const noConfiguredCatalogs = !lease && !loadingCatalogs && !catalogFailed && connectorKinds.length === 0 && externalCAs.length === 0;
 
   return (
     <section aria-labelledby="step-integrations-heading" className="grid gap-5">
@@ -841,44 +838,7 @@ function IntegrationProofStep({ identity, onReady }: { identity: Identity; onRea
         </form>
       ) : null}
 
-      <details className="rounded-control border border-border bg-card">
-        <summary className="cursor-pointer px-4 py-3 text-sm font-medium">{t("wizard.integrations.leaseDisclosure")}</summary>
-        <form onSubmit={issueLease} className="grid gap-3 border-t border-border p-4" aria-labelledby="lease-proof-heading">
-          <div className="flex items-start gap-2">
-            <KeyRound className="mt-0.5 h-4 w-4 text-brand-accent" aria-hidden="true" />
-            <h4 id="lease-proof-heading" className="font-semibold">
-              {t("wizard.integrations.lease.heading")}
-            </h4>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label htmlFor="wizard-lease-provider" className="grid gap-1 text-sm font-medium">
-              {t("wizard.integrations.lease.provider")}
-              <input
-                id="wizard-lease-provider"
-                value={leaseProvider}
-                onChange={(event) => setLeaseProvider(event.target.value)}
-                className="rounded-control border border-border bg-background px-3 py-2"
-              />
-            </label>
-            <label htmlFor="wizard-lease-role" className="grid gap-1 text-sm font-medium">
-              {t("wizard.integrations.lease.role")}
-              <input
-                id="wizard-lease-role"
-                value={leaseRole}
-                onChange={(event) => setLeaseRole(event.target.value)}
-                className="rounded-control border border-border bg-background px-3 py-2"
-              />
-            </label>
-          </div>
-          {leaseStatus ? (
-            <ProofStatus text={leaseStatus} />
-          ) : (
-            <Button type="submit" className="justify-self-start" disabled={busy !== null || !leaseProvider.trim() || !leaseRole.trim()}>
-              {busy === "lease" && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />} {translateNow("source.issue.dynamic.lease.7f0d0fe084")}
-            </Button>
-          )}
-        </form>
-      </details>
+      <WizardLeaseProof attempt={lease} onChange={setLease} disabled={busy !== null} />
 
       {error && (
         <p role="alert" className="text-sm text-destructive">
@@ -889,6 +849,7 @@ function IntegrationProofStep({ identity, onReady }: { identity: Identity; onRea
         type="button"
         variant="ghost"
         className="justify-self-start"
+        disabled={busy !== null}
         onClick={() => onReady("Integration proof skipped; configure systems and reopen setup")}
       >
         {t("wizard.integrations.skip")}

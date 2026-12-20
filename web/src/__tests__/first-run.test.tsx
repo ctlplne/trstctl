@@ -260,8 +260,11 @@ describe("first-run served capability journey", () => {
       }),
     );
 
+    await user.click(screen.getByText(/test a dynamic secret provider/i));
     await user.click(screen.getByRole("button", { name: /issue dynamic lease/i }));
-    await waitFor(() => expect(apiMock.issueDynamicLease).toHaveBeenCalledWith({ provider: "postgres", role: "readonly", ttl_seconds: 900 }));
+    await waitFor(() => expect(apiMock.issueDynamicLease).toHaveBeenCalledTimes(1));
+    expect(apiMock.issueDynamicLease).toHaveBeenCalledWith({ provider: "postgres", role: "readonly", ttl_seconds: 900 }, expect.stringMatching(/\S/));
+    expect(await screen.findByText(/The service returned lease lease-1/)).toBeVisible();
     expect(screen.queryByText("must-not-be-rendered")).not.toBeInTheDocument();
 
     await user.click(await screen.findByRole("button", { name: /next: optional agent/i }));
