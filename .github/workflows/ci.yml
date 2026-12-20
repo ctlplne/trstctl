@@ -1207,6 +1207,14 @@ jobs:
           $a267IISOutput | ForEach-Object { Write-Output $_ }
           if ($LASTEXITCODE -ne 0) { throw 'Native IIS pool lifecycle failed' }
           if (($a267IISOutput -join "`n") -notmatch 'A267_WINDOWS_IIS_OK') { throw 'Required native IIS proof marker missing' }
+      - name: Native Windows activation environment for IIS
+        if: ${{ !cancelled() && steps.prefetch.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $iisEnvironment = & go test -count=1 -timeout 2m -run '^TestWindowsLocalActionSystemEnvironment$' -v ./internal/connector 2>&1
+          $iisEnvironment | ForEach-Object { Write-Output $_ }
+          if ($LASTEXITCODE -ne 0) { throw 'Native IIS activation environment failed' }
+          if (($iisEnvironment -join "`n") -notmatch '--- PASS: TestWindowsLocalActionSystemEnvironment') { throw 'Missing Windows activation environment proof' }
       - name: Native IIS certificate binding, renewal and rollback
         if: ${{ !cancelled() && steps.prefetch.outcome == 'success' }}
         shell: pwsh

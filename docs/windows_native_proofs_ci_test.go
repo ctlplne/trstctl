@@ -63,6 +63,7 @@ var windowsNativeProofMarkers = []string{
 	"A267_WINDOWS_TASK_OK",
 	"C0423_WINDOWS_TASK_CENSUS_OK",
 	"A267_WINDOWS_IIS_OK",
+	"--- PASS: TestWindowsLocalActionSystemEnvironment",
 	"IIS_HTTP_SYS_RENEWAL_OK",
 	"--- PASS: TestTaskExecutionAbruptProcessExitDoesNotRepeatA267",
 	"A267_WINDOWS_INVENTORY_OK",
