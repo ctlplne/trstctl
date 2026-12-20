@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -16,6 +17,8 @@ import (
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/connector/acm"
 	"trstctl.com/trstctl/internal/connector/acm/acmtest"
+	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // A166-L2: an AWS Certificate Manager target that names the Elastic Load
@@ -26,6 +29,23 @@ import (
 // listener back at the predecessor, uploading nothing, and the receipt says
 // so. Before, every ACM rollback was refused ("keeps no previous version").
 func TestServedACMListenerRollbackRepointsTheListenerA166L2(t *testing.T) {
+	runACMListenerRollback(t, "", 0, false)
+}
+
+func TestACMReadinessConfiguredRoute(t *testing.T) {
+	runACMListenerRollback(t, "payments-listener", 0, false)
+}
+
+func TestACMReadinessAfterFiftyEarlierBindings(t *testing.T) {
+	runACMListenerRollback(t, "", 50, false)
+}
+
+func TestACMReadinessRefusesFailedVerification(t *testing.T) {
+	runACMListenerRollback(t, "", 0, true)
+}
+
+func runACMListenerRollback(t *testing.T, route string, earlier int, failedVerification bool) {
+	t.Helper()
 	const (
 		accessKey = "AKIDA166L2"
 		secretKey = "stand-in-acm-signing-value" // #nosec G101 -- a stand-in fixture value, not a credential (CWE-798)
@@ -58,12 +78,25 @@ func TestServedACMListenerRollbackRepointsTheListenerA166L2(t *testing.T) {
 	var target, owner, ident struct {
 		ID string `json:"id"`
 	}
+	cfg := map[string]any{"endpoint": acmSrv.URL(), "region": "us-east-1", "access_key_id": accessKey,
+		"secret_access_key_ref": "secret://connectors/aws-acm/a166l2", "listener_arn": listener, "elb_endpoint": elb.URL()}
+	if route != "" {
+		cfg["deployment_route"] = route
+	}
 	_ = json.Unmarshal(call(http.MethodPost, "/api/v1/connectors/targets", map[string]any{
 		"name": targetID, "connector": "aws-acm",
-		"config": map[string]any{"endpoint": acmSrv.URL(), "region": "us-east-1", "access_key_id": accessKey,
-			"secret_access_key_ref": "secret://connectors/aws-acm/a166l2", "listener_arn": listener, "elb_endpoint": elb.URL()},
+		"config": cfg,
 	}, http.StatusCreated), &target)
 	_ = json.Unmarshal(call(http.MethodPost, "/api/v1/owners", map[string]any{"kind": "workload", "name": "a166l2-owner"}, http.StatusCreated), &owner)
+	// Create older bindings before the identity with the valid predecessor.
+	var older []string
+	for i := 0; i < earlier; i++ {
+		other, err := h.srv.orch.CreateIdentity(t.Context(), h.tenant, store.Identity{Kind: store.KindX509Certificate, Name: fmt.Sprintf("pending-%d.served.test", i), OwnerID: owner.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		older = append(older, other.ID)
+	}
 	_ = json.Unmarshal(call(http.MethodPost, "/api/v1/identities", map[string]any{"kind": "x509_certificate", "name": "a166l2.served.test", "owner_id": owner.ID}, http.StatusCreated), &ident)
 	call(http.MethodPost, "/api/v1/identities/"+ident.ID+"/connector-target", map[string]any{"target_id": target.ID}, http.StatusOK)
 	call(http.MethodPost, "/api/v1/identities/"+ident.ID+"/transitions", map[string]any{"to": "issued", "reason": "a166l2 issue"}, http.StatusOK)
@@ -91,17 +124,70 @@ func TestServedACMListenerRollbackRepointsTheListenerA166L2(t *testing.T) {
 	if imported, _ := acmSrv.Imported(arns[0]); imported.Tags[acm.FingerprintTag] != predecessor.Fingerprint {
 		t.Fatalf("the predecessor's ACM certificate is tagged %v; want its fingerprint", imported.Tags)
 	}
+	if earlier > 0 {
+		dest, err := h.store.GetDeploymentTarget(t.Context(), h.tenant, target.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Leave their first issuances pending. No other identity should
+		// have replaced the certificate on this listener.
+		for _, id := range older {
+			if _, err := h.srv.orch.BindIdentityDeploymentTarget(t.Context(), h.tenant, id, dest); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.srv.orch.TransitionWithIdempotency(t.Context(), h.tenant, id, orchestrator.StateIssued, "initial issue", "initial-"+id); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if failedVerification {
+		key := first.Items[0].IdempotencyKey
+		if key == "" {
+			t.Fatal("missing original delivery key")
+		}
+		if _, err := h.srv.orch.RecordConnectorDelivery(t.Context(), h.tenant, store.ConnectorDeliveryReceipt{
+			IdentityID: &ident.ID, Destination: "connector.deploy", Connector: "aws-acm", Target: targetID, Fingerprint: predecessor.Fingerprint,
+			Status: "verify_failed", Reason: "listener certificate did not match", IdempotencyKey: key + ":verified",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		delivered, err := h.store.TargetDeliveredFingerprint(t.Context(), h.tenant, target.ID, ident.ID, predecessor.Fingerprint)
+		if err != nil || delivered {
+			t.Fatalf("rollback delivery proof survived failed verification: %v %v", delivered, err)
+		}
+	}
 	status, body := secretsReq(t, h, http.MethodGet, "/api/v1/connectors/targets/"+target.ID, tok, nil)
 	var readiness struct {
 		RollbackReadiness struct {
+			IdentityID             string `json:"identity_id"`
+			Reason                 string `json:"reason"`
 			Model                  string `json:"model"`
 			Ready                  bool   `json:"ready"`
 			PredecessorFingerprint string `json:"predecessor_fingerprint"`
 		} `json:"rollback_readiness"`
 	}
+	if failedVerification {
+		if status != http.StatusOK || json.Unmarshal(body, &readiness) != nil || readiness.RollbackReadiness.Model != "re-bind" ||
+			readiness.RollbackReadiness.Ready || readiness.RollbackReadiness.Reason == "" ||
+			readiness.RollbackReadiness.IdentityID != ident.ID || readiness.RollbackReadiness.PredecessorFingerprint != predecessor.Fingerprint {
+			t.Fatalf("preview of failed verification = %d %+v", status, readiness)
+		}
+		call(http.MethodPost, "/api/v1/connectors/targets/"+target.ID+"/rollback", map[string]any{"identity_id": ident.ID, "reason": "verification failure drill"}, http.StatusConflict)
+		if elb.Serving() != arns[1] {
+			t.Fatal("refused rollback changed the listener")
+		}
+		return
+	}
 	if status != http.StatusOK || json.Unmarshal(body, &readiness) != nil || readiness.RollbackReadiness.Model != "re-bind" ||
+		readiness.RollbackReadiness.IdentityID != ident.ID ||
 		!readiness.RollbackReadiness.Ready || readiness.RollbackReadiness.PredecessorFingerprint != predecessor.Fingerprint {
 		t.Fatalf("rollback readiness after the renewal = %d %s; want ready on the predecessor", status, body)
+	}
+	if earlier > 0 {
+		if elb.Serving() != arns[1] {
+			t.Fatal("preview changed the listener")
+		}
+		return
 	}
 	imports, modifies := acmSrv.Calls(), elb.Modifies()
 	status, body = secretsReq(t, h, http.MethodPost, "/api/v1/connectors/targets/"+target.ID+"/rollback", tok, map[string]any{

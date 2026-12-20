@@ -505,7 +505,7 @@ func (s *Store) ListActiveIssuedCertificatesForIdentity(ctx context.Context, ten
 			   FROM certificates
 			  WHERE tenant_id = $1 AND owner_id = $2 AND $3 = ANY(sans)
 			    AND (source = 'issued' OR issuance_idempotency_key <> '') AND status = 'active'
-			  ORDER BY created_at`,
+			  ORDER BY created_at, id`,
 			tenantID, ownerID, name)
 		if err != nil {
 			return err

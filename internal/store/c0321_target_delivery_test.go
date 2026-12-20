@@ -40,12 +40,12 @@ func TestC0321TargetDeliveryProofForRebind(t *testing.T) {
 		}
 	}
 	now := time.Now().UTC()
-	record := func(n int, identity string, target, status, fp string) {
+	record := func(n int, identity string, target, status, fp, boundTarget string) {
 		t.Helper()
 		err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
 			return s.ApplyConnectorDeliveryRecordedTx(ctx, tx, store.ConnectorDeliveryReceipt{
 				ID: googleuuid.NewString(), TenantID: tenantA, IdentityID: &identity, Destination: "connector.deploy",
-				Connector: "aws-acm", Target: target, Fingerprint: fp, Status: status,
+				Connector: "aws-acm", Target: target, Fingerprint: fp, Status: status, BoundTargetID: boundTarget, CommandQueuedAt: now,
 				IdempotencyKey: "c0321-" + fp + status + target, CreatedAt: now.Add(time.Duration(n) * time.Second), UpdatedAt: now.Add(time.Duration(n) * time.Second),
 			})
 		})
@@ -53,10 +53,14 @@ func TestC0321TargetDeliveryProofForRebind(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	record(1, mine.ID, "listener-a", "verified", "fp-delivered")
-	record(2, mine.ID, "listener-a", "failed", "fp-failed")
-	record(3, other.ID, "listener-a", "verified", "fp-other-identity")
-	record(4, mine.ID, "listener-b", "verified", "fp-other-target")
+	record(1, mine.ID, "listener-a", "verified", "fp-delivered", "")
+	record(2, mine.ID, "listener-a", "failed", "fp-failed", "")
+	record(3, other.ID, "listener-a", "verified", "fp-other-identity", "")
+	record(4, mine.ID, "listener-b", "verified", "fp-other-target", "")
+	// Two destinations may use the same route. A newer receipt with a saved
+	// destination ID cannot authorize a different destination by name.
+	record(5, mine.ID, "listener-a", "verified", "fp-bound-other", otherTargetID)
+	record(6, mine.ID, "listener-a", "verified", "fp-bound-here", targetID)
 	for _, tc := range []struct {
 		name, identity, target, fp string
 		want                       bool
@@ -65,6 +69,8 @@ func TestC0321TargetDeliveryProofForRebind(t *testing.T) {
 		{"failed deploy", mine.ID, targetID, "fp-failed", false},
 		{"another identity's delivery", mine.ID, targetID, "fp-other-identity", false},
 		{"delivered to another target", mine.ID, targetID, "fp-other-target", false},
+		{"delivery pinned to another target", mine.ID, targetID, "fp-bound-other", false},
+		{"delivery pinned to this target", mine.ID, targetID, "fp-bound-here", true},
 		{"never delivered", mine.ID, targetID, "fp-unknown", false},
 	} {
 		got, err := s.TargetDeliveredFingerprint(ctx, tenantA, tc.target, tc.identity, tc.fp)

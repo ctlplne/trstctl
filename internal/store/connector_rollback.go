@@ -174,27 +174,84 @@ func (s *Store) TargetDeliveredFingerprint(ctx context.Context, tenantID, target
 	return ok, err
 }
 
+// targetDeliveryProofSQL is shared by the preview and the final transactional
+// check. A route can be a provider object name, and can be reused. Receipts
+// carrying a destination ID must also match that ID. Older receipts still
+// require the configured route or name, connector, identity and fingerprint.
+const targetDeliveryProofSQL = `
+    SELECT r.identity_id, r.fingerprint
+      FROM connector_delivery_receipts r
+      JOIN deployment_targets t ON t.tenant_id = r.tenant_id AND t.id = $2::uuid
+     WHERE r.tenant_id = $1 AND r.connector = t.type
+       AND (r.bound_target_id IS NULL OR r.bound_target_id = t.id)
+       AND r.target IN (t.name,
+             coalesce(nullif(btrim(t.config->>'target'), ''), nullif(btrim(t.config->>'route'), ''),
+                      nullif(btrim(t.config->>'deployment_route'), ''), nullif(btrim(t.config->>'object'), ''),
+                      nullif(btrim(t.config->>'virtual_service'), ''), t.name))
+       AND ((r.destination = 'connector.deploy' AND r.status IN ('delivered', 'verified')
+             AND r.reason <> 'agent_delivered_verification_failed'
+             AND NOT EXISTS (SELECT 1 FROM connector_delivery_receipts failed
+                   WHERE failed.tenant_id = r.tenant_id AND failed.identity_id = r.identity_id
+                     AND failed.destination = 'connector.deploy' AND failed.status = 'verify_failed'
+                     AND failed.idempotency_key = r.idempotency_key || ':verified'))
+         OR (r.destination = 'connector.rollback' AND r.status = 'rolled_back'))`
+
 func (s *Store) targetDeliveredFingerprintTx(ctx context.Context, tx pgx.Tx, tenantID, targetID, identityID, fingerprint string) (bool, error) {
 	var ok bool
-	err := tx.QueryRow(ctx, `
-		SELECT EXISTS (
-		  SELECT 1 FROM connector_delivery_receipts r
-		  JOIN deployment_targets t ON t.tenant_id = r.tenant_id AND t.id = $2::uuid
-		 WHERE r.tenant_id = $1 AND r.identity_id = $3::uuid AND r.fingerprint = $4
-		   AND r.connector = t.type
-		   AND r.target IN (t.name,
-		         coalesce(nullif(btrim(t.config->>'target'), ''), nullif(btrim(t.config->>'route'), ''),
-		                  nullif(btrim(t.config->>'deployment_route'), ''), nullif(btrim(t.config->>'object'), ''),
-		                  nullif(btrim(t.config->>'virtual_service'), ''), t.name))
-		   AND ((r.destination = 'connector.deploy' AND r.status IN ('delivered', 'verified')
-		         AND r.reason <> 'agent_delivered_verification_failed'
-		         AND NOT EXISTS (SELECT 1 FROM connector_delivery_receipts failed
-		               WHERE failed.tenant_id = r.tenant_id AND failed.identity_id = r.identity_id
-		                 AND failed.destination = 'connector.deploy' AND failed.status = 'verify_failed'
-		                 AND failed.idempotency_key = r.idempotency_key || ':verified'))
-		     OR (r.destination = 'connector.rollback' AND r.status = 'rolled_back')))`,
+	err := tx.QueryRow(ctx, `SELECT EXISTS (
+        SELECT 1 FROM (`+targetDeliveryProofSQL+`) proof
+         WHERE proof.identity_id = $3::uuid AND proof.fingerprint = $4)`,
 		tenantID, targetID, identityID, fingerprint).Scan(&ok)
 	return ok, err
+}
+
+// RebindCandidate identifies one usable predecessor, or the best explanation
+// for a refusal. The transaction that queues a rollback always checks again.
+type RebindCandidate struct {
+	IdentityID string
+	PredecessorCertificate
+	Revoked   bool
+	Delivered bool
+}
+
+// TargetRebindCandidate inspects every active binding in a single snapshot.
+// First select the current leaf exactly as ResolvePredecessorCertificate does.
+// Never fall back to an older leaf of the same identity. Rank across identities
+// only after testing their individual predecessors, returning at most one row.
+func (s *Store) TargetRebindCandidate(ctx context.Context, tenantID, targetID string) (RebindCandidate, error) {
+	var out RebindCandidate
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+            WITH candidates AS (
+                SELECT i.id, i.created_at, p.serial, p.fingerprint,
+                       (p.status = 'revoked' OR p.revoked_at IS NOT NULL) AS revoked,
+                       EXISTS (SELECT 1 FROM (`+targetDeliveryProofSQL+`) proof
+                                WHERE proof.identity_id = i.id AND proof.fingerprint = p.fingerprint) AS delivered
+                  FROM identities i
+                  JOIN deployment_targets t ON t.tenant_id = i.tenant_id AND t.id = $2::uuid
+                  LEFT JOIN LATERAL (
+                      SELECT c.replaces_id FROM certificates c
+                       WHERE c.tenant_id = $1 AND c.owner_id = i.owner_id AND i.name = ANY(c.sans)
+                         AND (c.source = 'issued' OR c.issuance_idempotency_key <> '') AND c.status = 'active'
+                       ORDER BY c.created_at DESC, c.id DESC LIMIT 1
+                  ) leaf ON true
+                  LEFT JOIN certificates p ON p.tenant_id = $1 AND p.id = leaf.replaces_id
+                       AND (p.status IN ('active','superseded','revoked') OR p.revoked_at IS NOT NULL)
+                 WHERE i.tenant_id = $1 AND i.kind IN ('x509_certificate','x509')
+                   AND i.attributes->>'deployment_target_id' = t.id::text
+                   AND i.status IN ('issued','deployed','renewing','renewal_failed')
+                   AND lower(btrim(coalesce(i.attributes->>'intended_connector',''))) IN ('',lower(t.type))
+            )
+            SELECT id::text, coalesce(serial,''), coalesce(fingerprint,''), coalesce(revoked,false), delivered
+              FROM candidates
+             ORDER BY (delivered AND NOT revoked AND fingerprint <> '') DESC NULLS LAST,
+                      (coalesce(fingerprint,'') <> '') DESC, created_at, id
+             LIMIT 1`, tenantID, targetID).Scan(&out.IdentityID, &out.Serial, &out.Fingerprint, &out.Revoked, &out.Delivered)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return RebindCandidate{}, nil
+	}
+	return out, err
 }
 
 // RequeueFailedPQCConnectorRollbackTx is an explicit operator recovery for one

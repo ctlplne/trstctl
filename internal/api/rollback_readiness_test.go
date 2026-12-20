@@ -5,6 +5,8 @@ package api
 import (
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/store"
 )
 
 // A target says whether a rollback would find anything to restore (A46), with
@@ -46,5 +48,15 @@ func TestRollbackReadinessMirrorsTheRollbackRouteRefusals(t *testing.T) {
 				t.Fatalf("a ready verdict names no predecessor or identity: %+v", got)
 			}
 		})
+	}
+}
+
+func TestDisabledDestinationCannotOfferRollback(t *testing.T) {
+	for family, model := range map[string]string{"nginx": "host", "aws-acm": "re-bind"} {
+		api := API{store: &store.Store{}}
+		got := api.rollbackReadiness(t.Context(), "", store.DeploymentTarget{Type: family, Enabled: false})
+		if got.Ready || got.Model != model || !strings.Contains(got.Reason, "disabled") {
+			t.Fatalf("disabled %s rollback preview = %+v", family, got)
+		}
 	}
 }

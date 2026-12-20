@@ -628,7 +628,7 @@ not this file.
 | `internal/server/audit_feed_syslog_mtls_lab_test.go:48` | token_ref is a non-secret environment locator (CWE-798) |
 | `internal/server/audit_feed_syslog_mtls_served_test.go:56` | token_ref is a non-secret environment locator (CWE-798) |
 | `internal/server/auth_unit_test.go:96` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `internal/server/aws_acm_listener_rollback_served_test.go:31` | a stand-in fixture value, not a credential (CWE-798) |
+| `internal/server/aws_acm_listener_rollback_served_test.go:51` | a stand-in fixture value, not a credential (CWE-798) |
 | `internal/server/aws_honeytoken_served_test.go:145` | the fixture's fake decoy secret, not a credential (CWE-798) |
 | `internal/server/aws_honeytoken_trail_queue_served_test.go:127` | the test's own stand-in session values, not credentials (CWE-798) |
 | `internal/server/azure_keyvault_rollback_served_test.go:84` | a stand-in fixture value, not a credential (CWE-798) |

@@ -235,9 +235,20 @@ trstctl update, and what proof says those systems are healthy?” The opening vi
 therefore shows the configured-destination count, the count with listener
 verification evidence, and how many connector types can execute rollback. A target
 without verification evidence is never described as healthy. Opening one
-destination reads its `rollback_readiness`: whether a rollback would find a
-predecessor to restore (re-bind on the appliance or the host agent's retained
-bundle) and, when it would not, the exact reason and what makes it rollable.
+destination shows whether a rollback can restore the previous certificate. A
+host agent can restore its retained bundle. On an appliance, trstctl can point
+the listener back to a certificate the connector previously delivered.
+
+For an appliance, the preview checks every active binding and shows one eligible
+identity and previous certificate. It matches the delivery to that identity,
+certificate fingerprint, connector and configured route or destination name.
+If the receipt records a destination ID, that ID must also match. A failed
+verification disqualifies that delivery. A disabled destination cannot roll back.
+
+Check the identity and fingerprint before requesting rollback. A ready preview
+means the recorded evidence supports the request. The worker still needs to
+confirm the previous object exists on the device. Check the listener again
+afterward to see which certificate it serves.
 
 The first view has one action, **Add destination**. Its dialog explains that saving a
 destination does not deploy a credential. It accepts a non-secret name, one connector
