@@ -31,6 +31,13 @@ const postgresConnectionKey = {
   incomplete: "admin.access.postgresIncomplete",
 } as const;
 
+function sshHostFingerprints(text: string) {
+  return text
+    .split(/\r?\n/)
+    .map((pin) => pin.trim())
+    .filter(Boolean);
+}
+
 const targetSchema = z
   .object({
     allow_personal_sessions: z.boolean(),
@@ -61,6 +68,7 @@ const targetSchema = z
     host: z.string().trim(),
     port: z.string().trim(),
     principals: z.string().trim(),
+    host_key_fingerprints: z.string().trim(),
     web_url: z.string().trim(),
     web_ca_pem: z.string().trim(),
     web_server_name: z.string().trim(),
@@ -116,6 +124,18 @@ const targetSchema = z
       if (!Number.isInteger(port) || port < 1 || port > 65535) ctx.addIssue({ code: "custom", path: ["port"], message: translateNow("admin.access.portHelp") });
       if (splitList(value.principals).length === 0)
         ctx.addIssue({ code: "custom", path: ["principals"], message: translateNow("admin.access.principalsRequired") });
+      if (value.gateway_agent_id && value.gateway_address) {
+        const pins = sshHostFingerprints(value.host_key_fingerprints);
+        // Match validateSSHGatewayPins and config.ValidSSHHostKeyFingerprint.
+        if (pins.length < 1 || pins.length > 8 || pins.some((pin) => !/^SHA256:[A-Za-z0-9+/]{43}$/.test(pin)))
+          ctx.addIssue({ code: "custom", path: ["host_key_fingerprints"], message: translateNow("admin.access.sshPinsRequired") });
+      } else if (value.gateway_agent_id || value.gateway_address) {
+        ctx.addIssue({
+          code: "custom",
+          path: [value.gateway_agent_id ? "gateway_address" : "gateway_agent_id"],
+          message: translateNow("admin.access.gatewayRequired"),
+        });
+      }
     }
   });
 type TargetForm = z.infer<typeof targetSchema>;
@@ -131,6 +151,7 @@ const emptyTarget: TargetForm = {
   host: "",
   port: "22",
   principals: "",
+  host_key_fingerprints: "",
   web_url: "",
   web_ca_pem: "",
   web_server_name: "",
@@ -231,6 +252,7 @@ export function PAMTargetsPanel({
     handleSubmit,
     setValue,
     reset,
+    resetField,
     formState: { errors },
   } = useForm<TargetForm>({
     resolver: zodResolver(registrationSchema),
@@ -240,6 +262,13 @@ export function PAMTargetsPanel({
   const providerID = useWatch({ control, name: "provider_id" });
   const [gatewayAgent, gatewayAddress] = useWatch({ control, name: ["gateway_agent_id", "gateway_address"] });
   const gatewayError = targetType === "postgres" ? t("admin.access.postgresPairRequired") : t("admin.access.gatewayRequired");
+
+  const optionalGateway = targetType === "postgres" || targetType === "ssh";
+
+  // A prior host's approval cannot be reused after changing the destination.
+  function resetPins() {
+    if (targetType === "ssh") resetField("host_key_fingerprints");
+  }
 
   async function createTarget(form: TargetForm) {
     const input: PAMTargetRequest =
@@ -265,6 +294,9 @@ export function PAMTargetsPanel({
       input.account_secret = splitList(form.allowed_roles)[0];
     if (form.allow_personal_sessions && !isCheckoutAccount(form.target_type)) input.allow_personal_sessions = true;
     if (form.folder) input.folder = form.folder;
+    if (form.target_type === "ssh" && form.gateway_agent_id && form.gateway_address) {
+      input.host_key_fingerprints = sshHostFingerprints(form.host_key_fingerprints);
+    }
     if (form.gateway_agent_id && !isCheckoutAccount(form.target_type)) input.gateway_agent_id = form.gateway_agent_id;
     if (form.gateway_address && !isCheckoutAccount(form.target_type)) input.gateway_address = form.gateway_address;
     setBusy(true);
@@ -352,6 +384,7 @@ export function PAMTargetsPanel({
             variant="outline"
             onClick={() => {
               setError(null);
+              resetPins();
               setFormOpen(true);
             }}
           >
@@ -501,12 +534,12 @@ export function PAMTargetsPanel({
           ) : null}
           <label className="grid gap-1 text-sm">
             {t("admin.access.targetId")}
-            <Input {...register("id")} aria-invalid={!!errors.id} />
+            <Input {...register("id", { onChange: resetPins })} aria-invalid={!!errors.id} />
             {errors.id ? <span role="alert">{t("admin.access.targetIdHelp")}</span> : null}
           </label>
           <label className="grid gap-1 text-sm">
             {t("admin.access.targetType")}
-            <Select {...register("target_type")}>
+            <Select {...register("target_type", { onChange: resetPins })}>
               <option value="postgres">{t("admin.access.postgresql")}</option>
               <option value="ssh">{t("admin.access.ssh")}</option>
               <option value="snowflake">{t("admin.access.snowflake")}</option>
@@ -668,12 +701,12 @@ export function PAMTargetsPanel({
             <>
               <label className="grid gap-1 text-sm">
                 {t("admin.access.sshHost")}
-                <Input {...register("host")} aria-invalid={!!errors.host} />
+                <Input {...register("host", { onChange: resetPins })} aria-invalid={!!errors.host} />
                 {errors.host ? <span role="alert">{t("admin.access.hostRequired")}</span> : null}
               </label>
               <label className="grid gap-1 text-sm">
                 {t("admin.access.sshPort")}
-                <Input {...register("port")} aria-invalid={!!errors.port} />
+                <Input {...register("port", { onChange: resetPins })} aria-invalid={!!errors.port} />
                 {errors.port ? <span role="alert">{t("admin.access.portHelp")}</span> : null}
               </label>
               <label className="grid gap-1 text-sm">
@@ -690,6 +723,7 @@ export function PAMTargetsPanel({
           {targetType === "account" ? <p>{t("admin.access.inPlaceAccount.proof")}</p> : null}
           {targetType === "breakglass" ? <p>{t("admin.access.breakglass.proof")}</p> : null}
           {targetType === "postgres" ? <p>{t("admin.access.postgresTLSProof")}</p> : null}
+          {targetType === "ssh" ? <p className="text-sm">{t("admin.access.sshGatewayHelp")}</p> : null}
           {targetType === "snowflake" ? <p>{t("admin.access.snowflakeProof")}</p> : null}
           {targetType === "aws" ? <p>{t("admin.access.awsAPIProof")}</p> : null}
           {targetType === "aws-console" ? <p>{t("admin.access.awsConsoleProof")}</p> : null}
@@ -710,7 +744,9 @@ export function PAMTargetsPanel({
                 }
                 error={errors.gateway_agent_id ? gatewayError : undefined}
               >
-                {(control) => <Input {...control} {...register("gateway_agent_id", { deps: targetType === "postgres" ? "gateway_address" : undefined })} />}
+                {(control) => (
+                  <Input {...control} {...register("gateway_agent_id", { deps: optionalGateway ? "gateway_address" : undefined, onChange: resetPins })} />
+                )}
               </Field>
               <Field
                 label={t("admin.access.gatewayAddress")}
@@ -725,8 +761,20 @@ export function PAMTargetsPanel({
                 }
                 error={errors.gateway_address ? gatewayError : undefined}
               >
-                {(control) => <Input {...control} {...register("gateway_address", { deps: targetType === "postgres" ? "gateway_agent_id" : undefined })} />}
+                {(control) => (
+                  <Input {...control} {...register("gateway_address", { deps: optionalGateway ? "gateway_agent_id" : undefined, onChange: resetPins })} />
+                )}
               </Field>
+              {targetType === "ssh" && gatewayAgent.trim() && gatewayAddress.trim() ? (
+                <Field
+                  label={t("admin.access.sshPins")}
+                  description={t("admin.access.sshPinsHelp")}
+                  required
+                  error={errors.host_key_fingerprints ? t("admin.access.sshPinsRequired") : undefined}
+                >
+                  {(control) => <Textarea {...control} {...register("host_key_fingerprints")} rows={3} spellCheck={false} autoComplete="off" />}
+                </Field>
+              ) : null}
               {targetType === "postgres" ? (
                 <p role="status" className="text-sm font-medium">
                   {t(postgresConnectionKey[postgresConnection(gatewayAgent, gatewayAddress)])}

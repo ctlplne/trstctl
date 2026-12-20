@@ -464,6 +464,123 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     expect(screen.queryByText(/one-time-secret/)).not.toBeInTheDocument();
   });
 
+  it.each(["workload", "personal"])("opens an SSH gateway for the CLI without a requester key using %s proof", async (identity) => {
+    authFixture.subject = "reporter";
+    authFixture.readSessions = true;
+    const user = userEvent.setup();
+    apiMock.pamTargets.mockResolvedValue({
+      items: [
+        { id: "direct", target_type: "ssh", enabled: true, allow_personal_sessions: true },
+        {
+          id: "bastion",
+          target_type: "ssh",
+          enabled: true,
+          allow_personal_sessions: identity === "personal",
+          gateway_agent_id: "gw",
+          gateway_address: "gw.example:7443",
+        },
+      ],
+    });
+    const review = { approval_request_id: "ssh-review", intent_digest: "reviewed-ssh", required_approvals: 2 };
+    apiMock.requestPAMSession.mockResolvedValue({ ...review, request_id: "ssh-request", status: "pending", approval_count: 0 });
+    apiMock.pamRequestProgress.mockResolvedValue({ ...review, status: "approved", approval_count: 2 });
+    apiMock.openPAMSession.mockResolvedValue({
+      id: "77777777-7777-4777-8777-777777777777",
+      target_type: "ssh",
+      target_id: "bastion",
+      role: "user",
+      status: "active",
+      subject: "reporter",
+      requested_by: "reporter",
+      started_at: "2026-11-05T10:00:00Z",
+      expires_at: "2026-11-05T10:10:00Z",
+      delivery: "gateway",
+      gateway: { agent_id: "gw", address: "gw.example:7443", spiffe_id: "spiffe://t/agent/gw", ticket: "one-time-fixture" },
+    });
+    renderPage();
+    await screen.findByRole("heading", { level: 1, name: "People and roles" });
+    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    await user.click(await screen.findByRole("button", { name: "Request privileged session" }));
+    const form = within(screen.getByRole("dialog", { name: "Request privileged session" }));
+    if (identity === "personal") await user.click(form.getByRole("button", { name: "Use my sign-in" }));
+    await user.selectOptions(form.getByLabelText("Target type"), "ssh");
+    const target = form.getByLabelText("Target ID");
+    if (identity === "personal") {
+      await form.findByRole("option", { name: "bastion" });
+      await user.selectOptions(target, "bastion");
+      await user.selectOptions(form.getByLabelText("Role"), "user");
+    } else {
+      await user.type(target, "direct");
+      await user.type(form.getByLabelText("SSH public key"), "old-public-key");
+      await user.clear(target);
+      await user.type(target, "bastion");
+      await user.type(form.getByLabelText("Role"), "user");
+      await user.type(form.getByLabelText("Method"), "oidc");
+      await user.type(form.getByLabelText("Payload (base64)"), "YWJj");
+    }
+    expect(await form.findByText(/gateway creates the SSH key/i)).toBeVisible();
+    expect(form.queryByLabelText("SSH public key")).not.toBeInTheDocument();
+    expect(form.getByRole("checkbox", { name: /Open in the browser/ })).not.toBeChecked();
+    await user.type(form.getByLabelText("SSH principal"), "reporter");
+    await user.type(form.getByLabelText("Reason"), "Check a report");
+    await user.click(form.getByRole("button", { name: "Request review" }));
+    const activate = await form.findByRole("button", { name: "Activate approved session" });
+    await waitFor(() => expect(activate).toBeEnabled());
+    const request = apiMock.requestPAMSession.mock.calls[0][0];
+    expect(request).toMatchObject({ target_type: "ssh", target_id: "bastion", ssh_principal: "reporter", role: "user" });
+    expect(request.method).toBe(identity === "personal" ? "browser_session" : "oidc");
+    expect(request).not.toHaveProperty("ssh_public_key");
+    await user.click(activate);
+    expect(await form.findByText("Session opened")).toBeVisible();
+    expect(apiMock.openPAMSession.mock.calls[0][0]).toEqual({ ...request, approval_request_id: "ssh-review", intent_digest: "reviewed-ssh" });
+    expect(form.queryByText("one-time-fixture")).not.toBeInTheDocument();
+    expect(form.getByRole("button", { name: "Reveal one-time credential" })).toBeEnabled();
+    expect(form.queryByRole("button", { name: "Open terminal" })).not.toBeInTheDocument();
+  });
+
+  it("requires a direct SSH key after leaving a gateway, ignoring other protocols and disabled gateways", async () => {
+    authFixture.subject = "reporter";
+    authFixture.readSessions = true;
+    const user = userEvent.setup();
+    const gateway = { gateway_agent_id: "gw", gateway_address: "gw.example:7443" };
+    const review = { approval_request_id: "direct-review", intent_digest: "direct", status: "pending", approval_count: 0, required_approvals: 2 };
+    apiMock.requestPAMSession.mockResolvedValue({ ...review, request_id: "local-request" });
+    apiMock.pamRequestProgress.mockResolvedValue(review);
+    apiMock.pamTargets.mockResolvedValue({
+      items: [
+        { id: "via", target_type: "ssh", enabled: true, ...gateway },
+        { id: "local", target_type: "postgres", enabled: true, ...gateway },
+        { id: "local", target_type: "ssh", enabled: true },
+        { id: "old", target_type: "ssh", enabled: false, ...gateway },
+      ],
+    });
+    renderPage();
+    await screen.findByRole("heading", { level: 1, name: "People and roles" });
+    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    await user.click(await screen.findByRole("button", { name: "Request privileged session" }));
+    const form = within(screen.getByRole("dialog", { name: "Request privileged session" }));
+    await user.selectOptions(form.getByLabelText("Target type"), "ssh");
+    const target = form.getByLabelText("Target ID");
+    await user.type(target, "old");
+    await user.type(form.getByLabelText("SSH public key"), "previous-key");
+    await user.clear(target);
+    await user.type(target, "via");
+    expect(await form.findByText(/gateway creates the SSH key/i)).toBeVisible();
+    await user.clear(target);
+    await user.type(target, "local");
+    expect(form.getByLabelText("SSH public key")).toHaveValue("");
+    await user.type(form.getByLabelText("Role"), "user");
+    await user.type(form.getByLabelText("Method"), "oidc");
+    await user.type(form.getByLabelText("Payload (base64)"), "YWJj");
+    await user.click(form.getByRole("button", { name: "Request review" }));
+    expect(await form.findByText("Enter the SSH public key to certify.")).toBeVisible();
+    expect(apiMock.requestPAMSession).not.toHaveBeenCalled();
+    await user.type(form.getByRole("textbox", { name: /SSH public key/ }), "direct-public-key");
+    await user.click(form.getByRole("button", { name: "Request review" }));
+    await waitFor(() => expect(apiMock.requestPAMSession).toHaveBeenCalledTimes(1));
+    expect(apiMock.requestPAMSession.mock.calls[0][0]).toMatchObject({ target_id: "local", target_type: "ssh", ssh_public_key: "direct-public-key" });
+  });
+
   it("opens an SSH session for the browser with no key and offers its terminal (A259)", async () => {
     authFixture.subject = member.subject;
     const user = userEvent.setup();

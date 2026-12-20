@@ -246,6 +246,101 @@ it("tells the registrar a PostgreSQL target's private CA travels with each gatew
   expect(within(form).queryByText(/a private CA needs no copy on the gateway's host/)).not.toBeInTheDocument();
 });
 
+async function sshRegistration() {
+  const user = userEvent.setup();
+  apiMock.pamTargets.mockResolvedValue({ items: [] });
+  apiMock.registerPAMTarget.mockImplementation(async (input) => ({ ...input, source: "tenant", enabled: true }));
+  mount(true);
+  await user.click(await screen.findByRole("button", { name: "Register target" }));
+  const form = within(screen.getByRole("dialog", { name: "Register target" }));
+  await user.selectOptions(form.getByLabelText("Target type"), "ssh");
+  await user.type(form.getByLabelText("Target ID"), "reports");
+  await user.type(form.getByLabelText("SSH host"), "ssh.example");
+  await user.type(form.getByLabelText("SSH principals"), "reporter");
+  expect(form.queryByRole("textbox", { name: "SSH host key fingerprints" })).not.toBeInTheDocument();
+  const agent = form.getByLabelText("Gateway agent ID");
+  const address = form.getByLabelText("Gateway address (host:port)");
+  const submit = form.getByRole("button", { name: "Register target" });
+  const gatewayID = "85c46b78-26b1-401d-bdf4-3b09cadb19eb";
+  await user.click(agent);
+  await user.paste(gatewayID);
+  return { user, form, agent, address, submit, gatewayID };
+}
+
+it("requires independently reviewed SSH host fingerprints for an enrolled gateway and sends exactly the reviewed list", async () => {
+  const { user, form, address, submit, gatewayID } = await sshRegistration();
+  await user.click(submit);
+  await waitFor(() => expect(address).toHaveAttribute("aria-invalid", "true"));
+  expect(apiMock.registerPAMTarget).not.toHaveBeenCalled();
+  await user.type(address, "gateway.example:8443");
+  const field = form.getByRole("textbox", { name: "SSH host key fingerprints" });
+  expect(field).toHaveAttribute("aria-required", "true");
+  expect(field).toHaveAccessibleDescription(/independently verified channel/i);
+  expect(field).toHaveValue("");
+  const pins = Array.from("ABCDEFGH", (letter) => "SHA256:" + letter.repeat(42) + "A");
+  for (const value of ["", "SHA256:short", pins[0] + "=", pins.concat(pins[0]).join("\n")]) {
+    await user.clear(field);
+    if (value) {
+      await user.click(field);
+      await user.paste(value);
+    }
+    await user.click(submit);
+    await waitFor(() => expect(field).toHaveAccessibleDescription(/Enter 1 to 8 reviewed fingerprints/));
+    expect(apiMock.registerPAMTarget).not.toHaveBeenCalled();
+  }
+  await user.clear(field);
+  await user.click(field);
+  await user.paste(" " + pins.join(" \r\n ") + "\n");
+  await user.click(submit);
+  await waitFor(() =>
+    expect(apiMock.registerPAMTarget).toHaveBeenCalledWith(
+      {
+        id: "reports",
+        target_type: "ssh",
+        host: "ssh.example",
+        port: 22,
+        principals: ["reporter"],
+        gateway_agent_id: gatewayID,
+        gateway_address: "gateway.example:8443",
+        host_key_fingerprints: pins,
+      },
+      expect.any(String),
+    ),
+  );
+  expect(apiMock.registerPAMTarget).toHaveBeenCalledTimes(1);
+});
+
+it("does not reuse SSH host fingerprints after a host or gateway change or send them for direct access", async () => {
+  const { user, form, agent, address, submit } = await sshRegistration();
+  await user.type(address, "gateway.example:443");
+  const field = form.getByRole("textbox", { name: "SSH host key fingerprints" });
+  for (const input of [form.getByLabelText("SSH host"), address]) {
+    await user.click(field);
+    await user.paste("SHA256:" + "A".repeat(43));
+    await user.type(input, "2");
+    expect(field).toHaveValue("");
+    await user.click(submit);
+    await waitFor(() => expect(field).toHaveAttribute("aria-invalid", "true"));
+    expect(apiMock.registerPAMTarget).not.toHaveBeenCalled();
+  }
+  await user.click(field);
+  await user.paste("SHA256:" + "A".repeat(43));
+  await user.clear(agent);
+  expect(form.queryByRole("textbox", { name: "SSH host key fingerprints" })).not.toBeInTheDocument();
+  await user.click(submit);
+  await waitFor(() => expect(agent).toHaveAttribute("aria-invalid", "true"));
+  expect(apiMock.registerPAMTarget).not.toHaveBeenCalled();
+  await user.clear(address);
+  await user.click(submit);
+  await waitFor(() =>
+    expect(apiMock.registerPAMTarget).toHaveBeenCalledWith(
+      { id: "reports", target_type: "ssh", host: "ssh.example2", port: 22, principals: ["reporter"] },
+      expect.any(String),
+    ),
+  );
+  expect(apiMock.registerPAMTarget).toHaveBeenCalledTimes(1);
+});
+
 it("requires a gateway for a Snowflake stand-in account and submits only references", async () => {
   const user = userEvent.setup();
   apiMock.pamTargets.mockResolvedValue({ items: [] });

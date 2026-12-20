@@ -39,6 +39,7 @@ import {
   type PAMApprovalRequest,
   type PAMSession,
   type PAMSessionRequest,
+  type PAMTargetList,
   type RoleList,
   ReauthenticationRequiredError,
 } from "@/lib/api";
@@ -122,12 +123,23 @@ const pamFormSchema = z
     if (seconds > 1 && value.ttl_seconds && Number(value.ttl_seconds) < seconds) {
       ctx.addIssue({ code: "custom", path: ["ttl_seconds"], message: translateNow("admin.access.minimumSessionTTL", { seconds }) });
     }
-    if (value.target_type === "ssh" && !value.browser && !value.ssh_public_key) {
-      ctx.addIssue({ code: "custom", path: ["ssh_public_key"], message: translateNow("admin.access.sshKeyRequired") });
-    }
   });
 
 type PAMSessionFormState = z.infer<typeof pamFormSchema>;
+
+// The target's gateway generates the SSH key for both CLI and browser sessions.
+// Never infer that binding from a name, a disabled row or another target type.
+function hasSSHGateway(catalog: PAMTargetList | null | undefined, id: string, personal: boolean) {
+  return catalog?.items.some(
+    (target) =>
+      target.target_type === "ssh" &&
+      target.enabled &&
+      (!personal || target.allow_personal_sessions) &&
+      target.id === id.trim() &&
+      !!target.gateway_agent_id?.trim() &&
+      !!target.gateway_address?.trim(),
+  );
+}
 
 const defaultPAMSessionForm: PAMSessionFormState = {
   target_type: "postgres",
@@ -737,7 +749,7 @@ function AccessWorkspace() {
         ...(form.reason ? { reason: form.reason } : {}),
         ...(form.ttl_seconds ? { ttl_seconds: ttl } : {}),
         ...(form.target_type === "ssh" && form.ssh_principal ? { ssh_principal: form.ssh_principal } : {}),
-        ...(form.target_type === "ssh" && !form.browser ? { ssh_public_key: form.ssh_public_key } : {}),
+        ...(form.target_type === "ssh" && !form.browser && form.ssh_public_key ? { ssh_public_key: form.ssh_public_key } : {}),
       };
       if (!pamExact) setPAMBrowser(form.browser && PAM_BROWSER_TYPES.has(form.target_type));
       setPAMExact(input);
@@ -2011,6 +2023,19 @@ function PAMFormDialog({
             : reviewStatus === "consumed"
               ? t("admin.access.sessionConsumed")
               : t("admin.access.sessionAwaitingApproval");
+  const catalog = useApiQuery(["pam-targets"], api.pamTargets, { enabled: !locked && !created, retry: false });
+  const available = catalog.error ? undefined : catalog.data;
+  const sessionSchema = useMemo(
+    () =>
+      pamFormSchema.transform((value, ctx) => {
+        if (value.target_type !== "ssh") return value;
+        // Drop a key typed for a previous direct target before either submit path.
+        if (value.browser || hasSSHGateway(available, value.target_id, value.personal)) return { ...value, ssh_public_key: "" };
+        if (!value.ssh_public_key) ctx.addIssue({ code: "custom", path: ["ssh_public_key"], message: translateNow("admin.access.sshKeyRequired") });
+        return value;
+      }),
+    [available],
+  );
   const {
     register,
     control,
@@ -2019,7 +2044,7 @@ function PAMFormDialog({
     setValue,
     formState: { errors },
   } = useForm<PAMSessionFormState>({
-    resolver: zodResolver(pamFormSchema),
+    resolver: zodResolver(sessionSchema),
     defaultValues: defaultPAMSessionForm,
   });
   const targetType = useWatch({ control, name: "target_type" });
@@ -2027,7 +2052,10 @@ function PAMFormDialog({
   const browserChosen = useWatch({ control, name: "browser" });
   const personal = useWatch({ control, name: "personal" });
   const targetID = useWatch({ control, name: "target_id" });
-  const catalog = useApiQuery(["pam-targets"], api.pamTargets, { enabled: !locked && !created, retry: false });
+  const sshGateway = targetType === "ssh" && hasSSHGateway(available, targetID, personal);
+  useEffect(() => {
+    if (sshGateway) setValue("ssh_public_key", "");
+  }, [sshGateway, setValue]);
   const personalTargets = (catalog.data?.items ?? []).filter((target) => target.enabled && target.allow_personal_sessions && target.target_type === targetType);
   const selected = personalTargets.find((target) => target.id === targetID);
   const destination = personal
@@ -2358,7 +2386,8 @@ function PAMFormDialog({
               <FormField label={t("admin.access.sshPrincipal")}>
                 <Input {...register("ssh_principal")} />
               </FormField>
-              {browserChosen ? null : (
+              {sshGateway ? <p className="text-xs text-muted-foreground">{t("admin.access.sshGatewayKey")}</p> : null}
+              {browserChosen || sshGateway ? null : (
                 <FormField label={translateNow("source.ssh.public.key.c9be6a369e")} hint={errors.ssh_public_key?.message}>
                   <Textarea className="min-h-24 font-mono text-xs" {...register("ssh_public_key")} aria-invalid={Boolean(errors.ssh_public_key)} />
                 </FormField>

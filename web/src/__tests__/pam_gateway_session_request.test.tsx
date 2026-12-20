@@ -103,7 +103,8 @@ it("requests a reviewed web console session and shows how to connect, with its t
   await user.click(await within(dialog).findByRole("button", { name: "Activate approved session" }));
   expect(await within(dialog).findByText("Session opened")).toBeInTheDocument();
   expect(apiMock.openPAMSession.mock.calls[0][0]).not.toHaveProperty("browser");
-  expect(within(dialog).getByText("trstctl access sessions connect 88888888-8888-4888-8888-888888888888 --ticket-file ticket.txt")).toBeInTheDocument();
+  expect(within(dialog).getByText("trstctl-cli access sessions connect 88888888-8888-4888-8888-888888888888 --ticket-file ticket.txt")).toBeInTheDocument();
+  expect(within(dialog).queryByText(/^trstctl access sessions connect /)).not.toBeInTheDocument();
   expect(within(dialog).getByText(/open the address it prints in your browser/)).toBeInTheDocument();
   expect(within(dialog).queryByText("one-time-gateway-ticket")).not.toBeInTheDocument();
   await user.click(within(dialog).getByRole("button", { name: "Reveal one-time credential" }));

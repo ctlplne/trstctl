@@ -516,6 +516,20 @@ Target commands are `trstctl-cli access targets list`,
 
 #### Sessions through the access gateway (A254)
 
+In **Privileged access targets → Register target**, choose **SSH** and enter the
+destination host, port and permitted principals. Leave both gateway fields
+empty for direct SSH. For gateway access, enter the enrolled **Gateway agent ID**
+and **Gateway address (host:port)**. Ask the owner of the destination SSH
+server for independently verified host key fingerprints. Enter one approved
+`SHA256:` fingerprint per line under **SSH host key fingerprints**. The
+console clears the list if you change the destination. Verify the values for
+the new destination before registering it.
+
+For an approved session through the gateway, select **Open in the browser**
+when requesting a terminal. Leave it unchecked to use the CLI tunnel. The
+gateway creates the session key in both cases. Direct SSH requires your own
+public key.
+
 A PostgreSQL or SSH target may be bound to an access gateway: a `trstctl-agent` in its own
 process with the **gateway** role (granted with `agents:relay.grant`) started with
 `--access-gateway-listen ADDR`. Register the target with `gateway_agent_id` (the agent)

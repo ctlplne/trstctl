@@ -41,6 +41,8 @@
 
   --color-status-success: hsl(var(--status-success));
   --color-status-warning: hsl(var(--status-warning));
+  --color-status-danger: hsl(var(--risk-critical));
+  --color-status-critical: hsl(var(--risk-critical));
   --color-status-neutral: hsl(var(--status-neutral));
   --color-status-info: hsl(var(--status-info));
 

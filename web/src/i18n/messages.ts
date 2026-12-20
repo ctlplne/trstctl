@@ -2497,7 +2497,7 @@ export const messages = {
     description: "Privileged session dialog: gateway session types (A273).",
   },
   "admin.access.gatewayConnectCommand": {
-    defaultMessage: "trstctl access sessions connect {id} --ticket-file ticket.txt",
+    defaultMessage: "trstctl-cli access sessions connect {id} --ticket-file ticket.txt",
     description: "Privileged session dialog: the CLI command that opens a gateway session's tunnel (A273); the command is literal.",
   },
   "admin.access.gatewayTicket": { defaultMessage: "Gateway ticket (shown once)", description: "Privileged session dialog: gateway session types (A273)." },
@@ -10492,6 +10492,11 @@ export const messages = {
     description: "Qualified PAM revocation completion state.",
   },
   "admin.access.revokeFailed": { defaultMessage: "Could not request revocation", description: "PAM revoke mutation failure title." },
+  "admin.access.sshGatewayKey": {
+    defaultMessage:
+      "The gateway creates the SSH key for this session. Choose Open in the browser for a terminal, or leave it unchecked to connect through the CLI with a gateway ticket.",
+    description: "An SSH gateway supplies the key regardless of the requester's choice of client.",
+  },
   "admin.access.sshDirect": {
     defaultMessage: "Direct connection with an SSH client",
     description: "The target has no access gateway for a browser terminal.",
@@ -11309,6 +11314,21 @@ export const messages = {
     description: "A PostgreSQL role is absent from the selected provider.",
   },
   "admin.access.useReader": { defaultMessage: "Use reader", description: "Set the exact guided PostgreSQL role as the only allowed role." },
+  "admin.access.sshGatewayHelp": {
+    defaultMessage:
+      "Leave both gateway fields empty for direct SSH. For gateway access, enter the enrolled agent ID and address, then supply the destination server’s reviewed host key fingerprints.",
+    description: "SSH registration modes and the extra requirement for a gateway.",
+  },
+  "admin.access.sshPins": { defaultMessage: "SSH host key fingerprints", description: "Approved host identities for this SSH destination." },
+  "admin.access.sshPinsHelp": {
+    defaultMessage:
+      "Obtain these from the SSH server owner through an independently verified channel. Paste one SHA256 fingerprint per line. Changing the destination clears this list.",
+    description: "Require the registrar to supply independently reviewed SSH host fingerprints.",
+  },
+  "admin.access.sshPinsRequired": {
+    defaultMessage: "Enter 1 to 8 reviewed fingerprints, one per line. Each starts with SHA256: followed by 43 unpadded Base64 characters.",
+    description: "SSH gateway fingerprint format and count.",
+  },
   "admin.access.sshHost": { defaultMessage: "SSH host", description: "PAM SSH target host." },
   "admin.access.sshPort": { defaultMessage: "SSH port", description: "PAM SSH target TCP port." },
   "admin.access.hostPort": { defaultMessage: "{host}:{port}", description: "PAM SSH target host and port readback." },
