@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
+import { RbacProvider } from "@/components/rbac";
 import { AssuranceRecordPanel } from "@/components/certs";
 import type { CertificateAssuranceRecord } from "@/lib/api";
 
@@ -67,6 +69,49 @@ describe("A179 certificate assurance record", () => {
     await userEvent.click(screen.getByRole("button", { name: "Download the signed record" }));
     expect(saved).toBe("assurance-record-00000000-0000-4000-8000-0000000000c1.json");
     expect(createObjectURL).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([true, false])("links the signed history only when audit access is granted (%s)", async (canAudit) => {
+    const event = (sequence: number, type: string) => ({
+      sequence,
+      type,
+      event_id: `event-${sequence}`,
+      hash: `hash-${sequence}`,
+      at: signed.record.generated_at,
+    });
+    apiMock.certificateAssuranceRecord.mockResolvedValue({
+      ...signed,
+      record: {
+        ...signed.record,
+        audit: [
+          event(18, "identity.issued"),
+          event(19, "certificate.recorded"),
+          event(0, "identity.renewing"),
+          event(24, "discovery.started"),
+          event(26, "identity.renewing"),
+        ],
+      },
+    });
+    render(
+      <MemoryRouter>
+        <RbacProvider permissions={canAudit ? ["certs:read", "audit:read"] : ["certs:read"]}>
+          <AssuranceRecordPanel certificateId={signed.record.credential.certificate_id} />
+        </RbacProvider>
+      </MemoryRouter>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Build the signed assurance record" }));
+    await screen.findByRole("button", { name: "Download the signed record" });
+    if (!canAudit) {
+      expect(screen.queryByRole("link")).not.toBeInTheDocument();
+      return;
+    }
+    expect(screen.getAllByRole("link")).toHaveLength(3);
+    expect(screen.getByRole("link", { name: "Renewal request · event 26" })).toHaveAttribute("href", "/audit?as_of=26&limit=1");
+    expect(screen.getByRole("link", { name: "Issuance request · event 18" })).toHaveAttribute("href", "/audit?as_of=18&limit=1");
+    const record = screen.getByRole("link", { name: "Certificate recorded · event 19" });
+    expect(record).toHaveAttribute("href", "/audit?as_of=19&limit=1");
+    expect(record).toHaveAttribute("target", "_blank");
+    expect(record).toHaveAttribute("rel", "noopener noreferrer");
   });
 
   it("says so when the record cannot be built", async () => {

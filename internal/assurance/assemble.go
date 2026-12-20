@@ -44,7 +44,7 @@ func (a *Assembler) Record(ctx context.Context, tenantID, certificateID string) 
 	if err != nil {
 		return Record{}, err
 	}
-	refs, err := a.auditReferences(ctx, tenantID, []store.Certificate{in.Evidence.Certificate})
+	refs, err := a.auditReferences(ctx, tenantID, []Inputs{in})
 	if err != nil {
 		return Record{}, err
 	}
@@ -90,19 +90,17 @@ func (a *Assembler) Recent(ctx context.Context, tenantID string, from, through t
 		return nil, false, err
 	}
 	inputs := make([]Inputs, 0, len(ids))
-	certificates := make([]store.Certificate, 0, len(ids))
 	for _, id := range ids {
 		in, err := a.inputs(ctx, tenantID, id)
 		if err != nil {
 			return nil, false, err
 		}
 		inputs = append(inputs, in)
-		certificates = append(certificates, in.Evidence.Certificate)
 	}
 	// One pass over the audit history answers for every certificate of the
 	// report. A pass per certificate and name replayed the history up to
 	// PackLimit*2 times for one request (N0112).
-	refs, err := a.auditReferences(ctx, tenantID, certificates)
+	refs, err := a.auditReferences(ctx, tenantID, inputs)
 	if err != nil {
 		return nil, false, err
 	}
@@ -130,18 +128,28 @@ type certificateAuditReferences struct {
 }
 
 // auditReferences are, for each certificate, the tenant audit-chain entries
-// that name it by id or fingerprint, oldest first, at most auditLimit each.
+// that name it by id or fingerprint or match a retained issuance event ID.
+// Results are oldest first, at most auditLimit each.
 // All certificates are answered from one read of the history. Each reference
 // carries the hash its record has in the tenant's full audit chain, so it can
 // be checked against an export.
-func (a *Assembler) auditReferences(ctx context.Context, tenantID string, certificates []store.Certificate) (map[string]certificateAuditReferences, error) {
-	out := make(map[string]certificateAuditReferences, len(certificates))
-	if a.Audit == nil || len(certificates) == 0 {
+func (a *Assembler) auditReferences(ctx context.Context, tenantID string, inputs []Inputs) (map[string]certificateAuditReferences, error) {
+	out := make(map[string]certificateAuditReferences, len(inputs))
+	if a.Audit == nil || len(inputs) == 0 {
 		return out, nil
 	}
 	owners := map[string][]string{} // search term -> certificate ids it names
+	// Keep exact IDs separate from searchable text. A note that mentions
+	// a request ID cannot stand in for the request in a signed record.
+	byEvent := make(map[string][]string)
 	var terms []string
-	for _, cert := range certificates {
+	for _, in := range inputs {
+		cert := in.Evidence.Certificate
+		for _, id := range []string{in.Issuance.EventID, cert.IssuanceEventID} {
+			if id != "" {
+				byEvent[id] = append(byEvent[id], cert.ID)
+			}
+		}
 		for _, term := range []string{cert.ID, cert.Fingerprint} {
 			if term == "" {
 				continue
@@ -153,15 +161,22 @@ func (a *Assembler) auditReferences(ctx context.Context, tenantID string, certif
 			owners[key] = append(owners[key], cert.ID)
 		}
 	}
-	if len(terms) == 0 {
+	if len(terms) == 0 && len(byEvent) == 0 {
 		return out, nil
 	}
-	records, err := a.Audit.Search(ctx, audit.Query{TenantID: tenantID, ContainsAny: terms, FullChainHashes: true})
+	eventIDs := make(map[string]struct{}, len(byEvent))
+	for id := range byEvent {
+		eventIDs[id] = struct{}{}
+	}
+	records, err := a.Audit.Search(ctx, audit.Query{TenantID: tenantID, ContainsAny: terms, AnyEventIDs: eventIDs, FullChainHashes: true})
 	if err != nil {
 		return nil, err
 	}
 	for _, record := range records { // oldest first
 		named := map[string]bool{}
+		for _, id := range byEvent[record.ID] {
+			named[id] = true
+		}
 		for _, term := range audit.RecordMentions(record, terms) {
 			for _, id := range owners[strings.ToLower(term)] {
 				named[id] = true

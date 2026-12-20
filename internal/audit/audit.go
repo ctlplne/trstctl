@@ -79,6 +79,10 @@ type Query struct {
 	// the terms. It lets one pass over the history answer for many subjects
 	// (N0112) where a search per subject replays the history each time.
 	ContainsAny []string `json:"-"`
+	// AnyEventIDs adds exact envelope IDs to the ContainsAny alternatives.
+	// A lifecycle request precedes its certificate and cannot name the new
+	// fingerprint. All other selectors, including Contains, still apply.
+	AnyEventIDs map[string]struct{} `json:"-"`
 	// FullChainHashes gives each record of a content-filtered result the hash
 	// it has in the tenant's full chain, instead of a hash in a chain made of
 	// the selected records only. A reference to one record then matches an
@@ -421,7 +425,7 @@ func (s *Service) searchWithCapturedViews(ctx context.Context, q Query, views ma
 // rather than only by when or where they fall in the tenant's sequence.
 func (q Query) ContentFiltered() bool {
 	return q.Tool != "" || len(q.Types) > 0 || len(q.ExcludeTypePrefixes) > 0 ||
-		q.FeatureID != "" || q.Action != "" || q.Contains != "" || len(q.ContainsAny) > 0
+		q.FeatureID != "" || q.Action != "" || q.Contains != "" || len(q.ContainsAny) > 0 || len(q.AnyEventIDs) > 0
 }
 
 // Contiguous reports whether records are one unbroken run of tenant sequence
@@ -590,25 +594,22 @@ func (q Query) matches(e events.Event, tenantSequence uint64) bool {
 	if ftypes, set := q.featureActionTypes(); set && !contains(ftypes, e.Type) {
 		return false
 	}
-	if q.Contains != "" || len(q.ContainsAny) > 0 {
-		text := newMentionText(e.Type, e.Data, e.Actor)
-		if q.Contains != "" && !text.mentions(q.Contains) {
-			return false
-		}
-		if len(q.ContainsAny) > 0 {
-			any := false
-			for _, term := range q.ContainsAny {
-				if text.mentions(term) {
-					any = true
-					break
-				}
-			}
-			if !any {
-				return false
-			}
+	if q.Contains == "" && len(q.ContainsAny) == 0 && len(q.AnyEventIDs) == 0 {
+		return true
+	}
+	text := newMentionText(e.Type, e.Data, e.Actor)
+	if q.Contains != "" && !text.mentions(q.Contains) {
+		return false
+	}
+	if _, ok := q.AnyEventIDs[e.ID]; ok && e.ID != "" {
+		return true
+	}
+	for _, term := range q.ContainsAny {
+		if text.mentions(term) {
+			return true
 		}
 	}
-	return true
+	return len(q.ContainsAny) == 0 && len(q.AnyEventIDs) == 0
 }
 
 // mentionText is the lower-cased text of one record that Contains searches:

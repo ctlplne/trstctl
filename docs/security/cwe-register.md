@@ -1357,7 +1357,7 @@ not this file.
 | `internal/attest/tpmquote/tpmquote.go:70` | a challenge is at most a few hundred bytes (CWE-190) |
 | `internal/audit/archived_boundary_ref_test.go:19` | a reference is below 2^53 (CWE-190) |
 | `internal/audit/archived_boundary_ref_test.go:54` | references are below 2^53 (CWE-190) |
-| `internal/audit/audit.go:193` | event sequence/count fits int64 by construction; bounded by the log (CWE-190) |
+| `internal/audit/audit.go:197` | event sequence/count fits int64 by construction; bounded by the log (CWE-190) |
 | `internal/audit/retention_checkpoint.go:62` | seq is at most MaxInt64 (CWE-190) |
 | `internal/audit/retention_checkpoint.go:83` | BoundaryRef is at most MaxInt64 (CWE-190) |
 | `internal/audit/retention_checkpoint.go:91` | DecodeRef returns a positive value (CWE-190) |

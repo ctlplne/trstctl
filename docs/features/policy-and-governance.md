@@ -1781,6 +1781,21 @@ stage with its evidence ID:
   their chain hashes. Each hash is the one the entry has in the tenant's full audit
   chain, so it matches the same entry in an unfiltered audit export.
 
+To trace an issuance, open **Certificates**, choose **Review**, then **Build
+the signed assurance record**. With `audit:read`, open the related events in
+**Change history**. Compare each event's sequence number and hash with the
+signed record. For a lifecycle request, `identity.issued` or
+`identity.renewing` identifies the initiating account when the actor is
+available. The control plane's issuance worker records the resulting
+certificate as `trstctl:issuance-worker`. Approval, when required, has its own
+evidence. A recording by the worker alone proves neither approval nor deployment.
+
+The record looks up the retained request by event ID, even if its text
+predates the certificate fingerprint. Older recordings can have no actor.
+Building a new record leaves that history intact. If a referenced event has
+moved to an archive, check the corresponding signed export. The audit
+references are limited to 100 per certificate.
+
 Each stage is classified: `independently_observed` when evidence came from outside
 trstctl's own record (a discovery scan, an endpoint seen serving this certificate),
 `recorded_only` when only trstctl's record of its own action stands behind it, and

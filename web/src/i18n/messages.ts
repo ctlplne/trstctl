@@ -43434,6 +43434,23 @@ export const messages = {
       "Publicly trusted TLS certificates issued from 2026-03-15 may be valid at most 200 days, from 2027-03-15 100 days, and from 2029-03-15 47 days. The lifetime-readiness report flags a longer maximum validity, or none.",
     description: "Hint under the public TLS checkbox naming the dated maxima.",
   },
+  "certificates.assurance.history": {
+    defaultMessage:
+      "Open related events in Change history to check who requested the change and who recorded the result. Compare the sequence and hash with the signed record.",
+    description: "How to verify the actors without copying personal details into the signed record.",
+  },
+  "certificates.assurance.request": {
+    defaultMessage: "Issuance request · event {sequence}",
+    description: "Audit reference for an issuance transition.",
+  },
+  "certificates.assurance.renewalRequest": {
+    defaultMessage: "Renewal request · event {sequence}",
+    description: "Audit reference for a renewal transition.",
+  },
+  "certificates.assurance.recording": {
+    defaultMessage: "Certificate recorded · event {sequence}",
+    description: "Audit reference for the recorded certificate.",
+  },
   "certificates.assurance.heading": {
     defaultMessage: "Assurance record",
     description: "Credential assurance record (A179): Heading of the certificate drawer section for its signed lifecycle assurance record.",

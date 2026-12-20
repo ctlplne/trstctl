@@ -735,6 +735,12 @@ func (m *issuedLeafMaterial) destroyKey() {
 	m.KeyPEM = nil
 }
 
+// Only the recording call runs as the worker. The preceding lifecycle
+// transition retains its own initiating actor, including on redelivery.
+func issuanceRecordingContext(ctx context.Context) context.Context {
+	return events.ContextWithActor(ctx, events.Actor{Subject: "trstctl:issuance-worker", Roles: []string{"worker"}})
+}
+
 func (d *issuanceDispatcher) handleIssue(ctx context.Context, m orchestrator.Message) error {
 	ctx = withLeafCommand(ctx, d.idem, m.TenantID, m.IdempotencyKey)
 	var p transitionTrigger
@@ -847,7 +853,7 @@ func (d *issuanceDispatcher) handleIssue(ctx context.Context, m orchestrator.Mes
 		// A244-L4: an identity's issuance through the control plane is the
 		// api enrollment path its profile check names.
 		cert.EnrollmentProtocol = "api"
-		recorded, err := d.orch.RecordCertificate(ctx, m.TenantID, cert)
+		recorded, err := d.orch.RecordCertificate(issuanceRecordingContext(ctx), m.TenantID, cert)
 		if err != nil {
 			return nil, err
 		}
@@ -1097,7 +1103,7 @@ func (d *issuanceDispatcher) executeRenewal(ctx context.Context, m orchestrator.
 		successor := material.publicRecord()
 		successor.IssuanceIdempotencyKey = idemKey
 		successor.EnrollmentProtocol = "api" // A244-L4: renewed through the control plane
-		recorded, err := d.orch.RecordSuccessorCertificate(ctx, m.TenantID, successor, old.ID)
+		recorded, err := d.orch.RecordSuccessorCertificate(issuanceRecordingContext(ctx), m.TenantID, successor, old.ID)
 		if err != nil {
 			material.destroyKey()
 			_ = d.recordRotationRun(ctx, m.TenantID, run, "failed", err.Error())

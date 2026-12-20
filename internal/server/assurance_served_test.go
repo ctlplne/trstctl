@@ -167,6 +167,15 @@ func TestServedCredentialAssuranceRecordA179(t *testing.T) {
 	if len(r.Audit) == 0 {
 		t.Fatal("no audit entry names the renewed certificate")
 	}
+	renewal, err := h.srv.orch.CertificateIssuanceEvidence(ctx, h.tenant, successor)
+	if err != nil || renewal.EventID == "" {
+		t.Fatalf("missing retained renewal request: %v", err)
+	}
+	if !slices.ContainsFunc(r.Audit, func(ref assurance.AuditReference) bool {
+		return ref.EventID == renewal.EventID && ref.Type == "identity.renewing" && ref.Hash != ""
+	}) {
+		t.Fatal("offline-verified record omitted the exact renewal request")
+	}
 	for _, stage := range []string{"discovery", "deployment", "verification"} {
 		if !slices.Contains(r.IndependentlyObserved, stage) {
 			t.Fatalf("%s not independently observed: %v / recorded %v / absent %v", stage, r.IndependentlyObserved, r.RecordedOnly, r.Absent)
