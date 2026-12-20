@@ -4201,6 +4201,24 @@ export const messages = {
   "wizard.firstLeaf.issuerLabel": { defaultMessage: "Recorded certificate issuer", description: "First-certificate wizard: issuerLabel" },
   "wizard.firstLeaf.fingerprint": { defaultMessage: "certificate fingerprint", description: "First-certificate wizard: fingerprint" },
   "wizard.firstLeaf.status": { defaultMessage: "Certificate status at the last read: {status}", description: "First-certificate wizard: status" },
+  "wizard.firstLeaf.namedResponder": {
+    defaultMessage:
+      "Setup recorded the application contact. In Ownership, check the person responsible for this certificate, their backup under Escalation recipients and both accounts under Personal expiry alerts. Links here open in a new tab so you can finish setup.",
+    description: "Distinguish the workload contact recorded during setup from an individual responder and their backup.",
+  },
+  "wizard.firstLeaf.assignResponder": {
+    defaultMessage: "Check or assign a person in Ownership",
+    description: "Open the exact certificate for an operator with permission to update ownership.",
+  },
+  "wizard.firstLeaf.reviewResponder": {
+    defaultMessage: "Review this certificate in Ownership",
+    description: "Open the exact certificate for an ownership reader.",
+  },
+  "wizard.firstLeaf.responseEvidence": {
+    defaultMessage:
+      "When an expiry alert is due, match the certificate ID in Alerts and delivery. Check delivery and acceptance separately. Reading the alert leaves the timer running.",
+    description: "Explain how to confirm delivery and a human response without implying a message was sent at issuance.",
+  },
   "wizard.firstLeaf.downloadLeaf": { defaultMessage: "Download leaf certificate", description: "First-certificate wizard: downloadLeaf" },
   "wizard.firstLeaf.downloadChain": { defaultMessage: "Download returned certificate chain", description: "First-certificate wizard: downloadChain" },
   "wizard.firstLeaf.trust": {

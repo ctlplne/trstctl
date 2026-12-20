@@ -1,9 +1,10 @@
 // React + fixed HTTP doubles only. No browser, signer or TLS proof is claimed.
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
-import { AppQueryProvider } from "@/lib/query";
+import { AppQueryProvider, createAppQueryClient } from "@/lib/query";
 import { FirstCertificateStep } from "@/pages/wizard/FirstCertificateStep";
 import { FirstIssuanceRetryForm } from "@/pages/wizard/FirstIssuanceRetryForm";
 import { CapabilityFixtureProvider } from "@/lib/capabilities";
@@ -11,7 +12,8 @@ import type { CapabilityView } from "@/lib/api-types.gen";
 import { bindFirstCertificatePrincipal } from "@/lib/firstCertificateMemory";
 import { installWizardWireFixture, wizardFixtureCSR, wizardFixturePrincipal } from "@/test/wizardWireFixture";
 
-vi.mock("@/auth/AuthProvider", () => ({ useAuth: () => ({ user: { tenant_id: "t1", subject: "operator-1" }, preview: false }) }));
+const viewer = vi.hoisted(() => ({ tenant_id: "t1", subject: "operator-1", permissions: [] as string[] }));
+vi.mock("@/auth/AuthProvider", () => ({ useAuth: () => ({ user: { ...viewer }, preview: false }) }));
 const callbacks = { createOwner: vi.fn(), attestOwner: vi.fn(), transitionIdentity: vi.fn() };
 const onRecorded = vi.fn();
 function mount() {
@@ -47,10 +49,90 @@ function overrideResults(transform: (response: Record<string, unknown>) => Respo
 }
 beforeEach(() => {
   vi.clearAllMocks();
+  viewer.subject = "operator-1";
+  viewer.tenant_id = "t1";
+  viewer.permissions = [];
   callbacks.createOwner.mockResolvedValue({ id: "owner-1", ownership_complete: true, ownership_current: false });
   callbacks.attestOwner.mockResolvedValue({ id: "owner-1", ownership_complete: true, ownership_current: true });
   callbacks.transitionIdentity.mockResolvedValue({});
   installWizardWireFixture(callbacks);
+});
+
+describe("first-leaf responder handoff", () => {
+  const id = "01234567-89ab-4d56-8abc-0123456789ab";
+  function resultWith(fields: Record<string, unknown>) {
+    overrideResults((body) => {
+      const certificate = { ...(body.certificate as Record<string, unknown>), id, ...fields };
+      return new Response(JSON.stringify({ ...body, certificate }), { status: 200 });
+    });
+  }
+
+  it("uses only the issued certificate and updates ownership and alert links when grants change", async () => {
+    resultWith({ owner_id: "workload-owner" });
+    viewer.permissions = ["nhi:read", "owners:read", "owners:write", "notifications:read"];
+    const client = createAppQueryClient();
+    client.setQueryData(["ownership-attribution"], { items: [] });
+    client.setQueryData(["nhi-inventory", "first-page"], { items: [] });
+    const page = () => (
+      <MemoryRouter>
+        <QueryClientProvider client={client}>
+          <FirstCertificateStep onRecorded={onRecorded} />
+        </QueryClientProvider>
+      </MemoryRouter>
+    );
+    const view = render(page());
+    await fill();
+    await screen.findByRole("button", { name: "Download leaf certificate" });
+    const handoff = within(screen.getByRole("region", { name: "Confirm who will respond" }));
+    expect(handoff.getByText(id)).toBeVisible();
+    expect(handoff.getByText(/application contact.*backup.*Personal expiry alerts/)).toBeVisible();
+    expect(handoff.getByText(/delivery and acceptance separately/)).toBeVisible();
+    expect(handoff.getByRole("link", { name: "Check or assign a person in Ownership" })).toHaveAttribute("href", "/owners?certificate=" + id);
+    expect(handoff.getByRole("link", { name: "Alerts and delivery" })).toHaveAttribute("href", "/notifications");
+    for (const action of handoff.getAllByRole("link")) {
+      expect(action).toHaveAttribute("target", "_blank");
+      expect(action).toHaveAttribute("rel", "noopener noreferrer");
+    }
+    expect(handoff.queryByText("workload-owner")).not.toBeInTheDocument();
+    await waitFor(() => expect(client.getQueryState(["ownership-attribution"])?.isInvalidated).toBe(true));
+    expect(client.getQueryState(["nhi-inventory", "first-page"])?.isInvalidated).toBe(true);
+
+    viewer.permissions = ["owners:read", "nhi:read"];
+    view.rerender(page());
+    expect(handoff.getByRole("link", { name: "Review this certificate in Ownership" })).toHaveAttribute("href", "/owners?certificate=" + id);
+    expect(handoff.queryByRole("link", { name: /assign a person/ })).not.toBeInTheDocument();
+    expect(handoff.queryByRole("link", { name: "Alerts and delivery" })).not.toBeInTheDocument();
+    expect(handoff.getByText(/Share the certificate ID/)).toBeVisible();
+    for (const permissions of [["owners:read", "owners:write"], ["nhi:read"], []]) {
+      viewer.permissions = permissions;
+      view.rerender(page());
+      expect(handoff.queryByRole("link")).not.toBeInTheDocument();
+      expect(handoff.getByText(id)).toBeVisible();
+    }
+
+    viewer.tenant_id = "another-tenant";
+    view.rerender(page());
+    expect(screen.queryByText(id)).not.toBeInTheDocument();
+    expect(callbacks.createOwner).toHaveBeenCalledTimes(1);
+    expect(callbacks.transitionIdentity).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { id: "bad-id?owner=other" },
+    { id: "00000000-0000-0000-0000-000000000000" },
+    { status: "superseded" },
+    { status: "revoked" },
+    { revocation_pending: true },
+    { expected_ephemeral_expiry: true },
+  ])("keeps the download but offers no responder assignment for %j", async (fields) => {
+    viewer.permissions = ["*"];
+    resultWith(fields);
+    mount();
+    await fill();
+    await screen.findByRole("button", { name: "Download leaf certificate" });
+    expect(screen.queryByRole("region", { name: "Confirm who will respond" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /in Ownership/ })).not.toBeInTheDocument();
+  });
 });
 
 describe("first-leaf wizard result admission", () => {

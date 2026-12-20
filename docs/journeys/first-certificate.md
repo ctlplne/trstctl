@@ -21,6 +21,21 @@ inventory record.
    displayed SHA-256 fingerprint to the downloaded leaf. The **Change history**
    entry records when this installation learned about that certificate.
 
+## Choose who responds
+
+The setup contact identifies the application. A personal expiry alert also
+needs a named responder. In the issuance result, find **Confirm who will
+respond** and copy the certificate ID. Choose **Check or assign a person in
+Ownership**. The new tab keeps your setup progress open. A reader can review
+the record. If you lack access, give the ID to an ownership administrator.
+
+Match the certificate ID before assigning a person. Check their backup under
+**Escalation recipients**, then check both accounts under **Personal expiry
+alerts**. This eligibility check sends no email. Finish the wizard in the
+original tab. When a notice is due, check delivery and the recipient's
+decision in **Alerts and delivery**. Opening the message leaves the timer
+running. See [Personal expiry email](../features/policy-and-governance.md#personal-expiry-email).
+
 To use an existing CA account and verify renewal at a live service, follow
 the [existing-CA walkthrough](preserve-existing-ca.md).
 

@@ -3,6 +3,8 @@ import { Link } from "react-router-dom";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useAuth } from "@/auth/AuthProvider";
+import { hasPermission } from "@/lib/access";
+import { certificateLifecycleActive } from "@/lib/certificatePresentation";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -29,6 +31,44 @@ import {
   type WizardFailureKind,
   type WizardRecordedCertificate,
 } from "@/lib/wizardFirstCertificate";
+
+// Setup attests a workload contact. Only the ownership queue can confirm the
+// current person for this exact leaf, even if several leaves share a subject.
+function FirstLeafResponder({ certificate }: { certificate: WizardRecordedCertificate["result"]["certificate"] }) {
+  const { user, preview } = useAuth();
+  const { t } = useTranslation();
+  if (preview || !user || certificate.tenant_id !== user.tenant_id) return null;
+  if (certificate.revocation_pending) return <p>{t("certificates.revocation.authorityPendingLabel")}</p>;
+  if (!certificateLifecycleActive(certificate)) return <p>{t("enrollReceipt.retired")}</p>;
+  if (certificate.expected_ephemeral_expiry) return <p>{t("enrollReceipt.ephemeral")}</p>;
+  const id = certificate.id;
+  if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id) || id === "00000000-0000-0000-0000-000000000000") {
+    return <p className="text-sm text-status-warning">{t("secrets.pki.noInventoryID")}</p>;
+  }
+  const review = hasPermission(user, "owners:read") && hasPermission(user, "nhi:read");
+  const assign = review && hasPermission(user, "owners:write");
+  return (
+    <section aria-label={t("secrets.pki.ownership")} className="grid gap-2 rounded-control border border-border p-3 text-sm">
+      <h3 className="font-semibold">{t("secrets.pki.ownership")}</h3>
+      <p>
+        {t("secrets.pki.certificateID")} <code className="break-all">{id}</code>
+      </p>
+      <p>{t("wizard.firstLeaf.namedResponder")}</p>
+      {!assign && <p>{t("enrollReceipt.handoff")}</p>}
+      {review && (
+        <Link className="w-fit text-primary underline" target="_blank" rel="noopener noreferrer" to={`/owners?certificate=${encodeURIComponent(id)}`}>
+          {t(assign ? "wizard.firstLeaf.assignResponder" : "wizard.firstLeaf.reviewResponder")}
+        </Link>
+      )}
+      <p>{t("wizard.firstLeaf.responseEvidence")}</p>
+      {hasPermission(user, "notifications:read") && (
+        <Link className="w-fit text-primary underline" target="_blank" rel="noopener noreferrer" to="/notifications">
+          {t("nav.item.notifications")}
+        </Link>
+      )}
+    </section>
+  );
+}
 
 export function FirstCertificateStep({
   onRecorded,
@@ -174,6 +214,14 @@ export function FirstCertificateStep({
     if (!paused) result.refetch();
   }
   const record = principal && firstCertificatePrincipalMatches(principal) ? result.data : null;
+  const recordedID = record?.result.certificate.id;
+  useEffect(() => {
+    if (!recordedID) return;
+    // A queue cached before issuance cannot contain the new certificate.
+    // Refresh on navigation under that page's grants, without an extra read here.
+    void queryClient.invalidateQueries({ queryKey: ["ownership-attribution"], refetchType: "none" });
+    void queryClient.invalidateQueries({ queryKey: ["nhi-inventory"], refetchType: "none" });
+  }, [queryClient, recordedID]);
   const recoveryResult = stoppedError?.result ?? record?.result;
   async function requestRecovery(reason: string) {
     if (!principal || !attempt || !recoveryResult || active.current || !firstCertificatePrincipalMatches(principal)) return;
@@ -334,6 +382,7 @@ export function FirstCertificateStep({
             </Button>
           </div>
           <Link to="/certificates">{t("wizard.certificate.openInventory")}</Link>
+          {!result.error && <FirstLeafResponder certificate={record.result.certificate} />}
         </div>
       )}
       {attempt && recoveryResult?.delivery?.status === "failed" && (
