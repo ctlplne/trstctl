@@ -29127,6 +29127,17 @@ export const messages = {
   "notifications.receipts.policy": { defaultMessage: "Policy at delivery", description: "Historical notification delivery evidence" },
   "notifications.receipts.scope": { defaultMessage: "Policy level", description: "Historical notification delivery evidence" },
   "notifications.receipts.proof": { defaultMessage: "Show receipt and policy digest", description: "Historical notification delivery evidence" },
+  "notifications.mail.unconfirmed": {
+    defaultMessage: "Could not confirm this expiry email",
+    description: "The email reference could not be matched to an authorized delivery receipt.",
+  },
+  "notifications.mail.help": {
+    defaultMessage:
+      "Check the console and account you signed in to. If the email just arrived, its delivery receipt may still be pending. In History, open Review details and compare the certificate ID with the email.",
+    description: "Manual recovery when an expiry link is incomplete, inaccessible or stale.",
+  },
+  "notifications.mail.retry": { defaultMessage: "Check this email again", description: "Repeat only the read of the linked warning." },
+  "notifications.mail.inbox": { defaultMessage: "Return to alerts", description: "Remove the email reference and review the inbox." },
   "notifications.receipts.loadError": {
     defaultMessage: "Alert details could not be refreshed. Displayed information may be stale.",
     description: "Historical notification delivery evidence",

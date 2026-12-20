@@ -978,7 +978,12 @@ func FormatMessage(a Alert) string {
 		b.WriteString(" [" + a.Mismatch + "]")
 	}
 	if !a.NotAfter.IsZero() {
-		b.WriteString(" — not after " + a.NotAfter.UTC().Format("2006-01-02"))
+		layout := "2006-01-02"
+		if a.Kind == KindCertificateExpiry {
+			// UTC midnight can fall on a different local date for the responder.
+			layout = time.RFC3339
+		}
+		b.WriteString(" — not after " + a.NotAfter.UTC().Format(layout))
 	}
 	if owner := ownerLabel(a); owner != "" {
 		b.WriteString(" — owner " + owner)

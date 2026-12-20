@@ -3,7 +3,9 @@ import { useAuth } from "@/auth/AuthProvider";
 import { SavedRoute } from "./notifications/SavedRoute";
 import { ApprovalNotice, visibleNotice, useApprovalDeadline } from "./notifications/ApprovalNotice";
 import { RefreshCw, Save, Send } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
+import { confirmedExpiryMail, expiryMailReference } from "./notifications/expiryMail";
+import { hasPermission } from "@/lib/access";
 import type { QueryClient } from "@tanstack/react-query";
 import { Dialog } from "@/components/Dialog";
 import { EmptyState } from "@/components/EmptyState";
@@ -179,7 +181,20 @@ export function Notifications() {
   const [notificationCursor, setNotificationCursor] = useState("");
   const [notificationPrevious, setNotificationPrevious] = useState<string[]>([]);
   const notificationPageQueryKey = [...notificationQueryKey, audience, { cursor: notificationCursor, order: "desc", includeNextReply: canWrite }] as const;
-  const [selectedDetail, setDetail] = useState<Notification | null>(null);
+  const [pickedDetail, setDetail] = useState<Notification | null>(null);
+  const [params, setParams] = useSearchParams();
+  const location = useLocation();
+  const fromMail = params.has("expiry") || params.has("delivery");
+  const canReadMail = useCan("notifications:read");
+  const reference =
+    fromMail && canReadMail && user?.tenant_id && user.subject && hasPermission(user, "notifications:read") ? expiryMailReference(params) : null;
+  const detailID = fromMail ? reference?.id : pickedDetail?.id;
+  function clearMailReference() {
+    if (!fromMail) return;
+    const next = new URLSearchParams(params);
+    for (const name of ["expiry", "certificate", "delivery"]) next.delete(name);
+    setParams(next, { replace: true });
+  }
   const [channelDialogOpen, setChannelDialogOpen] = useState(false);
   const channelDialogHeadingRef = useRef<HTMLHeadingElement>(null);
   const detailHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -191,11 +206,16 @@ export function Notifications() {
   );
   const channelQuery = useApiQuery(channelQueryKey, () => api.notificationChannels(), { live: { intervalMs: 60_000 } });
   const policyQuery = useApiQuery(policyQueryKey, () => api.notificationRoutingPolicies(), { live: { intervalMs: 60_000 } });
-  const detailQuery = useApiQuery(["alert-center", "detail", selectedDetail?.id, audience], () => api.notification(selectedDetail!.id), {
-    enabled: selectedDetail !== null,
+  const detailKey = ["alert-center", "detail", detailID, audience];
+  // A link must earn a fresh receipt, even just after an ordinary inbox read.
+  if (fromMail) detailKey.push("expiry", reference?.certificate, reference?.delivery, location.key);
+  const detailQuery = useApiQuery(detailKey, () => api.notification(detailID!), {
+    enabled: !!detailID,
+    gcTime: fromMail ? 0 : undefined,
     live: { intervalMs: 10_000 },
     retry: false,
   });
+  const selectedDetail = fromMail ? confirmedExpiryMail(reference, user?.tenant_id, detailQuery.error ? null : detailQuery.data) : pickedDetail;
   const notifications = useMemo(() => {
     const page = notificationQuery.data?.items ?? [];
     return page.map((row) => visibleNotice(withExpiryOwner(row, page), user, !!notificationQuery.error));
@@ -212,7 +232,7 @@ export function Notifications() {
           detailQuery.data.subject !== selectedDetail.subject ||
           detailQuery.data.idempotency_key !== selectedDetail.idempotency_key))),
   );
-  const verifiedDetail = detailQuery.error || differentNotice ? undefined : detailQuery.data;
+  const verifiedDetail = !selectedDetail || detailQuery.error || differentNotice ? undefined : detailQuery.data;
   const detail = selectedDetail ? visibleNotice(withExpiryOwner(verifiedDetail ?? selectedDetail, notifications), user, !verifiedDetail) : null;
   useApprovalDeadline(notifications, detail);
   const stoppedDetail = detail && stoppedNotice(detail);
@@ -273,6 +293,7 @@ export function Notifications() {
   }
 
   function openDetails(notification: Notification) {
+    clearMailReference();
     setDetail(notification);
   }
 
@@ -288,6 +309,7 @@ export function Notifications() {
         return { ...row, approval: latest?.request_id === previous.request_id ? latest : undefined };
       });
     }
+    clearMailReference();
     setDetail(null);
   }
 
@@ -562,7 +584,26 @@ export function Notifications() {
         }
       />
 
-      {canWrite && !notificationQuery.error && notificationQuery.data?.next_reply ? (
+      {fromMail && !selectedDetail ? (
+        reference && detailQuery.loading ? (
+          <LoadingState>{t("notifications.loading")}</LoadingState>
+        ) : (
+          <ErrorState title={t("notifications.mail.unconfirmed")}>
+            <p>{t("notifications.mail.help")}</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {reference && (
+                <Button variant="outline" onClick={detailQuery.refetch} disabled={detailQuery.fetching}>
+                  {t("notifications.mail.retry")}
+                </Button>
+              )}
+              <Button variant="ghost" onClick={closeDetails}>
+                {t("notifications.mail.inbox")}
+              </Button>
+            </div>
+          </ErrorState>
+        )
+      ) : null}
+      {!fromMail && canWrite && !notificationQuery.error && notificationQuery.data?.next_reply ? (
         <NextExpiryReply key={notificationQuery.data.next_reply.id} notification={notificationQuery.data.next_reply} onReview={openDetails} />
       ) : null}
 

@@ -598,6 +598,13 @@ directory-managed account, update the email at the identity provider instead.
 3. In the alert center, open **Review details**. Look for separate team and
    **Direct email to one person** receipts. The latter confirms that the relay
    accepted the message. Check **Responder** for the human decision.
+   To open the exact receipt from an expiry email, sign in to your usual
+   console. Keep its site address and replace the path after the hostname and
+   port with the entire `/notifications?...` line from the message. The console
+   checks the current tenant, certificate ID and email receipt. Opening the
+   warning leaves it unread and does not accept responsibility. If the receipt
+   is still pending, select **Check this email again**. You can also open
+   **History → Review details** and compare the certificate ID with the email.
 4. Sign in as the named person with `notifications:read` and
    `notifications:write`. Select **Accept responsibility** to stop the timer.
    The certificate still needs attention until you verify the replacement on
