@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BUSL-1.1
 """The named Go gate must fail when a real case disappears or skips."""
+import json
+import os
 from pathlib import Path
 import re
+import shutil
+import subprocess
+import tempfile
 import unittest
 
 from verify_go_passes import verify
@@ -60,6 +65,51 @@ class NamedCases(unittest.TestCase):
 
 
 class StockClientLanes(unittest.TestCase):
+    def test_registry_install_requires_every_client_in_ci(self):
+        root = Path(__file__).resolve().parents[2]
+        workflow = (root / ".github/workflows/ci.yml").read_text()
+        self.assertIn('TRSTCTL_REQUIRE_JAVA_SDK: "1"\n        run: make sdk-install-check', workflow)
+        name = "TestServedSDKsInstallFromALocalRegistryA250"
+        children = [name + "/" + client for client in ("go", "npm", "pypi", "maven")]
+        start, output, end = log(name)
+        with tempfile.TemporaryDirectory() as tmp:
+            # Exercise the real recipe and verifier without a registry or compiler.
+            work = Path(tmp)
+            (work / "scripts/ci").mkdir(parents=True)
+            for path in ("Makefile", "scripts/ci/verify_go_passes.py"):
+                shutil.copyfile(root / path, work / path)
+            (work / "npm").write_text('#!/bin/sh\n[ "$*" = "--prefix clients/sdk/typescript ci" ]\n')
+            (work / "go").write_text(
+                '#!/bin/sh\n[ "$TRSTCTL_SDK_REGISTRY_INSTALL" = 1 ] || exit 1\n'
+                f'if [ "$*" = "test -count=1 -run {name} ./internal/server/" ]; then exit "$TEST_STATUS"; fi\n'
+                f'[ "$*" = "test -count=1 -run ^{name}$ -json ./internal/server/" ] || exit 2\n'
+                'cat events\nexit "$TEST_STATUS"\n')
+            for tool in ("npm", "go"):
+                (work / tool).chmod(0o700)
+
+            def run(missing=None, status=0):
+                events = [start, output]
+                for child in children:
+                    if child != missing:
+                        events.extend(log(child))
+                events.extend([end, {"Action": "pass"}])
+                (work / "events").write_text("".join(json.dumps(e) + "\n" for e in events))
+                env = dict(PATH=tmp + os.pathsep + os.environ["PATH"], TMPDIR=tmp,
+                           TRSTCTL_REQUIRE_JAVA_SDK="1", TEST_STATUS=str(status))
+                result = subprocess.run(["make", "sdk-install-check"], cwd=work, env=env,
+                                        capture_output=True, text=True, timeout=15)
+                self.assertNotIn("private fixture data", result.stdout + result.stderr)
+                return result
+
+            ok = run()
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            for child in children:
+                with self.subTest(missing=child):
+                    result = run(missing=child)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(child, result.stderr)
+            self.assertNotEqual(run(status=23).returncode, 0)
+
     def test_hosted_fixtures_require_their_additional_cases(self):
         ci = (Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text()
         for lane, case, fixture in (

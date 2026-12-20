@@ -1002,7 +1002,22 @@ sdk-packages: ## Build the four client SDKs as installable packages of SDK_VERSI
 .PHONY: sdk-install-check
 sdk-install-check: ## A250: build the SDK packages, serve them as local registries, install each by exact version in a clean environment and run auth, read, rotate and revoke against a served control plane
 	npm --prefix clients/sdk/typescript ci
+ifeq ($(TRSTCTL_REQUIRE_JAVA_SDK),1)
+	@set -euo pipefail; \
+	name=TestServedSDKsInstallFromALocalRegistryA250; \
+	log=$$(mktemp "$${TMPDIR:-/tmp}/trstctl-sdk-install.XXXXXX"); \
+	if TRSTCTL_SDK_REGISTRY_INSTALL=1 $(GO) test -count=1 -run "^$$name\$$" -json ./internal/server/ > "$$log" && \
+		python3 -I scripts/ci/verify_go_passes.py "$$name" "$$name/go|$$name/npm|$$name/pypi|$$name/maven" < "$$log"; then \
+		rm -f -- "$$log"; \
+	else \
+		status=$$?; \
+		echo "SDK registry check failed. Private test log at $$log" >&2; \
+		grep -Eo 'sdk_registry_install_served_test[.]go:[0-9]+' "$$log" | sort -u >&2 || :; \
+		exit "$$status"; \
+	fi
+else
 	TRSTCTL_SDK_REGISTRY_INSTALL=1 $(GO) test -count=1 -run 'TestServedSDKsInstallFromALocalRegistryA250' ./internal/server/
+endif
 
 .PHONY: docker-context-check
 docker-context-check: ## Prove ignored caches/secrets cannot enter any Docker build stage
