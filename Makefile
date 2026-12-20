@@ -269,6 +269,7 @@ test-selftests: ## The test lanes' own self-tests (server slices, package shards
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/seed-pg-legacy-cache_test.py
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/wait_outbox_terminal_test.py
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/verify_web_vitest_blobs_test.py
+	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/verify_go_passes_test.py
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/perf/live-baseline_selftest.py
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/go-test-units_selftest.py
 	@bash scripts/ci/go-package-parallelism_selftest.sh
@@ -694,11 +695,16 @@ lint: ## Run the full lint gate: gofmt, go vet, architecture lint, golangci-lint
 	fi
 
 .PHONY: editions-gate editions-gate-build editions-gate-tests
+# All stock client cases that need only the bundled database. Kubernetes
+# and LocalStack exercise separate substrates and require their own labs.
+VAULT_CLI_CASES := TestVaultCLICompatibilityAgainstServedHandler|TestServedVaultDatabaseCredentialsWithTheStockCLI|TestServedVaultEngineConfigPathsWithTheStockCLIA203L2|TestVaultCLIShowsWhyPKIIssueIsRefused|TestServedDynamicProvidersInRestrictedEnvironmentsA235L2
+
 .PHONY: vault-compat-gate
 vault-compat-gate: ## Run the Vault/OpenBao shim acceptance against a real CLI (TEST-VAULT-001)
 	@echo ">> vault-compat-gate (real vault/openbao CLI, non-skipped)"
 	@if [ -z "$${TRSTCTL_VAULT_BIN:-}" ] && ! command -v vault >/dev/null 2>&1; then 		echo "FAIL: TEST-VAULT-001 requires a real vault/openbao CLI; set TRSTCTL_VAULT_BIN or install 'vault'" >&2; 		exit 1; 	fi
-	@$(GO) test ./internal/server -run '^(TestVaultCLICompatibilityAgainstServedHandler|TestServedVaultDatabaseCredentialsWithTheStockCLI|TestServedVaultEngineConfigPathsWithTheStockCLIA203L2)$$' -count=1
+	@set -eo pipefail; $(GO) test ./internal/server -run '^($(VAULT_CLI_CASES))$$' -count=1 -json | \
+		python3 -I scripts/ci/verify_go_passes.py '$(VAULT_CLI_CASES)'
 
 .PHONY: ee-test
 ee-test: ## Run the ee/ unit tests with a coverage floor (TEST-EE-CI-001)

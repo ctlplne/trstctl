@@ -41,7 +41,9 @@ import (
 func TestServedDynamicProvidersInRestrictedEnvironmentsA235L2(t *testing.T) {
 	vault := vaultCLIBinary(t)
 	ctx := context.Background()
-	dsn := serverTestPostgresDSN(t)
+	// A provider proves every issued login over its own network connection.
+	// The control plane's peer-only socket cannot authenticate leased users.
+	dsn := serverTestProviderPostgresDSN(t)
 	parsed, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		t.Fatal(err)

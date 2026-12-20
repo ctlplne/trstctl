@@ -27,6 +27,10 @@ assets = [{"name": name, "size": len(value), "digest": "sha256:" + hashlib.sha25
           for name, value in data.items()]
 
 
+platforms = ("linux/arm64", "linux/amd64")
+all_pulls = [(platform, image) for platform in platforms for image in sorted(images)]
+
+
 def trial(failure):
     urls, pulled = [], []
 
@@ -47,9 +51,10 @@ def trial(failure):
             assert argv[:2] == ["docker", "pull"] and argv[-1] in images
             config = Path(kwargs["env"]["DOCKER_CONFIG"]) / "config.json"
             assert json.loads(config.read_text()) == {"auths": {"ghcr.io": {}}}
-            if failure == "denied":
+            assert argv[2:4] == ["--quiet", "--platform"] and argv[4] in platforms
+            if failure == "denied" or (failure == argv[4] and argv[-1] == images[-1]):
                 raise subprocess.CalledProcessError(1, argv)
-            pulled.append(argv[-1])
+            pulled.append((argv[4], argv[-1]))
 
     with patch("subprocess.run", side_effect=run), patch("time.sleep"), tempfile.TemporaryDirectory() as tmp:
         try:
@@ -59,13 +64,13 @@ def trial(failure):
                 raise
             return
     assert not failure, f"accepted a {failure} public download"
-    assert sorted(pulled) == sorted(images)
+    assert pulled == all_pulls
     root = f"https://github.com/{repo}/releases/"
     assert {root + f"download/{tag}/" + name for name in data}.issubset(urls)
     assert {root + "latest/download/" + name for name in data if name.startswith(("trstctl_linux", "trstctl_darwin"))}.issubset(urls)
 
 
-for scenario in (None, "corrupt", "stale", "missing", "denied"):
+for scenario in (None, "corrupt", "stale", "missing", "denied", *platforms):
     trial(scenario)
 
 
@@ -78,7 +83,8 @@ def registry_trial(message, recover, attempts):
             return
         assert argv[:3] == ["docker", "pull", "--quiet"]
         assert set(kwargs["env"]) <= {"HOME", "PATH", "DOCKER_CONFIG"}
-        pulls.append(argv[-1])
+        assert argv[3] == "--platform" and argv[4] in platforms
+        pulls.append((argv[4], argv[-1]))
         if not recover or len(pulls) < attempts:
             raise subprocess.CalledProcessError(1, argv, stderr=message)
 
@@ -90,7 +96,7 @@ def registry_trial(message, recover, attempts):
                 raise
         else:
             assert recover, "persistent registry failure must fail publication"
-    assert pulls == [images[0]] * attempts + (images[1:] if recover else [])
+    assert pulls == [all_pulls[0]] * attempts + (all_pulls[1:] if recover else [])
     assert [call.args[0] for call in sleep.call_args_list] == [2, 5][:attempts-1]
 
 

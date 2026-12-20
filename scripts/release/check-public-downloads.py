@@ -4,6 +4,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+from itertools import product
 import json
 import os
 from pathlib import Path
@@ -87,10 +88,13 @@ def verify(repo, tag, assets, work):
         not re.fullmatch(re.escape(prefix) + r"[0-9a-f]{64}", image) for image in images
     ):
         raise ValueError("expected three distinct images pinned to this project's registry")
-    for image in sorted(images):
+    # An unqualified pull verifies only the runner's host architecture.
+    # Finish with amd64 for the native Ubuntu installer that follows.
+    for platform, image in product(("linux/arm64", "linux/amd64"), sorted(images)):
         for delay in (2, 5, 0):
             try:
-                subprocess.run(["docker", "pull", "--quiet", image], env=env, check=True, stderr=subprocess.PIPE)
+                subprocess.run(["docker", "pull", "--quiet", "--platform", platform, image],
+                               env=env, check=True, stderr=subprocess.PIPE)
                 break
             except subprocess.CalledProcessError as err:
                 # Retry only an interrupted GHCR read, never a denial or failed integrity check.
@@ -98,10 +102,10 @@ def verify(repo, tag, assets, work):
                     rb'(Get|Head) "https://ghcr[.]io/(token[?]|v2/)[^"]*": (unexpected )?EOF$',
                     (err.stderr or b"").rstrip(),
                 ):
-                    raise RuntimeError(f"anonymous image pull failed for {image}") from err
+                    raise RuntimeError(f"anonymous image pull failed for {platform} {image}") from err
                 print(f"Registry connection closed during pull. Retrying in {delay} seconds.", flush=True)
                 time.sleep(delay)
-    print(f"{tag}: verified {len(assets)} public assets, four README archive links and three anonymous image pulls")
+    print(f"{tag}: verified {len(assets)} public assets, four README archive links and three anonymous image pulls on each of linux/amd64 and linux/arm64")
 
 
 if __name__ == "__main__":

@@ -855,6 +855,7 @@ jobs:
       # Core succession tests retain the real PG/NATS/signer and WASM proofs.
       - name: Core succession integration and conformance
         run: |
+          bash scripts/pcas_no_skip_gate_selftest.sh
           bash scripts/pcas_no_skip_gate.sh
           go test ./internal/succession/conformance -run 'TestINT20_FullStackPCASUserJourneys|TestINT20_PCASWASMParity_NoSkip|TestINT21_PCASOpsSLOBackpressureAndCrash' -count=1 -timeout=10m
 
