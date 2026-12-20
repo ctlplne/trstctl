@@ -86,25 +86,25 @@ not this file.
 | `deploy/helm/agentchannel_test.go:364` | Kubernetes Secret object name, not a credential (CWE-798) |
 | `deploy/helm/helm_test.go:165` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `deploy/helm/helm_test.go:604` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `deploy/helm/helm_test.go:806` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `deploy/helm/helm_test.go:815` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `deploy/helm/helm_test.go:831` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `deploy/helm/helm_test.go:895` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `deploy/helm/helm_test.go:935` | the value is the name of a Kubernetes Secret object, not a credential (CWE-798) |
-| `deploy/helm/helm_test.go:969` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `deploy/helm/helm_test.go:983` | the value is the name of a Kubernetes Secret object, not a credential (CWE-798) |
-| `deploy/helm/helm_test.go:1122` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `deploy/helm/helm_test.go:1240` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `deploy/helm/helm_test.go:1348` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `deploy/helm/helm_test.go:1370` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `deploy/helm/helm_test.go:1377` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `deploy/helm/helm_test.go:1381` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `deploy/helm/helm_test.go:1739` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `deploy/helm/helm_test.go:1774` | fabricated credential tests URL-secret rejection (CWE-798) |
-| `deploy/helm/helm_test.go:1789` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `deploy/helm/helm_test.go:1790` | fixture names the Secret, never embeds a credential (CWE-798) |
-| `deploy/helm/helm_test.go:1791` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `deploy/helm/helm_test.go:1796` | Kubernetes Secret object and key names, not credentials (CWE-798) |
+| `deploy/helm/helm_test.go:827` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `deploy/helm/helm_test.go:836` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `deploy/helm/helm_test.go:852` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `deploy/helm/helm_test.go:916` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `deploy/helm/helm_test.go:956` | the value is the name of a Kubernetes Secret object, not a credential (CWE-798) |
+| `deploy/helm/helm_test.go:990` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `deploy/helm/helm_test.go:1004` | the value is the name of a Kubernetes Secret object, not a credential (CWE-798) |
+| `deploy/helm/helm_test.go:1143` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `deploy/helm/helm_test.go:1261` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `deploy/helm/helm_test.go:1364` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `deploy/helm/helm_test.go:1386` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `deploy/helm/helm_test.go:1393` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `deploy/helm/helm_test.go:1397` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `deploy/helm/helm_test.go:1756` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `deploy/helm/helm_test.go:1791` | fabricated credential tests URL-secret rejection (CWE-798) |
+| `deploy/helm/helm_test.go:1806` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `deploy/helm/helm_test.go:1807` | fixture names the Secret, never embeds a credential (CWE-798) |
+| `deploy/helm/helm_test.go:1808` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `deploy/helm/helm_test.go:1813` | Kubernetes Secret object and key names, not credentials (CWE-798) |
 | `deploy/n0076_signer_binding_test.go:122` | placeholder values for stub tools, no credential (CWE-798) |
 | `ee/enterpriseauth/auth_kerberos_served_test.go:34` | fabricated fixture credential; the keytab is minted in-process (CWE-798) |
 | `ee/enterpriseauth/cr1003_scim_nul_served_test.go:27` | fabricated fixture credential/identifier |
@@ -1225,7 +1225,7 @@ not this file.
 | `cmd/trstctl-signer/offline_pcas.go:179` | Count equals len(Records) above: nonnegative and bounded by the 4 MiB input (CWE-190). |
 | `cmd/trstctl-signer/offline_pcas.go:265` | i is a slice index bounded by the 4 MiB input (CWE-190). |
 | `cmd/trstctl/admin_key_backup.go:87` | descriptor owned by the process and consumed by the terminal API (CWE-190) |
-| `deploy/helm/helm_test.go:1969` | bounded fixture/corpus value packing inside a test (CWE-190) |
+| `deploy/helm/helm_test.go:1986` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `ee/auditcompliance/retention.go:302` | event sequence/count fits int64 by construction; bounded by the log (CWE-190) |
 | `ee/billing/issuance_counters.go:69` | the remainder is below n, which is an int (CWE-190) |
 | `ee/billing/tickets.go:227` | the remainder is below len(pairs), which is an int (CWE-190) |
@@ -2124,7 +2124,7 @@ not this file.
 | `deploy/helm/airgap_image_binding_test.go:131` | fixed repository script under test (CWE-78) |
 | `deploy/helm/helm_docs_commands_test.go:48` | executes the repo's own documented helm command under test (CWE-78) |
 | `deploy/helm/helm_docs_commands_test.go:115` | executes the repo's own documented helm command under test (CWE-78) |
-| `deploy/helm/helm_test.go:1270` | test executes a fixed local tool or fixture it built itself (CWE-78) |
+| `deploy/helm/helm_test.go:1295` | fixed git tag query with a validated version (CWE-78) |
 | `deploy/helm/signer_hsm_test.go:58` | the chart test's own helm template invocation (CWE-78) |
 | `deploy/helm/signer_serviceaccount_test.go:32` | the chart test's own helm template invocation (CWE-78) |
 | `deploy/kubernetes/manifests_test.go:521` | test executes a fixed local tool or fixture it built itself (CWE-78) |
@@ -2895,8 +2895,8 @@ not this file.
 | `deploy/helm/airgap_image_binding_test.go:138` | the call log is inside this test's private temporary directory (CWE-22) |
 | `deploy/helm/airgap_image_binding_test.go:153` | the bundle is inside this test's private temporary directory (CWE-22) |
 | `deploy/helm/helm_docs_commands_test.go:132` | reads the repo's own docs pages from a walked list (CWE-22) |
-| `deploy/helm/helm_test.go:1232` | test reads its own fixture/tempdir path (CWE-22) |
-| `deploy/helm/helm_test.go:1293` | test reads its own fixture/tempdir path (CWE-22) |
+| `deploy/helm/helm_test.go:1253` | test reads its own fixture/tempdir path (CWE-22) |
+| `deploy/helm/helm_test.go:1309` | test reads its own fixture/tempdir path (CWE-22) |
 | `deploy/helm/signer_hsm_test.go:157` | the test's own golden file (CWE-22) |
 | `deploy/iac/iac_test.go:279` | test reads its own fixture/tempdir path (CWE-22) |
 | `deploy/iac/iac_test.go:290` | test reads its own shipped example (CWE-22) |

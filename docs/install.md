@@ -505,7 +505,10 @@ Continue only if verification succeeds and both `version` and `appVersion`
 match the tag without its leading `v`. Replace `deploy/helm/trstctl` in the
 install command above with `"./$chart"`. Keep the pinned image digest.
 
-For **v0.7.5**, use `deploy/helm/trstctl` in the tagged source checkout or
+For **v0.7.5**, keep the verified image digest when using `deploy/helm/trstctl`
+from that tagged checkout. Its source chart defaults to `v0.5.0`, which
+returned `manifest unknown` from GHCR. The digest selects the intended image
+for both the control plane and the standard signer. Alternatively,
 sign in to GitHub and extract the two chart files from the `trstctl-helm-chart`
 artifact in the [release run](https://github.com/ctlplne/trstctl/actions/runs/49585719695).
 Get the signed build record from the release page and verify it as above.

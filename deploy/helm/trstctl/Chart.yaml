@@ -7,17 +7,17 @@ description: >-
   signer pod, wired to external PostgreSQL and NATS JetStream.
 type: application
 # Chart version (SemVer). Bump on any chart change.
-version: 0.1.0
+version: 0.1.1
 # The trstctl release this chart deploys by default. Keep this in LOCKSTEP with a
-# published release tag (OPS-003): the release pipeline tags images `vX.Y.Z` (from
-# `git describe`), so when image.tag is empty the chart renders
+# published release tag (OPS-003). The workflow verifies the triggering tag
+# against the checkout. When image.tag is empty the chart renders
 # `<repo>:v<appVersion>` — a tag the pipeline actually publishes — instead of an
 # unpublished `:0.1.0` that ImagePullBackOffs. Production installs should set
 # image.digest so pods render `<repo>@sha256:...`. appVersion follows Helm's
 # leading-`v`-stripped convention; the `v` is re-added when forming the image tag
 # (see templates/_helpers.tpl "trstctl.image"). deploy/helm/helm_test.go asserts
 # this consistency, so a future bump that breaks it fails CI.
-appVersion: "0.5.0"
+appVersion: "0.7.5"
 keywords:
   - certificates
   - pki

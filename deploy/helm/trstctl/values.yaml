@@ -5,9 +5,9 @@
 
 image:
   repository: ghcr.io/ctlplne/trstctl
-  # Empty => the chart renders `v<appVersion>` (a tag the release pipeline
-  # actually publishes, e.g. v0.5.0), NOT a bare `<appVersion>` that was never
-  # pushed (OPS-003). Override tag only for controlled non-production installs.
+  # Leave empty to use v<appVersion> from Chart.yaml. The release package
+  # sets appVersion from the triggering tag (OPS-003). Override the tag only
+  # for controlled non-production installs.
   tag: ""
   # Production should pin the release image by digest. When set, this wins over
   # image.tag and renders `repository@sha256:...`.

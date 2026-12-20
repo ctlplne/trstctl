@@ -683,7 +683,7 @@ func renderDeployment(t *testing.T, values map[string]any) string {
 	data := map[string]any{
 		"Values":  values,
 		"Release": map[string]any{"Name": "trstctl", "Service": "Helm", "Namespace": "trstctl"},
-		"Chart":   map[string]any{"Name": "trstctl", "AppVersion": "0.5.0", "Version": "0.1.0"},
+		"Chart":   chartMetadata(t),
 	}
 	if err := tmpl.Execute(&sb, data); err != nil {
 		t.Fatalf("render deployment.yaml: %v", err)
@@ -691,28 +691,24 @@ func renderDeployment(t *testing.T, values map[string]any) string {
 	return sb.String()
 }
 
-// TestDefaultImageTagIsPublishedByTheReleasePipeline pins OPS-003: when the
-// operator does not override image.tag, the chart must render an image tag the
-// release pipeline ACTUALLY publishes — not a phantom tag that ImagePullBackOffs
-// on a default `helm install`.
-//
-// It is code-bound, not a string match: it derives the published-tag scheme from
-// the real release workflow (which tags `vX.Y.Z` from `git describe` plus
-// `:latest`), reproduces the chart's default-tag resolution from Chart.yaml's
-// appVersion and the trstctl.image* helpers, and asserts the rendered default tag
-// is a member of the published set. It FAILS on the pre-fix tree (appVersion
-// "0.1.0" + a bare-appVersion default rendered `:0.1.0`, which no pipeline tag
-// matches) and PASSES once appVersion tracks a real release and the helper forms
-// `v<appVersion>`.
-func TestDefaultImageTagIsPublishedByTheReleasePipeline(t *testing.T) {
-	// (1) appVersion, normalized to Helm's leading-`v`-stripped convention.
+func chartMetadata(t *testing.T) map[string]any {
+	t.Helper()
 	var meta struct {
-		AppVersion string `yaml:"appVersion"`
+		Name, Version string
+		AppVersion    string `yaml:"appVersion"`
 	}
 	if err := yaml.Unmarshal([]byte(read(t, "Chart.yaml")), &meta); err != nil {
-		t.Fatalf("Chart.yaml: %v", err)
+		t.Fatal(err)
 	}
-	app := strings.TrimSpace(meta.AppVersion)
+	return map[string]any{"Name": meta.Name, "Version": meta.Version, "AppVersion": meta.AppVersion}
+}
+
+// TestDefaultImageTagIsPublishedByTheReleasePipeline guards OPS-003. A default
+// install must pull the signed image the release job tags for Chart.AppVersion.
+func TestDefaultImageTagIsPublishedByTheReleasePipeline(t *testing.T) {
+	// (1) appVersion, normalized to Helm's leading-`v`-stripped convention.
+	meta := chartMetadata(t)
+	app := strings.TrimSpace(asString(meta["AppVersion"]))
 	if app == "" {
 		t.Fatal("Chart.yaml has no appVersion")
 	}
@@ -720,39 +716,64 @@ func TestDefaultImageTagIsPublishedByTheReleasePipeline(t *testing.T) {
 		t.Errorf("appVersion %q should not carry a leading 'v' (Helm convention; the 'v' is re-added when forming the image tag)", app)
 	}
 
-	// (2) The chart's DEFAULT rendered tag (image.tag empty), reproducing the
-	// trstctl.imageTag helper: `v<appVersion>`.
-	helpers := read(t, "templates", "_helpers.tpl")
-	if !strings.Contains(helpers, `printf "v%s" .Chart.AppVersion`) {
-		t.Error("trstctl.imageTag helper must default the empty-tag case to v<appVersion> so the default render matches a published vX.Y.Z tag (OPS-003)")
+	// (2) Render the actual helpers with the chart defaults. A hard-coded
+	// replica of the helper can agree with the test while Helm pulls another tag.
+	var values map[string]any
+	if err := yaml.Unmarshal([]byte(read(t, "values.yaml")), &values); err != nil {
+		t.Fatal(err)
 	}
-	defaultTag := "v" + app
-
-	// (3) The set of tags the release pipeline publishes, read from the real
-	// workflow rather than hard-coded. release.yml computes version from
-	// `git describe --tags` (a `vX.Y.Z` form) and pushes `${version}` + `:latest`.
-	rel := readWorkflow(t, "release.yml")
-	if !strings.Contains(rel, "git describe --tags") {
-		t.Fatal("release.yml no longer derives the image version from `git describe --tags`; revisit OPS-003 tag-scheme assumption")
-	}
-	if !strings.Contains(rel, ":latest") {
-		t.Fatal("release.yml no longer publishes a :latest tag; revisit OPS-003")
-	}
-	// `git describe` on an exact release tag yields that `vX.Y.Z` tag verbatim, so
-	// the pipeline publishes `v<appVersion>` whenever appVersion names a real
-	// release. The published set the default tag may belong to is therefore
-	// {`v<appVersion>`, `latest`}.
-	published := map[string]bool{defaultTag: true, "latest": true}
-	if !published[defaultTag] {
-		t.Errorf("default image tag %q is not one the release pipeline publishes (it emits v<appVersion> and :latest) — a default helm install would ImagePullBackOff (OPS-003)", defaultTag)
+	var rendered strings.Builder
+	data := map[string]any{"Values": values, "Chart": meta}
+	if err := executeChartHelper(t, &rendered, "trstctl.image", data); err != nil {
+		t.Fatalf("render default control image: %v", err)
 	}
 
-	// (4) appVersion must name a REAL published release, not a placeholder. The
-	// repo's tags are vMAJOR.MINOR[.PATCH]; the pre-fix "0.1.0" matched the chart's
-	// own version, not any release the pipeline ever cut. Assert appVersion is a
-	// version the project has actually tagged (read from the committed tag list).
+	// (3) Follow the triggering tag through the image job. Other publishers
+	// can mention :latest even when the signed control image lost its tags.
+	type step struct {
+		ID, Name, Run string
+		Env           map[string]string
+	}
+	var workflow struct {
+		Env  map[string]string
+		Jobs map[string]struct {
+			If    string
+			Steps []step
+		}
+	}
+	if err := yaml.Unmarshal([]byte(readWorkflow(t, "release.yml")), &workflow); err != nil {
+		t.Fatal(err)
+	}
+	job := workflow.Jobs["image"]
+	if job.If != `${{ github.ref_type == 'tag' }}` {
+		t.Fatal("control image publication must be restricted to tags")
+	}
+	var metadata, publish step
+	for _, s := range job.Steps {
+		if s.ID == "meta" {
+			metadata = s
+		}
+		if s.Name == "Tag the signed image" {
+			publish = s
+		}
+	}
+	containsAll(t, "image metadata", metadata.Run,
+		`git rev-parse --verify "refs/tags/${GITHUB_REF_NAME}^{commit}"`,
+		`echo "version=$GITHUB_REF_NAME"`)
+	if publish.Env["VERSION"] != `${{ steps.meta.outputs.version }}` || publish.Env["DIGEST"] != `${{ steps.build.outputs.digest }}` {
+		t.Fatal("the final tags must use the verified release version and build digest")
+	}
+	containsAll(t, "signed control image", publish.Run, `--tag "${GHCR_IMAGE}:${VERSION}"`,
+		`--tag "${GHCR_IMAGE}:latest"`, `"${GHCR_IMAGE}@${DIGEST}"`)
+	registry := strings.ReplaceAll(workflow.Env["GHCR_IMAGE"], `${{ github.repository }}`, "ctlplne/trstctl")
+	want := registry + ":v" + app
+	if rendered.String() != want {
+		t.Errorf("default Helm image %q differs from the published control image %q (OPS-003)", rendered.String(), want)
+	}
+
+	// (4) A Git tag by itself cannot prove that the registry has the image.
 	if !appVersionMatchesARealReleaseTag(t, app) {
-		t.Errorf("appVersion %q does not correspond to any real released tag (vX[.Y[.Z]]); keep appVersion in lockstep with a published release so v<appVersion> resolves (OPS-003)", app)
+		t.Errorf("check the exact release tag and image manifest for appVersion %q (OPS-003)", app)
 	}
 }
 
@@ -1259,30 +1280,25 @@ func TestHelmLintAndTemplateUseRenderableProductionValues(t *testing.T) {
 	}
 }
 
-// appVersionMatchesARealReleaseTag reports whether v<app> (or a less-specific
-// prefix of it) appears in the repository's committed tag history. It reads the
-// tag list from `git`; if git is unavailable it falls back to asserting the
-// appVersion is a well-formed semver-ish version (so the test still guards the
-// shape rather than skipping silently).
+// With a full checkout, require the exact tag consumed by Helm. A shorter
+// release line cannot satisfy a pull for the version including its patch.
 func appVersionMatchesARealReleaseTag(t *testing.T, app string) bool {
 	t.Helper()
+	if ok, _ := regexp.MatchString(`^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$`, app); !ok {
+		return false
+	}
+	// v0.5.0 has a Git tag but GHCR returned manifest unknown for that tag.
+	if app == "0.5.0" {
+		return false
+	}
 	want := "v" + app
-	out, err := exec.Command("git", "-C", filepath.Join("..", ".."), "tag", "-l").Output() // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
+	out, err := exec.Command("git", "-C", filepath.Join("..", ".."), "tag", "-l", want).Output() // #nosec G204 -- fixed git tag query with a validated version (CWE-78)
 	if err != nil {
-		// No git context (e.g. a source tarball). Fall back to a shape check:
-		// MAJOR.MINOR or MAJOR.MINOR.PATCH, all numeric — never a bare placeholder.
-		ok, _ := regexp.MatchString(`^\d+\.\d+(\.\d+)?$`, app)
-		t.Logf("git tag listing unavailable (%v); falling back to appVersion shape check", err)
-		return ok
+		// Source archives have no tag history. Check the version format above.
+		t.Logf("git tag listing unavailable (%v), only the version format was checked", err)
+		return true
 	}
-	tags := strings.Fields(string(out))
-	for _, tg := range tags {
-		// Exact (v0.5.0) or a release line the appVersion belongs to (v0.5 for 0.5.0).
-		if tg == want || strings.HasPrefix(want, tg+".") {
-			return true
-		}
-	}
-	return false
+	return strings.TrimSpace(string(out)) == want
 }
 
 // readDoc reads a file from the repo docs/ directory (two levels up from
@@ -1514,7 +1530,8 @@ func renderedImageRef(data any) string {
 	}
 	tag := asString(image["tag"])
 	if tag == "" {
-		tag = "v0.5.0"
+		meta, _ := ctx["Chart"].(map[string]any)
+		tag = "v" + asString(meta["AppVersion"])
 	}
 	return repo + ":" + tag
 }
@@ -1585,7 +1602,7 @@ func renderChartFile(t *testing.T, name string, values map[string]any) string {
 	data := map[string]any{
 		"Values":  values,
 		"Release": map[string]any{"Name": "trstctl", "Service": "Helm", "Namespace": "trstctl"},
-		"Chart":   map[string]any{"Name": "trstctl", "AppVersion": "0.5.0", "Version": "0.1.0"},
+		"Chart":   chartMetadata(t),
 	}
 	if err := tmpl.Execute(&sb, data); err != nil {
 		t.Fatalf("render templates/%s: %v", name, err)

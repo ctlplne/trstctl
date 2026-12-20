@@ -179,7 +179,7 @@ The isolated signer pod's service account (A200-L1): the name given, else
 Resolve the control-plane image reference (OPS-003).
 
 The release pipeline (.github/workflows/release.yml) tags every release image
-`vX.Y.Z` (from `git describe`). Chart.AppVersion follows Helm's leading-`v`-
+with the verified triggering tag. Chart.AppVersion follows Helm's leading-`v`-
 stripped convention, so when the operator does not override image.tag we form the
 tag as `v<appVersion>` — which is exactly a tag the pipeline publishes — rather
 than a bare `<appVersion>` that was never pushed and would ImagePullBackOff. For
