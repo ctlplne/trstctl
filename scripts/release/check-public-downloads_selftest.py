@@ -14,6 +14,8 @@ script = Path(__file__).with_name("check-public-downloads.py")
 check = runpy.run_path(str(script))["verify"]
 repo = "ctlplne/trstctl"
 tag = "v1.2.3"
+latest = f"https://github.com/{repo}/releases/latest"
+landing = f"https://github.com/{repo}/releases/tag/{tag}".encode()
 images = ["ghcr.io/" + repo + "@sha256:" + c * 64 for c in "abc"]
 services = {name: {"image": images[0]} for name in ("trstctl", "signer", "signer-init", "nats-key", "verdict-key-init")}
 services.update({"postgres": {"image": images[1]}, "nats": {"image": images[2]}})
@@ -31,7 +33,7 @@ platforms = ("linux/arm64", "linux/amd64")
 all_pulls = [(platform, image) for platform in platforms for image in sorted(images)]
 
 
-def trial(failure):
+def trial(failure, *, lag=False):
     urls, pulled = [], []
 
     def run(argv, **kwargs):
@@ -40,6 +42,18 @@ def trial(failure):
             assert argv[1] == "-q" and "--location" in argv and "--proto-redir" in argv
             url = argv[-1]
             urls.append(url)
+            if "--head" in argv:
+                assert url == latest and argv[argv.index("--write-out") + 1] == "%{url_effective}"
+                assert argv[argv.index("--proto") + 1] == argv[argv.index("--proto-redir") + 1] == "=https"
+                assert kwargs["check"] and kwargs["stdout"] == subprocess.PIPE
+                if failure == "unavailable landing":
+                    raise subprocess.CalledProcessError(22, argv)
+                target = landing
+                if failure == "wrong project":
+                    target = landing.replace(b"/trstctl/", b"/other/")
+                if failure == "old landing" or (lag and urls.count(latest) == 1):
+                    target = landing.replace(b"v1.2.3", b"v1.2.2")
+                return subprocess.CompletedProcess(argv, 0, stdout=target)
             name = url.rsplit("/", 1)[1]
             body = data[name]
             if name == "evidence.txt" and failure == "missing":
@@ -59,12 +73,15 @@ def trial(failure):
     with patch("subprocess.run", side_effect=run), patch("time.sleep"), tempfile.TemporaryDirectory() as tmp:
         try:
             check(repo, tag, assets, Path(tmp))
-        except RuntimeError:
+        except RuntimeError as exc:
             if not failure:
                 raise
+            if failure in ("unavailable landing", "old landing", "wrong project"):
+                assert "releases/latest" in str(exc) and urls.count(latest) > 1
             return
     assert not failure, f"accepted a {failure} public download"
     assert pulled == all_pulls
+    assert urls.count(latest) == (2 if lag else 1)
     root = f"https://github.com/{repo}/releases/"
     assert {root + f"download/{tag}/" + name for name in data}.issubset(urls)
     assert {root + "latest/download/" + name for name in data if name.startswith(("trstctl_linux", "trstctl_darwin"))}.issubset(urls)
@@ -72,6 +89,9 @@ def trial(failure):
 
 for scenario in (None, "corrupt", "stale", "missing", "denied", *platforms):
     trial(scenario)
+for scenario in ("unavailable landing", "old landing", "wrong project"):
+    trial(scenario)
+trial(None, lag=True)
 
 
 def registry_trial(message, recover, attempts):
@@ -79,6 +99,9 @@ def registry_trial(message, recover, attempts):
 
     def run(argv, **kwargs):
         if argv[0] == "curl":
+            if "--head" in argv:
+                assert argv[-1] == latest
+                return subprocess.CompletedProcess(argv, 0, stdout=landing)
             Path(argv[argv.index("--output") + 1]).write_bytes(data[argv[-1].rsplit("/", 1)[1]])
             return
         assert argv[:3] == ["docker", "pull", "--quiet"]

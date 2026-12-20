@@ -78,6 +78,24 @@ def verify(repo, tag, assets, work):
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         results = list(pool.map(download, downloads))
+    # Both guide commands omit the tag. The installer resolves the release
+    # landing page with HEAD, independently of the four latest/download URLs.
+    for delay in (0, 2, 5):
+        if delay:
+            time.sleep(delay)
+        try:
+            latest = subprocess.run([
+                "curl", "-q", "--silent", "--show-error", "--fail", "--location",
+                "--proto", "=https", "--proto-redir", "=https", "--max-time", "20",
+                "--head", "--output", os.devnull, "--write-out", "%{url_effective}", base + "latest",
+            ], env=env, check=True, stdout=subprocess.PIPE)
+        except subprocess.CalledProcessError:
+            continue
+        if latest.stdout == (base + "tag/" + tag).encode():
+            break
+    else:
+        raise RuntimeError(f"public releases/latest did not resolve to {repo} tag {tag}")
+
     model = results[downloads.index((f"download/{tag}", manifest))]
     services = model["services"]
     # The signer and initialization services share the control-plane image.
