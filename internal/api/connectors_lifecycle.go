@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/url"
 	"path"
-	"sort"
 	"strings"
 	"time"
 
@@ -594,6 +593,10 @@ func (a *API) listConnectorTargets(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, problemUnauthorized())
 		return
 	}
+	if review, _ := r.Context().Value(mcpReviewKey{}).(*mcpReview); review != nil && review.tenant == tenantID && review.route.OperationID == "listConnectorTargets" {
+		a.listMCPDeploymentTargets(w, r, tenantID)
+		return
+	}
 	rows, err := a.store.ListDeploymentTargets(r.Context(), tenantID)
 	if err != nil {
 		a.writeError(w, err)
@@ -620,7 +623,11 @@ func (a *API) getConnectorTarget(w http.ResponseWriter, r *http.Request) {
 	response := toDeploymentTargetResponse(target)
 	readiness := a.rollbackReadiness(r.Context(), tenantID, target)
 	response.RollbackReadiness = &readiness
-	response.RenewalPausedIdentities = a.renewalPausedIdentitiesOn(r.Context(), tenantID, target.ID)
+	response.RenewalPausedIdentities, err = a.store.PausedIdentityIDsOnTarget(r.Context(), tenantID, target.ID)
+	if err != nil {
+		a.writeError(w, errStatus(http.StatusServiceUnavailable, "could not read renewal pauses for this target; retry"))
+		return
+	}
 	a.writeJSON(w, http.StatusOK, response)
 }
 
@@ -2187,28 +2194,6 @@ func parityGateNames(gates []connector.ParityGate) []string {
 		out = append(out, string(gate))
 	}
 	return out
-}
-
-// renewalPausedIdentitiesOn lists the identities bound to targetID whose
-// automatic renewal an operator rollback holds there (B4-8). A read failure
-// reads as no pause rather than as a 500 on the target view.
-func (a *API) renewalPausedIdentitiesOn(ctx context.Context, tenantID, targetID string) []string {
-	ids, err := a.store.IdentityIDsBoundToDeploymentTarget(ctx, tenantID, targetID)
-	if err != nil {
-		return nil
-	}
-	var paused []string
-	for _, id := range ids {
-		ident, err := a.store.GetIdentity(ctx, tenantID, id)
-		if err != nil {
-			continue
-		}
-		if _, held := store.IdentityRenewalPauses(ident.Attributes)[targetID]; held {
-			paused = append(paused, id)
-		}
-	}
-	sort.Strings(paused)
-	return paused
 }
 
 // identityRenewalResumeRequest names the target whose pause the operator lifts.

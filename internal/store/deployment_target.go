@@ -232,3 +232,47 @@ func (s *Store) ResolvePredecessorCertificateForFingerprint(ctx context.Context,
 	}
 	return PredecessorCertificate{Serial: previous.Serial, Fingerprint: previous.Fingerprint}
 }
+
+// DeploymentTargetSummary excludes the target's name, configuration and
+// revision. A paged reader should not have to load any of these fields.
+type DeploymentTargetSummary struct {
+	ID, Connector string
+	Enabled       bool
+}
+
+// DeploymentTargetWindow uses the same immutable order as ListDeploymentTargets.
+// The window includes the anchor (if any) and one lookahead row. Reading both
+// in one statement avoids a check-then-delete race between two store calls.
+// An absent or foreign anchor gives an empty window, never the first page.
+func (s *Store) DeploymentTargetWindow(ctx context.Context, tenantID, anchor string, limit int) ([]DeploymentTargetSummary, error) {
+	if limit < 1 || limit > 100 {
+		return nil, fmt.Errorf("store: invalid deployment target window size")
+	}
+	take := limit + 1
+	if anchor != "" {
+		take++
+	}
+	var out []DeploymentTargetSummary
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT id::text, type, enabled
+			FROM deployment_targets WHERE tenant_id = $1
+			AND ($2::text = '' OR (created_at, id) >= (
+				SELECT created_at, id FROM deployment_targets
+				WHERE tenant_id = $1 AND id = NULLIF($2::text, '')::uuid
+			))
+			ORDER BY created_at, id LIMIT $3`, tenantID, anchor, take)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var row DeploymentTargetSummary
+			if err := rows.Scan(&row.ID, &row.Connector, &row.Enabled); err != nil {
+				return err
+			}
+			out = append(out, row)
+		}
+		return rows.Err()
+	})
+	return out, err
+}

@@ -71,6 +71,24 @@ export const messages = {
     defaultMessage: "Enter a positive audit sequence number without leading zeros.",
     description: "Product help for recorded evidence.",
   },
+  "assistant.evidence.targetsHelp": {
+    defaultMessage:
+      "Find a deployment target ID and check whether the target is enabled. To check rollback and paused renewals, use rest_get_connector_target.",
+    description: "Read deployment target settings in Product help.",
+  },
+  "assistant.evidence.targetHelp": {
+    defaultMessage:
+      "Enter the ID from rest_list_connector_targets. Check both the enabled state and rollback prerequisites before planning a restore. Verify the certificate served by the endpoint separately.",
+    description: "Read deployment target settings in Product help.",
+  },
+  "assistant.evidence.connectorFamily": { defaultMessage: "Connector family", description: "Read deployment target settings in Product help." },
+  "assistant.evidence.enabledTarget": { defaultMessage: "Target enabled", description: "Read deployment target settings in Product help." },
+  "assistant.evidence.recoveryMethod": { defaultMessage: "Rollback method", description: "Read deployment target settings in Product help." },
+  "assistant.evidence.rollbackReady": { defaultMessage: "Rollback prerequisites met", description: "Read deployment target settings in Product help." },
+  "assistant.evidence.renewalPauses": { defaultMessage: "Identities with paused renewal", description: "Read deployment target settings in Product help." },
+  "assistant.evidence.hostAgent": { defaultMessage: "Host agent", description: "Read deployment target settings in Product help." },
+  "assistant.evidence.rebind": { defaultMessage: "Rebind the previous certificate", description: "Read deployment target settings in Product help." },
+  "assistant.evidence.noRollback": { defaultMessage: "No rollback method", description: "Read deployment target settings in Product help." },
   "assistant.evidence.target_id": { defaultMessage: "Deployment target ID", description: "Read deployment verification settings in Product help." },
   "assistant.evidence.configured": { defaultMessage: "Verification address configured", description: "Read deployment verification settings in Product help." },
   "assistant.evidence.suggestion_count": { defaultMessage: "Returned suggestions", description: "Read deployment verification settings in Product help." },
@@ -29819,6 +29837,11 @@ export const messages = {
   "notifications.response.record": {
     defaultMessage: "Recorded {time}",
     description: "Personal certificate expiry response in the alert center.",
+  },
+  "notifications.response.awaitingUpdate": {
+    defaultMessage:
+      "Your device clock has reached the reply deadline. The last update still shows a pending reply. Contact the on-call team to confirm who will respond.",
+    description: "A delivered expiry request still awaits a server decision after the local deadline. Escalation and acceptance remain unconfirmed.",
   },
   "notifications.response.silence": {
     defaultMessage: "Reading does not stop escalation. Without acceptance the next eligible backup is notified, or the team if none remain.",

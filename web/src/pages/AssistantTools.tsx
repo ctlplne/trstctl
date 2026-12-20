@@ -57,6 +57,8 @@ type Mode =
   | "run"
   | "subject";
 const tools = new Map<string, { mode: Mode; help: MessageKey }>([
+  ["rest_list_connector_targets", { mode: "evidence", help: "assistant.evidence.targetsHelp" }],
+  ["rest_get_connector_target", { mode: "evidence", help: "assistant.evidence.targetHelp" }],
   ["rest_list_verification_address_suggestions", { mode: "evidence", help: "assistant.evidence.verificationHelp" }],
   ["rest_list_agents", { mode: "evidence", help: "assistant.evidence.agentHelp" }],
   ["rest_search_audit", { mode: "evidence", help: "assistant.evidence.auditHelp" }],
@@ -573,6 +575,7 @@ function ToolRead({ tool, runnable, recheck }: { tool: string; runnable: boolean
   const [loading, setLoading] = useState(false);
   const busy = useRef(false);
   const paged =
+    tool === "rest_list_connector_targets" ||
     (tool === "rest_list_agents" && !evidence.value) ||
     tool === "rest_list_approval_requests" ||
     rowList ||

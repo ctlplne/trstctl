@@ -151,6 +151,14 @@ var mcpInventoryViews = map[string]mcpInventoryView{
 		keys: []string{"limit", "cursor"}, validateSelectors: mcpCBOMSelectors, scoped: mcpCBOMResult,
 		usage: "Scan observations and certificate inventory use separate evidence. Follow next_cursor with query.cursor. query.limit (1–100) controls the certificate page. Only the first page includes scans.",
 	},
+	"rest_list_connector_targets": {
+		keys: []string{"limit", "cursor"}, defaultLimit: "20", validateSelectors: mcpTargetListSelectors, scoped: mcpTargetPage,
+		usage: "List target IDs, connector families and enabled state. Set query.limit (1–100) and follow next_cursor with query.cursor. Restart the list if the last target was removed. Check served certificates separately.",
+	},
+	"rest_get_connector_target": {
+		byID: true, validateSelectors: mcpVerificationTargetSelector, scoped: mcpTargetDetail,
+		usage: "Set path_params.id to read a deployment target's enabled state, rollback prerequisites and number of paused renewals. This does not deploy or roll back a certificate.",
+	},
 	"rest_list_verification_address_suggestions": {
 		byID: true, validateSelectors: mcpVerificationTargetSelector, scoped: mcpVerificationTargetResult,
 		usage: "Use path_params.id for the deployment target. Read the configured flag and returned suggestion count. Confirm addresses and verify live TLS separately.",

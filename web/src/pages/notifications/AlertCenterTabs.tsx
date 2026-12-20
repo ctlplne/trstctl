@@ -165,7 +165,9 @@ export function NeedsAttention({
                   />
                 ) : null}
                 {notification.response?.state === "waiting" ? (
-                  <p className="text-sm font-medium">{t("notifications.response.deadline", { time: formatDateTime(notification.response.due_at) })}</p>
+                  <p className="text-sm font-medium">
+                    {t("notifications.response.deadline", { time: formatDateTime(notification.response.due_at, undefined, { timeStyle: "long" }) })}
+                  </p>
                 ) : null}
                 <DeliveryFailureFact notification={notification} />
               </div>

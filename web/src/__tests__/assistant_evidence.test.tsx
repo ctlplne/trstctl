@@ -117,6 +117,69 @@ describe("Evidence reads in Product help", () => {
     expect(await screen.findAllByText("Unknown", { selector: "dd" })).toHaveLength(3);
     expect(screen.queryByText(/do not show|1e8|compromised/)).toBeNull();
   });
+  it("pages saved deployment targets and keeps configuration and arbitrary metadata out of view", async () => {
+    const tool = "rest_list_connector_targets";
+    const { user, invoke } = start(tool);
+    callMCPTool
+      .mockResolvedValueOnce({
+        tool,
+        text: "First page.",
+        next_cursor: "next-page",
+        truncated: true,
+        sufficient: false,
+        findings: [finding("deployment_target", { target_id: identity, connector: "nginx", enabled: "false", config: "do not show" })],
+      })
+      .mockResolvedValueOnce({
+        tool,
+        text: "Last page.",
+        sufficient: true,
+        findings: [finding("deployment_target", { target_id: cert, connector: "iis", enabled: "true" })],
+      });
+    await user.click(invoke);
+    expect(callMCPTool).toHaveBeenNthCalledWith(1, tool, { query: { limit: "20" } });
+    expect(await datum(identity)).toBeVisible();
+    expect(await datum("nginx")).toBeVisible();
+    expect(await datum("No")).toBeVisible();
+    expect(screen.queryByText(/do not show/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: /next page/i }));
+    expect(callMCPTool).toHaveBeenNthCalledWith(2, tool, { query: { limit: "20", cursor: "next-page" } });
+    expect(await datum(cert)).toBeVisible();
+    expect(await datum("iis")).toBeVisible();
+    expect(screen.queryByText(identity)).toBeNull();
+  });
+
+  it("separates target enablement, rollback prerequisites and paused renewals", async () => {
+    const tool = "rest_get_connector_target";
+    const { user, invoke } = start(tool);
+    expect(invoke).toBeDisabled();
+    fill("Deployment target ID", "00000000-0000-0000-0000-000000000000");
+    expect(invoke).toBeDisabled();
+    fill("Deployment target ID", identity);
+    callMCPTool.mockResolvedValue({
+      tool,
+      text: "Check the listener separately.",
+      sufficient: true,
+      findings: [
+        finding("deployment_target", {
+          target_id: identity,
+          connector: "nginx",
+          enabled: "true",
+          rollback_model: "host",
+          rollback_ready: "false",
+          paused_identities: "2",
+          config: "do not show",
+          reason: "do not show",
+        }),
+      ],
+    });
+    await user.click(invoke);
+    expect(callMCPTool).toHaveBeenCalledExactlyOnceWith(tool, { path_params: { id: identity } });
+    expect(await datum("Yes")).toBeVisible();
+    expect(await datum("No")).toBeVisible();
+    expect(await datum("Host agent")).toBeVisible();
+    expect(await datum("2")).toBeVisible();
+    expect(screen.queryByText(/do not show/)).toBeNull();
+  });
   it("distinguishes a saved target address from suggestions and from a verified rollout", async () => {
     const tool = "rest_list_verification_address_suggestions";
     const { user, invoke } = start(tool);

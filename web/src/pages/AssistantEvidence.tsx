@@ -30,6 +30,7 @@ function auditTypes(value: string) {
 export function evidenceArgs(tool: string, f: Inputs, cursor = ""): MCPToolCall | null {
   const id = f.value.toLowerCase();
   switch (tool) {
+    case "rest_get_connector_target":
     case "rest_list_verification_address_suggestions":
       return ownerUUID(id) ? { path_params: { id } } : null;
     case "rest_list_agents":
@@ -51,6 +52,8 @@ export function evidenceArgs(tool: string, f: Inputs, cursor = ""): MCPToolCall 
     case "rest_get_application_estate":
       if (!validID(f.value, 512) || (f.review && !validID(f.review, 128))) return null;
       return { query: { application_id: f.value, ...(f.review ? { review_id: f.review } : {}) } };
+    case "rest_list_connector_targets":
+      return { query: { limit: "20", ...(cursor ? { cursor } : {}) } };
     case "rest_list_approval_requests":
       if (f.status && !statuses.some((s) => s === f.status)) return null;
       return { query: { limit: "20", ...(f.status ? { status: f.status } : {}), ...(cursor ? { cursor } : {}) } };
@@ -87,6 +90,7 @@ export function EvidenceSelectors({
     </Field>
   );
   switch (tool) {
+    case "rest_get_connector_target":
     case "rest_list_verification_address_suggestions":
       return input(
         "value",
@@ -158,6 +162,12 @@ export function EvidenceSelectors({
 // The same field name can appear in unrelated tools. Select the tool and
 // finding kind together, then read only their documented attributes.
 const records = [
+  { tool: "rest_list_connector_targets", kind: "deployment_target", fields: ["target_id", "connector", "enabled"] },
+  {
+    tool: "rest_get_connector_target",
+    kind: "deployment_target",
+    fields: ["target_id", "connector", "enabled", "rollback_model", "rollback_ready", "paused_identities"],
+  },
   { tool: "rest_list_verification_address_suggestions", kind: "target_verification", fields: ["target_id", "configured", "suggestion_count"] },
   { tool: "rest_list_agents", kind: "agent_presence", fields: ["agent_id", "state", "observed_at"] },
   { tool: "rest_search_audit", kind: "audit_event", fields: ["sequence", "event_type", "observed_at"] },
@@ -238,6 +248,11 @@ const records = [
 ] as const;
 
 const labels = {
+  connector: "assistant.evidence.connectorFamily",
+  enabled: "assistant.evidence.enabledTarget",
+  rollback_model: "assistant.evidence.recoveryMethod",
+  rollback_ready: "assistant.evidence.rollbackReady",
+  paused_identities: "assistant.evidence.renewalPauses",
   target_id: "assistant.evidence.target_id",
   configured: "assistant.evidence.configured",
   suggestion_count: "assistant.evidence.suggestion_count",
@@ -348,7 +363,15 @@ export function EvidenceFields({ tool, finding, canReadIdentity }: { tool: strin
       const known = states[field as keyof typeof states].find((item) => item === value);
       return known ? t(`assistant.evidence.state_${known}`) : unknown;
     }
-    if (field === "configured") return value === "true" ? t("assistant.evidence.yes") : value === "false" ? t("assistant.evidence.no") : unknown;
+    if (field === "connector") return /^[a-z][a-z0-9_-]{0,63}$/.test(value) ? value : unknown;
+    if (field === "rollback_model") {
+      if (value === "host") return t("assistant.evidence.hostAgent");
+      if (value === "re-bind") return t("assistant.evidence.rebind");
+      if (value === "none") return t("assistant.evidence.noRollback");
+      return unknown;
+    }
+    if (field === "enabled" || field === "rollback_ready" || field === "configured")
+      return value === "true" ? t("assistant.evidence.yes") : value === "false" ? t("assistant.evidence.no") : unknown;
     if (field === "sequence") return auditSequence(value) ? value : unknown;
     if (field === "event_type") return /^[a-zA-Z][a-zA-Z0-9._-]{0,127}$/.test(value) ? value : unknown;
     if (field === "review_id" || field === "active_review_id") return validID(value, 128) ? value : unknown;
@@ -366,7 +389,7 @@ export function EvidenceFields({ tool, finding, canReadIdentity }: { tool: strin
     if (
       value === undefined &&
       field !== "expected_services" &&
-      !["crl_distribution", "agent_presence", "audit_event", "target_verification"].includes(row.kind)
+      !["crl_distribution", "agent_presence", "audit_event", "target_verification", "deployment_target"].includes(row.kind)
     )
       return null;
     return (

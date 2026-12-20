@@ -118,6 +118,7 @@ describe("Global Alert Center", () => {
     );
     await screen.findByText("Key discovered");
     if (view === "attention") {
+      expect(screen.getByText(/Reply deadline .*\d{1,2}:\d{2}:00/)).toBeVisible();
       expect(screen.queryByRole("button", { name: "Retry delivery" })).not.toBeInTheDocument();
       expect(screen.getByText(/Ask an operator with notification write access to retry/i)).toBeVisible();
       return;
@@ -287,6 +288,7 @@ describe("Global Alert Center", () => {
         vi.advanceTimersByTime(59999);
       });
       expect(screen.getByRole("button", { name: "Review my request" })).toBeInTheDocument();
+      expect(screen.getByText(/Reply deadline .*\d{1,2}:\d{2}:00/)).toBeVisible();
       act(() => {
         vi.advanceTimersByTime(1);
       });
@@ -351,17 +353,69 @@ describe("Global Alert Center", () => {
         vi.advanceTimersByTime(59999);
       });
       expect(screen.getByRole("button", { name: "Accept responsibility" })).toBeInTheDocument();
+      expect(screen.queryByText(/device clock has reached the reply deadline/i)).not.toBeInTheDocument();
       act(() => {
         vi.advanceTimersByTime(1);
       });
       expect(screen.queryByRole("button", { name: "Accept responsibility" })).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Hand off" })).not.toBeInTheDocument();
       expect(screen.getByText("Waiting for Alex")).toBeInTheDocument();
+      expect(screen.getByRole("status")).toHaveTextContent(/device clock has reached the reply deadline/i);
+      expect(screen.getByRole("status")).toHaveTextContent(/contact the on-call team/i);
+      expect(screen.queryByText(/reading does not stop escalation|No reply|Accepted by/i)).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "View follow-up" })).not.toBeInTheDocument();
       expect(apiMock.acceptExpiryNotice).not.toHaveBeenCalled();
+      expect(apiMock.handOffExpiryNotice).not.toHaveBeenCalled();
       panel.unmount();
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("distinguishes a local deadline from a confirmed escalation and keeps the server's follow-up", () => {
+    const due = "2024-12-20T05:10:21.246332Z";
+    const view = (state: "waiting" | "escalated", due_at = due, delivered = true) => (
+      <IntlProvider initialTimeZone="America/New_York">
+        <AppQueryProvider>
+          <RbacProvider permissions={["notifications:read"]}>
+            <ExpiryResponsePanel
+              notification={{
+                id: "322",
+                tenant_id: "tenant",
+                destination: "notification.expiry_owner",
+                status: delivered ? "sent" : "pending",
+                attempts: 1,
+                created_at: "2024-12-20T05:09:21Z",
+                ...(delivered ? { delivered_at: "2024-12-20T05:09:22Z" } : {}),
+                response: {
+                  state,
+                  due_at,
+                  responder: "Alex",
+                  ...(state === "escalated" ? { next_id: "323", decided_at: "2024-12-20T05:11:21Z" } : {}),
+                },
+              }}
+              onFollow={vi.fn()}
+            />
+          </RbacProvider>
+        </AppQueryProvider>
+      </IntlProvider>
+    );
+    const panel = render(view("waiting"));
+    expect(screen.getByText(/Reply deadline .*12:10:21 AM/)).toBeVisible();
+    expect(screen.getByRole("status")).toHaveTextContent(/last update still shows a pending reply/i);
+    expect(screen.queryByRole("button", { name: "Accept responsibility" })).not.toBeInTheDocument();
+    panel.rerender(view("waiting", "invalid"));
+    expect(screen.queryByText(/device clock has reached the reply deadline/i)).not.toBeInTheDocument();
+    panel.rerender(view("waiting", due, false));
+    expect(screen.queryByText(/device clock has reached the reply deadline/i)).not.toBeInTheDocument();
+    panel.rerender(view("escalated"));
+    expect(screen.queryByText(/device clock has reached the reply deadline/i)).not.toBeInTheDocument();
+    expect(screen.getByText("No reply. Escalated from Alex")).toBeVisible();
+    expect(screen.getByText(/Recorded .*12:11:21 AM/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "View follow-up" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Hand off" })).not.toBeInTheDocument();
+    expect(apiMock.acceptExpiryNotice).not.toHaveBeenCalled();
+    expect(apiMock.handOffExpiryNotice).not.toHaveBeenCalled();
   });
 
   it("keeps a read personal warning visible and distinguishes accepting from handing off", async () => {

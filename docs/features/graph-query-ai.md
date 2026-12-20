@@ -286,6 +286,21 @@ count unknown. Check another tool that returns selected fields or use the named
 API operation before answering a question about the data. Keep these receipts
 separate from an empty page returned by a tool that actually lists records.
 
+To check deployment settings in **Product help**, choose **Use read-only
+tools**. With `connectors:read`, use `rest_list_connector_targets` to find
+the target ID, connector family and enabled state. A custom connector is
+shown as `other`. For scripts, `query.limit` is 1–100 and defaults to 20.
+Pass `next_cursor` unchanged as `query.cursor`. Restart at the first page
+if someone removes the target that ended your previous page.
+
+Use `rest_get_connector_target` with `path_params.id` to check the rollback
+method, whether the recorded prerequisites are met and how many active
+identities have paused renewals on this target. Check the enabled state
+separately. In **Connectors**, review the holds before resuming any renewal.
+A failed lookup leaves the count unknown. These reads omit names, addresses,
+configuration, operator notes and revision tokens. Check the live listener
+to confirm which certificate it serves.
+
 Use `rest_list_agents` with `agents:read` to check whether an enrolled agent
 has a current heartbeat. Supply `query.name` for one exact certificate-bound
 agent name without a cursor. For the full list, use `query.limit` from 1 to

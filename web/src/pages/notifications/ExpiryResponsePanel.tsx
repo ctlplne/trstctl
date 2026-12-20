@@ -40,7 +40,9 @@ export function NextExpiryReply({ notification, onReview }: { notification: Noti
           {t("notifications.response.nextTitle")}
         </h2>
         <p className="wrap-anywhere font-medium">{notification.subject || notification.certificate_id || notification.id}</p>
-        <p className="text-sm font-medium">{t("notifications.response.deadline", { time: formatDateTime(notification.response.due_at) })}</p>
+        <p className="text-sm font-medium">
+          {t("notifications.response.deadline", { time: formatDateTime(notification.response.due_at, undefined, { timeStyle: "long" }) })}
+        </p>
         <p className="max-w-3xl text-sm text-muted-foreground">{t("notifications.response.nextExplain")}</p>
       </div>
       <Button type="button" onClick={() => onReview(notification)}>
@@ -62,6 +64,11 @@ export function ExpiryResponsePanel({ notification, onFollow }: Props) {
   if (!r) return null;
   const key = ["alert-center", "detail", notification.id];
   const waiting = r.state === "waiting";
+  // The local cutoff can precede the next escalation decision. Only the
+  // server can confirm who took over, even if the first email was sent.
+  const pendingAfterDeadline =
+    waiting && !inTime && !!notification.delivered_at && !r.accepted_at && !r.decided_at && !r.next_id && new Date(r.due_at).getUTCFullYear() > 1;
+  const replyTime = (value: string) => formatDateTime(value, undefined, { timeStyle: "long" });
   const recovery = r.recovery;
   const available = recovery?.state !== "resolved" && canWrite && r.assigned_to_you && !!notification.delivered_at && (inTime || r.state === "accepted");
   async function act(action: "accept" | "handoff" | "follow") {
@@ -91,15 +98,21 @@ export function ExpiryResponsePanel({ notification, onFollow }: Props) {
       <p aria-live="polite" className="wrap-anywhere">
         {t(expiryResponseLabel(r, notification.owner_id))} {r.actor || r.responder || t("notifications.response.unavailable")}
       </p>
-      <p className="text-muted-foreground">{t("notifications.response.deadline", { time: formatDateTime(r.due_at) })}</p>
+      <p className="text-muted-foreground">{t("notifications.response.deadline", { time: replyTime(r.due_at) })}</p>
       {r.accepted_at && r.state !== "accepted" ? (
-        <p>{t("notifications.response.earlier", { person: r.responder || t("notifications.response.unavailable"), time: formatDateTime(r.accepted_at) })}</p>
+        <p>{t("notifications.response.earlier", { person: r.responder || t("notifications.response.unavailable"), time: replyTime(r.accepted_at) })}</p>
       ) : null}
       {r.decided_at && (r.state === "accepted" || r.decided_at !== r.accepted_at) ? (
-        <p>{t("notifications.response.record", { time: formatDateTime(r.decided_at) })}</p>
+        <p>{t("notifications.response.record", { time: replyTime(r.decided_at) })}</p>
       ) : null}
       {waiting && inTime && notification.delivered_at && !canWrite ? <p className="text-risk-critical">{t("notifications.response.readOnly")}</p> : null}
-      {waiting ? <p>{t("notifications.response.silence")}</p> : null}
+      {pendingAfterDeadline ? (
+        <p role="status" className="font-medium text-risk-critical">
+          {t("notifications.response.awaitingUpdate")}
+        </p>
+      ) : waiting ? (
+        <p>{t("notifications.response.silence")}</p>
+      ) : null}
       {r.state === "accepted" ? (
         <>
           {recovery ? (

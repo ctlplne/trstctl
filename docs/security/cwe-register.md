@@ -2178,7 +2178,7 @@ not this file.
 | `internal/agent/relay/hostexec_haproxy_guard_test.go:153` | fixed Go builder and test-owned paths produce a self-contained fixture executable (CWE-78). |
 | `internal/agent/relay/hostexec_iis_test.go:36` | fixed test fixture, temporary output directory |
 | `internal/agent/relay/hostexec_iis_windows_test.go:54` | fixed Windows tools and test-owned identifiers |
-| `internal/agent/relay/hostexec_iis_windows_test.go:133` | host-only test listener with a loopback address from net.Listen |
+| `internal/agent/relay/hostexec_iis_windows_test.go:189` | host-only test listener with a loopback address from net.Listen |
 | `internal/agent/relay/hostrenew_tpm_test.go:192` | fixed Go tool compiles this test's owned source and output (CWE-78) |
 | `internal/agent/relay/native_probe_host_test.go:34` | local stock test executable, fixed arguments. |
 | `internal/agent/relay/native_probe_host_test.go:81` | fixed stock command against owned loopback fixtures. |

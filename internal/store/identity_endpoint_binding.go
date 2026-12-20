@@ -289,6 +289,42 @@ func IdentityRenewalPauses(attributes json.RawMessage) map[string]IdentityRenewa
 	return attrs.Paused
 }
 
+// PausedIdentityIDsOnTarget filters for active holds before listing IDs.
+// A target may serve many more identities than the bounded rollback search.
+// A failed read is not evidence that automatic renewal has resumed.
+func (s *Store) PausedIdentityIDsOnTarget(ctx context.Context, tenantID, targetID string) ([]string, error) {
+	var paused []string
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT id::text, attributes -> $3::text
+    FROM identities
+    WHERE tenant_id = $1 AND kind IN ('x509_certificate','x509')
+      AND status IN ('issued','deployed','renewing','renewal_failed')
+      AND attributes->>'deployment_target_id' = $2
+      AND jsonb_exists(attributes -> $3::text, $2)
+    ORDER BY id`, tenantID, targetID, identityRenewalPausedAttribute)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			var holds map[string]IdentityRenewalPause
+			if err := rows.Scan(&id, &holds); err != nil {
+				return err
+			}
+			if _, exists := holds[targetID]; !exists {
+				return fmt.Errorf("store: invalid target renewal pause")
+			}
+			paused = append(paused, id)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	return paused, nil
+}
+
 // ApplyIdentityRenewalPauseTx projects identity.renewal_paused / resumed: the
 // pause is added under its target id with the time and reason, or removed.
 func (s *Store) ApplyIdentityRenewalPauseTx(ctx context.Context, tx pgx.Tx, tenantID, identityID, targetID string, paused bool, reason string, at time.Time) error {
