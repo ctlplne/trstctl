@@ -405,6 +405,11 @@ func TestLivePerformanceSLOWallIsDedicatedAndSerialized(t *testing.T) {
 	if strings.Contains(testBlock, "TestPerfGateRunsLiveProfile") {
 		t.Error("ordinary make test still owns the cadence-pinned live SLO wall")
 	}
+	preflight := strings.Index(wallBlock, `scripts/perf/live-baseline.py preflight "$$baseline" "$$out"`)
+	capture := strings.Index(wallBlock, "scripts/perf/run-local.sh --profile live --out")
+	if preflight < 0 || preflight >= capture {
+		t.Fatal("check for aliased performance receipts before writing the candidate")
+	}
 	if strings.Contains(wallBlock, "TRSTCTL_PERF_REPORT_ONLY") {
 		t.Error("the dedicated release performance wall must enforce the unchanged SLO")
 	}

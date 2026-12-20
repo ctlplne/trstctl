@@ -371,6 +371,7 @@ perf-live-wall: ## Run the serialized live-performance SLO wall for iteration ti
 	@echo ">> live performance SLO wall (serial, uninstrumented, uncached)"
 	@set -euo pipefail; baseline="$${PERF_LIVE_BASELINE:?Set PERF_LIVE_BASELINE to a stored receipt from this quiet machine}"; \
 	 out="$${PERF_LIVE_OUT:-$${TMPDIR:-/tmp}/trstctl-perf-live-wall.json}"; \
+	 python3 scripts/perf/live-baseline.py preflight "$$baseline" "$$out"; \
 	 mkdir -p $(BIN_DIR); \
 	 $(GO_BUILD) -o $(PERF_SIGNER_BIN) ./cmd/trstctl-signer; \
 	 env -u TRSTCTL_PERF_INSTRUMENTED_TIMEOUT TRSTCTL_PERF_SIGNER_BIN=$(PERF_SIGNER_BIN) scripts/perf/run-local.sh --profile live --out "$$out"; \
