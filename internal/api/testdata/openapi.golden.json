@@ -87151,6 +87151,12 @@
           }
         ],
         "summary": "List CBOM scan observations and public keys retained in the certificate inventory",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "discovery:read",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "risk:read"
       }
     },
@@ -114740,6 +114746,24 @@
           }
         ],
         "summary": "Prioritize credential risk with blast-radius context",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:read",
+            "when": "always"
+          },
+          {
+            "permission": "identities:read",
+            "when": "always"
+          },
+          {
+            "permission": "discovery:read",
+            "when": "always"
+          },
+          {
+            "permission": "access:read",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "risk:read"
       }
     },
@@ -114787,6 +114811,20 @@
           }
         ],
         "summary": "Rank credentials by composite risk score",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:read",
+            "when": "always"
+          },
+          {
+            "permission": "identities:read",
+            "when": "always"
+          },
+          {
+            "permission": "discovery:read",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "risk:read"
       }
     },

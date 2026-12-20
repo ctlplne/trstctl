@@ -84,9 +84,73 @@ func (a *API) runtimeRouteAvailability(r route, tenantID string) (bool, string) 
 	case "previewEphemeralCredential", "issueEphemeralCredential", "approveEphemeralCredential":
 		return runtimeDependency(a.ephemeral != nil,
 			"Attestation-gated temporary credential issuance is not configured in this deployment.")
-	case "requestPAMSession", "getPAMRequestProgress", "openPAMSession", "listPAMSessions", "getPAMSession":
-		return runtimeDependency(a.pam != nil,
-			"The just-in-time privileged access broker is not configured in this deployment.")
+	case "requestPAMSession", "getPAMRequestProgress", "openPAMSession", "listPAMSessions", "getPAMSession", "revokePAMSession",
+		"registerPAMTarget", "getPAMTarget", "listPAMTargets", "disablePAMTarget":
+		return a.pamRouteAvailability(a.pam != nil)
+	case "checkPAMTargetHealth":
+		_, ok := a.pam.(PAMAccountHealthChecker)
+		return a.pamRouteAvailability(ok)
+	case "listPAMDiscoverySources", "savePAMDiscoverySource", "deletePAMDiscoverySource", "runPAMDiscovery",
+		"listPAMDiscoveryRuns", "getPAMDiscoveryRun", "listPAMDiscoveredAccounts", "dismissPAMDiscoveredAccount",
+		"requestPAMDiscoveryImport", "applyPAMDiscoveryImport", "listPAMImportedAccounts":
+		_, ok := a.pam.(PAMDiscoveryService)
+		return a.pamRouteAvailability(ok)
+	case "listPAMAccountFlags", "scanPAMAccountFlags", "requestPAMAccountAction", "applyPAMAccountAction":
+		_, ok := a.pam.(PAMAccountFlagService)
+		return a.pamRouteAvailability(ok)
+	case "listPAMCheckouts", "getPAMCheckout", "requestPAMCheckout", "revealPAMCheckout", "checkInPAMCheckout":
+		_, ok := a.pam.(PAMCheckoutService)
+		return a.pamRouteAvailability(ok)
+	case "listPAMEmergencyGrants", "listPAMEmergencyResponders", "setPAMEmergencyResponders", "openPAMEmergencySession", "reviewPAMEmergencyGrant":
+		_, ok := a.pam.(PAMEmergencyService)
+		return a.pamRouteAvailability(ok)
+	case "openPAMEmergencyCheckout":
+		_, ok := a.pam.(PAMEmergencyCheckoutService)
+		return a.pamRouteAvailability(ok)
+	case "listPAMTemplates", "getPAMTemplate", "createPAMTemplate", "updatePAMTemplate", "deletePAMTemplate":
+		_, ok := a.pam.(PAMTemplateService)
+		return a.pamRouteAvailability(ok)
+	case "listPAMFolders", "savePAMFolder", "deletePAMFolder", "setPAMTargetFolder":
+		_, ok := a.pam.(PAMFolderService)
+		return a.pamRouteAvailability(ok)
+	case "listPAMGatewayPools", "savePAMGatewayPool", "deletePAMGatewayPool":
+		_, ok := a.pam.(PAMGatewayPoolService)
+		return a.pamRouteAvailability(ok)
+	case "listPAMSignIns":
+		_, ok := a.pam.(PAMSignInService)
+		return a.pamRouteAvailability(ok)
+	case "listPAMAutoApprovalRules", "savePAMAutoApprovalRule", "deletePAMAutoApprovalRule":
+		_, ok := a.pam.(PAMAutoApprovalRuleService)
+		return a.pamRouteAvailability(ok)
+	case "listPAMWindowsLocalAccountHosts", "listPAMWindowsLocalAccountScans", "getPAMWindowsLocalAccountScan", "runPAMWindowsLocalAccountInventory":
+		_, ok := a.pam.(PAMWindowsLocalAccountService)
+		return a.pamRouteAvailability(ok)
+	case "listPAMServiceDependentHosts", "getPAMServiceDependentScan", "runPAMServiceDependentInventory", "savePAMServiceDependentHost":
+		_, ok := a.pam.(PAMServiceDependentDiscoveryService)
+		return a.pamRouteAvailability(ok)
+	case "openPAMTerminal", "closePAMTerminal", "readPAMTerminalOutput", "resizePAMTerminal", "writePAMTerminalInput", "runPAMQuery", "listPAMSessionPods":
+		_, ok := a.pam.(PAMBrowserBridge)
+		return a.pamRouteAvailability(ok)
+	case "terminatePAMSession", "getPAMSessionRecording", "readPAMSessionRecordingFrames", "readPAMSessionRecordingIndex",
+		"verifyPAMSessionRecording", "exportPAMSessionRecording", "placePAMSessionRecordingLegalHold", "releasePAMSessionRecordingLegalHold":
+		_, ok := a.pam.(PAMRecordingService)
+		return a.pamRouteAvailability(ok)
+	case "searchPAMRecordings":
+		_, ok := a.pam.(PAMRecordingSearchService)
+		return a.pamRouteAvailability(ok)
+	case "listPAMCommandActions":
+		_, ok := a.pam.(PAMCommandActionService)
+		return a.pamRouteAvailability(ok)
+	case "listAuditArchives", "downloadAuditArchive":
+		return runtimeDependency(a.auditArchives != nil, "Audit archive download is not configured in this deployment.")
+	case "listSlackChannels", "listSlackLinks", "createSlackLinkCode", "removeSlackLink", "setSlackApprovalChannel", "startSlackInstall", "uninstallSlackApp":
+		return runtimeDependency(a.slackApp != nil, "The Slack app is not configured in this deployment.")
+	case "listTSACertificates", "rotateTSACertificate", "revokeTSACertificate":
+		configured := a.tsaCertificates != nil
+		if source, ok := a.tsaCertificates.(interface{ TSACertificatesAvailable(string) bool }); ok {
+			configured = source.TSACertificatesAvailable(tenantID)
+		}
+		return runtimeDependency(configured, "Timestamp authority certificate management is not available for this tenant.")
 	case "listApprovalRequests":
 		_, listReady := a.approvals.(ApprovalRequestLister)
 		return runtimeDependency(a.approvals != nil && listReady,
@@ -95,6 +159,8 @@ func (a *API) runtimeRouteAvailability(r route, tenantID string) (bool, string) 
 		return runtimeDependency(a.approvals != nil,
 			"The dual-control approval service is not configured in this deployment.")
 
+	case "listManagedKeys", "getManagedKey", "getManagedKeyOperation":
+		return runtimeDependency(a.managedKeys != nil && a.store != nil, "Managed HSM or cloud KMS key lifecycle storage is not configured in this deployment.")
 	case "generateManagedKey", "approveManagedKeyAction", "rotateManagedKey", "revokeManagedKey", "zeroizeManagedKey":
 		return runtimeDependency(a.managedKeys != nil,
 			"Managed HSM or cloud KMS key lifecycle is not configured in this deployment.")
@@ -117,7 +183,9 @@ func (a *API) runtimeRouteAvailability(r route, tenantID string) (bool, string) 
 
 	case "previewSecretCreate", "previewSecretAccess", "createSecret", "importSecrets", "listSecrets", "getSecret", "getSecretVersion", "recoverSecretAt", "rotateSecret", "deleteSecret",
 		"listDeletedSecrets", "restoreDeletedSecret", "purgeDeletedSecret",
-		"rotateStaticSecret", "createSecretRotationSchedule", "listSecretRotationSchedules", "runDueSecretRotationSchedules",
+		"previewStaticSecretRotation", "rotateStaticSecret", "listStaticSecretRotations", "getStaticSecretRotation",
+		"previewAWSHoneyToken", "createAWSHoneyToken", "listAWSHoneyTokens", "getAWSHoneyToken", "rearmAWSHoneyToken", "retireAWSHoneyToken",
+		"createSecretRotationSchedule", "listSecretRotationSchedules", "runDueSecretRotationSchedules",
 		"previewSecretSync", "syncSecret", "receiveSecretRepositoryWebhook", "ingestThirdPartySecretScan", "scanSecrets", "approveSecretChange",
 		"listDynamicSecretProviders", "previewDynamicSecretLease", "issueDynamicSecretLease", "listMyDynamicSecretLeases", "getDynamicSecretLease", "renewDynamicSecretLease", "revokeDynamicSecretLease",
 		"previewShare", "createShare", "redeemShare", "issuePKISecret", "previewMachineLogin", "machineLogin", "replaceTOTPProviderSeed", "listMachineAuthMethods", "listMachineSessions",
@@ -151,4 +219,13 @@ func runtimeDependency(ready bool, unavailableDetail string) (bool, string) {
 		return true, ""
 	}
 	return false, unavailableDetail
+}
+
+// A server wrapper can implement a broker interface before PAM is enabled.
+// Keep the operation-specific interface check as well for partial providers.
+func (a *API) pamRouteAvailability(supported bool) (bool, string) {
+	if source, ok := a.pam.(interface{ PAMAvailable() bool }); ok {
+		supported = supported && source.PAMAvailable()
+	}
+	return runtimeDependency(supported, "The privileged access broker or the requested broker feature is not configured in this deployment.")
 }

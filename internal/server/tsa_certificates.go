@@ -125,6 +125,12 @@ func (s *Server) revokeTSACertificateSerial(ctx context.Context, tenantID, seria
 	return nil
 }
 
+// TSACertificatesAvailable follows the same tenant and storage checks as a certificate read.
+func (s *Server) TSACertificatesAvailable(tenantID string) bool {
+	_, err := s.tsaManagement(tenantID)
+	return err == nil
+}
+
 func (s *Server) tsaManagement(tenantID string) (*servedProtocols, error) {
 	sp := s.protocols
 	if sp == nil || sp.tsa == nil || sp.tsaTenant != tenantID {

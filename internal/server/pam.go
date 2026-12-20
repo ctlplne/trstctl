@@ -730,6 +730,9 @@ func buildPAMSSHTargets(d pamDeps) (map[pamTargetID]PAMSSHTarget, error) {
 	return sshTargets, nil
 }
 
+// PAMAvailable reports whether this server has a configured privileged access broker.
+func (s *Server) PAMAvailable() bool { return s.pam != nil }
+
 func (s *Server) OpenPAMSession(ctx context.Context, tenantID, idempotencyKey, requester string, req api.PAMSessionRequest) (api.PAMSession, error) {
 	if s.pam == nil {
 		return api.PAMSession{}, api.ErrPAMUnavailable
