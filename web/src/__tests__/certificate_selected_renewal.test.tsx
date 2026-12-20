@@ -58,6 +58,29 @@ it("shows the exact issuer, leaf and target, refuses unmanaged rows and submits 
   expect(mock.applySelectedRenewal).toHaveBeenCalledExactlyOnceWith(plan, account, expect.any(AbortSignal), undefined);
   expect(screen.getByRole("button", { name: "Submit reviewed renewals" })).toBeDisabled();
 });
+it("shows the assigned responder and keeps issuance separate from installation without a destination", async () => {
+  const selected = { ...plan.selected_renewal, owner_id: "workload", certificate_owner_id: "orders-on-call", target_id: undefined };
+  mock.previewSelectedRenewal.mockResolvedValue({ ...plan, selected_renewal: selected });
+  mock.applySelectedRenewal.mockResolvedValue({ ...identity, status: "renewing" });
+  show([{ ...leaf, owner_id: "orders-on-call" }]);
+  await screen.findByText(/Certificate owner orders-on-call/);
+  expect(screen.getByText(/arrange installation with the key holder/)).toBeVisible();
+  click();
+  await screen.findByRole("link", { name: /check whether a new certificate was issued/ });
+  expect(screen.queryByText(/delivery receipt/)).toBeNull();
+});
+
+it("requires a fresh inventory review if a responder changed before preview", async () => {
+  mock.previewSelectedRenewal.mockResolvedValue({
+    ...plan,
+    selected_renewal: { ...plan.selected_renewal, owner_id: "workload", certificate_owner_id: "new-responder" },
+  });
+  show([{ ...leaf, owner_id: "old-responder" }]);
+  expect(await screen.findByRole("alert")).toHaveTextContent("changed");
+  expect(screen.getByRole("button", { name: "Submit reviewed renewals" })).toBeDisabled();
+  expect(mock.applySelectedRenewal).not.toHaveBeenCalled();
+});
+
 it("keeps the same reviewed command across independent approval and records its receipt", async () => {
   mock.previewSelectedRenewal.mockResolvedValue(plan);
   mock.applySelectedRenewal

@@ -1267,7 +1267,7 @@ func componentSchemas() map[string]*Schema {
 	}, "to")
 	identityTransitionPreview := object(map[string]*Schema{
 		"selected_renewal": object(map[string]*Schema{
-			"certificate_id": uuid(), "fingerprint": str(), "owner_id": uuid(), "target_id": uuid(), "target_revision": str(), "issuer_source": str(), "issuer_id": str(), "identity_digest": str(), "approval_required": {Type: "boolean"},
+			"certificate_id": uuid(), "fingerprint": str(), "owner_id": uuid(), "certificate_owner_id": uuid(), "target_id": uuid(), "target_revision": str(), "issuer_source": str(), "issuer_id": str(), "identity_digest": str(), "approval_required": {Type: "boolean"},
 			"profile": object(map[string]*Schema{"profile_name": str(), "profile_id": uuid(), "profile_version": {Type: "integer"}, "profile_spec_digest": str(), "requested_ttl_seconds": {Type: "integer"}, "effective_ttl_seconds": {Type: "integer"}}, "requested_ttl_seconds", "effective_ttl_seconds"),
 		}, "certificate_id", "fingerprint", "owner_id", "issuer_source", "issuer_id", "identity_digest", "approval_required", "profile"),
 		"capability":                 str(),

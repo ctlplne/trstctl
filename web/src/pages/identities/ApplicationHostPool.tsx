@@ -248,6 +248,7 @@ function PoolReview({ view, pool, refresh, account }: Props & { account: { tenan
                       target: name,
                     })}
                   </p>
+                  {binding.certificate_owner_id && <p>{t("certificates.selectedRenewalResponder", { owner: binding.certificate_owner_id })}</p>}
                   {!started ? (
                     <p>{t(binding.approval_required ? "hostPool.approval" : "hostPool.direct")}</p>
                   ) : row.approval ? (

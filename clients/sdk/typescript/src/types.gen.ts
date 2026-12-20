@@ -22396,6 +22396,8 @@ export interface components {
                 approval_required: boolean;
                 /** Format: uuid */
                 certificate_id: string;
+                /** Format: uuid */
+                certificate_owner_id?: string;
                 fingerprint: string;
                 identity_digest: string;
                 issuer_id: string;

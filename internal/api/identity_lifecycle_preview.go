@@ -13,6 +13,7 @@ import (
 
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -438,6 +439,11 @@ func (a *API) deploymentCertificateRefusal(ctx context.Context, tenantID, id str
 	now := time.Now()
 	if info.IsCA || now.Before(info.NotBefore) || !now.Before(info.NotAfter) {
 		return "Deployment requires a currently valid end-entity certificate. Check its type and validity dates.", nil
+	}
+	// This transition queues a connector job. It has no access to the
+	// requester's private key and cannot attest a manual installation.
+	if cert.KeyOrigin == string(custody.OriginRequester) {
+		return "The requester holds the private key. Deploy cannot install this certificate on its own. Download the public certificate from Certificates, install it where the key was created, then verify the live endpoint.", nil
 	}
 	return "", nil
 }

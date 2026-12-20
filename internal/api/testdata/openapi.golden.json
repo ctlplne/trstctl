@@ -34203,6 +34203,10 @@
                 "format": "uuid",
                 "type": "string"
               },
+              "certificate_owner_id": {
+                "format": "uuid",
+                "type": "string"
+              },
               "fingerprint": {
                 "type": "string"
               },

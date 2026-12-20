@@ -59,7 +59,8 @@ export function CertificateRenewalReview({
               !plan.ready ||
               plan.identity_id !== identity.id ||
               plan.selected_renewal?.certificate_id !== id ||
-              plan.selected_renewal.fingerprint !== cert.fingerprint
+              plan.selected_renewal.fingerprint !== cert.fingerprint ||
+              (cert.owner_id && cert.owner_id !== (plan.selected_renewal.certificate_owner_id || plan.selected_renewal.owner_id))
             ) {
               row.problem = plan.warnings?.join(" ") || scope.t("certificates.selectedRenewalChanged");
             } else row.plan = plan;
@@ -138,6 +139,8 @@ export function CertificateRenewalReview({
                       target: binding.target_id || t("certificates.selectedRenewalNoTarget"),
                     })}
                   </div>
+                  {binding.certificate_owner_id && <div>{t("certificates.selectedRenewalResponder", { owner: binding.certificate_owner_id })}</div>}
+                  {!binding.target_id && <div>{t("certificates.selectedRenewalManual")}</div>}
                   {binding.approval_required && <div>{t("certificates.selectedRenewalApproval")}</div>}
                 </div>
               )}
@@ -169,7 +172,7 @@ export function CertificateRenewalReview({
               )}
               {row.queued && row.identity && (
                 <Link className="font-medium text-primary underline" onClick={onClose} to={`/identities?identity=${encodeURIComponent(row.identity.id)}`}>
-                  {t("certificates.selectedRenewalQueued")}
+                  {t(binding?.target_id ? "certificates.selectedRenewalQueued" : "certificates.selectedRenewalManualQueued")}
                 </Link>
               )}
             </li>

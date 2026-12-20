@@ -1031,8 +1031,9 @@ func (d *issuanceDispatcher) executeRenewal(ctx context.Context, m orchestrator.
 			return d.completeRecoveredRenewalRun(ctx, m.TenantID, p, run, recovered)
 		}
 	}
+	var certs []store.Certificate
 	if p.SelectedRenewal != nil {
-		current, err := d.store.ReviewCertificateRenewal(ctx, m.TenantID, ident, p.SelectedRenewal.CertificateID)
+		current, predecessor, err := d.store.ReviewRenewalPredecessor(ctx, m.TenantID, ident, p.SelectedRenewal.CertificateID)
 		if err == nil && current != p.SelectedRenewal.CertificateRenewalSelection {
 			err = errors.New("the selected certificate, issuer, owner or destination changed after review")
 		}
@@ -1043,11 +1044,13 @@ func (d *issuanceDispatcher) executeRenewal(ctx context.Context, m orchestrator.
 			_ = d.recordRotationRun(ctx, m.TenantID, run, "failed", err.Error())
 			return nil, err
 		}
-	}
-	certs, err := d.activeRenewalCertificates(ctx, m.TenantID, ident)
-	if err != nil {
-		_ = d.recordRotationRun(ctx, m.TenantID, run, "failed", err.Error())
-		return nil, err
+		certs = []store.Certificate{predecessor}
+	} else {
+		certs, err = d.activeRenewalCertificates(ctx, m.TenantID, ident)
+		if err != nil {
+			_ = d.recordRotationRun(ctx, m.TenantID, run, "failed", err.Error())
+			return nil, err
+		}
 	}
 	certs, err = renewalCertificatesForTrigger(certs, p)
 	if err != nil {
@@ -1106,6 +1109,11 @@ func (d *issuanceDispatcher) executeRenewal(ctx context.Context, m orchestrator.
 			return nil, err
 		}
 		successor := material.publicRecord()
+		if p.SelectedRenewal != nil && p.SelectedRenewal.CertificateOwnerID != "" {
+			// The identity still owns the issuance policy. Carry the reviewed
+			// certificate responder into the immutable successor event.
+			successor.OwnerID = old.OwnerID
+		}
 		successor.IssuanceIdempotencyKey = idemKey
 		successor.EnrollmentProtocol = "api" // A244-L4: renewed through the control plane
 		recorded, err := d.orch.RecordSuccessorCertificate(issuanceRecordingContext(ctx), m.TenantID, successor, old.ID)

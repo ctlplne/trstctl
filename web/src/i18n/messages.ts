@@ -1169,6 +1169,18 @@ export const messages = {
     description: "Selected certificate renewal changed.",
   },
   "certificates.selectedRenewalRoute": { defaultMessage: "Issuer {issuer} · Destination {target}", description: "Selected certificate renewal route." },
+  "certificates.selectedRenewalResponder": {
+    defaultMessage: "Certificate owner {owner} is assigned separately from the application owner.",
+    description: "Show a separate certificate owner in both individual and multi-server reviews.",
+  },
+  "certificates.selectedRenewalManual": {
+    defaultMessage: "No destination is configured. If renewal succeeds, arrange installation with the key holder and verify the live service.",
+    description: "Explain the separate installation step when renewal has no deployment target.",
+  },
+  "certificates.selectedRenewalManualQueued": {
+    defaultMessage: "Renewal accepted. Follow the identity to check whether a new certificate was issued. No destination is configured.",
+    description: "A renewal request without a deployment target cannot promise delivery.",
+  },
   "certificates.selectedRenewalNoTarget": { defaultMessage: "No deployment target", description: "Selected certificate renewal notarget." },
   "certificates.selectedRenewalApproval": { defaultMessage: "Independent approval is required.", description: "Selected certificate renewal approval." },
   "certificates.selectedRenewalQueued": {

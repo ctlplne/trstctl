@@ -6455,7 +6455,7 @@ export interface IdentityTransitionPreview {
   ready: boolean;
   request_fingerprint: string;
   required_permission: string;
-  selected_renewal?: { approval_required: boolean; certificate_id: string; fingerprint: string; identity_digest: string; issuer_id: string; issuer_source: string; owner_id: string; profile: { effective_ttl_seconds: number; profile_id?: string; profile_name?: string; profile_spec_digest?: string; profile_version?: number; requested_ttl_seconds: number }; target_id?: string; target_revision?: string };
+  selected_renewal?: { approval_required: boolean; certificate_id: string; certificate_owner_id?: string; fingerprint: string; identity_digest: string; issuer_id: string; issuer_source: string; owner_id: string; profile: { effective_ttl_seconds: number; profile_id?: string; profile_name?: string; profile_spec_digest?: string; profile_version?: number; requested_ttl_seconds: number }; target_id?: string; target_revision?: string };
   side_effect: boolean;
   side_effect_destination?: string;
   to: string;

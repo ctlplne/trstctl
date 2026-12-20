@@ -125,6 +125,15 @@ deployed before renewal. A deployed identity, or a failed renewal that can be
 retried, can offer **Renew**. A certificate's details also expose **Review revocation**
 without requiring the operator to find a protocol acronym in navigation.
 
+If you supplied a certificate signing request (CSR), the private key remains
+where you created it. Open **Certificates**, select the certificate and download
+the public chain. Install it alongside that key and verify the fingerprint on
+the running service. The generic **Deploy** action cannot perform this step
+for you. Its preview explains why and submission returns HTTP 409 without
+queuing delivery. Manual installation by itself leaves the identity issued.
+For automatic renewal, enroll a managed endpoint with a configured destination
+and verify its first delivery.
+
 Certificate list and detail responses include `identity_ids` only when retained
 issuance or successful delivery records establish the relationship. The console
 does not match a certificate to an identity by common name, owner, or row order.
