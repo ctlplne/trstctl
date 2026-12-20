@@ -284,6 +284,27 @@ describe("auth + dashboards", () => {
     apiMock.transitionIdentity.mockResolvedValue({ id: "i1", name: "renewed", kind: "x509_certificate", status: "renewing" });
   });
 
+  it.each([
+    { permissions: ["decoys:read"], offered: true, narrow: true },
+    { permissions: ["decoys:read", "decoys:write"], offered: true, narrow: true },
+    { permissions: ["secrets:read"], offered: true, narrow: false },
+    { permissions: ["secrets:read", "decoys:read"], offered: true, narrow: false },
+    { permissions: ["decoys:write"], offered: false, narrow: false },
+    { permissions: ["audit:read"], offered: false, narrow: false },
+    { permissions: [], offered: false, narrow: false },
+  ])("limited Home offers only permitted secret sources for $permissions", async ({ permissions, offered, narrow }) => {
+    apiMock.me.mockResolvedValue({ permissions, subject: "restricted", tenant_id: "t1" });
+    const { container } = renderDashboardWithRuntime(homeRuntime(false));
+    await screen.findByText(/Open a task available to your account/);
+    const sources = container.querySelectorAll('a[href="/secrets/engines"]');
+    expect(sources).toHaveLength(offered ? 1 : 0);
+    if (narrow) expect(sources[0]).toHaveAccessibleName("AWS IAM decoy keys");
+    else expect(screen.queryByRole("link", { name: "AWS IAM decoy keys" })).not.toBeInTheDocument();
+    expect(container.querySelector('a[href="/secrets"]')).toBeNull();
+    expect(apiMock.certificates).not.toHaveBeenCalled();
+    expect(apiMock.risk).not.toHaveBeenCalled();
+  });
+
   it("redirects an unauthenticated visitor to the login page", async () => {
     const { UnauthorizedError } = await import("@/lib/api");
     apiMock.me.mockRejectedValue(new UnauthorizedError());

@@ -110,6 +110,19 @@ func (l *durableDynamicSecretLifecycle) issue(ctx context.Context, providerID, r
 // issueAt anchors a reviewed grant to the activation event. Ordinary leases
 // use the clock at admission. Replays always keep the original issue event.
 func (l *durableDynamicSecretLifecycle) issueAt(ctx context.Context, providerID, role string, ttl, nativeTTL time.Duration, idempotencyKey, requestBinding string, activatedAt time.Time) (dynsecret.Lease, []byte, error) {
+	return l.issueWithPlan(ctx, providerID, role, ttl, nativeTTL, idempotencyKey, requestBinding, activatedAt, nil)
+}
+
+// IssueAWSHoneyToken binds placement to the same pending event that permits
+// the worker to create a key, even if the caller never receives the result.
+func (l *durableDynamicSecretLifecycle) IssueAWSHoneyToken(ctx context.Context, plan projections.AWSHoneyPlan, ttl time.Duration, key, binding string) (dynsecret.Lease, []byte, error) {
+	if binding == "" {
+		return dynsecret.Lease{}, nil, errors.New("dynsecret: an authenticated AWS placement is required")
+	}
+	return l.issueWithPlan(ctx, awsHoneyProviderPrefix+plan.AccountConfigID, "decoy", ttl, 0, key, binding, time.Time{}, &plan)
+}
+
+func (l *durableDynamicSecretLifecycle) issueWithPlan(ctx context.Context, providerID, role string, ttl, nativeTTL time.Duration, idempotencyKey, requestBinding string, activatedAt time.Time, plan *projections.AWSHoneyPlan) (dynsecret.Lease, []byte, error) {
 	if !activatedAt.IsZero() && (requestBinding == "" || nativeTTL != ttl || !time.Now().Before(activatedAt.Add(ttl))) {
 		return dynsecret.Lease{}, nil, errors.New("dynsecret: an active non-renewable grant and authenticated request binding are required")
 	}
@@ -192,6 +205,7 @@ func (l *durableDynamicSecretLifecycle) issueAt(ctx context.Context, providerID,
 		}
 		now = now.UTC().Truncate(time.Microsecond)
 		pending := projections.DynamicSecretLeasePending{
+			AWSHoney:    plan,
 			TenantEpoch: tenantEpoch, ID: leaseID, IdempotencyKey: idempotencyKey,
 			RequestBinding: requestBinding, Provider: providerID, Role: role,
 			ExpiresAt:     now.Add(ttl).Truncate(time.Microsecond),
@@ -837,6 +851,12 @@ func (l *durableDynamicSecretLifecycle) appendAndProjectIssueRequest(ctx context
 		Time:          requestedAt.UTC().Truncate(time.Microsecond),
 		SchemaVersion: projections.DynamicSecretEventSchemaVersion, Data: data,
 	}
+	if pending.AWSHoney != nil {
+		candidate.SchemaVersion = projections.DynamicSecretAWSHoneyPendingSchemaVersion
+		if err := pending.ValidateAWSHoneyPlan(candidate.SchemaVersion); err != nil {
+			return err
+		}
+	}
 	if actor, ok := events.ActorFromContext(ctx); ok {
 		candidate.Actor = &actor
 	}
@@ -873,7 +893,7 @@ func (l *durableDynamicSecretLifecycle) appendAndProjectIssueRequest(ctx context
 		canonical.ID != dynamicSecretEventID(l.tenantID, pending.TenantEpoch, "issue-requested", pending.ID) ||
 		retained.IdempotencyKey != pending.IdempotencyKey ||
 		retained.RequestBinding != pending.RequestBinding || retained.Provider != pending.Provider ||
-		retained.Role != pending.Role ||
+		retained.Role != pending.Role || !reflect.DeepEqual(retained.AWSHoney, pending.AWSHoney) ||
 		!retained.ExpiresAt.Equal(canonical.Time.Add(requestedTTL).Truncate(time.Microsecond)) ||
 		!retained.HardExpiresAt.Equal(canonical.Time.Add(maximumTTL).Truncate(time.Microsecond)) {
 		return fmt.Errorf("%w: canonical dynamic-secret issue command differs", store.ErrIdempotencyConflict)

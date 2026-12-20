@@ -28,6 +28,7 @@ import {
 import type { MessageKey } from "@/i18n/messages";
 import { optionalApiCall } from "@/lib/optionalApi";
 import { ManagedTenantProvisioning } from "@/pages/platform/ManagedTenantProvisioning";
+import { TenantProviderPermissionsPanel } from "@/components/TenantProviderPermissionsPanel";
 import { ProviderAccessConsentPanel } from "@/components/ProviderAccessConsentPanel";
 import { LocalSigninPolicyPanel } from "@/components/LocalSigninPolicyPanel";
 import { SingleOperatorPanel } from "@/components/SingleOperatorPanel";
@@ -377,6 +378,7 @@ export function AdminSystem() {
             <IdempotencyResultProtectionPanel readout={systemReadout} loading={protectionLoading} requestError={protectionError} />
             <UsageEvidencePanel />
             <ProviderAccessConsentPanel />
+            <TenantProviderPermissionsPanel />
             <SingleOperatorPanel />
             {user && <LocalSigninPolicyPanel key={JSON.stringify([user.tenant_id, user.subject])} tenant={user.tenant_id} subject={user.subject} />}
             <ControlPlaneKeygenPanel />

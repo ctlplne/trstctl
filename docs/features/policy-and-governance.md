@@ -603,7 +603,11 @@ directory-managed account, update the email at the identity provider instead.
    The certificate still needs attention until you verify the replacement on
    each live endpoint. To pass the work to the next eligible person, choose
    **Hand off**, confirm **Notify backup** and follow **View follow-up**.
-   The backup gets a fresh deadline and must accept separately. A read-only
+   The backup gets a fresh deadline and must accept separately. For an
+   unanswered notice the next lifecycle scan starts the handoff. The default
+   scan runs once a minute, so the backup email may arrive after the deadline
+   even when mail delivery is working. Check the handoff and delivery times
+   separately. A read-only
    owner can receive email but cannot take the decision. Check permissions
    when assigning people. A different administrator cannot accept for them.
 

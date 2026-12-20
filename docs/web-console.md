@@ -960,6 +960,24 @@ offers requeue only for failed delivery. Toasts report real success and failure.
   read clears the previous results and offers **Try again**. Configuration
   evidence, exceptions, packaging, tenant, transport, scale and support details
   remain available on demand.
+  In **Configuration evidence**, members with `access:read` can compare
+  **Managed provider permissions** with **Provider emergency access**.
+  The first panel shows the effective choices for routine provider actions.
+  An administrator with `*` can change one class, review the tenant and
+  proposed choice, and select **Confirm provider change**. The console checks
+  the saved permission with a new read. Other classes keep their existing
+  choices or defaults.
+
+  For emergency access, a member with `access:write` as well can review a
+  proposed change to the tenant consent rule. The Provider’s own two-person
+  safeguard still applies. Choose **Review decisions** on a current grant to
+  see who voted, when and why. Compare the operator, reason and deadline
+  before voting. Each person can decide only once. A denial requires a
+  reason that the Provider can read. Keep credentials out of it. To check a
+  closed grant, enter its **Grant ID** and choose **Look up past decisions**.
+  This lookup cannot cast a vote. If the result is unclear, refresh the
+  request and verify the recorded decisions before trying again.
+
   **Plan and license** (`/admin/editions`) answers which signed features are enabled
   and when the license expires, with one **Add license** operator guide. Signature
   verification, the exact feature table, and entitlement evidence start closed.

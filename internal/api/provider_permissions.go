@@ -74,6 +74,10 @@ func (a *API) getProviderPermissions(w http.ResponseWriter, r *http.Request) {
 
 //trstctl:mutation
 func (a *API) putProviderPermissions(w http.ResponseWriter, r *http.Request) {
+	if err := a.checkReviewedAccount(r); err != nil {
+		a.writeError(w, err)
+		return
+	}
 	idempotencyKey := r.Header.Get("Idempotency-Key")
 	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
 		if err := a.refuseHostTokenOnClaimedTenant(ctx, tenantID, "what a provider may do to this tenant"); err != nil {

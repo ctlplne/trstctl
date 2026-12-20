@@ -364,6 +364,9 @@ func (a *dynamicSecretLifecycleAuthority) observeTransition(
 			payload.Role == "" || payload.ExpiresAt.IsZero() || payload.HardExpiresAt.IsZero() {
 			return false, fmt.Errorf("projections: %s payload is incomplete", event.Type)
 		}
+		if err := payload.ValidateAWSHoneyPlan(schema); err != nil {
+			return false, err
+		}
 		if err := validateDynamicSecretLifecycleIdentity(event, payload.TenantEpoch, "issue-requested", payload.ID); err != nil {
 			return false, err
 		}

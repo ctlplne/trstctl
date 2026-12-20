@@ -270,11 +270,17 @@ func (a *API) createAWSHoneyToken(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
-		issuer, ok := engine.(boundDynamicLeaseIssuer)
+		issuer, ok := engine.(interface {
+			IssueAWSHoneyToken(context.Context, projections.AWSHoneyPlan, time.Duration, string, string) (dynsecret.Lease, []byte, error)
+		})
 		if !ok {
 			return 0, nil, errStatus(http.StatusServiceUnavailable, "durable AWS honeytoken issuance is not configured")
 		}
-		lease, credential, err := issuer.IssueBound(ctx, "honey.aws."+account.ID, "decoy", time.Duration(req.TTLSeconds)*time.Second, key, binding)
+		plan := projections.AWSHoneyPlan{
+			Name: req.Name, Placement: req.Placement, AccountConfigID: account.ID,
+			AccountID: account.AccountID, Regions: account.Regions, PollIntervalSeconds: int(account.PollIntervalSeconds),
+		}
+		lease, credential, err := issuer.IssueAWSHoneyToken(ctx, plan, time.Duration(req.TTLSeconds)*time.Second, key, binding)
 		if err != nil {
 			return 0, nil, dynamicLeaseError(err)
 		}
@@ -291,11 +297,9 @@ func (a *API) createAWSHoneyToken(w http.ResponseWriter, r *http.Request) {
 			secret.Wipe(revealed.SecretAccessKey)
 			return 0, nil, errors.New("api: AWS honeytoken reveal does not match the IAM lease")
 		}
-		planted, err := a.orch.CreateAWSHoneyToken(ctx, tenantID, projections.AWSHoneyTokenCreated{
-			Name: req.Name, Placement: req.Placement, AccountConfigID: account.ID,
-			AccountID: account.AccountID, AccessKeyID: accessKeyID, LeaseID: lease.ID,
-			Regions: account.Regions, PollIntervalSeconds: int(account.PollIntervalSeconds),
-		})
+		// The worker records this same deterministic event before acknowledging
+		// issuance. An exact retry also repairs leases accepted by an older server.
+		planted, err := a.orch.CreateAWSHoneyToken(ctx, tenantID, plan.Created(lease.ID, accessKeyID))
 		if err != nil {
 			secret.Wipe(revealed.SecretAccessKey)
 			return 0, nil, err

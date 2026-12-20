@@ -1,139 +1,217 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState } from "react";
-import { api, type ProviderAccessPolicy, type ProviderAccessRequest } from "@/lib/api";
+import { useLayoutEffect, useRef, useState } from "react";
+import { useAuth } from "@/auth/AuthProvider";
+import { api, type Me, type ProviderAccessPolicy, type ProviderAccessRequest } from "@/lib/api";
+import { hasPermission } from "@/lib/access";
 import { newIdempotencyKey } from "@/lib/apiTransport";
-import { useApiQuery, useQueryClient } from "@/lib/query";
-import { translateNow } from "@/i18n/I18nProvider";
+import { useApiQuery } from "@/lib/query";
+import { useTranslation } from "@/i18n/I18nProvider";
 import { formatDateTime } from "@/i18n/format";
 import { useCan } from "@/components/rbac";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { ProviderGrantHistory, PastProviderDecisions } from "@/components/ProviderGrantHistory";
 
-// A95: the customer's side of Provider emergency access. The policy says
-// whether this tenant's own consent is required before a Provider may use an
-// emergency grant; the requests the Provider recorded under this tenant are
-// listed here with this tenant's decisions, and each person decides once.
 export function ProviderAccessConsentPanel() {
-  const canWrite = useCan("access:write");
-  const queryClient = useQueryClient();
-  const policy = useApiQuery(["provider-access", "policy"], () => api.providerAccessPolicy());
-  const requests = useApiQuery(["provider-access", "requests"], () => api.providerAccessRequests(), { live: { intervalMs: 30_000 } });
+  const { user } = useAuth();
+  const read = useCan("access:read");
+  const write = useCan("access:write") && hasPermission(user, "access:write");
+  if (!user?.tenant_id || !user.subject || !read || !hasPermission(user, "access:read") || typeof api.providerAccessPolicy !== "function") return null;
+  const scope = JSON.stringify([user.tenant_id, user.subject, user.signed_in_at, user.permissions, user.roles, write]);
+  return <ConsentWorkspace key={scope} actor={user} write={write} />;
+}
+
+function validPolicy(p: ProviderAccessPolicy | null): p is ProviderAccessPolicy {
+  return !!p && typeof p.require_tenant_consent === "boolean" && Number.isInteger(p.approvals) && p.approvals >= 1 && p.approvals <= 10;
+}
+
+function ConsentWorkspace({ actor, write }: { actor: Me; write: boolean }) {
+  const { t } = useTranslation();
+  const [scope] = useState(() => newIdempotencyKey());
+  const options = { retry: false, gcTime: 0, live: { intervalMs: 30000 } } as const;
+  const policy = useApiQuery(["provider-access", scope, "policy"], () => api.providerAccessPolicy(), options);
+  const requests = useApiQuery(["provider-access", scope, "requests"], () => api.providerAccessRequests(), options);
+  const p = !policy.error && validPolicy(policy.data) ? policy.data : null;
+  const rows =
+    !requests.error &&
+    Array.isArray(requests.data) &&
+    requests.data.every(
+      (item) =>
+        item &&
+        /^[a-zA-Z0-9_-]{1,128}$/.test(item.grant_id) &&
+        typeof item.reason === "string" &&
+        typeof item.operator_email === "string" &&
+        Number.isInteger(item.approvals) &&
+        item.approvals >= 0 &&
+        typeof item.denied === "boolean",
+    ) &&
+    new Set(requests.data.map((row) => row.grant_id)).size === requests.data.length
+      ? requests.data
+      : null;
+  const [review, setReview] = useState<ProviderAccessPolicy | null>(null);
+  const [selected, setSelected] = useState<ProviderAccessRequest | null>(null);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
+  const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
-  const [reasons, setReasons] = useState<Record<string, string>>({});
-  if (typeof api.providerAccessPolicy !== "function") return null;
-  const p: ProviderAccessPolicy | undefined = policy.data ?? undefined;
+  const current = useRef(false);
+  useLayoutEffect(() => {
+    current.current = true;
+    return () => {
+      current.current = false;
+    };
+  }, []);
+  const pending = useRef<{ input: string; key: string } | null>(null);
 
-  const refresh = () => {
-    void queryClient.invalidateQueries({ queryKey: ["provider-access", "policy"] });
-    void queryClient.invalidateQueries({ queryKey: ["provider-access", "requests"] });
-  };
-  const setPolicy = async (require: boolean) => {
+  async function save(prior: ProviderAccessPolicy) {
+    if (!write || busy || prior !== p || review !== p || policy.fetching) return;
     setBusy(true);
     setError("");
-    setMessage("");
+    setNotice("");
+    const input = { require_tenant_consent: !prior.require_tenant_consent, approvals: prior.approvals };
     try {
-      await api.putProviderAccessPolicy({ require_tenant_consent: require, approvals: p?.approvals || 2 }, newIdempotencyKey());
-      setMessage(translateNow(require ? "providerAccess.policy.enabled" : "providerAccess.policy.disabled"));
-      refresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      // A policy read must succeed before changing the two-custodian safeguard.
+      const fresh = await api.providerAccessPolicy();
+      if (!current.current) return;
+      if (!validPolicy(fresh) || JSON.stringify(fresh) !== JSON.stringify(prior)) {
+        setError(t("providerAccess.policy.changed"));
+        return;
+      }
+      const snapshot = JSON.stringify(prior);
+      if (pending.current?.input !== snapshot) pending.current = { input: snapshot, key: newIdempotencyKey() };
+      const saved = await api.putProviderAccessPolicy(input, pending.current.key, { tenant_id: actor.tenant_id, subject: actor.subject });
+      if (!current.current) return;
+      const confirmed = await api.providerAccessPolicy();
+      if (
+        ![saved, confirmed].every(
+          (item) => validPolicy(item) && item.require_tenant_consent === input.require_tenant_consent && item.approvals === input.approvals,
+        )
+      ) {
+        setError(t("providerAccess.policy.changed"));
+        return;
+      }
+      pending.current = null;
+      setNotice(t(input.require_tenant_consent ? "providerAccess.policy.enabled" : "providerAccess.policy.disabled"));
+    } catch {
+      setError(t("providerAccess.policy.failed"));
     } finally {
-      setBusy(false);
+      if (current.current) {
+        setBusy(false);
+        setReview(null);
+        policy.refetch();
+        requests.refetch();
+      }
     }
-  };
-  const decide = async (request: ProviderAccessRequest, approve: boolean) => {
-    setBusy(true);
-    setError("");
-    setMessage("");
-    try {
-      await api.consentProviderAccess(request.grant_id, { approve, reason: reasons[request.grant_id] ?? "" }, newIdempotencyKey());
-      setMessage(translateNow(approve ? "providerAccess.decision.approved" : "providerAccess.decision.denied", { grant: request.grant_id }));
-      refresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
+  }
   return (
     <section aria-labelledby="provider-access-heading" className="ui-panel space-y-2 p-comfortable">
       <h2 id="provider-access-heading" className="text-title font-semibold">
-        {translateNow("providerAccess.heading")}
+        {t("providerAccess.heading")}
       </h2>
-      <p className="text-caption text-muted-foreground">{translateNow("providerAccess.intro")}</p>
-      {policy.error ? (
-        <p role="alert" className="text-sm text-risk-critical">
-          {String(policy.error)}
+      <p className="text-caption text-muted-foreground">{t("providerAccess.intro")}</p>
+      {policy.loading ? (
+        <p role="status">{t("providerAccess.policy.loading")}</p>
+      ) : p ? (
+        <p className="text-sm">
+          {p.require_tenant_consent ? t("providerAccess.policy.required", { approvals: p.approvals }) : t("providerAccess.policy.notRequired")}
         </p>
-      ) : null}
-      <p className="text-sm">
-        {p?.require_tenant_consent
-          ? translateNow("providerAccess.policy.required", { approvals: p.approvals })
-          : translateNow("providerAccess.policy.notRequired")}
-      </p>
-      {canWrite ? (
-        <Button type="button" variant="outline" disabled={busy} onClick={() => void setPolicy(!p?.require_tenant_consent)}>
-          {translateNow(p?.require_tenant_consent ? "providerAccess.policy.turnOff" : "providerAccess.policy.turnOn")}
-        </Button>
-      ) : null}
-      <h3 className="text-sm font-semibold">{translateNow("providerAccess.requests.heading")}</h3>
-      {(requests.data ?? []).length === 0 ? (
-        <p className="text-caption text-muted-foreground">{translateNow("providerAccess.requests.none")}</p>
+      ) : (
+        <p role="alert">{t("providerAccess.policy.unavailable")}</p>
+      )}
+      {p &&
+        write &&
+        (review === p ? (
+          <div className="grid gap-2">
+            <p>{t(p.require_tenant_consent ? "providerAccess.policy.stopReview" : "providerAccess.policy.startReview", { count: p.approvals })}</p>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="outline" disabled={busy} onClick={() => setReview(null)}>
+                {t("source.cancel.19766ed6cc")}
+              </Button>
+              <Button type="button" variant="destructive" disabled={busy || policy.fetching} onClick={() => void save(p)}>
+                {t("providerAccess.policy.confirm")}
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <Button
+            type="button"
+            variant="outline"
+            disabled={busy || policy.fetching}
+            onClick={() => {
+              setSelected(null);
+              setNotice("");
+              setError("");
+              setReview(p);
+            }}
+          >
+            {t(p.require_tenant_consent ? "providerAccess.policy.turnOff" : "providerAccess.policy.turnOn")}
+          </Button>
+        ))}
+      {notice && <p role="status">{notice}</p>}
+      {error && <p role="alert">{error}</p>}
+      <h3 className="text-sm font-semibold">{t("providerAccess.requests.heading")}</h3>
+      {requests.loading ? (
+        <p role="status">{t("providerAccess.requests.loading")}</p>
+      ) : !rows ? (
+        <p role="alert">{t("providerAccess.requests.unavailable")}</p>
+      ) : rows.length === 0 ? (
+        <p className="text-caption text-muted-foreground">{t("providerAccess.requests.none")}</p>
       ) : (
         <ul className="grid gap-2">
-          {(requests.data ?? []).map((request) => (
+          {rows.map((request) => (
             <li key={request.grant_id} className="rounded-control border border-border p-2 text-sm">
               <p>
-                <span className="font-mono">{request.grant_id}</span> · {request.operator_email || "?"}
+                <span className="font-mono">{request.grant_id}</span> · {request.operator_email || "-"}
               </p>
-              <p className="text-caption text-muted-foreground">
-                {request.reason} · {translateNow("providerAccess.requests.expires", { at: formatDateTime(request.expires_at) })}
+              <p>
+                {request.reason} · {t("providerAccess.requests.expires", { at: formatDateTime(request.expires_at) })}
               </p>
               <p className="text-caption">
-                {request.denied
-                  ? translateNow("providerAccess.requests.denied")
-                  : translateNow("providerAccess.requests.approvals", { count: request.approvals })}
+                {request.denied ? t("providerAccess.requests.denied") : t("providerAccess.requests.approvals", { count: request.approvals })}
               </p>
-              {canWrite && !request.denied ? (
-                <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <Input
-                    aria-label={translateNow("providerAccess.decision.reason")}
-                    placeholder={translateNow("providerAccess.decision.reason")}
-                    value={reasons[request.grant_id] ?? ""}
-                    onChange={(event) => setReasons((current) => ({ ...current, [request.grant_id]: event.target.value }))}
-                  />
-                  <Button type="button" size="sm" disabled={busy} onClick={() => void decide(request, true)}>
-                    {translateNow("providerAccess.decision.approve")}
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="destructive-outline"
-                    disabled={busy || !(reasons[request.grant_id] ?? "").trim()}
-                    onClick={() => void decide(request, false)}
-                  >
-                    {translateNow("providerAccess.decision.deny")}
-                  </Button>
-                </div>
-              ) : null}
+              {request === selected ? (
+                <ProviderGrantHistory
+                  key={JSON.stringify([request, p])}
+                  actor={actor}
+                  request={request}
+                  policy={p}
+                  canDecide={write && !policy.fetching && !requests.fetching && !busy}
+                  refresh={requests.refetch}
+                  close={() => setSelected(null)}
+                />
+              ) : (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => {
+                    setReview(null);
+                    setSelected(request);
+                  }}
+                >
+                  {t("providerAccess.history.open")}
+                </Button>
+              )}
             </li>
           ))}
         </ul>
       )}
-      {message ? (
-        <p role="status" className="text-caption text-success">
-          {message}
-        </p>
-      ) : null}
-      {error ? (
-        <p role="alert" className="text-caption text-risk-critical">
-          {error}
-        </p>
-      ) : null}
+      <Button
+        type="button"
+        variant="outline"
+        disabled={busy || policy.fetching || requests.fetching}
+        onClick={() => {
+          setReview(null);
+          setSelected(null);
+          policy.refetch();
+          requests.refetch();
+          setNotice("");
+          setError("");
+        }}
+      >
+        {t("providerAccess.refresh")}
+      </Button>
+      <PastProviderDecisions />
     </section>
   );
 }

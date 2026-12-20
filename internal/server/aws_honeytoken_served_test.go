@@ -3,6 +3,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -181,7 +182,8 @@ func newServedAWSHoneyFixture(t *testing.T) *servedAWSHoneyFixture {
 	return f
 }
 
-func TestServedAWSHoneyTokenIssueDetectAndRetire(t *testing.T) {
+func newServedAWSHoneySite(t *testing.T) (*servedHarness, *servedAWSHoneyFixture, AWSHoneyAccountRegistry) {
+	t.Helper()
 	fake := newServedAWSHoneyFixture(t)
 	credentialPath := filepath.Join(t.TempDir(), "aws-monitor-session.json")
 	caller, _ := json.Marshal(map[string]any{
@@ -212,6 +214,167 @@ func TestServedAWSHoneyTokenIssueDetectAndRetire(t *testing.T) {
 		d.TenantAWSHoneyAccounts = accounts
 		d.TenantDynamicSecretProviders = DynamicSecretProviderRegistry{servedTestTenant: accounts.ForTenant(servedTestTenant)}
 	})
+	return h, fake, accounts
+}
+
+// Disconnect after durable acceptance, before the worker has made an
+// external call. No retry from the browser is needed to find or retire it.
+func TestServedAWSHoneyTokenDisconnectAfterAcceptance(t *testing.T) {
+	h, fake, _ := newServedAWSHoneySite(t)
+	fake.nextKeyID, fake.nextSecret = "DISCONNECTDECOY00001", "fake-aws-interrupted-decoy"
+	owner := seedScopedToken(t, h.store, h.tenant, "secrets:read", "secrets:write")
+	const path = "/api/v1/secrets/honeytokens/aws"
+	const key = "aws-interrupted-creation"
+	const body = `{"account_id":"qa-aws","name":"lost-response","placement":"qa/drop","ttl_seconds":3600}`
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+owner)
+	req.Header.Set("Idempotency-Key", key)
+	rec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() { defer close(done); h.ts.Config.Handler.ServeHTTP(rec, req) }()
+	var op store.DynamicSecretOperation
+	until := time.Now().Add(10 * time.Second)
+	for {
+		var err error
+		op, err = h.store.GetDynamicSecretOperationByIdempotencyKey(t.Context(), h.tenant, key)
+		if err == nil {
+			break
+		}
+		if !store.IsNotFound(err) || time.Now().After(until) {
+			t.Fatalf("pending command: %v", err)
+		}
+		select {
+		case <-done:
+			t.Fatalf("handler finished before dispatch: %d", rec.Code)
+		case <-time.After(15 * time.Millisecond):
+		}
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("HTTP handler did not exit after cancellation")
+	}
+	pending, err := h.store.GetDynamicSecretLease(t.Context(), h.tenant, op.LeaseID)
+	if err != nil || pending.State != store.DynamicSecretLeasePending || pending.IssueOutboxID == 0 {
+		t.Fatalf("expected a pending durable lease, got %s: %v", pending.State, err)
+	}
+	startServedExternalCADispatcher(t, h)
+	until = time.Now().Add(12 * time.Second)
+	for {
+		message, err := h.srv.outbox.Get(t.Context(), h.tenant, pending.IssueOutboxID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if message.Status == "delivered" {
+			break
+		}
+		if message.Status == "failed" || time.Now().After(until) {
+			t.Fatalf("decoy issue was %s after %d attempts", message.Status, message.Attempts)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	checkOne := func() {
+		t.Helper()
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		count := 0
+		for _, action := range fake.actions {
+			if action == "CreateAccessKey" {
+				count++
+			}
+		}
+		if count != 1 || fake.keyID == "" || fake.policy == "" {
+			t.Fatalf("expected one IAM key under deny policy, creates %d", count)
+		}
+	}
+	checkOne()
+	status, listed := secretsReq(t, h, http.MethodGet, path, owner, nil)
+	var list struct {
+		Items []store.HoneyToken `json:"items"`
+	}
+	if status != http.StatusOK || json.Unmarshal(listed, &list) != nil || len(list.Items) != 1 {
+		t.Fatalf("IAM created one key but inventory has %d rows after disconnect: HTTP %d", len(list.Items), status)
+	}
+	item := list.Items[0]
+	if item.AWSLeaseID != op.LeaseID || item.Name != "lost-response" || item.Placement != "qa/drop" || item.AWSAccountID != "123456789012" || item.AWSAccountConfigID != "qa-aws" || item.AWSAccessKeyID != fake.nextKeyID || item.State != "active" {
+		t.Fatal("inventory differs from the accepted request and IAM key")
+	}
+	if _, err := h.store.GetAWSHoneyScan(t.Context(), h.tenant, item.ID, "us-east-1"); err != nil {
+		t.Fatalf("IAM credential without monitoring: %v", err)
+	}
+	if h.logContains(t, fake.nextSecret) {
+		t.Fatal("decoy secret in log")
+	}
+	// A fresh worker may run after activation and before the old worker
+	// acknowledges delivery. Reuse the durable row with no provider installed.
+	stored, err := h.srv.outbox.Get(t.Context(), h.tenant, pending.IssueOutboxID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := secretIntegrationOutboxDispatcher{store: h.store, log: h.log, kek: h.srv.obHandler.(*issuanceDispatcher).secretIntegrations.kek, recordAWSHoney: h.srv.orch.CreateAWSHoneyToken}
+	msg := orchestrator.Message{ID: stored.ID, TenantID: h.tenant, Destination: stored.Destination, Payload: stored.Payload, IdempotencyKey: stored.IdempotencyKey, Attempts: stored.Attempts + 1}
+	// At the attempt limit, a missing inventory writer must preserve the
+	// recoverable processing lease. A provider key already exists.
+	unavailable := worker
+	unavailable.recordAWSHoney = nil
+	if handled, err := unavailable.DeliverTerminalFailure(t.Context(), msg, fmt.Errorf("inventory offline")); !handled || err == nil || orchestrator.IsDeliveryDeferred(err) {
+		t.Fatalf("lost inventory after provider activation must keep the processing lease: handled=%v err=%v", handled, err)
+	}
+	if err := worker.issueDynamicSecret(t.Context(), msg); err != nil {
+		t.Fatalf("redelivery after worker restart: %v", err)
+	}
+	first, ok, err := h.log.EventByID(t.Context(), dynamicSecretEventID(h.tenant, op.TenantEpoch, "issue-requested", op.LeaseID))
+	if err != nil || !ok || first.Actor == nil || first.Actor.Subject == "" {
+		t.Fatalf("missing original actor: %v", err)
+	}
+	placed, ok, err := h.log.EventByID(t.Context(), "honey-aws-created:"+item.ID)
+	if err != nil || !ok || placed.Actor == nil || placed.Actor.Subject != first.Actor.Subject {
+		t.Fatalf("inventory lost the requesting operator: %v", err)
+	}
+	var retry map[string]any
+	if err := json.Unmarshal([]byte(body), &retry); err != nil {
+		t.Fatal(err)
+	}
+	code, result := secretsReqKey(t, h, http.MethodPost, path, owner, key, retry)
+	var replay struct {
+		ID string `json:"id"`
+	}
+	if code != http.StatusCreated || json.Unmarshal(result, &replay) != nil || replay.ID != item.ID {
+		t.Fatalf("original request did not recover its own inventory item: HTTP %d", code)
+	}
+	retry["placement"] = "qa/wrong"
+	if code, _ := secretsReqKey(t, h, http.MethodPost, path, owner, key, retry); code != http.StatusConflict {
+		t.Fatalf("changed placement reused the dispatch: HTTP %d", code)
+	}
+	checkOne()
+	if code, _ := secretsReqKey(t, h, http.MethodPost, path+"/"+item.ID+"/retire", owner, "retire-interrupted-key", nil); code != http.StatusOK {
+		t.Fatalf("retire after disconnect: %d", code)
+	}
+	until = time.Now().Add(10 * time.Second)
+	for {
+		fake.mu.Lock()
+		removed := fake.user == "" && fake.keyID == ""
+		fake.mu.Unlock()
+		lease, readErr := h.store.GetDynamicSecretLease(t.Context(), h.tenant, item.AWSLeaseID)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if removed && lease.RevocationStatus == store.DynamicSecretRevocationCompleted {
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatal("retirement did not remove the IAM user and key")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestServedAWSHoneyTokenIssueDetectAndRetire(t *testing.T) {
+	h, fake, accounts := newServedAWSHoneySite(t)
 	startServedExternalCADispatcher(t, h)
 	owner := seedScopedToken(t, h.store, h.tenant, "secrets:read", "secrets:write")
 	reader := seedScopedToken(t, h.store, h.tenant, "secrets:read")

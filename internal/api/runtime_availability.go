@@ -52,7 +52,11 @@ func (a *API) runtimeRouteAvailability(r route, tenantID string) (bool, string) 
 		return runtimeDependency(a.externalCAs != nil,
 			"No external CA service is configured in this deployment.")
 	case "previewAttestedSVID", "issueAttestedSVID":
-		return runtimeDependency(a.attestedIssuer != nil,
+		configured := a.attestedIssuer != nil
+		if service, ok := a.attestedIssuer.(interface{ AttestedIssuanceAvailable() bool }); ok {
+			configured = service.AttestedIssuanceAvailable()
+		}
+		return runtimeDependency(configured,
 			"Attested workload issuance is not configured in this deployment.")
 	case "previewSSHTrustFleet", "requestSSHTrustFleetApproval", "startSSHTrustFleet", "listSSHTrustFleetRollouts", "getSSHTrustFleetRollout":
 		return runtimeDependency(a.sshTrustFleet != nil, "SSH fleet execution requires the enrolled agent channel in this deployment.")
@@ -84,7 +88,7 @@ func (a *API) runtimeRouteAvailability(r route, tenantID string) (bool, string) 
 		return runtimeDependency(configured,
 			"The short-lived agent identity broker is not configured in this deployment.")
 	case "previewEphemeralCredential", "issueEphemeralCredential", "approveEphemeralCredential":
-		return runtimeDependency(a.ephemeral != nil,
+		return runtimeDependency(a.ephemeralIssuanceAvailable(),
 			"Attestation-gated temporary credential issuance is not configured in this deployment.")
 	case "requestPAMSession", "getPAMRequestProgress", "openPAMSession", "listPAMSessions", "getPAMSession", "revokePAMSession",
 		"registerPAMTarget", "getPAMTarget", "listPAMTargets", "disablePAMTarget":
@@ -208,6 +212,9 @@ func (a *API) runtimeRouteAvailability(r route, tenantID string) (bool, string) 
 		return runtimeDependency(a.secrets != nil,
 			"The native secret store is turned off in this deployment. Enable it before storing, revealing, rotating, sharing, or leasing application secrets.")
 
+	case "draftChangeSet":
+		_, err := a.draftModel()
+		return runtimeDependency(err == nil, "Drafting a change set requires a configured model. You can still plan a change set manually.")
 	case "aiQuery", "aiRCA", "listMCPTools", "callMCPTool":
 		return runtimeDependency(a.ai != nil,
 			"The optional AI query service is turned off. Runtime status remains available without enabling model access.")
@@ -235,6 +242,13 @@ func (a *API) runtimeRouteAvailability(r route, tenantID string) (bool, string) 
 	default:
 		return true, ""
 	}
+}
+
+func (a *API) ephemeralIssuanceAvailable() bool {
+	if service, ok := a.ephemeral.(interface{ EphemeralIssuanceAvailable() bool }); ok {
+		return service.EphemeralIssuanceAvailable()
+	}
+	return a.ephemeral != nil
 }
 
 func runtimeDependency(ready bool, unavailableDetail string) (bool, string) {

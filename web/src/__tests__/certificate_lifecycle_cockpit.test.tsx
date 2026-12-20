@@ -1025,6 +1025,10 @@ describe("Certificate Lifecycle cockpit", () => {
 
     const cockpit = await screen.findByRole("region", { name: "Certificate Lifecycle cockpit" });
     expect(within(cockpit).getByText("1", { selector: "[data-metric='expired']" })).toBeInTheDocument();
+    const expired = within(cockpit).getByText("1", { selector: "[data-metric='expired']" });
+    expect(expired.closest("a")).toHaveAttribute("href", "/certificates?expiry=expired");
+    const active = within(cockpit).getByRole("link", { name: /Active records, including expired/ });
+    expect(within(active).getByText("3", { selector: "[data-metric='active']" })).toBeVisible();
     expect(within(cockpit).getByText("2", { selector: "[data-metric='expiring-7d']" })).toBeInTheDocument();
     expect(within(cockpit).getByText("3", { selector: "[data-metric='expiring-30d']" })).toBeInTheDocument();
     expect(within(cockpit).getByText("1", { selector: "[data-metric='owner-gaps']" })).toBeInTheDocument();

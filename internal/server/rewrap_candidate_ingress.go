@@ -361,11 +361,14 @@ func validateSealedIngressCandidate(ctx context.Context, access tenantseal.Acces
 			codeSigningCommandAAD(event.TenantID, command.OperationID, command.Mode, command.RequestHash))
 	case projections.EventDynamicSecretLeasePending:
 		if event.SchemaVersion < events.DefaultSchemaVersion ||
-			event.SchemaVersion > projections.DynamicSecretEventSchemaVersion {
+			event.SchemaVersion > projections.DynamicSecretAWSHoneyPendingSchemaVersion {
 			return fmt.Errorf("server: dynamic-secret pending ingress schema is unsupported")
 		}
 		var pending projections.DynamicSecretLeasePending
 		if err := decodeSealedIngressPayload(event.Data, &pending); err != nil {
+			return err
+		}
+		if err := pending.ValidateAWSHoneyPlan(event.SchemaVersion); err != nil {
 			return err
 		}
 		if len(pending.SealedPreparation) == 0 {

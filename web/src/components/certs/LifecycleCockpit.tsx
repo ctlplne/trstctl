@@ -500,7 +500,7 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
           className={`grid gap-px overflow-hidden rounded-card border border-border bg-border sm:grid-cols-3 ${canVisit("/ca-hierarchy") ? "xl:grid-cols-7" : "xl:grid-cols-6"}`}
         >
           <MetricLink
-            to="/certificates?expiry=7d"
+            to="/certificates?expiry=expired"
             label={t("source.expired.424a2551d3")}
             value={props.healthUnavailable ? t("source.not.checked.d3tri00006") : props.health.summary.expired}
             metric="expired"

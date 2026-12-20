@@ -142,6 +142,9 @@ func newEphemeralIssuerService(d ephemeralIssuerDeps) (*ephemeralIssuerService, 
 	}, nil
 }
 
+// EphemeralIssuanceAvailable reports whether the temporary issuer behind this server is enabled.
+func (s *Server) EphemeralIssuanceAvailable() bool { return s.ephemeralIssuer != nil }
+
 func (s *Server) IssueEphemeralCredential(ctx context.Context, tenantID, idempotencyKey, requester string, req api.EphemeralCredentialRequest) (api.EphemeralCredential, error) {
 	if s.ephemeralIssuer == nil {
 		return api.EphemeralCredential{}, api.ErrEphemeralUnavailable

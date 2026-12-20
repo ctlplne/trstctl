@@ -220,6 +220,9 @@ const (
 	// reference passed admission while the original credential was available.
 	DynamicSecretHostedIssuedSchemaVersion = 3
 
+	// Only pending v3 includes the non-secret placement needed by an AWS worker.
+	DynamicSecretAWSHoneyPendingSchemaVersion = 3
+
 	// DynamicSecretIssuanceFailureEventSchemaVersion is retained as a source-level
 	// compatibility name for the first transition upgraded to the v2 contract.
 	DynamicSecretIssuanceFailureEventSchemaVersion = DynamicSecretEventSchemaVersion
@@ -322,15 +325,16 @@ func validateDynamicSecretEventIdentity(e events.Event, tenantEpoch, purpose, co
 // provider call. SealedPreparation remains for replay compatibility; new request
 // paths leave it empty and the outbox worker emits DynamicSecretLeasePrepared.
 type DynamicSecretLeasePending struct {
-	TenantEpoch       string    `json:"tenant_epoch,omitempty"`
-	ID                string    `json:"id"`
-	IdempotencyKey    string    `json:"idempotency_key"`
-	RequestBinding    string    `json:"request_binding,omitempty"`
-	Provider          string    `json:"provider"`
-	Role              string    `json:"role"`
-	ExpiresAt         time.Time `json:"expires_at"`
-	HardExpiresAt     time.Time `json:"hard_expires_at"`
-	SealedPreparation []byte    `json:"sealed_preparation,omitempty"`
+	AWSHoney          *AWSHoneyPlan `json:"aws_honey,omitempty"`
+	TenantEpoch       string        `json:"tenant_epoch,omitempty"`
+	ID                string        `json:"id"`
+	IdempotencyKey    string        `json:"idempotency_key"`
+	RequestBinding    string        `json:"request_binding,omitempty"`
+	Provider          string        `json:"provider"`
+	Role              string        `json:"role"`
+	ExpiresAt         time.Time     `json:"expires_at"`
+	HardExpiresAt     time.Time     `json:"hard_expires_at"`
+	SealedPreparation []byte        `json:"sealed_preparation,omitempty"`
 }
 
 // DynamicSecretIssueCommand is the non-secret provider command projected into
@@ -640,6 +644,7 @@ func init() {
 	knownSchemaVersions[EventDynamicSecretLeaseRevocationRequested][DynamicSecretRevocationReferenceSchemaVersion] = true
 	knownSchemaVersions[EventDynamicSecretRenewalUnconfirmed] = map[int]bool{DynamicSecretEventSchemaVersion: true}
 	knownSchemaVersions[EventDynamicSecretLeaseIssued][DynamicSecretHostedIssuedSchemaVersion] = true
+	knownSchemaVersions[EventDynamicSecretLeasePending][DynamicSecretAWSHoneyPendingSchemaVersion] = true
 	knownSchemaVersions[EventDynamicSecretLeaseRevocationRetryRequested] = map[int]bool{
 		DynamicSecretEventSchemaVersion: true, DynamicSecretRevocationReferenceSchemaVersion: true,
 	}
@@ -659,6 +664,9 @@ func (p *Projector) applySecretIntegrationTx(ctx context.Context, tx pgx.Tx, e e
 		}
 		if payload.ID == "" || payload.IdempotencyKey == "" || payload.Provider == "" || payload.Role == "" || payload.ExpiresAt.IsZero() || payload.HardExpiresAt.IsZero() {
 			return true, fmt.Errorf("projections: %s payload is incomplete", e.Type)
+		}
+		if err := payload.ValidateAWSHoneyPlan(schemaVersionOf(e)); err != nil {
+			return true, err
 		}
 		if err := validateDynamicSecretEventIdentity(e, payload.TenantEpoch, "issue-requested", payload.ID); err != nil {
 			return true, err

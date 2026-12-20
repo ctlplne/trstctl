@@ -83217,6 +83217,23 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Tenant that reviewed the selection. When supplied, it must match the authenticated tenant.",
+            "in": "header",
+            "name": "X-Tenant-ID",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded subject that reviewed the selection. A changed account returns 409 before saving the decision or replaying its receipt.",
+            "in": "header",
+            "name": "X-Trstctl-Expected-Subject",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -113215,6 +113232,23 @@
             }
           },
           {
+            "description": "Tenant that reviewed the selection. When supplied, it must match the authenticated tenant.",
+            "in": "header",
+            "name": "X-Tenant-ID",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded subject that reviewed the selection. A changed account returns 409 before saving the decision or replaying its receipt.",
+            "in": "header",
+            "name": "X-Trstctl-Expected-Subject",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Provider grant id",
             "in": "path",
             "name": "id",
@@ -113332,6 +113366,23 @@
             "in": "header",
             "name": "Idempotency-Key",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tenant that reviewed the selection. When supplied, it must match the authenticated tenant.",
+            "in": "header",
+            "name": "X-Tenant-ID",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded subject that reviewed the selection. A changed account returns 409 before saving the decision or replaying its receipt.",
+            "in": "header",
+            "name": "X-Trstctl-Expected-Subject",
             "schema": {
               "type": "string"
             }
@@ -126181,6 +126232,23 @@
             "in": "header",
             "name": "Idempotency-Key",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tenant that reviewed the selection. When supplied, it must match the authenticated tenant.",
+            "in": "header",
+            "name": "X-Tenant-ID",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded subject that reviewed the selection. A changed account returns 409 before saving the decision or replaying its receipt.",
+            "in": "header",
+            "name": "X-Trstctl-Expected-Subject",
             "schema": {
               "type": "string"
             }

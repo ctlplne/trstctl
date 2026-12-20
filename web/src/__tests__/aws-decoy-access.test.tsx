@@ -356,6 +356,8 @@ it("keeps an ambiguous network retry bound to the reviewed creation, then hides 
   mocks.createAWSHoneyToken.mockRejectedValueOnce(new Error("temporary failure"));
   render(ui());
   const user = await review();
+  expect(await screen.findByText(/refresh the decoy list and match the account and placement/i)).toBeVisible();
+  expect(screen.getByText(/Confirm IAM removal before creating a replacement/)).toBeVisible();
   await user.click(button("Create AWS decoy key"));
   expect(mocks.createAWSHoneyToken).toHaveBeenCalledTimes(1);
   await user.click(button("Review AWS decoy creation"));

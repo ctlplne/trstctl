@@ -2319,6 +2319,14 @@ file again, check the existing matches and apply with a new request key.
 The original receipt stays unchanged. An apply retried with the same `Idempotency-Key`
 resumes the same import rather than starting another.
 
+When MCP writes are enabled, an independent reviewer must approve the import.
+Check the row outcomes and new owner count in the review. Compare its
+`preview:sha256:…` evidence with the digest from the direct preview of the
+same file and column map or CA account order. The review omits names, owner
+addresses and the original data. A changed preview returns 409 before a
+new approval or execution. Preview again and submit the current digest
+with a fresh request key. Replaying a completed request returns its receipt.
+
 ```bash
 trstctl-cli switching import preview --file export.csv --column-map map.json
 trstctl-cli switching import apply --file export.csv --column-map map.json \

@@ -109,6 +109,11 @@ func (a *API) reviewMCPMutation(w http.ResponseWriter, r *http.Request, m *mcpRe
 	var refused *mcpRESTRecorder
 	pending := errors.New("review pending")
 	raw, err := a.idem.DoBound(r.Context(), m.tenant, receiptKey, binding, func(ctx context.Context) ([]byte, error) {
+		// A client may retain an old tool list. Refuse a new review when the
+		// issuer is disabled, while still allowing a completed receipt to replay.
+		if m.route.OperationID == "issueEphemeralCredential" && !a.ephemeralIssuanceAvailable() {
+			return nil, ErrEphemeralUnavailable
+		}
 		intent := m.intent(r, binding)
 		describeMCPReview(r, m.route.OperationID, body, &intent)
 		if m.route.OperationID == "startRehearsalRun" {
@@ -117,6 +122,11 @@ func (a *API) reviewMCPMutation(w http.ResponseWriter, r *http.Request, m *mcpRe
 				return nil, err
 			}
 			ctx = bound
+		}
+		if m.route.OperationID == "applySwitchingImport" {
+			if err := a.describeSwitchingReview(ctx, r, body, m.tenant, &intent); err != nil {
+				return nil, err
+			}
 		}
 		row, err := a.orch.EnsureOperationApprovalRequest(ctx, m.tenant, intent)
 		if err != nil {

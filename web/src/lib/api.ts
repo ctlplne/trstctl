@@ -2491,10 +2491,19 @@ export interface Api {
   releaseUncertainDelivery(ref: number, input: UncertainDeliveryReleaseInput, idempotencyKey?: string): Promise<UncertainDeliveryRelease>;
   /** A95: the customer's side of Provider emergency access. */
   providerAccessPolicy(): Promise<ProviderAccessPolicy>;
-  putProviderAccessPolicy(input: { require_tenant_consent: boolean; approvals?: number }, idempotencyKey?: string): Promise<ProviderAccessPolicy>;
+  putProviderAccessPolicy(
+    input: { require_tenant_consent: boolean; approvals?: number },
+    idempotencyKey?: string,
+    expectedPrincipal?: Pick<Me, "tenant_id" | "subject">,
+  ): Promise<ProviderAccessPolicy>;
   providerAccessRequests(): Promise<ProviderAccessRequest[]>;
   providerAccessConsents(grantId: string): Promise<ProviderAccessConsent[]>;
-  consentProviderAccess(grantId: string, input: { approve: boolean; reason?: string }, idempotencyKey?: string): Promise<ProviderAccessConsent>;
+  consentProviderAccess(
+    grantId: string,
+    input: { approve: boolean; reason?: string },
+    idempotencyKey?: string,
+    expectedPrincipal?: Pick<Me, "tenant_id" | "subject">,
+  ): Promise<ProviderAccessConsent>;
   cmdbSchedule(): Promise<CMDBReconcileSchedule>;
   putCMDBSchedule(input: CMDBReconcileScheduleInput, idempotencyKey?: string): Promise<CMDBReconcileSchedule>;
   /** A87: start a sweep now as the scheduler's own durable relay job. */
@@ -3528,18 +3537,29 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   uncertainDeliveries: () => req<UncertainDeliveryList>("/api/v1/uncertain-deliveries?limit=100"),
   releaseUncertainDelivery: (ref, input, idempotencyKey) =>
     mutate<UncertainDeliveryRelease>("POST", `/api/v1/uncertain-deliveries/${encodeURIComponent(String(ref))}/release`, input, idempotencyKey),
-  providerAccessPolicy: () => req<ProviderAccessPolicy>("/api/v1/provider-access/policy"),
-  putProviderAccessPolicy: (input, idempotencyKey) => mutate<ProviderAccessPolicy>("PUT", "/api/v1/provider-access/policy", input, idempotencyKey),
+  providerAccessPolicy: () => req<ProviderAccessPolicy>("/api/v1/provider-access/policy", { cache: "no-store", mode: "same-origin", redirect: "error" }),
+  putProviderAccessPolicy: (input, idempotencyKey, expectedPrincipal) =>
+    mutate<ProviderAccessPolicy>("PUT", "/api/v1/provider-access/policy", input, idempotencyKey, expectedPrincipal),
   providerAccessRequests: async () => {
-    const out = await req<{ items: ProviderAccessRequest[] | null }>("/api/v1/provider-access/requests");
-    return out.items ?? [];
+    const out = await req<{ items: ProviderAccessRequest[] | null }>("/api/v1/provider-access/requests", {
+      cache: "no-store",
+      mode: "same-origin",
+      redirect: "error",
+    });
+    if (!Array.isArray(out.items)) throw new Error("Missing provider access records");
+    return out.items;
   },
   providerAccessConsents: async (grantId) => {
-    const out = await req<{ items: ProviderAccessConsent[] | null }>(`/api/v1/provider-access/consents/${encodeURIComponent(grantId)}`);
-    return out.items ?? [];
+    const out = await req<{ items: ProviderAccessConsent[] | null }>(`/api/v1/provider-access/consents/${encodeURIComponent(grantId)}`, {
+      cache: "no-store",
+      mode: "same-origin",
+      redirect: "error",
+    });
+    if (!Array.isArray(out.items)) throw new Error("Missing provider access records");
+    return out.items;
   },
-  consentProviderAccess: (grantId, input, idempotencyKey) =>
-    mutate<ProviderAccessConsent>("POST", `/api/v1/provider-access/consents/${encodeURIComponent(grantId)}`, input, idempotencyKey),
+  consentProviderAccess: (grantId, input, idempotencyKey, expectedPrincipal) =>
+    mutate<ProviderAccessConsent>("POST", `/api/v1/provider-access/consents/${encodeURIComponent(grantId)}`, input, idempotencyKey, expectedPrincipal),
   cmdbSchedule: () => req<CMDBReconcileSchedule>("/api/v1/owners/cmdb-schedule"),
   putCMDBSchedule: (input, idempotencyKey) => mutate<CMDBReconcileSchedule>("PUT", "/api/v1/owners/cmdb-schedule", input, idempotencyKey),
   runCMDBScheduleNow: (idempotencyKey) => mutate<CMDBReconcileRunNow>("POST", "/api/v1/owners/cmdb-schedule/run", undefined, idempotencyKey),

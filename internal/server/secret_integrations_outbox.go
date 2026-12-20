@@ -48,6 +48,7 @@ type secretIntegrationOutboxDispatcher struct {
 	// (the SSH CA of ssh-certificate providers, A239-L11).
 	attachProviders          func([]dynsecret.Provider) []dynsecret.Provider
 	awsHoneyAccounts         AWSHoneyAccountRegistry
+	recordAWSHoney           func(context.Context, string, projections.AWSHoneyTokenCreated) (store.HoneyToken, error)
 	fallbackDynamicProviders []dynsecret.Provider
 	syncTargets              SecretSyncTargetRegistry
 	fallbackSyncTargets      map[string]*secretsync.Target
@@ -346,6 +347,24 @@ func (d *secretIntegrationOutboxDispatcher) DeliverTerminalFailure(ctx context.C
 			!dynamicSecretPersistedTimeEqual(record.HardExpiresAt, command.HardExpiresAt) {
 			return true, errors.New("server: terminal dynamic-secret issuance does not match its projected command")
 		}
+		// An activated decoy already has a provider key. If local recording
+		// failed at the attempt limit, keep the processing lease recoverable
+		// until inventory and monitoring are durable. Never refund an attempt
+		// that may already have reached IAM.
+		if record.State == store.DynamicSecretLeaseActive && strings.HasPrefix(command.Provider, awsHoneyProviderPrefix) {
+			placement, err := d.verifyCanonicalDynamicSecretIssue(ctx, m, command)
+			if err != nil {
+				return true, err
+			}
+			if placement != nil {
+				if err := d.finishAWSHoney(ctx, m.TenantID, command, placement, record.BackendRef); err != nil {
+					return true, err
+				}
+				// A terminal callback can only mark the row failed. Let the
+				// next delivery observe the active lease and finalize normally.
+				return true, errors.New("server: AWS decoy inventory recovered, pending delivery confirmation")
+			}
+		}
 		if record.State != store.DynamicSecretLeasePending {
 			return true, nil
 		}
@@ -531,8 +550,10 @@ func (d *secretIntegrationOutboxDispatcher) issueDynamicSecret(ctx context.Conte
 		!dynamicSecretPersistedTimeEqual(record.ExpiresAt, command.ExpiresAt) {
 		return errors.New("server: dynamic-secret issuance command does not match its pending lease")
 	}
-	if record.State != store.DynamicSecretLeasePending {
-		if err := d.verifyCanonicalDynamicSecretIssue(ctx, m, command); err != nil {
+	var placement *awsHoneyPlacement
+	if record.State != store.DynamicSecretLeasePending || strings.HasPrefix(command.Provider, awsHoneyProviderPrefix) {
+		placement, err = d.verifyCanonicalDynamicSecretIssue(ctx, m, command)
+		if err != nil {
 			return err
 		}
 	}
@@ -545,7 +566,7 @@ func (d *secretIntegrationOutboxDispatcher) issueDynamicSecret(ctx context.Conte
 			return errors.New("server: active dynamic-secret lease has no sealed result")
 		}
 		d.noteLeaseExpiry(m.TenantID, record.ExpiresAt)
-		return nil // outbox-finalization retry; never call the provider again.
+		return d.finishAWSHoney(ctx, m.TenantID, command, placement, record.BackendRef) // never create a second key.
 	case store.DynamicSecretLeaseFailed, store.DynamicSecretLeaseRevoked:
 		return nil
 	case store.DynamicSecretLeasePending:
@@ -557,7 +578,14 @@ func (d *secretIntegrationOutboxDispatcher) issueDynamicSecret(ctx context.Conte
 		return recoverErr
 	} else if recovered {
 		d.noteLeaseExpiry(m.TenantID, record.ExpiresAt)
-		return nil
+		if placement == nil {
+			return nil
+		}
+		active, readErr := d.store.GetDynamicSecretLease(ctx, m.TenantID, command.ID)
+		if readErr != nil {
+			return readErr
+		}
+		return d.finishAWSHoney(ctx, m.TenantID, command, placement, active.BackendRef)
 	}
 	// The requested deadline controls whether a new credential may still
 	// be minted, even for providers that use a longer native lifetime. A
@@ -585,6 +613,12 @@ func (d *secretIntegrationOutboxDispatcher) issueDynamicSecret(ctx context.Conte
 	}
 	if provider == nil {
 		return fmt.Errorf("server: dynamic-secret provider %q is not configured for tenant", command.Provider)
+	}
+	if placement != nil {
+		aws, ok := provider.(*awsHoneyProvider)
+		if !ok || aws.cfg.TenantID != m.TenantID || aws.cfg.AccountID != placement.plan.AccountID || !reflect.DeepEqual(aws.cfg.Regions, placement.plan.Regions) || int(aws.interval/time.Second) != placement.plan.PollIntervalSeconds {
+			return errors.New("server: AWS decoy account or monitoring scope changed before issuance")
+		}
 	}
 	// Kubernetes TokenRequest tokens, AWS STS sessions and OAuth access tokens
 	// are immutable. Rotating renewal issues a replacement lease (an access token
@@ -655,7 +689,7 @@ func (d *secretIntegrationOutboxDispatcher) issueDynamicSecret(ctx context.Conte
 		return err
 	}
 	d.noteLeaseExpiry(m.TenantID, issued.ExpiresAt)
-	return nil
+	return d.finishAWSHoney(ctx, m.TenantID, command, placement, issued.BackendRef)
 }
 
 func (d *secretIntegrationOutboxDispatcher) noteLeaseExpiry(tenant string, at time.Time) {
@@ -664,33 +698,66 @@ func (d *secretIntegrationOutboxDispatcher) noteLeaseExpiry(tenant string, at ti
 	}
 }
 
-// verifyCanonicalDynamicSecretIssue binds an old outbox row to its immutable issue event
-// after renewal or revocation changes the lease's current expiry.
+type awsHoneyPlacement struct {
+	plan  projections.AWSHoneyPlan
+	actor *events.Actor
+}
+
+// verifyCanonicalDynamicSecretIssue binds the outbox to its original expiry
+// and, for IAM decoys, the placement and actor approved before the first call.
 func (d *secretIntegrationOutboxDispatcher) verifyCanonicalDynamicSecretIssue(
 	ctx context.Context, m orchestrator.Message, command projections.DynamicSecretIssueCommand,
-) error {
+) (*awsHoneyPlacement, error) {
 	// The current expiry is no longer the issue command's expiry. Verify the
 	// latter against the immutable event before settling an old outbox row.
 	canonical, found, err := d.log.EventByID(ctx,
 		dynamicSecretEventID(m.TenantID, command.TenantEpoch, "issue-requested", command.ID))
 	if err != nil {
-		return fmt.Errorf("server: read canonical dynamic-secret issue command: %w", err)
+		return nil, fmt.Errorf("server: read canonical dynamic-secret issue command: %w", err)
 	}
 	if !found || canonical.Type != projections.EventDynamicSecretLeasePending || canonical.TenantID != m.TenantID {
-		return errors.New("server: canonical dynamic-secret issue command is missing")
+		return nil, errors.New("server: canonical dynamic-secret issue command is missing")
 	}
 	var original projections.DynamicSecretLeasePending
 	if err := json.Unmarshal(canonical.Data, &original); err != nil {
-		return errors.New("server: canonical dynamic-secret issue command is invalid")
+		return nil, errors.New("server: canonical dynamic-secret issue command is invalid")
 	}
 	if original.TenantEpoch != command.TenantEpoch || original.ID != command.ID ||
 		original.IdempotencyKey != command.IdempotencyKey || original.RequestBinding != command.RequestBinding ||
 		original.Provider != command.Provider || original.Role != command.Role ||
 		!dynamicSecretPersistedTimeEqual(original.ExpiresAt, command.ExpiresAt) ||
 		!dynamicSecretPersistedTimeEqual(original.HardExpiresAt, command.HardExpiresAt) {
-		return errors.New("server: dynamic-secret issue outbox differs from its canonical event")
+		return nil, errors.New("server: dynamic-secret issue outbox differs from its canonical event")
 	}
-	return nil
+	if err := original.ValidateAWSHoneyPlan(canonical.SchemaVersion); err != nil {
+		return nil, err
+	}
+	if original.AWSHoney == nil {
+		return nil, nil
+	}
+	if d.recordAWSHoney == nil {
+		return nil, errors.New("server: AWS decoy inventory recording unavailable")
+	}
+	return &awsHoneyPlacement{plan: *original.AWSHoney, actor: canonical.Actor}, nil
+}
+
+// finishAWSHoney makes recording the credential and scheduling the first scan
+// part of outbox delivery. An interrupted HTTP request can no longer skip it.
+// Replay uses the original authenticated actor and deterministic lease event.
+func (d *secretIntegrationOutboxDispatcher) finishAWSHoney(ctx context.Context, tenantID string, cmd projections.DynamicSecretIssueCommand, placement *awsHoneyPlacement, ref string) error {
+	if placement == nil {
+		return nil
+	}
+	account, lease, key, _, ok := dynsecret.AWSHoneyReference(ref)
+	if !ok || account != placement.plan.AccountID || lease != cmd.ID {
+		return errors.New("server: IAM result does not match the accepted decoy placement")
+	}
+	ctx = events.ContextWithoutActor(ctx)
+	if placement.actor != nil {
+		ctx = events.ContextWithActor(ctx, *placement.actor)
+	}
+	_, err := d.recordAWSHoney(ctx, tenantID, placement.plan.Created(lease, key))
+	return err
 }
 
 // generateDynamicSecretCredential owns the provider preparation state machine.

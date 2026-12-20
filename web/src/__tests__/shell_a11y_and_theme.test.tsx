@@ -548,6 +548,30 @@ describe("app shell accessibility and theme", () => {
     expect(within(menu).getByRole("button", { name: "Sign out" })).toBeVisible();
   });
 
+  it("opens local passphrase change from the account menu and restores focus on cancellation", async () => {
+    apiMock.me.mockResolvedValue({
+      permissions: ["*"],
+      subject: "user-1",
+      tenant_id: "t1",
+      local_reauthentication: true,
+      signed_in_at: new Date().toISOString(),
+    });
+    const user = userEvent.setup();
+    renderShell();
+    const trigger = await screen.findByRole("button", { name: "Account and preferences" });
+    await user.click(trigger);
+    await user.click(screen.getByRole("button", { name: "Change passphrase" }));
+    const dialog = await screen.findByRole("dialog", { name: "Change passphrase" });
+    expect(within(dialog).getByLabelText(/Current passphrase/)).toHaveFocus();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(trigger).toHaveFocus();
+  });
+  it("hides passphrase change in an external identity session", async () => {
+    const user = userEvent.setup();
+    renderShell();
+    await user.click(await screen.findByRole("button", { name: "Account and preferences" }));
+    expect(screen.queryByRole("button", { name: "Change passphrase" })).toBeNull();
+  });
   it("keeps tenant context in the quiet account menu without a fake switch", async () => {
     const user = userEvent.setup();
     renderShell();

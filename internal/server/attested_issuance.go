@@ -140,6 +140,9 @@ func newAttestedIssuerService(d attestedIssuerDeps) (*attestedIssuerService, err
 	}, nil
 }
 
+// AttestedIssuanceAvailable reports whether the workload issuer behind this server is enabled.
+func (s *Server) AttestedIssuanceAvailable() bool { return s.attestedIssuance != nil }
+
 func (s *Server) IssueAttestedSVID(ctx context.Context, tenantID, idempotencyKey string, req api.AttestedSVIDRequest) (api.AttestedSVID, error) {
 	if s.attestedIssuance == nil {
 		return api.AttestedSVID{}, api.ErrAttestedIssuanceUnavailable

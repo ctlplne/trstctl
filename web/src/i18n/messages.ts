@@ -4329,6 +4329,35 @@ export const messages = {
     defaultMessage: "This browser cannot use a passkey here. You can sign in with your passphrase.",
     description: "WebAuthn JSON support or a secure context is unavailable.",
   },
+  "auth.change.heading": { defaultMessage: "Change passphrase", description: "Local account passphrase change." },
+  "auth.change.help": {
+    defaultMessage:
+      "For {username}, use your current passphrase after a recent local sign-in. Save any unfinished work first. Changing your passphrase ends other sessions and reloads this page after you close the dialog.",
+    description: "Local account passphrase change.",
+  },
+  "auth.change.current": { defaultMessage: "Current passphrase", description: "Local account passphrase change." },
+  "auth.change.next": { defaultMessage: "New passphrase", description: "Local account passphrase change." },
+  "auth.change.confirm": { defaultMessage: "Confirm new passphrase", description: "Local account passphrase change." },
+  "auth.change.submit": { defaultMessage: "Save passphrase", description: "Local account passphrase change." },
+  "auth.change.same": { defaultMessage: "Choose a different passphrase.", description: "Local account passphrase change." },
+  "auth.change.tooLong": { defaultMessage: "Use a passphrase no longer than 512 bytes.", description: "Local account passphrase change." },
+  "auth.change.fresh": {
+    defaultMessage: "Sign in again with this local account, then return to Account and preferences.",
+    description: "Local account passphrase change.",
+  },
+  "auth.change.rejected": {
+    defaultMessage: "Check the current passphrase and the requirements for the new one. If this continues, sign in again.",
+    description: "Local account passphrase change.",
+  },
+  "auth.change.unknown": {
+    defaultMessage: "Could not verify the change. Check your sign-in with the new passphrase before trying again.",
+    description: "Local account passphrase change.",
+  },
+  "auth.change.success": {
+    defaultMessage: "Your passphrase changed. Your local session was verified. Close to reload the page.",
+    description: "Local account passphrase change.",
+  },
+  "auth.change.close": { defaultMessage: "Close", description: "Local account passphrase change." },
   "auth.local.username": { defaultMessage: "User name", description: "Local sign-in user name label." },
   "auth.local.passphrase": { defaultMessage: "Passphrase", description: "Local sign-in passphrase label." },
   "auth.local.action": { defaultMessage: "Sign in with passphrase", description: "Submits the local user name and passphrase." },
@@ -6083,8 +6112,8 @@ export const messages = {
     description: "Certificates & PKI module KPI: certificates expiring within seven days.",
   },
   "moduleKpi.certificates.active": {
-    defaultMessage: "Active",
-    description: "Certificates & PKI module KPI: active certificate count.",
+    defaultMessage: "Active records, including expired",
+    description: "Active counts lifecycle records. An expired leaf can stay active until it is revoked or superseded.",
   },
   "moduleKpi.certificates.authorities": {
     defaultMessage: "CA hierarchy",
@@ -9067,7 +9096,8 @@ export const messages = {
   "secrets.awsHoney.actionCreateKey": { defaultMessage: "Create one access key after policy verification", description: "AWS decoy key effect." },
   "secrets.awsHoney.actionMonitor": { defaultMessage: "Queue CloudTrail monitoring", description: "AWS decoy monitor effect." },
   "secrets.awsHoney.reviewRecovery": {
-    defaultMessage: "Retry a failed creation with the same idempotency key. Retirement deletes the owned IAM user and verifies absence.",
+    defaultMessage:
+      "If the reply is lost, refresh the decoy list and match the account and placement. Retire the key if you couldn’t save it. Confirm IAM removal before creating a replacement.",
     description: "AWS decoy recovery instructions.",
   },
   "secrets.awsHoney.reviewVerification": {
@@ -12628,6 +12658,44 @@ export const messages = {
     defaultMessage: "Configure an identity provider and restart the service before turning off local sign-in.",
     description: "Tenant local administrator sign-in settings.",
   },
+  "tenantProvider.heading": { defaultMessage: "Managed provider permissions", description: "Tenant control of managed provider operations." },
+  "tenantProvider.description": {
+    defaultMessage:
+      "These settings control everyday provider actions. Emergency access has a separate consent policy. Allowed and refused actions appear in this tenant’s audit history.",
+    description: "Tenant control of managed provider operations.",
+  },
+  "tenantProvider.loading": { defaultMessage: "Reading provider permissions…", description: "Tenant control of managed provider operations." },
+  "tenantProvider.unavailable": {
+    defaultMessage: "Cannot confirm the provider permissions. Refresh to check the current choices.",
+    description: "Tenant control of managed provider operations.",
+  },
+  "tenantProvider.claimed": {
+    defaultMessage: "The effective choices below include this tenant’s overrides and any remaining defaults.",
+    description: "Tenant control of managed provider operations.",
+  },
+  "tenantProvider.unclaimed": {
+    defaultMessage: "This tenant has no active member. Setup defaults allow provider actions until someone claims the tenant. Explicit choices stay in force.",
+    description: "Tenant control of managed provider operations.",
+  },
+  "tenantProvider.updated": { defaultMessage: "Last changed by {actor} at {time}.", description: "Tenant control of managed provider operations." },
+  "tenantProvider.allow": { defaultMessage: "Allow", description: "Tenant control of managed provider operations." },
+  "tenantProvider.refuse": { defaultMessage: "Refuse", description: "Tenant control of managed provider operations." },
+  "tenantProvider.action": { defaultMessage: "{action} {operation}", description: "Tenant control of managed provider operations." },
+  "tenantProvider.review": {
+    defaultMessage: "Change {operation} from {from} to {to} for tenant {tenant}? All other choices stay as they are.",
+    description: "Tenant control of managed provider operations.",
+  },
+  "tenantProvider.confirm": { defaultMessage: "Confirm provider change", description: "Tenant control of managed provider operations." },
+  "tenantProvider.changed": {
+    defaultMessage: "Review the current permissions before trying again. The original settings could not be confirmed.",
+    description: "Tenant control of managed provider operations.",
+  },
+  "tenantProvider.unconfirmed": {
+    defaultMessage: "Could not verify this change. Refresh and check the audit history before retrying.",
+    description: "Tenant control of managed provider operations.",
+  },
+  "tenantProvider.saved": { defaultMessage: "Verified the new permission for {operation}.", description: "Tenant control of managed provider operations." },
+  "tenantProvider.refresh": { defaultMessage: "Refresh provider permissions", description: "Tenant control of managed provider operations." },
   "platform.localSignin.sessionNeeded": {
     defaultMessage: "Sign in through the configured identity provider before turning off local sign-in.",
     description: "Tenant local administrator sign-in settings.",
@@ -40893,6 +40961,63 @@ export const messages = {
     defaultMessage: "Control-plane key generation is off for this tenant.",
     description: "Confirmation after turning the switch off.",
   },
+  "providerAccess.refresh": { defaultMessage: "Refresh consent and requests", description: "Tenant review of Provider emergency access." },
+  "providerAccess.policy.loading": { defaultMessage: "Reading the consent policy…", description: "Tenant review of Provider emergency access." },
+  "providerAccess.policy.unavailable": {
+    defaultMessage: "Cannot read the consent policy. Refresh before making a change.",
+    description: "Tenant review of Provider emergency access.",
+  },
+  "providerAccess.policy.confirm": { defaultMessage: "Confirm policy change", description: "Tenant review of Provider emergency access." },
+  "providerAccess.policy.stopReview": {
+    defaultMessage: "Remove this tenant’s requirement for {count} approvals? This leaves only the Provider’s own review.",
+    description: "Tenant review of Provider emergency access.",
+  },
+  "providerAccess.policy.startReview": {
+    defaultMessage: "Require {count} approvals from this tenant before a Provider can use an emergency grant?",
+    description: "Tenant review of Provider emergency access.",
+  },
+  "providerAccess.policy.changed": {
+    defaultMessage: "Review the current policy before continuing. Its settings could not be confirmed.",
+    description: "Tenant review of Provider emergency access.",
+  },
+  "providerAccess.policy.failed": {
+    defaultMessage: "The change could not be confirmed. Refresh the policy and check for open emergency requests before trying again.",
+    description: "Tenant review of Provider emergency access.",
+  },
+  "providerAccess.requests.loading": { defaultMessage: "Reading emergency requests…", description: "Tenant review of Provider emergency access." },
+  "providerAccess.requests.unavailable": {
+    defaultMessage: "Cannot read emergency requests. Refresh to check for pending grants.",
+    description: "Tenant review of Provider emergency access.",
+  },
+  "providerAccess.history.open": { defaultMessage: "Review decisions", description: "Tenant review of Provider emergency access." },
+  "providerAccess.history.close": { defaultMessage: "Close decisions", description: "Tenant review of Provider emergency access." },
+  "providerAccess.history.loading": { defaultMessage: "Reading decisions…", description: "Tenant review of Provider emergency access." },
+  "providerAccess.history.unavailable": {
+    defaultMessage: "Cannot verify the decisions for this grant. Close and reopen the review.",
+    description: "Tenant review of Provider emergency access.",
+  },
+  "providerAccess.history.approved": { defaultMessage: "Approved at {at}", description: "Tenant review of Provider emergency access." },
+  "providerAccess.history.denied": { defaultMessage: "Denied at {at}", description: "Tenant review of Provider emergency access." },
+  "providerAccess.history.expired": {
+    defaultMessage: "This request has expired or has no valid deadline.",
+    description: "Tenant review of Provider emergency access.",
+  },
+  "providerAccess.history.stale": {
+    defaultMessage: "The decision list has changed. Refresh the requests before deciding.",
+    description: "Tenant review of Provider emergency access.",
+  },
+  "providerAccess.history.decided": { defaultMessage: "You already decided on this grant.", description: "Tenant review of Provider emergency access." },
+  "providerAccess.history.help": {
+    defaultMessage: "You can decide once. The Provider can read your reason. Keep sensitive details out of it.",
+    description: "Tenant review of Provider emergency access.",
+  },
+  "providerAccess.history.unconfirmed": {
+    defaultMessage: "Your decision could not be confirmed. Refresh and review this grant’s history before acting again.",
+    description: "Tenant review of Provider emergency access.",
+  },
+  "providerAccess.history.id": { defaultMessage: "Grant ID", description: "Identifier of a past Provider access request." },
+  "providerAccess.history.lookup": { defaultMessage: "Look up past decisions", description: "Read consent history without deciding." },
+  "providerAccess.history.none": { defaultMessage: "No decisions were returned for this grant ID.", description: "No decisions in this tenant." },
   "providerAccess.heading": {
     defaultMessage: "Provider emergency access",
     description: "A95: heading of the customer's Provider-access consent panel.",

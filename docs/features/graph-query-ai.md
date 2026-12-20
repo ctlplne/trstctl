@@ -273,6 +273,12 @@ With `ai.enable_api` enabled, use `GET /api/v1/mcp/tools` to see the current
 account's tools and `POST /api/v1/mcp/tools/{tool}` to call one. The CLI exposes
 the same list over MCP. By default the tools only read data.
 
+The control plane lists temporary credentials and attested workload previews
+only when their respective issuers are enabled. An old client that requests a
+temporary credential after its issuer is disabled receives HTTP 503 before a
+new approval is opened. Drafting a change set requires a model. Manual plans
+and deterministic queries remain available to authorized callers without one.
+
 A read marked **Receipt only** reports the HTTP status and names the operation
 to call directly with the same permissions. The result has `sufficient: false`
 and a `rest_response` finding. A successful call leaves the contents and record

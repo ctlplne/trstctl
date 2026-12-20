@@ -1,10 +1,12 @@
 /// <reference types="vitest/config" />
-import { defineConfig } from "vite";
+import { defineConfig, normalizePath } from "vite";
 import react from "@vitejs/plugin-react";
 import path from "node:path";
+import { internMessageKeys } from "./src/i18n/internMessageKeys";
 
 const webRoot = __dirname;
 const repoRoot = path.resolve(webRoot, "..");
+const sourcePrefix = normalizePath(path.resolve(webRoot, "src")) + "/";
 const webModules = path.resolve(webRoot, "node_modules");
 const webDependencyAliases = {
   "@testing-library/jest-dom": path.resolve(webModules, "@testing-library/jest-dom"),
@@ -28,7 +30,19 @@ const webDependencyAliases = {
 // embed it (//go:embed). During dev, /api and /auth are proxied to the control
 // plane on :8080.
 export default defineConfig({
-  plugins: [react()],
+  plugins: [
+    {
+      name: "share-translation-keys",
+      apply: "build",
+      enforce: "pre",
+      transform(code, id) {
+        if (!id.startsWith(sourcePrefix) || !/\.tsx?$/.test(id) || id.endsWith(".gen.ts")) return null;
+        const result = internMessageKeys(code, id);
+        return result === null ? null : { code: result, map: null };
+      },
+    },
+    react(),
+  ],
   resolve: { alias: { "@": path.resolve(webRoot, "src") } },
   build: {
     outDir: path.resolve(webRoot, "../internal/webui/dist"),

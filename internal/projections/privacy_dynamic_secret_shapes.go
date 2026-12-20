@@ -102,6 +102,11 @@ type privacyDynamicSecretLeasePendingV2 struct {
 	SealedPreparation []byte    `json:"sealed_preparation,omitempty"`
 }
 
+type privacyDynamicSecretLeasePendingV3 struct {
+	privacyDynamicSecretLeasePendingV2
+	AWSHoney AWSHoneyPlan `json:"aws_honey"`
+}
+
 type privacyDynamicSecretLeasePreparedV2 struct {
 	TenantEpoch       string `json:"tenant_epoch"`
 	ID                string `json:"id"`

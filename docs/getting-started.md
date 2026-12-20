@@ -406,6 +406,21 @@ attacker has used up the sign-in budget for browsers that have never signed in
 The [configuration reference](configuration.md#local-sign-in-the-first-administrator)
 has the details.
 
+#### Change your local passphrase
+
+Save any unfinished work. Open **Account and preferences → Change passphrase**
+after signing in locally. A change requires the current passphrase and a local
+sign-in within the last 15 minutes. If prompted, choose **Sign in again**, then
+return to the account menu. For an external identity, use the sign-in provider
+to change your password.
+
+Enter the current passphrase, choose a different one of at least 12 characters
+and confirm it. Choose **Save passphrase**. The change ends the account’s
+other sessions. The console checks that this browser still has a local session
+for the same account. Close the success message to reload. If the result is
+uncertain, try signing in with the new passphrase before attempting another
+change. Use host-assisted recovery if you have lost the current passphrase.
+
 #### Add a passkey for this server
 
 After signing in with your local passphrase, open **Account and preferences**
@@ -581,7 +596,7 @@ continue** records the decisions in the tenant's audit history.
 ### Invite a local user
 
 Give each person their own account so you can see who made each change.
-Sign in as a local administrator, open **Admin access** at `/admin/access`,
+Sign in as a local administrator, open **Operations → People and roles** at `/admin/access`,
 choose **Invite a local user** and enter a new user name. Choose an initial
 role before creating the invitation link. The form starts with Viewer.
 
@@ -601,8 +616,12 @@ Invitations issued by earlier administrator-only versions still grant Administra
 
 The recipient opens the link on the same installation and checks the role
 shown by the server before choosing a passphrase. They select **Go to sign-in**
-and sign in with their own account. Refresh the member list in Admin access
-to check the role. Use the member controls for subsequent role changes.
+and sign in with their own account. Under **People and roles**, select
+**Refresh access data** and expand **SSO groups and role bindings** to
+check the role in the roster. Use **Edit roles** to add an email address or
+change the role. For [personal expiry alerts](features/policy-and-governance.md#personal-expiry-email),
+give each responder a distinct mailbox and check the primary and backup
+when assigning the certificate.
 Local invitations offer the five built-in human roles. Use the dedicated
 enrollment flows for automation identities.
 

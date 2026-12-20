@@ -351,7 +351,8 @@ func buildSpec(routes []route, extraSchemas map[string]*Schema) *Document {
 			)
 		}
 		switch r.opID {
-		case "changeExpiryCoverage", "assignOwnership", "claimDiscoveryFinding", "createOwner", "updateOwner", "attestOwner":
+		case "changeExpiryCoverage", "assignOwnership", "claimDiscoveryFinding", "createOwner", "updateOwner", "attestOwner",
+			"putProviderAccessPolicy", "consentProviderAccess", "putProviderPermissions", "changeLocalPassphrase":
 			op.Parameters = append(op.Parameters,
 				Parameter{Name: "X-Tenant-ID", In: "header", Schema: uuid(), Description: "Tenant that reviewed the selection. When supplied, it must match the authenticated tenant."},
 				Parameter{Name: "X-Trstctl-Expected-Subject", In: "header", Schema: str(), Description: "Percent-encoded subject that reviewed the selection. A changed account returns 409 before saving the decision or replaying its receipt."},

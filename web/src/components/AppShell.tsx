@@ -41,12 +41,13 @@ import { BrandMark } from "@/components/BrandMark";
 import { Dialog } from "@/components/Dialog";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Button } from "@/components/ui/button";
-import { hasAnyPermission } from "@/lib/access";
+import { hasAnyPermission, hasPermission } from "@/lib/access";
 import { navGroups, navSpaces, permissionAnyForPath, primaryNavItems, spaceForRoute, taskNavItems, type NavIcon, type NavSpace } from "@/lib/navigation";
 import { persistCollapsedGroups, readCollapsedGroups } from "@/lib/navPreferences";
 import { Eyebrow } from "@/components/typography";
 import { cn } from "@/lib/utils";
 import type { Me } from "@/lib/api";
+import { useCan } from "@/components/rbac";
 import { bootstrapApi as api } from "@/lib/bootstrapApi";
 import { useApiQuery, useHasAppQueryProvider } from "@/lib/query";
 import { meaningfulAttention } from "@/lib/notificationAttention";
@@ -58,6 +59,7 @@ import { usePublicBrand } from "@/lib/usePublicBrand";
 
 // Fetch optional overlays only after the operator opens one. Mounting a lazy
 // component with open=false would still fetch it during initial navigation.
+const LocalPassphraseDialog = lazy(() => import("@/components/LocalPassphraseDialog").then((module) => ({ default: module.LocalPassphraseDialog })));
 const CommandPalette = lazy(() => import("@/components/CommandPalette").then((module) => ({ default: module.CommandPalette })));
 const ShortcutsHelp = lazy(() => import("@/components/ShortcutsHelp").then((module) => ({ default: module.ShortcutsHelp })));
 
@@ -511,6 +513,10 @@ export function AppShell() {
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [passphraseFor, setPassphraseFor] = useState<Me | null>(null);
+  const readable = useCan("capabilities:read");
+  const localAccount =
+    readable && !preview && user?.local_reauthentication && user.subject && user.tenant_id && hasPermission(user, "capabilities:read") ? user : null;
   const [logoutPending, setLogoutPending] = useState(false);
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const mobileNavId = "mobile-primary-nav";
@@ -673,6 +679,18 @@ export function AppShell() {
                       {user.tenant_id}
                     </span>
                   </div>
+                  {localAccount && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => {
+                        setAccountOpen(false);
+                        setPassphraseFor(localAccount);
+                      }}
+                    >
+                      {t("auth.change.heading")}
+                    </Button>
+                  )}
                   {user.passkey_enrollment === "available" && <LocalPasskeyAction purpose="register" />}
                   {user.passkey_enrollment === "server_name_required" && <p className="text-caption text-muted-foreground">{t("auth.passkey.nameRequired")}</p>}
                   <label className="grid gap-1 text-caption font-medium text-muted-foreground">
@@ -798,6 +816,11 @@ export function AppShell() {
       <div aria-live="polite" aria-atomic="true" className="sr-only" data-testid="route-announcer">
         {routeAnnouncement}
       </div>
+      {localAccount && passphraseFor === localAccount && (
+        <Suspense fallback={<OverlayLoading onCancel={() => setPassphraseFor(null)} returnFocusRef={accountButtonRef} />}>
+          <LocalPassphraseDialog onClose={() => setPassphraseFor(null)} returnFocusRef={accountButtonRef} />
+        </Suspense>
+      )}
       {commandPaletteOpen && (
         <Suspense
           fallback={<OverlayLoading onCancel={() => setCommandPaletteOpen(false)} returnFocusRef={isDesktop ? commandButtonRef : mobileCommandButtonRef} />}

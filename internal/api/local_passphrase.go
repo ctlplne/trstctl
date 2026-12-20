@@ -54,6 +54,10 @@ type localPassphraseChangedResponse struct {
 //
 //trstctl:mutation
 func (a *API) changeLocalPassphrase(w http.ResponseWriter, r *http.Request) {
+	if err := a.checkReviewedAccount(r); err != nil {
+		a.writeError(w, err)
+		return
+	}
 	idempotencyKey := r.Header.Get("Idempotency-Key")
 	if !idempotencyKeyOK(idempotencyKey) {
 		a.writeProblem(w, problem.New(http.StatusBadRequest, "Idempotency-Key header is required for mutations"))

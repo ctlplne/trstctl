@@ -3317,8 +3317,13 @@ Choose the attachment, enter a name, placement and lifetime, then select
 **Review AWS decoy creation**. Check the account number, Regions, deny-all
 policy step and monitoring scope. The preview makes no AWS calls. **Create
 AWS decoy key** performs the operation. Place the key securely before dismissing
-the one-time display. If the reply is unclear, check the inventory and audit
-history before trying again.
+the one-time display. Closing the tab does not cancel an accepted request.
+The worker can finish creating the key and register it for monitoring after
+you disconnect. Reopen the decoy list and match the account, name and
+placement against the audit history. If the key is still pending, wait for
+the result. If you lost the one-time display, retire the unused key and
+confirm IAM removal before creating a replacement. API clients retrying the
+original request must reuse the same body and idempotency key.
 
 Open **Inspect use and coverage** for the exact access key ID. Compare event
 IDs, event times and detection times against CloudTrail and check for gaps in

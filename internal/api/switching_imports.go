@@ -270,30 +270,41 @@ func (a *API) previewSwitchingImport(w http.ResponseWriter, r *http.Request) {
 	a.writeJSON(w, http.StatusOK, view)
 }
 
+// checkedSwitchingImport validates the source, current inventory and exact
+// caller permissions both before MCP review and in the native mutation.
+// Execution always resolves a fresh report against the reviewed digest.
+func (a *API) checkedSwitchingImport(ctx context.Context, r *http.Request, tenantID string) (switchingImportRequest, switchkit.Report, error) {
+	var req switchingImportRequest
+	if err := decodeJSONWithLimit(r, &req, switchingImportBodyLimit); err != nil {
+		return req, switchkit.Report{}, errWithStatus(http.StatusBadRequest, err)
+	}
+	req.Name = strings.TrimSpace(req.Name)
+	if req.Name == "" || len(req.Name) > 200 {
+		return req, switchkit.Report{}, errStatus(http.StatusBadRequest, "name is required (at most 200 characters)")
+	}
+	if req.PreviewDigest == "" {
+		return req, switchkit.Report{}, errStatus(http.StatusBadRequest, "preview_digest is required: preview the export, review it, then apply that digest")
+	}
+	report, err := a.switchingReport(ctx, tenantID, req)
+	if err != nil {
+		return req, switchkit.Report{}, err
+	}
+	if report.Digest != req.PreviewDigest {
+		return req, switchkit.Report{}, errStatus(http.StatusConflict,
+			"the export, its column map, the owners or the inventory changed since the preview; preview again and apply the new digest")
+	}
+	if err := requireOwnersWriteForSwitchingOwners(ctx, tenantID, report.Owners); err != nil {
+		return req, switchkit.Report{}, err
+	}
+	return req, report, nil
+}
+
 //trstctl:mutation
 func (a *API) applySwitchingImport(w http.ResponseWriter, r *http.Request) {
 	key := r.Header.Get("Idempotency-Key")
 	a.mutateWithBodyLimit(w, r, key, switchingImportBodyLimit, func(ctx context.Context, tenantID string) (int, any, error) {
-		var req switchingImportRequest
-		if err := decodeJSONWithLimit(r, &req, switchingImportBodyLimit); err != nil {
-			return 0, nil, errWithStatus(http.StatusBadRequest, err)
-		}
-		req.Name = strings.TrimSpace(req.Name)
-		if req.Name == "" || len(req.Name) > 200 {
-			return 0, nil, errStatus(http.StatusBadRequest, "name is required (at most 200 characters)")
-		}
-		if req.PreviewDigest == "" {
-			return 0, nil, errStatus(http.StatusBadRequest, "preview_digest is required: preview the export, review it, then apply that digest")
-		}
-		report, err := a.switchingReport(ctx, tenantID, req)
+		req, report, err := a.checkedSwitchingImport(ctx, r, tenantID)
 		if err != nil {
-			return 0, nil, err
-		}
-		if report.Digest != req.PreviewDigest {
-			return 0, nil, errStatus(http.StatusConflict,
-				"the export, its column map, the owners or the inventory changed since the preview; preview again and apply the new digest")
-		}
-		if err := requireOwnersWriteForSwitchingOwners(ctx, tenantID, report.Owners); err != nil {
 			return 0, nil, err
 		}
 		subject, err := requestPrincipalSubject(ctx)

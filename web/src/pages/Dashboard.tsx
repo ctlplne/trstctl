@@ -285,6 +285,7 @@ export function Dashboard() {
     ["/risk", "nav.item.risk"],
     ["/identities", "nav.item.identities"],
     ["/trust-operations", "trustOperations.title"],
+    ["/secrets/engines", hasPermission(user, "secrets:read") ? "secrets.route.engines" : "secrets.awsHoney.heading"],
   ] as const;
   return (
     <section aria-labelledby="dashboard-heading" className="space-y-6">
