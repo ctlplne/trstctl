@@ -471,7 +471,16 @@ through `POST /api/v1/access/session-requests`, `GET /api/v1/access/session-requ
 `POST /api/v1/access/sessions`,
 `GET /api/v1/access/sessions`, `GET /api/v1/access/sessions/{id}`, and
 `POST /api/v1/access/sessions/{id}/revoke` when
-`pam.enabled` is true. A registrar adds targets through the console or
+`pam.enabled` is true. Session history shows the newest grants first. To read
+older sessions, pass the response's `next_cursor` as the next request's
+`cursor`. Each page defaults to 20 sessions and accepts `limit` from 1 to 100.
+An absent `next_cursor` means you have reached the end of the history.
+
+Opening a session in the browser requires a target with an access gateway.
+For direct PostgreSQL or SSH access, use the native client. A browser
+request for a direct target stops before approval or credential creation.
+
+A registrar adds targets through the console or
 `POST /api/v1/access/targets`, reads them with `GET /api/v1/access/targets`,
 and disables tenant targets with `POST /api/v1/access/targets/{target_type}/{id}/disable`.
 These mutations require `access:targets.write`; `access:write` does not grant it.

@@ -285,9 +285,10 @@ func (s *Store) GetPAMSession(ctx context.Context, tenantID, id string) (PAMSess
 }
 
 // ListPAMSessions lists tenant-scoped PAM sessions newest-first.
-func (s *Store) ListPAMSessions(ctx context.Context, tenantID string, limit int) ([]PAMSession, error) {
-	if limit <= 0 || limit > 100 {
-		limit = 100
+// Allow one lookahead row beyond the API page size of 100.
+func (s *Store) ListPAMSessions(ctx context.Context, tenantID string, limit int, before *time.Time, beforeID string) ([]PAMSession, error) {
+	if limit <= 0 || limit > 101 {
+		limit = 101
 	}
 	var out []PAMSession
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
@@ -301,9 +302,10 @@ func (s *Store) ListPAMSessions(ctx context.Context, tenantID string, limit int)
 		        gateway_ended_at, gateway_ended, command_policy, COALESCE(approval_request_id::text, ''), web_sign_in
 			   FROM pam_sessions
 			  WHERE tenant_id = $1
+			    AND ($3::timestamptz IS NULL OR (started_at, id) < ($3, NULLIF($4, '')::uuid))
 			  ORDER BY started_at DESC, id DESC
 			  LIMIT $2`,
-			tenantID, limit)
+			tenantID, limit, before, beforeID)
 		if err != nil {
 			return err
 		}

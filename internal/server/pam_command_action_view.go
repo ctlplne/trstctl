@@ -16,13 +16,9 @@ import (
 	"trstctl.com/trstctl/internal/tenantview"
 )
 
-func (s *pamService) ListPAMCommandActions(ctx context.Context, tenantID, sessionID string, limit int, cursor string) ([]api.PAMCommandAction, string, error) {
-	if !validUUID(sessionID) {
-		return nil, "", api.ErrPAMInvalid
-	}
-	if _, err := s.store.GetPAMSession(ctx, tenantID, sessionID); err != nil {
-		return nil, "", err
-	}
+// Both histories are newest first. The row ID breaks timestamp ties
+// without shifting the next page when new rows arrive.
+func pamHistoryPosition(limit int, cursor string) (*time.Time, string, error) {
 	if limit < 1 || limit > 100 {
 		return nil, "", fmt.Errorf("%w: page size must be 1-100", api.ErrPAMInvalid)
 	}
@@ -51,6 +47,24 @@ func (s *pamService) ListPAMCommandActions(ctx context.Context, tenantID, sessio
 		before = &at
 		beforeID = parts[1]
 	}
+	return before, beforeID, nil
+}
+
+func pamHistoryCursor(at time.Time, id string) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(at.UTC().Format(time.RFC3339Nano) + "|" + id))
+}
+
+func (s *pamService) ListPAMCommandActions(ctx context.Context, tenantID, sessionID string, limit int, cursor string) ([]api.PAMCommandAction, string, error) {
+	if !validUUID(sessionID) {
+		return nil, "", api.ErrPAMInvalid
+	}
+	if _, err := s.store.GetPAMSession(ctx, tenantID, sessionID); err != nil {
+		return nil, "", err
+	}
+	before, beforeID, err := pamHistoryPosition(limit, cursor)
+	if err != nil {
+		return nil, "", err
+	}
 	rows, err := s.store.ListPAMCommandActions(ctx, tenantID, sessionID, limit+1, before, beforeID)
 	if err != nil {
 		return nil, "", err
@@ -59,7 +73,7 @@ func (s *pamService) ListPAMCommandActions(ctx context.Context, tenantID, sessio
 	if len(rows) > limit {
 		rows = rows[:limit]
 		last := rows[len(rows)-1]
-		next = base64.RawURLEncoding.EncodeToString([]byte(last.ObservedAt.UTC().Format(time.RFC3339Nano) + "|" + last.ID))
+		next = pamHistoryCursor(last.ObservedAt, last.ID)
 	}
 	items := make([]api.PAMCommandAction, 0, len(rows))
 	for _, r := range rows {

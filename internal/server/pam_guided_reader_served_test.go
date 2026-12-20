@@ -17,6 +17,46 @@ import (
 	"trstctl.com/trstctl/internal/config"
 )
 
+// Asking for browser delivery must not create a direct login. The requester
+// can choose the transport on activation, after approval, so check both steps.
+func TestServedPAMDirectTargetDeclinesBrowserBeforeGrant(t *testing.T) {
+	pgDSN, stopPG := startPAMPostgres(t)
+	defer stopPG()
+	seedPAMPostgresTable(t, pgDSN)
+	admin := pamPostgresAdminFileRef(t, pgDSN)
+	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
+		wirePAMPostgresProvider(d, admin, time.Minute)
+		d.PAM = PAMConfig{Enabled: true, MaxTTL: time.Minute, Attestors: []attest.Attestor{servedPAMAttestor{}}, PostgresTargets: []PAMPostgresTarget{{TenantID: servedTestTenant, ID: "direct-report", ProviderID: "pam-pg-provider", AllowedRoles: []string{"readonly"}}}}
+	})
+	startServedExternalCADispatcher(t, h)
+	requester := seedScopedTokenSubject(t, h.store, h.tenant, "reporter", "access:write", "access:read")
+	one := seedScopedTokenSubject(t, h.store, h.tenant, "reports-reviewer-1", "access:approve")
+	two := seedScopedTokenSubject(t, h.store, h.tenant, "reports-reviewer-2", "access:approve")
+	const path = "/api/v1/access/"
+	body := map[string]any{
+		"request_id": "0d120156-5d9d-4fc5-9bd6-890498b18130", "target_type": "postgres", "target_id": "direct-report", "role": "readonly",
+		"reason": "read a report", "method": "stub_pam", "payload_base64": base64.StdEncoding.EncodeToString([]byte("genuine")), "ttl_seconds": 30, "browser": true,
+	}
+	if code, _ := secretsReqKey(t, h, http.MethodPost, path+"session-requests", requester, "direct-browser-request", body); code != http.StatusUnprocessableEntity {
+		t.Errorf("browser review on direct target returned %d, want 422", code)
+	}
+	delete(body, "browser")
+	servedPAMApproveOpen(t, h, requester, one, two, "review-direct", body)
+	body["browser"] = true
+	if code, _ := secretsReqKey(t, h, http.MethodPost, path+"sessions", requester, "direct-browser-activation", body); code != http.StatusUnprocessableEntity {
+		t.Fatalf("browser activation on direct target returned %d, want 422", code)
+	}
+	if pamEventCount(t, h, "pam.session.started") != 0 {
+		t.Fatal("an unusable browser request opened a direct session")
+	}
+	delete(body, "browser")
+	direct := servedPAMOpen(t, h, requester, "direct-activation", body)
+	if direct.Postgres == nil || pamEventCount(t, h, "pam.session.started") != 1 {
+		t.Fatal("valid direct activation did not create exactly one login")
+	}
+	assertPAMPostgresAccess(t, direct.Postgres.DSN, pgDSN, true)
+}
+
 // prepare-source provisions "reader". A target must keep that exact role
 // through registration, approval, the actual PostgreSQL grant and cleanup.
 func TestServedPAMGuidedPostgresReader(t *testing.T) {

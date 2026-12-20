@@ -1426,16 +1426,26 @@ func (s *pamService) GetPAMSession(ctx context.Context, tenantID, id string) (ap
 	return session, nil
 }
 
-func (s *pamService) ListPAMSessions(ctx context.Context, tenantID string, limit int, _ string) ([]api.PAMSession, string, error) {
-	recs, err := s.store.ListPAMSessions(ctx, tenantID, limit)
+func (s *pamService) ListPAMSessions(ctx context.Context, tenantID string, limit int, cursor string) ([]api.PAMSession, string, error) {
+	before, beforeID, err := pamHistoryPosition(limit, cursor)
 	if err != nil {
 		return nil, "", err
+	}
+	recs, err := s.store.ListPAMSessions(ctx, tenantID, limit+1, before, beforeID)
+	if err != nil {
+		return nil, "", err
+	}
+	next := ""
+	if len(recs) > limit {
+		recs = recs[:limit]
+		last := recs[len(recs)-1]
+		next = pamHistoryCursor(last.StartedAt, last.ID)
 	}
 	out := make([]api.PAMSession, 0, len(recs))
 	for _, rec := range recs {
 		out = append(out, pamSessionFromStore(rec))
 	}
-	return out, "", nil
+	return out, next, nil
 }
 
 func (s *pamService) RunExpiry(ctx context.Context) {
@@ -1991,6 +2001,9 @@ func (s *pamService) validate(ctx context.Context, tenantID, idempotencyKey, req
 		if _, allowed := target.roles[req.Role]; !allowed {
 			return fmt.Errorf("%w: role %q is not allowed on %s target %q", api.ErrPAMInvalid, req.Role, req.TargetType, req.TargetID)
 		}
+		if req.Browser && target.cfg.GatewayAgentID == "" {
+			return fmt.Errorf("%w: browser access requires a gateway. Use a database client or choose a target with a gateway", api.ErrPAMInvalid)
+		}
 		// Reject an unusable grant before anyone reviews it. A stored account
 		// has no per-session provider token to mint.
 		if target.cfg.AccountSecret == "" {
@@ -2006,6 +2019,9 @@ func (s *pamService) validate(ctx context.Context, tenantID, idempotencyKey, req
 		}
 		if req.Method == api.PAMPersonalMethod && !target.AllowPersonalSessions {
 			return personalAccessOff()
+		}
+		if req.Browser && target.GatewayAgentID == "" {
+			return fmt.Errorf("%w: browser access requires a gateway. Use an SSH client or choose a target with a gateway", api.ErrPAMInvalid)
 		}
 		switch {
 		case target.GatewayAgentID != "" && len(req.SSHPublicKey) != 0:
