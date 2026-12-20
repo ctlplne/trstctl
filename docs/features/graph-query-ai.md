@@ -328,6 +328,18 @@ agent heartbeat, audit events or published certificate revocation lists.
 For audit events, you can enter a comma-separated list of event types and
 an inclusive sequence number. Leave both blank for the latest 50 records.
 
+Use `rest_export_privacy_subject` with `privacy:read` and a single
+`body.subject` to count the records available to the signed-in caller. Each
+successful export creates a disclosure event. The tool reports counts only.
+Read-model rows count once even when the API also lists totals by table.
+
+Use `rest_preview_privacy_subject_erasure` with `privacy:write`, the same
+`body.subject` and an optional `body.reason` to review the records, archive
+attestations and active legal holds. This preview cannot erase data. A ready
+preview does not end a legal hold. The tools withhold names, contact details,
+the subject reference and the fingerprint needed to execute an erasure. Check
+a partial count in the privacy console before relying on it.
+
 Use `rest_assess_migration` with `graph:read` to check a plan without
 starting it. Pass the assessment in `body`, for example
 `{"require_full_trust":true,"waves":[{"ordinal":1,"members":["<identity UUID>"]}]}`.

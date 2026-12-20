@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"slices"
 	"sort"
@@ -20,65 +19,11 @@ import (
 
 var errMCPAssessment = errors.New("inconsistent migration assessment")
 
-// The JSON decoder normally keeps the last count or members array when
-// a key repeats. Reject ambiguous evidence and ambiguous requests alike.
-func mcpAssessmentUniqueKeys(raw []byte) bool {
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.UseNumber()
-	// The deepest supported structure is waves -> members -> identity.
-	// Keep recursion bounded even for unknown fields in future responses.
-	var value func(int) bool
-	value = func(depth int) bool {
-		if depth > 8 {
-			return false
-		}
-		tok, err := d.Token()
-		if err != nil {
-			return false
-		}
-		switch tok {
-		case json.Delim('{'):
-			seen := map[string]bool{}
-			for d.More() {
-				key, e := d.Token()
-				k, ok := key.(string)
-				// Field names are ASCII. Require that before folding case.
-				if strings.IndexFunc(k, func(r rune) bool { return r > 127 }) >= 0 {
-					return false
-				}
-				k = strings.ToLower(k)
-				if e != nil || !ok || seen[k] {
-					return false
-				}
-				seen[k] = true
-				if !value(depth + 1) {
-					return false
-				}
-			}
-		case json.Delim('['):
-			for d.More() {
-				if !value(depth + 1) {
-					return false
-				}
-			}
-		default:
-			return true
-		}
-		_, err = d.Token()
-		return err == nil
-	}
-	if !value(0) {
-		return false
-	}
-	_, err := d.Token()
-	return errors.Is(err, io.EOF)
-}
-
 func mcpAssessmentRequest(raw json.RawMessage) (migration.Plan, bool, error) {
 	var draft migrationAssessRequest
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	if dec.Decode(&draft) != nil || !mcpAssessmentUniqueKeys(raw) {
+	if dec.Decode(&draft) != nil || !mcpUniqueObjectKeys(raw) {
 		return migration.Plan{}, false, errMCPAssessment
 	}
 	plan, err := draft.validatedPlan()
@@ -119,7 +64,7 @@ func mcpMigrationAssessment(tool string, req mcpCallRequest, raw []byte) (mcpCal
 	var result mcpAssessmentWire
 	var empty mcpCallResponse
 	plan, switching, err := mcpAssessmentRequest(req.Body)
-	if err != nil || json.Unmarshal(raw, &result) != nil || !mcpAssessmentUniqueKeys(raw) ||
+	if err != nil || json.Unmarshal(raw, &result) != nil || !mcpUniqueObjectKeys(raw) ||
 		result.PlanID == nil || *result.PlanID != plan.ID || result.Members == nil || result.Migratable == nil ||
 		result.Revoke == nil || *result.Revoke != switching || result.Unknowns == nil || len(result.Waves) != len(plan.Waves) {
 		return empty, errMCPAssessment

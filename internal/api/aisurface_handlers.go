@@ -125,10 +125,13 @@ type mcpToolsResponse struct {
 // REST-backed tools use path_params/query/body and are replayed through the served
 // HTTP router so normal route guards remain authoritative.
 type mcpCallRequest struct {
-	Subject    string `json:"subject"`
-	IdentityID string `json:"identity_id,omitempty"`
-	CSRPem     string `json:"csr_pem,omitempty"`
-	Reason     string `json:"reason,omitempty"`
+	// Set by the REST bridge after authorization. A tool argument can never
+	// select the tenant used to verify a returned privacy subject.
+	callerTenant string
+	Subject      string `json:"subject"`
+	IdentityID   string `json:"identity_id,omitempty"`
+	CSRPem       string `json:"csr_pem,omitempty"`
+	Reason       string `json:"reason,omitempty"`
 	// AuthorityID, TTLSeconds and PreviousSerial named a direct CA issuance the
 	// write tools no longer make; a call that still sends authority_id is refused
 	// with the replacement, so it cannot be mistaken for a gated issuance.
@@ -667,6 +670,7 @@ func (a *API) mcpCallREST(w http.ResponseWriter, r *http.Request, principal auth
 		return
 	}
 	if inventory {
+		req.callerTenant = principal.TenantID
 		result, err := view.result(tool, req, rec.body.Bytes())
 		if err != nil {
 			a.writeError(w, errStatus(http.StatusServiceUnavailable, "inventory tool result is unavailable; retry"))

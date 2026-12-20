@@ -74,6 +74,14 @@ type mcpInventoryView struct {
 }
 
 var mcpInventoryViews = map[string]mcpInventoryView{
+	mcpPrivacyExportTool: {
+		validateBody: mcpPrivacyBody(mcpPrivacyExportTool), scoped: mcpPrivacySummary,
+		usage: "Set body.subject for a single subject. This read logs a disclosure and returns only caller-visible category counts. Use the privacy console for the actual records.",
+	},
+	mcpPrivacyPreviewTool: {
+		validateBody: mcpPrivacyBody(mcpPrivacyPreviewTool), scoped: mcpPrivacySummary,
+		usage: "Set body.subject and optional body.reason. Review counts, archive evidence and holds. No records are erased and no execution fingerprint is returned.",
+	},
 	"rest_list_agents": {
 		keys: []string{"name", "limit", "cursor"}, defaultLimit: "20", validateSelectors: mcpAgentSelectors, scoped: mcpAgentPage,
 		usage: "List agent IDs and server-evaluated presence. Set query.name for one exact agent without a cursor. Otherwise use query.limit (1–100) and pass next_cursor as query.cursor until absent. Online does not prove deployment.",
