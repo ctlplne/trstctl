@@ -352,10 +352,10 @@ with a specific run ID to inspect its outcome. These tools omit actor
 names, request arguments, secret references and observation details.
 
 To check temporary access without seeing a password, open **Product help**
-and choose **Use read-only tools**. If you have access to graph queries,
-open **Ask a question** first. A reader without graph access can go directly
-to the tools available to their account. The same operations are available
-over MCP when the service is enabled.
+and choose **Use read-only tools**. Opening the catalog sends no question to
+a model and runs no tool. Choose the operation you need and review its
+inputs before selecting **Invoke**. The same operations are available over
+MCP when the service is enabled.
 
 - Use `rest_get_secret_project` with `path_params.project` to count visible
   secrets and check `visible_without_owner`. If `hidden_environments` is

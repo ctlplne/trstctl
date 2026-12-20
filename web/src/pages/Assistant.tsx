@@ -629,10 +629,25 @@ function ScopedAssistant() {
         technicalDetails={t("assistant.design.technicalDetails")}
         actions={
           !workspaceOpen && productHelpReady ? (
-            <Button type="button" onClick={() => setWorkspaceOpen(true)}>
-              <Bot aria-hidden="true" className="h-4 w-4" />
-              {t("assistant.design.askQuestion")}
-            </Button>
+            <>
+              {mcpListExecution.runnable && hasPermission(user, "mcp:tools") && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => {
+                    setWorkspaceOpen(true);
+                    selectTab("mcp");
+                  }}
+                >
+                  <Wrench aria-hidden="true" className="h-4 w-4" />
+                  {t("assistant.design.useReadOnlyTools")}
+                </Button>
+              )}
+              <Button type="button" onClick={() => setWorkspaceOpen(true)}>
+                <Bot aria-hidden="true" className="h-4 w-4" />
+                {t("assistant.design.askQuestion")}
+              </Button>
+            </>
           ) : !workspaceOpen && checkingAvailability ? (
             <Button type="button" disabled>
               {t("assistant.availability.checking")}

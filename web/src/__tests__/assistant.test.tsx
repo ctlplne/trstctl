@@ -286,6 +286,56 @@ describe("assistant console workflow", () => {
     expect(screen.queryByText(/private-algorithm|private-keys/)).toBeNull();
   });
 
+  it("keeps the direct tools action hidden without any domain grant", () => {
+    const state = { ...renderHook(auth.useAuth).result.current, loading: false };
+    const identity = { tenant_id: "t1", subject: "reader", permissions: ["mcp:tools", "approvals:review"] };
+    const session = vi.spyOn(auth, "useAuth").mockReturnValue({ ...state, user: identity });
+    try {
+      render(
+        <MemoryRouter>
+          <Assistant />
+        </MemoryRouter>,
+      );
+      expect(screen.getByRole("heading", { name: "Product help" })).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Use read-only tools" })).not.toBeInTheDocument();
+      expect(apiMock.mcpTools).not.toHaveBeenCalled();
+      expect(apiMock.callMCPTool).not.toHaveBeenCalled();
+      expect(apiMock.aiStatus).not.toHaveBeenCalled();
+    } finally {
+      session.mockRestore();
+    }
+  });
+
+  it("lets a graph reader request the scoped tool list without invoking any tool", async () => {
+    apiMock.me.mockResolvedValue({ permissions: ["graph:read"], subject: "reader", tenant_id: "t1" });
+    apiMock.mcpTools.mockResolvedValue({ read_only: true, tools: [] });
+    const user = userEvent.setup();
+    renderAssistant();
+    await screen.findByRole("button", { name: "Ask a question" });
+    expect(apiMock.mcpTools).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Use read-only tools" }));
+    expect(apiMock.mcpTools).toHaveBeenCalledTimes(1);
+    expect(apiMock.callMCPTool).not.toHaveBeenCalled();
+    expect(apiMock.aiQuery).not.toHaveBeenCalled();
+    expect(apiMock.enterpriseSupportStatus).not.toHaveBeenCalled();
+  });
+
+  it("opens read-only tools directly from the graph-enabled landing page without a model query", async () => {
+    apiMock.mcpTools.mockResolvedValue({ read_only: true, tools: ["rest_list_agents"] });
+    const user = userEvent.setup();
+    renderAssistant();
+    await screen.findByRole("button", { name: "Ask a question" });
+    expect(apiMock.mcpTools).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Use read-only tools" }));
+    expect(await screen.findByLabelText("Exact agent name (optional)")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Use read-only tools" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByLabelText("Question")).not.toBeInTheDocument();
+    expect(apiMock.mcpTools).toHaveBeenCalledTimes(1);
+    expect(apiMock.callMCPTool).not.toHaveBeenCalled();
+    expect(apiMock.aiQuery).not.toHaveBeenCalled();
+    expect(apiMock.aiRCA).not.toHaveBeenCalled();
+  });
+
   it("checks availability before showing the calm Product help action", async () => {
     const user = userEvent.setup();
     renderAssistant();
@@ -342,6 +392,7 @@ describe("assistant console workflow", () => {
     renderAssistant();
 
     expect(await screen.findByRole("heading", { name: "Product help is not available on this server" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Use read-only tools" })).not.toBeInTheDocument();
     expect(screen.getByText("No question was sent.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Ask a question" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Question")).not.toBeInTheDocument();
@@ -474,6 +525,7 @@ describe("assistant console workflow", () => {
     renderAssistant();
 
     expect(await screen.findByRole("heading", { name: "Product help readiness is unknown" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Use read-only tools" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Ask a question" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Question")).not.toBeInTheDocument();
     expect(screen.queryByText("not configured")).not.toBeInTheDocument();
