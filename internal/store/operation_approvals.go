@@ -179,6 +179,9 @@ func AllOperationApprovalDomains() OperationApprovalDomainVisibility {
 // OperationApprovalListOptions is a stable newest-first keyset page. CreatedAt
 // alone is not unique, so the cursor binds both created_at and id.
 type OperationApprovalListOptions struct {
+	// RequestIDs restricts the review to the given notification page.
+	// Nil uses the ordinary queue. An empty selection never widens access.
+	RequestIDs     []string
 	Status         string
 	AfterCreatedAt *time.Time
 	AfterID        string
@@ -891,7 +894,8 @@ func (s *Store) ListOperationApprovalsPage(ctx context.Context, tenantID string,
 			rows, err := tx.Query(ctx, `
 			SELECT `+operationApprovalColumns+` FROM operation_approval_requests r
 			 WHERE r.tenant_id = $1
-			   AND CASE
+			   AND ($10::uuid[] IS NULL OR r.id=ANY($10::uuid[]))
+               AND CASE
 			         WHEN $2 = '' THEN TRUE
 			         WHEN $2 = 'pending' THEN r.expires_at > now() AND (
 			           r.status = 'pending' OR
@@ -931,7 +935,7 @@ func (s *Store) ListOperationApprovalsPage(ctx context.Context, tenantID string,
 			 ORDER BY r.created_at DESC, r.id DESC LIMIT $5`,
 				tenantID, options.Status, options.AfterCreatedAt, afterID, options.Limit,
 				options.Visibility.CertificateOperations, options.Visibility.SecretOperations,
-				options.Visibility.ManagedKeyOperations, options.Visibility.PAMOperations)
+				options.Visibility.ManagedKeyOperations, options.Visibility.PAMOperations, options.RequestIDs)
 			if err != nil {
 				return err
 			}

@@ -67,9 +67,9 @@ describe("DESIGN-003 notification routing authoring", () => {
     apiMock.notifications.mockResolvedValue({ items: [] });
     apiMock.notificationChannels.mockResolvedValue({
       items: [
-        { id: "slack", label: "Slack", category: "chat", configured: true, delivery: "notification.* outbox fanout" },
-        { id: "webhook", label: "Webhook", category: "webhook", configured: true, delivery: "notification.* outbox fanout" },
-        { id: "email", label: "Email", category: "smtp", configured: true, delivery: "notification.* outbox fanout" },
+        { id: "slack", label: "Slack", category: "chat", configured: true, enabled: true, delivery: "notification.* outbox fanout" },
+        { id: "webhook", label: "Webhook", category: "webhook", configured: true, enabled: true, delivery: "notification.* outbox fanout" },
+        { id: "email", label: "Email", category: "smtp", configured: true, enabled: true, delivery: "notification.* outbox fanout" },
       ],
     });
     apiMock.notificationRoutingPolicies.mockResolvedValue({ items: [] });
@@ -131,6 +131,30 @@ describe("DESIGN-003 notification routing authoring", () => {
         idempotency_key: "idem-webhook",
         queued_at: "2026-06-26T10:01:00Z",
       });
+  });
+
+  it.each([{}, { enabled: false }])("refuses a reviewed route without affirmative channel enablement (%j)", async (state) => {
+    apiMock.notificationChannels.mockResolvedValueOnce({
+      items: [
+        { id: "slack", label: "Slack", category: "chat", configured: true, ...state },
+        { id: "webhook", label: "Webhook", category: "webhook", configured: true, enabled: true },
+        { id: "email", label: "Email", category: "smtp", configured: true, enabled: true },
+      ],
+    });
+    const user = userEvent.setup();
+    renderNotifications();
+    await user.click(await screen.findByRole("tab", { name: "Routing policies" }));
+    await user.type(screen.getByLabelText("Policy name"), "Expiry escalation");
+    await user.type(screen.getByLabelText("Default channels"), "webhook");
+    await user.type(screen.getByLabelText("Critical channels"), "slack, webhook");
+    await user.type(screen.getByLabelText("Warning channels"), "slack");
+    await user.type(screen.getByLabelText("Low channels"), "email");
+    await user.click(screen.getByRole("button", { name: "Review exact route" }));
+    expect(await screen.findByText("sha256:reviewed-notification-policy")).toBeInTheDocument();
+    const save = screen.getByRole("button", { name: /Save policy/ });
+    expect(save).toBeDisabled();
+    await user.click(save);
+    expect(apiMock.createNotificationRoutingPolicy).not.toHaveBeenCalled();
   });
 
   it("creates a routing policy, shows it, and queues redacted Slack and webhook tests", async () => {

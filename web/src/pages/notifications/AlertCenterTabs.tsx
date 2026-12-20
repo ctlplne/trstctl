@@ -12,6 +12,7 @@ import {
   retryingDelivery,
 } from "@/lib/notificationAttention";
 export { meaningfulAttention } from "@/lib/notificationAttention";
+import { ApprovalNotice } from "./ApprovalNotice";
 import { Button } from "@/components/ui/button";
 import { useCan } from "@/components/rbac";
 import { EmptyState } from "@/components/EmptyState";
@@ -120,25 +121,33 @@ export function NeedsAttention({
                     tone={notification.status === "dead" || notification.severity === "critical" ? "critical" : "warning"}
                   />
                 </div>
-                <p className="min-w-0 wrap-anywhere text-sm text-muted-foreground">
-                  {notification.destination === "notification.expiry_owner"
-                    ? t("notifications.expiry.message", { text: notification.detail || t("notifications.center.defaultImpact") })
-                    : notification.detail || t("notifications.center.defaultImpact")}
-                </p>
+                {notification.kind === "approval.requested" ? (
+                  <ApprovalNotice notification={notification} />
+                ) : (
+                  <p className="min-w-0 wrap-anywhere text-sm text-muted-foreground">
+                    {notification.destination === "notification.expiry_owner"
+                      ? t("notifications.expiry.message", { text: notification.detail || t("notifications.center.defaultImpact") })
+                      : notification.detail || t("notifications.center.defaultImpact")}
+                  </p>
+                )}
               </div>
               <div className="grid min-w-0 gap-4 sm:grid-cols-3">
-                <Fact
-                  label={t(notification.deployment_recorded_at ? "notifications.context.historicalDeadline" : "notifications.center.deadline")}
-                  value={notification.not_after ? formatDateTime(notification.not_after) : t("notifications.center.noDeadline")}
-                />
-                <Fact
-                  label={
-                    notification.kind === "certificate.expiry" || notification.destination === "notification.expiry_owner"
-                      ? t("notifications.expiry.ownerAtScan")
-                      : t("notifications.center.owner")
-                  }
-                  value={notification.owner_name || notification.owner_email || notification.owner_id || t("notifications.center.ownerMissing")}
-                />
+                {notification.kind !== "approval.requested" ? (
+                  <>
+                    <Fact
+                      label={t(notification.deployment_recorded_at ? "notifications.context.historicalDeadline" : "notifications.center.deadline")}
+                      value={notification.not_after ? formatDateTime(notification.not_after) : t("notifications.center.noDeadline")}
+                    />
+                    <Fact
+                      label={
+                        notification.kind === "certificate.expiry" || notification.destination === "notification.expiry_owner"
+                          ? t("notifications.expiry.ownerAtScan")
+                          : t("notifications.center.owner")
+                      }
+                      value={notification.owner_name || notification.owner_email || notification.owner_id || t("notifications.center.ownerMissing")}
+                    />
+                  </>
+                ) : null}
                 <Fact
                   label={t("notifications.center.automation")}
                   value={

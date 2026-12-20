@@ -24988,6 +24988,19 @@ export interface components {
             rotation_overdue_days: number;
         };
         Notification: {
+            approval?: {
+                action: string;
+                /** Format: date-time */
+                expires_at: string;
+                operation?: string;
+                /** Format: uuid */
+                request_id: string;
+                resource_id: string;
+                resource_kind: string;
+                resource_name?: string;
+                /** @enum {string} */
+                status: "pending" | "approved" | "denied" | "expired" | "superseded" | "consumed";
+            };
             attempts: number;
             certificate_fingerprint?: string;
             certificate_id?: string;

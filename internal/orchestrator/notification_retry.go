@@ -11,6 +11,7 @@ import (
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -25,7 +26,7 @@ func (o *Orchestrator) RetryNotification(ctx context.Context, tenant string, id 
 	}
 	eventID := "notification-retry:" + crypto.SHA256Hex([]byte(tenant+"\x00"+key))
 	return o.withTenantCommand(ctx, tenant, func(ctx context.Context, tx pgx.Tx) error {
-		request, eligible, err := o.store.LockNotificationRetryTx(ctx, tx, tenant, id)
+		request, target, eligible, err := o.store.LockNotificationRetryCommandTx(ctx, tx, tenant, id)
 		if err != nil || !eligible {
 			return err
 		}
@@ -34,6 +35,11 @@ func (o *Orchestrator) RetryNotification(ctx context.Context, tenant string, id 
 			return err
 		}
 		if !found {
+			if target.Destination == notify.DestinationApproval {
+				if err := notify.CheckApprovalRequest(ctx, o.store, tx, tenant, target.IdempotencyKey, target.Payload); err != nil {
+					return err
+				}
+			}
 			payload, err := json.Marshal(request)
 			if err != nil {
 				return err

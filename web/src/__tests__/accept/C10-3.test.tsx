@@ -81,11 +81,11 @@ describe("C10-3 notifications inbox", () => {
     apiMock.notifications.mockResolvedValue({ items: [pendingNotification, deadNotification] });
     apiMock.notificationChannels.mockResolvedValue({
       items: [
-        { id: "email", label: "Email", category: "smtp", configured: true, delivery: "notification.* outbox fanout" },
-        { id: "slack", label: "Slack", category: "chat", configured: true, delivery: "notification.* outbox fanout" },
-        { id: "msteams", label: "Microsoft Teams", category: "chat", configured: true, delivery: "notification.* outbox fanout" },
-        { id: "sms", label: "SMS", category: "mobile", configured: true, delivery: "notification.* outbox fanout" },
-        { id: "siem", label: "SIEM", category: "security", configured: true, delivery: "notification.* outbox fanout" },
+        { id: "email", label: "Email", category: "smtp", configured: true, enabled: true, delivery: "notification.* outbox fanout" },
+        { id: "slack", label: "Slack", category: "chat", configured: true, enabled: true, delivery: "notification.* outbox fanout" },
+        { id: "msteams", label: "Microsoft Teams", category: "chat", configured: true, enabled: true, delivery: "notification.* outbox fanout" },
+        { id: "sms", label: "SMS", category: "mobile", configured: true, enabled: true, delivery: "notification.* outbox fanout" },
+        { id: "siem", label: "SIEM", category: "security", configured: true, enabled: true, delivery: "notification.* outbox fanout" },
       ],
     });
     apiMock.notificationRoutingPolicies.mockResolvedValue({ items: [] });

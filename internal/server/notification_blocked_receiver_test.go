@@ -72,6 +72,8 @@ func TestNotificationPolicyBlockedReceiverStaysUnsentWithSafeReason(t *testing.T
 // An approval button in Slack satisfies a standalone Slack approval. It must
 // not hide a second, explicitly required notification destination.
 func TestApprovalDeliveryRespectsRequiredChannels(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	_, msg := queuedApprovalNotice(t, h, "required-channels", 0)
 	for _, tc := range []struct {
 		name     string
 		required bool
@@ -90,15 +92,11 @@ func TestApprovalDeliveryRespectsRequiredChannels(t *testing.T) {
 				channels.SetDefaultRoutingPolicy(notify.RoutingPolicy{DefaultChannels: []string{"email"}})
 			}
 			calls := 0
-			d := issuanceDispatcher{notifications: channels, slackApprovals: func(context.Context, string, notify.Alert) (bool, error) {
+			d := issuanceDispatcher{store: h.store, notifications: channels, slackApprovals: func(context.Context, string, notify.Alert) (bool, error) {
 				calls++
 				return true, nil
 			}}
-			raw, err := json.Marshal(notify.Alert{Kind: notify.KindApprovalRequest, TenantID: "t1", Subject: "Approval"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			err = d.Deliver(t.Context(), orchestrator.Message{TenantID: "t1", Destination: notify.DestinationApproval, IdempotencyKey: "approval-001", Payload: raw})
+			err := d.Deliver(t.Context(), msg)
 			if calls != 1 {
 				t.Fatal("Slack app must receive the approval")
 			}

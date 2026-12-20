@@ -1,0 +1,1 @@
+import{g as s,t}from"./schemas-mBNAK8Sa.js";function r(r){return s(t,r)}export{r as t};

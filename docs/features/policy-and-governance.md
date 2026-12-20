@@ -1499,6 +1499,28 @@ delivery, preview a draft or edit a route. Only the named responder with
 write access can accept or hand off a personal expiry request. Reading
 a message leaves that decision open.
 
+To check the destination before a failure, open **Which saved rule would
+apply?** Choose a severity and supply the workspace, owner or asset you
+want to check. The first matching rule wins in this order — asset, owner,
+workspace, then global. A manual rule only applies when selected explicitly.
+This lookup sends nothing. Check a real delivery receipt before relying on
+a channel.
+
+For an approval request, open **Review details**. A reviewer can see the
+target, action, status and deadline. Check the requested change in
+**Approvals** before acting. If the status is unavailable, ask a reviewer
+to check the current decision. A delivery failure alone cannot tell you
+whether someone has already decided.
+
+The notification list and detail API include `approval` only for callers
+who can review the matching request. Normal review permissions still
+apply, including access to the secret's environment. Retrying also needs
+`notifications:write`. A request that has expired or already received a
+decision needs no further delivery. The worker records
+`notification_approval_inactive` when it stops a stale attempt. A reviewer
+who tries to resend a closed failed request receives HTTP 409. Emergency
+access notices follow their own review process.
+
 Under **Ownership**, check the primary and backup on the exact owner
 record. Email eligibility tells you who can receive a request. A viewer
 can receive it and still be unable to respond. An owner editor with

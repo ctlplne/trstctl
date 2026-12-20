@@ -42,7 +42,7 @@ func NotificationFailureClass(raw string) string {
 	switch raw {
 	case "notification_receiver_not_configured", "notification_destination_blocked",
 		"notification_expiry_contact_changed", "notification_test_destination_changed",
-		"notification_receipt_binding_conflict", "external_delivery_timeout",
+		"notification_receipt_binding_conflict", "notification_approval_inactive", "external_delivery_timeout",
 		"external_delivery_canceled", "delivery_deferred":
 		return raw
 	default:
@@ -53,6 +53,19 @@ func NotificationFailureClass(raw string) string {
 // LockNotificationRetryTx reads the prior failure under the same row lock
 // as the dispatcher. Pending requests are harmless no-ops.
 func (s *Store) LockNotificationRetryTx(ctx context.Context, tx pgx.Tx, tenant string, id int64) (NotificationRetry, bool, error) {
+	return s.lockNotificationRetryTx(ctx, tx, tenant, id, nil)
+}
+
+// LockNotificationRetryCommandTx also returns the original destination,
+// key and payload for checks against live state. A replay must only apply
+// the immutable retry event and must never repeat those live checks.
+func (s *Store) LockNotificationRetryCommandTx(ctx context.Context, tx pgx.Tx, tenant string, id int64) (NotificationRetry, NotificationOutboxRecord, bool, error) {
+	var target NotificationOutboxRecord
+	request, eligible, err := s.lockNotificationRetryTx(ctx, tx, tenant, id, &target)
+	return request, target, eligible, err
+}
+
+func (s *Store) lockNotificationRetryTx(ctx context.Context, tx pgx.Tx, tenant string, id int64, target *NotificationOutboxRecord) (NotificationRetry, bool, error) {
 	var r NotificationRetry
 	var status, destination, key, reason string
 	var payload []byte
@@ -85,6 +98,9 @@ func (s *Store) LockNotificationRetryTx(ctx context.Context, tx pgx.Tx, tenant s
 	// PostgreSQL text cannot contain a NUL. Keep the delivery key, message
 	// and destination out of the event while binding all three to this row.
 	r.DeliveryDigest = crypto.SHA256Hex([]byte(tenant + "\x00" + destination + "\x00" + key + "\x00" + crypto.SHA256Hex(payload)))
+	if target != nil {
+		*target = NotificationOutboxRecord{ID: id, TenantID: tenant, Destination: destination, IdempotencyKey: key, Payload: payload}
+	}
 	return r, true, nil
 }
 

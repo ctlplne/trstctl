@@ -33,6 +33,7 @@ import (
 )
 
 type notificationResponse struct {
+	Approval               *approvalNoticeView            `json:"approval,omitempty"`
 	Response               *expiryResponse                `json:"response,omitempty"`
 	ID                     string                         `json:"id"`
 	TenantID               string                         `json:"tenant_id"`
@@ -1076,9 +1077,14 @@ func (a *API) listNotifications(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	views, err := a.approvalNoticeViews(r, tenantID, rows)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
 	items := make([]notificationResponse, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, responseForCaller(r.Context(), row))
+		items = append(items, noticeResponse(r.Context(), row, views[row.ID]))
 	}
 	next := ""
 	if len(rows) == limit {
@@ -1125,7 +1131,12 @@ func (a *API) getNotification(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	response := responseForCaller(r.Context(), row)
+	views, err := a.approvalNoticeViews(r, tenantID, []store.NotificationOutboxRecord{row})
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	response := noticeResponse(r.Context(), row, views[row.ID])
 	include := r.URL.Query()["include_renewal_path"]
 	if len(include) > 1 || (len(include) == 1 && include[0] != "true" && include[0] != "false") {
 		a.writeError(w, errStatus(http.StatusBadRequest, "include_renewal_path must be true or false and supplied once"))
@@ -1201,9 +1212,31 @@ func (a *API) requeueNotification(w http.ResponseWriter, r *http.Request) {
 		if a.store == nil || a.orch == nil || a.log == nil {
 			return 0, nil, errStatus(http.StatusServiceUnavailable, "notification inbox is not configured")
 		}
+		target, err := a.store.GetNotificationOutbox(ctx, tenantID, id)
+		if err != nil {
+			return 0, nil, err
+		}
+		if target.Destination == notify.DestinationApproval {
+			link, parseErr := notify.ParseApprovalLink(tenantID, target.IdempotencyKey, target.Payload)
+			if parseErr != nil {
+				return 0, nil, errStatus(http.StatusConflict, notify.ErrApprovalInactive.Error())
+			}
+			if link.ID != "" {
+				views, err := a.approvalNoticeViews(r, tenantID, []store.NotificationOutboxRecord{target})
+				if err != nil {
+					return 0, nil, err
+				}
+				if views[id] == nil {
+					return 0, nil, errStatus(http.StatusForbidden, "Review access to this approval request is required to retry delivery.")
+				}
+			}
+		}
 		if err := a.orch.RetryNotification(ctx, tenantID, id, idempotencyKey); err != nil {
 			if events.IsBrokerUnavailable(err) {
 				return 0, nil, &apiError{status: http.StatusServiceUnavailable, detail: "Could not confirm retry history. Refresh the alert and check its delivery receipts before retrying.", cause: err}
+			}
+			if errors.Is(err, notify.ErrApprovalInactive) {
+				return 0, nil, errStatus(http.StatusConflict, notify.ErrApprovalInactive.Error())
 			}
 			if errors.Is(err, store.ErrExpiryReopeningInactive) {
 				return 0, nil, errStatus(http.StatusConflict, store.ErrExpiryReopeningInactive.Error())
@@ -1678,6 +1711,12 @@ func toNotificationResponse(row store.NotificationOutboxRecord) notificationResp
 		alert.OwnerID = ""
 	}
 	alert = alert.WithoutUnassignedContacts()
+	if alert.Kind == notify.KindApprovalRequest {
+		// The original alert contains the requester and target, which may
+		// belong to a restricted secret environment. Resolve them on reads.
+		alert.Subject = ""
+		alert.Detail = ""
+	}
 	var notAfter *time.Time
 	if !alert.NotAfter.IsZero() {
 		t := alert.NotAfter

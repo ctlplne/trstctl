@@ -1,9 +1,14 @@
+import { z } from "zod";
 import type { Notification } from "@/lib/api";
 
 export function notificationSubject(
   notification: Notification,
-  t: (key: "assistant.records.noticeOwnership" | "assistant.records.noticeHandoff") => string,
+  t: (key: "assistant.records.noticeOwnership" | "assistant.records.noticeHandoff" | "notifications.approval.title") => string,
 ): string {
+  if (notification.kind === "approval.requested") {
+    const approval = verifiedApproval(notification);
+    return approval?.resource_name || approval?.operation || t("notifications.approval.title");
+  }
   if (notification.subject) return notification.subject;
   if (notification.kind === "ownership.reattestation_requested") return t("assistant.records.noticeOwnership");
   if (notification.kind === "ownership.handoff") return t("assistant.records.noticeHandoff");
@@ -25,11 +30,65 @@ export function inactiveExpiryReminder(notification: Notification): boolean {
   return notification.last_error === "notification_expiry_reopening_inactive";
 }
 
+export function stoppedNotice(notification: Notification) {
+  if (inactiveExpiryReminder(notification)) return "notifications.failure.inactiveReminder";
+  if (
+    notification.kind === "approval.requested" &&
+    notification.destination === "notification.approval" &&
+    notification.last_error === "notification_approval_inactive"
+  )
+    return "notifications.approval.inactive";
+  return undefined;
+}
+
+let deadlineSchema: ReturnType<typeof z.iso.datetime> | undefined;
+
+// The server binds the digest and checks review grants. Reject mismatched
+// receipts and older responses without the exact authorized request.
+export function verifiedApproval(notice: Notification) {
+  const approval = notice.approval;
+  if (
+    notice.kind !== "approval.requested" ||
+    notice.destination !== "notification.approval" ||
+    !approval ||
+    (approval.status === "pending" && stoppedNotice(notice)) ||
+    !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(approval.request_id) ||
+    notice.operation_id !== "approval-" + approval.request_id ||
+    notice.idempotency_key !== "approval-request:" + approval.request_id ||
+    typeof approval.resource_id !== "string" ||
+    !approval.resource_id.trim() ||
+    (approval.resource_name !== undefined && typeof approval.resource_name !== "string") ||
+    (approval.operation !== undefined && typeof approval.operation !== "string") ||
+    notice.subject !== approval.resource_id ||
+    typeof approval.resource_kind !== "string" ||
+    !approval.resource_kind.trim() ||
+    typeof approval.action !== "string" ||
+    !approval.action.trim() ||
+    !["pending", "approved", "denied", "consumed", "superseded", "expired"].includes(approval.status) ||
+    !(deadlineSchema ??= z.iso.datetime({ offset: true })).safeParse(approval.expires_at).success ||
+    !Number.isFinite(Date.parse(approval.expires_at))
+  )
+    return undefined;
+  if (
+    (approval.resource_kind === "mcp_tool" || approval.resource_id.startsWith("mcp:")) &&
+    (approval.resource_kind !== "mcp_tool" || approval.action !== "execute" || !/^mcp:[a-f0-9]{64}$/.test(approval.resource_id))
+  )
+    return undefined;
+  return approval;
+}
+
+export function pendingApproval(notice: Notification) {
+  const approval = verifiedApproval(notice);
+  return approval?.status === "pending" && Date.parse(approval.expires_at) > Date.now() ? approval : undefined;
+}
+
 export function canRetryDelivery(notification: Notification): boolean {
-  return notification.status === "dead" && !inactiveExpiryReminder(notification) && notification.last_error !== "notification_test_destination_changed";
+  if (notification.kind === "approval.requested" && !pendingApproval(notification)) return false;
+  return notification.status === "dead" && !stoppedNotice(notification) && notification.last_error !== "notification_test_destination_changed";
 }
 
 export function deliveryFailureKey(reason: Notification["last_error"]) {
+  if (reason === "notification_approval_inactive") return "notifications.approval.inactive";
   if (reason === "notification_expiry_reopening_inactive") return "notifications.failure.inactiveReminder";
   if (reason === "notification_test_destination_changed") return "notifications.failure.changed";
   if (reason === "notification_destination_blocked") return "notifications.failure.blocked";
@@ -49,13 +108,13 @@ export function retryingDelivery(notification: Notification): boolean {
     (notification.status === "pending" || notification.status === "read") &&
     !notification.delivered_at &&
     !!notification.last_error &&
-    !inactiveExpiryReminder(notification) &&
+    !stoppedNotice(notification) &&
     !heldExpiry(notification)
   );
 }
 
 export function deliveryProblem(notification: Notification): boolean {
-  if (inactiveExpiryReminder(notification)) return false;
+  if (stoppedNotice(notification)) return false;
   return notification.status === "dead" || heldExpiry(notification) || retryingDelivery(notification);
 }
 
@@ -78,7 +137,7 @@ export function withExpiryOwner(notice: Notification, page: Notification[]): Not
 
 function needsAttention(notification: Notification): boolean {
   // Keep canceled mail in History. It must never outrank the current warning.
-  if (inactiveExpiryReminder(notification)) return false;
+  if (stoppedNotice(notification)) return false;
   if (notification.response || deliveryProblem(notification)) return true;
   // A test borrows a severity to exercise routing. Only delivery problems
   // are actionable. Untried and successful tests remain in History.

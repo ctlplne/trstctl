@@ -22,6 +22,7 @@ import (
 	trstcrypto "trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/enrollmentdiag"
 	"trstctl.com/trstctl/internal/netsec"
+	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/tenancy"
 )
@@ -155,6 +156,7 @@ func (c claimedOutboxEntry) terminalFailure(limit int, err error) bool {
 	}
 	reason := persistedDeliveryError(err)
 	return store.InactiveExpiryReminder(c.msg.Destination, c.msg.IdempotencyKey, reason) ||
+		(c.msg.Destination == notify.DestinationApproval && reason == notify.ApprovalInactive) ||
 		(c.msg.Destination == "notification.test" && reason == "notification_test_destination_changed")
 }
 
@@ -1582,7 +1584,7 @@ func safePersistableDeliveryClass(err error) (string, bool) {
 		case "external_ca_account_failed", "external_ca_order_failed", "external_ca_finalize_failed", "external_ca_protocol_failed",
 			"external_ca_provider_failed", "external_ca_record_failed", "external_ca_result_encode_failed",
 			"external_ca_idempotency_failed", "external_ca_result_decode_failed", "external_ca_observation_failed",
-			"external_ca_dns01_unconfigured", "notification_receiver_not_configured", "notification_test_destination_changed", "notification_destination_blocked", "notification_expiry_contact_changed", "notification_receipt_binding_conflict", store.ExpiryReopeningInactive,
+			"external_ca_dns01_unconfigured", "notification_receiver_not_configured", "notification_test_destination_changed", "notification_destination_blocked", "notification_expiry_contact_changed", "notification_receipt_binding_conflict", store.ExpiryReopeningInactive, notify.ApprovalInactive,
 			"postgres_session_termination_denied",
 			"report_removal_refused", "report_removal_kept", "report_removal_unconfirmed":
 			return class, true

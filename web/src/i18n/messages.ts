@@ -27673,6 +27673,34 @@ export const messages = {
     defaultMessage: "{count} alert chains need attention",
     description: "Count of deduplicated meaningful alert chains.",
   },
+  "notifications.approval.title": { defaultMessage: "Approval request", description: "Approval request context in the notification inbox." },
+  "notifications.approval.unavailable": { defaultMessage: "Approval status unavailable", description: "Approval request context in the notification inbox." },
+  "notifications.approval.reviewHelp": {
+    defaultMessage: "Ask a reviewer to check this request before resending anything. The delivery record alone cannot establish its status.",
+    description: "Approval request context in the notification inbox.",
+  },
+  "notifications.approval.closed": {
+    defaultMessage: "The review is closed. Keep the original delivery record for investigation.",
+    description: "Approval request context in the notification inbox.",
+  },
+  "notifications.approval.inactive": {
+    defaultMessage: "Delivery stopped because the review is no longer actionable. Check the decision in Approvals.",
+    description: "The dispatcher refused an inactive approval reminder before contacting a receiver.",
+  },
+  "notifications.approval.pending": { defaultMessage: "Pending review", description: "Approval request context in the notification inbox." },
+  "notifications.approval.approved": { defaultMessage: "Approved", description: "Approval request context in the notification inbox." },
+  "notifications.approval.denied": { defaultMessage: "Denied", description: "Approval request context in the notification inbox." },
+  "notifications.approval.consumed": { defaultMessage: "Approval used", description: "Approval request context in the notification inbox." },
+  "notifications.approval.expired": { defaultMessage: "Expired", description: "Approval request context in the notification inbox." },
+  "notifications.approval.superseded": { defaultMessage: "Superseded", description: "Approval request context in the notification inbox." },
+  "notifications.approval.decision": { defaultMessage: "Approval status", description: "Approval request context in the notification inbox." },
+  "notifications.approval.deadline": { defaultMessage: "Approval deadline", description: "Approval request context in the notification inbox." },
+  "notifications.approval.open": { defaultMessage: "Review approval request", description: "Approval request context in the notification inbox." },
+  "notifications.approval.operation": { defaultMessage: "Requested action", description: "Approval request context in the notification inbox." },
+  "notifications.approval.notice": {
+    defaultMessage: "Delivery status and approval status are tracked separately.",
+    description: "Approval request context in the notification inbox.",
+  },
   "notifications.center.attentionHelp": {
     defaultMessage: "Each row answers what is at risk, when it becomes urgent, who owns it, and what automation already did.",
     description: "ELI5 guidance for the actionable alert chain.",
@@ -28037,7 +28065,7 @@ export const messages = {
     description: "Summary title when multiple deliveries are dead-lettered.",
   },
   "notifications.design.noChannelTitle": {
-    defaultMessage: "No alert channel is ready",
+    defaultMessage: "No alert channel is enabled",
     description: "Summary title when no external alert channel is configured.",
   },
   "notifications.design.noRuleTitle": {
@@ -28045,11 +28073,11 @@ export const messages = {
     description: "Summary title when destinations exist without an event-to-recipient rule.",
   },
   "notifications.design.readyTitle": {
-    defaultMessage: "Alerts have a delivery path",
+    defaultMessage: "Alert routing rules are configured",
     description: "Summary title when configured channels and routing rules exist without a dead letter.",
   },
   "notifications.design.unroutedTitle": {
-    defaultMessage: "Routing rules do not reach a ready channel",
+    defaultMessage: "Routing rules have no enabled destination",
     description: "Summary title when rules exist but none targets an enabled configured destination.",
   },
   "notifications.design.checkingBody": {
@@ -28073,11 +28101,11 @@ export const messages = {
     description: "Truthful explanation when channels exist without routing rules.",
   },
   "notifications.design.readyBody": {
-    defaultMessage: "Configured rules map alert events to external destinations. Open exact details to verify each path and its evidence.",
+    defaultMessage: "The listed rules reference enabled channels. Check the scope and severity to see which events each rule covers.",
     description: "Ready-state explanation for configured alert delivery.",
   },
   "notifications.design.unroutedBody": {
-    defaultMessage: "Rules exist, but every referenced channel is missing or disabled. Events do not have a working external path yet.",
+    defaultMessage: "Each saved rule references only missing or disabled channels. Check the channel settings and confirm which rule applies to the event.",
     description: "Fail-honest explanation for routing rules with no ready destination.",
   },
   "notifications.design.addChecking": {
@@ -28093,11 +28121,11 @@ export const messages = {
     description: "Boundary explanation for the Add channel action.",
   },
   "notifications.design.oneChannel": {
-    defaultMessage: "1 channel ready",
+    defaultMessage: "1 enabled channel",
     description: "Summary count for one configured alert channel.",
   },
   "notifications.design.manyChannels": {
-    defaultMessage: "{count} channels ready",
+    defaultMessage: "{count} enabled channels",
     description: "Summary count for configured alert channels.",
   },
   "notifications.design.oneRule": {
@@ -28119,6 +28147,67 @@ export const messages = {
   "notifications.design.routingPreview": {
     defaultMessage: "Event-to-recipient preview",
     description: "Accessible title for the compact routing summary.",
+  },
+  "notifications.design.testProof": {
+    defaultMessage: "This preview checks configuration only. Use Channels & test to send a test, then confirm receipt with the intended recipient.",
+    description: "Separates a configured rule from a successful send or human acknowledgement.",
+  },
+  "notifications.design.readerProof": {
+    defaultMessage: "This preview checks configuration only. Ask a notification manager to test the channel and confirm receipt with the intended recipient.",
+    description: "Verification guidance for readers who cannot send channel tests.",
+  },
+  "notifications.design.explicitSelection": {
+    defaultMessage: "Manual rules must be selected explicitly. They do not cover other events automatically.",
+    description: "Limits of rules with manual scope in the route summary.",
+  },
+  "notifications.lookup.title": {
+    defaultMessage: "Which saved rule would apply?",
+    description: "Read-only lookup of the effective saved notification policy.",
+  },
+  "notifications.lookup.help": {
+    defaultMessage:
+      "Check automatic routing without sending a message. An asset rule takes priority over an owner rule, then a workspace rule, then the global fallback. Leave unknown fields blank. Manual rules and unsaved edits are excluded.",
+    description: "Read-only lookup of the effective saved notification policy.",
+  },
+  "notifications.lookup.severity": { defaultMessage: "Alert severity", description: "Read-only lookup of the effective saved notification policy." },
+  "notifications.lookup.workspace": { defaultMessage: "Alert workspace", description: "Read-only lookup of the effective saved notification policy." },
+  "notifications.lookup.unset": { defaultMessage: "No workspace selected", description: "Read-only lookup of the effective saved notification policy." },
+  "notifications.lookup.owner": { defaultMessage: "Owner reference", description: "Read-only lookup of the effective saved notification policy." },
+  "notifications.lookup.asset": { defaultMessage: "Asset reference", description: "Read-only lookup of the effective saved notification policy." },
+  "notifications.lookup.ownerHelp": {
+    defaultMessage: "Use owner/ followed by the owner ID.",
+    description: "Read-only lookup of the effective saved notification policy.",
+  },
+  "notifications.lookup.assetHelp": {
+    defaultMessage: "Use certificate/ followed by the certificate ID, or identity/ followed by the identity ID for a renewal failure.",
+    description: "Read-only lookup of the effective saved notification policy.",
+  },
+  "notifications.lookup.invalid": {
+    defaultMessage: "Check the reference format before continuing.",
+    description: "Read-only lookup of the effective saved notification policy.",
+  },
+  "notifications.lookup.check": { defaultMessage: "Check saved route", description: "Read-only lookup of the effective saved notification policy." },
+  "notifications.lookup.none": {
+    defaultMessage: "No automatic rule matched. Check the server fallback and the delivery receipts.",
+    description: "Read-only lookup of the effective saved notification policy.",
+  },
+  "notifications.lookup.failed": {
+    defaultMessage: "Could not verify this route. Check your access and refresh saved rules before trying again.",
+    description: "Read-only lookup of the effective saved notification policy.",
+  },
+  "notifications.lookup.match": { defaultMessage: "Matching rule", description: "Read-only lookup of the effective saved notification policy." },
+  "notifications.lookup.channels": { defaultMessage: "Selected channels", description: "Read-only lookup of the effective saved notification policy." },
+  "notifications.lookup.missing": {
+    defaultMessage: "Missing or disabled channels",
+    description: "Read-only lookup of the effective saved notification policy.",
+  },
+  "notifications.lookup.empty": {
+    defaultMessage: "This rule selects no channel for this severity. Check the server fallback.",
+    description: "Read-only lookup of the effective saved notification policy.",
+  },
+  "notifications.lookup.proof": {
+    defaultMessage: "No message was sent. A notification manager can test the channel and confirm receipt with the intended recipient.",
+    description: "Read-only lookup of the effective saved notification policy.",
   },
   "notifications.design.deliveryStatusCount": {
     defaultMessage: "Delivery status count",
@@ -28142,11 +28231,11 @@ export const messages = {
     description: "Next action for incomplete delivery coverage.",
   },
   "notifications.design.routeReady": {
-    defaultMessage: "Ready destination",
+    defaultMessage: "Destination configured",
     description: "Status for a routing rule that reaches an enabled configured channel.",
   },
   "notifications.design.routeNotReady": {
-    defaultMessage: "No ready destination",
+    defaultMessage: "No enabled destination",
     description: "Status for a routing rule whose referenced channels are missing or disabled.",
   },
   "notifications.design.ownerMissing": {
@@ -28272,15 +28361,15 @@ export const messages = {
     description: "Routing policy form guidance when the tenant has no ready notification destination.",
   },
   "notifications.routing.readinessNoSelection": {
-    defaultMessage: "Enter at least one ready channel ID from the list below.",
+    defaultMessage: "Enter at least one enabled channel ID from the list below.",
     description: "Routing policy form guidance when no destination has been entered.",
   },
   "notifications.routing.readinessUnknownSelection": {
-    defaultMessage: "Every channel ID must match a ready channel shown below.",
+    defaultMessage: "Every channel ID must match an enabled channel shown below.",
     description: "Routing policy form guidance when an entered destination is missing or disabled.",
   },
   "notifications.routing.readinessReady": {
-    defaultMessage: "This rule can reach every destination entered below.",
+    defaultMessage: "All selected channels are enabled. Confirm delivery with a test.",
     description: "Routing policy form guidance when every entered destination is ready.",
   },
   "notifications.routing.createError": {
@@ -28376,7 +28465,7 @@ export const messages = {
     description: "Label for notification channel selection.",
   },
   "notifications.routing.noReadyChannels": {
-    defaultMessage: "No ready channels",
+    defaultMessage: "No enabled channels",
     description: "Empty option in the delivery-test channel selector.",
   },
   "notifications.routing.severity": {

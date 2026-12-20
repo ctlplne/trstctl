@@ -43527,6 +43527,53 @@
       },
       "Notification": {
         "properties": {
+          "approval": {
+            "properties": {
+              "action": {
+                "type": "string"
+              },
+              "expires_at": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "operation": {
+                "type": "string"
+              },
+              "request_id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "resource_id": {
+                "type": "string"
+              },
+              "resource_kind": {
+                "type": "string"
+              },
+              "resource_name": {
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "pending",
+                  "approved",
+                  "denied",
+                  "expired",
+                  "superseded",
+                  "consumed"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "request_id",
+              "status",
+              "expires_at",
+              "resource_id",
+              "resource_kind",
+              "action"
+            ],
+            "type": "object"
+          },
           "attempts": {
             "type": "integer"
           },

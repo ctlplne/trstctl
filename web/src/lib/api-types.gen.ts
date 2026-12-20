@@ -8631,6 +8631,7 @@ export interface NHIStaticThresholds {
 }
 
 export interface Notification {
+  approval?: { action: string; expires_at: string; operation?: string; request_id: string; resource_id: string; resource_kind: string; resource_name?: string; status: "pending" | "approved" | "denied" | "expired" | "superseded" | "consumed" };
   attempts: number;
   certificate_fingerprint?: string;
   certificate_id?: string;

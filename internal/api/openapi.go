@@ -4078,6 +4078,10 @@ func componentSchemas() map[string]*Schema {
 		"due_at": timestamp(), "decided_at": timestamp(), "actor": str(), "responder": str(), "assigned_to_you": {Type: "boolean"}, "next_id": str(), "accepted_at": timestamp(),
 	}, "state", "due_at")
 	notification := object(map[string]*Schema{
+		"approval": object(map[string]*Schema{
+			"request_id": uuid(), "status": {Type: "string", Enum: []string{"pending", "approved", "denied", "expired", "superseded", "consumed"}},
+			"expires_at": timestamp(), "resource_id": str(), "resource_kind": str(), "action": str(), "resource_name": str(), "operation": str(),
+		}, "request_id", "status", "expires_at", "resource_id", "resource_kind", "action"),
 		"response": ref("ExpiryResponse"),
 		"id":       str(), "tenant_id": uuid(), "destination": str(), "kind": str(),
 		"identity_id": uuid(), "operation_id": str(),

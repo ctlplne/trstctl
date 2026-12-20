@@ -1,1 +1,0 @@
-import{g as s,n as r}from"./schemas-BLj2VR4m.js";function t(t){return s(r,t)}export{t};

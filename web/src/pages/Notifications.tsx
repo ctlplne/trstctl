@@ -1,4 +1,7 @@
 import { useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useAuth } from "@/auth/AuthProvider";
+import { SavedRoute } from "./notifications/SavedRoute";
+import { ApprovalNotice, visibleNotice, useApprovalDeadline } from "./notifications/ApprovalNotice";
 import { RefreshCw, Save, Send } from "lucide-react";
 import { Link } from "react-router-dom";
 import type { QueryClient } from "@tanstack/react-query";
@@ -33,8 +36,10 @@ import {
   deliveryFailureKey,
   deliveryProblem,
   inactiveExpiryReminder,
+  stoppedNotice,
   heldExpiry,
   retryingDelivery,
+  verifiedApproval,
   notificationSubject,
   withExpiryOwner,
 } from "@/lib/notificationAttention";
@@ -128,6 +133,8 @@ const channelQueryKey = ["alert-center", "channels"] as const;
 const policyQueryKey = ["alert-center", "routing-policies"] as const;
 
 export function Notifications() {
+  const { user } = useAuth();
+  const audience = [user?.tenant_id, user?.subject, user?.permissions];
   const canWrite = useCan("notifications:write");
   const canReadOwners = useCan("owners:read");
   const canReadOwnershipInventory = useCan("nhi:read");
@@ -171,7 +178,7 @@ export function Notifications() {
   const [previewBusy, setPreviewBusy] = useState(false);
   const [notificationCursor, setNotificationCursor] = useState("");
   const [notificationPrevious, setNotificationPrevious] = useState<string[]>([]);
-  const notificationPageQueryKey = [...notificationQueryKey, { cursor: notificationCursor, order: "desc", includeNextReply: canWrite }] as const;
+  const notificationPageQueryKey = [...notificationQueryKey, audience, { cursor: notificationCursor, order: "desc", includeNextReply: canWrite }] as const;
   const [selectedDetail, setDetail] = useState<Notification | null>(null);
   const [channelDialogOpen, setChannelDialogOpen] = useState(false);
   const channelDialogHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -184,20 +191,31 @@ export function Notifications() {
   );
   const channelQuery = useApiQuery(channelQueryKey, () => api.notificationChannels(), { live: { intervalMs: 60_000 } });
   const policyQuery = useApiQuery(policyQueryKey, () => api.notificationRoutingPolicies(), { live: { intervalMs: 60_000 } });
-  const detailQuery = useApiQuery(["alert-center", "detail", selectedDetail?.id], () => api.notification(selectedDetail!.id), {
+  const detailQuery = useApiQuery(["alert-center", "detail", selectedDetail?.id, audience], () => api.notification(selectedDetail!.id), {
     enabled: selectedDetail !== null,
     live: { intervalMs: 10_000 },
     retry: false,
   });
   const notifications = useMemo(() => {
     const page = notificationQuery.data?.items ?? [];
-    return page.map((row) => withExpiryOwner(row, page));
-  }, [notificationQuery.data]);
+    return page.map((row) => visibleNotice(withExpiryOwner(row, page), user, !!notificationQuery.error));
+  }, [notificationQuery.data, notificationQuery.error, user]);
   const differentNotice = Boolean(
-    detailQuery.data && selectedDetail && (detailQuery.data.id !== selectedDetail.id || detailQuery.data.tenant_id !== selectedDetail.tenant_id),
+    detailQuery.data &&
+    selectedDetail &&
+    (detailQuery.data.id !== selectedDetail.id ||
+      detailQuery.data.tenant_id !== selectedDetail.tenant_id ||
+      ((selectedDetail.kind === "approval.requested" || detailQuery.data.kind === "approval.requested") &&
+        (detailQuery.data.kind !== selectedDetail.kind ||
+          detailQuery.data.destination !== selectedDetail.destination ||
+          detailQuery.data.operation_id !== selectedDetail.operation_id ||
+          detailQuery.data.subject !== selectedDetail.subject ||
+          detailQuery.data.idempotency_key !== selectedDetail.idempotency_key))),
   );
   const verifiedDetail = detailQuery.error || differentNotice ? undefined : detailQuery.data;
-  const detail = selectedDetail ? withExpiryOwner(verifiedDetail ?? selectedDetail, notifications) : null;
+  const detail = selectedDetail ? visibleNotice(withExpiryOwner(verifiedDetail ?? selectedDetail, notifications), user, !verifiedDetail) : null;
+  useApprovalDeadline(notifications, detail);
+  const stoppedDetail = detail && stoppedNotice(detail);
   const findingID = canReadFindings && verifiedDetail ? riskFindingID(verifiedDetail) : undefined;
   const channels = channelQuery.data?.items ?? [];
   const policies = policyQuery.data?.items ?? [];
@@ -242,7 +260,7 @@ export function Notifications() {
     try {
       const updated = await api.markNotificationRead(notification.id);
       updateNotificationCache(queryClient, notificationPageQueryKey, (candidate) => (candidate.id === notification.id ? updated : candidate));
-      void queryClient.invalidateQueries({ queryKey: notificationQueryKey, refetchType: "none" });
+      void queryClient.invalidateQueries({ queryKey: notificationQueryKey, refetchType: notification.kind === "approval.requested" ? "active" : "none" });
       void queryClient.invalidateQueries({ queryKey: ["header-alerts"], refetchType: "none" });
       toast({ kind: "success", title: t("notifications.action.markedRead"), description: notificationSubject(notification, t) });
     } catch (err) {
@@ -258,6 +276,21 @@ export function Notifications() {
     setDetail(notification);
   }
 
+  function closeDetails() {
+    // The dialog refreshes more often than the inbox. A failed read or a
+    // new decision must not restore the old pending action on close.
+    if (detail?.kind === "approval.requested") {
+      const latest = verifiedApproval(detail);
+      updateNotificationCache(queryClient, notificationPageQueryKey, (row) => {
+        if (row.id !== detail.id || row.tenant_id !== detail.tenant_id) return row;
+        const previous = verifiedApproval(row);
+        if (previous?.status !== "pending") return row;
+        return { ...row, approval: latest?.request_id === previous.request_id ? latest : undefined };
+      });
+    }
+    setDetail(null);
+  }
+
   async function requeue(notification: Notification) {
     if (!canWrite || !canRetryDelivery(notification)) return;
     setBusyId(notification.id);
@@ -265,10 +298,18 @@ export function Notifications() {
     try {
       const updated = await api.requeueNotification(notification.id);
       updateNotificationCache(queryClient, notificationPageQueryKey, (candidate) => (candidate.id === notification.id ? updated : candidate));
-      void queryClient.invalidateQueries({ queryKey: notificationQueryKey, refetchType: "none" });
+      void queryClient.invalidateQueries({ queryKey: notificationQueryKey, refetchType: notification.kind === "approval.requested" ? "active" : "none" });
       void queryClient.invalidateQueries({ queryKey: ["header-alerts"], refetchType: "none" });
       toast({ kind: "success", title: t("notifications.action.requeued"), description: notificationSubject(notification, t) });
     } catch (err) {
+      // A decision or a permission can change while the retry is in flight.
+      // Drop the stale action even if the next read also fails.
+      if (notification.kind === "approval.requested") {
+        updateNotificationCache(queryClient, notificationPageQueryKey, (row) =>
+          row.id === notification.id ? { ...row, approval: undefined, subject: undefined, detail: undefined } : row,
+        );
+        void queryClient.invalidateQueries({ queryKey: notificationPageQueryKey });
+      }
       setError({ title: requeueFailed, detail: errorText(err, requeueLoadFailed) });
       toast({ kind: "error", title: requeueFailed, description: errorText(err, requeueLoadFailed) });
     } finally {
@@ -634,6 +675,9 @@ export function Notifications() {
           <AlertCenterPanel view="routing">
             <div className="grid min-w-0 grid-cols-1 gap-4">
               <ViewIntroduction view="routing" />
+              {!policyQuery.loading && !policyQuery.error && !channelQuery.loading && !channelQuery.error ? (
+                <SavedRoute policies={policies} channels={channels} />
+              ) : null}
               <RoutingPolicyAuthoring
                 channels={channels}
                 policies={policies}
@@ -858,7 +902,7 @@ export function Notifications() {
       {detail && (
         <Dialog
           open
-          onClose={() => setDetail(null)}
+          onClose={closeDetails}
           titleId="notification-detail-heading"
           descriptionId="notification-detail-description"
           initialFocusRef={detailHeadingRef}
@@ -947,6 +991,7 @@ export function Notifications() {
                 {t("notifications.context.openIdentity")}
               </Link>
             ) : null}
+            {detail.kind === "approval.requested" ? <ApprovalNotice notification={detail} detailed /> : null}
             <section aria-label={translateNow("source.delivery.52bfe584a5")}>
               <h3 className="text-sm font-semibold">{translateNow("source.delivery.52bfe584a5")}</h3>
               <dl className="mt-2 grid gap-2 text-sm">
@@ -954,8 +999,8 @@ export function Notifications() {
                 <NotificationDetailRow term="Status">
                   <StatusBadge
                     value={detail.status}
-                    label={inactiveExpiryReminder(detail) ? t("notifications.failure.stopped") : detail.status}
-                    tone={inactiveExpiryReminder(detail) ? "neutral" : statusTone(detail.status)}
+                    label={stoppedDetail ? t("notifications.failure.stopped") : detail.status}
+                    tone={stoppedDetail ? "neutral" : statusTone(detail.status)}
                   />
                 </NotificationDetailRow>
                 <NotificationDetailRow term="Attempts">
@@ -966,8 +1011,8 @@ export function Notifications() {
                 <NotificationDetailRow term="Last error">
                   {detail.last_error ? (
                     <div className="grid gap-1">
-                      {inactiveExpiryReminder(detail) ? (
-                        <span>{t("notifications.failure.inactiveReminder")}</span>
+                      {stoppedDetail ? (
+                        <span>{t(stoppedDetail)}</span>
                       ) : (
                         <span className="wrap-break-word font-medium text-risk-critical">{detail.last_error}</span>
                       )}
@@ -1101,7 +1146,7 @@ export function Notifications() {
             </section>
           </div>
           <div className="flex justify-end border-t border-border px-5 py-4">
-            <Button type="button" variant="outline" onClick={() => setDetail(null)}>
+            <Button type="button" variant="outline" onClick={closeDetails}>
               {translateNow("source.close.7d9eb7acb1")}
             </Button>
           </div>
@@ -1148,7 +1193,7 @@ function ChannelCatalog({
                   <p className="truncate text-sm font-medium">{channel.label}</p>
                   <p className="truncate text-xs text-muted-foreground">{channel.category}</p>
                 </div>
-                <StatusBadge value={status} label={label} tone={ready ? "success" : "neutral"} />
+                <StatusBadge value={status} label={label} tone="neutral" />
               </div>
               <p className="mt-2 truncate text-xs text-muted-foreground" title={channel.delivery}>
                 {channel.delivery}
@@ -1196,16 +1241,32 @@ function DeliveryCount({ label, tone = "neutral" }: { label: string; tone?: "neu
 
 function RoutingPreview({ policies, channels }: { policies: NotificationRoutingPolicy[]; channels: NotificationChannel[] }) {
   const { t } = useTranslation();
+  const canWrite = useCan("notifications:write");
+  const scopes = {
+    manual: t("notifications.routing.levelManual"),
+    global: t("notifications.routing.levelGlobal"),
+    asset: t("notifications.routing.levelAsset"),
+    owner: t("notifications.routing.levelOwner"),
+    workspace: t("notifications.routing.levelWorkspace"),
+  };
   return (
     <section aria-label={t("notifications.design.routingPreview")} className="grid gap-2 rounded-control border border-border bg-muted/20 p-4">
       <p className="text-caption font-semibold text-muted-foreground">{t("notifications.design.routingPreview")}</p>
+      <p className="text-sm">{t(canWrite ? "notifications.design.testProof" : "notifications.design.readerProof")}</p>
+      {policies.some((policy) => policy.scope_kind === "manual") ? <p className="text-sm">{t("notifications.design.explicitSelection")}</p> : null}
       <ul className="grid gap-2">
         {policies.slice(0, 3).map((policy) => (
           <li key={policy.id} className="grid gap-1 text-sm sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-center sm:gap-4">
-            <span className="font-medium">
-              {policy.name} → {previewChannels(policy, channels)}
+            <span className="grid min-w-0 wrap-anywhere">
+              <span className="font-medium">
+                {policy.name} → {previewChannels(policy, channels)}
+              </span>
+              <span className="text-caption text-muted-foreground">
+                {scopes[policy.scope_kind]}
+                {policy.scope_ref ? " · " + policy.scope_ref : ""}
+              </span>
             </span>
-            <span className="text-muted-foreground">
+            <span className="min-w-0 wrap-anywhere text-muted-foreground">
               {t("notifications.routing.owner")}: {policy.owner_email || policy.owner_ref || t("notifications.design.ownerMissing")}
             </span>
             <PolicyReadiness policy={policy} channels={channels} />
@@ -1255,7 +1316,7 @@ function PolicyReadiness({ policy, channels }: { policy: NotificationRoutingPoli
   return (
     <>
       <StatusBadge
-        value={state}
+        value={state === "ready" ? "configured" : state}
         label={t(
           state === "ready"
             ? "notifications.design.routeReady"
@@ -1263,7 +1324,7 @@ function PolicyReadiness({ policy, channels }: { policy: NotificationRoutingPoli
               ? "notifications.design.routePartial"
               : "notifications.design.routeNotReady",
         )}
-        tone={state === "ready" ? "success" : "critical"}
+        tone={state === "ready" ? "neutral" : "critical"}
       />
       {assignments.map(([label, ids]) => {
         const unavailable = ids.filter((id) => missing.has(id)).map((id) => channels.find((c) => c.id === id)?.label || id);
@@ -1278,7 +1339,7 @@ function PolicyReadiness({ policy, channels }: { policy: NotificationRoutingPoli
 }
 
 function channelReady(channel: NotificationChannel): boolean {
-  return channel.configured && channel.enabled !== false;
+  return channel.configured === true && channel.enabled === true;
 }
 
 function channelCountLabel(t: (key: MessageKey, values?: Record<string, string | number>) => string, count: number): string {
@@ -1865,7 +1926,11 @@ function NotificationsTable({
             <span className="font-medium">{notificationSubject(notification, t)}</span>
           </div>
           <span className="text-sm text-muted-foreground">{notificationType(notification)}</span>
-          {notification.detail && <span className="max-w-md truncate text-sm text-muted-foreground">{notification.detail}</span>}
+          {notification.kind === "approval.requested" ? (
+            <ApprovalNotice notification={notification} compact />
+          ) : (
+            notification.detail && <span className="max-w-md truncate text-sm text-muted-foreground">{notification.detail}</span>
+          )}
         </div>
       ),
     },
@@ -1888,7 +1953,7 @@ function NotificationsTable({
       id: "status",
       header: "Status",
       cell: (notification) =>
-        inactiveExpiryReminder(notification) ? (
+        stoppedNotice(notification) ? (
           <StatusBadge value="stopped" label={t("notifications.failure.stopped")} tone="neutral" />
         ) : retryingDelivery(notification) ? (
           <StatusBadge value="pending" label={t("notifications.failure.retryAutomation")} tone="warning" />
@@ -1902,7 +1967,8 @@ function NotificationsTable({
       header: "Last error",
       cell: (notification) => {
         if (!notification.last_error) return <span className="text-muted-foreground">-</span>;
-        if (inactiveExpiryReminder(notification)) return t("notifications.failure.inactiveReminder");
+        const stopped = stoppedNotice(notification);
+        if (stopped) return t(stopped);
         const key = deliveryFailureKey(notification.last_error);
         return (
           <span className="max-w-[18rem] truncate text-risk-critical" title={notification.last_error}>
@@ -1969,6 +2035,7 @@ function NotificationFailureHelp({ alert }: { alert: Notification }) {
   const canWrite = useCan("notifications:write");
   const { t } = useTranslation();
   const reason = alert.last_error;
+  if (alert.kind === "approval.requested" && !canRetryDelivery(alert)) return null;
   if (inactiveExpiryReminder(alert)) return <p>{t("notifications.failure.inactiveHelp")}</p>;
   if (reason === "notification_test_destination_changed") return <p>{t("notifications.failure.changedHelp")}</p>;
   if (reason === "notification_expiry_contact_changed") return <p>{t("notifications.failure.expiryContactHelp")}</p>;

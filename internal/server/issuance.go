@@ -498,6 +498,11 @@ func (d *issuanceDispatcher) deliver(ctx context.Context, m orchestrator.Message
 					return orchestrator.DefiniteNoEffect(err)
 				}
 			}
+			if m.Destination == notify.DestinationApproval {
+				if err := notify.CheckApprovalRequest(ctx, d.store, nil, m.TenantID, m.IdempotencyKey, m.Payload); err != nil {
+					return orchestrator.DefiniteNoEffect(err)
+				}
+			}
 			// Only the team route fans out to general observers.
 			if m.Destination != notify.DestinationExpiryOwner {
 				if err := d.observeAlert(ctx, m); err != nil {

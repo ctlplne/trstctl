@@ -809,7 +809,7 @@ func approvalRequestOutboxEntry(tenantID string, request projections.ApprovalReq
 	}
 	return Entry{
 		TenantID: tenantID, Destination: notify.DestinationApproval,
-		IdempotencyKey: "approval-request:" + request.ID,
+		IdempotencyKey: notify.ApprovalRequestPrefix + request.ID,
 		EffectLane:     notify.DestinationApproval + ":request:" + request.ID,
 		Payload:        alert,
 	}, nil

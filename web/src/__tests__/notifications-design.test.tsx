@@ -1755,6 +1755,93 @@ describe("Global Alert Center", () => {
     expect(screen.getByText("The mail certificate expires soon.")).toBeInTheDocument();
   });
 
+  it.each(["manual", "global"])("distinguishes saved %s routes from evidence of delivery", async (scope_kind) => {
+    apiMock.notificationChannels.mockResolvedValue({
+      items: catalog.map((c) => ({ ...c, configured: c.id === "email", enabled: c.id === "email" })),
+    });
+    apiMock.notificationRoutingPolicies.mockResolvedValue({
+      items: [
+        {
+          id: "local-rule",
+          name: "Local mail",
+          scope_kind,
+          default_channels: ["email"],
+          channels_by_severity: {},
+          digest_preview: { next_run_at: "2026-12-19T00:00:00Z" },
+        },
+      ],
+    });
+    renderNotifications();
+    const preview = within(await screen.findByRole("region", { name: "Event-to-recipient preview" }));
+    expect(screen.getByRole("heading", { level: 2, name: "Alert routing rules are configured" })).toBeVisible();
+    expect(screen.getByText("1 enabled channel")).toBeVisible();
+    expect(preview.getByText("Destination configured")).toHaveClass("text-muted-foreground");
+    expect(preview.queryByText("Ready destination")).toBeNull();
+    expect(preview.getByText(scope_kind === "manual" ? "Manual only" : "Global fallback")).toBeVisible();
+    expect(preview.getByText(/confirm receipt with the intended recipient/i)).toBeVisible();
+    expect(preview.queryAllByText(/must be selected explicitly/i)).toHaveLength(scope_kind === "manual" ? 1 : 0);
+    expect(apiMock.testNotificationChannel).not.toHaveBeenCalled();
+  });
+
+  it("keeps failed deliveries separate from the saved route and gives a reader a safe next step", async () => {
+    apiMock.notificationChannels.mockResolvedValue({ items: [{ ...catalog[0], configured: true, enabled: true }] });
+    apiMock.notificationRoutingPolicies.mockResolvedValue({
+      items: [
+        {
+          id: "manual-mail",
+          name: "Support",
+          scope_kind: "manual",
+          default_channels: ["email"],
+          channels_by_severity: {},
+          digest_preview: { next_run_at: "2026-12-19T00:00:00Z" },
+        },
+      ],
+    });
+    apiMock.notifications.mockResolvedValue({
+      items: ["491", "492"].map((id) => ({
+        id,
+        tenant_id: "t1",
+        kind: "approval.requested",
+        destination: "notification.approval",
+        status: "dead",
+        attempts: 10,
+        severity: "warning",
+        subject: "mcp:" + "a".repeat(64),
+        last_error: "notification_receiver_not_configured",
+        created_at: "2026-12-18T00:00:00Z",
+      })),
+    });
+    render(
+      <RbacProvider permissions={["notifications:read"]}>
+        <AppQueryProvider>
+          <MemoryRouter>
+            <ToastProvider>
+              <Notifications />
+            </ToastProvider>
+          </MemoryRouter>
+        </AppQueryProvider>
+      </RbacProvider>,
+    );
+    const preview = within(await screen.findByRole("region", { name: "Event-to-recipient preview" }));
+    expect(screen.getByRole("heading", { level: 2, name: "2 failed deliveries need attention" })).toBeVisible();
+    expect(preview.getByText("Destination configured")).toBeVisible();
+    expect(preview.getByText(/ask a notification manager to test the channel/i)).toBeVisible();
+    expect(preview.queryByText(/Use Channels & test/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry delivery" })).toBeNull();
+    expect(apiMock.testNotificationChannel).not.toHaveBeenCalled();
+  });
+
+  it("requires a positive enabled flag before counting or testing a configured channel", async () => {
+    apiMock.notificationChannels.mockResolvedValue({ items: [{ ...catalog[0], configured: true }] });
+    const user = userEvent.setup();
+    renderNotifications();
+    expect(await screen.findByRole("heading", { level: 2, name: "No alert channel is enabled" })).toBeVisible();
+    expect(screen.getByText("0 enabled channels")).toBeVisible();
+    await user.click(screen.getByRole("tab", { name: "Channels & test" }));
+    expect(screen.getByRole("button", { name: "Queue test" })).toBeDisabled();
+    expect(apiMock.testNotificationChannel).not.toHaveBeenCalled();
+  });
+
   it.each([true, false])("keeps a disabled critical alert path visible when ordinary email still works (extra rule %s)", async (extra) => {
     apiMock.notificationChannels.mockResolvedValue({
       items: catalog.map((c) => ({ ...c, configured: c.id === "email" || c.id === "slack", enabled: c.id === "email" })),
@@ -1777,7 +1864,10 @@ describe("Global Alert Center", () => {
     expect(item.getByText("Some destinations unavailable")).toBeVisible();
     expect(item.getByText("Critical alerts cannot reach Slack.")).toBeVisible();
     expect(item.queryByText("Ready destination")).toBeNull();
-    expect(preview.queryAllByText("Ready destination")).toHaveLength(extra ? 1 : 0);
+    expect(preview.queryAllByText("Ready destination")).toHaveLength(0);
+    expect(item.queryByText("Destination configured")).toBeNull();
+    expect(preview.queryAllByText("Destination configured")).toHaveLength(extra ? 1 : 0);
+    expect(screen.queryByText("Alert routing rules are configured")).toBeNull();
     expect(screen.queryByText("Alerts have a delivery path")).toBeNull();
   });
 
@@ -1827,8 +1917,8 @@ describe("Global Alert Center", () => {
       ],
     });
     renderNotifications();
-    expect(await screen.findByRole("heading", { level: 2, name: "Routing rules do not reach a ready channel" })).toBeInTheDocument();
-    expect(screen.getByText("No ready destination", { exact: true })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 2, name: "Routing rules have no enabled destination" })).toBeInTheDocument();
+    expect(screen.getByText("No enabled destination", { exact: true })).toBeInTheDocument();
   });
 
   it("fails honestly when the tenant-scoped read model cannot load", async () => {
@@ -1838,5 +1928,6 @@ describe("Global Alert Center", () => {
     expect(screen.getByRole("button", { name: "Add channel" })).toBeDisabled();
     expect(screen.getByRole("alert")).toHaveTextContent(/queue unavailable/i);
     expect(screen.queryByText(/0 channels ready/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/0 enabled channels/i)).toBeNull();
   });
 });

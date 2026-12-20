@@ -11943,6 +11943,7 @@ NHIStaticThresholds = TypedDict(
 Notification = TypedDict(
     'Notification',
     {
+        'approval': dict[str, Any],
         'attempts': int,
         'certificate_fingerprint': str,
         'certificate_id': str,
