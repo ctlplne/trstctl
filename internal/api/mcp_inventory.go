@@ -78,6 +78,10 @@ var mcpInventoryViews = map[string]mcpInventoryView{
 		keys: []string{"name", "limit", "cursor"}, defaultLimit: "20", validateSelectors: mcpAgentSelectors, scoped: mcpAgentPage,
 		usage: "List agent IDs and server-evaluated presence. Set query.name for one exact agent without a cursor. Otherwise use query.limit (1–100) and pass next_cursor as query.cursor until absent. Online does not prove deployment.",
 	},
+	"rest_assess_migration": {
+		validateBody: mcpAssessmentBody, scoped: mcpMigrationAssessment,
+		usage: "Pass body.waves with unique ordinal values and identity UUID members. Set body.require_full_trust or body.min_trust_percent. Optional revoke_predecessors checks a CA switch. Totals cover all members. Up to 199 member rows show missing observations. No migration starts.",
+	},
 	"rest_preview_switching_import": {
 		validateBody: mcpSwitchingBody, preview: mcpImportPreview,
 		usage: "Supply body.export and any column_map, or the account order. Read outcome counts only. Compare the digest from POST /api/v1/switching/imports/preview before applying.",

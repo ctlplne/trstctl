@@ -328,6 +328,21 @@ agent heartbeat, audit events or published certificate revocation lists.
 For audit events, you can enter a comma-separated list of event types and
 an inclusive sequence number. Leave both blank for the latest 50 records.
 
+Use `rest_assess_migration` with `graph:read` to check a plan without
+starting it. Pass the assessment in `body`, for example
+`{"require_full_trust":true,"waves":[{"ordinal":1,"members":["<identity UUID>"]}]}`.
+Give each wave a distinct ordinal and include each identity once. You
+can use `min_trust_percent` from 1 through 100 in place of full trust.
+
+The first finding counts all members and the gaps that would block a
+migration. One member may have several gaps. An unobserved trust store
+means evidence is missing. It does not establish that the store is empty.
+With `revoke_predecessors` enabled, the assessment also checks whether
+the old certificate can be revoked. It never revokes a certificate.
+For more than 199 members, the totals still cover the whole plan.
+The result is marked truncated. Assess smaller groups to inspect every
+member. Use `POST /api/v1/migrations/assess` for the full report.
+
 To stage existing certificates, use `rest_preview_switching_import`.
 Read the outcome and new owner counts. Check the same export and column
 mapping or CA account order at `POST /api/v1/switching/imports/preview`.

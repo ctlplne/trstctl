@@ -156,6 +156,31 @@ func migrationApprovalUse(authority ApprovalAuthority) *migration.ApprovalUse {
 	return use
 }
 
+// The native route and its MCP projection must agree on the plan being assessed.
+func (req migrationAssessRequest) validatedPlan() (migration.Plan, error) {
+	plan := migration.Plan{
+		ID: req.PlanID, RequireFullTrust: req.RequireFullTrust,
+		MinTrustPercent: req.MinTrustPercent,
+	}
+	for _, wv := range req.Waves {
+		plan.Waves = append(plan.Waves, migration.Wave{
+			ID: wv.ID, Ordinal: wv.Ordinal, Members: wv.Members, Phase: migration.PhasePlanned,
+		})
+	}
+	if err := migration.ValidatePlan(plan); err != nil {
+		return migration.Plan{}, errStatusFrom(http.StatusBadRequest, err)
+	}
+	for _, wave := range plan.Waves {
+		for _, member := range wave.Members {
+			parsed, err := guuid.Parse(member)
+			if err != nil || parsed.String() != member {
+				return migration.Plan{}, errStatus(http.StatusBadRequest, "assessment members must be canonical identity UUIDs")
+			}
+		}
+	}
+	return plan, nil
+}
+
 // assessMigration enumerates what a migration would touch, mutating nothing.
 func (a *API) assessMigration(w http.ResponseWriter, r *http.Request) {
 	tenantID, ok := a.tenant(r)
@@ -168,27 +193,10 @@ func (a *API) assessMigration(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errStatus(http.StatusBadRequest, "invalid JSON body: "+err.Error()))
 		return
 	}
-	plan := migration.Plan{
-		ID: req.PlanID, RequireFullTrust: req.RequireFullTrust,
-		MinTrustPercent: req.MinTrustPercent,
-	}
-	for _, wv := range req.Waves {
-		plan.Waves = append(plan.Waves, migration.Wave{
-			ID: wv.ID, Ordinal: wv.Ordinal, Members: wv.Members, Phase: migration.PhasePlanned,
-		})
-	}
-	if err := migration.ValidatePlan(plan); err != nil {
-		a.writeError(w, errStatusFrom(http.StatusBadRequest, err))
+	plan, err := req.validatedPlan()
+	if err != nil {
+		a.writeError(w, err)
 		return
-	}
-	for _, wave := range plan.Waves {
-		for _, member := range wave.Members {
-			parsed, err := guuid.Parse(member)
-			if err != nil || parsed.String() != member {
-				a.writeError(w, errStatus(http.StatusBadRequest, "assessment members must be canonical identity UUIDs"))
-				return
-			}
-		}
 	}
 	release, admitted := a.acquireMigrationAssessment(tenantID)
 	if !admitted {
