@@ -20,10 +20,26 @@ function validID(value: string, limit: number) {
   );
 }
 
+function auditSequence(value: string) {
+  return /^[1-9]\d{0,19}$/.test(value) && (value.length < 20 || value <= "18446744073709551615");
+}
+function auditTypes(value: string) {
+  return validID(value, 512) && value.split(",").every((v) => /^[a-zA-Z][a-zA-Z0-9._-]*$/.test(v.trim()));
+}
+
 export function evidenceArgs(tool: string, f: Inputs, cursor = ""): MCPToolCall | null {
   const id = f.value.toLowerCase();
   switch (tool) {
+    case "rest_list_verification_address_suggestions":
+      return ownerUUID(id) ? { path_params: { id } } : null;
+    case "rest_list_agents":
+      if (f.value && (!validID(f.value, 512) || cursor)) return null;
+      return { query: { limit: "20", ...(f.value ? { name: f.value } : {}), ...(cursor ? { cursor } : {}) } };
+    case "rest_search_audit":
+      if (cursor || (f.review && !auditSequence(f.review)) || (f.value && !auditTypes(f.value))) return null;
+      return { query: { limit: "50", window: "latest", ...(f.review ? { as_of: f.review } : {}), ...(f.value ? { type: f.value } : {}) } };
     case "rest_get_certificate_health":
+    case "rest_list_crl_distributions":
     case "rest_list_ownership_attribution":
       return {};
     case "rest_get_secret_project":
@@ -71,6 +87,23 @@ export function EvidenceSelectors({
     </Field>
   );
   switch (tool) {
+    case "rest_list_verification_address_suggestions":
+      return input(
+        "value",
+        "assistant.evidence.target_id",
+        true,
+        undefined,
+        f.value && !ownerUUID(f.value.toLowerCase()) ? "assistant.evidence.idError" : undefined,
+      );
+    case "rest_list_agents":
+      return input("value", "assistant.evidence.agentName", false, undefined, f.value && !validID(f.value, 512) ? "assistant.evidence.agentError" : undefined);
+    case "rest_search_audit":
+      return (
+        <>
+          {input("value", "assistant.evidence.types", false, undefined, f.value && !auditTypes(f.value) ? "assistant.evidence.typeError" : undefined)}
+          {input("review", "assistant.evidence.through", false, undefined, f.review && !auditSequence(f.review) ? "assistant.evidence.numberError" : undefined)}
+        </>
+      );
     case "rest_get_application_estate":
       return (
         <>
@@ -125,6 +158,9 @@ export function EvidenceSelectors({
 // The same field name can appear in unrelated tools. Select the tool and
 // finding kind together, then read only their documented attributes.
 const records = [
+  { tool: "rest_list_verification_address_suggestions", kind: "target_verification", fields: ["target_id", "configured", "suggestion_count"] },
+  { tool: "rest_list_agents", kind: "agent_presence", fields: ["agent_id", "state", "observed_at"] },
+  { tool: "rest_search_audit", kind: "audit_event", fields: ["sequence", "event_type", "observed_at"] },
   {
     tool: "rest_get_certificate_health",
     kind: "certificate_health",
@@ -146,6 +182,11 @@ const records = [
       "expiring_2y",
       "expiring_3y",
     ],
+  },
+  {
+    tool: "rest_list_crl_distributions",
+    kind: "crl_distribution",
+    fields: ["ca_id", "full_number", "this_update", "next_update", "revoked_count", "shard_count"],
   },
   {
     tool: "rest_get_identity_revocation_report",
@@ -197,6 +238,20 @@ const records = [
 ] as const;
 
 const labels = {
+  target_id: "assistant.evidence.target_id",
+  configured: "assistant.evidence.configured",
+  suggestion_count: "assistant.evidence.suggestion_count",
+  agent_id: "assistant.evidence.agent_id",
+  state: "assistant.evidence.connection",
+  sequence: "assistant.evidence.sequence",
+  event_type: "assistant.evidence.event_type",
+  observed_at: "assistant.evidence.observed_at",
+  ca_id: "assistant.evidence.ca_id",
+  full_number: "assistant.evidence.full_number",
+  this_update: "assistant.evidence.this_update",
+  next_update: "assistant.evidence.next_update",
+  revoked_count: "assistant.evidence.revoked_count",
+  shard_count: "assistant.evidence.shard_count",
   as_of: "assistant.evidence.as_of",
   health: "assistant.evidence.health",
   total: "assistant.evidence.total",
@@ -270,6 +325,7 @@ const labels = {
 const revocation = ["confirmed", "pending", "failed", "not_observed"] as const;
 const coverage = ["unreviewed", "unknown", "verified", "rolled_back", "open"] as const;
 const states = {
+  state: ["online", "stale", "unreported", "offboarded", "clock_skew"],
   status: statuses,
   ca_status: revocation,
   deployed_material: revocation,
@@ -292,18 +348,27 @@ export function EvidenceFields({ tool, finding, canReadIdentity }: { tool: strin
       const known = states[field as keyof typeof states].find((item) => item === value);
       return known ? t(`assistant.evidence.state_${known}`) : unknown;
     }
+    if (field === "configured") return value === "true" ? t("assistant.evidence.yes") : value === "false" ? t("assistant.evidence.no") : unknown;
+    if (field === "sequence") return auditSequence(value) ? value : unknown;
+    if (field === "event_type") return /^[a-zA-Z][a-zA-Z0-9._-]{0,127}$/.test(value) ? value : unknown;
     if (field === "review_id" || field === "active_review_id") return validID(value, 128) ? value : unknown;
     if (field.endsWith("_id")) return uuid.test(value) ? value : unknown;
-    if (field.endsWith("_at") || field.endsWith("as_of")) {
+    if (field === "full_number" || field === "shard_count") return /^[1-9]\d{0,18}$/.test(value) ? value : unknown;
+    if (field.endsWith("_at") || field.endsWith("as_of") || field === "this_update" || field === "next_update") {
       return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(value) && Number.isFinite(Date.parse(value)) ? value : unknown;
     }
     if (field === "action" || field === "resource_kind") return /^[a-z][a-z0-9_]{0,95}$/.test(value) ? value.replaceAll("_", " ") : unknown;
     return /^(?:0|[1-9]\d{0,18})$/.test(value) ? value : unknown;
   };
   return row.fields.map((field) => {
-    const value = finding.attributes?.[field];
-    // An unknown service total must never be mistaken for zero.
-    if (value === undefined && field !== "expected_services") return null;
+    const value = field === "observed_at" ? finding.observed_at : finding.attributes?.[field];
+    // Missing observations are not a measured zero or a healthy system.
+    if (
+      value === undefined &&
+      field !== "expected_services" &&
+      !["crl_distribution", "agent_presence", "audit_event", "target_verification"].includes(row.kind)
+    )
+      return null;
     return (
       <div key={field} className="min-w-0">
         <dt className="text-caption text-muted-foreground">{t(labels[field])}</dt>

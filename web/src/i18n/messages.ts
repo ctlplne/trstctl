@@ -26,6 +26,61 @@ export const messages = {
     defaultMessage: "Keep the ID on one line without surrounding spaces. Application IDs support 512 bytes and review IDs support 128 bytes.",
     description: "Read-only record evidence in Product help.",
   },
+  "assistant.evidence.crlHelp": {
+    defaultMessage:
+      "Read full CRL counts and issuer times for up to 100 CAs. A local revocation can be newer. Verify the exact serial and client rejection separately.",
+    description: "Scope of the certificate revocation list read in Product help.",
+  },
+  "assistant.evidence.ca_id": { defaultMessage: "CA ID", description: "Certificate authority identifier for the published full list." },
+  "assistant.evidence.full_number": { defaultMessage: "Full CRL number", description: "CRL number for the latest recorded full list." },
+  "assistant.evidence.this_update": { defaultMessage: "Signed list time (UTC)", description: "Issuer thisUpdate timestamp in UTC." },
+  "assistant.evidence.next_update": { defaultMessage: "Next update due (UTC)", description: "Issuer nextUpdate deadline in UTC." },
+  "assistant.evidence.revoked_count": { defaultMessage: "Revoked serials on this full list", description: "Count of revoked serials on this full CRL." },
+  "assistant.evidence.shard_count": { defaultMessage: "Planned partitions", description: "A plan of one can mean the full CRL alone." },
+  "assistant.evidence.agent_id": { defaultMessage: "Agent ID", description: "Product help for agent connection." },
+  "assistant.evidence.connection": { defaultMessage: "Connection at last check", description: "Product help for agent connection." },
+  "assistant.evidence.observed_at": { defaultMessage: "Observation time (UTC)", description: "Product help for recorded evidence." },
+  "assistant.evidence.sequence": { defaultMessage: "Audit sequence", description: "Product help for recorded evidence." },
+  "assistant.evidence.event_type": { defaultMessage: "Event type", description: "Product help for recorded evidence." },
+  "assistant.evidence.state_online": { defaultMessage: "Online", description: "Product help for agent connection." },
+  "assistant.evidence.state_stale": { defaultMessage: "Offline · stale heartbeat", description: "Product help for agent connection." },
+  "assistant.evidence.state_unreported": { defaultMessage: "No heartbeat reported", description: "Product help for agent connection." },
+  "assistant.evidence.state_offboarded": { defaultMessage: "Offboarded", description: "Product help for agent connection." },
+  "assistant.evidence.state_clock_skew": { defaultMessage: "Check agent clock", description: "Product help for agent connection." },
+  "assistant.evidence.agentHelp": {
+    defaultMessage: "Check the last heartbeat assessment. Leave the name blank to page through the fleet. An online agent can still fail a deployment.",
+    description: "Product help for agent connection.",
+  },
+  "assistant.evidence.agentName": { defaultMessage: "Exact agent name (optional)", description: "Product help for agent connection." },
+  "assistant.evidence.agentError": {
+    defaultMessage: "Use a single line with no surrounding spaces and at most 512 bytes.",
+    description: "Product help for agent connection.",
+  },
+  "assistant.evidence.auditHelp": {
+    defaultMessage:
+      "Read up to 50 events ending at the chosen sequence. Leave it blank for the latest records. To read an earlier page, subtract one from the first sequence. Verify signed exports separately.",
+    description: "Product help for recorded evidence.",
+  },
+  "assistant.evidence.types": { defaultMessage: "Event types (optional)", description: "Product help for recorded evidence." },
+  "assistant.evidence.through": { defaultMessage: "Through sequence (optional)", description: "Product help for recorded evidence." },
+  "assistant.evidence.typeError": {
+    defaultMessage: "Use a comma-separated list of event types such as approval.requested,certificate.revoked.",
+    description: "Product help for recorded evidence.",
+  },
+  "assistant.evidence.numberError": {
+    defaultMessage: "Enter a positive audit sequence number without leading zeros.",
+    description: "Product help for recorded evidence.",
+  },
+  "assistant.evidence.target_id": { defaultMessage: "Deployment target ID", description: "Read deployment verification settings in Product help." },
+  "assistant.evidence.configured": { defaultMessage: "Verification address configured", description: "Read deployment verification settings in Product help." },
+  "assistant.evidence.suggestion_count": { defaultMessage: "Returned suggestions", description: "Read deployment verification settings in Product help." },
+  "assistant.evidence.yes": { defaultMessage: "Yes", description: "Read deployment verification settings in Product help." },
+  "assistant.evidence.no": { defaultMessage: "No", description: "Read deployment verification settings in Product help." },
+  "assistant.evidence.verificationHelp": {
+    defaultMessage:
+      "Check the saved verification setting and how many suggestions were returned. Confirm addresses in the console. A setting alone cannot prove what a server is serving.",
+    description: "Read deployment verification settings in Product help.",
+  },
   "assistant.evidence.healthHelp": {
     defaultMessage:
       "Check certificate health for this tenant. Active records include expired certificates. Expiry windows overlap. Count short-lived credentials separately.",
@@ -13331,7 +13386,7 @@ export const messages = {
   },
   "agents.install.hostProfile": {
     defaultMessage:
-      "Save the host’s approved directories and commands in ./trstctl-host.json. Protect this file against changes by other users. The agent can now claim work and run these commands.",
+      "Save the host’s approved directories and commands in ./trstctl-host.json. Protect this file against changes by other users. The server must permit the job before this host can claim it.",
     description: "Linux agent setup in the wizard and agent enrollment dialog.",
   },
   "agents.install.nginx": { defaultMessage: "Review an example for NGINX", description: "Linux agent setup in the wizard and agent enrollment dialog." },
@@ -13344,7 +13399,7 @@ export const messages = {
   "agents.install.download": { defaultMessage: "Download trstctl-host.json", description: "Linux agent setup in the wizard and agent enrollment dialog." },
   "agents.install.jobs": {
     defaultMessage:
-      "Assign the target to this agent. In Operations, check which jobs the server allows. Host-generated keys need endpoint.renew and centrally prepared certificates need connector.deploy. Test and restore use connector.test and connector.rollback.",
+      "Assign the target to this agent. Check Agent job ledger in Jobs and queues. Host-generated keys need endpoint.renew and centrally prepared certificates need connector.deploy. Test and restore use connector.test and connector.rollback.",
     description: "Linux agent setup in the wizard and agent enrollment dialog.",
   },
   "agents.install.heartbeat": {
@@ -13874,12 +13929,11 @@ export const messages = {
     description: "A1: column header for the job kind (the outbox destination).",
   },
   "operations.jobs.noneEnabled": {
-    defaultMessage:
-      "No job kind is enabled, so nothing is handed to agents. A kind becomes claimable when an executor for it ships and you enable it in agent_channel.claimable_job_kinds.",
+    defaultMessage: "No job kind is enabled, so nothing is handed to agents. Ask the administrator to review agent_channel.claimable_job_kinds.",
     description: "A1: states plainly that a served ledger with nothing enabled hands out nothing, so an empty panel is not read as a healthy drained queue.",
   },
   "operations.jobs.notServed": {
-    defaultMessage: "The agent channel is not mounted, so there is no job ledger to show. Enable agent_channel to let agents claim work.",
+    defaultMessage: "The agent channel is not mounted, so there is no job ledger to show. Check agent_channel.enabled with the control-plane administrator.",
     description: "A1: distinguishes an unmounted channel from an empty queue, so zeros are never ambiguous.",
   },
   "operations.jobs.oldest": {
@@ -27822,6 +27876,56 @@ export const messages = {
     defaultMessage: "Role change recorded for {name}. {detail}",
     description: "Confirmation after recording a role change, with the server's account of when it applies.",
   },
+  "agents.renewal.port": {
+    defaultMessage: "The renewal port lets the agent renew its own certificate. These commands leave the server’s job permissions unchanged.",
+    description: "Purpose of the standalone agent certificate renewal listener.",
+  },
+  "agents.renewal.guide": {
+    defaultMessage: "Host-generated keys need endpoint.renew",
+    description: "Expandable server permission guide for local certificate deployment.",
+  },
+  "agents.renewal.scope": {
+    defaultMessage:
+      "When the host creates the key, first issuance and later renewals both use endpoint.renew. A heartbeat proves only that the agent connected.",
+    description: "Separate connection evidence from authority to issue and renew.",
+  },
+  "agents.renewal.ledger": {
+    defaultMessage:
+      "Open Jobs and queues, expand Worker pools and queue limits, then check Agent job ledger. If you cannot view it, ask the control-plane administrator to check.",
+    description: "Location of authorized job permission evidence.",
+  },
+  "agents.renewal.permission": {
+    defaultMessage:
+      "Check agent_channel.enabled and agent_channel.claimable_job_kinds with the administrator. If the channel is off, set it up first. Only when authorized, add endpoint.renew once. Keep every approved entry.",
+    description: "Narrow change for a reviewed host execution permission.",
+  },
+  "agents.renewal.environment": {
+    defaultMessage:
+      "TRSTCTL_AGENT_CHANNEL_CLAIMABLE_JOB_KINDS replaces the entire list. Edit the existing source. In stock Compose this is the trstctl service environment. Leave addresses and TLS settings unchanged.",
+    description: "A CSV environment value overrides the configured array.",
+  },
+  "agents.renewal.example": {
+    defaultMessage:
+      "Example only. If the current list is discovery.run,endpoint.verify,connector.test, the combined list is discovery.run,endpoint.verify,connector.test,endpoint.renew.",
+    description: "Illustrative complete list for the three default Compose job kinds.",
+  },
+  "agents.renewal.verify": {
+    defaultMessage:
+      "Review the complete list with trstctl --check-config in the same environment. Restart the server with those settings or recreate the Compose service. Check the ledger and preview again. Verify the live certificate after delivery.",
+    description: "Check the authorized configuration, the running server and the listener separately.",
+  },
+  "agents.renewal.allowed": {
+    defaultMessage: "The server allows endpoint.renew. Check the assigned host separately for a recent heartbeat and the approved execution profile.",
+    description: "The running control plane permits host renewal jobs.",
+  },
+  "agents.renewal.disabled": {
+    defaultMessage: "The server does not allow endpoint.renew. Issuance and renewal with host-generated keys are blocked.",
+    description: "The channel is running and its explicit permission list excludes host renewals.",
+  },
+  "agents.renewal.unknown": {
+    defaultMessage: "Cannot confirm whether the server allows endpoint.renew. Check the current job settings with the control-plane administrator.",
+    description: "A failed read or incomplete or conflicting job evidence leaves readiness unknown.",
+  },
   "agents.local.setup": {
     defaultMessage: "Set up a local agent channel",
     description: "Local agent enrollment guidance for an installed standalone evaluation.",
@@ -27886,7 +27990,10 @@ export const messages = {
   "agents.enrollment.connection": { defaultMessage: "Agent address", description: "Enrollment-preview public connection label." },
   "agents.enrollment.tlsName": { defaultMessage: "TLS name to verify", description: "Enrollment-preview TLS server-name label." },
   "agents.enrollment.permissions": { defaultMessage: "Permission needed to mint", description: "Enrollment-preview authority label." },
-  "agents.enrollment.renewalStatus": { defaultMessage: "Renewal safety", description: "Enrollment-preview current-certificate renewal status label." },
+  "agents.enrollment.renewalStatus": {
+    defaultMessage: "Agent certificate renewal",
+    description: "Enrollment-preview current-certificate renewal status label.",
+  },
   "agents.enrollment.renewalReady": {
     defaultMessage: "Ready — renewal requires the current verified client certificate",
     description: "Positive F54 renewal readiness statement.",
@@ -27895,7 +28002,7 @@ export const messages = {
     defaultMessage: "Renewal is unavailable — do not enroll this machine yet",
     description: "Fail-closed F54 renewal readiness statement.",
   },
-  "agents.enrollment.renewalPath": { defaultMessage: "Renewal path", description: "Dedicated embedded-agent HTTP renewal path label." },
+  "agents.enrollment.renewalPath": { defaultMessage: "Agent renewal path", description: "Dedicated embedded-agent HTTP renewal path label." },
   "agents.enrollment.renewalAuthentication": {
     defaultMessage: "Renewal authentication",
     description: "Authentication boundary label for the embedded-agent renewal path.",

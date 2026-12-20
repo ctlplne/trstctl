@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
+import { RbacProvider } from "@/components/rbac";
 import { AgentJobLedgerPanel } from "@/pages/operations/AgentJobLedgerPanel";
 import type { AgentJobPosture } from "@/lib/api";
 
@@ -52,6 +53,58 @@ function renderPanel() {
 describe("agent job receipt health", () => {
   beforeEach(() => {
     apiMock.agentJobPosture.mockReset();
+  });
+
+  it("reads renewal permission from the server list when tenant queue counts are withheld", () => {
+    const view = render(<AgentJobLedgerPanel posture={posture()} />);
+    expect(screen.getByText(/The server does not allow endpoint\.renew/)).toBeVisible();
+    view.rerender(<AgentJobLedgerPanel posture={posture({ claimable_kinds: ["endpoint.renew"] })} />);
+    expect(screen.getByText(/The server allows endpoint\.renew/)).toHaveTextContent("Check the assigned host separately");
+    expect(screen.queryByText(/The server does not allow endpoint\.renew/)).toBeNull();
+    expect(apiMock.agentJobPosture).not.toHaveBeenCalled();
+  });
+
+  it("keeps an empty permission list, an unmounted channel and inconclusive evidence separate", () => {
+    const view = render(<AgentJobLedgerPanel posture={posture({ claimable_kinds: [] })} />);
+    expect(screen.getByText(/No job kind is enabled/)).toBeVisible();
+    expect(screen.getByText(/The server does not allow endpoint\.renew/)).toBeVisible();
+    view.rerender(<AgentJobLedgerPanel posture={posture({ served: false, claimable_kinds: ["endpoint.renew"] })} />);
+    expect(screen.getByText(/The agent channel is not mounted/)).toBeVisible();
+    expect(screen.queryByText(/The server allows endpoint\.renew/)).toBeNull();
+    view.rerender(<AgentJobLedgerPanel posture={posture({ claimable_kinds: undefined })} />);
+    expect(screen.getByText(/Cannot confirm whether the server allows endpoint\.renew/)).toBeVisible();
+    expect(screen.queryByText(/No job kind is enabled/)).toBeNull();
+    const mismatch = posture({ claimable_kinds: ["endpoint.renew"], queues: [{ kind: "endpoint.renew", enabled: false, pending: 2, claimed: 0 }] });
+    view.rerender(<AgentJobLedgerPanel posture={mismatch} />);
+    expect(screen.getByText(/Cannot confirm whether the server allows endpoint\.renew/)).toBeVisible();
+    expect(screen.queryByText(/The server allows endpoint\.renew/)).toBeNull();
+  });
+
+  it("withdraws old permissions and counts after a failed refresh and withholds the panel without access", () => {
+    const enabled = posture({ claimable_kinds: ["endpoint.renew"], receipts: { verified: 43, rejected: 0 } });
+    const view = render(<AgentJobLedgerPanel posture={enabled} />);
+    expect(screen.getByText(/The server allows endpoint\.renew/)).toBeVisible();
+    expect(valueFor("Receipts verified")).toHaveTextContent("43");
+    view.rerender(<AgentJobLedgerPanel posture={enabled} unavailable />);
+    expect(screen.getByText(/Cannot confirm whether the server allows endpoint\.renew/)).toBeVisible();
+    expect(screen.queryByText(/The agent channel is not mounted/)).toBeNull();
+    expect(screen.queryByText("Receipts verified")).toBeNull();
+    expect(screen.queryByText(/The server allows endpoint\.renew/)).toBeNull();
+    view.rerender(
+      <RbacProvider permissions={["lifecycle:read"]}>
+        <AgentJobLedgerPanel />
+      </RbacProvider>,
+    );
+    expect(screen.queryByText("Agent job ledger")).toBeNull();
+    expect(apiMock.agentJobPosture).not.toHaveBeenCalled();
+  });
+
+  it("treats a failed ledger read as unknown without claiming that the channel is off", async () => {
+    apiMock.agentJobPosture.mockRejectedValue(new Error("unavailable"));
+    renderPanel();
+    expect(await screen.findByText(/Cannot confirm whether the server allows endpoint\.renew/)).toBeVisible();
+    expect(screen.queryByText(/The agent channel is not mounted/)).toBeNull();
+    expect(screen.queryByText(/The server does not allow endpoint\.renew/)).toBeNull();
   });
 
   it("names the cause of the most recent refusal, not just that one happened", async () => {

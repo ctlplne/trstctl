@@ -13,6 +13,30 @@ function openGuide() {
 }
 
 describe("Local installer enrollment recovery", () => {
+  it("separates agent certificate renewal from authorized host jobs without granting a new permission", () => {
+    openGuide();
+    const command = (name: string) => (screen.getByLabelText(name) as HTMLTextAreaElement).value;
+    const before = command("Check the local agent settings");
+    expect(screen.getByText(/The renewal port lets the agent renew its own certificate/)).toBeVisible();
+    const guide = screen.getByText("Host-generated keys need endpoint.renew");
+    expect(guide).toBeVisible();
+    fireEvent.click(guide);
+    expect(screen.getByText(/first issuance and later renewals/)).toBeVisible();
+    expect(screen.getByText(/Worker pools and queue limits/)).toHaveTextContent("Agent job ledger");
+    expect(screen.getByText(/agent_channel.claimable_job_kinds/)).toHaveTextContent("Keep every approved entry");
+    expect(screen.getByText(/TRSTCTL_AGENT_CHANNEL_CLAIMABLE_JOB_KINDS/)).toHaveTextContent("replaces the entire list");
+    expect(screen.getByText(/discovery.run,endpoint.verify,connector.test,endpoint.renew/)).toBeVisible();
+    expect(screen.getByText(/Review the complete list with trstctl --check-config/)).toHaveTextContent("preview again");
+    expect(command("Check the local agent settings")).toBe(before);
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
+    expect(screen.queryByLabelText("Start with the local agent channel")).toBeNull();
+    fireEvent.click(screen.getByRole("checkbox"));
+    for (const text of [before, command("Start with the local agent channel")]) {
+      expect(text).toContain("TRSTCTL_AGENT_CHANNEL_HTTP_RENEWAL_ADDR=127.0.0.1:19444");
+      expect(text).not.toMatch(/CLAIMABLE_JOB_KINDS|endpoint\.renew|--relay-claim|--host-exec-profile/);
+    }
+  });
+
   it.each(["0", "1023", "019443", "19444", "65536", "99999", " 19443", "2000.1", "2000+1", "port", "19443;"])(
     "rejects an invalid or duplicate port %s without a runnable command",
     (value) => {

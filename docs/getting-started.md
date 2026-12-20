@@ -866,6 +866,41 @@ address, TLS name and renewal status. The command grants no job types.
 To undo the change, stop the evaluation and use the original launcher.
 This disconnects agents using those ports.
 
+**Check host certificate jobs separately.** The renewal port is for the
+agent's own TLS certificate. A host that generates a workload key needs
+`endpoint.renew` for the first issuance and every renewal. The local setup
+commands leave job permissions unchanged. Inventory alone needs no such grant.
+
+If an endpoint preview names `endpoint.renew` after you attest the owner,
+check **Jobs and queues → Worker pools and queue limits → Agent job ledger**.
+The server must have an active channel and allow that exact job. Ask the
+control-plane administrator to check if you cannot see the ledger. An empty
+queue cannot tell you which jobs are permitted.
+
+1. Check the current configuration and running job list. If the channel
+   is off, finish the channel setup first. Keep the existing channel addresses,
+   TLS settings and other approved jobs.
+2. Only when authorized to run host certificate jobs, add `endpoint.renew`
+   once to the existing `agent_channel.claimable_job_kinds` list. The
+   environment variable `TRSTCTL_AGENT_CHANNEL_CLAIMABLE_JOB_KINDS` replaces
+   the whole list. Update the source that already controls it. For standalone
+   setup with environment variables, use the same reviewed environment for
+   the check and each restart.
+3. For the stock Compose file, the `trstctl` service defines the variable
+   directly. If its current approved jobs are exactly
+   `discovery.run,endpoint.verify,connector.test`, the combined value is
+   `discovery.run,endpoint.verify,connector.test,endpoint.renew`. Review that
+   entry in the service configuration or its override. A shell variable alone
+   leaves the stock service value unchanged.
+4. Run `trstctl --check-config` in the intended server environment. With
+   `--demo`, also compare the running ledger because startup can add defaults.
+   Restart the control plane with the reviewed settings or recreate the
+   Compose service with the same persistent storage. Recheck the job list and
+   preview the original target again. Verify the assigned host's grant,
+   heartbeat and execution profile separately. After delivery, compare the
+   live certificate fingerprint. To undo the job change, remove only your
+   addition and repeat the configuration and runtime checks.
+
 **Standalone setup on the same computer.** The standalone service starts
 with its agent channel off. If **Review exact enrollment plan** asks for
 an agent address, a TLS name or a renewal listener, stop the evaluation
@@ -954,7 +989,8 @@ the command. This adds `--relay-claim --host-exec-profile ./trstctl-host.json`.
 Download the NGINX example, verify the dedicated directory and executable on
 the host, and protect the profile from edits by other users. For other services
 use the [connector instructions](features/deployment-connectors.md). Assign
-the target to this agent. Check **Operations** for the allowed jobs. In the
+the target to this agent. Check **Jobs and queues → Worker pools and queue
+limits → Agent job ledger** for the allowed jobs. In the
 control plane's `agent_channel.claimable_job_kinds`, include `connector.test`
 for tests, `endpoint.renew` for keys created on the host, `connector.deploy`
 for centrally prepared certificates and `connector.rollback` for restores.

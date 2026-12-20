@@ -57,7 +57,11 @@ type Mode =
   | "run"
   | "subject";
 const tools = new Map<string, { mode: Mode; help: MessageKey }>([
+  ["rest_list_verification_address_suggestions", { mode: "evidence", help: "assistant.evidence.verificationHelp" }],
+  ["rest_list_agents", { mode: "evidence", help: "assistant.evidence.agentHelp" }],
+  ["rest_search_audit", { mode: "evidence", help: "assistant.evidence.auditHelp" }],
   ["rest_get_certificate_health", { mode: "evidence", help: "assistant.evidence.healthHelp" }],
+  ["rest_list_crl_distributions", { mode: "evidence", help: "assistant.evidence.crlHelp" }],
   ["rest_get_identity_revocation_report", { mode: "evidence", help: "assistant.evidence.revokeHelp" }],
   ["rest_get_secret_project", { mode: "evidence", help: "assistant.evidence.projectHelp" }],
   ["rest_get_application_estate", { mode: "evidence", help: "assistant.evidence.estateHelp" }],
@@ -569,6 +573,7 @@ function ToolRead({ tool, runnable, recheck }: { tool: string; runnable: boolean
   const [loading, setLoading] = useState(false);
   const busy = useRef(false);
   const paged =
+    (tool === "rest_list_agents" && !evidence.value) ||
     tool === "rest_list_approval_requests" ||
     rowList ||
     mode === "rotations" ||

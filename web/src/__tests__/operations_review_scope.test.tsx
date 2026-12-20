@@ -97,6 +97,31 @@ beforeEach(() => {
 });
 
 describe("Each operations read follows its own grants", () => {
+  it("withdraws the previous job permission while reading another tenant's ledger", async () => {
+    const actor = userEvent.setup();
+    const open = async () => actor.click(await screen.findByText("Worker pools and queue limits"));
+    let finish!: (data: unknown) => void;
+    client.agentJobPosture.mockResolvedValueOnce({ served: true, queues: [], claimable_kinds: ["endpoint.renew"] }).mockReturnValueOnce(
+      new Promise<unknown>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const view = render(ui());
+    await open();
+    expect(await screen.findByText(/The server allows endpoint\.renew/)).toBeVisible();
+    user.tenant_id = "two";
+    view.rerender(ui());
+    try {
+      await open();
+      await waitFor(() => expect(client.agentJobPosture).toHaveBeenCalledTimes(2));
+      expect(screen.getByText("Agent job ledger")).toBeVisible();
+      expect(screen.queryByText(/The server allows endpoint\.renew/)).toBeNull();
+    } finally {
+      finish({ served: true, queues: [], claimable_kinds: [] });
+    }
+    expect(await screen.findByText(/The server does not allow endpoint\.renew/)).toBeVisible();
+  });
+
   it.each([[], ["profiles:read"], ["approvals:review"]])("hides private reviews even after manual refresh (additional permissions %j)", async (...extra) => {
     const actor = userEvent.setup();
     user.permissions = [...reader, ...extra];

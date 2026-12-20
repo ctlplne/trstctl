@@ -121,7 +121,7 @@ function ScopedOperations({ scope }: { scope: string }) {
   });
   const approvals = useApiQuery([...approvalRequestsQueryKey, scope], api.approvalRequests, { enabled: canReview, live: { intervalMs: 10_000 } });
   const dashboard = useOperationsDashboard(canSeeMetrics);
-  const jobPosture = useApiQuery(["agent-job-posture"], () => api.agentJobPosture(), { enabled: canSeeMetrics, live: { intervalMs: 10_000 } });
+  const jobPosture = useApiQuery(["agent-job-posture", scope], () => api.agentJobPosture(), { enabled: canSeeMetrics, live: { intervalMs: 10_000 } });
   const bulkheads = useApiQuery(["bulkhead-stats"], () => api.bulkheadStats(), { enabled: canSeeMetrics, live: { intervalMs: 10_000 } });
   const renewalSLO = useApiQuery(["renewal-slo"], () => api.renewalSLO(), { enabled: canSeeMetrics, live: { intervalMs: 30_000 } });
   const [error, setError] = useState<Notice | null>(null);

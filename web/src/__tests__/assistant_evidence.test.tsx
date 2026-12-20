@@ -18,6 +18,7 @@ const estate = "rest_get_application_estate";
 const actions = "rest_list_owner_remediation_actions";
 const approvals = "rest_list_approval_requests";
 const health = "rest_get_certificate_health";
+const crls = "rest_list_crl_distributions";
 const project = "rest_get_secret_project";
 const revoked = "rest_get_identity_revocation_report";
 const attributed = "rest_list_ownership_attribution";
@@ -50,6 +51,90 @@ describe("Evidence reads in Product help", () => {
     session.permissions = ["identities:read"];
     session.subject = "reader";
     session.tenant_id = "tenant";
+  });
+  it("presents the server heartbeat verdict and clears the page when an exact name is entered", async () => {
+    const tool = "rest_list_agents";
+    const { user, invoke } = start(tool);
+    const observed_at = "2026-10-11T12:13:14.123456Z";
+    callMCPTool.mockResolvedValue({
+      tool,
+      text: "This page lists one agent.",
+      next_cursor: "page-two",
+      findings: [{ ...finding("agent_presence", { agent_id: identity, state: "stale", observed_at: "do not show" }), observed_at }],
+    });
+    await user.click(invoke);
+    expect(await datum("Offline · stale heartbeat")).toBeVisible();
+    expect(await datum(observed_at)).toBeVisible();
+    expect(await datum(identity)).toBeVisible();
+    expect(screen.queryByText(/do not show/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    expect(callMCPTool).toHaveBeenLastCalledWith(tool, { query: { limit: "20", cursor: "page-two" } });
+    fill("Exact agent name (optional)", " ");
+    expect(invoke).toBeDisabled();
+    expect(screen.queryByText(identity)).toBeNull();
+    fill("Exact agent name (optional)", "Host-A");
+    await user.click(invoke);
+    expect(callMCPTool).toHaveBeenLastCalledWith(tool, { query: { limit: "20", name: "Host-A" } });
+    expect(screen.queryByRole("button", { name: "Next page" })).toBeNull();
+    expect(evidenceArgs(tool, { ...initialEvidence, value: "Host-A" }, "stale")).toBeNull();
+  });
+
+  it("binds review history to the exact event types and sequence without rounding large sequence numbers", async () => {
+    const tool = "rest_search_audit";
+    const { user, invoke } = start(tool);
+    const sequence = "18446744073709551615";
+    const observed_at = "2026-11-28T10:00:00Z";
+    const type = "approval.decision.recorded,certificate.revoked";
+    callMCPTool.mockResolvedValue({
+      tool,
+      text: "Events.",
+      findings: [{ ...finding("audit_event", { sequence, event_type: "approval.decision.recorded", actor: "do not show" }), observed_at }],
+    });
+    fill("Event types (optional)", "approval.requested,,certificate.revoked");
+    expect(invoke).toBeDisabled();
+    fill("Event types (optional)", type);
+    for (const invalid of ["0", "05", "-4", "5.3", "18446744073709551616"]) {
+      fill("Through sequence (optional)", invalid);
+      expect(invoke).toBeDisabled();
+    }
+    fill("Through sequence (optional)", sequence);
+    await user.click(invoke);
+    expect(callMCPTool).toHaveBeenCalledExactlyOnceWith(tool, { query: { type, window: "latest", limit: "50", as_of: sequence } });
+    for (const v of ["approval.decision.recorded", sequence, observed_at]) expect(await datum(v)).toBeVisible();
+    expect(screen.queryByText(/do not show/)).toBeNull();
+    fill("Through sequence (optional)", "");
+    expect(screen.queryByText(sequence)).toBeNull();
+    expect(evidenceArgs(tool, initialEvidence)).toEqual({ query: { limit: "50", window: "latest" } });
+  });
+
+  it.each([
+    ["rest_search_audit", "audit_event", { event_type: "do not show", sequence: "1e8" }],
+    ["rest_list_agents", "agent_presence", { agent_id: "do not show", state: "compromised" }],
+  ] as const)("keeps malformed or missing %s evidence unknown", async (tool, kind, attributes) => {
+    const { user, invoke } = start(tool);
+    callMCPTool.mockResolvedValue({ tool, text: "Partial.", findings: [finding(kind, attributes)] });
+    await user.click(invoke);
+    expect(await screen.findAllByText("Unknown", { selector: "dd" })).toHaveLength(3);
+    expect(screen.queryByText(/do not show|1e8|compromised/)).toBeNull();
+  });
+  it("distinguishes a saved target address from suggestions and from a verified rollout", async () => {
+    const tool = "rest_list_verification_address_suggestions";
+    const { user, invoke } = start(tool);
+    expect(invoke).toBeDisabled();
+    fill("Deployment target ID", "00000000-0000-0000-0000-000000000000");
+    expect(invoke).toBeDisabled();
+    fill("Deployment target ID", identity);
+    callMCPTool.mockResolvedValue({
+      tool,
+      text: "Check the live listener separately.",
+      sufficient: false,
+      findings: [finding("target_verification", { target_id: identity, configured: "true", suggestion_count: "0", address: "do not show" })],
+    });
+    await user.click(invoke);
+    expect(callMCPTool).toHaveBeenCalledExactlyOnceWith(tool, { path_params: { id: identity } });
+    expect(await datum("Yes")).toBeVisible();
+    expect(await datum("0")).toBeVisible();
+    expect(screen.queryByText(/do not show/)).toBeNull();
   });
   it("compares a named historical application review with the current rollout, retaining its active review ID", async () => {
     const { user, invoke } = start(estate);
@@ -120,6 +205,52 @@ describe("Evidence reads in Product help", () => {
     ]) {
       expect(args(value, review)).toBeNull();
     }
+  });
+  it("reads full CRL metadata without selectors and keeps links and certificate details out of the answer", async () => {
+    session.permissions = ["certs:read"];
+    const { user, invoke } = start(crls);
+    callMCPTool.mockResolvedValue({
+      tool: crls,
+      text: "Inspect the signed list.",
+      findings: [
+        finding("crl_distribution", {
+          ca_id: identity,
+          full_number: "16",
+          this_update: "2026-08-01T11:59:03.123456Z",
+          next_update: "2026-08-02T11:59:03.123456Z",
+          revoked_count: "0",
+          shard_count: "1",
+          full_url: "do not show",
+          serial: "do not show",
+          certificate_id: cert,
+        }),
+      ],
+    });
+    await user.click(invoke);
+    expect(callMCPTool).toHaveBeenCalledExactlyOnceWith(crls, {});
+    for (const value of [identity, "16", "2026-08-01T11:59:03.123456Z", "2026-08-02T11:59:03.123456Z", "0", "1"]) {
+      expect(await datum(value)).toBeVisible();
+    }
+    expect(screen.getByText("Revoked serials on this full list")).toBeVisible();
+    expect(screen.queryByText(/do not show/)).toBeNull();
+    expect(screen.queryByText(cert)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Next page" })).toBeNull();
+  });
+  it("keeps invalid issuer fields and absent counts unknown, and never reuses another tool’s answer", async () => {
+    const { user, invoke } = start(crls);
+    callMCPTool.mockResolvedValue({
+      tool: crls,
+      text: "Incomplete.",
+      findings: [
+        finding("crl_distribution", { ca_id: "do not show", full_number: "0", this_update: "do not show", next_update: "0", shard_count: "-4" }),
+        finding("certificate_health", { revoked: "908" }),
+      ],
+    });
+    await user.click(invoke);
+    expect(await screen.findByText("Revoked serials on this full list")).toBeVisible();
+    expect(screen.getAllByText("Unknown", { selector: "dd" })).toHaveLength(6);
+    expect(screen.queryByText(/do not show|908/)).toBeNull();
+    expect(screen.queryByText("0", { selector: "dd" })).toBeNull();
   });
   it("keeps active and expired counts separate and discards unrelated fields", async () => {
     const { user, invoke } = start(health);

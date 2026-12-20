@@ -286,6 +286,33 @@ count unknown. Check another tool that returns selected fields or use the named
 API operation before answering a question about the data. Keep these receipts
 separate from an empty page returned by a tool that actually lists records.
 
+Use `rest_list_agents` with `agents:read` to check whether an enrolled agent
+has a current heartbeat. Supply `query.name` for one exact certificate-bound
+agent name without a cursor. For the full list, use `query.limit` from 1 to
+100 (default 20). While `truncated` is true, pass the returned `next_cursor`
+unchanged as `query.cursor`. A full page may need one final empty read.
+
+Each `agent_presence` finding gives an opaque `agent_id`, the server's
+`state` and an `online` flag. The finding's `observed_at` is when the server
+evaluated the heartbeat. Only `online` has a fresh heartbeat. Check the last
+report for `stale`, confirm initial enrollment for `unreported`, and compare
+the clocks for `clock_skew`. An `offboarded` agent needs deliberate re-enrollment.
+The result omits names and host details. Check delivery and the served
+certificate separately before declaring a deployment complete.
+
+With `connectors:read`, use `rest_list_verification_address_suggestions`
+and set `path_params.id` to the deployment target ID. The response tells
+you whether an address is configured and how many suggestions the target
+returned. A saved address and zero suggestions can both be correct.
+The summary deliberately withholds addresses and discovery details, so
+`sufficient` is false. Review the actual addresses in the target editor.
+A live TLS check is still needed to prove which certificate was served.
+
+In Product help, select the matching read to check the target settings,
+agent heartbeat, audit events or published certificate revocation lists.
+For audit events, you can enter a comma-separated list of event types and
+an inclusive sequence number. Leave both blank for the latest 50 records.
+
 To stage existing certificates, use `rest_preview_switching_import`.
 Read the outcome and new owner counts. Check the same export and column
 mapping or CA account order at `POST /api/v1/switching/imports/preview`.
@@ -586,10 +613,40 @@ digits. `rest_list_identities` takes the same search, kind and paging arguments
 as `query_credentials`. A returned `next_cursor` means there is more to read.
 Supply it as `query.cursor` with the same filters.
 
+Use `rest_search_audit` with `query.tool` set to `certificates` and
+`query.window` set to `latest` to find recent lifecycle events and approvals.
+You can also filter by `type`, `feature_id`, `action`, `since`, `until`, `as_of`
+or `q`. The default window returns the earliest 50 results. Set `query.limit`
+from 1 to 100. A full window may have more results. To read earlier events,
+keep the same filters and use `latest` with `as_of` one below the first
+returned sequence. Stop at sequence one.
+
+The result gives the tenant sequence, original timestamp and cataloged type.
+Other types appear as `uncatalogued`. Inspect the exact event in **Change
+history** with your own permissions. The model receives no event body, actor,
+hash or decrypted details. Verify signed evidence separately.
+
 Call `rest_get_certificate_health` without arguments for the tenant's
 expiry totals. A certificate due tomorrow appears in both the seven-day
 and thirty-day totals. Never add those windows together. Check overdue
 records, expected short lifetimes and unknown expiry dates separately.
+
+With `certs:read`, call `rest_list_crl_distributions` without arguments.
+Each `crl_distribution` finding names one authority by `ca_id` and the
+latest recorded full list by `full_number`. Compare `this_update` and
+`next_update` with the issuer's list time and update deadline.
+`revoked_count` counts serials on that full list. A local revocation can
+be newer. `shard_count` describes the partition plan. A value of one
+can mean the full list alone. The tool omits URLs, certificate data and
+individual shard and delta records.
+
+An empty response provides no publication evidence. If `truncated` is
+true, the tool reached its 100-authority limit. Use
+`trstctl-cli revocation crls` for the full listing. Check the list
+number again when downloading it because publication can advance.
+Verify the issuer signature, scope and exact serial separately. Test a
+new connection with a client that enforces revocation. A matching count
+alone cannot establish which certificate was revoked or how clients behave.
 
 After revocation, run `rest_get_identity_revocation_report` with the identity
 in `path_params.id`. For each certificate, check the CA status, installed

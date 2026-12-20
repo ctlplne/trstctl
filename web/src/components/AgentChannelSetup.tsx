@@ -5,6 +5,7 @@ import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { HostCommand } from "@/components/HostCommand";
+import { HostRenewalGuide } from "@/components/HostRenewalGuide";
 
 function localPort(value: string) {
   return /^[1-9][0-9]{3,4}$/.test(value) && Number(value) >= 1024 && Number(value) <= 65535;
@@ -60,6 +61,8 @@ function LocalChannelPlan() {
     <div className="grid min-w-0 gap-3 rounded-control border border-border p-3 text-sm">
       <p>{t("agents.local.scope")}</p>
       <p>{t("agents.local.other")}</p>
+      <p>{t("agents.renewal.port")}</p>
+      <HostRenewalGuide />
       <div className="grid gap-2 sm:grid-cols-2">
         <Field label={t("agents.local.port")}>
           {(control) => (

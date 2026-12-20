@@ -74,6 +74,10 @@ type mcpInventoryView struct {
 }
 
 var mcpInventoryViews = map[string]mcpInventoryView{
+	"rest_list_agents": {
+		keys: []string{"name", "limit", "cursor"}, defaultLimit: "20", validateSelectors: mcpAgentSelectors, scoped: mcpAgentPage,
+		usage: "List agent IDs and server-evaluated presence. Set query.name for one exact agent without a cursor. Otherwise use query.limit (1–100) and pass next_cursor as query.cursor until absent. Online does not prove deployment.",
+	},
 	"rest_preview_switching_import": {
 		validateBody: mcpSwitchingBody, preview: mcpImportPreview,
 		usage: "Supply body.export and any column_map, or the account order. Read outcome counts only. Compare the digest from POST /api/v1/switching/imports/preview before applying.",
@@ -146,6 +150,10 @@ var mcpInventoryViews = map[string]mcpInventoryView{
 	"rest_list_cbom_assets": {
 		keys: []string{"limit", "cursor"}, validateSelectors: mcpCBOMSelectors, scoped: mcpCBOMResult,
 		usage: "Scan observations and certificate inventory use separate evidence. Follow next_cursor with query.cursor. query.limit (1–100) controls the certificate page. Only the first page includes scans.",
+	},
+	"rest_list_verification_address_suggestions": {
+		byID: true, validateSelectors: mcpVerificationTargetSelector, scoped: mcpVerificationTargetResult,
+		usage: "Use path_params.id for the deployment target. Read the configured flag and returned suggestion count. Confirm addresses and verify live TLS separately.",
 	},
 	"rest_list_issuers": {
 		page: true, keys: []string{"limit", "cursor"}, defaultLimit: "20", project: mcpIssuerFinding,
@@ -330,9 +338,20 @@ var mcpInventoryViews = map[string]mcpInventoryView{
 		usage:   "Search with query.q, query.limit and query.cursor. Returns certificate metadata.",
 		project: mcpCertificateFinding,
 	},
+	"rest_search_audit": {
+		defaultLimit:      mcpAuditPageSize,
+		keys:              []string{"tool", "type", "feature_id", "action", "since", "until", "as_of", "q", "limit", "window"},
+		validateSelectors: mcpAuditSelectors,
+		scoped:            mcpAuditWindow,
+		usage:             "Use query.tool, type, feature_id, action, since, until, as_of, q, limit (1–100, default 50) and window (earliest or latest). Returns tenant sequence, recorded time and cataloged event type only. Verify the signed export separately.",
+	},
 	"rest_get_certificate_health": {
 		project: mcpCertificateHealth,
 		usage:   "Read tenant-wide lifecycle, expiry and unknown-date totals. Expiry windows are cumulative. Expected short lifetimes are separate.",
+	},
+	"rest_list_crl_distributions": {
+		detail: mcpCRLDistributions,
+		usage:  "No arguments. Read the last full CRL number, issuer times and counts for up to 100 CAs. Verify the exact serial and client rejection separately.",
 	},
 	"rest_get_identity_revocation_report": {
 		byID: true, validateSelectors: mcpRevocationSelector, scoped: mcpRevocationEvidence,

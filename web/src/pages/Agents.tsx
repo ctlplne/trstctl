@@ -7,6 +7,7 @@ import { AgentRollout } from "./AgentRollout";
 import { CredentialChip } from "@/components/CredentialChip";
 import { AgentInstallInstructions } from "@/components/AgentInstallInstructions";
 import { AgentChannelSetup } from "@/components/AgentChannelSetup";
+import { HostRenewalGuide } from "@/components/HostRenewalGuide";
 import { Dialog } from "@/components/Dialog";
 import { useToast } from "@/components/ToastProvider";
 import { EmptyState } from "@/components/EmptyState";
@@ -712,6 +713,7 @@ function ScopedAgents() {
                   </ul>
                 </div>
               )}
+              {!token && currentEnrollmentPlan.ready && currentEnrollmentPlan.roles.includes("host") && <HostRenewalGuide />}
               {!token &&
                 !currentEnrollmentPlan.ready &&
                 currentEnrollmentPlan.side_effects === false &&

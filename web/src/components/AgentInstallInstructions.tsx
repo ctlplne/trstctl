@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { CopyAgentInstallCommand } from "@/components/CopyAgentInstallCommand";
+import { HostRenewalGuide } from "@/components/HostRenewalGuide";
 import { useTranslation } from "@/i18n/I18nProvider";
 import type { AgentInstallPlan } from "@/lib/agentInstall";
 
@@ -28,6 +29,7 @@ export function AgentInstallInstructions({ plan }: { plan: AgentInstallPlan }) {
             {t("agents.install.deploy")}
           </label>
           <p className="text-muted-foreground">{t("agents.install.scope")}</p>
+          <HostRenewalGuide />
         </div>
       )}
       <div className="grid gap-1 break-words">

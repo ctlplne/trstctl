@@ -829,6 +829,9 @@ describe("agent fleet surface", () => {
     expect(await screen.findByRole("region", { name: "Agent enrollment plan" })).toHaveTextContent("No one-time token exists yet");
     expect(screen.getByRole("region", { name: "Agent enrollment plan" })).toHaveTextContent("/enroll/renewal");
     expect(screen.getByRole("region", { name: "Agent enrollment plan" })).toHaveTextContent(/current verified agent certificate over mtls/i);
+    expect(screen.getByText("Agent certificate renewal")).toBeVisible();
+    expect(screen.getByText("Host-generated keys need endpoint.renew")).toBeVisible();
+    expect(apiMock.agentJobPosture).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: /mint one-time token/i }));
 
     await waitFor(() => expect(apiMock.createEnrollmentToken).toHaveBeenCalledTimes(1));
@@ -862,6 +865,11 @@ describe("agent fleet surface", () => {
     expect(command).not.toContain("BOOT-TOKEN-XYZ");
     expect(command).not.toContain("--host-exec-profile");
     const deploy = screen.getByRole("checkbox", { name: "Deploy certificates on this host" });
+    expect(deploy).not.toBeChecked();
+    const guide = screen.getByText("Host-generated keys need endpoint.renew");
+    await user.click(guide);
+    expect(screen.getByText(/TRSTCTL_AGENT_CHANNEL_CLAIMABLE_JOB_KINDS/)).toBeVisible();
+    expect(screen.getByLabelText("Runnable Linux agent command").textContent).toBe(command);
     expect(deploy).not.toBeChecked();
     await user.click(deploy);
     expect(screen.queryByText(/copied once/i)).not.toBeInTheDocument();
@@ -913,6 +921,7 @@ describe("agent fleet surface", () => {
     expect(screen.getByText(/trstctl-agent --enroll-url/i)).toHaveTextContent("--server localhost:61943");
     expect(screen.getByText(/trstctl-agent --enroll-url/i)).toHaveTextContent("--relay-claim");
     expect(screen.queryByRole("checkbox", { name: "Deploy certificates on this host" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Host-generated keys need endpoint.renew")).not.toBeInTheDocument();
   });
 
   it("opens an agent detail panel with served endpoint discovery coverage", async () => {
