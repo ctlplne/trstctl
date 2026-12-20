@@ -1378,6 +1378,18 @@ workload issuance, not just events containing the word “ssh.” Unknown tools 
 with HTTP 400. Every export encoding preserves the same scope and retained-prefix
 chain. See [the CLI filter examples](../cli.md#verify-audit-exports-offline).
 
+The **Certificates** history also follows the recorded X.509 identity. A
+reviewed revocation can include the request, each matching approval decision,
+the identity transition and the certificate event. The request ID and intent
+digest connect each decision to the request. A similar name does not establish
+a link. For a specific leaf, use **Open affected certificate** on its recording
+or revocation event. Check its full fingerprint before acting.
+
+Content filters build a chain from the selected events. The same event can have
+a different hash in the full tenant history and the Certificates view. Compare
+the tenant, sequence, event type and original timestamp to locate the event.
+Verify each signed export with its own selection and starting hash.
+
 Audit search keeps immutable records in `events`. For protected source records,
 authorized readable actor and payload fields are returned separately in
 `readable_events`, matched by event ID and tenant-local sequence. A verified key

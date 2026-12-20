@@ -21,10 +21,10 @@ vi.mock("@/lib/api", async (original) => {
   return { ...actual, api: { ...actual.api, ...apiMock } };
 });
 
-function renderAudit() {
+function renderAudit(path = "/audit") {
   return render(
     <AppQueryProvider>
-      <MemoryRouter initialEntries={["/audit"]}>
+      <MemoryRouter initialEntries={[path]}>
         <main>
           <Audit />
         </main>
@@ -53,6 +53,27 @@ describe("Route 035 change-history hierarchy", () => {
     apiMock.auditWindow.mockResolvedValue({ events });
     apiMock.auditFeeds.mockResolvedValue({ items: [] });
     apiMock.exportAudit.mockResolvedValue({ format: "jws", bundle: "signed", chain_head: "sha256:change-seven" });
+  });
+
+  const certFingerprint = "ab".repeat(32);
+  it.each([
+    ["certificate.recorded", { fingerprint: certFingerprint.toUpperCase() }, "/certificates?fingerprint=" + certFingerprint],
+    ["certificate.revoked", { fingerprint: certFingerprint }, "/certificates?fingerprint=" + certFingerprint],
+    ["approval.requested", { resource_kind: "identity", resource_id: "leaf/1" }, "/identities?identity=leaf%2F1"],
+    ["approval.decision.recorded", { expected_resource_kind: "identity", expected_resource_id: "leaf" }, "/identities?identity=leaf"],
+    ["approval.requested", { resource_kind: "secret", resource_id: "leaf", fingerprint: certFingerprint }, ""],
+    ["certificate.revoked", { fingerprint: certFingerprint + "&extra=1" }, ""],
+  ] as const)("links typed evidence and explains filtered hashes for %s %j", async (type, data, target) => {
+    const user = userEvent.setup();
+    apiMock.auditWindow.mockResolvedValue({
+      events: [{ id: "evt-7", sequence: 7, tenant_id: "tenant-1", type, time: "2026-08-21T19:20:00Z", hash: "sha256:selection", data }],
+    });
+    renderAudit("/audit?tool=certificates");
+    await user.click(await screen.findByRole("button", { name: "View event 7" }));
+    expect(screen.getByText(/hash links the events in this selection/i)).toBeVisible();
+    const link = screen.queryByRole("link", { name: /^Open affected (certificate|identity)$/ });
+    if (target) expect(link).toHaveAttribute("href", target);
+    else expect(link).toBeNull();
   });
 
   it("shows rotation steps on one clock and retains the original event offset and precision in details", async () => {
@@ -278,6 +299,7 @@ describe("Route 035 change-history hierarchy", () => {
     expect(screen.getByRole("searchbox", { name: "Search activity" })).toHaveFocus();
     expect(screen.getByRole("button", { name: "View event 7" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "View event 7" }));
+    expect(screen.queryByText(/hash links the events in this selection/i)).toBeNull();
     expect(screen.getByRole("link", { name: "Open affected identity" })).toHaveAttribute("href", "/identities?identity=09090909-0909-4909-8909-090909090909");
 
     await user.click(screen.getByText("Signatures and evidence export", { exact: true }));

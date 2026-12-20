@@ -131,6 +131,16 @@ does not match a certificate to an identity by common name, owner, or row order.
 Missing or multiple bindings cannot authorize an automatic identity selection.
 Graph links use `cert:<certificate-id>` for the leaf and `id:<identity-id>` for
 the lifecycle identity; incident response receives the actual managing identity.
+
+When a local revocation completes, compare the exact certificate's serial,
+fingerprint and local revocation time with the issuer's signed evidence.
+**Refresh** reads the last published lists and relay reports. A full list
+signed before the local change may still show the old count. Check the
+issuer's signed list time (`thisUpdate`) and next update due (`nextUpdate`).
+The count alone cannot establish whether your serial is present. Verify that
+the signed CRL or OCSP response covers the exact certificate and test a new
+connection with client revocation checks enabled.
+
 The same workspace also contains the tenant CRL distribution panel (full CRL, shard
 count, delta base, freshness window), a Certificate Transparency queueing form (each log
 line may carry the log's public key after its URL), and a per-certificate renewal-history
@@ -271,6 +281,12 @@ valid heartbeat exists, and an ELI5 technical reason so API, console, and alerti
 the same result. An impossible future heartbeat fails closed as clock skew. Fleet
 heartbeat, service-report, queue-measurement, revocation, and offboarding times use
 the console's selected time zone; API timestamps remain exact UTC values.
+
+In the fleet and agent details, **Enrollment** tells you whether the agent
+is still registered. **Connection** reports the server's assessment of its
+heartbeat. An active enrollment can be offline. Expand the last-seen time for
+the reason and check the host and network before retrying delivery. **Unknown**
+means the available evidence cannot establish a connection.
 
 The only default action is **Add agent**. It opens a viewport-bounded dialog that
 chooses host and/or network-relay capability, mints one bootstrap token, and shows
@@ -656,6 +672,13 @@ removing tenant-scoped evidence or operational controls.
 The tool chip is a server-side filter, not a word search. Workloads & Machines
 includes trust configuration, attestation, issuance, SPIFFE, SSH, agents, and
 related workload-certificate lifecycle events; it does not mean “contains ssh.”
+
+The **Certificates** filter follows X.509 identity changes and their approval
+requests, decisions and status. Use **Open affected identity** on a linked
+request and **Open affected certificate** on the recorded or revoked leaf.
+When comparing filtered and complete history, match the tenant, sequence and
+original timestamp. The chain hash depends on the events in the selection.
+
 For a certificate revocation batch, the summary counts the recorded `revoked`,
 `queued`, `skipped`, and `failed` items separately. `queued` means an external
 authority still has work to do; an audit count alone is not CRL or relying-party

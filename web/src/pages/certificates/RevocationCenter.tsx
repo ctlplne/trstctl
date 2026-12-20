@@ -95,6 +95,19 @@ function certificateTargetName(certificate: Certificate): string {
   return certificate.subject.trim() || certificate.id;
 }
 
+export function RevocationTime({ value }: { value?: string }) {
+  const { t, formatDateTime } = useTranslation();
+  const instant = value ? new Date(value) : null;
+  if (!instant || !Number.isFinite(instant.getTime()) || instant.getUTCFullYear() <= 1) {
+    return <span>{t("certificates.revocation.timeUnavailable")}</span>;
+  }
+  return (
+    <time dateTime={value} title={value}>
+      {formatDateTime(instant, undefined, { timeStyle: "long" })}
+    </time>
+  );
+}
+
 function reviewKey(targetKey: string, reason: string, hostTargetID: string): string {
   return `${targetKey}\u0000${reason}\u0000${hostTargetID}`;
 }
@@ -387,7 +400,7 @@ export function RevocationCenter({
           throw new Error(item?.error || t("certificates.revocation.certificateVerifyFailed"));
         }
         const verified = await api.getCertificate(current.id);
-        if (verified.id !== current.id || verified.status !== "revoked") {
+        if (verified.id !== current.id || verified.fingerprint !== current.fingerprint || verified.status !== "revoked") {
           throw new Error(t("certificates.revocation.certificateVerifyFailed"));
         }
         setLinkedCertificate(verified);
@@ -411,7 +424,7 @@ export function RevocationCenter({
             {t("certificates.revocation.heading")}
           </h2>
         </div>
-        <p className="mt-1 text-sm text-muted-foreground">{t("certificates.revocation.description")}</p>
+        {!completed && <p className="mt-1 text-sm text-muted-foreground">{t("certificates.revocation.description")}</p>}
         <div className="mt-3 grid gap-2 text-sm sm:grid-cols-2">
           <p className="rounded-control border border-border bg-muted/30 px-3 py-2">{propagationCopy}</p>
           <p className="rounded-control border border-border bg-muted/30 px-3 py-2">{crlCopy}</p>
@@ -735,9 +748,38 @@ export function RevocationCenter({
                   }}
                 />
               ) : (
-                <p role="status" className="font-semibold text-status-success">
-                  {t(completed.kind === "identity" ? "certificates.revocation.accepted" : "certificates.revocation.certificateAccepted")}
-                </p>
+                <>
+                  <p role="status" className="font-semibold text-status-success">
+                    {t(completed.kind === "identity" ? "certificates.revocation.accepted" : "certificates.revocation.certificateAccepted")}
+                  </p>
+                  {completed.kind === "certificate" ? (
+                    <>
+                      <dl className="mt-2 grid gap-2 text-xs sm:grid-cols-2">
+                        <div className="sm:col-span-2">
+                          <dt className="font-medium">{t("certificates.revocation.localTime")}</dt>
+                          <dd>
+                            <RevocationTime value={completed.certificate.revoked_at} />
+                          </dd>
+                        </div>
+                        {completed.certificate.issuer && (
+                          <div>
+                            <dt className="font-medium">{t("source.issuer.39e02c46a0")}</dt>
+                            <dd className="break-all">{completed.certificate.issuer}</dd>
+                          </div>
+                        )}
+                        {completed.certificate.serial && (
+                          <div>
+                            <dt className="font-medium">{t("source.serial.8ea0949377")}</dt>
+                            <dd className="break-all font-mono">{completed.certificate.serial}</dd>
+                          </div>
+                        )}
+                      </dl>
+                      <p className="mt-2">{t("certificates.revocation.verifyClient")}</p>
+                    </>
+                  ) : (
+                    <p className="mt-2">{t("certificates.revocation.checkLinkedCertificates")}</p>
+                  )}
+                </>
               )}
               <div className="mt-2 flex flex-wrap gap-3">
                 <Link

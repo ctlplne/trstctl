@@ -259,9 +259,9 @@ function ScopedAgents() {
       })
     : { command: "" };
   const activeAgents = useMemo(() => agents.filter((agent) => !isOffboarded(agent)), [agents]);
-  const onlineAgents = useMemo(() => activeAgents.filter((agent) => agentPresence(agent).online), [activeAgents]);
+  const onlineAgents = useMemo(() => activeAgents.filter((agent) => agentConnection(agent).state === "online"), [activeAgents]);
   const trustedAgents = useMemo(() => activeAgents.filter((agent) => agent.role_source === "certificate" && (agent.roles ?? []).length > 0), [activeAgents]);
-  const currentEvidenceAgents = useMemo(() => activeAgents.filter((agent) => Boolean(agent.version?.trim()) && agentPresence(agent).online), [activeAgents]);
+  const currentEvidenceAgents = useMemo(() => onlineAgents.filter((agent) => Boolean(agent.version?.trim())), [onlineAgents]);
 
   function closeEnrollment() {
     if (tokenBusy) return;
@@ -360,36 +360,60 @@ function ScopedAgents() {
 
   const agentColumns: DataGridColumn<Agent>[] = [
     { id: "name", header: "Name", className: "font-medium", cell: (agent) => agent.name },
-    { id: "status", header: "Status", cell: (agent) => <StatusBadge vocabulary="agent" value={agent.status} /> },
+    {
+      id: "connection",
+      header: t("agents.connection.heading"),
+      cell: (agent) => {
+        const connection = agentConnection(agent);
+        const clockWarning = clockSkewWarning(agent);
+        return (
+          <>
+            <ConnectionBadge state={connection.state} />
+            {connection.state !== "offboarded" && (
+              <>
+                <details className="text-xs text-muted-foreground">
+                  <summary className="cursor-pointer">
+                    {agent.last_seen_at ? (
+                      <>
+                        {t("source.last.seen.21fd79c7de")} <span>{formatAgentTime(agent.last_seen_at)}</span>
+                      </>
+                    ) : (
+                      t("source.no.heartbeat.timestamp.7c01a4e0ea")
+                    )}
+                  </summary>
+                  <p>{connection.detail}</p>
+                </details>
+                {clockWarning && <p className="text-xs font-medium text-status-warning">{clockWarning}</p>}
+              </>
+            )}
+          </>
+        );
+      },
+    },
+    {
+      id: "status",
+      header: t("agents.connection.enrollment"),
+      cell: (agent) => {
+        const status = enrollmentStatus(agent);
+        return (
+          <>
+            <StatusBadge vocabulary="agent" value={status} tone={status.toLowerCase() === "degraded" ? "warning" : "neutral"} />
+            {isOffboarded(agent) && (
+              <>
+                {agent.offboarded_at && <p>{t("agents.design.offboardedAt", { date: formatAgentDate(agent.offboarded_at) })}</p>}
+                <p className="text-xs text-muted-foreground">{agent.offboard_reason || translateNow("source.terminal.tombstone.f332513267")}</p>
+              </>
+            )}
+          </>
+        );
+      },
+    },
     {
       id: "roles",
       header: translateNow("source.agent.role.a2r0le0001"),
       cell: (agent: Agent) => <AgentRoleBadges agent={agent} />,
     },
     { id: "version", header: "Version", className: "font-mono text-xs", cell: (agent) => agent.version || "-" },
-    {
-      id: "lastSeen",
-      header: "Last seen",
-      cell: (agent) => {
-        if (isOffboarded(agent)) {
-          return (
-            <>
-              <p>{t("agents.design.offboardedAt", { date: formatAgentDate(agent.offboarded_at) })}</p>
-              <p className="text-xs text-muted-foreground">{agent.offboard_reason || translateNow("source.terminal.tombstone.f332513267")}</p>
-            </>
-          );
-        }
-        const presence = agentPresence(agent);
-        const clockWarning = clockSkewWarning(agent);
-        return (
-          <>
-            <p>{formatAgentTime(agent.last_seen_at)}</p>
-            <p className={presence.online ? "text-xs text-muted-foreground" : "text-xs font-medium text-status-warning"}>{presence.detail}</p>
-            {clockWarning && <p className="text-xs font-medium text-status-warning">{clockWarning}</p>}
-          </>
-        );
-      },
-    },
     {
       id: "action",
       header: "Action",
@@ -1099,10 +1123,10 @@ function AgentDetail({ agent }: { agent: Agent }) {
   // (truth-integrity 1).
   const capabilities = agent.discovery_capabilities ?? [];
   const reportPath = agent.inventory_report_path || "agent.mtls.ReportInventory";
-  const presence = agentPresence(agent);
+  const connection = agentConnection(agent);
 
   return (
-    <div aria-labelledby="agent-detail-heading" className="grid content-start gap-3 border-y border-border py-4">
+    <div role="region" aria-labelledby="agent-detail-heading" className="grid content-start gap-3 border-y border-border py-4">
       <div>
         <h2 id="agent-detail-heading" className="text-title font-semibold">
           {agent.name}
@@ -1111,14 +1135,27 @@ function AgentDetail({ agent }: { agent: Agent }) {
       </div>
       <dl className="grid gap-2 text-sm">
         <div>
+          <dt className="font-medium text-muted-foreground">{t("agents.connection.heading")}</dt>
+          <dd>
+            <ConnectionBadge state={connection.state} />
+            {connection.detail && <p className="text-xs text-muted-foreground">{connection.detail}</p>}
+          </dd>
+        </div>
+        <div>
+          <dt className="font-medium text-muted-foreground">{t("source.last.seen.21fd79c7de")}</dt>
+          <dd>{agent.last_seen_at ? formatAgentTime(agent.last_seen_at) : t("source.no.heartbeat.timestamp.7c01a4e0ea")}</dd>
+        </div>
+        <div>
+          <dt className="font-medium text-muted-foreground">{t("agents.connection.enrollment")}</dt>
+          <dd className="capitalize">{enrollmentStatus(agent)}</dd>
+        </div>
+        <div>
           <dt className="font-medium text-muted-foreground">{translateNow("source.agent.id.510bce732d")}</dt>
           <dd className="mt-0.5">
             <CredentialChip value={agent.id} label="agent ID" />
           </dd>
         </div>
         <div>
-          <dt className="font-medium text-muted-foreground">{translateNow("source.status.920e413c7d")}</dt>
-          <dd>{agent.status}</dd>
           {agent.clock_skew && (
             <>
               <dt className="font-medium text-muted-foreground">{t("agents.clock.heading")}</dt>
@@ -1255,16 +1292,14 @@ function AgentDetail({ agent }: { agent: Agent }) {
           <dt className="font-medium text-muted-foreground">{translateNow("source.version.dd167905de")}</dt>
           <dd className="font-mono text-xs">{agent.version || "-"}</dd>
         </div>
-        <div>
-          <dt className="font-medium text-muted-foreground">{translateNow("source.last.seen.21fd79c7de")}</dt>
-          <dd>{formatAgentTime(agent.last_seen_at)}</dd>
-        </div>
         {isOffboarded(agent) && (
           <>
-            <div>
-              <dt className="font-medium text-muted-foreground">{translateNow("source.offboarded.bc5f0c93d1")}</dt>
-              <dd>{formatAgentTime(agent.offboarded_at)}</dd>
-            </div>
+            {agent.offboarded_at && (
+              <div>
+                <dt className="font-medium text-muted-foreground">{translateNow("source.offboarded.bc5f0c93d1")}</dt>
+                <dd>{formatAgentTime(agent.offboarded_at)}</dd>
+              </div>
+            )}
             {agent.offboarded_by && (
               <div>
                 <dt className="font-medium text-muted-foreground">{translateNow("source.offboarded.by.4c49b0d40c")}</dt>
@@ -1317,7 +1352,7 @@ function AgentDetail({ agent }: { agent: Agent }) {
             {t("agents.endpointDiscovery.viewFindings")}
           </Link>
         </div>
-        {!presence.online && !isOffboarded(agent) && (
+        {connection.state === "offline" && (
           <p className="rounded-control border border-status-warning/35 bg-status-warning/5 p-3 text-sm text-muted-foreground">
             {t("agents.endpointDiscovery.staleRecovery")}
           </p>
@@ -1380,16 +1415,37 @@ function AgentDetail({ agent }: { agent: Agent }) {
   );
 }
 
-function agentPresence(agent: Agent): Agent["presence"] {
-  if (agent.presence) return agent.presence;
-  return {
-    state: "unreported",
-    online: false,
-    evaluated_at: "",
-    detail: translateNow("source.no.heartbeat.timestamp.7c01a4e0ea"),
-  };
+const connectionLabels = {
+  online: "agents.connection.online",
+  offline: "agents.connection.offline",
+  unknown: "agents.connection.unknown",
+  offboarded: "agents.connection.offboarded",
+} as const satisfies Record<string, MessageKey>;
+type ConnectionState = keyof typeof connectionLabels;
+
+// The control plane owns the heartbeat interval. An active enrollment or a
+// recent-looking timestamp alone never establishes a live connection.
+function agentConnection(agent: Agent): { state: ConnectionState; detail: string } {
+  const p = agent.presence;
+  if (isOffboarded(agent)) return { state: "offboarded", detail: p?.state === "offboarded" ? p.detail : "" };
+  if (p?.state === "online" && p.online === true) return { state: "online", detail: p.detail };
+  if (p?.online === false) {
+    if (p.state === "stale" || p.state === "clock_skew") return { state: "offline", detail: p.detail };
+    if (p.state === "unreported") return { state: "unknown", detail: p.detail };
+  }
+  return { state: "unknown", detail: translateNow("agents.connection.unavailable") };
+}
+
+function ConnectionBadge({ state }: { state: ConnectionState }) {
+  const { t } = useTranslation();
+  const tone = state === "online" ? "success" : state === "offline" ? "warning" : "neutral";
+  return <StatusBadge vocabulary="agent" value={state} label={t(connectionLabels[state])} tone={tone} />;
+}
+
+function enrollmentStatus(agent: Agent): string {
+  return isOffboarded(agent) ? "offboarded" : agent.status || translateNow("agents.connection.unknown");
 }
 
 function isOffboarded(agent: Agent): boolean {
-  return agent.status.toLowerCase() === "offboarded";
+  return Boolean(agent.offboarded_at) || agent.status?.toLowerCase() === "offboarded" || agent.presence?.state === "offboarded";
 }

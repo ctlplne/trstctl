@@ -1222,8 +1222,7 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 	if cadence := a.ownershipAttestationCadence; cadence > 0 {
 		if ready, why := ownerReadyForLifecycle(owner, time.Now().UTC(), cadence); !ready {
 			return endpointBindingPreviewResponse{}, errStatus(http.StatusUnprocessableEntity,
-				"owner "+strings.TrimSpace(owner.Name)+" is not ready to own a deployed credential: "+why+
-					"; deployment would be refused after issuance. Complete the accountability record and use Ownership → Re-attest, then preview again; nothing was queued")
+				endpointOwnerReadinessMessage(owner, why))
 		}
 	}
 	if err := validateWildcardIdentityPolicy(req.IdentityName, nil); err != nil {
@@ -1618,6 +1617,15 @@ func externalIssuerRequiresHostCustody(source, connector string, cfg json.RawMes
 		return false
 	}
 	return !custody.TargetExecutorIsAgent(cfg)
+}
+
+func endpointOwnerReadinessMessage(o store.Owner, why string) string {
+	action := "Attest"
+	if o.OwnershipAttested() {
+		action = "Re-attest"
+	}
+	return "owner " + strings.TrimSpace(o.Name) + " is not ready to own a deployed credential. " + why +
+		". Deployment would be refused after issuance. Complete the accountability record and use Ownership → " + action + ", then preview again. No certificate was issued and nothing was queued."
 }
 
 // ownerReadyForLifecycle is the preview's copy of the rule the lifecycle enforces

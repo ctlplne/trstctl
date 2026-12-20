@@ -47,6 +47,7 @@ func TestServedMCPSecretReviews(t *testing.T) {
 	}
 	type secretReview struct {
 		mcpReviewRow
+		Reason        string   `json:"reason"`
 		Refs          []string `json:"evidence_refs"`
 		TargetVersion string   `json:"target_version"`
 	}
@@ -160,6 +161,11 @@ func TestServedMCPSecretReviews(t *testing.T) {
 		first := propose(t, rotate, "rotate", args)
 		if !slices.Contains(first.Refs, "secret-record:"+current.ID) || first.TargetVersion != "1" || !slices.Contains(first.Refs, "preview:"+preview.Fingerprint) || !strings.Contains(first.ResourceName, "3600 seconds") {
 			t.Fatal("rotation omits the version, deadline or independent preview")
+		}
+		for _, instruction := range []string{"independent of the requester", "secrets:write", "write access to the target environment", "POST /api/v1/secrets/rotations/preview", "request_fingerprint", "both versions", "Do not approve"} {
+			if !strings.Contains(first.Reason, instruction) {
+				t.Errorf("the queued review lacks %q", instruction)
+			}
 		}
 		approve(t, first)
 		call(t, http.MethodPut, store+"/"+provider.role, operator, "independent-update", map[string]string{"value": "dsn-for-role:old"}, 200)

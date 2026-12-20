@@ -476,6 +476,82 @@ describe("Certificate Lifecycle cockpit", () => {
     expect(await within(center).findByRole("combobox", { name: "Managed certificate" })).toHaveValue("certificate:fresh-leaf");
     expect(screen.getByRole("tab", { name: "Revocation & CT" })).toHaveAttribute("aria-selected", "true");
   });
+  it("distinguishes a zero-count signed list from local revocations until Refresh reads a later list", async () => {
+    const first = {
+      tenant_id: "tenant-1",
+      ca_id: "issuer-1",
+      full_number: 1,
+      full_url: "/crl/tenant-1",
+      revoked_count: 0,
+      shard_count: 1,
+      shards: [],
+      this_update: "2026-08-24T11:59:07Z",
+      next_update: "2026-08-25T11:59:07Z",
+    };
+    apiMock.crlDistributions.mockResolvedValue({ items: [first] });
+    renderPage();
+    fireEvent.click(await screen.findByRole("tab", { name: "Revocation & CT" }));
+    const panel = await screen.findByRole("region", { name: "CRL distribution" });
+    expect(await within(panel).findByRole("link", { name: "#1" })).toHaveAttribute("href", first.full_url);
+    expect(panel).toHaveTextContent("Counts come from each CA’s last published full CRL. A newer local revocation may still be missing.");
+    expect(panel).toHaveTextContent("Use Refresh to check for a later list.");
+    expect(panel).toHaveTextContent("Revoked serials on this list");
+    expect(within(panel).getByText("0", { selector: "dd" })).toBeInTheDocument();
+    expect(panel).toHaveTextContent("Signed list time (thisUpdate)");
+    expect(panel).toHaveTextContent("Next update due (nextUpdate)");
+    const [issued, due] = within(panel).getAllByRole("time");
+    expect(issued).toHaveAttribute("datetime", first.this_update);
+    expect(issued).toHaveTextContent(/11:59:07.*UTC/);
+    expect(due).toHaveAttribute("datetime", first.next_update);
+    const refresh = screen.getByRole("button", { name: "Refresh" });
+    expect(refresh).toHaveAccessibleDescription("Refresh reads published lists and relay reports. It does not publish a list or test a client.");
+    const second = { ...first, full_number: 2, revoked_count: 1, this_update: "2026-08-24T11:59:55Z" };
+    apiMock.crlDistributions.mockResolvedValue({ items: [second] });
+    fireEvent.click(refresh);
+    expect(await screen.findByRole("link", { name: "#2" })).toHaveAttribute("href", first.full_url);
+    const updated = within(screen.getByRole("region", { name: "CRL distribution" }));
+    expect(updated.queryByRole("link", { name: "#1" })).not.toBeInTheDocument();
+    expect(updated.getByText("1", { selector: "dd" })).toBeInTheDocument();
+    expect(updated.getAllByRole("time")[0]).toHaveAttribute("datetime", second.this_update);
+    expect(updated.getAllByRole("time")[0]).toHaveTextContent(/11:59:55.*UTC/);
+  });
+
+  it("keeps issuer counts separate and never invents an update time from a missing or malformed clock", async () => {
+    const first = {
+      tenant_id: "tenant-1",
+      ca_id: "issuer-1",
+      full_number: 1,
+      full_url: "/crl/tenant-1",
+      revoked_count: 0,
+      shard_count: 1,
+      shards: [],
+      this_update: "0001-01-01T00:00:00Z",
+      next_update: "unknown-issuer-time",
+    };
+    const other = {
+      ...first,
+      ca_id: "issuer-2",
+      full_url: "/crl/tenant-1/authorities/issuer-2",
+      revoked_count: 3,
+      this_update: "2026-08-24T11:59:07Z",
+      next_update: "2026-08-25T11:59:07Z",
+    };
+    apiMock.crlDistributions.mockResolvedValue({ items: [first, other] });
+    renderPage("America/New_York");
+    fireEvent.click(await screen.findByRole("tab", { name: "Revocation & CT" }));
+    const panel = await screen.findByRole("region", { name: "CRL distribution" });
+    const [one, two] = await within(panel).findAllByRole("listitem");
+    expect(one).toHaveTextContent("issuer-1");
+    expect(within(one).getByText("0", { selector: "dd" })).toBeInTheDocument();
+    expect(within(one).getAllByText("Time unavailable")).toHaveLength(2);
+    expect(within(one).queryByRole("time")).not.toBeInTheDocument();
+    expect(one).not.toHaveTextContent(first.next_update);
+    expect(two).toHaveTextContent("issuer-2");
+    expect(within(two).getByText("3", { selector: "dd" })).toBeInTheDocument();
+    expect(within(two).getAllByRole("time")[0]).toHaveTextContent(/7:59:07.*(EDT|GMT-4)/);
+    expect(within(two).getAllByRole("time")[0]).toHaveAttribute("datetime", other.this_update);
+  });
+
   it("observes publication that completes after the initial revocation read", async () => {
     const distribution = {
       tenant_id: "tenant-1",

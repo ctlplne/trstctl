@@ -229,3 +229,54 @@ func TestAuditToolScopeIncludesExactSoftwareCampaignLedgerEvents(t *testing.T) {
 		t.Fatalf("software campaign event scope = %v, want %v", got, want)
 	}
 }
+
+func TestCertificateHistoryFollowsReviewedRevocation(t *testing.T) {
+	ctx := t.Context()
+	log := openLog(t)
+	appendFact := func(tenant, typ, payload string) {
+		t.Helper()
+		if _, err := log.Append(ctx, events.Event{TenantID: tenant, Type: typ, Data: []byte(payload)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendFact(tenantB, "identity.created", `{"id":"other","kind":"x509_certificate"}`)
+	appendFact(tenantA, "identity.created", `{"id":"leaf","kind":"x509_certificate"}`)
+	appendFact(tenantA, "identity.created", `{"id":"other","kind":"secret","name":"x509_certificate"}`)
+	appendFact(tenantA, "approval.requested", `{"id":"r","intent_digest":"intent","resource_kind":"identity","resource_id":"leaf","action":"revoke"}`)
+	appendFact(tenantA, "approval.requested", `{"id":"foreign","intent_digest":"intent","resource_kind":"identity","resource_id":"other","action":"revoke"}`)
+	appendFact(tenantA, "approval.requested", `{"id":"secret","intent_digest":"intent","resource_kind":"secret","resource_id":"leaf","action":"revoke"}`)
+	appendFact(tenantA, "approval.decision.recorded", `{"request_id":"r","intent_digest":"wrong"}`)
+	appendFact(tenantA, "approval.decision.recorded", `{"request_id":"r","intent_digest":"intent","expected_resource_id":"other"}`)
+	appendFact(tenantA, "approval.decision.recorded", `{"request_id":"r","intent_digest":"intent","expected_resource_kind":"identity","expected_resource_id":"leaf","expected_action":"revoke","approver":"first"}`)
+	appendFact(tenantA, "approval.decision.recorded", `{"request_id":"r","intent_digest":"intent","approver":"second"}`)
+	appendFact(tenantA, "approval.request.status_changed", `{"request_id":"r","intent_digest":"intent","status":"consumed"}`)
+	appendFact(tenantA, "identity.revoked", `{"identity_id":"other","reason":"leaf"}`)
+	appendFact(tenantA, "identity.revoked", `{"identity_id":"leaf"}`)
+	appendFact(tenantA, "certificate.revoked", `{"fingerprint":"actual-leaf"}`)
+	svc := newService(t, log)
+	q := audit.Query{TenantID: tenantA, Tool: "certificates"}
+	rows, seed, err := svc.SearchWithSeed(ctx, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []uint64
+	for _, r := range rows {
+		got = append(got, r.Sequence)
+	}
+	if want := []uint64{1, 3, 8, 9, 10, 12, 13}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("certificate history sequences %v, want %v", got, want)
+	}
+	if _, err := audit.VerifyChainFrom(seed, rows); err != nil {
+		t.Fatal(err)
+	}
+	q.AsOfSequence = 9
+	q.Types = []string{"approval.decision.recorded"}
+	rows, err = svc.Search(ctx, q)
+	if err != nil || len(rows) != 2 || rows[0].Sequence != 8 || rows[1].Sequence != 9 {
+		t.Fatalf("decision filter %v %v", rows, err)
+	}
+	signed, bundle, err := svc.ExportWithBundle(ctx, q)
+	if err != nil || signed == "" || len(bundle.Records) != 2 || bundle.Records[0].Sequence != 8 || bundle.Records[1].Sequence != 9 {
+		t.Fatalf("filtered certificate decision export: %d records, err=%v", len(bundle.Records), err)
+	}
+}

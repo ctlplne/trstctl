@@ -62,7 +62,7 @@ import { backendReviewPath } from "@/lib/backendReview";
 import { LifecycleCockpit } from "@/components/certs/LifecycleCockpit";
 import type { GridViewPrimitive } from "@/lib/gridViews";
 import { revocationReasons } from "@/lib/revocation";
-import { RevocationCenter } from "@/pages/certificates/RevocationCenter";
+import { RevocationCenter, RevocationTime } from "@/pages/certificates/RevocationCenter";
 import { CertificateRevocationObservations } from "@/pages/certificates/CertificateRevocationObservations";
 import { CertificateTransparency } from "@/pages/certificates/CertificateTransparency";
 import { CertificateBytesRecovery } from "@/pages/certificates/CertificateBytesRecovery";
@@ -296,7 +296,7 @@ function CertificateHealthPanel({ health }: { health: CertificateHealthDashboard
 }
 
 function CRLDistributionPanel({ distributions }: { distributions: CRLDistribution[] }) {
-  const { t, formatDate } = useTranslation();
+  const { t } = useTranslation();
   const totalShards = distributions.reduce((sum, item) => sum + (item.shards?.length ?? 0), 0);
   const totalRevoked = distributions.reduce((sum, item) => sum + item.revoked_count, 0);
   return (
@@ -304,6 +304,7 @@ function CRLDistributionPanel({ distributions }: { distributions: CRLDistributio
       <h2 id="crl-distribution-heading" className="text-base font-semibold">
         {t("certificates.crl.heading")}
       </h2>
+      {distributions.length > 0 && <p className="mt-1 text-sm">{t("certificates.crl.countScope")}</p>}
       <p className="mt-1 text-sm text-muted-foreground">
         {distributions.length > 0
           ? t("certificates.crl.summary", {
@@ -330,10 +331,25 @@ function CRLDistributionPanel({ distributions }: { distributions: CRLDistributio
                     {t("certificates.crl.deltaBase", { base: item.delta_base_number ?? "" })}
                   </a>
                 )}
-                <span>
-                  {formatDate(item.this_update)} → {formatDate(item.next_update)}
-                </span>
               </div>
+              <dl className="mt-2 grid gap-2 text-xs sm:grid-cols-3">
+                <div>
+                  <dt className="font-medium">{t("certificates.crl.listCount")}</dt>
+                  <dd>{formatNumberPolicy(item.revoked_count)}</dd>
+                </div>
+                <div>
+                  <dt className="font-medium">{t("certificates.crl.signedTime")}</dt>
+                  <dd>
+                    <RevocationTime value={item.this_update} />
+                  </dd>
+                </div>
+                <div>
+                  <dt className="font-medium">{t("certificates.crl.nextDue")}</dt>
+                  <dd>
+                    <RevocationTime value={item.next_update} />
+                  </dd>
+                </div>
+              </dl>
             </li>
           ))}
         </ul>
@@ -921,7 +937,7 @@ function CertificateWorkspace() {
     toast({
       kind: "success",
       title: t("certificates.revocation.accepted"),
-      description: t("certificates.revocation.description"),
+      description: t("certificates.revocation.checkLinkedCertificates"),
     });
     healthQuery.refetch();
     void inventory.refresh();
@@ -932,7 +948,7 @@ function CertificateWorkspace() {
     toast({
       kind: "success",
       title: t("certificates.revocation.certificateAccepted"),
-      description: t("certificates.revocation.description"),
+      description: t("certificates.crl.countScope"),
     });
     healthQuery.refetch();
     void inventory.refresh(updated);
@@ -1244,9 +1260,18 @@ function CertificateWorkspace() {
                 onRevoked={recordReviewedRevocation}
               />
               <div>
-                <Button type="button" variant="outline" onClick={refreshRevocationEvidence} loading={crlQuery.fetching || revocationQuery.fetching}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  aria-describedby="revocation-refresh-help"
+                  onClick={refreshRevocationEvidence}
+                  loading={crlQuery.fetching || revocationQuery.fetching}
+                >
                   {t("source.refresh.0e91610117")}
                 </Button>
+                <p id="revocation-refresh-help" className="mt-1 text-xs text-muted-foreground">
+                  {t("certificates.revocation.refreshHelp")}
+                </p>
               </div>
               {revocationQuery.error ? (
                 <ErrorState title={t("certificates.revocation.propagationUnknown")}>{revocationQuery.error}</ErrorState>

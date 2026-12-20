@@ -116,6 +116,37 @@ describe("single-operator approval in the approvals inbox", () => {
     return { user, dialog: screen.getByRole("dialog", { name: "Review request" }) };
   }
 
+  const rotation = { resource_kind: "mcp_tool", action: "execute", target_version: "3" } as const;
+  const rotate = "operation:rotateStaticSecret";
+  const fingerprint = "sha256:" + "a".repeat(64);
+  it("separates the exact rotation preview from the approval digest and explains restricted review", async () => {
+    const evidence_refs = [rotate, "preview:" + fingerprint];
+    const { dialog, user } = await openReview("sponsor@example.test", { ...rotation, evidence_refs });
+    const review = within(dialog);
+    expect(review.getByText("Bound target version")).toBeVisible();
+    expect(review.getByText("3")).toBeVisible();
+    expect(review.getByText(fingerprint)).toBeVisible();
+    expect(review.getByText("preview:" + fingerprint)).toBeVisible();
+    expect(review.getByText(/request_fingerprint.*independent of the requester/i)).toBeVisible();
+    await user.click(review.getByRole("button", { name: "Approve request" }));
+    await waitFor(() => expect(apiMock.approveApprovalRequest).toHaveBeenCalledWith("approval-request-1", "sha256:8ec59a9c"));
+  });
+
+  it.each([
+    { evidence_refs: [rotate] },
+    { evidence_refs: [rotate, "preview:sha256:invalid"] },
+    { evidence_refs: [rotate, "preview:" + fingerprint, "preview:sha256:" + "b".repeat(64)] },
+    { evidence_refs: [rotate, "preview:" + fingerprint, "operation:revokeDynamicSecretLease"] },
+  ])("holds rotation approval for missing or ambiguous evidence ($evidence_refs)", async ({ evidence_refs }) => {
+    const { dialog } = await openReview("sponsor@example.test", { ...rotation, evidence_refs });
+    const review = within(dialog);
+    expect(review.getByText(/request a new rotation preview/i)).toBeVisible();
+    expect(review.queryByText(fingerprint)).toBeNull();
+    expect(review.getByRole("button", { name: "Approve request" })).toBeDisabled();
+    expect(review.getByRole("button", { name: "Reject request" })).toBeEnabled();
+    expect(apiMock.approveApprovalRequest).not.toHaveBeenCalled();
+  });
+
   const trialLease = "lease-968f8a04-89c2-416e-a7d3-b65ae46a111f";
   const leaseState = "sha256:" + "9".repeat(64);
   const leaseIntent = { resource_kind: "mcp_tool", action: "execute", target_version: "0" } as const;

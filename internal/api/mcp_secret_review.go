@@ -185,7 +185,7 @@ func (a *API) bindRotationReview(r *http.Request, body []byte, tenant string, in
 	if req.RetireAfterSeconds > 0 {
 		intent.ResourceName += fmt.Sprintf(" · retirement deadline %d seconds after verification", req.RetireAfterSeconds)
 	}
-	intent.Reason = "Compare the preview reference with request_fingerprint from POST /api/v1/secrets/rotations/preview and verify both versions before approving."
+	intent.Reason = "Have someone independent of the requester with secrets:write and write access to the target environment preview the exact change using POST /api/v1/secrets/rotations/preview. Compare request_fingerprint with the preview reference and verify both versions. Do not approve if this evidence is missing or differs."
 	return context.WithValue(ctx, reviewedRotationKey{}, reviewedRotation{target: target, version: plan.CurrentVersion}), nil
 }
 

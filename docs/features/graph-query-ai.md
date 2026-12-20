@@ -784,12 +784,17 @@ issues a new credential and starts removal of the old one. Check both leases
 and the provider's removal status. An approval expires no later than the
 lease it would extend.
 
-For `rest_rotate_static_secret`, an independent administrator should run
-`POST /api/v1/secrets/rotations/preview` with the intended request over
-the authenticated API. Keep the input in the approved change record. Compare
-the returned `request_fingerprint` with the part after `preview:` in
-**Approvals**. Verify the current and next versions and the timing of any
-retirement. A single-phase replacement invalidates the old credential
+For `rest_rotate_static_secret`, approval rights alone do not grant access
+to a restricted project. A reviewer with `secrets:write` and write access to
+the target environment can run `POST /api/v1/secrets/rotations/preview` on
+the exact draft from the approved change record. If you lack that access,
+ask an existing authorized environment operator independent of the requester
+to run the preview. Keep the input private. Have that operator confirm the
+returned `request_fingerprint`, both versions and the retirement timing
+through your change process. Match the full fingerprint against the part
+after `preview:` in **Approvals**. Do not approve if the comparison is
+unavailable or differs. Do not grant extra privileges to perform the review.
+Check when the previous credential will stop working. A single-phase replacement invalidates the old credential
 immediately. After execution, inspect the rotation command and verify that
 consumers use the successor.
 

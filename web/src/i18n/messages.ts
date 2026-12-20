@@ -5701,6 +5701,59 @@ export const messages = {
     defaultMessage: "Platform & Integrations",
     description: "Canonical audit scope label for supporting platform capabilities, not a seventh customer tool.",
   },
+  "agents.connection.heading": { defaultMessage: "Connection", description: "Server-assessed agent heartbeat state in the fleet and agent details." },
+  "agents.connection.enrollment": { defaultMessage: "Enrollment", description: "Recorded lifecycle status of an agent in the fleet and agent details." },
+  "agents.connection.online": { defaultMessage: "Online", description: "The control plane received a fresh agent heartbeat." },
+  "agents.connection.offline": { defaultMessage: "Offline", description: "The heartbeat is stale or the timestamp is beyond the clock tolerance." },
+  "agents.connection.unknown": { defaultMessage: "Unknown", description: "The agent state is missing or inconclusive." },
+  "agents.connection.offboarded": { defaultMessage: "Not applicable", description: "An offboarded agent no longer has an operational connection state." },
+  "agents.connection.unavailable": {
+    defaultMessage: "The control plane did not provide a reliable heartbeat assessment. Refresh the fleet to check again.",
+    description: "The heartbeat verdict is unavailable or internally inconsistent.",
+  },
+  "audit.hash.selection": {
+    defaultMessage:
+      "This hash links the events in this selection. Changing the filter can change the hash. Match the tenant, sequence and original timestamp when comparing histories.",
+    description: "Why the same event can have different hashes in a filtered and a full audit history.",
+  },
+  "audit.event.openCertificate": { defaultMessage: "Open affected certificate", description: "Inspect the exact certificate from its recorded fingerprint." },
+  "certificates.crl.countScope": {
+    defaultMessage: "Counts come from each CA’s last published full CRL. A newer local revocation may still be missing. Use Refresh to check for a later list.",
+    description: "Distinguishes signed list counts from changes in the local inventory.",
+  },
+  "certificates.crl.listCount": {
+    defaultMessage: "Revoked serials on this list",
+    description: "Count for one full CRL, excluding sibling shards and delta lists.",
+  },
+  "certificates.crl.signedTime": {
+    defaultMessage: "Signed list time (thisUpdate)",
+    description: "Issuer timestamp on this full CRL.",
+  },
+  "certificates.crl.nextDue": {
+    defaultMessage: "Next update due (nextUpdate)",
+    description: "Issuer deadline for the next list.",
+  },
+  "certificates.revocation.refreshHelp": {
+    defaultMessage: "Refresh reads published lists and relay reports. It does not publish a list or test a client.",
+    description: "Explains the read-only Refresh action on the revocation tab.",
+  },
+  "certificates.revocation.localTime": {
+    defaultMessage: "Local revocation time",
+    description: "Time recorded on the exact revoked certificate.",
+  },
+  "certificates.revocation.timeUnavailable": {
+    defaultMessage: "Time unavailable",
+    description: "Fallback for a missing, invalid or zero revocation timestamp.",
+  },
+  "certificates.revocation.checkLinkedCertificates": {
+    defaultMessage: "Check the revocation status of each certificate linked to this identity.",
+    description: "Next check after the identity record changes to revoked.",
+  },
+  "certificates.revocation.verifyClient": {
+    defaultMessage:
+      "Verify that the issuer’s signed CRL or OCSP response marks the certificate serial as revoked. Confirm rejection on a new connection with revocation checking enabled.",
+    description: "Independent checks remaining after the certificate reads revoked locally.",
+  },
   "audit.hash.heading": {
     defaultMessage: "Hash coverage",
     description: "Heading that accurately describes hash presence without claiming verification.",
@@ -24437,6 +24490,17 @@ export const messages = {
   "approvals.design.leaseUnknown": {
     defaultMessage: "Check the lease ID and current expiry independently. This request lacks a unique lease and state reference.",
     description: "Historical dynamic lease review with incomplete evidence.",
+  },
+  "approvals.design.rotationFingerprint": { defaultMessage: "Rotation preview fingerprint", description: "Fingerprint of the previewed secret change." },
+  "approvals.design.rotationCheck": { defaultMessage: "Independent preview check", description: "Instructions for secret rotation reviewers." },
+  "approvals.design.rotationCompare": {
+    defaultMessage:
+      "Match request_fingerprint and both versions against a preview of the exact draft. If access is restricted, ask an operator independent of the requester who already has secrets:write and write access to this environment. Do not approve if the comparison is unavailable or differs.",
+    description: "How to verify the rotation without extending a reviewer's permissions.",
+  },
+  "approvals.design.rotationMissing": {
+    defaultMessage: "The version or preview evidence is missing or ambiguous. Reject this change and request a new rotation preview.",
+    description: "Missing or conflicting operation, version or preview references on a static secret change.",
   },
   "approvals.design.targetVersion": { defaultMessage: "Bound target version", description: "Exact target version label." },
   "approvals.design.intentDigest": { defaultMessage: "Bound intent digest", description: "Exact approval intent digest label." },

@@ -479,6 +479,8 @@ describe("RevocationCenter", () => {
       expect(apiMock.transitionIdentity).toHaveBeenCalledWith("identity-payments", "revoked", "cessationOfOperation", undefined, expect.any(String), 7),
     );
     expect(await screen.findByRole("status")).toHaveTextContent("Revocation accepted and the identity now reads revoked.");
+    expect(screen.getByText("Check the revocation status of each certificate linked to this identity.")).toBeInTheDocument();
+    expect(screen.queryByText("Local revocation time")).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open immutable audit evidence" })).toHaveAttribute("href", "/audit?type=identity.revoked&q=identity-payments");
   });
 
@@ -641,6 +643,14 @@ describe("RevocationCenter", () => {
     expect(apiMock.transitionIdentity).not.toHaveBeenCalled();
     expect(onCertificateRevoked).toHaveBeenCalledWith(revoked);
     expect(await screen.findByRole("status")).toHaveTextContent("Revocation accepted and the exact certificate now reads revoked.");
+    expect(screen.getByText("Local revocation time")).toBeInTheDocument();
+    expect(screen.getByRole("time")).toHaveAttribute("datetime", revoked.revoked_at);
+    expect(screen.getByText(revoked.serial)).toBeInTheDocument();
+    expect(screen.getByText(revoked.issuer)).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing changes until you confirm/)).not.toBeInTheDocument();
+    expect(screen.getByText(/Verify that the issuer’s signed CRL or OCSP response marks the certificate serial as revoked/)).toHaveTextContent(
+      "Confirm rejection on a new connection with revocation checking enabled.",
+    );
     expect(screen.getByRole("link", { name: "Open immutable audit evidence" })).toHaveAttribute(
       "href",
       `/audit?type=certificate.revocation.batch.applied&q=${brokerCertificate.id}`,
@@ -764,6 +774,50 @@ describe("RevocationCenter", () => {
     expect(await within(confirmation).findByRole("alert")).toHaveTextContent("The certificate changed after review");
     expect(apiMock.bulkRevokeCertificates).not.toHaveBeenCalled();
   });
+
+  it("withholds the local receipt if the immediate readback returns another fingerprint for the reviewed ID", async () => {
+    apiMock.getCertificate
+      .mockReset()
+      .mockResolvedValueOnce(brokerCertificate)
+      .mockResolvedValueOnce(brokerCertificate)
+      .mockResolvedValueOnce(brokerCertificate)
+      .mockResolvedValue({ ...brokerCertificate, status: "revoked", serial: "00af9862", fingerprint: "c".repeat(64) });
+    apiMock.graphBlastRadius.mockReset().mockResolvedValue({ node: null, affected: [], by_kind: {}, paths: [] });
+    apiMock.bulkRevokeCertificates.mockReset().mockResolvedValue({
+      items: [{ id: brokerCertificate.id, status: "revoked" }],
+      total_matched: 1,
+      total_revoked: 1,
+      total_skipped: 0,
+      total_failed: 0,
+    });
+    const onCertificateRevoked = vi.fn();
+    const user = userEvent.setup();
+    renderWithApp(
+      <MemoryRouter>
+        <RevocationCenter
+          certificates={[]}
+          targetCertificateID={brokerCertificate.id}
+          identities={[]}
+          health={null}
+          distributions={[]}
+          onCertificateRevoked={onCertificateRevoked}
+        />
+      </MemoryRouter>,
+    );
+    await screen.findByRole("option", { name: `${brokerCertificate.subject} · active · exact certificate record` });
+    await user.click(screen.getByRole("button", { name: "Review exact plan" }));
+    await user.click(await screen.findByRole("button", { name: "Continue to confirmation" }));
+    await user.type(screen.getByLabelText("Type the exact credential label"), brokerCertificate.subject);
+    await user.click(screen.getByRole("button", { name: "Revoke reviewed credential" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("The exact certificate did not verify as revoked after execution.");
+    expect(apiMock.bulkRevokeCertificates).toHaveBeenCalledTimes(1);
+    expect(apiMock.getCertificate).toHaveBeenCalledTimes(4);
+    expect(onCertificateRevoked).not.toHaveBeenCalled();
+    expect(screen.queryByText("Local revocation time")).not.toBeInTheDocument();
+    expect(screen.queryByText("00af9862")).not.toBeInTheDocument();
+  });
+
   it("keeps an external command pending through a failed read and confirms only the selected leaf without resubmitting", async () => {
     apiMock.getCertificate.mockReset().mockResolvedValue(brokerCertificate);
     apiMock.graphBlastRadius.mockReset().mockResolvedValue({ node: null, affected: [], by_kind: {}, paths: [] });
@@ -797,6 +851,8 @@ describe("RevocationCenter", () => {
     await user.type(screen.getByLabelText("Type the exact credential label"), brokerCertificate.subject);
     await user.click(screen.getByRole("button", { name: "Revoke reviewed credential" }));
     expect(await screen.findByRole("status")).toHaveTextContent("the issuing CA has not yet confirmed it");
+    expect(screen.queryByText("Local revocation time")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Verify that the issuer’s signed CRL or OCSP response marks the certificate serial as revoked/)).not.toBeInTheDocument();
     expect(onCertificateRevoked).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Revoke reviewed credential" })).not.toBeInTheDocument();
 
@@ -816,6 +872,9 @@ describe("RevocationCenter", () => {
     apiMock.getCertificate.mockResolvedValue(revoked);
     // The visibility-aware live query detects the issuer result without another mutation.
     expect(await screen.findByText("Revocation accepted and the exact certificate now reads revoked.", {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(screen.getByText("Local revocation time")).toBeInTheDocument();
+    expect(screen.getByText("Time unavailable")).toBeInTheDocument();
+    expect(screen.queryByRole("time")).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open issuer confirmation" })).toHaveAttribute(
       "href",
       `/audit?type=certificate.revoked&q=${brokerCertificate.fingerprint}`,

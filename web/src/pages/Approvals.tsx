@@ -334,7 +334,7 @@ function ScopedApprovals({ scope }: { scope: string }) {
 
   const approve = useCallback(
     async (row: ApprovalQueueRow, singleOperator = false) => {
-      if (!approvalActionText(row) || ownerReviewUnavailable) return;
+      if (!approvalActionText(row) || ownerReviewUnavailable || rotationPreview(row) === "") return;
       if (row.resource_kind === "pam_service_reconcile" && (reconcileUnavailable || selectedRequest?.id !== row.id)) return;
       const key = rowKey(row);
       setBusyKey(key);
@@ -928,7 +928,13 @@ function ScopedApprovals({ scope }: { scope: string }) {
                 <Button
                   type="button"
                   disabled={
-                    Boolean(ownerReviewUnavailable || cloudReviewUnavailable || reconcileUnavailable || !approvalActionText(selectedRequest)) ||
+                    Boolean(
+                      ownerReviewUnavailable ||
+                      cloudReviewUnavailable ||
+                      reconcileUnavailable ||
+                      !approvalActionText(selectedRequest) ||
+                      rotationPreview(selectedRequest) === "",
+                    ) ||
                     busyKey === rowKey(selectedRequest) ||
                     requesterMatchesPrincipal(selectedRequest, user)
                   }
@@ -1205,8 +1211,34 @@ function IssuanceRequestSummary({ request }: { request: IssuanceRequest }) {
   );
 }
 
+// A pending rotation can predate structured preview evidence. Keep the
+// original refs visible, but never choose one of several fingerprints.
+function rotationPreview(row: ApprovalQueueRow): string | null {
+  if (row.resource_kind !== "mcp_tool" || row.action !== "execute") return null;
+  const operations = row.evidence_refs.filter((ref) => ref.startsWith("operation:"));
+  if (!operations.includes("operation:rotateStaticSecret")) return null;
+  const refs = row.evidence_refs.filter((ref) => ref.startsWith("preview:"));
+  if (operations.length !== 1 || refs.length !== 1 || !/^[1-9][0-9]*$/.test(row.target_version)) return "";
+  const digest = refs[0].slice("preview:".length);
+  return /^sha256:[0-9a-f]{64}$/.test(digest) ? digest : "";
+}
+
 function ReviewedTarget({ row }: { row: ApprovalQueueRow }) {
   const { t } = useTranslation();
+  const preview = rotationPreview(row);
+  if (preview !== null) {
+    return (
+      <>
+        <ReviewFact label={t("approvals.design.targetVersion")} value={row.target_version} mono />
+        {preview ? <ReviewFact label={t("approvals.design.rotationFingerprint")} value={preview} mono className="sm:col-span-2" /> : null}
+        <ReviewFact
+          label={t("approvals.design.rotationCheck")}
+          value={t(preview ? "approvals.design.rotationCompare" : "approvals.design.rotationMissing")}
+          className="sm:col-span-2"
+        />
+      </>
+    );
+  }
   // Dynamic leases have no numeric revision. Scope this exception to a single
   // immutable MCP operation so zero remains meaningful for versioned targets.
   const operations = row.evidence_refs.filter((ref) => ref.startsWith("operation:"));

@@ -465,7 +465,11 @@ function AuditWorkspace() {
               </div>
             ) : null}
           </form>
-          <EventDetail event={selectedCurrent} presentation={selectedCurrent ? auditPresentation(selectedCurrent, readableEvents) : undefined} />
+          <EventDetail
+            filtered={Boolean(applied.tool || applied.featureID || applied.action || applied.type || applied.q)}
+            event={selectedCurrent}
+            presentation={selectedCurrent ? auditPresentation(selectedCurrent, readableEvents) : undefined}
+          />
         </div>
       </AuditDisclosure>
 
@@ -745,7 +749,7 @@ function HashChainPanel({ events }: { events: AuditEvent[] }) {
   );
 }
 
-function EventDetail({ event, presentation }: { event: AuditEvent | null; presentation?: AuditPresentation }) {
+function EventDetail({ event, presentation, filtered }: { event: AuditEvent | null; filtered: boolean; presentation?: AuditPresentation }) {
   const { t } = useTranslation();
   if (!event) {
     return (
@@ -777,6 +781,7 @@ function EventDetail({ event, presentation }: { event: AuditEvent | null; presen
         <div>
           <dt className="font-medium text-muted-foreground">{translateNow("source.hash.a91069147f")}</dt>
           <dd className="break-all font-mono text-xs">{event.hash ?? "-"}</dd>
+          {filtered && event.hash ? <dd className="mt-1 text-muted-foreground">{t("audit.hash.selection")}</dd> : null}
         </div>
         <div>
           <dt className="font-medium text-muted-foreground">{translateNow("source.type.baaddf70fb")}</dt>
@@ -852,7 +857,17 @@ function affectedResourceLinks(event: AuditEvent, readable: AuditEvent["data"]):
     return typeof candidate === "string" ? candidate.trim() : "";
   };
 
-  const identityID = value("identity_id") || value("credential_id") || (event.type.startsWith("identity.") ? value("id") : "");
+  const fingerprint = value("fingerprint");
+  if ((event.type === "certificate.recorded" || event.type === "certificate.revoked") && /^[0-9a-f]{64}$/i.test(fingerprint)) {
+    add("audit.event.openCertificate", `/certificates?fingerprint=${fingerprint.toLowerCase()}`);
+  }
+  const requestIdentity =
+    event.type === "approval.requested" && value("resource_kind") === "identity"
+      ? value("resource_id")
+      : event.type === "approval.decision.recorded" && value("expected_resource_kind") === "identity"
+        ? value("expected_resource_id")
+        : "";
+  const identityID = value("identity_id") || value("credential_id") || (event.type.startsWith("identity.") ? value("id") : requestIdentity);
   if (identityID) add("audit.event.openIdentity", `/identities?identity=${encodeURIComponent(identityID)}`);
   const ownerID = value("owner_id") || (event.type.startsWith("owner.") ? value("id") : "");
   if (ownerID) add("audit.event.openOwner", `/owners?owner=${encodeURIComponent(ownerID)}`);

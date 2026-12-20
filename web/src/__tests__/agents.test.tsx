@@ -717,6 +717,94 @@ describe("agent fleet surface", () => {
     expect(screen.getByText(/stale heartbeat/i)).toBeInTheDocument();
   });
 
+  it("keeps an active enrollment visibly offline in both views until a fresh fleet read", async () => {
+    const [fresh, stale] = await apiMock.agents();
+    const enrolled = { ...fresh, last_seen_at: stale.last_seen_at, presence: stale.presence };
+    apiMock.agents.mockResolvedValueOnce([enrolled]).mockResolvedValueOnce([fresh]);
+    renderAgents("/agents?agent=ag-1");
+
+    await screen.findByRole("heading", { name: "0 of 1 active agents are online with a fresh heartbeat" });
+    const row = () => screen.getByRole("row", { name: /edge-01/ });
+    const panel = () => screen.getByRole("region", { name: "edge-01" });
+    expect(screen.getByRole("columnheader", { name: "Connection" })).toBeVisible();
+    expect(screen.getByRole("columnheader", { name: "Enrollment" })).toBeVisible();
+    expect(within(row()).getByText("Offline")).toBeVisible();
+    expect(within(row()).getByText("Active")).toBeVisible();
+    const diagnostic = within(row()).getByText(stale.presence.detail);
+    expect(diagnostic.closest("details")).not.toHaveAttribute("open");
+    fireEvent.click(within(row()).getByText("Last seen"));
+    expect(diagnostic).toBeVisible();
+    expect(within(panel()).getByText("Enrollment").nextElementSibling).toHaveTextContent("active");
+    expect(within(panel()).getByText("Connection").nextElementSibling).toHaveTextContent("Offline");
+    expect(within(panel()).getByText(stale.presence.detail)).toBeVisible();
+    expect(within(row()).getByRole("button", { name: "View details" })).toBeEnabled();
+    expect(within(row()).getByRole("button", { name: "Offboard" })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh fleet" }));
+    await screen.findByRole("heading", { name: "1 of 1 active agents is online with a fresh heartbeat" });
+    expect(within(row()).getByText("Online")).toBeVisible();
+    expect(within(panel()).getByText("Online")).toBeVisible();
+    expect(within(panel()).getByText("Enrollment").nextElementSibling).toHaveTextContent("active");
+    expect(screen.queryByText(stale.presence.detail)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["unreported", false, "Unknown", "No heartbeat has been recorded."],
+    ["clock_skew", false, "Offline", "The last heartbeat is ahead of the control plane."],
+    ["online", false, "Unknown", "Contradictory positive report."],
+    ["stale", true, "Unknown", "Contradictory stale report."],
+  ] as const)("separates enrollment from %s heartbeat evidence with online=%s", async (state, online, label, detail) => {
+    const [agent] = await apiMock.agents();
+    apiMock.agents.mockResolvedValueOnce([{ ...agent, presence: { state, online, detail, evaluated_at: "2026-12-20T10:00:00Z" } }]);
+    renderAgents("/agents?agent=ag-1");
+    await screen.findByRole("heading", { name: "0 of 1 active agents are online with a fresh heartbeat" });
+    const row = screen.getByRole("row", { name: /edge-01/ });
+    const panel = screen.getByRole("region", { name: "edge-01" });
+    expect(within(row).getByText(label)).toBeVisible();
+    expect(within(panel).getByText("Connection").nextElementSibling).toHaveTextContent(label);
+    expect(within(panel).getByText("Enrollment").nextElementSibling).toHaveTextContent("active");
+    if (state === "unreported" || state === "clock_skew") {
+      expect(within(panel).getByText(detail)).toBeVisible();
+    } else {
+      expect(screen.queryByText(detail)).not.toBeInTheDocument();
+      expect(within(panel).getByText(/reliable heartbeat assessment/)).toBeVisible();
+    }
+    if (label === "Unknown") expect(within(panel).queryByText(/this agent is not online/i)).not.toBeInTheDocument();
+  });
+
+  it("does not use a last-seen timestamp to guess connectivity when the server supplied no presence", async () => {
+    apiMock.agents.mockResolvedValueOnce([{ id: "ag-1", name: "edge-01", status: "active", last_seen_at: "2999-01-01T00:00:00Z" }]);
+    renderAgents("/agents?agent=ag-1");
+    const row = await screen.findByRole("row", { name: /edge-01/ });
+    expect(within(row).getByText("Unknown")).toBeVisible();
+    const panel = screen.getByRole("region", { name: "edge-01" });
+    expect(within(panel).getByText(/reliable heartbeat assessment/)).toBeVisible();
+    expect(screen.queryByText("Online")).not.toBeInTheDocument();
+    expect(screen.queryByText("Offline")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { status: "offboarded" },
+    { offboarded_at: "2026-12-20T11:00:00Z" },
+    { presence: { state: "offboarded", online: false, detail: "No more work.", evaluated_at: "2026-12-20T11:00:00Z" } },
+  ])("keeps offboarding terminal despite older active evidence (%o)", async (terminal) => {
+    const [agent] = await apiMock.agents();
+    apiMock.agents.mockResolvedValueOnce([{ ...agent, ...terminal, offboard_reason: "Retired test host" }]);
+    renderAgents("/agents?agent=ag-1");
+    await screen.findByRole("heading", { name: "No active agents remain" });
+    const row = screen.getByRole("row", { name: /edge-01/ });
+    expect(within(row).getByText("Not applicable")).toBeVisible();
+    expect(within(row).getByText("offboarded")).toBeVisible();
+    expect(within(row).queryByRole("button", { name: "Change roles" })).not.toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: "Offboard" })).not.toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: "Revoke certificate" })).not.toBeInTheDocument();
+    const panel = screen.getByRole("region", { name: "edge-01" });
+    expect(within(panel).getByText("Connection").nextElementSibling).toHaveTextContent("Not applicable");
+    expect(within(panel).getByText("Enrollment").nextElementSibling).toHaveTextContent("offboarded");
+    expect(within(panel).getByText("Retired test host")).toBeVisible();
+    expect(screen.queryByText("Online")).not.toBeInTheDocument();
+  });
+
   it("shows empty-fleet guidance when no agents are enrolled", async () => {
     apiMock.agents.mockResolvedValueOnce([]);
 

@@ -66,9 +66,10 @@ func ValidateTool(tool string) error {
 }
 
 type auditToolScope struct {
-	tool    string
-	types   map[string]bool
-	objects map[string]bool
+	tool               string
+	types              map[string]bool
+	objects            map[string]bool
+	certificateReviews map[string]certificateReview
 }
 
 func newAuditToolScope(tool string) (*auditToolScope, error) {
@@ -83,6 +84,25 @@ func newAuditToolScope(tool string) (*auditToolScope, error) {
 		return nil, err
 	}
 	return &auditToolScope{tool: tool, types: types[tool], objects: map[string]bool{}}, nil
+}
+
+// A decision and any subsequent status events refer back to the same
+// immutable operation. A display label or an unrelated resource with the
+// same name cannot establish certificate membership.
+type certificateReview struct {
+	identity, digest, action string
+}
+
+type certificateApprovalCoordinates struct {
+	ID             string `json:"id"`
+	Request        string `json:"request_id"`
+	Digest         string `json:"intent_digest"`
+	ResourceKind   string `json:"resource_kind"`
+	ResourceID     string `json:"resource_id"`
+	Action         string `json:"action"`
+	ExpectedKind   string `json:"expected_resource_kind"`
+	ExpectedID     string `json:"expected_resource_id"`
+	ExpectedAction string `json:"expected_action"`
 }
 
 type auditObjectCoordinates struct {
@@ -102,7 +122,29 @@ func workloadCertificateSource(source string) bool {
 // prefix. A later revocation need not repeat a certificate's original source.
 // Never infer membership from user-authored display names or private proof.
 func (s *auditToolScope) observe(e events.Event) {
-	if s == nil || s.tool != string(featureparity.ToolWorkloadsMachines) {
+	if s == nil {
+		return
+	}
+	if s.tool == string(featureparity.ToolCertificates) {
+		switch e.Type {
+		case "identity.created":
+			var obj auditObjectCoordinates
+			if json.Unmarshal(e.Data, &obj) == nil && obj.ID != "" && obj.Kind == "x509_certificate" {
+				s.objects["identity:"+obj.ID] = true
+			}
+		case "approval.requested":
+			var req certificateApprovalCoordinates
+			if json.Unmarshal(e.Data, &req) == nil && req.ID != "" && req.Digest != "" && req.Action != "" &&
+				req.ResourceKind == "identity" && s.objects["identity:"+req.ResourceID] {
+				if s.certificateReviews == nil {
+					s.certificateReviews = make(map[string]certificateReview)
+				}
+				s.certificateReviews[req.ID] = certificateReview{req.ResourceID, req.Digest, req.Action}
+			}
+		}
+		return
+	}
+	if s.tool != string(featureparity.ToolWorkloadsMachines) {
 		return
 	}
 	if e.Type != "certificate.recorded" && e.Type != "identity.created" {
@@ -137,6 +179,9 @@ func (s *auditToolScope) matches(e events.Event) bool {
 			return true
 		}
 	}
+	if s.tool == string(featureparity.ToolCertificates) {
+		return s.matchesCertificateLifecycle(e)
+	}
 	if s.tool != string(featureparity.ToolWorkloadsMachines) {
 		return false
 	}
@@ -152,4 +197,35 @@ func (s *auditToolScope) matches(e events.Event) bool {
 			(object.ID != "" && s.objects["certificate:"+object.ID]) || (object.Fingerprint != "" && s.objects["fingerprint:"+object.Fingerprint])
 	}
 	return (object.ID != "" && s.objects["identity:"+object.ID]) || (object.IdentityID != "" && s.objects["identity:"+object.IdentityID])
+}
+
+func (s *auditToolScope) matchesCertificateLifecycle(e events.Event) bool {
+	if strings.HasPrefix(e.Type, "identity.") {
+		var obj auditObjectCoordinates
+		if json.Unmarshal(e.Data, &obj) != nil {
+			return false
+		}
+		if e.Type == "identity.created" {
+			return obj.Kind == "x509_certificate" && s.objects["identity:"+obj.ID]
+		}
+		return obj.IdentityID != "" && s.objects["identity:"+obj.IdentityID]
+	}
+	switch e.Type {
+	case "approval.requested", "approval.decision.recorded", "approval.request.status_changed":
+	default:
+		return false
+	}
+	var fact certificateApprovalCoordinates
+	if json.Unmarshal(e.Data, &fact) != nil {
+		return false
+	}
+	if e.Type == "approval.requested" {
+		r, ok := s.certificateReviews[fact.ID]
+		return ok && fact.ResourceKind == "identity" && r.identity == fact.ResourceID && r.action == fact.Action && r.digest == fact.Digest
+	}
+	r, ok := s.certificateReviews[fact.Request]
+	return ok && r.digest == fact.Digest &&
+		(fact.ExpectedKind == "" || fact.ExpectedKind == "identity") &&
+		(fact.ExpectedID == "" || fact.ExpectedID == r.identity) &&
+		(fact.ExpectedAction == "" || fact.ExpectedAction == r.action)
 }
