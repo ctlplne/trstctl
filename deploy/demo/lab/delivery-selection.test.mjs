@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dryRunResultMatches, matchingAlertReceipt, verifiedDeliveryMatches } from "./delivery-selection.mjs";
+import { dryRunResultMatches, matchingAlertReceipt, retainedListenerReceipt, verifiedDeliveryMatches } from "./delivery-selection.mjs";
 
 test("fresh and retained dry runs accept only this request's target-vantage plan", () => {
   const queued = { destination: "connector.test", target: "site", connector: "nginx", status: "dry_run_queued", idempotency_key: "current" };
@@ -58,4 +58,42 @@ test("only the current authenticated operator alert counts on a busy sink", () =
   assert.deepEqual(matchingAlertReceipt([current, ...noise, current, ...noise], 1, subject), {
     number: noise.length + 2, channel: "opsgenie", priority: "P1",
   });
+});
+
+test("a retained listener must match the latest completed deployment or rollback for that identity", async () => {
+  const old = "ab".repeat(32);
+  const current = "cd".repeat(32);
+  const expected = { identityID: "id", targetName: "site", connector: "nginx", servedFingerprint: current };
+  const receipt = { id: "latest", identity_id: "id", target: "site", connector: "nginx",
+    destination: "connector.deploy", status: "verified", fingerprint: "sha256:" + current };
+  const certificate = { id: "leaf", identity_ids: ["id"], lifecycle_status: "active", fingerprint: current };
+  const latest = { identity_id: "id", receipt, certificate };
+  const restored = {
+    identity_id: "id",
+    receipt: { ...receipt, id: "restored", destination: "connector.rollback", status: "rolled_back", fingerprint: old },
+    certificate: { ...certificate, id: "previous", lifecycle_status: "superseded", fingerprint: old },
+  };
+  const check = (evidence, servedFingerprint = current) => retainedListenerReceipt(async (method, path) => {
+    assert.equal(method, "GET");
+    assert.equal(path, "/api/v1/identities/id/deployment-evidence");
+    return evidence;
+  }, { ...expected, servedFingerprint });
+  const mismatch = /latest confirmed deployment or rollback/;
+  assert.equal(await check(latest), receipt);
+  assert.equal(await check(restored, Array(32).fill("AB").join(":")), restored.receipt);
+  await assert.rejects(check(latest, old), mismatch);
+  await assert.rejects(check(restored, current), mismatch);
+  for (const absent of [null, {}, { receipt }, { ...latest, identity_id: "other" }, { ...latest, receipt: null },
+    { ...latest, certificate: null }]) await assert.rejects(check(absent), mismatch);
+  for (const changed of [
+    { id: "" }, { identity_id: "other" }, { target: "other" }, { connector: "apache" }, { status: "delivered" },
+    { status: "rolled_back" }, { destination: "connector.rollback" }, { fingerprint: old },
+  ]) await assert.rejects(check({ ...latest, receipt: { ...receipt, ...changed } }), mismatch);
+  for (const changed of [
+    { id: "" }, { identity_ids: ["other"] }, { identity_ids: undefined }, { lifecycle_status: "revoked" }, { fingerprint: old },
+  ]) await assert.rejects(check({ ...latest, certificate: { ...certificate, ...changed } }), mismatch);
+  for (const fingerprint of ["", "ff", "z".repeat(64)]) {
+    await assert.rejects(check({ ...latest, receipt: { ...receipt, fingerprint },
+      certificate: { ...certificate, fingerprint } }, fingerprint), mismatch);
+  }
 });

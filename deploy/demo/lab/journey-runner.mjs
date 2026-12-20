@@ -4,7 +4,7 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs
 import net from "node:net";
 import tls from "node:tls";
 import { validateRetainedBinding } from "./retained-binding.mjs";
-import { dryRunResultMatches, matchingAlertReceipt, verifiedDeliveryMatches } from "./delivery-selection.mjs";
+import { dryRunResultMatches, matchingAlertReceipt, retainedListenerReceipt, verifiedDeliveryMatches } from "./delivery-selection.mjs";
 
 const server = process.env.TRSTCTL_LAB_SERVER ?? "https://trstctl:8443";
 const bearer = readFileSync("/seed-state/bootstrap.token", "utf8").trim();
@@ -305,10 +305,10 @@ async function runTargetJourney(target, owner, agentID) {
     if (!served.authorized || !served.subject_alt_name.split(", ").includes(`DNS:${target.dns}`)) {
       throw new Error(`${target.connector} retained listener does not serve a trusted certificate for ${target.dns}`);
     }
-    const receipt = await findDelivery((item) => item.target === existingTarget.name &&
-      item.connector === target.connector && ["verified", "rolled_back"].includes(item.status) &&
-      normalizedFingerprint(item.fingerprint) === served.fingerprint_sha256, retained.id);
-    if (!receipt) throw new Error(`${target.connector} served certificate has no matching confirmed deployment or rollback receipt`);
+    const receipt = await retainedListenerReceipt(api, {
+      identityID: retained.id, targetName: existingTarget.name, connector: target.connector,
+      servedFingerprint: served.fingerprint_sha256,
+    });
     const dryRun = await api("POST", `/api/v1/connectors/targets/${encodeURIComponent(existingTarget.id)}/test`, {},
       `partner-lab-dry-run-${target.connector}-${existingTarget.id}-${runNonce}`);
     await waitFor(`${target.connector} retained target-vantage dry run`, async () =>

@@ -34,3 +34,24 @@ export function matchingAlertReceipt(records, baseline, subject) {
   if (index < 0) return null;
   return { number: index + 1, channel: records[index].channel, priority: records[index].priority };
 }
+
+// A UUID-ordered history can still contain a verified receipt for an old
+// certificate after the listener has drifted. Ask for the last completion
+// on this identity, then compare both records with the trusted live probe.
+export async function retainedListenerReceipt(api, { identityID, targetName, connector, servedFingerprint }) {
+  const evidence = await api("GET", `/api/v1/identities/${encodeURIComponent(identityID)}/deployment-evidence`);
+  const receipt = evidence?.receipt;
+  const leaf = evidence?.certificate;
+  const served = fingerprint(servedFingerprint);
+  const completed = (receipt?.destination === "connector.deploy" && receipt.status === "verified") ||
+    (receipt?.destination === "connector.rollback" && receipt.status === "rolled_back");
+  // Rollback can restore a superseded predecessor while the new leaf remains active in inventory.
+  if (!completed || !receipt.id || !identityID || evidence.identity_id !== identityID || receipt.identity_id !== identityID ||
+      receipt.target !== targetName || receipt.connector !== connector ||
+      !/^[a-f0-9]{64}$/.test(served) || fingerprint(receipt.fingerprint) !== served ||
+      !leaf?.id || !Array.isArray(leaf.identity_ids) || !leaf.identity_ids.includes(identityID) ||
+      !["active", "superseded"].includes(leaf.lifecycle_status) || fingerprint(leaf.fingerprint) !== served) {
+    throw new Error(`${connector} listener does not match the latest confirmed deployment or rollback and its certificate. Inspect identity deployment evidence before renewing.`);
+  }
+  return receipt;
+}
