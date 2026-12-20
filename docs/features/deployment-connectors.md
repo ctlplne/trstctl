@@ -2168,6 +2168,51 @@ dry-run copy; the `--host-exec-profile` file is the authority enforced where the
 effect runs, so operators keep their roots and actions aligned. To add a target
 trstctl doesn't ship, follow the [connector authoring guide](../guides/connector-authoring.md).
 
+### Automatic IIS renewal on a Windows host
+
+A PowerShell command pinned to today's file names can pass a directory check
+and then refuse the next import. Each new certificate changes the fingerprint
+in those names. For an unattended IP binding, give the local Windows agent a
+dedicated directory and an `iis_bindings` entry in its `--host-exec-profile`
+file. Keep the PowerShell and netsh programs under administrator control.
+Create the directory first. Restrict access to the agent account and the
+administrators responsible for the host.
+
+```json
+{
+  "allowed_roots": ["C:/ProgramData/trstctl/iis-payments"],
+  "iis_bindings": [
+    {
+      "binding": "10.0.0.14:443",
+      "import_dir": "C:/ProgramData/trstctl/iis-payments",
+      "powershell": "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe",
+      "netsh": "C:/Windows/System32/netsh.exe"
+    }
+  ]
+}
+```
+
+Use your listener IP and port. Use forward slashes in `import_dir`. In the
+destination, select your control-plane admission profile and copy the exact
+`binding` and `import_dir` values. Leave the application ID and store at
+their defaults. This mode is limited to the standard IIS application ID and
+the local machine's `MY` store. Keep existing certificate trust rules.
+Use separate host profiles for custom import programs. An agent refuses
+mixed legacy PowerShell or netsh actions and dedicated IIS bindings.
+
+Reload the host profile by restarting the agent. Run the destination preview.
+It checks the grant, paths and programs. It cannot establish permission to
+import into Windows or change the listener. The agent checks the public
+certificate and key, computes the two identifiers locally, and gives a fixed
+PowerShell command only the public file identifier on standard input.
+It checks the entire binding command against the local grant and the approved
+leaf. The private material never appears in the process arguments.
+
+Use a test listener first. Install, renew, then roll back. After each step
+compare `netsh http show sslcert ipport=10.0.0.14:443` with the certificate
+a fresh client receives. On failure, check that the old certificate is still
+served and secure any remaining staging files before retrying.
+
 ### Verify host activation and recovery
 
 - RabbitMQ uses [the broker's PEM cache refresh](https://www.rabbitmq.com/docs/ssl).

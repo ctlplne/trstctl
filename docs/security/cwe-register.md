@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4002 annotated sites across 35 rules. Each row is
+4006 annotated sites across 35 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -2075,7 +2075,7 @@ not this file.
 | `ee/whitelabel/email.go:126` | raster image data URI with a decodable base64 payload (CWE-79) |
 | `internal/assurance/customer_render.go:186` | the logo matched logoDataURI: a base64 PNG, JPEG, GIF or WebP data URI, never script-capable SVG or another scheme (CWE-79). |
 
-### G204 — CWE-78 OS command injection (492 sites)
+### G204 — CWE-78 OS command injection (495 sites)
 
 | Location | Reason |
 |---|---|
@@ -2176,6 +2176,9 @@ not this file.
 | `internal/agent/relay/adcsdatabase.go:364` | reviewed SEC-005 argv: fixed action flags built here; the binary is operator-configured and every value is validated as one non-option argument (CWE-78) |
 | `internal/agent/relay/adcsdatabase.go:372` | reviewed SEC-005 argv: fixed flags built by this package; the binary is operator-configured and every value is validated as one non-option argument (CWE-78) |
 | `internal/agent/relay/hostexec_haproxy_guard_test.go:153` | fixed Go builder and test-owned paths produce a self-contained fixture executable (CWE-78). |
+| `internal/agent/relay/hostexec_iis_test.go:36` | fixed test fixture, temporary output directory |
+| `internal/agent/relay/hostexec_iis_windows_test.go:54` | fixed Windows tools and test-owned identifiers |
+| `internal/agent/relay/hostexec_iis_windows_test.go:133` | host-only test listener with a loopback address from net.Listen |
 | `internal/agent/relay/hostrenew_tpm_test.go:192` | fixed Go tool compiles this test's owned source and output (CWE-78) |
 | `internal/agent/relay/native_probe_host_test.go:34` | local stock test executable, fixed arguments. |
 | `internal/agent/relay/native_probe_host_test.go:81` | fixed stock command against owned loopback fixtures. |
@@ -2209,7 +2212,7 @@ not this file.
 | `internal/cli/access_tunnel_cap_cr037_test.go:88` | fixed stock-client command and this test's private kubeconfig (CWE-78) |
 | `internal/cli/cbom_scan.go:101` | the operator names the scanner and its arguments; running it is the command's purpose (CWE-78) |
 | `internal/cli/cli_test.go:2675` | test executes a fixed local tool or fixture it built itself (CWE-78) |
-| `internal/connector/localops.go:581` | operator-configured local-ops action command; running it is the feature (CWE-78) |
+| `internal/connector/localops.go:599` | operator-configured local-ops action command; running it is the feature (CWE-78) |
 | `internal/connector/wasm/host/host_test.go:45` | fixed toolchain and package; output confined to the temp dir (CWE-78). |
 | `internal/crypto/kmswrap/external_kms.go:217` | operator-configured external KMS helper command (CWE-78) |
 | `internal/crypto/pfx/alias_test.go:92` | runs the locally installed JDK tool with fixed arguments (CWE-78). |
@@ -2981,9 +2984,9 @@ not this file.
 | `internal/agent/relay/host_pqc_predecessor_test.go:47` | test-owned directory (CWE-22) |
 | `internal/agent/relay/host_renew_pending.go:145` | validated agent-local state directory |
 | `internal/agent/relay/host_renew_pending_replay_test.go:52` | test-owned directory |
-| `internal/agent/relay/hostexec.go:164` | operator-supplied profile path, read at their instruction (CWE-22) |
-| `internal/agent/relay/hostexec.go:187` | operator-supplied profile path, read at their instruction (CWE-22) |
-| `internal/agent/relay/hostexec.go:268` | operator-supplied profile path, read at their instruction (CWE-22) |
+| `internal/agent/relay/hostexec.go:166` | operator-supplied profile path, read at their instruction (CWE-22) |
+| `internal/agent/relay/hostexec.go:189` | operator-supplied profile path, read at their instruction (CWE-22) |
+| `internal/agent/relay/hostexec.go:270` | operator-supplied profile path, read at their instruction (CWE-22) |
 | `internal/agent/relay/hostexec_haproxy_guard_test.go:208` | private test directory and fixed path (CWE-22) |
 | `internal/agent/relay/hostposture_store_test.go:34` | test-owned directory |
 | `internal/agent/relay/hostrenew_tpm_test.go:140` | owned fixture log (CWE-22) |
@@ -3686,7 +3689,7 @@ not this file.
 | `tools/trstctllint/upsertarbiter/upsertarbiter.go:287` | migration files under the repository store package (CWE-22) |
 | `tools/trstctllint/upsertarbiter/upsertarbiter_test.go:66` | test-only baseline dump to a path the operator chose via UPSERTARBITER_BASELINE_OUT (CWE-22) |
 
-### G306 — CWE-276 Incorrect default permissions (file write) (163 sites)
+### G306 — CWE-276 Incorrect default permissions (file write) (164 sites)
 
 | Location | Reason |
 |---|---|
@@ -3729,6 +3732,7 @@ not this file.
 | `internal/agent/relay/adcsdatabase_test.go:260` | a test-owned executable stand-in (CWE-276). |
 | `internal/agent/relay/adcsdecide_test.go:47` | a test-owned executable stand-in (CWE-276). |
 | `internal/agent/relay/adcsrevoke_test.go:46` | a test-owned executable stand-in (CWE-276). |
+| `internal/agent/relay/hostexec_iis_test.go:133` | executable preflight fixtures |
 | `internal/agent/relay/recovery_check_test.go:31` | the fixture IS an executable; 0755 is its required mode (CWE-276) |
 | `internal/agent/relay/selfupgrade_test.go:35` | the fixture IS an executable; 0755 is its required mode (CWE-276) |
 | `internal/agent/relay/swtpm_host_key_journey_test.go:284` | the container's stock nginx config path, as the package installs it (CWE-276) |

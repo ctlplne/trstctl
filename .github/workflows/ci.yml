@@ -1109,7 +1109,7 @@ jobs:
   # Samba proves the directory separately; this does not qualify an AD forest.
   # Each A267 stage is its own step (CR-150): once the runner is set up, every
   # stage runs whether or not an earlier one passed, and each fails on its own
-  # exit code and missing marker. The stages' go test deadlines add up to 64
+  # exit code and missing marker. The stages' go test deadlines add up to 68
   # minutes; with runner setup, test-binary builds, the IIS features and cmd/go's
   # grace after each deadline, 90 minutes keeps a hung stage from cutting off the
   # stages after it.
@@ -1206,6 +1206,15 @@ jobs:
           $a267IISOutput | ForEach-Object { Write-Output $_ }
           if ($LASTEXITCODE -ne 0) { throw 'Native IIS pool lifecycle failed' }
           if (($a267IISOutput -join "`n") -notmatch 'A267_WINDOWS_IIS_OK') { throw 'Required native IIS proof marker missing' }
+      - name: Native IIS certificate binding, renewal and rollback
+        if: ${{ !cancelled() && steps.prefetch.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $env:TRSTCTL_IIS_LAB = '1'
+          $iisBinding = & go test -count=1 -tags trstctl_iis_lab -timeout 4m -run '^TestNativeIISCertificateBinding$' -v ./internal/agent/relay 2>&1
+          $iisBinding | ForEach-Object { Write-Output $_ }
+          if ($LASTEXITCODE -ne 0) { throw 'Native HTTP.sys lifecycle failed' }
+          if (($iisBinding -join "`n") -notmatch 'IIS_HTTP_SYS_RENEWAL_OK') { throw 'Missing HTTP.sys renewal evidence' }
       - name: Native task execution journal (A267)
         if: ${{ !cancelled() && steps.prefetch.outcome == 'success' }}
         shell: pwsh

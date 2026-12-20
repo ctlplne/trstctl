@@ -21,6 +21,7 @@ import (
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/connector/caddy"
+	"trstctl.com/trstctl/internal/connector/iis"
 	"trstctl.com/trstctl/internal/connector/javakeystore"
 	"trstctl.com/trstctl/internal/connector/mysql"
 	"trstctl.com/trstctl/internal/connector/native/filepolicy"
@@ -95,6 +96,7 @@ func ExecutesOnHost(name string) bool {
 // argv would expose it in the process table and make it something a deployment
 // system rewrites; putting it in a file makes it something an operator owns.
 type HostProfile struct {
+	IISBindings                   []connector.IISBinding                 `json:"iis_bindings,omitempty"`
 	WindowsLocalAccountWrites     []hostaccounts.RotationGrant           `json:"windows_local_account_writes,omitempty"`
 	WindowsLocalAccountsInventory bool                                   `json:"windows_local_accounts_inventory,omitempty"`
 	WindowsDependentWrites        []connector.WindowsDependentWriteGrant `json:"windows_dependent_writes,omitempty"`
@@ -318,7 +320,7 @@ func LoadHostProfile(path string) (connector.LocalOpsConfig, error) {
 	if len(profile.AllowedRoots) == 0 {
 		// A cluster agent writes Secrets through the API and touches no host
 		// files, so it carries no roots, commands or listener containments.
-		if len(profile.Actions) > 0 || len(profile.Containments) > 0 {
+		if len(profile.Actions) > 0 || len(profile.Containments) > 0 || len(profile.IISBindings) > 0 {
 			return connector.LocalOpsConfig{}, errors.New("relay: a host profile with actions or containments must name the allowed roots they act in")
 		}
 		if hostKeyTPM != nil {
@@ -363,6 +365,7 @@ func LoadHostProfile(path string) (connector.LocalOpsConfig, error) {
 		})
 	}
 	configured := connector.LocalOpsConfig{
+		IISBindings:                   profile.IISBindings,
 		WindowsLocalAccountsInventory: profile.WindowsLocalAccountsInventory,
 		WindowsLocalAccountWrites:     neutralLocalAccountGrants(profile.WindowsLocalAccountWrites),
 		WindowsDependentWrites:        profile.WindowsDependentWrites,
@@ -376,6 +379,9 @@ func LoadHostProfile(path string) (connector.LocalOpsConfig, error) {
 		KubernetesSecretNamespaces:    namespaces,
 		HostKeyTPM:                    hostKeyTPM,
 		CertificateTrust:              certificateTrust,
+	}
+	if err := validateIISBindings(configured); err != nil {
+		return connector.LocalOpsConfig{}, err
 	}
 	if _, err := connector.NewLocalOps(configured); err != nil {
 		return connector.LocalOpsConfig{}, fmt.Errorf("relay: invalid host profile: %w", err)
@@ -479,12 +485,25 @@ func ExecuteOnHost(
 	if intent.KeyCustody == HostKeyCustodyTPM && !slices.Contains(tpmHostKeyConnectors, intent.Connector) {
 		return connector.Stats{}, errors.New("relay: this connector cannot install a TPM host key")
 	}
+	pinnedIIS := intent.Connector == "iis" && len(profile.IISBindings) > 0
+	if pinnedIIS {
+		if _, err := iisProfile(profile, target, nil); err != nil {
+			return connector.Stats{}, err
+		}
+	}
 	servingCertPEM, keyBuffer, err := validateHostMaterial(profile, intent, material)
 	if err != nil {
 		return connector.Stats{}, err
 	}
 	defer keyBuffer.Destroy()
 	keyPEM := keyBuffer.Bytes()
+	if pinnedIIS {
+		profile, err = iisProfile(profile, target, servingCertPEM)
+		if err != nil {
+			return connector.Stats{}, err
+		}
+		intent.Fingerprint = connector.CertificateFingerprint(servingCertPEM)
+	}
 
 	if intent.Connector == KubernetesSecretConnector {
 		return installKubernetesSecret(ctx, profile, intent, servingCertPEM, keyPEM)
@@ -517,6 +536,9 @@ func ExecuteOnHost(
 			return connector.Stats{}, fmt.Errorf("relay: host exec profile is not usable: %w", localErr)
 		}
 		ops = local
+		if pinnedIIS {
+			ops = iis.RestrictHostOps(local, profile.IISBindings[0], intent.Fingerprint)
+		}
 	}
 	return connector.Run(ctx, built, ops, connector.Deployment{
 		Target:      intent.Target,
@@ -720,6 +742,13 @@ func DryRunOnHost(
 				return plan, nil
 			}
 		}
+		if intent.Connector == "iis" && len(profile.IISBindings) > 0 {
+			profile, err = iisProfile(profile, target, nil)
+			if err != nil {
+				plan.Steps = append(plan.Steps, PlanStep{Name: "host-authority", Status: StepFailed, Detail: err.Error()})
+				return plan, nil
+			}
+		}
 		if err := connector.PreflightLocalOps(profile, built.Capabilities(), actions); err != nil {
 			plan.Steps = append(plan.Steps, PlanStep{
 				Name: "host-authority", Status: StepFailed,
@@ -741,6 +770,13 @@ func DryRunOnHost(
 			}
 		}
 		detail := "target directories and logical commands fit inside the operator-owned host exec profile"
+		if intent.Connector == "iis" {
+			if len(profile.IISBindings) > 0 {
+				detail = "The IIS binding and import directory match this host. Test a real renewal to verify Windows store permissions and the served certificate."
+			} else {
+				detail = "The command names and directory match. An exact PowerShell pin for one certificate can reject the next fingerprint. Configure iis_bindings on the host for automatic renewal."
+			}
+		}
 		if intent.Connector == "mysql" {
 			detail += ". Preview does not verify MySQL server or client trust. Check ssl_ca or ssl_capath for the current and replacement chains. The agent does not change CA trust."
 		}

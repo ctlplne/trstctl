@@ -5,6 +5,7 @@ package connector
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -48,6 +49,17 @@ type LocalAction struct {
 	Args        []string
 	PassArgs    bool
 	Timeout     time.Duration
+	// IISImportFingerprint is a public SHA-256 identifier for a pinned
+	// import script. This is never read from tenant JSON or a command line.
+	IISImportFingerprint string
+}
+
+// IISBinding grants a host agent one local listener and import directory.
+type IISBinding struct {
+	Binding    string `json:"binding"`
+	ImportDir  string `json:"import_dir"`
+	PowerShell string `json:"powershell"`
+	Netsh      string `json:"netsh"`
 }
 
 // LocalOpsConfig is the trusted boundary for co-resident/shared-volume targets.
@@ -71,6 +83,7 @@ type CertificateTrustConfig struct {
 }
 
 type LocalOpsConfig struct {
+	IISBindings []IISBinding
 	// ServiceReadGroups binds a service and an exact installed path to a read-only group.
 	ServiceReadGroups []filepolicy.ReadGroup
 	// WindowsLocalAccountsInventory grants read-only local-SAM discovery.
@@ -277,6 +290,11 @@ func NewLocalOps(cfg LocalOpsConfig) (Ops, error) {
 			return nil, errors.New("connector: local action requires a logical name and absolute command")
 		}
 		base := strings.TrimSuffix(strings.ToLower(filepath.Base(copyAction.Command)), ".exe")
+		if fp := copyAction.IISImportFingerprint; fp != "" {
+			if _, err := hex.DecodeString(fp); err != nil || len(fp) != 64 || fp != strings.ToLower(fp) || base != "powershell" || copyAction.LogicalName != "powershell" {
+				return nil, errors.New("connector: invalid fingerprint or executable for IIS import")
+			}
+		}
 		if _, isShell := localShellExecutables[base]; isShell {
 			// IIS exposes PowerShell as its native administrative API. It is safe
 			// only when the operator pins both the connector's complete logical
@@ -579,6 +597,9 @@ func (o *localOps) ExecContext(parent context.Context, name string, args []strin
 		commandArgs = append(commandArgs, args...)
 	}
 	cmd := exec.CommandContext(ctx, action.Command, commandArgs...) // #nosec G204 -- operator-configured local-ops action command; running it is the feature (CWE-78)
+	if action.IISImportFingerprint != "" {
+		cmd.Stdin = strings.NewReader(action.IISImportFingerprint + "\n")
+	}
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C"}
 	var output limitedBuffer
 	defer output.Destroy()
