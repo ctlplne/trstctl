@@ -367,6 +367,11 @@ function MCPBoundary({ readOnly }: { readOnly?: boolean }) {
 }
 
 export function Assistant() {
+  const { user, loading, preview } = useAuth();
+  return <ScopedAssistant key={JSON.stringify([loading, preview, user?.tenant_id, user?.subject, user?.signed_in_at, user?.permissions])} />;
+}
+
+function ScopedAssistant() {
   const { t } = useTranslation();
   const { user } = useAuth();
   const graph = hasPermission(user, "graph:read");
@@ -390,6 +395,7 @@ export function Assistant() {
   const [runtime, setRuntime] = useState<LazyResource<AIStatus>>(idleResource);
   const [support, setSupport] = useState<LazyResource<EnterpriseSupportStatus>>(idleResource);
   const [tools, setTools] = useState<LazyResource<MCPTools>>(idleResource);
+  const submission = useRef(0);
   const workspaceHeadingRef = useRef<HTMLHeadingElement>(null);
   const runtimeRequestActive = useRef(false);
   const supportRequestActive = useRef(false);
@@ -500,14 +506,25 @@ export function Assistant() {
     }
   }
 
-  function selectTab(nextTab: Tab) {
-    setTab(nextTab);
+  // A reply only describes the form that was submitted. Edits and tab changes
+  // also invalidate in-flight responses, including their errors and loading state.
+  function invalidateSubmission(form?: "query" | "rca") {
+    submission.current++;
     setError(null);
+    setLoading(null);
+    if (form === "query") setQueryAnswer(null);
+    if (form === "rca") setRCAAnswer(null);
+  }
+
+  function selectTab(nextTab: Tab) {
+    if (nextTab !== tab) invalidateSubmission();
+    setTab(nextTab);
     if (nextTab === "mcp") void loadTools();
   }
 
   async function runQuery(e: FormEvent) {
     e.preventDefault();
+    const request = ++submission.current;
     setError(null);
     setLoading("query");
     setQueryAnswer(null);
@@ -520,17 +537,19 @@ export function Assistant() {
         surfaces,
         limit: 25,
       });
-      setQueryAnswer(answer);
+      if (request === submission.current) setQueryAnswer(answer);
     } catch (err) {
+      if (request !== submission.current) return;
       if (err instanceof ApiError && err.status === 503) setSubmissionDisabled(true);
       setError(formatError(err));
     } finally {
-      setLoading(null);
+      if (request === submission.current) setLoading(null);
     }
   }
 
   async function runRCA(e: FormEvent) {
     e.preventDefault();
+    const request = ++submission.current;
     setError(null);
     setLoading("rca");
     setRCAAnswer(null);
@@ -540,12 +559,13 @@ export function Assistant() {
         question: rcaQuestion.trim(),
         subject: rcaSubject.trim() || undefined,
       });
-      setRCAAnswer(answer);
+      if (request === submission.current) setRCAAnswer(answer);
     } catch (err) {
+      if (request !== submission.current) return;
       if (err instanceof ApiError && err.status === 503) setSubmissionDisabled(true);
       setError(formatError(err));
     } finally {
-      setLoading(null);
+      if (request === submission.current) setLoading(null);
     }
   }
 
@@ -691,7 +711,7 @@ export function Assistant() {
                 <CardTitle>{t("assistant.design.queryTitle")}</CardTitle>
               </CardHeader>
               <CardContent>
-                <form onSubmit={runQuery} className="space-y-4">
+                <form onChange={() => invalidateSubmission("query")} onSubmit={runQuery} className="space-y-4">
                   <label className="block space-y-2 text-body font-medium">
                     {translateNow("source.question.289aff12b0")}
                     <textarea
@@ -714,11 +734,22 @@ export function Assistant() {
                         {translateNow("source.subject.6897128384")}
                         <input
                           className="w-full rounded-control border border-border bg-background px-3 py-2 text-body font-normal"
+                          aria-describedby="assistant-query-filter"
                           value={subject}
                           onChange={(event) => setSubject(event.target.value)}
                           placeholder={translateNow("source.optional.59be71333c")}
                         />
                       </label>
+                      <div id="assistant-query-filter" className="space-y-1 text-body text-muted-foreground">
+                        <p>{t("assistant.filter.question")}</p>
+                        <ul className="list-disc pl-5">
+                          {surfaces.includes("certificates") && <li>{t("assistant.filter.certificates")}</li>}
+                          {surfaces.includes("owners") && <li>{t("assistant.filter.owners")}</li>}
+                          {surfaces.includes("graph") && <li>{t("assistant.filter.graph")}</li>}
+                          {surfaces.includes("cbom") && <li>{t("assistant.filter.cbom")}</li>}
+                          {surfaces.includes("log") && <li>{t("assistant.filter.log")}</li>}
+                        </ul>
+                      </div>
                       <fieldset className="space-y-2">
                         <legend className="text-body font-medium">{translateNow("source.evidence.surfaces.6acbb05a44")}</legend>
                         <div className="flex flex-wrap gap-3">
@@ -755,7 +786,7 @@ export function Assistant() {
               </CardHeader>
               <CardContent>
                 <RCAWorkspaceDisclosure />
-                <form onSubmit={runRCA} className="space-y-4">
+                <form onChange={() => invalidateSubmission("rca")} onSubmit={runRCA} className="space-y-4">
                   <div className="grid gap-4 md:grid-cols-[2fr_1fr]">
                     <label className="space-y-2 text-body font-medium">
                       {translateNow("source.question.289aff12b0")}

@@ -1,3 +1,4 @@
+import { AppQueryProvider } from "@/lib/query";
 import { useAuth } from "@/auth/AuthProvider";
 import { AppShell } from "@/components/AppShell";
 import { RbacProvider } from "@/components/rbac";
@@ -9,10 +10,14 @@ export function AuthenticatedShell() {
   const { user, preview } = useAuth();
   if (!user) return null;
   return (
-    <RbacProvider permissions={user.permissions ?? []}>
-      <CapabilityProvider enabled={!preview}>
-        <AppShell />
-      </CapabilityProvider>
-    </RbacProvider>
+    // Keep the query client inside this lazy route. Leaving the tenant shell
+    // discards the client before another session can use its cache.
+    <AppQueryProvider>
+      <RbacProvider permissions={user.permissions ?? []}>
+        <CapabilityProvider enabled={!preview}>
+          <AppShell />
+        </CapabilityProvider>
+      </RbacProvider>
+    </AppQueryProvider>
   );
 }

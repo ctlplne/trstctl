@@ -25,6 +25,7 @@ import { EABCredentialsPanel } from "@/pages/protocols/EABCredentialsPanel";
 import { ACMEOperatorPanel } from "@/pages/protocols/ACMEOperatorPanel";
 import { ACMEAdminPanel } from "@/pages/protocols/ACMEAdminPanel";
 import { ESTOperatorPanel } from "@/pages/protocols/ESTOperatorPanel";
+import { EnrollmentReceipt } from "@/pages/protocols/EnrollmentReceipt";
 import estCommands from "@/pages/protocols/estClientSetup.json";
 import { SCEPOperatorPanel } from "@/pages/protocols/SCEPOperatorPanel";
 import { CMPOperatorPanel } from "@/pages/protocols/CMPOperatorPanel";
@@ -1469,6 +1470,7 @@ function ProtocolOverview() {
                         </div>
                       );
                     })}
+                    {(protocol.id === "est" || protocol.id === "cmp") && <EnrollmentReceipt method={protocol.id === "est" ? "EST" : "CMP"} />}
                   </div>
                 </div>
               </section>

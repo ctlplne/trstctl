@@ -5,6 +5,7 @@ package perf
 import (
 	"context"
 	"errors"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -53,6 +54,13 @@ func TestCaptureSoakSeriesFeedsAnalyzer(t *testing.T) {
 			sample.SlowestIssuance.SignerRPCs < 1 || sample.SlowestIssuance.JetStreamAppends < 1 ||
 			sample.SlowestIssuance.PGRoundTrips < 1 {
 			t.Fatalf("sample %d missing measured issuance work: %+v", i, sample.SlowestIssuance)
+		}
+		path := sample.SlowestIssuance.SoakPath
+		elapsed := path.CreateIdentityMS + path.SubmitTransitionMS + path.DispatchMS + path.ObserveDeliveryMS
+		if path.Ordinal < 1 || path.Ordinal > sample.IssuanceRequests || path.CreateIdentityMS <= 0 ||
+			path.SubmitTransitionMS <= 0 || path.DispatchMS <= 0 || path.ObserveDeliveryMS <= 0 ||
+			math.Abs(elapsed-sample.SlowestIssuance.TotalMS) > 0.000001 {
+			t.Fatalf("sample %d invalid caller wall times: %+v", i, sample.SlowestIssuance)
 		}
 		if sample.T.IsZero() {
 			t.Fatalf("sample %d has zero timestamp", i)

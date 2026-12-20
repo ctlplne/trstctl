@@ -43,8 +43,8 @@ func (a *API) cloudMachineChangeRoutes() []route {
 	return []route{
 		{method: "POST", path: "/api/v1/cloud-entitlements/changes", opID: "proposeCloudMachineChange", summary: "Propose one exact reviewed cloud machine change", handler: a.proposeCloudMachineChange, reqSchema: "CloudMachineChangeRequest", resSchema: "CloudMachineChange", successCode: "201", mutation: true, perm: authz.AccessWrite},
 		{method: "GET", path: "/api/v1/cloud-entitlements/changes", opID: "listCloudMachineChanges", summary: "List captured cloud machine change intents and native results", handler: a.listCloudMachineChanges, resSchema: "CloudMachineChangeList", query: []param{{name: "limit", typ: "integer"}, {name: "cursor"}, {name: "finding_id"}}, successCode: "200", perm: authz.AccessRead},
-		{method: "GET", path: "/api/v1/cloud-entitlements/changes/{id}", opID: "getCloudMachineChange", summary: "Read one cloud machine change and its native postcondition", handler: a.getCloudMachineChange, resSchema: "CloudMachineChange", successCode: "200", perm: authz.AccessRead},
-		{method: "POST", path: "/api/v1/cloud-entitlements/changes/{id}/execute", opID: "executeCloudMachineChange", summary: "Consume exact human approval and queue the captured cloud intent", handler: a.executeCloudMachineChange, resSchema: "CloudMachineChange", successCode: "202", mutation: true, perm: authz.AccessWrite},
+		{method: "GET", path: "/api/v1/cloud-entitlements/changes/{id}", opID: "getCloudMachineChange", summary: "Read one cloud machine change and its native postcondition", handler: a.getCloudMachineChange, pathParams: []param{pathUUID("id")}, resSchema: "CloudMachineChange", successCode: "200", perm: authz.AccessRead},
+		{method: "POST", path: "/api/v1/cloud-entitlements/changes/{id}/execute", opID: "executeCloudMachineChange", summary: "Consume exact human approval and queue the captured cloud intent", handler: a.executeCloudMachineChange, pathParams: []param{pathUUID("id")}, resSchema: "CloudMachineChange", successCode: "202", mutation: true, perm: authz.AccessWrite},
 	}
 }
 

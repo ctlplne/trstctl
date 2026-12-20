@@ -38,6 +38,11 @@ if [ "$#" -eq 0 ]; then
   echo "$TRSTCTL_BUNDLED_PG_CACHE_ROOT" >> "$ASSETS/cache-roots"
   exit 0
 fi
+if [ "$#" -eq 1 ] && [ "$1" = --check-config ]; then
+  pwd -P
+  printf '%s\\n' "$TRSTCTL_SERVER_ADDR" "$TRSTCTL_AGENT_CHANNEL_ADDR" "$TRSTCTL_BUNDLED_PG_CACHE_ROOT" "$TRSTCTL_CONFIG_FILE"
+  exit "${OFFLINE_CODE:-0}"
+fi
 if [ "$1" = standalone ]; then
   if [ "$2" = --help ]; then
     case "${RECOVERY_HELP:-current}" in
@@ -218,6 +223,8 @@ esac
         resume(variables=denied, ok=False)
     resume("--start", ok=False)
     assert "preflight" in resume("--help")
+    assert "check-config" in resume("--help")
+    resume("check-config", "extra", ok=False)
     # An installer can be pinned independently of the requested binary release.
     # Check the actual program before promising recovery or forwarding paths.
     for mode in ("legacy", "unrelated"):
@@ -246,7 +253,20 @@ esac
     assert (files / "recovery-args").read_text().splitlines() == [
         "standalone", "restore", "--home=" + str(evaluation), "--archive=file", "--key-file=key"]
     assert not evaluation.exists()
+    resume("check-config", ok=False)
+    assert not evaluation.exists()
     (root / "saved-offline").rename(evaluation)
+    starts = (files / "server-starts").read_bytes()
+    settings = dict(local, TRSTCTL_CONFIG_FILE="config file.json")
+    assert resume("check-config", variables=settings).splitlines() == [
+        str(evaluation), "127.0.0.1:8443", "127.0.0.1:9443", str(evaluation), "config file.json"]
+    overrides = dict(settings, TRSTCTL_SERVER_ADDR="127.0.0.1:18443",
+                     TRSTCTL_AGENT_CHANNEL_ADDR="127.0.0.1:19443",
+                     TRSTCTL_BUNDLED_PG_CACHE_ROOT=str(scratch))
+    assert resume("check-config", variables=overrides).splitlines() == [
+        str(evaluation), "127.0.0.1:18443", "127.0.0.1:19443", str(scratch), "config file.json"]
+    resume("check-config", variables=dict(settings, OFFLINE_CODE="9"), ok=False)
+    assert (files / "server-starts").read_bytes() == starts
     resume("setup-link", "extra", ok=False)
     assert not (files / "link-lookups").exists()
     assert resume("setup-link") == "private-test-code\n"
@@ -265,6 +285,7 @@ esac
     evaluation.symlink_to(scratch, target_is_directory=True)
     resume(ok=False)
     resume("setup-link", ok=False)
+    resume("check-config", ok=False)
     evaluation.unlink()
     (root / "saved").rename(evaluation)
     evaluation.chmod(0o777)

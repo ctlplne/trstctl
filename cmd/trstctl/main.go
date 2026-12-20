@@ -836,10 +836,16 @@ func configSummary(cfg *config.Config) string {
 		}
 		fmt.Fprintf(&b, "auth.oidc.tenant_mapping: %s\n", mode)
 	}
-	// Served AI / RCA / NL-query / MCP surface (SURFACE-003): show whether the binary
-	// mounts /api/v1/ai/* + /api/v1/mcp/* (read-only, tenant-scoped). The AI model is
-	// air-gapped/opt-in by default, so this reports the surface, not any model endpoint.
+	// Show host settings only. A configured service may still lack a target,
+	// an eligible recipient, or a caller with the required permissions.
 	fmt.Fprintf(&b, "ai.enable_api: %t\n", cfg.AI.EnableAPI)
+	fmt.Fprintf(&b, "ai.mcp_write_tools: %t\n", cfg.AI.MCPWriteTools)
+	fmt.Fprintf(&b, "pam.enabled: %t\n", cfg.PAM.Enabled)
+	fmt.Fprintf(&b, "pam.allow_empty_targets: %t\n", cfg.PAM.AllowEmptyTargets)
+	fmt.Fprintf(&b, "pam.required_approvals: %d\n", cfg.PAM.RequiredApprovals)
+	fmt.Fprintf(&b, "notifications.email.enabled: %t\n", cfg.Notifications.Email.Enabled)
+	fmt.Fprintf(&b, "notifications.email.named_recipients: %t\n", cfg.Notifications.Email.NamedRecipients)
+	fmt.Fprintf(&b, "notifications.email.certificate_owner_notices: %t\n", cfg.Notifications.Email.CertificateOwnerNotices)
 	fmt.Fprintf(&b, "telemetry.enabled: %t\n", cfg.Telemetry.Enabled)
 	if cfg.Telemetry.Enabled {
 		fmt.Fprintf(&b, "telemetry.endpoint: %s\n", cfg.Telemetry.Endpoint)

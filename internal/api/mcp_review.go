@@ -128,6 +128,14 @@ func (a *API) reviewMCPMutation(w http.ResponseWriter, r *http.Request, m *mcpRe
 				return nil, err
 			}
 		}
+		switch m.route.OperationID {
+		case "renewDynamicSecretLease", "revokeDynamicSecretLease", "rotateStaticSecret":
+			bound, err := a.bindSecretReview(ctx, r, body, m.tenant, m.route.OperationID, &intent)
+			if err != nil {
+				return nil, err
+			}
+			ctx = bound
+		}
 		row, err := a.orch.EnsureOperationApprovalRequest(ctx, m.tenant, intent)
 		if err != nil {
 			return nil, err

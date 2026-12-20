@@ -1,0 +1,310 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
+import { AssistantTools } from "@/pages/AssistantTools";
+import { evidenceArgs, initialEvidence } from "@/pages/AssistantEvidence";
+
+const { callMCPTool, session } = vi.hoisted(() => ({
+  callMCPTool: vi.fn(),
+  session: { subject: "reader", tenant_id: "tenant", permissions: ["identities:read"] },
+}));
+vi.mock("@/lib/api", async (orig) => ({ ...(await orig<typeof import("@/lib/api")>()), api: { callMCPTool } }));
+vi.mock("@/auth/AuthProvider", () => ({ useAuth: () => ({ user: session }) }));
+const owner = "6176eeeb-d8b2-4e2e-86a8-c6c2c95868ea";
+const identity = "7020e78a-4eb1-45ec-9201-3657f7563310";
+const cert = "31f62db6-aded-4bcb-83a4-a43676b85960";
+const estate = "rest_get_application_estate";
+const actions = "rest_list_owner_remediation_actions";
+const approvals = "rest_list_approval_requests";
+const health = "rest_get_certificate_health";
+const project = "rest_get_secret_project";
+const revoked = "rest_get_identity_revocation_report";
+const attributed = "rest_list_ownership_attribution";
+
+const form = (tool: string, runnable = true, readOnly = true) => (
+  <MemoryRouter>
+    <AssistantTools catalog={{ read_only: readOnly, tools: [tool] }} runnable={runnable} recheck={vi.fn()} />
+  </MemoryRouter>
+);
+function start(tool: string) {
+  const user = userEvent.setup();
+  const view = render(form(tool));
+  expect(screen.queryByLabelText("Subject")).toBeNull();
+  return { view, user, invoke: screen.getByRole("button", { name: "Invoke" }) };
+}
+function finding(kind: string, fields: Record<string, unknown>) {
+  return {
+    finding_id: kind,
+    kind,
+    summary: "Status only.",
+    attributes: { ...fields, requester: "do not show", private_key: "do not show", path: "do not show" },
+  };
+}
+const fill = (name: string, value: string) => fireEvent.change(screen.getByLabelText(name), { target: { value } });
+const datum = (value: string) => screen.findByText(value, { selector: "dd" });
+
+describe("Evidence reads in Product help", () => {
+  beforeEach(() => {
+    callMCPTool.mockReset();
+    session.permissions = ["identities:read"];
+    session.subject = "reader";
+    session.tenant_id = "tenant";
+  });
+  it("compares a named historical application review with the current rollout, retaining its active review ID", async () => {
+    const { user, invoke } = start(estate);
+    callMCPTool.mockResolvedValue({
+      tool: estate,
+      text: "Observed.",
+      findings: [
+        finding("application_estate", {
+          identities: "1",
+          catalog_state: "open",
+          review_id: "event-before",
+          active_review_id: "event-now",
+          expected_services: "1",
+          covered_services: "0",
+          gaps: "1",
+        }),
+        finding("application_member", {
+          identity_id: identity,
+          owner_id: owner,
+          backend_state: "open",
+          backend_verified: "2",
+          backend_expected: "3",
+          backend_direction: "replace",
+          expected_fingerprint: "do not show",
+        }),
+      ],
+    });
+    expect(invoke).toBeDisabled();
+    fill("Application ID", "Retail and payments");
+    fill("Saved review ID", "event-before");
+    await user.click(invoke);
+    expect(callMCPTool).toHaveBeenCalledExactlyOnceWith(estate, { query: { application_id: "Retail and payments", review_id: "event-before" } });
+    for (const value of ["event-before", "event-now", "0", "2", "3", "Replace certificate", owner]) expect(await datum(value)).toBeVisible();
+    expect(await screen.findByRole("link", { name: "Open this identity" })).toHaveAttribute("href", "/identities?identity=" + identity);
+    expect(screen.queryByText(/do not show/)).toBeNull();
+    fill("Saved review ID", "");
+    expect(screen.queryByText("event-now")).toBeNull();
+    await user.click(invoke);
+    expect(callMCPTool).toHaveBeenLastCalledWith(estate, { query: { application_id: "Retail and payments" } });
+  });
+  it("distinguishes unavailable service totals from a measured zero and withholds the identity link without a grant", async () => {
+    session.permissions = [];
+    const { user, invoke } = start(estate);
+    callMCPTool.mockResolvedValue({
+      tool: estate,
+      text: "Incomplete.",
+      sufficient: false,
+      findings: [
+        finding("application_estate", { identities: "0", catalog_state: "unreviewed" }),
+        finding("application_member", { identity_id: identity, backend_state: "unreviewed" }),
+      ],
+    });
+    fill("Application ID", "pilot");
+    await user.click(invoke);
+    expect(await datum("Unknown")).toBeVisible();
+    expect(await datum("0")).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Open this identity" })).toBeNull();
+  });
+  it("bounds both application selectors by UTF-8 bytes and rejects surrounding whitespace", () => {
+    const args = (value: string, review: string) => evidenceArgs(estate, { ...initialEvidence, value, review });
+    expect(args("é".repeat(256), "r".repeat(128))).not.toBeNull();
+    for (const [value, review] of [
+      ["é".repeat(257), ""],
+      ["a", "é".repeat(65)],
+      ["a", " a"],
+      ["x\ny", ""],
+      ["x", "r\u0000s"],
+    ]) {
+      expect(args(value, review)).toBeNull();
+    }
+  });
+  it("keeps active and expired counts separate and discards unrelated fields", async () => {
+    const { user, invoke } = start(health);
+    callMCPTool.mockResolvedValue({
+      tool: health,
+      text: "Observed.",
+      findings: [
+        finding("certificate_health", {
+          active: "15",
+          expired: "4",
+          unknown_expiry_count: "1",
+          expected_ephemeral: "0",
+          health: "critical",
+          expiring_7d: "8",
+          expiring_30d: "12",
+          status: "do not show",
+          owner_id: owner,
+        }),
+        finding("operation_approval", { approval_count: "58" }),
+      ],
+    });
+    await user.click(invoke);
+    expect(callMCPTool).toHaveBeenCalledExactlyOnceWith(health, {});
+    expect(await screen.findByText("Active records, including expired")).toBeVisible();
+    for (const value of ["15", "4", "1", "0", "Critical", "8", "12"]) expect(await datum(value)).toBeVisible();
+    expect(screen.queryByText("58")).toBeNull();
+    expect(screen.queryByText(owner)).toBeNull();
+    expect(screen.queryByText(/do not show/)).toBeNull();
+  });
+  it("retains four independent revocation outcomes and omits unreviewed provider details", async () => {
+    const { user, invoke } = start(revoked);
+    callMCPTool.mockResolvedValue({
+      tool: revoked,
+      text: "Observed.",
+      findings: [
+        finding("revoked_certificate", {
+          identity_id: identity,
+          certificate_id: cert,
+          ca_status: "confirmed",
+          ca_status_at: "2026-03-03T04:05:06.100000001Z",
+          deployed_material: "failed",
+          new_connections: "pending",
+          existing_sessions: "not_observed",
+          provider: "do not show",
+        }),
+      ],
+    });
+    fill("Identity ID", "incomplete");
+    expect(invoke).toBeDisabled();
+    fill("Identity ID", identity.toUpperCase());
+    await user.click(invoke);
+    expect(callMCPTool).toHaveBeenCalledExactlyOnceWith(revoked, { path_params: { id: identity } });
+    expect(await screen.findByText("Checked endpoints stopped presenting it")).toBeVisible();
+    for (const value of [cert, "Confirmed", "Failed", "Pending", "No observation", "2026-03-03T04:05:06.100000001Z"]) expect(await datum(value)).toBeVisible();
+    expect(screen.queryByText(/do not show/)).toBeNull();
+  });
+  it("shows visible project totals and labels hidden or capped environments", async () => {
+    const { user, invoke } = start(project);
+    callMCPTool.mockResolvedValue({
+      tool: project,
+      text: "Partial.",
+      sufficient: false,
+      truncated: true,
+      findings: [
+        finding("secret_project_summary", {
+          environments: "5",
+          hidden_environments: "2",
+          visible_secrets: "21",
+          visible_without_owner: "4",
+          capped_environments: "1",
+          secret_name: "do not show",
+        }),
+      ],
+    });
+    for (const slug of ["missing/value", "A", "a".repeat(64)]) {
+      fill("Project slug", slug);
+      expect(invoke).toBeDisabled();
+    }
+    fill("Project slug", "demo-1");
+    await user.click(invoke);
+    expect(callMCPTool).toHaveBeenCalledExactlyOnceWith(project, { path_params: { project: "demo-1" } });
+    for (const value of ["5", "2", "21", "4", "1"]) expect(await datum(value)).toBeVisible();
+    expect(screen.queryByText(/do not show/)).toBeNull();
+  });
+  it("keeps metadata matches distinct from actual contacts", async () => {
+    const { user, invoke } = start(attributed);
+    callMCPTool.mockResolvedValue({
+      tool: attributed,
+      text: "Summary.",
+      findings: [
+        finding("ownership_attribution", {
+          total: "43",
+          attributed: "36",
+          orphaned: "7",
+          unresolved_references: "6",
+          human_owner: "22",
+          team: "8",
+          from_metadata: "9",
+        }),
+      ],
+    });
+    await user.click(invoke);
+    expect(callMCPTool).toHaveBeenCalledExactlyOnceWith(attributed, {});
+    for (const value of ["43", "36", "7", "6", "22", "8", "9"]) expect(await datum(value)).toBeVisible();
+  });
+  it("binds the optional remediation filter, resets stale results, and preserves zero open actions", async () => {
+    const { user, invoke } = start(actions);
+    callMCPTool.mockResolvedValue({
+      tool: actions,
+      text: "Summary.",
+      findings: [finding("owner_remediation", { owner_id: owner, total: "8", open: "0", accepted: "7", critical: "2", open_critical: "do not show" })],
+    });
+    fill("Owner ID", "not-an-id");
+    expect(invoke).toBeDisabled();
+    fill("Owner ID", "00000000-0000-0000-0000-000000000000");
+    expect(invoke).toBeDisabled();
+    fill("Owner ID", owner);
+    await user.click(invoke);
+    expect(callMCPTool).toHaveBeenCalledExactlyOnceWith(actions, { query: { owner_id: owner } });
+    for (const value of [owner, "8", "0", "7", "2", "Unknown"]) expect(await datum(value)).toBeVisible();
+    expect(screen.queryByText(/do not show/)).toBeNull();
+    fill("Owner ID", "");
+    expect(screen.queryByText(owner)).toBeNull();
+    await user.click(invoke);
+    expect(callMCPTool).toHaveBeenLastCalledWith(actions, {});
+  });
+  it("retains status while paging, stops at a repeated cursor, and clears the previous page on a filter change", async () => {
+    const { user, invoke } = start(approvals);
+    callMCPTool.mockResolvedValue({
+      tool: approvals,
+      text: "Queue.",
+      next_cursor: "review-2",
+      findings: [
+        finding("operation_approval", {
+          request_id: identity,
+          status: "pending",
+          approval_count: "0",
+          required_approvals: "2",
+          resource_kind: "identity",
+          action: "revoke",
+          intent_digest: "do not show",
+        }),
+      ],
+    });
+    await user.selectOptions(screen.getByLabelText("Approval status"), "pending");
+    await user.click(invoke);
+    expect(callMCPTool).toHaveBeenCalledExactlyOnceWith(approvals, { query: { limit: "20", status: "pending" } });
+    for (const value of [identity, "Pending", "0", "2", "identity", "revoke"]) expect(await datum(value)).toBeVisible();
+    expect(screen.queryByText(/do not show/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    expect(callMCPTool).toHaveBeenLastCalledWith(approvals, { query: { limit: "20", status: "pending", cursor: "review-2" } });
+    expect(await screen.findByText(/repeated a page reference/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Next page" })).toBeNull();
+    await user.selectOptions(screen.getByLabelText("Approval status"), "");
+    expect(screen.queryByRole("button", { name: "Previous page" })).toBeNull();
+    expect(screen.queryByText(identity)).toBeNull();
+    await user.click(invoke);
+    expect(callMCPTool).toHaveBeenLastCalledWith(approvals, { query: { limit: "20" } });
+  });
+  it.each(["permissions", "tenant", "subject"])("drops a pending result when the %s context changes", async (change) => {
+    let finish!: (value: unknown) => void;
+    callMCPTool.mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const { view, user, invoke } = start(health);
+    await user.click(invoke);
+    expect(callMCPTool).toHaveBeenCalledOnce();
+    if (change === "permissions") session.permissions = [];
+    if (change === "tenant") session.tenant_id = "neighbor";
+    if (change === "subject") session.subject = "other";
+    view.rerender(form(health));
+    await act(async () => {
+      finish({ tool: health, text: "Previous context.", findings: [finding("certificate_health", { active: "987" })] });
+    });
+    expect(screen.queryByText("Previous context.")).toBeNull();
+    expect(screen.queryByText("987")).toBeNull();
+    expect(screen.getByRole("button", { name: "Invoke" })).toBeEnabled();
+  });
+  it("retains the read-only catalog requirement and the service availability check", () => {
+    const view = render(form(health, true, false));
+    expect(screen.queryByRole("button", { name: "Invoke" })).toBeNull();
+    view.rerender(form(health, false));
+    expect(screen.getByRole("button", { name: "Invoke" })).toBeDisabled();
+    expect(callMCPTool).not.toHaveBeenCalled();
+  });
+});

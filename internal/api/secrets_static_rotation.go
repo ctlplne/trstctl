@@ -196,6 +196,10 @@ func (a *API) queueStaticSecretRotationUnderCatalog(
 	if err != nil {
 		return store.SecretStaticRotationCommand{}, err
 	}
+	if err := checkReviewedRotation(ctx, tenantID, current.ID, current.Version); err != nil {
+		return store.SecretStaticRotationCommand{}, err
+	}
+
 	if latest, found, err := a.store.LatestSecretStaticRotationCommandForKey(ctx, tenantID, req.Key); err != nil {
 		return store.SecretStaticRotationCommand{}, err
 	} else if found && !latest.Terminal() {

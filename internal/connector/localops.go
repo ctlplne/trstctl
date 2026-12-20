@@ -597,19 +597,29 @@ func (o *localOps) ExecContext(parent context.Context, name string, args []strin
 		commandArgs = append(commandArgs, args...)
 	}
 	cmd := exec.CommandContext(ctx, action.Command, commandArgs...) // #nosec G204 -- operator-configured local-ops action command; running it is the feature (CWE-78)
-	if action.IISImportFingerprint != "" {
+	iisImport := action.IISImportFingerprint != ""
+	env, err := localActionEnvironment(iisImport)
+	if err != nil {
+		return err
+	}
+	if iisImport {
 		cmd.Stdin = strings.NewReader(action.IISImportFingerprint + "\n")
 	}
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C"}
+	cmd.Env = env
 	var output limitedBuffer
 	defer output.Destroy()
 	cmd.Stdout = &output
 	cmd.Stderr = &output
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
-			return fmt.Errorf("connector: activation deadline exceeded: %w", ctx.Err())
+			err = fmt.Errorf("connector: activation deadline exceeded: %w", ctx.Err())
+		} else {
+			err = &activationFailure{cause: err, hint: activationHint(output.Bytes())}
 		}
-		return &activationFailure{cause: err, hint: activationHint(output.Bytes())}
+		if iisImport {
+			return iisImportFailure(err, output.Bytes())
+		}
+		return err
 	}
 	return nil
 }

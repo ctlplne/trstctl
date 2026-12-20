@@ -330,6 +330,12 @@ open **Ask a question** first. A reader without graph access can go directly
 to the tools available to their account. The same operations are available
 over MCP when the service is enabled.
 
+- Use `rest_get_secret_project` with `path_params.project` to count visible
+  secrets and check `visible_without_owner`. If `hidden_environments` is
+  positive, ask an authorized member to check those environments. If
+  `truncated` is true, at least one visible environment reached the listing
+  limit. Treat the totals as lower bounds. The summary omits account names,
+  secret names, paths and values.
 - `rest_list_dynamic_secret_providers` shows configured sources visible to
   your account, allowed roles and lifetime limits. Verify connectivity
   separately. A source ID or role that looks like private data may be redacted.
@@ -500,6 +506,16 @@ assignment and its confirmation unchanged. A missing owner has no link. If the
 linked entry is unavailable, refresh the original result to check who owns the
 identity now. The directory keeps unrelated names out of that lookup.
 
+- `rest_list_ownership_attribution` requires `nhi:read`. It counts inventory
+  records, including separate rows for a certificate and its identity. Check
+  `from_metadata` for inferred matches and `unresolved_references` for records
+  whose recorded owner cannot be found. Confirm the contact and escalation
+  route separately.
+- `rest_list_owner_remediation_actions` requires `incidents:read`. Set
+  `query.owner_id` to one owner UUID or omit it for the workspace. Compare
+  `open_critical` with the total number of critical actions. An accepted action
+  has a run record. Check delivery before closing it. Both tools return counts
+  and withhold private names, contact details and action targets.
 - `rest_list_unowned_identities` returns the identity, its status and the
   `ownership_gap` reason. A missing owner, missing application or environment,
   missing confirmation and expired confirmation each require a different response.
@@ -517,6 +533,14 @@ identity now. The directory keeps unrelated names out of that lookup.
 For MCP clients, the three lists accept `query.limit` from 1 to 500 and default to 20. Pass
 `next_cursor` back as `query.cursor` for the same tenant, tool and identity.
 Counts apply to the current page. Refresh the first page to see newer changes.
+
+For an application, call `rest_get_application_estate` with
+`query.application_id`. To compare current readings with a saved catalog,
+add `query.review_id`. Choosing an older review changes which services you
+expect. It keeps the readings current. If `expected_services` is absent,
+coverage is unknown. A catalog with no expected count cannot establish
+that every service received the certificate. For each identity, open the
+server review below and compare the expected and observed fingerprints.
 
 For a certificate, open **Product help → Use read-only tools**, search for
 `rest_get_identity_application_view` and enter the identity ID. Compare the
@@ -561,6 +585,20 @@ For a certificate or identity, use `rest_get_certificate` or
 digits. `rest_list_identities` takes the same search, kind and paging arguments
 as `query_credentials`. A returned `next_cursor` means there is more to read.
 Supply it as `query.cursor` with the same filters.
+
+Call `rest_get_certificate_health` without arguments for the tenant's
+expiry totals. A certificate due tomorrow appears in both the seven-day
+and thirty-day totals. Never add those windows together. Check overdue
+records, expected short lifetimes and unknown expiry dates separately.
+
+After revocation, run `rest_get_identity_revocation_report` with the identity
+in `path_params.id`. For each certificate, check the CA status, installed
+material, new connections and existing sessions separately. An offline
+server can stop presenting a certificate. Confirm the service is up,
+the replacement is live, a client configured to enforce revocation
+rejects the old certificate, and existing sessions have ended as required.
+An unobserved result is unknown. The report stops at 100 records. If
+`truncated` is true, consult the audit history for older certificates.
 
 To check whether an approved certificate was actually signed, follow the records
 in order.
@@ -716,12 +754,48 @@ obsolete owner with `rest_delete_owner` when write tools are enabled.
    history before requesting another review. The authorization covers one
    attempt. A completed retry returns the recorded status.
 
+For `rest_preview_secret_promotion` and `rest_preview_secret_restore`,
+set `path_params.project` to the project slug. A promotion needs `body.from`
+and `body.to`. A restore needs `body.environment` and a past `body.at`
+timestamp in RFC 3339 format. Supply `body.folder` to limit either preview.
+
+The result gives action counts without exposing secret names or values.
+A blocked item stops the entire batch. A restore distinguishes changes
+to live records, recoveries from retained deletions and newer secrets
+that will remain in place. A promotion distinguishes creations and updates.
+`target_only_listed` counts entries in the native preview's bounded list.
+It can be lower than the total number kept.
+
+For approval, repeat the same request at the native preview path shown in
+the result. Check the affected names and versions there and use its current
+`plan_digest` to apply. A preview leaves all secret versions unchanged.
+
 For `rest_start_rehearsal_run`, review the scenario ID, saved revision and
 execution mode. A simulated rehearsal and a live observation are different
 operations. If the scenario changes before the approved call returns to the
 server, expect a fresh proposal for the new revision. If it changes during
 dispatch, the server refuses the changed snapshot. Check the current revision
 and request a new review. A completed retry still returns the original receipt.
+
+For `rest_renew_dynamic_secret_lease` and `rest_revoke_dynamic_secret_lease`,
+match the lease ID and current expiry with the authorized lease detail.
+For an extension, check the exact seconds and the new expiry. A replacement
+issues a new credential and starts removal of the old one. Check both leases
+and the provider's removal status. An approval expires no later than the
+lease it would extend.
+
+For `rest_rotate_static_secret`, an independent administrator should run
+`POST /api/v1/secrets/rotations/preview` with the intended request over
+the authenticated API. Keep the input in the approved change record. Compare
+the returned `request_fingerprint` with the part after `preview:` in
+**Approvals**. Verify the current and next versions and the timing of any
+retirement. A single-phase replacement invalidates the old credential
+immediately. After execution, inspect the rotation command and verify that
+consumers use the successor.
+
+A changed lease expiry or secret version requires another review. If the
+target changes during dispatch, check its current state and request a new
+review. A completed retry still returns the original receipt.
 
 The audit records `mcp.tool.rest.proposed` for the review request,
 `mcp.tool.authorized` when approval is spent and `mcp.tool.rest` for the

@@ -210,6 +210,10 @@ func (a *API) queueDynamicLeaseRotationCommand(ctx context.Context, tenantID, id
 	if err != nil {
 		return store.SecretStaticRotationCommand{}, err
 	}
+	if err := checkReviewedRotation(ctx, tenantID, current.ID, current.Version); err != nil {
+		return store.SecretStaticRotationCommand{}, err
+	}
+
 	if expectedVersion > 0 && current.Version != expectedVersion {
 		return store.SecretStaticRotationCommand{}, errStatus(http.StatusConflict, "approved replacement secret version drifted")
 	}

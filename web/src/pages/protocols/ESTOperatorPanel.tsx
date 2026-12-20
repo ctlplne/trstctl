@@ -88,6 +88,9 @@ export function ESTOperatorPanel() {
       </div>
 
       <EnrollmentSetup method="EST" />
+      <a className="w-fit text-sm font-medium text-primary underline" href="#est-receipt">
+        {t("enrollReceipt.jump", { method: "EST" })}
+      </a>
       <div className="grid gap-3 border-y border-border py-4">
         <div>
           <p className="text-sm font-semibold">{t("protocols.estCheck.previewHeading")}</p>

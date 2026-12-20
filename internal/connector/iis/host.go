@@ -22,14 +22,15 @@ func HostActions(grant connector.IISBinding, fingerprint, thumbprint string) []c
 	// Windows path never become PowerShell syntax.
 	directory := base64.StdEncoding.EncodeToString([]byte(c.importDir + "/"))
 	script := "$ErrorActionPreference='Stop'; " +
-		"$id=[Console]::ReadLine(); if ($id -cnotmatch '\\A[0-9a-f]{64}\\z') { throw 'Invalid certificate identifier' }; " +
+		"[Console]::Error.WriteLine('trstctl-iis:input'); $id=[Console]::ReadLine(); if ($id -cnotmatch '\\A[0-9a-f]{64}\\z') { throw 'Invalid certificate identifier' }; " +
 		"$base=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + directory + "'))+$id; " +
 		"$pfx=$base+'.pfx'; $pwPath=$base+'.pw'; " +
 		"try { " +
-		"$sec=ConvertTo-SecureString -String (Get-Content -LiteralPath $pwPath -Raw) -AsPlainText -Force; " +
-		"$cert=Import-PfxCertificate -FilePath $pfx -CertStoreLocation 'Cert:\\LocalMachine\\MY' -Password $sec; " +
-		"if (-not ($cert | Where-Object { $_.HasPrivateKey })) { throw 'IIS import returned no private key' } " +
-		"} finally { Remove-Item -LiteralPath $pfx,$pwPath -Force -ErrorAction SilentlyContinue }"
+		"[Console]::Error.WriteLine('trstctl-iis:module'); Import-Module -Name PKI -ErrorAction Stop; " +
+		"[Console]::Error.WriteLine('trstctl-iis:staging'); $sec=ConvertTo-SecureString -String (Get-Content -LiteralPath $pwPath -Raw) -AsPlainText -Force; " +
+		"[Console]::Error.WriteLine('trstctl-iis:import'); $cert=Import-PfxCertificate -FilePath $pfx -CertStoreLocation 'Cert:\\LocalMachine\\MY' -Password $sec; " +
+		"if (-not ($cert | Where-Object { $_.HasPrivateKey })) { throw 'IIS import returned no private key' }; " +
+		"[Console]::Error.WriteLine('trstctl-iis:cleanup'); } finally { Remove-Item -LiteralPath $pfx,$pwPath -Force -ErrorAction SilentlyContinue }"
 	bind := func(name, verb string) connector.LocalAction {
 		args := []string{"http", verb, "sslcert", "ipport=" + c.binding, "certhash=" + thumbprint, "appid=" + c.appID, "certstorename=" + c.store}
 		return connector.LocalAction{LogicalName: name, LogicalArgs: args, Command: grant.Netsh, Args: args}

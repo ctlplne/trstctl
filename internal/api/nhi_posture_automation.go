@@ -308,7 +308,7 @@ func (a *API) nhiPostureAutomationPlan(ctx context.Context, tenantID string, now
 	if err != nil {
 		return nhiPostureAutomationResponse{}, err
 	}
-	lastRuns, err := a.nhiPostureAutomaticRuns(ctx, tenantID)
+	lastRuns, err := a.nhiPostureAutomaticRuns(ctx, tenantID, inventory.Items)
 	if err != nil {
 		return nhiPostureAutomationResponse{}, err
 	}
@@ -421,29 +421,18 @@ func nhiPostureOAuthLastRun(item nhiInventoryItem, providerAction string) *nhiPo
 
 // nhiPostureAutomaticRuns indexes the latest automatic run per row and rule.
 // The rule is carried in the run's evidence as nhi_posture_rule:<rule>.
-func (a *API) nhiPostureAutomaticRuns(ctx context.Context, tenantID string) (map[string]*nhiPostureAutomationRun, error) {
-	latest := map[string]*nhiPostureAutomationRun{}
-	for _, playbook := range []string{remediationPlaybookRevokeIdentity, remediationPlaybookRightSizeNHI} {
-		rows, err := a.store.ListRemediationPlaybookRunsPage(ctx, tenantID, playbook, store.ZeroUUID, 500)
-		if err != nil {
-			return nil, err
-		}
-		for _, row := range rows {
-			if row.CreatedBy != nhiPostureAutomationActor {
-				continue
-			}
-			rule := ""
-			for _, ref := range row.EvidenceRefs {
-				if after, ok := strings.CutPrefix(ref, "nhi_posture_rule:"); ok {
-					rule = after
-				}
-			}
-			key := nhiPostureRunKey(row.InventoryID, rule)
-			if prev := latest[key]; prev == nil || row.CreatedAt.After(prev.CreatedAt) {
-				latest[key] = &nhiPostureAutomationRun{ID: row.ID, PlaybookID: row.PlaybookID, Status: row.Status,
-					Phase: row.Phase, CreatedAt: row.CreatedAt}
-			}
-		}
+func (a *API) nhiPostureAutomaticRuns(ctx context.Context, tenantID string, inventory []nhiInventoryItem) (map[string]*nhiPostureAutomationRun, error) {
+	ids := make([]string, 0, len(inventory))
+	for _, item := range inventory {
+		ids = append(ids, item.ID)
+	}
+	runs, err := a.store.LatestInventoryRemediations(ctx, tenantID, ids, []string{remediationPlaybookRevokeIdentity, remediationPlaybookRightSizeNHI}, nhiPostureAutomationActor)
+	if err != nil {
+		return nil, err
+	}
+	latest := make(map[string]*nhiPostureAutomationRun, len(runs))
+	for _, row := range runs {
+		latest[nhiPostureRunKey(row.InventoryID, row.Rule)] = &nhiPostureAutomationRun{ID: row.ID, PlaybookID: row.PlaybookID, Status: row.Status, Phase: row.Phase, CreatedAt: row.CreatedAt}
 	}
 	return latest, nil
 }

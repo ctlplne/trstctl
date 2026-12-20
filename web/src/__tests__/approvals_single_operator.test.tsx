@@ -116,6 +116,66 @@ describe("single-operator approval in the approvals inbox", () => {
     return { user, dialog: screen.getByRole("dialog", { name: "Review request" }) };
   }
 
+  const trialLease = "lease-968f8a04-89c2-416e-a7d3-b65ae46a111f";
+  const leaseState = "sha256:" + "9".repeat(64);
+  const leaseIntent = { resource_kind: "mcp_tool", action: "execute", target_version: "0" } as const;
+  const renew = "operation:renewDynamicSecretLease";
+  const revoke = "operation:revokeDynamicSecretLease";
+  const ref = "lease:" + trialLease;
+  const stateRef = "lease-state:" + leaseState;
+  const requestRef = "request:" + "a".repeat(64);
+  const targetRef = "target:" + "b".repeat(64);
+  it.each([
+    [renew, trialLease],
+    [revoke, "lease-" + "f".repeat(24)],
+  ])("presents the exact lease and reviewed state instead of revision zero for %s", async (op, id) => {
+    const evidence_refs = [targetRef, op, "lease:" + id, requestRef, stateRef];
+    const { dialog } = await openReview("sponsor@example.test", { ...leaseIntent, evidence_refs });
+    const review = within(dialog);
+    expect(review.queryByText("Bound target version")).toBeNull();
+    expect(review.getByText("Reviewed lease ID")).toBeVisible();
+    expect(review.getByText(id)).toBeVisible();
+    expect(review.getByText("Reviewed lease state")).toBeVisible();
+    expect(review.getByText(leaseState)).toBeVisible();
+    for (const raw of evidence_refs) expect(review.getByText(raw)).toBeVisible();
+    expect(review.getByText("sha256:8ec59a9c")).toBeVisible();
+    expect(review.getByRole("button", { name: "Approve request" })).toBeEnabled();
+    expect(apiMock.approveApprovalRequest).not.toHaveBeenCalled();
+    expect(apiMock.getCertificate).not.toHaveBeenCalled();
+    expect(apiMock.owner).not.toHaveBeenCalled();
+  });
+  it.each([
+    { evidence_refs: [renew, requestRef, targetRef] },
+    { evidence_refs: [revoke, ref] },
+    { evidence_refs: [renew, "lease:invalid", stateRef] },
+    { evidence_refs: [renew, ref, "lease-state:sha256:invalid"] },
+    { evidence_refs: [revoke, ref, stateRef, "lease:lease-" + "c".repeat(24)] },
+    { evidence_refs: [renew, ref, stateRef, "lease-state:sha256:" + "1".repeat(64)] },
+  ])("does not choose a lease when historical evidence is absent or inconsistent ($evidence_refs)", async ({ evidence_refs }) => {
+    const { dialog } = await openReview("dev@example.test", { ...leaseIntent, evidence_refs });
+    const review = within(dialog);
+    expect(review.getByText("Lease reference")).toBeVisible();
+    expect(review.getByText("Check the lease ID and current expiry independently. This request lacks a unique lease and state reference.")).toBeVisible();
+    expect(review.queryByText("Bound target version")).toBeNull();
+    expect(review.queryByText("Reviewed lease ID")).toBeNull();
+    expect(review.getByRole("button", { name: "Approve request" })).toBeDisabled();
+    for (const raw of evidence_refs) expect(review.getByText(raw)).toBeVisible();
+  });
+  it.each([
+    { ...leaseIntent, target_version: "4", evidence_refs: [renew, ref, stateRef] },
+    { ...leaseIntent, target_version: "0", evidence_refs: ["operation:rotateStaticSecret", ref, stateRef] },
+    { ...leaseIntent, target_version: "0", evidence_refs: [renew, revoke, ref, stateRef] },
+    { ...leaseIntent, target_version: "0", evidence_refs: [renew, "operation:rotateStaticSecret", ref, stateRef] },
+    { target_version: "transition:0", evidence_refs: [renew, ref, stateRef] },
+    { target_version: "secret:0", resource_kind: "secret" as const, action: "rotate" as const, evidence_refs: [renew, ref, stateRef] },
+  ])("keeps the exact bound version for other requests ($target_version, $evidence_refs)", async (row) => {
+    const { dialog } = await openReview("sponsor@example.test", row);
+    const review = within(dialog);
+    expect(review.getByText("Bound target version")).toBeVisible();
+    expect(review.getByText(row.target_version)).toBeVisible();
+    expect(review.queryByText("Reviewed lease ID")).toBeNull();
+  });
+
   const firstOwner = "d05d5a11-a368-4214-8881-166d36c2b11c";
   const secondOwner = "d05d5a11-a368-4214-8881-166d36c2b22d";
 

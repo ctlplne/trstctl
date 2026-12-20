@@ -1385,6 +1385,19 @@ describe("protocol surface", () => {
     expect(screen.queryByText(/does not invent order, challenge, or transcript data/i)).not.toBeInTheDocument();
   });
 
+  it("routes both device setup panels to their own client verification and inventory handoff", async () => {
+    await renderProtocols();
+    for (const method of ["EST", "CMP"]) {
+      const id = method.toLowerCase() + "-receipt";
+      const link = screen.getByRole("link", { name: "Match an issued " + method + " certificate to its owner" });
+      expect(link).toHaveAttribute("href", "#" + id);
+      const client = within(screen.getByRole("region", { name: method }));
+      expect(client.getByRole("region", { name: "Find the " + method + " certificate in inventory" })).toHaveAttribute("id", id);
+    }
+    expect(apiMock.estQualification).not.toHaveBeenCalled();
+    expect(apiMock.cmpQualification).not.toHaveBeenCalled();
+  });
+
   it("previews, runs, observes, and safely retries the exact EST path without enrolling", async () => {
     const user = userEvent.setup();
     await renderProtocols();

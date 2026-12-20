@@ -561,13 +561,17 @@ func (s *liveEvalStack) measuredIssuance() error {
 		c.ObserveRPCs(func(_ string, d time.Duration) { s.breakdown.add(kindSignerRPC, d) })
 	}
 	s.breakdown.begin()
-	start := time.Now()
-	err := s.issueOverServedAPI()
-	s.breakdown.end(time.Since(start))
+	marks := issuanceMarks{start: time.Now()}
+	err := s.issueWithMarks(&marks)
+	s.breakdown.end(time.Since(marks.start), marks)
 	return err
 }
 
 func (s *liveEvalStack) issueOverServedAPI() error {
+	return s.issueWithMarks(&issuanceMarks{})
+}
+
+func (s *liveEvalStack) issueWithMarks(marks *issuanceMarks) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	n := s.next()
@@ -585,6 +589,7 @@ func (s *liveEvalStack) issueOverServedAPI() error {
 	if ident.ID == "" {
 		return fmt.Errorf("perf live: create identity returned empty id")
 	}
+	marks.created = time.Now()
 	requestKey := fmt.Sprintf("perf-live-issue-%d", n)
 	if err := s.doJSON(ctx, http.MethodPost, "/api/v1/identities/"+ident.ID+"/transitions", requestKey, map[string]any{
 		"to":     "issued",
@@ -592,10 +597,12 @@ func (s *liveEvalStack) issueOverServedAPI() error {
 	}, http.StatusOK, nil); err != nil {
 		return err
 	}
+	marks.submitted = time.Now()
 	_, err := s.srv.DispatchIssuanceOnce(ctx)
 	if err != nil {
 		return err
 	}
+	marks.dispatched = time.Now()
 	return s.waitForIssuedCertificate(ctx, ident.ID, requestKey)
 }
 

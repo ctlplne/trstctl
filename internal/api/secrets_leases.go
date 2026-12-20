@@ -327,6 +327,10 @@ func (a *API) renewDynamicLease(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, problem.New(http.StatusNotFound, "no such dynamic secret lease"))
 		return
 	}
+	if err := CheckReviewedLease(r.Context(), current); err != nil {
+		a.writeError(w, err)
+		return
+	}
 	// A235-L2: renewing needs write in the provider's restricted environment.
 	if err := a.requireDynamicLeaseProvider(r.Context(), tenantID, current.Provider, true); err != nil {
 		a.writeError(w, err)
@@ -401,6 +405,9 @@ func (a *API) revokeDynamicLease(w http.ResponseWriter, r *http.Request) {
 		}
 		if a.secrets.isHoneyOnlyProvider(tenantID, current.Provider) || current.Role == dynsecret.DecoyRole {
 			return 0, nil, errStatus(http.StatusNotFound, "no such dynamic secret lease")
+		}
+		if err := CheckReviewedLease(ctx, current); err != nil {
+			return 0, nil, err
 		}
 		// A235-L2: revoking needs write in the provider's restricted environment.
 		if err := a.requireDynamicLeaseProvider(ctx, tenantID, current.Provider, true); err != nil {

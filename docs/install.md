@@ -165,6 +165,23 @@ custom addresses, credentials or cache settings again. The launcher saves
 none of those values. Running the download command again checks a release
 online and can switch versions.
 
+Before restarting with a changed configuration, run the offline check as
+the installing user. Supply the same environment you will use at startup.
+For a JSON file, set `TRSTCTL_CONFIG_FILE` to its absolute path in both
+shells. The launcher resolves relative paths from the existing evaluation.
+
+```bash
+"$HOME/.local/share/trstctl/bin/trstctl-eval" check-config
+```
+
+Read the reported listeners and service settings before restarting. If a
+check fails, correct the named setting and run the check again. It starts
+no services. A valid file alone cannot confirm a working mail relay, a
+privileged access session or the caller's permission to run an MCP tool.
+After restart, confirm receipt of a test notice, use a test target for
+privileged access and check the tools listed for the intended operator.
+Keep the report private. It can contain hostnames and local file paths.
+
 The first successful startup saves the pinned database archive in
 `evaluation/trstctl-pg-archives` unless you supplied
 `TRSTCTL_BUNDLED_PG_CACHE_ROOT`. Each start authenticates the archive and

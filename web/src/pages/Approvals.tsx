@@ -852,7 +852,7 @@ function ScopedApprovals({ scope }: { scope: string }) {
               <ReviewFact label={t("approvals.design.approvalProgress")} value={`${selectedRequest.approval_count}/${selectedRequest.required_approvals}`} />
               <ReviewFact label={t("approvals.design.expires")} value={formatDateTime(selectedRequest.expires_at)} />
               <ReviewFact label={t("approvals.design.requestId")} value={selectedRequest.id} mono />
-              <ReviewFact label={t("approvals.design.targetVersion")} value={selectedRequest.target_version} mono />
+              <ReviewedTarget row={selectedRequest} />
               <ReviewFact label={t("approvals.design.intentDigest")} value={selectedRequest.intent_digest} mono className="sm:col-span-2" />
             </dl>
 
@@ -1202,6 +1202,35 @@ function IssuanceRequestSummary({ request }: { request: IssuanceRequest }) {
       </dl>
       <p className="text-caption text-muted-foreground">{t("approvals.design.expiresOn", { date: formatDateTime(request.expires_at) })}</p>
     </section>
+  );
+}
+
+function ReviewedTarget({ row }: { row: ApprovalQueueRow }) {
+  const { t } = useTranslation();
+  // Dynamic leases have no numeric revision. Scope this exception to a single
+  // immutable MCP operation so zero remains meaningful for versioned targets.
+  const operations = row.evidence_refs.filter((ref) => ref.startsWith("operation:"));
+  if (
+    row.resource_kind !== "mcp_tool" ||
+    row.action !== "execute" ||
+    row.target_version !== "0" ||
+    operations.length !== 1 ||
+    (operations[0] !== "operation:renewDynamicSecretLease" && operations[0] !== "operation:revokeDynamicSecretLease")
+  ) {
+    return <ReviewFact label={t("approvals.design.targetVersion")} value={row.target_version} mono />;
+  }
+  const leases = row.evidence_refs.filter((ref) => ref.startsWith("lease:"));
+  const states = row.evidence_refs.filter((ref) => ref.startsWith("lease-state:"));
+  const id = leases.length === 1 ? leases[0].slice("lease:".length) : "";
+  const digest = states.length === 1 ? states[0].slice("lease-state:".length) : "";
+  if (!/^lease-(?:[0-9a-f]{24}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/i.test(id) || !/^sha256:[0-9a-f]{64}$/.test(digest)) {
+    return <ReviewFact label={t("approvals.design.leaseReference")} value={t("approvals.design.leaseUnknown")} />;
+  }
+  return (
+    <>
+      <ReviewFact label={t("approvals.design.reviewedLease")} value={id} mono />
+      <ReviewFact label={t("approvals.design.reviewedLeaseState")} value={digest} mono className="sm:col-span-2" />
+    </>
   );
 }
 

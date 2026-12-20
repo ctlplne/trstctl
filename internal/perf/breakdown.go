@@ -38,8 +38,39 @@ const (
 	numBreakdownKinds
 )
 
-// IssuanceRequest is one measured issuance's time, split by where it went.
+// SoakIssuancePath records nonoverlapping caller wall times for one completed
+// operation. The ordinal excludes warm-up. Dispatch and observation describe
+// what this client waited for, even when a different worker did the work.
+type SoakIssuancePath struct {
+	Ordinal            int     `json:"ordinal"`
+	CreateIdentityMS   float64 `json:"create_identity_ms"`
+	SubmitTransitionMS float64 `json:"submit_transition_ms"`
+	DispatchMS         float64 `json:"dispatch_ms"`
+	ObserveDeliveryMS  float64 `json:"observe_delivery_ms"`
+}
+
+type issuanceMarks struct {
+	start, created, submitted, dispatched time.Time
+}
+
+func (m issuanceMarks) path(ordinal int, total time.Duration) SoakIssuancePath {
+	if m.dispatched.IsZero() {
+		return SoakIssuancePath{}
+	}
+	return SoakIssuancePath{
+		Ordinal:            ordinal,
+		CreateIdentityMS:   ms(m.created.Sub(m.start)),
+		SubmitTransitionMS: ms(m.submitted.Sub(m.created)),
+		DispatchMS:         ms(m.dispatched.Sub(m.submitted)),
+		ObserveDeliveryMS:  ms(total - m.dispatched.Sub(m.start)),
+	}
+}
+
+// IssuanceRequest reports the wall time and observations that can include
+// concurrent work. Only SoakPath partitions wall time into consecutive stages.
 type IssuanceRequest struct {
+	SoakPath SoakIssuancePath `json:"soak_path,omitzero"`
+
 	TotalMS           float64 `json:"total_ms"`
 	PoolAcquireMS     float64 `json:"pool_acquire_ms"`
 	PGRoundTripsMS    float64 `json:"pg_round_trips_ms"`
@@ -47,7 +78,7 @@ type IssuanceRequest struct {
 	IdempotencyMS     float64 `json:"idempotency_ms"`
 	JetStreamAppendMS float64 `json:"jetstream_append_ms"`
 	SignerRPCMS       float64 `json:"signer_rpc_ms"`
-	// HTTPJSONMS is the rest of the wall time: HTTP, JSON and handler work.
+	// HTTPJSONMS is a nonnegative residual. Concurrent work can hide HTTP and handler time.
 	HTTPJSONMS            float64 `json:"http_json_ms"`
 	PoolAcquires          int     `json:"pool_acquires"`
 	PGRoundTrips          int     `json:"pg_round_trips"`
@@ -104,7 +135,10 @@ type issuanceRecorder struct {
 	n       [numBreakdownKinds]int
 	byPhase map[string][]IssuanceRequest
 	window  *IssuanceRequest
-	order   []string
+
+	windowRequests int
+
+	order []string
 	// stmts counts statements by their leading text across measured requests;
 	// filled only when TRSTCTL_PERF_SQL_TOP names a file to write the list to.
 	stmts    map[string]*statementTotal
@@ -193,6 +227,7 @@ func (r *issuanceRecorder) startWindow() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.window = new(IssuanceRequest)
+	r.windowRequests = 0
 	r.warm = true
 }
 
@@ -229,7 +264,7 @@ func (r *issuanceRecorder) add(kind breakdownKind, d time.Duration) {
 
 func ms(d time.Duration) float64 { return float64(d.Nanoseconds()) / 1e6 }
 
-func (r *issuanceRecorder) end(total time.Duration) {
+func (r *issuanceRecorder) end(total time.Duration, marks issuanceMarks) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if !r.inReq {
@@ -256,7 +291,9 @@ func (r *issuanceRecorder) end(total time.Duration) {
 		req.HTTPJSONMS = ms(rest)
 	}
 	if r.window != nil {
+		r.windowRequests++
 		if req.TotalMS > r.window.TotalMS {
+			req.SoakPath = marks.path(r.windowRequests, total)
 			*r.window = req
 		}
 		return

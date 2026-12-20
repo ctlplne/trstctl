@@ -89034,6 +89034,17 @@
     "/api/v1/cloud-entitlements/changes/{id}": {
       "get": {
         "operationId": "getCloudMachineChange",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -89088,6 +89099,15 @@
             "name": "Idempotency-Key",
             "required": true,
             "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
               "type": "string"
             }
           }
@@ -94581,6 +94601,17 @@
     "/api/v1/discovery/sources/{id}/preflight": {
       "get": {
         "operationId": "preflightDiscoverySource",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -100770,6 +100801,15 @@
             "description": "Caller-supplied idempotency key; replays return the original mutation result.",
             "in": "header",
             "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Slack user ID from the link list",
+            "in": "path",
+            "name": "slack_user_id",
             "required": true,
             "schema": {
               "type": "string"

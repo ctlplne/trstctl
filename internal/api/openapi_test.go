@@ -529,10 +529,47 @@ func TestOpenAPISpecCoversImmutableApprovalQueueContract(t *testing.T) {
 	assertSchemaProperty(t, schemas, "EphemeralApproval", "id", "string", "uuid")
 }
 
+func TestOpenAPIRequiredPathParameters(t *testing.T) {
+	paths := fetchSpec(t)["paths"].(map[string]any)
+	placeholder := regexp.MustCompile("[{]([^{}]+)[}]")
+	for path, raw := range paths {
+		item := raw.(map[string]any)
+		for method, entry := range item {
+			op, ok := entry.(map[string]any)
+			if !ok || op["operationId"] == nil {
+				continue
+			}
+			declared := make(map[string]bool)
+			for _, source := range []map[string]any{item, op} {
+				params, _ := source["parameters"].([]any)
+				for _, value := range params {
+					p := value.(map[string]any)
+					if p["in"] == "path" {
+						declared[p["name"].(string)] = p["required"] == true
+					}
+				}
+			}
+			for _, match := range placeholder.FindAllStringSubmatch(path, -1) {
+				if !declared[match[1]] {
+					t.Errorf("%s %s missing required path parameter %q", method, path, match[1])
+				}
+				delete(declared, match[1])
+			}
+			for name := range declared {
+				t.Errorf("%s %s declares unused path parameter %q", method, path, name)
+			}
+		}
+	}
+}
+
 func TestOpenAPIPathParameterSchemas(t *testing.T) {
 	doc := fetchSpec(t)
 
 	assertPathParamSchema(t, doc, "get", "/api/v1/owners/{id}", "id", "string", "uuid")
+	assertPathParamSchema(t, doc, "get", "/api/v1/discovery/sources/{id}/preflight", "id", "string", "uuid")
+	assertPathParamSchema(t, doc, "get", "/api/v1/cloud-entitlements/changes/{id}", "id", "string", "uuid")
+	assertPathParamSchema(t, doc, "post", "/api/v1/cloud-entitlements/changes/{id}/execute", "id", "string", "uuid")
+	assertPathParamSchema(t, doc, "delete", "/api/v1/integrations/slack/links/{slack_user_id}", "slack_user_id", "string", "")
 	assertPathParamSchema(t, doc, "get", "/api/v1/profiles/{name}/versions/{version}", "name", "string", "")
 	assertPathParamSchema(t, doc, "get", "/api/v1/profiles/{name}/versions/{version}", "version", "integer", "")
 	assertPathParamSchema(t, doc, "get", "/api/v1/graph/reachable/{id}", "id", "string", "")

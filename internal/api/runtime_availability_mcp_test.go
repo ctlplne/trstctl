@@ -51,3 +51,39 @@ func TestMCPRuntimeDependencyCatalog(t *testing.T) {
 	check("listTSACertificates", "served", true)
 	check("listTSACertificates", "other", false)
 }
+
+type mcpRuntimeDependents struct {
+	*mcpRuntimeBroker
+	PAMServiceDependentDiscoveryService
+}
+
+func TestMCPRuntimeDependentRotationCatalog(t *testing.T) {
+	broker := &mcpRuntimeBroker{}
+	extension := &mcpRuntimeDependents{mcpRuntimeBroker: broker}
+	api := &API{}
+	check := func(want bool) {
+		t.Helper()
+		for _, op := range []string{"openPAMServiceDependentReview", "previewPAMServiceDependentRotation"} {
+			ok, reason := api.runtimeRouteAvailability(route{opID: op}, "served")
+			if ok != want || ok != (reason == "") {
+				t.Errorf("%s availability = %t (%q), want %t", op, ok, reason, want)
+			}
+		}
+	}
+	check(false)
+	api.secrets = &secretsService{}
+	check(false)
+	api.pam = extension
+	check(false) // wrapper exists before the broker starts
+	broker.ready = true
+	api.pam = broker
+	check(false) // broker lacks dependent discovery
+	api.pam = extension
+	check(true)
+	api.secrets = nil
+	check(false)
+	// Existing inventory still belongs to PAM even if secret storage is off.
+	if ok, reason := api.runtimeRouteAvailability(route{opID: "listPAMServiceDependentHosts"}, "served"); !ok || reason != "" {
+		t.Errorf("dependent inventory availability = %t (%q), want true", ok, reason)
+	}
+}

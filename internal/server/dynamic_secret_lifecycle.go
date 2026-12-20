@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/seal"
 	"trstctl.com/trstctl/internal/crypto/secret"
@@ -423,6 +424,10 @@ func (l *durableDynamicSecretLifecycle) renewBound(ctx context.Context, leaseID 
 	if err != nil {
 		return dynsecret.Lease{}, leaseStoreError(err, leaseID)
 	}
+	if err := api.CheckReviewedLease(ctx, dynamicLeaseFromStore(record)); err != nil {
+		return dynsecret.Lease{}, err
+	}
+
 	if typed, ok := l.providers[record.Provider].(interface{ DynamicSecretProviderType() string }); ok &&
 		(typed.DynamicSecretProviderType() == "kubernetes" || typed.DynamicSecretProviderType() == "aws-iam" || typed.DynamicSecretProviderType() == "aws-sts") {
 		return dynsecret.Lease{}, errors.New("dynsecret: immutable provider credential renewal must rotate the credential")
@@ -493,6 +498,10 @@ func (l *durableDynamicSecretLifecycle) RotateBound(ctx context.Context, leaseID
 	if err != nil {
 		return dynsecret.Lease{}, nil, leaseStoreError(err, leaseID)
 	}
+	if err := api.CheckReviewedLease(ctx, dynamicLeaseFromStore(record)); err != nil {
+		return dynsecret.Lease{}, nil, err
+	}
+
 	provider := l.providers[record.Provider]
 	typed, ok := provider.(interface{ DynamicSecretProviderType() string })
 	providerType := ""
@@ -686,6 +695,10 @@ func (l *durableDynamicSecretLifecycle) RevokeBound(ctx context.Context, leaseID
 	if err != nil {
 		return dynsecret.Lease{}, leaseStoreError(err, leaseID)
 	}
+	if err := api.CheckReviewedLease(ctx, dynamicLeaseFromStore(record)); err != nil {
+		return dynsecret.Lease{}, err
+	}
+
 	if record.State != store.DynamicSecretLeaseActive && record.State != store.DynamicSecretLeaseRevoked {
 		return dynsecret.Lease{}, fmt.Errorf("%w %q", dynsecret.ErrLeaseNotActive, leaseID)
 	}

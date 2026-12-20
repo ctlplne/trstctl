@@ -358,6 +358,10 @@ func (a *API) executeConnectorApplicationSecretRotation(
 		}
 		return rotation.Report{Key: req.Key, OldRef: req.OldRef}, err
 	}
+	if err := checkReviewedRotation(ctx, tenantID, current.ID, current.Version); err != nil {
+		return rotation.Report{Key: req.Key, OldRef: req.OldRef}, err
+	}
+
 	if current.Version != oldVersion {
 		return rotation.Report{Key: req.Key, OldRef: req.OldRef},
 			errStatus(http.StatusConflict, connectorRotationOldRefStaleDetail)

@@ -191,9 +191,23 @@ var mcpInventoryViews = map[string]mcpInventoryView{
 		byID: true, validateSelectors: mcpRotationID,
 		usage: "Pass path_params.id for a rotation schedule. Check status before interpreting the next run.", project: mcpRotationSchedule,
 	},
+	"rest_preview_secret_promotion": {
+		pathKey: "project", validateBody: validateMCPPromotionBody, validateSelectors: validateMCPProject, preview: mcpPromotionPreview,
+		usage: "Set path_params.project, body.from, body.to and optional body.folder. Review create, update, unchanged and blocked counts. Check the native plan and its plan_digest before applying.",
+	},
+	"rest_preview_secret_restore": {
+		pathKey: "project", validateBody: validateMCPRestoreBody, validateSelectors: validateMCPProject, preview: mcpRestorePreview,
+		usage: "Set path_params.project, body.environment, a past RFC 3339 body.at and optional body.folder. Review restore, retained deletion, unchanged, newer and blocked counts. Check the native plan and its plan_digest before applying.",
+	},
+
 	"rest_preview_static_secret_rotation": {
 		validateBody: mcpRotationBody, preview: mcpRotationPlan,
 		usage: "Check a rotation without running it. Use body.provider, body.key and body.old_ref (a reference, never a password). Include the same consumer and deadline settings as the intended change. Requires secrets:write.",
+	},
+
+	"rest_get_secret_project": {
+		pathKey: "project", validateSelectors: validateMCPProject, scoped: mcpSecretProjectSummary,
+		usage: "Set path_params.project for visible counts and missing owner IDs. Hidden environments remain unknown. Check truncated for the per-environment limit. Names, members, paths and values are withheld.",
 	},
 
 	"rest_list_dynamic_secret_providers": {
@@ -214,6 +228,10 @@ var mcpInventoryViews = map[string]mcpInventoryView{
 		validateBody: mcpLeaseBody,
 		usage:        "Pass provider, role and ttl_seconds in body. Requires secrets:write. Checks the configured role and lifetime without contacting the source or granting access.",
 		preview:      mcpLeasePlan,
+	},
+	"rest_get_application_estate": {
+		keys: []string{"application_id", "review_id"}, validateSelectors: mcpEstateSelectors, scoped: mcpEstateResult,
+		usage: "Set query.application_id and optionally query.review_id. Compare current inventory with the selected review. Unknown coverage has no service total. Use rest_get_identity_application_view for each reviewed backend.",
 	},
 	"rest_get_identity_application_view": {
 		byID:   true,
@@ -289,6 +307,14 @@ var mcpInventoryViews = map[string]mcpInventoryView{
 		usage:   "Read configuration state, progress and coverage. No arguments. Endpoint, cursor, credentials, query and error text are withheld.",
 		project: mcpCMDBSchedule,
 	},
+	"rest_list_ownership_attribution": {
+		scoped: mcpOwnerAttribution,
+		usage:  "No arguments. Requires nhi:read. Returns inventory totals, owner types, metadata matches and unresolved references. Confirm contact readiness separately.",
+	},
+	"rest_list_owner_remediation_actions": {
+		keys: []string{"owner_id"}, validateSelectors: validateMCPOwnerQueue, scoped: mcpOwnerActions,
+		usage: "Optional query.owner_id selects one owner by UUID. Requires incidents:read. Returns totals by severity, open and accepted counts. Inspect run and delivery evidence separately.",
+	},
 	"rest_list_owners": {
 		page: true, keys: []string{"limit", "cursor"},
 		usage:   "Page through owner records with query.limit and query.cursor. No name filter or contact details.",
@@ -304,6 +330,15 @@ var mcpInventoryViews = map[string]mcpInventoryView{
 		usage:   "Search with query.q, query.limit and query.cursor. Returns certificate metadata.",
 		project: mcpCertificateFinding,
 	},
+	"rest_get_certificate_health": {
+		project: mcpCertificateHealth,
+		usage:   "Read tenant-wide lifecycle, expiry and unknown-date totals. Expiry windows are cumulative. Expected short lifetimes are separate.",
+	},
+	"rest_get_identity_revocation_report": {
+		byID: true, validateSelectors: mcpRevocationSelector, scoped: mcpRevocationEvidence,
+		usage: "Set path_params.id to an identity ID. Compare up to 100 revoked leaves across CA status, installed material, new connections and existing sessions. Missing observations remain unknown.",
+	},
+
 	"rest_get_certificate": {
 		byID: true, keys: []string{"include_public_chain"},
 		usage:   "Use path_params.id for certificate metadata. The public chain is excluded.",

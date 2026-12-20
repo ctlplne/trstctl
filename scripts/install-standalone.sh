@@ -340,9 +340,9 @@ done
   printf 'platform=%s\n' "$platform"
   declare -f fail check_directory confirm_local_signer
   cat <<'RESUME'
-usage="Usage: trstctl-eval [setup-link]. Run trstctl-eval --help for available commands."
+usage="Usage: trstctl-eval [setup-link|check-config]. Run trstctl-eval --help for available commands."
 case "$#:${1:-}" in
-  0:|1:setup-link|3:backup|3:verify|3:preflight|3:restore) ;;
+  0:|1:setup-link|1:check-config|3:backup|3:verify|3:preflight|3:restore) ;;
   1:--help) ;;
   *) fail "$usage" ;;
 esac
@@ -361,13 +361,13 @@ if [[ $# == 3 || "${1:-}" == --help ]]; then
     [[ "$recovery_help" != "Usage: trstctl standalone <backup|verify|preflight|restore>"* ]]; then
     advice="This installation cannot confirm offline recovery support. Keep the stopped installation intact and use a newer verified trstctl binary. See the offline evaluation backup guide."
     if [[ "$1" == --help ]]; then
-      printf '%s\n' "Usage: trstctl-eval [setup-link]" "$advice"
+      printf '%s\n' "Usage: trstctl-eval [setup-link|check-config]" "$advice"
       exit 0
     fi
     fail "$advice"
   fi
   if [[ "$1" == --help ]]; then
-    printf '%s\n' "Usage: trstctl-eval [setup-link] or trstctl-eval {backup|verify|preflight|restore} ARCHIVE KEY_FILE"
+    printf '%s\n' "Usage: trstctl-eval [setup-link|check-config] or trstctl-eval {backup|verify|preflight|restore} ARCHIVE KEY_FILE"
     exit 0
   fi
 fi
@@ -391,10 +391,13 @@ check_directory "$evaluation"
 cd "$evaluation"
 export TRSTCTL_SERVER_ADDR="${TRSTCTL_SERVER_ADDR:-127.0.0.1:8443}"
 export TRSTCTL_AGENT_CHANNEL_ADDR="${TRSTCTL_AGENT_CHANNEL_ADDR:-127.0.0.1:9443}"
-if [[ $# == 1 ]]; then exec "$active/trstctl" setup-link; fi
+if [[ "${1:-}" == setup-link ]]; then exec "$active/trstctl" setup-link; fi
 # The database runtime still authenticates the archive on every start
 # and extracts fresh executables. Only the pinned download persists.
 export TRSTCTL_BUNDLED_PG_CACHE_ROOT="${TRSTCTL_BUNDLED_PG_CACHE_ROOT:-$evaluation}"
+if [[ "${1:-}" == check-config ]]; then
+  exec "$active/trstctl" --check-config
+fi
 printf 'Starting trstctl in %s. Keep this terminal open. Press Ctrl-C to stop.\n' "$evaluation"
 printf 'For unfinished setup, run in another private terminal once ready:\n  %q setup-link\n' "$root/bin/trstctl-eval"
 printf 'To restart this installation later with the same environment:\n  %q\n' "$root/bin/trstctl-eval"

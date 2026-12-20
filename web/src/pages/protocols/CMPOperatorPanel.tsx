@@ -122,6 +122,9 @@ export function CMPOperatorPanel({ diagnostics }: { diagnostics: EnrollmentDiagn
 
       <CardContent className="grid min-w-0 gap-5">
         <EnrollmentSetup method="CMP" />
+        <a className="w-fit text-sm font-medium text-primary underline" href="#cmp-receipt">
+          {t("enrollReceipt.jump", { method: "CMP" })}
+        </a>
         <div className="grid gap-3 border-y border-border py-4">
           <div>
             <p className="text-sm font-semibold">{t("protocols.cmpCheck.previewHeading")}</p>

@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { DataGrid } from "@/components/DataGrid";
 import { Input } from "@/components/ui/input";
 import { Field } from "@/components/ui/field";
-import { createAppQueryClient, useApiQuery, useQueryClient } from "@/lib/query";
+import { AppQueryProvider, createAppQueryClient, useApiQuery, useQueryClient } from "@/lib/query";
 import { ProviderAccessPanel } from "@/pages/provider/ProviderAccessPanel";
 import { ProviderBillingPanel } from "@/pages/provider/ProviderBillingPanel";
 import { ProviderSetupPanel } from "@/pages/provider/ProviderSetupPanel";
@@ -48,6 +48,15 @@ import {
  * suspend, offboard — is a confirmed, irreversible-looking action, because on
  * this plane one click changes a whole customer's world.
  */
+export function ProviderRoute() {
+  // Availability is queried before the independent operator session starts.
+  return (
+    <AppQueryProvider>
+      <Provider />
+    </AppQueryProvider>
+  );
+}
+
 export function Provider() {
   const [authed, setAuthed] = useState<boolean>(() => providerToken() !== null);
   // Keep only the generic recovery reason outside the discarded session cache.

@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { act, render, renderHook, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { AuthProvider } from "@/auth/AuthProvider";
+import * as auth from "@/auth/AuthProvider";
+import { Assistant } from "@/pages/Assistant";
 import { AppRoutes } from "@/App";
 import { ApiError } from "@/lib/api";
 
@@ -80,6 +82,208 @@ describe("assistant console workflow", () => {
       read_only: true,
       tools: ["credential.lookup", "audit.tail"],
     });
+  });
+
+  async function openRead(tool: string) {
+    apiMock.mcpTools.mockResolvedValue({ read_only: true, tools: [tool] });
+    const user = userEvent.setup();
+    renderAssistant();
+    await openProductHelp(user);
+    await user.click(screen.getByRole("button", { name: "Use read-only tools" }));
+    const invoke = await screen.findByRole("button", { name: "Invoke" });
+    return { user, invoke };
+  }
+
+  it("keeps CBOM page controls separate from the optional native search and distinguishes scan, key and unverified records", async () => {
+    const tool = "rest_list_cbom_assets";
+    const rows = [
+      {
+        kind: "certificate_key",
+        finding_id: "key:one",
+        summary: "Retained leaf",
+        attributes: {
+          certificate_id: "leaf-one",
+          evidence: "verified_leaf",
+          algorithm: "ECDSA",
+          key_bits: "256",
+          library: "unexpected library",
+          private_field: "hidden-input",
+        },
+      },
+      {
+        kind: "certificate_key",
+        finding_id: "key:two",
+        summary: "Older metadata",
+        attributes: { certificate_id: "leaf-two", evidence: "metadata_only", algorithm: "unverified value", key_bits: "4444" },
+      },
+      {
+        kind: "crypto_asset",
+        finding_id: "asset:one",
+        summary: "Observed TLS",
+        attributes: { algorithm: "TLS", library: "Example Library", location: "service.example.test", out_of_policy: "false", migration_target: "new suite" },
+      },
+    ];
+    apiMock.callMCPTool
+      .mockResolvedValueOnce({ tool, text: "First page", findings: rows, next_cursor: "next-page", truncated: true })
+      .mockResolvedValueOnce({ tool, text: "Second page", findings: [], next_cursor: "next-page", truncated: true })
+      .mockResolvedValueOnce({ tool, text: "First page again", findings: rows, next_cursor: "next-page" });
+    const { user, invoke } = await openRead(tool);
+    expect(screen.queryByLabelText("Subject")).toBeNull();
+    await user.click(invoke);
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith(tool, { query: { limit: "20" } });
+    for (const text of ["ECDSA", "256", "Verified certificate", "Metadata only", "TLS", "Example Library", "service.example.test", "new suite"])
+      expect(await screen.findByText(text)).toBeVisible();
+    expect(screen.queryByText(/unverified value|4444|unexpected library|hidden-input/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith(tool, { query: { limit: "20", cursor: "next-page" } });
+    expect(await screen.findByText(/The service repeated a page reference/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Next page" })).toBeNull();
+    expect(screen.queryByText("ECDSA")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Previous page" }));
+    expect(await screen.findByText("First page again")).toBeVisible();
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith(tool, { query: { limit: "20" } });
+  });
+
+  it("retains the native cryptography subject across pages and starts over after an edit", async () => {
+    const tool = "crypto_inventory";
+    apiMock.callMCPTool
+      .mockResolvedValueOnce({ tool, text: "No matching entries on this page", findings: [], next_cursor: "more" })
+      .mockResolvedValue({ tool, text: "Filtered result", findings: [] });
+    const { user, invoke } = await openRead(tool);
+    const input = screen.getByLabelText("Search cryptography");
+    await user.type(input, "library-a");
+    await user.click(invoke);
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith(tool, { subject: "library-a", query: { limit: "20" } });
+    await user.click(await screen.findByRole("button", { name: "Next page" }));
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith(tool, { subject: "library-a", query: { cursor: "more", limit: "20" } });
+    await user.clear(input);
+    expect(screen.queryByText("Filtered result")).toBeNull();
+    await user.click(invoke);
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith(tool, { query: { limit: "20" } });
+  });
+
+  it("shows the eight returned setup statements without making claims about a missing field", async () => {
+    const tool = "rest_get_tenant_setup_checklist";
+    apiMock.callMCPTool
+      .mockResolvedValueOnce({
+        tool,
+        text: "Statement",
+        findings: [
+          {
+            kind: "tenant_setup",
+            summary: "Trial result",
+            finding_id: "setup:one",
+            attributes: {
+              organization_named: "true",
+              guide_complete: "true",
+              first_workload_certificate: "false",
+              key_backup_confirmed: "false",
+              agent_seen: "true",
+              ca_configured: "true",
+              second_administrator: "false",
+              identity_provider_configured: "true",
+              private_detail: "not for display",
+            },
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        tool,
+        text: "Legacy response",
+        findings: [{ kind: "tenant_setup", summary: "Trial result", finding_id: "setup:one", attributes: { guide_complete: "false" } }],
+      });
+    const { user, invoke } = await openRead(tool);
+    expect(screen.queryByLabelText("Subject")).toBeNull();
+    await user.click(invoke);
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith(tool, {});
+    for (const label of [
+      "Organization named",
+      "Guide completed",
+      "First workload certificate issued",
+      "Key backup confirmed by operator",
+      "Agent seen",
+      "Certificate authority configured",
+      "Second administrator present",
+      "Identity provider configured",
+    ])
+      expect(await screen.findByText(label)).toBeVisible();
+    expect(screen.getAllByText("Yes")).toHaveLength(5);
+    expect(screen.getAllByText("No")).toHaveLength(3);
+    expect(screen.queryByText("not for display")).toBeNull();
+    await user.click(invoke);
+    await screen.findByText("Legacy response");
+    expect(screen.getAllByText("No")).toHaveLength(1);
+    expect(screen.queryByText("First workload certificate issued")).toBeNull();
+  });
+
+  it.each([
+    "rest_get_control_plane_keygen",
+    "rest_get_single_operator",
+    "rest_list_issuance_request_issuers",
+    "rest_list_ca_authorities",
+    "rest_list_issuer_capabilities",
+    "rest_get_expiry_coverage",
+    "rest_list_rehearsal_scenarios",
+  ])("omits unsupported subject input from %s", async (tool) => {
+    apiMock.callMCPTool.mockResolvedValue({ tool, text: "Read", findings: [] });
+    const { user, invoke } = await openRead(tool);
+    expect(screen.queryByLabelText("Subject")).toBeNull();
+    await user.click(invoke);
+    expect(apiMock.callMCPTool).toHaveBeenCalledWith(tool, {});
+  });
+
+  it.each([
+    ["rest_get_issuer", "Issuer ID"],
+    ["rest_get_access_change_request", "Access change request ID"],
+    ["rest_get_rehearsal_scenario", "Scenario ID"],
+    ["rest_list_rehearsal_runs", "Scenario ID"],
+    ["rest_get_rehearsal_run", "Rehearsal run ID"],
+  ])("requires a named identifier for %s", async (tool, label) => {
+    apiMock.callMCPTool.mockResolvedValue({ tool, text: "Result", findings: [] });
+    const { user, invoke } = await openRead(tool);
+    expect(invoke).toBeDisabled();
+    await user.type(screen.getByLabelText(label), "  example-key  ");
+    await user.click(invoke);
+    expect(apiMock.callMCPTool).toHaveBeenCalledWith(tool, { path_params: { id: "example-key" } });
+  });
+
+  it.each(["rest_list_access_change_requests", "rest_list_issuers"])("continues scoped inventory pages in %s", async (tool) => {
+    apiMock.callMCPTool
+      .mockResolvedValueOnce({ tool, text: "Record one", findings: [], next_cursor: "after-first" })
+      .mockResolvedValueOnce({ tool, text: "Second page", findings: [] });
+    const { user, invoke } = await openRead(tool);
+    expect(screen.queryByLabelText("Subject")).toBeNull();
+    await user.click(invoke);
+    expect(apiMock.callMCPTool).toHaveBeenCalledWith(tool, { query: { limit: "20" } });
+    await user.click(await screen.findByRole("button", { name: "Next page" }));
+    expect(apiMock.callMCPTool).toHaveBeenLastCalledWith(tool, { query: { limit: "20", cursor: "after-first" } });
+  });
+
+  it.each([
+    ["rest_get_expiry_coverage", "expiry_coverage", "responder_id", "Interim responder ID"],
+    ["rest_get_control_plane_keygen", "key_generation", "control_plane_identities", "Identities using centrally generated keys"],
+    ["rest_get_single_operator", "single_operator", "sole_operator_standing", "Sole operator standing"],
+    ["rest_list_rehearsal_runs", "rehearsal_run", "scenario_revision", "Scenario revision"],
+    ["rest_list_access_change_requests", "access_change", "requested_action", "Requested change"],
+    ["rest_list_issuer_capabilities", "issuer_capability", "validation", "Validation method"],
+  ])("shows the exact evidence for %s without adding unrelated labels", async (tool, kind, attribute, label) => {
+    apiMock.callMCPTool.mockResolvedValue({
+      tool,
+      text: "Read",
+      findings: [
+        {
+          kind,
+          summary: "Detail",
+          finding_id: kind + ":one",
+          attributes: { [attribute]: "one", algorithm: "private-algorithm", pending_keys: "private-keys" },
+        },
+      ],
+    });
+    const { user, invoke } = await openRead(tool);
+    if (tool === "rest_list_rehearsal_runs") await user.type(screen.getByLabelText("Scenario ID"), "test");
+    await user.click(invoke);
+    expect(await screen.findByText(label)).toBeVisible();
+    expect(screen.queryByText(/private-algorithm|private-keys/)).toBeNull();
   });
 
   it("checks availability before showing the calm Product help action", async () => {
@@ -311,6 +515,140 @@ describe("assistant console workflow", () => {
     expect(screen.getByText(label)).toBeInTheDocument();
     expect(screen.getByText(detail)).toBeInTheDocument();
     expect(screen.queryByText("ada.lovelace@example.test")).not.toBeInTheDocument();
+  });
+
+  it("explains which Subject filters apply before a question is submitted and preserves the exact request", async () => {
+    const user = userEvent.setup();
+    apiMock.aiQuery.mockResolvedValue({ text: "Checked one serial.", citations: [] });
+    renderAssistant();
+    await openProductHelp(user);
+    await user.click(screen.getByText("Evidence and request details"));
+    const field = screen.getByLabelText("Subject");
+    expect(field).toHaveAccessibleDescription(/interpreted question.*ignores this field/i);
+    expect(field).toHaveAccessibleDescription(/Certificates match an exact serial number/);
+    expect(field).toHaveAccessibleDescription(/Owners match an exact name/);
+    expect(field).toHaveAccessibleDescription(/Graph matches a node kind/);
+    expect(field).not.toHaveAccessibleDescription(/Audit events|CBOM/);
+    await user.click(screen.getByRole("checkbox", { name: "Owners" }));
+    await user.click(screen.getByRole("checkbox", { name: "Graph" }));
+    await user.click(screen.getByRole("checkbox", { name: "Audit log" }));
+    await user.click(screen.getByRole("checkbox", { name: /CBOM/ }));
+    expect(field).toHaveAccessibleDescription(/Audit events ignore this filter/);
+    expect(field).toHaveAccessibleDescription(/CBOM matches an algorithm/);
+    expect(field).not.toHaveAccessibleDescription(/Owners|Graph/);
+    await user.click(screen.getByRole("checkbox", { name: "Audit log" }));
+    await user.click(screen.getByRole("checkbox", { name: /CBOM/ }));
+    await user.type(field, " 123456 ");
+    await user.type(screen.getByLabelText("Question"), "Show evidence.");
+    await user.click(screen.getByRole("button", { name: "Ask" }));
+    expect(await screen.findByText("Checked one serial.")).toBeVisible();
+    expect(apiMock.aiQuery).toHaveBeenCalledExactlyOnceWith({ question: "Show evidence.", subject: "123456", surfaces: ["certificates"], limit: 25 });
+  });
+
+  it.each(["question", "subject", "scope", "cause", "cause subject"])("removes prior citations on %s edits", async (field) => {
+    const user = userEvent.setup();
+    const cause = field.startsWith("cause");
+    const mock = cause ? apiMock.aiRCA : apiMock.aiQuery;
+    mock.mockResolvedValue({ text: "Prior evidence.", citations: ["leaf:old"], grounded: true, sufficient: true });
+    renderAssistant();
+    await openProductHelp(user);
+    if (cause) await user.click(screen.getByRole("button", { name: "Investigate a cause" }));
+    else await user.click(screen.getByText("Evidence and request details"));
+    await user.type(screen.getByLabelText("Question"), "Search");
+    await user.click(screen.getByRole("button", { name: cause ? "Analyze" : "Ask" }));
+    expect(await screen.findByText("Prior evidence.")).toBeVisible();
+    if (field === "scope") await user.click(screen.getByRole("checkbox", { name: "Graph" }));
+    else await user.type(screen.getByLabelText(field.endsWith("subject") ? "Subject" : "Question"), "B");
+    expect(screen.queryByText("Prior evidence.")).toBeNull();
+    expect(screen.queryByText("leaf:old")).toBeNull();
+    expect(mock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["query", "cause"])("ignores late %s replies after resubmission with a different subject", async (mode) => {
+    const user = userEvent.setup();
+    const cause = mode === "cause";
+    const mock = cause ? apiMock.aiRCA : apiMock.aiQuery;
+    let finish!: (value: unknown) => void;
+    mock
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+      )
+      .mockResolvedValueOnce({ text: "New answer.", citations: [] });
+    renderAssistant();
+    await openProductHelp(user);
+    if (cause) await user.click(screen.getByRole("button", { name: "Investigate a cause" }));
+    else await user.click(screen.getByText("Evidence and request details"));
+    await user.type(screen.getByLabelText("Question"), "Search");
+    const submit = screen.getByRole("button", { name: cause ? "Analyze" : "Ask" });
+    await user.click(submit);
+    expect(mock).toHaveBeenCalledTimes(1);
+    await user.type(screen.getByLabelText("Subject"), "B");
+    expect(submit).toBeEnabled();
+    await user.click(submit);
+    expect(await screen.findByText("New answer.")).toBeVisible();
+    await act(async () => finish({ text: "Old answer.", citations: [] }));
+    expect(screen.queryByText("Old answer.")).toBeNull();
+    expect(screen.getByText("New answer.")).toBeVisible();
+  });
+
+  it("ignores a late query failure after an investigation replaces it", async () => {
+    const user = userEvent.setup();
+    let fail!: (reason: unknown) => void;
+    apiMock.aiQuery.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        fail = reject;
+      }),
+    );
+    apiMock.aiRCA.mockResolvedValue({ text: "Cause evidence.", citations: [] });
+    renderAssistant();
+    await openProductHelp(user);
+    await user.type(screen.getByLabelText("Question"), "Search");
+    await user.click(screen.getByRole("button", { name: "Ask" }));
+    expect(apiMock.aiQuery).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "Investigate a cause" }));
+    await user.type(screen.getByLabelText("Question"), "Why?");
+    await user.click(screen.getByRole("button", { name: "Analyze" }));
+    expect(await screen.findByText("Cause evidence.")).toBeVisible();
+    await act(async () => fail(new ApiError(503, '{"detail":"internal context"}')));
+    expect(screen.getByText("Cause evidence.")).toBeVisible();
+    expect(screen.queryByText(/internal context/)).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each([
+    ["tenant", { tenant_id: "second" }],
+    ["operator", { subject: "another" }],
+    ["role", { permissions: ["graph:read"] }],
+    ["sign-in", { signed_in_at: "2026-11-02T12:00:00Z" }],
+  ] as const)("drops previous answers and inputs after a %s change", async (_kind, delta) => {
+    const user = userEvent.setup();
+    const state = { ...renderHook(auth.useAuth).result.current, loading: false };
+    const identity = { tenant_id: "first", subject: "trial", permissions: ["*"], signed_in_at: "2026-10-02T12:00:00Z" };
+    const session = vi.spyOn(auth, "useAuth").mockReturnValue({ ...state, user: identity });
+    try {
+      const page = () => (
+        <MemoryRouter>
+          <Assistant />
+        </MemoryRouter>
+      );
+      apiMock.aiQuery.mockResolvedValue({ text: "Private answer.", citations: ["first:leaf"] });
+      const view = render(page());
+      await openProductHelp(user);
+      await user.type(screen.getByLabelText("Question"), "First query");
+      await user.click(screen.getByRole("button", { name: "Ask" }));
+      expect(await screen.findByText("Private answer.")).toBeVisible();
+      const next = { ...identity, ...delta };
+      session.mockReturnValue({ ...state, user: { ...next, permissions: [...next.permissions] } });
+      view.rerender(page());
+      expect(screen.queryByText("Private answer.")).toBeNull();
+      expect(screen.queryByText("first:leaf")).toBeNull();
+      expect(screen.queryByDisplayValue("First query")).toBeNull();
+      expect(apiMock.aiQuery).toHaveBeenCalledTimes(1);
+    } finally {
+      session.mockRestore();
+    }
   });
 
   it("renders RCA redaction and no-evidence state instead of hiding the answer", async () => {

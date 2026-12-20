@@ -131,6 +131,12 @@ func (a *API) runtimeRouteAvailability(r route, tenantID string) (bool, string) 
 	case "listPAMWindowsLocalAccountHosts", "listPAMWindowsLocalAccountScans", "getPAMWindowsLocalAccountScan", "runPAMWindowsLocalAccountInventory":
 		_, ok := a.pam.(PAMWindowsLocalAccountService)
 		return a.pamRouteAvailability(ok)
+	case "openPAMServiceDependentReview", "previewPAMServiceDependentRotation":
+		if a.secrets == nil {
+			return false, "Service account rotation requires the native secret store."
+		}
+		_, ok := a.pam.(PAMServiceDependentDiscoveryService)
+		return a.pamRouteAvailability(ok)
 	case "listPAMServiceDependentHosts", "getPAMServiceDependentScan", "runPAMServiceDependentInventory", "savePAMServiceDependentHost":
 		_, ok := a.pam.(PAMServiceDependentDiscoveryService)
 		return a.pamRouteAvailability(ok)

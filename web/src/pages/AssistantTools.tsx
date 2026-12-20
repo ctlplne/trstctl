@@ -1,4 +1,8 @@
 import { useRef, useState } from "react";
+import { initialTransfer, safeRowContinuation, transferArgs, TransferFields, TransferReadFields } from "./AssistantTransfers";
+import { initialProject, projectArgs, ProjectPreviewFields, ProjectReadFields } from "./AssistantProjectPreview";
+import { initialEvidence, evidenceArgs, EvidenceSelectors, EvidenceFields } from "./AssistantEvidence";
+import { AssistantReadFields } from "./AssistantReadFields";
 import { RoutePreviewFields, initialRoutePreview, routePreviewArgs } from "./notifications/RoutePreviewFields";
 import { Wrench } from "lucide-react";
 import { backendLabels } from "@/lib/backendReview";
@@ -16,6 +20,9 @@ import { useTranslation } from "@/i18n/I18nProvider";
 import type { MCPFinding, MCPToolCall, MCPToolList, MCPToolResult } from "@/lib/api-types.gen";
 
 type Mode =
+  | "evidence"
+  | "secretProject"
+  | "transfer"
   | "rotations"
   | "rotation"
   | "deliveries"
@@ -42,8 +49,23 @@ type Mode =
   | "requests"
   | "request"
   | "result"
+  | "crypto"
+  | "page"
+  | "issuer"
+  | "accessChange"
+  | "scenario"
+  | "run"
   | "subject";
 const tools = new Map<string, { mode: Mode; help: MessageKey }>([
+  ["rest_get_certificate_health", { mode: "evidence", help: "assistant.evidence.healthHelp" }],
+  ["rest_get_identity_revocation_report", { mode: "evidence", help: "assistant.evidence.revokeHelp" }],
+  ["rest_get_secret_project", { mode: "evidence", help: "assistant.evidence.projectHelp" }],
+  ["rest_get_application_estate", { mode: "evidence", help: "assistant.evidence.estateHelp" }],
+  ["rest_list_ownership_attribution", { mode: "evidence", help: "assistant.evidence.ownersHelp" }],
+  ["rest_list_owner_remediation_actions", { mode: "evidence", help: "assistant.evidence.actionsHelp" }],
+  ["rest_list_approval_requests", { mode: "evidence", help: "assistant.evidence.approvalHelp" }],
+  ["rest_preview_secret_restore", { mode: "secretProject", help: "assistant.project.restoreHelp" }],
+  ["rest_preview_secret_promotion", { mode: "secretProject", help: "assistant.project.promoteHelp" }],
   ["rest_list_static_secret_rotations", { mode: "rotations", help: "assistant.records.rotationHelp" }],
   ["rest_get_static_secret_rotation", { mode: "rotation", help: "assistant.records.jobHelp" }],
   ["rest_list_secret_deliveries", { mode: "deliveries", help: "assistant.records.deliveryHelp" }],
@@ -62,6 +84,30 @@ const tools = new Map<string, { mode: Mode; help: MessageKey }>([
   ["rest_get_notification_routing_policy", { mode: "route", help: "assistant.records.rule" }],
   ["rest_list_notifications", { mode: "inbox", help: "assistant.records.inbox" }],
   ["rest_get_notification", { mode: "notice", help: "assistant.records.notice" }],
+  ["rest_list_switching_imports", { mode: "transfer", help: "assistant.transfer.listImports" }],
+  ["rest_get_switching_import", { mode: "transfer", help: "assistant.transfer.getImport" }],
+  ["rest_list_switching_import_rows", { mode: "transfer", help: "assistant.transfer.rowsHelp" }],
+  ["rest_preview_switching_import", { mode: "transfer", help: "assistant.transfer.importHelp" }],
+  ["rest_list_switching_waves", { mode: "transfer", help: "assistant.transfer.listWaves" }],
+  ["rest_get_switching_wave", { mode: "transfer", help: "assistant.transfer.getWave" }],
+  ["rest_preview_switching_wave", { mode: "transfer", help: "assistant.transfer.waveHelp" }],
+  ["rest_list_cbom_assets", { mode: "page", help: "assistant.records.readListCbomAssets" }],
+  ["crypto_inventory", { mode: "crypto", help: "assistant.records.readCryptoInventory" }],
+  ["rest_get_tenant_setup_checklist", { mode: "noArgs", help: "assistant.records.readGetTenantSetupChecklist" }],
+  ["rest_get_single_operator", { mode: "noArgs", help: "assistant.records.readGetSingleOperator" }],
+  ["rest_get_control_plane_keygen", { mode: "noArgs", help: "assistant.records.readGetControlPlaneKeygen" }],
+  ["rest_get_expiry_coverage", { mode: "noArgs", help: "assistant.records.readGetExpiryCoverage" }],
+  ["rest_list_issuers", { mode: "page", help: "assistant.records.readListIssuers" }],
+  ["rest_get_issuer", { mode: "issuer", help: "assistant.records.readGetIssuer" }],
+  ["rest_list_issuance_request_issuers", { mode: "noArgs", help: "assistant.records.readListIssuanceRequestIssuers" }],
+  ["rest_list_ca_authorities", { mode: "noArgs", help: "assistant.records.readListCaAuthorities" }],
+  ["rest_list_issuer_capabilities", { mode: "noArgs", help: "assistant.records.readListIssuerCapabilities" }],
+  ["rest_list_access_change_requests", { mode: "page", help: "assistant.records.readListAccessChangeRequests" }],
+  ["rest_get_access_change_request", { mode: "accessChange", help: "assistant.records.readGetAccessChangeRequest" }],
+  ["rest_list_rehearsal_scenarios", { mode: "noArgs", help: "assistant.records.readListRehearsalScenarios" }],
+  ["rest_get_rehearsal_scenario", { mode: "scenario", help: "assistant.records.readGetRehearsalScenario" }],
+  ["rest_list_rehearsal_runs", { mode: "scenario", help: "assistant.records.readListRehearsalRuns" }],
+  ["rest_get_rehearsal_run", { mode: "run", help: "assistant.records.readGetRehearsalRun" }],
   ["rest_list_certificates", { mode: "certificates", help: "assistant.read.certificates" }],
   ["rest_get_certificate", { mode: "certificate", help: "assistant.read.certificate" }],
   ["rest_get_certificate_by_fingerprint", { mode: "fingerprint", help: "assistant.read.fingerprint" }],
@@ -297,7 +343,7 @@ const syncStates = new Map<string, MessageKey>([
   ["failed", "assistant.records.failed"],
 ] as const);
 
-function Evidence({ finding, answer }: { finding: MCPFinding; answer: string }) {
+function Evidence({ tool, finding, answer }: { tool: string; finding: MCPFinding; answer: string }) {
   const { t } = useTranslation();
   const { user } = useAuth();
   const attrs = finding.attributes ?? {};
@@ -305,59 +351,70 @@ function Evidence({ finding, answer }: { finding: MCPFinding; answer: string }) 
     <li className="min-w-0 rounded-control border border-border p-3">
       {answer !== finding.summary && <p className="break-all text-body font-semibold">{finding.summary}</p>}
       <dl className="mt-3 grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {Object.entries(labels).map(([key, label]) => {
-          const value = attrs[key];
-          if (typeof value !== "string" || !value) return null;
-          const notice = finding.kind === "notification" || finding.kind === "application_alert";
-          const meaning =
-            key === "server_state"
-              ? Object.prototype.hasOwnProperty.call(backendLabels, value)
-                ? backendLabels[value as keyof typeof backendLabels]
-                : "identities.backends.unknown"
-              : notice || finding.kind === "notification_channel"
-                ? noticeMeaning(key, value)
-                : key === "ownership_gap"
-                  ? gapReasons.get(value)
-                  : key === "coverage_status"
-                    ? syncStates.get(value)
-                    : undefined;
-          const display =
-            finding.kind === "secret_rotation_schedule" && key === "last_run_at"
-              ? "lastScheduleRun"
-              : finding.kind === "secret_rotation" && key === "updated_at"
-                ? "jobTime"
-                : notice && key === "status"
-                  ? "noticeStatus"
-                  : notice && key === "kind"
-                    ? "noticeType"
-                    : key === "kind" && finding.kind === "owner"
-                      ? "ownerKind"
-                      : key === "status" && finding.kind === "issuance_request"
-                        ? "decision"
-                        : label;
-          return (
-            <div key={key} className={key === "fingerprint" || key.endsWith("_fingerprint") || key === "owner_id" ? "col-span-full min-w-0" : "min-w-0"}>
-              <dt className="text-caption text-muted-foreground">{t(`assistant.records.${display}`)}</dt>
-              <dd className="break-all text-body">
-                {meaning ? t(meaning) : value === "true" ? t("assistant.records.positive") : value === "false" ? t("assistant.records.negative") : value}
-                {key === "owner_id" && hasPermission(user, "owners:read") && (
-                  <Link
-                    className="block w-fit break-words text-primary underline"
-                    to={`/owners?owner=${encodeURIComponent(value)}`}
-                    aria-label={t("assistant.read.openOwnerFor", { owner: value })}
-                  >
-                    {t("assistant.read.openOwner")}
-                  </Link>
-                )}
-              </dd>
-            </div>
-          );
-        })}
+        {tools.get(tool)?.mode === "evidence" ? (
+          <EvidenceFields tool={tool} finding={finding} canReadIdentity={hasPermission(user, "identities:read")} />
+        ) : tools.get(tool)?.mode === "secretProject" ? (
+          <ProjectReadFields tool={tool} finding={finding} />
+        ) : tools.get(tool)?.mode === "transfer" ? (
+          <TransferReadFields tool={tool} finding={finding} />
+        ) : (
+          <>
+            <AssistantReadFields tool={tool} finding={finding} />
+            {Object.entries(labels).map(([key, label]) => {
+              const value = attrs[key];
+              if (typeof value !== "string" || !value) return null;
+              const notice = finding.kind === "notification" || finding.kind === "application_alert";
+              const meaning =
+                key === "server_state"
+                  ? Object.prototype.hasOwnProperty.call(backendLabels, value)
+                    ? backendLabels[value as keyof typeof backendLabels]
+                    : "identities.backends.unknown"
+                  : notice || finding.kind === "notification_channel"
+                    ? noticeMeaning(key, value)
+                    : key === "ownership_gap"
+                      ? gapReasons.get(value)
+                      : key === "coverage_status"
+                        ? syncStates.get(value)
+                        : undefined;
+              const display =
+                finding.kind === "secret_rotation_schedule" && key === "last_run_at"
+                  ? "lastScheduleRun"
+                  : finding.kind === "secret_rotation" && key === "updated_at"
+                    ? "jobTime"
+                    : notice && key === "status"
+                      ? "noticeStatus"
+                      : notice && key === "kind"
+                        ? "noticeType"
+                        : key === "kind" && finding.kind === "owner"
+                          ? "ownerKind"
+                          : key === "status" && finding.kind === "issuance_request"
+                            ? "decision"
+                            : label;
+              return (
+                <div key={key} className={key === "fingerprint" || key.endsWith("_fingerprint") || key === "owner_id" ? "col-span-full min-w-0" : "min-w-0"}>
+                  <dt className="text-caption text-muted-foreground">{t(`assistant.records.${display}`)}</dt>
+                  <dd className="break-all text-body">
+                    {meaning ? t(meaning) : value === "true" ? t("assistant.records.positive") : value === "false" ? t("assistant.records.negative") : value}
+                    {key === "owner_id" && hasPermission(user, "owners:read") && (
+                      <Link
+                        className="block w-fit break-words text-primary underline"
+                        to={`/owners?owner=${encodeURIComponent(value)}`}
+                        aria-label={t("assistant.read.openOwnerFor", { owner: value })}
+                      >
+                        {t("assistant.read.openOwner")}
+                      </Link>
+                    )}
+                  </dd>
+                </div>
+              );
+            })}
+          </>
+        )}
       </dl>
       {(finding.kind === "notification_routing_preview" || finding.kind === "notification_routing_draft") && (
         <p className="mt-3 text-body">{t("assistant.records.previewHelp")}</p>
       )}
-      {finding.kind === "identity_application" && (
+      {tool === "rest_get_identity_application_view" && finding.kind === "identity_application" && (
         <div className="mt-3 space-y-2">
           <p>{t("assistant.records.applicationCoverage")}</p>
           {typeof attrs.identity_id === "string" && attrs.identity_id && hasPermission(user, "identities:read") && (
@@ -390,6 +447,9 @@ function readArguments(mode: Mode, subject: string, filter: string, requestKey: 
       return { path_params: { id: value }, ...(cursor ? { query: { cursor } } : {}) };
     case "exceptions":
       return { path_params: { id: value }, query: { limit: "20", ...(cursor ? { cursor } : {}) } };
+    case "crypto":
+      return { ...(value ? { subject: value } : {}), query: { limit: "20", ...(cursor ? { cursor } : {}) } };
+    case "page":
     case "owners":
       return { query: { limit: "20", ...(cursor ? { cursor } : {}) } };
     case "certificates":
@@ -410,6 +470,10 @@ function readArguments(mode: Mode, subject: string, filter: string, requestKey: 
     case "notice":
     case "owner":
     case "identity":
+    case "issuer":
+    case "scenario":
+    case "run":
+    case "accessChange":
     case "certificate":
     case "request":
       return { path_params: { id: value } };
@@ -420,6 +484,7 @@ function readArguments(mode: Mode, subject: string, filter: string, requestKey: 
 
 export function AssistantTools({ catalog, runnable, recheck }: { catalog: MCPToolList; runnable: boolean; recheck: () => Promise<void> }) {
   const { t } = useTranslation();
+  const { user } = useAuth();
   const [selected, setSelected] = useState(catalog.tools[0] ?? "");
   const [search, setSearch] = useState("");
   const words = search.trim().toLowerCase().split(/\s+/);
@@ -469,7 +534,12 @@ export function AssistantTools({ catalog, runnable, recheck }: { catalog: MCPToo
               </Select>
             )}
           </Field>
-          <ToolRead key={tool} tool={tool} runnable={runnable} recheck={recheck} />
+          <ToolRead
+            key={JSON.stringify([tool, user?.tenant_id, user?.subject, user?.signed_in_at, user?.permissions])}
+            tool={tool}
+            runnable={runnable}
+            recheck={recheck}
+          />
         </>
       )}
     </div>
@@ -486,6 +556,10 @@ function ToolRead({ tool, runnable, recheck }: { tool: string; runnable: boolean
   const [deadline, setDeadline] = useState("");
   const consumers = applications.trim() ? applications.split(",").map((name) => name.trim()) : [];
   const rotation = mode === "rotationPreview";
+  const [evidence, setEvidence] = useState(initialEvidence);
+  const [project, setProject] = useState(initialProject);
+  const [transfer, setTransfer] = useState(initialTransfer);
+  const rowList = tool === "rest_list_switching_import_rows";
   const [routeFields, setRouteFields] = useState(initialRoutePreview);
   const preview = mode === "routePreview" || mode === "routeDraft";
   const routeArgs = preview ? routePreviewArgs(mode === "routeDraft", routeFields) : null;
@@ -495,29 +569,45 @@ function ToolRead({ tool, runnable, recheck }: { tool: string; runnable: boolean
   const [loading, setLoading] = useState(false);
   const busy = useRef(false);
   const paged =
+    tool === "rest_list_approval_requests" ||
+    rowList ||
     mode === "rotations" ||
     mode === "history" ||
     mode === "inbox" ||
     mode === "exceptions" ||
+    mode === "page" ||
+    mode === "crypto" ||
     mode === "owners" ||
     mode === "certificates" ||
     mode === "identities";
   const required = mode === "history" || mode === "exceptions" || !(paged || mode === "subject" || mode === "requests" || mode === "noArgs");
-  const valid = preview
-    ? routeArgs !== null
-    : (!required || !!subject.trim()) &&
-      (!rotation ||
-        (!!filter.trim() &&
-          !!requestKey.trim() &&
-          consumers.length <= 32 &&
-          new Set(consumers).size === consumers.length &&
-          consumers.every((name) => /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$/.test(name)) &&
-          ((!deadline && !consumers.length) || (/^[1-9][0-9]*$/.test(deadline) && Number(deadline) <= 2592000)))) &&
-      (mode !== "leasePreview" || (!!filter.trim() && /^[1-9][0-9]{0,8}$/.test(requestKey))) &&
-      (mode !== "notice" || /^[1-9][0-9]{0,18}$/.test(subject.trim())) &&
-      (mode !== "result" || !!requestKey.trim()) &&
-      (mode !== "fingerprint" || /^[a-fA-F0-9]{64}$/.test(subject.replace(/[:\s]/g, "")));
+  const valid =
+    mode === "evidence"
+      ? evidenceArgs(tool, evidence) !== null
+      : mode === "secretProject"
+        ? projectArgs(tool, project) !== null
+        : mode === "transfer"
+          ? transferArgs(tool, transfer, t) !== null
+          : preview
+            ? routeArgs !== null
+            : (!required || !!subject.trim()) &&
+              (!rotation ||
+                (!!filter.trim() &&
+                  !!requestKey.trim() &&
+                  consumers.length <= 32 &&
+                  new Set(consumers).size === consumers.length &&
+                  consumers.every((name) => /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$/.test(name)) &&
+                  ((!deadline && !consumers.length) || (/^[1-9][0-9]*$/.test(deadline) && Number(deadline) <= 2592000)))) &&
+              (mode !== "leasePreview" || (!!filter.trim() && /^[1-9][0-9]{0,8}$/.test(requestKey))) &&
+              (mode !== "notice" || /^[1-9][0-9]{0,18}$/.test(subject.trim())) &&
+              (mode !== "result" || !!requestKey.trim()) &&
+              (mode !== "fingerprint" || /^[a-fA-F0-9]{64}$/.test(subject.replace(/[:\s]/g, "")));
   const inputLabels = {
+    issuer: "issuerId",
+    scenario: "scenario_id",
+    run: "run_id",
+    accessChange: "request_id",
+    crypto: "cryptoSearch",
     rotations: "secretName",
     rotation: "jobID",
     deliveries: "secretName",
@@ -551,17 +641,25 @@ function ToolRead({ tool, runnable, recheck }: { tool: string; runnable: boolean
     setLoading(true);
     setError("");
     try {
-      const args: MCPToolCall = rotation
-        ? {
-            body: {
-              provider: subject.trim(),
-              key: filter.trim(),
-              old_ref: requestKey.trim(),
-              ...(consumers.length ? { consumers } : {}),
-              ...(deadline ? { retire_after_seconds: Number(deadline) } : {}),
-            },
-          }
-        : (routeArgs ?? readArguments(mode, subject, filter, requestKey, next[next.length - 1]));
+      const args: MCPToolCall | null =
+        mode === "evidence"
+          ? evidenceArgs(tool, evidence, next[next.length - 1])
+          : mode === "secretProject"
+            ? projectArgs(tool, project)
+            : mode === "transfer"
+              ? transferArgs(tool, transfer, t, next[next.length - 1])
+              : rotation
+                ? {
+                    body: {
+                      provider: subject.trim(),
+                      key: filter.trim(),
+                      old_ref: requestKey.trim(),
+                      ...(consumers.length ? { consumers } : {}),
+                      ...(deadline ? { retire_after_seconds: Number(deadline) } : {}),
+                    },
+                  }
+                : (routeArgs ?? readArguments(mode, subject, filter, requestKey, next[next.length - 1]));
+      if (!args) return;
       const result = await api.callMCPTool(tool, args);
       if (result.tool !== tool) {
         setResponse(null);
@@ -585,6 +683,8 @@ function ToolRead({ tool, runnable, recheck }: { tool: string; runnable: boolean
       busy.current = false;
     }
   }
+  const invalidRow = rowList && !!response?.next_cursor && !safeRowContinuation(response.next_cursor, pages[pages.length - 1]);
+  const repeatedPage = paged && !!response?.next_cursor && (invalidRow || pages.includes(response.next_cursor));
   const findings = response?.findings ?? [];
   const receipt = findings.some((f) => f.kind === "rest_response");
   const options = mode === "inbox" ? inboxStatuses : mode === "requests" ? statuses : kinds;
@@ -598,7 +698,37 @@ function ToolRead({ tool, runnable, recheck }: { tool: string; runnable: boolean
         className="space-y-3"
       >
         <div className="grid min-w-0 items-start gap-3 sm:grid-cols-2">
-          {mode === "routePreview" || mode === "routeDraft" ? (
+          {mode === "evidence" ? (
+            <EvidenceSelectors
+              tool={tool}
+              fields={evidence}
+              loading={loading}
+              onChange={(values) => {
+                setEvidence(values);
+                clear();
+              }}
+            />
+          ) : mode === "secretProject" ? (
+            <ProjectPreviewFields
+              tool={tool}
+              fields={project}
+              loading={loading}
+              onChange={(v) => {
+                setProject(v);
+                clear();
+              }}
+            />
+          ) : mode === "transfer" ? (
+            <TransferFields
+              tool={tool}
+              fields={transfer}
+              loading={loading}
+              onChange={(fields) => {
+                setTransfer(fields);
+                clear();
+              }}
+            />
+          ) : mode === "routePreview" || mode === "routeDraft" ? (
             <RoutePreviewFields
               draft={mode === "routeDraft"}
               fields={routeFields}
@@ -611,6 +741,7 @@ function ToolRead({ tool, runnable, recheck }: { tool: string; runnable: boolean
           ) : (
             mode !== "inbox" &&
             mode !== "requests" &&
+            mode !== "page" &&
             mode !== "owners" &&
             mode !== "noArgs" && (
               <Field
@@ -803,6 +934,8 @@ function ToolRead({ tool, runnable, recheck }: { tool: string; runnable: boolean
             </p>
             {receipt ? (
               <p>{t("assistant.records.receipt")}</p>
+            ) : repeatedPage ? (
+              <p className="text-status-warning">{t(invalidRow ? "assistant.transfer.invalidCursor" : "assistant.records.failedCursor")}</p>
             ) : response.next_cursor ? (
               <p>{t(tool === "rest_list_identity_application_alerts" ? "assistant.records.applicationContinue" : "assistant.records.partial")}</p>
             ) : response.sufficient === false || response.truncated ? (
@@ -815,7 +948,7 @@ function ToolRead({ tool, runnable, recheck }: { tool: string; runnable: boolean
           {findings.length > 0 && !receipt && (
             <ul aria-label={t("assistant.records.supplied")} className="min-w-0 space-y-3">
               {findings.map((f) => (
-                <Evidence key={f.finding_id} finding={f} answer={response.text} />
+                <Evidence key={f.finding_id} tool={tool} finding={f} answer={response.text} />
               ))}
             </ul>
           )}
@@ -826,7 +959,7 @@ function ToolRead({ tool, runnable, recheck }: { tool: string; runnable: boolean
                   {t("assistant.records.previous")}
                 </Button>
               )}
-              {response.next_cursor && (
+              {response.next_cursor && !repeatedPage && (
                 <Button type="button" variant="secondary" disabled={loading || !runnable} onClick={() => void invoke([...pages, response.next_cursor ?? ""])}>
                   {t("assistant.records.next")}
                 </Button>
