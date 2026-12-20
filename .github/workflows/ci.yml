@@ -3002,6 +3002,11 @@ jobs:
       - name: Verify release Compose settings and image binding
         run: python3 -I scripts/release/render-eval-compose_selftest.py
 
+      # The offline installer tests use a simulated public file. Check the
+      # actual pinned bytes before relying on the same gate at publication.
+      - name: Verify the public installer pinned by the three guides
+        run: python3 -I scripts/release/check-public-installers.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" --check-guides
+
       - name: Exercise standalone installation and failed upgrades
         run: python3 scripts/release/install-standalone_selftest.py
 

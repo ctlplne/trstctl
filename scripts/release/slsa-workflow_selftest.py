@@ -283,6 +283,11 @@ direct_downloads = [f"trstctl_{platform}.tar.gz" for platform in sorted(platform
 readme_start = (repo / "README.md").read_text().split("## The 60-second version")[0]
 for name in direct_downloads:
     assert f"https://github.com/ctlplne/trstctl/releases/latest/download/{name}" in readme_start, name
+# A filename census still passes when the Intel and ARM links are swapped.
+for label, platform in (("Linux x86-64", "linux_amd64"), ("Linux ARM64", "linux_arm64"),
+                        ("macOS Intel", "darwin_amd64"), ("macOS Apple silicon", "darwin_arm64")):
+    urls = re.findall(r"\[" + re.escape(label) + r"\]\(([^)]+)\)", readme_start)
+    assert urls == [f"https://github.com/ctlplne/trstctl/releases/latest/download/trstctl_{platform}.tar.gz"], label
 assert any("scripts/install-standalone.sh" in line and line.endswith(' -- --start') for line in readme_start.splitlines())
 assert "-- --start" in jobs["publish-release"]
 required_assets = expected + direct_downloads
@@ -488,6 +493,13 @@ assert publication.index(guide_check) < publication.index("      - name: Publish
 guide_step = publication.split(guide_check, 1)[1].split("      - name:", 1)[0]
 assert 'python3 -I scripts/release/check-public-installers.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" --check-guides' in guide_step
 assert all(term not in guide_step for term in ('continue-on-error', 'GH_TOKEN', 'github.token', 'if:'))
+# Run the same byte comparison on a candidate before tagging. The synthetic
+# downloader tests cannot tell us which script is actually at the pinned URL.
+helm_lane = ci.split("\n  helm:\n", 1)[1]
+helm_lane = re.split(r"\n  [a-zA-Z0-9_-]+:\n", helm_lane, maxsplit=1)[0]
+assert helm_lane.count(guide_check) == 1
+pretag_step = helm_lane.split(guide_check, 1)[1].split("      - name:", 1)[0]
+assert pretag_step.strip() == 'run: python3 -I scripts/release/check-public-installers.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" --check-guides'
 # Both public installers must issue a first certificate and support a
 # second login on a native Linux runner. Retry the
 # checks against the same published tag even if only this last step failed.
@@ -529,6 +541,21 @@ else:
     for name in expected:
         if name.endswith(".tar.gz"):
             assert f"]({base}{name})" in notes, name
+    # The operator picks a platform by table row and CPU column.
+    assert "| Platform | AMD64 (Intel or AMD) | ARM64 |" in notes.splitlines()
+    for label, system in (("Linux", "linux"), ("macOS", "darwin")):
+        rows = [line for line in notes.splitlines() if line.startswith(f"| {label} |")]
+        assert len(rows) == 1, label
+        assert re.findall(r"\[Download\]\(([^)]+)\)", rows[0]) == [
+            f"{base}trstctl_1.2.3_{system}_{arch}.tar.gz" for arch in ("amd64", "arm64")
+        ], label
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+    launcher = f"https://raw.githubusercontent.com/ctlplne/trstctl/{commit}/scripts/install-standalone.sh"
+    commands = [line for line in notes.splitlines() if line.startswith("installer=$(")]
+    assert len(commands) == 2
+    for command, mode in zip(commands, ("start", "compose")):
+        assert f'"{launcher}"' in command and command.endswith(f' -- --{mode} "v1.2.3"'), mode
+    assert f"]({base}trstctl-compose.yaml)" in notes
     assert f"]({base}trstctl-standalone.intoto.jsonl)" in notes
     for name in ("trstctl-1.2.3.tgz", "trstctl-1.2.3.tgz.sha256", "trstctl-helm-chart.intoto.jsonl"):
         assert f"]({base}{name})" in notes, name
