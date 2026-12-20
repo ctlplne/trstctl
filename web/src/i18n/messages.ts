@@ -14658,6 +14658,14 @@ export const messages = {
     defaultMessage: "Track request",
     description: "Submit button for a selected issuance request ID.",
   },
+  "journeys.fc.exactRequest.checking": {
+    defaultMessage: "Checking request…",
+    description: "The first certificate card is waiting for evidence from the selected request.",
+  },
+  "journeys.fc.exactRequest.wait": {
+    defaultMessage: "Checking this request and its certificate. Wait for the current status before using the certificate.",
+    description: "Announce the first lookup and every repeat check while the earlier inventory status is hidden.",
+  },
   "journeys.fc.exactRequest.unavailable": {
     defaultMessage: "This request could not be read. Check its ID and your certificate read access, then refresh.",
     description: "Recovery message when an exact issuance request cannot be read.",

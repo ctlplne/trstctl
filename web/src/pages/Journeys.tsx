@@ -190,6 +190,10 @@ export function Journeys() {
     () => readExactRequest(requestID, user?.tenant_id),
     { enabled: requestIDPattern.test(requestID), gcTime: 0 },
   );
+  const selectedRequest = requestIDPattern.test(requestID) && requestDraft.trim().toLowerCase() === requestID;
+  // The query keeps its last result during a refetch. Issuance is historical,
+  // but an earlier "active" status cannot speak for a lookup still in flight.
+  const checkingRequest = selectedRequest && exactQuery.fetching;
   const readSetup = !preview && Boolean(user?.tenant_id) && hasPermission(user, "access:read");
   const setup = useApiQuery(tenantSetupQueryKey(user?.tenant_id), () => api.tenantSetupChecklist(), { enabled: readSetup, retry: false });
   // A completed guide is tenant evidence for step one only. A setup certificate
@@ -197,8 +201,8 @@ export function Journeys() {
   const checklist = readSetup && !setup.error ? setup.data : null;
   const guideComplete = checklist?.guide_complete === true;
   const exactProof = useMemo<JourneyEvidence>(
-    () => ({ ...(!exactQuery.error && exactQuery.data ? exactQuery.data : emptyExactProof), guideComplete }),
-    [exactQuery.data, exactQuery.error, guideComplete],
+    () => ({ ...(selectedRequest && !exactQuery.error && exactQuery.data ? exactQuery.data : emptyExactProof), guideComplete }),
+    [selectedRequest, exactQuery.data, exactQuery.error, guideComplete],
   );
   const [detected, setDetected] = useState<DetectorState>({});
   const [marks, setMarks] = useState<Set<string>>(() => readJourneyMarks());
@@ -295,7 +299,11 @@ export function Journeys() {
   );
   const current = active.steps[step];
   const currentDone = current ? stepDone(active, current, detected, marks, exactProof) : false;
-  const exactError = active.id === "first-certificate" && Boolean(exactQuery.error || (current?.id === "inventory" && exactProof.inventoryError));
+  const exactError =
+    active.id === "first-certificate" &&
+    selectedRequest &&
+    !checkingRequest &&
+    Boolean(exactQuery.error || (current?.id === "inventory" && exactProof.inventoryError));
   const currentDetector = current?.detect
     ? detected[current.detect]
     : exactError && current?.id !== "wizard"
@@ -323,7 +331,9 @@ export function Journeys() {
         <span className="text-body font-semibold">{t(journey.titleKey)}</span>
         <span className="text-caption leading-snug text-muted-foreground">{t(journey.descriptionKey)}</span>
         <span className="text-caption font-medium tabular-nums text-brand-accent">
-          {formatMessage("journeys.progress", { done: progress.done, total: progress.total })}
+          {journey.id === "first-certificate" && checkingRequest
+            ? t("journeys.fc.exactRequest.checking")
+            : formatMessage("journeys.progress", { done: progress.done, total: progress.total })}
         </span>
       </button>
     );
@@ -382,8 +392,8 @@ export function Journeys() {
               className="grid max-w-2xl gap-2 rounded-panel border border-border p-4"
               onSubmit={(event) => {
                 event.preventDefault();
-                if (!requestIDPattern.test(requestDraft.trim())) return;
-                if (requestDraft.trim().toLowerCase() === requestID) {
+                if (checkingRequest || !requestIDPattern.test(requestDraft.trim())) return;
+                if (selectedRequest) {
                   exactQuery.refetch();
                   return;
                 }
@@ -408,16 +418,22 @@ export function Journeys() {
                   autoComplete="off"
                   spellCheck={false}
                 />
-                <Button type="submit" disabled={!requestIDPattern.test(requestDraft.trim())}>
+                <Button type="submit" loading={checkingRequest} disabled={!requestIDPattern.test(requestDraft.trim())}>
                   {t("journeys.fc.exactRequest.check")}
                 </Button>
               </div>
-              {requestID && requestDraft.trim().toLowerCase() === requestID && <TrackedCertificate proof={exactProof} />}
-              {requestID && exactQuery.error && (
-                <p role="alert" className="text-caption text-status-danger">
-                  {t("journeys.fc.exactRequest.unavailable")}
-                </p>
-              )}
+              {selectedRequest &&
+                (checkingRequest ? (
+                  <p role="status" className="text-body">
+                    {t("journeys.fc.exactRequest.wait")}
+                  </p>
+                ) : exactQuery.error ? (
+                  <p role="alert" className="text-caption text-status-danger">
+                    {t("journeys.fc.exactRequest.unavailable")}
+                  </p>
+                ) : (
+                  <TrackedCertificate proof={exactProof} />
+                ))}
             </form>
           )}
           <StepShell

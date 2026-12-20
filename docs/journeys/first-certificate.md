@@ -46,7 +46,10 @@ result and certificate ID, then reads the same certificate from inventory. A
 certificate from another request cannot complete these steps.
 
 The count records what happened. A certificate that was later revoked still
-counts as issued. Read the current inventory status beside **Track request**.
+counts as issued. Select **Track request** to check the current inventory
+status. While **Checking request…** is visible, wait for the result. The
+guide hides the previous status and link until the new check finishes.
+You can enter another request ID while you wait.
 **Inspect this certificate** opens the matching fingerprint. If the status is
 unavailable, check your inventory permissions and select **Refresh status**.
 If it is revoked, stop using it and verify the replacement on each endpoint.

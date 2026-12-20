@@ -456,6 +456,65 @@ describe("journeys hub", () => {
     expect(screen.queryByText(/Inventory lists this certificate as active/)).not.toBeInTheDocument();
   });
 
+  it("shows a pending request instead of zero progress and lets the operator switch IDs before the first reply", async () => {
+    const user = userEvent.setup();
+    trackIssued();
+    let finish!: (value: unknown) => void;
+    apiMock.issuanceRequest.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const other = "11111111-1111-4111-8111-111111111115";
+    renderJourneys(`/journeys?j=first-certificate&request=${other}`);
+    const card = screen.getByRole("button", { name: /First certificate/ });
+    const button = screen.getByRole("button", { name: "Track request" });
+    await waitFor(() => expect(apiMock.issuanceRequest).toHaveBeenCalledWith(other));
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute("aria-busy", "true");
+    expect(await screen.findByText(/Checking this request and its certificate/)).toHaveAttribute("role", "status");
+    expect(within(card).queryByText("0 of 4 steps checked")).not.toBeInTheDocument();
+    const field = screen.getByLabelText("Track one issuance request");
+    await user.clear(field);
+    await user.type(field, tracked);
+    expect(button).toBeEnabled();
+    expect(screen.queryByText(/Checking this request and its certificate/)).not.toBeInTheDocument();
+    await user.click(button);
+    expect(await screen.findByText(/Inventory lists this certificate as active/)).toBeVisible();
+    await act(async () => finish({ id: other, status: "requested", requester: "prior" }));
+    expect(await within(card).findByText("3 of 4 steps checked")).toBeVisible();
+    expect(field).toHaveValue(tracked);
+    expect(screen.getByRole("link", { name: "Inspect this certificate" })).toHaveAttribute("href", `/certificates?fingerprint=${leaf.fingerprint}`);
+    expect(apiMock.issuanceRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["Track request", "Refresh status"])("withdraws stale active status until the inventory read finishes via %s", async (action) => {
+    const user = userEvent.setup();
+    trackIssued();
+    renderJourneys(`/journeys?j=first-certificate&request=${tracked}`);
+    expect(await screen.findByText(/Inventory lists this certificate as active/)).toBeVisible();
+    let finish!: (value: unknown) => void;
+    apiMock.getCertificate.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    await user.click(screen.getByRole("button", { name: action }));
+    await waitFor(() => expect(apiMock.getCertificate).toHaveBeenCalledTimes(2));
+    const button = screen.getByRole("button", { name: "Track request" });
+    expect(screen.queryByText(/Inventory lists this certificate as active/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Inspect this certificate" })).not.toBeInTheDocument();
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute("aria-busy", "true");
+    expect(await screen.findByText(/Checking this request and its certificate/)).toHaveAttribute("role", "status");
+    await act(async () => finish({ ...leaf, status: "revoked" }));
+    expect(await screen.findByText(/This certificate was revoked/)).toBeVisible();
+    expect(screen.queryByText(/Checking this request and its certificate/)).not.toBeInTheDocument();
+    expect(button).toBeEnabled();
+    expect(button).not.toHaveAttribute("aria-busy");
+    expect(apiMock.issuanceRequest).toHaveBeenCalledTimes(2);
+  });
+
   it("refreshes a tracked leaf after revocation and clears stale evidence if a request read fails", async () => {
     const user = userEvent.setup();
     trackIssued();
