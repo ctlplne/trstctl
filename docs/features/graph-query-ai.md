@@ -393,6 +393,24 @@ A full history page has `truncated: true`. Use `rest_get_rehearsal_run`
 with a specific run ID to inspect its outcome. These tools omit actor
 names, request arguments, secret references and observation details.
 
+When the privileged access broker is enabled, an operator with
+`access:read` can check its inventory with three read-only tools.
+Each takes no arguments and returns up to 200 rows. An empty list means
+no matching records were visible. If `truncated` is true, use the broker
+and its audit history to check the remaining records.
+
+- `rest_list_pam_targets` shows the target type, ID, configuration source
+  and whether the target is enabled. Verify connectivity separately.
+- `rest_list_pam_checkouts` shows the request ID, recorded state, expiry
+  and any end time. Check the rotation history before relying on a
+  replacement credential.
+- `rest_list_pam_emergency_grants` identifies each grant by session ID,
+  even when several grants share a target. Check the opening time, expiry,
+  review status and recorded decision. A review does not close a session.
+
+These tools omit connection details, account names, reasons and review notes.
+Open the exact request or grant in Privileged access for the full review.
+
 To check temporary access without seeing a password, open **Product help**
 and choose **Use read-only tools**. Opening the catalog sends no question to
 a model and runs no tool. Choose the operation you need and review its
@@ -444,7 +462,9 @@ on both lists, even after an empty page. Retain the same filters.
    Confirm the live application separately.
 3. Use `rest_list_secret_rotation_schedules` to find the schedule ID. Pass it
    as `path_params.id` to `rest_get_secret_rotation_schedule`. Paused and
-   retired schedules have no upcoming execution. A queued run still needs its
+   retired schedules have no upcoming execution. A provider named
+   `dynamic-lease:<id>` rotates a temporary credential, while `connector:<id>`
+   names a destination. Private references stay hidden. A queued run still needs its
    own outcome check.
 
 To preview a change, `rest_preview_static_secret_rotation` requires

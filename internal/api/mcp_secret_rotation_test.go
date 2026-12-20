@@ -113,3 +113,28 @@ func TestMCPRotationReadBoundaries(t *testing.T) {
 		}
 	}
 }
+
+// Only known rotation namespaces can contain a colon. Ordinary labels keep
+// their original restrictions, even after a recognized prefix.
+func TestMCPRotationScheduleProvider(t *testing.T) {
+	for _, tc := range []struct{ provider, want string }{
+		{"pg-local", "pg-local"},
+		{"dynamic-lease:wizard212-reader", "dynamic-lease:wizard212-reader"},
+		{"connector:reports-production", "connector:reports-production"},
+		{"unsupported:application", "[redacted]"},
+		{"dynamic-lease:", "[redacted]"},
+		{"dynamic-lease:../private", "[redacted]"},
+		{"connector:private:name", "[redacted]"},
+		{"connector:private/path", "[redacted]"},
+		{"connector:..", "[redacted]"},
+	} {
+		body, err := json.Marshal(map[string]any{"id": "12345678-1234-4000-8000-123456789abc", "provider": tc.provider, "key": "reader", "name": "reports", "interval_seconds": 3600, "enabled": false, "updated_at": "2026-12-20T10:00:00Z"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := mcpInventoryResult("rest_get_secret_rotation_schedule", body)
+		if err != nil || len(result.Findings) != 1 || result.Findings[0].Attributes["provider"] != tc.want {
+			t.Errorf("unexpected projection for %q: %v", tc.provider, err)
+		}
+	}
+}

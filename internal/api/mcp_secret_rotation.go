@@ -54,6 +54,20 @@ func mcpRotationLabel(s string) string {
 	return s
 }
 
+// Qualified rotation providers use the same public source or connector ID
+// as their standalone tools. Keep other namespace and reference syntax private.
+func mcpRotationProvider(value string) string {
+	for _, prefix := range []string{secretDynamicLeaseRotationPrefix, secretConnectorRotationPrefix} {
+		if label, found := strings.CutPrefix(value, prefix); found {
+			if label == "" || label == "." || label == ".." || mcpLeaseLabel(label) != label {
+				return "[redacted]"
+			}
+			return prefix + label
+		}
+	}
+	return mcpLeaseLabel(value)
+}
+
 func mcpRotationTime(t *time.Time) string {
 	if t == nil || t.IsZero() {
 		return ""
@@ -100,7 +114,7 @@ func mcpRotationJob(raw json.RawMessage) (mcpserver.Finding, error) {
 		return mcpserver.Finding{}, bad
 	}
 	attrs := map[string]string{
-		"rotation_id": job.ID, "provider": mcpLeaseLabel(job.Provider), "secret_name": mcpRotationLabel(job.Key),
+		"rotation_id": job.ID, "provider": mcpRotationProvider(job.Provider), "secret_name": mcpRotationLabel(job.Key),
 		"rotation_state": job.Phase, "terminal": strconv.FormatBool(job.Terminal),
 		"credential_valid": strconv.FormatBool(job.CredentialValid), "consumer_adoption": adoption,
 		"applications_confirmed": strconv.Itoa(confirmed), "applications_requested": strconv.Itoa(len(job.Consumers)),
@@ -208,7 +222,7 @@ func mcpRotationSchedule(raw json.RawMessage) (mcpserver.Finding, error) {
 		state = "enabled"
 	}
 	attrs := map[string]string{"schedule_id": v.ID, "schedule_name": mcpRotationLabel(v.Name), "schedule_state": state, "interval_seconds": strconv.Itoa(v.IntervalSeconds),
-		"secret_name": mcpRotationLabel(v.Key), "provider": mcpLeaseLabel(v.Provider), "last_run_status": v.LastRunStatus, "last_run_at": mcpRotationTime(v.LastRunAt), "retired_at": mcpRotationTime(v.RetiredAt),
+		"secret_name": mcpRotationLabel(v.Key), "provider": mcpRotationProvider(v.Provider), "last_run_status": v.LastRunStatus, "last_run_at": mcpRotationTime(v.LastRunAt), "retired_at": mcpRotationTime(v.RetiredAt),
 		"applications_requested": strconv.Itoa(len(v.Consumers)), "retire_after_seconds": strconv.Itoa(v.RetireAfterSeconds)}
 	if state == "enabled" {
 		attrs["next_run_at"] = mcpRotationTime(&v.NextRunAt)
@@ -257,7 +271,7 @@ func mcpRotationPlan(req mcpCallRequest, raw json.RawMessage) (mcpserver.Finding
 		plan.Blockers == nil || plan.Ready != (len(plan.Blockers) == 0) || plan.CurrentVersion < 0 || plan.NextVersion < 0 {
 		return mcpserver.Finding{}, invalid
 	}
-	attrs := map[string]string{"provider": mcpLeaseLabel(plan.Provider), "secret_name": mcpRotationLabel(plan.Key),
+	attrs := map[string]string{"provider": mcpRotationProvider(plan.Provider), "secret_name": mcpRotationLabel(plan.Key),
 		"ready": strconv.FormatBool(plan.Ready), "effect_free": "true", "applications_requested": strconv.Itoa(len(draft.Consumers)),
 		"retire_after_seconds": strconv.Itoa(draft.RetireAfterSeconds)}
 	if plan.CurrentVersion > 0 {

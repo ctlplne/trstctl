@@ -74,6 +74,18 @@ type mcpInventoryView struct {
 }
 
 var mcpInventoryViews = map[string]mcpInventoryView{
+	mcpPAMTargets: {
+		detail: mcpBrokerInventory,
+		usage:  "Check up to 200 caller-visible privileged access targets by type and ID. Enabled describes registration. Verify connectivity separately.",
+	},
+	mcpPAMCheckouts: {
+		detail: mcpBrokerInventory,
+		usage:  "Check up to 200 recent checkout requests by request ID, recorded state and expiry. Check-in does not establish rotation.",
+	},
+	mcpPAMEmergency: {
+		detail: mcpBrokerInventory,
+		usage:  "Check up to 200 recent emergency grants by session ID, expiry and review status. A full history page may omit older grants.",
+	},
 	mcpPrivacyExportTool: {
 		validateBody: mcpPrivacyBody(mcpPrivacyExportTool), scoped: mcpPrivacySummary,
 		usage: "Set body.subject for a single subject. This read logs a disclosure and returns only caller-visible category counts. Use the privacy console for the actual records.",
