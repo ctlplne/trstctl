@@ -578,6 +578,33 @@ the next re-check. The issuer's `ttlSeconds` and the CA profile bound the
 lifetime; without either, a certificate lasts 24 hours and is renewed after
 about 16.
 
+**Secrets in other namespaces.** The shipped RBAC (`deploy/kubernetes/rbac.yaml`)
+lets the controller use Secrets only in its own namespace. A `Certificate` in a
+workload namespace needs a namespaced grant there, or nothing is issued and the
+`Certificate` reports `Ready=False` with reason `SecretAccessDenied` (and the
+controller logs the same line). Bind a Role in each workload namespace:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: trstctl-certificate-secrets, namespace: apps}
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "create", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: trstctl-certificate-secrets, namespace: apps}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: trstctl-certificate-secrets}
+subjects:
+  - {kind: ServiceAccount, name: trstctl-issuer-controller, namespace: trstctl-agents}
+```
+
+or apply `deploy/kubernetes/rbac-trust-secrets.yaml` to allow every namespace.
+Any other failure reports `Ready=False` with reason `IssueFailed` and the error;
+`kubectl describe certificate <name>` shows it.
+
 ## End-to-end test
 
 `test/e2e/kubernetes` exercises the secret destination, the legacy raw

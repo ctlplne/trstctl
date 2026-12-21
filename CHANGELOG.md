@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+- A trstctl `Certificate` the Kubernetes controller cannot issue now reports
+  `Ready=False` with the reason (`SecretAccessDenied` names the Role that fixes
+  missing Secret rights in a workload namespace) and a controller log line,
+  instead of being dropped silently.
 - An in-place `aws-acm` target must be named by the ARN of the ACM certificate it
   re-imports into; saving one with another name is refused with the two ways
   forward (name it by the ARN, or set `listener_arn`), instead of a deploy that

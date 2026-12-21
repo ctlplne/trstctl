@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -71,7 +72,66 @@ func (c *IssuerController) syncNativeCertificate(ctx context.Context, obj map[st
 		}
 	}
 	renewAt, err := c.issueNativeCertificate(ctx, namespace, obj, config)
+	if err != nil {
+		c.reportNativeCertificateFailure(ctx, namespace, obj, err)
+	}
 	return err == nil, renewAt, err
+}
+
+// reportNativeCertificateFailure says why a Certificate was not issued, in its
+// Ready condition (what kubectl describe shows) and the controller's log, so a
+// failure is never silent (C-05). A Secret the controller's RBAC does not
+// allow names the grant that fixes it.
+func (c *IssuerController) reportNativeCertificateFailure(ctx context.Context, namespace string, obj map[string]any, cause error) {
+	reason, message := "IssueFailed", cause.Error()
+	if errors.Is(cause, ErrSecretAccessDenied) {
+		reason = "SecretAccessDenied"
+		message += ". Bind a Role in namespace " + namespace + " that lets the trstctl controller's service account get, create, update and patch secrets, " +
+			"or apply deploy/kubernetes/rbac-trust-secrets.yaml to allow every namespace."
+	}
+	if c.logf != nil {
+		c.logf("trstctl Certificate %s/%s not issued (%s): %s", namespace, objectName(obj), reason, message)
+	}
+	if err := c.markNativeCertificateNotReady(ctx, namespace, obj, reason, message); err != nil && c.logf != nil {
+		c.logf("trstctl Certificate %s/%s: could not record its Ready condition: %v", namespace, objectName(obj), err)
+	}
+}
+
+// markNativeCertificateNotReady writes Ready=False with reason and message,
+// and writes nothing when the condition already says exactly that, so a
+// failure that repeats does not trigger another update event.
+func (c *IssuerController) markNativeCertificateNotReady(ctx context.Context, namespace string, obj map[string]any, reason, message string) error {
+	status, _ := obj["status"].(map[string]any)
+	if status == nil {
+		status = map[string]any{}
+	}
+	conds, _ := status["conditions"].([]any)
+	notReady := map[string]any{"type": "Ready", "status": "False", "reason": reason, "message": message}
+	replaced := false
+	for i, existing := range conds {
+		m, ok := existing.(map[string]any)
+		if !ok || m["type"] != "Ready" {
+			continue
+		}
+		if m["status"] == "False" && m["reason"] == reason && m["message"] == message {
+			return nil
+		}
+		conds[i], replaced = notReady, true
+	}
+	if !replaced {
+		conds = append(conds, notReady)
+	}
+	status["conditions"] = conds
+	obj["status"] = status
+	name := objectName(obj)
+	st, body, err := c.client.request(ctx, http.MethodPut, nativeCertificateCollectionPath(namespace)+"/"+name+"/status", obj)
+	if err != nil {
+		return err
+	}
+	if st/100 != 2 {
+		return fmt.Errorf("k8s: update trstctl Certificate %s/%s status: %d: %s", namespace, name, st, string(body))
+	}
+	return nil
 }
 
 // nativeCertificateCurrent reports whether the certificate was issued for its

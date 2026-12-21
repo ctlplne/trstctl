@@ -137,6 +137,9 @@ func runKubernetes(ctx context.Context, o agentOptions, k k8sOptions) error {
 			if err != nil {
 				return err
 			}
+			issuerController.WithLogger(func(format string, args ...any) {
+				fmt.Fprintf(os.Stderr, "trstctl-agent: "+format+"\n", args...)
+			})
 			fmt.Printf("trstctl-agent: trstctl Issuer/ClusterIssuer/Certificate controller active for group %q\n", k.group)
 			if k.csrApprover {
 				issuerController.WithCSRApprover(signer).WithCSRRequesters(k.csrApproverRequesters)

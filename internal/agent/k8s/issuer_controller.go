@@ -67,6 +67,16 @@ type IssuerController struct {
 	csrRequesters []string
 	// pending holds certificates issued but not yet delivered (C0253).
 	pending nativePendingStore
+	// logf, when set, receives a line for each Certificate that could not
+	// be issued (C-05); the agent prints it to stderr.
+	logf func(format string, args ...any)
+}
+
+// WithLogger sets where the controller reports a Certificate it could not
+// issue, besides the Certificate's own Ready condition.
+func (c *IssuerController) WithLogger(logf func(format string, args ...any)) *IssuerController {
+	c.logf = logf
+	return c
 }
 
 type issuerConfig struct {
