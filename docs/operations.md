@@ -432,6 +432,18 @@ returns an error within the timeout and **never** falls back to an in-process
 signature. This is exercised by fault injection (a deliberately slow signer) in
 the test suite.
 
+## Locked key memory
+
+Key material is held in locked, non-swappable memory (`mlock`). Every process
+that holds keys (the control plane, the signer and the agent) locks a little
+memory, and the operating system caps how much each user may lock. When the cap
+is reached, the error ends with "the process's locked-memory limit is
+exhausted": raise the limit (`ulimit -l`, `LimitMEMLOCK=` in the systemd unit,
+or the container runtime's `memlock` ulimit), or run fewer key-holding
+processes on that host. Several replicas and signers on one small host can reach
+the default cap together. The error is about the host's limit, not about the
+data being read when it happened.
+
 ## What an operator should watch
 
 Pair this with [Observability](observability.md): the `trstctl_http_requests_total`

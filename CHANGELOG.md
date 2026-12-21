@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+- A failure to lock key memory names the process's locked-memory limit and how
+  to raise it, instead of reading like a damaged stored event; the operations
+  guide has a "Locked key memory" section.
 - A throttled agent heartbeat carries a `retry-after` the agent honors, rather
   than the agent retrying on its own shorter backoff; the lifecycle dialogs say
   why the confirm button is disabled (the reason or note changed after the

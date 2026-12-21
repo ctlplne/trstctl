@@ -39,7 +39,7 @@ func allocProtected(size int) ([]byte, error) {
 	}
 	if err := unix.Mlock(region); err != nil {
 		_ = unix.Munmap(region)
-		return nil, fmt.Errorf("%w: mlock: %v", ErrProtectedMemory, err)
+		return nil, fmt.Errorf("%w: mlock: %v%s", ErrProtectedMemory, err, mlockLimitHint(err))
 	}
 	return region, nil
 }
