@@ -44,14 +44,14 @@ func automaticRenewalWarningDue(c store.Certificate, now time.Time, alertBefore 
 	return !now.Before(renewalWindowEnd)
 }
 
-// renewedAutomatically reports whether a deployed identity serves this
-// certificate through a verified deployment and no operator rollback holds its
-// renewal: the scheduler renews it without anyone acting.
+// renewedAutomatically reports whether the lifecycle scheduler renews this
+// certificate for a deployed identity and no operator rollback holds that
+// renewal: it renews without anyone acting.
 func (m *Manager) renewedAutomatically(ctx context.Context, tenantID string, c store.Certificate) (bool, error) {
-	if c.Fingerprint == "" {
+	if c.ID == "" {
 		return false, nil
 	}
-	serving, err := m.store.DeployedIdentitiesServingCertificate(ctx, tenantID, c.Fingerprint)
+	serving, err := m.store.DeployedIdentitiesRenewingCertificate(ctx, tenantID, c.ID)
 	if err != nil {
 		return false, err
 	}

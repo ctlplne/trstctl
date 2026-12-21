@@ -5,20 +5,25 @@ package projections_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/ca"
+	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/lifecycle"
 	"trstctl.com/trstctl/internal/notify"
+	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
 )
 
 // A five-day certificate inside a seven-day alert window warns at once when a
-// person has to renew it. When a healthy deployed identity serves it and the
-// scheduler renews it, the warning waits until renewal is overdue. A failed
-// renewal or an operator's rollback hold means a person acts, so those warn.
+// person has to renew it. When the scheduler renews it for a deployed identity,
+// matched by owner and name as host renewals record it or by a verified
+// deployment, the warning waits until renewal is overdue. A failed renewal or
+// an operator's rollback hold means a person acts, so those warn.
 func TestExpiryWarningForAnAutomaticallyRenewedShortCertificateWaitsForAnOverdueRenewal(t *testing.T) {
 	s := newStore(t)
 	ctx := context.Background()
@@ -31,15 +36,41 @@ func TestExpiryWarningForAnAutomaticallyRenewedShortCertificateWaitsForAnOverdue
 	if err := s.UpsertDeploymentTarget(ctx, store.DeploymentTarget{ID: targetID, TenantID: tenantA, Name: "payments-nginx", Type: "nginx", Config: json.RawMessage(`{}`)}); err != nil {
 		t.Fatal(err)
 	}
-	serve := func(n int, name, status string, attributes json.RawMessage) store.Certificate {
+	orch := orchestrator.NewOrchestrator(log, s, orchestrator.NewOutbox(s))
+	issue := func(name string) store.Certificate {
 		t.Helper()
-		cert := seedInventoryCertEventSourced(t, s, svc, log, tenantA, name, 5*24*time.Hour)
-		identityID := "a7e00000-0000-4000-8000-00000000001" + string(rune('0'+n))
-		receiptID := "a7e00000-0000-4000-8000-00000000002" + string(rune('0'+n))
+		key := "issue:" + name
+		issued, err := svc.Issue(ctx, ca.IssueRequest{TenantID: tenantA, CSR: lifecycleCSR(t, name), DNSNames: []string{name}, TTL: 5 * 24 * time.Hour}, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := certinfo.Inspect(issued.CertificatePEM)
+		if err != nil {
+			t.Fatal(err)
+		}
+		nb, na := info.NotBefore, info.NotAfter
+		c, err := orch.RecordCertificate(ctx, tenantA, store.Certificate{
+			OwnerID: &owner.ID, Subject: info.Subject, SANs: info.DNSNames, Issuer: info.Issuer,
+			Serial: info.SerialNumber, Fingerprint: info.SHA256Fingerprint, KeyAlgorithm: info.KeyAlgorithm,
+			NotBefore: &nb, NotAfter: &na, Source: "issued", IssuanceIdempotencyKey: key,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	serve := func(n int, name, identityName, status string, attributes json.RawMessage, receipt bool) store.Certificate {
+		t.Helper()
+		cert := issue(name)
+		identityID := fmt.Sprintf("a7e00000-0000-4000-8000-0000000001%02d", n)
+		receiptID := fmt.Sprintf("a7e00000-0000-4000-8000-0000000002%02d", n)
 		now := time.Now().UTC()
 		if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
-			if err := s.ApplyIdentityCreatedTx(ctx, tx, store.Identity{ID: identityID, TenantID: tenantA, Kind: store.KindX509Certificate, Name: name, OwnerID: owner.ID, Status: status, Attributes: attributes, CreatedAt: now}); err != nil {
+			if err := s.ApplyIdentityCreatedTx(ctx, tx, store.Identity{ID: identityID, TenantID: tenantA, Kind: store.KindX509Certificate, Name: identityName, OwnerID: owner.ID, Status: status, Attributes: attributes, CreatedAt: now}); err != nil {
 				return err
+			}
+			if !receipt {
+				return nil
 			}
 			return s.ApplyConnectorDeliveryRecordedTx(ctx, tx, store.ConnectorDeliveryReceipt{
 				ID: receiptID, TenantID: tenantA, IdentityID: &identityID, Destination: "connector.deploy", Connector: "nginx",
@@ -51,10 +82,11 @@ func TestExpiryWarningForAnAutomaticallyRenewedShortCertificateWaitsForAnOverdue
 		}
 		return cert
 	}
-	automatic := serve(1, "automatic.example.test", "deployed", nil)
-	failed := serve(2, "failed.example.test", "renewal_failed", nil)
-	held := serve(3, "held.example.test", "deployed", json.RawMessage(`{"deployment_target_id":"`+targetID+`","renewal_paused":{"`+targetID+`":{"reason":"operator rollback"}}}`))
-	manual := seedInventoryCertEventSourced(t, s, svc, log, tenantA, "manual.example.test", 5*24*time.Hour)
+	hostRenewed := serve(1, "host.example.test", "host.example.test", "deployed", nil, false)
+	deployed := serve(2, "deployed.example.test", "deployed-listener", "deployed", nil, true)
+	failed := serve(3, "failed.example.test", "failed.example.test", "renewal_failed", nil, false)
+	held := serve(4, "held.example.test", "held.example.test", "deployed", json.RawMessage(`{"deployment_target_id":"`+targetID+`","renewal_paused":{"`+targetID+`":{"reason":"operator rollback"}}}`), false)
+	manual := issue("manual.example.test")
 
 	n, err := m.AlertExpiring(ctx, tenantA)
 	if err != nil {
@@ -69,9 +101,11 @@ func TestExpiryWarningForAnAutomaticallyRenewedShortCertificateWaitsForAnOverdue
 			t.Errorf("%s certificate was not warned: %v", name, err)
 		}
 	}
-	got, err := s.GetCertificate(ctx, tenantA, automatic.ID)
-	if err != nil || got.AlertedAt != nil {
-		t.Fatalf("an automatically renewed five-day certificate warned at issuance: %v", err)
+	for name, id := range map[string]string{"host renewal": hostRenewed.ID, "verified deployment": deployed.ID} {
+		got, err := s.GetCertificate(ctx, tenantA, id)
+		if err != nil || got.AlertedAt != nil {
+			t.Errorf("an automatically renewed five-day certificate (%s) warned at issuance: %v", name, err)
+		}
 	}
 	if c := countOutbox(t, s, tenantA, notify.DestinationExpiry); c != 3 {
 		t.Fatalf("%s outbox entries = %d, want 3", notify.DestinationExpiry, c)

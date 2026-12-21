@@ -9,22 +9,31 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// DeployedIdentitiesServingCertificate returns the deployed X.509 identities
-// whose verified deployment serves the certificate with this fingerprint. The
-// lifecycle scheduler renews those itself unless an operator rollback holds
-// them, which the caller checks from the returned attributes.
-func (s *Store) DeployedIdentitiesServingCertificate(ctx context.Context, tenantID, fingerprint string) ([]Identity, error) {
+// DeployedIdentitiesRenewingCertificate returns the deployed X.509 identities
+// the lifecycle scheduler would renew this certificate for: the same match it
+// uses to pick renewal candidates. A trstctl-issued certificate belongs to an
+// identity through its owner and name, as host renewals record it, or through
+// a verified deployment or a rollback that restored it. The caller checks the
+// returned attributes for an operator's rollback hold.
+func (s *Store) DeployedIdentitiesRenewingCertificate(ctx context.Context, tenantID, certificateID string) ([]Identity, error) {
 	var out []Identity
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
 			`SELECT DISTINCT i.id::text, i.attributes
-			   FROM connector_delivery_receipts r
-			   JOIN identities i ON i.tenant_id = r.tenant_id AND i.id = r.identity_id
-			  WHERE r.tenant_id = $1 AND r.fingerprint = $2
-			    AND r.destination = 'connector.deploy' AND r.status = 'verified'
+			   FROM identities i
+			   JOIN certificates c ON c.tenant_id = i.tenant_id AND c.id = $2
+			  WHERE i.tenant_id = $1
 			    AND i.kind = 'x509_certificate' AND i.status = 'deployed'
+			    AND (c.source = 'issued' OR c.issuance_idempotency_key <> '')
+			    AND c.issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
+			    AND ((c.owner_id = i.owner_id AND i.name = ANY(c.sans))
+			      OR EXISTS (SELECT 1 FROM connector_delivery_receipts served
+			        WHERE served.tenant_id = i.tenant_id AND served.identity_id = i.id
+			          AND served.fingerprint = c.fingerprint
+			          AND ((served.destination = 'connector.rollback' AND served.status = 'rolled_back')
+			            OR (served.destination = 'connector.deploy' AND served.status = 'verified'))))
 			  ORDER BY 1`,
-			tenantID, fingerprint)
+			tenantID, certificateID)
 		if err != nil {
 			return err
 		}
