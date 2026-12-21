@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+- The enterprise evaluation page says regulated governance needs three people,
+  how single-operator mode treats a host-minted CLI token, and that the KMS or
+  HSM key-store wrap needs the signer as its own process.
 - From blind trials 6 and 7 and the stand-in re-check: `trstctl-cli compliance
   evidence-pack` writes the exact signed bytes, so the documented `verify` accepts
   them; a second approval of an approved issuance request is a 409, not a 500; an

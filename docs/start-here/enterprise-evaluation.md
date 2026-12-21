@@ -45,13 +45,23 @@ with `POST /api/v1/setup/protocols/activate`
   reviewer's approval also covers signing), privileged access, short-lived
   credentials, managed keys, device check-ins, Windows CA decisions, SSH trust
   changes, cloud changes and secret changes. Regulated governance keeps two
-  approvers. A requester never approves their own request, and a token a host
+  approvers, so it needs three people: the requester and two others. A
+  requester never approves their own request, and a token a host
   administrator minted for a name is a different principal from the person who
   signs in with that name. Use people's own sign-ins for both sides.
 - **One person**: a workspace's only operator turns on single-operator mode
   ("Just me" in setup) and approves their own marked requests at every gate; it
   stops applying once a second operator joins, and regulated governance refuses
-  it.
+  it. The mark belongs to your own sign-in: a CLI token a host administrator
+  minted for your name is a different principal, so it cannot use the mark, and
+  a request it makes is approved from your console sign-in like anyone else's.
+  An issuance under single-operator mode asks for the marked approval twice, at
+  the request and again at signing.
+- **Keys under your own KMS or HSM (BYOK)**: the KMS and HSM key-store wrap runs
+  in the signer, so the signer runs as its own process or container (the
+  standalone single binary's child signer takes no KMS settings); see
+  [An external signer over mTLS](../configuration.md#an-external-signer-over-mtls)
+  and [Evaluating with SoftHSM](../configuration.md#evaluating-with-softhsm).
 - **CA key ceremonies**: the console asks the server's floor, one approver
   besides the opener, so two people can create a CA. A workspace's only
   operator approves alone in single-operator mode ("Just me" in setup), which
