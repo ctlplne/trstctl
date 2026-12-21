@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { api } from "@/lib/api";
 import { useApiQuery } from "@/lib/query";
+import { ceremonyThreshold } from "@/lib/rootCeremony";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { Button } from "@/components/ui/button";
 
@@ -18,10 +19,24 @@ export const singleOperatorQueryKey = ["tenant", "single-operator"] as const;
 /** Whether this tenant has single-operator mode on and available. The read is
  * made only when `wanted`: a person who opened nothing never needs it. A failed
  * read means the action stays hidden; the server decides every approval anyway. */
+/** Approvals a new CA ceremony asks for: one for the tenant's only operator in
+ * single-operator mode, two otherwise (the server still enforces its floor). */
+export function useCeremonyThreshold(wanted = true): number {
+  return ceremonyThreshold(useSingleOperatorMode(wanted));
+}
+
 export function useSingleOperatorMode(wanted: boolean): boolean {
+  return useSingleOperatorStanding(wanted).sole;
+}
+
+/** Whether the signed-in person is the tenant's only operator with
+ * single-operator mode on, and whether that answer has settled: a screen that
+ * shapes a request by it waits until the setting has been read. */
+export function useSingleOperatorStanding(wanted: boolean): { sole: boolean; settled: boolean } {
   const available = typeof api.singleOperator === "function";
   const setting = useApiQuery(singleOperatorQueryKey, () => api.singleOperator(), { enabled: wanted && available, retry: false });
-  return Boolean(wanted && available && setting.data?.enabled && setting.data.available !== false && setting.data.sole_operator_standing !== false);
+  const sole = Boolean(wanted && available && setting.data?.enabled && setting.data.available !== false && setting.data.sole_operator_standing !== false);
+  return { sole, settled: !wanted || !available || setting.data !== null || setting.error !== null };
 }
 
 /** The distinct "Approve as the only operator" action. It is shown only to the

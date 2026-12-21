@@ -15,7 +15,7 @@ vi.mock("@/lib/capabilities", () => ({
   useRuntimeOperationExecution: (id: string) => ({ enforced: true, runnable: id === "retireCAKey" ? capabilities.write : capabilities.read }),
 }));
 vi.mock("@/lib/api", async (orig) => ({ ...(await orig<typeof import("@/lib/api")>()), api }));
-vi.mock("@/components/SingleOperatorApproval", () => ({ useSingleOperatorMode: () => false, isSignedInPerson: () => false }));
+vi.mock("@/components/SingleOperatorApproval", () => ({ useSingleOperatorMode: () => false, useCeremonyThreshold: () => 2, isSignedInPerson: () => false }));
 vi.mock("@/pages/cahierarchy/CAReprotectionPanel", () => ({ CAReprotectionPanel: () => null }));
 
 const candidates = [{ id: "ca-old", common_name: "Test predecessor", status: "superseded" }] as CAAuthority[];

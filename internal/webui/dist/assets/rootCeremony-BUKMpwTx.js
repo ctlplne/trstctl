@@ -1,0 +1,1 @@
+var t={common_name:"Trust Root CA",max_path_len:1,signature_algorithm:"ECDSA-P256",ttl_seconds:31536e4},o={operation:"create_root",threshold:2,spec:t};function r(t){return t?1:2}function e(t){return{...o,threshold:r(t)}}export{t as i,o as n,e as r,r as t};

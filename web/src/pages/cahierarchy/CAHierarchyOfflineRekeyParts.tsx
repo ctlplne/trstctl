@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useCeremonyThreshold } from "@/components/SingleOperatorApproval";
 import { FileKey2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/StatePrimitives";
@@ -49,7 +50,7 @@ async function certificateSHA256(pem: string): Promise<string> {
   return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-function requestFor(form: Fields): CACeremonyStartRequest | null {
+function requestFor(form: Fields, threshold: number): CACeremonyStartRequest | null {
   const successor = singlePublicCertificate(form.successorPEM);
   const newByPrevious = singlePublicCertificate(form.newByPreviousPEM);
   const previousByNew = singlePublicCertificate(form.previousByNewPEM);
@@ -79,7 +80,7 @@ function requestFor(form: Fields): CACeremonyStartRequest | null {
     certificate_pem: successor,
     cross_certificate_pem: newByPrevious,
     reverse_cross_certificate_pem: previousByNew,
-    threshold: 2,
+    threshold,
     reason: form.reason.trim(),
     spec: {
       common_name: form.commonName.trim(),
@@ -105,6 +106,7 @@ async function ceremonyFingerprint(ceremony: CAKeyCeremony): Promise<string> {
  * constraint and exact ceremony purpose before the event append. */
 export function CAOfflineRootRekeyPanel({ authorities, onActivated }: { authorities: CAAuthority[]; onActivated: () => void }) {
   const { t } = useTranslation();
+  const ceremonyApprovals = useCeremonyThreshold();
   const [form, setForm] = useState<Fields>(initial);
   const [reviewed, setReviewed] = useState<{
     request: CACeremonyStartRequest;
@@ -117,7 +119,7 @@ export function CAOfflineRootRekeyPanel({ authorities, onActivated }: { authorit
   const [receipt, setReceipt] = useState<CAOfflineRootRekey | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const current = requestFor(form);
+  const current = requestFor(form, ceremonyApprovals);
   const unchanged = Boolean(current && reviewed && JSON.stringify(current) === JSON.stringify(reviewed.request));
   const eligible = authorities.filter((ca) => ca.kind === "root" && ca.status === "active" && !ca.signer_handle);
 

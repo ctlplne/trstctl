@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useCeremonyThreshold } from "@/components/SingleOperatorApproval";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQueryClient } from "@tanstack/react-query";
@@ -49,6 +50,7 @@ function formKey(values: Values): string {
 /** Event-sourced public CA cross-signing, with target review and indexed receipt. */
 export function CACrossSignPanel({ authorities }: { authorities: CAAuthority[] }) {
   const { t } = useTranslation();
+  const ceremonyApprovals = useCeremonyThreshold();
   const cache = useQueryClient();
   const [step, setStep] = useState(0);
   const [reviewed, setReviewed] = useState<Review | null>(null);
@@ -104,7 +106,7 @@ export function CACrossSignPanel({ authorities }: { authorities: CAAuthority[] }
         operation: "cross_sign_ca",
         authority_id: values.issuerID,
         target_certificate_pem: target.pem,
-        threshold: 2,
+        threshold: ceremonyApprovals,
         reason: values.reason,
       });
       if (!preview.ready) throw new Error(t("caHierarchy.crossSign.notReady"));
@@ -134,7 +136,7 @@ export function CACrossSignPanel({ authorities }: { authorities: CAAuthority[] }
         operation: "cross_sign_ca",
         authority_id: reviewed.issuerID,
         target_certificate_pem: reviewed.targetPEM,
-        threshold: 2,
+        threshold: ceremonyApprovals,
         reason: reviewed.reason,
       });
       cache.setQueryData(["ca-cross-sign-ceremony", next.id], next);

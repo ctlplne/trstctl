@@ -2,7 +2,7 @@ import { ExternalCASetupLink } from "@/components/ExternalCAStatus";
 import { rootCeremonyRequest } from "@/lib/rootCeremony";
 import { hasPermission } from "@/lib/access";
 import { useAuth } from "@/auth/AuthProvider";
-import { isSignedInPerson, useSingleOperatorMode } from "@/components/SingleOperatorApproval";
+import { isSignedInPerson, useCeremonyThreshold, useSingleOperatorMode } from "@/components/SingleOperatorApproval";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
@@ -183,6 +183,9 @@ export function CAHierarchy() {
   const canWriteCeremonies = hasPermission(user, "issuers:write");
   const ownsCeremony = isSignedInPerson(ceremony?.opener, user);
   const singleOperatorOn = useSingleOperatorMode(canWriteCeremonies && ownsCeremony);
+  // A new ceremony asks one approval of the tenant's only operator in
+  // single-operator mode, and two otherwise; the server enforces its floor.
+  const ceremonyApprovals = useCeremonyThreshold(canWriteCeremonies);
   const [issuerDialogType, setIssuerDialogType] = useState<IssuerTypeConfig | null>(null);
   const [probe, setProbe] = useState<ProbeState | null>(null);
   const [offlineRootForm, setOfflineRootForm] = useState<OfflineCAForm>(offlineRootDefaults);
@@ -465,7 +468,7 @@ export function CAHierarchy() {
   async function startOfflineRootCeremony() {
     const request: CACeremonyStartRequest = {
       operation: "import_offline_root",
-      threshold: 2,
+      threshold: ceremonyApprovals,
       certificate_pem: offlineRootForm.certificatePEM.trim(),
       spec: offlineFormSpec(offlineRootForm),
     };
@@ -503,7 +506,7 @@ export function CAHierarchy() {
   async function startOfflineIntermediateCeremony() {
     const request: CACeremonyStartRequest = {
       operation: "create_offline_intermediate",
-      threshold: 2,
+      threshold: ceremonyApprovals,
       parent_id: offlineIntermediateForm.parentID.trim(),
       spec: offlineFormSpec(offlineIntermediateForm),
     };
@@ -558,7 +561,7 @@ export function CAHierarchy() {
     const keyImport = existingCAMode === "keyimport";
     const request: CACeremonyStartRequest = {
       operation: prepared ? "prepare_existing_ca" : keyImport ? "import_ca_key" : "import_existing_ca",
-      threshold: 2,
+      threshold: ceremonyApprovals,
       certificate_pem: (prepared ? existingCAForm.issuerCertificatePEM : existingCAForm.certificatePEM).trim(),
       ...(!prepared && !keyImport ? { signer_handle: existingCAForm.signerHandle.trim() } : {}),
       ...(existingCAForm.parentID.trim() ? { parent_id: existingCAForm.parentID.trim() } : {}),
@@ -684,7 +687,7 @@ export function CAHierarchy() {
     const request: CACeremonyStartRequest = {
       operation: "rekey_ca",
       authority_id: authorityID,
-      threshold: 2,
+      threshold: ceremonyApprovals,
       reason,
       spec: {
         common_name: selected.common_name,
@@ -2089,6 +2092,7 @@ function IssueLeafDialog({ authority, onClose }: { authority: CAAuthority; onClo
 
 function SignIntermediateCSRDialog({ authority, onClose }: { authority: CAAuthority; onClose: () => void }) {
   const { t } = useTranslation();
+  const ceremonyApprovals = useCeremonyThreshold();
   const [ceremonyID, setCeremonyID] = useState("");
   const [csrPEM, setCSRPEM] = useState("");
   const [specJSON, setSpecJSON] = useState(() =>
@@ -2116,7 +2120,7 @@ function SignIntermediateCSRDialog({ authority, onClose }: { authority: CAAuthor
       setError(spec);
       return;
     }
-    const request: CACeremonyStartRequest = { operation: "issue_intermediate_csr", parent_id: authority.id, csr_pem: csr, spec, threshold: 2 };
+    const request: CACeremonyStartRequest = { operation: "issue_intermediate_csr", parent_id: authority.id, csr_pem: csr, spec, threshold: ceremonyApprovals };
     setBusy(true);
     setError(null);
     try {

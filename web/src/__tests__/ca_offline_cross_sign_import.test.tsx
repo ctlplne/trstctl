@@ -2,6 +2,7 @@ import { createHash, webcrypto } from "node:crypto";
 import { beforeEach, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { AppQueryProvider } from "@/lib/query";
 import { CAOfflineCrossSignPanel } from "@/pages/cahierarchy/CAHierarchyOfflineCrossSignParts";
 
 const { apiMock } = vi.hoisted(() => ({
@@ -65,7 +66,11 @@ it("reviews exact public certificates, binds quorum and imports only the unchang
     imported: true,
   });
   const user = userEvent.setup();
-  render(<CAOfflineCrossSignPanel authorities={[authority]} />);
+  render(
+    <AppQueryProvider>
+      <CAOfflineCrossSignPanel authorities={[authority]} />
+    </AppQueryProvider>,
+  );
   await user.selectOptions(screen.getByLabelText("Active offline root issuer"), issuerID);
   fireEvent.change(screen.getByLabelText("Target CA certificate PEM"), { target: { value: target } });
   fireEvent.change(screen.getByLabelText("Offline-root cross-certificate PEM"), { target: { value: cross } });
@@ -109,7 +114,11 @@ it("recovers the durable public receipt by ceremony ID after a browser reload", 
     imported: true,
   });
   const user = userEvent.setup();
-  render(<CAOfflineCrossSignPanel authorities={[]} />);
+  render(
+    <AppQueryProvider>
+      <CAOfflineCrossSignPanel authorities={[]} />
+    </AppQueryProvider>,
+  );
   fireEvent.change(screen.getByLabelText("Offline cross-sign ceremony ID"), { target: { value: ceremonyID } });
   await user.click(screen.getByRole("button", { name: "Refresh offline cross-sign ceremony" }));
   await waitFor(() => expect(apiMock.getCACrossSignReceipt).toHaveBeenCalledWith(ceremonyID));

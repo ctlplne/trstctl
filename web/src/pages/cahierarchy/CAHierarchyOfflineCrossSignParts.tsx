@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useCeremonyThreshold } from "@/components/SingleOperatorApproval";
 import { FileKey2 } from "lucide-react";
 import { ErrorState } from "@/components/StatePrimitives";
 import { Button } from "@/components/ui/button";
@@ -28,7 +29,7 @@ async function ceremonyFingerprint(ceremony: CAKeyCeremony): Promise<string> {
   return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-function requestFor(fields: Fields): CACeremonyStartRequest | null {
+function requestFor(fields: Fields, threshold: number): CACeremonyStartRequest | null {
   const target = publicCertificate(fields.targetPEM);
   const cross = publicCertificate(fields.crossPEM);
   if (!fields.issuerID || !target || !cross) return null;
@@ -37,7 +38,7 @@ function requestFor(fields: Fields): CACeremonyStartRequest | null {
     authority_id: fields.issuerID,
     target_certificate_pem: target,
     cross_certificate_pem: cross,
-    threshold: 2,
+    threshold,
   };
 }
 
@@ -45,6 +46,7 @@ function requestFor(fields: Fields): CACeremonyStartRequest | null {
  * exact quorum-bound certificate bytes before it appends a cross-sign event. */
 export function CAOfflineCrossSignPanel({ authorities }: { authorities: CAAuthority[] }) {
   const { t } = useTranslation();
+  const ceremonyApprovals = useCeremonyThreshold();
   const [fields, setFields] = useState<Fields>({ issuerID: "", targetPEM: "", crossPEM: "" });
   const [reviewed, setReviewed] = useState<{ request: CACeremonyStartRequest; preview: CACeremonyPlanPreview; targetSHA: string; crossSHA: string } | null>(
     null,
@@ -55,7 +57,7 @@ export function CAOfflineCrossSignPanel({ authorities }: { authorities: CAAuthor
   const [receipt, setReceipt] = useState<CACrossSign | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const current = requestFor(fields);
+  const current = requestFor(fields, ceremonyApprovals);
   const unchanged = Boolean(current && reviewed && JSON.stringify(current) === JSON.stringify(reviewed.request));
   const issuers = authorities.filter((ca) => ca.kind === "root" && ca.status === "active" && !ca.signer_handle);
 

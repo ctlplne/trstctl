@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
-import { isSignedInPerson, SingleOperatorApproveAction, useSingleOperatorMode } from "@/components/SingleOperatorApproval";
+import { isSignedInPerson, SingleOperatorApproveAction, useSingleOperatorMode, useSingleOperatorStanding } from "@/components/SingleOperatorApproval";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type CAAuthority, type CACeremonyPlanPreview, type CAKeyCeremony } from "@/lib/api";
 import { useApiQuery } from "@/lib/query";
-import { rootCeremonyRequest, rootCeremonySpec } from "@/lib/rootCeremony";
+import { rootCeremonyRequestFor, rootCeremonySpec } from "@/lib/rootCeremony";
 import { CACeremonyReviewDialog } from "@/pages/cahierarchy/CAHierarchyCeremonyParts";
 
 type TrackedCeremony = { id: string; purpose: string; authority_id?: string };
@@ -34,6 +34,11 @@ export function SetupRootCeremony({
   const [closedPredecessor, setClosedPredecessor] = useState("");
   const [creating, setCreating] = useState(false);
   const [recordedRoot, setRecordedRoot] = useState("");
+  // The tenant's only operator, in single-operator mode, approves alone, so
+  // the review waits until that setting has been read.
+  const standing = useSingleOperatorStanding(true);
+  const soleOperator = standing.sole;
+  const rootCeremonyRequest = rootCeremonyRequestFor(soleOperator);
   async function readPlan() {
     const plan = await api.previewCACeremony({ ...rootCeremonyRequest, find_existing_root: true });
     if (
@@ -52,7 +57,10 @@ export function SetupRootCeremony({
     }
     return plan;
   }
-  const discovery = useApiQuery(["setup-root-review", user.tenant_id, user.subject], readPlan, { retry: false });
+  const discovery = useApiQuery(["setup-root-review", user.tenant_id, user.subject, rootCeremonyRequest.threshold], readPlan, {
+    retry: false,
+    enabled: standing.settled,
+  });
   const [preview, setPreview] = useState<CACeremonyPlanPreview | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -72,7 +80,7 @@ export function SetupRootCeremony({
       !row.id ||
       row.tenant_id !== user.tenant_id ||
       !isSignedInPerson(row.opener, user) ||
-      row.threshold !== rootCeremonyRequest.threshold ||
+      (row.threshold !== rootCeremonyRequest.threshold && row.threshold !== rootCeremonyRequestFor(!soleOperator).threshold) ||
       !/^root:[0-9a-f]{64}$/.test(row.purpose) ||
       (expected && (row.id !== expected.id || row.purpose !== expected.purpose))
     ) {

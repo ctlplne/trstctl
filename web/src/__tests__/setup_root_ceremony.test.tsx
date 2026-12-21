@@ -24,7 +24,7 @@ const opened = {
   purpose: "root:" + "a".repeat(64),
   opener: admin.subject,
   approvals: 0,
-  threshold: 2,
+  threshold: 1,
   status: "pending",
 };
 const preview = {
@@ -32,7 +32,7 @@ const preview = {
   operation: "create_root",
   root_review_key: "c".repeat(64),
   request_fingerprint: "b".repeat(64),
-  approval_threshold: 2,
+  approval_threshold: 1,
   normalized_spec: { common_name: "Trust Root CA" },
   preview_writes: [],
   preview_external_effects: [],
@@ -80,11 +80,14 @@ it("shows an effect-free review, requires explicit sole approval, and selects th
   mount();
   expect(api.createCACeremony).not.toHaveBeenCalled();
   await reviewAndOpen();
+  // The only operator asks for one approval: their own marked approval meets it.
+  expect(api.previewCACeremony).toHaveBeenCalledWith(expect.objectContaining({ operation: "create_root", threshold: 1 }));
+  expect(api.createCACeremony).toHaveBeenCalledWith(expect.objectContaining({ threshold: 1 }), expect.any(String));
   expect(screen.getByRole("button", { name: "Create approved root CA" })).toBeDisabled();
-  api.approveCACeremony.mockResolvedValue({ ...opened, approvals: 2 });
+  api.approveCACeremony.mockResolvedValue({ ...opened, approvals: 1 });
   fireEvent.click(await screen.findByRole("button", { name: /approve as the only operator/i }));
   expect(api.approveCACeremony).not.toHaveBeenCalled();
-  api.caCeremony.mockResolvedValue({ ...opened, approvals: 2 });
+  api.caCeremony.mockResolvedValue({ ...opened, approvals: 1 });
   const confirmation = screen.getByRole("group");
   fireEvent.click(within(confirmation).getAllByRole("button").at(-1)!);
   await waitFor(() => expect(screen.getByRole("button", { name: "Create approved root CA" })).toBeEnabled());
@@ -152,8 +155,13 @@ it("requires the new root in this tenant's inventory and retries selection witho
 });
 it("leaves approvals to independent custodians when single-operator mode is unavailable", async () => {
   api.singleOperator.mockResolvedValue({ enabled: true, available: false });
+  api.previewCACeremony.mockResolvedValue({ ...preview, approval_threshold: 2 });
+  api.createCACeremony.mockResolvedValue({ ...opened, threshold: 2 });
+  api.caCeremony.mockResolvedValue({ ...opened, threshold: 2 });
   mount();
   await reviewAndOpen();
+  expect(api.previewCACeremony).toHaveBeenCalledWith(expect.objectContaining({ threshold: 2 }));
+  expect(api.previewCACeremony).not.toHaveBeenCalledWith(expect.objectContaining({ threshold: 1 }));
   await waitFor(() => expect(api.singleOperator).toHaveBeenCalled());
   expect(screen.queryByRole("button", { name: /approve as the only operator/i })).not.toBeInTheDocument();
   expect(screen.getByRole("link", { name: /independent approvals/i })).toHaveAttribute("href", "/ca-hierarchy?tab=custody");

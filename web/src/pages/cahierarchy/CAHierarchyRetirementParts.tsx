@@ -2,7 +2,7 @@ import { RetirementApprovals } from "./RetirementApprovals";
 import { useRuntimeOperationExecution } from "@/lib/capabilities";
 import { newIdempotencyKey } from "@/lib/apiTransport";
 import { useAuth } from "@/auth/AuthProvider";
-import { SingleOperatorApproveAction, isSignedInPerson, useSingleOperatorMode } from "@/components/SingleOperatorApproval";
+import { useCeremonyThreshold, SingleOperatorApproveAction, isSignedInPerson, useSingleOperatorMode } from "@/components/SingleOperatorApproval";
 import { useEffect, useMemo, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
@@ -114,6 +114,7 @@ function RetryDeliveryForm({ checklist, onRecovered }: { checklist: RetirementCh
 // request failed.
 function RetirementChecklistPanel({ keyId }: { keyId: string }) {
   const { user } = useAuth();
+  const ceremonyApprovals = useCeremonyThreshold();
   const [checklist, setChecklist] = useState<RetirementChecklist | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [requestError, setRequestError] = useState<string | null>(null);
@@ -186,7 +187,7 @@ function RetirementChecklistPanel({ keyId }: { keyId: string }) {
       expected_certificate_sha256: releaseCertificate.fingerprint,
       reason: releaseReasonFor(releaseCertificate),
       risk_accepted: true,
-      threshold: 2,
+      threshold: ceremonyApprovals,
     };
     try {
       const preview = await api.previewCACeremony(request);

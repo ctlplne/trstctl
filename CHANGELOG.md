@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+- A workspace's only operator, in single-operator mode, can now create a
+  built-in CA in the setup wizard and run every CA ceremony on the CA page
+  alone: the console asks for one approval, given with Approve as the only
+  operator, instead of a second approval nobody could give. The server still
+  enforces its own floor, two under regulated governance.
 - `trstctl token create --claimed` works on Compose and other deployments with
   external PostgreSQL: it reads the workspace the first administrator claimed
   from the deployment's database and never registers a new one. The guide no

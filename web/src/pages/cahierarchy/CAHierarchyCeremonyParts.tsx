@@ -12,7 +12,7 @@ import { Dialog } from "@/components/Dialog";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
-import { SingleOperatorApproveAction } from "@/components/SingleOperatorApproval";
+import { useCeremonyThreshold, SingleOperatorApproveAction } from "@/components/SingleOperatorApproval";
 import { translateNow, useTranslation } from "@/i18n/I18nProvider";
 import type { CAAuthority, CAAuthorityRotationPlanPreview, CACeremonyPlanPreview, CACeremonyStartRequest, CAKeyCeremony } from "@/lib/api";
 
@@ -62,6 +62,7 @@ export function ManagedIntermediateCeremonyForm({
   onReview: (request: CACeremonyStartRequest) => void;
 }) {
   const { t } = useTranslation();
+  const threshold = useCeremonyThreshold();
   const {
     register,
     handleSubmit,
@@ -79,7 +80,7 @@ export function ManagedIntermediateCeremonyForm({
       onSubmit={handleSubmit((values) =>
         onReview({
           operation: "create_intermediate",
-          threshold: 2,
+          threshold,
           parent_id: values.parent_id,
           spec: managedIntermediateSpec.parse(JSON.parse(values.spec_json)),
         }),
@@ -388,11 +389,12 @@ export function CeremonySection({
   onView: (id: string) => void;
 }) {
   const { t } = useTranslation();
+  const threshold = useCeremonyThreshold(canWrite);
   const [rootKeyAlgorithm, setRootKeyAlgorithm] = useState<string>(MANAGED_CA_KEY_ALGORITHMS[0]);
   const [ceremonyLookupID, setCeremonyLookupID] = useState("");
   const startRootCeremony = () => {
     if (!canWrite || busy) return;
-    onReview({ ...rootCeremonyRequest, spec: { ...rootCeremonySpec, signature_algorithm: rootKeyAlgorithm } });
+    onReview({ ...rootCeremonyRequest, threshold, spec: { ...rootCeremonySpec, signature_algorithm: rootKeyAlgorithm } });
   };
   return (
     <section aria-labelledby="ceremony-heading" className={active ? "grid gap-3 border-y border-border py-4" : "hidden"}>
