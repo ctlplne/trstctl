@@ -19,6 +19,8 @@
   agent's burst in about half an hour.
 - The installation check is also available as `trstctl-cli connector target
   installation-preview`, `installation-check` and `installation-status`.
+- A refused local reload or check command names the program a symbolic link
+  resolves to, so the profile can use that path.
 - The Compose installer retries interrupted registry reads twice. A denied
   request or a failed integrity check still stops installation.
 - Future releases include the signed Helm chart and its checksum in the

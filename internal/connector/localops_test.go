@@ -228,7 +228,7 @@ func TestLocalOpsRejectsShellAndSymlinkExecutables(t *testing.T) {
 	if _, err := NewLocalOps(LocalOpsConfig{
 		AllowedRoots: []string{root},
 		Actions:      []LocalAction{{LogicalName: "reload", Command: symlink}},
-	}); err == nil || !strings.Contains(err.Error(), "non-symlink") {
+	}); err == nil || !strings.Contains(err.Error(), "is a symbolic link") {
 		t.Fatalf("symlink action error = %v", err)
 	}
 }
@@ -302,3 +302,34 @@ func TestPreflightLocalOpsChecksPathsAndCommandsWithoutEffects(t *testing.T) {
 }
 
 func TestLocalOpsCommandHelper(t *testing.T) {}
+
+// A package manager often installs a program behind a symbolic link. The
+// profile still refuses the link, and the refusal names the program it points
+// to so the operator can check it and pin that path.
+func TestLocalActionSymlinkRefusalNamesTheResolvedProgram(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symbolic links need extra privileges on Windows")
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "nginx")
+	if err := os.Symlink(executable, link); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := filepath.EvalSymlinks(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = NewLocalOps(LocalOpsConfig{AllowedRoots: []string{t.TempDir()}, Actions: []LocalAction{{LogicalName: "nginx", Command: link, PassArgs: true}}})
+	if err == nil || !strings.Contains(err.Error(), "symbolic link to") || !strings.Contains(err.Error(), resolved) {
+		t.Fatalf("symlink refusal = %v, want it to name %s", err, resolved)
+	}
+	if _, err := NewLocalOps(LocalOpsConfig{AllowedRoots: []string{t.TempDir()}, Actions: []LocalAction{{LogicalName: "nginx", Command: resolved, PassArgs: true}}}); err != nil {
+		t.Fatalf("pinning the resolved program: %v", err)
+	}
+	if _, err := NewLocalOps(LocalOpsConfig{AllowedRoots: []string{t.TempDir()}, Actions: []LocalAction{{LogicalName: "nginx", Command: filepath.Join(t.TempDir(), "missing")}}}); err == nil || !strings.Contains(err.Error(), "cannot be read") {
+		t.Fatalf("missing program refusal = %v", err)
+	}
+}

@@ -380,7 +380,11 @@ Restart from the same directory to reuse the enrolled identity. Its private key 
 
 On a fresh install with no identity provider configured, the control plane also
 registers one default organization, named **My organization**, and issues a one-time
-setup secret for the first administrator. The database stores its hash. Events
+setup secret for the first administrator. The link uses the address the server
+listens on: `https://127.0.0.1:8443` for a bare binary or the standalone
+installer, `https://localhost:8443` for Compose. Keep using the host the link
+names; browsers keep a sign-in per host name, so switching between
+`127.0.0.1` and `localhost` asks you to sign in again. The database stores its hash. Events
 and support bundles omit the secret. How you receive the link depends on where
 the service runs.
 
@@ -991,7 +995,11 @@ Keep the identity files and the encrypted rollback directory for restarts.
 For a deployment, review **Deploy certificates on this host** before copying
 the command. This adds `--relay-claim --host-exec-profile ./trstctl-host.json`.
 Download the NGINX example, verify the dedicated directory and executable on
-the host, and protect the profile from edits by other users. For other services
+the host, and protect the profile from edits by other users. Each `command`
+must be the program itself, not a symbolic link: on macOS with Homebrew, use
+the path that `realpath /opt/homebrew/bin/nginx` prints. If your NGINX runs with
+its own `-p` or `-c` options, add them to `args` so a reload reaches that
+instance. For other services
 use the [connector instructions](features/deployment-connectors.md). Assign
 the target to this agent. Check **Jobs and queues → Worker pools and queue
 limits → Agent job ledger** for the allowed jobs. In the

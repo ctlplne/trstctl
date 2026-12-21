@@ -258,6 +258,22 @@ type ContextExecutor interface {
 // operator profile. Files default to 0600, with optional Linux service reads
 // during activation. Writes are synced and atomically renamed. Symlinked
 // parents and paths outside the allowlist fail closed.
+// localActionCommandError says why a pinned command was refused. A symbolic
+// link is never followed implicitly because it can be repointed later, so the
+// message names the program it resolves to for the operator to check and pin.
+func localActionCommandError(command string, info os.FileInfo, err error) error {
+	if err != nil {
+		return fmt.Errorf("connector: local action command %q cannot be read: %w", command, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		if target, resolveErr := filepath.EvalSymlinks(command); resolveErr == nil {
+			return fmt.Errorf("connector: local action command %q is a symbolic link to %q; check that program and pin its path in the host profile", command, target)
+		}
+		return fmt.Errorf("connector: local action command %q is a symbolic link; pin the program it points to in the host profile", command)
+	}
+	return fmt.Errorf("connector: local action command %q is not an executable regular non-symlink file", command)
+}
+
 func NewLocalOps(cfg LocalOpsConfig) (Ops, error) {
 	if len(cfg.AllowedRoots) == 0 {
 		return nil, errors.New("connector: local ops requires at least one allowed root")
@@ -312,7 +328,7 @@ func NewLocalOps(cfg LocalOpsConfig) (Ops, error) {
 		// never a .bat, .cmd, .ps1 or .com (owner decision 2026-11-02, item 2g a).
 		info, err := os.Lstat(copyAction.Command)
 		if err != nil || !localexec.IsProgram(copyAction.Command, info) {
-			return nil, fmt.Errorf("connector: local action command %q is not an executable regular non-symlink file", copyAction.Command)
+			return nil, localActionCommandError(copyAction.Command, info, err)
 		}
 		if copyAction.Timeout <= 0 {
 			copyAction.Timeout = 15 * time.Second
