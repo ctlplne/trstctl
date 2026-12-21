@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+- The console's licensed feature count says that FIPS is listed with the build
+  rather than counted (the API lists one more feature than the console counts),
+  and the configuration guide explains that enabling or disabling a sign-in
+  method re-keys browser sessions.
 - A disaster-recovery full restore can carry deliveries whose outcome was
   unknown when the backup was taken (`--full-restore-carry-uncertain` or
   `TRSTCTL_BACKUP_RESTORE_CARRY_UNCERTAIN=true`). Before, such a restore

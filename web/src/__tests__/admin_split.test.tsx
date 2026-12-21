@@ -362,7 +362,7 @@ describe("C-A1 /admin split + permanent /platform redirects", () => {
 
     renderAt("/admin/editions");
     expect(await screen.findByRole("heading", { name: "Free plan is active" })).toBeInTheDocument();
-    expect(screen.getByText("Licensed features enabled").parentElement).toHaveTextContent("0 of 1 enabled");
+    expect(screen.getByText("Licensed features enabled").parentElement).toHaveTextContent("0 of 1 enabled (FIPS is shown with the build, not counted here)");
     await userEvent.click(screen.getByText("Feature table", { exact: true }));
     const rows = within(screen.getByRole("table", { name: "Feature table" })).getAllByRole("row");
     const fipsRow = rows.find((row) => within(row).queryAllByText("fips", { exact: true }).length > 0);

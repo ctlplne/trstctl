@@ -3052,6 +3052,11 @@ when more than one method is enabled.
 
 ### Session roles
 
+Browser sessions survive a restart. Their signing key comes from the configured
+sign-in methods (the first identity provider's `session_secret_file`, or
+`auth.session_secret_file` with local sign-in alone), so enabling or disabling a
+method changes the key and everyone signs in again after that restart.
+
 A browser session starts with the roles of the tenant mapping that matched
 (`tenant_mappings[].roles`), or with `default_roles` when that mapping names none.
 When the signed-in person has a tenant member record that names roles, set in

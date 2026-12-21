@@ -12148,7 +12148,10 @@ export const messages = {
     defaultMessage: "Licensed features enabled",
     description: "Enabled runtime license-feature answer metric; excludes artifact-gated FIPS.",
   },
-  "admin.editions.featureCount": { defaultMessage: "{enabled} of {total} enabled", description: "Enabled license feature count." },
+  "admin.editions.featureCount": {
+    defaultMessage: "{enabled} of {total} enabled (FIPS is shown with the build, not counted here)",
+    description: "Enabled license feature count; the FIPS row depends on the build, so it is listed separately.",
+  },
   "admin.editions.noExpiry": { defaultMessage: "No expiry — Free", description: "The Free edition has no signed commercial license expiry." },
   "admin.editions.activeAnswer": { defaultMessage: "{plan} plan is active", description: "Answer for an active signed plan." },
   "admin.editions.graceAnswer": {
