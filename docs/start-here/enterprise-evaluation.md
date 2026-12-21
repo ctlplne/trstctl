@@ -10,6 +10,11 @@ need a signed license; see [Plan and license](../editions.md).
 
 Most of these surfaces are off on a new installation. Each is a server setting:
 set it, run `trstctl --check-config` with the same environment, and restart.
+For the protocols, `TRSTCTL_PROTOCOLS_PROFILE=eval` with
+`TRSTCTL_PROTOCOLS_EVAL_TENANT_ID` set to your workspace's ID turns on ACME, EST,
+SCEP, CMP, SSH, TSA and SPIFFE together; activate them in the setup wizard or
+with `POST /api/v1/setup/protocols/activate`
+([Served protocol listeners](../configuration.md#served-protocol-listeners)).
 
 | Capability | Setting | Read first |
 | --- | --- | --- |
@@ -43,8 +48,8 @@ set it, run `trstctl --check-config` with the same environment, and restart.
   refused reads are counted too.
 - The MCP tool list shows the tools the caller's permissions allow, and each
   call is checked and audited. With writes off, the default, write tools are not
-  listed, and a call to one is refused as an unknown tool without an audit
-  record.
+  listed; a call to one is refused as an unknown tool and recorded as
+  `mcp.tool.denied` with the reason `unlisted`.
 - A SPIFFE identity is verified by a workload client such as go-spiffe against
   the trust bundle; the docs show that client, not a command-line one.
 

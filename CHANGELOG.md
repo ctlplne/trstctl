@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+- An MCP call to a tool the caller is not offered, such as a write tool while
+  writes are off, is now recorded as `mcp.tool.denied` with the reason
+  `unlisted`; before, it was refused with no audit record.
 - Dual control for issuance and revocation defaults to the two-person way:
   one approver besides the requester (`ca.policy.required_approvals` unset).
   Regulated governance still needs two, and a configured count still wins.

@@ -576,6 +576,23 @@ func (a *API) mcpCall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if srv.Describe(tool) == "" {
+		// A call to a tool this caller is not offered is recorded, so a probe
+		// for write or out-of-role tools leaves evidence. The rate limiter
+		// bounds the records one caller can add.
+		if !a.ai.rateFor(principal.TenantID).Allow(principal.TenantID + "|" + principal.Subject + "|unlisted") {
+			if err := auditsink.Emit(r.Context(), a.ai.be.Audit, nil, "mcp.tool.ratelimited", principal.TenantID,
+				mcpAuditPayload(map[string]any{"caller": principal.Subject, "tool": boundedMCPToolName(tool)})); err != nil {
+				a.writeError(w, mcpserver.ErrAuditUnavailable)
+				return
+			}
+			a.writeError(w, errStatus(http.StatusTooManyRequests, "rate limit exceeded"))
+			return
+		}
+		if err := auditsink.Emit(r.Context(), a.ai.be.Audit, nil, "mcp.tool.denied", principal.TenantID,
+			mcpAuditPayload(map[string]any{"caller": principal.Subject, "tool": boundedMCPToolName(tool), "reason": "unlisted"})); err != nil {
+			a.writeError(w, mcpserver.ErrAuditUnavailable)
+			return
+		}
 		a.writeError(w, errStatus(http.StatusNotFound, "unknown or non-read-only tool"))
 		return
 	}
@@ -1099,4 +1116,13 @@ func mcpAuditPayload(fields map[string]any) []byte {
 		return []byte(`{}`)
 	}
 	return out
+}
+
+// boundedMCPToolName keeps a caller-supplied tool name in an audit record
+// short: real tool names are well under 128 characters.
+func boundedMCPToolName(tool string) string {
+	if r := []rune(tool); len(r) > 128 {
+		return string(r[:128])
+	}
+	return tool
 }
