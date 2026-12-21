@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+- The deployment connectors guide includes a tested NGINX containment and
+  recovery script pair for a key-compromise response: one parks the
+  compromised site while the others keep serving, the other restores it only
+  after the replacement certificate passes name, date, key, chain and CRL
+  checks.
 - A workspace's only operator, in single-operator mode, can now create a
   built-in CA in the setup wizard and run every CA ceremony on the CA page
   alone: the console asks for one approval, given with Approve as the only

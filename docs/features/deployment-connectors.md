@@ -897,7 +897,7 @@ profile's actions and must not be the stop action:
   "actions": [
     {"logical_name": "stop-incident-nginx", "logical_args": [], "command": "/usr/local/sbin/nginx-contain",
      "args": ["disable", "payments"], "pass_args": false},
-    {"logical_name": "nginx", "command": "/usr/local/sbin/nginx-recover", "args": ["payments"], "pass_args": true}
+    {"logical_name": "nginx", "command": "/usr/local/sbin/nginx-recover", "args": ["payments", "payments.example.test"], "pass_args": true}
   ],
   "containments": [{
     "target_id": "22222222-2222-4222-8222-222222222222",
@@ -907,6 +907,93 @@ profile's actions and must not be the stop action:
     "recovery_action": "nginx"
   }]
 }
+```
+
+The following pair implements those two actions for NGINX sites kept as one
+server block per file in `/etc/nginx/conf.d`. `nginx-contain` parks the
+site's block and reloads, so every other site keeps serving. `nginx-recover`
+is the site's normal `-t` and `-s reload` action; while the site is parked,
+`-t` first checks the new certificate's name, dates, key, chain and CRL
+status and only then restores the block. Edit the settings at the top for
+your paths, install both as root-owned regular files mode 0755, and test them
+on a spare site before you rely on them:
+
+```bash
+#!/bin/bash
+# Host-owned containment action for one NGINX site. It takes the site's server
+# block out of service so a compromised certificate stops being served, keeps
+# every other site running, and parks the block for nginx-recover.
+# Pinned in the host profile as: nginx-contain disable <site>
+set -euo pipefail
+PATH=/usr/sbin:/usr/bin:/bin
+NGINX=(/usr/sbin/nginx)                 # add -p PREFIX -c FILE for a private instance
+SITES=/etc/nginx/conf.d                 # enabled server blocks, one <site>.conf each
+CONTAINED=/etc/nginx/trstctl-contained  # parked blocks wait here for recovery
+
+[[ $# == 2 && $1 == disable && $2 =~ ^[a-z0-9][a-z0-9-]*$ ]] || { echo "usage: nginx-contain disable SITE" >&2; exit 2; }
+site=$2
+mkdir -p "$CONTAINED" && chmod 0700 "$CONTAINED"
+if [[ -f $SITES/$site.conf ]]; then mv "$SITES/$site.conf" "$CONTAINED/$site.conf"; fi
+[[ -f $CONTAINED/$site.conf ]] || { echo "site $site has no server block" >&2; exit 1; }
+if ! "${NGINX[@]}" -t -q; then
+  mv "$CONTAINED/$site.conf" "$SITES/$site.conf"
+  echo "nginx rejected the configuration without $site; the site is still in service" >&2
+  exit 1
+fi
+exec "${NGINX[@]}" -s reload
+```
+
+```bash
+#!/bin/bash
+# Host-owned NGINX action for one site that may be contained. trstctl's NGINX
+# connector calls it with exactly "-t" or "-s reload" after writing the new
+# certificate and key. While the site is contained, "-t" first checks the new
+# certificate (name, dates, key, chain and revocation) and only then restores
+# the server block. A failed check or configuration test leaves it contained.
+# Pinned in the host profile as: nginx-recover <site> <server-name> (pass_args)
+set -euo pipefail
+PATH=/usr/sbin:/usr/bin:/bin
+NGINX=(/usr/sbin/nginx)                 # add -p PREFIX -c FILE for a private instance
+SITES=/etc/nginx/conf.d
+CONTAINED=/etc/nginx/trstctl-contained
+TLS=/etc/nginx/tls                      # <site>.crt (leaf first, then its chain) and <site>.key
+TRUST=/etc/nginx/tls/issuing-root.pem   # the root your clients trust
+CURL_TRUST=()                           # e.g. (--cacert /etc/nginx/tls/control-plane.pem) for an HTTPS CRL
+
+[[ $# -ge 3 && $1 =~ ^[a-z0-9][a-z0-9-]*$ && $2 =~ ^[A-Za-z0-9.-]+$ ]] || { echo "usage: nginx-recover SITE SERVER_NAME -t|-s reload" >&2; exit 2; }
+site=$1 name=$2
+shift 2
+case "$*" in
+  "-s reload") exec "${NGINX[@]}" -s reload ;;
+  "-t") ;;
+  *) echo "refused arguments: $*" >&2; exit 2 ;;
+esac
+[[ -f $CONTAINED/$site.conf ]] || exec "${NGINX[@]}" -t
+
+refuse() { echo "$site stays contained: $*" >&2; exit 1; }
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+awk '/BEGIN CERTIFICATE/{n++} n==1' "$TLS/$site.crt" > "$work/leaf.pem"
+awk '/BEGIN CERTIFICATE/{n++} n>1' "$TLS/$site.crt" > "$work/chain.pem"
+openssl x509 -in "$work/leaf.pem" -noout -checkend 0 >/dev/null || refuse "the new certificate has expired"
+openssl x509 -in "$work/leaf.pem" -noout -checkhost "$name" | grep -q ' does match ' || refuse "the new certificate is not valid for $name"
+leaf=$(openssl x509 -in "$work/leaf.pem" -noout -pubkey | openssl pkey -pubin -outform DER | openssl dgst -sha256)
+key=$(openssl pkey -in "$TLS/$site.key" -pubout -outform DER | openssl dgst -sha256)
+[[ $leaf == "$key" ]] || refuse "the certificate does not match the private key"
+crl=$(openssl x509 -in "$work/leaf.pem" -noout -ext crlDistributionPoints | grep -o 'URI:[^ ]*' | head -1 | cut -c5-)
+[[ -n $crl ]] || refuse "the certificate names no CRL, so its revocation cannot be checked"
+curl -fsS -m 10 ${CURL_TRUST[@]+"${CURL_TRUST[@]}"} -o "$work/crl.der" "$crl" || refuse "could not fetch the CRL from $crl"
+openssl crl -inform DER -in "$work/crl.der" -out "$work/crl.pem" 2>/dev/null ||
+  openssl crl -in "$work/crl.der" -out "$work/crl.pem" 2>/dev/null || refuse "the CRL from $crl is unreadable"
+chain=()
+[[ -s $work/chain.pem ]] && chain=(-untrusted "$work/chain.pem")
+openssl verify -CAfile "$TRUST" ${chain[@]+"${chain[@]}"} -crl_check -CRLfile "$work/crl.pem" "$work/leaf.pem" >/dev/null 2>&1 ||
+  refuse "the certificate is revoked or does not chain to $TRUST"
+mv "$CONTAINED/$site.conf" "$SITES/$site.conf"
+if ! "${NGINX[@]}" -t; then
+  mv "$SITES/$site.conf" "$CONTAINED/$site.conf"
+  refuse "nginx rejected the restored configuration"
+fi
 ```
 
 After the stop, the replacement preview reads the listener's host recovery.
