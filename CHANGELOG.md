@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+- Every CLI command that takes a request body lists its fields in `--help`:
+  types, required fields, allowed values and a short description, with a
+  minimal body to start from, generated from the served API description.
 - A renewal of an identity that was revoked or retired, for example during a
   key-compromise response, no longer blocks the next identity's renewals at the
   same destination: the agent releases that job's pending key even when its

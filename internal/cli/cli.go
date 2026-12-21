@@ -1088,6 +1088,7 @@ func commandUsage(w io.Writer, cmd Command) {
 		_, _ = fmt.Fprintln(w, "\nMinimal request.json")
 		_, _ = fmt.Fprintln(w, `{"kind":"team","name":"Payments"}`)
 	}
+	writeRequestBodyHelp(w, cmd)
 	if cmd.Path == "/api/v1/certificates" && cmd.Method == http.MethodGet {
 		_, _ = fmt.Fprintln(w, "Use --q VALUE to search the inventory, --expiring-in 30d for a relative cutoff, and --output table for a readable page (default json).")
 	}

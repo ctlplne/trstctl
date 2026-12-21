@@ -107,6 +107,17 @@ Production deployments should use the operator-managed CA bundle for
 `server.tls.mode=file`. The CLI deliberately has no switch that disables
 certificate verification.
 
+## Request bodies
+
+Commands that take a body read JSON or YAML with `-f <file>`, or `-f -` for
+standard input. Each such command's `--help` lists the body's fields with their
+types, which are required, their allowed values and a short description, and
+prints a minimal body with every required field. For example,
+`trstctl-cli lifecycle endpoint-bindings create --help` shows `owner_id`,
+`identity_name`, `issuer.source` and `issuer.id`, and `preview_fingerprint`.
+The list comes from the API description the server serves, so it matches the
+server you are using.
+
 ## First-run checklist
 
 Read the current tenant's setup decisions with `trstctl-cli setup checklist show`.
