@@ -1413,7 +1413,9 @@ CAP-KEY-05 — Multiple algorithms (RSA / ECDSA / Ed25519) + PQC — is served:
 the profile path is `POST /api/v1/profiles` and
 `trstctl-cli profiles create -f profile.json`. The profile API validates
 `allowed_key_algorithms` through `internal/crypto`, then stores the accepted policy as
-`profile.created` evidence. It accepts classical `RSA`, `ECDSA`, and `Ed25519` labels
+`profile.created` evidence. It accepts classical `RSA`, `ECDSA`, and `Ed25519` labels,
+sized labels such as `ECDSA-P256` or `RSA-3072` (a request must then use exactly that
+curve or modulus; a family label admits every size of the family),
 and, with PQC in the core since 2026-09-20, the PQC signature labels
 `Hybrid-ML-DSA-44-ECDSA-P256`, `ML-DSA-65`, and `SLH-DSA-SHA2-128s`. Unknown labels fail closed, and ML-KEM stays out of
 certificate-signing profiles because it's a key-encapsulation mechanism, not a signing

@@ -439,3 +439,29 @@ func TestACMEWildcardPermissionIsEnforcedAtSigning(t *testing.T) {
 		t.Fatal("wildcard permission changed the allowed suffixes")
 	}
 }
+
+// A profile saved with sized labels, as the docs and Terraform examples write
+// them, admits a CSR of exactly that size; a family label admits every size of
+// that family; a different size or family is refused by its sized name.
+func TestProfileMatchesSizedAndFamilyKeyAlgorithmLabels(t *testing.T) {
+	sized := profile.CertificateProfile{Name: "workload-tls", Version: 1, AllowedKeyAlgorithms: []string{"ECDSA-P256", "RSA-3072"}}
+	for _, ok := range []profile.Request{
+		{KeyAlgorithm: "ECDSA", KeyBits: 256, TTL: time.Hour, DNSNames: []string{"web1.example.test"}},
+		{KeyAlgorithm: "RSA", KeyBits: 3072, TTL: time.Hour, DNSNames: []string{"web1.example.test"}},
+	} {
+		if err := sized.Validate(ok); err != nil {
+			t.Fatalf("%s-%d refused by sized labels: %v", ok.KeyAlgorithm, ok.KeyBits, err)
+		}
+	}
+	err := sized.Validate(profile.Request{KeyAlgorithm: "ECDSA", KeyBits: 384, TTL: time.Hour, DNSNames: []string{"web1.example.test"}})
+	if err == nil || !strings.Contains(err.Error(), `"ECDSA-P384"`) {
+		t.Fatalf("a P-384 key under a P-256 profile = %v, want a refusal naming ECDSA-P384", err)
+	}
+	family := profile.CertificateProfile{Name: "any-ecdsa", Version: 1, AllowedKeyAlgorithms: []string{"ecdsa"}}
+	if err := family.Validate(profile.Request{KeyAlgorithm: "ECDSA", KeyBits: 384, TTL: time.Hour, DNSNames: []string{"web1.example.test"}}); err != nil {
+		t.Fatalf("a family label refused a P-384 key: %v", err)
+	}
+	if err := family.Validate(profile.Request{KeyAlgorithm: "RSA", KeyBits: 3072, TTL: time.Hour, DNSNames: []string{"web1.example.test"}}); err == nil {
+		t.Fatal("an ECDSA-only profile admitted an RSA key")
+	}
+}

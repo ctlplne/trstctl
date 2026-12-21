@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+- A certificate profile saved with sized key labels, such as `ECDSA-P256` or
+  `RSA-3072`, now admits requests with exactly that key. Before, the request
+  check compared only the family name and refused every request, while the
+  same profile was accepted when saved.
 - A new start page, "Certificates you already have", walks through finding an
   existing estate, owners with a primary person and backups, personal expiry
   requests and keeping your own CA, with the settings that path needs. The

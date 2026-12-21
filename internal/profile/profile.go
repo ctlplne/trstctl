@@ -364,6 +364,34 @@ func supportedTPMCOSEAlgorithm(algorithm int64) bool {
 	}
 }
 
+// sizedKeyAlgorithm names a request key the way sized profile labels do:
+// "ECDSA-P256" or "RSA-3072". Other families keep their name.
+func sizedKeyAlgorithm(family string, bits int) string {
+	switch family {
+	case "ECDSA":
+		return fmt.Sprintf("ECDSA-P%d", bits)
+	case "RSA":
+		return fmt.Sprintf("RSA-%d", bits)
+	default:
+		return family
+	}
+}
+
+// keyAlgorithmAllowed reports whether a profile's allowed labels admit a
+// request key. A family label ("ECDSA", "RSA") admits every size of that
+// family; a sized label ("ECDSA-P256", "RSA-3072") admits exactly that size.
+// Both are accepted when a profile is saved, so both must match here.
+func keyAlgorithmAllowed(allowed []string, family string, bits int) bool {
+	sized := sizedKeyAlgorithm(family, bits)
+	for _, label := range allowed {
+		label = strings.TrimSpace(label)
+		if strings.EqualFold(label, family) || strings.EqualFold(label, sized) {
+			return true
+		}
+	}
+	return false
+}
+
 // Request is the backend-agnostic view of an issuance request to validate.
 type Request struct {
 	KeyAlgorithm   string        // from internal/crypto.CSRInfo
@@ -410,8 +438,8 @@ func (p CertificateProfile) Validate(r Request) error {
 	if err := p.ValidateRequestMetadata(r); err != nil {
 		return err
 	}
-	if len(p.AllowedKeyAlgorithms) > 0 && !contains(p.AllowedKeyAlgorithms, r.KeyAlgorithm) {
-		return refuse(false, "%s does not allow key algorithm %q (allowed: %s)", id, r.KeyAlgorithm, strings.Join(p.AllowedKeyAlgorithms, ", "))
+	if len(p.AllowedKeyAlgorithms) > 0 && !keyAlgorithmAllowed(p.AllowedKeyAlgorithms, r.KeyAlgorithm, r.KeyBits) {
+		return refuse(false, "%s does not allow key algorithm %q (allowed: %s)", id, sizedKeyAlgorithm(r.KeyAlgorithm, r.KeyBits), strings.Join(p.AllowedKeyAlgorithms, ", "))
 	}
 	switch r.KeyAlgorithm {
 	case "RSA":
