@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"trstctl.com/trstctl/internal/issuancerequest"
 
 	"trstctl.com/trstctl/internal/api/problem"
 	"trstctl.com/trstctl/internal/authz"
@@ -186,6 +187,9 @@ func (a *API) writeError(w http.ResponseWriter, err error) {
 		a.writeProblem(w, problem.New(http.StatusConflict, "discovery schedule name or ID is already bound"))
 	case errors.Is(err, orchestrator.ErrDiscoveryScheduleInactive):
 		a.writeProblem(w, problem.New(http.StatusConflict, "discovery schedule is paused or retired"))
+	case errors.Is(err, issuancerequest.ErrStateConflict):
+		// Blind trial 7: a second approval of an approved request was a 500.
+		a.writeProblem(w, problem.New(http.StatusConflict, err.Error()).WithExtension("code", "issuance_request_state"))
 	case errors.Is(err, orchestrator.ErrInvalidTransition):
 		p := problem.New(http.StatusConflict, err.Error())
 		var te *orchestrator.TransitionError

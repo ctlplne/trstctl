@@ -50,6 +50,10 @@ export TRSTCTL_AUTH_OIDC_TENANT_CLAIM=tenant
 export TRSTCTL_AUTH_OIDC_GROUPS_CLAIM=groups
 ```
 
+Every user must map to a workspace, or sign-in ends at
+`/login?error=tenant_access_not_configured` (the server log names the subject).
+See [Map users to a workspace](index.md#map-users-to-a-workspace).
+
 For the org authorization server, remove `/oauth2/default` from the issuer and use
 the org server's authorize, token, and JWKS endpoints. Keep every value byte-for-byte
 aligned with Okta discovery metadata.

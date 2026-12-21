@@ -2752,3 +2752,19 @@ func TestOwnerHelpSuppliesUsableJSON(t *testing.T) {
 		})
 	}
 }
+
+// Blind trial 7: the evidence pack the CLI wrote was pretty-printed, so the
+// documented `compliance evidence-pack verify` refused its signature. The
+// command writes the server's exact signed bytes.
+func TestComplianceEvidencePackPreservesExactSignedBytes(t *testing.T) {
+	const wire = `{"manifest":{"framework":"soc2","controls":[{"id":"CC6.1"}]},"signature":"AQ==","public_key_der":"Ag=="}`
+	var captured capture
+	srv := mockServer(t, http.StatusOK, wire, &captured)
+	code, stdout, stderr := run(t, []string{"compliance", "evidence-pack", "soc2"}, cli.Env{Server: srv.URL, HTTPClient: srv.Client()}, "")
+	if code != 0 || stderr != "" || stdout != wire {
+		t.Fatalf("evidence pack CLI changed exact bytes: exit %d output %q stderr %q", code, stdout, stderr)
+	}
+	if captured.Method != http.MethodGet || captured.Path != "/api/v1/compliance/evidence-packs/soc2" {
+		t.Fatalf("evidence pack request = %s %s", captured.Method, captured.Path)
+	}
+}

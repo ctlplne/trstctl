@@ -714,7 +714,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"compliance", "report-runs", "requeue"}, Method: "POST", Path: "/api/v1/compliance/report-runs/{id}/requeue", Summary: "Requeue one failed report due edge"},
 	{Name: []string{"compliance", "report-runs", "verify"}, Summary: "Verify a saved scheduled report run offline against the report signing key you pinned"},
 	{Name: []string{"compliance", "report-signing-key"}, Method: "GET", Path: "/api/v1/compliance/report-signing-key", Summary: "Read the public key scheduled reports are signed with, to pin for offline verification"},
-	{Name: []string{"compliance", "evidence-pack"}, Method: "GET", Path: "/api/v1/compliance/evidence-packs/{framework}", Summary: "Export a signed compliance evidence pack"},
+	{Name: []string{"compliance", "evidence-pack"}, Method: "GET", Path: "/api/v1/compliance/evidence-packs/{framework}", RawResponse: true, Summary: "Write the exact signed compliance evidence pack bytes to stdout"},
 	{Name: []string{"compliance", "evidence-pack", "verify"}, Summary: "Verify a saved compliance evidence pack offline against the evidence signing key you pinned"},
 	{Name: []string{"reports", "crypto-risk"}, Method: "GET", Path: "/api/v1/reports/crypto-risk", Query: []string{"limit"}, Summary: "Report every weak, distrusted or quantum-vulnerable key with its dependents, NIST IR 8547 deadline and migration plan, in priority order"},
 	{Name: []string{"reports", "evidence"}, Method: "GET", Path: "/api/v1/reports/evidence/{kind}", Query: []string{"from", "through"}, Summary: "Render an evidence report (lifecycle, access, rotation, incident response or qualification) over a window, unsigned, for review before scheduling"},

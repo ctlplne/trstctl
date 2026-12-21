@@ -48,6 +48,10 @@ export TRSTCTL_AUTH_OIDC_TENANT_CLAIM=tenant
 export TRSTCTL_AUTH_OIDC_GROUPS_CLAIM=groups
 ```
 
+Every user must map to a workspace, or sign-in ends at
+`/login?error=tenant_access_not_configured` (the server log names the subject).
+See [Map users to a workspace](index.md#map-users-to-a-workspace).
+
 Fetch the JWKS document from Authentik's discovery metadata and write it to
 `TRSTCTL_AUTH_OIDC_JWKS_FILE`. Keep the file owned by the trstctl service account and
 rotate it whenever the Authentik signing key changes.

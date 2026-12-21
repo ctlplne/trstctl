@@ -2771,7 +2771,7 @@ dropping a user into the wrong tenant.
 | `TRSTCTL_AUTH_LDAP_CA_FILE` | unset | `auth.ldap.ca_file`: PEM file with the CA certificates that issue the directory's TLS certificate, for a directory under a private CA (most Active Directory and internal LDAP deployments). Read and checked at startup; it replaces the system roots for directory connections, and the runtime distrust list still applies. |
 | `TRSTCTL_AUTH_LDAP_START_TLS` | `false` | `auth.ldap.start_tls`: upgrade an `ldap://` connection (port 389) to TLS before any bind. A failed upgrade closes the connection; nothing is sent in plaintext. Refused with an `ldaps://` URL. |
 | `TRSTCTL_AUTH_LDAP_USER_DN_TEMPLATE` | unset | Direct-bind DN template such as `uid={username},ou=people,dc=example,dc=org`. After binding, the server reads the directory entry at that DN and uses its returned DN as the subject. The entry must be readable by the bound user or the configured service account; login fails closed if it cannot be read. |
-| `TRSTCTL_AUTH_LDAP_BIND_DN` / `TRSTCTL_AUTH_LDAP_BIND_PASSWORD_FILE` | unset | Optional read-only service bind for user and group searches, including the post-bind identity lookup in direct-bind mode. |
+| `TRSTCTL_AUTH_LDAP_BIND_DN` / `TRSTCTL_AUTH_LDAP_BIND_PASSWORD_FILE` | unset | Optional read-only service bind for user and group searches, including the post-bind identity lookup in direct-bind mode. The password file is read at startup: after changing it, restart the server. |
 | `TRSTCTL_AUTH_LDAP_USER_SEARCH_BASE_DN` / `TRSTCTL_AUTH_LDAP_USER_FILTER` | unset | User lookup when no direct-bind template is used. |
 | `TRSTCTL_AUTH_LDAP_GROUP_SEARCH_BASE_DN` / `TRSTCTL_AUTH_LDAP_GROUP_FILTER` | unset | Group lookup; `{user_dn}` and `{username}` are escaped before search. |
 | `TRSTCTL_AUTH_LDAP_GROUP_NAME_ATTRIBUTE` | unset | Group attribute mapped to `tenant_mappings[].group`, usually `cn`. |
@@ -5370,7 +5370,7 @@ production full backups require an operator-held encryption key.
 | --- | --- | --- |
 | `TRSTCTL_BACKUP_ENCRYPTION_KEY_FILE` | unset | Raw key-material file (32 random bytes, for example `head -c 32 /dev/urandom`, never itself copied into the backup; a new full backup refuses a file shorter than 32 bytes, while a restore still reads the shorter key an older backup used) used to AES-256-GCM-encrypt every sensitive full-backup artifact. Required for `--full-backup-dir` unless the override below is set. |
 | `TRSTCTL_BACKUP_ALLOW_UNENCRYPTED` | `false` | Break-glass override that permits an unencrypted full backup for a lab/export case. The choice is recorded in the backup manifest so an auditor can see the locked box was not used. |
-| `TRSTCTL_BACKUP_RESTORE_CARRY_UNCERTAIN` | `false` | `backup.restore_carry_uncertain` (also `--full-restore-carry-uncertain`): let a disaster-recovery full restore finish when the backup holds deliveries whose outcome was unknown when it was taken. They stay held after the restore, never retried by themselves, for a tenant administrator to review and release under `/api/v1/uncertain-deliveries`. Off, such a restore refuses to finish and says so. |
+| `TRSTCTL_BACKUP_RESTORE_CARRY_UNCERTAIN` | `false` | `backup.restore_carry_uncertain` (also `--full-restore-carry-uncertain`): let a disaster-recovery full restore finish when the backup holds deliveries whose outcome was unknown when it was taken. They behave as after a crash: normal retries with the same idempotency key, and an uncertainty marker that stays (blocking offboarding, suspension, erasure and an in-place restore) until a tenant administrator reviews and releases it under `/api/v1/uncertain-deliveries`. Off, such a restore refuses to finish and says so. |
 | `TRSTCTL_BACKUP_DIRECTORY` | unset | Full-backup directory the served integrity check and scheduled full-set restore drill read. Empty means the control plane reports backup automation as externally managed. |
 | `TRSTCTL_BACKUP_DRILL_INTERVAL` | `24h` | Scheduled full restore cadence. `0` explicitly disables scheduling; malformed durations fail startup. Equivalent config key: `backup.drill_interval`. |
 | `TRSTCTL_BACKUP_DRILL_RPO` | `24h` | Largest measured backup age accepted without an objective-breach alert. Equivalent config key: `backup.drill_rpo`. |
@@ -5843,9 +5843,14 @@ control plane's client certificate:
 trstctl-signer-hsm --mtls-listen=:9443 \
   --mtls-cert=/etc/trstctl/signer-mtls/signer.pem --mtls-key=/etc/trstctl/signer-mtls/signer.key \
   --mtls-peer-ca=/etc/trstctl/signer-mtls/peer-ca.pem --mtls-peer-pin=<hex SHA-256 of the control plane's public key> \
-  --keystore=/data/signer/keys --auth-secret=/data/signer/sign-auth.bin \
+  --keystore=/data/signer/keys --kek=/etc/trstctl/kek/kek.bin --auth-secret=/data/signer/sign-auth.bin \
   --license=/etc/trstctl/license/license.json --license-install-id=<installation ID>
 ```
+
+`--keystore` needs the key that seals it: `--kek` with a local key file, or
+`--kms-provider`, `--kms-key-ref` (and the adapter configuration in
+`TRSTCTL_KMS_WRAP_CONFIG`) for the KMS or HSM wrap below; the signer refuses to
+start with neither.
 
 and point the control plane at it with `TRSTCTL_SIGNER_MODE=external`,
 `TRSTCTL_SIGNER_MTLS_ADDRESS`, `TRSTCTL_SIGNER_MTLS_SERVER_NAME`, its own
@@ -5860,9 +5865,12 @@ control plane. For an evaluation only, you may instead copy `sign-auth.bin` to
 the control plane, set `TRSTCTL_SIGNER_AUTH_SECRET_FILE` to it and
 `TRSTCTL_SIGNER_ALLOW_CO_RESIDENT_AUTHORIZER=true`; the control plane then mints
 its own tokens, which production deployments refuse. Once the control plane
-reaches the signer, complete the signer's one-time trust step: the HTTPS
-first-boot page shows the command and the key fingerprint to check
-(`TRSTCTL_SIGNER_TRUST_OPERATOR_COMMAND`).
+reaches the signer, complete the signer's one-time trust step. Set
+`TRSTCTL_SIGNER_TRUST_OPERATOR_COMMAND` to the command your signer operator runs
+(for example `trstctl-signer --agid-provision-trust ...` on the signer host): the
+control plane then waits on its HTTPS first-boot page, which shows that command
+and the key fingerprint to check. Without it, the first start stops with an
+error that names the same command.
 
 ### Evaluating with SoftHSM
 
@@ -5892,7 +5900,11 @@ docker run --rm --user 65532:65532 -v trstctl-hsm-tokens:/tokens -v "$PWD/sofths
 ```
 
 These PINs appear in your shell history, which is acceptable for a lab token
-only; a production HSM is initialized with its vendor's tools. Write the user
+only; a production HSM is initialized with its vendor's tools. The signer image
+runs as uid 65532, so the token volume, `softhsm2.conf` and the PIN file must be
+readable by that user; mount the directory that holds `softhsm2.conf` rather
+than the single file (a single-file bind mount can fail on Docker Desktop). The
+signer finds the adapter's `pkcs11` block through `TRSTCTL_KMS_WRAP_CONFIG`. Write the user
 PIN to a `0600` file for the adapter's `user_pin_file`, name the token in the
 adapter's `pkcs11` block (`module_path: /usr/lib/softhsm/libsofthsm2.so`,
 `token_label: trstctl`), and start the signer from the HSM image with the token

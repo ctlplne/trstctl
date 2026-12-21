@@ -1,5 +1,19 @@
 ## [Unreleased]
 
+- From blind trials 6 and 7 and the stand-in re-check: `trstctl-cli compliance
+  evidence-pack` writes the exact signed bytes, so the documented `verify` accepts
+  them; a second approval of an approved issuance request is a 409, not a 500; an
+  intermediate under a CA with `max_path_len 0` is refused when the ceremony is
+  previewed or opened, before approvals are spent; `--check-config` refuses a FIPS
+  requirement without the module, as startup does; an OIDC sign-in with no
+  tenant mapping is logged with the subject and the setting to fix; CA creation
+  names the algorithms it mints, and profiles name the spelling they expect;
+  `/readyz` reports a hung signer within two seconds; the "not signed" renewal
+  cause points at the signer. Docs: workspace mapping for OIDC providers, the
+  approval-token signer flags and trust step, SoftHSM permissions, ACM
+  prerequisites, the LDAP bind password restart, and uncertain deliveries, which
+  keep retrying with the same idempotency key while their marker holds lifecycle
+  changes.
 - An expiry notice's details show the certificate's whole case history in order
   (team notice, personal request, escalations, handoffs, reopenings, recovery)
   with delivery and response states; `GET /api/v1/notifications?expiry_case=`

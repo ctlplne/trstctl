@@ -89,3 +89,51 @@ JWKS is easier to rotate and audit.
 See [Configuration](../../configuration.md) for the complete browser SSO variable
 table and [Platform & API](../../features/platform-and-api.md) for the served auth
 surface.
+
+## Map users to a workspace
+
+trstctl signs a user in only to a workspace (tenant) the user maps to; with no
+match, sign-in ends at `/login?error=tenant_access_not_configured` and the
+server log names the refused subject and issuer. Choose one:
+
+- **One workspace for every user of this provider** (an evaluation, or a
+  single-workspace installation): `TRSTCTL_AUTH_OIDC_DEFAULT_TENANT=<workspace ID>`
+  and `TRSTCTL_AUTH_OIDC_ALLOW_DEFAULT_TENANT=true`. A person's roles come
+  from their member record (SCIM groups, or **People and roles**), from group
+  rows of the table below, or from `default_roles` in the configuration file;
+  a person with none signs in with no permissions.
+- **The provider stamps the trstctl workspace ID into the token**:
+  `TRSTCTL_AUTH_OIDC_TENANT_CLAIM=<claim name>` and
+  `TRSTCTL_AUTH_OIDC_CLAIM_IS_TENANT=true`. The claimed workspace must exist.
+  Without `CLAIM_IS_TENANT`, the claim value is only matched against `claim`
+  rows in the mapping table below.
+- **Per subject or group** (the usual production shape): the
+  `auth.oidc.tenant_mappings` table in the configuration file
+  (`TRSTCTL_CONFIG_FILE`); it has no environment form.
+
+```yaml
+auth:
+  oidc:
+    groups_claim: groups
+    tenant_mappings:
+      - group: trstctl-platform-admins
+        tenant_id: 11111111-1111-1111-1111-111111111111
+        roles: [admin]
+      - group: trstctl-auditors
+        tenant_id: 11111111-1111-1111-1111-111111111111
+        roles: [auditor]
+      - subject: 00u1abcd2EFGH3ijk4l5   # the provider's exact `sub`
+        tenant_id: 11111111-1111-1111-1111-111111111111
+        roles: [operator]
+```
+
+A subject row wins over a claim row, which wins over group rows. Find a user's
+exact subject in the refusal log line, or after sign-in in **People and roles**.
+
+**The client secret.** The provider pages read a confidential client's secret
+from the encrypted credential store (`TRSTCTL_AUTH_OIDC_CLIENT_SECRET_TENANT`
+and `..._CLIENT_SECRET_REF`). This release has no operator command that writes
+that entry yet; until it ships, give the secret to the server through
+`TRSTCTL_AUTH_OIDC_CLIENT_SECRET`, injected from your secret manager rather than
+written into a shell profile, and leave the tenant and ref settings unset. A
+public PKCE client needs no secret.

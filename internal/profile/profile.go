@@ -281,6 +281,13 @@ func (p CertificateProfile) ValidateDefinition() error {
 	for _, label := range p.AllowedKeyAlgorithms {
 		classification, err := crypto.ClassifyAlgorithmLabel(label)
 		if err != nil {
+			// Blind trial 7: CA specs accept lowercase labels and profiles do not;
+			// say the spelling profiles use rather than only "unknown".
+			if canonical := strings.ToUpper(strings.TrimSpace(label)); canonical != label {
+				if _, upperErr := crypto.ClassifyAlgorithmLabel(canonical); upperErr == nil {
+					return fmt.Errorf("%s allowed_key_algorithms: %q is spelled %q in certificate profiles", id, label, canonical)
+				}
+			}
 			return fmt.Errorf("%s allowed_key_algorithms: %w", id, err)
 		}
 		if classification.Kind != "signature" {

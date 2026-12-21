@@ -9,6 +9,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net"
 	"slices"
@@ -91,8 +92,8 @@ func SignIntermediateHierarchyCA(parentCertDER []byte, parentSigner DigestSigner
 		return IssuedHierarchyCA{}, fmt.Errorf("crypto: parse parent CA: %w", err)
 	}
 	parentHasPathLen := parent.MaxPathLen > 0 || parent.MaxPathLenZero
-	if parentHasPathLen && parent.MaxPathLen == 0 {
-		return IssuedHierarchyCA{}, fmt.Errorf("crypto: parent CA path-length constraint is exhausted")
+	if parentPathLengthExhausted(parent) {
+		return IssuedHierarchyCA{}, ErrParentPathLengthExhausted
 	}
 	if len(profile.PermittedDNSDomains) == 0 {
 		profile.PermittedDNSDomains = append([]string(nil), parent.PermittedDNSDomains...)
@@ -1114,4 +1115,26 @@ func CertificateKeyAlgorithmLabel(der []byte) string {
 		return ""
 	}
 	return publicKeyAlgorithmLabel(cert)
+}
+
+// ErrParentPathLengthExhausted marks a CA whose path-length constraint lets it
+// sign no further CA certificate (max_path_len 0).
+var ErrParentPathLengthExhausted = errors.New("crypto: parent CA path-length constraint is exhausted")
+
+func parentPathLengthExhausted(parent *x509.Certificate) bool {
+	return (parent.MaxPathLen > 0 || parent.MaxPathLenZero) && parent.MaxPathLen == 0
+}
+
+// ParentCanSignIntermediate reports, before any key is generated or any
+// approval consumed, whether the CA certificate parentCertDER may sign an
+// intermediate CA under its path-length constraint.
+func ParentCanSignIntermediate(parentCertDER []byte) error {
+	parent, err := x509.ParseCertificate(parentCertDER)
+	if err != nil {
+		return fmt.Errorf("crypto: parse parent CA: %w", err)
+	}
+	if parentPathLengthExhausted(parent) {
+		return ErrParentPathLengthExhausted
+	}
+	return nil
 }

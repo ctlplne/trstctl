@@ -54,6 +54,10 @@ export TRSTCTL_AUTH_OIDC_TENANT_CLAIM=tenant
 export TRSTCTL_AUTH_OIDC_GROUPS_CLAIM=https://trstctl.example.com/auth/groups
 ```
 
+Every user must map to a workspace, or sign-in ends at
+`/login?error=tenant_access_not_configured` (the server log names the subject).
+See [Map users to a workspace](index.md#map-users-to-a-workspace).
+
 The namespaced group claim is configured through
 `TRSTCTL_AUTH_OIDC_GROUPS_CLAIM`. Leave `TRSTCTL_AUTH_OIDC_TENANT_CLAIM` unset unless
 you also emit a real tenant claim from an Action.

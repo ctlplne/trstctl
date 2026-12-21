@@ -141,6 +141,12 @@ the inventory record and downloaded certificate.
 
 ## After your first certificate
 
+**Certificates on your own web servers, renewed by the host agent.** To have
+trstctl generate the key on the server, install and renew the certificate there
+and roll it back on failure, follow
+[Start here: web servers](start-here/web-servers.md). It names the console pages
+in the order you use them and links each step's full journey.
+
 To have trstctl renew the certificate, install it on the service where its key
 lives, then [hand it to managed renewal](features/deployment-connectors.md#hand-an-installed-certificate-to-managed-renewal).
 Until an installation check passes, the inventory shows the certificate as

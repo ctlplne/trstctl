@@ -151,6 +151,9 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	if err != nil {
 		return fmt.Errorf("configuration: %w", err)
 	}
+	// TRSTCTL_FIPS asserts the same requirement as --fips, for --check-config
+	// as for serving.
+	flags.fipsRequired = flags.fipsRequired || isTruthy(getenv("TRSTCTL_FIPS"))
 	if handled, err := runOneShotCommand(ctx, cfg, flags, stdout); handled || err != nil {
 		return err
 	}
@@ -296,6 +299,11 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 		cfg.Backup.AllowUnencrypted = true
 	}
 	if flags.checkConfig {
+		// Blind trial 7: --check-config passed a FIPS requirement the start then
+		// refused. It checks the module the same way the start does.
+		if (flags.fipsRequired || (cfg.CA.GovernanceModeValue() == config.GovernanceRegulated && cfg.CA.RequireFIPS)) && !crypto.FIPSEnabled() {
+			return true, fmt.Errorf("check-config: %w", crypto.ErrFIPSRequiredButInactive)
+		}
 		if err := checkExternalCASetup(cfg.ExternalCAs, flags.expectExternalCA); err != nil {
 			return true, err
 		}

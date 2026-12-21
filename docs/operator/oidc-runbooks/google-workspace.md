@@ -49,6 +49,10 @@ export TRSTCTL_AUTH_OIDC_TENANT_CLAIM=tenant
 export TRSTCTL_AUTH_OIDC_GROUPS_CLAIM=groups
 ```
 
+Every user must map to a workspace, or sign-in ends at
+`/login?error=tenant_access_not_configured` (the server log names the subject).
+See [Map users to a workspace](index.md#map-users-to-a-workspace).
+
 This keeps trstctl's OIDC implementation simple and fail-closed: it sees a normal
 confidential client, PKCE S256, a broker issuer, a broker JWKS, and a groups claim
 from the broker. It never needs a privileged Google Directory API call during login.

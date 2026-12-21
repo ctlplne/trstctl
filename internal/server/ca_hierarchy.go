@@ -772,6 +772,9 @@ func (h *caHierarchyService) CreateIntermediate(ctx context.Context, tenantID st
 	if err != nil {
 		return api.CAAuthority{}, err
 	}
+	if err := validateIntermediateIssuerPathLength(parent); err != nil {
+		return api.CAAuthority{}, err
+	}
 	parentSigner, err := h.signerForAuthority(ctx, parent)
 	if err != nil {
 		return api.CAAuthority{}, err
@@ -1821,11 +1824,15 @@ func validateCASpec(spec api.CASpec) error {
 // validateSignerBackedCASpec binds a CA the served signer mints to the key
 // algorithm that path produces. Imported (offline-held) CAs are not bound by it.
 func validateSignerBackedCASpec(spec api.CASpec) error {
+	// A CA trstctl creates is minted by the signer, which makes fewer key
+	// types than an import accepts; say that before the import list
+	// (blind trial 7).
+	if _, err := crypto.SignerBackedCAKeyAlgorithm(spec.SignatureAlgorithm); err != nil {
+		return fmt.Errorf("%w: signature_algorithm %q cannot be created here: a CA trstctl creates uses ecdsa-p256 (the default) or ML-DSA (ml-dsa-44, ml-dsa-65, ml-dsa-87); the other algorithms (%s) are accepted only when importing an existing CA",
+			api.ErrCAHierarchyInvalid, spec.SignatureAlgorithm, strings.Join(crypto.ImportedCASignatureAlgorithms, ", "))
+	}
 	if err := validateCASpec(spec); err != nil {
 		return err
-	}
-	if _, err := crypto.SignerBackedCAKeyAlgorithm(spec.SignatureAlgorithm); err != nil {
-		return fmt.Errorf("%w: only ecdsa-p256 or an ML-DSA parameter set (ml-dsa-44, ml-dsa-65, ml-dsa-87) CA keys are minted by the served signer path", api.ErrCAHierarchyInvalid)
 	}
 	if err := crypto.RefuseUnvalidatedSignerCAKey(spec.SignatureAlgorithm); err != nil {
 		return fmt.Errorf("%w: %w", api.ErrCAHierarchyInvalid, err)

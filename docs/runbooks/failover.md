@@ -20,9 +20,11 @@ minute with no deliveries, then a backlog drain. Confirm:
 2. `/readyz` answers `200` on the remaining replicas.
 3. `trstctl_projection_lag_events` returns toward zero, and the oldest pending
    outbox command on **Deployment health** stops aging.
-4. A delivery the old leader had sent without a recorded outcome is held as an
-   *uncertain delivery*: it is never retried by itself, because the receiver may
-   have acted on it. `GET /api/v1/uncertain-deliveries` (or
+4. A delivery the old leader had sent without a recorded outcome becomes an
+   *uncertain delivery*: the receiver may have acted on it. It keeps its normal
+   retries with the same idempotency key (an idempotent receiver ignores the
+   repeat; a notification channel may show it twice), and its uncertainty
+   marker stays even after a later success. `GET /api/v1/uncertain-deliveries` (or
    `trstctl-cli uncertain-deliveries list`) lists them. Check each receiver (for
    a `ca.issue`, whether the identity is `issued`), then release it with
    `POST /api/v1/uncertain-deliveries/{ref}/release`; the release follows the

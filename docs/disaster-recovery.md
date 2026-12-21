@@ -510,9 +510,12 @@ A backup taken while a delivery's outcome was unknown (a crash or failover in
 progress) refuses to finish restoring, because those deliveries need a person's
 review. For a disaster-recovery restore to a new deployment, add
 `--full-restore-carry-uncertain` (or `TRSTCTL_BACKUP_RESTORE_CARRY_UNCERTAIN=true`):
-the restore finishes and they stay held, exactly as after a crash, never retried
-by themselves, listed under `GET /api/v1/uncertain-deliveries` for a tenant
-administrator to check and release. A license file may stay configured during a
+the restore finishes and they behave exactly as after a crash. Each delivery
+keeps its normal retries with the same idempotency key, so a receiver that
+already acted can recognize the repeat (a notification channel without such a
+check may show it twice); its uncertainty marker stays after a later success and
+is listed under `GET /api/v1/uncertain-deliveries` for a tenant administrator to
+check and release. A license file may stay configured during a
 restore; the restore uses the installation ID the backup carries. Restoring event
 history publishes to NATS one event at a time, so give the target NATS the same
 resources as production: a starved NATS (half a CPU) restored about five events a

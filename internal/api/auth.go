@@ -513,22 +513,13 @@ func (a *API) authCallback(w http.ResponseWriter, r *http.Request) {
 	// (AN-1).
 	tenantID, roles, err := a.resolveLoginTenant(claims)
 	if err != nil {
-		if prefersLoginRecoveryPage(r) {
-			for _, name := range []string{preLoginCookieName, stateCookieName, nonceCookieName, pkceCookieName} {
-				a.clearCookie(w, name)
-			}
-			// Keep the authorization code, state and account details out of the
-			// recovery URL and referrers.
-			w.Header().Set("Cache-Control", "no-store")
-			w.Header().Set("Referrer-Policy", "no-referrer")
-			recovery := "/login?error=tenant_access_not_configured"
-			if preLogin.ReturnTo != "" {
-				recovery += "&return_to=" + url.QueryEscape(preLogin.ReturnTo)
-			}
-			http.Redirect(w, r, recovery, http.StatusSeeOther)
-			return
-		}
-		a.writeProblem(w, problem.New(http.StatusForbidden, "no tenant for this user"))
+		// Blind trial 7: this refusal left nothing in the server log. The log
+		// names the subject and issuer to map; the browser and the response
+		// keep them out of the URL and the body.
+		a.refuseBrowserSignIn(w, r, "oidc", http.StatusForbidden, "no tenant for this user",
+			fmt.Errorf("%w (subject %s, issuer %s)", err, logSafeName(claims.Subject), logSafeName(claims.Issuer)),
+			"tenant_access_not_configured", preLogin.ReturnTo,
+			preLoginCookieName, stateCookieName, nonceCookieName, pkceCookieName)
 		return
 	}
 	a.issueLoginSessionWithReturn(w, r, claims, tenantID, roles, preLogin.ReturnTo,
@@ -1649,6 +1640,10 @@ func (a *API) refuseBrowserSignIn(w http.ResponseWriter, r *http.Request, method
 	attrs := []any{slog.String("method", method), slog.String("refusal", detail)}
 	if cause != nil {
 		attrs = append(attrs, slog.String("reason", cause.Error()))
+	}
+	if code == "tenant_access_not_configured" {
+		attrs = append(attrs, slog.String("fix", "map this user to a tenant in auth."+method+
+			".tenant_mappings (by subject, group or claim) in the configuration file; see the identity provider guide"))
 	}
 	slog.Warn("browser sign-in refused", attrs...)
 	if prefersLoginRecoveryPage(r) {

@@ -3352,9 +3352,13 @@ func (s *Server) readinessChecks(ctx context.Context, d Deps) []observ.Check {
 		return checks
 	}
 	checks = append(checks, observ.Check{Name: "signer", Probe: func(ctx context.Context) error {
+		// Blind trial 6: a hung signer held /readyz for the 10-second RPC
+		// limit. Readiness answers within its own bound.
+		hctx, cancel := context.WithTimeout(ctx, signerReadinessTimeout)
+		defer cancel()
 		c := d.Signer.Client()
-		if c == nil || !c.Healthy(ctx) {
-			return errors.New("signer unreachable")
+		if c == nil || !c.Healthy(hctx) {
+			return errors.New("signer unreachable or not answering")
 		}
 		return nil
 	}}, managedKeyProvidersCheck(d.Signer))
@@ -5762,3 +5766,7 @@ func (s *Server) tenantKeyDomainPolicy(d Deps) api.TenantKeyDomainPolicy {
 	}
 	return policy
 }
+
+// signerReadinessTimeout bounds the signer's readiness probe, so /readyz
+// reports a hung signer promptly instead of after the signer RPC limit.
+const signerReadinessTimeout = 2 * time.Second

@@ -97,6 +97,9 @@ func (h *caHierarchyService) ceremonyPurposeAndSpec(ctx context.Context, tenantI
 			if err := validateOnlineCeremonyIssuer(issuer); err != nil {
 				return "", api.CASpec{}, err
 			}
+			if err := validateIntermediateIssuerPathLength(issuer); err != nil {
+				return "", api.CASpec{}, err
+			}
 		case "cross_sign_ca":
 			issuer, err := h.store.GetCAAuthority(ctx, tenantID, strings.TrimSpace(req.AuthorityID))
 			if err != nil {
@@ -181,4 +184,23 @@ func rekeyCAPurpose(authorityID string, spec api.CASpec, reason string) (string,
 		return "", err
 	}
 	return "ca-rekey-v2:" + crypto.SHA256Hex(payload), nil
+}
+
+// validateIntermediateIssuerPathLength refuses, before custodians approve and
+// before the ceremony's key is made, an intermediate under a CA whose
+// path-length constraint is exhausted. Found only at execution, the failure
+// used to destroy the approved ceremony (blind trial 7).
+func validateIntermediateIssuerPathLength(issuer store.CAAuthority) error {
+	der, err := firstCertDER(issuer.CertificatePEM)
+	if err != nil {
+		return err
+	}
+	if err := crypto.ParentCanSignIntermediate(der); err != nil {
+		if errors.Is(err, crypto.ErrParentPathLengthExhausted) {
+			return fmt.Errorf("%w: CA %q has max_path_len 0, so it cannot sign an intermediate CA; create the root with max_path_len of at least 1 to build a hierarchy under it",
+				api.ErrCAHierarchyInvalid, issuer.CommonName)
+		}
+		return err
+	}
+	return nil
 }

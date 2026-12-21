@@ -32,7 +32,7 @@ const (
 	RenewalCauseHostWriteRefused = "The new certificate was issued, but the host refused to write it to the destination's paths. Check the directories the host profile allows, then retry the renewal."
 	RenewalCauseHostSlotBusy     = "The host still holds the key of an earlier renewal for this destination, so this renewal stopped before creating its own key. Retry the renewal: trstctl ends the stuck job and tells the host which earlier keys it may release."
 	RenewalCauseHostKeyLost      = "The host no longer holds the key this renewal job started with, and it will not create a second key for the same job. Retry the renewal to start a new job."
-	RenewalCauseNotSigned        = "The host's request for the new certificate was not signed."
+	RenewalCauseNotSigned        = "The host's request for the new certificate was not signed. Check that the signer is running and ready (/readyz names it); the renewal retries on its own once it answers."
 )
 
 // renewalCauseForCAClass maps a certificate authority request's closed
