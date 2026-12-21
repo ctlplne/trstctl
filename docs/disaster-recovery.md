@@ -506,6 +506,18 @@ trstctl \
 # -> "restored full backup from ... (<N> independent PostgreSQL rows)"
 ```
 
+A backup taken while a delivery's outcome was unknown (a crash or failover in
+progress) refuses to finish restoring, because those deliveries need a person's
+review. For a disaster-recovery restore to a new deployment, add
+`--full-restore-carry-uncertain` (or `TRSTCTL_BACKUP_RESTORE_CARRY_UNCERTAIN=true`):
+the restore finishes and they stay held, exactly as after a crash, never retried
+by themselves, listed under `GET /api/v1/uncertain-deliveries` for a tenant
+administrator to check and release. A license file may stay configured during a
+restore; the restore uses the installation ID the backup carries. Restoring event
+history publishes to NATS one event at a time, so give the target NATS the same
+resources as production: a starved NATS (half a CPU) restored about five events a
+second.
+
 `--full-restore-dir` requires the original deployment KEK. It checks the HMAC on
 the manifest and verifies every captured artifact through the bounded,
 root-confined reader before recording a restore marker or changing signer files.

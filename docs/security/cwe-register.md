@@ -279,9 +279,9 @@ not this file.
 | `internal/config/audit_test.go:108` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/config/aws_honey_trail_queue_test.go:14` | test-only file reference paths, no credential values (CWE-798) |
 | `internal/config/aws_honey_trail_queue_test.go:21` | test-only file reference path (CWE-798) |
-| `internal/config/config.go:4205` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
-| `internal/config/config.go:4472` | names a file path, not a credential value (CWE-798) |
-| `internal/config/config.go:5154` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
+| `internal/config/config.go:4212` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
+| `internal/config/config.go:4479` | names a file path, not a credential value (CWE-798) |
+| `internal/config/config.go:5162` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/config/config_awskms_test.go:25` | credential file paths only, no credential value (CWE-798) |
 | `internal/config/config_gcpkms_azurekv_test.go:25` | credential file paths only, no credential value (CWE-798) |
 | `internal/config/config_gcpkms_azurekv_test.go:28` | credential file paths only, no credential value (CWE-798) |
@@ -2690,7 +2690,7 @@ not this file.
 | `internal/protocols/spiffe/private_socket_test.go:46` | deliberately unsafe directory is the rejected test input |
 | `internal/protocols/spiffe/private_socket_test.go:49` | restore owner-only test directory for cleanup |
 | `internal/protocols/spiffe/private_socket_test.go:65` | deliberately unsafe ancestor is the rejected test input |
-| `internal/server/backup.go:1946` | a directory needs the owner execute bit; group and world bits are removed (CWE-276) |
+| `internal/server/backup.go:1952` | a directory needs the owner execute bit; group and world bits are removed (CWE-276) |
 | `internal/server/bundled_pg_start_test.go:99` | adversarial test anchor must be writable to prove the verifier rejects it (CWE-732) |
 | `internal/server/bundled_pg_start_test.go:102` | restore the private directory's required execute bit (CWE-732) |
 | `internal/server/bundled_pg_start_test.go:188` | the source is read-only, as a mount another user owns would be (CWE-732) |
@@ -2847,7 +2847,7 @@ not this file.
 | `cmd/trstctl/ee_attach.go:459` | operator-supplied path to their own IdP's JWKS (CWE-22) |
 | `cmd/trstctl/ee_attach.go:469` | operator-configured client secret file (CWE-22) |
 | `cmd/trstctl/ee_attach.go:535` | operator-pinned local IdP metadata, validated as configuration. |
-| `cmd/trstctl/main.go:676` | the configured public certificate of this process's own listener (CWE-22) |
+| `cmd/trstctl/main.go:681` | the configured public certificate of this process's own listener (CWE-22) |
 | `cmd/trstctl/main_test.go:43` | the path is constructed from this test's private temporary directory |
 | `cmd/trstctl/main_test.go:56` | read back the same test-owned key path to prove no overwrite occurred |
 | `cmd/trstctl/nats_key_test.go:33` | read the test-owned secret path to prove restart stability (CWE-22) |
@@ -3191,9 +3191,9 @@ not this file.
 | `internal/cloudauth/cloudauth.go:402` | operator-configured projected token path (CWE-22) |
 | `internal/cloudauth/gcp_token_source.go:115` | operator-configured projected token path (CWE-22) |
 | `internal/cloudhttp/adoption_guard_test.go:127` | test reads its own fixture/tempdir path (CWE-22) |
-| `internal/config/config.go:4312` | the config loader reading the operator's own config file (CWE-22) |
-| `internal/config/config.go:5893` | operator-configured local file path from deployment config (CWE-22) |
-| `internal/config/config.go:5912` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/config/config.go:4319` | the config loader reading the operator's own config file (CWE-22) |
+| `internal/config/config.go:5901` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/config/config.go:5920` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/config/object_store.go:165` | the operator's own config file (CWE-22) |
 | `internal/connector/device_proof_census_test.go:47` | fixed in-tree path derived from the census (CWE-22) |
 | `internal/connector/localops_sync_other.go:10` | path is the parent of an operator-approved local connector target (CWE-22) |
@@ -3376,9 +3376,9 @@ not this file.
 | `internal/server/backup.go:571` | operator-invoked backup/restore over its own configured directory (CWE-22) |
 | `internal/server/backup.go:687` | operator-invoked backup/restore over its own configured directory (CWE-22) |
 | `internal/server/backup.go:1105` | verified private restore stage (CWE-22) |
-| `internal/server/backup.go:1247` | operator-invoked backup/restore over its own configured directory (CWE-22) |
-| `internal/server/backup.go:1251` | operator-invoked backup/restore over its own configured directory (CWE-22) |
-| `internal/server/backup.go:1953` | operator-invoked backup/restore over its own configured directory (CWE-22) |
+| `internal/server/backup.go:1253` | operator-invoked backup/restore over its own configured directory (CWE-22) |
+| `internal/server/backup.go:1257` | operator-invoked backup/restore over its own configured directory (CWE-22) |
+| `internal/server/backup.go:1959` | operator-invoked backup/restore over its own configured directory (CWE-22) |
 | `internal/server/backup_reports.go:165` | the restore's own staging tree (CWE-22) |
 | `internal/server/backup_reports.go:181` | the restore's own staging tree; names validated above (CWE-22) |
 | `internal/server/backup_reports_test.go:144` | test file is enumerated from its owned backup directory |
@@ -4135,8 +4135,8 @@ not this file.
 | `internal/cli/certificate_key_attestation_test.go:90` | test writes under t.TempDir (CWE-22) |
 | `internal/cli/pcas_succession_approval_test.go:59` | test writes under t.TempDir |
 | `internal/cli/pcas_succession_approval_test.go:130` | test writes under t.TempDir |
-| `internal/config/config.go:5893` | operator-configured local file path from deployment config (CWE-22) |
-| `internal/config/config.go:5912` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/config/config.go:5901` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/config/config.go:5920` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/connector/wasm/host/gen/main.go:37` | a developer tool reading the module the make target just built (CWE-22). |
 | `internal/connector/wasm/host/gen/main.go:53` | a public build artifact at a fixed repository path (CWE-276, CWE-22). |
 | `internal/connector/wasm/host/gen/main.go:57` | a public digest at a fixed repository path (CWE-276, CWE-22). |

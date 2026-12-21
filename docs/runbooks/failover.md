@@ -11,13 +11,24 @@ continuous workers (projection tailer, outbox dispatcher, GC sweeps, CRL
 scheduler, audit retention, snapshots) while it holds a PostgreSQL
 session-scoped advisory lock. When the leader's process or connection dies,
 PostgreSQL releases the lock and a follower takes it within
-`TRSTCTL_HA_LEADER_CAMPAIGN_INTERVAL` (3 s by default). Nothing to do but confirm:
+`TRSTCTL_HA_LEADER_CAMPAIGN_INTERVAL` (3 s by default). Work the old leader had
+in flight resumes when its outbox lease runs out (30 s), so expect up to about a
+minute with no deliveries, then a backlog drain. Confirm:
 
 1. One replica logs `leader election: this replica is now the leader (running
    continuous background workers)`.
 2. `/readyz` answers `200` on the remaining replicas.
 3. `trstctl_projection_lag_events` returns toward zero, and the oldest pending
    outbox command on **Deployment health** stops aging.
+4. A delivery the old leader had sent without a recorded outcome is held as an
+   *uncertain delivery*: it is never retried by itself, because the receiver may
+   have acted on it. `GET /api/v1/uncertain-deliveries` (or
+   `trstctl-cli uncertain-deliveries list`) lists them. Check each receiver (for
+   a `ca.issue`, whether the identity is `issued`), then release it with
+   `POST /api/v1/uncertain-deliveries/{ref}/release`; the release follows the
+   tenant's approval rule (one approver besides the requester by default, or the
+   only operator alone in single-operator mode). Until released they block
+   offboarding, suspension, erasure and an in-place restore.
 
 If no replica logs leadership: check that `TRSTCTL_HA_LEADER_ELECTION` is not
 `false` (with more than one replica that reintroduces double projection), and that
@@ -33,10 +44,14 @@ same `Idempotency-Key`.
 A NATS node loss is absorbed by JetStream replication (`TRSTCTL_NATS_REPLICAS`,
 3 by default).
 
-1. `/readyz` returns to `200`; while NATS durability is degraded it says so, and
-   `trstctl_event_log_replicas_actual` is below the desired count.
-2. A leader is logged again, as above.
-3. If the datastore was lost rather than failed over, this is a restore:
+1. `/readyz` returns to `200`. With one NATS node of three down, `/readyz` stays
+   ready (a quorum still serves the streams); `trstctl_event_log_replicas_actual`
+   below the desired count shows the lost replica.
+2. During a PostgreSQL restart, requests answer `503` with
+   `"code": "datastore_unavailable"` and `Retry-After`; retry them. They are never
+   a `401`: credentials stay valid.
+3. A leader is logged again, as above.
+4. If the datastore was lost rather than failed over, this is a restore:
    [Disaster recovery drill](disaster-recovery-drill.md) and
    [Restoring](../disaster-recovery.md#restoring).
 

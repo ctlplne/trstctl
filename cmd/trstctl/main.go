@@ -210,6 +210,7 @@ type rootFlags struct {
 	restorePath          string
 	fullBackupDir        string
 	fullRestoreDir       string
+	fullRestoreCarry     bool
 	fullBackupUpload     string
 	fullBackupDownload   string
 	fullBackupFetchDir   string
@@ -248,6 +249,7 @@ func parseRootFlags(args []string, stderr io.Writer) (rootFlags, bool, error) {
 	fs.StringVar(&flags.backupPath, "backup", "", "back up the event log using external NATS + PostgreSQL history coordination to FILE, then exit")
 	fs.StringVar(&flags.restorePath, "restore", "", "event-only restore is refused because independent PostgreSQL records are required. Use --full-restore-dir with a complete backup")
 	fs.StringVar(&flags.fullBackupDir, "full-backup-dir", "", "write a full DR artifact directory from external PostgreSQL and external NATS (event log, independent PostgreSQL state, key/cert manifest), then exit")
+	fs.BoolVar(&flags.fullRestoreCarry, "full-restore-carry-uncertain", false, "with --full-restore-dir: finish a disaster-recovery restore whose backup holds deliveries with unknown outcomes; they stay held for a tenant administrator to release")
 	fs.StringVar(&flags.fullRestoreDir, "full-restore-dir", "", "restore a full DR artifact directory to external PostgreSQL and external NATS, rebuild projections, import independent PostgreSQL state, then exit")
 	fs.StringVar(&flags.fullBackupUpload, "full-backup-upload", "", "upload the finished full backup set in DIR to the configured object store as backups/<directory name>/ (manifest last; an interrupted upload resumes), then exit")
 	fs.StringVar(&flags.fullBackupDownload, "full-backup-download", "", "download the full backup set NAME from the configured object store into --full-backup-download-dir and re-hash every artifact against its manifest, then exit")
@@ -364,6 +366,9 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 	if flags.fullRestoreDir != "" {
 		if err := checkMaintenanceMode(cfg, "--full-restore-dir"); err != nil {
 			return true, err
+		}
+		if flags.fullRestoreCarry {
+			cfg.Backup.RestoreCarryUncertain = true
 		}
 		summary, err := server.RunFullRestoreWithMigrations(ctx, cfg, flags.fullRestoreDir, extraMigrationSources(), attachEEProjectionOptions)
 		if err != nil {

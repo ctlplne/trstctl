@@ -1182,7 +1182,13 @@ func runFullRestore(
 	if err := admissionStore.AdvanceFullRestore(ctx, marker, "final_rebuild"); err != nil {
 		return result, fmt.Errorf("record final full-restore rebuild: %w", err)
 	}
-	if err := admissionStore.FinishFullRestore(ctx, marker); err != nil {
+	if err := admissionStore.FinishFullRestoreCarrying(ctx, marker, cfg.Backup.RestoreCarryUncertain); err != nil {
+		if errors.Is(err, store.ErrRestoreActivityUnresolved) && !cfg.Backup.RestoreCarryUncertain {
+			return result, fmt.Errorf("clear verified full-restore marker: %w. The backup holds deliveries whose outcome was "+
+				"unknown when it was taken. For a disaster-recovery restore, run it again with --full-restore-carry-uncertain "+
+				"(TRSTCTL_BACKUP_RESTORE_CARRY_UNCERTAIN=true): the restore finishes and they stay held, never retried by "+
+				"themselves, for a tenant administrator to review under /api/v1/uncertain-deliveries", err)
+		}
 		return result, fmt.Errorf("clear verified full-restore marker: %w", err)
 	}
 	if err := st.AuthorizeSecretSyncReceiverRecovery(ctx); err != nil {

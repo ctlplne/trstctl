@@ -1,5 +1,11 @@
 ## [Unreleased]
 
+- A disaster-recovery full restore can carry deliveries whose outcome was
+  unknown when the backup was taken (`--full-restore-carry-uncertain` or
+  `TRSTCTL_BACKUP_RESTORE_CARRY_UNCERTAIN=true`). Before, such a restore
+  refused to finish, and the restored control plane could not start to release
+  them. They stay held after the restore for a tenant administrator, as after a
+  crash; without the option the refusal now says how to proceed.
 - An agent that asks for the same work outside its role on every poll is
   audited once an hour (per role set and refused set) instead of once a
   minute; a stand-in relay wrote 86 identical `agent.jobs.role_refused` events

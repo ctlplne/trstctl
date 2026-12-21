@@ -3046,6 +3046,13 @@ func (r PrivacyRetention) IntervalDuration() (time.Duration, error) {
 // used.
 type Backup struct {
 	EncryptionKeyFile string `json:"encryption_key_file,omitempty"`
+	// RestoreCarryUncertain lets a disaster-recovery full restore finish when
+	// the backup holds deliveries whose outcome was unknown when it was taken
+	// (a crash or failover in progress). They stay held after the restore, as
+	// after a crash: never retried by themselves, listed under
+	// /api/v1/uncertain-deliveries for a tenant administrator to release. Off,
+	// such a restore refuses to finish.
+	RestoreCarryUncertain bool `json:"restore_carry_uncertain,omitempty"`
 	// ManifestSigningKeyFile is the deployment key that signs each artifact's
 	// manifest. It is deliberately NOT derived from the KEK: the whole point is
 	// that a restorer sharing no secret with this deployment can still establish
@@ -4981,6 +4988,7 @@ func applyBackupEnv(getenv func(string) string, b *Backup) {
 	setString(getenv, "TRSTCTL_BACKUP_MANIFEST_SIGNING_KEY_FILE", &b.ManifestSigningKeyFile)
 	setCSV(getenv, "TRSTCTL_BACKUP_TRUSTED_MANIFEST_KEY_FILES", &b.TrustedManifestKeyFiles)
 	setBool(getenv, "TRSTCTL_BACKUP_ALLOW_UNENCRYPTED", &b.AllowUnencrypted)
+	setBool(getenv, "TRSTCTL_BACKUP_RESTORE_CARRY_UNCERTAIN", &b.RestoreCarryUncertain)
 	setString(getenv, "TRSTCTL_BACKUP_DIRECTORY", &b.Directory)
 	setString(getenv, "TRSTCTL_BACKUP_DRILL_INTERVAL", &b.DrillInterval)
 	setString(getenv, "TRSTCTL_BACKUP_DRILL_RPO", &b.DrillRPO)

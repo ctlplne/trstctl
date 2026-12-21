@@ -293,7 +293,7 @@ func (s *Store) RequireRestoreEffectStartTx(ctx context.Context, tx pgx.Tx, tena
 // an accepted remote attempt may finish after the worker session disappears.
 // A fresh target has no application schema yet; an existing one must have the
 // complete outbox/agent receipt schema or fail closed.
-func (s *Store) requireRestoreRemoteQuiescentTx(ctx context.Context, tx pgx.Tx) error {
+func (s *Store) requireRestoreRemoteQuiescentTx(ctx context.Context, tx pgx.Tx, carryUncertain bool) error {
 	var tenantsPresent, outboxPresent bool
 	if err := tx.QueryRow(ctx, `SELECT to_regclass('public.tenants') IS NOT NULL,
 		to_regclass('public.outbox') IS NOT NULL`).Scan(&tenantsPresent, &outboxPresent); err != nil {
@@ -328,7 +328,10 @@ func (s *Store) requireRestoreRemoteQuiescentTx(ctx context.Context, tx pgx.Tx) 
 		if err := s.SetTenantGUCTx(ctx, tx, tenantID); err != nil {
 			return err
 		}
-		if err := s.RequireTenantAgentWorkQuiescentTx(ctx, tx, tenantID); err != nil {
+		// A disaster-recovery restore may carry deliveries whose outcome was
+		// unknown at backup time: they stay held after the restore, as after a
+		// crash, for a tenant administrator to review and release.
+		if err := s.RequireTenantAgentWorkQuiescentTx(ctx, tx, tenantID); err != nil && !carryUncertain {
 			return fmt.Errorf("%w: tenant %s: %v", ErrRestoreActivityUnresolved, tenantID, err)
 		}
 		var effectPossible bool
@@ -1115,7 +1118,7 @@ func (s *Store) BeginFullRestore(ctx context.Context, marker RestoreMarker) erro
 		if err := s.requireNoArmedRewrapGatesTx(ctx, tx); err != nil {
 			return err
 		}
-		if err := s.requireRestoreRemoteQuiescentTx(ctx, tx); err != nil {
+		if err := s.requireRestoreRemoteQuiescentTx(ctx, tx, false); err != nil {
 			return err
 		}
 		if err := s.SetTenantGUCTx(ctx, tx, RestoreControlTenantID); err != nil {
@@ -1437,6 +1440,13 @@ func (s *Store) AdvanceFullRestore(ctx context.Context, marker RestoreMarker, ne
 // FinishFullRestore removes the target fence only after the final verified
 // phase and after all independent activity starts have terminal evidence.
 func (s *Store) FinishFullRestore(ctx context.Context, marker RestoreMarker) error {
+	return s.FinishFullRestoreCarrying(ctx, marker, false)
+}
+
+// FinishFullRestoreCarrying is FinishFullRestore that, with carryUncertain,
+// finishes even though restored deliveries have unknown outcomes; they stay
+// held (see config.Backup.RestoreCarryUncertain).
+func (s *Store) FinishFullRestoreCarrying(ctx context.Context, marker RestoreMarker, carryUncertain bool) error {
 	if err := validateRestoreMarker(marker); err != nil {
 		return err
 	}
@@ -1459,7 +1469,7 @@ func (s *Store) FinishFullRestore(ctx context.Context, marker RestoreMarker) err
 		if err := s.requireNoArmedRewrapGatesTx(ctx, tx); err != nil {
 			return err
 		}
-		if err := s.requireRestoreRemoteQuiescentTx(ctx, tx); err != nil {
+		if err := s.requireRestoreRemoteQuiescentTx(ctx, tx, carryUncertain); err != nil {
 			return err
 		}
 		phase, err := s.lockedRestoreMarkerTx(ctx, tx, marker)
