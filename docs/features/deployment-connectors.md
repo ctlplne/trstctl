@@ -427,7 +427,10 @@ does not replace `endpoint.renew`. Enable `connector.test` for target tests and
 stop of a compromised leaf on a host listener, and `endpoint.purge` to remove
 that leaf's certificate and key files and ledger snapshots from the host.
 Enabling `endpoint.contain` also enables `endpoint.recovery_check`, the
-read-only check a replacement reads after a containment. Start the agent with `--relay-claim`, and place
+read-only check a replacement reads after a containment. Enabling `endpoint.renew`
+also enables `endpoint.installation_check`, the read-only check of a certificate
+the requester installed by hand (see [Hand an installed certificate to managed
+renewal](#hand-an-installed-certificate-to-managed-renewal)). Start the agent with `--relay-claim`, and place
 the exact roots and executables in the file named by `--host-exec-profile`. The profile
 lives on the target host because an allowlist for `/usr/sbin/nginx` on the control
 plane says nothing about the binary the target host will actually run. Tenant target
@@ -1492,6 +1495,79 @@ in Secrets and retest. Automatic renewal covers access tokens only.
 Existing `bearer_token_ref` destinations still require an external process to
 update the token. Use exactly one credential reference. Automatic renewal
 does not use the host's cloud identity or accept a custom token endpoint.
+
+### Hand an installed certificate to managed renewal
+
+A certificate issued for your own certificate signing request (CSR), such as the
+first certificate from the setup wizard, is **issued**. That only means the CA
+signed it. trstctl does not know whether a service serves it, and it cannot
+renew it automatically because you hold the private key. An installation check
+closes that gap without moving or copying the key.
+
+The enrolled host agent on the server where you installed the certificate reads
+the installed certificate and key files, checks that the key matches the
+certificate and that the server name is one of its names, and then opens three
+fresh TLS connections to the verification address. Each connection must serve
+the same leaf and chain. The agent changes nothing on the host and reports only
+digests in a signed receipt. Paths never enter trstctl's history.
+
+**Before you start.** Install the certificate and its chain where your key lives
+and reload the service. Enroll a host agent on that server with **Deploy
+certificates on this host** (`--relay-claim --host-exec-profile`), and make sure
+the control plane allows `endpoint.renew`; that also allows the read-only
+`endpoint.installation_check`. Add a destination for the service (for example
+NGINX) assigned to that agent, with the installed certificate and key paths, a
+verification address such as `127.0.0.1:443` and the server name clients use.
+
+**In the console.** Open **Certificates**, choose **Review** on the certificate
+and find **Installed on the service?**
+
+1. Choose the destination. If the certificate is not bound to it yet, choose
+   **Bind to this destination**. Binding records where it is installed and
+   queues no work.
+2. Choose what happens to the private key at the next renewal:
+   - **Keep my key and renew manually.** trstctl records the verified
+     installation. Automatic renewal stays off and the key is never replaced.
+   - **Let the host agent create a new key at each renewal.** Once the check
+     passes, the certificate enters managed renewal. At each renewal the host
+     agent creates a new key in the destination's key path, the same issuer
+     signs it, the agent installs it, reloads the service and checks the
+     listener again. Your current certificate and key are kept as the rollback
+     copy until the new certificate is served. This choice needs `certs:issue`.
+3. Choose **Review installation check**. The review lists the exact fingerprint,
+   destination, listener and the consequence of your key choice.
+4. Choose **Run installation check** and wait for the result.
+
+A verified check shows **Verified on the listener** and the inventory reads
+**served**. With a host-generated key choice the lifecycle becomes **deployed**
+and **Renew now** and scheduled renewal are available. A failed check names the
+cause, such as unreadable files, a key that does not match, or a listener still
+serving another certificate, and leaves the certificate unchanged. Fix the cause
+and run the check again.
+
+The same steps are available through the API:
+
+```bash
+# Review: nothing changes. Note review_sha256 and the reasons, if any.
+curl -fsS --cacert ./trstctl-https-ca.pem -H "Authorization: Bearer $TOKEN" \
+  "https://localhost:8443/api/v1/identities/$IDENTITY/installation-check/preview?target_id=$TARGET&renewal_key=host_generated"
+
+# Ask the host. Reuse the same Idempotency-Key if the reply is lost.
+curl -fsS --cacert ./trstctl-https-ca.pem -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" -H "Idempotency-Key: $(uuidgen)" \
+  -d '{"target_id":"'"$TARGET"'","renewal_key":"host_generated","review_sha256":"'"$REVIEW"'"}' \
+  "https://localhost:8443/api/v1/identities/$IDENTITY/installation-check"
+
+# Read the host's answer.
+curl -fsS --cacert ./trstctl-https-ca.pem -H "Authorization: Bearer $TOKEN" \
+  "https://localhost:8443/api/v1/identities/$IDENTITY/installation-check"
+```
+
+If the certificate, the destination or your choice changes between the review and
+the request, the request is refused with `409` and nothing is queued. Review again.
+Renewal never replaces a requester's key without this recorded choice: a renewal
+of a requester-held certificate on a host destination without it reissues for the
+same key instead.
 
 ### Host-executed keys
 

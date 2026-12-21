@@ -136,6 +136,7 @@ func ClaimableKinds() []string {
 		KindEndpointContain,
 		KindEndpointPurge,
 		KindEndpointRecoveryCheck,
+		KindEndpointInstallationCheck,
 		KindConnectorTakedown,
 		KindPQCPosture, KindPQCPostureRollback,
 		// A64: an entitlement right-size whose binding names a network relay.
@@ -427,6 +428,9 @@ func runJob(ctx context.Context, ch Channel, client *http.Client, hostProfile co
 	}
 	if job.Kind == KindEndpointPurge {
 		return runPurge(ctx, ch, hostProfile, hostRollback, job)
+	}
+	if job.Kind == KindEndpointInstallationCheck {
+		return runInstallationCheck(ctx, ch, hostProfile, job)
 	}
 	if job.Kind == KindEndpointRecoveryCheck {
 		return runRecoveryCheck(ctx, ch, hostProfile, job)

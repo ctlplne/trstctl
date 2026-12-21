@@ -34516,6 +34516,267 @@
         ],
         "type": "object"
       },
+      "InstallationCheck": {
+        "properties": {
+          "agent_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "certificate_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "check_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "connector": {
+            "type": "string"
+          },
+          "evidence_digest": {
+            "type": "string"
+          },
+          "explanation": {
+            "type": "string"
+          },
+          "failure_code": {
+            "enum": [
+              "invalid_request",
+              "unreadable_files",
+              "material_mismatch",
+              "listener_mismatch",
+              "host_refused"
+            ],
+            "type": "string"
+          },
+          "fingerprint": {
+            "type": "string"
+          },
+          "identity_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "managed_renewal": {
+            "description": "true when the verified check started managed renewal of this certificate on the destination.",
+            "type": "boolean"
+          },
+          "next_step": {
+            "type": "string"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "renewal_key": {
+            "enum": [
+              "unchanged",
+              "host_generated"
+            ],
+            "type": "string"
+          },
+          "requested_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "requested_by": {
+            "type": "string"
+          },
+          "server_name": {
+            "type": "string"
+          },
+          "status": {
+            "description": "queued until the destination's host agent answers; verified once its signed answer shows the installed leaf, its matching key and the served chain on three fresh connections; failed when it could not.",
+            "enum": [
+              "queued",
+              "verified",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "target_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "target_revision": {
+            "type": "string"
+          },
+          "verify_address": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "check_id",
+          "identity_id",
+          "certificate_id",
+          "fingerprint",
+          "target_id",
+          "target_revision",
+          "agent_id",
+          "connector",
+          "verify_address",
+          "server_name",
+          "renewal_key",
+          "requested_by",
+          "requested_at",
+          "status",
+          "explanation",
+          "managed_renewal"
+        ],
+        "type": "object"
+      },
+      "InstallationCheckPreview": {
+        "properties": {
+          "agent_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "certificate_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "checks": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "connector": {
+            "type": "string"
+          },
+          "current": {
+            "$ref": "#/components/schemas/InstallationCheck"
+          },
+          "fingerprint": {
+            "type": "string"
+          },
+          "identity_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "identity_name": {
+            "type": "string"
+          },
+          "identity_status": {
+            "type": "string"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "key_origin": {
+            "description": "Who created the active leaf's private key: requester, host_agent, device, appliance, control_plane or signer.",
+            "type": "string"
+          },
+          "not_after": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "ready": {
+            "description": "true when the host can be asked now; reasons explain anything that blocks it.",
+            "type": "boolean"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "renewal_key": {
+            "enum": [
+              "unchanged",
+              "host_generated"
+            ],
+            "type": "string"
+          },
+          "renewal_key_options": {
+            "items": {
+              "$ref": "#/components/schemas/InstallationRenewalKeyOption"
+            },
+            "type": "array"
+          },
+          "review_sha256": {
+            "type": "string"
+          },
+          "serial": {
+            "type": "string"
+          },
+          "server_name": {
+            "type": "string"
+          },
+          "target_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "target_name": {
+            "type": "string"
+          },
+          "target_revision": {
+            "type": "string"
+          },
+          "verify_address": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ready",
+          "reasons",
+          "identity_id",
+          "target_id",
+          "renewal_key",
+          "renewal_key_options",
+          "checks"
+        ],
+        "type": "object"
+      },
+      "InstallationCheckRequest": {
+        "properties": {
+          "renewal_key": {
+            "description": "unchanged keeps the requester's key and leaves automatic renewal off; host_generated lets the destination's host agent create a new key at each renewal and starts managed renewal once verified.",
+            "enum": [
+              "unchanged",
+              "host_generated"
+            ],
+            "type": "string"
+          },
+          "review_sha256": {
+            "description": "The review_sha256 from the preview. A changed certificate, destination or choice refuses the request.",
+            "type": "string"
+          },
+          "target_id": {
+            "description": "The destination where the certificate is installed. The certificate must already be bound to it.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target_id",
+          "renewal_key",
+          "review_sha256"
+        ],
+        "type": "object"
+      },
+      "InstallationRenewalKeyOption": {
+        "properties": {
+          "consequence": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "value": {
+            "enum": [
+              "unchanged",
+              "host_generated"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "label",
+          "consequence"
+        ],
+        "type": "object"
+      },
       "IssuanceDecisionInput": {
         "properties": {
           "identity_id": {
@@ -98578,6 +98839,237 @@
         ],
         "summary": "Read the exact certificate and historical receipt of an identity's last completed deployment or rollback",
         "x-trstctl-permission": "certs:read"
+      }
+    },
+    "/api/v1/identities/{id}/installation-check": {
+      "get": {
+        "operationId": "getInstallationCheck",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstallationCheck"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Read the latest installation check of this certificate and the host's signed answer",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "identities:read",
+            "when": "always"
+          }
+        ],
+        "x-trstctl-permission": "connectors:read"
+      },
+      "post": {
+        "operationId": "requestInstallationCheck",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstallationCheckRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstallationCheck"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Ask the destination's enrolled host to verify the installed certificate, key and served chain; a host-generated renewal key choice starts managed renewal when verified",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "identities:write",
+            "when": "always"
+          },
+          {
+            "permission": "certs:issue",
+            "when": "renewal_key is host_generated; without it the request is refused with 403"
+          }
+        ],
+        "x-trstctl-permission": "connectors:write"
+      }
+    },
+    "/api/v1/identities/{id}/installation-check/preview": {
+      "get": {
+        "operationId": "previewInstallationCheck",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "the destination where the certificate is installed",
+            "in": "query",
+            "name": "target_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "unchanged (default) or host_generated",
+            "in": "query",
+            "name": "renewal_key",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstallationCheckPreview"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Review a read-only check that the destination's host serves this certificate with its own key, and the renewal key choice",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "identities:read",
+            "when": "always"
+          }
+        ],
+        "x-trstctl-permission": "connectors:read"
       }
     },
     "/api/v1/identities/{id}/issuance-result": {

@@ -445,8 +445,23 @@ func (a *API) identityApplicationCore(ctx context.Context, tenantID, id string) 
 	if err != nil {
 		return identityApplicationView{}, store.Identity{}, err
 	}
-	view.InventoryState = inventoryState(view.Identity.Status, e, found)
+	// A requester-installed certificate has no connector receipt. Its
+	// answered installation check is display evidence for the inventory
+	// state only; backend verification above keeps using receipts.
+	shown, shownFound := e, found
+	if !found {
+		installed, err := a.store.InstallationInventoryEvidence(ctx, tenantID, []string{id})
+		if err != nil {
+			return identityApplicationView{}, store.Identity{}, err
+		}
+		shown, shownFound = installed[id]
+	}
+	view.InventoryState = inventoryState(view.Identity.Status, shown, shownFound)
 	view.Identity.InventoryState = view.InventoryState
+	if !found && shownFound && !shown.VerificationFailed() && shown.ObservedVantage != "" {
+		current := view.Certificate != nil && strings.EqualFold(view.Certificate.Fingerprint, shown.Fingerprint)
+		view.Served = &applicationServed{Fingerprint: shown.Fingerprint, Vantage: shown.ObservedVantage, At: shown.ObservedAt, MatchesCurrent: current}
+	}
 	if found {
 		if view.Destination != nil {
 			at := e.DeliveredAt

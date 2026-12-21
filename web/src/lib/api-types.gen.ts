@@ -6514,6 +6514,67 @@ export interface IncidentExecutionRequest {
   target?: string;
 }
 
+export interface InstallationCheck {
+  agent_id: string;
+  certificate_id: string;
+  check_id: string;
+  connector: string;
+  evidence_digest?: string;
+  explanation: string;
+  failure_code?: "invalid_request" | "unreadable_files" | "material_mismatch" | "listener_mismatch" | "host_refused";
+  fingerprint: string;
+  identity_id: string;
+  managed_renewal: boolean;
+  next_step?: string;
+  observed_at?: string;
+  renewal_key: "unchanged" | "host_generated";
+  requested_at: string;
+  requested_by: string;
+  server_name: string;
+  status: "queued" | "verified" | "failed";
+  target_id: string;
+  target_revision: string;
+  verify_address: string;
+}
+
+export interface InstallationCheckPreview {
+  agent_id?: string;
+  certificate_id?: string;
+  checks: string[];
+  connector?: string;
+  current?: InstallationCheck;
+  fingerprint?: string;
+  identity_id: string;
+  identity_name?: string;
+  identity_status?: string;
+  issuer?: string;
+  key_origin?: string;
+  not_after?: string;
+  ready: boolean;
+  reasons: string[];
+  renewal_key: "unchanged" | "host_generated";
+  renewal_key_options: InstallationRenewalKeyOption[];
+  review_sha256?: string;
+  serial?: string;
+  server_name?: string;
+  target_id: string;
+  target_name?: string;
+  target_revision?: string;
+  verify_address?: string;
+}
+
+export interface InstallationCheckRequest {
+  renewal_key: "unchanged" | "host_generated";
+  review_sha256: string;
+  target_id: string;
+}
+
+export interface InstallationRenewalKeyOption {
+  consequence: string;
+  label: string;
+  value: "unchanged" | "host_generated";
+}
+
 export interface IssuanceDecisionInput {
   identity_id?: string;
   reason?: string;

@@ -85,6 +85,9 @@ var agentJobKindAllowlist = map[string]bool{
 	// A210: the read-only recovery check that follows a containment. It is
 	// enabled with endpoint.contain (see AgentClaimableJobKinds).
 	relay.KindEndpointRecoveryCheck: true,
+	// The read-only installation check of a requester-installed certificate.
+	// It is enabled with endpoint.renew (see AgentClaimableJobKinds).
+	relay.KindEndpointInstallationCheck: true,
 	// A64: the entitlement right-size for bindings that name a relay.
 	relay.KindConnectorRightSize: true,
 	// D5: the dry-run. It is a first-class job kind rather than a flag on
@@ -594,6 +597,12 @@ func AgentClaimableJobKinds(configured []string) map[string]bool {
 	if out[relay.KindEndpointContain] {
 		out[relay.KindEndpointRecoveryCheck] = true
 	}
+	// A host trusted to renew certificates may also confirm, read-only, that
+	// an operator-installed certificate is served before managed renewal
+	// begins. It changes nothing on the host and reports digests only.
+	if out[agentJobKindEndpointRenew] {
+		out[relay.KindEndpointInstallationCheck] = true
+	}
 	return out
 }
 
@@ -1077,6 +1086,8 @@ func (a *agentService) ingestExecutedReport(
 		return a.recordEndpointPurgeResult(ctx, info, claim, req, result)
 	case relay.KindEndpointRecoveryCheck:
 		return a.recordEndpointRecoveryCheckResult(ctx, info, claim, req)
+	case relay.KindEndpointInstallationCheck:
+		return a.recordInstallationCheckResult(ctx, info, claim, req)
 	case relay.KindConnectorRightSize:
 		return a.ingestRightSizeReport(ctx, info.TenantID, claim, req)
 	case relay.KindTrustDistribute:
@@ -1425,6 +1436,11 @@ func (a *agentService) recordFailedJobOutcome(ctx context.Context, info mtls.Pee
 			return false, "", status.Errorf(codes.Internal, "record failed recovery check: %v", err)
 		}
 	}
+	if claim.Destination == relay.KindEndpointInstallationCheck {
+		if err := a.recordInstallationCheckFailure(ctx, info, claim, req); err != nil {
+			return false, "", status.Errorf(codes.Internal, "record failed installation check: %v", err)
+		}
+	}
 	if err := a.recordDistrustRemovalFailure(ctx, info, claim, req); err != nil {
 		return false, "", status.Errorf(codes.Internal, "record failed distrusted root removal: %v", err)
 	}
@@ -1540,6 +1556,11 @@ func (a *agentService) failedJobDisposition(ctx context.Context, info mtls.PeerC
 	// fixes the host profile and asks again.
 	if claim.Destination == relay.KindEndpointRecoveryCheck {
 		permanent, terminalReason = true, "recovery_check_failed"
+	}
+	// A failed installation check is answered, not retried; the operator
+	// corrects the installation or destination and checks again.
+	if claim.Destination == relay.KindEndpointInstallationCheck {
+		permanent, terminalReason = true, "installation_check_failed"
 	}
 	if _, removal := distrustRemovalJob(claim); removal {
 		// A refused or failed removal is reviewed by an operator, never

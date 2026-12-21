@@ -110,6 +110,12 @@ func ShippedJobKinds() []ShippedJobKind {
 			Roles: []string{mtls.AgentRoleHost},
 		},
 		{
+			// Inspect an installed pair and probe the listener without a reload.
+			Kind:  KindEndpointInstallationCheck,
+			Flags: []string{"--relay-claim", "--host-exec-profile"},
+			Roles: []string{mtls.AgentRoleHost},
+		},
+		{
 			// A210: after containment, the same enrolled host reports whether
 			// its profile pins an action that restores the listener (digests
 			// only) and what the listener serves now. Read-only.

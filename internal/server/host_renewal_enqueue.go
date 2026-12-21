@@ -446,6 +446,19 @@ func (d *issuanceDispatcher) dispatchHostRenewal(
 	if !hostExecuted || !hostRenewable {
 		return false, nil
 	}
+	if predecessor.KeyOrigin == string(custody.OriginRequester) {
+		// The requester holds this key. A host renewal would replace it, so it
+		// needs the operator's recorded choice for this exact certificate and
+		// destination. Without it the renewal keeps the requester's key.
+		consented, err := d.store.HostKeyConsent(ctx, tenantID, ident.ID, predecessor.ID, target.ID)
+		if err != nil {
+			_ = d.recordRotationRun(ctx, tenantID, run, "failed", err.Error())
+			return false, err
+		}
+		if !consented {
+			return false, nil
+		}
+	}
 	commonName := hostRenewalCommonName(dnsNames, ipAddresses, emailAddresses, uris)
 	reviewed, err := d.reviewedSwitchingDNSNames(ctx, tenantID, ident)
 	if err != nil {

@@ -1,5 +1,11 @@
 ## [Unreleased]
 
+- A certificate you installed by hand can enter managed renewal. The enrolled
+  host agent confirms the installed certificate, its matching key and the chain
+  served on three fresh connections, without changing the host. You choose
+  whether renewals keep your key, with automation off, or let the host create a
+  new key. Renewal never replaces a requester's key without that choice. The
+  inventory shows a verified installation as served.
 - The Compose installer retries interrupted registry reads twice. A denied
   request or a failed integrity check still stops installation.
 - Future releases include the signed Helm chart and its checksum in the

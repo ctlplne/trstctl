@@ -6322,7 +6322,10 @@ lists the estate-touching job kinds enrolled agents may lease and execute:
 `ticket.sync`, and `agent.upgrade`.
 Enabling `endpoint.contain` also enables `endpoint.recovery_check`, the
 read-only check of whether a stopped listener can come back that a replacement
-reads after a containment.
+reads after a containment. Enabling `endpoint.renew` also enables
+`endpoint.installation_check`, the read-only check that a certificate the
+requester installed is in place with its own key and served on the listener
+before managed renewal starts.
 
 Empty is the default and means the job ledger is served but hands nothing out.
 Enable a kind when its agent-side executor ships; enabling one earlier fills the

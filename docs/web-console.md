@@ -139,8 +139,15 @@ the public chain. Install it alongside that key and verify the fingerprint on
 the running service. The generic **Deploy** action cannot perform this step
 for you. Its preview explains why and submission returns HTTP 409 without
 queuing delivery. Manual installation by itself leaves the identity issued.
-For automatic renewal, enroll a managed endpoint with a configured destination
-and verify its first delivery.
+To prove the installation and start automatic renewal on the same identity, use
+**Installed on the service?** in the certificate's review panel. Choose the
+destination, bind the certificate to it if needed, choose whether renewals keep
+your key or let the host agent create a new one, review the check and run it.
+The enrolled host agent confirms the installed certificate, its key and the
+chain served on three fresh connections. A verified check marks the inventory
+served; with a host-generated key choice the identity becomes deployed and
+renews on schedule. See [Hand an installed certificate to managed
+renewal](features/deployment-connectors.md#hand-an-installed-certificate-to-managed-renewal).
 
 Certificate list and detail responses include `identity_ids` only when retained
 issuance or successful delivery records establish the relationship. The console

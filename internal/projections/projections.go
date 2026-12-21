@@ -6355,6 +6355,8 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventArchiveLegalHoldPlaced:                   {1: true},
 	EventArchiveLegalHoldReleaseRequested:         {1: true},
 	EventArchiveLegalHoldRecorded:                 {1: true},
+	EventInstallationCheckRequested:               {1: true},
+	EventInstallationCheckAnswered:                {1: true},
 	EventEndpointRecoveryCheckRequested:           {1: true},
 	EventEndpointRecoveryChecked:                  {1: true},
 	EventEndpointRecoveryCheckFailed:              {1: true},
@@ -7005,6 +7007,9 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		return p.applyMCPToolAuthorizedTx(ctx, tx, e)
 	}
 	if handled, err := p.applyUncertainDeliveryReleasedTx(ctx, tx, e); handled {
+		return err
+	}
+	if handled, err := p.applyInstallationCheckTx(ctx, tx, e); handled {
 		return err
 	}
 	if handled, err := p.applyEndpointRecoveryCheckTx(ctx, tx, e); handled {
@@ -12162,6 +12167,12 @@ func validateLifecycleApprovalShape(e events.Event, pl identityTransition) error
 		destination := "connector.deploy"
 		if issue {
 			destination = "ca.issue"
+		} else if deploy && e.Type == EventIdentityDeployed && pl.SideEffect != nil &&
+			pl.SideEffect.Destination == InstallationCheckCompletedDestination {
+			// A host's signed installation check completes the first deployed
+			// edge of a certificate the requester installed. It never claims
+			// that a connector delivered it.
+			destination = InstallationCheckCompletedDestination
 		} else if undeploy {
 			destination = "connector.rollback"
 			// B5-3: a host purge also completes the undeploy edge, as a removal.

@@ -12620,10 +12620,13 @@
                 "internal/connector/localops.go",
                 "internal/agent/relay/hostexec.go",
                 "internal/agent/relay/loop.go",
+                "internal/agent/relay/installation_check.go",
+                "internal/api/installation_check.go",
                 "internal/events/privacy_event_catalog.go"
             ],
             "source_frontend": [
                 "web/src/pages/Connectors.tsx",
+                "web/src/components/certs/InstallationCheckPanel.tsx",
                 "web/src/lib/api.ts"
             ],
             "status": "closed",
@@ -12653,6 +12656,9 @@
                 "readKeyCompromise",
                 "retryKeyCompromiseEffect",
                 "bindIdentityConnectorTarget",
+                "previewInstallationCheck",
+                "requestInstallationCheck",
+                "getInstallationCheck",
                 "listConnectorDeliveries",
                 "getConnectorDelivery",
                 "retryHostDelivery",

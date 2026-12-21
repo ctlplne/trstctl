@@ -92,33 +92,46 @@ func readAdoptablePredecessor(ctx context.Context, profile connector.LocalOpsCon
 // verifyInstalledHostChain compares the exact local chain against a fresh
 // handshake. The caller has already checked the installed key and host policy.
 // No signing request, service reload or application credential is needed.
-func verifyInstalledHostChain(ctx context.Context, profile connector.LocalOpsConfig, intent DeployIntent, chain []byte) (transport.ProbeTranscript, error) {
-	var empty transport.ProbeTranscript
+func verifyInstalledHostChain(ctx context.Context, profile connector.LocalOpsConfig, intent DeployIntent, chain []byte) ([]transport.ProbeTranscript, error) {
+	var observations []transport.ProbeTranscript
 	expect, err := certinfo.ExpectationFromChain(chain)
 	if err != nil {
-		return empty, err
+		return nil, err
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, verify.DefaultTimeout)
 	defer cancel()
 	if err := egress().CheckHostPort(probeCtx, intent.VerifyAddress); err != nil {
-		return empty, err
+		return nil, err
 	}
-	result, err := verify.Endpoint(probeCtx, verify.Request{
+	request := verify.Request{
 		Address: intent.VerifyAddress, ServerName: intent.VerifyServerName,
 		Vantage: transport.VantageLocal, Expect: expect, Timeout: verify.DefaultTimeout,
 		NativeProbeExecutable: profile.TLSProbeOpenSSL,
 		PreHandshake:          connectorTLSNegotiation(intent.Connector),
-	})
-	if err != nil {
-		return empty, err
 	}
-	tr := result.Transcript
-	// Standard verification leaves the chain unchecked when the installed
-	// file contains only a leaf. A rollback would then omit any served issuers.
-	if !result.OK() || tr.ObservedChainDigest != tr.ExpectedChainDigest || tr.Validate() != nil {
-		return empty, errors.New("the listener did not serve the installed certificate and exact chain")
+	// This is an observation, not a reload. Any mismatch disqualifies the
+	// pair immediately, even when a later worker might serve the right leaf.
+	for i := 0; i < requiredHostHandshakes(intent.Connector); i++ {
+		if i > 0 {
+			select {
+			case <-probeCtx.Done():
+				return nil, probeCtx.Err()
+			case <-time.After(hostHandshakeInterval):
+			}
+		}
+		result, err := verify.Endpoint(probeCtx, request)
+		if err != nil {
+			return nil, err
+		}
+		tr := result.Transcript
+		// Standard verification leaves the chain unchecked when the installed
+		// file contains only a leaf. A rollback would then omit any served issuers.
+		if !result.OK() || tr.ObservedChainDigest != tr.ExpectedChainDigest || tr.Validate() != nil {
+			return nil, errors.New("the listener did not serve the installed certificate and exact chain")
+		}
+		observations = append(observations, tr)
 	}
-	return tr, nil
+	return observations, probeCtx.Err()
 }
 
 // installedPredecessor checks the same key binding and host policy used by

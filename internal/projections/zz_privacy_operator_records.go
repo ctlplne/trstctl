@@ -26,6 +26,9 @@ func addOperatorRecordPrivacyShapes(shapes map[privacyEventPolicyKey]events.Priv
 		// A207: a tenant custom role's name, description and permissions.
 		{EventTenantCustomRoleUpserted, 1}: privacyPayloadShape[TenantCustomRoleUpserted](),
 		{EventTenantCustomRoleDeleted, 1}:  privacyPayloadShape[TenantCustomRoleDeleted](),
+		// The installation request binds one operator and host to reviewed public digests.
+		{EventInstallationCheckRequested, 1}: privacyPayloadShape[InstallationCheckRequested](),
+		{EventInstallationCheckAnswered, 1}:  privacyPayloadShape[InstallationCheckAnswered](),
 		// A210: a recovery check of a contained host target: identifiers, closed
 		// states, digests and the signed job receipt; the requester is the actor.
 		{EventEndpointRecoveryCheckRequested, 1}: privacyPayloadShape[EndpointRecoveryCheckRequested](),

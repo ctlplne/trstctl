@@ -20,6 +20,19 @@ import (
 
 const postDeployConvergenceWindow = 3 * time.Second
 
+const hostHandshakeInterval = 200 * time.Millisecond
+
+// Use the same minimum for post-reload verification, rollback adoption and
+// confirming a requester-installed pair. A single new worker can hide old ones.
+func requiredHostHandshakes(name string) int {
+	switch name {
+	case "nginx", "apache", "haproxy":
+		return 3
+	default:
+		return 1
+	}
+}
+
 // A keystore with an explicit reload command keeps the normal handoff
 // window. A watched store has no command to signal that a reload started.
 func watchesKeystore(intent DeployIntent) bool {
@@ -131,14 +144,11 @@ func postDeployVerificationWithNative(ctx context.Context, intent DeployIntent, 
 	// During a graceful reload both generations can accept fresh connections.
 	// Require a run of matching handshakes for these worker-based services.
 	// A mismatch resets the run, never the deadline for retrying a mismatch.
-	requiredMatches := 1
-	switch intent.Connector {
-	case "nginx", "apache", "haproxy":
-		// The reload command only requests a worker change. The old
-		// generation may keep accepting TLS connections beyond three
+	requiredMatches := requiredHostHandshakes(intent.Connector)
+	if requiredMatches > 1 {
+		// The old generation may keep accepting connections beyond three
 		// seconds. Allow handoff within the existing probe budget.
 		convergenceWindow = verify.DefaultTimeout
-		requiredMatches = 3
 	}
 	deadline := time.Now().Add(convergenceWindow)
 	matches := 0
@@ -164,7 +174,7 @@ verifyLoop:
 		case <-probeCtx.Done():
 			err = probeCtx.Err()
 			break verifyLoop
-		case <-time.After(200 * time.Millisecond):
+		case <-time.After(hostHandshakeInterval):
 		}
 	}
 	if err != nil {

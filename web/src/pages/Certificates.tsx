@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useId, useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useId, useMemo, useState } from "react";
 import { useCertificateHealth } from "@/lib/useCertificateHealth";
 import { useLifecycleAccess } from "@/lib/useLifecycleAccess";
 import { Link as RouterLink, useSearchParams, type LinkProps } from "react-router-dom";
@@ -32,6 +32,7 @@ import { DetailDrawer } from "@/components/DetailDrawer";
 import { Dialog } from "@/components/Dialog";
 import { CertificateRenewalReview } from "./certificates/CertificateRenewalReview";
 import { Button } from "@/components/ui/button";
+import { InstallationCheckPanel } from "@/components/certs/InstallationCheckPanel";
 import { OwnerExpiryCheck } from "@/components/ownership/OwnerExpiryCheck";
 import { OwnershipAssignmentDialog } from "@/components/ownership/OwnershipAssignmentDialog";
 import { CertificateSelectionExport } from "./certificates/CertificateSelectionExport";
@@ -749,6 +750,14 @@ function CertificateWorkspace() {
       cancelled = true;
     };
   }, [canReadOwners, canReadIdentities, canReadRuns, canReadDeliveries, canReadAlerts]);
+
+  // Reload identities after an installation check or binding changes one.
+  const refreshIdentities = useCallback(() => {
+    if (!canReadIdentities) return;
+    void settleOptional(() => api.identities()).then((result) => {
+      if (result) setIdentities(result);
+    });
+  }, [canReadIdentities]);
 
   function selectTab(next: string) {
     const value = tabFromSearchParam(next);
@@ -1945,6 +1954,24 @@ function CertificateWorkspace() {
                   ))}
                 </dd>
               </div>
+              {(() => {
+                const identity = certificateIdentity(detail, identities);
+                if (!identity || identity.kind !== "x509_certificate" || !canReadDeliveries || !canReadIdentities) return null;
+                if (identity.status !== "issued" && identity.status !== "deployed") return null;
+                const bound = identity.attributes?.deployment_target_id;
+                return (
+                  <div className="md:col-span-2">
+                    <InstallationCheckPanel
+                      identityId={identity.id}
+                      identityStatus={identity.status}
+                      boundTargetId={typeof bound === "string" ? bound : undefined}
+                      canWrite={hasPermission(user, "connectors:write") && hasPermission(user, "identities:write")}
+                      canIssue={hasPermission(user, "certs:issue")}
+                      onChanged={refreshIdentities}
+                    />
+                  </div>
+                );
+              })()}
               <div className="md:col-span-2">
                 <dt className="sr-only">{t("certificateCockpit.detail.activity")}</dt>
                 <dd>

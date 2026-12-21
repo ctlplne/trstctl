@@ -171,7 +171,7 @@ var TenantScopedTables = []string{
 	// A208: archive objects' legal holds.
 	"archive_legal_holds",
 	// A210: contained targets' recovery checks.
-	"endpoint_recovery_checks",
+	"endpoint_recovery_checks", "installation_checks",
 	// A211: issuer certificates scans kept.
 	"scanned_certificate_chains",
 	// A213: CT logs' SCTs and inclusion proofs.

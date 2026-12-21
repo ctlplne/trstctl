@@ -3973,6 +3973,44 @@ func componentSchemas() map[string]*Schema {
 		"serving_fingerprint": str(), "failure": str(), "job_id": {Type: "integer"}, "evidence_digest": str(),
 		"checked_at": timestamp(),
 	}, "check_id", "target_id", "target_revision", "agent_id", "requested_at", "status")
+	installationCheckReq := object(map[string]*Schema{
+		"target_id": {Type: "string", Format: "uuid", Description: "The destination where the certificate is installed. The certificate must already be bound to it."},
+		"renewal_key": {Type: "string", Enum: []string{"unchanged", "host_generated"},
+			Description: "unchanged keeps the requester's key and leaves automatic renewal off; host_generated lets the destination's host agent create a new key at each renewal and starts managed renewal once verified."},
+		"review_sha256": {Type: "string", Description: "The review_sha256 from the preview. A changed certificate, destination or choice refuses the request."},
+	}, "target_id", "renewal_key", "review_sha256")
+	installationCheck := object(map[string]*Schema{
+		"check_id": uuid(), "identity_id": uuid(), "certificate_id": uuid(), "fingerprint": str(),
+		"target_id": uuid(), "target_revision": str(), "agent_id": uuid(), "connector": str(),
+		"verify_address": str(), "server_name": str(),
+		"renewal_key":  {Type: "string", Enum: []string{"unchanged", "host_generated"}},
+		"requested_by": str(), "requested_at": timestamp(),
+		"status": {Type: "string", Enum: []string{"queued", "verified", "failed"},
+			Description: "queued until the destination's host agent answers; verified once its signed answer shows the installed leaf, its matching key and the served chain on three fresh connections; failed when it could not."},
+		"observed_at": timestamp(), "evidence_digest": str(),
+		"failure_code": {Type: "string", Enum: []string{"invalid_request", "unreadable_files", "material_mismatch", "listener_mismatch", "host_refused"}},
+		"explanation":  str(), "next_step": str(),
+		"managed_renewal": {Type: "boolean", Description: "true when the verified check started managed renewal of this certificate on the destination."},
+	}, "check_id", "identity_id", "certificate_id", "fingerprint", "target_id", "target_revision", "agent_id",
+		"connector", "verify_address", "server_name", "renewal_key", "requested_by", "requested_at", "status",
+		"explanation", "managed_renewal")
+	installationRenewalKeyOption := object(map[string]*Schema{
+		"value": {Type: "string", Enum: []string{"unchanged", "host_generated"}}, "label": str(), "consequence": str(),
+	}, "value", "label", "consequence")
+	installationCheckPreview := object(map[string]*Schema{
+		"ready":       {Type: "boolean", Description: "true when the host can be asked now; reasons explain anything that blocks it."},
+		"reasons":     {Type: "array", Items: str()},
+		"identity_id": uuid(), "identity_name": str(), "identity_status": str(), "certificate_id": uuid(),
+		"fingerprint": str(), "serial": str(), "issuer": str(), "not_after": timestamp(),
+		"key_origin": {Type: "string", Description: "Who created the active leaf's private key: requester, host_agent, device, appliance, control_plane or signer."},
+		"target_id":  uuid(), "target_name": str(), "target_revision": str(), "connector": str(), "agent_id": uuid(),
+		"verify_address": str(), "server_name": str(),
+		"renewal_key":         {Type: "string", Enum: []string{"unchanged", "host_generated"}},
+		"renewal_key_options": {Type: "array", Items: ref("InstallationRenewalKeyOption")},
+		"review_sha256":       str(),
+		"checks":              {Type: "array", Items: str()},
+		"current":             ref("InstallationCheck"),
+	}, "ready", "reasons", "identity_id", "target_id", "renewal_key", "renewal_key_options", "checks")
 	endpointRecoveryReadiness := object(map[string]*Schema{
 		"state": {Type: "string", Enum: []string{"ready", "not_ready", "unchecked", "queued", "stale", "failed"},
 			Description: "ready only when a recovery check requested after the containment shows a pinned recovery action the connector runs while deploying and a listener that is not serving the contained leaf."},
@@ -9322,6 +9360,10 @@ func componentSchemas() map[string]*Schema {
 		"EndpointRecoveryCheckRequest":             endpointRecoveryCheckReq,
 		"EndpointRecoveryCheck":                    endpointRecoveryCheck,
 		"EndpointRecoveryReadiness":                endpointRecoveryReadiness,
+		"InstallationCheckRequest":                 installationCheckReq,
+		"InstallationCheck":                        installationCheck,
+		"InstallationCheckPreview":                 installationCheckPreview,
+		"InstallationRenewalKeyOption":             installationRenewalKeyOption,
 		"ConnectorDelivery":                        connectorDelivery,
 		"HostDeliveryRetry":                        hostDeliveryRetry,
 		"HostDeliveryRetryAccepted":                object(map[string]*Schema{"receipt_id": uuid(), "status": {Type: "string", Enum: []string{"queued"}}, "retry": ref("HostDeliveryRetry")}, "receipt_id", "status", "retry"),

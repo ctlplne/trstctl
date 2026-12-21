@@ -6440,6 +6440,140 @@ export const messages = {
     defaultMessage: "Review revocation",
     description: "Open an exact certificate revocation preview; this link performs no mutation.",
   },
+  "installationCheck.title": {
+    defaultMessage: "Installed on the service?",
+    description: "Installation check panel on a certificate: the destination's host agent confirms the installed leaf, its own key and the served chain.",
+  },
+  "installationCheck.status.none": {
+    defaultMessage: "Not checked",
+    description: "Installation check panel on a certificate: the destination's host agent confirms the installed leaf, its own key and the served chain.",
+  },
+  "installationCheck.status.queued": {
+    defaultMessage: "Waiting for the host",
+    description: "Installation check panel on a certificate: the destination's host agent confirms the installed leaf, its own key and the served chain.",
+  },
+  "installationCheck.status.verified": {
+    defaultMessage: "Verified on the listener",
+    description: "Installation check panel on a certificate: the destination's host agent confirms the installed leaf, its own key and the served chain.",
+  },
+  "installationCheck.status.failed": {
+    defaultMessage: "Check failed",
+    description: "Installation check panel on a certificate: the destination's host agent confirms the installed leaf, its own key and the served chain.",
+  },
+  "installationCheck.intro": {
+    defaultMessage:
+      "This certificate is {status}. Issued means trstctl signed it; it does not mean a service serves it. Ask the destination's host agent to confirm the installed certificate, its key and what the listener serves. The agent changes nothing.",
+    description: "Installation check panel on a certificate: the destination's host agent confirms the installed leaf, its own key and the served chain.",
+  },
+  "installationCheck.listener": {
+    defaultMessage: "Listener and server name",
+    description: "Installation check panel on a certificate: the destination's host agent confirms the installed leaf, its own key and the served chain.",
+  },
+  "installationCheck.renewalKey": {
+    defaultMessage: "Next renewal key",
+    description: "Installation check panel on a certificate: the destination's host agent confirms the installed leaf, its own key and the served chain.",
+  },
+  "installationCheck.observedAt": {
+    defaultMessage: "Observed at (UTC)",
+    description: "Installation check panel on a certificate: the destination's host agent confirms the installed leaf, its own key and the served chain.",
+  },
+  "installationCheck.evidence": {
+    defaultMessage: "Signed evidence digest",
+    description: "Installation check panel on a certificate: the destination's host agent confirms the installed leaf, its own key and the served chain.",
+  },
+  "installationCheck.managed": {
+    defaultMessage: "Managed renewal",
+    description: "Installation check panel on a certificate: the destination's host agent confirms the installed leaf, its own key and the served chain.",
+  },
+  "installationCheck.managed.on": {
+    defaultMessage: "On",
+    description: "Installation check panel on a certificate: the destination's host agent confirms the installed leaf, its own key and the served chain.",
+  },
+  "installationCheck.managed.off": {
+    defaultMessage: "Off",
+    description: "Installation check panel on a certificate: the destination's host agent confirms the installed leaf, its own key and the served chain.",
+  },
+  "installationCheck.requestedBy": {
+    defaultMessage: "Requested by",
+    description: "Installation check panel on a certificate: the destination's host agent confirms the installed leaf, its own key and the served chain.",
+  },
+  "installationCheck.noWrite": {
+    defaultMessage: "You can read this check. Running it needs connectors:write and identities:write.",
+    description: "Installation check panel on a certificate: the destination's host agent confirms the installed leaf, its own key and the served chain.",
+  },
+  "installationCheck.destination": {
+    defaultMessage: "Destination",
+    description: "Installation check panel on a certificate: the destination's host agent confirms the installed leaf, its own key and the served chain.",
+  },
+  "installationCheck.destination.choose": {
+    defaultMessage: "Choose where this certificate is installed",
+    description: "Installation check panel on a certificate: the destination's host agent confirms the installed leaf, its own key and the served chain.",
+  },
+  "installationCheck.destination.none": {
+    defaultMessage:
+      "No host agent destination exists. Add one under Where credentials are installed, assign it to the enrolled host agent, and set its certificate path, key path, verification address and server name.",
+    description: "Installation check panel on a certificate: the destination's host agent confirms the installed leaf, its own key and the served chain.",
+  },
+  "installationCheck.bind.explain": {
+    defaultMessage: "Bind this certificate to the destination first. Binding records where it is installed and queues no work.",
+    description: "Installation check panel on a certificate: the destination's host agent confirms the installed leaf, its own key and the served chain.",
+  },
+  "installationCheck.bind.action": {
+    defaultMessage: "Bind to this destination",
+    description: "Installation check panel on a certificate: the destination's host agent confirms the installed leaf, its own key and the served chain.",
+  },
+  "installationCheck.renewalKey.question": {
+    defaultMessage: "What should happen to the private key at the next renewal?",
+    description: "Installation check panel on a certificate: the destination's host agent confirms the installed leaf, its own key and the served chain.",
+  },
+  "installationCheck.key.unchanged": {
+    defaultMessage: "Keep my key and renew manually",
+    description: "Installation check panel on a certificate: the destination's host agent confirms the installed leaf, its own key and the served chain.",
+  },
+  "installationCheck.key.unchanged.help": {
+    defaultMessage: "trstctl records the verified installation. Automatic renewal stays off.",
+    description: "Installation check panel on a certificate: the destination's host agent confirms the installed leaf, its own key and the served chain.",
+  },
+  "installationCheck.key.host_generated": {
+    defaultMessage: "Let the host agent create a new key at each renewal",
+    description: "Installation check panel on a certificate: the destination's host agent confirms the installed leaf, its own key and the served chain.",
+  },
+  "installationCheck.key.host_generated.help": {
+    defaultMessage: "Starts managed renewal once verified. The host replaces the key you created and keeps the current pair as the rollback copy.",
+    description: "Installation check panel on a certificate: the destination's host agent confirms the installed leaf, its own key and the served chain.",
+  },
+  "installationCheck.issueRequired": {
+    defaultMessage: "Starting managed renewal needs certs:issue. Ask a certificate administrator, or keep your key.",
+    description: "Installation check panel on a certificate: the destination's host agent confirms the installed leaf, its own key and the served chain.",
+  },
+  "installationCheck.review": {
+    defaultMessage: "Review installation check",
+    description: "Installation check panel on a certificate: the destination's host agent confirms the installed leaf, its own key and the served chain.",
+  },
+  "installationCheck.review.ready": {
+    defaultMessage: "Review what the host agent will check",
+    description: "Installation check panel on a certificate: the destination's host agent confirms the installed leaf, its own key and the served chain.",
+  },
+  "installationCheck.review.blocked": {
+    defaultMessage: "The check cannot run yet",
+    description: "Installation check panel on a certificate: the destination's host agent confirms the installed leaf, its own key and the served chain.",
+  },
+  "installationCheck.fingerprint": {
+    defaultMessage: "SHA-256 fingerprint",
+    description: "Installation check panel on a certificate: the destination's host agent confirms the installed leaf, its own key and the served chain.",
+  },
+  "installationCheck.keyOrigin": {
+    defaultMessage: "Who created the key",
+    description: "Installation check panel on a certificate: the destination's host agent confirms the installed leaf, its own key and the served chain.",
+  },
+  "installationCheck.keyOrigin.unknown": {
+    defaultMessage: "Not recorded",
+    description: "Installation check panel on a certificate: the destination's host agent confirms the installed leaf, its own key and the served chain.",
+  },
+  "installationCheck.run": {
+    defaultMessage: "Run installation check",
+    description: "Installation check panel on a certificate: the destination's host agent confirms the installed leaf, its own key and the served chain.",
+  },
   "certificates.lifecycle.notManaged": {
     defaultMessage: "Not identity-managed — replace via request →",
     description: "Certificate detail affordance when no managing identity exists; links to the request flow.",

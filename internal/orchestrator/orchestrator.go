@@ -453,6 +453,10 @@ type transitionOptions struct {
 	// removed (B5-3): the identity is issued but served nowhere, and no rollback
 	// is queued or claimed.
 	verifiedPurge bool
+	// verifiedInstallation names the host's verified installation check that
+	// lets an issued, requester-installed certificate become deployed. The
+	// check is the completed effect: no connector delivery is claimed.
+	verifiedInstallation string
 }
 
 // FailRenewalAttempt records the exact authenticated job attempt in the durable
@@ -541,6 +545,15 @@ func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID stri
 		(option.verifiedRollback && completedDestination != "connector.rollback") ||
 		(option.verifiedPurge && completedDestination != "endpoint.purge") {
 		return errors.New("orchestrator: deployed-to-issued requires a verified host rollback or purge")
+	}
+	if (completedDestination == projections.InstallationCheckCompletedDestination) != (option.verifiedInstallation != "") {
+		return errors.New("orchestrator: an installation check completes only the verified-installation edge")
+	}
+	if option.verifiedInstallation != "" && (from != StateIssued || to != StateDeployed) {
+		if from == StateDeployed && to == StateDeployed {
+			return nil
+		}
+		return &TransitionError{IdentityID: identityID, From: from, To: to}
 	}
 	if o.ownershipAttestationCadence > 0 && from == StateRequested && to == StateIssued &&
 		boundDeploymentTargetID(ident) != "" {
@@ -635,8 +648,14 @@ func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID stri
 	sideEffectCompleted := completedDestination != ""
 	if completedDestination != "" {
 		purgeCompletes := option.verifiedPurge && completedDestination == "endpoint.purge"
-		if !hasSideEffect || (sideEffectDest != completedDestination && !purgeCompletes) {
+		installationCompletes := option.verifiedInstallation != "" && from == StateIssued && to == StateDeployed &&
+			completedDestination == projections.InstallationCheckCompletedDestination
+		if !hasSideEffect || (sideEffectDest != completedDestination && !purgeCompletes && !installationCompletes) {
 			return fmt.Errorf("orchestrator: completed side effect %q does not satisfy %s -> %s", completedDestination, from, to)
+		}
+		if installationCompletes {
+			// The event names the check, never a connector delivery.
+			sideEffectDest = completedDestination
 		}
 	}
 	schemaVersion := 0
@@ -823,6 +842,11 @@ func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID stri
 			}
 			if option.selectedRenewal != nil {
 				if err := o.store.ValidateSelectedRenewalTx(ctx, tx, tenantID, locked, *option.selectedRenewal); err != nil {
+					return err
+				}
+			}
+			if option.verifiedInstallation != "" && State(locked.Status) == from {
+				if err := o.validateInstallationProofTx(ctx, tx, tenantID, locked, option.verifiedInstallation); err != nil {
 					return err
 				}
 			}

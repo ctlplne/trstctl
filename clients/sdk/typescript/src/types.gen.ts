@@ -6278,6 +6278,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/identities/{id}/installation-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the latest installation check of this certificate and the host's signed answer */
+        get: operations["getInstallationCheck"];
+        put?: never;
+        /** Ask the destination's enrolled host to verify the installed certificate, key and served chain; a host-generated renewal key choice starts managed renewal when verified */
+        post: operations["requestInstallationCheck"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/identities/{id}/installation-check/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Review a read-only check that the destination's host serves this certificate with its own key, and the renewal key choice */
+        get: operations["previewInstallationCheck"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/identities/{id}/issuance-result": {
         parameters: {
             query?: never;
@@ -22482,6 +22517,95 @@ export interface components {
             reason?: string;
             replacement_name?: string;
             target?: string;
+        };
+        InstallationCheck: {
+            /** Format: uuid */
+            agent_id: string;
+            /** Format: uuid */
+            certificate_id: string;
+            /** Format: uuid */
+            check_id: string;
+            connector: string;
+            evidence_digest?: string;
+            explanation: string;
+            /** @enum {string} */
+            failure_code?: "invalid_request" | "unreadable_files" | "material_mismatch" | "listener_mismatch" | "host_refused";
+            fingerprint: string;
+            /** Format: uuid */
+            identity_id: string;
+            /** @description true when the verified check started managed renewal of this certificate on the destination. */
+            managed_renewal: boolean;
+            next_step?: string;
+            /** Format: date-time */
+            observed_at?: string;
+            /** @enum {string} */
+            renewal_key: "unchanged" | "host_generated";
+            /** Format: date-time */
+            requested_at: string;
+            requested_by: string;
+            server_name: string;
+            /**
+             * @description queued until the destination's host agent answers; verified once its signed answer shows the installed leaf, its matching key and the served chain on three fresh connections; failed when it could not.
+             * @enum {string}
+             */
+            status: "queued" | "verified" | "failed";
+            /** Format: uuid */
+            target_id: string;
+            target_revision: string;
+            verify_address: string;
+        };
+        InstallationCheckPreview: {
+            /** Format: uuid */
+            agent_id?: string;
+            /** Format: uuid */
+            certificate_id?: string;
+            checks: string[];
+            connector?: string;
+            current?: components["schemas"]["InstallationCheck"];
+            fingerprint?: string;
+            /** Format: uuid */
+            identity_id: string;
+            identity_name?: string;
+            identity_status?: string;
+            issuer?: string;
+            /** @description Who created the active leaf's private key: requester, host_agent, device, appliance, control_plane or signer. */
+            key_origin?: string;
+            /** Format: date-time */
+            not_after?: string;
+            /** @description true when the host can be asked now; reasons explain anything that blocks it. */
+            ready: boolean;
+            reasons: string[];
+            /** @enum {string} */
+            renewal_key: "unchanged" | "host_generated";
+            renewal_key_options: components["schemas"]["InstallationRenewalKeyOption"][];
+            review_sha256?: string;
+            serial?: string;
+            server_name?: string;
+            /** Format: uuid */
+            target_id: string;
+            target_name?: string;
+            target_revision?: string;
+            verify_address?: string;
+        };
+        InstallationCheckRequest: {
+            /**
+             * @description unchanged keeps the requester's key and leaves automatic renewal off; host_generated lets the destination's host agent create a new key at each renewal and starts managed renewal once verified.
+             * @enum {string}
+             */
+            renewal_key: "unchanged" | "host_generated";
+            /** @description The review_sha256 from the preview. A changed certificate, destination or choice refuses the request. */
+            review_sha256: string;
+            /**
+             * Format: uuid
+             * @description The destination where the certificate is installed. The certificate must already be bound to it.
+             */
+            target_id: string;
+        };
+        InstallationRenewalKeyOption: {
+            consequence: string;
+            label: string;
+            /** @enum {string} */
+            value: "unchanged" | "host_generated";
         };
         IssuanceDecisionInput: {
             /** Format: uuid */
@@ -50724,6 +50848,138 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IdentityDeploymentEvidence"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getInstallationCheck: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstallationCheck"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    requestInstallationCheck: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InstallationCheckRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstallationCheck"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    previewInstallationCheck: {
+        parameters: {
+            query: {
+                /** @description the destination where the certificate is installed */
+                target_id: string;
+                /** @description unchanged (default) or host_generated */
+                renewal_key?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstallationCheckPreview"];
                 };
             };
             /** @description client error */

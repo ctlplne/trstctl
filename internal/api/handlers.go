@@ -679,7 +679,7 @@ func (a *API) getIdentity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if it.Kind == store.KindX509Certificate || string(it.Kind) == "x509" {
-		evidence, err := a.store.IdentityInventoryEvidence(r.Context(), tenantID, []string{it.ID})
+		evidence, err := a.identityInventoryEvidence(r.Context(), tenantID, []string{it.ID})
 		if err != nil {
 			a.writeError(w, err)
 			return
@@ -750,7 +750,7 @@ func (a *API) listIdentities(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	evidence, err := a.store.IdentityInventoryEvidence(r.Context(), tenantID, ids)
+	evidence, err := a.identityInventoryEvidence(r.Context(), tenantID, ids)
 	if err != nil {
 		a.writeError(w, err)
 		return

@@ -9036,6 +9036,83 @@ IncidentExecutionRequest = TypedDict(
     total=False,
 )
 
+InstallationCheck = TypedDict(
+    'InstallationCheck',
+    {
+        'agent_id': str,
+        'certificate_id': str,
+        'check_id': str,
+        'connector': str,
+        'evidence_digest': str,
+        'explanation': str,
+        'failure_code': str,
+        'fingerprint': str,
+        'identity_id': str,
+        'managed_renewal': bool,
+        'next_step': str,
+        'observed_at': str,
+        'renewal_key': str,
+        'requested_at': str,
+        'requested_by': str,
+        'server_name': str,
+        'status': str,
+        'target_id': str,
+        'target_revision': str,
+        'verify_address': str,
+    },
+    total=False,
+)
+
+InstallationCheckPreview = TypedDict(
+    'InstallationCheckPreview',
+    {
+        'agent_id': str,
+        'certificate_id': str,
+        'checks': list[str],
+        'connector': str,
+        'current': dict[str, Any],
+        'fingerprint': str,
+        'identity_id': str,
+        'identity_name': str,
+        'identity_status': str,
+        'issuer': str,
+        'key_origin': str,
+        'not_after': str,
+        'ready': bool,
+        'reasons': list[str],
+        'renewal_key': str,
+        'renewal_key_options': list[dict[str, Any]],
+        'review_sha256': str,
+        'serial': str,
+        'server_name': str,
+        'target_id': str,
+        'target_name': str,
+        'target_revision': str,
+        'verify_address': str,
+    },
+    total=False,
+)
+
+InstallationCheckRequest = TypedDict(
+    'InstallationCheckRequest',
+    {
+        'renewal_key': str,
+        'review_sha256': str,
+        'target_id': str,
+    },
+    total=False,
+)
+
+InstallationRenewalKeyOption = TypedDict(
+    'InstallationRenewalKeyOption',
+    {
+        'consequence': str,
+        'label': str,
+        'value': str,
+    },
+    total=False,
+)
+
 IssuanceDecisionInput = TypedDict(
     'IssuanceDecisionInput',
     {

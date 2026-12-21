@@ -141,6 +141,11 @@ the inventory record and downloaded certificate.
 
 ## After your first certificate
 
+To have trstctl renew the certificate, install it on the service where its key
+lives, then [hand it to managed renewal](features/deployment-connectors.md#hand-an-installed-certificate-to-managed-renewal).
+Until an installation check passes, the inventory shows the certificate as
+**issued**: signed, but not proven to be served.
+
 Open **Posture → Algorithm inventory and scan evidence → Certificate inventory keys**.
 Match the SHA-256 fingerprint to your downloaded certificate. The key algorithm
 and size come from the retained public leaf. To see which certificate a server
@@ -796,7 +801,10 @@ Change history**, expand **Search and inspect activity** and select **View event
 on the matching `certificate.recorded` row. Its fingerprint, serial number and
 DNS names identify the same leaf.
 From here trstctl tracks the certificate. Configuring alert delivery, deployment,
-and renewal is separate work; the wizard does not prove those paths.
+and renewal is separate work; the wizard does not prove those paths. After you
+install the certificate on a service, [hand it to managed renewal](features/deployment-connectors.md#hand-an-installed-certificate-to-managed-renewal):
+an enrolled host agent confirms the installed certificate, its key and the served
+chain, and you choose whether renewals keep your key or create a new one on the host.
 
 If automatic delivery retries are exhausted, the wizard shows the retained
 recovery evidence. When the original certificate or signing operation is

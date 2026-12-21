@@ -37,6 +37,7 @@ import * as secretMigrations from "./secretMigrationsApi";
 import * as agentIdentity from "./agentIdentityApi";
 import * as accessReview from "./accessReviewApi";
 import * as endpointRecovery from "./endpointRecoveryApi";
+import * as installationChecks from "./installationCheckApi";
 import * as verificationAddress from "./verificationSuggestionsApi";
 import * as certificateImports from "./certificateImportsApi";
 import * as certificateBytes from "./certificateBytesApi";
@@ -278,6 +279,9 @@ import type {
   EndpointContainmentRequest,
   EndpointRecoveryCheck,
   EndpointRecoveryCheckRequest,
+  InstallationCheck,
+  InstallationCheckPreview,
+  InstallationCheckRequest,
   VerificationAddressConfirmation,
   VerificationSuggestions,
   EndpointRecoveryReadiness,
@@ -1544,6 +1548,9 @@ export type {
   EndpointContainmentRequest,
   EndpointRecoveryCheck,
   EndpointRecoveryCheckRequest,
+  InstallationCheck,
+  InstallationCheckPreview,
+  InstallationCheckRequest,
   VerificationAddressConfirmation,
   VerificationSuggestions,
   EndpointRecoveryReadiness,
@@ -2774,6 +2781,9 @@ export interface Api {
   containEndpoint(id: string, input: EndpointContainmentRequest, idempotencyKey?: string): Promise<ConnectorDelivery>;
   requestEndpointRecoveryCheck(targetId: string, input: EndpointRecoveryCheckRequest, idempotencyKey?: string): Promise<EndpointRecoveryCheck>;
   getEndpointRecoveryCheck(targetId: string): Promise<EndpointRecoveryCheck>;
+  previewInstallationCheck(identityId: string, targetId: string, renewalKey: InstallationCheckRequest["renewal_key"]): Promise<InstallationCheckPreview>;
+  requestInstallationCheck(identityId: string, input: InstallationCheckRequest, idempotencyKey?: string): Promise<InstallationCheck>;
+  getInstallationCheck(identityId: string): Promise<InstallationCheck>;
   verificationSuggestions(targetId: string): Promise<VerificationSuggestions>;
   confirmVerificationAddress(targetId: string, input: VerificationAddressConfirmation, idempotencyKey?: string): Promise<DeploymentTarget>;
   connectorDeliveries(options?: { limit?: number; cursor?: string; identityId?: string; idempotencyKey?: string }): Promise<ConnectorDeliveryList>;
@@ -3957,6 +3967,9 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   containEndpoint: (id, input, key) => mutate<ConnectorDelivery>("POST", `/api/v1/connectors/targets/${encodeURIComponent(id)}/contain`, input, key),
   requestEndpointRecoveryCheck: endpointRecovery.requestEndpointRecoveryCheck,
   getEndpointRecoveryCheck: endpointRecovery.getEndpointRecoveryCheck,
+  previewInstallationCheck: installationChecks.previewInstallationCheck,
+  requestInstallationCheck: installationChecks.requestInstallationCheck,
+  getInstallationCheck: installationChecks.getInstallationCheck,
   verificationSuggestions: verificationAddress.verificationSuggestions,
   confirmVerificationAddress: verificationAddress.confirmVerificationAddress,
   previewEndpointPurge: (id) => req<EndpointContainmentPreview>(`/api/v1/connectors/targets/${encodeURIComponent(id)}/purge/preview`),
