@@ -23,7 +23,7 @@ func alloc(size int) ([]byte, error) {
 	}
 	if err := unix.Mlock(region); err != nil {
 		_ = unix.Munmap(region)
-		return nil, fmt.Errorf("secret: mlock: %w%s", err, mlockLimitHint(err))
+		return nil, fmt.Errorf("secret: mlock: %w", lockFailure(err))
 	}
 	if err := unix.Madvise(region, unix.MADV_DONTDUMP); err != nil {
 		_ = unix.Munlock(region)
