@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4007 annotated sites across 35 rules. Each row is
+4008 annotated sites across 35 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -69,7 +69,7 @@ not this file.
 | Location | Reason |
 |---|---|
 | `cmd/trstctl-agent/bootstrap_token_test.go:96` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `cmd/trstctl/main_test.go:660` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `cmd/trstctl/main_test.go:661` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `cmd/trstctl/reconcile_cloudkms_mapping_test.go:15` | credential file paths only, no credential value (CWE-798) |
 | `cmd/trstctl/reconcile_gcp_azure_kms_mapping_test.go:15` | credential file paths only, no credential value (CWE-798) |
 | `cmd/trstctl/reconcile_gcp_azure_kms_mapping_test.go:18` | credential file paths only, no credential value (CWE-798) |
@@ -2847,9 +2847,9 @@ not this file.
 | `cmd/trstctl/ee_attach.go:459` | operator-supplied path to their own IdP's JWKS (CWE-22) |
 | `cmd/trstctl/ee_attach.go:469` | operator-configured client secret file (CWE-22) |
 | `cmd/trstctl/ee_attach.go:535` | operator-pinned local IdP metadata, validated as configuration. |
-| `cmd/trstctl/main.go:654` | the configured public certificate of this process's own listener (CWE-22) |
-| `cmd/trstctl/main_test.go:42` | the path is constructed from this test's private temporary directory |
-| `cmd/trstctl/main_test.go:55` | read back the same test-owned key path to prove no overwrite occurred |
+| `cmd/trstctl/main.go:665` | the configured public certificate of this process's own listener (CWE-22) |
+| `cmd/trstctl/main_test.go:43` | the path is constructed from this test's private temporary directory |
+| `cmd/trstctl/main_test.go:56` | read back the same test-owned key path to prove no overwrite occurred |
 | `cmd/trstctl/nats_key_test.go:33` | read the test-owned secret path to prove restart stability (CWE-22) |
 | `cmd/trstctl/nats_key_test.go:38` | task-owned event MAC fixture (CWE-22) |
 | `cmd/trstctl/nats_key_test.go:46` | read the same test-owned secret path (CWE-22) |
@@ -4087,7 +4087,7 @@ not this file.
 | `tools/dodcensus/proof/proof_test.go:1451` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `tools/dodcensus/runtime_runner.go:1036` | developer tool running fixed toolchain commands over the repo (CWE-78) |
 
-### G703 — CWE-22 Path traversal (taint) (195 sites)
+### G703 — CWE-22 Path traversal (taint) (196 sites)
 
 | Location | Reason |
 |---|---|
@@ -4108,6 +4108,7 @@ not this file.
 | `internal/agent/relay/host_renew_pending.go:225` | derived agent-owned state path |
 | `internal/agent/relay/host_renew_pending.go:256` | derived agent-owned state path |
 | `internal/agent/relay/host_renew_pending.go:288` | derived agent-owned state path |
+| `internal/agent/relay/host_renew_pending.go:317` | derived agent-owned state path |
 | `internal/agent/relay/hostrollback.go:984` | both paths are inside the validated agent-local state directory (CWE-22) |
 | `internal/agent/relay/k8ssecret_kind_e2e_test.go:84` | the cluster CA file the kind job exports (CWE-22) |
 | `internal/agent/sessionobserve/observer_linux.go:369` | a cgroup directory named by the kernel in /proc, under the cgroup mount (CWE-22) |

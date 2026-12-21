@@ -1,5 +1,11 @@
 ## [Unreleased]
 
+- A certificate trstctl renews by itself whose whole lifetime fits inside
+  `alert_before`, such as a seven-day or an evaluation certificate, no longer
+  sends an expiry warning as soon as it is issued. It warns only when its renewal
+  is overdue. Certificates a person renews warn as before.
+- The configuration guide documents `lifecycle.not_before_skew` and how its
+  five-minute backdate shortens very short evaluation profiles.
 - A host destination's connector test no longer fails because the listener still
   serves a placeholder for another name before the first install. It says so and
   passes; the deploy still requires a certificate valid for `verify_server_name`.

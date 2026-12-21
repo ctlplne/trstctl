@@ -89,6 +89,14 @@ three signals, tenant-isolated at the database layer:
   two minutes before expiry. Earlier CA renewal times still apply. Slow delivery
   or a closed maintenance window can still delay completion.
 
+  trstctl's own CAs start every certificate `lifecycle.not_before_skew` (default
+  `5m`) before issuance so clients with a slow clock accept it at once, and a
+  profile's maximum validity includes that backdate. Their renewal window is the
+  last third of the signed lifetime. An eight-minute profile therefore leaves
+  about three minutes after issuance and renews about a minute in. To watch
+  unattended renewals during an evaluation, use a profile of 30 minutes or more,
+  or lower `not_before_skew` (the minimum is `30s`).
+
   A fallback longer than the certificate's entire lifetime must not cause renewal on
   every sweep. New endpoint leaves issued by the platform or a selected private CA
   retain the actual signing constructor's validity timestamp. For a selected external
@@ -122,7 +130,14 @@ three signals, tenant-isolated at the database layer:
   serial. A client must check revocation to reject that certificate.
 - **Alert before expiry.** It finds certificates inside the `alert_before` window,
   enriches the alert with the owner and approver recipients, enqueues a notification,
-  stamps `alerted_at` so it doesn't nag, and emits `certificate.expiring`.
+  stamps `alerted_at` so it doesn't nag, and emits `certificate.expiring`. When
+  trstctl renews a certificate by itself (a deployed identity serves it through a
+  verified installation and no operator rollback holds its renewal) and its whole
+  lifetime fits inside `alert_before`, such as a seven-day or an evaluation
+  certificate, it would otherwise warn the moment it is issued and again for every
+  successor. Its warning waits until its renewal is overdue: the end of its renewal
+  window, in the last sixth of its signed lifetime. A failed renewal, a rollback
+  hold, or a certificate a person renews warns at `alert_before` as set.
 - **Alert when a renewal attempt fails.** A transition into `renewal_failed` queues
   one warning for the affected identity and owner. It preserves the standing
   deployment and points the operator to rotation history, retry status, and the
@@ -1915,8 +1930,9 @@ A transition to `renewing` through `POST /api/v1/identities/{id}/transitions` is
   `GET /api/v1/certificates/validity-readiness/export` (`certs:read`);
   `trstctl certificates validity-readiness [export]`; profile field `public_tls`.
 - **Config:** `lifecycle.renew_before` (default `720h`), `lifecycle.alert_before`
-  (default `336h`; Go duration strings); `TRSTCTL_LIFECYCLE_RENEW_BEFORE`,
-  `TRSTCTL_LIFECYCLE_ALERT_BEFORE`.
+  (default `336h`), `lifecycle.not_before_skew` (default `5m`; Go duration
+  strings); `TRSTCTL_LIFECYCLE_RENEW_BEFORE`, `TRSTCTL_LIFECYCLE_ALERT_BEFORE`,
+  `TRSTCTL_LIFECYCLE_NOT_BEFORE_SKEW`.
 - **Lifecycle ops:** `RenewExpiring`, `Rotate`, `Revoke`, `AlertExpiring`.
 - **Events:** `certificate.renewed`, `certificate.revoked`, `certificate.expiring`;
   `pqc.migration_campaign.started`, `pqc.migration_campaign.updated`,

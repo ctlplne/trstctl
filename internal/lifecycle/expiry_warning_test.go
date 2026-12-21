@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package lifecycle
+
+import (
+	"testing"
+	"time"
+
+	"trstctl.com/trstctl/internal/store"
+)
+
+func TestAutomaticRenewalWarningWaitsForAnOverdueRenewalOfAShortCertificate(t *testing.T) {
+	alertBefore := 14 * 24 * time.Hour
+	issued := time.Date(2026, 12, 21, 6, 17, 54, 0, time.UTC)
+	cert := func(signed time.Duration) store.Certificate {
+		notBefore, notAfter := issued.Add(-5*time.Minute), issued.Add(signed-5*time.Minute)
+		anchor := issued
+		return store.Certificate{NotBefore: &notBefore, NotAfter: &notAfter, ValidityAnchor: &anchor, Source: "issued", IssuanceIdempotencyKey: "issue-1"}
+	}
+	// An eight-minute evaluation leaf: no warning at issuance, a warning once
+	// the renewal window (ending 80 seconds before expiry) has passed.
+	short := cert(8 * time.Minute)
+	if automaticRenewalWarningDue(short, issued.Add(time.Second), alertBefore) {
+		t.Fatal("a fresh eight-minute leaf warned at issuance")
+	}
+	if automaticRenewalWarningDue(short, short.NotAfter.Add(-81*time.Second), alertBefore) {
+		t.Fatal("warned before the renewal window ended")
+	}
+	if !automaticRenewalWarningDue(short, short.NotAfter.Add(-80*time.Second), alertBefore) {
+		t.Fatal("no warning once renewal is overdue")
+	}
+	// A seven-day leaf waits for its last sixth, 28 hours before expiry.
+	week := cert(7 * 24 * time.Hour)
+	if automaticRenewalWarningDue(week, issued.Add(24*time.Hour), alertBefore) {
+		t.Fatal("a seven-day leaf warned a day after issuance")
+	}
+	if !automaticRenewalWarningDue(week, week.NotAfter.Add(-27*time.Hour), alertBefore) {
+		t.Fatal("an overdue seven-day leaf did not warn")
+	}
+	// A ninety-day leaf keeps the configured fourteen days.
+	quarter := cert(90 * 24 * time.Hour)
+	if !automaticRenewalWarningDue(quarter, quarter.NotAfter.Add(-13*24*time.Hour), alertBefore) {
+		t.Fatal("a ninety-day leaf lost its configured warning")
+	}
+	// A discovered certificate has no issuance anchor: its signed start counts.
+	notBefore, notAfter := issued, issued.Add(10*24*time.Hour)
+	discovered := store.Certificate{NotBefore: &notBefore, NotAfter: &notAfter, Source: "discovered"}
+	if automaticRenewalWarningDue(discovered, issued.Add(time.Hour), alertBefore) {
+		t.Fatal("a fresh ten-day discovered certificate warned")
+	}
+	if !automaticRenewalWarningDue(discovered, notAfter.Add(-24*time.Hour), alertBefore) {
+		t.Fatal("an expiring discovered certificate did not warn")
+	}
+	// Missing validity keeps the configured warning.
+	if !automaticRenewalWarningDue(store.Certificate{NotAfter: &notAfter}, issued, alertBefore) {
+		t.Fatal("a certificate without a start lost its warning")
+	}
+}
