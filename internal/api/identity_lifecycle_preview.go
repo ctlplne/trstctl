@@ -130,7 +130,7 @@ func (a *API) previewIdentityTransition(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var req transitionRequest
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeJSONWithLimitOptions(r, &req, defaultRESTJSONBodyLimit, true); err != nil {
 		a.writeError(w, errWithStatus(http.StatusBadRequest, err))
 		return
 	}

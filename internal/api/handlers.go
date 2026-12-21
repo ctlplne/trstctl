@@ -803,7 +803,9 @@ func (a *API) transitionIdentity(w http.ResponseWriter, r *http.Request) {
 	idempotencyKey := r.Header.Get("Idempotency-Key")
 	id := r.PathValue("id")
 	var req transitionRequest
-	if err := decodeJSON(r, &req); err != nil {
+	// Strict: a misspelled field (csr_pem for subject_csr_pem) is refused here,
+	// before the Idempotency-Key is recorded, instead of being ignored.
+	if err := decodeJSONWithLimitOptions(r, &req, defaultRESTJSONBodyLimit, true); err != nil {
 		a.writeError(w, errWithStatus(http.StatusBadRequest, err))
 		return
 	}

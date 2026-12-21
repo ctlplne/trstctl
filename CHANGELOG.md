@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+- An identity transition, and its preview, refuse an unknown field with `400`
+  naming it, before the `Idempotency-Key` is recorded. A misspelled
+  `csr_pem` (for `subject_csr_pem`) was ignored, so the certificate was issued
+  with a key the control plane generated instead of the caller's CSR, and the
+  key was spent.
 - A full restore into a fresh database works with `TRSTCTL_LICENSE_FILE` set:
   it used the installation ID before startup had resolved it and stopped with
   "installation id is required". It now uses the restored identity, or rebuilds
