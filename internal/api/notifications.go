@@ -1072,7 +1072,16 @@ func (a *API) listNotifications(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	rows, err := a.store.ListNotificationOutboxPageWithOrder(r.Context(), tenantID, after, limit, status, r.URL.Query().Get("order") == "desc")
+	expiryCase := strings.TrimSpace(r.URL.Query().Get("expiry_case"))
+	if expiryCase != "" {
+		parsed, err := guuid.Parse(expiryCase)
+		if err != nil || parsed.String() != strings.ToLower(expiryCase) {
+			a.writeError(w, errStatus(http.StatusBadRequest, "expiry_case must be a certificate id"))
+			return
+		}
+		expiryCase = parsed.String()
+	}
+	rows, err := a.store.ListNotificationOutboxCasePage(r.Context(), tenantID, after, limit, status, r.URL.Query().Get("order") == "desc", expiryCase)
 	if err != nil {
 		a.writeError(w, err)
 		return

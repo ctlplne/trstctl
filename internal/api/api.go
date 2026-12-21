@@ -1350,6 +1350,7 @@ func (a *API) routes() []route {
 		{name: "limit", typ: "integer", desc: "maximum items per page (1-100, default 20)"},
 		{name: "cursor", typ: "string", desc: "opaque notification id cursor from a prior page"},
 		{name: "status", typ: "string", desc: "filter by pending, sent, dead, or read"},
+		{name: "expiry_case", typ: "string", desc: "a certificate id: only that certificate's expiry case, every team, personal, backup, transfer and recovery notice in it"},
 		{name: "include_next_reply", typ: "boolean", desc: "Include the signed-in responder's earliest delivered, unanswered expiry request with time remaining. Independent of page, order and status. Requires notification write access. Omitted by default."},
 	}
 	certQuery := []param{

@@ -86,6 +86,29 @@ describe("Review a certificate expiry email", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     noWrites();
   });
+  it("shows the certificate's whole expiry case in order", async () => {
+    api.notifications.mockImplementation(async (options?: { expiryCase?: string }) =>
+      options?.expiryCase === cert
+        ? {
+            items: [
+              { ...notice, id: "300", destination: "notification.expiry", idempotency_key: "expiry:" + cert, response: undefined },
+              { ...notice, id: "310", idempotency_key: "expiry-person:" + cert, response: { ...notice.response, state: "handed_off", actor: "alex" } },
+              { ...notice, id: "320", status: "pending", idempotency_key: "expiry-backup:" + cert + ":1", response: undefined },
+            ],
+          }
+        : { items: [] },
+    );
+    page();
+    const dialog = within(await screen.findByRole("dialog", { name: "Notification 310" }));
+    const history = within(await dialog.findByRole("region", { name: "Case history" }));
+    expect(await history.findByText(/Team notice/)).toBeVisible();
+    expect(history.getByText(/Personal request to the owner/)).toBeVisible();
+    expect(history.getByText(/Response: handed_off by alex/)).toBeVisible();
+    expect(history.getByText(/Escalation to a backup responder/)).toBeVisible();
+    expect(api.notifications).toHaveBeenCalledWith(expect.objectContaining({ expiryCase: cert, order: "asc" }));
+    noWrites();
+  });
+
   it("reads the team receipt without offering an individual response", async () => {
     api.notification.mockResolvedValue({ ...notice, destination: "notification.expiry", response: undefined });
     page();

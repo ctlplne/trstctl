@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+- An expiry notice's details show the certificate's whole case history in order
+  (team notice, personal request, escalations, handoffs, reopenings, recovery)
+  with delivery and response states; `GET /api/v1/notifications?expiry_case=`
+  returns the same list.
 - `trstctl token create --tenant` refuses, with the fix, when a service answers on
   the configured address but this configuration cannot reach its host socket,
   instead of creating the token in a separate new local installation.

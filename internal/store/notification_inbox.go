@@ -66,6 +66,14 @@ func (s *Store) ListNotificationOutboxPage(ctx context.Context, tenantID string,
 // ListNotificationOutboxPageWithOrder uses the same stable ID cursor in either
 // direction. Newest-first starts at zero and continues strictly below the last ID.
 func (s *Store) ListNotificationOutboxPageWithOrder(ctx context.Context, tenantID string, afterID int64, limit int, status string, newestFirst bool) ([]NotificationOutboxRecord, error) {
+	return s.ListNotificationOutboxCasePage(ctx, tenantID, afterID, limit, status, newestFirst, "")
+}
+
+// ListNotificationOutboxCasePage is ListNotificationOutboxPageWithOrder limited,
+// when expiryCase names a certificate, to that certificate's expiry case: every
+// notice whose key is expiry[-kind]:<certificate>[:...] (B3-05). The caller
+// passes a canonical UUID, so the pattern holds no other metacharacters.
+func (s *Store) ListNotificationOutboxCasePage(ctx context.Context, tenantID string, afterID int64, limit int, status string, newestFirst bool, expiryCase string) ([]NotificationOutboxRecord, error) {
 	comparison, direction := "o.id > $2", "ASC"
 	if newestFirst {
 		comparison, direction = "($2 = 0 OR o.id < $2)", "DESC"
@@ -78,9 +86,10 @@ func (s *Store) ListNotificationOutboxPageWithOrder(ctx context.Context, tenantI
 			    AND o.destination LIKE 'notification.%'
 			    AND `+comparison+`
 			    AND ($3 = '' OR `+notificationStatusExpr()+` = $3)
+			    AND ($5 = '' OR o.idempotency_key ~ ('^expiry(-[a-z-]+)?:' || $5 || '(:|$)'))
 			  ORDER BY o.id `+direction+`
 			  LIMIT $4`),
-			tenantID, afterID, status, limit)
+			tenantID, afterID, status, limit, expiryCase)
 		if err != nil {
 			return err
 		}

@@ -25,6 +25,7 @@ function notificationQueryString(options?: {
   status?: Notification["status"];
   order?: "asc" | "desc";
   includeNextReply?: boolean;
+  expiryCase?: string;
 }): string {
   const qs = new URLSearchParams();
   if (options?.limit != null) qs.set("limit", String(options.limit));
@@ -32,6 +33,7 @@ function notificationQueryString(options?: {
   if (options?.status) qs.set("status", options.status);
   qs.set("order", options?.order ?? "desc");
   if (options?.includeNextReply) qs.set("include_next_reply", "true");
+  if (options?.expiryCase) qs.set("expiry_case", options.expiryCase);
   const suffix = qs.toString();
   return suffix ? `?${suffix}` : "";
 }

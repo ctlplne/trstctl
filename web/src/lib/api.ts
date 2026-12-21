@@ -3418,6 +3418,7 @@ export interface Api {
     status?: Notification["status"];
     order?: "asc" | "desc";
     includeNextReply?: boolean;
+    expiryCase?: string;
   }): Promise<NotificationList>;
   notificationChannels(): Promise<NotificationChannelList>;
   createNotificationChannel(input: NotificationChannelRequest): Promise<NotificationChannel>;

@@ -635,6 +635,14 @@ directory-managed account, update the email at the identity provider instead.
    owner can receive email but cannot take the decision. Check permissions
    when assigning people. A different administrator cannot accept for them.
 
+**Case history.** The details of any expiry notice list the certificate's whole
+case in order: the team notice, the personal request, escalations to backups,
+handoffs, unanswered warnings, reopenings and recovery, each with its delivery
+status and who answered how. The API returns the same list with
+`GET /api/v1/notifications?expiry_case=<certificate id>&order=asc`. A refused
+answer (for example a former owner without the permission) is not part of the
+case; the person sees the refusal when they try.
+
 The worker checks the certificate and recipient again before sending. If you
 see **Personal expiry notice held**, confirm that the certificate is still
 active and call the current responder. A retry cannot redirect an old notice to

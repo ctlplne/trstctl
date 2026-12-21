@@ -57090,6 +57090,8 @@ export interface operations {
                 cursor?: string;
                 /** @description filter by pending, sent, dead, or read */
                 status?: string;
+                /** @description a certificate id: only that certificate's expiry case, every team, personal, backup, transfer and recovery notice in it */
+                expiry_case?: string;
                 /** @description Include the signed-in responder's earliest delivered, unanswered expiry request with time remaining. Independent of page, order and status. Requires notification write access. Omitted by default. */
                 include_next_reply?: boolean;
             };

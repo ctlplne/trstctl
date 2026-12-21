@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useAuth } from "@/auth/AuthProvider";
 import { SavedRoute } from "./notifications/SavedRoute";
+import { ExpiryCaseHistory } from "./notifications/ExpiryCaseHistory";
 import { ApprovalNotice, visibleNotice, useApprovalDeadline } from "./notifications/ApprovalNotice";
 import { RefreshCw, Save, Send } from "lucide-react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
@@ -1162,6 +1163,9 @@ export function Notifications() {
                   </NotificationDetailRow>
                 </dl>
               </section>
+            ) : null}
+            {detail.certificate_id && (detail.destination === "notification.expiry" || detail.destination === "notification.expiry_owner") ? (
+              <ExpiryCaseHistory certificateId={detail.certificate_id} />
             ) : null}
             <section aria-label={t("parity.routing_7d15dd")}>
               <h3 className="text-sm font-semibold">{t("parity.routing_7d15dd")}</h3>
