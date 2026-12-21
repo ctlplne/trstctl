@@ -2095,7 +2095,7 @@ func jitterHeartbeat(base time.Duration, rng *rand.Rand) time.Duration {
 	if base <= time.Nanosecond {
 		return time.Nanosecond
 	}
-	floor := base * 8 / 10
+	floor := base * transport.HeartbeatJitterFloorPercent / 100
 	spread := base - floor
 	if spread <= 0 {
 		return base

@@ -105,7 +105,21 @@ const (
 	agentMaxHeartbeatEventBytes = 128 << 10
 	agentHeartbeatBurst         = 8
 	agentHeartbeatDailyBytes    = 128 << 20
+	// agentHeartbeatBudgetPercent sets one agent's sustained heartbeat budget:
+	// one beat per this percentage of the hinted interval. Agents wait between
+	// transport.HeartbeatJitterFloorPercent and 100 percent of the hint, so the
+	// budget sits below that floor to absorb timer and network delay. A budget
+	// of exactly one beat per hint drained a healthy agent's burst in about half
+	// an hour and then refused its heartbeats every few minutes.
+	agentHeartbeatBudgetPercent = transport.HeartbeatJitterFloorPercent - 5
 )
+
+// agentHeartbeatRefillPerSecond is the sustained heartbeat rate one agent may
+// keep at the given hinted interval. Faster agents are refused once their burst
+// is spent.
+func agentHeartbeatRefillPerSecond(beatInterval time.Duration) float64 {
+	return 100 / (beatInterval.Seconds() * agentHeartbeatBudgetPercent)
+}
 
 // agentTrustStoreFindingKind is the stable on-wire kind for a certificate that
 // was observed as an installed trust anchor. Agents before AUD-43 sent the source
@@ -759,7 +773,7 @@ func (a *agentService) heartbeat(ctx context.Context, req *transport.HeartbeatRe
 		beatInterval = 250 * time.Millisecond // The general channel budget is four RPCs/second.
 	}
 	allowed, retry, err := a.store.RateLimitTake(ctx, info.TenantID,
-		"agent:heartbeat:"+info.FingerprintSHA256, agentHeartbeatBurst, 1/beatInterval.Seconds())
+		"agent:heartbeat:"+info.FingerprintSHA256, agentHeartbeatBurst, agentHeartbeatRefillPerSecond(beatInterval))
 	if err != nil {
 		return nil, status.Error(codes.Unavailable, "agent heartbeat rate limit is unavailable; retry later")
 	}
