@@ -142,14 +142,17 @@ function buildDemoHistory() {
       daysAgo: 31,
     },
   ];
+  // The seed holds each requester key itself and runs no connector, so it
+  // records these certificates as issued. Claiming deployed would show a
+  // delivery that never happened; the product refuses a requester-key deploy.
   const managedIdentities = [
-    { key: "payments-api", ownerKey: "payments", name: "payments-api.demo.trstctl.local", targetState: "deployed", profile: "service-mtls-30d", protocol: "acme", deployment: "k8s/payments/deployment/payments-api", connector: "envoy", daysAgo: 168 },
-    { key: "edge-gateway", ownerKey: "edge", name: "edge-gateway.demo.trstctl.local", targetState: "deployed", profile: "service-mtls-30d", protocol: "acme", deployment: "edge/traefik/gateway", connector: "traefik", daysAgo: 151 },
-    { key: "release-bot", ownerKey: "release", name: "release-bot.demo.trstctl.local", targetState: "deployed", profile: "humanless-api-key-1h", protocol: "api", deployment: "github-actions/release", connector: "api-token", daysAgo: 132 },
+    { key: "payments-api", ownerKey: "payments", name: "payments-api.demo.trstctl.local", targetState: "issued", profile: "service-mtls-30d", protocol: "acme", deployment: "k8s/payments/deployment/payments-api", connector: "envoy", daysAgo: 168 },
+    { key: "edge-gateway", ownerKey: "edge", name: "edge-gateway.demo.trstctl.local", targetState: "issued", profile: "service-mtls-30d", protocol: "acme", deployment: "edge/traefik/gateway", connector: "traefik", daysAgo: 151 },
+    { key: "release-bot", ownerKey: "release", name: "release-bot.demo.trstctl.local", targetState: "issued", profile: "humanless-api-key-1h", protocol: "api", deployment: "github-actions/release", connector: "api-token", daysAgo: 132 },
     { key: "legacy-vpn", ownerKey: "platform", name: "legacy-vpn.demo.trstctl.local", targetState: "revoked", profile: "service-mtls-30d", protocol: "manual", deployment: "vpn-appliance-02:/etc/ssl/vpn.crt", connector: "manual", daysAgo: 118, revocationReason: "cessationOfOperation" },
-    { key: "mobile-mdm", ownerKey: "mobile", name: "mdm-scep.demo.trstctl.local", targetState: "deployed", profile: "scep-intune-mobile-7d", protocol: "scep", deployment: "intune/profile/mobile-mdm", connector: "intune", daysAgo: 84 },
-    { key: "iot-est-gateway", ownerKey: "iot", name: "iot-est-gateway.demo.trstctl.local", targetState: "deployed", profile: "est-serverkeygen-iot-24h", protocol: "est", deployment: "factory-floor/gateway-17", connector: "caddy", daysAgo: 63 },
-    { key: "warehouse-mtls", ownerKey: "data", name: "warehouse-mtls.demo.trstctl.local", targetState: "deployed", profile: "service-mtls-30d", protocol: "acme", deployment: "warehouse/envoy/mtls", connector: "envoy", daysAgo: 41 },
+    { key: "mobile-mdm", ownerKey: "mobile", name: "mdm-scep.demo.trstctl.local", targetState: "issued", profile: "scep-intune-mobile-7d", protocol: "scep", deployment: "intune/profile/mobile-mdm", connector: "intune", daysAgo: 84 },
+    { key: "iot-est-gateway", ownerKey: "iot", name: "iot-est-gateway.demo.trstctl.local", targetState: "issued", profile: "est-serverkeygen-iot-24h", protocol: "est", deployment: "factory-floor/gateway-17", connector: "caddy", daysAgo: 63 },
+    { key: "warehouse-mtls", ownerKey: "data", name: "warehouse-mtls.demo.trstctl.local", targetState: "issued", profile: "service-mtls-30d", protocol: "acme", deployment: "warehouse/envoy/mtls", connector: "envoy", daysAgo: 41 },
     // The seed issues every identity through the API, so each is bound to a
     // profile that permits API enrollment; acme-trust-authenticated-90d
     // permits ACME only and refuses it (v4).
@@ -203,6 +206,9 @@ function buildDemoHistory() {
     add("managed certificates", `identity requested: ${identity.name}`, identity.daysAgo, { protocol: identity.protocol });
     add("managed certificates", `certificate issued: ${identity.name}`, Math.max(identity.daysAgo - 1, 0), { profile: identity.profile });
     if (identity.targetState === "deployed") add("deploys", `certificate deployed: ${identity.name}`, Math.max(identity.daysAgo - 2, 0), { connector: identity.connector });
+    // A requester-held key is installed by its holder; the demo shows the
+    // certificate as ready to install rather than inventing a delivery.
+    else if (identity.targetState === "issued" && identity.connector) add("deploys", `certificate ready to install through ${identity.connector}: ${identity.name}`, Math.max(identity.daysAgo - 2, 0), { connector: identity.connector });
     if (identity.targetState === "revoked") add("audit", `certificate revoked: ${identity.name}`, Math.max(identity.daysAgo - 3, 0), { reason: identity.revocationReason });
   }
   for (const cert of importedCertificates) add("discovered certificates", `certificate observed: ${cert.commonName}`, cert.observedDaysAgo, { source: cert.source });
