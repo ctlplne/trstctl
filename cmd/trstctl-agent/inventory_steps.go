@@ -6,6 +6,10 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"trstctl.com/trstctl/internal/agent"
 )
@@ -68,12 +72,34 @@ func startInventorySteps(ctx context.Context, steps []inventoryStep) <-chan stru
 			if ctx.Err() != nil {
 				return
 			}
-			scanCtx, stop := inventoryScanContext(ctx)
-			err := step.run(scanCtx)
-			stop()
+			err := runInventoryReport(ctx, step.run, inventoryRetryDelays)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "trstctl-agent: %s report failed: %v\n", step.name, err)
 			}
 		}
 	})
+}
+
+// inventoryRetryDelays space out the retries of a report the control plane
+// answered Unavailable, for example while another report creates the same
+// discovery source.
+var inventoryRetryDelays = []time.Duration{2 * time.Second, 5 * time.Second, 10 * time.Second}
+
+// runInventoryReport runs one inventory scan and report, each try under its
+// own scan deadline, and repeats it only while the control plane answers
+// Unavailable. Any other result, including success, ends it.
+func runInventoryReport(ctx context.Context, run func(context.Context) error, delays []time.Duration) error {
+	for attempt := 0; ; attempt++ {
+		scanCtx, stop := inventoryScanContext(ctx)
+		err := run(scanCtx)
+		stop()
+		if err == nil || attempt >= len(delays) || status.Code(err) != codes.Unavailable || ctx.Err() != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(delays[attempt]):
+		}
+	}
 }

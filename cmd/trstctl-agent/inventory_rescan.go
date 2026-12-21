@@ -80,11 +80,9 @@ func startCertificateRescanner(ctx context.Context, startup <-chan struct{}, eve
 				default:
 				}
 			}
-			scanCtx, stop := inventoryScanContext(ctx)
-			if err := run(scanCtx); err != nil && ctx.Err() == nil {
+			if err := runInventoryReport(ctx, run, inventoryRetryDelays); err != nil && ctx.Err() == nil {
 				fmt.Fprintf(os.Stderr, "trstctl-agent: inventory rescan failed: %v\n", err)
 			}
-			stop()
 			last = time.Now()
 		}
 	}()

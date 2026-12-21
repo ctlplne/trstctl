@@ -10,6 +10,9 @@
 - A host renewal that fails before installing a certificate now closes its
   rotation as failed with no successor, so the result recovery worker no longer
   warns about the same job every five seconds.
+- When two agents report their inventory at the same moment, the second is
+  answered `Unavailable` and the agent retries it shortly, instead of logging an
+  internal error and skipping its files until the next scan.
 - Security: the embedded policy engine is upgraded to OPA v1.23.3. Tenant
   policies no longer leak a set-valued grant to other keys or into other
   policies (GHSA-3286-9922-cjp3), and a value with a backslash can no longer

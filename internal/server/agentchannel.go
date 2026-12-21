@@ -1531,6 +1531,11 @@ findingLoop:
 		if errors.Is(err, orchestrator.ErrDiscoveryFindingInvalid) {
 			return nil, status.Error(codes.InvalidArgument, "inventory contains an oversized, invalid, or repeated finding")
 		}
+		if errors.Is(err, store.ErrResourceAdmissionBusy) {
+			// Another report from this tenant is creating the same source; the
+			// same report succeeds once that finishes.
+			return nil, status.Error(codes.Unavailable, "inventory is being recorded; retry the same report")
+		}
 		return nil, status.Errorf(codes.Internal, "record agent inventory: %v", err)
 	}
 	if err := a.claimManagedPrivateKeyFindings(ctx, info.TenantID, agentRowID(info.TenantID, info.CommonName), run.ID, managedKeys); err != nil {
