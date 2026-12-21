@@ -1514,6 +1514,23 @@ instead of being ignored:
 | `azure-keyvault` | `endpoint`, one of `oauth_credentials_ref` or `bearer_token_ref`, optional `api_version` |
 | `gcp-certificate-manager` | `endpoint`, `project`, `location`, one of `oauth_credentials_ref` or `bearer_token_ref`, optional `poll_interval`; optional `certificate_map_entry` (`<map>/<entry>`) makes deploys create fingerprint-named certificates bound through that map entry and the target rollback-capable (target name 50 characters or fewer) |
 
+**AWS Certificate Manager targets.** Without `listener_arn`, an `aws-acm` target
+re-imports each renewal in place into one existing ACM certificate, and the
+target's **name is that certificate's ARN**
+(`arn:aws:acm:<region>:<account>:certificate/<id>`); trstctl refuses to save an
+in-place target with any other name, because a first deploy cannot create the
+certificate. Import a certificate into ACM first (any placeholder) and name the
+target with its ARN, or set `listener_arn` (and `elb_endpoint` for a private
+endpoint) so each deploy imports a new certificate, points the load balancer
+listener at it, and can be rolled back. The control plane constructs only the
+native connectors listed in `connectors.enabled` (`TRSTCTL_CONNECTORS_ENABLED`),
+so list `aws-acm` there; a target test answers "the configured native connector
+is not loaded" until you do. Cloud certificate stores run on a network relay
+agent when one is enrolled for the tenant, from inside the network that reaches
+AWS, and otherwise from the control plane's own client. An endpoint over plain
+HTTP (a local stand-in) is accepted only for a loopback address and needs
+`connectors.allow_insecure_http` on the control plane.
+
 A relay connection test needs a complete current binding for an appliance change.
 For Cisco ISE, one certificate must hold all the requested roles on the selected node.
 For FortiGate, the selected administration interface or SSL-VPN portal must name

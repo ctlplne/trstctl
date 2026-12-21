@@ -1,5 +1,13 @@
 ## [Unreleased]
 
+- An in-place `aws-acm` target must be named by the ARN of the ACM certificate it
+  re-imports into; saving one with another name is refused with the two ways
+  forward (name it by the ARN, or set `listener_arn`), instead of a deploy that
+  retried `ResourceNotFoundException`. The configuration guide adds the
+  approval-token command's input and token format with a tested example, an
+  external signer over mTLS, a SoftHSM evaluation recipe, the headers a script
+  needs for the first-administrator claim, and SAML subject and SCIM sign-in
+  notes.
 - Secret reads are audited per reader, secret and outcome: a
   `secret.read_recorded` audit event names who read which secret and whether it
   was `read`, `denied` or `not_found`, on the native, versioned and

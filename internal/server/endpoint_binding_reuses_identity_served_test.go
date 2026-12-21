@@ -59,7 +59,7 @@ func TestEndpointBindingReusesTheIdentityClaimedForTheSameName(t *testing.T) {
 		t.Fatal(err)
 	}
 	status, body = secretsReq(t, h, http.MethodPost, "/api/v1/connectors/targets", tok, map[string]any{
-		"name": "cloud/acm/dp2-019", "connector": "aws-acm", "enabled": true,
+		"name": "arn:aws:acm:us-east-1:123456789012:certificate/dp2-019", "connector": "aws-acm", "enabled": true,
 		"config": map[string]any{"region": "us-east-1", "access_key_id": "AKIDTESTONLY", "secret_access_key_ref": "secret://connectors/aws-acm/dp2-019"},
 	})
 	if status != http.StatusCreated {

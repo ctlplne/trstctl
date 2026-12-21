@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"regexp"
 	"strings"
 	"time"
 
@@ -1695,6 +1696,10 @@ func (a *API) listOutboxCircuits(w http.ResponseWriter, r *http.Request) {
 	a.writeJSON(w, http.StatusOK, listResponse{Items: items})
 }
 
+// acmCertificateARN is an AWS Certificate Manager certificate ARN in any AWS
+// partition.
+var acmCertificateARN = regexp.MustCompile(`^arn:aws[a-z-]*:acm:[a-z0-9-]+:[0-9]{12}:certificate/[A-Za-z0-9-]+$`)
+
 func decodeDeploymentTargetRequest(r *http.Request) (deploymentTargetRequest, error) {
 	var raw json.RawMessage
 	if err := decodeJSON(r, &raw); err != nil {
@@ -1741,6 +1746,19 @@ func parseDeploymentTargetRequest(raw json.RawMessage) (deploymentTargetRequest,
 	}
 	if _, ok := cfg.(map[string]any); !ok {
 		return deploymentTargetRequest{}, errStatus(http.StatusBadRequest, "config must be a JSON object")
+	}
+	if req.Connector == "aws-acm" {
+		// C-07: without listener_arn the connector re-imports in place under
+		// the target's name, so that name must be the ACM certificate's ARN; a
+		// first deploy cannot create it. Say so here, not as a deploy that
+		// retries ResourceNotFoundException.
+		config := cfg.(map[string]any)
+		if listener, _ := config["listener_arn"].(string); strings.TrimSpace(listener) == "" && !acmCertificateARN.MatchString(req.Name) {
+			return deploymentTargetRequest{}, errStatus(http.StatusUnprocessableEntity,
+				"an aws-acm target without listener_arn re-imports in place into one ACM certificate, so its name must be that certificate's ARN "+
+					"(arn:aws:acm:<region>:<account>:certificate/<id>): import a certificate into ACM first and name the target with its ARN, "+
+					"or set listener_arn to import each certificate new and point the load balancer listener at it")
+		}
 	}
 	if req.Connector == "haproxy" {
 		config := cfg.(map[string]any)

@@ -2871,6 +2871,17 @@ The routes and what they answer:
   {"status":"already_set_up"}` and changes nothing. The passphrase needs at least 12
   characters and may not be the user name (`422`); there is no list of known-bad
   passphrases yet.
+- **Scripting the claim and sign-in.** These two routes run before any session
+  exists, so they accept only a request that looks like this server's own page:
+  `Content-Type: application/json`, an `Origin` header that is exactly this
+  server's origin (`server.public_origin` when set, otherwise the scheme and
+  host you reached), and, when present, `Sec-Fetch-Site: same-origin`. A script
+  sends `-H "Origin: https://trstctl.example.com"`; a missing or different
+  `Origin` answers `403` "this request must come from this server's own page".
+  After sign-in, every write made with the session cookies must also send the
+  `trstctl_csrf` cookie's value in an `X-CSRF-Token` header (the console does
+  this). Automation should use an API token (`Authorization: Bearer`), which
+  needs neither.
 - `POST /auth/local/login` takes `{"username","passphrase"}`. Every failure answers
   the same `401`, whether the user exists or not, and an unknown user costs the
   same Argon2id and database work as a real one. The first two wrong passphrases
@@ -3158,6 +3169,19 @@ the current session's exact sign-in subject. Use it to check the IdP's SCIM
 attribute mapping before the first provision. For LDAP, that subject is the
 directory-returned DN rather than the typed short login name, so case variants
 of one account share the same member and offboarding fences.
+
+For SAML, the subject is the assertion's `NameID`, and some identity providers
+send a different `NameID` depending on who started the sign-in. With Keycloak's
+defaults, for example, a sign-in started at trstctl (SP-initiated) can carry the
+email address while one started from the IdP's portal (IdP-initiated) carries
+the user name, and the two are two different members. Set the IdP client to one
+`NameID` format for both flows (persistent, or email), check the subject shown
+in **People and roles**, and provision SCIM to match it.
+
+SCIM creates and updates members; it is not a way to sign in. A SCIM-provisioned
+person signs in through the tenant's SAML, LDAP or OIDC mapping, and a tenant
+whose SCIM token has no matching sign-in mapping has members who cannot sign
+in. The provisioned subject must equal the subject that sign-in presents.
 
 Both `userName` and `externalId` are retained and returned. The selected attribute
 becomes the stable SCIM resource `id` and tenant-member subject. It cannot change
@@ -5734,6 +5758,149 @@ two ways:
 | `TRSTCTL_KMS_WRAP_CONFIG` | — | The configuration file of `trstctl-kms-wrap`, the adapter the signer runs for `--kms-wrap-command`: one block per provider, credentials as file paths (see [Signer topology and CA custody](#signer-topology-and-ca-custody)). Set it in the signer's environment; Helm sets it from `externalKMS.adapterConfigSecret`. |
 | `TRSTCTL_CA_CERT_FILE` | `data/ca/issuing-ca.crt` | Where the issuing CA's self-signed certificate is persisted, so the control plane **reuses the same CA cert** across restarts. |
 | `TRSTCTL_CA_PUBLIC_CERT_FILE` | — | Optional certificate-only mirror of the issuing CA. Use this to give an unprivileged bootstrap client the public trust anchor without mounting the private control-plane data volume. The control plane republishes it from `TRSTCTL_CA_CERT_FILE` on every successful CA bind. |
+
+
+### The approval-token command
+
+In production the control plane does not hold the signer's authorization
+secret. It runs `signer.auth_token_command` (`TRSTCTL_SIGNER_AUTH_TOKEN_COMMAND`)
+once per privileged signature and passes it the intent as JSON on stdin:
+
+```json
+{"key_handle": "...", "purpose": 3, "hash": "SHA-256", "padding": "",
+ "digest_b64": "...", "message_b64": "...", "tenant_id": "...",
+ "principal": "...", "operation_id": "..."}
+```
+
+`message_b64` is the content the digest was taken over (a certificate or CRL
+body), or absent with `message_omitted` set to `too_large` or `unavailable`.
+`tenant_id`, `principal` and `operation_id` are what the control plane asserts;
+an authority checks them against its own records. Purpose `-12` is a gated key
+destruction.
+
+The command prints the token as base64 on stdout. The token is HMAC-SHA256,
+keyed with the raw bytes of the signer's authorization secret (the signer's
+`--auth-secret` file, `sign-auth.bin`), over this byte string:
+`trstctl/sign-intent/v1` and a zero byte; then the key handle, the purpose as a
+4-byte big-endian two's-complement integer, the hash name, the padding name and
+the digest, where every field except the purpose is preceded by its length as a
+4-byte big-endian integer. The signer recomputes it and refuses a privileged
+signature without a match.
+
+The command is a messenger. The decision belongs to an authority outside the
+control plane's reach (its own host or service holding the secret), which
+hashes `message_b64` itself, compares the result with `digest_b64`, and
+decides on what the content says. A command that mints from the digest alone
+approves whatever a compromised control plane hashes. This example shows the
+token format and checks only that the message matches the digest, so it is for
+a lab:
+
+```python
+#!/usr/bin/env python3
+"""Lab approval-token command: approves every intent whose message matches its digest."""
+import base64, hashlib, hmac, json, os, struct, sys
+
+SECRET_FILE = os.environ.get("TRSTCTL_APPROVER_SECRET_FILE", "/etc/trstctl/approver/sign-auth.bin")
+HASHES = {"SHA-256": hashlib.sha256, "SHA-384": hashlib.sha384, "SHA-512": hashlib.sha512}
+
+
+def framed(value: bytes) -> bytes:
+    return struct.pack(">I", len(value)) + value
+
+
+def main() -> int:
+    intent = json.load(sys.stdin)
+    digest = base64.b64decode(intent["digest_b64"])
+    message = intent.get("message_b64")
+    if message is not None and intent["hash"] in HASHES:
+        if HASHES[intent["hash"]](base64.b64decode(message)).digest() != digest:
+            print("the message does not match the digest", file=sys.stderr)
+            return 1
+    canonical = (b"trstctl/sign-intent/v1\x00" + framed(intent["key_handle"].encode())
+                 + struct.pack(">I", intent["purpose"] & 0xFFFFFFFF)
+                 + framed(intent["hash"].encode()) + framed(intent["padding"].encode())
+                 + framed(digest))
+    with open(SECRET_FILE, "rb") as secret_file:
+        key = secret_file.read()
+    sys.stdout.write(base64.b64encode(hmac.new(key, canonical, hashlib.sha256).digest()).decode())
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+```
+
+A non-zero exit is a refusal: the signature is not made and the operation
+reports that the approval was refused.
+
+### An external signer over mTLS
+
+To run the signer as its own service on another host or container (for
+example the HSM signer image), start it with an mTLS listener and pin the
+control plane's client certificate:
+
+```bash
+trstctl-signer-hsm --mtls-listen=:9443 \
+  --mtls-cert=/etc/trstctl/signer-mtls/signer.pem --mtls-key=/etc/trstctl/signer-mtls/signer.key \
+  --mtls-peer-ca=/etc/trstctl/signer-mtls/peer-ca.pem --mtls-peer-pin=<hex SHA-256 of the control plane's public key> \
+  --keystore=/data/signer/keys --auth-secret=/data/signer/sign-auth.bin \
+  --license=/etc/trstctl/license/license.json --license-install-id=<installation ID>
+```
+
+and point the control plane at it with `TRSTCTL_SIGNER_MODE=external`,
+`TRSTCTL_SIGNER_MTLS_ADDRESS`, `TRSTCTL_SIGNER_MTLS_SERVER_NAME`, its own
+client certificate (`TRSTCTL_SIGNER_MTLS_CERT_FILE` and `..._KEY_FILE`), the
+signer's CA (`TRSTCTL_SIGNER_MTLS_PEER_CA_FILE`) and the signer's public-key pin
+(`TRSTCTL_SIGNER_MTLS_PEER_PIN`). Each side pins the other's exact public key; a
+certificate the CA signed but with another key is refused at the handshake.
+
+The signer creates `sign-auth.bin` on first start if it is missing. Give the
+approval authority a copy and configure `signer.auth_token_command` on the
+control plane. For an evaluation only, you may instead copy `sign-auth.bin` to
+the control plane, set `TRSTCTL_SIGNER_AUTH_SECRET_FILE` to it and
+`TRSTCTL_SIGNER_ALLOW_CO_RESIDENT_AUTHORIZER=true`; the control plane then mints
+its own tokens, which production deployments refuse. Once the control plane
+reaches the signer, complete the signer's one-time trust step: the HTTPS
+first-boot page shows the command and the key fingerprint to check
+(`TRSTCTL_SIGNER_TRUST_OPERATOR_COMMAND`).
+
+### Evaluating with SoftHSM
+
+The HSM signer image (`trstctl-signer-hsm`) carries the SoftHSM library but no
+token tools. To evaluate the PKCS#11 key-store wrap without a hardware HSM,
+initialize a SoftHSM token on a volume with the agent PKCS#11 image
+(`deploy/docker/Dockerfile.agent-pkcs11`), which has `softhsm2-util` and
+`pkcs11-tool`, then mount the same volume into the signer. Write a
+`softhsm2.conf` whose `directories.tokendir` is the mounted path:
+
+```text
+directories.tokendir = /tokens
+objectstore.backend = file
+log.level = ERROR
+```
+
+```bash
+docker volume create trstctl-hsm-tokens
+docker run --rm --user 0 -v trstctl-hsm-tokens:/tokens --entrypoint chown <agent-pkcs11 image> 65532:65532 /tokens
+docker run --rm --user 65532:65532 -v trstctl-hsm-tokens:/tokens -v "$PWD/softhsm2.conf:/etc/softhsm/softhsm2.conf:ro" \
+  -e SOFTHSM2_CONF=/etc/softhsm/softhsm2.conf --entrypoint softhsm2-util <agent-pkcs11 image> \
+  --init-token --free --label trstctl --so-pin <security officer PIN> --pin <user PIN>
+docker run --rm --user 65532:65532 -v trstctl-hsm-tokens:/tokens -v "$PWD/softhsm2.conf:/etc/softhsm/softhsm2.conf:ro" \
+  -e SOFTHSM2_CONF=/etc/softhsm/softhsm2.conf --entrypoint pkcs11-tool <agent-pkcs11 image> \
+  --module /usr/lib/softhsm/libsofthsm2.so --token-label trstctl --login --pin <user PIN> \
+  --keygen --key-type AES:32 --label trstctl-signer-keystore --sensitive
+```
+
+These PINs appear in your shell history, which is acceptable for a lab token
+only; a production HSM is initialized with its vendor's tools. Write the user
+PIN to a `0600` file for the adapter's `user_pin_file`, name the token in the
+adapter's `pkcs11` block (`module_path: /usr/lib/softhsm/libsofthsm2.so`,
+`token_label: trstctl`), and start the signer from the HSM image with the token
+volume, `SOFTHSM2_CONF`, `--kms-provider=pkcs11` and
+`--kms-key-ref=trstctl-signer-keystore`. A wrong PIN, a missing token or a
+missing key stops the signer at startup with the reason. A local KMS stand-in
+reached over plain HTTP needs `allow_insecure_loopback` in the adapter's
+provider block, and works only on a loopback address.
 
 ### Tenant names under the platform CA
 
