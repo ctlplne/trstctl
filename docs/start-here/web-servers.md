@@ -19,6 +19,10 @@ pages in the order you will use them and links the full journey for each step.
 | --- | --- |
 | A control plane you can open with validated TLS | [Local evaluation TLS](../local-evaluation-tls.md), including the isolated browser profile that changes nothing on your workstation |
 | The agent on the web-server host | [Deployment connectors](../features/deployment-connectors.md#host-executed-keys) — host families (Apache, NGINX, IIS, HAProxy, Caddy, Traefik) run with `"executor": "agent"` so the private key never leaves the host |
+| The agent channel on, and this path's host jobs allowed | Start the control plane with its agent channel ([Connect an agent](../getting-started.md#connect-an-agent-optional) lists the five `TRSTCTL_AGENT_CHANNEL_*` settings for one computer). Agents claim only jobs in `agent_channel.claimable_job_kinds`, which is empty by default: add `endpoint.renew` (the host's key and every renewal) and `connector.test` (the destination test). Add `endpoint.contain` now if you want host containment during a key-compromise response; it cannot be added mid-incident without a restart. Each change needs a control-plane restart. |
+| A host profile on the web-server host | The agent writes only the paths and runs only the commands named in its operator-owned `--host-exec-profile`. Write it before adding the destination; [Where credentials are installed](../features/deployment-connectors.md#console-journey-where-credentials-are-installed) has the NGINX example. A containment stop and its recovery action are entries in the same file. |
+| Revocation links in new certificates | Set `ca.publication_base_url` for the built-in CA, or `ca.hierarchy_revocation_base_url` for a CA created in trstctl, to an origin clients can reach, such as this control plane's own address, **before** issuing. Certificates issued earlier carry no CRL or OCSP link, so clients cannot check them ([publishing links](../configuration.md#publishing-issuer-and-revocation-links-for-the-built-in-ca)). |
+| A CA you can create alone | On a one-person evaluation choose **Just me** in the setup wizard's organization step. The built-in CA ceremony then asks for one approval, which you give with **Approve as the only operator**. With **Me and others**, another custodian approves. |
 | An owner with a current attestation | **Ownership → Add owner** attests on create; an owner without a current attestation is refused at the endpoint preview |
 | Your CA registered (or the built-in evaluation CA) | [Keep your existing CA](../journeys/preserve-existing-ca.md#operator-prerequisites): for ACME CAs, a DNS-01 provider configuration that covers the listener's zone |
 
@@ -43,7 +47,9 @@ pages in the order you will use them and links the full journey for each step.
 5. **Authorize issuance and deployment**: exactly one issuance; the host generates the
    key and sends a CSR; the agent installs and verifies the listener.
 6. **Identities → View details → Renew** when you want to see a renewal happen now; the
-   automatic renewal window is on **Identities → Lifecycle automation**.
+   automatic renewal window is on **Identities → Lifecycle automation**. To watch
+   unattended renewals during an evaluation, use a short profile as described in
+   [short lifetimes for an evaluation](../features/lifecycle-and-pqc.md#short-lifetimes-for-an-evaluation).
 7. **Notifications → Routing policies**: route the owner to your incident channel,
    **Review exact route**, save, then **Channels & test → Queue test**. Export the
    evidence bundle from **Audit → Signatures and evidence export**.

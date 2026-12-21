@@ -5,6 +5,10 @@
   alone: the console asks for one approval, given with Approve as the only
   operator, instead of a second approval nobody could give. The server still
   enforces its own floor, two under regulated governance.
+- The web-server start page lists the prerequisites the shortest path needs:
+  the agent channel and its allowed host jobs, the host profile, revocation
+  links before the first issuance, and creating a CA alone. A new section
+  explains short certificate lifetimes for an evaluation.
 - `trstctl token create --claimed` works on Compose and other deployments with
   external PostgreSQL: it reads the workspace the first administrator claimed
   from the deployment's database and never registers a new one. The guide no

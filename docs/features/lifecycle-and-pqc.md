@@ -93,9 +93,7 @@ three signals, tenant-isolated at the database layer:
   `5m`) before issuance so clients with a slow clock accept it at once, and a
   profile's maximum validity includes that backdate. Their renewal window is the
   last third of the signed lifetime. An eight-minute profile therefore leaves
-  about three minutes after issuance and renews about a minute in. To watch
-  unattended renewals during an evaluation, use a profile of 30 minutes or more,
-  or lower `not_before_skew` (the minimum is `30s`).
+  about three minutes after issuance and renews about a minute in.
 
   A fallback longer than the certificate's entire lifetime must not cause renewal on
   every sweep. New endpoint leaves issued by the platform or a selected private CA
@@ -131,8 +129,8 @@ three signals, tenant-isolated at the database layer:
 - **Alert before expiry.** It finds certificates inside the `alert_before` window,
   enriches the alert with the owner and approver recipients, enqueues a notification,
   stamps `alerted_at` so it doesn't nag, and emits `certificate.expiring`. When
-  trstctl renews a certificate by itself (a deployed identity serves it through a
-  verified installation and no operator rollback holds its renewal) and its whole
+  trstctl renews a certificate by itself (the lifecycle scheduler renews it for a
+  deployed identity and no operator rollback holds that renewal) and its whole
   lifetime fits inside `alert_before`, such as a seven-day or an evaluation
   certificate, it would otherwise warn the moment it is issued and again for every
   successor. Its warning waits until its renewal is overdue: the end of its renewal
@@ -309,6 +307,18 @@ The control limits are intentional and visible:
 - **Rollback** is available through Connectors only when a deployed predecessor and a
   connector-backed rollback procedure exist. The rotation run keeps the public rollback
   reference used to verify that recovery.
+
+### Short lifetimes for an evaluation
+
+To watch unattended renewals in one sitting, use a profile of 30 minutes or
+more, or lower `lifecycle.not_before_skew` (minimum `30s`) and restart. The
+scheduler checks once a minute and renews in the last third of the signed
+lifetime. A failed renewal is retried with backoff, and a fix applied after
+the old certificate expires still leaves a short gap: with a six-minute
+certificate, a configuration error fixed four minutes later can mean about
+half a minute of an expired certificate. Expiry warnings for certificates
+the scheduler renews arrive only once a renewal is overdue (see **Alert
+before expiry** above).
 
 ### Crypto-agility (F16)
 
