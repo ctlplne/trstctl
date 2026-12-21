@@ -1372,6 +1372,10 @@ func (a *agentService) ReportInventory(ctx context.Context, req *transport.Inven
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "match managed host keys: %v", err)
 	}
+	managedCertificates, err := a.managedCertificateFindings(ctx, info.TenantID, agentRowID(info.TenantID, info.CommonName), req)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "match managed certificate files: %v", err)
+	}
 	// X1: what an observer saw on the wire is accepted only from an agent whose
 	// certificate carries the observer role, and only as observation kinds.
 	if sourceKind == agentObserverSourceKind && !agentHasRole(info.Roles, mtls.AgentRoleObserver) {
@@ -1531,6 +1535,9 @@ findingLoop:
 	}
 	if err := a.claimManagedPrivateKeyFindings(ctx, info.TenantID, agentRowID(info.TenantID, info.CommonName), run.ID, managedKeys); err != nil {
 		return nil, status.Errorf(codes.Unavailable, "reconcile managed host keys: %v", err)
+	}
+	if err := a.claimManagedCertificateFindings(ctx, info.TenantID, agentRowID(info.TenantID, info.CommonName), run.ID, managedCertificates); err != nil {
+		return nil, status.Errorf(codes.Unavailable, "reconcile managed certificate files: %v", err)
 	}
 	// X2-L5R: libraries and keystore keys are CBOM assets too. The report
 	// is recorded either way; a failed CBOM write asks the agent to send it

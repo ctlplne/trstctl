@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/graph"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -41,6 +42,10 @@ func ScoreInventory(ctx context.Context, st *store.Store, tenantID string) ([]Cr
 	}
 	g := &reachOnce{g: built}
 	now := time.Now()
+	use, err := loadInventoryUse(ctx, st, tenantID)
+	if err != nil {
+		return nil, err
+	}
 
 	var out []CredentialRisk
 	after := store.ZeroUUID
@@ -53,7 +58,10 @@ func ScoreInventory(ctx context.Context, st *store.Store, tenantID string) ([]Cr
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			out = append(out, scoreCertificate(g, c, now))
+			if !use.inUse(c) {
+				continue
+			}
+			out = append(out, scoreCertificate(g, c, now, use.ownCA(c)))
 		}
 		if len(page) < pageSize {
 			break
@@ -65,16 +73,62 @@ func ScoreInventory(ctx context.Context, st *store.Store, tenantID string) ([]Cr
 	return out, nil
 }
 
+// inventoryUse says which certificate rows are credentials someone acts on. A
+// superseded certificate was replaced by its renewal and a revoked one is no
+// longer trusted, so neither is ranked, unless a rollback put the superseded
+// one back into service. The tenant's own CA certificates are custodied by the
+// CA hierarchy: they are not orphaned, and their rotation starts at issuance.
+type inventoryUse struct {
+	restored map[string]bool
+	ownCAs   map[string]bool
+}
+
+func loadInventoryUse(ctx context.Context, st *store.Store, tenantID string) (inventoryUse, error) {
+	restored, err := st.CertificateFingerprintsRestoredByRollback(ctx, tenantID)
+	if err != nil {
+		return inventoryUse{}, err
+	}
+	authorities, err := st.ListCAAuthorities(ctx, tenantID)
+	if err != nil {
+		return inventoryUse{}, err
+	}
+	ownCAs := make(map[string]bool, len(authorities))
+	for _, authority := range authorities {
+		info, err := certinfo.Inspect([]byte(authority.CertificatePEM))
+		if err != nil || !info.IsCA {
+			continue
+		}
+		ownCAs[strings.ToLower(info.SHA256Fingerprint)] = true
+	}
+	return inventoryUse{restored: restored, ownCAs: ownCAs}, nil
+}
+
+func (u inventoryUse) inUse(c store.Certificate) bool {
+	switch c.Status {
+	case "revoked":
+		return false
+	case "superseded":
+		return u.restored[c.Fingerprint]
+	default:
+		return true
+	}
+}
+
+func (u inventoryUse) ownCA(c store.Certificate) bool {
+	return u.ownCAs[strings.ToLower(c.Fingerprint)]
+}
+
 // scoreCertificate derives a certificate's signals (exposure from the graph, the
-// rest from the inventory row) and scores it.
-func scoreCertificate(g reacher, c store.Certificate, now time.Time) CredentialRisk {
+// rest from the inventory row) and scores it. ownCA marks one of the tenant's
+// own CA certificates.
+func scoreCertificate(g reacher, c store.Certificate, now time.Time, ownCA bool) CredentialRisk {
 	exposure := credentialExposure(g, "cert:"+c.ID)
 	priv := inferPrivilege(c, exposure)
 	sens := inferSensitivity(c)
-	ownerActive := c.OwnerID != nil && *c.OwnerID != ""
+	ownerActive := ownCA || (c.OwnerID != nil && *c.OwnerID != "")
 
 	lastRotated := deref(c.RenewedAt)
-	if lastRotated.IsZero() && managedIssuanceSource(c.Source) {
+	if lastRotated.IsZero() && (ownCA || managedIssuanceSource(c.Source)) {
 		// First issuance is the start of the current credential generation. A
 		// certificate trstctl just issued is not infinitely stale. Imported and
 		// discovered certificates remain unknown until renewal evidence exists.

@@ -91,6 +91,7 @@ func main() {
 	certPath := flag.String("cert", "agent.crt", "path to persist the agent certificate")
 	rotateEvery := flag.Duration("rotate-every", 12*time.Hour, "how often to rotate the client certificate")
 	inventoryCertRoots := flag.String("inventory-cert-roots", "", "comma-separated directories whose public certificates the agent inventories and reports over the agent channel")
+	inventoryRescanEvery := flag.Duration("inventory-rescan-every", defaultInventoryRescanEvery, "how often the agent scans --inventory-cert-roots again; it also rescans after finishing host jobs. 0 rescans only after host jobs; otherwise at least 1m")
 	inventoryOSTrustRoots := flag.String("inventory-os-trust-roots", "", "comma-separated OS trust-store files/directories whose public CA certificates the agent inventories")
 	inventoryJavaTrustStores := flag.String("inventory-java-trust-stores", "", "comma-separated Java JKS/cacerts trust stores whose public CA certificates the agent inventories")
 	inventoryJavaTrustStorePassword := flag.String("inventory-java-trust-store-password", "changeit", "password for Java JKS/cacerts trust stores")
@@ -273,6 +274,10 @@ func main() {
 	flag.Parse()
 	if flag.NArg() != 0 {
 		fmt.Fprintln(os.Stderr, "trstctl-agent: unexpected command or argument; use --help for usage")
+		os.Exit(2)
+	}
+	if err := validInventoryRescanEvery(*inventoryRescanEvery); err != nil {
+		fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
 		os.Exit(2)
 	}
 	if *sshKRLResetKeygen {
@@ -571,6 +576,7 @@ func main() {
 		allowInsecureDevBootstrapTokenArg: *allowInlineToken,
 		allowInsecureLoopbackEnrollment:   *allowLoopbackEnrollment,
 		inventoryCertRoots:                splitList(*inventoryCertRoots),
+		inventoryRescanEvery:              *inventoryRescanEvery,
 		edgeJournalUpload:                 edgeJournalUploadPath(*edgeJournalUpload, *edgeJournalPath),
 		edgeRenewal:                       edgeRenewalOptions{edge: edgeOpts, enabled: *edgeRenew, before: *edgeRenewBefore},
 		inventoryOSTrustRoots:             splitList(*inventoryOSTrustRoots),
@@ -713,6 +719,7 @@ type agentOptions struct {
 	allowInsecureDevBootstrapTokenArg bool
 	allowInsecureLoopbackEnrollment   bool
 	inventoryCertRoots                []string
+	inventoryRescanEvery              time.Duration
 	inventoryOSTrustRoots             []string
 	inventoryJavaTrustStores          []string
 	inventoryJavaTrustStorePassword   string
@@ -1070,7 +1077,12 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 	// each under its own scan deadline, so none holds out the heartbeat loop.
 	otherCtx, stopOther := context.WithCancel(ctx)
 	defer stopOther() // cancel before the mTLS channel closes on rotation
-	startInventorySteps(otherCtx, startupInventorySteps(o, a, ch))
+	startupDone := startInventorySteps(otherCtx, startupInventorySteps(o, a, ch))
+	var rescanner *certificateRescanner
+	if len(o.inventoryCertRoots) > 0 {
+		rescanner = startCertificateRescanner(otherCtx, startupDone, o.inventoryRescanEvery, inventoryRescanSettle, minInventoryRescanEvery,
+			func(c context.Context) error { return reportFilesystemInventory(c, a, ch, o.inventoryCertRoots) })
+	}
 
 	stopObserver := startObserver(ctx, a, ch) // X1: passive handshake observation, observer role only
 	defer stopObserver()
@@ -1265,6 +1277,8 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 				fmt.Fprintln(os.Stderr, "trstctl-agent: relay claim failed:", result.err)
 			} else if result.executed > 0 {
 				fmt.Printf("trstctl-agent: relay executed %d job(s)\n", result.executed)
+				// A finished host job may have replaced a certificate file.
+				rescanner.Request()
 			}
 			if rotationPending {
 				rotationPending = false

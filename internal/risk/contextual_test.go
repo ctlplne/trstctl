@@ -130,7 +130,7 @@ func TestFreshCertificateIsNotImmediatelyRotationOverdue(t *testing.T) {
 	base := scoreCertificate(g, store.Certificate{
 		ID: "fresh-1", Subject: "fresh.example.test", NotBefore: &notBefore, NotAfter: &notAfter, CreatedAt: notBefore,
 		Source: "issued",
-	}, now)
+	}, now, false)
 	if base.Components.Rotation >= 0.75 {
 		t.Fatalf("fresh certificate rotation component = %.3f, want below overdue threshold", base.Components.Rotation)
 	}
@@ -142,7 +142,7 @@ func TestFreshCertificateIsNotImmediatelyRotationOverdue(t *testing.T) {
 	imported := scoreCertificate(g, store.Certificate{
 		ID: "fresh-import", Subject: "import.example.test", NotBefore: &notBefore, NotAfter: &notAfter, CreatedAt: notBefore,
 		Source: "import",
-	}, now)
+	}, now, false)
 	if imported.Components.Rotation != 1 {
 		t.Fatalf("import without renewal evidence rotation component = %.3f, want unknown-risk maximum", imported.Components.Rotation)
 	}
@@ -287,4 +287,44 @@ func mustJSON(t *testing.T, v any) json.RawMessage {
 		t.Fatal(err)
 	}
 	return raw
+}
+
+// The tenant's own CA certificate, found in a chain file by a host agent, is
+// custodied by the CA hierarchy: it is neither orphaned nor overdue for rotation
+// on the day it was issued. The same certificate from an unknown issuer stays
+// unowned and of unknown rotation.
+func TestOwnCACertificateIsCustodiedAndRotatesFromIssuance(t *testing.T) {
+	now := time.Date(2026, 12, 21, 5, 0, 0, 0, time.UTC)
+	notBefore := now.Add(-time.Hour)
+	notAfter := now.Add(10 * 365 * 24 * time.Hour)
+	g := graph.New()
+	g.AddNode(graph.Node{ID: "cert:root-1", Kind: graph.KindCredential, Name: "root-1"})
+	discovered := store.Certificate{
+		ID: "root-1", Subject: "CN=Trust Root CA", NotBefore: &notBefore, NotAfter: &notAfter, CreatedAt: now,
+		Source: "discovery:agent:filesystem", Status: "active",
+	}
+	own := scoreCertificate(g, discovered, now, true)
+	if !own.OwnerActive || own.Components.Owner != 0 || own.Components.Rotation >= 0.75 {
+		t.Fatalf("own CA signals = owner %t/%.2f rotation %.3f; want custodied and freshly rotated", own.OwnerActive, own.Components.Owner, own.Components.Rotation)
+	}
+	reasons := contextualPriority(own, g.BlastRadius("cert:root-1"), now).PriorityReasons
+	if slices.Contains(reasons, "orphaned_owner") || slices.Contains(reasons, "stale_rotation") {
+		t.Fatalf("own CA reasons = %#v; must not be orphaned or overdue", reasons)
+	}
+	foreign := scoreCertificate(g, discovered, now, false)
+	if foreign.OwnerActive || foreign.Components.Rotation != 1 {
+		t.Fatalf("unknown CA signals = owner %t rotation %.3f; want unowned with unknown rotation", foreign.OwnerActive, foreign.Components.Rotation)
+	}
+}
+
+// Only findings nobody has answered are ranked as risks of their own.
+func TestOnlyOpenDiscoveryFindingsAreRanked(t *testing.T) {
+	for status, want := range map[string]bool{
+		"": true, "unmanaged": true, "investigating": true,
+		"managed": false, "dismissed": false, "remediated": false, "accepted_risk": false,
+	} {
+		if got := openDiscoveryFinding(store.DiscoveryFinding{TriageStatus: status}); got != want {
+			t.Errorf("open(%q) = %t, want %t", status, got, want)
+		}
+	}
 }

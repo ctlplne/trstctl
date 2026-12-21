@@ -825,6 +825,25 @@ describe("discovery control-plane surface", () => {
     expect(within(leak).queryByText(/Known decoy/)).not.toBeInTheDocument();
   });
 
+  // A certificate file can hold a leaf and its issuer under one path: the
+  // subject and a CA marker tell the two findings apart.
+  it("tells a leaf and its CA from the same certificate file apart", async () => {
+    const seeded = await apiMock.discoveryFindings();
+    const path = "/etc/nginx/tls/payments.crt";
+    apiMock.discoveryFindings.mockReset().mockResolvedValue({
+      items: [
+        { ...seeded.items[0], id: "file-leaf", ref: path, fingerprint: "a".repeat(64), metadata: { subject: "CN=payments.svc", is_ca: "false" } },
+        { ...seeded.items[0], id: "file-ca", ref: path, fingerprint: "b".repeat(64), metadata: { subject: "CN=Trust Root CA", is_ca: "true" } },
+      ],
+    });
+    renderDiscovery();
+    const leaf = (await screen.findByText("Subject CN=payments.svc")).closest("tr") as HTMLTableRowElement;
+    expect(within(leaf).queryByText("CA certificate")).not.toBeInTheDocument();
+    const ca = screen.getByText("Subject CN=Trust Root CA").closest("tr") as HTMLTableRowElement;
+    expect(within(ca).getByText("CA certificate")).toBeInTheDocument();
+    expect(within(ca).getAllByText(path).length).toBeGreaterThan(0);
+  });
+
   // N10-L2: a CT finding for a certificate issued to an IP address lists the
   // address with its names and says which watch entry it matched.
   it("shows a CT finding's IP address names and the watch entry it matched", async () => {

@@ -76,8 +76,8 @@ func TestScoreCertificateUsesGraphExposure(t *testing.T) {
 			RenewedAt: tptr(now.Add(-24 * time.Hour)),
 		}
 	}
-	exposed := scoreCertificate(g, mk("c1"), now)
-	isolated := scoreCertificate(g, mk("c2"), now)
+	exposed := scoreCertificate(g, mk("c1"), now, false)
+	isolated := scoreCertificate(g, mk("c2"), now, false)
 
 	if exposed.Exposure != 3 || isolated.Exposure != 0 {
 		t.Fatalf("exposure: c1=%d c2=%d, want 3/0", exposed.Exposure, isolated.Exposure)

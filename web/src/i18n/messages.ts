@@ -19913,6 +19913,14 @@ export const messages = {
     defaultMessage: "Known decoy: {name} (planted on purpose, not a leak)",
     description: "Q6-L4: a scan finding that holds a live decoy secret's value.",
   },
+  "discovery.findings.certificateSubject": {
+    defaultMessage: "Subject {subject}",
+    description: "The subject of a discovered certificate, so certificates found in the same file can be told apart.",
+  },
+  "discovery.findings.certificateAuthority": {
+    defaultMessage: "CA certificate",
+    description: "Marks a discovered certificate that is a certificate authority, such as the issuer chain stored beside a leaf.",
+  },
   "discovery.findings.historical": {
     defaultMessage: "No longer observed",
     description: "Filter for historical records absent from a verified complete report.",

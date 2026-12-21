@@ -51,7 +51,9 @@ Refresh before making decisions on a changing inventory.
 ### When a certificate disappears from an agent directory
 
 The agent scans the directories configured with `--inventory-cert-roots`
-at startup. In **Runs**, check for a partial result. The agent log counts
+at startup, again a few seconds after it finishes host jobs (a renewal may have
+replaced a file), and every `--inventory-rescan-every` (default `6h`; `0` keeps only
+the scans after host jobs). In **Runs**, check for a partial result. The agent log counts
 malformed certificate files, unreadable or oversized entries and scan limits.
 Check the PEM or DER format, file access and sizes, then run the agent again.
 A partial scan still reports the valid certificates it could read.
@@ -66,6 +68,16 @@ upgrading, scan while files are present to establish that coverage.
 
 A missing file does not prove that a running service reloaded its certificate
 or that the issuer revoked it. Check the live endpoint and issuer separately.
+
+### Certificates trstctl manages on the host
+
+When the enrolled host agent reports a file at a destination's configured certificate
+path, and the file holds the certificate trstctl delivered, restored or verified there
+with an installation check, the finding is recorded as **managed** by that identity.
+Your own CA certificate in the same file is recorded with it. The triage history names
+the agent and the reason. The same certificate at another path or on another host stays
+unmanaged, so a stray copy remains visible. Earlier operator decisions, such as a
+dismissal or an investigation, are kept.
 
 trstctl discovers credentials five ways, and each suits a different corner of your
 estate: scanning the network from outside, asking a
@@ -627,7 +639,7 @@ token. Offboarding never deletes the old row: the actor, reason, and time remain
 tombstone, so recovery cannot erase the failure that caused it.
 
 For Linux certificate files, the shipped agent can inventory public certificate roots at
-startup with `--inventory-cert-roots`, reporting references, fingerprints, and
+startup and on later rescans with `--inventory-cert-roots`, reporting references, fingerprints, and
 certificate metadata only — never private keys or secret values.
 
 After an agent reports a public certificate, compare its fingerprint in
@@ -2074,7 +2086,7 @@ what it is.
   `manual`, plus metadata-only `ssh`, `secret_store`, `api_key`, and `agent`.
 - **Discovery source kinds (agent):** `filesystem`, `pkcs11`, `windows-store`,
   `k8s-secret`, `trust-store`, `private-key`.
-- **Agent inventory flags:** `--inventory-cert-roots`, `--inventory-os-trust-roots`,
+- **Agent inventory flags:** `--inventory-cert-roots`, `--inventory-rescan-every`, `--inventory-os-trust-roots`,
   `--inventory-java-trust-stores`, `--inventory-java-trust-store-password`,
   `--inventory-nss-trust-roots`, `--inventory-browser-trust-roots`,
   `--inventory-private-key-roots`, `--inventory-ssh-host-key-globs`,

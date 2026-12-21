@@ -26,11 +26,23 @@
   signing requests and linked from the request page.
 - A refused local reload or check command names the program a symbolic link
   resolves to, so the profile can use that path.
+- Discovery recognizes the certificates trstctl manages on a host. When the
+  enrolled agent reports a destination's certificate file holding the certificate
+  trstctl delivered, restored or verified there, the finding is recorded as
+  managed by that identity, with your own CA certificate in the same file. A
+  copy elsewhere stays unmanaged.
+- The host agent scans its certificate directories again after finishing host
+  jobs and every `--inventory-rescan-every` (default `6h`), so discovery no
+  longer shows a certificate a renewal replaced until the agent restarts.
 - A failed renewal names the host's reason when the host reported one: its
   configuration test refused the certificate, its reload command failed, or it
   refused to write the files. The alert and the identity show it.
 - A failed host containment alert names the host's answer, such as a missing
   containment binding, and links to the incident with its key filled in.
+- What to fix first ranks credentials in use. Certificates replaced by renewal
+  or revoked are left out unless a rollback restored them, your own CA is no
+  longer shown as ownerless and overdue, and answered or no longer observed
+  discovery findings are left out.
 - The Compose installer retries interrupted registry reads twice. A denied
   request or a failed integrity check still stops installation.
 - Future releases include the signed Helm chart and its checksum in the

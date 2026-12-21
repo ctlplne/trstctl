@@ -78,6 +78,10 @@ func contextualReport(ctx context.Context, st *store.Store, tenantID string) ([]
 	for _, assignment := range assignments {
 		assignmentByInventoryID[assignment.InventoryID] = assignment
 	}
+	use, err := loadInventoryUse(ctx, st, tenantID)
+	if err != nil {
+		return nil, nil, err
+	}
 
 	var out []ContextualPriority
 	var certificates []CredentialRisk
@@ -91,7 +95,10 @@ func contextualReport(ctx context.Context, st *store.Store, tenantID string) ([]
 			if err := ctx.Err(); err != nil {
 				return nil, nil, err
 			}
-			base := scoreCertificate(g, c, now)
+			if !use.inUse(c) {
+				continue
+			}
+			base := scoreCertificate(g, c, now, use.ownCA(c))
 			certificates = append(certificates, base)
 			impact := g.Reach(base.GraphNodeID)
 			out = append(out, contextualPriority(base, impact, now))
@@ -189,9 +196,19 @@ func contextualDiscoveryPriorities(
 		if err != nil {
 			return nil, err
 		}
+		absent, err := st.FilesystemAbsences(ctx, tenantID, findingIDs(page))
+		if err != nil {
+			return nil, err
+		}
 		for _, finding := range page {
 			if err := ctx.Err(); err != nil {
 				return nil, err
+			}
+			// Only open findings are risks of their own: a finding claimed as
+			// managed, dismissed, remediated or accepted is answered elsewhere, and
+			// one a newer complete scan no longer saw is gone.
+			if !openDiscoveryFinding(finding) || !absent[finding.ID].IsZero() {
+				continue
 			}
 			assignment, assigned := assignmentByInventoryID["finding/"+finding.ID]
 			base := scoreDiscoveryFinding(g, finding, now, assigned)
@@ -204,6 +221,25 @@ func contextualDiscoveryPriorities(
 			return out, nil
 		}
 		after = page[len(page)-1].ID
+	}
+}
+
+func findingIDs(page []store.DiscoveryFinding) []string {
+	ids := make([]string, 0, len(page))
+	for _, finding := range page {
+		ids = append(ids, finding.ID)
+	}
+	return ids
+}
+
+// openDiscoveryFinding is a finding nobody has answered yet: never triaged,
+// unmanaged, or under investigation.
+func openDiscoveryFinding(finding store.DiscoveryFinding) bool {
+	switch finding.TriageStatus {
+	case "", "unmanaged", "investigating":
+		return true
+	default:
+		return false
 	}
 }
 

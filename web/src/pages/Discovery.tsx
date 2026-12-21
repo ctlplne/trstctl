@@ -72,6 +72,14 @@ function knownDecoyName(finding: DiscoveryFinding): string {
   const decoy = metadata?.known_decoy as { name?: unknown } | undefined;
   return typeof decoy?.name === "string" ? decoy.name : "";
 }
+// A certificate file can hold a leaf and its issuer chain under one path. The
+// subject and a CA marker tell those findings apart.
+function certificateIdentity(finding: DiscoveryFinding): { subject: string; ca: boolean } {
+  if (finding.kind !== "x509_certificate") return { subject: "", ca: false };
+  const metadata = finding.metadata as Record<string, unknown> | undefined;
+  const subject = typeof metadata?.subject === "string" ? metadata.subject : "";
+  return { subject, ca: metadata?.is_ca === "true" || metadata?.is_ca === true };
+}
 type FindingTriageFilter = "all" | "removed" | FindingTriageStatus;
 type FindingFacetFilter = string;
 type FindingFilters = { triage: FindingTriageFilter; owner: FindingFacetFilter; team: FindingFacetFilter; tag: FindingFacetFilter };
@@ -2659,6 +2667,10 @@ function FindingTable({
           <span className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             {!finding.removed_at && <TriagePill status={findingTriageStatus(finding)} />}
             <span>{discoveryFindingKindLabel(t, finding.kind)}</span>
+            {certificateIdentity(finding).ca ? <span className="font-medium">{t("discovery.findings.certificateAuthority")}</span> : null}
+            {certificateIdentity(finding).subject ? (
+              <span>{t("discovery.findings.certificateSubject", { subject: certificateIdentity(finding).subject })}</span>
+            ) : null}
             {knownDecoyName(finding) ? (
               <span className="font-medium text-muted-foreground">{t("discovery.findings.knownDecoy", { name: knownDecoyName(finding) })}</span>
             ) : null}

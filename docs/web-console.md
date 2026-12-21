@@ -541,6 +541,12 @@ greatest real-world risk. Human-readable reasons explain why each item matters, 
 versioned `CAP-POST-05` model contract, score inputs, evidence IDs, generation time,
 and projection coverage remain available under **Exact score and evidence**.
 
+The worklist ranks credentials in use. A certificate replaced by its renewal, or a
+revoked one, is left out unless a rollback put it back into service. Your own CA
+certificates count as custodied by the CA hierarchy, with rotation measured from their
+issuance. A discovery finding counts only while it is open, that is unmanaged or under
+investigation, and while the newest complete scan of the same directories still sees it.
+
 The full certificate score projection and NHI posture panels for policy compliance,
 over-privilege, stale/static credentials, exposure, and the automatic NHI posture actions
 the tenant's `nhi_posture` rules ask for (each match's action and last automatic run)
