@@ -1021,10 +1021,32 @@ func (f *awsSecretsManagerSyncFixture) handle(w http.ResponseWriter, r *http.Req
 	raw, _ := io.ReadAll(r.Body)
 	var req struct {
 		Name         string `json:"Name"`
+		SecretID     string `json:"SecretId"`
 		SecretBinary string `json:"SecretBinary"`
 	}
-	if err := json.Unmarshal(raw, &req); err != nil || req.Name == "" {
+	if err := json.Unmarshal(raw, &req); err != nil {
 		http.Error(w, "json", http.StatusBadRequest)
+		return
+	}
+	// As AWS does: PutSecretValue names the secret with SecretId and updates an
+	// existing secret; CreateSecret names it with Name.
+	name := req.SecretID
+	switch r.Header.Get("X-Amz-Target") {
+	case "secretsmanager.PutSecretValue":
+		if req.SecretID == "" || req.Name != "" {
+			w.Header().Set("Content-Type", "application/x-amz-json-1.1")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"__type":"ValidationException","message":"Value null at 'secretId' failed to satisfy constraint"}`))
+			return
+		}
+	case "secretsmanager.CreateSecret":
+		name = req.Name
+		if name == "" {
+			http.Error(w, "json", http.StatusBadRequest)
+			return
+		}
+	default:
+		http.Error(w, "target", http.StatusBadRequest)
 		return
 	}
 	decoded, err := base64.StdEncoding.DecodeString(req.SecretBinary)
@@ -1033,10 +1055,10 @@ func (f *awsSecretsManagerSyncFixture) handle(w http.ResponseWriter, r *http.Req
 		return
 	}
 	f.mu.Lock()
-	f.values[req.Name] = string(decoded)
+	f.values[name] = string(decoded)
 	f.mu.Unlock()
 	w.Header().Set("Content-Type", "application/x-amz-json-1.1")
-	_, _ = w.Write([]byte(`{"ARN":"arn:aws:secretsmanager:us-east-1:111111111111:secret:` + req.Name + `","Name":"` + req.Name + `"}`))
+	_, _ = w.Write([]byte(`{"ARN":"arn:aws:secretsmanager:us-east-1:111111111111:secret:` + name + `","Name":"` + name + `"}`))
 }
 
 func (f *awsSecretsManagerSyncFixture) value(name string) string {
