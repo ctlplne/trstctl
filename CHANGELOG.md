@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+- Security: the embedded policy engine is upgraded to OPA v1.23.3. Tenant
+  policies no longer leak a set-valued grant to other keys or into other
+  policies (GHSA-3286-9922-cjp3), and a value with a backslash can no longer
+  skip a `glob.match` deny rule (GHSA-5g9p-48c5-fv9h). A rule that iterates an
+  empty collection compiles again and grants nothing.
 - A certificate you installed by hand can enter managed renewal. The enrolled
   host agent confirms the installed certificate, its matching key and the chain
   served on three fresh connections, without changing the host. You choose

@@ -40,13 +40,87 @@ allow if { allow }`,
 		`package trstctl.policy
 default allow := false
 allow if { obj := {}; obj.missing }`,
-		`package trstctl.policy
-default allow := false
-allow if { some x in []; x == 1 }`,
 	} {
 		if _, err := policy.New(policy.Config{Module: invalid}); err == nil {
 			t.Fatalf("OPA accepted recursive or invalid empty-composite tenant module: %s", invalid)
 		}
+	}
+	// OPA 1.21.0 rejected iterating a known-empty collection by mistake and
+	// 1.22.2 restored it. Such a rule compiles and grants nothing.
+	empty, err := policy.New(policy.Config{Module: `package trstctl.policy
+default allow := false
+allow if { some x in []; x == 1 }`})
+	if err != nil {
+		t.Fatalf("iterating an empty collection must compile: %v", err)
+	}
+	if decision, err := empty.Evaluate(t.Context(), policy.Input{TenantID: "tenant-a", Action: policy.ActionIssue}); err != nil || decision.Allow {
+		t.Fatalf("iterating an empty collection granted %+v, %v", decision, err)
+	}
+}
+
+// GHSA-5g9p-48c5-fv9h: before OPA 1.23.3 the rule index split a glob.match
+// value as if a backslash escaped the next delimiter, so a value with a
+// backslash skipped the deny rule that glob.match itself would fire.
+func TestTenantGlobDenyRuleCannotBeSkippedByTheRuleIndex(t *testing.T) {
+	engine, err := policy.New(policy.Config{Module: `package trstctl.policy
+default allow := false
+deny contains "executables are not allowed" if glob.match("*.exe", [], input.attrs.filename)
+allow if { input.action == "issue"; count(deny) == 0 }`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		filename string
+		allow    bool
+	}{
+		{"setup.txt", true},
+		{"setup.exe", false},
+		// One backslash before the delimiter: the advisory's bypass input.
+		// glob.match fires, so the deny rule must fire too.
+		{`setup\.exe`, false},
+		{`setup\\.exe`, false},
+		// Three segments never match "*.exe"; the rule correctly stays quiet.
+		{`a\.b.exe`, true},
+	} {
+		decision, err := engine.Evaluate(t.Context(), policy.Input{TenantID: "tenant-a", Action: policy.ActionIssue,
+			Attrs: map[string]any{"filename": tc.filename}})
+		if err != nil || decision.Allow != tc.allow {
+			t.Fatalf("filename %q: decision %+v err %v, want allow=%t", tc.filename, decision, err, tc.allow)
+		}
+	}
+}
+
+// GHSA-3286-9922-cjp3: before OPA 1.23.2 a contains rule extended a set
+// another rule produced in place, so one key's grant leaked to every key,
+// and a shared interned empty set leaked into unrelated policies.
+func TestTenantSetGrantCannotLeakAcrossKeysOrTenants(t *testing.T) {
+	leaky := `package trstctl.policy
+default allow := false
+granted[u] := {"viewer"} if some u in input.attrs.users
+granted.alice contains "admin" if input.attrs.breakglass == "s3cr3t"
+emptied[u] := ({"x"} & {"y"}) if some u in input.attrs.users
+emptied.alice contains "admin" if input.attrs.breakglass == "s3cr3t"
+allow if { input.action == "issue"; "admin" in granted[input.subject] }`
+	tenantA, err := policy.New(policy.Config{Module: leaky})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attrs := map[string]any{"users": []any{"alice", "bob", "carol"}, "breakglass": "s3cr3t"}
+	for subject, want := range map[string]bool{"alice": true, "bob": false, "carol": false} {
+		decision, err := tenantA.Evaluate(t.Context(), policy.Input{TenantID: "tenant-a", Action: policy.ActionIssue, Subject: subject, Attrs: attrs})
+		if err != nil || decision.Allow != want {
+			t.Fatalf("subject %s: decision %+v err %v, want allow=%t", subject, decision, err, want)
+		}
+	}
+	// Another tenant's policy must still see an empty intersection as empty.
+	tenantB, err := policy.New(policy.Config{Module: `package trstctl.policy
+default allow := false
+allow if { input.action == "issue"; not "admin" in ({"a"} & {"b"}) }`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decision, err := tenantB.Evaluate(t.Context(), policy.Input{TenantID: "tenant-b", Action: policy.ActionIssue}); err != nil || !decision.Allow {
+		t.Fatalf("tenant B's decision changed after tenant A's evaluation: %+v %v", decision, err)
 	}
 }
 
