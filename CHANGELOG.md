@@ -13,6 +13,8 @@
   inventory shows a verified installation as served.
 - A new bundled evaluation database is created as UTF-8 even when the service
   starts without a locale, such as under a service manager or in a container.
+- The installation check is also available as `trstctl-cli connector target
+  installation-preview`, `installation-check` and `installation-status`.
 - The Compose installer retries interrupted registry reads twice. A denied
   request or a failed integrity check still stops installation.
 - Future releases include the signed Helm chart and its checksum in the

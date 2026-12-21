@@ -1563,6 +1563,18 @@ curl -fsS --cacert ./trstctl-https-ca.pem -H "Authorization: Bearer $TOKEN" \
   "https://localhost:8443/api/v1/identities/$IDENTITY/installation-check"
 ```
 
+Or with the CLI:
+
+```bash
+REVIEW=$(trstctl-cli connector target installation-preview "$IDENTITY" \
+  --target-id "$TARGET" --renewal-key host_generated | jq -er .review_sha256)
+jq -n --arg target "$TARGET" --arg review "$REVIEW" \
+  '{target_id:$target,renewal_key:"host_generated",review_sha256:$review}' |
+  trstctl-cli --idempotency-key payments-installation-check \
+    connector target installation-check "$IDENTITY" -f -
+trstctl-cli connector target installation-status "$IDENTITY"
+```
+
 If the certificate, the destination or your choice changes between the review and
 the request, the request is refused with `409` and nothing is queued. Review again.
 Renewal never replaces a requester's key without this recorded choice: a renewal

@@ -1137,12 +1137,13 @@ func commandExample(cmd Command) string {
 	if cmd.Body == bodyCypher {
 		parts = append(parts, "\"MATCH (n) RETURN n\"")
 	}
+	// The example spells flags as the usage line does; both spellings parse.
 	if len(cmd.RequiredQuery) > 0 {
 		for _, q := range cmd.RequiredQuery {
-			parts = append(parts, "--"+q, "value")
+			parts = append(parts, "--"+strings.ReplaceAll(q, "_", "-"), "value")
 		}
 	} else if len(cmd.Query) > 0 {
-		parts = append(parts, "--"+cmd.Query[0], "value")
+		parts = append(parts, "--"+strings.ReplaceAll(cmd.Query[0], "_", "-"), "value")
 	}
 	if cmd.Destructive() {
 		parts = append(parts, "--force")

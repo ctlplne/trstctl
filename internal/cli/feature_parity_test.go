@@ -509,8 +509,13 @@ func cliCommandSet(t *testing.T) map[string]bool {
 			t.Fatalf("missing expiry coverage command %q", command)
 		}
 	}
-	if len(out) != 961 {
-		t.Fatalf("CLI commands = %d, want 961", len(out))
+	for _, command := range []string{"connector target installation-preview", "connector target installation-check", "connector target installation-status"} {
+		if !out[command] {
+			t.Fatalf("missing installed-certificate handoff command %q", command)
+		}
+	}
+	if len(out) != 964 {
+		t.Fatalf("CLI commands = %d, want 964", len(out))
 	}
 	return out
 }
