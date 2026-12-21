@@ -156,6 +156,22 @@ describe("RevocationCenter", () => {
     expect(apiMock.transitionIdentity).not.toHaveBeenCalled();
   });
 
+  it("fills the incident from a containment alert link and still waits for the operator to read it", async () => {
+    apiMock.readKeyCompromise.mockReset();
+    apiMock.executeKeyCompromise.mockReset();
+    const key = "identity-compromise-" + "c".repeat(64);
+    renderWithApp(
+      <MemoryRouter initialEntries={[`/certificates?tab=crlct&incident_identity=${identities[0].id}&incident_key=${key}`]}>
+        <RevocationCenter identities={[]} distributions={[]} health={null} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByLabelText("Compromised identity ID")).toHaveValue(identities[0].id);
+    expect(screen.getByLabelText("Original incident request key")).toHaveValue(key);
+    expect(screen.getByRole("button", { name: "Read both incident results" })).toBeEnabled();
+    expect(apiMock.readKeyCompromise).not.toHaveBeenCalled();
+    expect(apiMock.executeKeyCompromise).not.toHaveBeenCalled();
+  });
+
   it("retries only a failed CA job while keeping a legacy request key unchanged in the body", async () => {
     const original = "incident:original%3A";
     const failed = {

@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -83,7 +85,7 @@ func endpointContainmentFailureAlertEntry(tenantID string, pl projections.Connec
 		OperationID: key, IdentityID: *pl.IdentityID, Subject: pl.Target,
 		Severity: notify.AlertSeverityCritical, CertificateFingerprint: pl.Fingerprint,
 		DeploymentReceiptID: pl.ID,
-		Detail:              "The host did not prove that the named certificate stopped serving. Inspect the signed containment receipt and listener. Correct the host profile or service, then review a fresh containment preview and submit a new idempotency key. Publish and verify CA revocation separately.",
+		Detail:              containmentFailureDetail(pl),
 	})
 	if err != nil {
 		return Entry{}, err
@@ -119,6 +121,47 @@ func (o *Orchestrator) reconcileEndpointContainmentFailureAlert(ctx context.Cont
 		return 1, err
 	}
 	return 0, err
+}
+
+// keyCompromiseRequestKeyPrefix starts the incident key the console gives a
+// reviewed key-compromise response. An API caller that chose another key
+// already holds it, so only these keys are repeated in the alert.
+const keyCompromiseRequestKeyPrefix = "identity-compromise-"
+
+// containmentHostReasons are the closed refusal reasons the server records for
+// a shipped agent's signed refusal. Anything else is not repeated in the alert.
+var containmentHostReasons = map[string]bool{
+	"host rejected the queued containment intent":                        true,
+	"host profile has no containment binding for this exact target":      true,
+	"host containment profile is unusable":                               true,
+	"host containment executor is unavailable":                           true,
+	"host containment probe could not run or confirm the listener state": true,
+	"host containment report could not be encoded":                       true,
+}
+
+// containmentFailureDetail says what the host answered, in the server's own
+// closed words, and how to reopen a combined key-compromise response.
+func containmentFailureDetail(pl projections.ConnectorDeliveryRecorded) string {
+	detail := "The host did not prove that the named certificate stopped serving."
+	switch pl.Status {
+	case servedstatus.ConnectorContainmentDifferentLeaf:
+		detail += " Host answer: the listener serves a different certificate than the reviewed leaf, so nothing was stopped."
+	case servedstatus.ConnectorContainmentUnverified:
+		detail += " Host answer: the stop action ran, but the listener state could not be confirmed."
+	default:
+		var refusal struct {
+			Reason string `json:"reason"`
+		}
+		if json.Unmarshal([]byte(pl.Detail), &refusal) == nil && containmentHostReasons[refusal.Reason] {
+			detail += " Host answer: " + refusal.Reason + "."
+		}
+	}
+	detail += " Inspect the signed containment receipt and listener. Correct the host profile or service, then review a fresh containment preview and submit a new idempotency key. Publish and verify CA revocation separately."
+	if pl.IdentityID != nil && strings.HasPrefix(pl.IdempotencyKey, keyCompromiseRequestKeyPrefix) {
+		detail += " Resume this key-compromise response at /certificates?tab=crlct&incident_identity=" +
+			url.QueryEscape(*pl.IdentityID) + "&incident_key=" + url.QueryEscape(pl.IdempotencyKey) + "."
+	}
+	return detail
 }
 
 func containmentNeedsAlert(status string) bool {

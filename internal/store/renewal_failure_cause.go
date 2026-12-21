@@ -6,8 +6,11 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
+
+	"trstctl.com/trstctl/internal/agent/transport"
 )
 
 // The plain causes of a host renewal job that did not complete (A36). They
@@ -23,6 +26,9 @@ const (
 	RenewalCauseCADidNotIssue    = "The certificate authority did not issue the new certificate. The renewal retries on its own while the authority is unavailable."
 	RenewalCauseEnded            = "The attempt was ended before the certificate authority answered. Retry the renewal to start a new one."
 	RenewalCauseIssuedNotServing = "The new certificate was issued, but the endpoint is not serving it: the host did not install it, or the endpoint did not present it when checked."
+	RenewalCauseHostConfigTest   = "The new certificate was issued, but the service's configuration test refused it before activation, so the host kept serving its current certificate. Fix the service configuration on the host, then retry the renewal."
+	RenewalCauseHostReload       = "The new certificate was issued, but the service's reload command failed, so the host kept its current certificate. Check the service and its reload action on the host, then retry the renewal."
+	RenewalCauseHostWriteRefused = "The new certificate was issued, but the host refused to write it to the destination's paths. Check the directories the host profile allows, then retry the renewal."
 	RenewalCauseNotSigned        = "The host's request for the new certificate was not signed."
 )
 
@@ -59,7 +65,7 @@ func hostRenewalFailureCauseTx(ctx context.Context, tx pgx.Tx, tenantID string, 
 		  ORDER BY id DESC LIMIT 1`, tenantID, job, agentCSRRefArg(tenantID, jobID)).Scan(&status, &class)
 	switch {
 	case err == nil && status == "delivered":
-		return RenewalCauseIssuedNotServing, nil
+		return hostInstallFailureCauseTx(ctx, tx, tenantID, jobID)
 	case err == nil:
 		return renewalCauseForCAClass(class), nil
 	case !errors.Is(err, pgx.ErrNoRows):
@@ -75,9 +81,37 @@ func hostRenewalFailureCauseTx(ctx context.Context, tx pgx.Tx, tenantID string, 
 		return "", err
 	}
 	if signed {
-		return RenewalCauseIssuedNotServing, nil
+		return hostInstallFailureCauseTx(ctx, tx, tenantID, jobID)
 	}
 	return RenewalCauseNotSigned, nil
+}
+
+// hostInstallFailureCauseTx names why a signed certificate is not served when
+// the host reported one of its closed install phrases for the job. The phrase
+// is only matched, never shown: any other report keeps the general cause.
+func hostInstallFailureCauseTx(ctx context.Context, tx pgx.Tx, tenantID string, jobID int64) (string, error) {
+	var detail string
+	err := tx.QueryRow(ctx,
+		`SELECT detail FROM connector_delivery_receipts
+		  WHERE tenant_id = $1 AND outbox_id = $2 AND reason = $3
+		  ORDER BY updated_at DESC, id DESC LIMIT 1`, tenantID, jobID, AgentFailureReported).Scan(&detail)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return RenewalCauseIssuedNotServing, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	_, phrase, _ := strings.Cut(detail, "; delivery is not confirmed: ")
+	switch phrase {
+	case transport.RenewInstallFailedConfigTest:
+		return RenewalCauseHostConfigTest, nil
+	case transport.RenewInstallFailedReload:
+		return RenewalCauseHostReload, nil
+	case transport.RenewInstallRefusedWrite:
+		return RenewalCauseHostWriteRefused, nil
+	default:
+		return RenewalCauseIssuedNotServing, nil
+	}
 }
 
 // HostRenewalFailure is the newest host renewal attempt of an identity that

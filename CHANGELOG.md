@@ -26,6 +26,11 @@
   signing requests and linked from the request page.
 - A refused local reload or check command names the program a symbolic link
   resolves to, so the profile can use that path.
+- A failed renewal names the host's reason when the host reported one: its
+  configuration test refused the certificate, its reload command failed, or it
+  refused to write the files. The alert and the identity show it.
+- A failed host containment alert names the host's answer, such as a missing
+  containment binding, and links to the incident with its key filled in.
 - The Compose installer retries interrupted registry reads twice. A denied
   request or a failed integrity check still stops installation.
 - Future releases include the signed Helm chart and its checksum in the

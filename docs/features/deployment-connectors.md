@@ -826,7 +826,10 @@ ambiguous stop. A signed execution can also report `containment_failed`,
 recorded without claiming a successful stop. Every non-stopped result creates
 a critical `endpoint.containment_failed` alert in the normal tenant routing
 and inbox. The alert identifies the identity, target, certificate fingerprint
-and receipt. For this alert, PagerDuty includes `identity_id`,
+and receipt, and names the host's answer, for example that its profile has no
+containment binding for this exact target. For a response started from the
+Revocation center it also gives the path that reopens it with the identity and
+incident key filled in; reading the results still needs your click. For this alert, PagerDuty includes `identity_id`,
 `certificate_fingerprint` and `deployment_receipt_id` in
 `payload.custom_details`. Opsgenie includes them in `details`. Use the full
 receipt ID to locate the failed stop even when a pager shortens the title.

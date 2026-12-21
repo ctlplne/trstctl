@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -8,11 +9,15 @@ import { apiProblemContext } from "@/lib/apiProblem";
 import { KeyCompromiseEffects } from "./KeyCompromiseEffects";
 
 /** Reopen an incident after refresh or cold restart without issuing another
- * destructive command. Both identifiers are operator-held, not browser-stored. */
+ * destructive command. Both identifiers are operator-held, not browser-stored.
+ * A containment alert's link fills them in; reading still needs a click. */
 export function KeyCompromiseRecovery() {
   const { t } = useTranslation();
-  const [identityID, setIdentityID] = useState("");
-  const [requestKey, setRequestKey] = useState("");
+  const [params] = useSearchParams();
+  const linkedIdentity = params.get("incident_identity")?.trim() ?? "";
+  const linkedKey = params.get("incident_key")?.trim() ?? "";
+  const [identityID, setIdentityID] = useState(linkedIdentity);
+  const [requestKey, setRequestKey] = useState(linkedKey);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [recovered, setRecovered] = useState<{
@@ -47,7 +52,7 @@ export function KeyCompromiseRecovery() {
   }
 
   return (
-    <details className="rounded-control border border-border p-3 text-sm">
+    <details className="rounded-control border border-border p-3 text-sm" open={Boolean(linkedIdentity && linkedKey) || undefined}>
       <summary className="cursor-pointer font-medium">{t("certificates.revocation.compromiseResume")}</summary>
       <div className="mt-3 grid max-w-2xl gap-3">
         <p className="text-muted-foreground">{t("certificates.revocation.compromiseResumeHelp")}</p>
