@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+- A full restore into a fresh database works with `TRSTCTL_LICENSE_FILE` set:
+  it used the installation ID before startup had resolved it and stopped with
+  "installation id is required". It now uses the restored identity, or rebuilds
+  unlicensed when there is none, and the next start loads the license.
 - The migration runner no longer leaves its session settings on a pooled
   connection. A connection it used kept a 60-second idle-in-transaction bound
   and no statement timeout, so a long full restore on it was killed (SQLSTATE

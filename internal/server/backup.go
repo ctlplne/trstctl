@@ -129,7 +129,23 @@ func recoveryProjectionOptionsWithCustody(
 	if len(factories) == 0 {
 		return options, nil
 	}
-	lic, err := loadConfiguredLicense(cfg, license.TrustedKeys())
+	licenseCfg := cfg
+	if strings.TrimSpace(cfg.License.File) != "" && strings.TrimSpace(cfg.License.InstallID) == "" {
+		// A full restore runs before the startup step that resolves this
+		// installation's ID, so a license-bearing environment failed with
+		// "installation id is required". Use the identity the restored
+		// database carries, which the license names; without one there is no
+		// licensed state to rebuild, so recovery goes on unlicensed and the
+		// next start loads the license as usual.
+		copied := *cfg
+		if identity, err := st.InstallationIdentity(ctx); err == nil && identity.InstallID != "" {
+			copied.License.InstallID = identity.InstallID
+		} else {
+			copied.License.File = ""
+		}
+		licenseCfg = &copied
+	}
+	lic, err := loadConfiguredLicense(licenseCfg, license.TrustedKeys())
 	if err != nil {
 		return nil, fmt.Errorf("load license for recovery projections: %w", err)
 	}
