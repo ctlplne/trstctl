@@ -155,7 +155,9 @@ describe("SIMP-05 CA hierarchy ceremony and custody wiring", () => {
     await waitFor(() =>
       expect(apiMock.createCACeremony).toHaveBeenCalledWith({
         operation: "create_root",
-        threshold: 2,
+        // The console asks for the server's approval floor; the served
+        // ceremony below records the count it chose.
+        threshold: 0,
         spec: expect.objectContaining({ common_name: "Trust Root CA", signature_algorithm: "ECDSA-P256" }),
       }),
     );

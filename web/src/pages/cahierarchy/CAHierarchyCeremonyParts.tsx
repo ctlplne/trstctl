@@ -258,10 +258,7 @@ export function CACeremonyReviewDialog({
 
         <dl className="grid gap-3 sm:grid-cols-2">
           <ReviewValue label={t("caHierarchy.preview.operation")} value={preview.operation} />
-          <ReviewValue
-            label={t("caHierarchy.preview.approvals")}
-            value={t("caHierarchy.preview.approvalCount", { count: preview.approval_threshold })}
-          />
+          <ReviewValue label={t("caHierarchy.preview.approvals")} value={t("caHierarchy.preview.approvalCount", { count: preview.approval_threshold })} />
           <ReviewValue label={t("caHierarchy.preview.permission")} value={preview.required_permission} />
           {!specless && <ReviewValue label={t("caHierarchy.preview.commonName")} value={preview.normalized_spec.common_name} />}
           {preview.release_review && (
