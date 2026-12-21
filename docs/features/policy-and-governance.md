@@ -1268,7 +1268,7 @@ approvals; approvals already recorded stay valid.
 | Dual-control operations (certificate lifecycle, secrets, managed keys, access sessions, command rules, discovery imports and the rest of the shared approval list) | `POST /api/v1/approval-requests/{id}/approvals` |
 | The same operations through their own approval routes (identities, secrets, ephemeral credentials) | `POST /api/v1/identities/{id}/approvals` and the matching secrets and ephemeral-credential approval routes |
 | Managed-key approvals | `POST /api/v1/managed-keys/approvals` |
-| CA key ceremonies, including online break-glass | `POST /api/v1/ca/ceremonies/{id}/approvals` |
+| CA key ceremonies, including online break-glass and re-keys the CA calendar drafted | `POST /api/v1/ca/ceremonies/{id}/approvals` |
 | Profile edits | `POST /api/v1/profiles/approvals/{id}/approvals` |
 | Issuance requests | `POST /api/v1/issuance-requests/{id}/approve` |
 | Access changes | `POST /api/v1/access/requests/{id}/decisions` |

@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+- In single-operator mode the tenant's only operator can approve and run a CA
+  re-key ceremony that the CA calendar drafted. The calendar opened it, so the
+  single-operator mark, which needed the approver to be the opener, refused it
+  before.
 - Every approval gate now takes the two-person way by default, the requester
   plus one approver, with regulated governance keeping two approvers:
   privileged access, short-lived credential issuance, managed-key rotate,

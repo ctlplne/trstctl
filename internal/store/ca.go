@@ -541,8 +541,20 @@ func (s *Store) ApplyKeyCeremonyApprovedTx(ctx context.Context, tx pgx.Tx, tenan
 // SoleOperatorCeremonyApprovalAllowedTx is the live check for an opener's own
 // approval: custodian must be the ceremony's opener and hold single-operator
 // standing. The caller holds the ceremony row lock.
+// CACalendarOpener opens the re-key ceremonies the CA calendar drafts. It is
+// not a person, so in single-operator mode the tenant's only operator may
+// approve such a ceremony alone, as if they had opened it.
+const CACalendarOpener = "trstctl:ca-calendar"
+
+// soleOperatorCeremonyApprover reports whether a single-operator approval by
+// custodian may stand for a ceremony opened by opener: the opener's own, or
+// one the CA calendar drafted.
+func soleOperatorCeremonyApprover(opener, custodian string) bool {
+	return opener != "" && (authz.SameApprovalPrincipal(opener, custodian) || opener == CACalendarOpener)
+}
+
 func (s *Store) SoleOperatorCeremonyApprovalAllowedTx(ctx context.Context, tx pgx.Tx, tenantID, opener, custodian string) error {
-	if opener == "" || !authz.SameApprovalPrincipal(opener, custodian) {
+	if !soleOperatorCeremonyApprover(opener, custodian) {
 		return ErrCeremonySoleOperatorNotOpener
 	}
 	standing, err := s.SingleOperatorStandingTx(ctx, tx, tenantID, custodian)
@@ -597,7 +609,7 @@ func (s *Store) ApplyKeyCeremonyApprovalTx(ctx context.Context, tx pgx.Tx, tenan
 	// Keep replay compatible with alias votes accepted before C0004. Live
 	// reservation rejects them, and quorum validation excludes them.
 	if soleOperator {
-		if opener == "" || !authz.SameApprovalPrincipal(opener, custodian) {
+		if !soleOperatorCeremonyApprover(opener, custodian) {
 			return ErrCeremonySoleOperatorNotOpener
 		}
 	} else if opener != "" && opener == custodian {
@@ -757,7 +769,7 @@ func (s *Store) countIndependentKeyCeremonyApprovalsTx(ctx context.Context, tx p
 			rows.Close()
 			return 0, err
 		}
-		if sole && opener != "" && authz.SameApprovalPrincipal(custodian, opener) {
+		if sole && soleOperatorCeremonyApprover(opener, custodian) {
 			soleSeen = true
 		}
 		custodians = append(custodians, custodian)
@@ -1034,8 +1046,9 @@ func (s *Store) keyCeremonyWithApprovalEvidenceTx(ctx context.Context, tx pgx.Tx
 	valid := evidence[:0]
 	soleStands := false
 	for _, item := range evidence {
-		if item.SoleOperator && c.Opener != "" && authz.SameApprovalPrincipal(item.Custodian, c.Opener) {
-			// The opener's recorded single-operator approval: kept as evidence
+		if item.SoleOperator && soleOperatorCeremonyApprover(c.Opener, item.Custodian) {
+			// The opener's recorded single-operator approval (or the only
+			// operator's, on a calendar-drafted ceremony): kept as evidence
 			// and standing for the whole threshold. The recorded flag is trusted;
 			// the live standing is not re-read.
 			soleStands = true

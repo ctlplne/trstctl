@@ -139,3 +139,44 @@ func TestServedCARolloverDraftsAreOffByDefault(t *testing.T) {
 		t.Fatalf("an authority got a draft with the setting off: %+v", got.RolloverDraft)
 	}
 }
+
+// The CA calendar is not a person, so a drafted re-key normally needs two
+// people. In single-operator mode the tenant's only operator approves it alone
+// with the explicit mark, and runs it.
+func TestServedSingleOperatorApprovesACalendarDraftedRekey(t *testing.T) {
+	ctx := t.Context()
+	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) { d.CARolloverDraftBandMonths = 12 })
+	const soloSubject = "solo-rollover@example.test"
+	solo := seedScopedTokenSubject(t, h.store, h.tenant, soloSubject, "*")
+	helper := seedServedAPIToken(t, context.Background(), h.store, h.tenant, "rollover-root-helper", []string{"issuers:write", "issuers:read", "certs:issue"})
+	near := createRolloverRoot(t, h, solo, helper, "solo rollover root", 200*24*time.Hour)
+	if drafted, err := h.srv.RunCARolloverDraftsOnce(ctx); err != nil || drafted != 1 {
+		t.Fatalf("rollover drafts = %d, %v; want one", drafted, err)
+	}
+	draft := listRolloverAuthorities(t, h, solo)[near.ID].RolloverDraft
+	if draft == nil || draft.CeremonyID == "" || draft.Threshold != 2 {
+		t.Fatalf("draft = %+v; want a pending re-key needing two approvals", draft)
+	}
+	approve := func(idem string) (int, string) {
+		code, raw := doBearer(t, h.ts, http.MethodPost, "/api/v1/ca/ceremonies/"+draft.CeremonyID+"/approvals", solo, idem, map[string]any{"single_operator": true})
+		return code, string(raw)
+	}
+	if code, body := approve("solo-draft-approval-off"); code == http.StatusOK {
+		t.Fatalf("a marked approval succeeded with single-operator mode off: %s", body)
+	}
+	if _, err := h.srv.orch.SetSingleOperator(ctx, h.tenant, true, soloSubject); err != nil {
+		t.Fatalf("set single-operator mode: %v", err)
+	}
+	if code, body := approve("solo-draft-approval"); code != http.StatusOK {
+		t.Fatalf("the only operator's marked approval of a calendar draft = %d %s", code, body)
+	}
+	code, raw := doBearer(t, h.ts, http.MethodPost, "/api/v1/ca/authorities/"+near.ID+"/rekey", solo, "solo-draft-execute", map[string]any{
+		"ceremony_id": draft.CeremonyID, "ttl_seconds": draft.TTLSeconds, "reason": draft.Reason,
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("execute the drafted re-key alone = %d %s", code, raw)
+	}
+	if got := listRolloverAuthorities(t, h, solo)[near.ID]; got.Status != "superseded" {
+		t.Fatalf("after the re-key the authority is %q; want superseded", got.Status)
+	}
+}
