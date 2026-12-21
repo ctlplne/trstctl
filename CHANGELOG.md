@@ -3,6 +3,9 @@
 - A CA ceremony preview for a post-quantum (ML-DSA) CA key is refused while
   the FIPS module is active, as minting the key already was, instead of
   reporting the ceremony ready.
+- The editions guide spells out the first-start order for a license bound to
+  the installation ID, and the enterprise evaluation page points to the
+  regulated-governance prerequisites and the single sign-on session secret.
 - An MCP call to a tool the caller is not offered, such as a write tool while
   writes are off, is now recorded as `mcp.tool.denied` with the reason
   `unlisted`; before, it was refused with no audit record.

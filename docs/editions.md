@@ -177,6 +177,12 @@ database at its first start and keeps it for life. Print it on the host:
 trstctl license install-id
 ```
 
+On a new installation, start the control plane once without
+`TRSTCTL_LICENSE_FILE` so its first start mints the ID, stop it, print the ID and
+send it to the vendor, then start with the license. A vendor evaluation build may
+already carry the ID its license names; `trstctl license install-id` after the
+first start shows the same value, and you can start with the license directly.
+
 Send that ID to the vendor. Licenses use claim version 3. Their signed
 `environment_entitlement` object holds `production_deployment_id` (the
 production installation's ID), up to three `non_production_deployment_ids`,

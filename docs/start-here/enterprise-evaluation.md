@@ -25,6 +25,19 @@ with `POST /api/v1/setup/protocols/activate`
 | Attested workload issuance | `TRSTCTL_ATTESTED_ISSUANCE_ENABLED=true` | [Workload identity](../features/workload-identity.md) |
 | Two-person issuance control | `TRSTCTL_CA_POLICY_ENABLED=true` and `TRSTCTL_CA_POLICY_REQUIRE_APPROVAL=true`; one reviewer besides the requester is the default (`TRSTCTL_CA_POLICY_REQUIRED_APPROVALS` raises it) | [Configuration](../configuration.md) |
 
+## Enterprise edition first steps
+
+- **License**: follow the first-start order in
+  [Signed deployment environment entitlement](../editions.md#signed-deployment-environment-entitlement):
+  the license names the installation ID minted at first start.
+- **Regulated governance**: startup refuses regulated mode until every
+  prerequisite listed in [Regulated CA governance mode](../configuration.md#regulated-ca-governance-mode)
+  is set: the policy gate, four-eyes approval with at least two approvers, a
+  default profile and revocation publication. Set them together.
+- **Single sign-on**: OIDC and SAML each need a `session_secret_file`
+  (created on first start) besides the provider settings; see the provider
+  examples in [Configuration](../configuration.md).
+
 ## How many people each control needs
 
 - **Approvals**: a requester never approves their own request, and a token a
