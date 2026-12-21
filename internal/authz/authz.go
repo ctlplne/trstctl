@@ -237,6 +237,36 @@ func CustomRoleVocabulary() []Permission {
 		AgentsHeartbeat, AgentsJobPoll, AgentsJobComplete, AgentsJobReport), AuditRead, AuditArchiveRead, SSHKRLAdopt)
 }
 
+// KnownPermissions lists, sorted, every permission a token or role may carry:
+// the wildcard, each built-in role's permissions and the custom-role vocabulary.
+func KnownPermissions() []string {
+	set := map[string]bool{string(Wildcard): true}
+	for _, p := range allResourcePermissions() {
+		set[string(p)] = true
+	}
+	for _, p := range CustomRoleVocabulary() {
+		set[string(p)] = true
+	}
+	for _, role := range BuiltinRoles() {
+		for _, p := range role.Permissions {
+			set[string(p)] = true
+		}
+	}
+	out := make([]string, 0, len(set))
+	for p := range set {
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// KnownPermission reports whether p is one of KnownPermissions.
+func KnownPermission(p string) bool {
+	known := KnownPermissions()
+	i := sort.SearchStrings(known, p)
+	return i < len(known) && known[i] == p
+}
+
 // Role is a named set of permissions.
 type Role struct {
 	Name        string

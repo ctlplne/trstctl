@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -803,5 +804,29 @@ func TestClaimedTokenRequiresTheRunningHostAndNoOtherTenant(t *testing.T) {
 				t.Fatal("a claimed token must never initialize another installation")
 			}
 		})
+	}
+}
+
+// A misspelled scope is refused before any credential is issued or any store is
+// opened, and the valid names are one command away.
+func TestTokenCreateRefusesUnknownScopesAndListsTheValidOnes(t *testing.T) {
+	t.Chdir(t.TempDir())
+	var out, notes bytes.Buffer
+	err := runToken(t.Context(), []string{"create", "--tenant", "11111111-1111-4111-8111-111111111111", "--scopes", "certs:read,certs:iss"}, emptyEnv, &out, &notes)
+	if err == nil || !strings.Contains(err.Error(), `unknown scope "certs:iss"`) || !strings.Contains(err.Error(), "--list-scopes") || out.Len() != 0 {
+		t.Fatalf("unknown scope = %v, stdout length %d; want a refusal naming the scope and --list-scopes", err, out.Len())
+	}
+	if _, err := os.Stat("data/postgres"); !os.IsNotExist(err) {
+		t.Fatal("a refused scope must not initialize an installation")
+	}
+	out.Reset()
+	if err := runToken(t.Context(), []string{"create", "--list-scopes"}, emptyEnv, &out, &notes); err != nil {
+		t.Fatal(err)
+	}
+	listed := strings.Split(strings.TrimSpace(out.String()), "\n")
+	for _, want := range []string{"certs:issue", "connectors:write", "audit:read"} {
+		if !slices.Contains(listed, want) {
+			t.Errorf("--list-scopes lacks %q", want)
+		}
 	}
 }

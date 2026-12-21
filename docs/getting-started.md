@@ -1100,7 +1100,10 @@ and signer custody.
 The token carries bounded bootstrap administration scopes. It excludes certificate
 issuance (`certs:issue`) and separately delegated permissions such as
 `access:role.assign`; it cannot assign a member's roles or grant itself issuance
-authority. For the first member of a new tenant, follow the explicit
+authority. A host administrator who needs one of those for automation names it
+explicitly, for example `--scopes connectors:read,connectors:write,certs:issue`.
+`trstctl token create --list-scopes` prints every valid scope name, and a
+misspelled scope is refused before any token is created. For the first member of a new tenant, follow the explicit
 [role-provisioning handoff](journeys/onboard-a-team.md#steps). Use it as
 `Authorization: Bearer <token>`; shell examples keep it in
 `TRSTCTL_BOOTSTRAP_TOKEN`.

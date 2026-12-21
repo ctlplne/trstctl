@@ -30,6 +30,7 @@ import (
 	"time"
 
 	agentorch "trstctl.com/trstctl/internal/agentid/orchestrator"
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/backup"
 	"trstctl.com/trstctl/internal/buildinfo"
 	"trstctl.com/trstctl/internal/cli/doctor"
@@ -532,7 +533,8 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, st
 	tenant := fs.String("tenant", "", "explicit workspace UUID instead of --claimed. An unknown UUID creates a new workspace")
 	tenantName := fs.String("tenant-name", "default", "human label recorded for a freshly registered tenant")
 	subject := fs.String("subject", "bootstrap-admin", "the token's principal subject (who it acts as)")
-	scopesCSV := fs.String("scopes", "", "comma-separated permission scopes; default is bounded bootstrap administration with capability discovery, EXCLUDING certs:issue and separately delegated high-risk scopes")
+	scopesCSV := fs.String("scopes", "", "comma-separated permission scopes (see --list-scopes); default is bounded bootstrap administration with capability discovery, EXCLUDING certs:issue and separately delegated high-risk scopes, which you can name here explicitly")
+	listScopes := fs.Bool("list-scopes", false, "print every valid scope name and exit")
 	expiresIn := fs.Duration("expires-in", 0, "token lifetime, such as 24h; default and maximum is auth.api_tokens.max_lifetime (90 days unless set)")
 	if err := fs.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -542,6 +544,12 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, st
 	}
 	if fs.NArg() != 0 {
 		return errors.New("token create: unexpected positional argument")
+	}
+	if *listScopes {
+		for _, scope := range authz.KnownPermissions() {
+			_, _ = fmt.Fprintln(stdout, scope)
+		}
+		return nil
 	}
 	if *claimed {
 		conflict := false
@@ -566,6 +574,9 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, st
 	if s := strings.TrimSpace(*scopesCSV); s != "" {
 		for _, p := range strings.Split(s, ",") {
 			if p = strings.TrimSpace(p); p != "" {
+				if !authz.KnownPermission(p) {
+					return fmt.Errorf("token create: unknown scope %q; list the valid scopes with trstctl token create --list-scopes", p)
+				}
 				scopes = append(scopes, p)
 			}
 		}

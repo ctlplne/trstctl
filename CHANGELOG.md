@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- `trstctl token create` refuses an unknown scope name instead of accepting it
+  silently, and `--list-scopes` prints every valid scope.
 - Every CLI command that takes a request body lists its fields in `--help`:
   types, required fields, allowed values and a short description, with a
   minimal body to start from, generated from the served API description.
