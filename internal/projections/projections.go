@@ -3658,6 +3658,10 @@ type ComplianceReportScheduleUpserted struct {
 	// Dispatch names the channels and ticket a completed run is announced to
 	// (A103); absent means archive only.
 	Dispatch *store.ComplianceReportDispatch `json:"dispatch,omitempty"`
+	// RunNow makes the schedule due at the event's time instead of one
+	// interval later: an operator asked for a run now. The interval after that
+	// run is unchanged.
+	RunNow bool `json:"run_now,omitempty"`
 }
 
 // ComplianceReportRunRecorded is one durable state transition for an exact
@@ -9458,11 +9462,15 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if delivery == "" {
 			delivery = "audit_export"
 		}
+		nextRunAt := e.Time.Add(time.Duration(pl.IntervalSeconds) * time.Second)
+		if pl.RunNow {
+			nextRunAt = e.Time
+		}
 		return p.store.ApplyComplianceReportScheduleUpsertedTx(ctx, tx, store.ComplianceReportSchedule{
 			ID: pl.ID, TenantID: e.TenantID, Framework: pl.Framework, Name: pl.Name,
 			ReportType: pl.ReportType, IntervalSeconds: pl.IntervalSeconds, Enabled: pl.Enabled,
 			Delivery: delivery, RecipientRef: pl.RecipientRef, Dispatch: pl.Dispatch,
-			NextRunAt: e.Time.Add(time.Duration(pl.IntervalSeconds) * time.Second),
+			NextRunAt: nextRunAt,
 			CreatedAt: e.Time, UpdatedAt: e.Time,
 		})
 	case EventComplianceReportRunRecorded:

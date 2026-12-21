@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4009 annotated sites across 35 rules. Each row is
+4012 annotated sites across 35 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -1551,10 +1551,10 @@ not this file.
 | `internal/projections/event_seq_refs.go:161` | value is at most MaxInt64 (CWE-190) |
 | `internal/projections/event_seq_refs.go:169` | DecodeRef returns a positive value (CWE-190) |
 | `internal/projections/full_dr_test.go:672` | bounded fixture/corpus value packing inside a test (CWE-190) |
-| `internal/projections/projections.go:8746` | checked against MaxInt64 above. |
-| `internal/projections/projections.go:8763` | sequence was checked against MaxInt64 before conversion. |
-| `internal/projections/projections.go:8776` | checked against MaxInt64 above. |
-| `internal/projections/projections.go:8811` | event log sequences are stored as PostgreSQL bigint throughout the projection spine (CWE-190) |
+| `internal/projections/projections.go:8750` | checked against MaxInt64 above. |
+| `internal/projections/projections.go:8767` | sequence was checked against MaxInt64 before conversion. |
+| `internal/projections/projections.go:8780` | checked against MaxInt64 above. |
+| `internal/projections/projections.go:8815` | event log sequences are stored as PostgreSQL bigint throughout the projection spine (CWE-190) |
 | `internal/projections/projections_test.go:46` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/projections/secret_integrations.go:261` | the explicit bound above proves this event sequence fits PostgreSQL bigint. |
 | `internal/projections/secret_integrations.go:268` | the explicit bound above proves this event sequence fits PostgreSQL bigint. |
@@ -2646,7 +2646,7 @@ not this file.
 | `tools/trstctllint/eventsource/eventsource_test.go:98` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `tools/trstctllint/idempotency/idempotency_test.go:238` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
 
-### G302 — CWE-276 Incorrect default permissions (chmod) (84 sites)
+### G302 — CWE-276 Incorrect default permissions (chmod) (85 sites)
 
 | Location | Reason |
 |---|---|
@@ -2700,6 +2700,7 @@ not this file.
 | `internal/server/compliance_report_dispatch_served_test.go:40` | owner execute is required to traverse this private test directory. |
 | `internal/server/compliance_report_worker_test.go:67` | owner execute is required to traverse this private test directory. |
 | `internal/server/compliance_report_worker_test.go:223` | owner execute is required to traverse this private test directory. |
+| `internal/server/compliance_report_worker_test.go:305` | owner execute is required to traverse this private test directory. |
 | `internal/server/crypto_risk_report_served_test.go:39` | owner execute is required to traverse this private test directory. |
 | `internal/server/customer_assurance_report_served_test.go:59` | owner execute is required to traverse this private test directory. |
 | `internal/server/evidence_reports_served_test.go:39` | owner execute is required to traverse this private test directory. |
@@ -2735,7 +2736,7 @@ not this file.
 | `tools/dodcensus/substrate_broker_test.go:166` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `tools/dodcensus/substrate_broker_test.go:293` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 
-### G304 — CWE-22 Path traversal (file inclusion via variable) (950 sites)
+### G304 — CWE-22 Path traversal (file inclusion via variable) (952 sites)
 
 | Location | Reason |
 |---|---|
@@ -3158,8 +3159,8 @@ not this file.
 | `internal/cli/ci_templates_test.go:111` | test reads the repo's own shipped templates (CWE-22) |
 | `internal/cli/ci_templates_test.go:161` | test reads the repo's own shipped template (CWE-22) |
 | `internal/cli/cli.go:106` | the operator names their own token file (CWE-22) |
-| `internal/cli/cli.go:426` | the operator explicitly names the public trust-bundle path (CWE-22) |
-| `internal/cli/cli.go:911` | operator-passed local file argument on their own command line (CWE-22) |
+| `internal/cli/cli.go:433` | the operator explicitly names the public trust-bundle path (CWE-22) |
+| `internal/cli/cli.go:918` | operator-passed local file argument on their own command line (CWE-22) |
 | `internal/cli/cli_test.go:2217` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/cli/doctor/doctor_test.go:98` | test reads its own tempdir receipt (CWE-22) |
 | `internal/cli/doctor/probes_objectstore_test.go:50` | test reads its own tempdir receipt (CWE-22) |
@@ -3179,6 +3180,8 @@ not this file.
 | `internal/cli/pcas_succession_approval_test.go:138` | test reads the output path under t.TempDir |
 | `internal/cli/report_verify.go:44` | operator-named local file (CWE-22) |
 | `internal/cli/report_verify.go:49` | operator-named local file (CWE-22) |
+| `internal/cli/report_verify.go:121` | operator-named local file (CWE-22) |
+| `internal/cli/report_verify.go:126` | operator-named local file (CWE-22) |
 | `internal/cli/report_verify_test.go:90` | the test's own temporary file (CWE-22) |
 | `internal/cli/secret_scan_hook_test_cmd.go:48` | the operator names their own secret file (CWE-22) |
 | `internal/cli/secret_scan_hook_test_cmd.go:57` | the operator names their own payload file (CWE-22) |
@@ -3934,7 +3937,7 @@ not this file.
 | `cmd/trstctl-agent/rotation_schedule_test.go:88` | jitter spread (CWE-338) |
 | `cmd/trstctl-agent/rotation_schedule_test.go:105` | jitter spread (CWE-338) |
 | `internal/agent/k8s/informer.go:269` | reconnect jitter, not a security decision (CWE-338) |
-| `internal/cli/cli.go:926` | idempotency-key uniqueness suffix; deliberately outside the AN-3 boundary, not a secret (CWE-338) |
+| `internal/cli/cli.go:933` | idempotency-key uniqueness suffix; deliberately outside the AN-3 boundary, not a secret (CWE-338) |
 | `internal/crypto/scep_property_test.go:176` | deterministic property-test stream, not security randomness (CWE-338) |
 | `internal/crypto/scep_property_test.go:215` | deterministic property-test stream, not security randomness (CWE-338) |
 | `internal/crypto/sshkeys/property_test.go:100` | deterministic property-test stream, not security randomness (CWE-338) |

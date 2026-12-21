@@ -291,3 +291,54 @@ func TestComplianceReportWorkerDeadLetterRequeueAndRecover(t *testing.T) {
 		t.Fatalf("completed report accepted another requeue: HTTP %d", status)
 	}
 }
+
+// "Run now" makes an enabled schedule due at once, so the report worker makes
+// a signed run on its next pass instead of after a full interval; a paused
+// schedule is refused (blind trial 5 could not exercise a run for an hour).
+func TestComplianceReportScheduleRunNowMakesTheNextPassRunIt(t *testing.T) {
+	key, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(key.Destroy)
+	archiveRoot := t.TempDir()
+	// #nosec G302 -- owner execute is required to traverse this private test directory.
+	if err := os.Chmod(archiveRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
+		d.AuditArchiveDir = archiveRoot
+		d.APIOptions = append(d.APIOptions, api.WithComplianceEvidence(&reportWorkerSigner{key: key}))
+	})
+	ctx := t.Context()
+	auditWriter := seedScopedToken(t, h.store, h.tenant, "audit:write")
+	status, body := secretsReq(t, h, http.MethodPost, "/api/v1/compliance/report-schedules", auditWriter, map[string]any{
+		"framework": "soc2", "name": "run-now audit summary", "report_type": "audit_summary", "interval_seconds": 86400,
+	})
+	var created struct {
+		ID        string    `json:"id"`
+		NextRunAt time.Time `json:"next_run_at"`
+	}
+	if status != http.StatusCreated || json.Unmarshal(body, &created) != nil || created.ID == "" {
+		t.Fatalf("create = %d %s", status, body)
+	}
+	if n, err := h.srv.RunComplianceReportsOnce(ctx); err != nil || n != 0 {
+		t.Fatalf("a schedule due in a day ran %d (err %v)", n, err)
+	}
+	status, body = secretsReq(t, h, http.MethodPost, "/api/v1/compliance/report-schedules/"+created.ID+"/run", auditWriter, nil)
+	var due struct {
+		NextRunAt time.Time `json:"next_run_at"`
+	}
+	if status != http.StatusOK || json.Unmarshal(body, &due) != nil || due.NextRunAt.After(time.Now().Add(time.Minute)) {
+		t.Fatalf("run now = %d %s; want the schedule due now", status, body)
+	}
+	if n, err := h.srv.RunComplianceReportsOnce(ctx); err != nil || n != 1 {
+		t.Fatalf("the next pass after run now ran %d (err %v), want one signed run", n, err)
+	}
+	if status, body := secretsReq(t, h, http.MethodPost, "/api/v1/compliance/report-schedules/"+created.ID+"/pause", auditWriter, nil); status != http.StatusOK {
+		t.Fatalf("pause = %d %s", status, body)
+	}
+	if status, body := secretsReq(t, h, http.MethodPost, "/api/v1/compliance/report-schedules/"+created.ID+"/run", auditWriter, nil); status != http.StatusConflict {
+		t.Fatalf("run now on a paused schedule = %d %s, want 409", status, body)
+	}
+}

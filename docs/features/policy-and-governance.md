@@ -2099,8 +2099,11 @@ trstctl-cli audit feeds preview <feed-uuid> -f audit-feed.json
 trstctl-cli --idempotency-key audit-feed-production audit feeds set <feed-uuid> -f audit-feed.json
 trstctl-cli audit feeds list
 
-# export a signed SOC 2 evidence pack
-trstctl-cli compliance evidence-pack soc2
+# export a signed SOC 2 evidence pack, then verify it offline against the
+# evidence signing key pinned separately (compliance report-signing-key)
+trstctl-cli compliance evidence-pack soc2 > soc2-pack.json
+trstctl-cli compliance report-signing-key > report-signing-key.pem
+trstctl-cli compliance evidence-pack verify --pack soc2-pack.json --public-key report-signing-key.pem
 
 # read compliance inventory coverage
 trstctl-cli compliance inventory-report
@@ -2123,6 +2126,9 @@ cat > soc2-schedule.json <<'JSON'
                        "table":"sc_task","token_ref":"secret://itsm/servicenow"}}}
 JSON
 trstctl-cli compliance report-schedules preview -f soc2-schedule.json
+# make an enabled schedule due now: the report worker signs a run on its next
+# pass, and the interval after that run is unchanged
+trstctl-cli compliance report-schedules run <schedule-id>
 trstctl-cli --idempotency-key weekly-soc2 compliance report-schedules create -f soc2-schedule.json
 trstctl-cli --idempotency-key pause-weekly-soc2 compliance report-schedules pause SCHEDULE_ID
 trstctl-cli --idempotency-key resume-weekly-soc2 compliance report-schedules resume SCHEDULE_ID

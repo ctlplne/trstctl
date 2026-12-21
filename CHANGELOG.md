@@ -1,5 +1,11 @@
 ## [Unreleased]
 
+- `trstctl-cli compliance evidence-pack verify` checks a saved framework
+  evidence pack offline against the pinned evidence signing key, and
+  `trstctl-cli compliance report-schedules run` (`POST
+  /api/v1/compliance/report-schedules/{id}/run`) makes an enabled schedule due
+  now, so its signed run is made on the report worker's next pass instead of
+  after a full interval of at least an hour.
 - The console's licensed feature count says that FIPS is listed with the build
   rather than counted (the API lists one more feature than the console counts),
   and the configuration guide explains that enabling or disabling a sign-in

@@ -884,7 +884,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		privacyRule("/delivery", opaque), privacyRule("/recipient_ref", exact),
 		privacyRule("/dispatch/channels/*", opaque), privacyRule("/dispatch/ticket/provider", opaque),
 		privacyRule("/dispatch/ticket/instance_url", opaque), privacyRule("/dispatch/ticket/table", opaque),
-		privacyRule("/dispatch/ticket/token_ref", opaque),
+		privacyRule("/dispatch/ticket/token_ref", opaque), privacyRule("/run_now", opaque),
 	)
 	complianceRun := privacyRules(
 		privacyRule("/id", opaque), privacyRule("/schedule_id", opaque),

@@ -554,7 +554,39 @@ func (a *API) pauseComplianceReportSchedule(w http.ResponseWriter, r *http.Reque
 	a.setComplianceReportScheduleEnabled(w, r, idempotencyKey, false)
 }
 
+// runComplianceReportScheduleNow makes an enabled schedule due now, so its
+// next signed run is made on the report worker's next pass instead of after a
+// full interval (an evaluator or an auditor needs a run today).
+//
 //trstctl:mutation
+func (a *API) runComplianceReportScheduleNow(w http.ResponseWriter, r *http.Request) {
+	idempotencyKey := r.Header.Get("Idempotency-Key")
+	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
+		id := strings.TrimSpace(r.PathValue("id"))
+		if parsed, err := googleuuid.Parse(id); err != nil || parsed == googleuuid.Nil {
+			return 0, nil, errStatus(http.StatusBadRequest, "report schedule id must be a non-zero UUID")
+		}
+		current, err := a.store.GetComplianceReportSchedule(ctx, tenantID, id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, nil, errStatus(http.StatusNotFound, "compliance report schedule not found")
+		}
+		if err != nil {
+			return 0, nil, err
+		}
+		if !current.Enabled {
+			return 0, nil, errStatus(http.StatusConflict, "the schedule is paused; resume it before asking for a run")
+		}
+		if blockers := a.complianceReportBlockers(); len(blockers) != 0 {
+			return 0, nil, errStatus(http.StatusServiceUnavailable, strings.Join(blockers, " "))
+		}
+		updated, err := a.orch.RunComplianceReportScheduleNow(ctx, tenantID, current)
+		if err != nil {
+			return 0, nil, err
+		}
+		return http.StatusOK, toComplianceReportScheduleResponse(updated), nil
+	})
+}
+
 func (a *API) resumeComplianceReportSchedule(w http.ResponseWriter, r *http.Request) {
 	idempotencyKey := r.Header.Get("Idempotency-Key")
 	a.setComplianceReportScheduleEnabled(w, r, idempotencyKey, true)

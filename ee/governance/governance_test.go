@@ -635,3 +635,29 @@ func TestGenerateIsReproducible(t *testing.T) {
 		t.Error("report manifest not reproducible over identical inputs")
 	}
 }
+
+// A pack this reporter signs verifies with the core offline verifier behind
+// `trstctl-cli compliance evidence-pack verify`, so the two formats cannot drift.
+func TestExportedPackVerifiesWithTheCoreOfflineVerifier(t *testing.T) {
+	caKey, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer caKey.Destroy()
+	reporter := New("t1", caKey)
+	rep, err := reporter.Generate(SOC2, auditFixture(), cbom(), testEvidenceWindow())
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed, err := reporter.Export(rep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	summary, err := compliance.VerifyEvidencePack(signed, caKey.Public().DER)
+	if err != nil {
+		t.Fatalf("core verifier refused a reporter-signed pack: %v", err)
+	}
+	if summary.TenantID != "t1" || summary.Framework != string(SOC2) || summary.Controls != len(rep.Controls) {
+		t.Fatalf("summary = %+v, want tenant t1, %s and %d controls", summary, SOC2, len(rep.Controls))
+	}
+}

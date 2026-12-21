@@ -514,8 +514,10 @@ func cliCommandSet(t *testing.T) map[string]bool {
 			t.Fatalf("missing installed-certificate handoff command %q", command)
 		}
 	}
-	if len(out) != 964 {
-		t.Fatalf("CLI commands = %d, want 964", len(out))
+	// The offline `compliance evidence-pack verify` raised it to 965, and
+	// `compliance report-schedules run` to 966, on the compliance reporting row.
+	if len(out) != 966 {
+		t.Fatalf("CLI commands = %d, want 966", len(out))
 	}
 	return out
 }

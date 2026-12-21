@@ -136,6 +136,16 @@ has seven stable fields:
 | `adcs` | Convenience copy of the latest complete per-domain AD CS v2 observations and bounded semantic drift. The authoritative copy is `signed_export.manifest.adcs`; each row carries its immutable audit reference. |
 | `crypto_readiness` | Convenience copy of the canonical ordered graph-readiness dataset, bound actions, evidence references, recommendations, coverage wording, and `dataset_digest`. The authoritative copy is `signed_export.manifest.crypto_readiness`. |
 
+To check a saved pack offline, pin the evidence signing key first
+(`trstctl-cli compliance report-signing-key`, or `GET
+/api/v1/compliance/report-signing-key`, over an authenticated channel), then run
+`trstctl-cli compliance evidence-pack verify --pack <file> --public-key <key>`.
+It verifies the signature over the exact manifest inside `signed_export` and
+prints the framework, tenant, window and control verdicts; `--manifest <file>`
+writes the verified manifest. The evidence key signs the manifest bytes exactly
+as they appear inside `signed_export`, so a verifier must not re-serialize the
+manifest before checking it.
+
 The shipped control plane binds a separate `compliance-evidence` key in the
 isolated signer's persistent keystore. Its private key does not enter the control
 plane, and restarting either process retains the same public verification key.
