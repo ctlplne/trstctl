@@ -2078,6 +2078,44 @@ func (l *Log) recoverOrCreateActiveStream(ctx context.Context, desired jetstream
 		}
 		return resolveOrCreate(ctx, false)
 	}
+	// Fast path: with nothing to recover (no unfinished rewrite, no pending
+	// restore, a settled active stream), open the active stream under the
+	// shared read barrier. A live replica holds shared history locks almost
+	// continuously, so polling for the exclusive rewrite-operation lock here
+	// made a joining replica wait minutes for a gap. Anything to recover, or a
+	// stream still to create, takes the locked path below, which re-scans.
+	var settled jetstream.Stream
+	if err := l.history.WithRead(ctx, func(ctx context.Context) error {
+		state, err := l.findRewriteStreams(ctx)
+		if err != nil || state != nil {
+			return err
+		}
+		if _, _, found, err := l.pendingBackupRestoreStream(ctx); err != nil || found {
+			return err
+		}
+		name, err := l.activeStreamName(ctx)
+		if errors.Is(err, jetstream.ErrStreamNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		stream, err := l.js.Stream(ctx, name)
+		if err != nil {
+			return err
+		}
+		info, err := l.infoForStream(ctx, stream)
+		if err != nil || completedRewriteGeneration(info.Config) {
+			return err
+		}
+		settled = stream
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if settled != nil {
+		return settled, nil
+	}
 	var stream jetstream.Stream
 	recoverUnderCutover := func(ctx context.Context) error {
 		return l.history.WithRewriteOperation(ctx, func(ctx context.Context) error {

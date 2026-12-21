@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+- A replica starting next to a live peer opens the settled event stream right
+  away. It used to wait for the exclusive history-rewrite lock, which a busy
+  peer's shared locks left no gap for, so a join or restart took from a minute
+  to over six with no log line.
 - Signer and deployment fixes from stand-in runs: `trstctl-signer
   --rewrap-keystore` onto a KMS or HSM key no longer demands
   `--kms-wrap-command` (the built-in adapter is used, as when serving); the
