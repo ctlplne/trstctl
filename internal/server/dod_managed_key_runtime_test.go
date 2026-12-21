@@ -1002,7 +1002,9 @@ func (r *dodManagedKeyRuntime) configure(endpoint string) {
 	}
 	containerEndpoint := "http://127.0.0.1:" + strconv.Itoa(dodManagedKeyLoopbackProxyPort)
 	signerConfig := config.ManagedKeys{Enabled: true, Provider: r.provider}
-	control := map[string]string{}
+	// The proof shows a configured two-approver quorum is enforced end to end
+	// (one approval is refused); the shipped default is one approver.
+	control := map[string]string{"TRSTCTL_CA_POLICY_REQUIRED_APPROVALS": "2"}
 	writeSecret := func(name, value string) (host, container string) {
 		host = filepath.Join(r.dir, name)
 		if err := os.WriteFile(host, []byte(value), 0o600); err != nil {
