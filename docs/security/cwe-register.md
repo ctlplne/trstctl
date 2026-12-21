@@ -462,9 +462,9 @@ not this file.
 | `internal/mdm/jamf_client_test.go:21` | a stand-in fixture value, not a credential (CWE-798) |
 | `internal/mdm/jamf_client_test.go:110` | a stand-in response with no token in it (CWE-798) |
 | `internal/notify/endpoint_seal_test.go:8` | fabricated URL fixtures, none is a real credential (CWE-798) |
-| `internal/notify/notify.go:71` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
-| `internal/notify/notify.go:97` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
-| `internal/notify/notify.go:166` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
+| `internal/notify/notify.go:74` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
+| `internal/notify/notify.go:104` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
+| `internal/notify/notify.go:173` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/notify/webhook/webhook_test.go:23` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/oauthrevoke/oauthrevoke_test.go:14` | fabricated fixture credential (CWE-798) |
 | `internal/operator/client.go:39` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
@@ -1988,8 +1988,8 @@ not this file.
 | `internal/server/secret_validity_providers_served_test.go:51` | test fixture under t.TempDir (CWE-22) |
 | `internal/signing/design_test.go:137` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `internal/signing/managedkeys_test.go:563` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
-| `internal/store/store_isolation_test.go:448` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
-| `internal/store/store_isolation_test.go:496` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
+| `internal/store/store_isolation_test.go:449` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
+| `internal/store/store_isolation_test.go:497` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 
 ### G124 — CWE-1004 Sensitive cookie without protective attributes (58 sites)
 
@@ -3561,8 +3561,8 @@ not this file.
 | `internal/store/dynamic_secret_lock_order_test.go:124` | fixed sibling path inside this package's own directory (CWE-22) |
 | `internal/store/keyset_order_test.go:43` | the package's own source files (CWE-22) |
 | `internal/store/migration_safety_test.go:87` | test reads its own fixture/tempdir path (CWE-22) |
-| `internal/store/store_isolation_test.go:448` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
-| `internal/store/store_isolation_test.go:496` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
+| `internal/store/store_isolation_test.go:449` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
+| `internal/store/store_isolation_test.go:497` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `internal/succession/agent/approval_results.go:77` | agent-owned state directory, random filename |
 | `internal/succession/delegation/durable.go:419` | signer-owned keystore directory selected at signer startup; fsync makes the scope rename durable (CWE-22) |
 | `internal/succession/delegation/durable_test.go:190` | the test's own temp directory (CWE-22) |

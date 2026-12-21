@@ -88,7 +88,7 @@ func mcpNotificationFinding(raw json.RawMessage) (mcpserver.Finding, error) {
 // public event vocabulary reach the assistant.
 func mcpNoticeKind(kind string) string {
 	switch kind {
-	case notify.KindCertificateExpiry, notify.KindRenewalFailed, notify.KindUnexpectedIssuance,
+	case notify.KindCertificateExpiry, notify.KindRenewalFailed, notify.KindRenewalRecovered, notify.KindUnexpectedIssuance,
 		notify.KindCredentialDrift, notify.KindResponseIntegration, notify.KindNotificationChannelTest,
 		notify.KindApprovalRequest, notify.KindEmergencyAccess, notify.KindEmergencyRespondersChanged,
 		notify.KindEndpointVerificationFailed, notify.KindEndpointUnreachable, notify.KindCAHorizon,

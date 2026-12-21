@@ -198,6 +198,17 @@ agent errors are excluded from the notification. Only failures recorded through
 this lifecycle transition produce this warning; consult job evidence for failures
 that have not reached a lifecycle outcome.
 
+When the incident ends, the lifecycle sweep sends one **renewal recovered**
+notice: `notification.renewal_recovered`, kind `identity.renewal_recovered`, on
+the same certificate-lifecycle routing. It is sent when an identity is deployed
+again after a renewal failure, either because a retried renewal issued and
+deployed a new certificate or because an operator accepted the certificate it
+serves (`renewal_failed` to `deployed`); the notice says which. A renewal that
+never failed sends nothing. The sweep announces recoveries from the last 24
+hours, once each (keyed by identity and transition time); a control plane that
+was down longer than that does not announce a recovery late, and the identity's
+history still shows it.
+
 `POST /api/v1/lifecycle/endpoint-bindings/preview` is the effect-free review path.
 The operator must choose one exact built-in, private, or external CA; the response
 names that CA, key custody, destination revision, planned records, queued effects,

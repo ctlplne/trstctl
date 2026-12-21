@@ -752,7 +752,7 @@ func (d *Dispatcher) effectiveChannels(ctx context.Context, alert Alert) ([]Noti
 func routingSelectorForAlert(alert Alert) RoutingSelector {
 	selector := RoutingSelector{}
 	switch alert.Kind {
-	case KindCertificateExpiry, KindRenewalFailed:
+	case KindCertificateExpiry, KindRenewalFailed, KindRenewalRecovered:
 		selector.Workspace = "certificate-lifecycle"
 	default:
 		selector.Workspace = "trust-operations"
@@ -762,7 +762,7 @@ func routingSelectorForAlert(alert Alert) RoutingSelector {
 	}
 	// A renewal failure belongs to the lifecycle identity. Its certificate
 	// fields are historical evidence and must not displace an identity route.
-	if alert.Kind == KindRenewalFailed && strings.TrimSpace(alert.IdentityID) != "" {
+	if (alert.Kind == KindRenewalFailed || alert.Kind == KindRenewalRecovered) && strings.TrimSpace(alert.IdentityID) != "" {
 		selector.AssetRef = "identity/" + strings.TrimSpace(alert.IdentityID)
 		return selector
 	}
@@ -917,6 +917,8 @@ func FormatMessage(a Alert) string {
 		b.WriteString("Certificate expiring")
 	case KindRenewalFailed:
 		b.WriteString("Certificate renewal attempt failed")
+	case KindRenewalRecovered:
+		b.WriteString("Certificate renewal recovered")
 	case KindUnexpectedIssuance:
 		b.WriteString("Unexpected certificate issuance")
 	case KindCredentialDrift:

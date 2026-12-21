@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+- A "renewal recovered" notice (`identity.renewal_recovered`) follows a renewal
+  failure once the identity is deployed again, by a retried renewal or by an
+  operator who accepted the serving certificate, so an operator watching mail
+  learns the incident ended.
 - The identity Issue preview and the issuance request preview warn when the
   certificate will carry no CRL or OCSP links (the built-in CA without a
   publication address, or a managed CA without

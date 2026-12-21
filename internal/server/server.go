@@ -4844,6 +4844,11 @@ func (s *Server) runLifecycleOnceAt(ctx context.Context, renewalAt time.Time) (i
 	if err != nil {
 		sweepErrors = append(sweepErrors, fmt.Errorf("expiry alerts: %w", err))
 	}
+	recovered, err := s.runRenewalRecoveryNoticesAt(ctx, time.Now().UTC())
+	if err != nil {
+		sweepErrors = append(sweepErrors, fmt.Errorf("renewal recovery notices: %w", err))
+	}
+	alerted += recovered
 	// The CA calendar runs on the same sweep but its own clock: leaf expiry is
 	// measured in days, a trust anchor's in months (H5). Its alerts count toward
 	// the same metric so a stalled horizon sweep is as visible as a stalled leaf

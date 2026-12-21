@@ -22,6 +22,9 @@ const (
 	DestinationExpiryOwner = "notification.expiry_owner"
 	// DestinationRenewalFailure carries a failed lifecycle renewal attempt.
 	DestinationRenewalFailure = "notification.renewal_failure"
+	// DestinationRenewalRecovered carries the end of a renewal incident: the
+	// identity is deployed again after a failed renewal.
+	DestinationRenewalRecovered = "notification.renewal_recovered"
 	// DestinationCTLog carries Certificate Transparency monitoring alerts
 	// (F17) — a sibling destination on the same notification surface, so the
 	// same channel integrations (Slack, Teams, email, ... F29) consume both.
@@ -88,6 +91,10 @@ const (
 	// approaching expiry.
 	KindCertificateExpiry = "certificate.expiry"
 	KindRenewalFailed     = "identity.renewal_failed"
+	// KindRenewalRecovered ends a renewal incident: after a failed renewal the
+	// identity is deployed again, by a retried renewal or by an operator who
+	// accepted the certificate it serves.
+	KindRenewalRecovered = "identity.renewal_recovered"
 	// KindUnexpectedIssuance marks an alert raised because a certificate was
 	// found in a CT log for a watched domain that trstctl did not expect —
 	// shadow IT or rogue issuance (F17).
