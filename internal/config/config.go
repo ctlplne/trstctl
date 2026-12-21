@@ -4512,6 +4512,7 @@ func applyCAEnv(getenv func(string) string, ca *CA) {
 	// must do what it says.
 	setBool(getenv, "TRSTCTL_CA_POLICY_ENABLED", &ca.Policy.Enabled)
 	setBool(getenv, "TRSTCTL_CA_POLICY_REQUIRE_APPROVAL", &ca.Policy.RequireApproval)
+	setInt(getenv, "TRSTCTL_CA_POLICY_REQUIRED_APPROVALS", &ca.Policy.RequiredApprovals)
 	setString(getenv, "TRSTCTL_CA_DEFAULT_PROFILE", &ca.DefaultProfile)
 	setBool(getenv, "TRSTCTL_CA_REQUIRE_FIPS", &ca.RequireFIPS)
 	setInt(getenv, "TRSTCTL_CA_CEREMONY_MIN_APPROVALS", &ca.CeremonyMinApprovals)

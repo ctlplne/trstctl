@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- `TRSTCTL_CA_POLICY_REQUIRED_APPROVALS` sets `ca.policy.required_approvals` from
+  the environment, like the other approval settings; it was JSON-only.
 - A certificate profile saved with sized key labels, such as `ECDSA-P256` or
   `RSA-3072`, now admits requests with exactly that key. Before, the request
   check compared only the family name and refused every request, while the

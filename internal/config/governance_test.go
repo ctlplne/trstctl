@@ -246,3 +246,18 @@ func TestRegulatedGovernanceEnvironmentVariablesNamedByStartupErrorsBind(t *test
 		t.Fatalf("unset variables changed the defaults: %+v", bare.CA)
 	}
 }
+
+// The approval quorum is set from the environment like the switch that turns
+// dual control on, so a two-person evaluation needs no JSON file.
+func TestCAPolicyRequiredApprovalsBindsFromTheEnvironment(t *testing.T) {
+	env := map[string]string{
+		"TRSTCTL_CA_POLICY_ENABLED":            "true",
+		"TRSTCTL_CA_POLICY_REQUIRE_APPROVAL":   "true",
+		"TRSTCTL_CA_POLICY_REQUIRED_APPROVALS": "1",
+	}
+	cfg := Default()
+	cfg.applyEnv(func(k string) string { return env[k] })
+	if !cfg.CA.Policy.RequireApproval || cfg.CA.Policy.RequiredApprovals != 1 {
+		t.Fatalf("required approvals = %d (require_approval %v), want 1", cfg.CA.Policy.RequiredApprovals, cfg.CA.Policy.RequireApproval)
+	}
+}
