@@ -334,10 +334,22 @@ func (f *awsFederatedSecretSyncFixture) handleSecretManager(w http.ResponseWrite
 	raw, _ := io.ReadAll(r.Body)
 	var request struct {
 		Name         string `json:"Name"`
+		SecretID     string `json:"SecretId"`
 		SecretBinary string `json:"SecretBinary"`
 	}
-	if err := json.Unmarshal(raw, &request); err != nil || request.Name == "" {
+	if err := json.Unmarshal(raw, &request); err != nil {
 		http.Error(w, "invalid AWS secret request", http.StatusBadRequest)
+		return
+	}
+	// As in AWS: PutSecretValue names the secret by SecretId, CreateSecret by Name.
+	if strings.HasSuffix(r.Header.Get("X-Amz-Target"), ".PutSecretValue") {
+		if request.SecretID == "" || request.Name != "" {
+			http.Error(w, "PutSecretValue names the secret by SecretId", http.StatusBadRequest)
+			return
+		}
+		request.Name = request.SecretID
+	} else if request.Name == "" {
+		http.Error(w, "CreateSecret names the secret by Name", http.StatusBadRequest)
 		return
 	}
 	value, err := base64.StdEncoding.DecodeString(request.SecretBinary)

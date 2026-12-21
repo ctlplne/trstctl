@@ -418,7 +418,10 @@ jobs:
     name: source lint
     if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30 # TEST-004
+    # TEST-004 hang guard. Measured 24 to 29 minutes in December 2026, 16 of
+    # them a cold-cache go vet, so 30 minutes cancelled a healthy lint
+    # (CI 50870982595); 45 keeps the guard with room for a cold cache.
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
