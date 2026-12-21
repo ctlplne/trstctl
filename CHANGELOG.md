@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+- A CA ceremony preview for a post-quantum (ML-DSA) CA key is refused while
+  the FIPS module is active, as minting the key already was, instead of
+  reporting the ceremony ready.
 - An MCP call to a tool the caller is not offered, such as a write tool while
   writes are off, is now recorded as `mcp.tool.denied` with the reason
   `unlisted`; before, it was refused with no audit record.

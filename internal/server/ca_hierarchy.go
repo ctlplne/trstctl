@@ -1824,6 +1824,9 @@ func validateSignerBackedCASpec(spec api.CASpec) error {
 	if _, err := crypto.SignerBackedCAKeyAlgorithm(spec.SignatureAlgorithm); err != nil {
 		return fmt.Errorf("%w: only ecdsa-p256 or an ML-DSA parameter set (ml-dsa-44, ml-dsa-65, ml-dsa-87) CA keys are minted by the served signer path", api.ErrCAHierarchyInvalid)
 	}
+	if err := crypto.RefuseUnvalidatedSignerCAKey(spec.SignatureAlgorithm); err != nil {
+		return fmt.Errorf("%w: %w", api.ErrCAHierarchyInvalid, err)
+	}
 	return nil
 }
 

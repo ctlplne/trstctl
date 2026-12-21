@@ -1095,6 +1095,17 @@ func SignerBackedCAKeyAlgorithm(label string) (Algorithm, error) {
 	}
 }
 
+// RefuseUnvalidatedSignerCAKey refuses a post-quantum CA key label while the
+// FIPS module is active, so a ceremony preview fails the way minting the key
+// would. The classical ecdsa-p256 key runs inside the module.
+func RefuseUnvalidatedSignerCAKey(label string) error {
+	algorithm, err := SignerBackedCAKeyAlgorithm(label)
+	if err != nil || algorithm == ECDSAP256 {
+		return err
+	}
+	return RefuseUnvalidatedPQC(algorithm)
+}
+
 // CertificateKeyAlgorithmLabel names a certificate's public-key algorithm with
 // the platform's labels (ecdsa-p256, ml-dsa-65, ...); empty for unparseable DER.
 func CertificateKeyAlgorithmLabel(der []byte) string {
