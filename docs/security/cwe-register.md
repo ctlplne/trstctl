@@ -1582,8 +1582,8 @@ not this file.
 | `internal/server/agentchannel_served_test.go:938` | fixture sequences are single-digit seconds (CWE-190). |
 | `internal/server/aud65_test.go:37` | fixture sequences are single-digit seconds (CWE-190). |
 | `internal/server/audit_archive_download_served_test.go:70` | a test fixture count (CWE-190) |
-| `internal/server/backup.go:308` | record counts bounded by the event log (CWE-190) |
-| `internal/server/backup.go:490` | record counts bounded by the event log (CWE-190) |
+| `internal/server/backup.go:324` | record counts bounded by the event log (CWE-190) |
+| `internal/server/backup.go:506` | record counts bounded by the event log (CWE-190) |
 | `internal/server/bundled_pg.go:147` | cfg.Port is checked above and the zero default is 5432 (CWE-190) |
 | `internal/server/c0543_slice_views_test.go:71` | test values are small positive sequence numbers chosen by the test (CWE-190) |
 | `internal/server/crypto_risk_report_served_test.go:58` | fixture sequences are single-digit seconds (CWE-190). |
@@ -2065,7 +2065,7 @@ not this file.
 | Location | Reason |
 |---|---|
 | `internal/dynsecret/discover_accounts.go:128` | fixed column names, no input (CWE-89) |
-| `internal/store/migrate.go:688` | a quoted identifier from the migration file, never input (CWE-89) |
+| `internal/store/migrate.go:705` | a quoted identifier from the migration file, never input (CWE-89) |
 
 ### G203 — CWE-? (unmapped rule) (3 sites)
 
@@ -2690,7 +2690,7 @@ not this file.
 | `internal/protocols/spiffe/private_socket_test.go:46` | deliberately unsafe directory is the rejected test input |
 | `internal/protocols/spiffe/private_socket_test.go:49` | restore owner-only test directory for cleanup |
 | `internal/protocols/spiffe/private_socket_test.go:65` | deliberately unsafe ancestor is the rejected test input |
-| `internal/server/backup.go:1930` | a directory needs the owner execute bit; group and world bits are removed (CWE-276) |
+| `internal/server/backup.go:1946` | a directory needs the owner execute bit; group and world bits are removed (CWE-276) |
 | `internal/server/bundled_pg_start_test.go:99` | adversarial test anchor must be writable to prove the verifier rejects it (CWE-732) |
 | `internal/server/bundled_pg_start_test.go:102` | restore the private directory's required execute bit (CWE-732) |
 | `internal/server/bundled_pg_start_test.go:188` | the source is read-only, as a mount another user owns would be (CWE-732) |
@@ -3372,13 +3372,13 @@ not this file.
 | `internal/server/audit_feed_syslog_mtls_lab_test.go:29` | the runner's lab CA (CWE-22) |
 | `internal/server/audit_feed_syslog_mtls_lab_test.go:33` | the runner's lab client certificate and key (CWE-22) |
 | `internal/server/audit_feed_syslog_mtls_lab_test.go:82` | the runner's lab output file (CWE-22) |
-| `internal/server/backup.go:219` | operator-configured public trust anchor path (CWE-22) |
-| `internal/server/backup.go:555` | operator-invoked backup/restore over its own configured directory (CWE-22) |
-| `internal/server/backup.go:671` | operator-invoked backup/restore over its own configured directory (CWE-22) |
-| `internal/server/backup.go:1089` | verified private restore stage (CWE-22) |
-| `internal/server/backup.go:1231` | operator-invoked backup/restore over its own configured directory (CWE-22) |
-| `internal/server/backup.go:1235` | operator-invoked backup/restore over its own configured directory (CWE-22) |
-| `internal/server/backup.go:1937` | operator-invoked backup/restore over its own configured directory (CWE-22) |
+| `internal/server/backup.go:235` | operator-configured public trust anchor path (CWE-22) |
+| `internal/server/backup.go:571` | operator-invoked backup/restore over its own configured directory (CWE-22) |
+| `internal/server/backup.go:687` | operator-invoked backup/restore over its own configured directory (CWE-22) |
+| `internal/server/backup.go:1105` | verified private restore stage (CWE-22) |
+| `internal/server/backup.go:1247` | operator-invoked backup/restore over its own configured directory (CWE-22) |
+| `internal/server/backup.go:1251` | operator-invoked backup/restore over its own configured directory (CWE-22) |
+| `internal/server/backup.go:1953` | operator-invoked backup/restore over its own configured directory (CWE-22) |
 | `internal/server/backup_reports.go:165` | the restore's own staging tree (CWE-22) |
 | `internal/server/backup_reports.go:181` | the restore's own staging tree; names validated above (CWE-22) |
 | `internal/server/backup_reports_test.go:144` | test file is enumerated from its owned backup directory |
@@ -4386,9 +4386,9 @@ not this file.
 | `internal/server/aws_honeytoken_trail_queue_served_test.go:56` | test writes fixture bytes to its own local server (CWE-79) |
 | `internal/server/aws_honeytoken_trail_queue_served_test.go:65` | test writes fixture bytes to its own local server (CWE-79) |
 | `internal/server/dynamic_secret_access_served_test.go:62` | test writes fixture bytes to its own recorder/local server (CWE-79) |
-| `internal/server/secrets_sync_served_test.go:1109` | test writes fixture bytes to its own recorder/local server (CWE-79) |
-| `internal/server/secrets_sync_served_test.go:1180` | test writes fixture bytes to its own recorder/local server (CWE-79) |
-| `internal/server/secrets_sync_served_test.go:1290` | test writes fixture bytes to its own recorder/local server (CWE-79) |
+| `internal/server/secrets_sync_served_test.go:1131` | test writes fixture bytes to its own recorder/local server (CWE-79) |
+| `internal/server/secrets_sync_served_test.go:1202` | test writes fixture bytes to its own recorder/local server (CWE-79) |
+| `internal/server/secrets_sync_served_test.go:1312` | test writes fixture bytes to its own recorder/local server (CWE-79) |
 | `internal/server/sts_deny_credential_served_test.go:73` | test writes fixture bytes to its own local server (CWE-79) |
 | `internal/server/sts_deny_credential_served_test.go:100` | test writes fixture bytes to its own local server (CWE-79) |
 | `internal/server/sts_deny_credential_served_test.go:108` | test writes fixture bytes to its own local server (CWE-79) |
