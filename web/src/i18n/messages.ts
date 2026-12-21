@@ -48243,6 +48243,11 @@ export const messages = {
   },
   "identities.lifecycle.reviewRun": { defaultMessage: "Run reviewed action", description: "Executes the exact reviewed lifecycle plan." },
   "identities.lifecycle.reviewUpdated": { defaultMessage: "Review updated action", description: "Requests a fresh lifecycle plan after input changes." },
+  "caHierarchy.revocationLinksMissing": {
+    defaultMessage:
+      "Certificates these CAs issue carry no CRL or OCSP links because ca.hierarchy_revocation_base_url is not set, so relying parties that check revocation cannot learn that a certificate was revoked. Set it to an address those clients can reach and restart the server before issuing certificates you may need to revoke.",
+    description: "Warning on the CA page when managed CAs issue without revocation links.",
+  },
   "identities.lifecycle.reviewStale": {
     defaultMessage: "You changed the reason or note after the review, so this reviewed action no longer matches. Select Review updated action, then run it.",
     description: "Why the confirm button is disabled: the lifecycle inputs changed after the review.",

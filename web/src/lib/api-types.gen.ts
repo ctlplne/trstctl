@@ -2464,6 +2464,7 @@ export interface CAAuthority {
   id: string;
   key_algorithm?: string;
   kind: string;
+  leaf_revocation_links?: boolean;
   max_path_len: number;
   not_after?: string;
   parent_id?: string;

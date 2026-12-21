@@ -145,6 +145,17 @@ type issuanceRequestIssuerList struct {
 	Items []endpointIssuerSummary `json:"items"`
 }
 
+// hierarchyLinkWarning is shown wherever a managed (hierarchy) CA is about to
+// issue without revocation links.
+const hierarchyLinkWarning = "This CA will issue without CRL or OCSP links because ca.hierarchy_revocation_base_url is not set, so relying parties that check revocation cannot learn that a certificate was revoked. Set it to an address those clients can reach and restart before issuing certificates you may need to revoke."
+
+// WithHierarchyRevocationLinks says whether managed (hierarchy) CAs put CRL and
+// OCSP links in the certificates they issue, which needs
+// ca.hierarchy_revocation_base_url.
+func WithHierarchyRevocationLinks(configured bool) Option {
+	return func(c *config) { c.hierarchyLinksMissing = !configured }
+}
+
 // WithPlatformPublication describes configured leaf extensions only. Do not
 // disclose custom publisher URLs or infer reachability from configuration.
 func WithPlatformPublication(issuer, status bool) Option {
@@ -357,6 +368,9 @@ func (a *API) issuanceRequestPreview(ctx context.Context, tenantID string, body 
 		preview.Issuer = &issuer
 		if issuer.Source == endpointIssuerPlatform && a.platformLinkWarning != "" {
 			preview.Warnings = append(preview.Warnings, a.platformLinkWarning)
+		}
+		if issuer.Source == endpointIssuerPrivate && a.hierarchyLinksMissing {
+			preview.Warnings = append(preview.Warnings, hierarchyLinkWarning)
 		}
 	}
 	if csrPEM == "" {

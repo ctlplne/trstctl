@@ -477,8 +477,11 @@ func (h *caHierarchyService) ListAuthorities(ctx context.Context, tenantID strin
 		return nil, err
 	}
 	out := make([]api.CAAuthority, 0, len(rows))
+	links := h.revocationBaseURL != ""
 	for _, row := range rows {
-		out = append(out, authorityResponse(row))
+		authority := authorityResponse(row)
+		authority.LeafRevocationLinks = &links
+		out = append(out, authority)
 	}
 	return out, nil
 }

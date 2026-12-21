@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+- The identity Issue preview and the issuance request preview warn when the
+  certificate will carry no CRL or OCSP links (the built-in CA without a
+  publication address, or a managed CA without
+  `ca.hierarchy_revocation_base_url`); the CA page shows the same warning and
+  the CA listing marks each authority with `leaf_revocation_links`.
 - The expiry alert reads the alert sweep's time, like every other stage of the
   sweep, instead of the wall clock, so a sweep at a given time alerts exactly
   the certificates inside the window at that time.

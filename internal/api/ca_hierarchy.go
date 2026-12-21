@@ -426,6 +426,10 @@ type CAAuthority struct {
 	// administratively revoked (status "revoked").
 	RevokedAt        *time.Time `json:"revoked_at,omitempty"`
 	RevocationReason string     `json:"revocation_reason,omitempty"`
+	// LeafRevocationLinks, in listings, says whether certificates this
+	// authority issues carry CRL and OCSP links; false means
+	// ca.hierarchy_revocation_base_url is not set.
+	LeafRevocationLinks *bool `json:"leaf_revocation_links,omitempty"`
 }
 
 // How possession of a CA key was established when an authority was created

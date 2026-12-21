@@ -2250,6 +2250,7 @@ func (s *Server) baseAPIOptions(d Deps, ea enrollAuthority) []api.Option {
 		api.WithManagedCALeafRecovery(s),
 		api.WithBroker(s),
 		api.WithCertificateRevocationAuthority(s.certificateRevocationAuthority),
+		api.WithHierarchyRevocationLinks(d.HierarchyRevocationBaseURL != ""),
 		api.WithPlatformPublication(d.PublicationBaseURL != "" || len(d.LeafProfile.IssuingCertificateURL) > 0,
 			d.PublicationBaseURL != "" || len(d.LeafProfile.CRLDistributionPoints)+len(d.LeafProfile.OCSPServers) > 0),
 		api.WithEphemeralIssuer(s),

@@ -811,6 +811,12 @@ export function CAHierarchy() {
         idPrefix="ca"
       />
 
+      {authorities.some((authority) => authority.status === "active" && authority.leaf_revocation_links === false) && (
+        <p role="status" className="rounded-control border border-status-warning p-3 text-sm text-status-warning">
+          {t("caHierarchy.revocationLinksMissing")}
+        </p>
+      )}
+
       <div {...tabPanelProps("ca", "overview")} className={tab === "overview" ? "grid gap-6" : "hidden"}>
         <CAWorkspaceOverview
           authorities={authorities}

@@ -13820,6 +13820,10 @@
           "kind": {
             "type": "string"
           },
+          "leaf_revocation_links": {
+            "description": "In listings: whether certificates this authority issues carry CRL and OCSP links. False means ca.hierarchy_revocation_base_url is not set, so relying parties cannot check revocation.",
+            "type": "boolean"
+          },
           "max_path_len": {
             "type": "integer"
           },

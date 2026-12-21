@@ -317,6 +317,18 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 		if authorityWarning != "" {
 			plan.Warnings = append(plan.Warnings, authorityWarning)
 		}
+		// B2-04: say before issuing when the certificate will carry no
+		// revocation links, rather than leaving it to be found after a revoke.
+		switch issuingAuthoritySource(identity.Attributes) {
+		case "", endpointIssuerPlatform:
+			if a.platformLinkWarning != "" {
+				plan.Warnings = append(plan.Warnings, a.platformLinkWarning)
+			}
+		case endpointIssuerPrivate:
+			if a.hierarchyLinksMissing {
+				plan.Warnings = append(plan.Warnings, hierarchyLinkWarning)
+			}
+		}
 		admission := profileRefusal
 		if admission == nil {
 			admission = a.orch.IssuanceAdmissionRefusal(ctx, tenantID, identity, nil)
@@ -465,6 +477,17 @@ func (a *API) deploymentCertificateRefusal(ctx context.Context, tenantID, id str
 // certificate without ever choosing a CA. The preview now names the authority
 // and warns when it is the silent default, so a CA-preserving customer can stop
 // before execution and use the endpoint lifecycle wizard instead.
+// issuingAuthoritySource is the identity's pinned issuing-authority source, or
+// "" when none is pinned (the built-in platform CA issues).
+func issuingAuthoritySource(raw json.RawMessage) string {
+	var attrs map[string]any
+	if len(raw) == 0 || json.Unmarshal(raw, &attrs) != nil {
+		return ""
+	}
+	source, _ := attrs["issuing_authority_source"].(string)
+	return strings.TrimSpace(source)
+}
+
 func issuingAuthorityFacts(raw json.RawMessage) (fact, warning string) {
 	const defaultFact = "Issuing authority: the built-in platform CA (trstctl issuing CA) — no CA is pinned on this identity."
 	const defaultWarning = "No issuing authority is pinned on this identity, so execution uses the built-in platform CA. " +

@@ -3452,6 +3452,7 @@ CAAuthority = TypedDict(
         'id': str,
         'key_algorithm': str,
         'kind': str,
+        'leaf_revocation_links': bool,
         'max_path_len': int,
         'not_after': str,
         'parent_id': str,

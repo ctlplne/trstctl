@@ -16746,6 +16746,8 @@ export interface components {
             id: string;
             key_algorithm?: string;
             kind: string;
+            /** @description In listings: whether certificates this authority issues carry CRL and OCSP links. False means ca.hierarchy_revocation_base_url is not set, so relying parties cannot check revocation. */
+            leaf_revocation_links?: boolean;
             max_path_len: number;
             /** Format: date-time */
             not_after?: string;

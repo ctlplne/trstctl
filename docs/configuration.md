@@ -6099,8 +6099,12 @@ original certificate and status services at their original URLs while clients
 still use the old certificates.
 
 **Offline or custom publishing.** With no publication settings the built-in CA
-omits these links. Distribute trust and revocation data separately. The browser
-preview flags the omission. Sites with their own publishers can keep using
+omits these links. Distribute trust and revocation data separately. The issue
+previews (identity Issue, issuance requests) say so before anything is issued,
+for the built-in CA and for managed CAs without
+`ca.hierarchy_revocation_base_url`. The CA page shows a warning while active
+managed CAs issue without links, and `GET /api/v1/ca/authorities` marks each
+authority with `leaf_revocation_links`. Sites with their own publishers can keep using
 `ca.issuer_urls`, `ca.crl_distribution_points` and `ca.ocsp_servers` instead.
 The server rejects mixing those settings with the single origin. Regulated
 deployments require revocation publication. Managed CAs use the separate

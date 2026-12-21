@@ -19917,6 +19917,7 @@
                 "listComplianceReportSchedules",
                 "pauseComplianceReportSchedule",
                 "resumeComplianceReportSchedule",
+                "runComplianceReportScheduleNow",
                 "listComplianceReportRuns",
                 "getComplianceReportRun",
                 "downloadComplianceReportArtifact",

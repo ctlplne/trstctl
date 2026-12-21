@@ -767,6 +767,32 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     expect(screen.getAllByRole("tab", { name: "Key custody" })[1]).toHaveAttribute("aria-selected", "true");
   });
 
+  it("warns when active CAs issue without revocation links, and only then", async () => {
+    const root = {
+      id: "ca-no-links",
+      tenant_id: "tenant-1",
+      common_name: "Linkless Root CA",
+      kind: "root",
+      status: "active",
+      certificate_pem: "public certificate",
+      signer_handle: "ca/root/linkless",
+      serial: "7",
+      max_path_len: 1,
+      created_at: "2026-10-06T17:00:00Z",
+      leaf_revocation_links: false,
+    };
+    apiMock.caAuthorities.mockResolvedValue({ items: [root] });
+    const first = renderCAHierarchy();
+    expect(await screen.findByText(/ca.hierarchy_revocation_base_url is not set/)).toBeInTheDocument();
+    first.unmount();
+
+    apiMock.caAuthorities.mockResolvedValue({ items: [{ ...root, leaf_revocation_links: true }] });
+    renderCAHierarchy();
+    await waitFor(() => expect(apiMock.caAuthorities).toHaveBeenCalled());
+    await screen.findAllByText("Linkless Root CA");
+    expect(screen.queryByText(/ca.hierarchy_revocation_base_url is not set/)).not.toBeInTheDocument();
+  });
+
   it("shows a newly created root in the served inventory without an Overview detour", async () => {
     const user = userEvent.setup();
     const root = {

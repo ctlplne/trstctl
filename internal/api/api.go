@@ -170,6 +170,7 @@ type API struct {
 	externalCAs             ExternalCAService
 	certRevocationAuthority CertificateRevocationAuthorityResolver
 	platformLinkWarning     string
+	hierarchyLinksMissing   bool
 	attestedIssuer          AttestedIssuerService
 	attestationPrincipals   AttestationPrincipalResolver
 	cmdbRunNow              CMDBRunNow
@@ -380,6 +381,7 @@ type config struct {
 	externalCAs                ExternalCAService
 	certRevocationAuthority    CertificateRevocationAuthorityResolver
 	platformLinkWarning        string
+	hierarchyLinksMissing      bool
 	attestedIssuer             AttestedIssuerService
 	attestationPrincipals      AttestationPrincipalResolver
 	cmdbRunNow                 CMDBRunNow
@@ -735,6 +737,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		externalCAs:                 cfg.externalCAs,
 		certRevocationAuthority:     cfg.certRevocationAuthority,
 		platformLinkWarning:         cfg.platformLinkWarning,
+		hierarchyLinksMissing:       cfg.hierarchyLinksMissing,
 		attestedIssuer:              cfg.attestedIssuer,
 		attestationPrincipals:       cfg.attestationPrincipals,
 		cmdbRunNow:                  cfg.cmdbRunNow,

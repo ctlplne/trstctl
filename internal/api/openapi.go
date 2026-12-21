@@ -1103,6 +1103,8 @@ func componentSchemas() map[string]*Schema {
 			Description: "How possession of the authority's key was established by the call that created or imported it. Present on that call's response and in the creation event; listings omit it."},
 		"revoked_at":        timestamp(),
 		"revocation_reason": {Type: "string", Enum: caRevocationReasons, Description: "Why the authority's key was revoked; set with status revoked."},
+		"leaf_revocation_links": {Type: "boolean",
+			Description: "In listings: whether certificates this authority issues carry CRL and OCSP links. False means ca.hierarchy_revocation_base_url is not set, so relying parties cannot check revocation."},
 	}, "id", "tenant_id", "common_name", "kind", "status", "certificate_pem", "signer_handle", "serial", "max_path_len", "created_at")
 	caRolloverDraft := object(map[string]*Schema{
 		"band_months": {Type: "integer", Description: "The CA calendar band the authority had entered when the draft was made."},
