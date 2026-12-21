@@ -967,13 +967,19 @@ func probeHostListenerWithNative(ctx context.Context, address, serverName string
 		return PlanStep{Name: "reachability", Status: StepFailed,
 			Detail: "the configured listener presented an unreadable certificate"}
 	}
-	if serverName != "" && certinfo.VerifyHostname(observed.PeerCertificates[0], serverName) != nil {
-		return PlanStep{Name: "reachability", Status: StepFailed,
-			Detail: "the listener is reachable but its current certificate is not valid for verify_server_name " + serverName}
-	}
 	fingerprint := strings.ToLower(strings.ReplaceAll(leaf.SHA256Fingerprint, ":", ""))
 	if len(fingerprint) > 12 {
 		fingerprint = fingerprint[:12]
+	}
+	if serverName != "" && certinfo.VerifyHostname(observed.PeerCertificates[0], serverName) != nil {
+		// Before the first install a listener usually serves a placeholder or
+		// another name's certificate. The deploy replaces it and its own TLS
+		// proof checks verify_server_name against the new certificate, so this
+		// observation informs rather than blocks.
+		return PlanStep{Name: "reachability", Status: StepOK,
+			Detail: "TLS handshake reached " + address + " and observed current public leaf " + fingerprint +
+				", which is not yet valid for verify_server_name " + serverName +
+				"; the deploy replaces it and then requires a certificate valid for " + serverName + " on fresh connections; CA trust was not assumed or changed"}
 	}
 	return PlanStep{Name: "reachability", Status: StepOK,
 		Detail: "TLS handshake reached " + address + " and observed current public leaf " + fingerprint + "; CA trust was not assumed or changed"}

@@ -1179,7 +1179,10 @@ would perform the real deployment. Enable `connector.test` as a claimable job ki
 in addition to enrolling the required agent role. For all 14 host-vantage families,
 the host agent validates the exact target fields, confirms every path and logical
 command fits its operator-owned `--host-exec-profile`, and, when configured,
-handshakes `verify_address` using `verify_server_name`. With no `verify_address`,
+handshakes `verify_address` using `verify_server_name`. When the listener still
+serves another name's certificate, such as a placeholder before the first install,
+the plan says so and passes: the deploy replaces it and then requires a certificate
+valid for `verify_server_name` on fresh connections. With no `verify_address`,
 the plan says the deploy can run but live-state verification is not configured; it
 never upgrades that omission into a claim that the certificate is serving. When a
 discovery scan has seen a certificate delivered to the target, the destination's

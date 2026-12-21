@@ -30,7 +30,11 @@ pages in the order you will use them and links the full journey for each step.
    finding and claim it as managed.
 3. **Connectors → Destinations and safe actions → Add destination**: pick the web
    server family; the form seeds the host-executed template (certificate and key
-   paths, `verify_address`, `verify_server_name`). Adjust the paths.
+   paths, `verify_address`, `verify_server_name`). Adjust the paths. A new web
+   server needs some certificate at those paths to start; a temporary self-signed
+   one is fine. The connector test reports that it is not yet valid for
+   `verify_server_name` and still passes: the deploy replaces it and then requires a
+   certificate valid for that name on fresh connections.
 4. **Endpoint lifecycle** on the same page: destination, owner, identity name (pinned
    to `verify_server_name`), CA → **Build safe preview**. The preview refuses anything
    deployment would refuse later — control-plane custody with an asynchronous CA, an

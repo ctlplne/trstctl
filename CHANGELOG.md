@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+- A host destination's connector test no longer fails because the listener still
+  serves a placeholder for another name before the first install. It says so and
+  passes; the deploy still requires a certificate valid for `verify_server_name`.
 - `trstctl token create` refuses an unknown scope name instead of accepting it
   silently, and `--list-scopes` prints every valid scope.
 - Every CLI command that takes a request body lists its fields in `--help`:
