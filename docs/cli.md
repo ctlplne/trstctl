@@ -917,7 +917,13 @@ explicit `--tenant` or `--tenant-name` argument. See the
 [read-only inventory example](getting-started.md#optional-cli-token-for-the-bare-binary).
 
 Use `--tenant` only when you intend to select a particular UUID or register
-a new tenant. A previously unknown UUID creates a new workspace.
+a new tenant. A previously unknown UUID creates a new workspace. With the
+bundled datastore, `--tenant` goes through the running service's host socket;
+when the service is stopped it opens the datastore itself. If a service is
+answering on the configured `server.addr` but this configuration has no host
+socket for it (another working directory, configuration file or user), the
+command refuses instead of starting a separate installation whose token the
+running service would not accept: run it the way the service runs.
 
 ```bash
 trstctl token create --claimed [--subject <name>] [--scopes a,b,c] [--expires-in <duration>]

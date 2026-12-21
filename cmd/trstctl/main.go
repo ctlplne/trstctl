@@ -20,6 +20,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -634,6 +635,17 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, st
 		defer secret.Wipe(raw)
 		return writeToken(hostadmin.Metadata{TenantID: tenantID}, raw)
 	}
+	// The host socket of a running embedded service was not found for this
+	// configuration. Opening the bundled datastore now would start a separate,
+	// new installation if the service runs from another working directory or
+	// configuration, and its token would not work against the running service.
+	if !server.TokenCreateUsesExternalStore(cfg) {
+		if addr, answering := serviceAnswering(cfg); answering {
+			return fmt.Errorf("token create: a service is answering on %s, but this configuration's data directory (%s) has no running trstctl host socket. "+
+				"Run the command with the running service's working directory, configuration and operating-system account, so the token is created in that installation, "+
+				"or stop the service first", addr, cfg.NATS.StoreDir)
+		}
+	}
 	raw, err := server.RunTokenCreate(ctx, cfg, options)
 	if err != nil {
 		return fmt.Errorf("token create: %w", err)
@@ -641,6 +653,21 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, st
 	defer secret.Wipe(raw)
 
 	return writeToken(hostadmin.Metadata{}, raw)
+}
+
+// serviceAnswering reports whether something accepts connections on the
+// configured server address, on this host.
+func serviceAnswering(cfg *config.Config) (string, bool) {
+	addr := cfg.Server.Addr
+	if strings.HasPrefix(addr, ":") {
+		addr = "127.0.0.1" + addr
+	}
+	conn, err := net.DialTimeout("tcp", addr, 500*time.Millisecond)
+	if err != nil {
+		return addr, false
+	}
+	_ = conn.Close()
+	return addr, true
 }
 
 const (

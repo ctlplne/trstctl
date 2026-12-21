@@ -4512,6 +4512,11 @@ export const messages = {
   "auth.ldap.rateLimited": { defaultMessage: "Too many sign-in attempts. Wait a moment and try again.", description: "LDAP rate limit recovery." },
   "auth.ldap.failed": { defaultMessage: "Sign-in failed", description: "LDAP submission error heading." },
   "auth.invite.role": { defaultMessage: "Initial role", description: "Local role invitation." },
+  "auth.invite.laterRolesEmail": {
+    defaultMessage:
+      "An invitation starts with a built-in role. After the person accepts, give them a custom role or a contact email for notices in People and roles: edit their membership there.",
+    description: "Explains how to add custom roles and a contact email to an invited local user.",
+  },
   "auth.invite.viewer": { defaultMessage: "Viewer", description: "Local role invitation." },
   "auth.invite.auditor": { defaultMessage: "Auditor", description: "Local role invitation." },
   "auth.invite.ra": { defaultMessage: "Registration officer", description: "Local role invitation." },

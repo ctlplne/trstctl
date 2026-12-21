@@ -118,6 +118,7 @@ export function AdministratorInvitation() {
               </Select>
             )}
           </Field>
+          <p className="text-sm text-muted-foreground">{t("auth.invite.laterRolesEmail")}</p>
         </>
       )}
       {error && <p role="alert">{error}</p>}

@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+- `trstctl token create --tenant` refuses, with the fix, when a service answers on
+  the configured address but this configuration cannot reach its host socket,
+  instead of creating the token in a separate new local installation.
 - A trstctl `Certificate` the Kubernetes controller cannot issue now reports
   `Ready=False` with the reason (`SecretAccessDenied` names the Role that fixes
   missing Secret rights in a workload namespace) and a controller log line,

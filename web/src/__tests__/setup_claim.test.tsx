@@ -237,6 +237,7 @@ it("offers human roles, retries the same selection and names the granted role wi
   render(<AdministratorInvitation />);
   await user.click(screen.getByRole("button", { name: "Invite a local user" }));
   const role = screen.getByRole("combobox", { name: "Initial role" });
+  expect(screen.getByText(/give them a custom role or a contact email for notices in People and roles/)).toBeInTheDocument();
   expect(role).toHaveValue("viewer");
   expect(screen.getAllByRole("option").map((option) => (option as HTMLOptionElement).value)).toEqual(["viewer", "auditor", "ra-officer", "operator", "admin"]);
   await user.type(screen.getByLabelText("New local user name"), "new.member");
