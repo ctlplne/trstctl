@@ -175,25 +175,37 @@ func (p *AWSSecretsManagerPusher) Push(ctx context.Context, key string, value []
 	if err := p.ValidKey(key); err != nil {
 		return err
 	}
-	body, err := json.Marshal(struct {
-		Name               string `json:"Name"`
+	token := operationIDFromContext(ctx)
+	// PutSecretValue names the secret with SecretId; only CreateSecret takes
+	// Name. AWS refuses a put without SecretId as a validation error.
+	put, err := json.Marshal(struct {
+		SecretID           string `json:"SecretId"`
 		SecretBinary       []byte `json:"SecretBinary"`
 		ClientRequestToken string `json:"ClientRequestToken,omitempty"`
-	}{Name: key, SecretBinary: value, ClientRequestToken: operationIDFromContext(ctx)})
+	}{SecretID: key, SecretBinary: value, ClientRequestToken: token})
 	if err != nil {
 		return err
 	}
-	defer secret.Wipe(body)
-	err = p.call(ctx, "secretsmanager.PutSecretValue", body)
+	defer secret.Wipe(put)
+	err = p.call(ctx, "secretsmanager.PutSecretValue", put)
 	if !isAWSMissingSecret(err) {
 		return err
 	}
 	// PutSecretValue updates an existing secret but cannot create the first
 	// version. CreateSecret makes the target a real upsert instead of a fixture-
 	// only write. A concurrent creator is handled by retrying the put.
-	err = p.call(ctx, "secretsmanager.CreateSecret", body)
+	create, err := json.Marshal(struct {
+		Name               string `json:"Name"`
+		SecretBinary       []byte `json:"SecretBinary"`
+		ClientRequestToken string `json:"ClientRequestToken,omitempty"`
+	}{Name: key, SecretBinary: value, ClientRequestToken: token})
+	if err != nil {
+		return err
+	}
+	defer secret.Wipe(create)
+	err = p.call(ctx, "secretsmanager.CreateSecret", create)
 	if isAWSAlreadyExists(err) {
-		return p.call(ctx, "secretsmanager.PutSecretValue", body)
+		return p.call(ctx, "secretsmanager.PutSecretValue", put)
 	}
 	return err
 }

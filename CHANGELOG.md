@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+- Secret sync to AWS Secrets Manager delivers again: an update named the
+  secret with `Name`, which only `CreateSecret` accepts, so AWS refused every
+  update of an existing secret. It now sends `SecretId`.
 - LDAP and Active Directory sign-in can trust a directory under a private CA
   (`auth.ldap.ca_file`) and can use StartTLS on `ldap://`
   (`auth.ldap.start_tls`). Before, an internal-CA directory could not be

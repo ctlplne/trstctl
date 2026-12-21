@@ -174,6 +174,14 @@ func TestCloudSecretManagerPushersPerformRealUpserts(t *testing.T) {
 			}
 			switch req.Header.Get("X-Amz-Target") {
 			case "secretsmanager.PutSecretValue":
+				// As AWS does: PutSecretValue names the secret with SecretId.
+				var put map[string]any
+				if err := json.Unmarshal(body, &put); err != nil {
+					t.Fatal(err)
+				}
+				if put["SecretId"] != "DATABASE_URL" || put["Name"] != nil || put["SecretBinary"] == nil {
+					return http.StatusBadRequest, `{"__type":"ValidationException","message":"Value null at 'secretId' failed to satisfy constraint"}`
+				}
 				return http.StatusBadRequest, `{"__type":"ResourceNotFoundException"}`
 			case "secretsmanager.CreateSecret":
 				var payload struct {
