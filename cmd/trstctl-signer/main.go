@@ -387,12 +387,13 @@ func main() {
 		}
 	}
 	defer cleanup()
+	keystoreCustody = describeKeystoreCustody(*kekFile, *kmsProvider, *kmsKeyRef)
 	opts = appendFamilyOptions(opts, *keystore, wrapper)
 	if *keystore != "" {
 		var err error
 		srv, err = signing.NewPersistentServer(signing.NewKeyStore(*keystore, wrapper), opts...)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "trstctl-signer: open key store: %v\n", err)
+			fmt.Fprintf(os.Stderr, "trstctl-signer: open key store: %v\n", explainKeystoreCustody(err))
 			os.Exit(1)
 		}
 	} else {
@@ -492,4 +493,28 @@ func externalSignerKeystoreWrapper(provider, keyRef, wrapCommand string, timeout
 	return kmswrap.NewExternalKMSWrapper(kmswrap.ExternalKMSConfig{
 		Provider: provider, KeyRef: keyRef, WrapCommand: wrapCommand, SelfAdapter: true, Timeout: timeout,
 	})
+}
+
+// keystoreCustody names the key the signer's key store is configured to open
+// under, for startup errors.
+var keystoreCustody string
+
+func describeKeystoreCustody(kekFile, provider, keyRef string) string {
+	if strings.TrimSpace(provider) != "" {
+		return provider + " key " + keyRef
+	}
+	if strings.TrimSpace(kekFile) != "" {
+		return "the KEK file " + kekFile
+	}
+	return "the configured key"
+}
+
+// explainKeystoreCustody turns a sealed object that does not open into what
+// to check: the key store was sealed under another key than the configured
+// custody (a different HSM token or key label, KMS key, or KEK file).
+func explainKeystoreCustody(err error) error {
+	if !errors.Is(err, seal.ErrDecrypt) {
+		return err
+	}
+	return fmt.Errorf("%w: the key store was sealed under a different key than %s; start the signer with the key it was sealed under, or move the key store with --rewrap-keystore", err, keystoreCustody)
 }

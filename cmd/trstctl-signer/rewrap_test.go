@@ -29,16 +29,20 @@ func TestRewrapKeystoreNeedsTheKEKThatSealedItA200L2(t *testing.T) {
 	for name, args := range map[string][5]string{
 		"no key store": {"", kekFile, "awskms", keyRef, "/usr/local/bin/trstctl-kms-wrap"},
 		"no KEK":       {keystore, "", "awskms", keyRef, "/usr/local/bin/trstctl-kms-wrap"},
-		"no adapter":   {keystore, kekFile, "awskms", keyRef, ""},
+		"no key ref":   {keystore, kekFile, "awskms", "", "/usr/local/bin/trstctl-kms-wrap"},
 	} {
 		err := runRewrapKeystore(args[0], args[1], "", args[2], args[3], args[4], time.Second, io.Discard)
 		if err == nil || !strings.Contains(err.Error(), "--rewrap-keystore needs") {
 			t.Fatalf("%s: %v, want the inputs named", name, err)
 		}
 	}
-	err := runRewrapKeystore(keystore, kekFile, "", "awskms", keyRef, "/usr/local/bin/trstctl-kms-wrap", time.Second, io.Discard)
-	if err == nil || !strings.Contains(err.Error(), "load the key store's KEK") {
-		t.Fatalf("missing KEK = %v, want a refusal", err)
+	// The custom wrap command is optional, as when serving: without it the
+	// built-in adapter for the provider wraps the key store.
+	for _, wrapCommand := range []string{"/usr/local/bin/trstctl-kms-wrap", ""} {
+		err := runRewrapKeystore(keystore, kekFile, "", "awskms", keyRef, wrapCommand, time.Second, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), "load the key store's KEK") {
+			t.Fatalf("missing KEK with wrap command %q = %v, want the KEK refusal", wrapCommand, err)
+		}
 	}
 	if _, err := os.Stat(kekFile); !os.IsNotExist(err) {
 		t.Fatalf("the re-wrap created a KEK in place of the missing one (%v)", err)

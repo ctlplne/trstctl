@@ -24,6 +24,14 @@ its CRDs the other paths run and the cert-manager posture is complete and
 empty. The issuer Deployment elects one controller through a
 `coordination.k8s.io` Lease; a pod that loses the lease stops its watches.
 
+The shipped RBAC lets the controller write Secrets only in its own namespace
+(`trstctl-agents`). A `Certificate` in another namespace (for example `apps`)
+needs a namespaced Role and RoleBinding there that lets
+`trstctl-issuer-controller` get, create and update Secrets; copy the namespaced
+grant in `deploy/kubernetes/rbac.yaml` and change its namespace. Without it the
+Certificate gets no Secret. The controller's memory limit is 512 Mi; a busy
+cluster with many watched objects may need more.
+
 The controller reduces list page size when a Kubernetes API response exceeds
 its 4 MiB read bound, then starts a new consistent collection snapshot at that
 size. If one full object still cannot fit, a metadata-only list identifies it

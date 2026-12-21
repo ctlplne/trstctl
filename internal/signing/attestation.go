@@ -104,7 +104,9 @@ func (s *Server) enforceDualControl(req *signerpb.SignRequest) error {
 	defer secret.Wipe(token)
 	if !s.authorizer.Verify(intentFor(req), token) {
 		return status.Error(codes.PermissionDenied,
-			"dual-control authorization token is invalid for this signing request")
+			"dual-control authorization token is invalid for this signing request; the control plane and this signer "+
+				"must share one authorization secret (the signer's --auth-secret and the control plane's "+
+				"TRSTCTL_SIGNER_AUTH_SECRET_FILE, or a token from TRSTCTL_SIGNER_AUTH_TOKEN_COMMAND that uses it)")
 	}
 	return nil
 }

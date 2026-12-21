@@ -533,7 +533,8 @@ signer:
 #   <wrapCommand> wrap|unwrap <provider> <keyRef>
 # DEK bytes move only on stdin/stdout; provider/keyRef are non-secret identifiers.
 # The adapter is the signer's own `kms-wrap` mode: the signer runs its executable
-# again as a separate child process (the default below; earlier releases shipped a
+# again as a separate child process (the default below, which also works in the HSM
+# signer image, whose binary is trstctl-signer-hsm; earlier releases shipped a
 # separate /usr/local/bin/trstctl-kms-wrap, which still works if you set it and it
 # exists). It reads config.json
 # (one block per provider, credentials as file paths) from adapterConfigSecret,

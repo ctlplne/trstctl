@@ -114,12 +114,14 @@ spec:
             capabilities:
               drop: ["ALL"]
           resources:
+            # A stand-in cluster OOM-killed the controller at 128 Mi with no log
+            # line while it watched Certificates and Secrets; 512 Mi ran stably.
             requests:
               cpu: 25m
-              memory: 32Mi
+              memory: 64Mi
             limits:
               cpu: 200m
-              memory: 128Mi
+              memory: 512Mi
       volumes:
         - name: bootstrap-token
           secret:

@@ -1702,7 +1702,13 @@ everything one certificate's application depends on in one answer:
 
 The identity list, `GET /api/v1/identities/{id}` and the application view
 report the same `inventory_state` for an X.509 certificate. For an X.509
-identity, use that field to decide what to check next.
+identity, use that field to decide what to check next. The lifecycle `state`
+answers a different question: `deployed` means a deployment was accepted and
+its job queued, not that it reached the destination. Until a target's agent
+claims and runs the job, `inventory_state` stays `issued`; `delivered` and
+`served` are the outcomes. A job nothing claims (for example a network target
+whose relay agent or required role is not set) stays queued under
+**Operations → Jobs**, and `trstctl-cli connector target cancel` withdraws it.
 
 | State | What the operator knows |
 | --- | --- |

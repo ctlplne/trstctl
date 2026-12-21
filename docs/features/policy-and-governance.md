@@ -1237,7 +1237,10 @@ trstctl-cli tenant single-operator set --enabled=true
 ```
 
 Reading the setting needs `access:read`; changing it needs the administrator
-(`*`) permission. Turning it on is refused with a 409 when the deployment runs
+(`*`) permission. Once the tenant has members, it must come from a tenant
+administrator's own sign-in or a token one created: a token minted on the
+deployment host (`trstctl token create`) is refused, because the setting belongs
+to the tenant's people, not to whoever runs the host. Turning it on is refused with a 409 when the deployment runs
 `ca.governance_mode: regulated`; the read then reports `"available": false`.
 API: `GET` and `PUT /api/v1/tenant/single-operator`.
 
@@ -1256,6 +1259,10 @@ approval, and the server then checks, at that moment, that
 2. the tenant has single-operator mode on,
 3. no other active member holds a role that can operate the tenant, and
 4. the deployment does not run `ca.governance_mode: regulated`.
+
+From the CLI, add `--single-operator=true` to `trstctl-cli ca ceremonies
+approve`, `approval-requests approve` or `issuance-requests approve`; other
+approval commands take the mark in their `-f` request body.
 
 If all four hold, that one approval stands for the gate's whole count, and it is
 recorded as `sole_operator: true` on the event and on the record, so an auditor

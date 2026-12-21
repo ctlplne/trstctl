@@ -56,6 +56,13 @@ func (a *API) writeError(w http.ResponseWriter, err error) {
 		writeDatastoreBusy(a, w)
 	case store.IsUnavailable(err):
 		writeDatastoreUnavailable(a, w)
+	case errors.Is(err, crypto.ErrSignerUnavailable):
+		// Nothing was signed; the request is retryable once trstctl-signer
+		// is running again (a child signer restarts with the control plane).
+		w.Header().Set("Retry-After", "5")
+		a.writeProblem(w, problem.New(http.StatusServiceUnavailable,
+			"the signer is unreachable; check that trstctl-signer is running, then retry the request").
+			WithExtension("code", "signer_unavailable"))
 	case errors.Is(err, store.ErrPrivacyHistoryOperationActive):
 		// A history rewrite (a subject erasure, in any tenant) holds the
 		// event log. The request gave up its worker instead of waiting it out.

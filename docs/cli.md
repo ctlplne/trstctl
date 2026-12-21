@@ -776,8 +776,8 @@ jq --slurpfile review ephemeral-api-key.preview.json \
 trstctl-cli --idempotency-key ci-preview-key ephemeral api-keys issue -f ephemeral-api-key.reviewed.json
 ```
 
-Observe or revoke the key by id with `access api-tokens list` and
-`access api-tokens revoke`. For an `access:read` key, prove the bearer works by using
+Observe or revoke the key by id with `access tokens list` and
+`access tokens revoke`. For an `access:read` key, prove the bearer works by using
 it against a metadata-only access endpoint, then revoke it and prove the same bearer
 receives `401`. Never place the raw bearer in a URL, log, screenshot, or committed
 file.
@@ -1026,7 +1026,7 @@ PostgreSQL or the embedded event store, stop the service first.
   only with direct PostgreSQL plus signer/audit custody on the control-plane host.
   Possession of the public server binary alone is not enough.
 
-After bootstrap, `access api-tokens create` accepts only the authenticated
+After bootstrap, `access tokens create` accepts only the authenticated
 subject and scopes that subject already holds. The token list shows `minted_by`;
 offboarding that person revokes tokens they minted, including older delegated
 tokens. To provision a service identity, authenticate as that identity through

@@ -174,3 +174,25 @@ func TestSelfExecutableIsCheckedNotLookedUp(t *testing.T) {
 		t.Fatal("a world-writable executable was accepted")
 	}
 }
+
+// The chart's default --kms-wrap-command names the signer's own adapter as
+// "/usr/local/bin/trstctl-signer kms-wrap", but the HSM image ships only
+// trstctl-signer-hsm. Either signer name with the kms-wrap subcommand runs this
+// very executable, even where that path does not exist.
+func TestSignerAdapterCommandRunsThisExecutableUnderEitherName(t *testing.T) {
+	t.Setenv(childEnv, "1")
+	for _, command := range []string{"/usr/local/bin/trstctl-signer kms-wrap", "/usr/local/bin/trstctl-signer-hsm kms-wrap"} {
+		warn, _ := collect()
+		w, err := NewExternalKMSWrapper(ExternalKMSConfig{Provider: "pkcs11", KeyRef: "pkcs11:token=hsm", WrapCommand: command, SelfAdapter: true, Warn: warn})
+		if err != nil {
+			t.Fatalf("%s: %v", command, err)
+		}
+		out, err := w.WrapDEK([]byte("dek"))
+		if err != nil {
+			t.Fatalf("%s: %v", command, err)
+		}
+		if !strings.Contains(string(out), "args=wrap,pkcs11,pkcs11:token=hsm stdin=dek") {
+			t.Fatalf("%s: adapter saw %q", command, out)
+		}
+	}
+}

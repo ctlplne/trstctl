@@ -5805,7 +5805,10 @@ The adapter is a mode of the signer binary: `trstctl-signer kms-wrap wrap|unwrap
 (found with the operating system's own path for the running program, never
 through `PATH`) as a separate child process, so the cloud KMS and HSM client code
 never runs in the process that holds signing keys. Leave `--kms-wrap-command`
-unset to use it. Earlier releases shipped a separate `trstctl-kms-wrap` program:
+unset to use it, both when serving and for `--rewrap-keystore`. A command that
+names either signer binary with `kms-wrap` (the chart's default
+`/usr/local/bin/trstctl-signer kms-wrap`) means the same built-in adapter, also in
+the HSM signer image, whose binary is `trstctl-signer-hsm`. Earlier releases shipped a separate `trstctl-kms-wrap` program:
 a `--kms-wrap-command` (or `kms_wrap_command`, or Helm `wrapCommand`) that names
 it still works for one release, with a deprecation warning, while that file
 exists, and falls back to the signer's own mode once it is gone. An operator's

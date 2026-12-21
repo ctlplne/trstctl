@@ -133,6 +133,16 @@ func resolveCommand(cfg ExternalKMSConfig) ([]string, os.FileInfo, error) {
 		warn = func(message string) { _, _ = fmt.Fprintln(os.Stderr, message) }
 	}
 	command := strings.Fields(cfg.WrapCommand)
+	if len(command) >= 2 && command[1] == AdapterSubcommand && isSignerExecutableName(filepath.Base(command[0])) {
+		// The signer's own adapter, named by either signer binary (the HSM
+		// image ships trstctl-signer-hsm, not trstctl-signer): run this
+		// executable, whatever its file name.
+		exe, fi, err := selfExecutable()
+		if err != nil {
+			return nil, nil, err
+		}
+		return append([]string{exe, AdapterSubcommand}, command[2:]...), fi, nil
+	}
 	if len(command) > 0 {
 		if filepath.Base(command[0]) != legacyAdapterName {
 			return command, nil, nil
@@ -236,4 +246,10 @@ func (w *ExternalKMSWrapper) run(parent context.Context, operation string, input
 		return nil, fmt.Errorf("kmswrap: external KMS %s returned too much output", operation)
 	}
 	return out, nil
+}
+
+// isSignerExecutableName reports whether name is one of the shipped signer
+// binaries, whose kms-wrap subcommand is the built-in adapter.
+func isSignerExecutableName(name string) bool {
+	return name == "trstctl-signer" || name == "trstctl-signer-hsm"
 }

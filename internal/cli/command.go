@@ -40,7 +40,11 @@ type Command struct {
 	ReadOnly      bool   // true for POST-shaped reads that accept a structured body
 	RawResponse   bool   // preserve exact signed/downloaded bytes; do not pretty-print JSON
 	Action        string // fixed action validated for bodyApprovalFile commands
-	Summary       string
+	// SingleOperator accepts --single-operator=true, which sends the
+	// single-operator mark on an approval: the tenant's only operator approving
+	// their own request in single-operator mode.
+	SingleOperator bool
+	Summary        string
 	// RequestTimeout raises the default HTTP deadline for a command whose
 	// synchronous, recoverable server operation can legitimately take longer.
 	// Zero keeps the ordinary 30-second CLI bound.
@@ -138,7 +142,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"ca", "ceremonies", "preview"}, Method: "POST", Path: "/api/v1/ca/ceremonies/preview", Body: bodyFile, Summary: "Review an exact CA key ceremony without writing state or creating a key"},
 	{Name: []string{"ca", "ceremonies", "start"}, Method: "POST", Path: "/api/v1/ca/ceremonies", Body: bodyFile, Summary: "Start an m-of-n CA key ceremony"},
 	{Name: []string{"ca", "ceremonies", "get"}, Method: "GET", Path: "/api/v1/ca/ceremonies/{id}", Summary: "Get a CA key ceremony"},
-	{Name: []string{"ca", "ceremonies", "approve"}, Method: "POST", Path: "/api/v1/ca/ceremonies/{id}/approvals", Body: bodyNone, Summary: "Approve a CA key ceremony"},
+	{Name: []string{"ca", "ceremonies", "approve"}, Method: "POST", Path: "/api/v1/ca/ceremonies/{id}/approvals", Body: bodyNone, SingleOperator: true, Summary: "Approve a CA key ceremony"},
 	{Name: []string{"ca", "ceremonies", "cancel"}, Method: "POST", Path: "/api/v1/ca/ceremonies/{id}/cancel", Body: bodyFile, Summary: "Cancel a pending CA key ceremony with an audit reason"},
 	{Name: []string{"ca", "discovery", "list"}, Method: "GET", Path: "/api/v1/ca/discovery", Summary: "List public and private CA discovery inventory"},
 	{Name: []string{"ca", "authorities", "list"}, Method: "GET", Path: "/api/v1/ca/authorities", Summary: "List private CA authorities"},
@@ -249,7 +253,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"setup", "protocols", "activate"}, Method: "POST", Path: "/api/v1/setup/protocols/activate", Body: bodyNone, Summary: "Activate the tenant-bound eval protocol profile"},
 
 	{Name: []string{"approval-requests", "list"}, Method: "GET", Path: "/api/v1/approval-requests", Query: []string{"status", "limit", "cursor"}, Summary: "List a paginated queue of genuine immutable operation approval requests"},
-	{Name: []string{"approval-requests", "approve"}, Method: "POST", Path: "/api/v1/approval-requests/{id}/approvals", Body: bodyIntentDigest, Summary: "Approve an exact immutable request ID and intent digest"},
+	{Name: []string{"approval-requests", "approve"}, Method: "POST", Path: "/api/v1/approval-requests/{id}/approvals", Body: bodyIntentDigest, SingleOperator: true, Summary: "Approve an exact immutable request ID and intent digest"},
 	{Name: []string{"approval-requests", "deny"}, Method: "POST", Path: "/api/v1/approval-requests/{id}/denials", Body: bodyIntentDigestReason, Summary: "Deny an exact immutable request with its digest and a review reason"},
 	{Name: []string{"integrations", "slack", "status"}, Method: "GET", Path: "/api/v1/integrations/slack", Summary: "Show this tenant's Slack app install and approval channel"},
 	{Name: []string{"integrations", "slack", "install"}, Method: "POST", Path: "/api/v1/integrations/slack/install", Summary: "Start installing the Slack app: prints Slack's consent URL, valid for ten minutes and once"},
@@ -765,7 +769,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"issuance-requests", "list"}, Method: "GET", Path: "/api/v1/issuance-requests", Summary: "List issuance requests, including the denied and expired ones an audit needs"},
 	{Name: []string{"issuance-requests", "show"}, Method: "GET", Path: "/api/v1/issuance-requests/{id}", Summary: "Show one exact request, decision and issuance state even after it leaves the recent list"},
 	{Name: []string{"issuance-requests", "issuers"}, Method: "GET", Path: "/api/v1/issuance-requests/issuers", Summary: "List the certificate authorities this requester can select for a new issuance request"},
-	{Name: []string{"issuance-requests", "approve"}, Method: "POST", Path: "/api/v1/issuance-requests/{id}/approve", Summary: "Approve a request; the requester can never approve their own"},
+	{Name: []string{"issuance-requests", "approve"}, Method: "POST", Path: "/api/v1/issuance-requests/{id}/approve", SingleOperator: true, Summary: "Approve a request; the requester approves their own only in single-operator mode"},
 	{Name: []string{"issuance-requests", "deny"}, Method: "POST", Path: "/api/v1/issuance-requests/{id}/deny", Body: bodyFile, Summary: "Deny a request with a reason the requester can act on"},
 	{Name: []string{"issuance-requests", "intake-schedule", "set"}, Method: "PUT", Path: "/api/v1/issuance-requests/intake-schedule", Body: bodyFile, Summary: "Configure bounded ServiceNow or Jira ticket intake with durable relay paging"},
 	{Name: []string{"issuance-requests", "intake-schedule", "show"}, Method: "GET", Path: "/api/v1/issuance-requests/intake-schedule", Query: []string{"system", "name"}, Summary: "Show one provider's durable ticket-intake cursor, coverage, terminal run, and last failure"},

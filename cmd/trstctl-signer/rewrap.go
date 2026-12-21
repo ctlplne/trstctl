@@ -40,8 +40,10 @@ func runRewrapKeystore(keystore, kekFile, toKEK, provider, keyRef, wrapCommand s
 		_, _ = fmt.Fprintf(out, "the key store sealed under %s is kept at %s for rollback; start the signer with --kek=%s\n", kekFile, report.Backup, toKEK)
 		return nil
 	}
-	if keystore == "" || kekFile == "" || provider == "" || keyRef == "" || wrapCommand == "" {
-		return errors.New("--rewrap-keystore needs --keystore, the --kek that sealed it, and --kms-provider, --kms-key-ref and --kms-wrap-command for the adapter it moves to")
+	// --kms-wrap-command is optional, as when serving: without it the signer's
+	// built-in adapter for --kms-provider wraps the key store.
+	if keystore == "" || kekFile == "" || provider == "" || keyRef == "" {
+		return errors.New("--rewrap-keystore needs --keystore, the --kek that sealed it, and --kms-provider and --kms-key-ref (with --kms-wrap-command only for a custom adapter) for the custody it moves to")
 	}
 	source, err := kek.Load(kekFile)
 	if err != nil {

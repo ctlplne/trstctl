@@ -367,7 +367,7 @@ to a local KEK.
 {{- with .Values.externalKMS -}}
 {{- if .enabled -}}
 {{- /* The shipped adapter is the signer's own `kms-wrap` mode; the retired /usr/local/bin/trstctl-kms-wrap path still means the same thing (the signer falls back to its own mode when that file is gone). */ -}}
-{{- $shipped := or (eq .wrapCommand "/usr/local/bin/trstctl-signer kms-wrap") (eq .wrapCommand "/usr/local/bin/trstctl-kms-wrap") -}}
+{{- $shipped := or (eq .wrapCommand "/usr/local/bin/trstctl-signer kms-wrap") (eq .wrapCommand "/usr/local/bin/trstctl-signer-hsm kms-wrap") (eq .wrapCommand "/usr/local/bin/trstctl-kms-wrap") -}}
 {{- if and (eq .provider "pkcs11") $shipped (not $signerHSM) -}}
 {{- fail "CRYPTO-002: externalKMS.provider=pkcs11 with the shipped adapter needs the HSM signer image: set signer.hsm.enabled=true (the standard image's static adapter cannot load a PKCS#11 module) and mount the module with signer.hsm.volumes/volumeMounts." -}}
 {{- end -}}

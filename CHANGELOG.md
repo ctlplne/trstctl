@@ -1,5 +1,16 @@
 ## [Unreleased]
 
+- Signer and deployment fixes from stand-in runs: `trstctl-signer
+  --rewrap-keystore` onto a KMS or HSM key no longer demands
+  `--kms-wrap-command` (the built-in adapter is used, as when serving); the
+  chart's default adapter command also works in the HSM signer image; a key
+  store sealed under another key names the configured key and the rewrap way
+  out; an unreachable signer answers `503` (`signer_unavailable`) instead of
+  `500`; a signer authorization refusal names the shared secret settings;
+  setting `signer.auth_token_command` turns the evaluation-only co-resident
+  authorizer off instead of conflicting with it; `trstctl-cli` approval
+  commands take `--single-operator=true`; and the Kubernetes issuer controller's
+  memory limit is 512 Mi (it was OOM-killed at 128 Mi).
 - While PostgreSQL cannot be reached or is restarting, API calls answer a
   retryable `503` (`datastore_unavailable`) instead of `401`, which clients
   read as a revoked credential; a lock timeout answers `503` instead of `500`.

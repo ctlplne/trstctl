@@ -622,9 +622,22 @@ func buildRequest(cmd Command, args []string, stdin io.Reader) (path string, que
 	if cmd.Body == bodyUncertainRelease {
 		queryNames = append(append([]string(nil), cmd.Query...), "reason", "acknowledge", "approval_request_id")
 	}
+	if cmd.SingleOperator {
+		queryNames = append(append([]string(nil), queryNames...), "single_operator")
+	}
 	positionals, query, bodyFilePath, force, err := splitArgs(args, queryNames)
 	if err != nil {
 		return "", nil, nil, false, err
+	}
+	singleOperator := false
+	if cmd.SingleOperator {
+		if raw, ok := query["single_operator"]; ok {
+			singleOperator, err = strconv.ParseBool(strings.TrimSpace(raw[0]))
+			if err != nil {
+				return "", nil, nil, false, fmt.Errorf("--single-operator takes true or false")
+			}
+			query.Del("single_operator")
+		}
 	}
 	if cmd.Body == bodyUncertainRelease {
 		release := map[string]string{"reason": query.Get("reason"), "acknowledge": query.Get("acknowledge")}
@@ -751,7 +764,16 @@ func buildRequest(cmd Command, args []string, stdin io.Reader) (path string, que
 			return "", nil, nil, false, err
 		}
 	} else if cmd.Body == bodyIntentDigest {
-		body, err = json.Marshal(map[string]string{"intent_digest": positionals[len(params)]})
+		approval := map[string]any{"intent_digest": positionals[len(params)]}
+		if singleOperator {
+			approval["single_operator"] = true
+		}
+		body, err = json.Marshal(approval)
+		if err != nil {
+			return "", nil, nil, false, err
+		}
+	} else if singleOperator && body == nil {
+		body, err = json.Marshal(map[string]bool{"single_operator": true})
 		if err != nil {
 			return "", nil, nil, false, err
 		}
@@ -1049,6 +1071,9 @@ func commandUsage(w io.Writer, cmd Command) {
 	}
 	if cmd.Body == bodyIntentDigest {
 		_, _ = fmt.Fprint(w, " <intent_digest>")
+	}
+	if cmd.SingleOperator {
+		_, _ = fmt.Fprint(w, " [--single-operator=true]")
 	}
 	if cmd.Body == bodyIntentDigestReason {
 		_, _ = fmt.Fprint(w, " <intent_digest> <reason>")

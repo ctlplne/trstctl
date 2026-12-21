@@ -689,9 +689,11 @@ they depend on how often you back up and how fast your datastores restore.
 
 - **RPO (data loss window):** the age of your most recent backup. With a healthy
   external JetStream cluster honoring `TRSTCTL_NATS_REPLICAS` (default `3`), the
-  event-log RPO approaches **zero** for acked events; if `/readyz` reports NATS
-  durability degraded or `trstctl_event_log_replicas_actual` is below desired,
-  treat that guarantee as broken until replication is restored. With periodic
+  event-log RPO approaches **zero** for acked events. `/readyz` stays ready while a
+  quorum of NATS nodes serves the streams, so one node down out of three does not
+  show there; watch `trstctl_event_log_replicas_actual` (below desired means a
+  stream lost a replica) and treat the guarantee as broken until replication is
+  restored. With periodic
   `trstctl --backup`, RPO equals the **backup interval** (e.g. 24 h). Back up at
   the cadence your RPO target requires. With cross-cluster federation enabled on a
   passive region, the passive-region RPO is bounded by the peer import interval

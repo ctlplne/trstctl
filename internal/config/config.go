@@ -4321,10 +4321,21 @@ func Load(getenv func(string) string) (*Config, error) {
 	}
 	cfg.applyEnv(getenv)
 	cfg.normalizeExternalCATypes()
+	cfg.preferIndependentSignerTokens()
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
 	return cfg, nil
+}
+
+// preferIndependentSignerTokens turns the evaluation-only co-resident
+// authorizer off when an independent token provider is configured. The
+// default child signer has it on, so setting signer.auth_token_command alone
+// used to be refused as conflicting with a setting the operator never chose.
+func (c *Config) preferIndependentSignerTokens() {
+	if strings.TrimSpace(c.Signer.AuthTokenCommand) != "" {
+		c.Signer.AllowCoResidentAuthorizer = false
+	}
 }
 
 // applyEnv overlays TRSTCTL_*-prefixed environment variables. Only non-empty

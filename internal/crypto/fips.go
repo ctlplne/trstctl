@@ -172,3 +172,8 @@ func selfTestKAT() error {
 	}
 	return nil
 }
+
+// ErrSignerUnavailable marks a call the isolated signer could not take because
+// it was unreachable (refused, closed or restarting). Nothing was signed, so
+// the request is retryable once the signer is back.
+var ErrSignerUnavailable = errors.New("the signer is unreachable")

@@ -12,8 +12,10 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/mtls"
@@ -106,7 +108,18 @@ func perCallDeadline(ctx context.Context, method string, req, reply any, cc *grp
 		defer cancel()
 		ctx = bounded
 	}
-	return invoker(ctx, method, req, reply, cc, opts...)
+	return markSignerUnavailable(invoker(ctx, method, req, reply, cc, opts...))
+}
+
+// markSignerUnavailable adds crypto.ErrSignerUnavailable to a call that could
+// not reach the signer (gRPC Unavailable: refused, closed or restarting), so a
+// handler answers a retryable 503 naming the signer instead of an internal
+// error. The gRPC status stays reachable through the wrapped error.
+func markSignerUnavailable(err error) error {
+	if err != nil && status.Code(err) == codes.Unavailable {
+		return fmt.Errorf("%w: %w", crypto.ErrSignerUnavailable, err)
+	}
+	return err
 }
 
 // SetAdmission installs the admission hook every RPC on this signer connection

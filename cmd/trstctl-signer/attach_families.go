@@ -114,7 +114,7 @@ func appendFamilyOptions(opts []signing.ServerOption, floorDir string, wrapper s
 
 	vdecRuntime, err := vdecsigner.NewRuntime(vdecsigner.Config{SignerID: "trstctl-signer", FloorDir: floorDir, Wrapper: wrapper})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "trstctl-signer: build VDEC signer runtime: %v\n", err)
+		fmt.Fprintf(os.Stderr, "trstctl-signer: build VDEC signer runtime: %v\n", explainKeystoreCustody(err))
 		os.Exit(1)
 	}
 	opts = append(opts, signing.WithGatedDestruction(vdecRuntime))
