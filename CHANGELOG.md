@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+- A new start page, "Certificates you already have", walks through finding an
+  existing estate, owners with a primary person and backups, personal expiry
+  requests and keeping your own CA, with the settings that path needs. The
+  personal expiry docs now say who is asked for person and team owners and which
+  permission a responder needs.
 - The deployment connectors guide includes a tested NGINX containment and
   recovery script pair for a key-compromise response: one parks the
   compromised site while the others keep serving, the other restores it only

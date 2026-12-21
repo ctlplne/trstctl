@@ -53,7 +53,8 @@ complete task, choose a journey:
 - [Issue and trust SSH at scale](journeys/ssh-at-scale.md)
 - [Replace your existing certificate authority (optional)](journeys/migrate-from-existing-ca.md)
 
-Starting from a specific place? [Web servers: Apache, NGINX, and IIS on one host](start-here/web-servers.md)
+Starting from a specific place? [Web servers: Apache, NGINX, and IIS on one host](start-here/web-servers.md),
+[Certificates you already have](start-here/existing-estate.md)
 and [Managed service providers](start-here/managed-service-providers.md) each begin
 where that reader stands.
 

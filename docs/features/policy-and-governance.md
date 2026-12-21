@@ -555,6 +555,23 @@ primary and backup recipients are eligible. A saved address alone does not
 establish eligibility. This check sends no message. Look at delivery history
 and the responder's acknowledgement to verify what happened.
 
+**Who is asked.** A personal request goes to people, in order. For an owner
+of kind `user`, the owner's own email is the primary responder when it belongs
+to an active member, and the people in its escalation chain are the backups.
+A `team` owner has no primary person: its mailbox receives the team warning,
+and the people in its escalation chain are asked in order, so `team` owners
+show `primary_eligible: false`. To give a team a named primary person, make
+that person the owner (kind `user`) and list the rest of the team as its
+escalation chain.
+
+**Who can answer.** Accepting or handing off a personal request needs
+`notifications:write`, and only the current responder may decide. The built-in
+Viewer role cannot answer; Operator can but also holds issuance and secrets.
+For a least-privilege responder, define a custom role (see
+[Custom roles](../configuration.md#custom-roles)) with `notifications:read`,
+`notifications:write`, `owners:read` and `certs:read`, invite the person with a
+built-in role, then assign the custom role in **People and roles**.
+
 The single-owner read `GET /api/v1/owners/{id}` includes `expiry_readiness`
 only for callers with `owners:read`, `owners:write` and `notifications:read`.
 Use `primary_eligible` and `backup_eligible` only when `status` is `checked`.

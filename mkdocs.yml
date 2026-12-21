@@ -76,6 +76,7 @@ nav:
       - Enroll devices and IoT fleets: journeys/enroll-devices.md
       - Keep your existing CA: journeys/preserve-existing-ca.md
       - 'Start here: web servers (Apache, NGINX, IIS)': start-here/web-servers.md
+      - 'Start here: certificates you already have': start-here/existing-estate.md
       - 'Start here: managed service providers': start-here/managed-service-providers.md
       - Replace your existing CA (optional): journeys/migrate-from-existing-ca.md
       - Onboard a team as a tenant: journeys/onboard-a-team.md
