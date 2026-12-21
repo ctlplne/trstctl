@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+- A new start page, "An enterprise-wide evaluation of the free core", lists the
+  setting behind each capability, how many people each control needs, and what
+  the core records today.
 - `TRSTCTL_CA_POLICY_REQUIRED_APPROVALS` sets `ca.policy.required_approvals` from
   the environment, like the other approval settings; it was JSON-only.
 - A certificate profile saved with sized key labels, such as `ECDSA-P256` or
