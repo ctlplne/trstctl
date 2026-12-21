@@ -4,12 +4,14 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
 	"time"
 
 	googleuuid "github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/authz"
@@ -378,4 +380,74 @@ func (a *API) requestInstallationCheck(w http.ResponseWriter, r *http.Request) {
 		}
 		return http.StatusAccepted, toInstallationCheckResponse(check, status), nil
 	})
+}
+
+// renewalKeyPlan states who creates the next key, in the order the renewal
+// dispatcher decides it: an appliance or host destination first, and a host
+// replaces a requester's key only under the recorded installation-check
+// choice for that exact certificate and destination.
+type renewalKeyPlan struct {
+	NextKey              string `json:"next_key"`
+	ReplacesRequesterKey bool   `json:"replaces_requester_key"`
+	TargetID             string `json:"target_id,omitempty"`
+	ConsentCheckID       string `json:"consent_check_id,omitempty"`
+	ConsentBy            string `json:"consent_by,omitempty"`
+	Explanation          string `json:"explanation"`
+}
+
+func (a *API) renewalKeyPlan(ctx context.Context, tenantID string, identity store.Identity) (renewalKeyPlan, error) {
+	cert, found, err := a.store.LatestActiveIdentityCertificate(ctx, tenantID, identity.ID)
+	if err != nil {
+		return renewalKeyPlan{}, err
+	}
+	if !found {
+		return renewalKeyPlan{NextKey: "unknown", Explanation: "This identity has no active certificate, so the next key cannot be determined."}, nil
+	}
+	var attrs struct {
+		TargetID string `json:"deployment_target_id"`
+	}
+	if len(identity.Attributes) != 0 {
+		_ = json.Unmarshal(identity.Attributes, &attrs)
+	}
+	requester := cert.KeyOrigin == string(custody.OriginRequester)
+	if targetID := strings.TrimSpace(attrs.TargetID); targetID != "" {
+		target, err := a.store.GetDeploymentTarget(ctx, tenantID, targetID)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return renewalKeyPlan{}, err
+		}
+		if err == nil && target.Enabled {
+			switch {
+			case custody.TargetGeneratesKeyOnAppliance(target.Type, target.Config):
+				return renewalKeyPlan{NextKey: "appliance", TargetID: target.ID,
+					Explanation: "The appliance behind " + target.Name + " creates the next key. trstctl never receives it."}, nil
+			case custody.TargetGeneratesKeyOnHost(target.Type, target.Config) && !requester:
+				return renewalKeyPlan{NextKey: "host_generated", TargetID: target.ID,
+					Explanation: "The host agent creates a new key on " + target.Name + ", installs the renewed certificate and checks the listener. The key never leaves the host."}, nil
+			case custody.TargetGeneratesKeyOnHost(target.Type, target.Config):
+				consented, err := a.store.HostKeyConsent(ctx, tenantID, identity.ID, cert.ID, target.ID)
+				if err != nil {
+					return renewalKeyPlan{}, err
+				}
+				if consented {
+					plan := renewalKeyPlan{NextKey: "host_generated", ReplacesRequesterKey: true, TargetID: target.ID,
+						Explanation: "The host agent creates a new key on " + target.Name + ". This replaces the key the requester created, as recorded in the installation check. The current pair stays as the rollback copy until the new certificate is served."}
+					if check, found, err := a.store.LatestInstallationCheck(ctx, tenantID, identity.ID); err == nil && found {
+						plan.ConsentCheckID, plan.ConsentBy = check.CheckID, check.RequestedBy
+					}
+					return plan, nil
+				}
+				return renewalKeyPlan{NextKey: "requester_retained", TargetID: target.ID,
+					Explanation: "The requester holds this key and no host-key choice is recorded. Renewal reissues for the same key from the original request; install the new certificate where the key lives. To automate, run an installation check and choose a new key on the host."}, nil
+			}
+		}
+	}
+	switch {
+	case requester:
+		return renewalKeyPlan{NextKey: "requester_retained",
+			Explanation: "The requester holds this key. Renewal reissues for the same key from the original request; install the new certificate where the key lives."}, nil
+	case cert.KeyOrigin == string(custody.OriginControlPlane):
+		return renewalKeyPlan{NextKey: "control_plane",
+			Explanation: "The control plane creates the next key under this tenant's key-generation setting and seals it to the delivery."}, nil
+	}
+	return renewalKeyPlan{NextKey: "unknown", Explanation: "Who created the current key is not recorded. Check the certificate's key custody before renewing."}, nil
 }

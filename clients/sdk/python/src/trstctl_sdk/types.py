@@ -8943,6 +8943,7 @@ IdentityTransitionPreview = TypedDict(
         'identity_id': str,
         'identity_kind': str,
         'identity_name': str,
+        'key_plan': dict[str, Any],
         'keygen_refused': bool,
         'observed_status': str,
         'owner_id': str,

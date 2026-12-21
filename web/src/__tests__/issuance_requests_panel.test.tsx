@@ -784,3 +784,43 @@ describe("ticket-intake relay visibility", () => {
     expect(apiMock.completeIssuanceRequest).toHaveBeenCalledExactlyOnceWith("third");
   });
 });
+
+describe("approved requests waiting for their certificate", () => {
+  const approved = {
+    id: "e3e96990-3b03-4ea8-a7f3-89887f5fa1f9",
+    tenant_id: "b224b2e5-ad5c-4583-93fb-3d80b856de72",
+    subject: "payments.svc",
+    owner_id: "72c8608b-d6c7-42d7-a48a-20dbe832b8c5",
+    profile: "payments-tls:1",
+    requester: "pki-admin",
+    justification: "TLS for the payments service listener",
+    origin: "console",
+    status: "approved" as const,
+    decided_by: "pki-admin",
+    sole_operator: true,
+    created_at: "2026-12-21T03:47:50Z",
+    expires_at: "2026-12-28T03:47:50Z",
+  };
+
+  it("counts an approved request that was never issued as needing the signing step", async () => {
+    const { signingNeedsAttention } = await import("@/components/IssuanceRequestsPanel");
+    expect(signingNeedsAttention(approved)).toBe(true);
+    expect(signingNeedsAttention({ ...approved, status: "requested" })).toBe(false);
+    expect(signingNeedsAttention({ ...approved, status: "issued", issuance_status: "issued" })).toBe(false);
+    expect(signingNeedsAttention({ ...approved, issuance_status: "issuing" })).toBe(false);
+    expect(signingNeedsAttention({ ...approved, issuance_status: "issuance_failed" })).toBe(true);
+  });
+
+  it("shows the issue action at the top of Approvals instead of only in history", async () => {
+    apiMock.issuanceRequests.mockReset().mockResolvedValue({ items: [approved], open: 0, guidance: "" });
+    render(
+      <MemoryRouter>
+        <AppQueryProvider>
+          <IssuanceRequestsPanel scope="signing" currentPrincipal={{ subject: "pki-admin", permissions: ["certs:read", "certs:issue", "identities:write"] }} />
+        </AppQueryProvider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole("heading", { name: "Approved requests to issue" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Issue certificate for payments.svc" })).toBeEnabled();
+  });
+});

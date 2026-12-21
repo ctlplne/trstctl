@@ -17,6 +17,7 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Card, CardTitle } from "@/components/ui/card";
 import { StepShell, type CarouselStep } from "@/components/wizard/StepShell";
+import { signingNeedsAttention } from "@/components/IssuanceRequestsPanel";
 import { api, ApiError, type IssuanceRequest, type IssuanceRequestInput, type IssuanceRequestPreview, type Owner, type Profile } from "@/lib/api";
 import type { EndpointIssuer } from "@/lib/api-types.gen";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
@@ -357,7 +358,17 @@ function RequestCredentialForm({ replacementID, setupIssuer }: { replacementID: 
       {
         id: "stage",
         header: "Request stage",
-        cell: (request) => requestStage(request),
+        cell: (request) =>
+          signingNeedsAttention(request) ? (
+            <span className="grid gap-0.5">
+              <span>{requestStage(request)}</span>
+              <Link className="text-caption font-medium text-brand-accent underline underline-offset-2" to="/approvals#signing-requests-heading">
+                {t("request.stage.issueNext")}
+              </Link>
+            </span>
+          ) : (
+            requestStage(request)
+          ),
       },
       {
         id: "status",

@@ -22410,6 +22410,21 @@ export interface components {
             /** @enum {string} */
             identity_kind: "x509_certificate" | "ssh_certificate" | "ssh_key" | "secret" | "api_key" | "workload_identity";
             identity_name: string;
+            key_plan?: {
+                consent_by?: string;
+                /** Format: uuid */
+                consent_check_id?: string;
+                explanation: string;
+                /**
+                 * @description Who creates the private key for the next certificate, as the renewal dispatcher will decide it.
+                 * @enum {string}
+                 */
+                next_key: "host_generated" | "requester_retained" | "appliance" | "control_plane" | "unknown";
+                /** @description true when the requester created the current key and the host will replace it under the operator's recorded installation-check choice. */
+                replaces_requester_key: boolean;
+                /** Format: uuid */
+                target_id?: string;
+            };
             /** @description The issuance needs a requester key: this tenant has control-plane key generation off and neither a CSR nor an agent-executed target would supply one. */
             keygen_refused?: boolean;
             /** @description For an accepted X.509 issuance, the observed signing result at preview time. Use this for display. The from field remains the internal lifecycle edge used for approval and execution. */

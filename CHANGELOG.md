@@ -19,6 +19,11 @@
   agent's burst in about half an hour.
 - The installation check is also available as `trstctl-cli connector target
   installation-preview`, `installation-check` and `installation-status`.
+- The renewal review names the key the next renewal will use: a new host key,
+  your retained key, or a control-plane key.
+- The setup wizard resumes at the first unfinished step after a reload, and an
+  approved request that still needs its certificate is listed under the
+  signing requests and linked from the request page.
 - A refused local reload or check command names the program a symbolic link
   resolves to, so the profile can use that path.
 - The Compose installer retries interrupted registry reads twice. A denied

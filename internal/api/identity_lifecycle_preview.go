@@ -52,6 +52,8 @@ type identityLifecyclePreviewResponse struct {
 	// validity); ProfileRefusal is the profile's own reason.
 	ProfileRefused bool   `json:"profile_refused,omitempty"`
 	ProfileRefusal string `json:"profile_refusal,omitempty"`
+	// KeyPlan says, before a renewal runs, who will create the next key.
+	KeyPlan *renewalKeyPlan `json:"key_plan,omitempty"`
 	// refusals are the warnings that made Ready false, each as it reads in
 	// Warnings; the application view's review plan names them apart from
 	// the other warnings (A244-L2).
@@ -293,6 +295,13 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 		if to == orchestrator.StateRevoked {
 			plan.VerificationSteps = append(plan.VerificationSteps, "Check the original request with the issuing CA. If it signed a certificate, verify revocation of that exact serial and confirm clients reject it. Stopping local issuance alone cannot prove revocation.")
 		}
+	}
+	if to == orchestrator.StateRenewing {
+		keyPlan, err := a.renewalKeyPlan(ctx, tenantID, identity)
+		if err != nil {
+			return identityLifecyclePreviewResponse{}, err
+		}
+		plan.KeyPlan = &keyPlan
 	}
 	if sideEffect {
 		plan.ExecutionWrites = append(plan.ExecutionWrites,

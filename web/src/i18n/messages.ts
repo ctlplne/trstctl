@@ -1187,6 +1187,10 @@ export const messages = {
     defaultMessage: "Renewal accepted. Follow the identity for the new certificate and delivery receipt.",
     description: "Selected certificate renewal queued.",
   },
+  "certificates.selectedRenewalNextKey": {
+    defaultMessage: "Next key:",
+    description: "Selected certificate renewal review: label before the server's statement of who creates the next private key.",
+  },
   "certificates.selectedRenewalApply": { defaultMessage: "Submit reviewed renewals", description: "Selected certificate renewal apply." },
 
   "certHandoff.sourceNameRemoved": {
@@ -6474,7 +6478,7 @@ export const messages = {
     description: "Installation check panel on a certificate: the destination's host agent confirms the installed leaf, its own key and the served chain.",
   },
   "installationCheck.observedAt": {
-    defaultMessage: "Observed at (UTC)",
+    defaultMessage: "Observed at",
     description: "Installation check panel on a certificate: the destination's host agent confirms the installed leaf, its own key and the served chain.",
   },
   "installationCheck.evidence": {
@@ -6573,6 +6577,19 @@ export const messages = {
   "installationCheck.run": {
     defaultMessage: "Run installation check",
     description: "Installation check panel on a certificate: the destination's host agent confirms the installed leaf, its own key and the served chain.",
+  },
+  "issuance.signing.heading": {
+    defaultMessage: "Approved requests to issue",
+    description: "Approvals: heading for approved certificate requests that still need their signing step.",
+  },
+  "issuance.signing.intro": {
+    defaultMessage:
+      "Each request below is approved but has no certificate yet. Issuing signs its exact CSR with the approved authority. Failed or unconfirmed attempts appear here too.",
+    description: "Approvals: explains the signing step for approved certificate requests.",
+  },
+  "request.stage.issueNext": {
+    defaultMessage: "Approved and ready. Issue it in Approvals →",
+    description: "Request list: link from an approved request that has no certificate yet to the signing step in Approvals.",
   },
   "certificates.lifecycle.notManaged": {
     defaultMessage: "Not identity-managed — replace via request →",
@@ -13690,7 +13707,7 @@ export const messages = {
   "agents.install.nginx": { defaultMessage: "Review an example for NGINX", description: "Linux agent setup in the wizard and agent enrollment dialog." },
   "agents.install.nginxReview": {
     defaultMessage:
-      "Check that /etc/nginx/tls is a dedicated directory and /usr/sbin/nginx is the trusted executable. Adjust both paths for this host before running. This allows the NGINX connector to test and reload the service.",
+      "Check that /etc/nginx/tls is a dedicated directory and /usr/sbin/nginx is the trusted executable. Adjust both paths for this host before running. The command must be the program itself, not a symbolic link: on macOS with Homebrew, use the path that realpath /opt/homebrew/bin/nginx prints. If NGINX runs with its own -p or -c options, add them to args. This allows the NGINX connector to test and reload the service.",
     description: "Linux agent setup in the wizard and agent enrollment dialog.",
   },
   "agents.install.nginxLabel": { defaultMessage: "NGINX host profile", description: "Linux agent setup in the wizard and agent enrollment dialog." },

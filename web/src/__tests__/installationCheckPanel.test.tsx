@@ -137,4 +137,15 @@ describe("installation check before managed renewal", () => {
     expect(screen.getByText("Check failed")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Review installation check" })).toBeNull();
   });
+
+  it("restores the recorded key choice and shows the observation time in the console format", async () => {
+    apiMock.getInstallationCheck.mockResolvedValue(
+      check("verified", { observed_at: "2026-12-21T09:26:29+05:30", evidence_digest: "c".repeat(64), next_step: "Managed renewal is on." }),
+    );
+    render(<InstallationCheckPanel identityId={identity} identityStatus="deployed" boundTargetId={target.id} canWrite canIssue />);
+    await screen.findByText("Managed renewal is on.");
+    expect(screen.getByRole("radio", { name: /Let the host agent create a new key/ })).toBeChecked();
+    expect(screen.queryByText("2026-12-21T09:26:29+05:30")).toBeNull();
+    expect(screen.getByText(/2026/)).toBeInTheDocument();
+  });
 });

@@ -6443,6 +6443,7 @@ export interface IdentityTransitionPreview {
   identity_id: string;
   identity_kind: "x509_certificate" | "ssh_certificate" | "ssh_key" | "secret" | "api_key" | "workload_identity";
   identity_name: string;
+  key_plan?: { consent_by?: string; consent_check_id?: string; explanation: string; next_key: "host_generated" | "requester_retained" | "appliance" | "control_plane" | "unknown"; replaces_requester_key: boolean; target_id?: string };
   keygen_refused?: boolean;
   observed_status?: string;
   owner_id: string;

@@ -10,6 +10,7 @@ import {
   type EnrollmentToken,
   type Identity,
   type ProtocolProfileStatus,
+  type TenantSetupChecklist,
 } from "@/lib/api";
 import { useAuth } from "@/auth/AuthProvider";
 import { WizardLeaseProof, type WizardLeaseAttempt } from "@/pages/wizard/WizardLeaseProof";
@@ -37,6 +38,17 @@ import { useCapabilityExecution } from "@/lib/capabilities";
 import { buildAgentInstallPlan } from "@/lib/agentInstall";
 
 type WizardStepID = "organization" | "issuer" | "protocols" | "certificate" | "integrations" | "agent" | "complete";
+
+/** The first step whose recorded setup is unfinished. A reload resumes there
+ * instead of replaying steps the server already records as done. */
+export function resumeStepID(checklist: TenantSetupChecklist): WizardStepID {
+  if (!checklist.organization_named) return "organization";
+  const source = checklist.setup_issuer_source;
+  const chosen = source === "deferred" || ((source === "private" || source === "external") && Boolean(checklist.setup_issuer_id?.trim()));
+  if (!chosen || !checklist.key_backup_confirmed) return "issuer";
+  if (!checklist.first_workload_certificate) return "protocols";
+  return checklist.agent_seen ? "complete" : "integrations";
+}
 
 function optionalCatalogIsUnavailable(reason: unknown): boolean {
   return reason instanceof ApiError && [404, 501, 503].includes(reason.status);
@@ -132,6 +144,15 @@ function WizardBody({ pollMs }: { pollMs: number }) {
 
   const currentStep = steps[stepIndex]?.id as WizardStepID;
 
+  // Resume once, when the recorded checklist first arrives.
+  const resumed = useRef(false);
+  useEffect(() => {
+    if (resumed.current || !setup.data || completed) return;
+    resumed.current = true;
+    const index = steps.findIndex((step) => step.id === resumeStepID(setup.data!));
+    if (index > 0) setStepIndex(index);
+  }, [setup.data, completed, steps]);
+
   // The old browser-local identity ID has no CSR or request-key binding.
   // It cannot establish delivery. The new workflow retains an exact attempt
   // in memory only and explains reload uncertainty instead of minting on mount.
@@ -143,7 +164,7 @@ function WizardBody({ pollMs }: { pollMs: number }) {
     currentStep === "organization" ||
     (currentStep === "issuer" && issuerReady && selectionReady) ||
     (currentStep === "protocols" && Boolean(protocolSummary)) ||
-    (currentStep === "certificate" && selectionReady && useSetupIssuer && Boolean(certificate)) ||
+    (currentStep === "certificate" && selectionReady && ((useSetupIssuer && Boolean(certificate)) || setup.data?.first_workload_certificate === true)) ||
     (currentStep === "integrations" && Boolean(integrationSummary)) ||
     (currentStep === "agent" && (Boolean(agent) || agentDeferred));
 

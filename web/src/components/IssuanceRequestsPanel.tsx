@@ -38,9 +38,13 @@ export interface IssuanceRequestsPanelProps {
 export const issuanceRequestsQueryKey = ["issuance-requests"] as const;
 
 export function signingNeedsAttention(item: IssuanceRequest) {
+  // An approved request that nobody has issued yet needs the signing step as
+  // much as a failed one does. Hiding it in history left operators with an
+  // approval and no certificate.
   return (
     item.status === "approved" &&
-    ((item.profile_inactive === true && !item.issuance_status) ||
+    (!item.issuance_status ||
+      item.issuance_status === "issued" ||
       item.issuance_status === "issuance_failed" ||
       item.issuance_status === "issuance_unconfirmed" ||
       (item.issuance_status === "issuing" && Boolean(item.issuance_failure_code)))
@@ -181,8 +185,9 @@ export function IssuanceRequestsPanel({ currentPrincipal, onReviewOwn, scope }: 
   return (
     <Card aria-labelledby={headingId} className="space-y-3 p-comfortable">
       <h2 id={headingId} className="text-title font-semibold">
-        {translateNow("source.issuance.requests.heading.i3req00001")}
+        {signing ? translateNow("issuance.signing.heading") : translateNow("source.issuance.requests.heading.i3req00001")}
       </h2>
+      {signing ? <p className="text-sm text-muted-foreground">{translateNow("issuance.signing.intro")}</p> : null}
       {decisionNotice ? (
         <p role="status" className="text-sm text-status-success">
           {decisionNotice}

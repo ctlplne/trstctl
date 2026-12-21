@@ -161,6 +161,22 @@ func installationInventoryState(t *testing.T, h *servedHarness, token, identityI
 	return identity.InventoryState
 }
 
+func renewalKeyPlan(t *testing.T, h *servedHarness, token, identityID string) (string, bool) {
+	t.Helper()
+	status, body := secretsReq(t, h, http.MethodPost, "/api/v1/identities/"+identityID+"/transitions/preview", token, map[string]string{"to": "renewing", "reason": "check the key plan"})
+	var plan struct {
+		KeyPlan *struct {
+			NextKey              string `json:"next_key"`
+			ReplacesRequesterKey bool   `json:"replaces_requester_key"`
+			Explanation          string `json:"explanation"`
+		} `json:"key_plan"`
+	}
+	if status != http.StatusOK || json.Unmarshal(body, &plan) != nil || plan.KeyPlan == nil || plan.KeyPlan.Explanation == "" {
+		t.Fatalf("renewal preview = %d %s, want a key plan", status, body)
+	}
+	return plan.KeyPlan.NextKey, plan.KeyPlan.ReplacesRequesterKey
+}
+
 func installationOutboxCount(t *testing.T, h *servedHarness, destination, identityID string) int {
 	t.Helper()
 	var count int
@@ -256,6 +272,9 @@ func TestServedInstallationCheckStartsManagedRenewalOnlyWithConsent(t *testing.T
 	if ok, err := h.store.HostKeyConsent(ctx, h.tenant, leaf.identityID, leaf.cert.ID, targetID); err != nil || !ok {
 		t.Fatalf("consent ok=%t err=%v", ok, err)
 	}
+	if next, replaces := renewalKeyPlan(t, h.servedHarness, admin, leaf.identityID); next != "host_generated" || !replaces {
+		t.Fatalf("renewal preview key plan = %s replaces=%t, want the host to replace the requester key", next, replaces)
+	}
 	// A manual renewal now goes to the exact host, which creates the new key.
 	if err := h.srv.orch.Transition(ctx, h.tenant, leaf.identityID, orchestrator.StateRenewing, "operator renewal after verified installation"); err != nil {
 		t.Fatal(err)
@@ -300,6 +319,9 @@ func TestServedInstallationCheckStartsManagedRenewalOnlyWithConsent(t *testing.T
 	legacy.Status = "deployed"
 	if err := h.store.UpsertIdentity(ctx, legacy); err != nil {
 		t.Fatal(err)
+	}
+	if next, replaces := renewalKeyPlan(t, h.servedHarness, admin, keep.identityID); next != "requester_retained" || replaces {
+		t.Fatalf("renewal preview without consent = %s replaces=%t, want the requester's key kept", next, replaces)
 	}
 	if err := h.srv.orch.Transition(ctx, h.tenant, keep.identityID, orchestrator.StateRenewing, "legacy renewal without consent"); err != nil {
 		t.Fatal(err)

@@ -1297,6 +1297,15 @@ func componentSchemas() map[string]*Schema {
 		"keygen_refused":             {Type: "boolean", Description: "The issuance needs a requester key: this tenant has control-plane key generation off and neither a CSR nor an agent-executed target would supply one."},
 		"profile_refused":            {Type: "boolean", Description: "The certificate profile the mint would apply refuses this issuance for a reason that needs no key (its enrollment protocol or validity); execution refuses it before recording anything."},
 		"profile_refusal":            {Type: "string", Description: "The profile's own reason when profile_refused is true."},
+		"key_plan": object(map[string]*Schema{
+			"next_key": {Type: "string", Enum: []string{"host_generated", "requester_retained", "appliance", "control_plane", "unknown"},
+				Description: "Who creates the private key for the next certificate, as the renewal dispatcher will decide it."},
+			"replaces_requester_key": {Type: "boolean", Description: "true when the requester created the current key and the host will replace it under the operator's recorded installation-check choice."},
+			"target_id":              uuid(),
+			"consent_check_id":       uuid(),
+			"consent_by":             str(),
+			"explanation":            str(),
+		}, "next_key", "replaces_requester_key", "explanation"),
 	}, "capability", "ready", "identity_id", "identity_name", "identity_kind", "owner_id", "from", "to", "expected_version", "event_type", "side_effect", "request_fingerprint", "required_permission", "prerequisites", "preview_writes", "preview_external_effects", "execution_writes", "execution_external_effects", "verification_steps", "warnings", "guidance")
 	revocationReasons := []string{"unspecified", "keyCompromise", "caCompromise", "affiliationChanged", "superseded", "cessationOfOperation", "certificateHold", "privilegeWithdrawn", "aaCompromise"}
 	// Q4: revoke one AI agent's broker identity in one call.

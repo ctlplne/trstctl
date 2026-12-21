@@ -115,3 +115,15 @@ it("refuses to submit a preview that points at a different certificate", async (
   expect(screen.getByRole("button", { name: "Submit reviewed renewals" })).toBeDisabled();
   expect(mock.applySelectedRenewal).not.toHaveBeenCalled();
 });
+it("states before submission that the host will replace the requester's key", async () => {
+  const explanation =
+    "The host agent creates a new key on payments-nginx. This replaces the key the requester created, as recorded in the installation check. The current pair stays as the rollback copy until the new certificate is served.";
+  mock.previewSelectedRenewal.mockResolvedValue({
+    ...plan,
+    key_plan: { next_key: "host_generated", replaces_requester_key: true, explanation },
+  });
+  show([leaf]);
+  expect(await screen.findByText(explanation)).toBeVisible();
+  expect(screen.getByText("Next key:")).toBeVisible();
+  expect(mock.applySelectedRenewal).not.toHaveBeenCalled();
+});

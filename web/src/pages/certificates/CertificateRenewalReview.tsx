@@ -144,6 +144,12 @@ export function CertificateRenewalReview({
                   {binding.approval_required && <div>{t("certificates.selectedRenewalApproval")}</div>}
                 </div>
               )}
+              {row.plan?.key_plan && (
+                <p className={row.plan.key_plan.replaces_requester_key ? "rounded-control border border-status-warning p-2" : undefined}>
+                  <span className="font-medium">{t("certificates.selectedRenewalNextKey")} </span>
+                  {row.plan.key_plan.explanation}
+                </p>
+              )}
               {row.problem && (
                 <p role="alert" className="text-destructive">
                   {row.problem}

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/StatusBadge";
+import { formatDateTime } from "@/i18n/format";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type DeploymentTarget, type InstallationCheck, type InstallationCheckPreview } from "@/lib/api";
 import { ApiError, newIdempotencyKey } from "@/lib/apiTransport";
@@ -71,7 +72,12 @@ export function InstallationCheckPanel({ identityId, identityStatus, boundTarget
       .catch(() => live && setTargets([]));
     Promise.resolve()
       .then(() => api.getInstallationCheck(identityId))
-      .then((check) => live && setCurrent(check))
+      .then((check) => {
+        if (!live) return;
+        setCurrent(check);
+        // Start from the operator's recorded choice, not the safer default.
+        setRenewalKey(check.renewal_key);
+      })
       .catch((e: unknown) => {
         if (live && e instanceof ApiError && e.status !== 404) setError(errorText(e));
       });
@@ -195,7 +201,7 @@ export function InstallationCheckPanel({ identityId, identityStatus, boundTarget
             {current.observed_at && (
               <div>
                 <dt className="text-muted-foreground">{t("installationCheck.observedAt")}</dt>
-                <dd>{current.observed_at}</dd>
+                <dd>{formatDateTime(current.observed_at)}</dd>
               </div>
             )}
             {current.evidence_digest && (
