@@ -13,6 +13,11 @@ import (
 // cannot continue and retrying the same job cannot change that.
 const HostRenewNoRetainedKeyDetail = "a reclaimed host issuance has no retained subject key; it will not generate another key for this job"
 
+// HostRenewSlotBusyDetail is the fixed report a host agent sends when the
+// target's pending-key slot holds another job's key, so this job stopped
+// before generating its own.
+const HostRenewSlotBusyDetail = "the encrypted pending host key belongs to another job or cannot be read"
+
 // CSRValidityRefusalDetail is a fixed public report, never remote error text.
 const CSRValidityRefusalDetail = "the control plane refused this host request because the certificate profile signed-validity limits were not met"
 

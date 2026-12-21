@@ -110,6 +110,10 @@ type DeployIntent struct {
 	// of them left is wiped before this job generates its own. A slot an open
 	// job holds still refuses this one.
 	EndedJobIDs []int64 `json:"ended_job_ids,omitempty"`
+	// RetiredJobIDs are ended host renewal jobs for this target whose identity
+	// left service: a pending record one of them left is wiped even when its
+	// certificate was signed, because no destination may install it.
+	RetiredJobIDs []int64 `json:"retired_job_ids,omitempty"`
 	// RotationRunID is read from the durable server-created renewal job so a
 	// signed PQC renewal can be joined to its exact lifecycle run.
 	RotationRunID string `json:"rotation_run_id,omitempty"`

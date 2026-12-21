@@ -81,6 +81,28 @@ func (s *Store) SupersedeFailedHostRenewalTx(ctx context.Context, tx pgx.Tx, ten
 	return ended, nil
 }
 
+// HostRenewalRetiredJobsTx lists the host renewal jobs for the target whose
+// identity has left service (revoked or retired) and that are no longer open,
+// newest first, at most HostRenewalEndedJobsLimit. Their agent may wipe a
+// pending record one of them left even when its certificate was signed: that
+// certificate belongs to an identity no destination may serve again.
+func (s *Store) HostRenewalRetiredJobsTx(ctx context.Context, tx pgx.Tx, tenantID, targetID string) ([]int64, error) {
+	rows, err := tx.Query(ctx,
+		`SELECT o.id FROM outbox o
+		   JOIN identities i ON i.tenant_id = o.tenant_id
+		    AND i.id::text = convert_from(o.payload, 'UTF8')::jsonb ->> 'identity_id'
+		  WHERE o.tenant_id = $1 AND o.destination = 'endpoint.renew'
+		    AND convert_from(o.payload, 'UTF8')::jsonb ->> 'target_id' = $2
+		    AND o.status IN ('delivered', 'failed', 'cancelled')
+		    AND i.status IN ('revoked', 'retired')
+		  ORDER BY o.id DESC LIMIT $3`,
+		tenantID, targetID, HostRenewalEndedJobsLimit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[int64])
+}
+
 // HostRenewalEndedJobsLimit bounds the ended jobs one renewal job names.
 const HostRenewalEndedJobsLimit = 256
 

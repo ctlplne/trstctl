@@ -69,3 +69,46 @@ func TestReleaseEndedHostRenewPendingWipesOnlyAnEndedJobsUnsignedKey(t *testing.
 		t.Fatalf("an empty target: %v %v", released, err)
 	}
 }
+
+// A job whose identity left service (revoked or retired) frees the slot even
+// when its certificate was signed: nothing may install that certificate, and
+// the identity that serves the destination next must be able to renew there.
+// Another job's record and the current job's own record stay.
+func TestReleaseRetiredHostRenewPendingWipesARetiredJobsSignedKey(t *testing.T) {
+	state, err := relay.NewHostRollbackStore(filepath.Join(t.TempDir(), "rollback"), "tenant-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := func(job int64) string { return crypto.SHA256Hex([]byte(strconv.FormatInt(job, 10))) }
+	csr, key := []byte("csr-der"), []byte("-----BEGIN PRIVATE KEY-----\nsigned\n-----END PRIVATE KEY-----\n")
+	if err := state.RecordHostRenewKey("nginx", "target-a", 6, binding(6), csr, key); err != nil {
+		t.Fatal(err)
+	}
+	if err := state.RecordHostRenewCertificate("nginx", "target-a", 6, binding(6), []byte("cert"), nil, "fp-6"); err != nil {
+		t.Fatal(err)
+	}
+	// The ended-job release keeps a signed key, as before.
+	if released, err := state.ReleaseEndedHostRenewPending("nginx", "target-a", []int64{6}, 11); err != nil || released {
+		t.Fatalf("the ended-job release dropped a signed key: %v %v", released, err)
+	}
+	// A list without job 6, and job 6 itself resuming, keep the record.
+	if released, err := state.ReleaseRetiredHostRenewPending("nginx", "target-a", []int64{5, 4}, 11); err != nil || released {
+		t.Fatalf("another identity's record was released: %v %v", released, err)
+	}
+	if released, err := state.ReleaseRetiredHostRenewPending("nginx", "target-a", []int64{6}, 6); err != nil || released {
+		t.Fatalf("the current job's own record was released: %v %v", released, err)
+	}
+	// Job 6 belonged to a revoked identity: its signed record goes.
+	if released, err := state.ReleaseRetiredHostRenewPending("nginx", "target-a", []int64{7, 6}, 11); err != nil || !released {
+		t.Fatalf("the retired job's signed record was not released: %v %v", released, err)
+	}
+	if p, err := state.LoadHostRenewPending("nginx", "target-a", 6, binding(6)); err != nil || p != nil {
+		t.Fatalf("the released record is still readable: %v", err)
+	}
+	if err := state.RecordHostRenewKey("nginx", "target-a", 11, binding(11), csr, key); err != nil {
+		t.Fatalf("the next identity's job could not take the slot: %v", err)
+	}
+	if released, err := state.ReleaseRetiredHostRenewPending("nginx", "target-b", []int64{6}, 7); err != nil || released {
+		t.Fatalf("an empty target: %v %v", released, err)
+	}
+}

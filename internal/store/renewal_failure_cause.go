@@ -29,6 +29,8 @@ const (
 	RenewalCauseHostConfigTest   = "The new certificate was issued, but the service's configuration test refused it before activation, so the host kept serving its current certificate. Fix the service configuration on the host, then retry the renewal."
 	RenewalCauseHostReload       = "The new certificate was issued, but the service's reload command failed, so the host kept its current certificate. Check the service and its reload action on the host, then retry the renewal."
 	RenewalCauseHostWriteRefused = "The new certificate was issued, but the host refused to write it to the destination's paths. Check the directories the host profile allows, then retry the renewal."
+	RenewalCauseHostSlotBusy     = "The host still holds the key of an earlier renewal for this destination, so this renewal stopped before creating its own key. Retry the renewal: trstctl ends the stuck job and tells the host which earlier keys it may release."
+	RenewalCauseHostKeyLost      = "The host no longer holds the key this renewal job started with, and it will not create a second key for the same job. Retry the renewal to start a new job."
 	RenewalCauseNotSigned        = "The host's request for the new certificate was not signed."
 )
 
@@ -83,25 +85,47 @@ func hostRenewalFailureCauseTx(ctx context.Context, tx pgx.Tx, tenantID string, 
 	if signed {
 		return hostInstallFailureCauseTx(ctx, tx, tenantID, jobID)
 	}
-	return RenewalCauseNotSigned, nil
+	phrase, err := latestHostFailurePhraseTx(ctx, tx, tenantID, jobID)
+	if err != nil {
+		return "", err
+	}
+	switch phrase {
+	case transport.HostRenewSlotBusyDetail:
+		return RenewalCauseHostSlotBusy, nil
+	case transport.HostRenewNoRetainedKeyDetail:
+		return RenewalCauseHostKeyLost, nil
+	default:
+		return RenewalCauseNotSigned, nil
+	}
 }
 
-// hostInstallFailureCauseTx names why a signed certificate is not served when
-// the host reported one of its closed install phrases for the job. The phrase
-// is only matched, never shown: any other report keeps the general cause.
-func hostInstallFailureCauseTx(ctx context.Context, tx pgx.Tx, tenantID string, jobID int64) (string, error) {
+// latestHostFailurePhraseTx returns the closed phrase the host reported for the
+// job's newest failed attempt, or "" when there is none. Callers only compare
+// it with known phrases; it is never shown.
+func latestHostFailurePhraseTx(ctx context.Context, tx pgx.Tx, tenantID string, jobID int64) (string, error) {
 	var detail string
 	err := tx.QueryRow(ctx,
 		`SELECT detail FROM connector_delivery_receipts
 		  WHERE tenant_id = $1 AND outbox_id = $2 AND reason = $3
 		  ORDER BY updated_at DESC, id DESC LIMIT 1`, tenantID, jobID, AgentFailureReported).Scan(&detail)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return RenewalCauseIssuedNotServing, nil
+		return "", nil
 	}
 	if err != nil {
 		return "", err
 	}
 	_, phrase, _ := strings.Cut(detail, "; delivery is not confirmed: ")
+	return phrase, nil
+}
+
+// hostInstallFailureCauseTx names why a signed certificate is not served when
+// the host reported one of its closed install phrases for the job. The phrase
+// is only matched, never shown: any other report keeps the general cause.
+func hostInstallFailureCauseTx(ctx context.Context, tx pgx.Tx, tenantID string, jobID int64) (string, error) {
+	phrase, err := latestHostFailurePhraseTx(ctx, tx, tenantID, jobID)
+	if err != nil {
+		return "", err
+	}
 	switch phrase {
 	case transport.RenewInstallFailedConfigTest:
 		return RenewalCauseHostConfigTest, nil

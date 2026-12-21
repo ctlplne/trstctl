@@ -204,8 +204,11 @@ func TestStuckHostRenewalRunbookMatchesTheAgent(t *testing.T) {
 		`filepath.Join(s.root, name+".renew")`,
 		`p.Fingerprint != "" || len(p.CertPEM) != 0`,
 	)
+	requireDocAnchor(t, "internal/agent/transport/csr_validity.go", read(t, "../internal/agent/transport/csr_validity.go"),
+		`HostRenewSlotBusyDetail = "the encrypted pending host key belongs to another job or cannot be read"`,
+	)
 	requireDocAnchor(t, "internal/agent/relay/hostrenew.go", read(t, "../internal/agent/relay/hostrenew.go"),
-		"the encrypted pending host key belongs to another job or cannot be read",
+		"report(ctx, ch, job, OutcomeFailed, transport.HostRenewSlotBusyDetail)",
 	)
 	requireDocAnchor(t, "cmd/trstctl-agent/main.go", read(t, "../cmd/trstctl-agent/main.go"),
 		`filepath.Join(filepath.Dir(o.keyPath), "host-rollbacks")`,

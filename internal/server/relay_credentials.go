@@ -772,6 +772,10 @@ type RelayDeployIntent struct {
 	// any open job holds is never touched. They are the job IDs agents see
 	// (M0067), which carry no order, so the jobs are listed, newest first.
 	EndedJobIDs []int64 `json:"ended_job_ids,omitempty"`
+	// RetiredJobIDs names ended host renewal jobs for this target whose identity
+	// left service (revoked or retired). Its agent may wipe a record one of them
+	// left even when the certificate was signed: nothing may install it.
+	RetiredJobIDs []int64 `json:"retired_job_ids,omitempty"`
 	// RotationRunID binds a renewal result to the server-created run. It is
 	// absent on first issuance and on jobs queued before result-bound runs.
 	RotationRunID          string `json:"rotation_run_id,omitempty"`

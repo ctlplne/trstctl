@@ -291,6 +291,35 @@ func (s *HostRollbackStore) ReleaseEndedHostRenewPending(connectorName, targetID
 	return true, syncHostRenewDirectory(s.root)
 }
 
+// ReleaseRetiredHostRenewPending removes the target's pending record when the
+// control plane says the job that left it belonged to an identity that has
+// left service. Unlike an ended job's record, it is removed even when its
+// certificate was signed: that certificate must never be installed. The
+// current job's own record is never touched.
+func (s *HostRollbackStore) ReleaseRetiredHostRenewPending(connectorName, targetID string, retiredJobIDs []int64, currentJobID int64) (bool, error) {
+	if connectorName == "" || targetID == "" || len(retiredJobIDs) == 0 {
+		return false, nil
+	}
+	lock := s.targetLock(connectorName, targetID)
+	lock.Lock()
+	defer lock.Unlock()
+	p, err := s.loadHostRenew(connectorName, targetID)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer wipeHostRenewPending(p)
+	if !slices.Contains(retiredJobIDs, p.JobID) || p.JobID == currentJobID {
+		return false, nil
+	}
+	if err := os.Remove(s.hostRenewPath(connectorName, targetID)); err != nil { // #nosec G703 -- derived agent-owned state path
+		return false, err
+	}
+	return true, syncHostRenewDirectory(s.root)
+}
+
 // syncHostRenewDirectory makes a pending record's create, replace or removal
 // durable (a no-op on Windows; the record file is flushed before its rename).
 func syncHostRenewDirectory(root string) error { return fsatomic.SyncDirectory(root) }

@@ -1350,6 +1350,13 @@ func (a *agentService) acceptFailedReport(ctx context.Context, info mtls.PeerCer
 	if releaseErr != nil {
 		return nil, status.Errorf(codes.Internal, "release agent job: %v", releaseErr)
 	}
+	if ok && permanent && claim.Destination == agentJobKindEndpointRenew {
+		// A host renewal that ended before delivering closes its run now. If
+		// this fails, the recovery worker derives the same result from history.
+		if err := a.recordHostRotationResult(ctx, info.TenantID, req.JobID); err != nil && !errors.Is(err, errHostRotationLookupPending) && a.logger != nil {
+			a.logger.Warn("record failed host rotation", slog.String("tenant_id", info.TenantID), slog.Int64("job_id", req.JobID), slog.String("error", err.Error()))
+		}
+	}
 
 	if ok && a.recordRollback != nil {
 		if dest, derr := a.store.AgentJobDestination(ctx, info.TenantID, req.JobID); derr == nil && dest == "connector.rollback" {
@@ -1617,6 +1624,13 @@ func (a *agentService) failedJobDisposition(ctx context.Context, info mtls.PeerC
 	// any later attempt; requeueing it would claim the same job forever.
 	if claim.Destination == agentJobKindEndpointRenew && detail == transport.HostRenewNoRetainedKeyDetail {
 		permanent, terminalReason = true, "host_key_not_retained"
+	}
+	// Another job's key holds the target's slot, so this job stopped before
+	// creating a key. A later attempt of the same job could only meet the rule
+	// above; end it now so the identity names the cause and Retry renewal
+	// queues a fresh job that tells the agent which keys it may release.
+	if claim.Destination == agentJobKindEndpointRenew && detail == transport.HostRenewSlotBusyDetail {
+		permanent, terminalReason = true, "host_slot_busy"
 	}
 	if dest, derr := a.store.AgentJobDestination(ctx, info.TenantID, req.JobID); derr == nil &&
 		dest == "connector.rollback" && transport.RollbackReasonIsPermanent(detail) {

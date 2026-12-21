@@ -1,5 +1,15 @@
 ## [Unreleased]
 
+- A renewal of an identity that was revoked or retired, for example during a
+  key-compromise response, no longer blocks the next identity's renewals at the
+  same destination: the agent releases that job's pending key even when its
+  certificate was signed. A renewal stopped by another job's key ends at once
+  instead of retrying into a refusal it cannot pass; it, and a renewal whose key
+  the host lost, now say so and point to Retry renewal, and the stuck-renewal
+  runbook starts there.
+- A host renewal that fails before installing a certificate now closes its
+  rotation as failed with no successor, so the result recovery worker no longer
+  warns about the same job every five seconds.
 - Security: the embedded policy engine is upgraded to OPA v1.23.3. Tenant
   policies no longer leak a set-valued grant to other keys or into other
   policies (GHSA-3286-9922-cjp3), and a value with a backslash can no longer

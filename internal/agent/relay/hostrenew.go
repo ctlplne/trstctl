@@ -208,9 +208,17 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 				return false
 			}
 		}
+		// A job of an identity that left service (revoked or retired) may have
+		// left a signed key that nothing will install; free the slot for this one.
+		if len(intent.RetiredJobIDs) > 0 {
+			if _, err := hostRollback.ReleaseRetiredHostRenewPending(intent.Connector, intent.TargetID, intent.RetiredJobIDs, job.JobID); err != nil {
+				report(ctx, ch, job, OutcomeFailed, "the retired job's pending host key could not be released")
+				return false
+			}
+		}
 		ordinaryPending, err = hostRollback.LoadHostRenewPending(intent.Connector, intent.TargetID, job.JobID, ordinaryBinding)
 		if err != nil {
-			report(ctx, ch, job, OutcomeFailed, "the encrypted pending host key belongs to another job or cannot be read")
+			report(ctx, ch, job, OutcomeFailed, transport.HostRenewSlotBusyDetail)
 			return false
 		}
 		defer wipeHostRenewPending(ordinaryPending)

@@ -250,6 +250,17 @@ func (d *issuanceDispatcher) enqueueHostRenewal(
 		for _, row := range ended {
 			intent.EndedJobIDs = append(intent.EndedJobIDs, agentWireJobID(tenantID, row))
 		}
+		// A renewal of an identity that left service, for example during a
+		// key-compromise response, may have left a signed key nobody will
+		// install; name those jobs so the agent frees the slot for this one.
+		retired, err := d.store.HostRenewalRetiredJobsTx(ctx, tx, tenantID, target.ID)
+		if err != nil {
+			return err
+		}
+		intent.RetiredJobIDs = nil
+		for _, row := range retired {
+			intent.RetiredJobIDs = append(intent.RetiredJobIDs, agentWireJobID(tenantID, row))
+		}
 		payload, err := json.Marshal(intent)
 		if err != nil {
 			return fmt.Errorf("server: encode host renewal intent: %w", err)

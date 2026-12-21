@@ -1,8 +1,8 @@
 # Runbook: a host renewal refused as another job's
 
 This runbook frees one target whose host-generated renewals all fail on its host
-agent because an old job's pending record still holds the target's slot. It
-changes one file on that agent's host and nothing on the control plane.
+agent because an old job's pending record still holds the target's slot. Try
+**Retry renewal** first; only its last resort changes a file on the agent's host.
 
 ## Symptom
 
@@ -23,10 +23,19 @@ it, the certificate. A later job finds the slot taken and refuses rather than re
 a key it cannot tie to itself. Records whose job has ended are released without an
 operator:
 
-- every renewal the control plane queues says through which job the target's
-  renewals have ended, and the agent wipes an ended job's record whose key was
-  never signed;
+- every renewal the control plane queues names the target's renewal jobs that
+  have ended, and the agent wipes an ended job's record whose key was never
+  signed;
+- it also names the target's ended jobs whose identity has left service
+  (revoked or retired, for example during a key-compromise response), and the
+  agent wipes their records even when the certificate was signed, because no
+  destination may install it;
 - the agent's rollback of a failed successor frees the successor's signed record.
+
+The identity shows *The host still holds the key of an earlier renewal for this
+destination*. Choose **Retry renewal** on the identity (or transition it to
+`renewing`): trstctl ends the stuck job and the new job tells the agent which
+records it may release.
 
 A record from a successor that was signed and then rolled back by an agent that did
 not yet free it is neither, so it keeps the slot until it is removed by hand. The
@@ -34,6 +43,11 @@ key inside it is encrypted for this agent and was never served: the rollback put
 predecessor back. Removing the record discards that key, and the certificate issued
 for it then has no key anywhere; revoke it from the inventory if your policy
 requires that for unused certificates.
+
+## When Retry renewal is not enough
+
+Use the steps below only when the renewal still fails with the same detail after
+**Retry renewal**.
 
 ## Prerequisites
 
@@ -94,6 +108,10 @@ Start-Service trstctl-agent
 
 ## Post-checks
 
+- Choose **Retry renewal** on the identity once more. A job that started before
+  the removal now reports *The host no longer holds the key this renewal job
+  started with* and will not create a second key for itself; the retry ends it
+  and queues a new job.
 - The target's next renewal generates a new key on the host, is signed, and reports
   delivered (and verified when the target names a `verify_address`).
 - The agent's other targets keep renewing.

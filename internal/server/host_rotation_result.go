@@ -18,6 +18,10 @@ import (
 // recordHostRotationResult derives completion only after the exact host claim
 // has been retired. Both the request path and crash recovery use retained,
 // per-attempt events, never a mutable latest-delivery row or a new observation time.
+// hostRotationEndedBeforeDelivery is a failed run's error when its host job
+// ended before it delivered a certificate.
+const hostRotationEndedBeforeDelivery = "the host renewal job ended before it delivered a certificate"
+
 func (a *agentService) recordHostRotationResult(ctx context.Context, tenantID string, jobID int64) error {
 	if a.store == nil {
 		return errors.New("host rotation store is not configured")
@@ -71,6 +75,26 @@ func (a *agentService) recordHostRotationResultLocked(ctx context.Context, tenan
 		return err
 	}
 	eventKey := fmt.Sprintf("%s:attempt:%d", job.IdempotencyKey, job.Attempt)
+	if evidence.NoDelivery {
+		// Nothing reached the host's service, so the run ends without a
+		// successor and the predecessor stays the served certificate. A
+		// recorded delivery must be the job's failure, never an installation.
+		if evidence.Delivery.ID != "" {
+			var failure projections.ConnectorDeliveryRecorded
+			if evidence.Delivery.Type != projections.EventConnectorDeliveryRecorded || json.Unmarshal(evidence.Delivery.Data, &failure) != nil ||
+				strings.HasPrefix(failure.Reason, "agent_delivered") {
+				return errors.New("retired host rotation delivery has no custody receipt")
+			}
+		}
+		run.Status, run.Error = "failed", hostRotationEndedBeforeDelivery
+		run.SuccessorFingerprint, run.RollbackRef = "", ""
+		run.CompletedAt = job.CompletedAt
+		eventID := evidenceID("host-rotation-result", tenantID, eventKey, job.ID)
+		if evidence.Terminal != nil {
+			eventID = evidence.Terminal.ID
+		}
+		return a.orch.RecordRotationResultWithEventID(ctx, tenantID, eventID, run, evidence.Terminal)
+	}
 	event := evidence.Delivery
 	// Evidence an older replica retained carries the ID derived from the row ID.
 	if (event.ID != evidenceID("connector-delivery-agent-event", tenantID, eventKey, job.ID) &&
