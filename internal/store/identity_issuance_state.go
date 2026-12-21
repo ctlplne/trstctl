@@ -48,7 +48,7 @@ func issuanceFailureCode(reason string, agent bool) string {
 		}
 	}
 	switch reason {
-	case "certificate_profile_validity_refused", "external_ca_dns01_unconfigured",
+	case "certificate_profile_validity_refused", "certificate_profile_refused", "external_ca_dns01_unconfigured",
 		"external_ca_account_failed", "external_ca_order_failed", "external_ca_finalize_failed",
 		"external_ca_protocol_failed", "external_ca_provider_failed", "external_ca_record_failed",
 		"external_ca_result_encode_failed", "external_ca_idempotency_failed", "external_ca_result_decode_failed",

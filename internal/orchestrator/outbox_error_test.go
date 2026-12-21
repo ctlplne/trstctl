@@ -134,3 +134,29 @@ func TestVaultOutboxClassesDoNotReleaseSigningClaim(t *testing.T) {
 		}
 	}
 }
+
+// B4-03: a certificate profile refusal before any signature ends an issuance
+// or renewal job at once, with its own recorded class, instead of spending
+// the retry budget on a refusal the same profile will repeat. An undifferentiated
+// failure keeps its retries.
+func TestProfileRefusalEndsTheJobAtOnce(t *testing.T) {
+	refused := DefiniteNoEffect(IssuanceProfileRefused(errors.New(`profile "web" does not allow key algorithm "RSA-2048"`)))
+	for _, destination := range []string{"ca.issue", "ca.renew", "external-ca.issue"} {
+		claim := claimedOutboxEntry{attempts: 1, msg: Message{Destination: destination}}
+		if !claim.terminalFailure(10, refused) {
+			t.Errorf("%s: a profile refusal kept its retry budget", destination)
+		}
+		if claim.terminalFailure(10, IssuanceProfileRefused(errors.New("not proven pre-I/O"))) {
+			t.Errorf("%s: a refusal without a no-effect proof was made permanent", destination)
+		}
+		if claim.terminalFailure(10, DefiniteNoEffect(errors.New("signer busy"))) {
+			t.Errorf("%s: an ordinary no-effect failure lost its retries", destination)
+		}
+	}
+	if got := persistedDeliveryError(refused); got != "certificate_profile_refused" {
+		t.Fatalf("persisted class = %q, want certificate_profile_refused", got)
+	}
+	if strings.Contains(persistedDeliveryError(refused), "RSA") {
+		t.Fatal("the refusal prose was persisted")
+	}
+}

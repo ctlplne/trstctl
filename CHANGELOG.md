@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+- An issuance or renewal job that its certificate profile refuses before signing
+  ends on its first attempt as `certificate_profile_refused` instead of retrying
+  as `external_delivery_failed`; a renewal failure notice says the profile
+  refused it, and the audit log's profile decision names the rule.
 - A "renewal recovered" notice (`identity.renewal_recovered`) follows a renewal
   failure once the identity is deployed again, by a retried renewal or by an
   operator who accepted the serving certificate, so an operator watching mail

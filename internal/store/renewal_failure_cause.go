@@ -22,6 +22,7 @@ const (
 	RenewalCauseNoDNS01Provider  = "No DNS-01 provider covers this name, so the certificate authority cannot validate it. Add one for its zone, then retry the renewal."
 	RenewalCauseCAAccount        = "The ACME account at the certificate authority could not be set up."
 	RenewalCauseCAFinalize       = "The certificate authority refused to finalize the new certificate."
+	RenewalCauseProfileRefused   = "The certificate profile refuses this certificate, so the job ended without retrying: the audit log's profile decision names the rule. Change the profile or the request, then retry the renewal."
 	RenewalCauseCAUnconfirmed    = "An earlier attempt left an unconfirmed result at the certificate authority, so this job cannot finish. Retry the renewal to start a new one."
 	RenewalCauseCADidNotIssue    = "The certificate authority did not issue the new certificate. The renewal retries on its own while the authority is unavailable."
 	RenewalCauseEnded            = "The attempt was ended before the certificate authority answered. Retry the renewal to start a new one."
@@ -48,6 +49,8 @@ func renewalCauseForCAClass(class string) string {
 		return RenewalCauseCAFinalize
 	case "external_ca_idempotency_failed":
 		return RenewalCauseCAUnconfirmed
+	case "certificate_profile_refused":
+		return RenewalCauseProfileRefused
 	case OutboxLastErrorSupersededByRetry, OutboxLastErrorOperatorCancelled, OutboxLastErrorHeldForAcknowledgment:
 		return RenewalCauseEnded
 	}

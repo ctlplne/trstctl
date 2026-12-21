@@ -1283,8 +1283,9 @@ func (d *issuanceDispatcher) enforceProfileForPurpose(ctx context.Context, tenan
 			return crypto.LeafProfile{}, aerr
 		}
 		// The refusal comes before any signature, so it is a definite
-		// no-effect: the job retries on its own budget without opening the
-		// tenant's circuit for every other issuance.
+		// no-effect: the job ends at once as certificate_profile_refused
+		// (B4-03) without opening the tenant's circuit for every other
+		// issuance. The audit record above keeps the rule that refused it.
 		return crypto.LeafProfile{}, orchestrator.DefiniteNoEffect(orchestrator.IssuanceProfileRefused(verr))
 	}
 	if err := d.auditProfileDecision(ctx, tenantID, profileName, rec.Version, "allow", "", purpose); err != nil {

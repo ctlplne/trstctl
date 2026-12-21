@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"github.com/jackc/pgx/v5"
 	"net/http"
 	"slices"
 	"strings"
@@ -231,6 +232,20 @@ func TestServedPlatformTimeStampingRefusalLeavesTheIssuanceCircuitClosedCR052(t 
 		if c.TenantID == h.tenant && (c.State != orchestrator.CircuitClosed || c.Failures != 0) {
 			t.Fatalf("refused timeStamping issuances counted toward circuit %s: state %v, %d failures (%s)", c.Destination, c.State, c.Failures, c.LastError)
 		}
+	}
+	// B4-03: each refused job ended on its first attempt with the profile
+	// refusal recorded, rather than spending its retry budget.
+	var ended, retried int
+	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT
+		    count(*) FILTER (WHERE status = 'failed' AND last_error = 'certificate_profile_refused' AND attempts = 1),
+		    count(*) FILTER (WHERE status <> 'failed' OR attempts <> 1)
+		  FROM outbox WHERE tenant_id = $1 AND destination = 'ca.issue'`, h.tenant).Scan(&ended, &retried)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if ended != 3 || retried != 0 {
+		t.Fatalf("refused issuance jobs: %d ended at once, %d still retrying; want 3 and 0", ended, retried)
 	}
 	if !issue("cr052-circuit-empty", "ordinary.corp.cr052.test") {
 		t.Fatal("the tenant's next ordinary issuance was held back")

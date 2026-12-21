@@ -99,7 +99,12 @@ apply their own backdating rules; this local admission check does not qualify an
 external CA's certificate validity or delivery.
 
 Previously accepted jobs keep their original profile revision. A local signing
-refusal records the fixed `certificate_profile_validity_refused` class. Updated
+refusal records the fixed `certificate_profile_validity_refused` class. A job
+the profile refuses before signing (a key algorithm, name or usage the profile
+does not allow) ends on its first attempt with the fixed
+`certificate_profile_refused` class instead of retrying; the audit log's profile
+decision (`deny`) names the rule. Change the profile or the request, then issue
+or retry again. Updated
 host agents report a typed validity refusal without copying signing error text
 into permanent history. If a failed first issuance is pinned to an unusable
 profile, retry readiness explains why a new reviewed issuance or replacement is

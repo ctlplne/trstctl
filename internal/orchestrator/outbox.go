@@ -155,6 +155,11 @@ func (c claimedOutboxEntry) terminalFailure(limit int, err error) bool {
 		return false
 	}
 	reason := persistedDeliveryError(err)
+	// A profile refusal proven before any signature repeats on every retry of
+	// the same command: end the job at once with its reason (B4-03).
+	if reason == "certificate_profile_refused" {
+		return true
+	}
 	return store.InactiveExpiryReminder(c.msg.Destination, c.msg.IdempotencyKey, reason) ||
 		(c.msg.Destination == notify.DestinationApproval && reason == notify.ApprovalInactive) ||
 		(c.msg.Destination == "notification.test" && reason == "notification_test_destination_changed")
@@ -1569,6 +1574,12 @@ func safePersistableDeliveryClass(err error) (string, bool) {
 	// Classify only the typed local constraint, never attacker-controlled prose.
 	if trstcrypto.IsLeafValidityViolation(err) {
 		return "certificate_profile_validity_refused", true
+	}
+	// B4-03: the refusal prose names the profile's rules, not a secret, but it
+	// stays in the audit record of the profile decision; the job records the
+	// fixed class.
+	if errors.Is(err, ErrIssuanceProfileRefused) {
+		return "certificate_profile_refused", true
 	}
 	// A subsystem may attach one of these closed, credential-free classes while
 	// retaining its raw cause only in short-lived memory. Accept only this local
