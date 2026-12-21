@@ -320,6 +320,10 @@ func (s *Server) OutOfProcessAgentCA() bool {
 // the signer-held agent CA. All access is tenant-scoped by the agent's verified
 // certificate (AN-1).
 type agentService struct {
+	// roleRefusals records an identical role refusal once per window, so an
+	// agent that asks for the same work outside its role on every poll is
+	// audited once an hour rather than on every poll.
+	roleRefusals refusalWindow
 	// workloadSVIDLimit rate-limits workload SVID fetches per agent (C0276).
 	workloadSVIDLimit workloadSVIDLimiter
 	// gatewayBoundHosts lists the host names of the targets bound to one

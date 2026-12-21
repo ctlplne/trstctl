@@ -518,8 +518,10 @@ by default); the stable
 agent identity also has a 128 MiB event-byte bucket that refills over 24 hours.
 The channel returns `ResourceExhausted` with a retry hint when either bucket
 is empty. It rejects an oversized or malformed heartbeat before appending an
-event. Repeated identical role refusals and rejected job receipts produce one
-audit event per minute, while a separate 16-event burst, refilling one event
+event. An agent that keeps asking for the same work outside its role (a relay
+offered host jobs on every poll, for example) produces one audit event per hour
+for each role set and refused set; repeated identical rejected job receipts
+produce one per minute, while a separate 16-event burst, refilling one event
 every 15 seconds, limits distinct refusals from one certificate. The event log rejects any producer payload over
 1 MiB before publication; exact historical imports retain their original size.
 `POST /api/v1/agents/{id}/cert-revocations` takes the exact client-certificate

@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+- An agent that asks for the same work outside its role on every poll is
+  audited once an hour (per role set and refused set) instead of once a
+  minute; a stand-in relay wrote 86 identical `agent.jobs.role_refused` events
+  in an hour.
 - An identity transition, and its preview, refuse an unknown field with `400`
   naming it, before the `Idempotency-Key` is recorded. A misspelled
   `csr_pem` (for `subject_csr_pem`) was ignored, so the certificate was issued

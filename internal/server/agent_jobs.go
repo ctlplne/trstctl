@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"trstctl.com/trstctl/internal/sshcollection"
 	"trstctl.com/trstctl/internal/sshtrustrollout"
@@ -242,7 +243,7 @@ func (a *agentService) ClaimJobs(ctx context.Context, req *transport.ClaimJobsRe
 	// recorded, because a host agent asking for relay work is either misconfigured
 	// or is the thing this gate exists to catch, and both are worth seeing.
 	permitted, refused := partitionByAgentRole(info.Roles, kinds)
-	if len(refused) > 0 {
+	if len(refused) > 0 && a.roleRefusals.first(roleRefusalKey(info.TenantID, info.CommonName, info.Roles, refused), time.Now()) {
 		a.recordAgentJobEvent(ctx, info.TenantID, "agent.jobs.role_refused", map[string]any{
 			"agent": info.CommonName, "roles": info.Roles, "refused_kinds": refused,
 		})
@@ -2402,4 +2403,48 @@ func boundedTerminalReason(reason string) string {
 		return string(r[:maxTerminalReasonRunes])
 	}
 	return reason
+}
+
+// roleRefusalWindow is how long an identical role refusal stays recorded.
+const roleRefusalWindow = time.Hour
+
+// refusalWindow remembers when each refusal key was last recorded. It is
+// bounded: past refusalWindowMax keys it forgets those older than the window,
+// and if every key is fresh it starts over (a refusal is then recorded again,
+// never lost).
+type refusalWindow struct {
+	mu   sync.Mutex
+	seen map[string]time.Time
+}
+
+const refusalWindowMax = 4096
+
+// first reports whether key should be recorded now: the first time, or once
+// the window has passed since it was last recorded.
+func (w *refusalWindow) first(key string, now time.Time) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if last, ok := w.seen[key]; ok && now.Sub(last) < roleRefusalWindow {
+		return false
+	}
+	if w.seen == nil || len(w.seen) >= refusalWindowMax {
+		kept := make(map[string]time.Time)
+		for k, at := range w.seen {
+			if now.Sub(at) < roleRefusalWindow && len(kept) < refusalWindowMax/2 {
+				kept[k] = at
+			}
+		}
+		w.seen = kept
+	}
+	w.seen[key] = now
+	return true
+}
+
+// roleRefusalKey names one agent asking for one set of kinds with one role set.
+func roleRefusalKey(tenantID, agent string, roles, refused []string) string {
+	r := slices.Clone(roles)
+	slices.Sort(r)
+	k := slices.Clone(refused)
+	slices.Sort(k)
+	return tenantID + "\x00" + agent + "\x00" + strings.Join(r, ",") + "\x00" + strings.Join(k, ",")
 }
