@@ -6,11 +6,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
+	"net"
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -412,14 +415,42 @@ func (s *Store) beginTx(ctx context.Context, options pgx.TxOptions) (pgx.Tx, err
 }
 
 // IsBusy reports whether err is a bounded-latency datastore failure a handler
-// should surface as a structured 503: a pool-acquire timeout or a statement
-// canceled by the server-side statement_timeout (SQLSTATE 57014).
+// should surface as a structured 503: a pool-acquire timeout, a statement
+// canceled by the server-side statement_timeout (SQLSTATE 57014), or a lock
+// that was not granted within lock_timeout (55P03).
 func IsBusy(err error) bool {
 	if errors.Is(err, ErrDatastoreBusy) {
 		return true
 	}
 	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "57014"
+	return errors.As(err, &pgErr) && (pgErr.Code == "57014" || pgErr.Code == "55P03")
+}
+
+// IsUnavailable reports whether err means the datastore could not be reached
+// or is restarting: a failed or closed connection, or PostgreSQL shutting down,
+// starting up or out of connections (SQLSTATE class 08, 57P01, 57P02, 57P03,
+// 53300). Nothing was decided, so a handler answers a retryable 503 rather
+// than treating the failure as the caller's (a 401 would read as a revoked
+// credential).
+func IsUnavailable(err error) bool {
+	if err == nil {
+		return false
+	}
+	var connectErr *pgconn.ConnectError
+	if errors.As(err, &connectErr) {
+		return true
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return strings.HasPrefix(pgErr.Code, "08") || pgErr.Code == "57P01" || pgErr.Code == "57P02" ||
+			pgErr.Code == "57P03" || pgErr.Code == "53300"
+	}
+	if pgconn.SafeToRetry(err) || pgconn.Timeout(err) {
+		return true
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, net.ErrClosed)
 }
 
 // IsTransactionRollback reports whether PostgreSQL rolled the statement's

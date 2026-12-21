@@ -26,6 +26,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/secretjson"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // Cookie names for the browser SSO login + session flow.
@@ -1507,30 +1508,45 @@ func hasTokenAuthHeader(r *http.Request) bool {
 }
 
 func (a *API) sessionFrom(r *http.Request) (auth.Session, bool) {
+	sess, ok, err := a.sessionLookup(r)
+	return sess, ok && err == nil
+}
+
+// sessionLookup is sessionFrom that also reports a datastore that could not
+// answer (store.IsUnavailable or store.IsBusy), so the caller can answer a
+// retryable 503 instead of treating a valid session as signed out. Every other
+// failure is a missing or refused session, as before: fail closed.
+func (a *API) sessionLookup(r *http.Request) (auth.Session, bool, error) {
 	c, err := r.Cookie(a.browserSessionCookieName())
 	if err != nil {
-		return auth.Session{}, false
+		return auth.Session{}, false, nil
+	}
+	datastore := func(err error) error {
+		if store.IsUnavailable(err) || store.IsBusy(err) {
+			return err
+		}
+		return nil
 	}
 	sess, err := a.auth.Sessions.VerifyContext(r.Context(), c.Value)
 	if err != nil {
-		return auth.Session{}, false
+		return auth.Session{}, false, datastore(err)
 	}
 	if sess.Source == "local" {
 		if a.localSignIn == nil || a.store == nil {
-			return auth.Session{}, false
+			return auth.Session{}, false, nil
 		}
 		allowed, err := a.store.LocalBrowserAuthority(r.Context(), sess.TenantID, sess.Subject, sess.LocalPolicyID, sess.LocalPasskeyID)
 		if err != nil || !allowed {
-			return auth.Session{}, false
+			return auth.Session{}, false, datastore(err)
 		}
 	}
 	if a.store != nil && sess.TenantID != "" && sess.Subject != "" {
 		denied, err := a.store.MemberOffboardStatus(r.Context(), sess.TenantID, sess.Subject)
 		if err != nil || denied {
-			return auth.Session{}, false
+			return auth.Session{}, false, datastore(err)
 		}
 	}
-	return sess, true
+	return sess, true, nil
 }
 
 func (a *API) setTransientCookie(w http.ResponseWriter, name, value string) {

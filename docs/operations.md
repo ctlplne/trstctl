@@ -200,9 +200,15 @@ within the acquire window (10 s by default, `TRSTCTL_POSTGRES_ACQUIRE_TIMEOUT`),
 or whose statement is canceled by the server-side statement deadline, or that
 runs into its own request deadline while the datastore is busy, is refused with
 **503** and a `Retry-After` header; the problem detail says so ("datastore is
-busy ... retry"). It is safe to retry such a request with the **same**
-`Idempotency-Key`: the mutation either never claimed the key (the retry executes
-it) or completed (the retry replays the recorded response).
+busy ... retry"). A lock that PostgreSQL does not grant within its lock timeout
+(SQLSTATE `55P03`) answers the same way. It is safe to retry such a request with
+the **same** `Idempotency-Key`: the mutation either never claimed the key (the
+retry executes it) or completed (the retry replays the recorded response).
+
+While PostgreSQL cannot be reached, or is restarting, every request answers
+**503** with `"code": "datastore_unavailable"` and `Retry-After: 5`, including a
+request whose API token or browser session could not be checked. It is never a
+`401`: the credential is still valid, so clients retry instead of discarding it.
 
 Two more answers are part of the idempotency contract under concurrency:
 

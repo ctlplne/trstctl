@@ -54,6 +54,8 @@ func (a *API) writeError(w http.ResponseWriter, err error) {
 		// status: wrapping it as 400 told the caller to change a request that
 		// was fine (the restore rehearsal's owner create, CI 41548425634).
 		writeDatastoreBusy(a, w)
+	case store.IsUnavailable(err):
+		writeDatastoreUnavailable(a, w)
 	case errors.Is(err, store.ErrPrivacyHistoryOperationActive):
 		// A history rewrite (a subject erasure, in any tenant) holds the
 		// event log. The request gave up its worker instead of waiting it out.
@@ -265,6 +267,14 @@ func (a *API) routeNotAttached(r route) http.HandlerFunc {
 // writeDatastoreBusy answers a bounded-latency datastore failure (pool
 // saturation or a server-side statement deadline) with a structured 503, so
 // the caller retries rather than hanging or reading a 500 (OPS-TIMEOUTS-001).
+// writeDatastoreUnavailable answers while the datastore cannot be reached or
+// is restarting: retryable, and never the caller's fault.
+func writeDatastoreUnavailable(a *API, w http.ResponseWriter) {
+	w.Header().Set("Retry-After", "5")
+	a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "the datastore is unavailable or restarting; retry the request").
+		WithExtension("code", "datastore_unavailable"))
+}
+
 func writeDatastoreBusy(a *API, w http.ResponseWriter) {
 	w.Header().Set("Retry-After", "1")
 	a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "datastore is busy; the request was bounded by its acquire/statement deadline — retry"))

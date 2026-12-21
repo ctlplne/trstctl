@@ -2159,6 +2159,10 @@ func (a *API) resolvePrincipal(r *http.Request) (authz.Principal, error) {
 			}
 			rec, err := a.store.LookupAPITokenByHash(r.Context(), hash)
 			if err != nil {
+				// A datastore that cannot answer is not an unknown token.
+				if store.IsUnavailable(err) || store.IsBusy(err) {
+					return authz.Principal{}, err
+				}
 				if store.IsNotFound(err) {
 					// Unknown ordinary tokens get a second lookup only after the
 					// authority-bearing table missed. A decoy never gets a principal.
@@ -2200,7 +2204,11 @@ func (a *API) resolvePrincipal(r *http.Request) (authz.Principal, error) {
 		}
 	}
 	if a.auth != nil {
-		if sess, ok := a.sessionFrom(r); ok {
+		sess, ok, err := a.sessionLookup(r)
+		if err != nil {
+			return authz.Principal{}, err
+		}
+		if ok {
 			return a.sessionPrincipal(r.Context(), sess)
 		}
 	}
@@ -2309,6 +2317,16 @@ func (a *API) guard(perm authz.Permission, scope routeScope, h http.HandlerFunc)
 			if errors.Is(err, errHoneyTokenDetectorUnavailable) {
 				a.logInternalError(w, err)
 				a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "credential detector unavailable"))
+				return
+			}
+			// The credential could not be checked because the datastore is
+			// down or saturated: retryable, not a refused credential.
+			if store.IsUnavailable(err) {
+				writeDatastoreUnavailable(a, w)
+				return
+			}
+			if store.IsBusy(err) {
+				writeDatastoreBusy(a, w)
 				return
 			}
 			a.writeProblem(w, problemUnauthorized())

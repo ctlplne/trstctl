@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+- While PostgreSQL cannot be reached or is restarting, API calls answer a
+  retryable `503` (`datastore_unavailable`) instead of `401`, which clients
+  read as a revoked credential; a lock timeout answers `503` instead of `500`.
 - Secret sync to AWS Secrets Manager delivers again: an update named the
   secret with `Name`, which only `CreateSecret` accepts, so AWS refused every
   update of an existing secret. It now sends `SecretId`.
