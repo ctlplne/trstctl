@@ -148,6 +148,14 @@ func issueHostReset(ctx context.Context, cfg *config.Config, st *store.Store, or
 	} else if !have {
 		return nil, fmt.Errorf("local-signin reset: %q has no local passphrase on this install", username)
 	}
+	// A reset link only helps an account that can sign in locally. A former
+	// local account that was offboarded, or re-added through the member API,
+	// comes back with a new invitation instead.
+	if _, status, bound, found, _, err := st.MemberSessionAuthorityWithSource(ctx, tenantID, username); err != nil {
+		return nil, fmt.Errorf("local-signin reset: %w", err)
+	} else if !found || status != "active" || bound != "local" {
+		return nil, fmt.Errorf("local-signin reset: %q is not an active local account (it was offboarded, or re-added without local sign-in); an administrator brings it back with a new invitation from Operations, People and roles", username)
+	}
 
 	canonical, err := firstrun.GenerateSecret()
 	if err != nil {

@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+- A local user who was offboarded can be invited again under the same user
+  name, including after the member record was re-added through the member
+  API; they choose a new passphrase and the old one stays revoked. Before, the
+  person was locked out for good. The invitation form says when a name belongs
+  to a single sign-on or SCIM member, and `trstctl admin local-signin reset`
+  refuses an account that cannot sign in locally instead of issuing a link that
+  could not work.
 - A CA ceremony preview for a post-quantum (ML-DSA) CA key is refused while
   the FIPS module is active, as minting the key already was, instead of
   reporting the ceremony ready.

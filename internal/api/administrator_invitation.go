@@ -80,6 +80,8 @@ func (a *API) issueAdministratorInvitation(w http.ResponseWriter, r *http.Reques
 	})
 	if err != nil {
 		switch {
+		case errors.Is(err, store.ErrInvitationSubjectTaken):
+			a.writeProblem(w, problem.New(http.StatusConflict, "that user name belongs to an existing member; offboard a former local account before inviting it again, and people who sign in through single sign-on or SCIM keep that sign-in"))
 		case errors.Is(err, store.ErrInvitationUnavailable), errors.Is(err, store.ErrLocalSigninDisabled), errors.Is(err, store.ErrPasskeyChallengeUnavailable):
 			a.writeProblem(w, problem.New(http.StatusForbidden, "this account cannot issue that invitation; check the user name and sign in again"))
 		default:

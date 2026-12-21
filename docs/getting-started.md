@@ -640,6 +640,15 @@ when assigning the certificate.
 Local invitations offer the five built-in human roles. Use the dedicated
 enrollment flows for automation identities.
 
+When a local user leaves, offboard them under **People and roles**: their
+sessions, API tokens, passkeys and passphrase stop working at once. If they come
+back, invite them again under the same user name; they choose a new passphrase,
+and the old one stays revoked. Re-adding the member record through
+`PUT /api/v1/access/members/{subject}` restores their roles but not local
+sign-in, so send the new invitation either way. A user name that belongs to a
+person who signs in through single sign-on or SCIM cannot be invited as a local
+account; the form says so.
+
 ### Invite a second local administrator
 
 Follow the steps above and explicitly select Administrator. After signing in,

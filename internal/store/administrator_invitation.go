@@ -5,6 +5,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -28,6 +29,10 @@ type AdministratorInvitation struct {
 }
 
 var ErrInvitationUnavailable = errors.New("this local invitation is unavailable")
+
+// ErrInvitationSubjectTaken is ErrInvitationUnavailable for a user name that a
+// current member, a directory account or an erased member's record holds.
+var ErrInvitationSubjectTaken = fmt.Errorf("%w: the user name belongs to an existing member", ErrInvitationUnavailable)
 
 // InvitationCodeHash preserves the original administrator link format.
 // Bind limited grants to a separate digest so a pre-upgrade control plane
@@ -98,6 +103,33 @@ func (s *Store) ApplyAdministratorInvitationAcceptedTx(ctx context.Context, tx p
 		tenant, id, subjectRef, at.UTC(), sequence, digest, role)
 	if err == nil && tag.RowsAffected() != 1 {
 		return ErrInvitationUnavailable
+	}
+	return err
+}
+
+// RequireInvitableSubjectTx is the name rule of an administrator's invitation.
+// A new name is free as in RequireNewInvitationSubjectTx. A former local
+// account may also be invited again under its exact name: one that holds this
+// name's local passphrase and is either offboarded or was re-added through the
+// member API without signing in by any method since. An erased member's
+// pseudonymous tombstone, a SCIM-owned record and a record bound to another
+// sign-in method keep the name. Accepting replaces the old passphrase; the
+// offboarding already revoked the account's sessions, tokens and passkeys.
+func (s *Store) RequireInvitableSubjectTx(ctx context.Context, tx pgx.Tx, tenant, name, ref string) error {
+	var occupied bool
+	err := tx.QueryRow(ctx, `SELECT
+	    EXISTS (SELECT 1 FROM tenant_member_upsert_commands WHERE tenant_id=$1 AND subject_ref=$2 AND status='pending')
+	 OR EXISTS (SELECT 1 FROM tenant_member_offboard_commands WHERE tenant_id=$1 AND subject_ref=$2 AND status='pending')
+	 OR EXISTS (SELECT 1 FROM privacy_subject_erasure_preparations WHERE tenant_id=$1 AND subject_ref=$2)
+	 OR EXISTS (SELECT 1 FROM tenant_members m WHERE m.tenant_id=$1 AND m.subject_ref=$2
+	            AND NOT (m.subject=$3 AND m.scim_identity IS NULL AND m.source <> 'scim'
+	                     AND EXISTS (SELECT 1 FROM local_credentials c WHERE c.tenant_id=$1 AND c.subject_ref=$2)
+	                     AND (m.status='offboarded' OR (m.status='active' AND m.login_source IS NULL))))
+	 OR (EXISTS (SELECT 1 FROM local_credentials WHERE tenant_id=$1 AND subject_ref=$2)
+	     AND NOT EXISTS (SELECT 1 FROM tenant_members WHERE tenant_id=$1 AND subject_ref=$2))`,
+		tenant, ref, name).Scan(&occupied)
+	if err == nil && occupied {
+		return ErrInvitationSubjectTaken
 	}
 	return err
 }

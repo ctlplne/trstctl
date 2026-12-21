@@ -86,7 +86,7 @@ func (o *Orchestrator) IssueAdministratorInvitation(ctx context.Context, in Issu
 				return store.ErrInvitationUnavailable
 			}
 		}
-		if err = o.store.RequireNewInvitationSubjectTx(ctx, tx, in.Tenant, subject); err != nil {
+		if err = o.store.RequireInvitableSubjectTx(ctx, tx, in.Tenant, in.Subject, subject); err != nil {
 			return err
 		}
 		saved, found, err := o.log.EventByID(ctx, eventID)
@@ -205,7 +205,7 @@ func (o *Orchestrator) AcceptAdministratorInvitation(ctx context.Context, in Acc
 		if now.Before(grant.IssuedAt) || !now.Before(grant.ExpiresAt) {
 			return store.ErrInvitationUnavailable
 		}
-		if err = o.store.RequireNewInvitationSubjectTx(ctx, tx, in.Tenant, subject); err != nil {
+		if err = o.store.RequireInvitableSubjectTx(ctx, tx, in.Tenant, in.Subject, subject); err != nil {
 			return err
 		}
 		saved, found, err := o.log.EventByID(ctx, in.ID)

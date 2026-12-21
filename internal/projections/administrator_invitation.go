@@ -116,7 +116,7 @@ func (p *Projector) applyAcceptedInvitationTx(ctx context.Context, tx pgx.Tx, e 
 	if err != nil || !apply {
 		return err
 	}
-	if err := p.store.RequireNewInvitationSubjectTx(ctx, tx, e.TenantID, ref); err != nil {
+	if err := p.store.RequireInvitableSubjectTx(ctx, tx, e.TenantID, pl.Subject, ref); err != nil {
 		return err
 	}
 	m := store.TenantMember{TenantID: e.TenantID, Subject: pl.Subject, DisplayName: pl.Subject, Roles: []string{role}, Source: "local", CreatedAt: pl.AcceptedAt, UpdatedAt: pl.AcceptedAt, EventSequence: e.Sequence}

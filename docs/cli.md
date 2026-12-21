@@ -1002,7 +1002,9 @@ trstctl admin local-signin reset <username>
 
 It clears the sign-in counters, records an audit event with actor
 `trstctl:local-recovery`, and prints a single-use reset link once (60 minutes,
-stored as a hash only). Opening the link sets a new passphrase and revokes every
+stored as a hash only). It works only for an active local account; for a user
+who was offboarded, or re-added without local sign-in, it refuses and points to a
+new invitation instead. Opening the link sets a new passphrase and revokes every
 session. With external PostgreSQL the service can keep running; with bundled
 PostgreSQL or the embedded event store, stop the service first.
 
