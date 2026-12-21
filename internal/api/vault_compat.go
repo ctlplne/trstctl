@@ -857,12 +857,17 @@ func (a *API) vaultKVRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rec, err := a.secrets.be.Store.GetSecret(r.Context(), tenantID, name)
+	scoped := false
 	if err == nil {
 		// A235: a restricted environment the caller is not granted reads as missing.
-		err = a.requireSecretRead(r.Context(), tenantID, name)
+		err = a.requireSecretReadNoted(r, tenantID, name)
+		scoped = err != nil
 	}
 	if err != nil {
 		if errors.Is(err, store.ErrSecretNotFound) {
+			if !scoped {
+				a.noteSecretRead(r, tenantID, name, projections.SecretReadOutcomeNotFound)
+			}
 			writeVaultError(w, http.StatusNotFound, "no such secret")
 			return
 		}
@@ -884,6 +889,7 @@ func (a *API) vaultKVRead(w http.ResponseWriter, r *http.Request) {
 	// rotation, and that a migration's consumer moved.
 	a.observeMovedSecretRead(r, tenantID, name, rec.Version)
 	a.observeMigratedSecretRead(r, tenantID, name, rec.Version)
+	a.noteSecretRead(r, tenantID, name, projections.SecretReadOutcomeRead)
 	a.writeVaultKVRead(w, rec, value)
 }
 

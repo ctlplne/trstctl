@@ -278,6 +278,34 @@ reconcile), the view spans every owner of that application, not only the project
 own (A235-L5), and says which application and how many owners. With no owner, the
 page says to set one instead of guessing.
 
+### Who read a secret
+
+Every read of a stored secret's value is recorded in the audit log as a
+`secret.read_recorded` event: the reader (API token or signed-in person), the
+secret's name, and the outcome: `read`, `denied` (a restricted environment the
+reader is not granted; the reader still sees "no such secret") or `not_found`.
+It covers the native read (`GET /api/v1/secrets/store/{name}`, with or without
+`?resolve=true`), a historical version (`.../history/{name}?version=N`) and the
+KV-compatible read (`GET /v1/{mount}/data/{name}`). The value is never part of
+the record.
+
+To keep the cost bounded, a reader's reads of one secret with one outcome are
+recorded the first time in each hour and again each time that hour's count
+doubles (2, 4, 8, ...), per control-plane replica; the highest `count` in an
+hour is that replica's read count rounded down to a power of two. A read that
+cannot be recorded (a full recorder queue, the event log unavailable) becomes a
+recorded usage gap, so missing records are never read as no reads.
+
+To answer "who read this secret and when", search the audit log by type and
+name: in the console's **Audit** page, or
+
+```bash
+trstctl audit events --type secret.read_recorded --q payments/stage/db/password
+```
+
+or `GET /api/v1/audit/events?type=secret.read_recorded&q=payments/stage/db/password`.
+The records are part of the signed audit export.
+
 ### Promoting between environments (A236)
 
 A **promotion** copies one environment's secrets, or one folder of them, into another

@@ -18,6 +18,12 @@ func (o *Orchestrator) RecordCredentialUse(ctx context.Context, tenantID, eventI
 	return o.recordUsageEvent(ctx, tenantID, eventID, projections.EventCredentialUsed, used)
 }
 
+// RecordSecretRead records who read which stored secret, with what outcome,
+// in an hour (B4-04).
+func (o *Orchestrator) RecordSecretRead(ctx context.Context, tenantID, eventID string, read projections.SecretReadRecorded) error {
+	return o.recordUsageEvent(ctx, tenantID, eventID, projections.EventSecretReadRecorded, read)
+}
+
 // RecordCredentialUsageGap records a window in which uses could not be
 // recorded, so a later reader never mistakes the gap for non-use.
 func (o *Orchestrator) RecordCredentialUsageGap(ctx context.Context, tenantID, eventID string, gap projections.CredentialUsageGap) error {

@@ -1,5 +1,11 @@
 ## [Unreleased]
 
+- Secret reads are audited per reader, secret and outcome: a
+  `secret.read_recorded` audit event names who read which secret and whether it
+  was `read`, `denied` or `not_found`, on the native, versioned and
+  KV-compatible read paths, recorded the first time each hour and at each
+  doubling of the hour's count so the cost stays bounded. Search it with
+  `trstctl audit events --type secret.read_recorded --q <name>`.
 - An issuance or renewal job that its certificate profile refuses before signing
   ends on its first attempt as `certificate_profile_refused` instead of retrying
   as `external_delivery_failed`; a renewal failure notice says the profile

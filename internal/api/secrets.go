@@ -775,13 +775,16 @@ func (a *API) getSecret(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := r.PathValue("name")
-	if a.writeSecretScopeError(w, a.requireSecretRead(r.Context(), tenantID, name)) {
+	if a.writeSecretScopeError(w, a.requireSecretReadNoted(r, tenantID, name)) {
 		return
 	}
 	if r.URL.Query().Get("resolve") == "true" {
 		resolveCtx, opened := withDecoyReadCollector(r.Context())
 		value, version, err := a.resolveSecretValue(resolveCtx, tenantID, name, nil)
 		if err != nil {
+			if errors.Is(err, store.ErrSecretNotFound) {
+				a.noteSecretRead(r, tenantID, name, projections.SecretReadOutcomeNotFound)
+			}
 			a.writeSecretReferenceError(w, err)
 			return
 		}
@@ -792,6 +795,7 @@ func (a *API) getSecret(w http.ResponseWriter, r *http.Request) {
 		}
 		a.observeMovedSecretRead(r, tenantID, name, version)
 		a.observeMigratedSecretRead(r, tenantID, name, version)
+		a.noteSecretRead(r, tenantID, name, projections.SecretReadOutcomeRead)
 		resp := secretValueResponse{Name: name, Value: secretJSONBytes(value), Version: version}
 		a.writeJSON(w, http.StatusOK, resp)
 		secret.Wipe(value)
@@ -812,6 +816,7 @@ func (a *API) getSecret(w http.ResponseWriter, r *http.Request) {
 	value, err := client.Get(r.Context(), name)
 	if err != nil {
 		if errors.Is(err, store.ErrSecretNotFound) {
+			a.noteSecretRead(r, tenantID, name, projections.SecretReadOutcomeNotFound)
 			a.writeProblem(w, problem.New(http.StatusNotFound, "no such secret"))
 			return
 		}
@@ -825,6 +830,7 @@ func (a *API) getSecret(w http.ResponseWriter, r *http.Request) {
 	}
 	a.observeMovedSecretRead(r, tenantID, name, version)
 	a.observeMigratedSecretRead(r, tenantID, name, version)
+	a.noteSecretRead(r, tenantID, name, projections.SecretReadOutcomeRead)
 	resp := secretValueResponse{Name: name, Value: secretJSONBytes(value), Version: version}
 	a.writeJSON(w, http.StatusOK, resp)
 	secret.Wipe(value)
@@ -844,7 +850,7 @@ func (a *API) getSecretVersion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := r.PathValue("name")
-	if a.writeSecretScopeError(w, a.requireSecretRead(r.Context(), tenantID, name)) {
+	if a.writeSecretScopeError(w, a.requireSecretReadNoted(r, tenantID, name)) {
 		return
 	}
 	version, err := strconv.Atoi(r.URL.Query().Get("version"))
@@ -855,6 +861,7 @@ func (a *API) getSecretVersion(w http.ResponseWriter, r *http.Request) {
 	rec, err := a.secrets.be.Store.GetSecretVersion(r.Context(), tenantID, name, version)
 	if err != nil {
 		if errors.Is(err, store.ErrSecretNotFound) {
+			a.noteSecretRead(r, tenantID, name, projections.SecretReadOutcomeNotFound)
 			a.writeProblem(w, problem.New(http.StatusNotFound, "no such secret version"))
 			return
 		}
@@ -873,6 +880,7 @@ func (a *API) getSecretVersion(w http.ResponseWriter, r *http.Request) {
 	}
 	a.observeMovedSecretRead(r, tenantID, name, rec.Version)
 	a.observeMigratedSecretRead(r, tenantID, name, rec.Version)
+	a.noteSecretRead(r, tenantID, name, projections.SecretReadOutcomeRead)
 	resp := secretValueResponse{Name: name, Value: secretJSONBytes(value), Version: rec.Version}
 	a.writeJSON(w, http.StatusOK, resp)
 	secret.Wipe(value)
@@ -2111,4 +2119,19 @@ func (r pkiSecretResponse) wipeSecrets() {
 
 func (f fetcherFunc) Fetch(ctx context.Context, path string) ([]byte, time.Time, error) {
 	return f(ctx, path)
+}
+
+// requireSecretReadNoted is requireSecretRead, recording a refused read as
+// denied in the secret read audit (B4-04). The caller still sees "no such
+// secret", so a refusal does not reveal that the secret exists.
+func (a *API) requireSecretReadNoted(r *http.Request, tenantID, name string) error {
+	ok, err := a.secretScopeAllows(r.Context(), tenantID, name, false)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		a.noteSecretRead(r, tenantID, name, projections.SecretReadOutcomeDenied)
+		return errSecretScopeRead
+	}
+	return nil
 }
