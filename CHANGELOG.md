@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+- The migration runner no longer leaves its session settings on a pooled
+  connection. A connection it used kept a 60-second idle-in-transaction bound
+  and no statement timeout, so a long full restore on it was killed (SQLSTATE
+  `25P03`) and a request on it ran without the pool's statement timeout.
 - A replica starting next to a live peer opens the settled event stream right
   away. It used to wait for the exclusive history-rewrite lock, which a busy
   peer's shared locks left no gap for, so a join or restart took from a minute

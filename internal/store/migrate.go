@@ -47,6 +47,17 @@ const MigrateAdvisoryLockKey int64 = 0x63746C6D6772 // "ctlmgr"
 // the bounded wait is on LOCKS, not work.
 const migrationLockTimeout = "5s"
 
+// resetMigrationSession returns the pooled connection to the pool's own session
+// settings, or closes it so the pool discards it.
+func resetMigrationSession(conn *pgxpool.Conn) {
+	for _, stmt := range []string{"RESET lock_timeout", "RESET statement_timeout", "RESET idle_in_transaction_session_timeout"} {
+		if _, err := conn.Exec(context.Background(), stmt); err != nil {
+			_ = conn.Conn().Close(context.Background())
+			return
+		}
+	}
+}
+
 // configureMigrationSession pins the migration connection's safety posture:
 // bounded lock waits, unbounded statement runtime (the pool default
 // statement_timeout would kill long CONCURRENTLY builds), and a defensive
@@ -117,6 +128,12 @@ func (s *Store) MigrateWithProgress(ctx context.Context, applied func(version in
 	if err := configureMigrationSession(ctx, conn); err != nil {
 		return err
 	}
+	// The settings above are this runner's alone. The connection goes back to
+	// the shared pool, so restore the pool's own session settings, or close
+	// it: a later long transaction on it (a full restore replaying history)
+	// was killed by the migration's 60 s idle-in-transaction bound, and a
+	// request on it ran without the pool's statement timeout.
+	defer resetMigrationSession(conn)
 
 	// The ledger is runner-owned rather than a numbered migration: it must exist
 	// before any migration can be recorded, so its own shape is upgraded here. The
