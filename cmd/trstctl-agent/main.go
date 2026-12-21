@@ -1223,7 +1223,12 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 			// family as renewal, keeping a saturated control plane from being hammered.
 			if resp, herr := a.Heartbeat(ctx, ch, nil); herr != nil {
 				fmt.Fprintln(os.Stderr, "trstctl-agent: heartbeat failed:", herr)
-				resetTimer(heartbeatTimer, rotateBackoff(heartbeatFailures, rng))
+				// A throttled beat waits at least as long as the control plane asked.
+				wait := rotateBackoff(heartbeatFailures, rng)
+				if asked := transport.RetryAfter(herr); asked > wait {
+					wait = asked
+				}
+				resetTimer(heartbeatTimer, wait)
 				heartbeatFailures++
 			} else {
 				reconnected := heartbeatFailures > 0

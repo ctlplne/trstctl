@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4012 annotated sites across 35 rules. Each row is
+4014 annotated sites across 35 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -193,8 +193,8 @@ not this file.
 | `internal/agent/relay/ticketnote_test.go:88` | a stand-in fixture value, not a credential (CWE-798) |
 | `internal/agent/relay/ticketsync_test.go:66` | TokenRef is a non-secret locator in a deterministic test fixture (CWE-798). |
 | `internal/agent/secretrender/secretrender_test.go:126` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `internal/agent/transport/agentservice.go:970` | an RPC method name, not a credential. The material this |
-| `internal/agent/transport/agentservice.go:977` | an RPC method name. This call carries a CSR up and returns |
+| `internal/agent/transport/agentservice.go:1020` | an RPC method name, not a credential. The material this |
+| `internal/agent/transport/agentservice.go:1027` | an RPC method name. This call carries a CSR up and returns |
 | `internal/agent/transport/receipt.go:235` | an operator-facing refusal phrase matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/agent/transport/receipt.go:283` | an operator-facing refusal phrase matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/agent/transport/receipt_custody_test.go:15` | the credential fingerprint is public fixture metadata, not a credential (CWE-798). |
@@ -2214,7 +2214,7 @@ not this file.
 | `internal/cli/cli_test.go:2675` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/connector/localops.go:615` | operator-configured local-ops action command; running it is the feature (CWE-78) |
 | `internal/connector/wasm/host/host_test.go:45` | fixed toolchain and package; output confined to the temp dir (CWE-78). |
-| `internal/crypto/kmswrap/external_kms.go:227` | operator-configured external KMS helper command (CWE-78) |
+| `internal/crypto/kmswrap/external_kms.go:230` | operator-configured external KMS helper command (CWE-78) |
 | `internal/crypto/pfx/alias_test.go:92` | runs the locally installed JDK tool with fixed arguments (CWE-78). |
 | `internal/crypto/pfx/alias_test.go:136` | stock JDK import uses disposable test paths and a password file, never a shell or secret argv (CWE-78). |
 | `internal/crypto/pfx/certonly_test.go:255` | the test runs the system openssl on its own files (CWE-78) |
@@ -2736,7 +2736,7 @@ not this file.
 | `tools/dodcensus/substrate_broker_test.go:166` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `tools/dodcensus/substrate_broker_test.go:293` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 
-### G304 — CWE-22 Path traversal (file inclusion via variable) (952 sites)
+### G304 — CWE-22 Path traversal (file inclusion via variable) (953 sites)
 
 | Location | Reason |
 |---|---|
@@ -2788,8 +2788,8 @@ not this file.
 | `cmd/trstctl-agent/found_inventory_posture_test.go:17` | a fixed test fixture, named by the test itself (CWE-22) |
 | `cmd/trstctl-agent/inventory_hostcrypto.go:89` | operator-configured keystore password file (CWE-22) |
 | `cmd/trstctl-agent/main.go:883` | configured public enrollment trust (CWE-22) |
-| `cmd/trstctl-agent/main.go:1484` | operator-supplied PIN file path, read at their instruction (CWE-22) |
-| `cmd/trstctl-agent/main.go:2210` | operator-named key file (CWE-22) |
+| `cmd/trstctl-agent/main.go:1489` | operator-supplied PIN file path, read at their instruction (CWE-22) |
+| `cmd/trstctl-agent/main.go:2215` | operator-named key file (CWE-22) |
 | `cmd/trstctl-agent/observe.go:105` | the operator names the capture file on the command line (CWE-22) |
 | `cmd/trstctl-agent/pluginruntime.go:217` | operator-supplied trust key path (CWE-22) |
 | `cmd/trstctl-agent/pluginruntime.go:487` | operator-supplied runtime configuration path (CWE-22) |
@@ -3168,6 +3168,7 @@ not this file.
 | `internal/cli/evaluate/cmd.go:156` | the operator names the public trust-bundle path (CWE-22) |
 | `internal/cli/evaluate/cmd.go:223` | operator-named local file (CWE-22) |
 | `internal/cli/evaluate/cmd.go:228` | operator-named local file (CWE-22) |
+| `internal/cli/evidence_pack_verify_test.go:64` | the test's own temporary file (CWE-22) |
 | `internal/cli/n0085_gitlab_token_test.go:15` | test reads the repo's own shipped template (CWE-22) |
 | `internal/cli/pcas_kem_envelope.go:91` | operator-named local file (CWE-22) |
 | `internal/cli/pcas_kem_envelope.go:154` | operator-named local file (CWE-22) |
@@ -3360,7 +3361,7 @@ not this file.
 | `internal/server/agent_roles_served_test.go:544` | path is a t.TempDir fixture (CWE-22). |
 | `internal/server/agent_roles_served_test.go:548` | path is a t.TempDir fixture (CWE-22). |
 | `internal/server/agent_workload_api_darwin_path_test.go:51` | test reads the binary it just built (CWE-22) |
-| `internal/server/agentchannel.go:176` | operator-configured agent CA certificate path from this server's own config (CWE-22) |
+| `internal/server/agentchannel.go:177` | operator-configured agent CA certificate path from this server's own config (CWE-22) |
 | `internal/server/agid_auto_trust_test.go:72` | test fixture path in a private temp directory (CWE-22) |
 | `internal/server/agid_auto_trust_test.go:170` | test fixture path in a private temp directory (CWE-22) |
 | `internal/server/audit_archive_download_served_test.go:204` | the test's own archive (CWE-22) |
@@ -3693,7 +3694,7 @@ not this file.
 | `tools/trstctllint/upsertarbiter/upsertarbiter.go:287` | migration files under the repository store package (CWE-22) |
 | `tools/trstctllint/upsertarbiter/upsertarbiter_test.go:66` | test-only baseline dump to a path the operator chose via UPSERTARBITER_BASELINE_OUT (CWE-22) |
 
-### G306 — CWE-276 Incorrect default permissions (file write) (164 sites)
+### G306 — CWE-276 Incorrect default permissions (file write) (165 sites)
 
 | Location | Reason |
 |---|---|
@@ -3767,6 +3768,7 @@ not this file.
 | `internal/crypto/kmswrap/external_kms_self_test.go:82` | the test's own helper script (CWE-732) |
 | `internal/crypto/kmswrap/external_kms_self_test.go:147` | the test's own helper script (CWE-732) |
 | `internal/crypto/kmswrap/external_kms_self_test.go:160` | the test's own helper script (CWE-732) |
+| `internal/crypto/kmswrap/external_kms_self_test.go:209` | the test's own executable fixture |
 | `internal/crypto/mtls/agent.go:210` | certificate chain PEM is public material; the key is written 0600 separately (CWE-276) |
 | `internal/crypto/mtls/c0539_identity_key_unix_test.go:25` | the test sets a loose mode to prove the refusal (CWE-276) |
 | `internal/crypto/mtls/c0539_identity_key_unix_test.go:37` | the test sets a loose mode to prove the refusal (CWE-276) |

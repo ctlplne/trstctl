@@ -27,8 +27,10 @@ package transport
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 	"trstctl.com/trstctl/internal/sshtrustrollout"
 
@@ -493,12 +495,60 @@ func (c *AgentClient) withProtocolCapabilities(ctx context.Context, capabilities
 }
 
 // Heartbeat sends one steady-state beat and returns the server's acknowledgment.
+// A throttled beat returns a *ThrottledError carrying the delay the control
+// plane asked for.
 func (c *AgentClient) Heartbeat(ctx context.Context, req *HeartbeatRequest) (*HeartbeatResponse, error) {
 	out := new(HeartbeatResponse)
-	if err := c.cc.Invoke(c.withProtocol(ctx), fullMethodHeartbeat, req, out, grpc.CallContentSubtype(AgentCodecName)); err != nil {
+	var header, trailer metadata.MD
+	if err := c.cc.Invoke(c.withProtocol(ctx), fullMethodHeartbeat, req, out, grpc.CallContentSubtype(AgentCodecName),
+		grpc.Header(&header), grpc.Trailer(&trailer)); err != nil {
+		if status.Code(err) == codes.ResourceExhausted {
+			if wait := retryAfterFrom(header, trailer); wait > 0 {
+				return nil, &ThrottledError{Err: err, Delay: wait}
+			}
+		}
 		return nil, err
 	}
 	return out, nil
+}
+
+// maxRetryAfter bounds how long a server's retry-after can hold an agent back.
+const maxRetryAfter = time.Hour
+
+// ThrottledError is a refusal that names how long the control plane asked the
+// agent to wait before its next call.
+type ThrottledError struct {
+	Err   error
+	Delay time.Duration
+}
+
+func (e *ThrottledError) Error() string { return e.Err.Error() }
+func (e *ThrottledError) Unwrap() error { return e.Err }
+
+// RetryAfter is the delay a throttled call asked for, or zero.
+func RetryAfter(err error) time.Duration {
+	var throttled *ThrottledError
+	if errors.As(err, &throttled) {
+		return throttled.Delay
+	}
+	return 0
+}
+
+func retryAfterFrom(sets ...metadata.MD) time.Duration {
+	for _, md := range sets {
+		for _, value := range md.Get("retry-after") {
+			seconds, err := strconv.Atoi(strings.TrimSpace(value))
+			if err != nil || seconds <= 0 {
+				continue
+			}
+			wait := time.Duration(seconds) * time.Second
+			if wait > maxRetryAfter {
+				wait = maxRetryAfter
+			}
+			return wait
+		}
+	}
+	return 0
 }
 
 // Renew submits the agent's rotation CSR and returns the freshly minted chain.

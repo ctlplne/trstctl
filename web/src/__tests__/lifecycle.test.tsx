@@ -1231,6 +1231,7 @@ describe("lifecycle actions from the UI", () => {
     expect(within(dialog).getAllByText(/to-revoke/).length).toBeGreaterThan(0);
     expect(within(dialog).getByRole("heading", { level: 2, name: /review revoke for to-revoke/i })).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: /yes, revoke/i })).toBeDisabled();
+    expect(within(dialog).getByText("Type to-revoke exactly to confirm.")).toBeInTheDocument();
     expect(within(dialog).getByLabelText(/type credential name/i)).toHaveFocus();
 
     await user.tab({ shift: true });
@@ -1244,6 +1245,7 @@ describe("lifecycle actions from the UI", () => {
     const reason = within(dialog).getByLabelText(/revocation reason/i);
     await user.selectOptions(reason, "cessationOfOperation");
     expect(within(dialog).getByRole("button", { name: /yes, revoke/i })).toBeDisabled();
+    expect(within(dialog).getByText(/You changed the reason or note after the review/)).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Review updated action" }));
     await waitFor(() => expect(apiMock.previewIdentityTransition).toHaveBeenLastCalledWith("dep-9", "revoked", "cessationOfOperation"));
     await user.click(within(dialog).getByRole("button", { name: /yes, revoke/i }));

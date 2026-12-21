@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+- A throttled agent heartbeat carries a `retry-after` the agent honors, rather
+  than the agent retrying on its own shorter backoff; the lifecycle dialogs say
+  why the confirm button is disabled (the reason or note changed after the
+  review, or the name is not typed yet).
 - `trstctl-cli compliance evidence-pack verify` checks a saved framework
   evidence pack offline against the pinned evidence signing key, and
   `trstctl-cli compliance report-schedules run` (`POST

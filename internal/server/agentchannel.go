@@ -42,6 +42,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"trstctl.com/trstctl/internal/accessrules"
@@ -691,7 +692,9 @@ func (a *agentService) beginPeerOperation(ctx context.Context, check func(contex
 	}
 	if !allowed {
 		release()
-		return ctx, mtls.PeerCertInfo{}, nil, status.Errorf(codes.ResourceExhausted, "agent channel rate limit reached; retry after %s", retry.Truncate(time.Second)+time.Second)
+		wait := retry.Truncate(time.Second) + time.Second
+		setAgentRetryAfter(ctx, wait)
+		return ctx, mtls.PeerCertInfo{}, nil, status.Errorf(codes.ResourceExhausted, "agent channel rate limit reached; retry after %s", wait)
 	}
 	return work, info, release, nil
 }
@@ -782,6 +785,7 @@ func (a *agentService) heartbeat(ctx context.Context, req *transport.HeartbeatRe
 		return nil, status.Error(codes.Unavailable, "agent heartbeat rate limit is unavailable; retry later")
 	}
 	if !allowed {
+		setAgentRetryAfter(ctx, retry)
 		return nil, status.Errorf(codes.ResourceExhausted, "agent heartbeat rate limit reached; retry after %s", retry.Round(time.Second))
 	}
 	agentID := agentRowID(info.TenantID, info.CommonName)
@@ -1786,4 +1790,16 @@ func (s *Server) AgentChannelAddr() string {
 // namespace (the same approach IssuingCAID uses for the CA id).
 func agentRowID(tenantID, name string) string {
 	return sshtrustrollout.EnrolledAgentID(tenantID, name)
+}
+
+// setAgentRetryAfter tells a throttled agent, in whole seconds rounded up, how
+// long to wait before its next call, in the same retry-after metadata the
+// overload refusal uses. The agent waits at least that long instead of its own
+// shorter backoff.
+func setAgentRetryAfter(ctx context.Context, wait time.Duration) {
+	seconds := int((wait + time.Second - 1) / time.Second)
+	if seconds < 1 {
+		seconds = 1
+	}
+	_ = grpc.SetHeader(ctx, metadata.Pairs("retry-after", strconv.Itoa(seconds)))
 }

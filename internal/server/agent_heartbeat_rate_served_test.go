@@ -54,6 +54,10 @@ func TestServedAgentHeartbeatRateLimitPreventsAppend(t *testing.T) {
 		if i == agentHeartbeatBurst && status.Code(err) != codes.ResourceExhausted {
 			t.Fatalf("heartbeat above burst status = %v", err)
 		}
+		// The refusal carries the wait the agent must honor, not only text.
+		if i == agentHeartbeatBurst && transport.RetryAfter(err) < time.Second {
+			t.Fatalf("throttled heartbeat carried retry-after %s, want at least 1s", transport.RetryAfter(err))
+		}
 		after, readErr := h.log.LastSequence(t.Context())
 		if readErr != nil {
 			t.Fatal(readErr)

@@ -516,8 +516,9 @@ four RPCs per second. Heartbeat events are limited to 128 KiB. Each agent certif
 eight-request burst that refills at the configured heartbeat interval (30 seconds
 by default); the stable
 agent identity also has a 128 MiB event-byte bucket that refills over 24 hours.
-The channel returns `ResourceExhausted` with a retry hint when either bucket
-is empty. It rejects an oversized or malformed heartbeat before appending an
+The channel returns `ResourceExhausted` with a `retry-after` (seconds) when
+either bucket is empty, and the agent waits at least that long before its next
+heartbeat instead of its own shorter backoff. It rejects an oversized or malformed heartbeat before appending an
 event. An agent that keeps asking for the same work outside its role (a relay
 offered host jobs on every poll, for example) produces one audit event per hour
 for each role set and refused set; repeated identical rejected job receipts

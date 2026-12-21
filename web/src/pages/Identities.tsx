@@ -1515,12 +1515,27 @@ export function Identities() {
                 {transitionReason}
               </p>
             )}
+            {!transitionReason &&
+              transitionPreview.plan &&
+              transitionPreview.key !== transitionPreviewKey(pending.id, pending.to, pendingReason, pendingCSR) && (
+                <p id="transition-blocked" role="status" className="mt-3 text-sm text-status-warning">
+                  {translateNow("identities.lifecycle.reviewStale")}
+                </p>
+              )}
+            {!transitionReason &&
+              transitionPreview.key === transitionPreviewKey(pending.id, pending.to, pendingReason, pendingCSR) &&
+              pending.destructive &&
+              pendingConfirmName.trim() !== pending.name && (
+                <p id="transition-blocked" role="status" className="mt-3 text-sm text-muted-foreground">
+                  {translateNow("identities.lifecycle.typeNameToConfirm", { name: pending.name })}
+                </p>
+              )}
             <div className="mt-3 flex gap-2">
               <Button
                 type="button"
                 size="sm"
                 variant={pending.destructive ? "destructive" : "default"}
-                aria-describedby={transitionReason ? "transition-access" : undefined}
+                aria-describedby={transitionReason ? "transition-access" : "transition-blocked"}
                 disabled={
                   Boolean(transitionReason) ||
                   busyId === pending.id ||

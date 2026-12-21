@@ -48243,6 +48243,14 @@ export const messages = {
   },
   "identities.lifecycle.reviewRun": { defaultMessage: "Run reviewed action", description: "Executes the exact reviewed lifecycle plan." },
   "identities.lifecycle.reviewUpdated": { defaultMessage: "Review updated action", description: "Requests a fresh lifecycle plan after input changes." },
+  "identities.lifecycle.reviewStale": {
+    defaultMessage: "You changed the reason or note after the review, so this reviewed action no longer matches. Select Review updated action, then run it.",
+    description: "Why the confirm button is disabled: the lifecycle inputs changed after the review.",
+  },
+  "identities.lifecycle.typeNameToConfirm": {
+    defaultMessage: "Type {name} exactly to confirm.",
+    description: "Why the destructive confirm button is disabled: the identity name has not been typed.",
+  },
   "identities.lifecycle.approvalPending": {
     defaultMessage: "This action is awaiting independent approval. After approval, retry this same reviewed action.",
     description: "Explains how to resume the unchanged command after an approval refusal.",
