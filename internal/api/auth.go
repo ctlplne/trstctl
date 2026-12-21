@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"math"
 	"mime"
 	"net/http"
 	"net/url"
@@ -17,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"trstctl.com/trstctl/internal/api/problem"
 	"trstctl.com/trstctl/internal/auth"
@@ -461,7 +464,8 @@ func (a *API) authCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	idToken, err := a.auth.Exchange(r.Context(), code, preLogin.PKCEVerifier)
 	if err != nil {
-		a.writeError(w, errStatus(http.StatusBadGateway, "token exchange failed"))
+		a.refuseBrowserSignIn(w, r, "oidc", http.StatusBadGateway, "token exchange failed", err, "sign_in_refused", preLogin.ReturnTo,
+			preLoginCookieName, stateCookieName, nonceCookieName, pkceCookieName)
 		return
 	}
 	// The nonce cookie is mandatory: without it, verification cannot bind the
@@ -474,7 +478,8 @@ func (a *API) authCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	claims, err := a.auth.VerifyIDToken(idToken, preLogin.Nonce)
 	if err != nil {
-		a.writeError(w, errStatus(http.StatusUnauthorized, "id_token verification failed"))
+		a.refuseBrowserSignIn(w, r, "oidc", http.StatusUnauthorized, "id_token verification failed", err, "sign_in_refused", preLogin.ReturnTo,
+			preLoginCookieName, stateCookieName, nonceCookieName, pkceCookieName)
 		return
 	}
 	// A277: a fresh sign-in must be one. A provider that reused its session
@@ -683,13 +688,13 @@ func (a *API) authSAMLACS(w http.ResponseWriter, r *http.Request) {
 	}
 	claims, err := a.auth.VerifySAMLResponse(r, possibleRequestIDs)
 	if err != nil {
-		a.writeError(w, errStatus(http.StatusUnauthorized, "SAML response verification failed"))
+		a.refuseBrowserSignIn(w, r, "saml", http.StatusUnauthorized, "SAML response verification failed", err, "sign_in_refused", returnTo, clearCookies...)
 		return
 	}
 	// C0292: a verified response is accepted once. The replay window is the
 	// verifier's freshness bound, so a second post of the same bytes is refused.
 	if !a.samlReplay.firstUse(r.Form.Get("SAMLResponse"), time.Now()) {
-		a.writeError(w, errStatus(http.StatusUnauthorized, "SAML response verification failed"))
+		a.refuseBrowserSignIn(w, r, "saml", http.StatusUnauthorized, "SAML response verification failed", errors.New("this SAML response was already used"), "sign_in_refused", returnTo, clearCookies...)
 		return
 	}
 	// A277-O1: a fresh sign-in must be one. An IdP that reused its session
@@ -721,7 +726,7 @@ func (a *API) authSAMLACS(w http.ResponseWriter, r *http.Request) {
 	}
 	tenantID, roles, err := a.resolveLoginTenantWith(claims, resolve)
 	if err != nil {
-		a.writeProblem(w, problem.New(http.StatusForbidden, "no tenant for this user"))
+		a.refuseBrowserSignIn(w, r, "saml", http.StatusForbidden, "no tenant for this user", err, "tenant_access_not_configured", returnTo, clearCookies...)
 		return
 	}
 	// C0292: the same response is also refused by every replica and after a
@@ -730,7 +735,7 @@ func (a *API) authSAMLACS(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	} else if !first {
-		a.writeError(w, errStatus(http.StatusUnauthorized, "SAML response verification failed"))
+		a.refuseBrowserSignIn(w, r, "saml", http.StatusUnauthorized, "SAML response verification failed", errors.New("this SAML response was already used"), "sign_in_refused", returnTo, clearCookies...)
 		return
 	}
 	// C0292: the assertion ID is single-use too, so a re-wrapped copy of a
@@ -740,7 +745,7 @@ func (a *API) authSAMLACS(w http.ResponseWriter, r *http.Request) {
 			a.writeError(w, err)
 			return
 		} else if !first {
-			a.writeError(w, errStatus(http.StatusUnauthorized, "SAML response verification failed"))
+			a.refuseBrowserSignIn(w, r, "saml", http.StatusUnauthorized, "SAML response verification failed", errors.New("this SAML assertion was already used"), "sign_in_refused", returnTo, clearCookies...)
 			return
 		}
 	}
@@ -834,6 +839,10 @@ func (a *API) authLDAPLogin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		a.ldapAccounts.fail(req.Username)
+		// The reason (unreachable directory, TLS trust, unknown user, the
+		// directory's bind answer) goes to the operator log only; the person
+		// signing in learns nothing that tells an attacker which part failed.
+		slog.Warn("ldap sign-in refused", slog.String("username", logSafeName(req.Username)), slog.String("reason", err.Error()))
 		a.writeError(w, errStatus(http.StatusUnauthorized, "LDAP bind failed"))
 		return
 	}
@@ -1587,7 +1596,61 @@ func (a *API) clearCookie(w http.ResponseWriter, name string) {
 func (a *API) allowLDAPAccount(w http.ResponseWriter, username string) bool {
 	ok, retryAfter := a.ldapAccounts.allow(username)
 	if !ok {
-		a.writeRateLimitExceeded(w, retryAfter)
+		// A per-account lock after repeated wrong passwords, not a tenant rate
+		// limit: it refuses the right password too until it expires.
+		minutes := int(math.Ceil(retryAfter.Minutes()))
+		if minutes < 1 {
+			minutes = 1
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(retryAfter.Seconds()))))
+		slog.Warn("ldap sign-in refused", slog.String("username", logSafeName(username)), slog.String("reason", "account locked after repeated failed sign-ins"))
+		a.writeProblem(w, problem.New(http.StatusTooManyRequests,
+			fmt.Sprintf("too many failed sign-ins for this account; it is locked for %d more minutes, even with the right password", minutes)))
 	}
 	return ok
+}
+
+// logSafeName bounds a caller-supplied account name for the operator log and
+// drops control characters so it cannot forge log lines.
+func logSafeName(name string) string {
+	name = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, name)
+	if len(name) > 256 {
+		name = name[:256]
+	}
+	return name
+}
+
+// refuseBrowserSignIn answers a refused single sign-on return. The reason goes
+// to the operator log. A browser lands on the console's sign-in page with an
+// explanation instead of a raw problem document; an API caller keeps the
+// problem response.
+func (a *API) refuseBrowserSignIn(w http.ResponseWriter, r *http.Request, method string, status int, detail string, cause error, code, returnTo string, clear ...string) {
+	attrs := []any{slog.String("method", method), slog.String("refusal", detail)}
+	if cause != nil {
+		attrs = append(attrs, slog.String("reason", cause.Error()))
+	}
+	slog.Warn("browser sign-in refused", attrs...)
+	if prefersLoginRecoveryPage(r) {
+		for _, name := range clear {
+			a.clearCookie(w, name)
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		recovery := "/login?error=" + url.QueryEscape(code)
+		if returnTo != "" {
+			recovery += "&return_to=" + url.QueryEscape(returnTo)
+		}
+		http.Redirect(w, r, recovery, http.StatusSeeOther)
+		return
+	}
+	if status == http.StatusForbidden {
+		a.writeProblem(w, problem.New(status, detail))
+		return
+	}
+	a.writeError(w, errStatus(status, detail))
 }

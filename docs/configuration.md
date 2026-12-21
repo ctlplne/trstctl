@@ -2767,7 +2767,9 @@ dropping a user into the wrong tenant.
 | `TRSTCTL_AUTH_SAML_DEFAULT_ROLES` | unset | Roles for a SAML session whose tenant mapping names none; member roles replace them as for OIDC. |
 | `TRSTCTL_AUTH_SAML_REQUIRE_REQUEST_CORRELATION` | `false` | Accept only responses to a sign-in this browser started; IdP-initiated (unsolicited) responses are refused. A response that names an AuthnRequest must match this browser's request whether or not this is set (C0292). |
 | `TRSTCTL_AUTH_LDAP_ENABLED` | `false` | Enables served LDAP / Active Directory login at `POST /auth/ldap/login`. |
-| `TRSTCTL_AUTH_LDAP_URL` | unset | Directory URL. Use `ldaps://` for production; login, password change and writeback verify the server name and check the runtime CA distrust list before any bind. `ldap://` is accepted only on loopback. |
+| `TRSTCTL_AUTH_LDAP_URL` | unset | Directory URL. Use `ldaps://` for production; login, password change and writeback verify the server name and check the runtime CA distrust list before any bind. `ldap://` is accepted only on loopback, or with `TRSTCTL_AUTH_LDAP_START_TLS`. |
+| `TRSTCTL_AUTH_LDAP_CA_FILE` | unset | `auth.ldap.ca_file`: PEM file with the CA certificates that issue the directory's TLS certificate, for a directory under a private CA (most Active Directory and internal LDAP deployments). Read and checked at startup; it replaces the system roots for directory connections, and the runtime distrust list still applies. |
+| `TRSTCTL_AUTH_LDAP_START_TLS` | `false` | `auth.ldap.start_tls`: upgrade an `ldap://` connection (port 389) to TLS before any bind. A failed upgrade closes the connection; nothing is sent in plaintext. Refused with an `ldaps://` URL. |
 | `TRSTCTL_AUTH_LDAP_USER_DN_TEMPLATE` | unset | Direct-bind DN template such as `uid={username},ou=people,dc=example,dc=org`. After binding, the server reads the directory entry at that DN and uses its returned DN as the subject. The entry must be readable by the bound user or the configured service account; login fails closed if it cannot be read. |
 | `TRSTCTL_AUTH_LDAP_BIND_DN` / `TRSTCTL_AUTH_LDAP_BIND_PASSWORD_FILE` | unset | Optional read-only service bind for user and group searches, including the post-bind identity lookup in direct-bind mode. |
 | `TRSTCTL_AUTH_LDAP_USER_SEARCH_BASE_DN` / `TRSTCTL_AUTH_LDAP_USER_FILTER` | unset | User lookup when no direct-bind template is used. |
@@ -2775,6 +2777,27 @@ dropping a user into the wrong tenant.
 | `TRSTCTL_AUTH_LDAP_GROUP_NAME_ATTRIBUTE` | unset | Group attribute mapped to `tenant_mappings[].group`, usually `cn`. |
 | `TRSTCTL_AUTH_LDAP_SESSION_SECRET_FILE` | unset | HMAC secret file used to sign browser sessions. |
 | `TRSTCTL_AUTH_LDAP_DEFAULT_ROLES` | unset | Roles for an LDAP session whose tenant mapping names none; member roles replace them as for OIDC. |
+
+A wrong password, an unknown or disabled user, an unreachable directory and a TLS
+trust failure all answer the person signing in with the same `LDAP bind failed`, so
+an attacker learns nothing about which part failed. The reason goes to the
+server log as `ldap sign-in refused` with the user name and the directory's own
+answer (for example an Active Directory `data 533` code for a disabled account).
+After ten wrong passwords for one account, that account is locked for 15 minutes,
+even with the right password; the answer is `429` with `Retry-After` and says the
+account is locked. The lock is per server process.
+
+Refused SAML and OIDC returns are logged the same way, as `browser sign-in refused`
+with the reason (for example an audience mismatch, an expired or replayed assertion,
+or a failed token exchange). A browser is sent to the console's sign-in page,
+which explains the refusal; an API caller gets the `401` problem. A SAML
+response is accepted only within 90 seconds of when the identity provider issued
+it, and its validity times allow up to three minutes of clock difference between
+the identity provider and this server; keep both clocks synchronized.
+
+Disabling or removing a user in the directory stops their next sign-in but does
+not end a session they already have; it ends when its TTL does. Offboard the
+member in trstctl (or deprovision them by SCIM) to end it at once.
 
 When upgrading from a build that used the typed DN as an LDAP session subject,
 replace the LDAP session signing secret on every node as part of the rollout.
@@ -3013,6 +3036,8 @@ as one method, the Windows directory):
 - A session from another method that already exists receives none of the
   record's access.
 - Offboarding clears the binding; after a rehire the next sign-in binds again.
+  A former local account comes back through a new invitation for its user name,
+  which binds the record to local sign-in with a new passphrase.
 - If the bound method is no longer enabled, the record moves to the method
   that signs in. To move people to a new identity provider, disable the old
   method rather than running both.
@@ -4419,8 +4444,8 @@ Startup rejects an unknown PostgreSQL provider or role in an operator target,
 an invalid SSH host/port/principal allowlist, and malformed lifetimes. The tenant
 registration endpoint applies the same checks before appending an event.
 The defaults are 15 minutes for session TTL and approval TTL, one hour for the
-session cap, and two distinct reviewers. `required_approvals` sets the quorum;
-zero uses two. An operator must separately configure the SSH server to trust the
+session cap, and one reviewer besides the requester (two under regulated
+governance). `required_approvals` sets the quorum; zero uses that default. An operator must separately configure the SSH server to trust the
 trstctl SSH CA. The request and activation commands are documented in
 [Incident response and JIT access](features/incident-and-jit.md#just-in-time-issuance-with-approval-f33).
 
@@ -6032,7 +6057,7 @@ single-node deployments are unaffected.
 | `TRSTCTL_CA_DEFAULT_PROFILE` | unset | `ca.default_profile` selects the named certificate profile for served issuance. Required by `regulated` mode. For ACME, EST, CMP and SCEP, [check the tenant's active profiles](features/enrollment-protocols.md#which-profile-signs-a-new-certificate) before leaving this unset. Multiple active profiles require an explicit choice. |
 | `TRSTCTL_CA_REQUIRE_FIPS` | `false` | In `regulated` mode, additionally require the FIPS 140-3 module to be active (build with `GOFIPS140=v1.0.0` or run with `GODEBUG=fips140=on`); otherwise startup fails closed. Ignored outside regulated mode. |
 | `TRSTCTL_CA_CEREMONY_MIN_APPROVALS` | `0` (floor of 1) | Fewest custodian approvals, besides the opener, that a CA key ceremony (root, intermediate, rekey, cross-sign, import) may require. A ceremony request may ask for more but never fewer; preview and start both refuse a lower `threshold` with 422. `regulated` mode raises the floor to at least 2. A re-key ceremony drafted by the CA calendar (`ca.rollover_draft_band_months`) always needs at least 2 approvals, because the calendar is the opener and is not a person. A request that sends `0`, as the console does, takes this floor: one approver besides the opener (two people) unless raised. |
-| `TRSTCTL_CA_ROLLOVER_DRAFT_BAND_MONTHS` | `0` (off) | `ca.rollover_draft_band_months`: when an active signer-backed authority's remaining life enters this CA calendar band (`36`, `24`, `12`, `6` or `3`), the lifecycle sweep opens a `rekey_ca` ceremony for it with the reviewed plan (the authority's profile and lifetime, a scheduled-rollover reason) at the approval floor, opened by `trstctl:ca-calendar` so every custodian may approve it. Nothing changes until custodians approve and a person executes the re-key; an authority that cannot be re-keyed online records why. Any other value is refused at startup. |
+| `TRSTCTL_CA_ROLLOVER_DRAFT_BAND_MONTHS` | `0` (off) | `ca.rollover_draft_band_months`: when an active signer-backed authority's remaining life enters this CA calendar band (`36`, `24`, `12`, `6` or `3`), the lifecycle sweep opens a `rekey_ca` ceremony for it with the reviewed plan (the authority's profile and lifetime, a scheduled-rollover reason) at the approval floor, opened by `trstctl:ca-calendar` so every custodian may approve it. The calendar is not a person, so it needs at least two human approvals; in single-operator mode the tenant's only operator approves it alone with the `single_operator` mark. Nothing changes until custodians approve and a person executes the re-key; an authority that cannot be re-keyed online records why. Any other value is refused at startup. |
 | `TRSTCTL_CA_HIERARCHY_REVOCATION_BASE_URL` | unset | HTTP(S) origin for the exact issuer's CRL and OCSP URLs in new managed leaves and new or re-keyed online intermediates. Use a relying-party-reachable control-plane address. Required before managed CA leaf issuance in `regulated` mode; without it, `standard` mode issues leaves with no managed CA status pointer. |
 
 ## Publishing issuer and revocation links for the built-in CA

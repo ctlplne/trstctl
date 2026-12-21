@@ -885,9 +885,17 @@ func (n NTLM) validate() []error {
 // incomplete.
 type LDAP struct {
 	Enabled bool `json:"enabled,omitempty"`
-	// URL is the LDAP endpoint. Use ldaps:// for production directories; ldap:// is
-	// accepted only on loopback so local OpenLDAP fixtures do not need TLS.
+	// URL is the LDAP endpoint. Use ldaps:// for production directories, or
+	// ldap:// with StartTLS; plain ldap:// is accepted only on loopback so local
+	// OpenLDAP fixtures do not need TLS.
 	URL string `json:"url,omitempty"`
+	// CAFile is a PEM bundle of the CA certificates that issue the directory's
+	// TLS certificate, for a directory under a private CA. Empty trusts the
+	// operating system's roots.
+	CAFile string `json:"ca_file,omitempty"`
+	// StartTLS upgrades an ldap:// connection to TLS before any bind, for a
+	// directory that serves TLS on the plain LDAP port (389).
+	StartTLS bool `json:"start_tls,omitempty"`
 	// UserDNTemplate enables direct bind without a service-account search, e.g.
 	// "uid={username},ou=people,dc=example,dc=org". The username is DN-escaped.
 	UserDNTemplate string `json:"user_dn_template,omitempty"`
@@ -4819,6 +4827,8 @@ func applyAuthEnv(getenv func(string) string, a *Auth) {
 
 	setBool(getenv, "TRSTCTL_AUTH_LDAP_ENABLED", &a.LDAP.Enabled)
 	setString(getenv, "TRSTCTL_AUTH_LDAP_URL", &a.LDAP.URL)
+	setString(getenv, "TRSTCTL_AUTH_LDAP_CA_FILE", &a.LDAP.CAFile)
+	setBool(getenv, "TRSTCTL_AUTH_LDAP_START_TLS", &a.LDAP.StartTLS)
 	setString(getenv, "TRSTCTL_AUTH_LDAP_USER_DN_TEMPLATE", &a.LDAP.UserDNTemplate)
 	setString(getenv, "TRSTCTL_AUTH_LDAP_BIND_DN", &a.LDAP.BindDN)
 	setString(getenv, "TRSTCTL_AUTH_LDAP_BIND_PASSWORD_FILE", &a.LDAP.BindPasswordFile)
@@ -7372,6 +7382,9 @@ func (l LDAP) validate() []error {
 	}
 	req(l.URL, "url")
 	req(l.SessionSecretFile, "session_secret_file")
+	if l.StartTLS && !strings.HasPrefix(strings.ToLower(strings.TrimSpace(l.URL)), "ldap://") {
+		errs = append(errs, errors.New("auth.ldap.start_tls needs an ldap:// url; an ldaps:// directory is TLS from the first byte"))
+	}
 	if l.Writeback.Enabled {
 		// One role-group map is shared by every mapped tenant. A write from one
 		// tenant would change a directory group that can authorize another.
@@ -7449,8 +7462,8 @@ func (l LDAP) validate() []error {
 			switch u.Scheme {
 			case "ldaps":
 			case "ldap":
-				if !netsec.IsLoopbackHost(u.Hostname()) {
-					errs = append(errs, fmt.Errorf("auth.ldap.url %q uses plaintext ldap://; use ldaps:// for non-loopback directories", l.URL))
+				if !l.StartTLS && !netsec.IsLoopbackHost(u.Hostname()) {
+					errs = append(errs, fmt.Errorf("auth.ldap.url %q uses plaintext ldap://; use ldaps:// or auth.ldap.start_tls for non-loopback directories", l.URL))
 				}
 			default:
 				errs = append(errs, fmt.Errorf("auth.ldap.url %q must use ldap:// or ldaps://", l.URL))

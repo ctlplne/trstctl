@@ -1,5 +1,14 @@
 ## [Unreleased]
 
+- LDAP and Active Directory sign-in can trust a directory under a private CA
+  (`auth.ldap.ca_file`) and can use StartTLS on `ldap://`
+  (`auth.ldap.start_tls`). Before, an internal-CA directory could not be
+  reached over TLS at all.
+- A refused LDAP, SAML or OIDC sign-in logs its reason for the operator; the
+  person still sees a generic refusal. A browser refused at the SAML or OIDC
+  return lands on the console's sign-in page with an explanation instead of a
+  raw problem document, and the LDAP account lock answers that the account is
+  locked rather than reporting a tenant rate limit.
 - In single-operator mode the tenant's only operator can approve and run a CA
   re-key ceremony that the CA calendar drafted. The calendar opened it, so the
   single-operator mark, which needed the approver to be the opener, refused it

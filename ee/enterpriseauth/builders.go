@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"trstctl.com/trstctl/internal/auth"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/mtls"
 	cryptosamlsp "trstctl.com/trstctl/internal/crypto/samlsp"
 	"trstctl.com/trstctl/internal/crypto/secretfile"
 	"trstctl.com/trstctl/internal/editionseam"
@@ -153,6 +155,10 @@ func buildLDAPAuthConfig(l config.LDAP, secure bool, newSessionIssuer func([]byt
 			return nil, fmt.Errorf("server: read auth.ldap.bind_password_file %q: %w", l.BindPasswordFile, err)
 		}
 	}
+	caPEM, err := readLDAPCAFile(l.CAFile, l.URL)
+	if err != nil {
+		return nil, err
+	}
 	secret, err := loadOrCreateNamedSessionSecret("auth.ldap.session_secret_file", l.SessionSecretFile)
 	if err != nil {
 		return nil, err
@@ -169,6 +175,8 @@ func buildLDAPAuthConfig(l config.LDAP, secure bool, newSessionIssuer func([]byt
 	mapper := tenantMapperFromLDAPConfig(l)
 	verifier := LDAPVerifier{
 		URL:                l.URL,
+		CAPEM:              caPEM,
+		StartTLS:           l.StartTLS,
 		UserDNTemplate:     l.UserDNTemplate,
 		BindDN:             l.BindDN,
 		BindPassword:       bindPassword,
@@ -339,7 +347,11 @@ func buildLDAPWritebackConfig(l config.LDAP) (*api.LDAPWritebackConfig, error) {
 	for role, dn := range l.Writeback.RoleGroups {
 		roleGroups[strings.TrimSpace(role)] = strings.TrimSpace(dn)
 	}
-	target := ldapWritebackTarget{URL: l.URL, BindDN: l.BindDN, BindPassword: bindPassword, Timeout: timeout, RoleGroups: roleGroups}
+	caPEM, err := readLDAPCAFile(l.CAFile, l.URL)
+	if err != nil {
+		return nil, err
+	}
+	target := ldapWritebackTarget{URL: l.URL, Trust: ldapTrust{CAPEM: caPEM, StartTLS: l.StartTLS}, BindDN: l.BindDN, BindPassword: bindPassword, Timeout: timeout, RoleGroups: roleGroups}
 	targets := map[string]ldapWritebackTarget{}
 	for tenant := range tenants {
 		targets[tenant] = target
@@ -350,4 +362,25 @@ func buildLDAPWritebackConfig(l config.LDAP) (*api.LDAPWritebackConfig, error) {
 			return newLDAPWriteback(deps, targets)
 		},
 	}, nil
+}
+
+// readLDAPCAFile loads auth.ldap.ca_file, when set, and checks at startup that
+// it holds a CA certificate, before the first sign-in needs it.
+func readLDAPCAFile(path, endpoint string) ([]byte, error) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return nil, nil
+	}
+	raw, err := os.ReadFile(path) // #nosec G304 -- the operator-configured CA bundle path (CWE-22)
+	if err != nil {
+		return nil, fmt.Errorf("server: read auth.ldap.ca_file %q: %w", path, err)
+	}
+	host := "directory"
+	if u, err := url.Parse(strings.TrimSpace(endpoint)); err == nil && u.Hostname() != "" {
+		host = u.Hostname()
+	}
+	if _, err := mtls.DirectoryClientTLSConfigPinned(raw, host); err != nil {
+		return nil, fmt.Errorf("server: auth.ldap.ca_file %q: %w", path, err)
+	}
+	return raw, nil
 }

@@ -21,6 +21,9 @@ import (
 // directory groups to trstctl tenants and roles.
 type LDAPVerifier struct {
 	URL string
+	// CAPEM and StartTLS protect the directory connection (ldapTrust).
+	CAPEM    []byte
+	StartTLS bool
 
 	UserDNTemplate   string
 	BindDN           string
@@ -80,7 +83,7 @@ func (v LDAPVerifier) Verify(ctx context.Context, username string, password []by
 	if timeout <= 0 {
 		timeout = 5 * time.Second
 	}
-	conn, err := dialLDAPWithTrust(v.URL, timeout)
+	conn, err := dialLDAPWithTrust(v.URL, timeout, ldapTrust{CAPEM: v.CAPEM, StartTLS: v.StartTLS})
 	if err != nil {
 		return auth.Claims{}, fmt.Errorf("auth: LDAP dial: %w", err)
 	}
@@ -100,7 +103,10 @@ func (v LDAPVerifier) Verify(ctx context.Context, username string, password []by
 		if errors.Is(err, auth.ErrPasswordChangeRequired) {
 			return auth.Claims{}, err
 		}
-		return auth.Claims{}, fmt.Errorf("auth: LDAP bind failed")
+		// The directory's answer (for example result 49 with an Active
+		// Directory data code) stays in the operator log, never in the
+		// response to the person signing in.
+		return auth.Claims{}, fmt.Errorf("auth: LDAP bind failed: %w", err)
 	}
 	if v.BindDN != "" {
 		if err := bind(conn, v.BindDN, v.BindPassword); err != nil {
@@ -376,7 +382,7 @@ func (v LDAPVerifier) ChangePassword(ctx context.Context, username string, curre
 	if timeout <= 0 {
 		timeout = 5 * time.Second
 	}
-	conn, err := dialLDAPWithTrust(v.URL, timeout)
+	conn, err := dialLDAPWithTrust(v.URL, timeout, ldapTrust{CAPEM: v.CAPEM, StartTLS: v.StartTLS})
 	if err != nil {
 		return fmt.Errorf("auth: LDAP dial: %w", err)
 	}

@@ -39,8 +39,9 @@ func TestC0313LDAPLoginThrottlesFailedBindsPerAccount(t *testing.T) {
 			t.Fatalf("failed bind %d = %d, want 401", i, rec.Code)
 		}
 	}
-	if rec := post(11, " alice "); rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
-		t.Fatalf("attempt past the account budget = %d, want 429 with Retry-After", rec.Code)
+	if rec := post(11, " alice "); rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" ||
+		!bytes.Contains(rec.Body.Bytes(), []byte("too many failed sign-ins for this account")) {
+		t.Fatalf("attempt past the account budget = %d %s, want 429 naming the account lock with Retry-After", rec.Code, rec.Body.String())
 	}
 	if binds != 10 {
 		t.Fatalf("directory binds = %d, want 10 (the throttled attempt must not bind)", binds)
