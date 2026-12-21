@@ -1005,7 +1005,10 @@ the target to this agent. Check **Jobs and queues → Worker pools and queue
 limits → Agent job ledger** for the allowed jobs. In the
 control plane's `agent_channel.claimable_job_kinds`, include `connector.test`
 for tests, `endpoint.renew` for keys created on the host, `connector.deploy`
-for centrally prepared certificates and `connector.rollback` for restores.
+for centrally prepared certificates, `connector.rollback` for restores and
+`endpoint.contain` for a key-compromise response, which stops a host serving a
+compromised certificate while its issuer revokes it. Decide on containment
+before an incident: changing this list needs a control-plane restart.
 Enable only the jobs authorized for your installation. A heartbeat proves the
 agent connected. Verify deployment by reading the certificate on the live
 listener and comparing its fingerprint with the expected certificate.
