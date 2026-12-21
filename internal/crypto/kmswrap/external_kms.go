@@ -134,14 +134,17 @@ func resolveCommand(cfg ExternalKMSConfig) ([]string, os.FileInfo, error) {
 	}
 	command := strings.Fields(cfg.WrapCommand)
 	if len(command) >= 2 && command[1] == AdapterSubcommand && isSignerExecutableName(filepath.Base(command[0])) {
-		// The signer's own adapter, named by either signer binary (the HSM
-		// image ships trstctl-signer-hsm, not trstctl-signer): run this
-		// executable, whatever its file name.
-		exe, fi, err := selfExecutable()
-		if err != nil {
-			return nil, nil, err
+		// The signer's own adapter named by a signer binary that is not there
+		// (the chart's default names trstctl-signer, which the HSM image does not
+		// ship) means this executable's own adapter. A named signer binary that
+		// exists runs as named: it may be the cgo build that loads PKCS#11.
+		if fi, err := os.Stat(command[0]); err != nil || !fi.Mode().IsRegular() {
+			exe, self, err := selfExecutable()
+			if err != nil {
+				return nil, nil, err
+			}
+			return append([]string{exe, AdapterSubcommand}, command[2:]...), self, nil
 		}
-		return append([]string{exe, AdapterSubcommand}, command[2:]...), fi, nil
 	}
 	if len(command) > 0 {
 		if filepath.Base(command[0]) != legacyAdapterName {

@@ -177,11 +177,12 @@ func TestSelfExecutableIsCheckedNotLookedUp(t *testing.T) {
 
 // The chart's default --kms-wrap-command names the signer's own adapter as
 // "/usr/local/bin/trstctl-signer kms-wrap", but the HSM image ships only
-// trstctl-signer-hsm. Either signer name with the kms-wrap subcommand runs this
-// very executable, even where that path does not exist.
+// trstctl-signer-hsm. Either signer name with the kms-wrap subcommand, at a
+// path that does not exist, runs this very executable.
 func TestSignerAdapterCommandRunsThisExecutableUnderEitherName(t *testing.T) {
 	t.Setenv(childEnv, "1")
-	for _, command := range []string{"/usr/local/bin/trstctl-signer kms-wrap", "/usr/local/bin/trstctl-signer-hsm kms-wrap"} {
+	missing := t.TempDir()
+	for _, command := range []string{missing + "/trstctl-signer kms-wrap", missing + "/trstctl-signer-hsm kms-wrap"} {
 		warn, _ := collect()
 		w, err := NewExternalKMSWrapper(ExternalKMSConfig{Provider: "pkcs11", KeyRef: "pkcs11:token=hsm", WrapCommand: command, SelfAdapter: true, Warn: warn})
 		if err != nil {
@@ -194,5 +195,30 @@ func TestSignerAdapterCommandRunsThisExecutableUnderEitherName(t *testing.T) {
 		if !strings.Contains(string(out), "args=wrap,pkcs11,pkcs11:token=hsm stdin=dek") {
 			t.Fatalf("%s: adapter saw %q", command, out)
 		}
+	}
+}
+
+// A signer-named adapter that exists runs as named, not as this executable: the
+// HSM image's cgo build may be the only one that loads a PKCS#11 module.
+func TestExistingSignerNamedAdapterRunsAsNamed(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell adapter fixture")
+	}
+	dir := t.TempDir()
+	adapter := filepath.Join(dir, "trstctl-signer-hsm")
+	if err := os.WriteFile(adapter, []byte("#!/bin/sh\nprintf 'named:%s' \"$*\"\n"), 0o700); err != nil { // #nosec G306 -- the test's own executable fixture
+		t.Fatal(err)
+	}
+	warn, _ := collect()
+	w, err := NewExternalKMSWrapper(ExternalKMSConfig{Provider: "pkcs11", KeyRef: "k", WrapCommand: adapter + " kms-wrap", SelfAdapter: true, Warn: warn})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := w.WrapDEK([]byte("dek"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(out), "named:kms-wrap wrap pkcs11 k") {
+		t.Fatalf("adapter output %q; want the named binary, not this executable", out)
 	}
 }

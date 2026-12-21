@@ -1387,7 +1387,15 @@ class Handler(BaseHTTPRequestHandler):
                 parsed, body, "AKIADODSYNC", "dod-aws-sync-secret", "us-east-1", "secretsmanager",
                 ("content-type", "x-amz-target")) or self.headers.get("Content-Type") != "application/x-amz-json-1.1":
             self.send_body(401); return
-        target = self.headers.get("X-Amz-Target", ""); payload = json.loads(body); key = payload.get("Name", "")
+        target = self.headers.get("X-Amz-Target", ""); payload = json.loads(body)
+        # As AWS does: PutSecretValue names the secret with SecretId (and has no
+        # Name); CreateSecret names it with Name.
+        if target.endswith("PutSecretValue"):
+            key = payload.get("SecretId", "")
+            if not key or "Name" in payload:
+                self.send_body(400, b'{"__type":"ValidationException","message":"Value null at \'secretId\' failed to satisfy constraint"}'); return
+        else:
+            key = payload.get("Name", "")
         operation = payload.get("ClientRequestToken", "")
         value = base64.b64decode(payload.get("SecretBinary", ""))
         if not operation or self.headers.get("Idempotency-Key") != operation:
