@@ -529,7 +529,7 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, st
 
 	fs := flag.NewFlagSet("trstctl token create", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	claimed := fs.Bool("claimed", false, "use the workspace claimed by the first local administrator on this running embedded server")
+	claimed := fs.Bool("claimed", false, "use the workspace claimed by the first local administrator: through the running embedded server, or from the deployment's external PostgreSQL (Compose)")
 	tenant := fs.String("tenant", "", "explicit workspace UUID instead of --claimed. An unknown UUID creates a new workspace")
 	tenantName := fs.String("tenant-name", "default", "human label recorded for a freshly registered tenant")
 	subject := fs.String("subject", "bootstrap-admin", "the token's principal subject (who it acts as)")
@@ -616,7 +616,18 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, st
 		return err
 	}
 	if *claimed {
-		return errors.New("token create: --claimed requires the running embedded service. Use its working directory, configuration and operating-system account")
+		if !server.TokenCreateUsesExternalStore(cfg) {
+			return errors.New("token create: --claimed requires the running embedded service. Use its working directory, configuration and operating-system account")
+		}
+		// External PostgreSQL, as in Compose: read the claimed workspace from
+		// the deployment's own store. Nothing new is registered.
+		options.TenantID, options.TenantName = "", ""
+		tenantID, raw, err := server.RunClaimedTokenCreate(ctx, cfg, options)
+		if err != nil {
+			return fmt.Errorf("token create: %w", err)
+		}
+		defer secret.Wipe(raw)
+		return writeToken(hostadmin.Metadata{TenantID: tenantID}, raw)
 	}
 	raw, err := server.RunTokenCreate(ctx, cfg, options)
 	if err != nil {

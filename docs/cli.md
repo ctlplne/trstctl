@@ -925,12 +925,17 @@ trstctl token create --tenant <uuid> [--subject <name>] [--scopes a,b,c] [--tena
 ```
 
 For the shipped evaluation Compose stack, run that server binary inside the
-control-plane container so it reaches the Compose-only PostgreSQL service:
+control-plane container so it reaches the Compose-only PostgreSQL service.
+`--claimed` names the workspace your first administrator claimed in the
+browser; with external PostgreSQL it reads it from the deployment's own
+database and never registers a new workspace:
 
 ```bash
 docker compose -f deploy/docker/docker-compose.yml exec -T trstctl \
-  /usr/local/bin/trstctl token create --tenant <uuid> --subject <name>
+  /usr/local/bin/trstctl token create --claimed --subject <name>
 ```
+
+Use `--tenant <uuid>` only for a workspace you know by its UUID.
 
 Running an unconfigured host binary can bootstrap a different local datastore;
 it does not recover the Compose deployment.

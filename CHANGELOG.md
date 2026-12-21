@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+- `trstctl token create --claimed` works on Compose and other deployments with
+  external PostgreSQL: it reads the workspace the first administrator claimed
+  from the deployment's database and never registers a new one. The guide no
+  longer suggests copying an example workspace UUID, which created a second,
+  empty workspace.
 - A certificate trstctl renews by itself whose whole lifetime fits inside
   `alert_before`, such as a seven-day or an evaluation certificate, no longer
   sends an expiry warning as soon as it is issued. It warns only when its renewal

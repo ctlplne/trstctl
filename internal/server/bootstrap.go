@@ -50,6 +50,37 @@ type TokenCreateOptions struct {
 	// longer one is refused. Where the operator set that limit to 0 (unlimited)
 	// and names no lifetime, the token does not expire (C0193).
 	ExpiresIn time.Duration
+	// Claimed selects the workspace claimed by the installation's first local
+	// administrator instead of TenantID. It never registers a workspace.
+	Claimed bool
+}
+
+// claimedPlaceholderTenant stands in for a claimed workspace while the other
+// options are validated, before the store that names it is open.
+const claimedPlaceholderTenant = "00000000-0000-4000-8000-000000000000"
+
+// resolveClaimedWorkspace names the unique workspace the first local
+// administrator claimed and proves its retained registration. A missing,
+// ambiguous or vanished claim is an error, never a new registration.
+func resolveClaimedWorkspace(ctx context.Context, log *events.Log, st *store.Store) (string, error) {
+	tenantID, found, err := st.LocalSignInTenant(ctx)
+	if err != nil {
+		return "", err
+	}
+	if !found {
+		return "", errors.New("no unique claimed workspace. Finish first administrator setup on this installation")
+	}
+	if _, err := orchestrator.ResolveLiveTenantRegistrationAuthority(ctx, log, st, tenantID); err != nil {
+		return "", err
+	}
+	return tenantID, nil
+}
+
+// TokenCreateUsesExternalStore reports whether a direct token command reaches
+// the deployment's own PostgreSQL rather than starting a bundled database in
+// its working directory.
+func TokenCreateUsesExternalStore(cfg *config.Config) bool {
+	return cfg != nil && cfg.Postgres.Mode == config.PostgresExternal
 }
 
 // bootstrapTokenExpiry resolves the expiry of a locally minted token against
@@ -121,9 +152,32 @@ func BootstrapAdminScopes() []string {
 // credential and nothing else, so bootstrapping a first token cannot open
 // self-issue (RED-004).
 func RunTokenCreate(ctx context.Context, cfg *config.Config, opts TokenCreateOptions) (rawToken []byte, err error) {
-	command, err := prepareBootstrapToken(cfg, opts)
+	_, raw, err := runTokenCreate(ctx, cfg, opts)
+	return raw, err
+}
+
+// RunClaimedTokenCreate mints a token for the claimed workspace of a
+// deployment on external PostgreSQL, such as Compose, and names that
+// workspace. A bundled database is refused: the command would start a new one.
+func RunClaimedTokenCreate(ctx context.Context, cfg *config.Config, opts TokenCreateOptions) (tenantID string, rawToken []byte, err error) {
+	if !TokenCreateUsesExternalStore(cfg) {
+		return "", nil, errors.New("bootstrap: --claimed without the running embedded service needs postgres.mode external")
+	}
+	if opts.TenantID != "" || opts.TenantName != "" {
+		return "", nil, errors.New("bootstrap: a claimed workspace command cannot specify a tenant")
+	}
+	opts.Claimed = true
+	return runTokenCreate(ctx, cfg, opts)
+}
+
+func runTokenCreate(ctx context.Context, cfg *config.Config, opts TokenCreateOptions) (tenantID string, rawToken []byte, err error) {
+	probe := opts
+	if opts.Claimed {
+		probe.TenantID = claimedPlaceholderTenant
+	}
+	command, err := prepareBootstrapToken(cfg, probe)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 
 	// A quiet logger: the bundled-datastore startup logs through it, but the token
@@ -133,7 +187,7 @@ func RunTokenCreate(ctx context.Context, cfg *config.Config, opts TokenCreateOpt
 
 	dsn, stopPG, err := openDatastore(cfg.Postgres, logger)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	defer func() {
 		if stopPG != nil {
@@ -143,7 +197,7 @@ func RunTokenCreate(ctx context.Context, cfg *config.Config, opts TokenCreateOpt
 
 	st, err := store.Open(ctx, dsn)
 	if err != nil {
-		return nil, fmt.Errorf("bootstrap: open store: %w", err)
+		return "", nil, fmt.Errorf("bootstrap: open store: %w", err)
 	}
 	defer st.Close()
 
@@ -151,7 +205,7 @@ func RunTokenCreate(ctx context.Context, cfg *config.Config, opts TokenCreateOpt
 	// migration runner serializes on a PostgreSQL advisory lock, so this is safe to
 	// run alongside a starting control plane.
 	if err := st.Migrate(ctx); err != nil {
-		return nil, fmt.Errorf("bootstrap: migrate: %w", err)
+		return "", nil, fmt.Errorf("bootstrap: migrate: %w", err)
 	}
 
 	// Register the tenant through the event-sourced spine so the tenants read model
@@ -160,33 +214,37 @@ func RunTokenCreate(ctx context.Context, cfg *config.Config, opts TokenCreateOpt
 	// rather than a second registration (AN-5).
 	signerRuntime, auditKey, err := openAdminAuditSigningRuntime(ctx, cfg)
 	if err != nil {
-		return nil, fmt.Errorf("bootstrap: audit signing key: %w", err)
+		return "", nil, fmt.Errorf("bootstrap: audit signing key: %w", err)
 	}
 	defer signerRuntime.Close()
 	kek, err := secrets.LoadOrCreateKEK(cfg.Secrets.KEKFile)
 	if err != nil {
-		return nil, fmt.Errorf("bootstrap: provision credential KEK: %w", err)
+		return "", nil, fmt.Errorf("bootstrap: provision credential KEK: %w", err)
 	}
 	defer kek.Destroy()
 	core, err := newRunTenantCustodyCore(cfg, st, kek, signerRuntime.signer)
 	if err != nil {
-		return nil, fmt.Errorf("bootstrap: tenant result protection: %w", err)
+		return "", nil, fmt.Errorf("bootstrap: tenant result protection: %w", err)
 	}
 	log, protection, err := openConfiguredEventSourceWithCustody(ctx, cfg, st, auditKey, true, nil, core)
 	if err != nil {
-		return nil, fmt.Errorf("bootstrap: open event log: %w", err)
+		return "", nil, fmt.Errorf("bootstrap: open event log: %w", err)
 	}
 	defer func() { _ = protection.Close() }()
 	defer func() { _ = log.Close() }()
 	if _, err := core.migrator.MigrateAll(ctx); err != nil {
-		return nil, fmt.Errorf("bootstrap: migrate historical idempotency results before mutation: %w", err)
+		return "", nil, fmt.Errorf("bootstrap: migrate historical idempotency results before mutation: %w", err)
 	}
 
 	svc := app.New(log, st, core.protector)
 	defer svc.Close()
-	newTenant, err := registerOrVerifyBootstrapTenant(ctx, log, st, svc.RegisterTenant, command.TenantID, command.TenantName)
-	if err != nil {
-		return nil, err
+	newTenant := false
+	if opts.Claimed {
+		if command.TenantID, err = resolveClaimedWorkspace(ctx, log, st); err != nil {
+			return "", nil, fmt.Errorf("bootstrap: %w", err)
+		}
+	} else if newTenant, err = registerOrVerifyBootstrapTenant(ctx, log, st, svc.RegisterTenant, command.TenantID, command.TenantName); err != nil {
+		return "", nil, err
 	}
 	// The local command has no served startup worker. Catch the read model up
 	// before attaching the same projection admission used by served mutations.
@@ -196,10 +254,11 @@ func RunTokenCreate(ctx context.Context, cfg *config.Config, opts TokenCreateOpt
 		AuditSigningKey: auditKey, eventProtection: protection,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("bootstrap: catch up read model: %w", err)
+		return "", nil, fmt.Errorf("bootstrap: catch up read model: %w", err)
 	}
 	protection.attachAdmissionProjector(projector)
-	return mintBootstrapToken(ctx, st, orchestrator.NewOrchestrator(log, st, nil), command, newTenant)
+	raw, err := mintBootstrapToken(ctx, st, orchestrator.NewOrchestrator(log, st, nil), command, newTenant)
+	return command.TenantID, raw, err
 }
 
 type bootstrapTokenCommand struct {

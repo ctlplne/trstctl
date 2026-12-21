@@ -1068,7 +1068,20 @@ For automation or recovery, the network-independent first credential is the
 host-local bootstrap command. It prints a tenant-scoped token once without
 requiring an existing HTTP token. If you claimed the standalone server in
 the browser, follow the [bare binary instructions](#optional-cli-token-for-the-bare-binary).
-The following example uses the Compose evaluation workspace.
+For a Compose stack you claimed in the browser, such as one the one-line
+installer started with `--compose`, name no workspace: `--claimed` reads the
+one your first administrator claimed from the stack's own database. Run it
+from the folder the installer printed, beside `compose.yaml`:
+
+```bash
+umask 077
+docker compose exec -T trstctl /usr/local/bin/trstctl token create \
+  --claimed --subject ci-bot > ./trstctl-api-token
+```
+
+Do not copy a workspace UUID from an example: an unknown UUID creates a new,
+empty workspace. The source-built evaluation stack below preselects its
+workspace instead.
 
 ```bash
 # Use the tenant selected by the blank evaluation profile. If you set
