@@ -41,12 +41,17 @@ type Config struct {
 // StartTimeout: 15 Seconds
 func DefaultConfig() Config {
 	return Config{
-		version:             V16,
-		port:                5432,
-		database:            "postgres",
-		username:            "postgres",
-		password:            "postgres",
-		connectionHost:      "localhost",
+		version:        V16,
+		port:           5432,
+		database:       "postgres",
+		username:       "postgres",
+		password:       "postgres",
+		connectionHost: "localhost",
+		// trstctl: initdb must not inherit the caller's locale. A service or
+		// test started without LANG would otherwise create a SQL_ASCII
+		// cluster that accepts invalid text and rejects JSON Unicode escapes.
+		locale:              "C",
+		encoding:            "UTF8",
 		startTimeout:        15 * time.Second,
 		logger:              os.Stdout,
 		binaryRepositoryURL: "https://repo.maven.apache.org/maven2",

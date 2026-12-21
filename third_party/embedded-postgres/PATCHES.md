@@ -73,3 +73,10 @@ and Maven Central has answered 404 for one and 200 minutes later. Other statuses
 oversized responses and transport errors (a refused or unreachable network) fail at
 once, so an offline host still fails fast. Many hosts starting together, such as a CI run's parallel
 jobs, otherwise turned one rate-limited response from the mirror into a failed start.
+
+New clusters default to `--locale=C --encoding=UTF8`. Upstream leaves both
+unset, so `initdb` inherits the caller's locale: a service started without
+`LANG` (a service manager, a container, cron) created a SQL_ASCII cluster that
+stores unvalidated bytes and rejects JSON Unicode escapes above U+007F. The
+served bundled path also sets both explicitly. Existing data directories are
+unchanged because `initdb` runs only for a new cluster.

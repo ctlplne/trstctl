@@ -147,6 +147,10 @@ func startBundledPostgresForCache(cfg config.Postgres, extraParams map[string]st
 		Port(uint32(port)). // #nosec G115 -- cfg.Port is checked above and the zero default is 5432 (CWE-190)
 		ConnectionHost(socketDir).
 		DataPath(filepath.Join(dataDir, "db")).
+		// A new cluster is UTF-8 with byte-order collation whatever locale
+		// the service manager provides. Existing clusters keep theirs.
+		Locale("C").
+		Encoding("UTF8").
 		CachePath(cachePath).
 		ArchiveSourcePath(legacyArchive).
 		StartParameters(params).

@@ -11,6 +11,8 @@
   whether renewals keep your key, with automation off, or let the host create a
   new key. Renewal never replaces a requester's key without that choice. The
   inventory shows a verified installation as served.
+- A new bundled evaluation database is created as UTF-8 even when the service
+  starts without a locale, such as under a service manager or in a container.
 - The Compose installer retries interrupted registry reads twice. A denied
   request or a failed integrity check still stops installation.
 - Future releases include the signed Helm chart and its checksum in the
