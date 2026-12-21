@@ -5122,7 +5122,7 @@ func (s *Server) runLifecycleAlertsAt(ctx context.Context, now time.Time) (int, 
 				}
 			}
 		}
-		n, err := m.AlertExpiring(ctx, tenant)
+		n, err := m.AlertExpiringAt(ctx, tenant, now)
 		if err != nil {
 			if tenantErr := s.lifecycleTenantError("expiry alerts", tenant, err); tenantErr != nil {
 				errs = append(errs, tenantErr)

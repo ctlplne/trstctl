@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+- The expiry alert reads the alert sweep's time, like every other stage of the
+  sweep, instead of the wall clock, so a sweep at a given time alerts exactly
+  the certificates inside the window at that time.
 - A failure to lock key memory names the process's locked-memory limit and how
   to raise it, instead of reading like a damaged stored event; the operations
   guide has a "Locked key memory" section.

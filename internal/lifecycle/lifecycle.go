@@ -217,7 +217,14 @@ func (m *Manager) Revoke(ctx context.Context, tenantID, certID, reason, idempote
 // alerted, stamping each so it is alerted at most once. Returns how many alerts
 // were raised.
 func (m *Manager) AlertExpiring(ctx context.Context, tenantID string) (int, error) {
-	now := m.now()
+	return m.AlertExpiringAt(ctx, tenantID, m.now())
+}
+
+// AlertExpiringAt is AlertExpiring at the caller's time. The alert sweep passes
+// its own time to every stage, this one included, so a sweep run at a given
+// time (a time-travel test, or a sweep that started a moment ago) sees one
+// consistent clock.
+func (m *Manager) AlertExpiringAt(ctx context.Context, tenantID string, now time.Time) (int, error) {
 	certs, err := m.store.ListAlertableCertificates(ctx, tenantID, now, now.Add(m.cfg.AlertBefore))
 	if err != nil {
 		return 0, err
