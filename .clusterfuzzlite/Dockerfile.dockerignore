@@ -46,6 +46,7 @@
 !internal/agent/sshkrl/testdata/ssh-keygen-sha256.krl
 !internal/agent/sshkrl/testdata/ssh-keygen-wildcard.krl
 !internal/agentid/delegation/store/migrations/*.sql
+!internal/cli/request_bodies.gen.json
 !internal/connector/wasm/host/builtin.sha256
 !internal/connector/wasm/host/builtin.wasm.gz
 !internal/crypto/certinfo/testdata/der-whitespace/signature-09.pem
