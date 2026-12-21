@@ -263,6 +263,16 @@ it("offers human roles, retries the same selection and names the granted role wi
   expect(screen.getByRole("combobox", { name: "Initial role" })).toHaveValue("viewer");
 });
 
+it("says when the user name belongs to an existing member", async () => {
+  const user = userEvent.setup();
+  render(<AdministratorInvitation />);
+  await user.click(screen.getByRole("button", { name: "Invite a local user" }));
+  await user.type(screen.getByLabelText("New local user name"), "sso.person");
+  fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ detail: "taken" }), { status: 409 }));
+  await user.click(screen.getByRole("button", { name: "Create invitation link" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("That user name belongs to an existing member.");
+});
+
 it("displays the server role and submits only the invited account and passphrase", async () => {
   fetchMock
     .mockResolvedValueOnce(new Response(JSON.stringify({ role: "auditor" })))

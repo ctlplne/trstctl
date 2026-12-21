@@ -48,7 +48,7 @@ export function AdministratorInvitation() {
         body: JSON.stringify({ username, role }),
       });
       if (!response.ok) {
-        setError(t(response.status === 401 ? "auth.invite.fresh" : "auth.invite.issueFailed"));
+        setError(t(response.status === 401 ? "auth.invite.fresh" : response.status === 409 ? "auth.invite.nameTaken" : "auth.invite.issueFailed"));
         return;
       }
       const grant = await response.json();

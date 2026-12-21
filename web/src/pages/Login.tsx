@@ -35,6 +35,7 @@ export function Login() {
   // "Powered by trstctl" above the fold.
   const brand = usePublicBrand();
   const needsTenantAccess = searchParams.get("error") === "tenant_access_not_configured";
+  const signInRefused = searchParams.get("error") === "sign_in_refused";
   // A local session must verify the same account. Integrated methods
   // reuse an earlier authentication and cannot prove a fresh sign-in.
   const reauth = searchParams.get("reauth") === "1";
@@ -95,6 +96,11 @@ export function Login() {
             {needsTenantAccess && (
               <div className="mb-4">
                 <ErrorState title={translateNow("auth.login.tenantAccessTitle")}>{translateNow("auth.login.tenantAccessBody")}</ErrorState>
+              </div>
+            )}
+            {signInRefused && (
+              <div className="mb-4">
+                <ErrorState title={translateNow("auth.login.refusedTitle")}>{translateNow("auth.login.refusedBody")}</ErrorState>
               </div>
             )}
             {reauthNotProven && (

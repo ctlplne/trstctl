@@ -231,6 +231,13 @@ describe("the login page's fresh sign-in mode", () => {
     expect(assign).toHaveBeenLastCalledWith(`/auth/saml/login?${new URLSearchParams({ return_to: "/reauthenticated", reauth: "1" })}`);
   });
 
+  it("explains a refused single sign-on answer", async () => {
+    bootstrapMock.authMethods.mockResolvedValue({ oidc: false, saml: true, ldap: false });
+    renderLogin("/login?error=sign_in_refused");
+    expect(await screen.findByText("Sign-in was refused")).toBeInTheDocument();
+    expect(screen.getByText(/an administrator can find the reason in the trstctl server log/)).toBeInTheDocument();
+  });
+
   it("says when the provider reused an earlier sign-in", async () => {
     bootstrapMock.authMethods.mockResolvedValue({ oidc: true, saml: false, ldap: false });
     renderLogin("/login?reauth=1&error=reauthentication_not_proven&return_to=%2Freauthenticated");

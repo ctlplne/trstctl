@@ -4547,6 +4547,18 @@ export const messages = {
   "auth.invite.newDone": { defaultMessage: "Your local account is ready. Sign in with your new passphrase.", description: "Local role invitation." },
   "auth.invite.title": { defaultMessage: "Invite a local user", description: "Administrator invitation workflow." },
   "auth.invite.fresh": { defaultMessage: "Sign in again before inviting another user.", description: "Administrator invitation workflow." },
+  "auth.login.refusedTitle": {
+    defaultMessage: "Sign-in was refused",
+    description: "Login page: a single sign-on answer could not be verified.",
+  },
+  "auth.login.refusedBody": {
+    defaultMessage: "The identity provider's answer could not be verified or was already used. Sign in again. If it keeps failing, an administrator can find the reason in the trstctl server log.",
+    description: "Login page: what to do after a refused single sign-on answer.",
+  },
+  "auth.invite.nameTaken": {
+    defaultMessage: "That user name belongs to an existing member. Offboard a former local account before inviting it again; people who sign in through single sign-on or SCIM keep that sign-in.",
+    description: "Administrator invitation workflow: the user name is held by a member.",
+  },
   "auth.invite.issueFailed": {
     defaultMessage: "The invitation could not be issued. Check that the user name is unused and that you are signed in as a local administrator.",
     description: "Administrator invitation workflow.",
