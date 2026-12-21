@@ -438,8 +438,16 @@ func (s *Store) ApplyOperationApprovalRequestedTx(ctx context.Context, tx pgx.Tx
 		if !exact {
 			return fmt.Errorf("%w: approval request %s", ErrIdempotencyConflict, r.ID)
 		}
+		return nil
 	}
-	return nil
+	// A signing request that an approved issuance request's intake decision
+	// already covers starts approved (signingIntakeApprovalTx).
+	if intake, err := s.signingIntakeApprovalTx(ctx, tx, r); err != nil || !intake {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE operation_approval_requests SET status = 'approved'
+		WHERE tenant_id = $1 AND id = $2 AND status = 'pending'`, r.TenantID, r.ID)
+	return err
 }
 
 // ApplyOperationApprovalDecisionTx applies a review using the current
@@ -631,8 +639,14 @@ func (s *Store) countIndependentOperationApprovalsTx(ctx context.Context, tx pgx
 		// A recorded single-operator approval stands for the whole quorum.
 		return max(request.RequiredApprovals, 1), nil
 	}
+	base := 0
+	if intake, err := s.signingIntakeApprovalTx(ctx, tx, request); err != nil {
+		return 0, err
+	} else if intake {
+		base = 1
+	}
 	if len(approvers) == 0 {
-		return 0, nil
+		return base, nil
 	}
 	applicants, err := signingApplicantsTx(ctx, tx, request)
 	if err != nil {
@@ -681,7 +695,7 @@ func (s *Store) countIndependentOperationApprovalsTx(ctx context.Context, tx pgx
 			count++
 		}
 	}
-	return count, nil
+	return base + count, nil
 }
 
 func validateExistingOperationApprovalDecision(ctx context.Context, tx pgx.Tx, d OperationApprovalDecision) (bool, error) {

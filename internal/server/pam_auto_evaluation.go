@@ -205,6 +205,11 @@ func (s *pamService) pamEnsureReviewedRequest(ctx context.Context, tenantID stri
 		// pam.auto_approval_alone).
 		if evaluated.Standing != nil || (evaluated.Rule != nil && s.autoApprovalAlone) {
 			intent.RequiredApprovals = 1
+		} else if evaluated.Rule != nil && intent.RequiredApprovals < 2 {
+			// A rule is not a person: in the two-person way it adds its
+			// approval to one human reviewer's, and never approves alone
+			// unless the deployment allows it (CR-001).
+			intent.RequiredApprovals = 2
 		}
 		if evaluated.Standing != nil {
 			// Activation checks the approval is still in force (OD-9).

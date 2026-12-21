@@ -67,7 +67,7 @@ const providerAccessGuidance = "Provider emergency access is approved by two Pro
 func providerAccessPolicyFrom(p store.ProviderAccessPolicy, found bool) providerAccessPolicyResponse {
 	out := providerAccessPolicyResponse{Configured: found, RequireTenantConsent: p.RequireTenantConsent, Approvals: p.Approvals, SetBy: p.SetBy, Guidance: providerAccessGuidance}
 	if !found {
-		out.Approvals = 2
+		out.Approvals = 1
 	}
 	if !p.SetAt.IsZero() {
 		out.SetAt = p.SetAt.UTC().Format(time.RFC3339)
@@ -222,7 +222,7 @@ func providerAccessPolicyWeakens(current store.ProviderAccessPolicy, found, requ
 		return true
 	}
 	if approvalsNew <= 0 {
-		approvalsNew = 2
+		approvalsNew = 1
 	}
 	return approvalsNew < current.Approvals
 }

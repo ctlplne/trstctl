@@ -270,7 +270,7 @@ func startGatewayFixture(t *testing.T, opts gatewayFixtureOptions) *gatewayFixtu
 		if opts.maxTTL > 0 {
 			maxTTL = opts.maxTTL
 		}
-		d.PAM = PAMConfig{Enabled: true, DefaultTTL: time.Minute, MaxTTL: maxTTL, ExpiryInterval: 50 * time.Millisecond,
+		d.PAM = PAMConfig{Enabled: true, RequiredApprovals: 2, DefaultTTL: time.Minute, MaxTTL: maxTTL, ExpiryInterval: 50 * time.Millisecond,
 			RecordingRetention: opts.recordingRetention, AutoApprovalAlone: opts.autoApprovalAlone, Attestors: []attest.Attestor{servedPAMAttestor{}},
 			PostgresTargets: []PAMPostgresTarget{{TenantID: servedTestTenant, ID: "pg-gw", ProviderID: "pam-pg-provider",
 				AllowedRoles: []string{"readonly"}, GatewayAgentID: gatewayID, GatewayAddress: f.gatewayAddr}},

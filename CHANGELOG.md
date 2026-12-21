@@ -1,5 +1,14 @@
 ## [Unreleased]
 
+- Every approval gate now takes the two-person way by default, the requester
+  plus one approver, with regulated governance keeping two approvers:
+  privileged access, short-lived credential issuance, managed-key rotate,
+  revoke and zeroize, cloud machine changes and the tenant's consent to
+  Provider emergency access join issuance, revocation, device check-ins,
+  Windows CA decisions and SSH trust changes. In a certificate request, the
+  reviewer's intake approval also covers signing that exact request, so the
+  applicant and one reviewer complete it without a third person.
+  Single-operator mode still lets a workspace's only operator approve alone.
 - A local user who was offboarded can be invited again under the same user
   name, including after the member record was re-added through the member
   API; they choose a new passphrase and the old one stays revoked. Before, the

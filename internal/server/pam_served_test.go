@@ -426,7 +426,7 @@ func TestServedPAMRequestDoesNotMintBeforeApproval(t *testing.T) {
 		func(d *Deps) {
 			wirePAMPostgresProvider(d, adminDSNRef, time.Minute)
 			d.PAM = PAMConfig{
-				Enabled: true, MaxTTL: time.Minute, Attestors: []attest.Attestor{servedPAMAttestor{}},
+				Enabled: true, RequiredApprovals: 2, MaxTTL: time.Minute, Attestors: []attest.Attestor{servedPAMAttestor{}},
 				PostgresTargets: []PAMPostgresTarget{{
 					TenantID: servedTestTenant, ID: "approval-pg", ProviderID: "pam-pg-provider",
 					AllowedRoles: []string{"readonly"},

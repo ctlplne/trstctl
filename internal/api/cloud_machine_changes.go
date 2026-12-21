@@ -136,11 +136,19 @@ func (a *API) proposeCloudMachineChange(w http.ResponseWriter, r *http.Request) 
 				}
 			}
 		}
+		// The two-person way by default: the requester plus one approver.
+		// Regulated governance keeps two approvers.
 		if req.RequiredApprovals == 0 {
-			req.RequiredApprovals = 2
+			req.RequiredApprovals = 1
+			if a.regulatedGovernance {
+				req.RequiredApprovals = 2
+			}
 		}
 		if req.RequiredApprovals < 1 || req.RequiredApprovals > 5 {
 			return 0, nil, errStatus(http.StatusBadRequest, "required_approvals must be between 1 and 5")
+		}
+		if a.regulatedGovernance && req.RequiredApprovals < 2 {
+			return 0, nil, errStatus(http.StatusBadRequest, "required_approvals must be at least 2 under regulated governance")
 		}
 		id := googleuuid.NewSHA1(googleuuid.NameSpaceOID, []byte("cloud-change-request\x00"+tenantID+"\x00"+key)).String()
 		result, err := a.cloudChanges.ProposeCloudMachineChange(ctx, tenantID, id, principal.Subject, req)

@@ -956,11 +956,21 @@ deciding. A missing CSR is labeled separately.
 
 When dual control requires signing approval, there are two decisions. An
 intake reviewer first approves the certificate request. An issuing operator
-then prepares the identity and asks for a signature. Neither the original
-applicant nor the operator who started signing can supply an independent
-signing vote. This applies to the shared approval inbox and to reviews on
-the identity itself. The tenant's explicit single-operator procedure remains
-separate and records that exception.
+then prepares the identity and asks for a signature.
+
+In the two-person way (`ca.policy.required_approvals` of one, the default), the
+intake approval also stands for the signing approval of that request, so the
+applicant and one reviewer complete it: the reviewer approves, prepares and
+issues, and no third person is needed. It holds only for the identity prepared
+from that request, signed with the request's own issue key and exactly the CSR
+the reviewer saw, and only when the reviewer is a different person from the
+applicant who did not mint the applicant's token.
+
+With a higher count (for example under regulated governance), signing needs its
+own independent votes. Neither the original applicant nor the operator who
+started signing can supply one. This applies to the shared approval inbox and
+to reviews on the identity itself. The tenant's explicit single-operator
+procedure remains separate and records that exception.
 
 An enabled single-operator setting alone cannot authorize a decision.
 The exception stops applying when another operator joins. The request
@@ -1520,8 +1530,9 @@ operation ID. It checks for a terminal result while the tab is visible and
 refreshes on return; **Refresh status** checks immediately. Copy the ID to
 continue with the CLI after leaving the page.
 
-Rotate, revoke, and zeroize require two distinct custodians to approve one exact
-request before the requester retries the action. The console retains that
+Rotate, revoke, and zeroize require a custodian other than the requester to
+approve one exact request before the requester retries the action (two
+custodians under regulated governance or a higher `ca.policy.required_approvals`). The console retains that
 request's `Idempotency-Key` in first-party browser storage, scoped to the signed-in
 tenant, requester, key, and action, through navigation and browser reloads. Return
 to the same browser profile after approval and click the action again. The console

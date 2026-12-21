@@ -322,7 +322,8 @@ A promotion into a **restricted** environment needs four-eyes approval (A236-L1)
 first apply writes nothing and answers `403` naming the approval request
 (`dual control: approval_required:<project>/<environment> request_id=…`). Other members
 who hold write in that environment approve that exact plan in Approvals: the tenant's
-required number of distinct approvers, two by default. The requester can't approve its
+required number of distinct approvers (`ca.policy.required_approvals`: one by default, two
+under regulated governance). The requester can't approve its
 own promotion, and a member not granted the environment neither sees nor decides the
 request. The requester then applies again with the same body and `Idempotency-Key`. The
 versions and the approval are recorded together, so the approval is used once, and the
@@ -2886,8 +2887,8 @@ does.
 
 A third mode, `approved`, is approval-gated convergence (A237-L1). The control plane
 plans an approved sync like an auto one. A plan with changes is applied only once the
-tenant's required number of distinct approvers approve that exact plan; two are required
-by default. The approvers are members who hold write in the source's environment, and the
+tenant's required number of distinct approvers approve that exact plan; one is required
+by default, two under regulated governance. The approvers are members who hold write in the source's environment, and the
 requester never approves its own request. Until then the definition reads
 `awaiting_approval`, naming the request (asked for by the sync's author). The next pass
 after the approval applies the plan, and the approval is used once. A manual apply of an

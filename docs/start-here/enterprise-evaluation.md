@@ -40,9 +40,18 @@ with `POST /api/v1/setup/protocols/activate`
 
 ## How many people each control needs
 
-- **Approvals**: a requester never approves their own request, and a token a
-  host administrator minted for a name is a different principal from the person
-  who signs in with that name. Use people's own sign-ins for both sides.
+- **Approvals**: every gate takes the two-person way by default, the requester
+  plus one approver: issuance and revocation, certificate requests (the
+  reviewer's approval also covers signing), privileged access, short-lived
+  credentials, managed keys, device check-ins, Windows CA decisions, SSH trust
+  changes, cloud changes and secret changes. Regulated governance keeps two
+  approvers. A requester never approves their own request, and a token a host
+  administrator minted for a name is a different principal from the person who
+  signs in with that name. Use people's own sign-ins for both sides.
+- **One person**: a workspace's only operator turns on single-operator mode
+  ("Just me" in setup) and approves their own marked requests at every gate; it
+  stops applying once a second operator joins, and regulated governance refuses
+  it.
 - **CA key ceremonies**: the console asks the server's floor, one approver
   besides the opener, so two people can create a CA. A workspace's only
   operator approves alone in single-operator mode ("Just me" in setup), which

@@ -6,11 +6,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/authz"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/issuancerequest"
 )
 
@@ -45,6 +48,71 @@ func signingApplicantsTx(ctx context.Context, tx pgx.Tx, request OperationApprov
 		return nil, fmt.Errorf("store: issuance applicants exceed review bound")
 	}
 	return applicants, nil
+}
+
+// signingIntakeApprovalTx reports whether the intake approval of the
+// issuance request an identity was prepared from stands for that identity's
+// signing approval. In the two-person way (one approval required) the person
+// who approved the request is the one approver its signing needs, even when
+// that person also starts signing: the applicant asked and the reviewer
+// approved. It holds only for an identity prepared from exactly one approved
+// request, when the signing evidence binds the request's own issue key and
+// exactly the CSR the reviewer saw (none when the request carried none), and
+// when a person other than the applicant, who did not mint the applicant's
+// token, approved it. A count above one (for
+// example under regulated governance) still needs independent signing votes.
+func (s *Store) signingIntakeApprovalTx(ctx context.Context, tx pgx.Tx, request OperationApprovalRequest) (bool, error) {
+	if request.RequiredApprovals != 1 || request.ResourceKind != "identity" || request.Action != "issue" || request.FromState != "requested" {
+		return false, nil
+	}
+	id, err := uuid.Parse(request.ResourceID)
+	if err != nil {
+		return false, nil
+	}
+	type intake struct {
+		ID, Requester, DecidedBy, Status, CSRPEM string
+		SoleOperator                             bool
+	}
+	rows, err := tx.Query(ctx, `SELECT id::text, requester, decided_by, status, csr_pem, sole_operator
+		FROM issuance_requests WHERE tenant_id=$1 AND identity_id=$2 LIMIT 2`, request.TenantID, id)
+	if err != nil {
+		return false, err
+	}
+	linked, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (intake, error) {
+		var in intake
+		err := row.Scan(&in.ID, &in.Requester, &in.DecidedBy, &in.Status, &in.CSRPEM, &in.SoleOperator)
+		return in, err
+	})
+	if err != nil || len(linked) != 1 {
+		return false, err
+	}
+	in := linked[0]
+	decider := strings.TrimSpace(in.DecidedBy)
+	csr := strings.TrimSpace(in.CSRPEM)
+	if in.Status != "approved" || in.SoleOperator || decider == "" ||
+		strings.HasPrefix(decider, "auto-approval:") || strings.HasPrefix(decider, "trstctl:") {
+		return false, nil
+	}
+	// The same digests ValidateLifecycleApprovalAttemptEvidence checks: the
+	// request's deterministic issue key, and the CSR the reviewer approved.
+	if !slices.Contains(request.EvidenceRefs, "idempotency-key-sha256:"+crypto.SHA256Hex([]byte("issuance-request-issue:"+in.ID))) {
+		return false, nil
+	}
+	csrRefs := 0
+	for _, ref := range request.EvidenceRefs {
+		if strings.HasPrefix(ref, "csr-sha256:") {
+			csrRefs++
+		}
+	}
+	if csr == "" && csrRefs != 0 ||
+		csr != "" && (csrRefs != 1 || !slices.Contains(request.EvidenceRefs, "csr-sha256:"+crypto.SHA256Hex([]byte(csr)))) {
+		return false, nil
+	}
+	conflict, err := s.signingReviewerConflictTx(ctx, tx, request.TenantID, []string{in.Requester}, decider)
+	if err != nil || conflict {
+		return false, err
+	}
+	return true, nil
 }
 
 func issuancePrincipalIDsTx(ctx context.Context, tx pgx.Tx, tenantID, subject string) ([]string, error) {

@@ -75,6 +75,8 @@ type ephemeralIssuerDeps struct {
 	CACertDER []byte
 	CAID      string
 	Audit     auditsink.Auditor
+	// RegulatedGovernance keeps two approvers when no count is configured.
+	RegulatedGovernance bool
 }
 
 func newEphemeralIssuerService(d ephemeralIssuerDeps) (*ephemeralIssuerService, error) {
@@ -116,9 +118,7 @@ func newEphemeralIssuerService(d ephemeralIssuerDeps) (*ephemeralIssuerService, 
 	if cfg.ApprovalTTL <= 0 {
 		cfg.ApprovalTTL = defaultEphemeralApprovalTTL
 	}
-	if cfg.RequiredApprovals <= 0 {
-		cfg.RequiredApprovals = defaultRequiredApprovals
-	}
+	cfg.RequiredApprovals = twoPersonApprovals(cfg.RequiredApprovals, d.RegulatedGovernance)
 	if d.Audit == nil {
 		d.Audit = auditsink.Nop{}
 	}

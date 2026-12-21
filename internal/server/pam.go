@@ -427,10 +427,7 @@ func newPAMService(d pamDeps) (*pamService, error) {
 	if approvalTTL <= 0 {
 		approvalTTL = defaultPAMApprovalTTL
 	}
-	requiredApprovals := cfg.RequiredApprovals
-	if requiredApprovals <= 0 {
-		requiredApprovals = 2
-	}
+	requiredApprovals := twoPersonApprovals(cfg.RequiredApprovals, d.RegulatedGovernance)
 	clock := d.Clock
 	if clock == nil {
 		clock = time.Now

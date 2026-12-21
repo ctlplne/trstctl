@@ -35,6 +35,21 @@ import (
 // unless set or raised by regulated governance).
 const defaultRequiredApprovals = 2
 
+// twoPersonApprovals is a gate's approval count: the configured count, or else
+// the two-person way, the requester plus one approver. Regulated governance
+// keeps at least two approvers. Single-operator mode works on top of either:
+// the lone operator's marked approval stands for the whole count.
+func twoPersonApprovals(configured int, regulated bool) int {
+	n := configured
+	if n <= 0 {
+		n = 1
+	}
+	if regulated && n < 2 {
+		n = 2
+	}
+	return n
+}
+
 // buildMutationGate constructs the served mutation gate and (when dual control is
 // on) its approval recorder from Deps. It returns a permissive zero gate and a nil
 // recorder when nothing is configured, so an unconfigured deployment keeps the prior

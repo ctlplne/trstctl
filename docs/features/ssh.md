@@ -186,8 +186,8 @@ paths and validation, reload, and health commands. The remote job carries none
 of those commands or paths and cannot turn local confirmation on. Preview keeps
 opted-out, stale, missing, or misconfigured hosts visible as skipped. Approval
 binds the exact public key, host policies, roster, and deadline; a changed ready
-host requires another preview and approval. The default quorum is two distinct
-reviewers, with no self-approval.
+host requires another preview and approval. The default quorum is one reviewer
+besides the requester (two under regulated governance), with no self-approval.
 
 A dedicated one-worker host loop executes `ssh.trust.apply`. It serializes local
 SSH changes with KRL installation, adds trust, validates, reloads, and checks

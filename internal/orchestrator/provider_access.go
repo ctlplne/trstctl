@@ -28,8 +28,10 @@ func (o *Orchestrator) SetProviderAccessPolicy(ctx context.Context, tenantID str
 	if strings.TrimSpace(by) == "" {
 		return projections.ProviderAccessPolicySet{}, fmt.Errorf("orchestrator: a policy change needs the operator who made it")
 	}
+	// One tenant approval by default: the Provider asks and one member of
+	// this tenant approves. A tenant may require more.
 	if approvals <= 0 {
-		approvals = 2
+		approvals = 1
 	}
 	if approvals > 10 {
 		return projections.ProviderAccessPolicySet{}, fmt.Errorf("orchestrator: approvals must be between 1 and 10")

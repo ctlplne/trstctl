@@ -3009,7 +3009,7 @@ func (s *Server) configureEphemeralIssuanceSurface(d Deps, idem *orchestrator.Id
 		Config: d.EphemeralIssuance, Store: d.Store, Log: d.Log, Orch: s.orch,
 		Idem: idem, Outbox: s.outbox,
 		CASigner: s.caSigner, CACertDER: s.caCertDER, CAID: IssuingCAID(),
-		Audit: attestedIssuanceAuditor(d.Log),
+		Audit: attestedIssuanceAuditor(d.Log), RegulatedGovernance: d.RegulatedGovernance,
 	})
 	if err != nil {
 		return err
