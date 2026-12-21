@@ -187,7 +187,7 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
         expect.objectContaining({
           operation: "rekey_offline_root",
           authority_id: predecessor.id,
-          threshold: 2,
+          threshold: 0,
           reason: "planned replacement",
           spec: expect.objectContaining({
             common_name: "New disconnected root",
@@ -403,7 +403,8 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
       operation: input.operation,
       ready: true,
       request_fingerprint: `review-${input.operation}`,
-      approval_threshold: input.threshold,
+      // Like the server: zero asks for its floor, two in this fixture.
+      approval_threshold: input.threshold || 2,
       required_permission: "issuers:write",
       normalized_spec: input.spec,
       changes:
@@ -955,7 +956,7 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
         parent_id: authority.id,
         csr_pem: csr,
         spec,
-        threshold: 2,
+        threshold: 0,
       }),
     );
     expect(within(dialog).getByText("csr-review-44")).toBeInTheDocument();
@@ -1042,7 +1043,7 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
       trust_domain: "od8.test",
       valid_for_seconds: 30 * 86400,
       spec,
-      threshold: 2,
+      threshold: 0,
     };
     await waitFor(() => expect(apiMock.previewCACeremony).toHaveBeenCalledWith(request));
     expect(within(dialog).getByText("standing-review-88")).toBeInTheDocument();
@@ -1288,7 +1289,7 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
         operation: "revoke_ca",
         authority_id: "ca-revoke-target",
         reason: "ca_compromise",
-        threshold: 2,
+        threshold: 0,
       }),
     );
     expect(await screen.findByDisplayValue("ceremony-revoke-ca")).toBeInTheDocument();
@@ -1337,7 +1338,7 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
       expect(apiMock.createCACeremony).toHaveBeenCalledWith({
         operation: "rekey_ca",
         authority_id: "ca-existing-imported",
-        threshold: 2,
+        threshold: 0,
         reason: "planned renewal",
         spec: {
           common_name: "Imported Existing CA",
@@ -1374,7 +1375,7 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     await waitFor(() =>
       expect(apiMock.previewCACeremony).toHaveBeenCalledWith({
         operation: "create_root",
-        threshold: 2,
+        threshold: 0,
         spec: expect.objectContaining({ common_name: "Trust Root CA", signature_algorithm: "ECDSA-P256" }),
       }),
     );
@@ -1389,7 +1390,7 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     await waitFor(() =>
       expect(apiMock.createCACeremony).toHaveBeenCalledWith({
         operation: "create_root",
-        threshold: 2,
+        threshold: 0,
         spec: expect.objectContaining({ common_name: "Trust Root CA", signature_algorithm: "ECDSA-P256" }),
       }),
     );
@@ -1424,7 +1425,8 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
       operation: input.operation,
       ready: true,
       request_fingerprint: "review-managed-intermediate",
-      approval_threshold: input.threshold,
+      // Like the server: zero asks for its floor, two in this fixture.
+      approval_threshold: input.threshold || 2,
       required_permission: "issuers:write",
       normalized_spec: input.spec,
       parent,
@@ -1452,7 +1454,7 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     await user.selectOptions(parentSelect, parent.id);
     await user.click(screen.getByRole("button", { name: "Review managed intermediate ceremony" }));
     const expectedSpec = { common_name: "Issuing Intermediate CA", max_path_len: 0, signature_algorithm: "ECDSA-P256", ttl_seconds: 71_280_000 };
-    const request = { operation: "create_intermediate", parent_id: parent.id, threshold: 2, spec: expectedSpec };
+    const request = { operation: "create_intermediate", parent_id: parent.id, threshold: 0, spec: expectedSpec };
     await waitFor(() => expect(apiMock.previewCACeremony).toHaveBeenCalledWith(request));
     const review = await screen.findByRole("dialog", { name: "Review CA ceremony" });
     expect(within(review).getByText("Trust Root CA · root · active")).toBeInTheDocument();
@@ -1865,7 +1867,7 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     await waitFor(() =>
       expect(apiMock.createCACeremony).toHaveBeenCalledWith({
         operation: "import_offline_root",
-        threshold: 2,
+        threshold: 0,
         certificate_pem: rootPEM,
         spec: expect.objectContaining({ common_name: "Offline Root CA", max_path_len: 1, signature_algorithm: "ECDSA-P256" }),
       }),
@@ -1884,7 +1886,7 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     await waitFor(() =>
       expect(apiMock.createCACeremony).toHaveBeenCalledWith({
         operation: "create_offline_intermediate",
-        threshold: 2,
+        threshold: 0,
         parent_id: "ca-offline-root",
         spec: expect.objectContaining({ common_name: "Offline Issuing Intermediate", max_path_len: 0 }),
       }),
@@ -1937,7 +1939,7 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     await waitFor(() =>
       expect(apiMock.createCACeremony).toHaveBeenCalledWith({
         operation: "import_existing_ca",
-        threshold: 2,
+        threshold: 0,
         certificate_pem: chainPEM,
         signer_handle: "customer-existing-ca",
         parent_id: "ca-registered-root",
@@ -1978,7 +1980,7 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     await waitFor(() =>
       expect(apiMock.createCACeremony).toHaveBeenCalledWith({
         operation: "import_ca_key",
-        threshold: 2,
+        threshold: 0,
         certificate_pem: rootPEM,
         spec: expect.objectContaining({ common_name: "Imported Existing CA" }),
       }),
@@ -2012,7 +2014,7 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
         expect.objectContaining({
           operation: "prepare_existing_ca",
           certificate_pem: issuerPEM,
-          threshold: 2,
+          threshold: 0,
         }),
       ),
     );
@@ -2438,7 +2440,7 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
             expected_certificate_sha256: digest,
             reason,
             risk_accepted: true,
-            threshold: 2,
+            threshold: 0,
           }),
         ),
       );

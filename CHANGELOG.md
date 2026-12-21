@@ -1,5 +1,13 @@
 ## [Unreleased]
 
+- Dual control for issuance and revocation defaults to the two-person way:
+  one approver besides the requester (`ca.policy.required_approvals` unset).
+  Regulated governance still needs two, and a configured count still wins.
+- CA key ceremonies have two ways to run: the two-person way, an opener and one
+  approver, or a workspace's only operator approving alone in single-operator
+  mode. The console no longer asks two approvals besides the opener, which
+  took three people; it sends `0`, and the server applies its floor, raised
+  only by regulated governance or `ca.ceremony_min_approvals`.
 - A new start page, "An enterprise-wide evaluation of the free core", lists the
   setting behind each capability, how many people each control needs, and what
   the core records today.

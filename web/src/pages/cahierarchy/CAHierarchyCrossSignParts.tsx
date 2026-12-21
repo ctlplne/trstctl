@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useCeremonyThreshold } from "@/components/SingleOperatorApproval";
+import { CEREMONY_SERVER_FLOOR } from "@/lib/rootCeremony";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQueryClient } from "@tanstack/react-query";
@@ -50,7 +50,7 @@ function formKey(values: Values): string {
 /** Event-sourced public CA cross-signing, with target review and indexed receipt. */
 export function CACrossSignPanel({ authorities }: { authorities: CAAuthority[] }) {
   const { t } = useTranslation();
-  const ceremonyApprovals = useCeremonyThreshold();
+  const ceremonyApprovals = CEREMONY_SERVER_FLOOR;
   const cache = useQueryClient();
   const [step, setStep] = useState(0);
   const [reviewed, setReviewed] = useState<Review | null>(null);

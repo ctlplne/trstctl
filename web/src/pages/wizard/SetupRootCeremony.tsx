@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
-import { isSignedInPerson, SingleOperatorApproveAction, useSingleOperatorMode, useSingleOperatorStanding } from "@/components/SingleOperatorApproval";
+import { isSignedInPerson, SingleOperatorApproveAction, useSingleOperatorMode } from "@/components/SingleOperatorApproval";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type CAAuthority, type CACeremonyPlanPreview, type CAKeyCeremony } from "@/lib/api";
 import { useApiQuery } from "@/lib/query";
-import { rootCeremonyRequestFor, rootCeremonySpec } from "@/lib/rootCeremony";
+import { rootCeremonyRequest, rootCeremonySpec } from "@/lib/rootCeremony";
 import { CACeremonyReviewDialog } from "@/pages/cahierarchy/CAHierarchyCeremonyParts";
 
 type TrackedCeremony = { id: string; purpose: string; authority_id?: string };
@@ -34,17 +34,12 @@ export function SetupRootCeremony({
   const [closedPredecessor, setClosedPredecessor] = useState("");
   const [creating, setCreating] = useState(false);
   const [recordedRoot, setRecordedRoot] = useState("");
-  // The tenant's only operator, in single-operator mode, approves alone, so
-  // the review waits until that setting has been read.
-  const standing = useSingleOperatorStanding(true);
-  const soleOperator = standing.sole;
-  const rootCeremonyRequest = rootCeremonyRequestFor(soleOperator);
   async function readPlan() {
     const plan = await api.previewCACeremony({ ...rootCeremonyRequest, find_existing_root: true });
     if (
       !plan.ready ||
       plan.operation !== "create_root" ||
-      plan.approval_threshold !== rootCeremonyRequest.threshold ||
+      !(Number.isInteger(plan.approval_threshold) && plan.approval_threshold >= 1) ||
       !/^[a-f0-9]{64}$/.test(plan.request_fingerprint) ||
       !/^[a-f0-9]{64}$/.test(plan.root_review_key ?? "") ||
       plan.preview_writes?.length !== 0 ||
@@ -57,10 +52,7 @@ export function SetupRootCeremony({
     }
     return plan;
   }
-  const discovery = useApiQuery(["setup-root-review", user.tenant_id, user.subject, rootCeremonyRequest.threshold], readPlan, {
-    retry: false,
-    enabled: standing.settled,
-  });
+  const discovery = useApiQuery(["setup-root-review", user.tenant_id, user.subject], readPlan, { retry: false });
   const [preview, setPreview] = useState<CACeremonyPlanPreview | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -75,12 +67,13 @@ export function SetupRootCeremony({
   const candidate = opened ?? discovery.data?.existing_root_ceremony;
   const tracked = candidate?.id !== closedPredecessor ? candidate : null;
 
-  function checkCeremony(row: CAKeyCeremony, expected?: TrackedCeremony) {
+  function checkCeremony(row: CAKeyCeremony, expected?: TrackedCeremony, reviewedThreshold?: number) {
     if (
       !row.id ||
       row.tenant_id !== user.tenant_id ||
       !isSignedInPerson(row.opener, user) ||
-      (row.threshold !== rootCeremonyRequest.threshold && row.threshold !== rootCeremonyRequestFor(!soleOperator).threshold) ||
+      !(Number.isInteger(row.threshold) && row.threshold >= 1) ||
+      (reviewedThreshold !== undefined && row.threshold !== reviewedThreshold) ||
       !/^root:[0-9a-f]{64}$/.test(row.purpose) ||
       (expected && (row.id !== expected.id || row.purpose !== expected.purpose))
     ) {
@@ -132,7 +125,11 @@ export function SetupRootCeremony({
   }
   async function open() {
     if (!preview?.root_review_key || tracked) return;
-    const opened = checkCeremony(await api.createCACeremony(rootCeremonyRequest, "setup-root-open-" + preview.root_review_key));
+    const opened = checkCeremony(
+      await api.createCACeremony({ ...rootCeremonyRequest, threshold: preview.approval_threshold }, "setup-root-open-" + preview.root_review_key),
+      undefined,
+      preview.approval_threshold,
+    );
     setOpened({ id: opened.id, purpose: opened.purpose });
     setPreview(null);
   }

@@ -3,7 +3,6 @@
 import { useState } from "react";
 import { api } from "@/lib/api";
 import { useApiQuery } from "@/lib/query";
-import { ceremonyThreshold } from "@/lib/rootCeremony";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { Button } from "@/components/ui/button";
 
@@ -19,12 +18,6 @@ export const singleOperatorQueryKey = ["tenant", "single-operator"] as const;
 /** Whether this tenant has single-operator mode on and available. The read is
  * made only when `wanted`: a person who opened nothing never needs it. A failed
  * read means the action stays hidden; the server decides every approval anyway. */
-/** Approvals a new CA ceremony asks for: one for the tenant's only operator in
- * single-operator mode, two otherwise (the server still enforces its floor). */
-export function useCeremonyThreshold(wanted = true): number {
-  return ceremonyThreshold(useSingleOperatorMode(wanted));
-}
-
 export function useSingleOperatorMode(wanted: boolean): boolean {
   return useSingleOperatorStanding(wanted).sole;
 }

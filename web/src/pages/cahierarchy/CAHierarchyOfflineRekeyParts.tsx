@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useCeremonyThreshold } from "@/components/SingleOperatorApproval";
+import { CEREMONY_SERVER_FLOOR } from "@/lib/rootCeremony";
 import { FileKey2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/StatePrimitives";
@@ -106,7 +106,7 @@ async function ceremonyFingerprint(ceremony: CAKeyCeremony): Promise<string> {
  * constraint and exact ceremony purpose before the event append. */
 export function CAOfflineRootRekeyPanel({ authorities, onActivated }: { authorities: CAAuthority[]; onActivated: () => void }) {
   const { t } = useTranslation();
-  const ceremonyApprovals = useCeremonyThreshold();
+  const ceremonyApprovals = CEREMONY_SERVER_FLOOR;
   const [form, setForm] = useState<Fields>(initial);
   const [reviewed, setReviewed] = useState<{
     request: CACeremonyStartRequest;

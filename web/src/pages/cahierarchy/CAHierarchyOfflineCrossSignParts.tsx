@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useCeremonyThreshold } from "@/components/SingleOperatorApproval";
+import { CEREMONY_SERVER_FLOOR } from "@/lib/rootCeremony";
 import { FileKey2 } from "lucide-react";
 import { ErrorState } from "@/components/StatePrimitives";
 import { Button } from "@/components/ui/button";
@@ -46,7 +46,7 @@ function requestFor(fields: Fields, threshold: number): CACeremonyStartRequest |
  * exact quorum-bound certificate bytes before it appends a cross-sign event. */
 export function CAOfflineCrossSignPanel({ authorities }: { authorities: CAAuthority[] }) {
   const { t } = useTranslation();
-  const ceremonyApprovals = useCeremonyThreshold();
+  const ceremonyApprovals = CEREMONY_SERVER_FLOOR;
   const [fields, setFields] = useState<Fields>({ issuerID: "", targetPEM: "", crossPEM: "" });
   const [reviewed, setReviewed] = useState<{ request: CACeremonyStartRequest; preview: CACeremonyPlanPreview; targetSHA: string; crossSHA: string } | null>(
     null,

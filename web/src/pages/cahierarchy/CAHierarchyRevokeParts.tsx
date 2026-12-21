@@ -1,5 +1,5 @@
 import { FileKey2, ShieldOff } from "lucide-react";
-import { useCeremonyThreshold } from "@/components/SingleOperatorApproval";
+import { CEREMONY_SERVER_FLOOR } from "@/lib/rootCeremony";
 import { useState } from "react";
 import { ErrorState } from "@/components/StatePrimitives";
 import { Button } from "@/components/ui/button";
@@ -41,7 +41,7 @@ export function CARevokePanel({
   onRevoked: () => void;
 }) {
   const { t } = useTranslation();
-  const ceremonyApprovals = useCeremonyThreshold();
+  const ceremonyApprovals = CEREMONY_SERVER_FLOOR;
   const [authorityID, setAuthorityID] = useState("");
   const [reason, setReason] = useState<RevocationReason>("key_compromise");
   const [ceremonyID, setCeremonyID] = useState("");

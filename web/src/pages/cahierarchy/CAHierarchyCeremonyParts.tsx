@@ -1,6 +1,6 @@
 import { X, FileKey2 } from "lucide-react";
 import { useState } from "react";
-import { rootCeremonyRequest, rootCeremonySpec } from "@/lib/rootCeremony";
+import { CEREMONY_SERVER_FLOOR, rootCeremonyRequest, rootCeremonySpec } from "@/lib/rootCeremony";
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorState } from "@/components/StatePrimitives";
 import { LabeledSelect, MANAGED_CA_KEY_ALGORITHMS } from "./CAHierarchyFormParts";
@@ -12,7 +12,7 @@ import { Dialog } from "@/components/Dialog";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
-import { useCeremonyThreshold, SingleOperatorApproveAction } from "@/components/SingleOperatorApproval";
+import { SingleOperatorApproveAction } from "@/components/SingleOperatorApproval";
 import { translateNow, useTranslation } from "@/i18n/I18nProvider";
 import type { CAAuthority, CAAuthorityRotationPlanPreview, CACeremonyPlanPreview, CACeremonyStartRequest, CAKeyCeremony } from "@/lib/api";
 
@@ -62,7 +62,7 @@ export function ManagedIntermediateCeremonyForm({
   onReview: (request: CACeremonyStartRequest) => void;
 }) {
   const { t } = useTranslation();
-  const threshold = useCeremonyThreshold();
+  const threshold = CEREMONY_SERVER_FLOOR;
   const {
     register,
     handleSubmit,
@@ -260,7 +260,7 @@ export function CACeremonyReviewDialog({
           <ReviewValue label={t("caHierarchy.preview.operation")} value={preview.operation} />
           <ReviewValue
             label={t("caHierarchy.preview.approvals")}
-            value={t("caHierarchy.preview.approvalCount", { count: String(preview.approval_threshold) })}
+            value={t("caHierarchy.preview.approvalCount", { count: preview.approval_threshold })}
           />
           <ReviewValue label={t("caHierarchy.preview.permission")} value={preview.required_permission} />
           {!specless && <ReviewValue label={t("caHierarchy.preview.commonName")} value={preview.normalized_spec.common_name} />}
@@ -389,7 +389,7 @@ export function CeremonySection({
   onView: (id: string) => void;
 }) {
   const { t } = useTranslation();
-  const threshold = useCeremonyThreshold(canWrite);
+  const threshold = CEREMONY_SERVER_FLOOR;
   const [rootKeyAlgorithm, setRootKeyAlgorithm] = useState<string>(MANAGED_CA_KEY_ALGORITHMS[0]);
   const [ceremonyLookupID, setCeremonyLookupID] = useState("");
   const startRootCeremony = () => {

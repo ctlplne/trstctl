@@ -4079,8 +4079,10 @@ type PolicyGate struct {
 	// issue/revoke is denied unless a DISTINCT approver has approved it via the served
 	// approval endpoint (self-approval is rejected).
 	RequireApproval bool `json:"require_approval,omitempty"`
-	// RequiredApprovals is the number of distinct approvals required when
-	// RequireApproval is on. Zero defaults to 2 (dual control).
+	// RequiredApprovals is the number of distinct approvals, besides the
+	// requester's, required when RequireApproval is on. Zero means the
+	// two-person way, one approver, or two under regulated governance (see
+	// CA.EffectiveRequiredApprovals).
 	RequiredApprovals int `json:"required_approvals,omitempty"`
 }
 
@@ -4104,6 +4106,20 @@ func (c CA) GovernanceModeValue() string {
 		return GovernanceStandard
 	}
 	return m
+}
+
+// EffectiveRequiredApprovals is how many distinct approvals, besides the
+// requester's, an issue or revoke needs under dual control: the configured
+// count, else one approver (the two-person way), or two under regulated
+// governance, which refuses fewer.
+func (c CA) EffectiveRequiredApprovals() int {
+	if c.Policy.RequiredApprovals > 0 {
+		return c.Policy.RequiredApprovals
+	}
+	if c.GovernanceModeValue() == GovernanceRegulated {
+		return 2
+	}
+	return 1
 }
 
 // CeremonyApprovalFloor is the effective minimum custodian approvals for a CA key

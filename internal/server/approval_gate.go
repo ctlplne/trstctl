@@ -29,7 +29,10 @@ import (
 // tenant-scoped (AN-1, the store enforces RLS), fail-closed, and — for policy —
 // audited (AN-2) on the policy bulkhead (AN-7).
 
-// defaultRequiredApprovals is the dual-control default (matches internal/approval).
+// defaultRequiredApprovals applies only where a caller wires no count. A
+// deployment resolves the issuance count from configuration
+// (config.CA.EffectiveRequiredApprovals: one approver, the two-person way,
+// unless set or raised by regulated governance).
 const defaultRequiredApprovals = 2
 
 // buildMutationGate constructs the served mutation gate and (when dual control is

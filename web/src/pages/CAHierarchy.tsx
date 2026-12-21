@@ -1,8 +1,8 @@
 import { ExternalCASetupLink } from "@/components/ExternalCAStatus";
-import { rootCeremonyRequest } from "@/lib/rootCeremony";
+import { CEREMONY_SERVER_FLOOR, rootCeremonyRequest } from "@/lib/rootCeremony";
 import { hasPermission } from "@/lib/access";
 import { useAuth } from "@/auth/AuthProvider";
-import { isSignedInPerson, useCeremonyThreshold, useSingleOperatorMode } from "@/components/SingleOperatorApproval";
+import { isSignedInPerson, useSingleOperatorMode } from "@/components/SingleOperatorApproval";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
@@ -185,7 +185,7 @@ export function CAHierarchy() {
   const singleOperatorOn = useSingleOperatorMode(canWriteCeremonies && ownsCeremony);
   // A new ceremony asks one approval of the tenant's only operator in
   // single-operator mode, and two otherwise; the server enforces its floor.
-  const ceremonyApprovals = useCeremonyThreshold(canWriteCeremonies);
+  const ceremonyApprovals = CEREMONY_SERVER_FLOOR;
   const [issuerDialogType, setIssuerDialogType] = useState<IssuerTypeConfig | null>(null);
   const [probe, setProbe] = useState<ProbeState | null>(null);
   const [offlineRootForm, setOfflineRootForm] = useState<OfflineCAForm>(offlineRootDefaults);
@@ -2092,7 +2092,7 @@ function IssueLeafDialog({ authority, onClose }: { authority: CAAuthority; onClo
 
 function SignIntermediateCSRDialog({ authority, onClose }: { authority: CAAuthority; onClose: () => void }) {
   const { t } = useTranslation();
-  const ceremonyApprovals = useCeremonyThreshold();
+  const ceremonyApprovals = CEREMONY_SERVER_FLOOR;
   const [ceremonyID, setCeremonyID] = useState("");
   const [csrPEM, setCSRPEM] = useState("");
   const [specJSON, setSpecJSON] = useState(() =>

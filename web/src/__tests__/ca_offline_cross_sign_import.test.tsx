@@ -82,7 +82,7 @@ it("reviews exact public certificates, binds quorum and imports only the unchang
         authority_id: issuerID,
         target_certificate_pem: target,
         cross_certificate_pem: cross,
-        threshold: 2,
+        threshold: 0,
       }),
     ),
   );

@@ -1,8 +1,9 @@
 import { RetirementApprovals } from "./RetirementApprovals";
+import { CEREMONY_SERVER_FLOOR } from "@/lib/rootCeremony";
 import { useRuntimeOperationExecution } from "@/lib/capabilities";
 import { newIdempotencyKey } from "@/lib/apiTransport";
 import { useAuth } from "@/auth/AuthProvider";
-import { useCeremonyThreshold, SingleOperatorApproveAction, isSignedInPerson, useSingleOperatorMode } from "@/components/SingleOperatorApproval";
+import { SingleOperatorApproveAction, isSignedInPerson, useSingleOperatorMode } from "@/components/SingleOperatorApproval";
 import { useEffect, useMemo, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
@@ -114,7 +115,7 @@ function RetryDeliveryForm({ checklist, onRecovered }: { checklist: RetirementCh
 // request failed.
 function RetirementChecklistPanel({ keyId }: { keyId: string }) {
   const { user } = useAuth();
-  const ceremonyApprovals = useCeremonyThreshold();
+  const ceremonyApprovals = CEREMONY_SERVER_FLOOR;
   const [checklist, setChecklist] = useState<RetirementChecklist | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [requestError, setRequestError] = useState<string | null>(null);

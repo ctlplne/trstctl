@@ -78,6 +78,24 @@ func (s *Server) buildCAHierarchyService(d Deps) api.CAHierarchyService {
 	}
 }
 
+// ceremonyThreshold resolves a request's approval count. Zero asks for the
+// server's floor: one approver besides the opener (two people), or more under
+// regulated governance or ca.ceremony_min_approvals. The console sends zero, so
+// a two-person team and a single operator in single-operator mode can each
+// complete a ceremony. An explicit count must meet the floor.
+func (h *caHierarchyService) ceremonyThreshold(requested int) (int, error) {
+	if requested == 0 {
+		if h.minApprovals < 1 {
+			return 1, nil
+		}
+		return h.minApprovals, nil
+	}
+	if err := h.ceremonyThresholdFloor(requested); err != nil {
+		return 0, err
+	}
+	return requested, nil
+}
+
 // ceremonyThresholdFloor refuses a threshold below the configured floor, so a
 // requester cannot choose how many other people must agree (F264).
 func (h *caHierarchyService) ceremonyThresholdFloor(threshold int) error {
@@ -92,9 +110,11 @@ func (h *caHierarchyService) ceremonyThresholdFloor(threshold int) error {
 }
 
 func (h *caHierarchyService) PreviewCeremony(ctx context.Context, tenantID string, req api.CACeremonyStartRequest) (api.CACeremonyPlanPreview, error) {
-	if err := h.ceremonyThresholdFloor(req.Threshold); err != nil {
+	threshold, err := h.ceremonyThreshold(req.Threshold)
+	if err != nil {
 		return api.CACeremonyPlanPreview{}, err
 	}
+	req.Threshold = threshold
 	purpose, normalizedSpec, err := h.ceremonyPurposeAndSpec(ctx, tenantID, req)
 	if err != nil {
 		return api.CACeremonyPlanPreview{}, err
@@ -339,9 +359,11 @@ func (h *caHierarchyService) issueLeafForExactAuthority(
 }
 
 func (h *caHierarchyService) StartCeremony(ctx context.Context, tenantID string, req api.CACeremonyStartRequest) (api.CAKeyCeremony, error) {
-	if err := h.ceremonyThresholdFloor(req.Threshold); err != nil {
+	threshold, err := h.ceremonyThreshold(req.Threshold)
+	if err != nil {
 		return api.CAKeyCeremony{}, err
 	}
+	req.Threshold = threshold
 	purpose, _, err := h.ceremonyPurposeAndSpec(ctx, tenantID, req)
 	if err != nil {
 		return api.CAKeyCeremony{}, err

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { useCeremonyThreshold } from "@/components/SingleOperatorApproval";
+import { CEREMONY_SERVER_FLOOR } from "@/lib/rootCeremony";
 import { X } from "lucide-react";
 import { Dialog } from "@/components/Dialog";
 import { useCan } from "@/components/rbac";
@@ -38,7 +38,7 @@ function emptyGrant(): GrantInput {
 export function StandingApprovalsDialog({ authority, onClose }: { authority: CAAuthority; onClose: () => void }) {
   const { t, formatDateTime } = useTranslation();
   const canWrite = useCan("issuers:write");
-  const ceremonyApprovals = useCeremonyThreshold(canWrite);
+  const ceremonyApprovals = CEREMONY_SERVER_FLOOR;
   const [items, setItems] = useState<CAUpstreamStandingApproval[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reloads, setReloads] = useState(0);

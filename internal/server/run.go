@@ -1101,7 +1101,7 @@ func buildRunDepsWithCustody(ctx context.Context, cfg *config.Config, st *store.
 		BreakglassCACertDER: breakglassCACertDER, BreakglassPublicKeyDER: breakglassPublicKeyDER, BreakglassOfflineKit: breakglassOfflineKit, BreakglassTenantID: cfg.Breakglass.TenantID,
 		BreakglassIssuer: breakglassIssuer, BreakglassCeremonies: breakglassCeremonies,
 		BreakglassRotation: breakglassRotation, BreakglassReconciler: breakglassReconciler,
-		RequireApproval: cfg.CA.Policy.RequireApproval, RequiredApprovals: cfg.CA.Policy.RequiredApprovals,
+		RequireApproval: cfg.CA.Policy.RequireApproval, RequiredApprovals: cfg.CA.EffectiveRequiredApprovals(),
 		AuditSigningKey: securityGuards.auditKey, AuditRetention: windows.auditRetention, AuditArchiveDir: cfg.Audit.ArchiveDir,
 		ComplianceReportRetention: windows.reportRetention, AuditAnchorInterval: auditAnchorIntervalFromConfig(cfg),
 		PrivacyRetentionEnabled: windows.privacyRetentionEnabled, PrivacyRetentionInterval: windows.privacyRetentionInterval,

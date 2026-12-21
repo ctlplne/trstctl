@@ -18,19 +18,18 @@ set it, run `trstctl --check-config` with the same environment, and restart.
 | SSH certificate authority | `TRSTCTL_PROTOCOLS_SSH_ENABLED=true` and `TRSTCTL_PROTOCOLS_SSH_TENANT_ID` | [SSH](../features/ssh.md) |
 | SPIFFE Workload API | `TRSTCTL_PROTOCOLS_SPIFFE_ENABLED=true`, `…_TENANT_ID` and `TRSTCTL_PROTOCOLS_SPIFFE_TRUST_DOMAIN` | [Workload identity](../features/workload-identity.md) |
 | Attested workload issuance | `TRSTCTL_ATTESTED_ISSUANCE_ENABLED=true` | [Workload identity](../features/workload-identity.md) |
-| Two-person issuance control | `TRSTCTL_CA_POLICY_ENABLED=true`, `TRSTCTL_CA_POLICY_REQUIRE_APPROVAL=true`, and `TRSTCTL_CA_POLICY_REQUIRED_APPROVALS=1` for one reviewer besides the requester (the default is two) | [Configuration](../configuration.md) |
+| Two-person issuance control | `TRSTCTL_CA_POLICY_ENABLED=true` and `TRSTCTL_CA_POLICY_REQUIRE_APPROVAL=true`; one reviewer besides the requester is the default (`TRSTCTL_CA_POLICY_REQUIRED_APPROVALS` raises it) | [Configuration](../configuration.md) |
 
 ## How many people each control needs
 
 - **Approvals**: a requester never approves their own request, and a token a
   host administrator minted for a name is a different principal from the person
   who signs in with that name. Use people's own sign-ins for both sides.
-- **CA key ceremonies**: the console asks two approvals besides the opener,
-  so creating the first CA takes three people. A workspace's only operator
-  can approve alone in single-operator mode ("Just me" in setup), which stops
-  applying once a second person joins. A two-person team can start the
-  ceremony from the CLI with `"threshold": 1`, which the server allows outside
-  regulated governance, and have the other person approve.
+- **CA key ceremonies**: the console asks the server's floor, one approver
+  besides the opener, so two people can create a CA. A workspace's only
+  operator approves alone in single-operator mode ("Just me" in setup), which
+  stops applying once a second person joins. Regulated governance, or
+  `ca.ceremony_min_approvals`, raises the floor.
 - **Secrets**: per-person access comes from a secrets project's restricted
   environment. Grant each person membership of the environment they may read;
   approvers of a rotation there must be members too.

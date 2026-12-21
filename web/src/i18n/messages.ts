@@ -18087,7 +18087,7 @@ export const messages = {
   "caHierarchy.preview.operation": { defaultMessage: "Operation", description: "Label for the reviewed CA ceremony operation." },
   "caHierarchy.preview.approvals": { defaultMessage: "Approval rule", description: "Label for the reviewed CA ceremony quorum." },
   "caHierarchy.preview.approvalCount": {
-    defaultMessage: "{count} distinct approvals",
+    defaultMessage: "{count, plural, one {# distinct approval} other {# distinct approvals}}",
     description: "Number of distinct custodians required by a CA ceremony.",
   },
   "caHierarchy.preview.permission": {
