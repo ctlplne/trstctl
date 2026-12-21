@@ -104,7 +104,11 @@ func testServedApplicationThreeLiveBackends(t *testing.T, scenario ordersScenari
 			d.NotificationChannels = channels
 			d.CertificateOwnerNotices = true
 		}
-		d.LifecycleRenewBefore = 31 * 24 * time.Hour
+		// A renewal lead shorter than the 30-day leaf keeps the fixed renewal
+		// window, which runLifecycleOnceAt reaches 12 hours before expiry, and
+		// keeps this operator's 96-day warning at issuance. A lead covering the
+		// whole lifetime would defer that warning until renewal is overdue.
+		d.LifecycleRenewBefore = 7 * 24 * time.Hour
 		d.EndpointVerificationInterval = time.Second
 		d.AuditSigningKey = signer
 		d.ConnectorRegistry = registry

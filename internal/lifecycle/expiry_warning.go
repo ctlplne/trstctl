@@ -11,14 +11,15 @@ import (
 )
 
 // automaticRenewalWarningDue reports whether a certificate trstctl renews by
-// itself should warn now. One whose whole lifetime fits inside alertBefore, such
-// as a seven-day or an evaluation certificate, would otherwise warn the moment
-// it is issued and again for every successor, while the scheduler is renewing
-// it on time. Its warning waits until the end of its renewal window, the last
-// sixth of its signed lifetime, so it means that renewal is overdue. Longer
-// certificates warn at alertBefore as configured, and so does every certificate
-// a person renews.
-func automaticRenewalWarningDue(c store.Certificate, now time.Time, alertBefore time.Duration) bool {
+// itself should warn now. When both alertBefore and renewBefore cover its whole
+// lifetime, as for a seven-day or an evaluation certificate, the scheduler
+// renews it in the last third of its lifetime instead of at renewBefore, and a
+// warning at alertBefore would arrive the moment it is issued and again for
+// every successor while renewal is on time. Its warning waits until the end of
+// its renewal window, the last sixth of its signed lifetime, so it means that
+// renewal is overdue. Other certificates warn at alertBefore as configured, and
+// so does every certificate a person renews.
+func automaticRenewalWarningDue(c store.Certificate, now time.Time, alertBefore, renewBefore time.Duration) bool {
 	if c.NotAfter == nil || c.NotBefore == nil {
 		return true
 	}
@@ -37,7 +38,7 @@ func automaticRenewalWarningDue(c store.Certificate, now time.Time, alertBefore 
 		!c.CreatedAt.Before(notBefore) && c.CreatedAt.Before(notAfter) {
 		start = c.CreatedAt.UTC()
 	}
-	if alertBefore < notAfter.Sub(start) {
+	if alertBefore < notAfter.Sub(start) || renewBefore < notAfter.Sub(start) {
 		return true
 	}
 	renewalWindowEnd := notAfter.Add(-notAfter.Sub(notBefore) / 6)

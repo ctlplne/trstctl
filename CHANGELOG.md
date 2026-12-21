@@ -19,10 +19,11 @@
   from the deployment's database and never registers a new one. The guide no
   longer suggests copying an example workspace UUID, which created a second,
   empty workspace.
-- A certificate trstctl renews by itself whose whole lifetime fits inside
-  `alert_before`, such as a seven-day or an evaluation certificate, no longer
-  sends an expiry warning as soon as it is issued. It warns only when its renewal
-  is overdue. Certificates a person renews warn as before.
+- A certificate trstctl renews by itself whose whole lifetime fits inside both
+  `alert_before` and `renew_before`, such as a seven-day or an evaluation
+  certificate, no longer sends an expiry warning as soon as it is issued. It
+  warns only when its renewal is overdue. Certificates a person renews warn as
+  before.
 - The configuration guide documents `lifecycle.not_before_skew` and how its
   five-minute backdate shortens very short evaluation profiles.
 - A host destination's connector test no longer fails because the listener still

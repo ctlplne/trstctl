@@ -224,7 +224,7 @@ func (m *Manager) AlertExpiring(ctx context.Context, tenantID string) (int, erro
 	}
 	alerted := 0
 	for _, c := range certs {
-		if !automaticRenewalWarningDue(c, now, m.cfg.AlertBefore) {
+		if !automaticRenewalWarningDue(c, now, m.cfg.AlertBefore, m.cfg.RenewBefore) {
 			automatic, err := m.renewedAutomatically(ctx, tenantID, c)
 			if err != nil {
 				return alerted, err

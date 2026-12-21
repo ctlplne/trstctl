@@ -131,11 +131,13 @@ three signals, tenant-isolated at the database layer:
   stamps `alerted_at` so it doesn't nag, and emits `certificate.expiring`. When
   trstctl renews a certificate by itself (the lifecycle scheduler renews it for a
   deployed identity and no operator rollback holds that renewal) and its whole
-  lifetime fits inside `alert_before`, such as a seven-day or an evaluation
-  certificate, it would otherwise warn the moment it is issued and again for every
-  successor. Its warning waits until its renewal is overdue: the end of its renewal
-  window, in the last sixth of its signed lifetime. A failed renewal, a rollback
-  hold, or a certificate a person renews warns at `alert_before` as set.
+  lifetime fits inside both `alert_before` and `renew_before`, such as a seven-day
+  or an evaluation certificate, the scheduler renews it in the last third of its
+  lifetime, and a warning at `alert_before` would arrive the moment it is issued
+  and again for every successor. Its warning waits until its renewal is
+  overdue: the end of its renewal window, in the last sixth of its signed
+  lifetime. A failed renewal, a rollback hold, or a certificate a person renews
+  warns at `alert_before` as set.
 - **Alert when a renewal attempt fails.** A transition into `renewal_failed` queues
   one warning for the affected identity and owner. It preserves the standing
   deployment and points the operator to rotation history, retry status, and the

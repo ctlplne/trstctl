@@ -27,7 +27,9 @@ import (
 func TestExpiryWarningForAnAutomaticallyRenewedShortCertificateWaitsForAnOverdueRenewal(t *testing.T) {
 	s := newStore(t)
 	ctx := context.Background()
-	m, svc, log := newLifecycleManagerWithLog(t, s, lifecycle.Config{RenewBefore: time.Hour, AlertBefore: 7 * 24 * time.Hour, TTL: 90 * 24 * time.Hour})
+	// Both windows cover the five-day lifetime, so the scheduler renews in the
+	// last third and an at-issuance warning would be noise.
+	m, svc, log := newLifecycleManagerWithLog(t, s, lifecycle.Config{RenewBefore: 30 * 24 * time.Hour, AlertBefore: 7 * 24 * time.Hour, TTL: 90 * 24 * time.Hour})
 	owner, err := s.CreateOwner(ctx, store.Owner{TenantID: tenantA, Kind: "team", Name: "Payments", Email: "payments@example.test"})
 	if err != nil {
 		t.Fatal(err)

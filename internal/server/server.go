@@ -5093,7 +5093,7 @@ func (s *Server) runLifecycleAlertsAt(ctx context.Context, now time.Time) (int, 
 	if err != nil {
 		return 0, err
 	}
-	m := lifecycle.NewManager(s.store, nil, s.outbox, s.idem, s.log, lifecycle.Config{AlertBefore: s.lifecycleAlertBefore, ExpiryOwners: s.notifications.ExpiryOwners()})
+	m := lifecycle.NewManager(s.store, nil, s.outbox, s.idem, s.log, lifecycle.Config{AlertBefore: s.lifecycleAlertBefore, RenewBefore: s.lifecycleRenewBefore, ExpiryOwners: s.notifications.ExpiryOwners()})
 	alerted := 0
 	var errs []error
 	for _, tenant := range tenants {
