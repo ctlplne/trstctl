@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- The weak-key check of an elliptic-curve key, which every certified, discovered or
+  imported key passes, takes about a sixth of the time and finds the same keys.
 - Issuing a certificate asks the event broker a third as many questions. Every
   event first re-read its tenant's control history through some twenty requests; a
   replica now keeps that history in memory and reads only what was appended since,

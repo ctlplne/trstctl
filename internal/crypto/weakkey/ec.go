@@ -4,9 +4,9 @@ package weakkey
 
 import (
 	"crypto/elliptic"
-	"encoding/binary"
 	"fmt"
 	"math/big"
+	"math/bits"
 	"sync"
 )
 
@@ -14,8 +14,9 @@ import (
 // is n − k for a small k (the same x-coordinate, so the same weakness). The
 // eMudhra intermediates of October 2026 were all of this kind, with k below
 // 256. It covers every |k| ≤ ecSmallScalarBound with baby-step giant-step and
-// never a linear scan: a table of the x-coordinates of 1·G … m·G, built once
-// per curve, and 2·giantSteps point additions per key.
+// never a linear scan: a table of the x-coordinates of 1·G … m·G and the points
+// 1·M … giantSteps·M (M = m·G), built once per curve, and the x-coordinates of
+// Q ± j·M per key, which together need one modular inversion.
 const (
 	babySteps  = 1 << 16
 	giantSteps = 1 << 8
@@ -25,14 +26,17 @@ const (
 // 0 ≤ j ≤ giantSteps and 0 ≤ i ≤ m.
 const ecSmallScalarBound = giantSteps*babySteps + babySteps
 
-// ecCurve holds one NIST curve (a = −3) and its baby-step table.
+// ecCurve holds one NIST curve (a = −3) and its two step tables.
 type ecCurve struct {
 	name   string
 	params *elliptic.CurveParams
 	once   sync.Once
 	baby   map[uint64]uint32 // low 64 bits of x(i·G) → i, for 1 ≤ i ≤ m
-	mx, my *big.Int          // m·G, affine
+	giant  []affine          // j·M for 1 ≤ j ≤ giantSteps, at index j−1
 }
+
+// affine is a finite point in affine coordinates.
+type affine struct{ x, y *big.Int }
 
 var ecCurves = []*ecCurve{
 	{name: "P-224", params: elliptic.P224().Params()},
@@ -177,93 +181,122 @@ func (c *ecCurve) scalarBaseMult(k *big.Int) (x, y *big.Int, ok bool) {
 	return x, y, true
 }
 
+// low64 returns the low 64 bits of x ≥ 0.
 func low64(x *big.Int) uint64 {
-	var buf [8]byte
-	b := x.Bytes()
-	if len(b) >= 8 {
-		copy(buf[:], b[len(b)-8:])
-	} else {
-		copy(buf[8-len(b):], b)
+	var low uint64
+	for i, word := range x.Bits() {
+		if i*bits.UintSize >= 64 {
+			break
+		}
+		low |= uint64(word) << (i * bits.UintSize)
 	}
-	return binary.BigEndian.Uint64(buf[:])
+	return low
 }
 
 func (c *ecCurve) table() {
 	c.once.Do(func() {
-		f := field{p: c.params.P}
-		points := make([]jpoint, babySteps)
-		zs := make([]*big.Int, babySteps)
-		p := affinePoint(c.params.Gx, c.params.Gy)
-		for i := 0; i < babySteps; i++ {
-			points[i] = p
-			zs[i] = p.z
-			p = f.addAffine(p, c.params.Gx, c.params.Gy)
-		}
-		invs := f.inverses(zs)
+		baby := c.multiples(c.params.Gx, c.params.Gy, babySteps)
 		c.baby = make(map[uint64]uint32, babySteps)
-		for i := range points {
-			x, y := f.affine(points[i], invs[i])
-			key := low64(x)
+		for i, p := range baby {
+			key := low64(p.x)
 			if _, taken := c.baby[key]; !taken {
 				c.baby[key] = uint32(i + 1) // #nosec G115 -- the baby-step index is below 2^16, so it fits a uint32 (CWE-190)
 			}
-			if i == babySteps-1 {
-				c.mx, c.my = x, y
-			}
 		}
+		m := baby[babySteps-1]
+		c.giant = c.multiples(m.x, m.y, giantSteps)
 	})
+}
+
+// multiples returns 1·P … n·P for P = (px, py). None is the point at infinity:
+// n is far below the group order.
+func (c *ecCurve) multiples(px, py *big.Int, n int) []affine {
+	f := field{p: c.params.P}
+	points := make([]jpoint, n)
+	zs := make([]*big.Int, n)
+	p := affinePoint(px, py)
+	for i := range points {
+		points[i], zs[i] = p, p.z
+		p = f.addAffine(p, px, py)
+	}
+	out := make([]affine, n)
+	for i, zinv := range f.inverses(zs) {
+		out[i].x, out[i].y = f.affine(points[i], zinv)
+	}
+	return out
+}
+
+// search is the working space of one small-scalar search. Every value in it is
+// derived from a public key.
+type search struct {
+	product, quotient     big.Int
+	acc, inv, num, lambda big.Int
+	x                     big.Int
+	diff, prefix          [giantSteps]big.Int
+}
+
+var searches = sync.Pool{New: func() any { return new(search) }}
+
+// mod sets z = a mod p, for a of either sign. a must not be z.
+func (w *search) mod(z, a, p *big.Int) {
+	w.quotient.QuoRem(a, p, z)
+	if z.Sign() < 0 {
+		z.Add(z, p)
+	}
+}
+
+// mul sets z = a·b mod p. z may be a or b.
+func (w *search) mul(z, a, b, p *big.Int) {
+	w.mod(z, w.product.Mul(a, b), p)
 }
 
 // smallScalar returns s with Q = s·G and 0 < |s| ≤ ecSmallScalarBound, or 0
 // when the key is not of that form. A negative s means the private key is
 // n − |s|.
+//
+// Q − j·M and Q + j·M are both a chord from Q to a point with the x-coordinate
+// of j·M, so they share the denominator x(Q) − x(j·M), and Montgomery's trick
+// turns all of them into one modular inversion.
 func (c *ecCurve) smallScalar(qx, qy *big.Int) int64 {
 	c.table()
-	f := field{p: c.params.P}
-	negMy := new(big.Int).Sub(c.params.P, c.my)
-	type step struct {
-		pt   jpoint
-		j    int64
-		down bool // Q − j·M (true) or Q + j·M (false)
-	}
-	steps := make([]step, 0, 2*giantSteps+1)
-	down := affinePoint(qx, qy)
-	up := affinePoint(qx, qy)
-	steps = append(steps, step{pt: down, j: 0, down: true})
-	for j := int64(1); j <= giantSteps; j++ {
-		down = f.addAffine(down, c.mx, negMy)
-		up = f.addAffine(up, c.mx, c.my)
-		steps = append(steps, step{pt: down, j: j, down: true}, step{pt: up, j: j, down: false})
-	}
-	m := int64(babySteps)
+	w := searches.Get().(*search)
+	defer searches.Put(w)
+	p := c.params.P
+	const m = int64(babySteps)
+
 	var candidates []int64
-	var zs []*big.Int
-	var finite []step
-	for _, s := range steps {
-		if s.pt.z.Sign() == 0 {
-			// Q − j·M = O → Q = j·m·G; Q + j·M = O → Q = −j·m·G.
-			if s.down {
-				candidates = append(candidates, s.j*m)
-			} else {
-				candidates = append(candidates, -s.j*m)
-			}
-			continue
-		}
-		finite = append(finite, s)
-		zs = append(zs, s.pt.z)
+	if b, ok := c.baby[low64(qx)]; ok { // Q = ±i·G
+		candidates = append(candidates, int64(b), -int64(b))
 	}
-	invs := f.inverses(zs)
-	for i, s := range finite {
-		x, _ := f.affine(s.pt, invs[i])
-		baby, ok := c.baby[low64(x)]
-		if !ok {
+	w.acc.SetInt64(1)
+	for i := range c.giant {
+		d := &w.diff[i]
+		if d.Sub(qx, c.giant[i].x); d.Sign() < 0 {
+			d.Add(d, p)
+		}
+		if d.Sign() == 0 { // Q = ±j·M
+			j := int64(i + 1)
+			candidates = append(candidates, j*m, -j*m)
 			continue
 		}
-		b := int64(baby)
-		if s.down { // Q − j·M = ±i·G
-			candidates = append(candidates, s.j*m+b, s.j*m-b)
-		} else { // Q + j·M = ±i·G
-			candidates = append(candidates, b-s.j*m, -b-s.j*m)
+		w.prefix[i].Set(&w.acc)
+		w.mul(&w.acc, &w.acc, d, p)
+	}
+	w.inv.ModInverse(&w.acc, p)
+	for i := len(c.giant) - 1; i >= 0; i-- {
+		d, g, j := &w.diff[i], c.giant[i], int64(i+1)
+		if d.Sign() == 0 {
+			continue
+		}
+		w.mul(&w.acc, &w.inv, &w.prefix[i], p) // 1/d
+		w.mul(&w.inv, &w.inv, d, p)
+		// Q − j·M = ±i·G gives j·m ± i.
+		if b, ok := c.baby[w.chord(&w.acc, w.num.Add(qy, g.y), qx, g.x, p)]; ok {
+			candidates = append(candidates, j*m+int64(b), j*m-int64(b))
+		}
+		// Q + j·M = ±i·G gives −j·m ± i.
+		if b, ok := c.baby[w.chord(&w.acc, w.num.Sub(qy, g.y), qx, g.x, p)]; ok {
+			candidates = append(candidates, int64(b)-j*m, -int64(b)-j*m)
 		}
 	}
 	for _, s := range candidates {
@@ -286,6 +319,19 @@ func (c *ecCurve) smallScalar(qx, qy *big.Int) int64 {
 		}
 	}
 	return 0
+}
+
+// chord returns the low 64 bits of the x-coordinate of the sum of two points
+// with x-coordinates x1 and x2, where num is the difference of their
+// y-coordinates and dinv the inverse of the difference of their x-coordinates:
+// λ = num·dinv, x = λ² − x1 − x2.
+func (w *search) chord(dinv, num, x1, x2, p *big.Int) uint64 {
+	w.mul(&w.lambda, num, dinv, p)
+	w.product.Mul(&w.lambda, &w.lambda)
+	w.product.Sub(&w.product, x1)
+	w.product.Sub(&w.product, x2)
+	w.mod(&w.x, &w.product, p)
+	return low64(&w.x)
 }
 
 // checkEC reports a small private scalar.
