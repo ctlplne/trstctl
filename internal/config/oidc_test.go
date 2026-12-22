@@ -37,14 +37,16 @@ func TestOIDCDisabledNeedsNoConfig(t *testing.T) {
 // startup error (the fail-closed gate). Each missing essential is rejected.
 func TestOIDCEnabledFailsClosed(t *testing.T) {
 	cases := map[string]func(o *OIDC){
-		"missing issuer":         func(o *OIDC) { o.Issuer = "" },
-		"missing client_id":      func(o *OIDC) { o.ClientID = "" },
-		"missing auth_endpoint":  func(o *OIDC) { o.AuthEndpoint = "" },
-		"missing token_endpoint": func(o *OIDC) { o.TokenEndpoint = "" },
-		"missing redirect_uri":   func(o *OIDC) { o.RedirectURI = "" },
-		"missing session secret": func(o *OIDC) { o.SessionSecretFile = "" },
-		"no jwks":                func(o *OIDC) { o.JWKSJSON = ""; o.JWKSFile = "" },
-		"non-https endpoint":     func(o *OIDC) { o.AuthEndpoint = "http://idp.example.com/authorize" },
+		"missing issuer":    func(o *OIDC) { o.Issuer = "" },
+		"missing client_id": func(o *OIDC) { o.ClientID = "" },
+		"no auth_endpoint and an issuer without https":  func(o *OIDC) { o.AuthEndpoint, o.Issuer = "", "http://idp.example.com" },
+		"no token_endpoint and an issuer without https": func(o *OIDC) { o.TokenEndpoint, o.Issuer = "", "http://idp.example.com" },
+		"no keys and an issuer that is no URL":          func(o *OIDC) { o.JWKSJSON, o.Issuer = "", "idp.example.com" },
+		"pinned and published keys":                     func(o *OIDC) { o.JWKSURL = "https://idp.example.com/keys" },
+		"published keys without https":                  func(o *OIDC) { o.JWKSJSON, o.JWKSURL = "", "http://idp.example.com/keys" },
+		"missing redirect_uri":                          func(o *OIDC) { o.RedirectURI = "" },
+		"missing session secret":                        func(o *OIDC) { o.SessionSecretFile = "" },
+		"non-https endpoint":                            func(o *OIDC) { o.AuthEndpoint = "http://idp.example.com/authorize" },
 		"secret and secret ref both set": func(o *OIDC) {
 			o.ClientSecret = []byte("legacy-secret")
 			o.ClientSecretTenant = "tenant-a"
@@ -170,5 +172,29 @@ func TestOIDCClientSecretReferencesValidate(t *testing.T) {
 				t.Fatalf("%s: %v", name, err)
 			}
 		})
+	}
+}
+
+// The issuer, the client and the callback are enough: the provider publishes the
+// rest. A sign-in method without its own session secret shares the installation's.
+func TestOIDCNeedsOnlyWhatTheProviderCannotSay(t *testing.T) {
+	env := map[string]string{ // #nosec G101 -- setting names and example addresses; no credential value present (CWE-798)
+		"TRSTCTL_AUTH_OIDC_ENABLED":        "true",
+		"TRSTCTL_AUTH_OIDC_ISSUER":         "https://idp.example.com",
+		"TRSTCTL_AUTH_OIDC_CLIENT_ID":      "trstctl-ui",
+		"TRSTCTL_AUTH_OIDC_REDIRECT_URI":   "https://app.example.com/auth/callback",
+		"TRSTCTL_AUTH_OIDC_TENANT_CLAIM":   "tenant",
+		"TRSTCTL_AUTH_SESSION_SECRET_FILE": "/etc/trstctl/session/session.secret",
+	}
+	cfg, err := Load(func(key string) string { return env[key] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Auth.OIDC.SessionSecretFile; got != "/etc/trstctl/session/session.secret" {
+		t.Fatalf("session secret = %q, want the installation's", got)
+	}
+	env["TRSTCTL_AUTH_OIDC_SESSION_SECRET_FILE"] = "/var/lib/trstctl/oidc.secret"
+	if cfg, err = Load(func(key string) string { return env[key] }); err != nil || cfg.Auth.OIDC.SessionSecretFile != "/var/lib/trstctl/oidc.secret" {
+		t.Fatalf("session secret = %q (%v), want the configured one", cfg.Auth.OIDC.SessionSecretFile, err)
 	}
 }

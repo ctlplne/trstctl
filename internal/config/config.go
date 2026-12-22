@@ -534,8 +534,8 @@ type OIDC struct {
 	Enabled bool `json:"enabled,omitempty"`
 	// Issuer is the IdP's issuer identifier (the `iss` claim it stamps). Required.
 	Issuer string `json:"issuer,omitempty"`
-	// AuthorizationResponseIssParamSupported enables RFC 9207 callback `iss`
-	// validation when the IdP discovery document advertises it.
+	// AuthorizationResponseIssParamSupported requires the callback's `iss` parameter
+	// (RFC 9207). A discovery document that announces it turns this on by itself.
 	AuthorizationResponseIssParamSupported bool `json:"authorization_response_iss_parameter_supported,omitempty"`
 	// ClientID is trstctl's registered OAuth client id (the expected `aud`). Required.
 	ClientID string `json:"client_id,omitempty"`
@@ -565,24 +565,29 @@ type OIDC struct {
 	ClientSecretTenant string `json:"client_secret_tenant,omitempty"`
 	ClientSecretRef    string `json:"client_secret_ref,omitempty"`
 	// AuthEndpoint is the IdP authorization endpoint the browser is redirected to.
-	// Required.
+	// This, TokenEndpoint and the signing keys are read from the discovery document
+	// at the issuer when they are left out.
 	AuthEndpoint string `json:"auth_endpoint,omitempty"`
 	// TokenEndpoint is the IdP token endpoint the callback exchanges the code at.
-	// Required.
 	TokenEndpoint string `json:"token_endpoint,omitempty"`
 	// RedirectURI is this server's /auth/callback URL, registered with the IdP.
 	// Required.
 	RedirectURI string `json:"redirect_uri,omitempty"`
-	// JWKSFile is a path to the IdP's JWKS document (its signing public keys). One of
-	// JWKSFile / JWKSJSON is required so id_token signatures verify offline (no
-	// network fetch on the hot path).
+	// JWKSFile is a path to the IdP's JWKS document (its signing public keys). It
+	// pins the keys: they are never fetched, and stay the same until this changes.
 	JWKSFile string `json:"jwks_file,omitempty"`
 	// JWKSJSON is the IdP's JWKS document inline (an alternative to JWKSFile).
 	JWKSJSON string `json:"jwks_json,omitempty"`
+	// JWKSURL is where the IdP publishes that document (its jwks_uri), for a provider
+	// without discovery. Its keys, like discovered ones, are read at the first
+	// sign-in and again when the IdP replaces them.
+	JWKSURL string `json:"jwks_url,omitempty"`
+	// CAFile is a PEM bundle of the CA certificates that issue the IdP's server
+	// certificate, for a private CA. Empty uses the system's.
+	CAFile string `json:"ca_file,omitempty"`
 	// SessionSecretFile persists the HMAC secret that signs session cookies, so a
 	// restart does not invalidate live sessions. Created (0600) on first boot if
-	// absent. Required when Enabled (a process-random secret would log users out on
-	// every restart and could not be shared across HA replicas).
+	// absent. Loading the configuration defaults it to auth.session_secret_file.
 	SessionSecretFile string `json:"session_secret_file,omitempty"`
 	// SessionTTL is the lifetime of a session cookie (a Go duration). Empty defaults
 	// to 12h.
@@ -4333,6 +4338,7 @@ func Load(getenv func(string) string) (*Config, error) {
 		cfg = parsed
 	}
 	cfg.applyEnv(getenv)
+	cfg.shareSessionSecret()
 	cfg.normalizeExternalCATypes()
 	cfg.preferIndependentSignerTokens()
 	if err := cfg.Validate(); err != nil {
@@ -4821,6 +4827,8 @@ func applyAuthEnv(getenv func(string) string, a *Auth) {
 	setString(getenv, "TRSTCTL_AUTH_OIDC_REDIRECT_URI", &a.OIDC.RedirectURI)
 	setString(getenv, "TRSTCTL_AUTH_OIDC_JWKS_FILE", &a.OIDC.JWKSFile)
 	setString(getenv, "TRSTCTL_AUTH_OIDC_JWKS_JSON", &a.OIDC.JWKSJSON)
+	setString(getenv, "TRSTCTL_AUTH_OIDC_JWKS_URL", &a.OIDC.JWKSURL)
+	setString(getenv, "TRSTCTL_AUTH_OIDC_CA_FILE", &a.OIDC.CAFile)
 	setString(getenv, "TRSTCTL_AUTH_OIDC_SESSION_SECRET_FILE", &a.OIDC.SessionSecretFile)
 	setString(getenv, "TRSTCTL_AUTH_OIDC_SESSION_TTL", &a.OIDC.SessionTTL)
 	setString(getenv, "TRSTCTL_AUTH_OIDC_LOGIN_REDIRECT", &a.OIDC.LoginRedirect)
@@ -7308,10 +7316,17 @@ func (p Plugins) validate() []error {
 // isLoopbackHost reports whether host is a loopback hostname/IP (127.0.0.0/8, ::1,
 // or "localhost"), for the OIDC endpoint http exemption (RFC 8252).
 
+// secureProviderURL reports whether v is an https URL, or an http one of a loopback
+// host.
+func secureProviderURL(v string) bool {
+	u, err := url.Parse(v)
+	return err == nil && u.Host != "" && (u.Scheme == "https" || (u.Scheme == "http" && netsec.IsLoopbackHost(u.Hostname())))
+}
+
 // validate reports the configuration problems of an enabled OIDC block. It is the
-// fail-closed gate: a missing endpoint, missing client id/issuer, no signing keys,
-// no session secret, or no way to resolve a tenant is a hard startup error rather
-// than a silently degraded login.
+// fail-closed gate: a missing client id/issuer, endpoints or signing keys that are
+// neither set nor readable from the issuer, no session secret, or no way to resolve
+// a tenant is a hard startup error rather than a silently degraded login.
 func (o OIDC) validate() []error {
 	var errs []error
 	req := func(v, name string) {
@@ -7321,12 +7336,17 @@ func (o OIDC) validate() []error {
 	}
 	req(o.Issuer, "issuer")
 	req(o.ClientID, "client_id")
-	req(o.AuthEndpoint, "auth_endpoint")
-	req(o.TokenEndpoint, "token_endpoint")
 	req(o.RedirectURI, "redirect_uri")
 	req(o.SessionSecretFile, "session_secret_file")
-	if strings.TrimSpace(o.JWKSFile) == "" && strings.TrimSpace(o.JWKSJSON) == "" {
-		errs = append(errs, errors.New("auth.oidc requires jwks_file or jwks_json (the IdP signing keys) when enabled"))
+	pinned := strings.TrimSpace(o.JWKSFile) != "" || strings.TrimSpace(o.JWKSJSON) != ""
+	published := strings.TrimSpace(o.JWKSURL) != ""
+	if pinned && published {
+		errs = append(errs, errors.New("auth.oidc.jwks_url excludes jwks_file and jwks_json; pin the keys or follow the provider, not both"))
+	}
+	if complete := strings.TrimSpace(o.AuthEndpoint) != "" && strings.TrimSpace(o.TokenEndpoint) != "" && (pinned || published); !complete &&
+		strings.TrimSpace(o.Issuer) != "" && !secureProviderURL(o.Issuer) {
+		errs = append(errs, fmt.Errorf("auth.oidc.issuer %q must be an absolute https URL, because the provider's discovery document is read from it "+
+			"(http is allowed only for a loopback host); or set auth_endpoint, token_endpoint and jwks_url, jwks_file or jwks_json", o.Issuer))
 	}
 	// bytes.TrimSpace, not strings.TrimSpace(string(...)): converting the secret to
 	// a string here would reintroduce exactly the unwipeable copy this field's type
@@ -7356,13 +7376,12 @@ func (o OIDC) validate() []error {
 	// (RFC 8252) treats loopback as a safe, non-network transport, which is also what
 	// makes a local mock IdP and a `kind`/dev IdP usable.
 	for _, e := range []struct{ v, name string }{
-		{o.AuthEndpoint, "auth_endpoint"}, {o.TokenEndpoint, "token_endpoint"}, {o.RedirectURI, "redirect_uri"},
+		{o.AuthEndpoint, "auth_endpoint"}, {o.TokenEndpoint, "token_endpoint"}, {o.RedirectURI, "redirect_uri"}, {o.JWKSURL, "jwks_url"},
 	} {
 		if strings.TrimSpace(e.v) == "" {
 			continue
 		}
-		u, err := url.Parse(e.v)
-		if err != nil || u.Host == "" || (u.Scheme != "https" && (u.Scheme != "http" || !netsec.IsLoopbackHost(u.Hostname()))) {
+		if !secureProviderURL(e.v) {
 			errs = append(errs, fmt.Errorf("auth.oidc.%s %q must be an absolute https URL (http is allowed only for a loopback host)", e.name, e.v))
 		}
 	}

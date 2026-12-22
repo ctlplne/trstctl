@@ -37,31 +37,30 @@ Then configure:
 ```sh
 export TRSTCTL_AUTH_OIDC_ENABLED=true
 export TRSTCTL_AUTH_OIDC_ISSUER=https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/v2.0
-export TRSTCTL_AUTH_OIDC_AUTHORIZATION_RESPONSE_ISS_PARAMETER_SUPPORTED=true
 export TRSTCTL_AUTH_OIDC_CLIENT_ID=11111111-1111-1111-1111-111111111111
 export TRSTCTL_AUTH_OIDC_CLIENT_SECRET_TENANT=11111111-1111-1111-1111-111111111111 # your workspace ID
 export TRSTCTL_AUTH_OIDC_CLIENT_SECRET_REF=secret://sso/entra
-export TRSTCTL_AUTH_OIDC_AUTH_ENDPOINT=https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/oauth2/v2.0/authorize
-export TRSTCTL_AUTH_OIDC_TOKEN_ENDPOINT=https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/oauth2/v2.0/token
 export TRSTCTL_AUTH_OIDC_REDIRECT_URI=https://trstctl.example.com/auth/callback
-export TRSTCTL_AUTH_OIDC_JWKS_FILE=/etc/trstctl/oidc/entra-jwks.json
-export TRSTCTL_AUTH_OIDC_SESSION_SECRET_FILE=/var/lib/trstctl/oidc-session.key
-export TRSTCTL_AUTH_OIDC_TENANT_CLAIM=tid
-export TRSTCTL_AUTH_OIDC_GROUPS_CLAIM=groups
+# Everyone who may use this application signs in to one workspace, and may read it
+# until an administrator gives them a role.
+export TRSTCTL_AUTH_OIDC_DEFAULT_TENANT=11111111-1111-1111-1111-111111111111 # your workspace ID
+export TRSTCTL_AUTH_OIDC_ALLOW_DEFAULT_TENANT=true
+export TRSTCTL_AUTH_OIDC_DEFAULT_ROLES=viewer
 ```
 
-Every user must map to a workspace, or sign-in ends at
-`/login?error=tenant_access_not_configured` (the server log names the subject).
-See [Map users to a workspace](index.md#map-users-to-a-workspace).
+trstctl reads the endpoints and signing keys from the issuer's discovery document at
+the first sign-in, and follows the keys when they are replaced. A provider behind a
+private CA also needs [its CA certificate](index.md#the-providers-certificate-and-an-installation-without-access-to-it).
 
-Use `TRSTCTL_AUTH_OIDC_TENANT_CLAIM=tid` only when the Entra tenant ID is mapped to
-the correct trstctl tenant. Otherwise use explicit subject or group mappings.
+To give people a workspace and roles by their groups instead, set
+`TRSTCTL_AUTH_OIDC_GROUPS_CLAIM=groups` and
+[map the groups](index.md#map-users-to-a-workspace).
 
 ## Verification
 
 Start `/auth/login`. Entra receives an authorization-code request with PKCE S256,
-state, and nonce. After `/auth/callback`, trstctl validates the ID token, checks the
-authorization response `iss`, and maps the `groups` object IDs to tenant roles.
+state, and nonce. After `/auth/callback`, trstctl validates the ID token and signs you
+in to the workspace.
 
 For back-channel logout, Entra posts to `/auth/oidc/back-channel-logout` when the
 feature is enabled. trstctl verifies the logout token using the same issuer, client

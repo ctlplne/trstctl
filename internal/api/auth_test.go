@@ -23,10 +23,17 @@ const (
 	testOIDCIssuer = "https://idp.example.test"
 )
 
+// providerEndpoints is a provider whose callbacks name it when issParameter is set.
+func providerEndpoints(issParameter bool) func(context.Context) (string, bool, error) {
+	return func(context.Context) (string, bool, error) {
+		return "https://idp.example.test/authorize", issParameter, nil
+	}
+}
+
 func authConfig() (api.AuthConfig, *auth.SessionIssuer) {
 	sessions := auth.NewSessionIssuer([]byte("test-secret-0123456789abcdef0123"), time.Hour)
 	cfg := api.AuthConfig{
-		AuthEndpoint:       "https://idp.example.test/authorize",
+		OIDCEndpoints:      providerEndpoints(false),
 		ClientID:           "trstctl-ui",
 		RedirectURI:        "https://app.example.test/auth/callback",
 		DefaultTenant:      testTenant,
@@ -402,7 +409,7 @@ func TestAuthCallbackRejectsPreLoginIPMismatch(t *testing.T) {
 func TestAuthCallbackRejectsWrongAuthorizationResponseIssuer(t *testing.T) {
 	cfg, _ := authConfig()
 	cfg.Issuer = "https://idp.example.test"
-	cfg.AuthorizationResponseIssParamSupported = true
+	cfg.OIDCEndpoints = providerEndpoints(true)
 	h := api.New(nil, nil, nil, api.WithAuth(cfg))
 	login := httptest.NewRecorder()
 	h.ServeHTTP(login, httptest.NewRequest(http.MethodGet, "/auth/login", nil))
@@ -422,7 +429,7 @@ func TestAuthCallbackRejectsWrongAuthorizationResponseIssuer(t *testing.T) {
 func TestAuthCallbackRejectsMissingAuthorizationResponseIssuer(t *testing.T) {
 	cfg, _ := authConfig()
 	cfg.Issuer = "https://idp.example.test"
-	cfg.AuthorizationResponseIssParamSupported = true
+	cfg.OIDCEndpoints = providerEndpoints(true)
 	h := api.New(nil, nil, nil, api.WithAuth(cfg))
 	login := httptest.NewRecorder()
 	h.ServeHTTP(login, httptest.NewRequest(http.MethodGet, "/auth/login", nil))
@@ -442,7 +449,7 @@ func TestAuthCallbackRejectsMissingAuthorizationResponseIssuer(t *testing.T) {
 func TestAuthCallbackAcceptsMatchingAuthorizationResponseIssuer(t *testing.T) {
 	cfg, sessions := authConfig()
 	cfg.Issuer = "https://idp.example.test"
-	cfg.AuthorizationResponseIssParamSupported = true
+	cfg.OIDCEndpoints = providerEndpoints(true)
 	h := api.New(nil, nil, nil, api.WithAuth(cfg))
 	login := httptest.NewRecorder()
 	h.ServeHTTP(login, httptest.NewRequest(http.MethodGet, "/auth/login", nil))

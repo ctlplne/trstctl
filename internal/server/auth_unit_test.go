@@ -81,11 +81,18 @@ func TestOIDCExchangeSendsStoredConfidentialClientSecret(t *testing.T) {
 		_, _ = w.Write([]byte(`{"id_token":"id-token-from-confidential-client"}`))
 	}))
 	t.Cleanup(idp.Close)
-	exchange := oidcExchange(config.OIDC{
+	settings := config.OIDC{
+		AuthEndpoint:  idp.URL,
 		TokenEndpoint: idp.URL,
+		JWKSURL:       idp.URL,
 		RedirectURI:   "https://app.example.test/auth/callback",
 		ClientID:      "trstctl-ui",
-	}, idp.Client(), func(context.Context) ([]byte, error) {
+	}
+	provider, err := newOIDCProvider(settings, idp.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	exchange := oidcExchange(settings, provider, idp.Client(), func(context.Context) ([]byte, error) {
 		return []byte("stored-confidential-secret"), nil
 	})
 

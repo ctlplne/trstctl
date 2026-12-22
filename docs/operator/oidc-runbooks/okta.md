@@ -38,32 +38,32 @@ Then configure:
 ```sh
 export TRSTCTL_AUTH_OIDC_ENABLED=true
 export TRSTCTL_AUTH_OIDC_ISSUER=https://your-org.okta.com/oauth2/default
-export TRSTCTL_AUTH_OIDC_AUTHORIZATION_RESPONSE_ISS_PARAMETER_SUPPORTED=true
 export TRSTCTL_AUTH_OIDC_CLIENT_ID=0oaexampleclientid
 export TRSTCTL_AUTH_OIDC_CLIENT_SECRET_TENANT=11111111-1111-1111-1111-111111111111 # your workspace ID
 export TRSTCTL_AUTH_OIDC_CLIENT_SECRET_REF=secret://sso/okta
-export TRSTCTL_AUTH_OIDC_AUTH_ENDPOINT=https://your-org.okta.com/oauth2/default/v1/authorize
-export TRSTCTL_AUTH_OIDC_TOKEN_ENDPOINT=https://your-org.okta.com/oauth2/default/v1/token
 export TRSTCTL_AUTH_OIDC_REDIRECT_URI=https://trstctl.example.com/auth/callback
-export TRSTCTL_AUTH_OIDC_JWKS_FILE=/etc/trstctl/oidc/okta-jwks.json
-export TRSTCTL_AUTH_OIDC_SESSION_SECRET_FILE=/var/lib/trstctl/oidc-session.key
-export TRSTCTL_AUTH_OIDC_TENANT_CLAIM=tenant
-export TRSTCTL_AUTH_OIDC_GROUPS_CLAIM=groups
+# Everyone who may use this application signs in to one workspace, and may read it
+# until an administrator gives them a role.
+export TRSTCTL_AUTH_OIDC_DEFAULT_TENANT=11111111-1111-1111-1111-111111111111 # your workspace ID
+export TRSTCTL_AUTH_OIDC_ALLOW_DEFAULT_TENANT=true
+export TRSTCTL_AUTH_OIDC_DEFAULT_ROLES=viewer
 ```
 
-Every user must map to a workspace, or sign-in ends at
-`/login?error=tenant_access_not_configured` (the server log names the subject).
-See [Map users to a workspace](index.md#map-users-to-a-workspace).
+trstctl reads the endpoints and signing keys from the issuer's discovery document at
+the first sign-in, and follows the keys when they are replaced. A provider behind a
+private CA also needs [its CA certificate](index.md#the-providers-certificate-and-an-installation-without-access-to-it).
 
-For the org authorization server, remove `/oauth2/default` from the issuer and use
-the org server's authorize, token, and JWKS endpoints. Keep every value byte-for-byte
-aligned with Okta discovery metadata.
+To give people a workspace and roles by their groups instead, set
+`TRSTCTL_AUTH_OIDC_GROUPS_CLAIM=groups` and
+[map the groups](index.md#map-users-to-a-workspace).
+
+For the org authorization server, remove `/oauth2/default` from the issuer.
 
 ## Verification
 
 Start `/auth/login`. Okta should receive an authorization-code request with PKCE S256.
-After `/auth/callback`, trstctl checks the authorization response `iss`, verifies the
-ID token against the Okta JWKS, and maps one Okta group to one trstctl tenant role.
+After `/auth/callback`, trstctl verifies the ID token against the Okta JWKS and signs
+you in to the workspace.
 
 Back-channel logout, when enabled in Okta, targets
 `/auth/oidc/back-channel-logout`. trstctl validates the logout token before clearing

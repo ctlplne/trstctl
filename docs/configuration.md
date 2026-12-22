@@ -2746,22 +2746,29 @@ dropping a user into the wrong tenant.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `TRSTCTL_AUTH_OIDC_ENABLED` | `false` | Enables served OIDC login at `/auth/login` and `/auth/callback`. |
-| `TRSTCTL_AUTH_OIDC_ISSUER` | unset | Expected OIDC issuer. |
-| `TRSTCTL_AUTH_OIDC_AUTHORIZATION_RESPONSE_ISS_PARAMETER_SUPPORTED` | `false` | Requires the callback `iss` parameter to match the issuer when the IdP advertises RFC 9207 support. |
+| `TRSTCTL_AUTH_OIDC_ISSUER` | unset | The provider's issuer, spelled exactly as in its discovery document. The endpoints and signing keys left out below are read from `<issuer>/.well-known/openid-configuration` at the first sign-in. |
+| `TRSTCTL_AUTH_OIDC_CA_FILE` | unset | `auth.oidc.ca_file`: PEM file with the CA certificates that issue the provider's server certificate, for a private CA. Read at startup; it replaces the system roots for the provider. |
+| `TRSTCTL_AUTH_OIDC_AUTHORIZATION_RESPONSE_ISS_PARAMETER_SUPPORTED` | from discovery | Requires the callback's `iss` parameter to match the issuer (RFC 9207). Set it only when you set the endpoints yourself and the provider announces the parameter; a provider that does not send it cannot sign anyone in while this is `true`. |
 | `TRSTCTL_AUTH_OIDC_CLIENT_ID` | unset | Expected OIDC audience / client id. |
 | `TRSTCTL_AUTH_OIDC_CLIENT_SECRET` | unset | Inline confidential-client secret for the code→token exchange. Required for a confidential client unless the tenant-scoped credential-store reference below is used instead; a public/PKCE client may leave it empty. |
 | `TRSTCTL_AUTH_OIDC_CLIENT_SECRET_TENANT` / `TRSTCTL_AUTH_OIDC_CLIENT_SECRET_REF` | unset | Where a confidential client's secret is read from at each token exchange: `secret://name` in that tenant's secret store (write it with `trstctl-cli secrets store put` or in the console; see [Store the client secret](operator/oidc-runbooks/index.md#store-the-client-secret)), or `file:/path` for a file only the trstctl user can read, which takes no tenant. |
-| `TRSTCTL_AUTH_OIDC_AUTH_ENDPOINT` | unset | The IdP's authorization endpoint the browser is redirected to. Required. |
-| `TRSTCTL_AUTH_OIDC_TOKEN_ENDPOINT` | unset | The IdP's token endpoint the callback exchanges the authorization code at. Required. |
+| `TRSTCTL_AUTH_OIDC_AUTH_ENDPOINT` | from discovery | The IdP's authorization endpoint the browser is redirected to. |
+| `TRSTCTL_AUTH_OIDC_TOKEN_ENDPOINT` | from discovery | The IdP's token endpoint the callback exchanges the authorization code at. |
 | `TRSTCTL_AUTH_OIDC_REDIRECT_URI` | unset | External callback URL, usually `https://trstctl.example.com/auth/callback`. |
-| `TRSTCTL_AUTH_OIDC_JWKS_FILE` / `TRSTCTL_AUTH_OIDC_JWKS_JSON` | unset | IdP signing keys used for offline id_token verification. |
+| `TRSTCTL_AUTH_OIDC_JWKS_URL` | from discovery | Where the IdP publishes its signing keys. They are read at the first sign-in, every hour in use, and when a token names a key trstctl does not know yet. While the IdP cannot be read, the last keys count for a day. |
+| `TRSTCTL_AUTH_OIDC_JWKS_FILE` / `TRSTCTL_AUTH_OIDC_JWKS_JSON` | unset | Pinned signing keys instead, never fetched. Replace them and restart when the IdP replaces its keys. |
+| `TRSTCTL_AUTH_OIDC_SESSION_SECRET_FILE` | `TRSTCTL_AUTH_SESSION_SECRET_FILE` | A separate HMAC secret file for browser sessions, created with 32 random bytes if absent. |
+| `TRSTCTL_AUTH_OIDC_SESSION_TTL` | `12h` | How long a browser session lasts. |
+| `TRSTCTL_AUTH_OIDC_DEFAULT_TENANT` / `TRSTCTL_AUTH_OIDC_ALLOW_DEFAULT_TENANT` | unset / `false` | The workspace of everyone no other mapping matches, and the switch that allows it. See [Map users to a workspace](operator/oidc-runbooks/index.md#map-users-to-a-workspace). |
+| `TRSTCTL_AUTH_OIDC_TENANT_CLAIM` / `TRSTCTL_AUTH_OIDC_CLAIM_IS_TENANT` | unset / `false` | The token claim that names a workspace, and whether its value is the workspace ID itself. Otherwise `tenant_mappings` must have a `claim` row for each value. |
+| `TRSTCTL_AUTH_OIDC_GROUPS_CLAIM` | unset | The token claim with the person's groups, for the `group` rows of `tenant_mappings`. |
 | `TRSTCTL_AUTH_OIDC_DEFAULT_ROLES` | unset | Comma-separated roles for an OIDC session whose tenant mapping names none. A tenant member record that names roles replaces them (see [session roles](#session-roles)). |
 | `TRSTCTL_AUTH_SAML_ENABLED` | `false` | Enables the served SAML 2.0 SP. |
 | `TRSTCTL_AUTH_SAML_ENTITY_ID` | unset | Stable SP entity ID, often the metadata URL. |
 | `TRSTCTL_AUTH_SAML_METADATA_URL` | unset | External URL for `/auth/saml/metadata`. |
 | `TRSTCTL_AUTH_SAML_ACS_URL` | unset | External assertion consumer service URL for `/auth/saml/acs`. |
 | `TRSTCTL_AUTH_SAML_IDP_METADATA_FILE` / `TRSTCTL_AUTH_SAML_IDP_METADATA_XML` | unset | IdP metadata XML containing the signing certificate. |
-| `TRSTCTL_AUTH_SAML_SESSION_SECRET_FILE` | unset | HMAC secret file used to sign browser sessions. |
+| `TRSTCTL_AUTH_SAML_SESSION_SECRET_FILE` | `TRSTCTL_AUTH_SESSION_SECRET_FILE` | A separate HMAC secret file for browser sessions. |
 | `TRSTCTL_AUTH_SAML_TENANT_CLAIM` | unset | SAML attribute whose value feeds tenant mapping. |
 | `TRSTCTL_AUTH_SAML_GROUPS_CLAIM` | unset | SAML attribute whose values feed group-to-tenant mapping. |
 | `TRSTCTL_AUTH_SAML_DEFAULT_ROLES` | unset | Roles for a SAML session whose tenant mapping names none; member roles replace them as for OIDC. |
@@ -2775,7 +2782,7 @@ dropping a user into the wrong tenant.
 | `TRSTCTL_AUTH_LDAP_USER_SEARCH_BASE_DN` / `TRSTCTL_AUTH_LDAP_USER_FILTER` | unset | User lookup when no direct-bind template is used. |
 | `TRSTCTL_AUTH_LDAP_GROUP_SEARCH_BASE_DN` / `TRSTCTL_AUTH_LDAP_GROUP_FILTER` | unset | Group lookup; `{user_dn}` and `{username}` are escaped before search. |
 | `TRSTCTL_AUTH_LDAP_GROUP_NAME_ATTRIBUTE` | unset | Group attribute mapped to `tenant_mappings[].group`, usually `cn`. |
-| `TRSTCTL_AUTH_LDAP_SESSION_SECRET_FILE` | unset | HMAC secret file used to sign browser sessions. |
+| `TRSTCTL_AUTH_LDAP_SESSION_SECRET_FILE` | `TRSTCTL_AUTH_SESSION_SECRET_FILE` | A separate HMAC secret file for browser sessions. |
 | `TRSTCTL_AUTH_LDAP_DEFAULT_ROLES` | unset | Roles for an LDAP session whose tenant mapping names none; member roles replace them as for OIDC. |
 
 A wrong password, an unknown or disabled user, an unreachable directory and a TLS
@@ -2859,7 +2866,7 @@ keeps using it for everyone else.
 | --- | --- | --- |
 | `TRSTCTL_AUTH_LOCAL_ENABLED` | `true` | Serves `POST /setup/claim` and `POST /auth/local/login`. Off removes both routes. |
 | `TRSTCTL_AUTH_LOCAL_MAX_CONCURRENT_HASHES` | `4` | At most this many Argon2id hashes run at once (0 to 64). A request over the bound answers `429` with `Retry-After` at once instead of queueing, so a flood of sign-ins cannot exhaust memory. |
-| `TRSTCTL_AUTH_SESSION_SECRET_FILE` | `data/auth/session.secret` | HMAC secret that signs browser sessions when no identity provider is configured. It is created with 32 random bytes and mode `0600` on first use. While left at its default and the issuing CA certificate file (`ca.cert_file`) has been moved, it is created beside that file as `session.secret` instead, so a deployment that moves its state paths never needs the working directory to be writable. The Helm chart mounts one shared Kubernetes Secret (`session.existingSecret`, or a generated one kept across upgrades) so every replica signs and verifies with the same key; the Compose file sets `/data/auth/session.secret` in the control plane's volume. With an identity provider, that provider's own session secret signs local sessions too, so one cookie format serves every method. |
+| `TRSTCTL_AUTH_SESSION_SECRET_FILE` | `data/auth/session.secret` | HMAC secret that signs browser sessions, for every sign-in method that names no `session_secret_file` of its own. It is created with 32 random bytes and mode `0600` on first use. While left at its default and the issuing CA certificate file (`ca.cert_file`) has been moved, it is created beside that file as `session.secret` instead, so a deployment that moves its state paths never needs the working directory to be writable. The Helm chart mounts one shared Kubernetes Secret (`session.existingSecret`, or a generated one kept across upgrades) so every replica signs and verifies with the same key; the Compose file sets `/data/auth/session.secret` in the control plane's volume. When an identity provider names its own session secret, that one signs local sessions too, so one cookie format serves every method. |
 
 The routes and what they answer:
 
@@ -3018,7 +3025,7 @@ from events, and rows idle for a day are removed.
 
 **Upgrading an install that has an identity provider.** Existing sessions stay valid:
 local sign-in reuses that provider's session issuer and secret, and
-`auth.session_secret_file` is not read. An install with no identity provider
+`auth.session_secret_file` is not read while the provider names its own. An install with no identity provider
 created no sessions before, so there is nothing to invalidate. The old
 `/auth/breakglass/login` emergency-administrator route was never mounted by the
 control plane and is removed; the CA emergency issuance ceremony is a different
@@ -3063,10 +3070,10 @@ when more than one method is enabled.
 
 ### Session roles
 
-Browser sessions survive a restart. Their signing key comes from the configured
-sign-in methods (the first identity provider's `session_secret_file`, or
-`auth.session_secret_file` with local sign-in alone), so enabling or disabling a
-method changes the key and everyone signs in again after that restart.
+Browser sessions survive a restart. They are signed with `auth.session_secret_file`,
+or with the `session_secret_file` of the first identity provider that names its own.
+Enabling or disabling such a provider changes the key, and everyone signs in again
+after that restart.
 
 A browser session starts with the roles of the tenant mapping that matched
 (`tenant_mappings[].roles`), or with `default_roles` when that mapping names none.

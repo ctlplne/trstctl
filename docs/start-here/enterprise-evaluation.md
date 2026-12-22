@@ -87,9 +87,9 @@ for the workspace, with a reason.
   prerequisite listed in [Regulated CA governance mode](../configuration.md#regulated-ca-governance-mode)
   is set: the policy gate, four-eyes approval with at least two approvers, a
   default profile and revocation publication. Set them together.
-- **Single sign-on**: OIDC and SAML each need a `session_secret_file`
-  (created on first start) besides the provider settings; see the provider
-  examples in [Configuration](../configuration.md).
+- **Single sign-on**: OIDC needs the issuer, client and callback address; start from the
+  [runbook for your provider](../operator/oidc-runbooks/index.md). SAML, LDAP, Kerberos
+  and NTLM examples are in [Configuration](../configuration.md#browser-sso).
 
 ## How many people each control needs
 

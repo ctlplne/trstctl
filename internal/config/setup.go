@@ -152,6 +152,26 @@ func (c Config) EffectiveAuthSessionSecretFile() string {
 	return configured
 }
 
+// shareSessionSecret gives an enabled sign-in method that names no session secret
+// the one local sign-in uses. Every replica already shares that file, and adding
+// single sign-on to a running installation then signs nobody out.
+func (c *Config) shareSessionSecret() {
+	for _, method := range []struct {
+		enabled bool
+		file    *string
+	}{
+		{c.Auth.OIDC.Enabled, &c.Auth.OIDC.SessionSecretFile},
+		{c.Auth.SAML.Enabled, &c.Auth.SAML.SessionSecretFile},
+		{c.Auth.LDAP.Enabled, &c.Auth.LDAP.SessionSecretFile},
+		{c.Auth.Kerberos.Enabled, &c.Auth.Kerberos.SessionSecretFile},
+		{c.Auth.NTLM.Enabled, &c.Auth.NTLM.SessionSecretFile},
+	} {
+		if method.enabled && strings.TrimSpace(*method.file) == "" {
+			*method.file = c.EffectiveAuthSessionSecretFile()
+		}
+	}
+}
+
 // DefaultLocalMaxConcurrentHashes bounds concurrent Argon2id hashing for local
 // sign-in: each hash holds 64 MiB, so the default is a 256 MiB ceiling.
 const DefaultLocalMaxConcurrentHashes = 4

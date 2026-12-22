@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"math"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"runtime"
@@ -81,13 +82,13 @@ type AuthConfig struct {
 	LoginSources []string
 	OIDCEnabled  bool
 	Issuer       string // provider issuer expected in id_token and, when advertised, callback iss
-	AuthEndpoint string // provider authorization endpoint
 	ClientID     string
 	RedirectURI  string // this server's /auth/callback URL, registered with the provider
-	// AuthorizationResponseIssParamSupported mirrors the provider discovery
-	// metadata. When true, RFC 9207 requires the callback's iss query parameter to
-	// be present and equal to Issuer before trstctl exchanges the code.
-	AuthorizationResponseIssParamSupported bool
+	// OIDCEndpoints returns the provider's authorization endpoint, and whether the
+	// provider names itself in the callback. RFC 9207 then requires the callback's
+	// iss query parameter to be present and equal to Issuer before the code is
+	// exchanged.
+	OIDCEndpoints func(context.Context) (authorization string, issParameter bool, err error)
 	// DefaultTenant / DefaultRoles are the LEGACY single-tenant fallback. They are no
 	// longer applied directly at session issue — the per-user → tenant mapping
 	// (ResolveTenant) is authoritative (TENANT-004). They remain so a deployment that
@@ -371,6 +372,12 @@ func (a *API) authLogin(w http.ResponseWriter, r *http.Request) {
 	if !a.allowSpecialRouteRequest(w, r, specialRouteAbuseRequest{}) {
 		return
 	}
+	returnTo := safeLoginReturnPath(r.URL.Query().Get("return_to"))
+	authorizationEndpoint, _, err := a.auth.OIDCEndpoints(r.Context())
+	if err != nil {
+		a.refuseOIDCSignIn(w, r, http.StatusBadGateway, "the identity provider's settings could not be read", err, returnTo)
+		return
+	}
 	state, err := auth.RandomState()
 	if err != nil {
 		a.writeError(w, err)
@@ -394,7 +401,7 @@ func (a *API) authLogin(w http.ResponseWriter, r *http.Request) {
 	// A277: reauth=1 asks the provider for a fresh sign-in, which the
 	// callback then proves from the id_token's auth_time.
 	reauth := r.URL.Query().Get("reauth") == "1"
-	preLoginID, err := a.oidcPreLogin.create(state, nonce, pkceVerifier, requestClientIP(r), r.UserAgent(), safeLoginReturnPath(r.URL.Query().Get("return_to")), reauth)
+	preLoginID, err := a.oidcPreLogin.create(state, nonce, pkceVerifier, requestClientIP(r), r.UserAgent(), returnTo, reauth)
 	if err != nil {
 		var capacityErr oidcPreLoginCapacityError
 		if errors.As(err, &capacityErr) {
@@ -412,7 +419,7 @@ func (a *API) authLogin(w http.ResponseWriter, r *http.Request) {
 	if reauth {
 		codeURL = auth.ReauthenticationCodeURL
 	}
-	redirectURL, err := codeURL(a.auth.AuthEndpoint, a.auth.ClientID, a.auth.RedirectURI, state, nonce, pkceChallenge)
+	redirectURL, err := codeURL(authorizationEndpoint, a.auth.ClientID, a.auth.RedirectURI, state, nonce, pkceChallenge)
 	if err != nil {
 		a.writeError(w, err)
 		return
@@ -426,47 +433,56 @@ func (a *API) authCallback(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	preLoginCookie, err := r.Cookie(preLoginCookieName)
 	if err != nil || preLoginCookie.Value == "" || a.oidcPreLogin == nil {
-		a.writeError(w, errStatus(http.StatusBadRequest, "invalid OIDC pre-login state"))
+		a.refuseOIDCSignIn(w, r, http.StatusBadRequest, "invalid OIDC pre-login state", errors.New("this browser started no sign-in, or it finished already"), "")
 		return
 	}
 	preLogin, err := a.oidcPreLogin.consume(preLoginCookie.Value)
 	if err != nil {
-		a.writeError(w, errStatus(http.StatusBadRequest, "invalid OIDC pre-login state"))
+		a.refuseOIDCSignIn(w, r, http.StatusBadRequest, "invalid OIDC pre-login state", errors.New("the sign-in took too long, or its answer was already used"), "")
 		return
+	}
+	refuse := func(status int, detail string, cause error) {
+		a.refuseOIDCSignIn(w, r, status, detail, cause, preLogin.ReturnTo)
 	}
 	stateCookie, err := r.Cookie(stateCookieName)
 	if err != nil || stateCookie.Value == "" ||
 		!crypto.ConstantTimeEqual([]byte(stateCookie.Value), []byte(q.Get("state"))) ||
 		!crypto.ConstantTimeEqual([]byte(preLogin.State), []byte(q.Get("state"))) {
-		a.writeError(w, errStatus(http.StatusBadRequest, "invalid OIDC state"))
+		refuse(http.StatusBadRequest, "invalid OIDC state", nil)
 		return
 	}
 	if err := a.checkPreLoginBinding(r, preLogin); err != nil {
-		a.writeError(w, err)
+		refuse(http.StatusBadRequest, "OIDC pre-login browser binding mismatch", err)
 		return
 	}
-	if err := a.checkAuthorizationResponseIssuer(q.Get("iss")); err != nil {
-		a.writeError(w, err)
+	if detail, err := a.checkAuthorizationResponseIssuer(r.Context(), q.Get("iss")); err != nil {
+		refuse(http.StatusBadRequest, detail, err)
+		return
+	}
+	// RFC 6749 section 4.1.2.1: the provider says why it signed nobody in, for
+	// example that the person is not assigned to this application.
+	if refusal := q.Get("error"); refusal != "" {
+		refuse(http.StatusBadRequest, "the identity provider refused the sign-in",
+			fmt.Errorf("%s: %s", logSafeName(refusal), logSafeName(q.Get("error_description"))))
 		return
 	}
 	code := q.Get("code")
 	if code == "" {
-		a.writeError(w, errStatus(http.StatusBadRequest, "missing authorization code"))
+		refuse(http.StatusBadRequest, "missing authorization code", nil)
 		return
 	}
 	pkceCookie, err := r.Cookie(pkceCookieName)
 	if err != nil || pkceCookie.Value == "" {
-		a.writeError(w, errStatus(http.StatusBadRequest, "missing OIDC PKCE verifier"))
+		refuse(http.StatusBadRequest, "missing OIDC PKCE verifier", nil)
 		return
 	}
 	if !crypto.ConstantTimeEqual([]byte(pkceCookie.Value), []byte(preLogin.PKCEVerifier)) {
-		a.writeError(w, errStatus(http.StatusBadRequest, "invalid OIDC PKCE verifier"))
+		refuse(http.StatusBadRequest, "invalid OIDC PKCE verifier", nil)
 		return
 	}
 	idToken, err := a.auth.Exchange(r.Context(), code, preLogin.PKCEVerifier)
 	if err != nil {
-		a.refuseBrowserSignIn(w, r, "oidc", http.StatusBadGateway, "token exchange failed", err, "sign_in_refused", preLogin.ReturnTo,
-			preLoginCookieName, stateCookieName, nonceCookieName, pkceCookieName)
+		refuse(http.StatusBadGateway, "token exchange failed", err)
 		return
 	}
 	// The nonce cookie is mandatory: without it, verification cannot bind the
@@ -474,13 +490,12 @@ func (a *API) authCallback(w http.ResponseWriter, r *http.Request) {
 	// (skipped) nonce (closing the replay window).
 	nonceCookie, err := r.Cookie(nonceCookieName)
 	if err != nil || nonceCookie.Value == "" || !crypto.ConstantTimeEqual([]byte(nonceCookie.Value), []byte(preLogin.Nonce)) {
-		a.writeError(w, errStatus(http.StatusBadRequest, "missing OIDC nonce"))
+		refuse(http.StatusBadRequest, "missing OIDC nonce", nil)
 		return
 	}
 	claims, err := a.auth.VerifyIDToken(idToken, preLogin.Nonce)
 	if err != nil {
-		a.refuseBrowserSignIn(w, r, "oidc", http.StatusUnauthorized, "id_token verification failed", err, "sign_in_refused", preLogin.ReturnTo,
-			preLoginCookieName, stateCookieName, nonceCookieName, pkceCookieName)
+		refuse(http.StatusUnauthorized, "id_token verification failed", err)
 		return
 	}
 	// A277: a fresh sign-in must be one. A provider that reused its session
@@ -553,17 +568,22 @@ func prefersLoginRecoveryPage(r *http.Request) bool {
 	return htmlQuality > 0 && htmlQuality >= jsonQuality
 }
 
-func (a *API) checkAuthorizationResponseIssuer(callbackIssuer string) error {
-	if a.auth == nil || !a.auth.AuthorizationResponseIssParamSupported {
-		return nil
+func (a *API) checkAuthorizationResponseIssuer(ctx context.Context, callbackIssuer string) (string, error) {
+	_, required, err := a.auth.OIDCEndpoints(ctx)
+	if err != nil {
+		return "the identity provider's settings could not be read", err
+	}
+	if !required {
+		return "", nil
 	}
 	if callbackIssuer == "" {
-		return errStatus(http.StatusBadRequest, "missing OIDC issuer parameter")
+		return "missing OIDC issuer parameter", errors.New("the provider's answer has no iss parameter; " +
+			"leave auth.oidc.authorization_response_iss_parameter_supported unset unless its discovery document announces it")
 	}
 	if a.auth.Issuer == "" || !crypto.ConstantTimeEqual([]byte(callbackIssuer), []byte(a.auth.Issuer)) {
-		return errStatus(http.StatusBadRequest, "invalid OIDC issuer parameter")
+		return "invalid OIDC issuer parameter", fmt.Errorf("the answer came from issuer %s", logSafeName(callbackIssuer))
 	}
-	return nil
+	return "", nil
 }
 
 func (a *API) checkPreLoginBinding(r *http.Request, preLogin oidcPreLoginEntry) error {
@@ -966,7 +986,14 @@ func (a *API) admitLoginSource(ctx context.Context, tenantID, subject, source st
 	if err != nil {
 		return err
 	}
-	if !found || status != "active" || bound == source {
+	if !found {
+		// An administrator needs this exact name to give the person a role, and an
+		// identity provider's is often an opaque ID.
+		slog.Info("a person signed in without a member record", slog.String("subject", logSafeName(subject)),
+			slog.String("tenant_id", tenantID), slog.String("method", source))
+		return nil
+	}
+	if status != "active" || bound == source {
 		return nil
 	}
 	// "local" is the passphrase kept in this control plane. It is always an
@@ -1630,6 +1657,17 @@ func logSafeName(name string) string {
 		name = name[:256]
 	}
 	return name
+}
+
+// refuseOIDCSignIn ends an OIDC sign-in that did not finish. The browser goes back
+// to the sign-in page; the reason goes to the server log.
+func (a *API) refuseOIDCSignIn(w http.ResponseWriter, r *http.Request, status int, detail string, cause error, returnTo string) {
+	var netErr net.Error
+	if errors.As(cause, &netErr) && netErr.Timeout() {
+		cause = fmt.Errorf("%w; check that this server may reach the identity provider (on Kubernetes, networkPolicy.egress.extra)", cause)
+	}
+	a.refuseBrowserSignIn(w, r, "oidc", status, detail, cause, "sign_in_refused", returnTo,
+		preLoginCookieName, stateCookieName, nonceCookieName, pkceCookieName)
 }
 
 // refuseBrowserSignIn answers a refused single sign-on return. The reason goes

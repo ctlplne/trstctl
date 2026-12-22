@@ -42,10 +42,10 @@ Every provider page uses the same hardened shape:
   `TRSTCTL_AUTH_OIDC_CLIENT_SECRET_REF`.
 - The authorization request uses **PKCE S256**, random `state`, and a random
   `nonce`. PKCE is not optional.
-- If the IdP advertises RFC 9207, turn on the authorization response `iss` check
-  with `TRSTCTL_AUTH_OIDC_AUTHORIZATION_RESPONSE_ISS_PARAMETER_SUPPORTED=true`.
+- When the IdP announces RFC 9207, the authorization response `iss` must name it.
 - The ID token must verify against the configured issuer, audience, nonce, time
-  window, and JWKS.
+  window, and the provider's published key: RS256, RS384, RS512, ES256, ES384 or
+  ES512. A token signed with the client secret (HS256) is refused.
 - A user must map to exactly one tenant through a tenant claim, group mapping, or
   explicit single-tenant fallback. Missing mapping fails the login closed.
 
@@ -62,29 +62,58 @@ Every provider page uses the same hardened shape:
 
 ## Common trstctl Settings
 
-Each provider page repeats a concrete block with the real
-`TRSTCTL_AUTH_OIDC_*` settings. The exact URLs change per IdP, but the knobs are the
-same:
+Every provider needs the same few settings. trstctl reads the rest, its endpoints and
+signing keys, from `<issuer>/.well-known/openid-configuration` at the first sign-in,
+and reads the keys again when the provider replaces them:
 
 ```sh
 export TRSTCTL_AUTH_OIDC_ENABLED=true
 export TRSTCTL_AUTH_OIDC_ISSUER=https://idp.example.com/issuer
-export TRSTCTL_AUTH_OIDC_AUTHORIZATION_RESPONSE_ISS_PARAMETER_SUPPORTED=true
 export TRSTCTL_AUTH_OIDC_CLIENT_ID=trstctl-web
 export TRSTCTL_AUTH_OIDC_CLIENT_SECRET_TENANT=11111111-1111-1111-1111-111111111111 # your workspace ID
 export TRSTCTL_AUTH_OIDC_CLIENT_SECRET_REF=secret://sso/oidc-client
-export TRSTCTL_AUTH_OIDC_AUTH_ENDPOINT=https://idp.example.com/oauth2/v1/authorize
-export TRSTCTL_AUTH_OIDC_TOKEN_ENDPOINT=https://idp.example.com/oauth2/v1/token
 export TRSTCTL_AUTH_OIDC_REDIRECT_URI=https://trstctl.example.com/auth/callback
-export TRSTCTL_AUTH_OIDC_JWKS_FILE=/etc/trstctl/oidc/idp-jwks.json
-export TRSTCTL_AUTH_OIDC_SESSION_SECRET_FILE=/var/lib/trstctl/oidc-session.key
-export TRSTCTL_AUTH_OIDC_TENANT_CLAIM=tenant
-export TRSTCTL_AUTH_OIDC_GROUPS_CLAIM=groups
+# Everyone who may use this application signs in to one workspace, and may read it
+# until an administrator gives them a role.
+export TRSTCTL_AUTH_OIDC_DEFAULT_TENANT=11111111-1111-1111-1111-111111111111 # your workspace ID
+export TRSTCTL_AUTH_OIDC_ALLOW_DEFAULT_TENANT=true
+export TRSTCTL_AUTH_OIDC_DEFAULT_ROLES=viewer
 ```
 
-Use `TRSTCTL_AUTH_OIDC_JWKS_JSON` only when your deployment mechanism can safely
-inject the JWKS document without shell history or process-list leakage. File-based
-JWKS is easier to rotate and audit.
+Set the issuer exactly as the provider's discovery document spells it, including a
+trailing slash. Sessions are signed with the installation's own
+[session secret](../../configuration.md#first-administrator-and-local-sign-in).
+
+If sign-in ends at `/login?error=sign_in_refused`, the server log's `browser sign-in
+refused` line gives the reason: the provider's own error, a certificate this server does
+not trust, or an address it cannot reach. On Kubernetes, the default network policy
+blocks the provider until you [allow it](https://github.com/ctlplne/trstctl/blob/main/deploy/helm/trstctl/README.md#single-sign-on).
+
+## The provider's certificate, and an installation without access to it
+
+For a provider whose server certificate comes from a private CA, name the CA
+certificates in PEM form. They replace the system's for this provider:
+
+```sh
+export TRSTCTL_AUTH_OIDC_CA_FILE=/etc/trstctl/oidc/idp-ca.pem
+```
+
+A provider without a discovery document, or one whose documents this server must not
+fetch, takes the same facts as settings:
+
+```sh
+export TRSTCTL_AUTH_OIDC_AUTH_ENDPOINT=https://idp.example.com/oauth2/v1/authorize
+export TRSTCTL_AUTH_OIDC_TOKEN_ENDPOINT=https://idp.example.com/oauth2/v1/token
+export TRSTCTL_AUTH_OIDC_JWKS_URL=https://idp.example.com/oauth2/v1/keys
+```
+
+Replace `JWKS_URL` with `TRSTCTL_AUTH_OIDC_JWKS_FILE=/etc/trstctl/oidc/idp-jwks.json` to
+pin the keys. trstctl then never fetches them, and you replace the file and restart
+whenever the provider replaces its keys. The server still calls the token endpoint at
+each sign-in. Set
+`TRSTCTL_AUTH_OIDC_AUTHORIZATION_RESPONSE_ISS_PARAMETER_SUPPORTED=true` only if the
+provider announces `authorization_response_iss_parameter_supported`; Okta, Auth0 and
+Microsoft Entra ID do not, and every sign-in would then be refused.
 
 See [Configuration](../../configuration.md) for the complete browser SSO variable
 table and [Platform & API](../../features/platform-and-api.md) for the served auth
@@ -119,10 +148,6 @@ secret in a file only the trstctl user can read (mode `0600`) and use
 `TRSTCTL_AUTH_OIDC_CLIENT_SECRET_REF=file:/etc/trstctl/oidc/client-secret`. A
 `file:` reference takes no tenant setting. A public PKCE client needs no secret.
 
-If sign-in ends at `/login?error=sign_in_refused`, the server log's `browser
-sign-in refused` line says whether the reference could not be read or the provider
-refused the secret.
-
 ## Map users to a workspace
 
 trstctl signs a user in only to a workspace (tenant) the user maps to; with no
@@ -133,7 +158,7 @@ server log names the refused subject and issuer. Choose one:
   single-workspace installation): `TRSTCTL_AUTH_OIDC_DEFAULT_TENANT=<workspace ID>`
   and `TRSTCTL_AUTH_OIDC_ALLOW_DEFAULT_TENANT=true`. A person's roles come
   from their member record (SCIM groups, or **People and roles**), from group
-  rows of the table below, or from `default_roles` in the configuration file;
+  rows of the table below, or from `TRSTCTL_AUTH_OIDC_DEFAULT_ROLES`;
   a person with none signs in with no permissions.
 - **The provider stamps the trstctl workspace ID into the token**:
   `TRSTCTL_AUTH_OIDC_TENANT_CLAIM=<claim name>` and
@@ -160,5 +185,10 @@ auth:
         roles: [operator]
 ```
 
-A subject row wins over a claim row, which wins over group rows. Find a user's
-exact subject in the refusal log line, or after sign-in in **People and roles**.
+A subject row wins over a claim row, which wins over group rows.
+
+To give one person a role, open **Operations → People and roles** and add a member
+whose subject is that person's exact user ID at the provider, often an opaque string.
+The person reads it in their own account menu after signing in. The server log also
+names it, both when a sign-in is refused and when somebody without a member record
+signs in.

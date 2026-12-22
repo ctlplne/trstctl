@@ -149,9 +149,11 @@ way, by the tenant the NameID alone maps to.
 
 Operators can start from the per-IdP OIDC runbooks for
 [Keycloak, Authentik, Okta, Auth0, Microsoft Entra ID, and Google Workspace](../operator/oidc-runbooks/index.md).
-Those pages use the real `TRSTCTL_AUTH_OIDC_*` settings, including PKCE S256,
-authorization response `iss` validation, back-channel logout, and the encrypted
-tenant-scoped credential-store reference for confidential-client secrets.
+You name the issuer, the client and the callback address. trstctl reads the provider's
+endpoints and signing keys from its discovery document and follows the keys when the
+provider replaces them; an installation that must not fetch them can pin both. Every
+sign-in uses PKCE S256, and a refused one returns to the sign-in page with the reason in
+the server log.
 
 ### SCIM 2.0 provisioning
 

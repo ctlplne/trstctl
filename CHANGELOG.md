@@ -1,5 +1,20 @@
 ## [Unreleased]
 
+- Single sign-on needs the provider's issuer, a client and the callback address.
+  trstctl reads the endpoints and signing keys from the provider's discovery document
+  and follows the keys when the provider replaces them; a pinned key file used to end
+  every sign-in at the next rotation. `TRSTCTL_AUTH_OIDC_CA_FILE` trusts a private CA.
+  Tokens signed with ES256, ES384, ES512, RS384 and RS512 are accepted beside RS256.
+  Installations that pin the endpoints and keys work as before.
+- Sign-in through Okta, Auth0 and Microsoft Entra ID works when you follow their
+  guides. The guides required a callback parameter these providers do not send, so
+  every sign-in was refused.
+- A single sign-on that does not finish returns to the sign-in page. A person who was
+  not assigned to the application, or took too long, saw a JSON error. The server log
+  has the provider's own reason, or the address it could not reach.
+- A sign-in method without its own `session_secret_file` shares the installation's.
+  Adding single sign-on to a running installation then signs nobody out, and several
+  replicas need one secret less.
 - A control plane with a long history starts in seconds. It checked every event's
   authenticity with several broker requests and read the history more than once: with
   630 certificates on an external broker a restart took almost five minutes, and now

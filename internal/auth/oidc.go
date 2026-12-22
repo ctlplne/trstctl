@@ -14,8 +14,6 @@ import (
 	"net/url"
 	"strings"
 	"time"
-
-	"trstctl.com/trstctl/internal/crypto/jose"
 )
 
 // Claims are the verified, relevant fields of an OIDC id_token.
@@ -75,11 +73,17 @@ type idTokenClaims struct {
 	AuthTime int64 `json:"auth_time"`
 }
 
+// TokenKeys verifies a compact JWS with an identity provider's signing keys and
+// returns its payload.
+type TokenKeys interface {
+	Verify(token string) ([]byte, error)
+}
+
 // OIDCVerifier verifies id_tokens from a configured provider.
 type OIDCVerifier struct {
 	Issuer   string
 	ClientID string
-	Keys     *jose.JWKSet
+	Keys     TokenKeys
 	Now      func() time.Time
 	// TenantClaim, when set, names the id_token claim whose value scopes the
 	// authenticated user to a tenant (e.g. "tenant", "org_id", "https://trstctl/tenant").

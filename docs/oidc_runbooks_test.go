@@ -34,6 +34,14 @@ func TestOIDCProviderRunbooksStayRealityBound(t *testing.T) {
 	}
 
 	index := read(t, "operator/oidc-runbooks/index.md")
+	for _, setting := range []string{
+		"TRSTCTL_AUTH_OIDC_CA_FILE", "TRSTCTL_AUTH_OIDC_AUTH_ENDPOINT", "TRSTCTL_AUTH_OIDC_TOKEN_ENDPOINT",
+		"TRSTCTL_AUTH_OIDC_JWKS_URL", "TRSTCTL_AUTH_OIDC_JWKS_FILE", "TRSTCTL_AUTH_OIDC_AUTHORIZATION_RESPONSE_ISS_PARAMETER_SUPPORTED",
+	} {
+		if !strings.Contains(index, setting) {
+			t.Errorf("the index must explain %s for a provider without discovery or behind a private CA", setting)
+		}
+	}
 	for _, page := range oidcRunbookPages() {
 		if !strings.Contains(index, page.path) {
 			t.Errorf("OIDC runbook index should link %s", page.path)
@@ -53,12 +61,16 @@ func TestOIDCProviderRunbooksStayRealityBound(t *testing.T) {
 			"/auth/oidc/back-channel-logout",
 			"pkce s256",
 			"confidential client",
-			"authorization response `iss`",
 			"tenant-scoped credential store",
 		} {
 			if !strings.Contains(low, marker) {
 				t.Errorf("%s missing hardened OIDC marker %q", page.path, marker)
 			}
+		}
+		// A provider that does not announce the callback's iss parameter does not send
+		// it, and every sign-in is then refused. Its discovery document decides.
+		if strings.Contains(body, "AUTHORIZATION_RESPONSE_ISS_PARAMETER_SUPPORTED") {
+			t.Errorf("%s must leave the iss parameter to the provider's discovery document", page.path)
 		}
 		if strings.Contains(body, "TRSTCTL_AUTH_OIDC_CLIENT_SECRET=") {
 			t.Errorf("%s should not teach plaintext TRSTCTL_AUTH_OIDC_CLIENT_SECRET; use tenant/ref secret storage", page.path)
@@ -86,16 +98,12 @@ func oidcRunbookEnvVars() []string {
 	return []string{
 		"TRSTCTL_AUTH_OIDC_ENABLED",
 		"TRSTCTL_AUTH_OIDC_ISSUER",
-		"TRSTCTL_AUTH_OIDC_AUTHORIZATION_RESPONSE_ISS_PARAMETER_SUPPORTED",
 		"TRSTCTL_AUTH_OIDC_CLIENT_ID",
 		"TRSTCTL_AUTH_OIDC_CLIENT_SECRET_TENANT",
 		"TRSTCTL_AUTH_OIDC_CLIENT_SECRET_REF",
-		"TRSTCTL_AUTH_OIDC_AUTH_ENDPOINT",
-		"TRSTCTL_AUTH_OIDC_TOKEN_ENDPOINT",
 		"TRSTCTL_AUTH_OIDC_REDIRECT_URI",
-		"TRSTCTL_AUTH_OIDC_JWKS_FILE",
-		"TRSTCTL_AUTH_OIDC_SESSION_SECRET_FILE",
-		"TRSTCTL_AUTH_OIDC_TENANT_CLAIM",
+		"TRSTCTL_AUTH_OIDC_DEFAULT_TENANT",
+		"TRSTCTL_AUTH_OIDC_ALLOW_DEFAULT_TENANT",
 		"TRSTCTL_AUTH_OIDC_GROUPS_CLAIM",
 	}
 }

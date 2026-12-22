@@ -21,9 +21,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -35,11 +35,9 @@ import (
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/credref"
 	"trstctl.com/trstctl/internal/crypto"
-	"trstctl.com/trstctl/internal/crypto/jose"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/crypto/secretfile"
 	"trstctl.com/trstctl/internal/editionseam"
-	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/tenantseal"
 )
@@ -230,22 +228,28 @@ func buildOIDCAuthConfig(o config.OIDC, secure bool, httpClient *http.Client, st
 		return nil, fmt.Errorf("server: OIDC login enabled but misconfigured (fail closed): %w", err)
 	}
 
-	// IdP signing keys (offline verification — no JWKS fetch on the hot path).
-	keys, err := loadOIDCKeys(o)
+	if httpClient == nil {
+		client, err := oidcHTTPClient(o)
+		if err != nil {
+			return nil, err
+		}
+		httpClient = client
+	}
+	provider, err := newOIDCProvider(o, httpClient)
 	if err != nil {
 		return nil, err
 	}
 	verifier := auth.OIDCVerifier{
 		Issuer:      o.Issuer,
 		ClientID:    o.ClientID,
-		Keys:        keys,
+		Keys:        provider,
 		TenantClaim: o.TenantClaim,
 		GroupsClaim: o.GroupsClaim,
 	}
 	logoutVerifier := auth.OIDCLogoutVerifier{
 		// PostgreSQL owns exact-JTI replay and the login cutoff across replicas.
 		// A process-local cache cannot be the authority after a restart.
-		Issuer: o.Issuer, ClientID: o.ClientID, Keys: keys,
+		Issuer: o.Issuer, ClientID: o.ClientID, Keys: provider,
 	}
 
 	// Persistent session HMAC secret: a restart must not log users out, and HA
@@ -278,34 +282,37 @@ func buildOIDCAuthConfig(o config.OIDC, secure bool, httpClient *http.Client, st
 		}
 	}
 
-	if httpClient == nil {
-		httpClient = netsec.HardenedClient(10 * time.Second)
+	if len(o.TenantMappings) == 0 && !o.ClaimIsTenant && (!o.AllowDefaultTenant || o.DefaultTenant == "") {
+		slog.Warn("OIDC sign-in is enabled, but nobody can use it yet: no user maps to a workspace. Set auth.oidc.default_tenant with " +
+			"allow_default_tenant, tenant_mappings, or claim_is_tenant beside tenant_claim")
 	}
 	secretSource, err := buildOIDCClientSecretSource(o, st, kek, tenantCrypto...)
 	if err != nil {
 		return nil, err
 	}
 	cfg := &api.AuthConfig{
-		OIDCEnabled:                            o.Enabled,
-		Issuer:                                 o.Issuer,
-		AuthEndpoint:                           o.AuthEndpoint,
-		ClientID:                               o.ClientID,
-		RedirectURI:                            o.RedirectURI,
-		AuthorizationResponseIssParamSupported: o.AuthorizationResponseIssParamSupported,
-		DefaultTenant:                          o.DefaultTenant, // legacy field; applied ONLY via the mapper's AllowDefault
-		DefaultRoles:                           o.DefaultRoles,
-		TenantClaim:                            o.TenantClaim,
-		GroupsClaim:                            o.GroupsClaim,
-		ClaimIsTenant:                          o.ClaimIsTenant,
-		TenantMappings:                         authMappingsForAPI(o),
-		AllowDefaultTenant:                     o.AllowDefaultTenant,
-		Exchange:                               oidcExchange(o, httpClient, secretSource),
-		VerifyIDToken:                          verifier.Verify,
-		VerifyOIDCLogoutToken:                  logoutVerifier.Verify,
-		ResolveTenant:                          mapper.ResolveTenant,
-		Sessions:                               sessions,
-		LoginRedirect:                          o.LoginRedirect,
-		Secure:                                 secure,
+		OIDCEnabled: o.Enabled,
+		Issuer:      o.Issuer,
+		OIDCEndpoints: func(ctx context.Context) (string, bool, error) {
+			endpoints, err := provider.endpoints(ctx)
+			return endpoints.authorization, endpoints.issParameter, err
+		},
+		ClientID:              o.ClientID,
+		RedirectURI:           o.RedirectURI,
+		DefaultTenant:         o.DefaultTenant, // legacy field; applied ONLY via the mapper's AllowDefault
+		DefaultRoles:          o.DefaultRoles,
+		TenantClaim:           o.TenantClaim,
+		GroupsClaim:           o.GroupsClaim,
+		ClaimIsTenant:         o.ClaimIsTenant,
+		TenantMappings:        authMappingsForAPI(o),
+		AllowDefaultTenant:    o.AllowDefaultTenant,
+		Exchange:              oidcExchange(o, provider, httpClient, secretSource),
+		VerifyIDToken:         verifier.Verify,
+		VerifyOIDCLogoutToken: logoutVerifier.Verify,
+		ResolveTenant:         mapper.ResolveTenant,
+		Sessions:              sessions,
+		LoginRedirect:         o.LoginRedirect,
+		Secure:                secure,
 	}
 	return cfg, nil
 }
@@ -454,30 +461,18 @@ func tenantMapperFromConfig(o config.OIDC) auth.TenantMapper {
 	}
 }
 
-// loadOIDCKeys parses the IdP JWKS from the inline JSON or the file path.
-func loadOIDCKeys(o config.OIDC) (*jose.JWKSet, error) {
-	switch {
-	case strings.TrimSpace(o.JWKSJSON) != "":
-		return jose.ParseJWKSet([]byte(o.JWKSJSON))
-	case strings.TrimSpace(o.JWKSFile) != "":
-		data, err := os.ReadFile(o.JWKSFile)
-		if err != nil {
-			return nil, fmt.Errorf("server: read auth.oidc.jwks_file %q: %w", o.JWKSFile, err)
-		}
-		return jose.ParseJWKSet(data)
-	default:
-		return nil, errors.New("server: auth.oidc requires jwks_file or jwks_json")
-	}
-}
-
 // oidcExchange returns the authorization-code → id_token exchange against the IdP
 // token endpoint (RFC 6749 §4.1.3). It posts the code and returns the id_token from
-// the response. The IdP host is the operator-configured token_endpoint (already
-// validated as an absolute https URL), so this is not an attacker-chosen fetch.
-func oidcExchange(o config.OIDC, client *http.Client, secretSource oidcClientSecretSource) func(context.Context, string, string) (string, error) {
+// the response. The operator configures that endpoint, or the issuer that publishes
+// it, and both are https URLs, so this is not an attacker-chosen fetch.
+func oidcExchange(o config.OIDC, provider *oidcProvider, client *http.Client, secretSource oidcClientSecretSource) func(context.Context, string, string) (string, error) {
 	return func(ctx context.Context, code, pkceVerifier string) (string, error) {
 		if pkceVerifier == "" {
 			return "", errors.New("server: oidc PKCE verifier is required")
+		}
+		endpoints, err := provider.endpoints(ctx)
+		if err != nil {
+			return "", err
 		}
 		form := url.Values{}
 		form.Set("grant_type", "authorization_code")
@@ -494,7 +489,7 @@ func oidcExchange(o config.OIDC, client *http.Client, secretSource oidcClientSec
 		}
 		body := oidcTokenRequestBody(form, clientSecret)
 		defer secret.Wipe(body)
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, o.TokenEndpoint, bytes.NewReader(body))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoints.token, bytes.NewReader(body))
 		if err != nil {
 			return "", err
 		}
@@ -506,7 +501,14 @@ func oidcExchange(o config.OIDC, client *http.Client, secretSource oidcClientSec
 		}
 		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode != http.StatusOK {
-			return "", fmt.Errorf("server: oidc token endpoint returned %d", resp.StatusCode)
+			// RFC 6749 section 5.2: the code says whether the client secret, the
+			// redirect address or the code was refused.
+			var refusal struct {
+				Error       string `json:"error"`
+				Description string `json:"error_description"`
+			}
+			_ = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&refusal)
+			return "", fmt.Errorf("server: oidc token endpoint returned %d (%.100q: %.300q)", resp.StatusCode, refusal.Error, refusal.Description)
 		}
 		idToken, err := decodeIDToken(resp)
 		if err != nil {

@@ -7,8 +7,6 @@ import (
 	"errors"
 	"sync"
 	"time"
-
-	"trstctl.com/trstctl/internal/crypto/jose"
 )
 
 const backChannelLogoutEvent = "http://schemas.openid.net/event/backchannel-logout"
@@ -43,7 +41,7 @@ type logoutTokenClaims struct {
 type OIDCLogoutVerifier struct {
 	Issuer   string
 	ClientID string
-	Keys     *jose.JWKSet
+	Keys     TokenKeys
 	Replay   *LogoutReplayCache
 	Now      func() time.Time
 }
