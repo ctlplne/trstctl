@@ -125,6 +125,9 @@ func TestIngressStartCommitsIngressAndProjectionTokensInOneTransaction(t *testin
 				if strings.Contains(q, "INSERT INTO trstctl_recovery.restore_activity_tokens") {
 					inserts++
 				}
+				if q == "commit" { // the token transaction carries its own
+					commitsBeforeCallback++
+				}
 			}
 			atCallback = tokenRows(t, s, tenant, eventID)
 			return nil

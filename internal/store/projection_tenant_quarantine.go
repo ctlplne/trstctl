@@ -28,13 +28,18 @@ func (s *Store) ProjectionTenantQuarantined(ctx context.Context, tenantID string
 // ProjectionTenantQuarantinedTx sees an offboard deletion staged by atomic
 // rebuild before a later registration of the same tenant UUID is replayed.
 func (s *Store) ProjectionTenantQuarantinedTx(ctx context.Context, tx pgx.Tx, tenantID string) (bool, error) {
-	if err := lockProjectionTenantQuarantineTx(ctx, tx, tenantID); err != nil {
-		return false, err
-	}
+	// The marker lock, then the read with a snapshot taken under it, in one
+	// round trip.
 	var quarantined bool
-	err := tx.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM projection_tenant_quarantines WHERE tenant_id=$1)`, tenantID).Scan(&quarantined)
-	if err != nil {
+	batch := &pgx.Batch{}
+	batch.Queue(lockProjectionTenantQuarantineSQL, projectionTenantQuarantineLockName(tenantID))
+	batch.Queue(`SELECT EXISTS (SELECT 1 FROM projection_tenant_quarantines WHERE tenant_id=$1)`, tenantID)
+	if err := runTxBatch(ctx, tx, batch, func(r pgx.BatchResults) error {
+		if _, err := r.Exec(); err != nil {
+			return fmt.Errorf("store: lock projection tenant quarantine: %w", err)
+		}
+		return r.QueryRow().Scan(&quarantined)
+	}); err != nil {
 		return false, fmt.Errorf("store: read projection tenant quarantine in transaction: %w", err)
 	}
 	return quarantined, nil
@@ -125,10 +130,14 @@ func (s *Store) RecordProjectionTenantQuarantineTx(ctx context.Context, tx pgx.T
 
 // A marker writer and event admission share this tenant key through commit,
 // so admission reads the committed marker after an in-flight writer settles.
+const lockProjectionTenantQuarantineSQL = `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`
+
+func projectionTenantQuarantineLockName(tenantID string) string {
+	return "projection-tenant-quarantine\x1f" + tenantID
+}
+
 func lockProjectionTenantQuarantineTx(ctx context.Context, tx pgx.Tx, tenantID string) error {
-	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
-		"projection-tenant-quarantine\x1f"+tenantID)
-	if err != nil {
+	if _, err := tx.Exec(ctx, lockProjectionTenantQuarantineSQL, projectionTenantQuarantineLockName(tenantID)); err != nil {
 		return fmt.Errorf("store: lock projection tenant quarantine: %w", err)
 	}
 	return nil

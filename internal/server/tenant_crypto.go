@@ -5,21 +5,11 @@ package server
 import (
 	"context"
 	"errors"
-	"sync/atomic"
 
-	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/crypto/seal"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/tenantseal"
 )
-
-type tenantCipherContextKey struct{}
-
-type borrowedTenantCipher struct {
-	tenantID string
-	cipher   tenantseal.Cipher
-	active   *atomic.Bool
-}
 
 // withTenantCipher keeps one tenant-domain lease in the context so a complete
 // request or worker delivery can hold the shared cross-replica fence while
@@ -34,20 +24,14 @@ func withTenantCipher(
 	if fn == nil {
 		return errors.New("server: tenant cipher callback is required")
 	}
-	if borrowed, ok := ctx.Value(tenantCipherContextKey{}).(borrowedTenantCipher); ok &&
-		borrowed.tenantID == tenantID && borrowed.active.Load() {
-		return fn(ctx, borrowed.cipher)
-	}
-	if cipher, ok := api.RequestTenantCipher(ctx, tenantID); ok {
+	if cipher, _, ok := tenantseal.HeldCipher(ctx, tenantID); ok {
 		return fn(ctx, cipher)
 	}
 	if access != nil {
 		return access.WithTenant(ctx, tenantID, func(cipher tenantseal.Cipher) error {
-			active := &atomic.Bool{}
-			active.Store(true)
-			defer active.Store(false)
-			borrowed := borrowedTenantCipher{tenantID: tenantID, cipher: cipher, active: active}
-			return fn(context.WithValue(ctx, tenantCipherContextKey{}, borrowed), cipher)
+			held, end := tenantseal.HoldCipher(ctx, access, tenantID, cipher)
+			defer end()
+			return fn(held, cipher)
 		})
 	}
 	if legacy == nil {

@@ -4833,6 +4833,12 @@ func (p *Projector) requireCurrentCanonicalEventTx(ctx context.Context, tx pgx.T
 	if err != nil {
 		return err
 	}
+	return p.requireCanonicalUnderGateTx(ctx, tx, e, gate, found)
+}
+
+// requireCanonicalUnderGateTx is requireCurrentCanonicalEventTx for a caller that
+// has just read the tenant's rewrap gate in this transaction.
+func (p *Projector) requireCanonicalUnderGateTx(ctx context.Context, tx pgx.Tx, e events.Event, gate store.ApplicationSecretRewrapGate, found bool) error {
 	if !found || gate.Generation == 0 && !gate.InProgress {
 		return nil
 	}

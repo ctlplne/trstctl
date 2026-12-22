@@ -390,40 +390,39 @@ func (s *Store) MemberSessionAuthority(ctx context.Context, tenantID, subject st
 
 // MemberSessionAuthorityWithSource also returns the browser login source the
 // member record is bound to, or "" while it is unbound (C0065).
-func (s *Store) MemberSessionAuthorityWithSource(ctx context.Context, tenantID, subject string) ([]string, string, string, bool, bool, error) {
-	var roles []string
-	var status, source string
-	var found, pending bool
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		var err error
-		roles, status, source, found, pending, err = s.MemberSessionAuthorityWithSourceTx(ctx, tx, tenantID, subject)
-		return err
-	})
+func (s *Store) MemberSessionAuthorityWithSource(ctx context.Context, tenantID, subject string) (roles []string, status, source string, found, pending bool, err error) {
+	err = s.tenantQueryRow(ctx, tenantID, memberSessionAuthoritySQL,
+		[]any{tenantID, subject, privacy.SubjectRef(tenantID, subject)}, func(row pgx.Row) error {
+			var err error
+			roles, status, source, found, pending, err = scanMemberSessionAuthority(row)
+			return err
+		})
 	return roles, status, source, found, pending, err
 }
 
 // MemberSessionAuthorityWithSourceTx reads the same session authority while a
 // sensitive command holds the subject's membership lock.
 func (s *Store) MemberSessionAuthorityWithSourceTx(ctx context.Context, tx pgx.Tx, tenantID, subject string) ([]string, string, string, bool, bool, error) {
-	var roles []string
-	var status, source *string
-	var pending bool
-	err := tx.QueryRow(ctx, `SELECT m.roles, m.status, m.login_source,
+	return scanMemberSessionAuthority(tx.QueryRow(ctx, memberSessionAuthoritySQL, tenantID, subject, privacy.SubjectRef(tenantID, subject)))
+}
+
+const memberSessionAuthoritySQL = `SELECT m.roles, m.status, m.login_source,
 		 EXISTS (SELECT 1 FROM tenant_member_upsert_commands AS c
 		         WHERE c.tenant_id = $1 AND c.subject_ref = $3 AND c.status = 'pending')
 		 FROM (SELECT 1) AS seed
 		 LEFT JOIN LATERAL (SELECT roles, status, login_source FROM tenant_members
-		                    WHERE tenant_id = $1 AND subject = $2) AS m ON true`,
-		tenantID, subject, privacy.SubjectRef(tenantID, subject)).Scan(&roles, &status, &source, &pending)
-	if err != nil {
+		                    WHERE tenant_id = $1 AND subject = $2) AS m ON true`
+
+func scanMemberSessionAuthority(row pgx.Row) (roles []string, status, source string, found, pending bool, err error) {
+	var memberStatus, loginSource *string
+	if err := row.Scan(&roles, &memberStatus, &loginSource, &pending); err != nil {
 		return nil, "", "", false, false, err
 	}
-	if status == nil {
+	if memberStatus == nil {
 		return nil, "", "", false, pending, nil
 	}
-	bound := ""
-	if source != nil {
-		bound = *source
+	if loginSource != nil {
+		source = *loginSource
 	}
-	return roles, *status, bound, true, pending, nil
+	return roles, *memberStatus, source, true, pending, nil
 }

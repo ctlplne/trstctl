@@ -164,14 +164,19 @@ func (s *Store) GetTenantApplicationSecretRewrapGate(ctx context.Context, tenant
 func (s *Store) GetTenantApplicationSecretRewrapGateTx(
 	ctx context.Context, tx pgx.Tx, tenantID string,
 ) (ApplicationSecretRewrapGate, bool, error) {
-	var gate ApplicationSecretRewrapGate
 	if s == nil || tx == nil || tenantID == "" {
-		return gate, false, ErrApplicationSecretRewrapInProgress
+		return ApplicationSecretRewrapGate{}, false, ErrApplicationSecretRewrapInProgress
 	}
-	err := tx.QueryRow(ctx, `SELECT tenant_epoch::text,operation_id::text,operation_kind,
+	return scanRewrapGate(tx.QueryRow(ctx, rewrapGateSQL, tenantID))
+}
+
+const rewrapGateSQL = `SELECT tenant_epoch::text,operation_id::text,operation_kind,
 		rewrap_in_progress,v2_required,generation
-		FROM application_secret_rewrap_gates WHERE tenant_id=$1`, tenantID).
-		Scan(&gate.TenantEpoch, &gate.OperationID, &gate.Kind, &gate.InProgress, &gate.V2Required, &gate.Generation)
+		FROM application_secret_rewrap_gates WHERE tenant_id=$1`
+
+func scanRewrapGate(row pgx.Row) (ApplicationSecretRewrapGate, bool, error) {
+	var gate ApplicationSecretRewrapGate
+	err := row.Scan(&gate.TenantEpoch, &gate.OperationID, &gate.Kind, &gate.InProgress, &gate.V2Required, &gate.Generation)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return gate, false, nil
 	}

@@ -6,9 +6,9 @@ import (
 	"context"
 	"errors"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -34,10 +34,11 @@ func terminateRestoreLease(t *testing.T, s *store.Store) {
 	}
 }
 
-// A restore activity's start and settlement are one batch each: BEGIN, the
-// shared commit lock, the marker probe and the insert keep their order and
-// travel together. The final batch result proves the lease session is live.
-// The caller checks every result before sending COMMIT as a separate request.
+// A restore activity's start and settlement are one round trip each, BEGIN to
+// COMMIT, on the lease's own session. The COMMIT may travel with the statements
+// ahead of it because none of them can write what a caller would have rolled
+// back: a start is inserted only where the probe before it read no restore
+// marker, and a settlement that matches no open start changes nothing.
 func TestRestoreActivityTokenTransactionsAreOneBatchEach(t *testing.T) {
 	_ = newStore(t)
 	tracer := &setupTracer{}
@@ -54,7 +55,7 @@ func TestRestoreActivityTokenTransactionsAreOneBatchEach(t *testing.T) {
 	err = s.WithRestoreActivity(t.Context(), tenant, op, "worker", "batch-shape", func(context.Context) error {
 		start = tracer.take()
 		startBatched := tracer.takeBatched()
-		wantStart := []string{"begin", "pg_advisory_xact_lock_shared", "set_config", "restore_markers", "set_config", "INSERT INTO trstctl_recovery.restore_activity_tokens", "SELECT 1"}
+		wantStart := []string{"begin", "pg_advisory_xact_lock_shared", "set_config", "restore_markers", "set_config", "INSERT INTO trstctl_recovery.restore_activity_tokens", "commit"}
 		if len(startBatched) != len(wantStart) {
 			t.Fatalf("start batched %q; want %d statements", startBatched, len(wantStart))
 		}
@@ -72,14 +73,11 @@ func TestRestoreActivityTokenTransactionsAreOneBatchEach(t *testing.T) {
 	settleBatched := tracer.takeBatched()
 	// lease lock release and the lease session's own statements are outside the token transactions.
 	for label, sent := range map[string][]string{"start": start, "settle": settle} {
-		batch := slices.Index(sent, "[batch]")
-		if batch == -1 || batch+1 >= len(sent) || sent[batch+1] != "commit" ||
-			countOf(sent, "[batch]") != 1 || countOf(sent, "commit") != 1 ||
-			countOf(sent, "begin") != 0 || countOf(sent, "SELECT 1") != 0 {
-			t.Fatalf("%s sent %q; want a single batch immediately followed by its commit", label, sent)
+		if countOf(sent, "[batch]") != 1 || countOf(sent, "commit") != 0 || countOf(sent, "begin") != 0 {
+			t.Fatalf("%s sent %q; want a single batch that carries its own commit", label, sent)
 		}
 	}
-	wantSettle := []string{"begin", "pg_advisory_xact_lock_shared", "set_config", "UPDATE trstctl_recovery.restore_activity_tokens", "SELECT 1"}
+	wantSettle := []string{"begin", "pg_advisory_xact_lock_shared", "set_config", "UPDATE trstctl_recovery.restore_activity_tokens", "commit"}
 	if len(settleBatched) != len(wantSettle) {
 		t.Fatalf("settle batched %q", settleBatched)
 	}
@@ -95,7 +93,7 @@ func TestRestoreActivityTokenTransactionsAreOneBatchEach(t *testing.T) {
 }
 
 // A token start must not commit after its lease session died, and a settlement
-// must not commit either: the liveness probe stays the last check before COMMIT.
+// must not commit either: both run on that session, so nothing answers them.
 func TestRestoreActivityTokenNeverCommitsAfterLeaseSessionLoss(t *testing.T) {
 	s := newStore(t)
 	const tenant = "49900000-0000-4000-8000-0000000000e3"
@@ -155,6 +153,39 @@ func TestRestoreActivityTokenWithMarkerLeavesNoRowBehind(t *testing.T) {
 	var n int
 	if err := s.SystemPool().QueryRow(t.Context(), `SELECT count(*) FROM trstctl_recovery.restore_activity_tokens WHERE tenant_id=$1`, tenant).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("a token row survived the marker: n=%d err=%v", n, err)
+	}
+}
+
+// Settling a start that is not open, because it never committed or was settled
+// already, commits nothing and is reported.
+func TestRestoreActivitySettlesOnlyAnOpenStart(t *testing.T) {
+	s := newStore(t)
+	const tenant = "49900000-0000-4000-8000-0000000000f1"
+	const op = "49900000-0000-4000-8000-0000000000f2"
+	t.Cleanup(func() {
+		_, _ = s.SystemPool().Exec(context.Background(), `DELETE FROM trstctl_recovery.restore_activity_tokens WHERE tenant_id=$1`, tenant)
+	})
+	var settledAt, after time.Time
+	read := func(at *time.Time) {
+		t.Helper()
+		if err := s.SystemPool().QueryRow(t.Context(), `SELECT terminal_at FROM trstctl_recovery.restore_activity_tokens
+			WHERE tenant_id=$1 AND operation_id=$2 AND phase='terminal'`, tenant, op).Scan(at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := s.WithRestoreActivity(t.Context(), tenant, op, "worker", "settled-twice", func(context.Context) error {
+		if _, err := s.SystemPool().Exec(t.Context(), `UPDATE trstctl_recovery.restore_activity_tokens
+			SET phase='terminal', terminal_at=now() WHERE tenant_id=$1 AND operation_id=$2`, tenant, op); err != nil {
+			t.Fatal(err)
+		}
+		read(&settledAt)
+		return nil
+	})
+	if !errors.Is(err, store.ErrRestoreActivityUnresolved) {
+		t.Fatalf("settling a start that was already settled = %v, want ErrRestoreActivityUnresolved", err)
+	}
+	if read(&after); !after.Equal(settledAt) {
+		t.Fatalf("the settled start changed from %s to %s", settledAt, after)
 	}
 }
 

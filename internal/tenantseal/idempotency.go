@@ -41,7 +41,7 @@ func (p *ResultProtector) Protect(
 		return "", nil, err
 	}
 	var protected []byte
-	err = p.access.WithTenant(ctx, tenantID, func(cipher Cipher) error {
+	err = withHeldTenant(ctx, p.access, tenantID, func(cipher Cipher) error {
 		var err error
 		protected, err = cipher.Seal(plaintext, aad)
 		return err
@@ -66,7 +66,7 @@ func (p *ResultProtector) Open(
 		return nil, err
 	}
 	var plaintext []byte
-	err = p.access.WithTenant(ctx, tenantID, func(cipher Cipher) error {
+	err = withHeldTenant(ctx, p.access, tenantID, func(cipher Cipher) error {
 		var err error
 		plaintext, err = cipher.Open(protected, aad)
 		return err

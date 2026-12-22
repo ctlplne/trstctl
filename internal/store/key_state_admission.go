@@ -60,6 +60,9 @@ type keyStateAdmissionGrant struct {
 	// waiting for a second one; use serializes the statements of both.
 	conn *pgxpool.Conn
 	use  *sync.Mutex
+	// session is the connection check asks, whether the grant owns it or stacks
+	// on another holder's.
+	session *pgx.Conn
 }
 
 // HasKeyStateOwnerContext identifies a caller that arrived with an already
@@ -149,7 +152,7 @@ func (s *Store) WithGlobalKeyStateAdmission(
 	}
 	locked = true
 	use := new(sync.Mutex)
-	grant := &keyStateAdmissionGrant{store: s, mode: mode, conn: conn, use: use,
+	grant := &keyStateAdmissionGrant{store: s, mode: mode, conn: conn, use: use, session: conn.Conn(),
 		check: func(checkCtx context.Context) error {
 			return checkStackedSession(checkCtx, use, conn)
 		}}
@@ -183,7 +186,7 @@ func (s *Store) withSharedKeyStateAdmissionOnProjectionSession(
 		return fmt.Errorf("store: acquire key-state admission: %w", err)
 	}
 	projection.use.Unlock()
-	grant := &keyStateAdmissionGrant{store: s, mode: KeyStateShared,
+	grant := &keyStateAdmissionGrant{store: s, mode: KeyStateShared, session: conn.Conn(),
 		check: func(checkCtx context.Context) error {
 			if !projection.active.Load() {
 				return errors.New("projection session has ended")
@@ -233,7 +236,7 @@ func (s *Store) withSharedKeyStateAdmissionOnTenantService(
 	}
 	fence.stacked++
 	fence.use.Unlock()
-	grant := &keyStateAdmissionGrant{store: s, mode: KeyStateShared,
+	grant := &keyStateAdmissionGrant{store: s, mode: KeyStateShared, session: conn.Conn(),
 		check: func(checkCtx context.Context) error {
 			if !fence.active.Load() {
 				return errors.New("tenant service session has ended")
@@ -394,36 +397,81 @@ func (s *Store) RequireKeyStateOwnerTx(
 func (s *Store) keyStateOwnerRoleTx(
 	ctx context.Context, tx pgx.Tx, tenantID string, required KeyStateAdmissionMode,
 ) (string, error) {
+	return s.keyStateOwnerThenTx(ctx, tx, tenantID, required, nil, nil)
+}
+
+// keyStateOwnerThenTx proves the owner as keyStateOwnerRoleTx does. What queue
+// adds, if it is set, travels in the same round trip and runs after the proof;
+// read sees those results only when the proof holds.
+func (s *Store) keyStateOwnerThenTx(
+	ctx context.Context, tx pgx.Tx, tenantID string, required KeyStateAdmissionMode,
+	queue func(*pgx.Batch), read func(pgx.BatchResults) error,
+) (string, error) {
+	proof, want := `SELECT current_setting('trstctl.key_state_owner', true), current_role`, ""
 	if replay, ok := ctx.Value(keyStateReplayContextKey{}).(*keyStateReplayGrant); ok {
 		if replay == nil || replay.store != s || replay.tx != tx || tenantID == "" {
 			return "", ErrKeyStateOwnerUnavailable
 		}
-		if err := s.AssertGlobalKeyStateAdmissionAlive(ctx); err != nil {
-			return "", err
-		}
-		var marker, role string
-		if err := tx.QueryRow(ctx, `SELECT current_setting('trstctl.key_state_replay_owner', true), current_role`).Scan(&marker, &role); err != nil || marker != replay.marker {
+		proof, want = `SELECT current_setting('trstctl.key_state_replay_owner', true), current_role`, replay.marker
+	} else {
+		owner, ok := ctx.Value(keyStateOwnerContextKey{}).(*keyStateOwner)
+		if !ok || owner == nil || owner.store != s || owner.tx != tx ||
+			owner.tenantID != tenantID || required == KeyStateExclusive && owner.mode != KeyStateExclusive ||
+			owner.mode != KeyStateShared && owner.mode != KeyStateExclusive {
 			return "", ErrKeyStateOwnerUnavailable
 		}
-		return role, nil
+		want = owner.marker
 	}
-	owner, ok := ctx.Value(keyStateOwnerContextKey{}).(*keyStateOwner)
-	if !ok || owner == nil || owner.store != s || owner.tx != tx ||
-		owner.tenantID != tenantID || required == KeyStateExclusive && owner.mode != KeyStateExclusive ||
-		owner.mode != KeyStateShared && owner.mode != KeyStateExclusive {
-		return "", ErrKeyStateOwnerUnavailable
+	var role string
+	check := func(row pgx.Row) error {
+		var marker string
+		if err := row.Scan(&marker, &role); err != nil {
+			return fmt.Errorf("%w: transaction marker unavailable: %v", ErrKeyStateOwnerUnavailable, err)
+		}
+		if want == "" || marker != want {
+			return ErrKeyStateOwnerUnavailable
+		}
+		return nil
 	}
-	if err := s.AssertGlobalKeyStateAdmissionAlive(ctx); err != nil {
+	if err := s.withAliveKeyStateAdmission(ctx, tx, func() error {
+		if queue == nil {
+			return check(tx.QueryRow(ctx, proof))
+		}
+		batch := &pgx.Batch{}
+		batch.Queue(proof)
+		queue(batch)
+		return runTxBatch(ctx, tx, batch, func(r pgx.BatchResults) error {
+			if err := check(r.QueryRow()); err != nil {
+				return err
+			}
+			return read(r)
+		})
+	}); err != nil {
 		return "", err
 	}
-	var marker, role string
-	if err := tx.QueryRow(ctx, `SELECT current_setting('trstctl.key_state_owner', true), current_role`).Scan(&marker, &role); err != nil {
-		return "", fmt.Errorf("%w: transaction marker unavailable: %v", ErrKeyStateOwnerUnavailable, err)
-	}
-	if marker != owner.marker {
-		return "", ErrKeyStateOwnerUnavailable
-	}
 	return role, nil
+}
+
+// withAliveKeyStateAdmission runs query on tx and proves that the admission ctx
+// carries is still alive, as AssertGlobalKeyStateAdmissionAlive does. They are two
+// PostgreSQL sessions, so it asks both at once: the answers together say what one
+// after the other did, that both held during this call. A lost admission is the
+// error returned whatever query found.
+func (s *Store) withAliveKeyStateAdmission(ctx context.Context, tx pgx.Tx, query func() error) error {
+	grant, _ := ctx.Value(keyStateAdmissionContextKey{}).(*keyStateAdmissionGrant)
+	if grant == nil || grant.session == nil || grant.session == tx.Conn() {
+		if err := s.AssertGlobalKeyStateAdmissionAlive(ctx); err != nil {
+			return err
+		}
+		return query()
+	}
+	alive := make(chan error, 1)
+	go func() { alive <- s.AssertGlobalKeyStateAdmissionAlive(ctx) }()
+	queryErr := query()
+	if err := <-alive; err != nil {
+		return err
+	}
+	return queryErr
 }
 
 func (s *Store) keyStateReplayContext(ctx context.Context, tx pgx.Tx) (context.Context, error) {

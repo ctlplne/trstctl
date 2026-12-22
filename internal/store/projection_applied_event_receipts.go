@@ -29,25 +29,32 @@ func (s *Store) StagedProjectionEventReceiptTx(ctx context.Context, tx pgx.Tx,
 	if _, err := uuid.Parse(tenantID); err != nil {
 		return nil, false, nil
 	}
+	digest, err := scanStagedProjectionReceipt(tx.QueryRow(ctx, stagedProjectionEventReceiptSQL, tenantID, eventID), sequence)
+	return digest, digest != nil, err
+}
+
+// scanStagedProjectionReceipt returns the staged digest a receipt row holds for
+// the event at this sequence, or nil when there is none.
+func scanStagedProjectionReceipt(row pgx.Row, sequence uint64) ([]byte, error) {
 	var storedSequence int64
 	var digest []byte
-	err := tx.QueryRow(ctx, stagedProjectionEventReceiptSQL, tenantID, eventID).Scan(&storedSequence, &digest)
+	err := row.Scan(&storedSequence, &digest)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	if storedSequence != int64(sequence) {
-		return nil, false, ErrProjectionStagedEventMismatch
+	if storedSequence != int64(sequence) { // #nosec G115 -- both callers refuse a sequence above MaxInt64 (CWE-190)
+		return nil, ErrProjectionStagedEventMismatch
 	}
 	if len(digest) == 0 {
-		return nil, false, nil
+		return nil, nil
 	}
 	if len(digest) != 32 {
-		return nil, false, ErrProjectionStagedEventMismatch
+		return nil, ErrProjectionStagedEventMismatch
 	}
-	return digest, true, nil
+	return digest, nil
 }
 
 // RecordStagedProjectionEventReceiptTx commits the exact event binding with

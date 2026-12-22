@@ -171,39 +171,11 @@ func (p *Projector) ApplyTx(ctx context.Context, tx pgx.Tx, e events.Event) erro
 			return err
 		}
 	}
-	if err := p.store.RequireRestoreProjectionTx(ctx, tx, admissionTenant); err != nil {
-		return err
-	}
-	activityTenant := e.TenantID
-	if _, err := uuid.Parse(activityTenant); err != nil {
-		activityTenant = store.RestoreControlTenantID
-	}
-	needsCanonical, err := p.store.LockAndCheckCommandProjectionTx(ctx, tx, e.TenantID, e.ID)
+	stagedDigest, err := p.admitProjectionTx(ctx, tx, e, admissionTenant)
 	if err != nil {
 		return err
 	}
-	if activityTenant != admissionTenant {
-		// A historical textual Provider audit scope uses the restore-control
-		// partition for its activity token, but its checkpoint writes use the
-		// mapped audit RLS partition. Restore the latter before applying.
-		if err := p.store.SetTenantGUCTx(ctx, tx, admissionTenant); err != nil {
-			return err
-		}
-	}
-	if needsCanonical && ctx.Value(preappendPreviewContextKey{}) != true {
-		if err := p.requireCurrentCanonicalEvent(ctx, e); err != nil {
-			return err
-		}
-	}
-	if err := p.requireCurrentCanonicalEventTx(ctx, tx, e); err != nil {
-		return err
-	}
-	stagedDigest, staged, err := p.store.StagedProjectionEventReceiptTx(ctx, tx,
-		e.TenantID, e.ID, e.Sequence)
-	if err != nil {
-		return err
-	}
-	if staged {
+	if stagedDigest != nil {
 		currentDigest, err := p.stagedProjectionEventDigest(e)
 		if err != nil {
 			return err
@@ -260,6 +232,54 @@ func (p *Projector) ApplyTx(ctx context.Context, tx pgx.Tx, e events.Event) erro
 		return err
 	}
 	return p.settleAppliedCommandProjection(ctx, tx, projectionTenant, e.ID)
+}
+
+// admitProjectionTx decides whether this transaction may project e: no restore is
+// running, no other command holds an unsettled projection of it, and e is the
+// canonical event where that is in question. It returns the digest of a
+// projection already staged for this exact event, or nil.
+func (p *Projector) admitProjectionTx(ctx context.Context, tx pgx.Tx, e events.Event, admissionTenant string) ([]byte, error) {
+	preview := ctx.Value(preappendPreviewContextKey{}) == true
+	if admissionTenant == e.TenantID {
+		admission, batched, err := p.store.AdmitProjectionTx(ctx, tx, e.TenantID, e.ID, e.Sequence)
+		if err != nil {
+			return nil, err
+		}
+		if batched && (!admission.CommandPending || preview) {
+			return admission.StagedDigest, p.requireCanonicalUnderGateTx(ctx, tx, e, admission.Gate, admission.GateFound)
+		}
+	}
+	// The event log is read between the first two checks and the last two, so
+	// here they run one by one, after any the combined form already made.
+	if err := p.store.RequireRestoreProjectionTx(ctx, tx, admissionTenant); err != nil {
+		return nil, err
+	}
+	activityTenant := e.TenantID
+	if _, err := uuid.Parse(activityTenant); err != nil {
+		activityTenant = store.RestoreControlTenantID
+	}
+	needsCanonical, err := p.store.LockAndCheckCommandProjectionTx(ctx, tx, e.TenantID, e.ID)
+	if err != nil {
+		return nil, err
+	}
+	if activityTenant != admissionTenant {
+		// A historical textual Provider audit scope uses the restore-control
+		// partition for its activity token, but its checkpoint writes use the
+		// mapped audit RLS partition. Restore the latter before applying.
+		if err := p.store.SetTenantGUCTx(ctx, tx, admissionTenant); err != nil {
+			return nil, err
+		}
+	}
+	if needsCanonical && !preview {
+		if err := p.requireCurrentCanonicalEvent(ctx, e); err != nil {
+			return nil, err
+		}
+	}
+	if err := p.requireCurrentCanonicalEventTx(ctx, tx, e); err != nil {
+		return nil, err
+	}
+	digest, _, err := p.store.StagedProjectionEventReceiptTx(ctx, tx, e.TenantID, e.ID, e.Sequence)
+	return digest, err
 }
 
 func (p *Projector) settleAppliedCommandProjection(ctx context.Context, tx pgx.Tx, tenantID, eventID string) error {

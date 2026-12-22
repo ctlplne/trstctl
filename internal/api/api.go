@@ -2093,7 +2093,6 @@ type ctxKey int
 const (
 	principalCtxKey ctxKey = iota
 	tenantCipherCtxKey
-	tenantCipherLeaseCtxKey
 )
 
 // tenant returns the tenant the request operates in. For a guarded route the

@@ -422,20 +422,17 @@ func normalizeCRL(c CRL) CRL {
 func (s *Store) ActiveOCSPResponder(ctx context.Context, tenantID, caID string) (OCSPResponder, bool, error) {
 	var r OCSPResponder
 	found := true
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		row := tx.QueryRow(ctx,
-			`SELECT tenant_id::text, ca_id::text, serial, responder_cert_der, not_before, not_after, rotated_from_serial, created_at
+	err := s.tenantQueryRow(ctx, tenantID, `SELECT tenant_id::text, ca_id::text, serial, responder_cert_der, not_before, not_after, rotated_from_serial, created_at
 			   FROM ca_ocsp_responders
 			  WHERE tenant_id = $1 AND ca_id = $2`,
-			tenantID, caID)
-		switch err := row.Scan(&r.TenantID, &r.CAID, &r.Serial, &r.CertDER, &r.NotBefore, &r.NotAfter, &r.RotatedFromSerial, &r.CreatedAt); {
-		case IsNotFound(err):
-			found = false
-			return nil
-		default:
+		[]any{tenantID, caID}, func(row pgx.Row) error {
+			err := row.Scan(&r.TenantID, &r.CAID, &r.Serial, &r.CertDER, &r.NotBefore, &r.NotAfter, &r.RotatedFromSerial, &r.CreatedAt)
+			if IsNotFound(err) {
+				found = false
+				return nil
+			}
 			return err
-		}
-	})
+		})
 	return r, found, err
 }
 
