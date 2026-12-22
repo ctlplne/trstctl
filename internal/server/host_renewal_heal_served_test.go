@@ -87,7 +87,7 @@ func newHealingHost(t *testing.T, dnsName, maxValidity string, issuer func(*role
 		t.Fatal(err)
 	}
 	host := &healingHost{roleHarness: h, log: serverLog, t: t, identityID: "36360000-0000-4000-8000-000000000036", dnsName: dnsName,
-		root: t.TempDir(), reload: "/usr/bin/true"}
+		root: t.TempDir(), reload: regularHostCommand(t, "/usr/bin/true")}
 	host.rollbackDir = filepath.Join(host.root, "rollback")
 	fixture, err := os.OpenRoot(host.root)
 	if err != nil {
@@ -459,7 +459,7 @@ func TestServedRenewalRetryReplacesAJobWhoseCertificateWasSigned(t *testing.T) {
 	host := newHealingHost(t, "heal-refused.test", "720h", nil)
 	fingerprint := host.issueFirst()
 
-	host.reload = "/usr/bin/false"
+	host.reload = regularHostCommand(t, "/usr/bin/false")
 	host.startRenewal("refused-by-the-service")
 	if channel := host.pass("service refuses it"); channel.lastOutcome != transport.JobOutcomeFailed || channel.lastDetail != transport.RenewInstallFailedConfigTest {
 		t.Fatalf("a refused configuration = %q %q", channel.lastOutcome, channel.lastDetail)
@@ -470,7 +470,7 @@ func TestServedRenewalRetryReplacesAJobWhoseCertificateWasSigned(t *testing.T) {
 	host.causeIs("service refuses it", store.RenewalCauseHostConfigTest, true)
 	host.logged("agent job attempt failed", `"identity_id":"`+host.identityID+`"`, `"target_id":"`+host.target.ID+`"`, `"retries":true`, "configuration test")
 
-	host.reload = "/usr/bin/true"
+	host.reload = regularHostCommand(t, "/usr/bin/true")
 	host.startRenewal("retry-after-the-repair")
 	host.healed("retry after the repair", fingerprint)
 }
@@ -515,11 +515,11 @@ func TestServedSchedulerRestartsARenewalThatNeverReachedItsHost(t *testing.T) {
 	// the host then never installs.
 	signFor := func() {
 		t.Helper()
-		host.reload = "/usr/bin/false"
+		host.reload = regularHostCommand(t, "/usr/bin/false")
 		if channel := host.pass("sign without installing"); channel.lastDetail != transport.RenewInstallFailedConfigTest {
 			t.Fatalf("the refused install = %q %q", channel.lastOutcome, channel.lastDetail)
 		}
-		host.reload = "/usr/bin/true"
+		host.reload = regularHostCommand(t, "/usr/bin/true")
 		host.dueNow()
 	}
 	for i, end := range []struct {

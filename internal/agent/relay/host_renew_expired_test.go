@@ -63,15 +63,15 @@ func TestHostRenewalSurvivesAJobThatEnded(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		age        time.Duration
-		reload     string
+		reload     connector.LocalAction
 		wantDetail string
 	}{
 		// The signer or the network was away for longer than the certificate
 		// lives, and the job's retried request brought back an expired one.
-		{"its certificate expired before it could be installed", 2 * time.Hour, "/usr/bin/true", transport.HostRenewCertificateExpiredDetail},
+		{"its certificate expired before it could be installed", 2 * time.Hour, trueAction("nginx", false), transport.HostRenewCertificateExpiredDetail},
 		// The service refused the new certificate, and an operator started the
 		// renewal again instead of waiting for the next attempt.
-		{"the service refused its certificate", 0, "/usr/bin/false", transport.RenewInstallFailedConfigTest},
+		{"the service refused its certificate", 0, falseAction("nginx"), transport.RenewInstallFailedConfigTest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -90,10 +90,10 @@ func TestHostRenewalSurvivesAJobThatEnded(t *testing.T) {
 				SubjectCommonName: "host.example.test", SubjectDNSNames: []string{"host.example.test"},
 				TargetConfig: renewTargetConfig(t, certPath, keyPath),
 			}
-			run := func(ch *datedRenewChannel, reload string) report {
+			run := func(ch *datedRenewChannel, reload connector.LocalAction) report {
 				t.Helper()
-				profile := connector.LocalOpsConfig{AllowedRoots: []string{root},
-					Actions: []connector.LocalAction{{LogicalName: "nginx", Command: reload, Timeout: 5 * time.Second}}}
+				reload.Timeout = 5 * time.Second
+				profile := connector.LocalOpsConfig{AllowedRoots: []string{root}, Actions: []connector.LocalAction{reload}}
 				before := len(ch.reports)
 				if _, err := relay.RunOnceWithSelfUpgradeAndHostRollback(t.Context(), ch, http.DefaultClient, profile, nil, nil, state, 1, 60); err != nil {
 					t.Fatal(err)
@@ -126,14 +126,14 @@ func TestHostRenewalSurvivesAJobThatEnded(t *testing.T) {
 			next := renewJob(t, intent)
 			next.JobID = 78
 			ch.age, ch.jobs = 0, []relay.Job{next}
-			if got := run(ch, "/usr/bin/true"); got.outcome != relay.OutcomeFailed || got.detail != transport.HostRenewSlotBusyDetail {
+			if got := run(ch, trueAction("nginx", false)); got.outcome != relay.OutcomeFailed || got.detail != transport.HostRenewSlotBusyDetail {
 				t.Fatalf("a job that names nothing ended = %s %q, want the slot busy", got.outcome, got.detail)
 			}
 			intent.EndedJobIDs = []int64{78, 77}
 			next = renewJob(t, intent)
 			next.JobID = 79
 			ch.jobs = []relay.Job{next}
-			if got := run(ch, "/usr/bin/true"); got.outcome == relay.OutcomeFailed {
+			if got := run(ch, trueAction("nginx", false)); got.outcome == relay.OutcomeFailed {
 				t.Fatalf("the next renewal = %s %q, want it installed", got.outcome, got.detail)
 			}
 			info, err := certinfo.Inspect([]byte(installed(certPath)))

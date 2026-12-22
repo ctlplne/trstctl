@@ -1316,3 +1316,19 @@ func trueAction(logicalName string, passArgs bool) connector.LocalAction {
 	}
 	return connector.LocalAction{LogicalName: logicalName, Command: exe, Args: []string{"-test.run=^$", "--"}, PassArgs: passArgs}
 }
+
+// falseAction is trueAction's counterpart: a service command that refuses.
+func falseAction(logicalName string) connector.LocalAction {
+	if runtime.GOOS != "windows" {
+		exe, err := filepath.EvalSymlinks("/usr/bin/false")
+		if err != nil {
+			panic(err)
+		}
+		return connector.LocalAction{LogicalName: logicalName, Command: exe}
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		panic(err)
+	}
+	return connector.LocalAction{LogicalName: logicalName, Command: exe, Args: []string{"-test.no-such-flag"}}
+}
