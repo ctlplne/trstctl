@@ -1,18 +1,18 @@
 ## [Unreleased]
 
-- An idle server asks far less of PostgreSQL: some 70 transactions a second became about
-  ten. It also no longer keeps all key use waiting every five seconds to ask whether a
-  key rotation needs a step.
-- After a control plane was killed, the tenants it was working for can migrate and rotate
-  their keys again. The operations it left open blocked that for good, and an in-place
-  full restore with it; the leading replica now settles them from the event log.
-- The ledger of work in progress in PostgreSQL no longer grows without limit: finished
-  work leaves it after an hour.
 - Issuing a certificate or writing a secret waits for the database about half as often.
   One issuance needs 139 round trips to PostgreSQL where it needed 258, and 10 commits
   that wait for the disk where it needed 24, so a slow disk or a distant database costs
   much less. What a caller, a certificate authority or a device has been told is still on
   disk first, as a test that crashes PostgreSQL shows.
+- After a control plane was killed, the tenants it was working for can migrate and rotate
+  their keys again. The operations it left open blocked that for good, and an in-place
+  full restore with it; the leading replica now settles them from the event log.
+- The ledger of work in progress in PostgreSQL no longer grows without limit: finished
+  work leaves it after an hour.
+- An idle server asks far less of PostgreSQL: some 70 transactions a second became about
+  ten. It also no longer keeps all key use waiting every five seconds to ask whether a
+  key rotation needs a step.
 - The server warns at startup when PostgreSQL is set to lose commits it has confirmed
   (`fsync`, `full_page_writes` or `synchronous_commit` off).
 - An administrator can find the ID that gives a single sign-on user a role: the person
