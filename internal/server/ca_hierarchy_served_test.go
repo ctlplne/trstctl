@@ -2296,7 +2296,8 @@ func TestServedOfflineRootImportReviewsAnyVerifiableKeyAlgorithm(t *testing.T) {
 			"common_name": "signer p384 root", "max_path_len": 1, "ttl_seconds": 86400 * 365, "signature_algorithm": "ecdsa-p384",
 		},
 	})
-	if code != http.StatusUnprocessableEntity || !strings.Contains(string(body), "served signer path") {
-		t.Fatalf("signer-backed root with P-384 = %d %s; want 422 naming the signer path", code, body)
+	if code != http.StatusUnprocessableEntity || !strings.Contains(string(body), "cannot be created here") ||
+		!strings.Contains(string(body), "ecdsa-p256 (the default) or ML-DSA") {
+		t.Fatalf("signer-backed root with P-384 = %d %s; want 422 naming what a created CA may use", code, body)
 	}
 }
