@@ -212,3 +212,24 @@ func TestCommandHelpShowsTheRequestBody(t *testing.T) {
 		t.Fatalf("only %d -f commands document their body", documented)
 	}
 }
+
+// A misspelled field reaches a server that ignores it, so the command says so. The
+// fields it documents, and bodies of commands without a documented one, pass quietly.
+func TestUndocumentedRequestFieldsAreNamed(t *testing.T) {
+	commands := map[string]Command{}
+	for _, cmd := range Commands() {
+		commands[strings.Join(cmd.Name, " ")] = cmd
+	}
+	var out bytes.Buffer
+	warnUndocumentedFields(&out, commands["owners create"], []byte(`{"kind":"team","name":"payments","application_name":"shop","environment":"test"}`))
+	if got := out.String(); strings.Count(got, "warning:") != 1 || !strings.Contains(got, `owners create documents no field "application_name"`) {
+		t.Fatalf("warnings = %q", got)
+	}
+	out.Reset()
+	warnUndocumentedFields(&out, commands["owners create"], []byte(`{"kind":"team","name":"payments","application_id":"shop"}`))
+	warnUndocumentedFields(&out, commands["owners list"], []byte(`{"anything":1}`))
+	warnUndocumentedFields(&out, commands["owners create"], nil)
+	if out.Len() != 0 {
+		t.Fatalf("documented fields were named: %q", out.String())
+	}
+}

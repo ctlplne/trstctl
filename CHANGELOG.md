@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+- The CLI names a field in your request file that the operation does not document. The
+  server ignores most of them, so a misspelled field had no effect and no warning.
+- A refused lifecycle step says which steps are possible from the current state.
 - A discovery run on the control plane may take as long as it needs, up to 16 minutes.
   Every run was cut off after 25 seconds and started over, so a CA or cloud account with
   hundreds of certificates, or a large source repository, never finished. Scans for

@@ -5,6 +5,8 @@ package orchestrator
 import (
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/notify"
@@ -152,7 +154,21 @@ type TransitionError struct {
 
 // Error implements error.
 func (e *TransitionError) Error() string {
-	return fmt.Sprintf("orchestrator: invalid transition for identity %s: %s -> %s", e.IdentityID, e.From, e.To)
+	next := make([]string, 0, 4)
+	for step := range transitionEvents {
+		if step.from == e.From && CanTransition(step.from, step.to) {
+			next = append(next, string(step.to))
+		}
+	}
+	slices.Sort(next)
+	from := "nothing follows " + string(e.From)
+	if len(next) > 0 {
+		from = string(e.From) + " can go to " + strings.Join(next, " or ")
+	}
+	if e.To == StateRenewing && e.From == StateIssued {
+		from += "; a renewal replaces a certificate at its destination, so deploy this one first or request a new one"
+	}
+	return fmt.Sprintf("orchestrator: invalid transition for identity %s: %s -> %s; %s", e.IdentityID, e.From, e.To, from)
 }
 
 // Is reports whether the target is the ErrInvalidTransition sentinel.

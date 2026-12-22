@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -50,6 +51,24 @@ func requestBodyFor(cmd Command) (requestBody, bool) {
 	})
 	body, ok := requestBodies[cmd.Method+" "+cmd.Path]
 	return body, ok && len(body.Fields) > 0
+}
+
+// warnUndocumentedFields names the fields of a request file that the operation does
+// not document. The server ignores most of them, so a misspelled field would
+// otherwise have no effect and nobody would know.
+func warnUndocumentedFields(w io.Writer, cmd Command, body []byte) {
+	documented, ok := requestBodyFor(cmd)
+	var sent map[string]json.RawMessage
+	if !ok || !takesBodyFile(cmd) || json.Unmarshal(body, &sent) != nil {
+		return
+	}
+	for _, field := range documented.Fields {
+		delete(sent, field.Name)
+	}
+	name := strings.Join(cmd.Name, " ")
+	for _, unknown := range slices.Sorted(maps.Keys(sent)) {
+		_, _ = fmt.Fprintf(w, "warning: %s documents no field %q; check its spelling with trstctl-cli %s --help\n", name, unknown, name)
+	}
 }
 
 // takesBodyFile reports whether the command reads its request body from -f.

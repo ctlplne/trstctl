@@ -3549,7 +3549,7 @@ func (s *Server) provisionCA(ctx context.Context, c *signing.Client, cn, caCertF
 		return fmt.Errorf("inspect signer-held issuing CA handle %q: %w", issuingCAHandle, handleErr)
 	}
 	if handleErr == nil {
-		return fmt.Errorf("signer handle %q exists but issuing CA certificate %q is missing; refusing implicit trust replacement: restore the certificate or perform an explicit CA rotation", issuingCAHandle, caCertFile)
+		return fmt.Errorf("signer handle %q exists but issuing CA certificate %q is missing; refusing implicit trust replacement: restore the certificate. If this is a further replica of a running deployment, copy the files the replicas share from the first one (docs/operations.md, section \"What replicas share\"). Rotate the CA only if the certificate is lost", issuingCAHandle, caCertFile)
 	}
 	if len(persistedDER) > 0 {
 		return fmt.Errorf("issuing CA certificate %q exists but signer handle %q is missing; refusing to generate a replacement key: restore signer custody or perform an explicit CA rotation", caCertFile, issuingCAHandle)

@@ -374,6 +374,7 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		_, _ = fmt.Fprintf(stderr, "error: %s is destructive; rerun with --force after reviewing the command-specific help\n", strings.Join(cmd.Name, " "))
 		return 2
 	}
+	warnUndocumentedFields(stderr, cmd, body)
 
 	// Mutations require an Idempotency-Key (AN-5); generate a fresh one per
 	// invocation unless the caller supplies a stable key for safe retries.

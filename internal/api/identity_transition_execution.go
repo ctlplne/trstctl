@@ -98,7 +98,7 @@ func (a *API) executeIdentityTransition(ctx context.Context, tenantID string, pr
 			return 0, nil, err
 		}
 		if !plan.Ready || req.ExpectedVersion == nil || plan.ExpectedVersion != *req.ExpectedVersion || req.PreviewFingerprint == "" || req.PreviewFingerprint != plan.RequestFingerprint {
-			return 0, nil, errStatus(http.StatusConflict, "the selected renewal needs a fresh review of this certificate, account and destination")
+			return 0, nil, errStatus(http.StatusConflict, "the certificate, account or destination changed after this preview, or it is not the latest one; preview the renewal again and send its preview_fingerprint")
 		}
 		selected = plan.SelectedRenewal
 		req.reviewedIdentity = &identity

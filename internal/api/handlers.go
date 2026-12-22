@@ -240,8 +240,11 @@ func validateTransitionRequest(req transitionRequest) error {
 }
 
 func canonicalizeTransitionRequest(req *transitionRequest) error {
-	if req.SelectedCertificateID != "" && (req.To != string(orchestrator.StateRenewing) || !validUUIDText(req.SelectedCertificateID)) {
-		return errStatus(http.StatusBadRequest, "select one certificate UUID for a renewal")
+	if req.SelectedCertificateID != "" && req.To != string(orchestrator.StateRenewing) {
+		return errStatus(http.StatusBadRequest, `selected_certificate_id renews that certificate where it is deployed; set "to" to "renewing"`)
+	}
+	if req.SelectedCertificateID != "" && !validUUIDText(req.SelectedCertificateID) {
+		return errStatus(http.StatusBadRequest, "selected_certificate_id must be one certificate's UUID")
 	}
 	if req.PreviewFingerprint != "" && req.SelectedCertificateID == "" {
 		return errStatus(http.StatusBadRequest, "preview_fingerprint requires a selected certificate")

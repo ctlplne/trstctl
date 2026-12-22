@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -230,6 +232,29 @@ func upgradeBackupState(dir string, now time.Time, verify func() (backup.VerifyR
 	return out
 }
 
+// unreadableBackup says why a configured directory shows no backup. The usual reason
+// is that it is the parent of the backups rather than one of them.
+func unreadableBackup(dir string, cause error) string {
+	if _, err := os.Stat(filepath.Join(dir, backup.FullManifestName)); err == nil {
+		return fmt.Sprintf("the backup in %s could not be checked against the deployment key (TRSTCTL_SECRETS_KEK_FILE): %v", dir, cause)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "the configured backup directory " + dir + " cannot be read"
+	}
+	latest, taken := "", time.Time{}
+	for _, entry := range entries {
+		manifest, err := os.Stat(filepath.Join(dir, entry.Name(), backup.FullManifestName))
+		if err == nil && manifest.ModTime().After(taken) {
+			latest, taken = filepath.Join(dir, entry.Name()), manifest.ModTime()
+		}
+	}
+	if latest != "" {
+		return dir + " holds backups but is not one itself; set TRSTCTL_BACKUP_DIRECTORY to the backup's own directory, the newest being " + latest
+	}
+	return "the configured backup directory " + dir + " holds no readable backup"
+}
+
 // RunUpgradePreflight reads where the database stands against this binary's
 // migrations, core and every extension source, and the configured backup, and
 // returns the verdict. It backs `trstctl --upgrade-preflight` and never
@@ -248,9 +273,17 @@ func RunUpgradePreflight(ctx context.Context, cfg *config.Config, extraMigration
 	if err != nil {
 		return UpgradePreflight{}, fmt.Errorf("read the upgrade plan: %w", err)
 	}
-	return EvaluateUpgradePreflight(plan, upgradeBackupState(cfg.Backup.Directory, now, func() (backup.VerifyReport, error) {
-		return verifyConfiguredFullBackup(cfg, cfg.Backup.Directory)
-	}), now), nil
+	var unreadable error
+	state := upgradeBackupState(cfg.Backup.Directory, now, func() (backup.VerifyReport, error) {
+		report, err := verifyConfiguredFullBackup(cfg, cfg.Backup.Directory)
+		unreadable = err
+		return report, err
+	})
+	if unreadable != nil {
+		// Only here: the served verdict names no path of the server.
+		state.Detail = unreadableBackup(cfg.Backup.Directory, unreadable)
+	}
+	return EvaluateUpgradePreflight(plan, state, now), nil
 }
 
 // WriteJSON writes the verdict as JSON for a pipeline (A246-L1): the same

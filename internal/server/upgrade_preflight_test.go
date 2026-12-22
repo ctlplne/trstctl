@@ -213,9 +213,19 @@ func TestUpgradePreflightAgainstADatabaseChangesNothing(t *testing.T) {
 	if err := secretfile.Create(cfg.Secrets.KEKFile, bytes.Repeat([]byte{0x43}, 32)); err != nil {
 		t.Fatal(err)
 	}
-	cfg.Backup.Directory = writeAuthenticatedBackup(t, cfg, time.Now().Add(-time.Hour))
+	fresh := writeAuthenticatedBackup(t, cfg, time.Now().Add(-time.Hour))
+	cfg.Backup.Directory = fresh
 	if verdict, err = RunUpgradePreflight(ctx, cfg, destructive, time.Now()); err != nil || !verdict.Ready || verdict.Rollback.Method != "restore_backup" {
 		t.Fatalf("a destructive upgrade with a fresh backup: %+v (%v)", verdict, err)
+	}
+	// The two usual mistakes name their remedy.
+	cfg.Backup.Directory = filepath.Dir(fresh)
+	if verdict, err = RunUpgradePreflight(ctx, cfg, destructive, time.Now()); err != nil || verdict.Ready || !strings.Contains(verdict.Backup.Detail, "the newest being "+fresh) {
+		t.Fatalf("the backups' parent directory: %+v (%v)", verdict.Backup, err)
+	}
+	cfg.Backup.Directory, cfg.Secrets.KEKFile = fresh, filepath.Join(t.TempDir(), "absent")
+	if verdict, err = RunUpgradePreflight(ctx, cfg, destructive, time.Now()); err != nil || verdict.Ready || !strings.Contains(verdict.Backup.Detail, "TRSTCTL_SECRETS_KEK_FILE") {
+		t.Fatalf("no deployment key: %+v (%v)", verdict.Backup, err)
 	}
 	if err := st.SystemPool().QueryRow(ctx, "SELECT to_regclass('preflight_probe') IS NOT NULL").Scan(&ledger); err != nil || ledger {
 		t.Fatalf("the preflight applied a migration: %v %v", ledger, err)
