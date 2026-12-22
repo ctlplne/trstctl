@@ -65,8 +65,11 @@ func runRewrapKeystore(keystore, kekFile, toKEK, provider, keyRef, wrapCommand s
 	}
 	_, _ = fmt.Fprintf(out, "re-wrapped %d sealed files onto %s %s (%d signer keys open under it); carried %d other files unchanged\n",
 		report.Rewrapped, provider, keyRef, report.Keys, report.Copied)
-	_, _ = fmt.Fprintf(out, "the local-KEK key store is kept at %s for rollback; start the signer with --kms-provider, --kms-key-ref and --kms-wrap-command and without --kek\n",
-		report.Backup)
+	custody := "--kms-provider and --kms-key-ref"
+	if wrapCommand != "" {
+		custody = "--kms-provider, --kms-key-ref and --kms-wrap-command"
+	}
+	_, _ = fmt.Fprintf(out, "the local-KEK key store is kept at %s for rollback; start the signer with %s and without --kek\n", report.Backup, custody)
 	return nil
 }
 

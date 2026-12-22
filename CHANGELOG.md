@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- After moving the signer's key store into KMS or HSM custody, the signer no longer
+  asks for `--kms-wrap-command` when the move did not use one.
 - Stock revocation clients can reach trstctl. They fetch revocation lists, OCSP
   answers and CA certificates over plain HTTP, and the console listener speaks only
   HTTPS. `TRSTCTL_CA_PUBLICATION_HTTP_ADDR` opens a second listener that serves
