@@ -69,6 +69,7 @@ import (
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/outboundcred"
 	"trstctl.com/trstctl/internal/outboxgc"
+	"trstctl.com/trstctl/internal/pamdiscovery"
 	"trstctl.com/trstctl/internal/privacy"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/protocols/acme"
@@ -1856,6 +1857,9 @@ func (s *Server) configureMutationSpine(
 		orchestrator.WithCallBoundedDestinations(callBoundedOutboxDestinationNames()...),
 		orchestrator.WithTenantServiceCheck(d.TenantServiceCheck),
 		orchestrator.WithDeliveryTimeout(d.OutboxDeliveryTimeout),
+		// Both have worker pools of their own, so a long run delays no other work.
+		orchestrator.WithDestinationDeliveryTimeout("discovery.run", discoveryRunDeadline),
+		orchestrator.WithDestinationDeliveryTimeout(pamdiscovery.ScanDestination, pamDiscoveryTimeout+30*time.Second),
 		orchestrator.WithDeliveryTimeoutObserver(func(m orchestrator.Message) {
 			s.recordOutboxDeliveryTimeoutMetric(m.Destination)
 		}),

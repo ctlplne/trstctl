@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+- A discovery run on the control plane may take as long as it needs, up to 16 minutes.
+  Every run was cut off after 25 seconds and started over, so a CA or cloud account with
+  hundreds of certificates, or a large source repository, never finished. Scans for
+  privileged accounts get their two minutes as well.
 - A Helm evaluation runs on one small node. `values-evaluation.yaml` and
   `deploy/helm/evaluation-datastores.yaml` hold everything that a kind, minikube or k3s
   cluster needs, and the signer trusts the evaluation's control plane without a step by

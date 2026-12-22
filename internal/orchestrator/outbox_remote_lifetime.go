@@ -34,7 +34,7 @@ func (o *Outbox) beginRemoteDelivery(ctx context.Context, claim claimedOutboxEnt
 		// Admission can block. Use the clock immediately before the fenced
 		// update so a stalled service session cannot resurrect a timed-out claim.
 		now := o.clockNow()
-		limit := claim.claimedAt.Add(o.deliveryTimeout + o.leaseTTL)
+		limit := claim.claimedAt.Add(o.deliveryTimeoutFor(claim.msg.Destination) + o.leaseTTL)
 		if !now.Before(limit) {
 			return nil
 		}

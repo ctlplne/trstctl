@@ -59,12 +59,26 @@ func (o *Orchestrator) UncertainDeliveryMinAge() time.Duration {
 	return defaultUncertainMinAge
 }
 
+// guardLongDelivery keeps a row with a longer deadline from being released while
+// the worker that added its newest marker may still be running.
+func (o *Orchestrator) guardLongDelivery(row *store.UncertainDelivery) {
+	if o == nil || o.outbox == nil || row.MarkerAt == nil {
+		return
+	}
+	if timeout, ok := o.outbox.destinationTimeouts[row.Destination]; ok {
+		row.RecentMarker = row.MarkerAt.Add(timeout + o.outbox.leaseTTL).After(row.Now)
+	}
+}
+
 // ListUncertainDeliveries returns the tenant's blocking rows after a raw row ID.
 func (o *Orchestrator) ListUncertainDeliveries(ctx context.Context, tenantID string, after int64, limit int) ([]store.UncertainDelivery, error) {
 	var out []store.UncertainDelivery
 	err := o.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		var err error
 		out, err = o.store.ListUncertainDeliveriesTx(ctx, tx, tenantID, after, limit, o.UncertainDeliveryMinAge())
+		for i := range out {
+			o.guardLongDelivery(&out[i])
+		}
 		return err
 	})
 	return out, err
@@ -137,6 +151,7 @@ func (o *Orchestrator) ReleaseUncertainDelivery(ctx context.Context, tenantID st
 	if err := o.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		var err error
 		row, err = o.store.GetUncertainDeliveryTx(ctx, tx, tenantID, cmd.RowID, o.UncertainDeliveryMinAge(), false)
+		o.guardLongDelivery(&row)
 		return err
 	}); err != nil {
 		return UncertainReleaseOutcome{}, err
@@ -193,6 +208,7 @@ func (o *Orchestrator) executeUncertainRelease(ctx context.Context, tenantID str
 		if err != nil {
 			return err
 		}
+		o.guardLongDelivery(&row)
 		if projections.UncertainDeliverySetState(row.SetDigest(tenantID)) != request.FromState {
 			return ErrUncertainDeliveryChanged
 		}

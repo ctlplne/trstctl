@@ -126,3 +126,26 @@ func TestOutboxHoldEndsAtTheDeliveryDeadlinePlusOneLeaseA98L1(t *testing.T) {
 		t.Fatalf("row status=%q attempts=%d, want delivered on the recovered attempt", rec.Status, rec.Attempts)
 	}
 }
+
+// Reading a large account takes longer than one message to a receiver. A destination
+// with its own deadline keeps its row for that long: a second sweep finds nothing to
+// recover, and the delivery runs once.
+func TestOutboxHoldFollowsADestinationWithALongerDeadline(t *testing.T) {
+	s := newStore(t)
+	const lease = 200 * time.Millisecond
+	ob := orchestrator.NewOutbox(s, orchestrator.WithLeaseTTL(lease), orchestrator.WithDeliveryTimeout(lease/4),
+		orchestrator.WithDestinationDeliveryTimeout("discovery.run", 20*lease), orchestrator.WithWorkerID("long-destination"))
+	id := enqueue(t, s, ob, orchestrator.Entry{TenantID: tenantA, Destination: "discovery.run", IdempotencyKey: "long-destination", Payload: []byte(`{}`)})
+	calls, errs := slowSweeps(t, ob, func(ctx context.Context, _ int32) error {
+		select {
+		case <-time.After(5 * lease):
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}, 7*lease, lease/5)
+	rec, err := ob.Get(context.Background(), tenantA, id)
+	if err != nil || calls != 1 || len(errs) != 0 || rec.Status != "delivered" || rec.Attempts != 1 {
+		t.Fatalf("deliveries %d, row %q after %d attempts (sweep errors %v, %v), want one delivery", calls, rec.Status, rec.Attempts, errs, err)
+	}
+}

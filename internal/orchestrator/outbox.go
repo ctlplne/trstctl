@@ -414,6 +414,7 @@ type Outbox struct {
 	maxAttempts               int
 	leaseTTL                  time.Duration
 	deliveryTimeout           time.Duration
+	destinationTimeouts       map[string]time.Duration
 	deliveryTimeoutObserver   func(Message)
 	maxInFlightPerDestination int
 	maxInFlightPerTenant      int
@@ -524,6 +525,28 @@ func WithDeliveryTimeout(n time.Duration) Option {
 			o.deliveryTimeout = n
 		}
 	}
+}
+
+// WithDestinationDeliveryTimeout gives one destination its own deadline, for work
+// that takes long by nature, such as reading every certificate of an account. The
+// claim's lease follows the delivery, so another replica takes over a worker that
+// died within one lease, whatever the deadline.
+func WithDestinationDeliveryTimeout(destination string, n time.Duration) Option {
+	return func(o *Outbox) {
+		if n > 0 {
+			if o.destinationTimeouts == nil {
+				o.destinationTimeouts = map[string]time.Duration{}
+			}
+			o.destinationTimeouts[destination] = n
+		}
+	}
+}
+
+func (o *Outbox) deliveryTimeoutFor(destination string) time.Duration {
+	if n, ok := o.destinationTimeouts[destination]; ok {
+		return n
+	}
+	return o.deliveryTimeout
 }
 
 // WithDeliveryTimeoutObserver records delivery deadline expirations without
@@ -995,8 +1018,9 @@ func (o *Outbox) deliver(ctx context.Context, h Handler, claim claimedOutboxEntr
 	}
 	deliverCtx := ctx
 	cancel := func() {}
-	if o.deliveryTimeout > 0 {
-		deliverCtx, cancel = context.WithTimeout(ctx, o.deliveryTimeout)
+	timeout := o.deliveryTimeoutFor(claim.msg.Destination)
+	if timeout > 0 {
+		deliverCtx, cancel = context.WithTimeout(ctx, timeout)
 	}
 	claim.msg.ReceiverAttemptID = attemptID
 	// Trace every net/http request this attempt makes. A failure that returns
@@ -1025,7 +1049,7 @@ func (o *Outbox) deliver(ctx context.Context, h Handler, claim claimedOutboxEntr
 			return err
 		}
 	}
-	timedOut := o.deliveryTimeout > 0 &&
+	timedOut := timeout > 0 &&
 		ctx.Err() == nil &&
 		errors.Is(deliverCtx.Err(), context.DeadlineExceeded) &&
 		errors.Is(deliverErr, context.DeadlineExceeded)
@@ -1034,7 +1058,7 @@ func (o *Outbox) deliver(ctx context.Context, h Handler, claim claimedOutboxEntr
 		if o.deliveryTimeoutObserver != nil {
 			o.deliveryTimeoutObserver(claim.msg)
 		}
-		return fmt.Errorf("outbox delivery timed out after %s: %w", o.deliveryTimeout, deliverErr)
+		return fmt.Errorf("outbox delivery timed out after %s: %w", timeout, deliverErr)
 	}
 	return deliverErr
 }

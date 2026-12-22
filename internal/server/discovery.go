@@ -1477,6 +1477,11 @@ func secretRepositoryRunMessage(rep netscan.Report, truncated bool) string {
 	return ""
 }
 
+// discoveryRunDeadline bounds one run that the control plane does itself: reading an
+// account and recording what it holds. A run that needs longer continues from what it
+// recorded when it is retried.
+const discoveryRunDeadline = 16 * time.Minute
+
 // secretRepositoryRunDeadline bounds one secret-repository run end to end:
 // clone, scan and recording up to secretscan.MaxFindingsPerRun findings (M0062).
 const secretRepositoryRunDeadline = 15 * time.Minute
