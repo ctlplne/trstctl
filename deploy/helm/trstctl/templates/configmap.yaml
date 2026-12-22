@@ -76,6 +76,9 @@ data:
   {{- end }}
   # External datastores (the tested production path).
   TRSTCTL_POSTGRES_MODE: {{ .Values.postgres.mode | quote }}
+  {{- if .Values.postgres.allowPlaintextDev }}
+  TRSTCTL_POSTGRES_ALLOW_PLAINTEXT: "true"
+  {{- end }}
   TRSTCTL_NATS_MODE: {{ .Values.nats.mode | quote }}
   TRSTCTL_NATS_URL: {{ .Values.nats.url | quote }}
   TRSTCTL_NATS_REPLICAS: {{ .Values.nats.replicas | quote }}

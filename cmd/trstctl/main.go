@@ -463,8 +463,10 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 		if err != nil {
 			return true, fmt.Errorf("export-agid-verdict-key: %w", err)
 		}
-		_, _ = fmt.Fprintf(stdout, "AGID verdict key %s public key exported to %s (SHA-256 %s)\n",
-			key.ID, agentorch.ReachabilityPublicKeyPath(cfg.Signer.KeyStoreDir), crypto.SHA256Hex(public.DER))
+		// The signer's operator needs the key itself, often from a container whose
+		// files cannot be read from outside.
+		_, _ = fmt.Fprintf(stdout, "AGID verdict key %s public key exported to %s (SHA-256 %s)\n%s",
+			key.ID, agentorch.ReachabilityPublicKeyPath(cfg.Signer.KeyStoreDir), crypto.SHA256Hex(public.DER), crypto.MarshalPublicKeyPEM(public.DER))
 		return true, nil
 	}
 	if flags.migrate {

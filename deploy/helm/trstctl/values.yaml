@@ -237,8 +237,8 @@ publication:
 #   extraEnv:
 #     - name: TRSTCTL_AUTH_OIDC_ISSUER
 #       value: https://login.example.com
-#     - name: TRSTCTL_AUTH_OIDC_CLIENT_SECRET_FILE
-#       value: /etc/trstctl/settings/oidc-client-secret
+#     - name: TRSTCTL_AUTH_OIDC_CLIENT_SECRET_REF
+#       value: file:/etc/trstctl/settings/oidc-client-secret
 # Changing it rolls the pods.
 extraEnv: []
 
@@ -268,6 +268,8 @@ postgres:
   # Optional public CA certificate in the same Secret. Set the DSN to
   # sslmode=verify-full&sslrootcert=/etc/trstctl/postgres/ca.crt.
   caKey: ""
+  # Evaluation only: allow a DSN whose connection may be unencrypted.
+  allowPlaintextDev: false
 
 # EXTERNAL NATS JetStream is the tested, production default.
 nats:
@@ -389,17 +391,21 @@ resources:
   controlPlane:
     requests:
       cpu: 100m
-      memory: 256Mi
+      memory: 384Mi
+    # An empty installation uses about 350Mi. The control plane collects garbage
+    # harder as it nears this limit.
     limits:
       cpu: "1"
-      memory: 512Mi
+      memory: 1Gi
+  # The signer beside the control plane. signer.resources below sizes the
+  # separate signer pod of signer.mode=isolated.
   signer:
     requests:
       cpu: 50m
       memory: 64Mi
     limits:
       cpu: 250m
-      memory: 128Mi
+      memory: 256Mi
 
 podAnnotations: {}
 nodeSelector: {}
@@ -531,6 +537,7 @@ signer:
       digest: ""
     volumes: []
     volumeMounts: []
+  # Only for signer.mode=isolated; the sidecar takes resources.signer above.
   resources:
     requests:
       cpu: 100m

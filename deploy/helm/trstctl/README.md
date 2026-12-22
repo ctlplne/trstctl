@@ -71,27 +71,28 @@ broker and require server-authenticated TLS there. The URL contains no secret;
 the chart mounts the identity read-only from the Secret. Set `nats.caKey=ca.crt`
 when the broker uses a private CA and include that PEM in the same Secret.
 
-For a single-replica evaluation only, opt into both single-replica NATS and the
-co-resident signer authorizer:
+To evaluate on kind, minikube, k3s or another small cluster, use `values-evaluation.yaml`
+with the PostgreSQL and NATS in `deploy/helm/evaluation-datastores.yaml`. The
+[install guide](../../../docs/install.md#evaluate-on-a-small-cluster) has the complete
+commands.
 
 <!-- helm-doc-render: chart-evaluation -->
 ```bash
-helm install trstctl-eval deploy/helm/trstctl \
-  --namespace trstctl --create-namespace \
-  --set image.digest='sha256:<release-image-digest>' \
-  --set postgres.dsn='postgres://user:pass@pg-host:5432/trstctl?sslmode=require' \
-  --set nats.url='nats://nats-host:4222' \
-  --set nats.allowPlaintextDev=true \
-  --set nats.replicas=1 \
-  --set nats.allowSingleReplica=true \
-  --set kek.generate=true \
-  --set signer.auth.allowCoResidentAuthorizer=true
+helm install trstctl-eval deploy/helm/trstctl --namespace trstctl \
+  -f deploy/helm/trstctl/values-evaluation.yaml \
+  --set image.digest='sha256:<release-image-digest>'
 ```
 
-Read the release notes for the exact namespace and signer before waiting for readiness.
+The overlay is the complete list of what an evaluation needs besides an image: one
+replica, storage that one node uses at a time, unencrypted datastore connections, one
+NATS replica, and a control plane that authorizes its own signing. The chart then makes
+the signer trust the control plane by itself.
+
+For a production install, read the release notes for the exact namespace and signer
+before waiting for readiness.
 
 ```bash
-helm get notes trstctl-eval -n trstctl
+helm get notes trstctl -n trstctl
 ```
 
 On a new install, use the pod port-forward printed in the notes to reach the
@@ -122,17 +123,28 @@ private file, list the Secret's keys in `settingsFiles`; they appear in
 `/etc/trstctl/settings`. The default network policy also has to let the control
 plane reach what you configure.
 
+Changing a value rolls the pods. Changing the contents of a Secret does not:
+restart the Deployment after that.
+
+### Single sign-on
+
 ```yaml
 extraEnv:
-  - name: TRSTCTL_AUTH_OIDC_ISSUER
-    value: https://login.example.com
-  - name: TRSTCTL_AUTH_OIDC_CLIENT_ID
-    value: trstctl
-  - name: TRSTCTL_AUTH_OIDC_CLIENT_SECRET_FILE
-    value: /etc/trstctl/settings/oidc-client-secret
+  - {name: TRSTCTL_AUTH_OIDC_ENABLED, value: "true"}
+  - {name: TRSTCTL_AUTH_OIDC_ISSUER, value: "https://login.example.com"}
+  - {name: TRSTCTL_AUTH_OIDC_CLIENT_ID, value: trstctl}
+  - {name: TRSTCTL_AUTH_OIDC_CLIENT_SECRET_REF, value: "file:/etc/trstctl/settings/oidc-client-secret"}
+  - {name: TRSTCTL_AUTH_OIDC_REDIRECT_URI, value: "https://trstctl.example.com/auth/callback"}
+  # Everyone who may use this application signs in to one workspace, and may read it
+  # until an administrator gives them a role.
+  - {name: TRSTCTL_AUTH_OIDC_DEFAULT_TENANT, value: "<workspace ID>"}
+  - {name: TRSTCTL_AUTH_OIDC_ALLOW_DEFAULT_TENANT, value: "true"}
+  - {name: TRSTCTL_AUTH_OIDC_DEFAULT_ROLES, value: viewer}
+  # Only for an identity provider behind a private CA:
+  - {name: TRSTCTL_AUTH_OIDC_CA_FILE, value: /etc/trstctl/settings/idp-ca.pem}
 settingsFiles:
   existingSecret: trstctl-settings
-  keys: [oidc-client-secret]
+  keys: [oidc-client-secret, idp-ca.pem]
 networkPolicy:
   egress:
     extra:
@@ -140,8 +152,17 @@ networkPolicy:
         ports: [{protocol: TCP, port: 443}]
 ```
 
-Changing a value rolls the pods. Changing the contents of a Secret does not:
-restart the Deployment after that.
+The console shows the workspace ID in the account menu. Create the Secret first:
+
+```bash
+kubectl -n trstctl create secret generic trstctl-settings \
+  --from-file=oidc-client-secret --from-file=idp-ca.pem
+```
+
+Without the network policy rule the provider cannot be reached: sign-in ends at
+`/login?error=sign_in_refused`, and the control plane's log names the address that did
+not answer. The [identity provider guides](../../../docs/operator/oidc-runbooks/index.md)
+have the steps on the provider's side.
 
 ## Certificate status for clients
 
@@ -160,7 +181,8 @@ Revocation lists, OCSP answers and CA certificates are signed, and stock clients
 fetch them over plain HTTP. `publication.http.enabled` serves them, and nothing
 else, on a second port. Route the host in `baseURL` to the Service port named
 `publication`, through your ingress controller or a load balancer.
-`publication.http.allowedCIDRs` admits clients that reach the pods directly.
+`publication.http.allowedCIDRs` admits clients that reach the pods directly; for
+clients inside the cluster, name its pod address range.
 
 ## First administrator
 
@@ -175,6 +197,7 @@ For automated installation, generate a 26-character random Crockford base32 code
 | `image.digest` | `""` | Production image digest. When set, pods render `image.repository@sha256:...` and ignore `image.tag`. |
 | `postgres.dsn` / `postgres.existingSecret` | `""` | External PostgreSQL (required). |
 | `postgres.caKey` | `""` | Public CA certificate key in the existing database Secret. For a private CA, include `sslmode=verify-full&sslrootcert=/etc/trstctl/postgres/ca.crt` in that Secret’s DSN. The database hostname must appear on its certificate. |
+| `postgres.allowPlaintextDev` | `false` | Explicit evaluation-only opt-in for a database connection without TLS. |
 | `nats.url` | `""` | External NATS JetStream endpoint; production requires `tls://` and rejects URL credentials. |
 | `nats.existingSecret` | `""` | Production client identity Secret. `nats.identity=nkey` reads `nkey.seed` by default; `credentials` reads `user.creds`; `mtls` reads `tls.crt` and `tls.key`. Optional `nats.caKey` selects a private CA PEM key in the same Secret. |
 | `nats.allowPlaintextDev` | `false` | Explicit evaluation-only opt-in for a plaintext or anonymous broker; production refuses it. |
@@ -202,6 +225,7 @@ For automated installation, generate a 26-character random Crockford base32 code
 | `metrics.serviceMonitor.enabled` | `false` | Renders a Prometheus Operator `ServiceMonitor` with a bearer Secret reference; requires `metrics.existingSecret` and the monitoring CRDs. |
 | `metrics.serviceMonitor.namespace` | `""` | Optional namespace for the ServiceMonitor object. When set, it still selects the trstctl Service in the Helm release namespace. |
 | `metrics.serviceMonitor.tlsConfig` | `{}` | Optional Prometheus Operator TLS settings for scraping the HTTPS metrics endpoint. Use a CA-backed config in production; eval/self-signed installs can opt into `insecureSkipVerify`. |
+| `resources.controlPlane` / `resources.signer` | 384Mi to 1Gi / 64Mi to 256Mi | Memory requested and allowed. Both processes keep their own memory below 90% of the limit. `signer.resources` sizes the separate signer pod of `signer.mode=isolated`. |
 | `replicaCount` | `2` | Multi-replica control plane by default; leader election gates continuous workers. |
 | `bulkheads.<subsystem>.workers` / `bulkheads.<subsystem>.queue` | see `values.yaml` | Per-subsystem AN-7 worker and queue limits rendered into `TRSTCTL_BULKHEAD_*`; tune agent/protocol/outbox separately for fleet size. |
 | `license.existingSecret` / `license.existingSecretKey` / `license.installID` / `license.environment` | `""` / `license.json` / `""` / `""` | The Secret holding the signed license file, and this installation's ID (as `trstctl license install-id` prints it). Mounted read-only in the control plane and the signer. Leave empty for the free core. **Required when `externalKMS.enabled=true`**: keeping the signer key store under a cloud KMS or HSM key is an Enterprise (`byok`) capability, and the chart refuses to render without both. |

@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+- A Helm evaluation runs on one small node. `values-evaluation.yaml` and
+  `deploy/helm/evaluation-datastores.yaml` hold everything that a kind, minikube or k3s
+  cluster needs, and the signer trusts the evaluation's control plane without a step by
+  hand. The documented commands asked for two replicas, shared storage and an encrypted
+  database that such a cluster does not have.
+- `trstctl --export-agid-verdict-key` prints the public key as well as its fingerprint,
+  so the signer's operator can take it from a container without a shell.
 - Single sign-on needs the provider's issuer, a client and the callback address.
   trstctl reads the endpoints and signing keys from the provider's discovery document
   and follows the keys when the provider replaces them; a pinned key file used to end

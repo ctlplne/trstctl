@@ -74,6 +74,69 @@ spec:
         fsGroupChangePolicy: OnRootMismatch
         seccompProfile:
           type: RuntimeDefault
+      {{- if .Values.signer.auth.allowCoResidentAuthorizer }}
+      # EVALUATION ONLY: the signer operator's one-time step, done for you, as the
+      # Compose evaluation does. The first container publishes the control plane's
+      # public verdict key; the second makes the signer trust it. Both change
+      # nothing on a later start, and the signer refuses a different key. An
+      # installation with an independent authorizer keeps this step with its operator.
+      initContainers:
+        - name: verdict-key
+          image: {{ include "trstctl.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["--export-agid-verdict-key"]
+          env:
+            {{- with .Values.fips }}{{- if .required }}
+            - name: TRSTCTL_FIPS
+              value: "1"
+            {{- end }}{{- end }}
+            - name: TRSTCTL_SECRETS_KEK_FILE
+              value: /etc/trstctl/kek/kek.bin
+            - name: TRSTCTL_SIGNER_KEY_STORE_DIR
+              value: /data/control-plane/keys
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: cp-data
+              mountPath: /data
+            - name: kek
+              mountPath: /etc/trstctl/kek
+              subPath: material
+              readOnly: true
+          resources:
+            {{- toYaml .Values.resources.signer | nindent 12 }}
+        - name: signer-trust
+          image: {{ include "trstctl.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/usr/local/bin/trstctl-signer"]
+          args:
+            - "--keystore=/data/signer/keys"
+            - "--agid-provision-verdict-pem=/control-plane/control-plane/keys/agid-control-plane/reachability-verdict-v1.pub"
+            - "--agid-verdict-key-id=agentid-reach-verdict"
+          {{- with .Values.fips }}{{- if .required }}
+          env:
+            - name: TRSTCTL_FIPS
+              value: "1"
+          {{- end }}{{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: signer-keys
+              mountPath: /data/signer
+            - name: cp-data
+              mountPath: /control-plane
+              readOnly: true
+          resources:
+            {{- toYaml .Values.resources.signer | nindent 12 }}
+      {{- end }}
       containers:
         {{- if eq .Values.signer.mode "sidecar" }}
         # ---- The signing service (AN-4): its OWN locked-down container with NO

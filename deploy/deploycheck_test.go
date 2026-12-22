@@ -1345,6 +1345,7 @@ func helmStubFuncs() template.FuncMap {
 		"quote":      func(v any) string { return strconv.Quote(toStr(v)) },
 		"join":       func(sep string, v any) string { return joinValues(sep, v) },
 		"sha256sum":  func(...any) string { return "deadbeefdeadbeef" },
+		"list":       func(items ...any) []any { return items },
 		"required":   func(_ string, v any) any { return v },
 		"trunc":      func(_ int, s any) any { return s },
 		"trimSuffix": func(_ string, s any) any { return s },
@@ -1630,8 +1631,11 @@ func haValues() map[string]any {
 			"allowedIngressNamespaces": []any{},
 			"postgres":                 map[string]any{"port": 5432},
 			"nats":                     map[string]any{"port": 4222},
-			"egress":                   map[string]any{"allowedCIDRs": []any{}},
+			"egress":                   map[string]any{"allowedCIDRs": []any{}, "extra": []any{}},
 		},
+		"publication":   map[string]any{"baseURL": "", "http": map[string]any{"enabled": false, "servicePort": 80, "allowedCIDRs": []any{}}},
+		"extraEnv":      []any{},
+		"settingsFiles": map[string]any{"existingSecret": "", "keys": []any{}},
 		// Served agent steady-state channel (WIRE-004 / OPS-005), OFF by default —
 		// mirrors values.yaml so the default render does not expose :9443.
 		"agentChannel": map[string]any{

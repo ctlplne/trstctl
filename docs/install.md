@@ -444,7 +444,8 @@ In a trusted cluster terminal, read the fingerprint directly from the control pl
 kubectl -n trstctl exec deploy/trstctl -c trstctl -- /usr/local/bin/trstctl --export-agid-verdict-key
 ```
 
-After the fingerprint matches, save the public PEM shown in the console as
+The command prints the public key and its fingerprint. After the fingerprint
+matches the console, save the public PEM as
 `reviewed-verdict-key.pem`. In the same directory, run the command printed by
 the chart. The sidecar example uses the following command:
 
@@ -459,27 +460,57 @@ five seconds. Reload the console after the signer confirms the reviewed key.
 A different key stops startup. Plaintext evaluation keeps the manual startup-log
 procedure in the chart notes.
 
-For a single-replica evaluation only, the co-resident authorizer is an explicit
-weaker topology. It is accepted only together with single-replica NATS:
-
-<!-- helm-doc-render: evaluation-install -->
-```bash
-helm install trstctl-eval deploy/helm/trstctl \
-  --namespace trstctl --create-namespace \
-  --set image.digest='sha256:<release-image-digest>' \
-  --set postgres.dsn='postgres://user:pass@pg-host:5432/trstctl?sslmode=require' \
-  --set nats.url='nats://nats-host:4222' \
-  --set nats.allowPlaintextDev=true \
-  --set nats.replicas=1 \
-  --set nats.allowSingleReplica=true \
-  --set kek.generate=true \
-  --set signer.auth.allowCoResidentAuthorizer=true
-```
+Then check that the control plane is ready:
 
 ```bash
 kubectl -n trstctl rollout status deploy/trstctl
 kubectl -n trstctl exec deploy/trstctl -c trstctl -- /usr/local/bin/trstctl --ready-check
 ```
+
+#### Evaluate on a small cluster
+
+On kind, minikube, k3s or any other small cluster, an overlay runs one control
+plane beside a PostgreSQL and a NATS in the same namespace. Run these commands in
+the source checkout. The first ones create the database password and start the two
+datastores.
+
+```bash
+kubectl create namespace trstctl
+password="$(openssl rand -hex 24)"
+kubectl -n trstctl create secret generic trstctl-eval-postgres \
+  --from-literal=password="$password" \
+  --from-literal=dsn="postgres://trstctl:$password@trstctl-eval-postgres:5432/trstctl?sslmode=disable"
+kubectl -n trstctl apply -f deploy/helm/evaluation-datastores.yaml
+kubectl -n trstctl rollout status statefulset/trstctl-eval-postgres --timeout=5m
+kubectl -n trstctl rollout status statefulset/trstctl-eval-nats --timeout=5m
+```
+
+<!-- helm-doc-render: evaluation-install -->
+```bash
+helm install trstctl-eval deploy/helm/trstctl --namespace trstctl \
+  -f deploy/helm/trstctl/values-evaluation.yaml \
+  --set image.digest='sha256:<release-image-digest>'
+```
+
+To run an image you built instead, load it into the cluster and name it with
+`--set image.repository=<name> --set image.tag=<tag>`.
+
+```bash
+kubectl -n trstctl rollout status deploy/trstctl-eval --timeout=5m
+kubectl -n trstctl exec deploy/trstctl-eval -c trstctl -- /usr/local/bin/trstctl setup-link
+kubectl -n trstctl port-forward svc/trstctl-eval 8443:8443
+```
+
+Open the printed link while the port-forward runs. Compare the certificate
+fingerprint your browser shows with the one printed beside the link, then create
+the first administrator.
+
+This is not a production topology. One replica cannot fail over, the datastore
+connections are not encrypted, and the control plane authorizes its own signing. For
+that reason the chart also makes the signer trust the control plane, which stays an
+operator's step in every other installation.
+
+#### Configure the installation
 
 **Set the rest of the configuration in the same values file.** Every setting in the
 [configuration reference](configuration.md) goes under `extraEnv`: single sign-on,

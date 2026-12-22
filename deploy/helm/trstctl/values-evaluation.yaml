@@ -1,0 +1,34 @@
+# Evaluation overlay: trstctl on a small cluster (kind, minikube, k3s) beside the
+# PostgreSQL and NATS in deploy/helm/evaluation-datastores.yaml.
+#
+# "Evaluate on a small cluster" in docs/install.md has the complete commands.
+#
+# Not for production. One replica cannot fail over, the database and broker
+# connections are not encrypted, and the control plane authorizes its own signing.
+
+replicaCount: 1
+podDisruptionBudget:
+  enabled: false
+
+# Small clusters offer storage that one node may use at a time. The old pod must
+# then be gone before the new one starts.
+persistence:
+  controlPlaneAccessMode: ReadWriteOnce
+  signerKeysAccessMode: ReadWriteOnce
+updateStrategy:
+  type: Recreate
+
+postgres:
+  existingSecret: trstctl-eval-postgres
+  allowPlaintextDev: true
+nats:
+  url: nats://trstctl-eval-nats:4222
+  allowPlaintextDev: true
+  replicas: 1
+  allowSingleReplica: true
+
+kek:
+  generate: true
+signer:
+  auth:
+    allowCoResidentAuthorizer: true
