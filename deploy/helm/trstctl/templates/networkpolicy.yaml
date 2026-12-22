@@ -47,6 +47,36 @@ spec:
         - protocol: TCP
           port: 8443
     {{- end }}
+    {{- $publication := false }}{{- $publicationCIDRs := list }}
+    {{- with .Values.publication }}{{- if .http.enabled }}{{- $publication = true }}{{- $publicationCIDRs = .http.allowedCIDRs }}{{- end }}{{- end }}
+    {{- if and $publication (or (and $ic $ic.enabled) $sameNS $extraNS $publicationCIDRs) }}
+    # Certificate status over plain HTTP: the peers admitted to the API port, and
+    # the configured client ranges. With neither, the rule is omitted (default deny).
+    - from:
+        {{- if and $ic $ic.enabled }}
+        - namespaceSelector:
+            matchLabels:
+              {{- toYaml $ic.namespaceLabels | nindent 14 }}
+          podSelector:
+            matchLabels:
+              {{- toYaml $ic.podLabels | nindent 14 }}
+        {{- end }}
+        {{- if $sameNS }}
+        - podSelector: {}
+        {{- end }}
+        {{- range $extraNS }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .name | quote }}
+        {{- end }}
+        {{- range $publicationCIDRs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 8080
+    {{- end }}
     {{- if and .Values.agentChannel.enabled (or (and $ic $ic.enabled) $sameNS $extraNS .Values.agentChannel.allowedCIDRs) }}
     # Served agent steady-state mTLS gRPC channel (WIRE-004 / OPS-005): admit the agent
     # port (9443). Agents authenticate by mutual TLS (the agent CA is custodied in the
@@ -105,6 +135,10 @@ spec:
             cidr: {{ . | quote }}
         {{- end }}
       {{- end }}
+    {{- with .Values.networkPolicy.egress.extra }}
+    # networkPolicy.egress.extra
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
     {{- if eq .Values.signer.mode "isolated" }}
     # Isolated signer mTLS channel (AN-4 / SIGNER-005). Without this rule the
     # default-deny egress policy would render a valid-looking isolated topology

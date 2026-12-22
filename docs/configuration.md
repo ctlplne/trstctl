@@ -6246,6 +6246,7 @@ single-node deployments are unaffected.
 | `TRSTCTL_CA_REQUIRE_FIPS` | `false` | In `regulated` mode, additionally require the FIPS 140-3 module to be active (build with `GOFIPS140=v1.0.0` or run with `GODEBUG=fips140=on`); otherwise startup fails closed. Ignored outside regulated mode. |
 | `TRSTCTL_CA_CEREMONY_MIN_APPROVALS` | `0` (floor of 1) | Fewest custodian approvals, besides the opener, that a CA key ceremony (root, intermediate, rekey, cross-sign, import) may require. A ceremony request may ask for more but never fewer; preview and start both refuse a lower `threshold` with 422. `regulated` mode raises the floor to at least 2. A re-key ceremony drafted by the CA calendar (`ca.rollover_draft_band_months`) always needs at least 2 approvals, because the calendar is the opener and is not a person. A request that sends `0`, as the console does, takes this floor: one approver besides the opener (two people) unless raised. |
 | `TRSTCTL_CA_ROLLOVER_DRAFT_BAND_MONTHS` | `0` (off) | `ca.rollover_draft_band_months`: when an active signer-backed authority's remaining life enters this CA calendar band (`36`, `24`, `12`, `6` or `3`), the lifecycle sweep opens a `rekey_ca` ceremony for it with the reviewed plan (the authority's profile and lifetime, a scheduled-rollover reason) at the approval floor, opened by `trstctl:ca-calendar` so every custodian may approve it. The calendar is not a person, so it needs at least two human approvals; in single-operator mode the tenant's only operator approves it alone with the `single_operator` mark. Nothing changes until custodians approve and a person executes the re-key; an authority that cannot be re-keyed online records why. Any other value is refused at startup. |
+| `TRSTCTL_CA_PUBLICATION_HTTP_ADDR` | unset (off) | `ca.publication_http_addr`: a second listener, such as `:8080`, that serves only the public CRL, OCSP and CA certificate routes over plain HTTP. See [publishing issuer and revocation links](#publishing-issuer-and-revocation-links-for-the-built-in-ca). |
 | `TRSTCTL_CA_HIERARCHY_REVOCATION_BASE_URL` | unset | HTTP(S) origin for the exact issuer's CRL and OCSP URLs in new managed leaves and new or re-keyed online intermediates. Use a relying-party-reachable control-plane address. Required before managed CA leaf issuance in `regulated` mode; without it, `standard` mode issues leaves with no managed CA status pointer. |
 
 ## Publishing issuer and revocation links for the built-in CA
@@ -6256,6 +6257,17 @@ HTTP or HTTPS origin, including the port if needed. Leave out paths, credentials
 query strings and fragments. Choose a name clients can reach even during a
 certificate incident. If you use HTTPS, clients need a working trust path to
 that service before fetching the issuer or checking status.
+
+**Plain HTTP for stock clients.** Many revocation clients fetch these addresses only
+over `http://`, NGINX's OCSP stapling among them, and the console listener speaks only
+HTTPS. Set `TRSTCTL_CA_PUBLICATION_HTTP_ADDR=:8080` (`ca.publication_http_addr`)
+to open a second listener, and use its address as the origin, for example
+`http://pki.example.test:8080`, or `http://pki.example.test` when port 80 is
+forwarded to it. It serves the routes in the table below and answers everything
+else with 404: no console, API, sign-in or health check. The objects are signed, so
+a client detects a changed one; the listener shares the per-client and capacity
+limits of the main one. A start fails if the address cannot be opened. On
+Kubernetes use the chart's `publication` values.
 
 Run `trstctl --check-config` with the same settings as the service. Check
 `ca.publication`, restart the service and issue a new certificate. Only new

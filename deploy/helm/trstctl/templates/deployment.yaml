@@ -54,8 +54,8 @@ spec:
       labels:
         {{- include "trstctl.labels" . | nindent 8 }}
       annotations:
-        # Roll the pod when the config changes.
-        checksum/config: {{ printf "%s|%s|%t" .Values.server.addr .Values.tls.mode .Values.tls.allowPlaintextDev | sha256sum }}
+        # Roll the pod when any setting in the ConfigMap changes.
+        checksum/config: {{ include "trstctl.configChecksum" . }}
         {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -168,6 +168,11 @@ spec:
             - name: https
               containerPort: 8443
               protocol: TCP
+            {{- with .Values.publication }}{{- if .http.enabled }}
+            - name: publication
+              containerPort: 8080
+              protocol: TCP
+            {{- end }}{{- end }}
             {{- if .Values.agentChannel.enabled }}
             # Served agent steady-state mTLS gRPC channel (WIRE-004 / OPS-005): the
             # port enrolled agents connect to in order to heartbeat + renew. Mutual
@@ -218,6 +223,9 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.signer.mtls.controlPlaneSecret | default (printf "%s-cp-signer-mtls" (include "trstctl.fullname" .)) }}
                   key: peer-pin
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
             {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
@@ -298,6 +306,12 @@ spec:
               mountPath: /etc/trstctl/license
               readOnly: true
             {{- end }}
+            {{- with .Values.settingsFiles }}{{- if .existingSecret }}
+            - name: settings-files
+              mountPath: /etc/trstctl/settings
+              subPath: material
+              readOnly: true
+            {{- end }}{{- end }}
             - name: tmp
               mountPath: /tmp
             {{- if eq .Values.tls.mode "file" }}
@@ -377,6 +391,17 @@ spec:
               - key: {{ include "trstctl.signerKekSecretKey" . }}
                 path: material/kek.bin
         {{- end }}
+        {{- with .Values.settingsFiles }}{{- if .existingSecret }}
+        - name: settings-files
+          secret:
+            secretName: {{ .existingSecret | quote }}
+            defaultMode: 0440
+            items:
+              {{- range .keys }}
+              - key: {{ . | quote }}
+                path: {{ printf "material/%s" . | quote }}
+              {{- end }}
+        {{- end }}{{- end }}
         {{- if and .Values.metrics .Values.metrics.existingSecret }}
         - name: metrics-token
           secret:

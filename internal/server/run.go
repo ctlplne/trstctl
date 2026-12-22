@@ -1094,6 +1094,7 @@ func buildRunDepsWithCustody(ctx context.Context, cfg *config.Config, st *store.
 		LegacyOutboundEnvCredentialRefs: append([]string(nil), cfg.OutboundEnvCredentialRefs...),
 		TelemetryReporter:               outbound.telemetryReporter,
 		PublicationBaseURL:              cfg.CA.PublicationBaseURL,
+		PublicationHTTPAddr:             cfg.CA.PublicationHTTPAddr,
 		APIOptions:                      []api.Option{kubernetesCSRPostureFromConfig(st), kubernetesCertManagerPostureFromConfig(st), kubernetesTrustBundlePostureFromConfig(st), kubernetesTrustRolloutsFromConfig(st)},
 		CACertFile:                      cfg.CA.CertFile, CAPublicCertFile: cfg.CA.PublicCertFile, LeafProfile: leafProfileFromConfig(cfg), TenantDNSNamespaces: cfg.CA.TenantDNSNamespaces, HierarchyRevocationBaseURL: cfg.CA.HierarchyRevocationBaseURL, CAHierarchyRequireRevocationPointers: cfg.CA.GovernanceModeValue() == config.GovernanceRegulated, RegulatedGovernance: cfg.CA.GovernanceModeValue() == config.GovernanceRegulated, CACeremonyMinApprovals: cfg.CA.CeremonyApprovalFloor(), CARolloverDraftBandMonths: cfg.CA.RolloverDraftBandMonths, APITokenMaxLifetime: apiTokenMaxLifetimeFromConfig(cfg), DefaultProfile: cfg.CA.DefaultProfile,
 		PolicyModule: cfg.CA.Policy.Module, EnablePolicyGate: cfg.CA.Policy.Enabled,
@@ -2065,6 +2066,13 @@ func startBackgroundRuntime(ctx context.Context, cfg *config.Config, srv *Server
 	if _, port, _ := net.SplitHostPort(cfg.Server.Addr); port == "0" && srv.firstRun != nil {
 		srv.firstRun.listenerReady = make(chan struct{})
 	}
+	publicationListener, err := srv.listenPublicationHTTP()
+	if err != nil {
+		if spiffeListener != nil {
+			_ = spiffeListener.Close()
+		}
+		return nil, nil, err
+	}
 	leaderCtx, stopLeader := context.WithCancel(ctx)
 	leaderDone := make(chan struct{})
 	if cfg.HA.LeaderElectionEnabled() {
@@ -2084,6 +2092,7 @@ func startBackgroundRuntime(ctx context.Context, cfg *config.Config, srv *Server
 	spiffeW := startRuntimeWorker(ctx, srv.RunSPIFFE)
 	agentW := startRuntimeWorker(ctx, srv.RunAgentChannel)
 	agentHTTPRenewalW := startRuntimeWorker(ctx, srv.RunAgentHTTPRenewal)
+	publicationW := startRuntimeWorker(ctx, func(ctx context.Context) { srv.runPublicationHTTP(ctx, publicationListener) })
 	estMTLSW := startRuntimeWorker(ctx, srv.RunESTMTLS)
 	kmipW := startRuntimeWorker(ctx, srv.RunKMIP)
 	acmeEmailW := startRuntimeWorker(ctx, srv.RunACMEEmailIntake) // P15: RFC 8823 replies over SMTP
@@ -2103,6 +2112,7 @@ func startBackgroundRuntime(ctx context.Context, cfg *config.Config, srv *Server
 		spiffeW.Stop()
 		agentW.Stop()
 		agentHTTPRenewalW.Stop()
+		publicationW.Stop()
 		estMTLSW.Stop()
 		kmipW.Stop()
 		acmeEmailW.Stop()
@@ -2122,6 +2132,9 @@ func logMountedSurfaces(srv *Server, logger *slog.Logger) {
 	if addr := srv.AgentHTTPRenewalAddr(); addr != "" {
 		logger.Info("served embedded-agent HTTP renewal mTLS listener mounted",
 			slog.String("addr", addr), slog.Bool("agent_ca_in_signer", srv.OutOfProcessAgentCA()))
+	}
+	if addr := srv.PublicationHTTPAddr(); addr != "" {
+		logger.Info("publishing CRL, OCSP and CA certificates over plain HTTP", slog.String("addr", addr))
 	}
 	if addr := srv.KMIPAddr(); addr != "" {
 		logger.Info("served KMIP mTLS listener mounted", slog.String("addr", addr))

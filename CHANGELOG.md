@@ -1,5 +1,17 @@
 ## [Unreleased]
 
+- Stock revocation clients can reach trstctl. They fetch revocation lists, OCSP
+  answers and CA certificates over plain HTTP, and the console listener speaks only
+  HTTPS. `TRSTCTL_CA_PUBLICATION_HTTP_ADDR` opens a second listener that serves
+  those signed objects and nothing else.
+- The Helm chart can set everything the control plane can. It had values for a fixed
+  list of settings, so single sign-on, ACME, email alerts and revocation links could
+  not be configured on Kubernetes without editing the templates. New values:
+  `extraEnv`, `settingsFiles` for private files from a Secret, `publication` for
+  certificate status, and `networkPolicy.egress.extra` to reach your identity
+  provider or mail server.
+- A changed chart setting takes effect. Most settings changed the ConfigMap but not
+  the pods, which kept the old configuration until something else restarted them.
 - The weak-key check of an elliptic-curve key, which every certified, discovered or
   imported key passes, takes about a sixth of the time and finds the same keys.
 - Issuing a certificate asks the event broker a third as many questions. Every

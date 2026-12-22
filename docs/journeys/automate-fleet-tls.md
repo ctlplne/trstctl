@@ -331,6 +331,15 @@ openssl ocsp -respin status.der -issuer issuing-ca.pem -cert "$leaf" \
   -CAfile issuing-trust.pem -no_nonce
 ```
 
+When the origin is a [plain-HTTP publication
+address](../configuration.md#publishing-issuer-and-revocation-links-for-the-built-in-ca),
+OpenSSL asks the address in the certificate itself, in one command:
+
+```sh
+openssl ocsp -issuer issuing-ca.pem -cert "$leaf" -CAfile issuing-trust.pem -no_nonce \
+  -url "$(openssl x509 -in "$leaf" -noout -ocsp_uri)"
+```
+
 Check for `Response verify OK`, a current validity interval, the leaf's
 `revoked` status and the recorded reason. Existing leaves keep the distribution
 points they were signed with. Configure reachable URLs before renewal for clients

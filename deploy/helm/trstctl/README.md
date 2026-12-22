@@ -112,6 +112,56 @@ Older evaluation charts generated deployment and signer KEKs that decoded to
 original 32 bytes from that encoding. Existing valid KEKs, session secrets
 and signer authorization secrets retain their values.
 
+## Settings the chart has no value for
+
+`extraEnv` sets any control-plane setting from the
+[configuration reference](../../../docs/configuration.md): single sign-on, ACME and
+the other enrollment protocols, email alerts, approvals. Its entries are ordinary
+Kubernetes env entries, so a value can come from a Secret. For a setting that names a
+private file, list the Secret's keys in `settingsFiles`; they appear in
+`/etc/trstctl/settings`. The default network policy also has to let the control
+plane reach what you configure.
+
+```yaml
+extraEnv:
+  - name: TRSTCTL_AUTH_OIDC_ISSUER
+    value: https://login.example.com
+  - name: TRSTCTL_AUTH_OIDC_CLIENT_ID
+    value: trstctl
+  - name: TRSTCTL_AUTH_OIDC_CLIENT_SECRET_FILE
+    value: /etc/trstctl/settings/oidc-client-secret
+settingsFiles:
+  existingSecret: trstctl-settings
+  keys: [oidc-client-secret]
+networkPolicy:
+  egress:
+    extra:
+      - to: [{ipBlock: {cidr: 203.0.113.0/24}}]   # your identity provider
+        ports: [{protocol: TCP, port: 443}]
+```
+
+Changing a value rolls the pods. Changing the contents of a Secret does not:
+restart the Deployment after that.
+
+## Certificate status for clients
+
+Certificates issued before you set `publication.baseURL` carry no revocation or
+issuer address, so set it before the first one. Clients read it for the
+certificate's whole life; use a DNS name you will keep.
+
+```yaml
+publication:
+  baseURL: http://pki.example.com
+  http:
+    enabled: true
+```
+
+Revocation lists, OCSP answers and CA certificates are signed, and stock clients
+fetch them over plain HTTP. `publication.http.enabled` serves them, and nothing
+else, on a second port. Route the host in `baseURL` to the Service port named
+`publication`, through your ingress controller or a load balancer.
+`publication.http.allowedCIDRs` admits clients that reach the pods directly.
+
 ## First administrator
 
 On a fresh installation without an identity provider, port-forward the service and follow the first-administrator instructions in `helm get notes <release> -n <namespace>`. By default the control plane writes a one-time link to its shared data volume. Retrieve the link from a control-plane pod with the command in the release notes.
@@ -141,6 +191,11 @@ For automated installation, generate a 26-character random Crockford base32 code
 | `telemetry.enabled` | `false` | Explicit product telemetry opt-in. `values-airgap.yaml` pins it to `false`. |
 | `signer.auth.tokenCommand` | `""` | Independent production signer-token executable inside the control-plane container; required with production-style external NATS. |
 | `signer.auth.allowCoResidentAuthorizer` | `false` | Eval-only authorizer; requires `nats.replicas=1` and `nats.allowSingleReplica=true`. |
+| `extraEnv` | `[]` | Any other control-plane setting, as Kubernetes env entries. |
+| `settingsFiles.existingSecret` / `.keys` | `""` / `[]` | Keys of one Secret to mount read-only in `/etc/trstctl/settings`, for settings that name a private file. |
+| `publication.baseURL` | `""` | Origin written into new certificates for revocation lists, OCSP and the issuer certificate. |
+| `publication.http.enabled` / `.servicePort` / `.allowedCIDRs` | `false` / `80` / `[]` | Serve those signed objects, and nothing else, over plain HTTP on the `publication` Service port. |
+| `networkPolicy.egress.extra` | `[]` | More NetworkPolicy egress rules: your identity provider, mail server, external CA or delivery targets. |
 | `networkPolicy.egress.allowedCIDRs` | `[]` | Optional CIDRs that scope PostgreSQL/NATS egress. The air-gap overlay sets private ranges; replace them with your cluster/VPC ranges. |
 | `metrics.existingSecret` / `.existingSecretKey` | `""` / `token` | Existing Secret containing one 64-character lowercase hex scrape token with no newline. Empty leaves `/metrics` disabled. |
 | `metrics.serviceAnnotations.enabled` | `false` | Adds Prometheus scrape annotations for HTTPS `/metrics`; configure bearer authorization in the scraper too. |

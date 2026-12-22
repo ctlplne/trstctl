@@ -1204,6 +1204,7 @@ func executeChartHelper(t *testing.T, dst io.Writer, name string, data any) erro
 			return v
 		},
 		"replace":    func(old, new, s string) string { return strings.ReplaceAll(s, old, new) },
+		"sha256sum":  func(string) string { return "deadbeef" },
 		"trimPrefix": strings.TrimPrefix,
 		"trimSuffix": strings.TrimSuffix,
 		"trunc": func(n int, s string) string {
@@ -1501,6 +1502,7 @@ func helmRenderFuncs() template.FuncMap {
 				return asString(v)
 			}
 		},
+		"list":       func(items ...any) []any { return items },
 		"lookup":     func(...any) any { return nil },
 		"randBytes":  func(n int) string { return base64.StdEncoding.EncodeToString(make([]byte, n)) },
 		"b64enc":     func(v any) string { return base64.StdEncoding.EncodeToString([]byte(asString(v))) },

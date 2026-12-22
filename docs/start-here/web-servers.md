@@ -70,9 +70,14 @@ export TRSTCTL_AGENT_CHANNEL_PUBLIC_ADDRESS=localhost:19443
 export TRSTCTL_AGENT_CHANNEL_SERVER_NAME=localhost
 export TRSTCTL_AGENT_CHANNEL_HTTP_RENEWAL_ADDR=127.0.0.1:19444
 export TRSTCTL_AGENT_CHANNEL_CLAIMABLE_JOB_KINDS=discovery.run,endpoint.verify,connector.test,endpoint.renew,endpoint.contain
-export TRSTCTL_CA_PUBLICATION_BASE_URL=https://127.0.0.1:8443
-export TRSTCTL_CA_HIERARCHY_REVOCATION_BASE_URL=https://127.0.0.1:8443
+export TRSTCTL_CA_PUBLICATION_HTTP_ADDR=127.0.0.1:8081
+export TRSTCTL_CA_PUBLICATION_BASE_URL=http://127.0.0.1:8081
+export TRSTCTL_CA_HIERARCHY_REVOCATION_BASE_URL=http://127.0.0.1:8081
 ```
+
+The last three publish revocation lists, OCSP answers and CA certificates on a second
+port. They are signed, and stock clients fetch them over plain HTTP; nothing else is
+served there.
 
 To receive alerts by email and scrape metrics, add these too. They have no form in
 the console; it shows whether the channel is configured and tests it.
@@ -133,7 +138,17 @@ openssl s_client -connect 127.0.0.1:443 -servername shop.example.test \
   -CAfile ca-root.pem -verify_hostname shop.example.test </dev/null | openssl x509 -noout -serial -dates
 ```
 
-Get `ca-root.pem` from the CA's page in the console, not from the listener.
+Get `ca-root.pem` from the CA's page in the console, not from the listener. Any
+revocation client can check the certificate at the address it carries. Save the CA that
+signed it as `issuing-ca.pem` (the same file when the root signs directly):
+
+```bash
+openssl x509 -in /etc/nginx/tls/server.crt -out leaf.pem
+openssl ocsp -issuer issuing-ca.pem -cert leaf.pem -CAfile ca-root.pem -no_nonce \
+  -url "$(openssl x509 -in leaf.pem -noout -ocsp_uri)"
+```
+
+It answers `good`, and `revoked` after a revocation.
 
 **6. See it renew, fail and recover.** With a
 [short profile](../features/lifecycle-and-pqc.md#short-lifetimes-for-an-evaluation) the

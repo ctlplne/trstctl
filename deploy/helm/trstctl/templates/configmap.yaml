@@ -130,6 +130,16 @@ data:
   {{- with .Values.ha.snapshotInterval }}
   TRSTCTL_HA_SNAPSHOT_INTERVAL: {{ . | quote }}
   {{- end }}
+  {{- with .Values.publication }}
+  {{- with .baseURL }}
+  # Written into new certificates: where to fetch revocation status and the issuer.
+  TRSTCTL_CA_PUBLICATION_BASE_URL: {{ . | quote }}
+  TRSTCTL_CA_HIERARCHY_REVOCATION_BASE_URL: {{ . | quote }}
+  {{- end }}
+  {{- if .http.enabled }}
+  TRSTCTL_CA_PUBLICATION_HTTP_ADDR: ":8080"
+  {{- end }}
+  {{- end }}
   {{- if .Values.agentChannel.enabled }}
   # Served agent steady-state mTLS gRPC channel (WIRE-004 / OPS-005): the listener
   # enrolled agents connect to in order to heartbeat + renew. Mutual TLS; the agent CA

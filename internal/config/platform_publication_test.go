@@ -41,3 +41,31 @@ func TestPlatformPublicationOrigin(t *testing.T) {
 		}
 	}
 }
+
+func TestPublicationHTTPAddress(t *testing.T) {
+	cfg, err := Load(func(k string) string {
+		if k == "TRSTCTL_CA_PUBLICATION_HTTP_ADDR" {
+			return ":8080"
+		}
+		return ""
+	})
+	if err != nil || cfg.CA.PublicationHTTPAddr != ":8080" {
+		t.Fatalf("loaded %q, %v", cfg.CA.PublicationHTTPAddr, err)
+	}
+	for _, addr := range []string{":8080", "127.0.0.1:80", "[::1]:8080", "10.0.0.5:65535"} {
+		cfg := Default()
+		cfg.CA.PublicationHTTPAddr = addr
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("%q refused: %v", addr, err)
+		}
+	}
+	same := Default()
+	same.CA.PublicationHTTPAddr = same.Server.Addr
+	for _, cfg := range []*Config{same,
+		{CA: CA{PublicationHTTPAddr: "8080"}}, {CA: CA{PublicationHTTPAddr: "http://127.0.0.1:8080"}}, {CA: CA{PublicationHTTPAddr: ":0"}},
+		{CA: CA{PublicationHTTPAddr: ":70000"}}, {CA: CA{PublicationHTTPAddr: ":http"}}, {CA: CA{PublicationHTTPAddr: " :8080"}}} {
+		if errs := validatePublicationHTTPAddr(cfg); len(errs) != 1 || !strings.Contains(errs[0].Error(), "ca.publication_http_addr") {
+			t.Errorf("%q: %v, want one refusal naming the setting", cfg.CA.PublicationHTTPAddr, errs)
+		}
+	}
+}

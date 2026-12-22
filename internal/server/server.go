@@ -363,6 +363,7 @@ type Deps struct {
 	LeafProfile                          crypto.LeafProfile // served-leaf RFC 5280/BR profile: CDP/AIA/policy + constraints (PKIGOV-001/002)
 	HierarchyRevocationBaseURL           string
 	PublicationBaseURL                   string // explicit origin for the built-in issuing CA only
+	PublicationHTTPAddr                  string // plain-HTTP listener for CRL, OCSP and CA certificates only
 	CAHierarchyRequireRevocationPointers bool
 	// RegulatedGovernance is ca.governance_mode: regulated. The tenant
 	// single-operator setting cannot be turned on under it.
@@ -975,9 +976,13 @@ type Server struct {
 	agentSvc       agentChannelService
 	// edgeDelegations is the edge delegation service the API serves, kept so a
 	// host's edge journal from the agent channel reconciles through it (A219).
-	edgeDelegations         *edgeDelegationService
-	agentChannelAddr        string
-	agentHTTPRenewalAddr    string
+	edgeDelegations      *edgeDelegationService
+	agentChannelAddr     string
+	agentHTTPRenewalAddr string
+	// publication is the public revocation and issuer-certificate routes alone,
+	// for the plain-HTTP listener at publicationHTTPAddr (publication_http.go).
+	publication             *http.ServeMux
+	publicationHTTPAddr     string
 	estMTLSAddr             string
 	serverTLS               config.TLS
 	agentHTTPRenewalHandler http.Handler
@@ -3379,6 +3384,7 @@ func (s *Server) readinessChecks(ctx context.Context, d Deps) []observ.Check {
 }
 
 func (s *Server) configureRootMux(d Deps, a *api.API) {
+	s.publicationHTTPAddr = d.PublicationHTTPAddr
 	apiLimit := clientLimitForPool(s.bulk, bulkhead.SubsystemAPI)
 	publicLimit := clientLimitForPool(s.bulk, bulkhead.SubsystemPublicHTTP)
 	revocationLimit := clientLimitForPool(s.bulk, bulkhead.SubsystemRevocationHTTP)
@@ -3430,6 +3436,10 @@ func (s *Server) configureRootMux(d Deps, a *api.API) {
 		mux.Handle("/ocsp/", revHandler)
 		mux.Handle("/crl/", revHandler)
 		mux.Handle("/aia/", revHandler)
+		s.publication = http.NewServeMux()
+		s.publication.Handle("/ocsp/", revHandler)
+		s.publication.Handle("/crl/", revHandler)
+		s.publication.Handle("/aia/", revHandler)
 	}
 	// Public like /crl/ and /ocsp/: each agent's current public keys, for the
 	// customer's authorization server to check the agent's client assertions.

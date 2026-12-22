@@ -845,6 +845,12 @@ func configSummary(cfg *config.Config) string {
 	default:
 		b.WriteString("ca.publication: offline (no issuer, CRL or OCSP links on built-in CA leaves). Set TRSTCTL_CA_PUBLICATION_BASE_URL to an origin clients can reach.\n")
 	}
+	if addr := cfg.CA.PublicationHTTPAddr; addr != "" {
+		fmt.Fprintf(&b, "ca.publication_http_addr: %s (plain HTTP, CRL, OCSP and CA certificates only)\n", addr)
+		if cfg.CA.PublicationBaseURL == "" && cfg.CA.HierarchyRevocationBaseURL == "" {
+			b.WriteString("  no certificate will point at it: set TRSTCTL_CA_PUBLICATION_BASE_URL and TRSTCTL_CA_HIERARCHY_REVOCATION_BASE_URL to its http:// address\n")
+		}
+	}
 	// Served issuance protocols (EXC-WIRE-02): show which RFC protocols the binary
 	// will mount. They activate only when an issuing CA is provisioned (a signer is
 	// configured), and config validation requires a tenant before startup (AN-1).

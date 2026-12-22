@@ -3038,6 +3038,33 @@ jobs:
             --set signer.auth.tokenCommand=/opt/trstctl-auth/bin/signer-token-provider \
             | kubeconform -strict -summary -ignore-missing-schemas
 
+      # envFrom does not restart a pod: without this checksum a changed setting
+      # waited for the next restart. The Go chart tests stub Helm's file include.
+      - name: A changed setting rolls the pods, and operator settings validate
+        run: |
+          render() {
+            helm template trstctl deploy/helm/trstctl --namespace trstctl \
+              --set postgres.dsn='postgres://u:p@pg:5432/trstctl?sslmode=require' \
+              --set nats.url='tls://nats:4222' --set nats.existingSecret=trstctl-nats-identity --set kek.generate=true \
+              --set signer.auth.tokenCommand=/opt/trstctl-auth/bin/signer-token-provider "$@"
+          }
+          checksum() { render "$@" | sed -n 's/^ *checksum\/config: //p'; }
+          base="$(checksum)"
+          test -n "$base"
+          test "$base" = "$(checksum --set replicaCount=3)"
+          test "$base" != "$(checksum --set airGap.enabled=true)"
+          test "$base" != "$(checksum --set publication.baseURL=http://pki.example.com)"
+          render --set publication.baseURL=http://pki.example.com --set publication.http.enabled=true \
+            --set 'publication.http.allowedCIDRs={192.0.2.0/24}' \
+            --set settingsFiles.existingSecret=trstctl-settings --set 'settingsFiles.keys={oidc-client-secret}' \
+            --set 'extraEnv[0].name=TRSTCTL_AUTH_OIDC_ISSUER' --set 'extraEnv[0].value=https://login.example.com' \
+            --set 'networkPolicy.egress.extra[0].ports[0].port=443' --set 'networkPolicy.egress.extra[0].ports[0].protocol=TCP' \
+            | kubeconform -strict -summary -ignore-missing-schemas
+          if render --set settingsFiles.existingSecret=trstctl-settings > /dev/null 2>&1; then
+            echo "a settings Secret without its keys was accepted" >&2
+            exit 1
+          fi
+
       - name: Require FIPS in both chart processes
         run: |
           for signer_mode in sidecar isolated; do

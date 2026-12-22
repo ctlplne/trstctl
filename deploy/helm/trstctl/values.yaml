@@ -211,6 +211,44 @@ agentChannel:
   # deny) rather than rendered with an empty source list, which would admit every source.
   allowedCIDRs: []
 
+# Where relying parties fetch revocation lists, OCSP answers and CA certificates.
+# baseURL is written into new certificates, so it must be a name clients can
+# reach, and it stays with those certificates for their whole life:
+#   publication:
+#     baseURL: http://pki.example.com
+#     http:
+#       enabled: true
+# Stock revocation clients use plain HTTP. http.enabled opens a second port that
+# serves these signed objects and nothing else; route baseURL's host to the
+# service port named "publication". Leave it off if a proxy you run already
+# forwards /crl/, /ocsp/ and /aia/ to the HTTPS port.
+publication:
+  baseURL: ""
+  http:
+    enabled: false
+    servicePort: 80
+    # Clients outside the cluster, for the NetworkPolicy. In-cluster peers
+    # admitted to the API port are admitted here too.
+    allowedCIDRs: []
+
+# Every other control-plane setting (docs/configuration.md): single sign-on, ACME
+# and the other enrollment protocols, email alerts, approvals and so on. extraEnv
+# takes ordinary Kubernetes env entries, so a value can also come from a Secret:
+#   extraEnv:
+#     - name: TRSTCTL_AUTH_OIDC_ISSUER
+#       value: https://login.example.com
+#     - name: TRSTCTL_AUTH_OIDC_CLIENT_SECRET_FILE
+#       value: /etc/trstctl/settings/oidc-client-secret
+# Changing it rolls the pods.
+extraEnv: []
+
+# Keys of one Secret, mounted as read-only files in /etc/trstctl/settings for the
+# settings that name a private file. Roll the pods yourself after changing the
+# Secret: Kubernetes does not restart them for it.
+settingsFiles:
+  existingSecret: ""
+  keys: []
+
 # TLS for the served API (R1.3):
 #   internal = self-signed (default; good for in-cluster mTLS behind an ingress)
 #   file     = your certificate (set tls.existingSecret with tls.crt + tls.key)
@@ -339,6 +377,13 @@ networkPolicy:
   # service CIDRs so the NetworkPolicy has no public egress target.
   egress:
     allowedCIDRs: []
+    # Anything else the control plane must reach: your identity provider, mail
+    # server, external CA or delivery targets. Ordinary NetworkPolicy egress
+    # rules, for example HTTPS to one address range:
+    #   extra:
+    #     - to: [{ipBlock: {cidr: 203.0.113.0/24}}]
+    #       ports: [{protocol: TCP, port: 443}]
+    extra: []
 
 resources:
   controlPlane:

@@ -481,6 +481,17 @@ kubectl -n trstctl rollout status deploy/trstctl
 kubectl -n trstctl exec deploy/trstctl -c trstctl -- /usr/local/bin/trstctl --ready-check
 ```
 
+**Set the rest of the configuration in the same values file.** Every setting in the
+[configuration reference](configuration.md) goes under `extraEnv`: single sign-on,
+ACME and the other enrollment protocols, email alerts, approvals. Set
+`publication.baseURL` before you issue the first certificate, because it is where
+clients look up revocation for that certificate's whole life. The default
+`NetworkPolicy` lets the control plane reach only PostgreSQL, NATS and DNS, so open
+your identity provider and anything else you configure under
+`networkPolicy.egress.extra`. The
+[chart README](https://github.com/ctlplne/trstctl/blob/main/deploy/helm/trstctl/README.md)
+has an example of each.
+
 Open the production console through the hostname covered by the certificate in
 `tls.existingSecret`. A localhost port-forward does not change certificate names;
 do not disable TLS verification to make that mismatch disappear.

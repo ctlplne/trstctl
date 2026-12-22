@@ -305,6 +305,11 @@ startup because their Secret references were never rendered.
 {{- if and .Values.postgres.caKey (or (not .Values.postgres.existingSecret) (eq .Values.postgres.caKey .Values.postgres.existingSecretKey)) -}}
 {{- fail "postgres.caKey needs a public CA certificate in postgres.existingSecret, under a different key from the DSN." -}}
 {{- end -}}
+{{- with .Values.settingsFiles -}}
+{{- if and .existingSecret (not .keys) -}}
+{{- fail "settingsFiles.keys must name the keys of settingsFiles.existingSecret to mount in /etc/trstctl/settings." -}}
+{{- end -}}
+{{- end -}}
 {{- if not .Values.nats.url -}}
 {{- fail "OPS-003: nats.url is required. Set it to the external NATS JetStream URL before installing." -}}
 {{- end -}}
@@ -407,4 +412,12 @@ value may be recovered. Never mint a replacement during an upgrade. */}}
 {{- else -}}
 {{- fail "The retained chart-managed KEK must contain the original 32-byte key. Restore that Secret before upgrading." -}}
 {{- end -}}
+{{- end -}}
+
+{{/*
+Digest of the rendered ConfigMap. The pod template carries it, so changing any
+setting there rolls the pods; envFrom alone never does.
+*/}}
+{{- define "trstctl.configChecksum" -}}
+{{- include (print .Template.BasePath "/configmap.yaml") . | sha256sum -}}
 {{- end -}}

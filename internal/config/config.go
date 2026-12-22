@@ -3923,6 +3923,10 @@ type CA struct {
 	// certificate, plus tenant-bound CRL and OCSP addresses. Never infer it
 	// from a request Host header, a proxy header or the console's login URL.
 	PublicationBaseURL string `json:"publication_base_url,omitempty"`
+	// PublicationHTTPAddr opens a second listener that serves the public CRL,
+	// OCSP and issuer-certificate routes over plain HTTP, and nothing else. The
+	// objects are signed, and stock revocation clients fetch them that way.
+	PublicationHTTPAddr string `json:"publication_http_addr,omitempty"`
 	// HierarchyRevocationBaseURL is the operator-owned origin that serves the
 	// exact managed-CA CRL and OCSP routes. Ordinary ca.* leaf pointers are for
 	// the built-in issuer and must not be stamped on another authority's leaf.
@@ -4551,6 +4555,7 @@ func applyCAEnv(getenv func(string) string, ca *CA) {
 	setString(getenv, "TRSTCTL_CA_PUBLIC_CERT_FILE", &ca.PublicCertFile)
 	setString(getenv, "TRSTCTL_CA_HIERARCHY_REVOCATION_BASE_URL", &ca.HierarchyRevocationBaseURL)
 	setString(getenv, "TRSTCTL_CA_PUBLICATION_BASE_URL", &ca.PublicationBaseURL)
+	setString(getenv, "TRSTCTL_CA_PUBLICATION_HTTP_ADDR", &ca.PublicationHTTPAddr)
 	setString(getenv, "TRSTCTL_CA_GOVERNANCE_MODE", &ca.GovernanceMode)
 	// The regulated-mode startup message names these three variables, so they
 	// must do what it says.
@@ -5425,6 +5430,7 @@ func (c *Config) Validate() error {
 		validateGovernanceConfig,
 		validateHierarchyRevocationBaseURL,
 		validatePlatformPublication,
+		validatePublicationHTTPAddr,
 		validateHAConfig,
 		validateFederationConfig,
 		validatePCASConfig,
@@ -5452,6 +5458,21 @@ func validatePlatformPublication(c *Config) []error {
 		return []error{errors.New("ca.publication_base_url must use an ASCII hostname and no escape sequences")}
 	}
 	return validatePublicationOrigin("ca.publication_base_url", base)
+}
+
+func validatePublicationHTTPAddr(c *Config) []error {
+	addr := c.CA.PublicationHTTPAddr
+	if addr == "" {
+		return nil
+	}
+	_, port, err := net.SplitHostPort(addr)
+	if number, parseErr := strconv.ParseUint(port, 10, 16); err != nil || parseErr != nil || number == 0 || addr != strings.TrimSpace(addr) {
+		return []error{errors.New("ca.publication_http_addr must be a listen address with a port, such as :8080 or 10.0.0.5:80")}
+	}
+	if addr == c.Server.Addr {
+		return []error{errors.New("ca.publication_http_addr must differ from server.addr: it is a second listener that serves only revocation status and CA certificates over plain HTTP")}
+	}
+	return nil
 }
 
 func validatePublicationOrigin(field, base string) []error {
