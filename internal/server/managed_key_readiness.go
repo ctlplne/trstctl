@@ -24,7 +24,11 @@ func managedKeyProvidersCheck(signer SignerProvider) observ.Check {
 		if client == nil {
 			return nil
 		}
-		providers, err := client.ManagedKeyProviderReadiness(ctx)
+		// The same bound as the signer check: a stopped signer must not hold
+		// /readyz for the signer RPC limit (replay of blind trial 6).
+		bounded, cancel := context.WithTimeout(ctx, signerReadinessTimeout)
+		defer cancel()
+		providers, err := client.ManagedKeyProviderReadiness(bounded)
 		if err != nil {
 			return nil
 		}

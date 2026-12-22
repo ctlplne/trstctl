@@ -1828,7 +1828,7 @@ func validateSignerBackedCASpec(spec api.CASpec) error {
 	// types than an import accepts; say that before the import list
 	// (blind trial 7).
 	if _, err := crypto.SignerBackedCAKeyAlgorithm(spec.SignatureAlgorithm); err != nil {
-		return fmt.Errorf("%w: signature_algorithm %q cannot be created here: a CA trstctl creates uses ecdsa-p256 (the default) or ML-DSA (ml-dsa-44, ml-dsa-65, ml-dsa-87); the other algorithms (%s) are accepted only when importing an existing CA",
+		return fmt.Errorf("%w: signature_algorithm %q cannot be created here: a CA trstctl creates uses ecdsa-p256 (the default) or ML-DSA (ml-dsa-44, ml-dsa-65, ml-dsa-87); an existing CA you import may use any of %s",
 			api.ErrCAHierarchyInvalid, spec.SignatureAlgorithm, strings.Join(crypto.ImportedCASignatureAlgorithms, ", "))
 	}
 	if err := validateCASpec(spec); err != nil {
