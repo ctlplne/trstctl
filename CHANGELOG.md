@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+- You can ask which replica leads. `trstctl-cli platform system` and **Platform** in
+  the console name the replica that answered and the one that runs scheduled work;
+  before, only one line in one replica's log did.
 - An invitation can give a new colleague one of the workspace's own roles and a contact
   email. It offered only the five built-in roles, so a least-privilege responder needed a
   second administrator action after joining. The person sees what the role allows before

@@ -4522,7 +4522,15 @@ func componentSchemas() map[string]*Schema {
 		"dependencies":          {Type: "array", Items: ref("SystemDependency")},
 		"idempotency_results":   ref("IdempotencyResultProtectionReadout"),
 		"deployment":            ref("DeploymentTriState"),
+		"replica":               ref("SystemReplica"),
 	}, "version", "commit", "build_date", "go_version", "started_at", "uptime_seconds", "signer_mode", "fips_module_active", "dependencies", "idempotency_results")
+	systemReplica := object(map[string]*Schema{
+		"name":            {Type: "string", Description: "The control plane that answered: its host name and listener port."},
+		"leads":           {Type: "boolean", Description: "Whether it runs the scheduled and background work now. Every replica serves requests."},
+		"leader_election": {Type: "boolean", Description: "Whether the replicas of this deployment elect a leader."},
+		"leader":          {Type: "string", Description: "The replica that leads. Absent for a few seconds after a leader stopped."},
+		"leader_since":    timestamp(),
+	}, "name", "leads", "leader_election")
 	// B-1: bounded worker-pool pressure (AN-7) as served telemetry.
 	bulkheadPool := object(map[string]*Schema{
 		"name": str(), "workers": {Type: "integer"}, "capacity": {Type: "integer"},
@@ -9448,6 +9456,7 @@ func componentSchemas() map[string]*Schema {
 		"DeploymentKEKRotation":                    deploymentKEKRotation,
 		"DeploymentKEKStatus":                      deploymentKEKStatus,
 		"SystemReadout":                            systemReadout,
+		"SystemReplica":                            systemReplica,
 		"BulkheadPool":                             bulkheadPool,
 		"BulkheadStats":                            bulkheadStats,
 		"OutboxCircuitList":                        list("OutboxCircuit"),

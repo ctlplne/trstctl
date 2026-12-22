@@ -31609,12 +31609,25 @@ export interface components {
             fips_module_active: boolean;
             go_version: string;
             idempotency_results: components["schemas"]["IdempotencyResultProtectionReadout"];
+            replica?: components["schemas"]["SystemReplica"];
             /** @enum {string} */
             signer_mode: "child" | "external" | "none";
             /** Format: date-time */
             started_at: string;
             uptime_seconds: number;
             version: string;
+        };
+        SystemReplica: {
+            /** @description The replica that leads. Absent for a few seconds after a leader stopped. */
+            leader?: string;
+            /** @description Whether the replicas of this deployment elect a leader. */
+            leader_election: boolean;
+            /** Format: date-time */
+            leader_since?: string;
+            /** @description Whether it runs the scheduled and background work now. Every replica serves requests. */
+            leads: boolean;
+            /** @description The control plane that answered: its host name and listener port. */
+            name: string;
         };
         TOTPSeedReplaceRequest: {
             /** @description A code an authenticator made from the new seed now; it proves the seed and the clock before the seed is stored. */

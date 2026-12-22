@@ -1343,6 +1343,7 @@ public final class OpenApiSchemas {
       "SwitchingWaveRollbackRequest",
       "SystemDependency",
       "SystemReadout",
+      "SystemReplica",
       "TOTPSeedReplaceRequest",
       "TSACertificate",
       "TSACertificateList",

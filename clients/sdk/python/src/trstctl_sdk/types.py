@@ -18916,10 +18916,23 @@ SystemReadout = TypedDict(
         'fips_module_active': bool,
         'go_version': str,
         'idempotency_results': dict[str, Any],
+        'replica': dict[str, Any],
         'signer_mode': str,
         'started_at': str,
         'uptime_seconds': int,
         'version': str,
+    },
+    total=False,
+)
+
+SystemReplica = TypedDict(
+    'SystemReplica',
+    {
+        'leader': str,
+        'leader_election': bool,
+        'leader_since': str,
+        'leads': bool,
+        'name': str,
     },
     total=False,
 )

@@ -53,6 +53,7 @@ func (s *Server) systemReadout(ctx context.Context) api.SystemReadout {
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, systemReadoutTimeout)
 	defer cancel()
+	readout.Replica = s.replicaReadout(probeCtx)
 	_, results := s.readiness.Evaluate(probeCtx)
 	// Stable order: the readiness map is unordered, and a console table that
 	// reshuffles on every poll is unreadable.

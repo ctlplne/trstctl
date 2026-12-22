@@ -67369,6 +67369,9 @@
           "idempotency_results": {
             "$ref": "#/components/schemas/IdempotencyResultProtectionReadout"
           },
+          "replica": {
+            "$ref": "#/components/schemas/SystemReplica"
+          },
           "signer_mode": {
             "enum": [
               "child",
@@ -67399,6 +67402,36 @@
           "fips_module_active",
           "dependencies",
           "idempotency_results"
+        ],
+        "type": "object"
+      },
+      "SystemReplica": {
+        "properties": {
+          "leader": {
+            "description": "The replica that leads. Absent for a few seconds after a leader stopped.",
+            "type": "string"
+          },
+          "leader_election": {
+            "description": "Whether the replicas of this deployment elect a leader.",
+            "type": "boolean"
+          },
+          "leader_since": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "leads": {
+            "description": "Whether it runs the scheduled and background work now. Every replica serves requests.",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "The control plane that answered: its host name and listener port.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "leads",
+          "leader_election"
         ],
         "type": "object"
       },

@@ -1132,7 +1132,9 @@ type Server struct {
 	tracer    *observ.Tracer
 	readiness *observ.Readiness
 	// startedAt stamps process start for the B-5 system readout's uptime.
-	startedAt  time.Time
+	startedAt time.Time
+	// replica is this process among the replicas of its deployment.
+	replica    replicaRole
 	bulk       *bulkhead.Set
 	mBulkheads *observ.BulkheadMetrics
 	otlp       *otlp.Exporter

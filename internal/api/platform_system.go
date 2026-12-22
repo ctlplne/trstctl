@@ -84,6 +84,22 @@ type SystemReadout struct {
 	// only one sourced from observations of the outside world rather than from
 	// trstctl's own records.
 	Deployment DeploymentTriState `json:"deployment"`
+	// Replica is the control plane that answered, among the replicas of this
+	// deployment. It is absent until the background workers have started.
+	Replica *SystemReplica `json:"replica,omitempty"`
+}
+
+// SystemReplica says which replica answered and which one leads. Every replica
+// serves requests; the leader also runs the scheduled and background work.
+type SystemReplica struct {
+	Name  string `json:"name"`
+	Leads bool   `json:"leads"`
+	// LeaderElection is false on a deployment configured for a single replica.
+	LeaderElection bool `json:"leader_election"`
+	// Leader is empty while no replica leads, which lasts a few seconds after the
+	// leader stopped.
+	Leader      string     `json:"leader,omitempty"`
+	LeaderSince *time.Time `json:"leader_since,omitempty"`
 }
 
 // DeploymentTriState is how many targets are delivered, verified, failing

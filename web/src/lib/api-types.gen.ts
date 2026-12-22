@@ -13608,10 +13608,19 @@ export interface SystemReadout {
   fips_module_active: boolean;
   go_version: string;
   idempotency_results: IdempotencyResultProtectionReadout;
+  replica?: SystemReplica;
   signer_mode: "child" | "external" | "none";
   started_at: string;
   uptime_seconds: number;
   version: string;
+}
+
+export interface SystemReplica {
+  leader?: string;
+  leader_election: boolean;
+  leader_since?: string;
+  leads: boolean;
+  name: string;
 }
 
 export interface TOTPSeedReplaceRequest {

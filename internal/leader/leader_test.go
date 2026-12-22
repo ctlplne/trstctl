@@ -3,12 +3,15 @@
 package leader_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -85,7 +88,7 @@ func TestLeaderLockIsMutuallyExclusiveAndFailsOver(t *testing.T) {
 	b := openStore(t)
 
 	// Replica A becomes leader.
-	leaseA, err := a.TryBecomeLeader(ctx)
+	leaseA, err := a.TryBecomeLeader(ctx, "")
 	if err != nil {
 		t.Fatalf("A TryBecomeLeader: %v", err)
 	}
@@ -94,7 +97,7 @@ func TestLeaderLockIsMutuallyExclusiveAndFailsOver(t *testing.T) {
 	}
 
 	// Replica B must NOT be able to become leader while A holds it.
-	leaseB, err := b.TryBecomeLeader(ctx)
+	leaseB, err := b.TryBecomeLeader(ctx, "")
 	if !errors.Is(err, store.ErrNotLeader) {
 		if leaseB != nil {
 			leaseB.Release()
@@ -118,7 +121,7 @@ func TestLeaderLockIsMutuallyExclusiveAndFailsOver(t *testing.T) {
 	defer leaseB.Release()
 
 	// And now A cannot reacquire while B holds it.
-	if _, err := a.TryBecomeLeader(ctx); !errors.Is(err, store.ErrNotLeader) {
+	if _, err := a.TryBecomeLeader(ctx, ""); !errors.Is(err, store.ErrNotLeader) {
 		t.Fatalf("A TryBecomeLeader while B leads = %v, want ErrNotLeader", err)
 	}
 }
@@ -128,7 +131,7 @@ func TestLeaderLockIsMutuallyExclusiveAndFailsOver(t *testing.T) {
 func tryBecomeLeaderEventually(ctx context.Context, s *store.Store, within time.Duration) (*store.LeaderLease, error) {
 	deadline := time.Now().Add(within)
 	for {
-		lease, err := s.TryBecomeLeader(ctx)
+		lease, err := s.TryBecomeLeader(ctx, "")
 		if err == nil {
 			return lease, nil
 		}
@@ -255,4 +258,60 @@ func waitFor(cond func() bool, within time.Duration) bool {
 		time.Sleep(10 * time.Millisecond)
 	}
 	return cond()
+}
+
+// Nothing but the winner's log said which replica leads, and a follower said
+// nothing at all. Any replica now names the leader, and a follower says that it
+// follows and whom.
+func TestEveryReplicaNamesTheLeader(t *testing.T) {
+	a, b := openStore(t), openStore(t)
+	if _, found, err := b.CurrentLeader(t.Context()); err != nil || found {
+		t.Fatalf("a leader before any election: found=%t err=%v", found, err)
+	}
+	campaign := func(s *store.Store, name string) (*leader.Elector, *bytes.Buffer, context.CancelFunc, chan struct{}) {
+		var log bytes.Buffer
+		elector := leader.New(s, func(ctx context.Context) { <-ctx.Done() }, leader.WithName(name),
+			leader.WithInterval(20*time.Millisecond), leader.WithLogger(slog.New(slog.NewTextHandler(&log, nil))))
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() { defer close(done); elector.Run(ctx) }()
+		return elector, &log, cancel, done
+	}
+	waitForLeader := func(want string) store.Leader {
+		t.Helper()
+		for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if current, found, err := b.CurrentLeader(t.Context()); err == nil && found && current.Name == want {
+				return current
+			}
+		}
+		t.Fatalf("no replica names %s as the leader", want)
+		return store.Leader{}
+	}
+	before := time.Now().Add(-2 * time.Second)
+	first, firstLog, stopFirst, firstDone := campaign(a, "node-a.example:8443")
+	if since := waitForLeader("node-a.example:8443").Since; since.Before(before) || since.After(time.Now().Add(2*time.Second)) {
+		t.Errorf("leader since %v", since)
+	}
+	second, secondLog, stopSecond, secondDone := campaign(b, strings.Repeat("a-very-long-host-name.", 5)+":8443")
+	time.Sleep(200 * time.Millisecond)
+	if !first.Leads() || second.Leads() {
+		t.Errorf("first leads=%t second leads=%t", first.Leads(), second.Leads())
+	}
+	stopFirst()
+	<-firstDone
+	waitForLeader("a-very-long-host-name.a-very-long-ho")
+	if first.Leads() || !second.Leads() {
+		t.Errorf("after the failover: first leads=%t second leads=%t", first.Leads(), second.Leads())
+	}
+	stopSecond()
+	<-secondDone
+	if _, found, err := a.CurrentLeader(t.Context()); err != nil || found {
+		t.Errorf("a leader after both stopped: found=%t err=%v", found, err)
+	}
+	if strings.Contains(firstLog.String(), "this replica follows") {
+		t.Errorf("the leader says it follows: %s", firstLog)
+	}
+	if got := secondLog.String(); strings.Count(got, "this replica follows") != 1 || !strings.Contains(got, "leader=node-a.example:8443") {
+		t.Errorf("a follower does not say once whom it follows: %s", got)
+	}
 }

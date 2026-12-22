@@ -2076,10 +2076,13 @@ func startBackgroundRuntime(ctx context.Context, cfg *config.Config, srv *Server
 	leaderCtx, stopLeader := context.WithCancel(ctx)
 	leaderDone := make(chan struct{})
 	if cfg.HA.LeaderElectionEnabled() {
-		elector := leader.New(st, leaderRuntimeWork(srv), leader.WithLogger(logger), leader.WithInterval(campaign))
+		name := replicaName(cfg.Server.Addr)
+		elector := leader.New(st, leaderRuntimeWork(srv), leader.WithLogger(logger), leader.WithInterval(campaign), leader.WithName(name))
+		srv.replica.set(name, elector)
 		go func() { defer close(leaderDone); elector.Run(leaderCtx) }()
 		logger.Info("leader election enabled; continuous background workers run on the elected leader only (RESIL-004)")
 	} else {
+		srv.replica.set(replicaName(cfg.Server.Addr), nil)
 		go func() { defer close(leaderDone); leaderRuntimeWork(srv)(leaderCtx) }()
 		logger.Info("leader election disabled; running continuous background workers on this single replica")
 	}
