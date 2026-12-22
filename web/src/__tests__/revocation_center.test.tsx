@@ -349,6 +349,7 @@ describe("RevocationCenter", () => {
         target_revision: "revision-7",
         required_agent_id: "agent-payments",
         expected_fingerprint: fingerprint,
+        host_readiness: { state: "cannot_stop", detail: "The host said its profile has no containment binding for this destination." },
       },
       certificates: [{ id: "certificate-payments", fingerprint, serial: "0a", authority: "qa-ca" }],
       preview_fingerprint: "reviewed-compromise-7",
@@ -399,6 +400,7 @@ describe("RevocationCenter", () => {
     expect(screen.getByText("No changes were made")).toBeInTheDocument();
     expect(screen.getByText("1 exact certificate records will be sent to their issuing CA for revocation.")).toBeInTheDocument();
     expect(apiMock.previewIdentityTransition).not.toHaveBeenCalled();
+    expect(screen.getByRole("region", { name: "Can this host stop the listener?" })).toHaveTextContent("no containment binding");
 
     await user.click(screen.getByRole("button", { name: "Continue to confirmation" }));
     const confirmation = screen.getByRole("region", { name: "Confirm irreversible revocation" });

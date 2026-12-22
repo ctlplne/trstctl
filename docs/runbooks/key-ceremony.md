@@ -67,7 +67,9 @@ In the hierarchy manager, `StartCeremony` opens an m-of-n ceremony and
 collects approvals the same way**: each custodian calls
 `POST /api/v1/ca/ceremonies/{id}/approvals` with their own token (the opener
 cannot approve their own ceremony); every approval is auditable and emits
-`ca.ceremony.approved`.
+`ca.ceremony.approved`. The ceremony stays `pending` until the operation it
+authorizes has run. `quorum_met: true` in the answer says that no further approval
+is needed.
 
 In the console, the opener copies the exact ceremony ID into the change request.
 Each custodian signs in with their own identity, opens **Certificate authorities →

@@ -533,6 +533,7 @@ public final class OpenApiSchemas {
       "EndpointContainmentPreview",
       "EndpointContainmentRequest",
       "EndpointCustodySummary",
+      "EndpointHostReadiness",
       "EndpointIssuer",
       "EndpointKeyCustody",
       "EndpointKeyCustodyList",

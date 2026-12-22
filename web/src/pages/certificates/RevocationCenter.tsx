@@ -32,6 +32,7 @@ import { KeyCompromiseEffects } from "./KeyCompromiseEffects";
 import { KeyCompromiseRecovery } from "./KeyCompromiseRecovery";
 import { RevocationProbeNow } from "./RevocationProbeNow";
 import { RevocationRelayWaits } from "./RevocationRelayWaits";
+import { EndpointHostReadinessPanel } from "@/pages/connectors/EndpointHostReadinessPanel";
 
 type ReviewBase = {
   impact: GraphImpact | null;
@@ -617,6 +618,16 @@ export function RevocationCenter({
                 <Fact label={t("connectors.containment.leaf")} mono>
                   {review.plan.target.expected_fingerprint}
                 </Fact>
+                {review.plan.target.host_readiness ? (
+                  <div className="sm:col-span-2 lg:col-span-4">
+                    <EndpointHostReadinessPanel
+                      readiness={review.plan.target.host_readiness}
+                      targetId={review.plan.target.target_id}
+                      identityId={review.plan.target.identity_id}
+                      onAsked={() => void loadReview()}
+                    />
+                  </div>
+                ) : null}
               </dl>
             ) : review.kind === "identity" ? (
               <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">

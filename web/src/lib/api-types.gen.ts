@@ -2749,6 +2749,7 @@ export interface CAKeyCeremony {
   id: string;
   opener?: string;
   purpose: string;
+  quorum_met: boolean;
   release_review?: CAReleaseCeremonyReview;
   status: string;
   tenant_id: string;
@@ -5365,6 +5366,7 @@ export interface EndpointContainmentPreview {
   effect_free: boolean;
   execution_effects: string[];
   expected_fingerprint: string;
+  host_readiness?: EndpointHostReadiness;
   identity_id: string;
   identity_name: string;
   identity_status: string;
@@ -5395,6 +5397,12 @@ export interface EndpointCustodySummary {
   host_generated: number;
   migrated_percent: number;
   targets: number;
+}
+
+export interface EndpointHostReadiness {
+  checked_at?: string;
+  detail: string;
+  state: "can_stop_and_restore" | "can_stop" | "cannot_stop" | "unchecked" | "queued" | "stale" | "failed";
 }
 
 export interface EndpointIssuer {

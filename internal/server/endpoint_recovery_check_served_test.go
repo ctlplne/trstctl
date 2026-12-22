@@ -212,6 +212,93 @@ func TestServedRecoveryCheckGatesTheReplacementPreview(t *testing.T) {
 	}
 }
 
+// Whether a host can stop a listener is written only in its own profile. The
+// containment preview used to say so and nothing else, and an operator found a
+// missing binding when the stop failed, during the incident. The host now answers
+// a read-only check beforehand and the preview repeats what it said.
+func TestServedContainmentPreviewSaysWhatTheHostAnswered(t *testing.T) {
+	ctx := context.Background()
+	h := newRoleHarness(t, []string{mtls.AgentRoleHost}, "connector.deploy", "endpoint.renew", relay.KindEndpointContain)
+	token := seedScopedToken(t, h.store, h.tenant, "connectors:write", "connectors:read", "owners:read",
+		"identities:read", "identities:write", "certs:read", "certs:issue", "lifecycle:read")
+	agentID := agentRowID(h.tenant, h.agent)
+	if _, err := h.client.Heartbeat(ctx, &transport.HeartbeatRequest{AgentID: h.agent, Version: "test-1.0", Status: "active"}); err != nil {
+		t.Fatalf("heartbeat: %v", err)
+	}
+	f := seedPurgeFixture(t, ctx, h, token, agentID)
+	type plan struct {
+		Ready         bool     `json:"ready"`
+		Warnings      []string `json:"warnings"`
+		HostReadiness struct {
+			State     string     `json:"state"`
+			Detail    string     `json:"detail"`
+			CheckedAt *time.Time `json:"checked_at"`
+		} `json:"host_readiness"`
+	}
+	preview := func(want, detail string) {
+		t.Helper()
+		status, body := secretsReq(t, h.servedHarness, http.MethodGet, "/api/v1/connectors/targets/"+f.targetID+"/contain/preview", token, nil)
+		var out plan
+		if err := json.Unmarshal(body, &out); status != http.StatusOK || err != nil {
+			t.Fatalf("containment preview = %d %s", status, body)
+		}
+		if out.HostReadiness.State != want || !strings.Contains(out.HostReadiness.Detail, detail) {
+			t.Fatalf("host readiness = %+v, want %s saying %q", out.HostReadiness, want, detail)
+		}
+		if (out.HostReadiness.CheckedAt != nil) != (want != "unchecked" && want != "queued") {
+			t.Errorf("%s carries checked_at=%v", want, out.HostReadiness.CheckedAt)
+		}
+		// Clients that show only the warnings see the answer too, and it never
+		// blocks an emergency stop: the host reads its profile again then.
+		if !out.Ready || !strings.Contains(strings.Join(out.Warnings, " "), out.HostReadiness.Detail) {
+			t.Errorf("ready=%t warnings=%q", out.Ready, out.Warnings)
+		}
+	}
+	ask := func(key, identityID string) (int, []byte) {
+		return secretsReqKey(t, h.servedHarness, http.MethodPost, "/api/v1/connectors/targets/"+f.targetID+"/recovery-check",
+			token, key, map[string]any{"identity_id": identityID})
+	}
+	answer := func(key string, report relay.RecoveryCheckReport) {
+		t.Helper()
+		if status, body := ask(key, f.identityID); status != http.StatusAccepted {
+			t.Fatalf("ask the host before any containment = %d %s", status, body)
+		}
+		preview("queued", "has not answered yet")
+		claimed, err := h.client.ClaimJobs(ctx, &transport.ClaimJobsRequest{Kinds: []string{relay.KindEndpointRecoveryCheck}, Limit: 1, LeaseSeconds: 60})
+		if err != nil || len(claimed.Jobs) != 1 {
+			t.Fatalf("claim the check = %+v err=%v", claimed, err)
+		}
+		var intent relay.RecoveryCheckIntent
+		if err := json.Unmarshal(claimed.Jobs[0].Payload, &intent); err != nil || len(intent.RevokedFingerprints) != 0 {
+			t.Fatalf("intent before any containment = %+v err=%v", intent, err)
+		}
+		report.TargetID, report.TargetRevision = intent.TargetID, intent.TargetRevision
+		reportRecoveryJob(t, h, claimed.Jobs[0], report, report.Digest())
+	}
+	serving := &transport.ProbeTranscript{Address: "127.0.0.1:8443", Vantage: transport.VantageLocal, Reached: true,
+		ObservedFingerprint: f.fingerprint, ObservedAtUnix: time.Now().Unix()}
+	digest := strings.Repeat("c", 64)
+
+	preview("unchecked", "has not been asked")
+	if status, body := ask("readiness-other", "7b1f7c52-3f5a-4a39-9f2f-0d6f2f6f1a11"); status != http.StatusConflict {
+		t.Fatalf("a check for an identity this target does not serve = %d %s, want 409", status, body)
+	}
+	answer("readiness-1", relay.RecoveryCheckReport{Recovery: relay.RecoveryCheckNoBinding, Listener: relay.RecoveryListenerNone})
+	preview("cannot_stop", "no containment binding for this destination")
+	answer("readiness-2", relay.RecoveryCheckReport{Recovery: relay.RecoveryCheckNoRecoveryAction, Listener: relay.RecoveryListenerServing, Probe: serving})
+	preview("can_stop", "names no recovery_action")
+	answer("readiness-3", relay.RecoveryCheckReport{Recovery: relay.RecoveryCheckPinned, RecoveryAction: "nginx", ExecutableSHA256: digest,
+		ArgvSHA256: digest, Listener: relay.RecoveryListenerServing, Probe: serving})
+	preview("can_stop_and_restore", "bring it back")
+
+	// An answer about an earlier version of the destination is not repeated.
+	if _, err := h.store.SystemPool().Exec(ctx, `UPDATE deployment_targets SET revision_id = gen_random_uuid()::text WHERE tenant_id = $1 AND id = $2`,
+		h.tenant, f.targetID); err != nil {
+		t.Fatal(err)
+	}
+	preview("stale", "changed after the host last answered")
+}
+
 func reportRecoveryJob(t *testing.T, h *roleHarness, job transport.ClaimedJob, result any, digest string) {
 	t.Helper()
 	encoded, err := json.Marshal(result)

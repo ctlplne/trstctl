@@ -1,5 +1,15 @@
 ## [Unreleased]
 
+- A containment review says whether the host can stop the listener. That is written
+  only in the host operator's own profile, so a missing binding came to light when the
+  stop failed, during the incident. **Check host readiness** asks the host at any time
+  and changes nothing there; the review and the key-compromise plan repeat its answer.
+- The NGINX containment and recovery scripts in the documentation run on macOS. The
+  recovery script used options its LibreSSL does not have, so a contained site could
+  not be brought back.
+- A CA ceremony says when it needs no further approval. It stays `pending` until the
+  operation it authorizes runs, so a full quorum read like a missing approval; the API
+  and SDKs now return `quorum_met`.
 - After moving the signer's key store into KMS or HSM custody, the signer no longer
   asks for `--kms-wrap-command` when the move did not use one.
 - Stock revocation clients can reach trstctl. They fetch revocation lists, OCSP

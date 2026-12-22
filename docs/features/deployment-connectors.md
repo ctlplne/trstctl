@@ -718,6 +718,17 @@ host operator must review that service boundary before installing the profile.
 }
 ```
 
+**Ask the host before you need it.** The profile never leaves the host, so the control
+plane cannot tell that a binding is missing. After installing the profile, open
+**Review host containment** for the target and choose **Check host readiness**
+(API `POST /api/v1/connectors/targets/{id}/recovery-check` with the `identity_id` whose
+certificate the target serves; CLI `trstctl-cli connector target recovery-check
+<target-id> -f body.json`). The host answers from its own profile and one local TLS
+probe, and changes nothing. The review then says whether it can stop this listener, and
+whether a replacement can bring it back. An answer from before the target or its host
+changed reads **Ask again**. It informs the review and never blocks a stop: the host
+reads its profile again when it claims the job.
+
 In **Where credentials are installed**, select the exact host target, choose
 **Review host containment**, inspect the leaf the host serves (its last delivered leaf, or the pair a rollback restored), identity, target
 revision, enrolled agent and outage warning, enter an incident reason, then
@@ -1020,7 +1031,7 @@ After the stop, the replacement preview reads the listener's host recovery.
 Until a recovery check has run since the stop it reads `ready: false` with
 `recovery_readiness.state` `unchecked`, and the console shows **Check host
 recovery readiness** (API `POST /api/v1/connectors/targets/{id}/recovery-check`
-with the contained `identity_id`; CLI `trstctl connector target recovery-check
+with the contained `identity_id`; CLI `trstctl-cli connector target recovery-check
 <target-id> -f body.json`). The target's enrolled host answers that read-only
 `endpoint.recovery_check` job in a signed receipt: whether its profile pins a
 recovery action for this listener, the SHA-256 of that action's executable and

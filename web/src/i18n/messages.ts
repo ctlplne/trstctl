@@ -31204,6 +31204,31 @@ export const messages = {
     defaultMessage: "The server did not prove a zero-write preview. Nothing was authorized.",
     description: "Endpoint preview invariant refusal.",
   },
+  "connectors.hostReadiness.heading": {
+    defaultMessage: "Can this host stop the listener?",
+    description: "Containment review: section with the host's own answer.",
+  },
+  "connectors.hostReadiness.canStopAndRestore": {
+    defaultMessage: "Yes, and bring it back with a replacement",
+    description: "Containment review: the host's profile has a stop and a recovery action.",
+  },
+  "connectors.hostReadiness.canStop": {
+    defaultMessage: "Yes, but not bring it back by itself",
+    description: "Containment review: the host's profile has a stop action and no recovery action.",
+  },
+  "connectors.hostReadiness.cannotStop": { defaultMessage: "No", description: "Containment review: the host's profile has no binding for this destination." },
+  "connectors.hostReadiness.unchecked": { defaultMessage: "Not asked yet", description: "Containment review: the host has not been asked." },
+  "connectors.hostReadiness.queued": { defaultMessage: "Waiting for the host's answer", description: "Containment review: the host has been asked." },
+  "connectors.hostReadiness.stale": { defaultMessage: "Ask again", description: "Containment review: the destination or host changed after the last answer." },
+  "connectors.hostReadiness.failed": { defaultMessage: "The last check failed", description: "Containment review: the host could not complete the check." },
+  "connectors.hostReadiness.checkedAt": { defaultMessage: "Answered {time}.", description: "Containment review: when the host last answered." },
+  "connectors.hostReadiness.ask": { defaultMessage: "Check host readiness", description: "Containment review: ask the host. It changes nothing there." },
+  "connectors.hostReadiness.asking": { defaultMessage: "Asking the host…", description: "Containment review: the request is being sent." },
+  "connectors.hostReadiness.readAnswer": {
+    defaultMessage: "Read the answer",
+    description: "Containment review: load the preview again to see the host's answer.",
+  },
+  "connectors.hostReadiness.askFailed": { defaultMessage: "The host could not be asked", description: "Containment review: the request was refused." },
   "connectors.hostRecovery.heading": {
     defaultMessage: "Host recovery after containment",
     description: "A210: replacement section for a listener containment stopped.",

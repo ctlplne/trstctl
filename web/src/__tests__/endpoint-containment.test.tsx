@@ -11,6 +11,7 @@ const { apiMock } = vi.hoisted(() => ({
     previewEndpointContainment: vi.fn(),
     containEndpoint: vi.fn(),
     connectorDelivery: vi.fn(),
+    requestEndpointRecoveryCheck: vi.fn(),
   },
 }));
 vi.mock("@/lib/api", async (original) => {
@@ -124,4 +125,51 @@ it("requires the existing connector action reason before an emergency stop", asy
   await user.click(screen.getByRole("button", { name: "Review host containment" }));
   expect(await screen.findByRole("button", { name: "Queue exact host stop" })).toBeDisabled();
   expect(apiMock.containEndpoint).not.toHaveBeenCalled();
+});
+
+it("says before an emergency that the host cannot stop the listener, and asks it again", async () => {
+  const noBinding = {
+    state: "cannot_stop",
+    detail: "The host said its profile has no containment binding for this destination, so it would refuse this stop.",
+    checked_at: "2026-12-22T08:00:00Z",
+  };
+  apiMock.previewEndpointContainment.mockResolvedValue({ ...plan, host_readiness: noBinding });
+  apiMock.requestEndpointRecoveryCheck.mockResolvedValue({ status: "queued" });
+  const user = userEvent.setup();
+  render(
+    <AppQueryProvider>
+      <EndpointContainment target={target} reason="key compromise" />
+    </AppQueryProvider>,
+  );
+  await user.click(screen.getByRole("button", { name: "Review host containment" }));
+  const panel = await screen.findByRole("region", { name: "Can this host stop the listener?" });
+  expect(panel).toHaveTextContent("Can this host stop the listener?: No");
+  expect(panel).toHaveTextContent("no containment binding for this destination");
+  // The host reads its profile again when it claims the job, so the answer
+  // informs the operator and never blocks an emergency stop.
+  expect(screen.getByRole("button", { name: "Queue exact host stop" })).toBeEnabled();
+
+  apiMock.previewEndpointContainment.mockResolvedValue({ ...plan, host_readiness: { state: "queued", detail: "The host has been asked." } });
+  await user.click(screen.getByRole("button", { name: "Check host readiness" }));
+  expect(apiMock.requestEndpointRecoveryCheck).toHaveBeenCalledWith(target.id, { identity_id: plan.identity_id }, expect.any(String));
+  expect(await screen.findByText("Can this host stop the listener?: Waiting for the host's answer")).toBeInTheDocument();
+
+  apiMock.previewEndpointContainment.mockResolvedValue({ ...plan, host_readiness: { state: "can_stop_and_restore", detail: "The host can." } });
+  await user.click(screen.getByRole("button", { name: "Read the answer" }));
+  expect(await screen.findByText("Can this host stop the listener?: Yes, and bring it back with a replacement")).toBeInTheDocument();
+  expect(apiMock.requestEndpointRecoveryCheck).toHaveBeenCalledTimes(1);
+});
+
+it("shows why the host could not be asked", async () => {
+  apiMock.previewEndpointContainment.mockResolvedValue({ ...plan, host_readiness: { state: "unchecked", detail: "The host has not been asked." } });
+  apiMock.requestEndpointRecoveryCheck.mockRejectedValue(new Error("the target names no enrolled host agent to ask"));
+  const user = userEvent.setup();
+  render(
+    <AppQueryProvider>
+      <EndpointContainment target={target} reason="key compromise" />
+    </AppQueryProvider>,
+  );
+  await user.click(screen.getByRole("button", { name: "Review host containment" }));
+  await user.click(await screen.findByRole("button", { name: "Check host readiness" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("The host could not be asked: the target names no enrolled host agent to ask");
 });

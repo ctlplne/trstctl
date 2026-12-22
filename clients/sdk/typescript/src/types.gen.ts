@@ -4732,7 +4732,7 @@ export interface paths {
         /** Read the latest recovery check of a contained target and the host's signed answer */
         get: operations["getEndpointRecoveryCheck"];
         put?: never;
-        /** Ask a contained target's enrolled host whether its profile pins an action that brings the listener back and what the listener serves now */
+        /** Ask a target's enrolled host whether its profile can stop this listener and pins an action that brings it back. Works before any containment; read-only on the host */
         post: operations["requestEndpointRecoveryCheck"];
         delete?: never;
         options?: never;
@@ -17078,7 +17078,10 @@ export interface components {
             id: string;
             opener?: string;
             purpose: string;
+            /** @description The pending ceremony has every approval it needs. It waits for someone to run the operation it authorizes, such as creating the root. */
+            quorum_met: boolean;
             release_review?: components["schemas"]["CAReleaseCeremonyReview"];
+            /** @description pending until the operation the ceremony authorizes has run, also once enough custodians approved it (quorum_met). */
             status: string;
             /** Format: uuid */
             tenant_id: string;
@@ -20887,6 +20890,7 @@ export interface components {
             effect_free: boolean;
             execution_effects: string[];
             expected_fingerprint: string;
+            host_readiness?: components["schemas"]["EndpointHostReadiness"];
             /** Format: uuid */
             identity_id: string;
             identity_name: string;
@@ -20920,6 +20924,16 @@ export interface components {
             host_generated: number;
             migrated_percent: number;
             targets: number;
+        };
+        EndpointHostReadiness: {
+            /** Format: date-time */
+            checked_at?: string;
+            detail: string;
+            /**
+             * @description What the enrolled host last answered about this listener. cannot_stop means its profile has no containment binding for this target, so the stop would fail. unchecked and stale mean it has not been asked since the target last changed. It does not block the request: the host reads its profile again when it claims the job.
+             * @enum {string}
+             */
+            state: "can_stop_and_restore" | "can_stop" | "cannot_stop" | "unchecked" | "queued" | "stale" | "failed";
         };
         EndpointIssuer: {
             availability?: string;
@@ -20991,7 +21005,7 @@ export interface components {
         EndpointRecoveryCheckRequest: {
             /**
              * Format: uuid
-             * @description The contained identity. Its contained leaves are the ones the listener must not serve again.
+             * @description The identity whose certificate the target serves or was contained for. Its contained leaves are the ones the listener must not serve again.
              */
             identity_id: string;
         };

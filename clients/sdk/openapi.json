@@ -14955,10 +14955,15 @@
           "purpose": {
             "type": "string"
           },
+          "quorum_met": {
+            "description": "The pending ceremony has every approval it needs. It waits for someone to run the operation it authorizes, such as creating the root.",
+            "type": "boolean"
+          },
           "release_review": {
             "$ref": "#/components/schemas/CAReleaseCeremonyReview"
           },
           "status": {
+            "description": "pending until the operation the ceremony authorizes has run, also once enough custodians approved it (quorum_met).",
             "type": "string"
           },
           "tenant_id": {
@@ -14976,6 +14981,7 @@
           "threshold",
           "status",
           "approvals",
+          "quorum_met",
           "created_at"
         ],
         "type": "object"
@@ -28476,6 +28482,9 @@
           "expected_fingerprint": {
             "type": "string"
           },
+          "host_readiness": {
+            "$ref": "#/components/schemas/EndpointHostReadiness"
+          },
           "identity_id": {
             "format": "uuid",
             "type": "string"
@@ -28604,6 +28613,35 @@
           "host_generated",
           "control_plane_generated",
           "migrated_percent"
+        ],
+        "type": "object"
+      },
+      "EndpointHostReadiness": {
+        "properties": {
+          "checked_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "state": {
+            "description": "What the enrolled host last answered about this listener. cannot_stop means its profile has no containment binding for this target, so the stop would fail. unchecked and stale mean it has not been asked since the target last changed. It does not block the request: the host reads its profile again when it claims the job.",
+            "enum": [
+              "can_stop_and_restore",
+              "can_stop",
+              "cannot_stop",
+              "unchecked",
+              "queued",
+              "stale",
+              "failed"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "detail"
         ],
         "type": "object"
       },
@@ -28810,7 +28848,7 @@
       "EndpointRecoveryCheckRequest": {
         "properties": {
           "identity_id": {
-            "description": "The contained identity. Its contained leaves are the ones the listener must not serve again.",
+            "description": "The identity whose certificate the target serves or was contained for. Its contained leaves are the ones the listener must not serve again.",
             "format": "uuid",
             "type": "string"
           }
@@ -92341,7 +92379,7 @@
             "SessionCookie": []
           }
         ],
-        "summary": "Ask a contained target's enrolled host whether its profile pins an action that brings the listener back and what the listener serves now",
+        "summary": "Ask a target's enrolled host whether its profile can stop this listener and pins an action that brings it back. Works before any containment; read-only on the host",
         "x-trstctl-permission": "connectors:write"
       }
     },

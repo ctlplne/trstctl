@@ -667,10 +667,12 @@ func componentSchemas() map[string]*Schema {
 	caStandingApprovalRevokeReq := object(map[string]*Schema{"reason": str()}, "reason")
 	caCeremony := object(map[string]*Schema{
 		"id": uuid(), "tenant_id": uuid(), "purpose": str(), "threshold": {Type: "integer"},
-		"status": str(), "approvals": {Type: "integer"}, "opener": str(), "created_at": timestamp(),
+		"status":     {Type: "string", Description: "pending until the operation the ceremony authorizes has run, also once enough custodians approved it (quorum_met)."},
+		"quorum_met": {Type: "boolean", Description: "The pending ceremony has every approval it needs. It waits for someone to run the operation it authorizes, such as creating the root."},
+		"approvals":  {Type: "integer"}, "opener": str(), "created_at": timestamp(),
 		"closed_at": timestamp(), "closed_by": str(), "close_reason": str(),
 		"release_review": ref("CAReleaseCeremonyReview"),
-	}, "id", "tenant_id", "purpose", "threshold", "status", "approvals", "created_at")
+	}, "id", "tenant_id", "purpose", "threshold", "status", "approvals", "quorum_met", "created_at")
 	caReleaseReview := object(map[string]*Schema{
 		"key_id": uuid(), "certificate_id": uuid(), "source_event_id": str(),
 		"source_sequence": {Type: "integer"}, "serial": str(), "certificate_sha256": str(),
@@ -3960,12 +3962,18 @@ func componentSchemas() map[string]*Schema {
 		"execution_effects":   {Type: "array", Items: str()},
 		"verification_steps":  {Type: "array", Items: str()},
 		"warnings":            {Type: "array", Items: str()},
+		"host_readiness":      ref("EndpointHostReadiness"),
 	}, "capability", "ready", "effect_free", "target_id", "target_name", "target_revision", "connector",
 		"target_enabled", "identity_id", "identity_name", "identity_status", "certificate_status",
 		"expected_fingerprint", "required_agent_id", "preview_fingerprint", "required_permission",
 		"execution_effects", "verification_steps", "warnings")
+	endpointHostReadiness := object(map[string]*Schema{
+		"state": {Type: "string", Enum: []string{"can_stop_and_restore", "can_stop", "cannot_stop", "unchecked", "queued", "stale", "failed"},
+			Description: "What the enrolled host last answered about this listener. cannot_stop means its profile has no containment binding for this target, so the stop would fail. unchecked and stale mean it has not been asked since the target last changed. It does not block the request: the host reads its profile again when it claims the job."},
+		"detail": str(), "checked_at": timestamp(),
+	}, "state", "detail")
 	endpointRecoveryCheckReq := object(map[string]*Schema{
-		"identity_id": {Type: "string", Format: "uuid", Description: "The contained identity. Its contained leaves are the ones the listener must not serve again."},
+		"identity_id": {Type: "string", Format: "uuid", Description: "The identity whose certificate the target serves or was contained for. Its contained leaves are the ones the listener must not serve again."},
 	}, "identity_id")
 	endpointRecoveryCheck := object(map[string]*Schema{
 		"check_id": uuid(), "target_id": uuid(), "target_revision": str(), "agent_id": uuid(),
@@ -9370,6 +9378,7 @@ func componentSchemas() map[string]*Schema {
 		"ConnectorTargetActionRequest":             connectorTargetActionReq,
 		"EndpointContainmentRequest":               endpointContainmentReq,
 		"EndpointContainmentPreview":               endpointContainmentPreview,
+		"EndpointHostReadiness":                    endpointHostReadiness,
 		"EndpointRecoveryCheckRequest":             endpointRecoveryCheckReq,
 		"EndpointRecoveryCheck":                    endpointRecoveryCheck,
 		"EndpointRecoveryReadiness":                endpointRecoveryReadiness,

@@ -1968,6 +1968,7 @@ type servedCACeremony struct {
 	Threshold int    `json:"threshold"`
 	Status    string `json:"status"`
 	Approvals int    `json:"approvals"`
+	QuorumMet bool   `json:"quorum_met"`
 }
 
 type servedCAAuthority struct {
@@ -2190,6 +2191,11 @@ func approveCACeremony(t *testing.T, h *servedHarness, token, ceremonyID string,
 	var got servedCACeremony
 	if err := json.Unmarshal(raw, &got); err != nil || got.Approvals != wantApprovals {
 		t.Fatalf("decode approval count: %v got=%+v body=%s", err, got, raw)
+	}
+	// A ceremony stays pending until its operation runs, so the answer has to
+	// say when no further approval is needed.
+	if want := got.Status == "pending" && got.Approvals >= got.Threshold; got.QuorumMet != want {
+		t.Fatalf("approval %d of %d reads quorum_met=%t; want %t", got.Approvals, got.Threshold, got.QuorumMet, want)
 	}
 }
 

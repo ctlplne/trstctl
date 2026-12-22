@@ -3869,6 +3869,7 @@ CAKeyCeremony = TypedDict(
         'id': str,
         'opener': str,
         'purpose': str,
+        'quorum_met': bool,
         'release_review': dict[str, Any],
         'status': str,
         'tenant_id': str,
@@ -7437,6 +7438,7 @@ EndpointContainmentPreview = TypedDict(
         'effect_free': bool,
         'execution_effects': list[str],
         'expected_fingerprint': str,
+        'host_readiness': dict[str, Any],
         'identity_id': str,
         'identity_name': str,
         'identity_status': str,
@@ -7475,6 +7477,16 @@ EndpointCustodySummary = TypedDict(
         'host_generated': int,
         'migrated_percent': int,
         'targets': int,
+    },
+    total=False,
+)
+
+EndpointHostReadiness = TypedDict(
+    'EndpointHostReadiness',
+    {
+        'checked_at': str,
+        'detail': str,
+        'state': str,
     },
     total=False,
 )

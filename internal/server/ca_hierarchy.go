@@ -2121,7 +2121,8 @@ func ceremonyResponse(c store.KeyCeremony) api.CAKeyCeremony {
 	return api.CAKeyCeremony{
 		ID: c.ID, TenantID: c.TenantID, Purpose: shownCeremonyPurpose(c.TenantID, c.Purpose), Threshold: c.Threshold,
 		Status: c.Status, Approvals: c.Approvals, Opener: c.Opener, CreatedAt: c.CreatedAt,
-		ClosedAt: c.ClosedAt, ClosedBy: c.ClosedBy, CloseReason: c.CloseReason,
+		QuorumMet: c.Status == "pending" && c.Approvals >= c.Threshold,
+		ClosedAt:  c.ClosedAt, ClosedBy: c.ClosedBy, CloseReason: c.CloseReason,
 	}
 }
 

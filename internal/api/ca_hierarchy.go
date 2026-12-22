@@ -379,12 +379,15 @@ type CAIntermediateCSR struct {
 }
 
 type CAKeyCeremony struct {
-	ID            string                   `json:"id"`
-	TenantID      string                   `json:"tenant_id"`
-	Purpose       string                   `json:"purpose"`
-	Threshold     int                      `json:"threshold"`
-	Status        string                   `json:"status"`
-	Approvals     int                      `json:"approvals"`
+	ID        string `json:"id"`
+	TenantID  string `json:"tenant_id"`
+	Purpose   string `json:"purpose"`
+	Threshold int    `json:"threshold"`
+	Status    string `json:"status"`
+	Approvals int    `json:"approvals"`
+	// QuorumMet says a pending ceremony has every approval it needs and waits
+	// only for someone to create the authority it authorizes.
+	QuorumMet     bool                     `json:"quorum_met"`
 	Opener        string                   `json:"opener,omitempty"`
 	CreatedAt     time.Time                `json:"created_at"`
 	ClosedAt      *time.Time               `json:"closed_at,omitempty"`
