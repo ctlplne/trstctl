@@ -1504,6 +1504,8 @@ func postgresStateRestoreOrder() ([]string, error) {
 		"deployment_kek_domain",
 		// C0432: the installation's ID and license clock floor. No foreign keys.
 		"installation_identity",
+		// The certificates of the deployment's own CAs. No foreign keys.
+		"own_ca_certificates",
 		// L2: provider billing meters. No foreign keys, so placement is free —
 		// but they restore LAST on purpose: they are the provider's record of
 		// what to invoice, and if a restore fails partway the absence of these

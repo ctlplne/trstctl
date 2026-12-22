@@ -24,6 +24,16 @@ its CRDs the other paths run and the cert-manager posture is complete and
 empty. The issuer Deployment elects one controller through a
 `coordination.k8s.io` Lease; a pod that loses the lease stops its watches.
 
+The controller is an agent of its own, `trstctl-issuer-controller`. It reports in, so
+**Agents** shows whether it is connected, and it renews its 24-hour certificate, which
+the volume `trstctl-issuer-controller-identity` keeps. If it was off for more than a
+day, [enroll it again](../troubleshooting.md#an-agent-stays-offline-after-its-machine-was-off)
+under the same name, so that its cluster stays bound to it; the new token goes into
+`Secret/trstctl-issuer-controller-bootstrap` as `token`. In 0.7.5 and earlier the
+controller did not renew its certificate: from the second day on, a restart of the
+control plane ended its posture reports and trust rollouts. Give it a new token when you
+upgrade it from one of these releases.
+
 The shipped RBAC lets the controller write Secrets only in its own namespace
 (`trstctl-agents`). A `Certificate` in another namespace (for example `apps`)
 needs a namespaced Role and RoleBinding there that lets

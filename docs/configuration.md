@@ -6533,9 +6533,11 @@ A failed signer request keeps the previous certificate until its actual expiry.
 One worker per listener retries between once a second and once every 30 seconds;
 TLS handshakes do not wait for those requests. Expiry still blocks fresh verified
 connections. Restoring the signer lets the worker recover without a control-plane
-restart. This renews the listener leaf, not the agent CA itself. Monitor the
+restart. Monitor the
 [listener expiry and issuance metrics](observability.md#metrics) before expiry
-interrupts agent claims and application-certificate delivery.
+interrupts agent claims and application-certificate delivery. The agent CA itself lasts
+10 years and is renewed for the same key; agents learn the new certificate by themselves
+([details](operations.md#the-certificates-trstctl-signs-for-itself)).
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -6547,6 +6549,7 @@ interrupts agent claims and application-certificate delivery.
 | `TRSTCTL_AGENT_CHANNEL_CA_CERT_FILE` | `data/ca/agent-ca.crt` | Where the agent CA certificate is persisted, so an agent's pinned signer key does not change on restart. The shipped container sets `WORKDIR /`, so this default resolves to the persistent `/data/ca/agent-ca.crt`; Compose and Helm also set that absolute path explicitly. |
 | `TRSTCTL_AGENT_CHANNEL_HEARTBEAT_INTERVAL` | `30s` | Next-beat hint returned to agents. Agents wait between 80 and 100 percent of the hint between heartbeats, so a fleet never beats in step. Each agent may sustain one heartbeat per 75 percent of the hint, plus a burst of eight; a faster agent is answered `ResourceExhausted` with a retry delay and nothing is recorded. |
 | `TRSTCTL_AGENT_CHANNEL_CLOCK_SKEW_WARNING` | `2m` | How far an agent's clock may be from the control plane's, measured on each heartbeat, before the agent is flagged: the heartbeat's answer tells the agent, the Agents page and `GET /api/v1/agents` name it, and `trstctl_agents_clock_skewed_total` (alert `TrstctlAgentClockSkew`) counts it. Agents still time their own certificate renewal by their own clock. |
+| `TRSTCTL_AGENT_CHANNEL_RENEW_EXPIRED_FOR` | `0` (never) | How long after its certificate has ended an agent may still renew it, at most `720h`. The agent can do nothing else with that certificate, and only its latest one counts. Off, an agent that was cut off for more than a day [enrolls again with a new token](troubleshooting.md#an-agent-stays-offline-after-its-machine-was-off). Set it to bring a whole fleet back after an outage, or for hosts that are often off for days. |
 | `TRSTCTL_AGENT_CHANNEL_CLAIMABLE_JOB_KINDS` | empty | Comma-separated, explicit allowlist of estate-touching jobs agents may claim. Empty fails closed. |
 | `TRSTCTL_AGENT_CHANNEL_MAX_LIVE_CLAIMS_PER_AGENT` | `0` (no quota) | Most leases one agent may hold at once. At the cap the channel withholds new claims for that agent until a lease completes, fails or lapses; the Agents page shows the held count against it. The shared agent bulkhead still bounds the channel as a whole. |
 | `TRSTCTL_AGENT_CHANNEL_UPGRADE_PUBLISHER_KEY_FILE` | empty | Path to the upgrade publisher's Ed25519 public key (one `PUBLIC KEY` PEM block). Empty permits observe-only campaigns but refuses staged campaigns with executable artifacts. Each artifact must carry a signature over its sha256. Self-upgrading agents pin the same key with `--upgrade-publisher-key`. |

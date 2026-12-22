@@ -66,22 +66,26 @@ func New(cfg Config, enroller Enroller) *Agent {
 // Bootstrap brings the agent online: if a persisted identity exists it is
 // reloaded (the agent resumes after a restart without re-bootstrapping);
 // otherwise the agent generates a local key, submits a CSR with its bootstrap
-// token, adopts the issued certificate, and persists it.
+// token, adopts the issued certificate, and persists it. A persisted identity whose
+// certificate has ended gives way to a bootstrap token, if there is one.
 func (a *Agent) Bootstrap(ctx context.Context) error {
+	if a.cfg.KeyPath != "" && a.cfg.CertPath != "" {
+		// What cannot be finished is left alone: the identity below may still load, and
+		// if it does not, that error names the files.
+		_ = mtls.FinishAgentIdentitySave(a.cfg.CommonName, a.cfg.KeyPath, a.cfg.CertPath)
+	}
 	if a.persistedIdentityExists() {
 		identity, err := mtls.LoadAgentIdentity(a.cfg.CommonName, a.cfg.KeyPath, a.cfg.CertPath)
 		if err != nil {
 			return fmt.Errorf("agent: reload identity: %w", err)
 		}
-		a.setIdentity(identity)
-		return nil
+		if len(a.cfg.BootstrapToken) == 0 || time.Now().Before(identity.NotAfter()) {
+			a.setIdentity(identity)
+			return nil
+		}
 	}
 
-	identity, err := mtls.GenerateAgentKey(a.cfg.CommonName)
-	if err != nil {
-		return err
-	}
-	csr, err := identity.CSR()
+	identity, csr, err := a.newRequest()
 	if err != nil {
 		return err
 	}
@@ -96,7 +100,8 @@ func (a *Agent) Bootstrap(ctx context.Context) error {
 	if err := identity.UseCertificate(chain); err != nil {
 		return err
 	}
-	if err := a.persist(identity); err != nil {
+	// Not before the token was accepted: a renewal may still be open.
+	if err := errors.Join(a.persistRequest(identity, csr), a.persist(identity)); err != nil {
 		return err
 	}
 	a.setIdentity(identity)
@@ -133,12 +138,16 @@ func (a *Agent) Rotate(ctx context.Context) error {
 // (and transparently rotated) client certificate and trusting the control plane.
 func (a *Agent) Credentials() (credentials.TransportCredentials, error) {
 	a.mu.Lock()
-	src := a.source
+	src, identity := a.source, a.identity
 	a.mu.Unlock()
 	if src == nil {
 		return nil, errors.New("agent: not bootstrapped")
 	}
-	return mtls.AgentClientCredentials(src, a.cfg.ServerCAPEM, a.cfg.ServerName, nil)
+	trusted := a.cfg.ServerCAPEM
+	if identity != nil {
+		trusted = mtls.WithRenewedCAs(trusted, identity.CertificatePEM())
+	}
+	return mtls.AgentClientCredentials(src, trusted, a.cfg.ServerName, nil)
 }
 
 // Roles is what this agent's certificate says it may be asked to do (epic A2):
@@ -322,23 +331,52 @@ func (a *Agent) RenewOverChannel(ctx context.Context, ch ChannelClient) error {
 // idempotency cache is allowed to return the first committed certificate on a
 // retry, so changing the CSR between attempts would pair that certificate with
 // the wrong private key. The pending key remains local and is discarded only
-// after its matching certificate has been verified, persisted, and adopted.
+// after its matching certificate has been verified, persisted, and adopted. It is on
+// the disk before the CSR is sent, so a restart changes none of this.
 // Caller holds renewMu.
 func (a *Agent) pendingRenewalRequest() (*mtls.AgentIdentity, []byte, error) {
 	if a.pendingRenewal != nil {
 		return a.pendingRenewal, a.pendingCSR, nil
 	}
+	var identity *mtls.AgentIdentity
+	var csr []byte
+	if a.cfg.KeyPath != "" && a.cfg.CertPath != "" {
+		// One that cannot be read is of no use; a new one replaces it.
+		identity, csr, _ = mtls.LoadNextAgentIdentity(a.cfg.CommonName, a.cfg.KeyPath)
+	}
+	if identity == nil {
+		var err error
+		if identity, csr, err = a.newRequest(); err != nil {
+			return nil, nil, err
+		}
+		if err := a.persistRequest(identity, csr); err != nil {
+			return nil, nil, err
+		}
+	}
+	a.pendingRenewal = identity
+	a.pendingCSR = csr
+	return identity, csr, nil
+}
+
+func (a *Agent) newRequest() (*mtls.AgentIdentity, []byte, error) {
 	identity, err := mtls.GenerateAgentKey(a.cfg.CommonName)
 	if err != nil {
 		return nil, nil, err
 	}
 	csr, err := identity.CSR()
-	if err != nil {
-		return nil, nil, err
+	return identity, csr, err
+}
+
+// persistRequest keeps a key and its CSR on the disk, if the agent has one, until persist
+// has put the key and its certificate in place.
+func (a *Agent) persistRequest(identity *mtls.AgentIdentity, csr []byte) error {
+	if a.cfg.KeyPath == "" || a.cfg.CertPath == "" {
+		return nil // in-memory only
 	}
-	a.pendingRenewal = identity
-	a.pendingCSR = csr
-	return identity, csr, nil
+	if err := identity.SaveNext(a.cfg.KeyPath, csr); err != nil {
+		return fmt.Errorf("agent: %w", err)
+	}
+	return nil
 }
 
 func (a *Agent) setIdentity(identity *mtls.AgentIdentity) {

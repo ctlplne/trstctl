@@ -765,8 +765,10 @@ to pin bootstrap HTTPS before posting the one-time token and to verify the
 steady-state mTLS channel. The agent identity key and certificate live on the node
 at `/var/lib/trstctl-agent` through a `hostPath` volume, so pod replacement does
 not spend a new bootstrap token. The DaemonSet initContainer prepares that host
-directory for the non-root agent uid using the same shipped `trstctl-agent` binary;
-remove that host directory only for intentional re-enrollment. If you use
+directory for the non-root agent uid using the same shipped `trstctl-agent` binary.
+A node that was off for more than a day needs a
+[new token under its name](troubleshooting.md#an-agent-stays-offline-after-its-machine-was-off).
+If you use
 cert-manager, install the trstctl
 `Issuer`/`ClusterIssuer` CRDs and create `Secret/trstctl-cert-manager-issuer`:
 `signer-url` is the served trstctl issuance endpoint, and `token` is mounted as a

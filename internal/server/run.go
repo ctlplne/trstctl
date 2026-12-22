@@ -1165,7 +1165,7 @@ func buildRunDepsWithCustody(ctx context.Context, cfg *config.Config, st *store.
 		AgentClaimableJobKinds: cfg.AgentChannel.ClaimableJobKinds, AgentMaxLiveClaimsPerAgent: cfg.AgentChannel.MaxLiveClaimsPerAgent,
 		AgentUpgradePublisherKeyFile: cfg.AgentChannel.UpgradePublisherKeyFile,
 		AgentCACertFile:              AgentCACertFile(cfg), AgentHeartbeatInterval: agentHeartbeatInterval(cfg), AgentChannelServerName: cfg.AgentChannel.ServerName,
-		AgentClockSkewWarning: agentClockSkewWarning(cfg), ProbeScannedCertificates: cfg.AgentChannel.ProbeScannedCertificates,
+		AgentClockSkewWarning: agentClockSkewWarning(cfg), AgentRenewExpiredFor: agentRenewExpiredFor(cfg), ProbeScannedCertificates: cfg.AgentChannel.ProbeScannedCertificates,
 	}, nil
 }
 
@@ -2248,6 +2248,12 @@ func AgentCACertFile(cfg *config.Config) string {
 // unset.
 func agentHeartbeatInterval(cfg *config.Config) time.Duration {
 	d, _ := cfg.AgentChannel.HeartbeatIntervalDuration()
+	return d
+}
+
+// agentRenewExpiredFor resolves agent_channel.renew_expired_for (already validated).
+func agentRenewExpiredFor(cfg *config.Config) time.Duration {
+	d, _ := cfg.AgentChannel.RenewExpiredForDuration()
 	return d
 }
 

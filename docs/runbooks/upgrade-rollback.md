@@ -112,6 +112,19 @@ the old idempotency row: it is the durable proof that the earlier command ran.
 Record the old and new key references in the change ticket. Never place the
 request body or a credential value in either key.
 
+## Agents when you leave 0.7.5 or earlier
+
+The first start of the newer release renews the agent CA, which those releases signed for
+90 days only. Agents of 0.7.5 or earlier do not learn the renewed certificate and lose the
+control plane when the old one ends. Upgrade every agent before that day. `openssl x509
+-noout -enddate -in agent-ca.crt` on the previous `data/ca/agent-ca.crt` shows it, and
+[operations](../operations.md#the-certificates-trstctl-signs-for-itself) has the details.
+
+The Kubernetes issuer controller of those releases did not renew its own 24-hour
+certificate, so it loses the control plane when you restart it for the upgrade. Give it a
+[new token under its name](../troubleshooting.md#an-agent-stays-offline-after-its-machine-was-off)
+when you upgrade it.
+
 ## Agent registration binding across this upgrade
 
 Agent certificates now identify the tenant's registration as well as its UUID.
@@ -137,7 +150,7 @@ For each affected agent:
 3. Keep the agent's verified server address, name, CA bundle and execution
    settings. Supply `--bootstrap-token-file` and new, unused `--key` and `--cert`
    paths in a protected directory. Both paths must be unused: an existing cached
-   identity takes precedence over a fresh bootstrap token. Update the service
+   identity takes precedence over a fresh bootstrap token until it has ended. Update the service
    configuration to keep these new paths across restarts.
 4. Start the agent and verify a successful heartbeat, expected inventory and job
    eligibility. Verify renewal and reconnection with the successor certificate.

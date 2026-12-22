@@ -3,6 +3,7 @@
 package server
 
 import (
+	"context"
 	"net/url"
 	"strings"
 
@@ -13,13 +14,25 @@ import (
 
 // configurePlatformPublication runs after provisioning and before any issuer
 // copies the platform profile. Bind the URL to the public certificate bytes
-// so an old leaf cannot silently fetch a replacement issuer after rollover.
-func (s *Server) configurePlatformPublication(origin string) {
+// so an old leaf cannot silently fetch a replacement issuer after rollover, and
+// keep serving the certificates that leaves issued before a renewal name.
+func (s *Server) configurePlatformPublication(ctx context.Context, origin string) error {
 	origin = strings.TrimSuffix(origin, "/")
-	s.revoc.issuerPath = "/aia/" + crypto.SHA256Hex(s.revoc.caCertDER) + ".cer"
-	s.leafProfile.IssuingCertificateURL = []string{origin + s.revoc.issuerPath}
+	path := func(der []byte) string { return "/aia/" + crypto.SHA256Hex(der) + ".cer" }
+	s.revoc.issuerPaths = map[string][]byte{path(s.revoc.caCertDER): s.revoc.caCertDER}
+	if s.store != nil {
+		certificates, err := s.store.OwnCACertificates(ctx, issuingCAHandle)
+		if err != nil {
+			return err
+		}
+		for _, certificate := range certificates {
+			s.revoc.issuerPaths[path(certificate.DER)] = certificate.DER
+		}
+	}
+	s.leafProfile.IssuingCertificateURL = []string{origin + path(s.revoc.caCertDER)}
 	s.leafProfile.CRLDistributionPoints = []string{origin + "/crl/{tenant_id}.crl"}
 	s.leafProfile.OCSPServers = []string{origin + "/ocsp/{tenant_id}"}
+	return nil
 }
 
 // tenantBoundPlatformRevocationProfile prevents a deployment-wide URL for one

@@ -190,13 +190,14 @@ func (s *Server) provisionAgentCA(ctx context.Context, c *signing.Client, certFi
 	// volume retained agent-ca.key but the old container layer lost its certificate.
 	remote, handleErr := s.signerForPrivilegedHandle(ctx, c, agentCAHandle, signing.PurposeCASign)
 	if handleErr == nil && len(persistedDER) > 0 {
-		if err := crypto.VerifyCertificateSigner(persistedDER, remote.Public()); err != nil {
-			return fmt.Errorf("agent CA certificate %q does not match signer handle %q; refusing trust rotation: %w", certFile, agentCAHandle, err)
-		}
 		if err := validateAgentCACertificateIdentity(persistedDER); err != nil {
 			return fmt.Errorf("agent CA certificate %q has an invalid trust role: %w", certFile, err)
 		}
 		if err := checkStartupKeyBinding(fmt.Sprintf("agent CA (signer handle %q)", agentCAHandle), remote.Public(), remote); err != nil {
+			return err
+		}
+		persistedDER, err := s.ownCACertificate(ctx, "agent CA", agentCAHandle, certFile, remote, persistedDER)
+		if err != nil {
 			return err
 		}
 		s.agentCASigner = remote
@@ -223,7 +224,7 @@ func (s *Server) provisionAgentCA(ctx context.Context, c *signing.Client, certFi
 	if err := checkStartupKeyBinding(fmt.Sprintf("agent CA (signer handle %q)", agentCAHandle), remote.Public(), remote); err != nil {
 		return err
 	}
-	caDER, err := crypto.SelfSignedCACert(remote, mtls.AgentCACommonName, 90*24*time.Hour)
+	caDER, err := s.newOwnCACertificate(ctx, "agent CA", agentCAHandle, mtls.AgentCACommonName, remote)
 	if err != nil {
 		return err
 	}
@@ -362,6 +363,8 @@ type agentService struct {
 	caSigner         crypto.DigestSigner
 	caCertDER        []byte
 	beatInterval     time.Duration
+	// renewExpiredFor is how long after its end a certificate may still be renewed.
+	renewExpiredFor time.Duration
 	// clockSkewWarning is the clock drift past which a heartbeat's response
 	// tells the agent its clock is off (A194).
 	clockSkewWarning time.Duration
@@ -744,6 +747,9 @@ func (a *agentService) checkedPeerIdentity(ctx context.Context, info mtls.PeerCe
 	if offboarded {
 		return mtls.PeerCertInfo{}, status.Error(codes.PermissionDenied, "agent has been offboarded")
 	}
+	if a.renewExpiredFor > 0 && !time.Now().Before(info.NotAfter) {
+		return info, a.expiredCertificateIsLatest(ctx, info, agentID)
+	}
 	if err := ensureAgentCertificateBinding(ctx, a.store, a.log, info); err != nil {
 		if errors.Is(err, errAgentCertificateNotEnrolled) {
 			return mtls.PeerCertInfo{}, status.Error(codes.PermissionDenied, "agent certificate is not enrolled for this name")
@@ -751,6 +757,33 @@ func (a *agentService) checkedPeerIdentity(ctx context.Context, info mtls.PeerCe
 		return mtls.PeerCertInfo{}, status.Error(codes.Unavailable, "agent certificate binding is unavailable")
 	}
 	return info, nil
+}
+
+// expiredCertificateIsLatest lets an expired certificate be renewed only if the control
+// plane has given its agent no later one. A copy of an agent's old key is worth nothing
+// while the agent itself keeps renewing.
+func (a *agentService) expiredCertificateIsLatest(ctx context.Context, info mtls.PeerCertInfo, agentID string) error {
+	latest, err := a.store.AgentCertificateLatest(ctx, info.TenantID, agentID, info.Serial, info.FingerprintSHA256, time.Now().Add(-a.renewExpiredFor))
+	if err != nil {
+		return status.Error(codes.Unavailable, "agent certificate binding is unavailable")
+	}
+	if !latest {
+		return status.Error(codes.PermissionDenied, "this expired agent certificate is not the latest one of its agent; enroll the agent again")
+	}
+	if a.logger != nil {
+		a.logger.Info("renewing an agent certificate that has expired", slog.String("tenant_id", info.TenantID),
+			slog.String("agent", info.CommonName), slog.Time("expired_at", info.NotAfter))
+	}
+	return nil
+}
+
+// expiredPeerGuard refuses a peer whose certificate has ended everything but its renewal.
+// Only a listener with agent_channel.renew_expired_for admits one.
+func expiredPeerGuard(ctx context.Context, method string) error {
+	if info, err := peerInfo(ctx); err == nil && !time.Now().Before(info.NotAfter) && method != transport.FullMethodRenew {
+		return status.Error(codes.PermissionDenied, "agent certificate has expired; it can only be renewed")
+	}
+	return nil
 }
 
 // Heartbeat records the agent's inventory/status under its certificate-derived tenant
@@ -1760,8 +1793,21 @@ func (s *Server) serveAgentChannelWithLifetime(ctx context.Context, ln net.Liste
 	stopRenewal := s.startAgentServerRenewal(ctx, cert, "grpc")
 	defer stopRenewal()
 	// Keep an explicit inbound frame ceiling as the agent protocol evolves.
-	srv := transport.NewServer(cert.Credentials(), s.agentSvc,
-		grpc.MaxConcurrentStreams(agentMaxConcurrentStreams), grpc.MaxRecvMsgSize(4<<20))
+	options := []grpc.ServerOption{grpc.MaxConcurrentStreams(agentMaxConcurrentStreams), grpc.MaxRecvMsgSize(4 << 20)}
+	if s.agentRenewExpiredFor > 0 {
+		options = append(options, grpc.ChainUnaryInterceptor(func(ctx context.Context, req any, info *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
+			if err := expiredPeerGuard(ctx, info.FullMethod); err != nil {
+				return nil, err
+			}
+			return next(ctx, req)
+		}), grpc.ChainStreamInterceptor(func(srv any, stream grpc.ServerStream, info *grpc.StreamServerInfo, next grpc.StreamHandler) error {
+			if err := expiredPeerGuard(stream.Context(), info.FullMethod); err != nil {
+				return err
+			}
+			return next(srv, stream)
+		}))
+	}
+	srv := transport.NewServer(cert.RenewalCredentials(s.agentRenewExpiredFor), s.agentSvc, options...)
 	go func() {
 		<-ctx.Done()
 		srv.GracefulStop()

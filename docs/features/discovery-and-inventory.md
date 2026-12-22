@@ -309,8 +309,9 @@ origin, and `blocked_reasons` from the same server-owned readiness rule. If no
 non-offboarded network-role relay has sent an authenticated heartbeat within two
 configured heartbeat intervals, manual and scheduled run admission both refuse
 the run before a run event or outbox row is created. A stale relay may have an
-expired channel certificate; re-enroll that exact agent and wait for a fresh
-heartbeat. The console explains the fix instead of leaving an impossible run
+expired channel certificate;
+[enroll that agent again](../troubleshooting.md#an-agent-stays-offline-after-its-machine-was-off)
+and wait for a fresh heartbeat. The console explains the fix instead of leaving an impossible run
 silently queued.
 
 Readiness also checks the server's agent dispatch allowlist. A healthy relay is not

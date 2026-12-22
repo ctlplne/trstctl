@@ -900,6 +900,7 @@ func seedRecoveredFromPostgresTables(
 			// row: without it, every data key a rotation moved would be
 			// undecryptable after the restore.
 			{`INSERT INTO installation_identity (singleton, install_id, created_at, clock_floor) VALUES (true, 'tci-0123456789abcdef0123456789abcdef', $1, $1) ON CONFLICT (singleton) DO NOTHING`, []any{now}},
+			{`INSERT INTO own_ca_certificates (signer_handle, fingerprint, certificate, not_after) VALUES ('issuing-ca', $1, $2, $3)`, []any{strings.Repeat("ab", 32), []byte("full-dr-earlier-issuing-ca"), now.Add(365 * 24 * time.Hour)}},
 			{`INSERT INTO deployment_kek_domain (singleton, domain_id, generation, wrapper_kind, wrapper_id, wrapped_kek, operator_tenant_id, last_transition_sequence, created_at, updated_at) VALUES (true, $1, 1, 'local_file', 'full-dr-wrapper', $2, $3, 1, $4, $4)`, []any{"00000000-0000-4000-8000-00000000a198", []byte("full-dr-wrapped-deployment-kek"), tenantA, now}},
 			// C3: declared segments. Operator declarations that no replay
 			// rebuilds — a restore that lost them would silently discard real

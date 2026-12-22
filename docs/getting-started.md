@@ -916,9 +916,10 @@ queue cannot tell you which jobs are permitted.
 3. For the stock Compose file, the `trstctl` service defines the variable
    directly. If its current approved jobs are exactly
    `discovery.run,endpoint.verify,connector.test`, the combined value is
-   `discovery.run,endpoint.verify,connector.test,endpoint.renew`. Review that
-   entry in the service configuration or its override. A shell variable alone
-   leaves the stock service value unchanged.
+   `discovery.run,endpoint.verify,connector.test,endpoint.renew`. Put it in a
+   [Compose file of your own](start-here/web-servers.md#with-the-compose-evaluation)
+   beside the stock one. A shell variable alone leaves the stock service value
+   unchanged.
 4. Run `trstctl --check-config` in the intended server environment. With
    `--demo`, also compare the running ledger because startup can add defaults.
    Restart the control plane with the reviewed settings or recreate the
@@ -1060,6 +1061,11 @@ the token and issuing the agent certificate are earlier steps. To inspect the
 same receipt through the API, read `GET /api/v1/agents?name=edge-agent-1` and
 check `first_heartbeat_at` on the matching agent. See [Install](install.md) for
 getting the `trstctl-agent` binary on Linux, macOS, and Windows.
+
+The agent's certificate lasts 24 hours and the agent renews it while it runs. If the
+machine was off for longer, for example over a weekend, the agent stays offline until you
+[enroll it again](troubleshooting.md#an-agent-stays-offline-after-its-machine-was-off)
+under the same name; it keeps its destinations and history.
 
 ### Complete setup
 

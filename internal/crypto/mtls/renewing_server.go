@@ -221,6 +221,45 @@ func (r *RenewingServerCertificate) Credentials() credentials.TransportCredentia
 	return credentials.NewTLS(r.TLSConfig())
 }
 
+// RenewalCredentials is Credentials for a listener that lets an agent renew a certificate
+// which ended less than window ago. The handshake then checks everything the standard
+// verifier checks, except that end. The caller must allow such a peer nothing but the
+// renewal: PeerCertInfo.NotAfter tells it apart.
+func (r *RenewingServerCertificate) RenewalCredentials(window time.Duration) credentials.TransportCredentials {
+	if window <= 0 {
+		return r.Credentials()
+	}
+	cfg := r.TLSConfig()
+	// The standard verifier refuses an expired client before anybody can ask what it
+	// wants. VerifyConnection runs on every handshake; without tickets there is no other.
+	cfg.ClientAuth = tls.RequireAnyClientCert
+	cfg.SessionTicketsDisabled = true
+	cfg.VerifyConnection = func(state tls.ConnectionState) error {
+		return verifyRenewingClient(state.PeerCertificates, r.roots, window, time.Now())
+	}
+	return credentials.NewTLS(cfg)
+}
+
+func verifyRenewingClient(chain []*x509.Certificate, roots *x509.CertPool, window time.Duration, now time.Time) error {
+	if len(chain) == 0 {
+		return errors.New("mtls: the client presented no certificate")
+	}
+	leaf, intermediates := *chain[0], x509.NewCertPool()
+	for _, certificate := range chain[1:] {
+		intermediates.AddCert(certificate)
+	}
+	if leaf.NotAfter.Before(now) {
+		if now.Sub(leaf.NotAfter) > window {
+			return fmt.Errorf("mtls: the client certificate ended %s, too long ago to renew it", leaf.NotAfter.UTC().Format(time.RFC3339))
+		}
+		// Only this copy lasts longer. Signatures cover the original bytes.
+		leaf.NotAfter = now.Add(time.Minute)
+	}
+	_, err := leaf.Verify(x509.VerifyOptions{Roots: roots, Intermediates: intermediates, CurrentTime: now,
+		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}})
+	return err
+}
+
 // Close prevents new handshakes and zeroes the locked transport key. Concurrent
 // in-flight signing uses LockedSigner's existing protected destruction boundary.
 func (r *RenewingServerCertificate) Close() {

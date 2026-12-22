@@ -5,7 +5,9 @@ Helm installation follows the [chart runbook](upgrade-rollback.md).
 
 Sign-ins, certificates, keys and enrolled agents survive both directions. An agent
 keeps its connection to a newer or older control plane, so you can update agents
-later. The console is unavailable for less than a minute while containers restart.
+later. Agents of 0.7.5 or earlier are the exception: update them within
+[90 days of the installation's first start](../operations.md#the-certificates-trstctl-signs-for-itself).
+The console is unavailable for less than a minute while containers restart.
 
 Run these commands in Bash, in the directory that holds the stack:
 

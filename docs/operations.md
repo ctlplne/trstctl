@@ -266,6 +266,40 @@ Two more answers are part of the idempotency contract under concurrency:
   Inspect the resource and audit first; use a **new** key only after confirming
   the effect is missing and following the affected subsystem's recovery steps.
 
+### The certificates trstctl signs for itself
+
+A deployment has a few certificates of its own. Their keys stay in the signer, or sealed
+on disk. trstctl renews each one for the same key, so nobody has to trust a new key; only
+a system that keeps a *copy* of the certificate needs the new one, before the old one
+ends.
+
+| Certificate | File | Lasts | Who keeps a copy |
+| --- | --- | --- | --- |
+| Built-in issuing CA | `data/ca/issuing-ca.crt` | 10 years | Every system that verifies certificates it issued |
+| Agent CA | `data/ca/agent-ca.crt` | 10 years | Agents. Each learns the renewed certificate with its own next certificate, within 12 hours |
+| SPIFFE CA of a tenant | `<issuing CA file>.spiffe-<tenant ID>` | 10 years | Nobody: the Workload API hands out the current bundle |
+| Built-in HTTPS (`server.tls.mode=internal`) | `data/tls/internal-server.crt` | 1 year | Browsers, command lines and agents that you gave the file |
+| Timestamping authority | `data/protocols/tsa.crt` | 1 year | Nobody: each timestamp carries it |
+| SAML encryption | the sealed `sp_key_file` | 10 years | Your identity provider, which may keep using the old one |
+
+The renewal happens when a control plane starts: with less than two years left for a CA,
+half a year for timestamping and SAML, and one month for HTTPS. The log says which
+certificate was renewed and when the previous one ends. Replicas agree on one certificate
+through the database, and certificates issued before a renewal keep working.
+
+`trstctl_own_certificate_expiry_timestamp_seconds` shows when each CA and the timestamping
+certificate end; the alert `TrstctlOwnCertificateExpiring` fires 60 days before. Restart
+the control plane then.
+
+**Coming from 0.7.5 or earlier.** Those releases gave the three CAs 90 days and never
+renewed them: 90 days after its first start a deployment could no longer issue, and did
+not start again. The first start of a later release renews them. Then, within the 90 days:
+
+- Upgrade the agents. An agent of 0.7.5 or earlier does not learn the renewed agent CA and
+  loses the control plane on the old certificate's last day; it then needs the new
+  `agent-ca.crt` in its `--ca-bundle`.
+- Give the new `issuing-ca.crt` to the systems that verify certificates of the built-in CA.
+
 ### Connection budget
 
 Each replica opens six PostgreSQL pools from the same DSN. The request pool

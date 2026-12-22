@@ -53,7 +53,7 @@ func startGateway(ctx context.Context, a *agent.Agent, ch relayChannel, caPEM []
 		fmt.Fprintln(os.Stderr, "trstctl-agent: access gateway: name the host clients reach it by with --access-gateway-hosts")
 		return func() {}
 	}
-	cert, err := mtls.NewRenewingServerCertificate(caPEM, hosts, func(csr []byte) ([]byte, error) {
+	cert, err := mtls.NewRenewingServerCertificate(mtls.WithRenewedCAs(caPEM, a.CertificatePEM()), hosts, func(csr []byte) ([]byte, error) {
 		signCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		resp, err := ch.c.SignGatewayServerCertificate(signCtx, &transport.SignGatewayServerCertificateRequest{CSRDER: csr, Hosts: hosts})

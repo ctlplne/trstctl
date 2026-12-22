@@ -82,11 +82,13 @@ type revocationService struct {
 	caID            string
 	caSigner        crypto.DigestSigner // the CA key in the signer (a *signing.RemoteSigner)
 	caCertDER       []byte
-	issuerPath      string              // opt-in, exact DER fingerprint, shared platform CA only
-	ocspSigner      crypto.DigestSigner // delegated responder key in the signer
-	ocspCache       *ocspResponseCache
-	ocspMetrics     *observ.OCSPMetrics
-	now             func() time.Time
+	// issuerPaths serves the platform CA's certificates by exact fingerprint, when the
+	// deployment publishes them: the current one and those that earlier leaves name.
+	issuerPaths map[string][]byte
+	ocspSigner  crypto.DigestSigner // delegated responder key in the signer
+	ocspCache   *ocspResponseCache
+	ocspMetrics *observ.OCSPMetrics
+	now         func() time.Time
 	// fullCRLURLs returns this tenant/authority's signed full-CRL scopes.
 	// Where leaves have a tenant CDP, its URL is included. Without one, a
 	// tenant-specific URN prevents this partial list looking issuer-wide.
@@ -1232,12 +1234,12 @@ func (s *revocationService) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /crl/{tenant}/shards/{shard}", s.crlShardHandler())
 	mux.HandleFunc("GET /crl/{tenant}/delta/{base}", s.crlDeltaHandler())
 	mux.HandleFunc("GET /crl/{tenant}", s.crlHandler())
-	if s.issuerPath != "" {
-		mux.HandleFunc("GET "+s.issuerPath, func(w http.ResponseWriter, _ *http.Request) {
+	for path, der := range s.issuerPaths {
+		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/pkix-cert")
 			w.Header().Set("X-Content-Type-Options", "nosniff")
 			w.Header().Set("Cache-Control", "public, max-age=86400, immutable")
-			_, _ = w.Write(s.caCertDER)
+			_, _ = w.Write(der)
 		})
 	}
 }

@@ -117,6 +117,11 @@ The control plane emits, at minimum:
   certificate in use expires (Unix time; zero when neither protocol is served). The
   server replaces these certificates 30 days ahead, so a value under 14 days away
   means the replacement is failing.
+- `trstctl_own_certificate_expiry_timestamp_seconds{certificate}` — when a certificate
+  that the deployment signs for itself ends (Unix time): `issuing_ca`, `agent_ca`,
+  `spiffe_ca` (the earliest of all tenants) and `timestamping`. A control plane renews
+  them when it starts; see
+  [the certificates trstctl signs for itself](operations.md#the-certificates-trstctl-signs-for-itself).
 - `trstctl_audit_append_failures_total` — process-wide count of failed or
   unacknowledged audit event appends, with no tenant label. Any increase means
   audit evidence is uncertain; inspect the server warning and event-log health,

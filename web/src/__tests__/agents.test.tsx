@@ -960,6 +960,42 @@ describe("agent fleet surface", () => {
     expect(screen.getByRole("link", { name: /view discovery findings/i })).toHaveAttribute("href", "/discovery");
   });
 
+  it("brings an offline agent back under its own name and roles", async () => {
+    apiMock.agents.mockResolvedValue([
+      { id: "ag-1", name: "edge-01", status: "active", presence: { state: "online", online: true, detail: "" }, roles: ["host"], role_source: "certificate" },
+      {
+        id: "ag-2",
+        name: "branch-02",
+        status: "active",
+        presence: { state: "stale", online: false, detail: "" },
+        roles: ["host", "network"],
+        role_source: "certificate",
+      },
+    ]);
+    renderAgents();
+    await screen.findByRole("heading", { name: /1 of 2 active agents/i });
+    fireEvent.click(screen.getByText("Fleet status and safe actions"));
+    const fleet = await screen.findByRole("table", { name: "Registered in-network agents" });
+    const row = (name: string) => within(within(fleet).getByText(name).closest("tr") as HTMLElement);
+    expect(row("edge-01").queryByRole("button", { name: "Enroll again" })).toBeNull();
+
+    fireEvent.click(row("branch-02").getByRole("button", { name: "Enroll again" }));
+    const dialog = await screen.findByRole("dialog", { name: "Enroll branch-02 again" });
+    const identity = within(dialog).getByLabelText(/agent identity/i);
+    expect(identity).toHaveValue("branch-02");
+    expect(identity).toBeDisabled();
+    expect(dialog).toHaveTextContent(/after the old certificate has ended or was revoked/i);
+    fireEvent.click(within(dialog).getByRole("button", { name: /review exact enrollment plan/i }));
+    await waitFor(() => expect(apiMock.previewEnrollmentPlan).toHaveBeenCalledWith({ allowed_identity: "branch-02", roles: ["host", "network"] }));
+
+    // The next agent added starts from an empty form.
+    fireEvent.click(within(dialog).getByRole("button", { name: /^cancel$/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Add agent" }));
+    const fresh = await screen.findByRole("dialog", { name: "Add agent" });
+    expect(within(fresh).getByLabelText(/agent identity/i)).toHaveValue("");
+    expect(within(fresh).getByLabelText(/agent identity/i)).toBeEnabled();
+  });
+
   it("fails closed when the exact enrollment plan is unavailable or blocked", async () => {
     apiMock.previewEnrollmentPlan.mockRejectedValueOnce(new Error("enrollment planner unavailable"));
     renderAgents();

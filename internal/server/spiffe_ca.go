@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"time"
 
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
@@ -51,8 +50,9 @@ func (s *Server) provisionTenantSPIFFECA(ctx context.Context, c *signing.Client,
 		}
 		remote, handleErr := s.signerForPrivilegedHandle(ctx, c, handle, signing.PurposeCASign)
 		if handleErr == nil && len(persisted) > 0 {
-			if err := crypto.VerifyCertificateSigner(persisted, remote.Public()); err != nil {
-				return fmt.Errorf("server: SPIFFE CA certificate does not match signer handle %q: %w", handle, err)
+			persisted, err := s.ownCACertificate(ctx, "SPIFFE CA", handle, certFile, remote, persisted)
+			if err != nil {
+				return fmt.Errorf("server: %w", err)
 			}
 			signer, certDER = remote, persisted
 			return nil
@@ -71,7 +71,7 @@ func (s *Server) provisionTenantSPIFFECA(ctx context.Context, c *signing.Client,
 		if err != nil {
 			return fmt.Errorf("server: generate tenant SPIFFE CA key: %w", err)
 		}
-		issued, err := crypto.SelfSignedCACert(remote, "trstctl SPIFFE CA "+tenantID, 90*24*time.Hour)
+		issued, err := s.newOwnCACertificate(ctx, "SPIFFE CA", handle, "trstctl SPIFFE CA "+tenantID, remote)
 		if err != nil {
 			return fmt.Errorf("server: self-sign tenant SPIFFE CA: %w", err)
 		}

@@ -228,6 +228,10 @@ var RecoveredFromPostgresBackup = []string{
 	// it would mint a new ID and the installation's license would stop
 	// matching.
 	"installation_identity",
+	// The certificates of the deployment's own CAs. The certificate files and the
+	// signer's keys restore the CA itself; losing this table would lose the earlier
+	// certificates that issued leaves name.
+	"own_ca_certificates",
 	// L2: provider-plane billing meters. RecoveredFromPostgresBackup, NOT a log
 	// projection — usage is counted from live activity, never replayed from the
 	// event log, so a rebuild cannot reconstruct it. Losing these to a

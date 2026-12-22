@@ -55,6 +55,12 @@ func serveControlPlane(srv *http.Server, ln net.Listener, tlsCfg config.TLS, war
 		if err := mtls.PublishServerTrust(trustFile, sc.TrustPEM); err != nil {
 			return fmt.Errorf("server: publish internal TLS public trust: %w", err)
 		}
+		if !sc.RenewedFrom.IsZero() {
+			_, _ = fmt.Fprintf(warn, "WARNING: the built-in HTTPS certificate was renewed because the previous one ends %s; browsers, agents and command lines that trust a copy of it need the new %s\n", sc.RenewedFrom.UTC().Format(time.RFC3339), trustFile)
+		}
+		if sc.RenewalError != nil {
+			_, _ = fmt.Fprintf(warn, "WARNING: the built-in HTTPS certificate ends soon and was not renewed: %v\n", sc.RenewalError)
+		}
 		sc.AllowTLS12 = tlsCfg.AllowsTLS12()
 		if sc.AllowTLS12 {
 			_, _ = fmt.Fprintln(warn, "serving with a TLS 1.2 floor (server.tls.min_version=1.2, AEAD suites only): an explicit opt-in for device-enrollment clients that cap at TLS 1.2")

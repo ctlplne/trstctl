@@ -28261,6 +28261,16 @@ export const messages = {
       "Choose where this agent may work, then mint one bootstrap token. Its role is signed into the enrolled client certificate and cannot change silently.",
     description: "Plain security boundary explanation in the Add agent dialog.",
   },
+  "agents.enrollAgain.action": {
+    defaultMessage: "Enroll again",
+    description: "Row action that makes a token to bring an offline agent back under its own name.",
+  },
+  "agents.enrollAgain.title": { defaultMessage: "Enroll {name} again", description: "Enrollment dialog title for an agent that exists already." },
+  "agents.enrollAgain.help": {
+    defaultMessage:
+      "An agent's certificate lasts one day, and the agent cannot renew it once it has ended. A new token for the same name brings the same agent back; its destinations and history stay. Save the token on the host, in the file its agent reads, and restart the agent. The token works after the old certificate has ended or was revoked. If you revoked it, remove the agent's key and certificate files first.",
+    description: "Explains in the enrollment dialog how an offline agent comes back.",
+  },
   "agents.design.checkingFleet": { defaultMessage: "Checking the agent fleet…", description: "Loading state for the Agents opening answer." },
   "agents.design.fleetError": { defaultMessage: "Could not confirm agent fleet health", description: "Error title for the Agents opening answer." },
   "agents.design.statusEmpty": { defaultMessage: "No agents are enrolled", description: "Opening Agents status for a genuinely empty fleet." },

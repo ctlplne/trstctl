@@ -277,7 +277,7 @@ func TestC0156ProtocolRARotatesWhileRunning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := saveSealedTransportIdentity(bed.keyFile, bed.wrapper, protocolRAAAD, legacyCert, legacyKey); err != nil {
+	if err := saveSealedTransportIdentity(bed.keyFile, bed.wrapper, protocolRAAAD, legacyCert, legacyKey, os.Link); err != nil {
 		t.Fatal(err)
 	}
 	running := bed.state()

@@ -867,6 +867,9 @@ type Deps struct {
 	// AgentClockSkewWarning is how far an agent's clock may be from the control
 	// plane's before it is flagged (A194). Zero selects the default (2m).
 	AgentClockSkewWarning time.Duration
+	// AgentRenewExpiredFor is how long after its end an agent certificate may still be
+	// renewed over the channel, and used for nothing else. Zero refuses it.
+	AgentRenewExpiredFor time.Duration
 	// AgentChannelServerName is the DNS SAN the agent-channel server certificate
 	// carries (the service name agents set as --server-name). Loopback is always added
 	// so a co-located agent / the acceptance test can verify a localhost connection.
@@ -974,7 +977,9 @@ type Server struct {
 	// when the agent channel is disabled or no signer is available — fail closed.
 	agentCASigner  crypto.DigestSigner
 	agentCACertDER []byte
-	agentSvc       agentChannelService
+	// ownCertificates feeds the metric for certificates the deployment signs for itself.
+	ownCertificates ownCertificates
+	agentSvc        agentChannelService
 	// edgeDelegations is the edge delegation service the API serves, kept so a
 	// host's edge journal from the agent channel reconciles through it (A219).
 	edgeDelegations      *edgeDelegationService
@@ -990,6 +995,7 @@ type Server struct {
 	agentChannelServerName  string        // SAN the agent verifies (server-name); from config
 	agentHeartbeatInterval  time.Duration // next-beat hint and stale-heartbeat threshold base
 	agentClockSkewWarning   time.Duration // A194: clock drift that flags an agent
+	agentRenewExpiredFor    time.Duration
 	// probeScannedCertificates has the revocation scheduler probe certificates
 	// known only from scans (A211, agent_channel.probe_scanned_certificates).
 	probeScannedCertificates bool
@@ -2624,7 +2630,9 @@ func (s *Server) configureIssuanceSurfaces(ctx context.Context, d Deps, orch *or
 		if s.revoc == nil {
 			return errors.New("ca.publication_base_url requires a built-in signing and revocation service")
 		}
-		s.configurePlatformPublication(d.PublicationBaseURL)
+		if err := s.configurePlatformPublication(ctx, d.PublicationBaseURL); err != nil {
+			return err
+		}
 	}
 	if d.Store != nil && d.Log != nil && s.outbox != nil {
 		s.acmeDNS01 = newServedACMEDNS01Automation(d.Store, d.Log, s.outbox, d.KEK, s.plugins, d.TenantCrypto)
@@ -3125,12 +3133,13 @@ func (s *Server) configureAgentChannelSurface(d Deps, idem *orchestrator.Idempot
 	s.agentChannelServerName = d.AgentChannelServerName
 	s.agentHeartbeatInterval = d.AgentHeartbeatInterval
 	s.agentClockSkewWarning = d.AgentClockSkewWarning
+	s.agentRenewExpiredFor = d.AgentRenewExpiredFor
 	s.probeScannedCertificates = d.ProbeScannedCertificates
 	agentSvc := &agentService{
 		tenantServiceCheck: d.TenantServiceCheck,
 		logger:             s.logger,
 		store:              d.Store, log: d.Log, orch: s.orch, idem: idem, caSigner: s.agentCASigner,
-		caCertDER: s.agentCACertDER, beatInterval: d.AgentHeartbeatInterval,
+		caCertDER: s.agentCACertDER, beatInterval: d.AgentHeartbeatInterval, renewExpiredFor: d.AgentRenewExpiredFor,
 		clockSkewWarning: s.clockSkewWarning(),
 		metrics:          s.agentMetrics,
 		// A1: nothing is claimable until an operator enables a kind AND an
@@ -3213,6 +3222,7 @@ func (s *Server) configureObservability(ctx context.Context, d Deps, proj *proje
 	s.mAuditAppendFailures.Add(float64(s.mAuditAppendFailuresObserved))
 	s.mIdemPurged = s.registry.CounterVec("trstctl_idempotency_keys_purged_total", "Completed idempotency keys reclaimed by the retention sweep.", nil).WithLabelValues()
 	s.mOutboxPurged = s.registry.CounterVec("trstctl_outbox_delivered_purged_total", "Delivered outbox rows reclaimed by the retention sweep.", nil).WithLabelValues()
+	s.publishOwnCertificates(s.registry)
 	s.mProtocolRAExpiry = s.registry.Gauge("trstctl_protocol_ra_certificate_expiry_timestamp_seconds", "Unix time at which the earliest SCEP/CMP RA certificate in use expires. Zero when neither protocol is served.")
 	s.mProjLag = s.registry.Gauge("trstctl_projection_lag_events", "Number of events the read model is behind the head of the event log.")
 	s.mReadinessShed = s.registry.GaugeVec("trstctl_readiness_probe_shed", "1 while a datastore-reading readiness probe is being shed by load (readiness answers degraded, still 200); 0 otherwise.", []string{"check"})
@@ -3538,8 +3548,9 @@ func (s *Server) provisionCA(ctx context.Context, c *signing.Client, cn, caCertF
 	// constraint (SIGNER-002/003) is satisfied across a restart.
 	remote, handleErr := s.signerForPrivilegedHandle(ctx, c, issuingCAHandle, signing.PurposeCASign)
 	if handleErr == nil && len(persistedDER) > 0 {
-		if err := crypto.VerifyCertificateSigner(persistedDER, remote.Public()); err != nil {
-			return fmt.Errorf("issuing CA certificate %q does not match signer handle %q; refusing trust rotation: %w", caCertFile, issuingCAHandle, err)
+		persistedDER, err := s.ownCACertificate(ctx, "issuing CA", issuingCAHandle, caCertFile, remote, persistedDER)
+		if err != nil {
+			return err
 		}
 		s.caSigner = remote
 		s.caCertDER = persistedDER
@@ -3565,7 +3576,7 @@ func (s *Server) provisionCA(ctx context.Context, c *signing.Client, cn, caCertF
 	if err != nil {
 		return err
 	}
-	caDER, err := crypto.SelfSignedCACert(remote, cn, 90*24*time.Hour)
+	caDER, err := s.newOwnCACertificate(ctx, "issuing CA", issuingCAHandle, cn, remote)
 	if err != nil {
 		return err
 	}

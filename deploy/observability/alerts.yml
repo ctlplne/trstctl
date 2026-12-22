@@ -748,6 +748,15 @@ groups:
           summary: "trstctl agent listener server certificate has under one hour remaining"
           description: "Automatic server-leaf renewal has not preserved one hour of validity. Expiry blocks fresh agent connections and can stop application renewals. Restore signer availability and verify the expiry metric advances; see docs/runbooks/fleet-rollout.md."
 
+      - alert: TrstctlOwnCertificateExpiring
+        expr: (trstctl_own_certificate_expiry_timestamp_seconds - time()) < 60 * 86400
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "a certificate that trstctl signs for itself ends in under 60 days"
+          description: "The certificate named {{ $labels.certificate }} is renewed when a control plane starts, so this one has run for a very long time or could not renew it. When it ends, what it signs ends too. Restart the control plane and read its log; see docs/operations.md, section \"The certificates trstctl signs for itself\"."
+
       - alert: TrstctlAgentBulkheadSaturated
         expr: sum(increase(trstctl_agent_bulkhead_rejections_total[5m])) > 0
         for: 1m

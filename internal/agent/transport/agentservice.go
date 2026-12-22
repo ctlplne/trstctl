@@ -296,13 +296,15 @@ type AgentServiceServer interface {
 // agentServiceName / method names are the gRPC routing identifiers. They are fixed
 // strings the client and server both use; changing them is a wire-breaking change.
 const (
-	agentServiceName            = "trstctl.agent.v1.AgentService"
-	methodHeartbeat             = "Heartbeat"
-	methodRenew                 = "Renew"
-	methodInventory             = "ReportInventory"
-	methodKubernetesPosture     = "ReportKubernetesPosture"
-	fullMethodHeartbeat         = "/" + agentServiceName + "/" + methodHeartbeat
-	fullMethodRenew             = "/" + agentServiceName + "/" + methodRenew
+	agentServiceName        = "trstctl.agent.v1.AgentService"
+	methodHeartbeat         = "Heartbeat"
+	methodRenew             = "Renew"
+	methodInventory         = "ReportInventory"
+	methodKubernetesPosture = "ReportKubernetesPosture"
+	fullMethodHeartbeat     = "/" + agentServiceName + "/" + methodHeartbeat
+	fullMethodRenew         = "/" + agentServiceName + "/" + methodRenew
+	// FullMethodRenew is the one call an agent with an expired certificate may make.
+	FullMethodRenew             = fullMethodRenew
 	fullMethodInventory         = "/" + agentServiceName + "/" + methodInventory
 	fullMethodKubernetesPosture = "/" + agentServiceName + "/" + methodKubernetesPosture
 )

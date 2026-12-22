@@ -193,24 +193,143 @@ func (a *AgentIdentity) CertificatePEM() []byte { return a.chainPEM }
 
 // Save persists the private key (0600) and certificate chain to keyPath and
 // certPath. The key stays on the host; it is never transmitted.
+//
+// Each file is replaced as a whole, the certificate first. If SaveNext kept this key
+// before its certificate was asked for, a save that stops between the two is finished by
+// FinishAgentIdentitySave.
 func (a *AgentIdentity) Save(keyPath, certPath string) error {
-	if a == nil || a.key == nil {
-		return errors.New("mtls: agent identity is destroyed")
-	}
-	der, err := x509.MarshalPKCS8PrivateKey(a.key)
+	keyPEM, err := a.keyPEM()
 	if err != nil {
 		return err
 	}
-	defer wipeBytes(der)
-	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
 	defer wipeBytes(keyPEM)
+	if err := replaceFile(certPath, a.chainPEM, 0o644); err != nil {
+		return fmt.Errorf("mtls: write certificate: %w", err)
+	}
 	if err := writePrivateKeyFile(keyPath, keyPEM); err != nil {
 		return fmt.Errorf("mtls: write key: %w", err)
 	}
-	if err := os.WriteFile(certPath, a.chainPEM, 0o644); err != nil { // #nosec G306 -- certificate chain PEM is public material; the key is written 0600 separately (CWE-276)
-		return fmt.Errorf("mtls: write certificate: %w", err)
+	if err := os.Remove(nextIdentityPath(keyPath)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("mtls: remove the request that is done: %w", err)
 	}
 	return nil
+}
+
+func (a *AgentIdentity) keyPEM() ([]byte, error) {
+	if a == nil || a.key == nil {
+		return nil, errors.New("mtls: agent identity is destroyed")
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(a.key)
+	if err != nil {
+		return nil, err
+	}
+	defer wipeBytes(der)
+	return pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), nil
+}
+
+// nextIdentityPath is where a new key waits for its certificate.
+func nextIdentityPath(keyPath string) string { return keyPath + ".next" }
+
+// SaveNext keeps a new key and the exact CSR made with it beside keyPath (0600), before
+// the CSR is sent. The control plane signs one CSR for each certificate it renews, so an
+// agent that restarts without its answer has to ask with the same one.
+func (a *AgentIdentity) SaveNext(keyPath string, csrDER []byte) error {
+	keyPEM, err := a.keyPEM()
+	if err != nil {
+		return err
+	}
+	defer wipeBytes(keyPEM)
+	request := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER})
+	content := make([]byte, 0, len(keyPEM)+len(request))
+	content = append(append(content, keyPEM...), request...)
+	defer wipeBytes(content)
+	if err := writePrivateKeyFile(nextIdentityPath(keyPath), content); err != nil {
+		return fmt.Errorf("mtls: save the next key: %w", err)
+	}
+	return nil
+}
+
+// LoadNextAgentIdentity returns the key and CSR that SaveNext kept, or nothing when no
+// request is open.
+func LoadNextAgentIdentity(commonName, keyPath string) (*AgentIdentity, []byte, error) {
+	key, rest, err := loadAgentKey(nextIdentityPath(keyPath))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	csrDER, err := requestOf(key, commonName, rest)
+	if err != nil {
+		wipeAgentKey(key)
+		return nil, nil, fmt.Errorf("mtls: %s: %w", nextIdentityPath(keyPath), err)
+	}
+	return &AgentIdentity{commonName: commonName, key: key}, csrDER, nil
+}
+
+func requestOf(key *ecdsa.PrivateKey, commonName string, requestPEM []byte) ([]byte, error) {
+	block, _ := pem.Decode(requestPEM)
+	if block == nil || block.Type != "CERTIFICATE REQUEST" {
+		return nil, errors.New("no certificate request follows the key")
+	}
+	csr, err := x509.ParseCertificateRequest(block.Bytes)
+	if err != nil {
+		return nil, err
+	}
+	if pub, ok := csr.PublicKey.(*ecdsa.PublicKey); !ok || !pub.Equal(&key.PublicKey) || csr.Subject.CommonName != commonName {
+		return nil, errors.New("the certificate request is for another agent")
+	}
+	return block.Bytes, csr.CheckSignature()
+}
+
+// FinishAgentIdentitySave completes a Save that wrote the certificate and stopped before
+// its key. Otherwise it changes nothing.
+func FinishAgentIdentitySave(commonName, keyPath, certPath string) error {
+	next, _, err := LoadNextAgentIdentity(commonName, keyPath)
+	if err != nil || next == nil {
+		return err
+	}
+	defer next.Destroy()
+	chainPEM, err := os.ReadFile(certPath) // #nosec G304 -- operator-configured certificate path from deployment config (CWE-22)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if next.UseCertificate(chainPEM) != nil {
+		return nil // the certificate belongs to the key beside it: the request is still open
+	}
+	return next.Save(keyPath, certPath)
+}
+
+// replaceFile puts content at path in one step, so a full disk or a crash leaves the
+// previous file.
+func replaceFile(path string, content []byte, mode os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer func() { _ = os.Remove(name) }()
+	if _, err := tmp.Write(content); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if runtime.GOOS != "windows" {
+		if err := tmp.Chmod(mode); err != nil {
+			_ = tmp.Close()
+			return err
+		}
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(name, path)
 }
 
 // writePrivateKeyFile writes the key so that no other account can read it at
@@ -267,16 +386,16 @@ func writePrivateKeyFile(keyPath string, keyPEM []byte) error {
 	return os.Rename(name, keyPath)
 }
 
-// LoadAgentIdentity reloads an identity persisted by Save. It is how an agent
-// resumes after a restart without re-bootstrapping.
-func LoadAgentIdentity(commonName, keyPath, certPath string) (*AgentIdentity, error) {
+// loadAgentKey reads a private key that Save or SaveNext wrote, and a copy of whatever
+// follows it in the file.
+func loadAgentKey(keyPath string) (key *ecdsa.PrivateKey, rest []byte, err error) {
 	if runtime.GOOS == "windows" {
 		// A key other accounts can read or replace is not this agent's
 		// identity any more. Unix deployments keep their documented modes.
 		if private, err := secretfile.IsPrivate(keyPath); err != nil {
-			return nil, err
+			return nil, nil, err
 		} else if !private {
-			return nil, fmt.Errorf("mtls: stored key %s is open to other accounts or owned by one; restrict it to Local System and Administrators", keyPath)
+			return nil, nil, fmt.Errorf("mtls: stored key %s is open to other accounts or owned by one; restrict it to Local System and Administrators", keyPath)
 		}
 	}
 	if runtime.GOOS != "windows" {
@@ -284,32 +403,42 @@ func LoadAgentIdentity(commonName, keyPath, certPath string) (*AgentIdentity, er
 		// cannot read or change. Group read (a Kubernetes fsGroup volume) stays.
 		info, err := os.Lstat(keyPath)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("mtls: stored key %s is not a regular file", keyPath)
+			return nil, nil, fmt.Errorf("mtls: stored key %s is not a regular file", keyPath)
 		}
 		if info.Mode().Perm()&0o027 != 0 {
-			return nil, fmt.Errorf("mtls: stored key %s is readable by other accounts or writable by its group (mode %04o); restrict it with chmod 600", keyPath, info.Mode().Perm())
+			return nil, nil, fmt.Errorf("mtls: stored key %s is readable by other accounts or writable by its group (mode %04o); restrict it with chmod 600", keyPath, info.Mode().Perm())
 		}
 	}
 	keyPEM, err := os.ReadFile(keyPath) // #nosec G304 -- operator-configured certificate/key path from deployment config (CWE-22)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer wipeBytes(keyPEM)
-	block, _ := pem.Decode(keyPEM)
+	block, rest := pem.Decode(keyPEM)
 	if block == nil {
-		return nil, errors.New("mtls: stored key is not PEM")
+		return nil, nil, errors.New("mtls: stored key is not PEM")
 	}
 	defer wipeBytes(block.Bytes)
 	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 	if err != nil {
-		return nil, fmt.Errorf("mtls: parse stored key: %w", err)
+		return nil, nil, fmt.Errorf("mtls: parse stored key: %w", err)
 	}
 	key, ok := parsed.(*ecdsa.PrivateKey)
 	if !ok {
-		return nil, errors.New("mtls: stored key is not an ECDSA key")
+		return nil, nil, errors.New("mtls: stored key is not an ECDSA key")
+	}
+	return key, bytes.Clone(rest), nil
+}
+
+// LoadAgentIdentity reloads an identity persisted by Save. It is how an agent
+// resumes after a restart without re-bootstrapping.
+func LoadAgentIdentity(commonName, keyPath, certPath string) (*AgentIdentity, error) {
+	key, _, err := loadAgentKey(keyPath)
+	if err != nil {
+		return nil, err
 	}
 	chainPEM, err := os.ReadFile(certPath) // #nosec G304 -- operator-configured certificate/key path from deployment config (CWE-22)
 	if err != nil {
@@ -596,6 +725,33 @@ func AgentClientCredentials(src ClientCertSource, serverCAPEM []byte, serverName
 	return credentials.NewTLS(agentServerTLSConfig(src, pool, serverName, pin)), nil
 }
 
+// WithRenewedCAs returns the trusted bundle with the later certificates that chainPEM
+// carries for CAs the bundle already trusts. The control plane renews its agent CA's
+// certificate for the same key, and an agent learns of it from the chain that comes with
+// its own renewed certificate. A certificate of any other key or name is left out, so an
+// agent never trusts a key that its operator did not give it.
+func WithRenewedCAs(bundlePEM, chainPEM []byte) []byte {
+	certificates := func(raw []byte) (out [][]byte) {
+		for block, rest := pem.Decode(raw); block != nil; block, rest = pem.Decode(rest) {
+			if block.Type == "CERTIFICATE" {
+				out = append(out, block.Bytes)
+			}
+		}
+		return out
+	}
+	trusted := certificates(bundlePEM)
+	extended := append([]byte(nil), bundlePEM...)
+	for _, candidate := range certificates(chainPEM) {
+		if slices.ContainsFunc(trusted, func(der []byte) bool { return bytes.Equal(der, candidate) }) ||
+			!slices.ContainsFunc(trusted, func(der []byte) bool { return boundary.SameSelfSignedCA(der, candidate) == nil }) {
+			continue
+		}
+		extended = append(extended, '\n')
+		extended = append(extended, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: candidate})...)
+	}
+	return extended
+}
+
 func agentServerTLSConfig(src ClientCertSource, roots *x509.CertPool, name string, pin *Pin) *tls.Config {
 	cfg := clientTLSConfig(src, roots, name, pin)
 	prior := cfg.VerifyConnection
@@ -627,6 +783,9 @@ type PeerCertInfo struct {
 	CommonName        string
 	Serial            string
 	FingerprintSHA256 string
+	// NotAfter is when the certificate ends. A listener that admits an expired one for
+	// its renewal (RenewingServerCertificate.RenewalCredentials) has to look at it.
+	NotAfter time.Time
 	// LeafDER is the verified leaf certificate (DER), so a caller can sign a renewal
 	// CSR for the SAME tenant without re-extracting it.
 	LeafDER []byte
@@ -689,6 +848,7 @@ func PeerCertInfoFromDER(der []byte) (PeerCertInfo, error) {
 		CommonName:        leaf.Subject.CommonName,
 		Serial:            leaf.SerialNumber.Text(16),
 		FingerprintSHA256: fingerprint,
+		NotAfter:          leaf.NotAfter,
 		LeafDER:           leaf.Raw,
 		Roles:             roles,
 	}, nil

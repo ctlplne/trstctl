@@ -23,7 +23,13 @@ import (
 )
 
 const agentInventoryReportPath = "agent.mtls.ReportInventory"
-const agentNameInUse = "This agent name already has an enrollment. Choose an unused name for the new agent."
+const (
+	agentNameInUse = "This agent name already has an enrollment. Choose an unused name for the new agent. To bring that agent back instead, use Enroll again in Agents."
+	// A token for the name of an agent that still has a certificate would be refused
+	// when the agent uses it.
+	agentStillEnrolled = "This agent still has a valid certificate. Wait until it ends (at most a day), or revoke it, before you enroll the agent again."
+	agentWasOffboarded = "This agent was offboarded, so its name stays retired. Choose another name."
+)
 
 // Where an agent's reported roles came from (epic A2). The console shows this so
 // an operator can tell a real grant from a gap in reporting.
@@ -846,19 +852,19 @@ func (a *API) previewEnrollmentToken(w http.ResponseWriter, r *http.Request) {
 	}
 
 	blocked := a.agentEnrollmentBlockers()
-	if req.RequireUnusedIdentity {
+	if req.AllowedIdentity != "" && a.store != nil {
 		tenantID, ok := a.tenant(r)
 		if !ok {
 			a.writeProblem(w, problemUnauthorized())
 			return
 		}
-		available, err := a.store.AgentNameAvailableForEnrollment(r.Context(), tenantID, sshtrustrollout.EnrolledAgentID(tenantID, req.AllowedIdentity))
+		reason, err := a.agentNameBlocker(r.Context(), tenantID, req)
 		if err != nil {
 			a.writeError(w, err)
 			return
 		}
-		if !available {
-			blocked = append(blocked, agentNameInUse)
+		if reason != "" {
+			blocked = append(blocked, reason)
 		}
 	}
 	permissions := []string{string(authz.AgentsWrite)}
@@ -880,6 +886,27 @@ func (a *API) previewEnrollmentToken(w http.ResponseWriter, r *http.Request) {
 		DataHandling:          "This preview contains the selected agent identity, certificate roles, and public connection metadata only. A one-time token is not minted or returned.",
 		BlockedReasons:        blocked,
 	})
+}
+
+// agentNameBlocker says why a token for this name would be of no use, or nothing.
+func (a *API) agentNameBlocker(ctx context.Context, tenantID string, req enrollmentTokenRequest) (string, error) {
+	agentID := sshtrustrollout.EnrolledAgentID(tenantID, req.AllowedIdentity)
+	available, err := a.store.AgentNameAvailableForEnrollment(ctx, tenantID, agentID)
+	if err != nil || available {
+		return "", err
+	}
+	if req.RequireUnusedIdentity {
+		return agentNameInUse, nil
+	}
+	offboarded, err := a.store.AgentOffboarded(ctx, tenantID, agentID)
+	if err != nil || offboarded {
+		return agentWasOffboarded, err
+	}
+	_, ended, err := a.store.AgentCertificatesEnded(ctx, tenantID, agentID)
+	if err != nil || ended {
+		return "", err
+	}
+	return agentStillEnrolled, nil
 }
 
 // createEnrollmentToken mints a one-time agent bootstrap token (S5.1/F15) bound to

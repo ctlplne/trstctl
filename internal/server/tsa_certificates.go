@@ -69,6 +69,7 @@ func (s *Server) activeTSAHandle(ctx context.Context, tenantID, certFile string)
 // registerTSACertificate records certDER in the issuing CA's ledger under the
 // TSA's tenant, once.
 func (s *Server) registerTSACertificate(ctx context.Context, tenantID, handle string, certDER []byte) error {
+	s.noteOwnCertificate("timestamping", tenantID, certDER)
 	if s.store == nil || s.log == nil {
 		return nil
 	}

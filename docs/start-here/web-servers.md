@@ -167,6 +167,43 @@ configuration before a renewal: NGINX keeps serving its current certificate, the
 says its configuration test refused the new one, and `nginx -t` on the host shows why.
 Fix it and the same renewal completes by itself.
 
+### With the Compose evaluation
+
+The stack that the installer's `--compose` option starts has its agent channel on, but it
+does not let an agent install or renew certificates, and new certificates carry no
+revocation links. Instead of step 1, put both settings into a file of your own beside
+the signed `compose.yaml`, which stays as it is:
+
+```bash
+cd "$HOME/.local/share/trstctl/compose"
+cat > host-jobs.yaml <<'YAML'
+services:
+  trstctl:
+    environment:
+      TRSTCTL_AGENT_CHANNEL_CLAIMABLE_JOB_KINDS: discovery.run,endpoint.verify,connector.test,endpoint.renew,endpoint.contain
+      TRSTCTL_CA_PUBLICATION_HTTP_ADDR: ":8081"
+      TRSTCTL_CA_PUBLICATION_BASE_URL: http://127.0.0.1:8081
+      TRSTCTL_CA_HIERARCHY_REVOCATION_BASE_URL: http://127.0.0.1:8081
+    ports:
+      - "127.0.0.1:8081:8081"
+YAML
+files=(-f compose.yaml)
+test -f compose.override.yaml && files+=(-f compose.override.yaml)
+docker compose "${files[@]}" -f host-jobs.yaml up --detach --wait
+```
+
+Repeat the last three lines after an upgrade, because the installer starts the stack
+without your file. For step 3, copy the two public certificates out of the stack:
+
+```bash
+docker compose cp trstctl:/public-trust/control-plane.crt ./trstctl-https-ca.pem
+docker compose cp trstctl:/data/ca/agent-ca.crt ./trstctl-agent-ca.pem
+```
+
+The [agent program](../install.md#download-a-linux-or-macos-host-agent) itself is a
+separate download; it runs on the computer that has NGINX, not in the stack. The other
+steps are the same.
+
 ### The same from the command line
 
 Steps 4 and 5 as commands, for scripts and for a control plane without a browser. The

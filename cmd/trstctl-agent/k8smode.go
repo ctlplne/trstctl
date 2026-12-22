@@ -106,14 +106,14 @@ func runKubernetes(ctx context.Context, o agentOptions, k k8sOptions) error {
 	if serverName == "" {
 		serverName = o.commonName
 	}
-	a := agent.New(agent.Config{
+	a, err := bootstrapAgent(ctx, o, agent.Config{
 		CommonName: o.commonName, BootstrapToken: token,
 		KeyPath: o.keyPath, CertPath: o.certPath,
 		ServerName: serverName, ServerCAPEM: caPEM, RefreshBefore: o.rotateEvery,
 		Version: buildinfo.Version(),
 	}, enroller)
-	if err := a.Bootstrap(ctx); err != nil {
-		return fmt.Errorf("bootstrap: %w", err)
+	if err != nil {
+		return err
 	}
 
 	var bridge *k8s.Bridge
@@ -153,17 +153,12 @@ func runKubernetes(ctx context.Context, o agentOptions, k k8sOptions) error {
 		return nil
 	}
 	if issuerController != nil {
-		creds, err := a.Credentials()
-		if err != nil {
-			return fmt.Errorf("build Kubernetes posture channel credentials: %w", err)
+		channel := &controllerChannel{agent: a, server: o.serverAddr}
+		if err := channel.connect(); err != nil {
+			return err
 		}
-		conn, err := transport.Dial(o.serverAddr, creds)
-		if err != nil {
-			return fmt.Errorf("connect Kubernetes posture channel: %w", err)
-		}
-		defer func() { _ = conn.Close() }()
-		postureClient := transport.NewAgentClient(conn, transport.WithAgentVersion(buildinfo.Version()))
-		return runKubernetesController(ctx, client, issuerController, postureClient, k)
+		defer channel.keep(ctx, o.rotateEvery)()
+		return runKubernetesController(ctx, client, issuerController, channel, k)
 	}
 
 	ticker := time.NewTicker(k.reconcileEvery)
@@ -195,11 +190,11 @@ func runKubernetes(ctx context.Context, o agentOptions, k k8sOptions) error {
 // The dedicated Deployment uses a coordination.k8s.io Lease to coordinate
 // watches across replacement pods. A follower takes over within one lease
 // duration when the holder stops.
-func runKubernetesController(ctx context.Context, client *k8s.Client, controller *k8s.IssuerController, postureClient *transport.AgentClient, k k8sOptions) error {
+func runKubernetesController(ctx context.Context, client *k8s.Client, controller *k8s.IssuerController, channel *controllerChannel, k k8sOptions) error {
 	opts := k8s.RunOptions{
 		ClusterID: client.ClusterID(), ReportEvery: k.reconcileEvery, Resync: k.resync,
 		Report: func(ctx context.Context, report k8s.ControllerPostureReport) {
-			response, err := postureClient.ReportKubernetesPosture(ctx, transportKubernetesPostureReport(report))
+			response, err := channel.client.Load().ReportKubernetesPosture(ctx, transportKubernetesPostureReport(report))
 			if err != nil {
 				fmt.Fprintln(os.Stderr, "trstctl-agent: Kubernetes posture report:", err)
 				return

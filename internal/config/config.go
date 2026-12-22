@@ -4053,6 +4053,10 @@ type AgentChannel struct {
 	// a Go duration, default "2m". The agent still times its own certificate
 	// renewal by its own clock.
 	ClockSkewWarning string `json:"clock_skew_warning,omitempty"`
+	// RenewExpiredFor is how long after its certificate has ended an agent may still
+	// renew it, and do nothing else with it: a Go duration of at most 720h. Empty or 0,
+	// the default, refuses an expired certificate for everything.
+	RenewExpiredFor string `json:"renew_expired_for,omitempty"`
 	// ProbeScannedCertificates has network discovery sweeps keep the public
 	// bytes of each certificate they find, with its first served issuers, and
 	// has the revocation health scheduler probe CRL and OCSP for certificates
@@ -4064,6 +4068,26 @@ type AgentChannel struct {
 // DefaultAgentClockSkewWarning is the clock drift past which an agent is
 // flagged when agent_channel.clock_skew_warning is unset.
 const DefaultAgentClockSkewWarning = 2 * time.Minute
+
+// maxAgentRenewExpiredFor bounds how old an expired agent certificate may be when it is
+// renewed. A host that was off for longer enrolls again.
+const maxAgentRenewExpiredFor = 720 * time.Hour
+
+// RenewExpiredForDuration parses agent_channel.renew_expired_for; zero refuses every
+// expired agent certificate.
+func (a AgentChannel) RenewExpiredForDuration() (time.Duration, error) {
+	if strings.TrimSpace(a.RenewExpiredFor) == "" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(strings.TrimSpace(a.RenewExpiredFor))
+	if err != nil {
+		return 0, err
+	}
+	if d < 0 || d > maxAgentRenewExpiredFor {
+		return 0, fmt.Errorf("%s is outside 0 to %s", d, maxAgentRenewExpiredFor)
+	}
+	return d, nil
+}
 
 // ClockSkewWarningDuration parses agent_channel.clock_skew_warning, returning
 // DefaultAgentClockSkewWarning when it is unset.
@@ -4648,6 +4672,7 @@ func applyAgentChannelEnv(getenv func(string) string, a *AgentChannel) {
 	setString(getenv, "TRSTCTL_AGENT_CHANNEL_CA_CERT_FILE", &a.CACertFile)
 	setString(getenv, "TRSTCTL_AGENT_CHANNEL_HEARTBEAT_INTERVAL", &a.HeartbeatInterval)
 	setString(getenv, "TRSTCTL_AGENT_CHANNEL_CLOCK_SKEW_WARNING", &a.ClockSkewWarning)
+	setString(getenv, "TRSTCTL_AGENT_CHANNEL_RENEW_EXPIRED_FOR", &a.RenewExpiredFor)
 	// The claimable-job allowlist was the ONE AgentChannel field with no env key,
 	// so a container deployment could enable the channel and had no way to let an
 	// agent claim anything — the ledger is served, hands nothing out, and the
@@ -6439,6 +6464,9 @@ func validateServedSurfaces(c *Config) []error {
 		}
 		if _, err := c.AgentChannel.ClockSkewWarningDuration(); err != nil {
 			errs = append(errs, fmt.Errorf("agent_channel.clock_skew_warning: %w", err))
+		}
+		if _, err := c.AgentChannel.RenewExpiredForDuration(); err != nil {
+			errs = append(errs, fmt.Errorf("agent_channel.renew_expired_for: %w", err))
 		}
 		if c.AgentChannel.MaxLiveClaimsPerAgent < 0 {
 			errs = append(errs, errors.New("agent_channel.max_live_claims_per_agent must be zero (no quota) or a positive count"))

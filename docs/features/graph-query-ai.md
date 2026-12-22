@@ -317,9 +317,9 @@ Each `agent_presence` finding gives an opaque `agent_id`, the server's
 `state` and an `online` flag. The finding's `observed_at` is when the server
 evaluated the heartbeat. Only `online` has a fresh heartbeat. Check the last
 report for `stale`, confirm initial enrollment for `unreported`, and compare
-the clocks for `clock_skew`. An `offboarded` agent needs deliberate re-enrollment.
-The result omits names and host details. Check delivery and the served
-certificate separately before declaring a deployment complete.
+the clocks for `clock_skew`. An `offboarded` agent does not come back; enroll its
+host under another name. The result omits names and host details. Check delivery
+and the served certificate separately before declaring a deployment complete.
 
 With `connectors:read`, use `rest_list_verification_address_suggestions`
 and set `path_params.id` to the deployment target ID. The response tells

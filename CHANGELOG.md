@@ -1,5 +1,28 @@
 ## [Unreleased]
 
+- trstctl renews the certificates it signs for itself. The built-in issuing CA, the agent
+  CA and each SPIFFE CA ended 90 days after the first start, and nothing renewed them:
+  the deployment stopped issuing, lost its agents and did not start again. They now last
+  10 years, and a start renews one that nears its end, for the same key, including those
+  of earlier releases. The built-in HTTPS certificate stopped the server from starting
+  after a year; it is renewed too, as are the timestamping and SAML certificates.
+  **Upgrade the agents as well**: an agent of 0.7.5 or earlier loses the control plane 90
+  days after that was first started
+  ([details](docs/operations.md#the-certificates-trstctl-signs-for-itself)).
+- An agent whose certificate has ended comes back. When a host was off for more than a
+  day, its agent was lost for good: it could not renew the certificate, it ignored a new
+  token, and its name could not be used again. **Enroll again** on the Agents page now
+  makes a token that brings the same agent back with its destinations and history.
+  `TRSTCTL_AGENT_CHANNEL_RENEW_EXPIRED_FOR` lets a whole fleet renew by itself after an
+  outage; it is off by default.
+- An agent that restarts in the middle of a certificate renewal finishes it. If the
+  answer was lost, the restarted agent was refused until its certificate ended, and a
+  crash between writing the key and the certificate left an agent that did not start.
+- The Kubernetes issuer controller renews its own certificate and shows as connected on
+  the Agents page. It never renewed it, so from the second day on a restart of the
+  control plane ended its cluster's posture reports and trust rollouts. **Give the
+  controller a new token when you upgrade it**
+  ([how](docs/guides/kubernetes-agent.md#how-the-controller-runs)).
 - A write no longer fails because another one landed in the same instant. Under load
   about one in two thousand was answered with `replay watermark regressed` or
   `resource creation is in progress`.

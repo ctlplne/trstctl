@@ -310,7 +310,9 @@ In the fleet and agent details, **Enrollment** tells you whether the agent
 is still registered. **Connection** reports the server's assessment of its
 heartbeat. An active enrollment can be offline. Expand the last-seen time for
 the reason and check the host and network before retrying delivery. **Unknown**
-means the available evidence cannot establish a connection.
+means the available evidence cannot establish a connection. An agent that is
+not online offers **Enroll again**: a token for the same name, for an agent whose
+[one-day certificate has ended](troubleshooting.md#an-agent-stays-offline-after-its-machine-was-off).
 
 The only default action is **Add agent**. It opens a viewport-bounded dialog that
 chooses host and/or network-relay capability, mints one bootstrap token, and shows

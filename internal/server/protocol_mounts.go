@@ -52,6 +52,12 @@ import (
 const (
 	// protocolRATTL is the validity of the in-process SCEP/CMP transport RA cert.
 	protocolRATTL = 365 * 24 * time.Hour
+	// transportRenewBefore is when a start renews a timestamping or SAML encryption
+	// certificate for its key: long before the end, because a server may run for months.
+	transportRenewBefore = 180 * 24 * time.Hour
+	// samlEncryptionTTL is long because an identity provider keeps a copy of the
+	// certificate, which somebody has to replace by hand.
+	samlEncryptionTTL = 10 * 365 * 24 * time.Hour
 	// sshCAHandle is the fixed signer handle for the SSH CA key (stable across
 	// restarts, constrained to PurposeSSHCert).
 	sshCAHandle = "ssh-ca"
@@ -920,9 +926,10 @@ func (s *Server) tsaCertificate(_ context.Context, tsaSigner crypto.DigestSigner
 				return nil, fmt.Errorf("parse TSA certificate public key: %w", err)
 			}
 			if bytes.Equal(pub, tsaSigner.Public().DER) {
-				return certDER, nil
-			}
-			if !allowReplace {
+				if !s.tsaCertificateNeedsRenewal(certDER) {
+					return certDER, nil
+				}
+			} else if !allowReplace {
 				return nil, errors.New("persisted TSA certificate does not match signer-held timestamping key")
 			}
 		}
@@ -944,6 +951,17 @@ func (s *Server) tsaCertificate(_ context.Context, tsaSigner crypto.DigestSigner
 		}
 	}
 	return certDER, nil
+}
+
+// tsaCertificateNeedsRenewal reports whether the certificate nears its end and the
+// issuing CA lives long enough for a new one to last longer.
+func (s *Server) tsaCertificateNeedsRenewal(certDER []byte) bool {
+	_, end, err := crypto.CertValidity(certDER)
+	if err != nil || time.Until(end) > transportRenewBefore {
+		return false
+	}
+	_, issuerEnd, err := crypto.CertValidity(s.caCertDER)
+	return err == nil && issuerEnd.After(end.Add(24*time.Hour))
 }
 
 func readCertPEM(path string) ([]byte, bool, error) {
@@ -978,7 +996,7 @@ func newProtocolTransportIdentity(commonName string) (certDER, keyPKCS8 []byte, 
 		return nil, nil, err
 	}
 	defer signer.Destroy()
-	der, err := crypto.SelfSignedTransportCert(signer, commonName, protocolRATTL)
+	der, err := crypto.SelfSignedTransportCert(signer, commonName, samlEncryptionTTL)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1006,15 +1024,15 @@ func SAMLEncryptionIdentity(path string, wrapper sealKeyWrapper) (certDER, keyPK
 		return nil, nil, errors.New("SAML SP encryption key requires a KEK (secrets.kek_file)")
 	}
 	if certDER, keyPKCS8, err := loadSealedTransportIdentity(path, wrapper, samlSPEncryptionAAD); err == nil {
-		return certDER, keyPKCS8, nil
+		return renewSAMLEncryptionCertificate(path, wrapper, certDER, keyPKCS8), keyPKCS8, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, nil, err
 	}
-	der, pkcs8, err := newProtocolTransportIdentity("trstctl SAML SP encryption")
+	der, pkcs8, err := newProtocolTransportIdentity(samlEncryptionName)
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := saveSealedTransportIdentity(path, wrapper, samlSPEncryptionAAD, der, pkcs8); err != nil {
+	if err := saveSealedTransportIdentity(path, wrapper, samlSPEncryptionAAD, der, pkcs8, os.Link); err != nil {
 		secret.Wipe(pkcs8)
 		if errors.Is(err, os.ErrExist) {
 			return SAMLEncryptionIdentity(path, wrapper)
@@ -1022,6 +1040,28 @@ func SAMLEncryptionIdentity(path string, wrapper sealKeyWrapper) (certDER, keyPK
 		return nil, nil, err
 	}
 	return der, pkcs8, nil
+}
+
+const samlEncryptionName = "trstctl SAML SP encryption"
+
+// renewSAMLEncryptionCertificate returns a certificate for the same key when certDER nears
+// its end. An identity provider that still has the previous one encrypts to that key all
+// the same. If a renewal cannot be made or kept, the previous certificate stays in use.
+func renewSAMLEncryptionCertificate(path string, wrapper sealKeyWrapper, certDER, keyPKCS8 []byte) []byte {
+	_, end, err := crypto.CertValidity(certDER)
+	if err != nil || time.Until(end) > transportRenewBefore {
+		return certDER
+	}
+	signer, err := crypto.LockedKeyFromPKCS8(keyPKCS8)
+	if err != nil {
+		return certDER
+	}
+	defer signer.Destroy()
+	renewed, err := crypto.SelfSignedTransportCert(signer, samlEncryptionName, samlEncryptionTTL)
+	if err != nil || saveSealedTransportIdentity(path, wrapper, samlSPEncryptionAAD, renewed, keyPKCS8, os.Rename) != nil {
+		return certDER
+	}
+	return renewed
 }
 
 func loadSealedTransportIdentity(path string, wrapper sealKeyWrapper, aad string) (certDER, keyPKCS8 []byte, err error) {
@@ -1037,7 +1077,9 @@ func loadSealedTransportIdentity(path string, wrapper sealKeyWrapper, aad string
 	return decodeProtocolTransportKey(plaintext)
 }
 
-func saveSealedTransportIdentity(path string, wrapper sealKeyWrapper, aad string, certDER, keyPKCS8 []byte) error {
+// saveSealedTransportIdentity publishes the sealed identity under path with os.Link, which
+// loses to a file that is there, or os.Rename, which replaces it.
+func saveSealedTransportIdentity(path string, wrapper sealKeyWrapper, aad string, certDER, keyPKCS8 []byte, publish func(from, to string) error) error {
 	plaintext := encodeProtocolTransportKey(certDER, keyPKCS8)
 	defer secret.Wipe(plaintext)
 	sealed, err := seal.Seal(wrapper, plaintext, []byte(aad))
@@ -1064,10 +1106,7 @@ func saveSealedTransportIdentity(path string, wrapper sealKeyWrapper, aad string
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Link(tmpName, path); err != nil {
-		return err
-	}
-	return nil
+	return publish(tmpName, path)
 }
 
 func encodeProtocolTransportKey(certDER, keyPKCS8 []byte) []byte {

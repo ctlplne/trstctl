@@ -56,6 +56,73 @@ func SelfSignedCACert(signer DigestSigner, commonName string, ttl time.Duration)
 	return der, nil
 }
 
+// RenewSelfSignedCACert issues a self-signed CA certificate that runs for ttl from now
+// and is otherwise the CA it renews: its key, its name and its constraints. Whatever the
+// CA has signed verifies under either certificate, and a party that trusts the old one
+// trusts no new key by accepting this one. It refuses a certificate of another key, and
+// one that another CA signed.
+func RenewSelfSignedCACert(signer DigestSigner, currentDER []byte, ttl time.Duration) ([]byte, error) {
+	current, err := x509.ParseCertificate(currentDER)
+	if err != nil {
+		return nil, fmt.Errorf("crypto: parse the CA certificate to renew: %w", err)
+	}
+	if err := SameSelfSignedCA(currentDER, currentDER); err != nil {
+		return nil, err
+	}
+	public, err := x509.MarshalPKIXPublicKey(current.PublicKey)
+	if err != nil {
+		return nil, fmt.Errorf("crypto: marshal the CA key to renew: %w", err)
+	}
+	if !bytes.Equal(public, signer.Public().DER) {
+		return nil, errors.New("crypto: the CA certificate to renew belongs to another key")
+	}
+	if len(current.UnhandledCriticalExtensions) > 0 {
+		return nil, errors.New("crypto: the CA certificate to renew carries a constraint that a renewal would drop")
+	}
+	adapter, err := newX509Signer(signer)
+	if err != nil {
+		return nil, err
+	}
+	serial, err := randomSerial()
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	next := *current
+	next.SerialNumber, next.NotBefore, next.NotAfter = serial, IssuanceNotBefore(now), now.Add(ttl)
+	next.SignatureAlgorithm, next.ExtraExtensions = x509.UnknownSignatureAlgorithm, nil
+	if !next.NotAfter.After(current.NotAfter) {
+		return nil, errors.New("crypto: the renewed CA certificate would not outlive the current one")
+	}
+	der, err := x509.CreateCertificate(rand.Reader, &next, &next, adapter.Public(), adapter)
+	if err != nil {
+		return nil, fmt.Errorf("crypto: renew self-signed CA: %w", err)
+	}
+	return der, SameSelfSignedCA(currentDER, der)
+}
+
+// SameSelfSignedCA reports whether other is a certificate of the self-signed CA in
+// currentDER: the same key under the same name, signed by that key.
+func SameSelfSignedCA(currentDER, otherDER []byte) error {
+	current, err := x509.ParseCertificate(currentDER)
+	if err != nil {
+		return fmt.Errorf("crypto: parse CA certificate: %w", err)
+	}
+	other, err := x509.ParseCertificate(otherDER)
+	if err != nil {
+		return fmt.Errorf("crypto: parse CA certificate: %w", err)
+	}
+	for _, cert := range []*x509.Certificate{current, other} {
+		if !cert.IsCA || !cert.BasicConstraintsValid || !bytes.Equal(cert.RawSubject, cert.RawIssuer) || cert.CheckSignatureFrom(cert) != nil {
+			return errors.New("crypto: not a self-signed CA certificate")
+		}
+	}
+	if !bytes.Equal(current.RawSubject, other.RawSubject) || !bytes.Equal(current.RawSubjectPublicKeyInfo, other.RawSubjectPublicKeyInfo) {
+		return errors.New("crypto: the certificates belong to different CAs")
+	}
+	return nil
+}
+
 // SelfSignedTransportCert creates a self-signed end-entity certificate for a
 // protocol transport identity (a SCEP/CMP registration authority, a SAML
 // service provider's encryption key): it can receive key transport and sign

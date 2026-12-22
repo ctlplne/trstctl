@@ -186,7 +186,7 @@ func (a *API) enrollBootstrap(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if errors.Is(err, ErrAgentNameAlreadyEnrolled) {
-			a.writeError(w, errStatus(http.StatusConflict, "agent name already has a live enrollment"))
+			a.writeError(w, errStatus(http.StatusConflict, "this name belongs to an agent that has a live enrollment; to enroll that agent again, revoke its certificate or wait until it ends, and use a token made for exactly this name"))
 			return
 		}
 		if errors.Is(err, ErrAgentEnrollmentBusy) {

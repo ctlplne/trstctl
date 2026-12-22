@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Loader2, RefreshCw, ShieldOff, UserCog, UserX, X } from "lucide-react";
+import { KeyRound, Loader2, RefreshCw, ShieldOff, UserCog, UserX, X } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { hasPermission } from "@/lib/access";
 import { useAuth } from "@/auth/AuthProvider";
@@ -128,6 +128,7 @@ function ScopedAgents() {
   const [selectedID, setSelectedID] = useState<string | null>(() => searchParams.get("agent"));
   const [token, setToken] = useState<EnrollmentToken | null>(null);
   const [tokenAllowedIdentity, setTokenAllowedIdentity] = useState("");
+  const [enrollAgain, setEnrollAgain] = useState<string | null>(null);
   // The capability grant this token will carry into the enrolled certificate
   // (epic A2). Host is the default because it is what an agent with no grant
   // already is — offering "none" would offer something that does not exist.
@@ -266,10 +267,27 @@ function ScopedAgents() {
 
   function closeEnrollment() {
     if (tokenBusy) return;
+    if (enrollAgain) {
+      setEnrollAgain(null);
+      setTokenAllowedIdentity("");
+      setTokenRoles(["host"]);
+    }
     setEnrollmentOpen(false);
     setToken(null);
     setEnrollmentPlan(null);
     setTokenError(null);
+  }
+
+  // An agent whose certificate has ended comes back under its own name and with its roles.
+  function openEnrollAgain(agent: Agent) {
+    setSelectedID(agent.id);
+    setEnrollAgain(agent.name);
+    setTokenAllowedIdentity(agent.name);
+    setTokenRoles(agent.roles?.length ? (agent.roles as AgentRole[]) : ["host"]);
+    setToken(null);
+    setEnrollmentPlan(null);
+    setTokenError(null);
+    setEnrollmentOpen(true);
   }
 
   function openOffboard(agent: Agent) {
@@ -425,6 +443,12 @@ function ScopedAgents() {
           </Button>
           {!isOffboarded(agent) && (
             <>
+              {agentConnection(agent).state !== "online" && (
+                <Button type="button" size="sm" variant="outline" onClick={() => openEnrollAgain(agent)}>
+                  <KeyRound className="h-4 w-4" aria-hidden="true" />
+                  {t("agents.enrollAgain.action")}
+                </Button>
+              )}
               <Button type="button" size="sm" variant="outline" onClick={() => openRoleChange(agent)}>
                 <UserCog className="h-4 w-4" aria-hidden="true" />
                 {t("agents.roles.change")}
@@ -600,10 +624,10 @@ function ScopedAgents() {
         <div className="grid gap-4">
           <div>
             <h2 id="agent-enrollment-title" className="text-title font-semibold">
-              {t("agents.design.add")}
+              {enrollAgain ? t("agents.enrollAgain.title", { name: enrollAgain }) : t("agents.design.add")}
             </h2>
             <p id="agent-enrollment-description" className="mt-1 max-w-3xl text-sm text-muted-foreground">
-              {t("agents.design.addHelp")}
+              {enrollAgain ? t("agents.enrollAgain.help") : t("agents.design.addHelp")}
             </p>
           </div>
           <label className="grid gap-1 text-sm font-medium">
@@ -616,7 +640,7 @@ function ScopedAgents() {
                 setTokenAllowedIdentity(event.target.value);
                 setEnrollmentPlan(null);
               }}
-              disabled={tokenBusy}
+              disabled={tokenBusy || enrollAgain !== null}
               autoComplete="off"
               spellCheck={false}
             />

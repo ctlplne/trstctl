@@ -87,6 +87,7 @@ func TestAlertRulesReferenceRealMetrics(t *testing.T) {
 	reg.Gauge("trstctl_federation_peers_rpo_breached", "Stalled federation peers whose stall has outlasted the configured recovery point objective.").Set(1)
 	reg.Gauge("trstctl_federation_tenants_held", "Source tenants a federation import is passing over because their events cannot be read on this cluster.").Set(1)
 	reg.Gauge("trstctl_protocol_ra_certificate_expiry_timestamp_seconds", "Unix time at which the earliest SCEP/CMP RA certificate in use expires.").Set(1)
+	reg.GaugeVec("trstctl_own_certificate_expiry_timestamp_seconds", "Unix time at which a certificate that the deployment signed for itself ends, by its use.", []string{"certificate"}).WithLabelValues("agent_ca").Set(1)
 	// The renewal gauges and the scheduler's clock, sampled by the server's
 	// renewal-health monitor and lifecycle sweep.
 	reg.Gauge("trstctl_lifecycle_renewals_failing", "Managed certificates whose last renewal failed.").Set(1)

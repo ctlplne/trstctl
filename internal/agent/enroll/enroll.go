@@ -386,10 +386,20 @@ func (a *Authority) EnrollBootstrap(ctx context.Context, token []byte, csrDER []
 	if err != nil {
 		return nil, err
 	}
-	if err := a.certificateRecorded(ctx, redeemed.TenantID, name, nil, leaf); err != nil {
+	recording := context.WithValue(ctx, pinnedEnrollmentKey{}, redeemed.AllowedIdentity != "")
+	if err := a.certificateRecorded(recording, redeemed.TenantID, name, nil, leaf); err != nil {
 		return nil, err
 	}
 	return chain, nil
+}
+
+type pinnedEnrollmentKey struct{}
+
+// PinnedEnrollment reports, to a CertificateRecorded hook, that the token was made for
+// exactly the agent name being enrolled. Only such a token may enroll an agent again.
+func PinnedEnrollment(ctx context.Context) bool {
+	pinned, _ := ctx.Value(pinnedEnrollmentKey{}).(bool)
+	return pinned
 }
 
 // ErrUnauthenticatedRenewal is returned when a renewal arrives without a verified

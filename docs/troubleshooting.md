@@ -124,6 +124,43 @@ The **Install an agent** step polls for the agent to appear. If it does not:
 - Check the agent's own logs; an enrollment rejection (`403`) means the token is
   unknown or already used.
 
+## An agent stays offline after its machine was off
+
+An agent's certificate lasts 24 hours, and the agent renews it every 12 hours. An agent
+that was off, or could not reach the control plane, until its certificate ended cannot
+renew it any more. When you restart such an agent, its log says
+`this agent's certificate ended …`. Bring it back with a new token for the same name:
+
+1. Open **Agents → Fleet status and safe actions** and choose **Enroll again** beside the
+   agent. Review the plan and mint the token. From the command line, use the agent's own
+   name and roles:
+
+   ```bash
+   printf '{"allowed_identity":"edge-agent-1","roles":["host"]}' |
+     trstctl-cli agents enroll-token -f - | jq -r .token
+   ```
+
+2. On the host, save the token in the file that `--bootstrap-token-file` names, readable
+   by the agent's user only. Leave the agent's key and certificate files in place. On
+   Kubernetes, set the node's key in `Secret/trstctl-agent-bootstrap`.
+3. Restart the agent, or delete its pod. It makes a new key, enrolls under its own name,
+   and keeps its destinations and history. Remove the token file once it is online.
+
+The control plane refuses the token (`409`) while the agent still has a valid certificate.
+If the agent lost its key, or somebody else may have it, revoke the certificate first
+(**Agents → Revoke certificate**) and remove the agent's key and certificate files from
+the host. The name of an agent you offboarded stays retired; enroll that host under
+another name.
+
+**A whole fleet was cut off.** After an outage of more than a day, set
+`TRSTCTL_AGENT_CHANNEL_RENEW_EXPIRED_FOR` to a little more than the outage lasted, for
+example `96h`, and restart the control plane. Agents whose last certificate ended within
+that time then renew it by themselves, in about a minute after they are running and
+connected. Such a certificate is good for the renewal and nothing else, and a revoked
+certificate or an offboarded agent stays refused. Unset it when the fleet is back: until
+then, whoever has a copy of an agent's key and last certificate has that much longer to
+use it.
+
 ## `/readyz` says the projection tail is degraded
 
 The event log is the source notebook; PostgreSQL read tables are its lookup
