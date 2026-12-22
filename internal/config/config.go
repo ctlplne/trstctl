@@ -554,12 +554,14 @@ type OIDC struct {
 	// on-disk config form and TRSTCTL_AUTH_OIDC_CLIENT_SECRET are unchanged; a
 	// bare []byte would have silently switched this field to base64.
 	//
-	// Prefer ClientSecretTenant/ClientSecretRef below: they keep the secret
-	// encrypted at rest in the credential store instead of in the config file.
+	// Prefer ClientSecretRef below: it keeps the secret encrypted in a tenant's
+	// secret store, or in a private file, instead of in the config file.
 	ClientSecret secret.JSONBytes `json:"client_secret,omitempty"`
-	// ClientSecretTenant / ClientSecretRef point to an encrypted credential-store
-	// entry for confidential clients. The row is tenant-scoped as
-	// (tenant, auth.oidc, ref, client_secret), and is opened only for token exchange.
+	// ClientSecretRef names where a confidential client's secret is read from at
+	// each token exchange: secret://name in ClientSecretTenant's secret store
+	// (written with `trstctl-cli secrets store put` or in the console), or
+	// file:/path for a private file, which needs no tenant. A plain name is the
+	// older sealed entry (tenant, auth.oidc, ref, client_secret).
 	ClientSecretTenant string `json:"client_secret_tenant,omitempty"`
 	ClientSecretRef    string `json:"client_secret_ref,omitempty"`
 	// AuthEndpoint is the IdP authorization endpoint the browser is redirected to.
@@ -7312,8 +7314,17 @@ func (o OIDC) validate() []error {
 	if len(bytes.TrimSpace(o.ClientSecret)) > 0 && strings.TrimSpace(o.ClientSecretRef) != "" {
 		errs = append(errs, errors.New("auth.oidc.client_secret and auth.oidc.client_secret_ref are mutually exclusive"))
 	}
-	if strings.TrimSpace(o.ClientSecretRef) != "" && strings.TrimSpace(o.ClientSecretTenant) == "" {
-		errs = append(errs, errors.New("auth.oidc.client_secret_tenant is required when auth.oidc.client_secret_ref is set"))
+	path, fileRef := strings.CutPrefix(strings.TrimSpace(o.ClientSecretRef), "file:")
+	if fileRef && strings.TrimSpace(path) == "" {
+		errs = append(errs, errors.New("auth.oidc.client_secret_ref file: needs a path"))
+	}
+	if credref.IsStored(o.ClientSecretRef) {
+		if _, err := credref.Parse(o.ClientSecretRef); err != nil {
+			errs = append(errs, fmt.Errorf("auth.oidc.client_secret_ref: %w", err))
+		}
+	}
+	if strings.TrimSpace(o.ClientSecretRef) != "" && !fileRef && strings.TrimSpace(o.ClientSecretTenant) == "" {
+		errs = append(errs, errors.New("auth.oidc.client_secret_tenant (the workspace whose secret store holds the secret) is required when auth.oidc.client_secret_ref is set"))
 	}
 	if strings.TrimSpace(o.ClientSecretTenant) != "" && strings.TrimSpace(o.ClientSecretRef) == "" {
 		errs = append(errs, errors.New("auth.oidc.client_secret_ref is required when auth.oidc.client_secret_tenant is set"))

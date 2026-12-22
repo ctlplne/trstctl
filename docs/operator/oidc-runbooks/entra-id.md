@@ -30,16 +30,17 @@ https://login.microsoftonline.com/<tenant-id>/v2.0
 
 ## trstctl Settings
 
-Store the Entra client secret in the encrypted tenant-scoped credential store under
-`(tenant-prod, auth.oidc, entra-prod, client_secret)`. Then configure:
+[Store the Entra client secret](index.md#store-the-client-secret) as `sso/entra`
+in the encrypted, tenant-scoped credential store (the workspace's secret store).
+Then configure:
 
 ```sh
 export TRSTCTL_AUTH_OIDC_ENABLED=true
 export TRSTCTL_AUTH_OIDC_ISSUER=https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/v2.0
 export TRSTCTL_AUTH_OIDC_AUTHORIZATION_RESPONSE_ISS_PARAMETER_SUPPORTED=true
 export TRSTCTL_AUTH_OIDC_CLIENT_ID=11111111-1111-1111-1111-111111111111
-export TRSTCTL_AUTH_OIDC_CLIENT_SECRET_TENANT=tenant-prod
-export TRSTCTL_AUTH_OIDC_CLIENT_SECRET_REF=entra-prod
+export TRSTCTL_AUTH_OIDC_CLIENT_SECRET_TENANT=11111111-1111-1111-1111-111111111111 # your workspace ID
+export TRSTCTL_AUTH_OIDC_CLIENT_SECRET_REF=secret://sso/entra
 export TRSTCTL_AUTH_OIDC_AUTH_ENDPOINT=https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/oauth2/v2.0/authorize
 export TRSTCTL_AUTH_OIDC_TOKEN_ENDPOINT=https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/oauth2/v2.0/token
 export TRSTCTL_AUTH_OIDC_REDIRECT_URI=https://trstctl.example.com/auth/callback

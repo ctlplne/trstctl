@@ -58,6 +58,12 @@ func TestOIDCEnabledFailsClosed(t *testing.T) {
 			o.ClientSecretTenant = "tenant-a"
 			o.ClientSecretRef = ""
 		},
+		"stored secret ref missing tenant": func(o *OIDC) { o.ClientSecretRef = "secret://sso/oidc" },
+		"malformed stored secret ref": func(o *OIDC) {
+			o.ClientSecretTenant = "tenant-a"
+			o.ClientSecretRef = "secret://sso//oidc"
+		},
+		"file secret ref without a path": func(o *OIDC) { o.ClientSecretRef = "file:" },
 		"no tenant mapping at all": func(o *OIDC) {
 			o.TenantClaim = ""
 			o.ClaimIsTenant = false
@@ -138,5 +144,31 @@ func TestOIDCEnvOverlay(t *testing.T) {
 	}
 	if !strings.HasSuffix(o.SessionSecretFile, "session.secret") {
 		t.Errorf("session secret file = %q", o.SessionSecretFile)
+	}
+}
+
+// The client secret can come from a workspace's own secret store or from a
+// private file, like every other client_secret_ref.
+func TestOIDCClientSecretReferencesValidate(t *testing.T) {
+	for name, mut := range map[string]func(o *OIDC){
+		"stored secret": func(o *OIDC) {
+			o.ClientSecretTenant = "11111111-1111-1111-1111-111111111111"
+			o.ClientSecretRef = "secret://sso/oidc-client"
+		},
+		"pinned stored secret": func(o *OIDC) {
+			o.ClientSecretTenant = "11111111-1111-1111-1111-111111111111"
+			o.ClientSecretRef = "secret://sso/oidc-client?version=2"
+		},
+		"private file": func(o *OIDC) { o.ClientSecretRef = "file:/run/secrets/oidc-client" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := Default()
+			o := fullOIDC()
+			mut(&o)
+			c.Auth.OIDC = o
+			if err := c.Validate(); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+		})
 	}
 }

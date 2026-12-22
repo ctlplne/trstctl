@@ -33,6 +33,7 @@ import (
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/auth"
 	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/credref"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/jose"
 	"trstctl.com/trstctl/internal/crypto/secret"
@@ -310,21 +311,44 @@ func buildOIDCAuthConfig(o config.OIDC, secure bool, httpClient *http.Client, st
 }
 
 func buildOIDCClientSecretSource(o config.OIDC, st *store.Store, kek sealKeyWrapper, tenantCrypto ...tenantseal.Access) (oidcClientSecretSource, error) {
-	if strings.TrimSpace(o.ClientSecretRef) == "" {
+	ref := strings.TrimSpace(o.ClientSecretRef)
+	if ref == "" {
 		return nil, nil
-	}
-	if st == nil {
-		return nil, errors.New("server: auth.oidc.client_secret_ref requires a credential store")
-	}
-	if kek == nil {
-		return nil, errors.New("server: auth.oidc.client_secret_ref requires a credential KEK")
 	}
 	var access tenantseal.Access
 	if len(tenantCrypto) > 0 {
 		access = tenantCrypto[0]
 	}
 	tenantID := strings.TrimSpace(o.ClientSecretTenant)
-	ref := strings.TrimSpace(o.ClientSecretRef)
+	fileRef := strings.HasPrefix(ref, "file:")
+	if !fileRef && st == nil {
+		return nil, errors.New("server: auth.oidc.client_secret_ref requires a credential store")
+	}
+	if !fileRef && kek == nil {
+		return nil, errors.New("server: auth.oidc.client_secret_ref requires a credential KEK")
+	}
+	if fileRef || credref.IsStored(ref) {
+		// The same references every other integration takes. The value is read
+		// for each token exchange, so a rotated secret needs no restart.
+		resolver := integrationCredentialResolver{store: st, kek: kek, crypto: access}
+		return func(ctx context.Context) ([]byte, error) {
+			value, err := resolver.resolve(ctx, tenantID, ref)
+			if err != nil {
+				return nil, fmt.Errorf("server: read auth.oidc.client_secret_ref: %w", err)
+			}
+			defer value.Destroy()
+			plaintext := value.Bytes()
+			if fileRef {
+				// An editor or `echo` ends a secret file with a line break that
+				// is not part of the secret.
+				plaintext = bytes.TrimRight(plaintext, "\r\n")
+			}
+			if len(plaintext) == 0 {
+				return nil, errors.New("server: auth.oidc.client_secret_ref names an empty secret")
+			}
+			return append([]byte(nil), plaintext...), nil
+		}, nil
+	}
 	return func(ctx context.Context) ([]byte, error) {
 		var plaintext []byte
 		err := withTenantCipher(ctx, access, kek, tenantID, func(scoped context.Context, cipher tenantseal.Cipher) (err error) {

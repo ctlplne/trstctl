@@ -2750,7 +2750,7 @@ dropping a user into the wrong tenant.
 | `TRSTCTL_AUTH_OIDC_AUTHORIZATION_RESPONSE_ISS_PARAMETER_SUPPORTED` | `false` | Requires the callback `iss` parameter to match the issuer when the IdP advertises RFC 9207 support. |
 | `TRSTCTL_AUTH_OIDC_CLIENT_ID` | unset | Expected OIDC audience / client id. |
 | `TRSTCTL_AUTH_OIDC_CLIENT_SECRET` | unset | Inline confidential-client secret for the code→token exchange. Required for a confidential client unless the tenant-scoped credential-store reference below is used instead; a public/PKCE client may leave it empty. |
-| `TRSTCTL_AUTH_OIDC_CLIENT_SECRET_TENANT` / `TRSTCTL_AUTH_OIDC_CLIENT_SECRET_REF` | unset | Reads a confidential-client secret from the encrypted tenant-scoped credential store at `(tenant, auth.oidc, ref, client_secret)`. |
+| `TRSTCTL_AUTH_OIDC_CLIENT_SECRET_TENANT` / `TRSTCTL_AUTH_OIDC_CLIENT_SECRET_REF` | unset | Where a confidential client's secret is read from at each token exchange: `secret://name` in that tenant's secret store (write it with `trstctl-cli secrets store put` or in the console; see [Store the client secret](operator/oidc-runbooks/index.md#store-the-client-secret)), or `file:/path` for a file only the trstctl user can read, which takes no tenant. |
 | `TRSTCTL_AUTH_OIDC_AUTH_ENDPOINT` | unset | The IdP's authorization endpoint the browser is redirected to. Required. |
 | `TRSTCTL_AUTH_OIDC_TOKEN_ENDPOINT` | unset | The IdP's token endpoint the callback exchanges the authorization code at. Required. |
 | `TRSTCTL_AUTH_OIDC_REDIRECT_URI` | unset | External callback URL, usually `https://trstctl.example.com/auth/callback`. |

@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+- `auth.oidc.client_secret_ref` takes the references other integrations take:
+  `secret://name` in the workspace's secret store, or `file:/path`. An operator
+  can now store a confidential client's secret with the CLI or console, and a
+  rotation takes effect at the next sign-in. The OIDC runbooks use it.
 - The enterprise evaluation page says regulated governance needs three people,
   how single-operator mode treats a host-minted CLI token, and that the KMS or
   HSM key-store wrap needs the signer as its own process.

@@ -36,8 +36,8 @@ support; production IdPs send their own signed logout assertions.
 
 Every provider page uses the same hardened shape:
 
-- trstctl is a **confidential client**. Store the client secret in the encrypted
-  tenant-scoped credential store and point the server at that secret with
+- trstctl is a **confidential client**. [Store the client secret](#store-the-client-secret)
+  in the encrypted, tenant-scoped credential store and point the server at it with
   `TRSTCTL_AUTH_OIDC_CLIENT_SECRET_TENANT` plus
   `TRSTCTL_AUTH_OIDC_CLIENT_SECRET_REF`.
 - The authorization request uses **PKCE S256**, random `state`, and a random
@@ -71,8 +71,8 @@ export TRSTCTL_AUTH_OIDC_ENABLED=true
 export TRSTCTL_AUTH_OIDC_ISSUER=https://idp.example.com/issuer
 export TRSTCTL_AUTH_OIDC_AUTHORIZATION_RESPONSE_ISS_PARAMETER_SUPPORTED=true
 export TRSTCTL_AUTH_OIDC_CLIENT_ID=trstctl-web
-export TRSTCTL_AUTH_OIDC_CLIENT_SECRET_TENANT=tenant-prod
-export TRSTCTL_AUTH_OIDC_CLIENT_SECRET_REF=primary-oidc
+export TRSTCTL_AUTH_OIDC_CLIENT_SECRET_TENANT=11111111-1111-1111-1111-111111111111 # your workspace ID
+export TRSTCTL_AUTH_OIDC_CLIENT_SECRET_REF=secret://sso/oidc-client
 export TRSTCTL_AUTH_OIDC_AUTH_ENDPOINT=https://idp.example.com/oauth2/v1/authorize
 export TRSTCTL_AUTH_OIDC_TOKEN_ENDPOINT=https://idp.example.com/oauth2/v1/token
 export TRSTCTL_AUTH_OIDC_REDIRECT_URI=https://trstctl.example.com/auth/callback
@@ -89,6 +89,39 @@ JWKS is easier to rotate and audit.
 See [Configuration](../../configuration.md) for the complete browser SSO variable
 table and [Platform & API](../../features/platform-and-api.md) for the served auth
 surface.
+
+## Store the client secret
+
+Write the secret your provider issued into the workspace's own secret store, then
+name it in the configuration. In the console, use **Secrets**, **Add secret**,
+with the name `sso/oidc-client`. From the CLI, put the request in a private file
+so the value stays out of your shell history. Both need the secrets surface,
+`TRSTCTL_SECRETS_ENABLE_API=true`:
+
+```sh
+umask 077
+"${EDITOR:-vi}" oidc-client.json   # {"name": "sso/oidc-client", "value": "<client secret>"}
+trstctl-cli secrets store put -f oidc-client.json
+rm oidc-client.json
+```
+
+Set `TRSTCTL_AUTH_OIDC_CLIENT_SECRET_TENANT` to that workspace's ID and
+`TRSTCTL_AUTH_OIDC_CLIENT_SECRET_REF` to `secret://sso/oidc-client`, then restart
+the control plane once to load the settings. The value is read at each sign-in,
+so a later rotation (`trstctl-cli secrets store update sso/oidc-client -f
+new-value.json`, with `{"value": "<new secret>"}`) needs no restart. Whoever may
+read secrets in that workspace can reveal this one; keep it in a [restricted
+environment](../../features/secrets.md#projects-environments-and-restricted-access-a235)
+or in a workspace only administrators use.
+
+To set up sign-in before the first start, when no workspace exists yet, put the
+secret in a file only the trstctl user can read (mode `0600`) and use
+`TRSTCTL_AUTH_OIDC_CLIENT_SECRET_REF=file:/etc/trstctl/oidc/client-secret`. A
+`file:` reference takes no tenant setting. A public PKCE client needs no secret.
+
+If sign-in ends at `/login?error=sign_in_refused`, the server log's `browser
+sign-in refused` line says whether the reference could not be read or the provider
+refused the secret.
 
 ## Map users to a workspace
 
@@ -129,11 +162,3 @@ auth:
 
 A subject row wins over a claim row, which wins over group rows. Find a user's
 exact subject in the refusal log line, or after sign-in in **People and roles**.
-
-**The client secret.** The provider pages read a confidential client's secret
-from the encrypted credential store (`TRSTCTL_AUTH_OIDC_CLIENT_SECRET_TENANT`
-and `..._CLIENT_SECRET_REF`). This release has no operator command that writes
-that entry yet; until it ships, give the secret to the server through
-`TRSTCTL_AUTH_OIDC_CLIENT_SECRET`, injected from your secret manager rather than
-written into a shell profile, and leave the tenant and ref settings unset. A
-public PKCE client needs no secret.

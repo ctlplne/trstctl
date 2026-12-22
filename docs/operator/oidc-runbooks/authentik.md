@@ -29,16 +29,17 @@ https://authentik.example.com/application/o/trstctl/
 
 ## trstctl Settings
 
-Store the Authentik client secret in the encrypted tenant-scoped credential store
-under `(tenant-prod, auth.oidc, authentik-prod, client_secret)`. Then set:
+[Store the Authentik client secret](index.md#store-the-client-secret) as
+`sso/authentik` in the encrypted, tenant-scoped credential store (the workspace's
+secret store). Then set:
 
 ```sh
 export TRSTCTL_AUTH_OIDC_ENABLED=true
 export TRSTCTL_AUTH_OIDC_ISSUER=https://authentik.example.com/application/o/trstctl/
 export TRSTCTL_AUTH_OIDC_AUTHORIZATION_RESPONSE_ISS_PARAMETER_SUPPORTED=true
 export TRSTCTL_AUTH_OIDC_CLIENT_ID=trstctl-web
-export TRSTCTL_AUTH_OIDC_CLIENT_SECRET_TENANT=tenant-prod
-export TRSTCTL_AUTH_OIDC_CLIENT_SECRET_REF=authentik-prod
+export TRSTCTL_AUTH_OIDC_CLIENT_SECRET_TENANT=11111111-1111-1111-1111-111111111111 # your workspace ID
+export TRSTCTL_AUTH_OIDC_CLIENT_SECRET_REF=secret://sso/authentik
 export TRSTCTL_AUTH_OIDC_AUTH_ENDPOINT=https://authentik.example.com/application/o/authorize/
 export TRSTCTL_AUTH_OIDC_TOKEN_ENDPOINT=https://authentik.example.com/application/o/token/
 export TRSTCTL_AUTH_OIDC_REDIRECT_URI=https://trstctl.example.com/auth/callback

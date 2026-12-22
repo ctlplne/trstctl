@@ -31,16 +31,17 @@ https://your-org.okta.com/oauth2/default
 
 ## trstctl Settings
 
-Store the Okta client secret in the encrypted tenant-scoped credential store under
-`(tenant-prod, auth.oidc, okta-prod, client_secret)`. Then configure:
+[Store the Okta client secret](index.md#store-the-client-secret) as `sso/okta` in
+the encrypted, tenant-scoped credential store (the workspace's secret store).
+Then configure:
 
 ```sh
 export TRSTCTL_AUTH_OIDC_ENABLED=true
 export TRSTCTL_AUTH_OIDC_ISSUER=https://your-org.okta.com/oauth2/default
 export TRSTCTL_AUTH_OIDC_AUTHORIZATION_RESPONSE_ISS_PARAMETER_SUPPORTED=true
 export TRSTCTL_AUTH_OIDC_CLIENT_ID=0oaexampleclientid
-export TRSTCTL_AUTH_OIDC_CLIENT_SECRET_TENANT=tenant-prod
-export TRSTCTL_AUTH_OIDC_CLIENT_SECRET_REF=okta-prod
+export TRSTCTL_AUTH_OIDC_CLIENT_SECRET_TENANT=11111111-1111-1111-1111-111111111111 # your workspace ID
+export TRSTCTL_AUTH_OIDC_CLIENT_SECRET_REF=secret://sso/okta
 export TRSTCTL_AUTH_OIDC_AUTH_ENDPOINT=https://your-org.okta.com/oauth2/default/v1/authorize
 export TRSTCTL_AUTH_OIDC_TOKEN_ENDPOINT=https://your-org.okta.com/oauth2/default/v1/token
 export TRSTCTL_AUTH_OIDC_REDIRECT_URI=https://trstctl.example.com/auth/callback
