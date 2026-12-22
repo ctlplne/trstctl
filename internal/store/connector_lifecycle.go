@@ -662,6 +662,10 @@ func (s *Store) HasConnectorDeliveryHistoryForIdentity(ctx context.Context, tena
 // HasUnverifiedConnectorDeliveryAfterConfirmedServe prevents the unattended
 // scheduler from treating a prior successful rollout as recovery from a newer
 // failed deployment. An operator may repair the route and retry explicitly.
+//
+// A host renewal that ended before it changed anything on its host is not such
+// a deployment: the host still serves the certificate it served. The scheduler
+// may start the next one itself, until several in a row have ended that way.
 func (s *Store) HasUnverifiedConnectorDeliveryAfterConfirmedServe(ctx context.Context, tenantID, identityID string) (bool, error) {
 	var blocked bool
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
@@ -679,7 +683,11 @@ func (s *Store) HasUnverifiedConnectorDeliveryAfterConfirmedServe(ctx context.Co
 		         AND failed.idempotency_key = r.idempotency_key || ':verified')))
 		   ORDER BY coalesce(r.latest_event_sequence, 0) DESC, r.updated_at DESC, r.id DESC
 		   LIMIT 1
-		) SELECT EXISTS (SELECT 1 FROM connector_delivery_receipts failed
+		), failures AS (
+		  SELECT failed.status = 'failed' AND EXISTS (SELECT 1 FROM outbox job
+		           WHERE job.tenant_id = failed.tenant_id AND job.id = failed.outbox_id
+		             AND job.destination = 'endpoint.renew' AND job.last_error = ANY($3::text[])) AS host_unchanged
+		    FROM connector_delivery_receipts failed
 		    LEFT JOIN proved ON true
 		    WHERE failed.tenant_id = $1 AND failed.identity_id = $2
 		      AND failed.destination = 'connector.deploy'
@@ -689,7 +697,11 @@ func (s *Store) HasUnverifiedConnectorDeliveryAfterConfirmedServe(ctx context.Co
 		          AND failed.latest_event_sequence > proved.sequence)
 		        OR (coalesce(failed.latest_event_sequence, 0) > 0 AND proved.sequence = 0)
 		        OR (coalesce(failed.latest_event_sequence, 0) = 0 AND proved.sequence = 0
-		          AND failed.updated_at >= proved.at)))`, tenantID, identityID).Scan(&blocked)
+		          AND failed.updated_at >= proved.at))
+		) SELECT coalesce(bool_or(NOT host_unchanged), false) OR count(*) >= $4 FROM failures`,
+			tenantID, identityID,
+			[]string{OutboxLastErrorHostKeyNotRetained, OutboxLastErrorHostSlotBusy, OutboxLastErrorHostCertificateExpired},
+			unattendedHostRenewalRestarts).Scan(&blocked)
 	})
 	return blocked, err
 }
@@ -890,7 +902,7 @@ func (s *Store) ListRenewalIdentityCandidates(ctx context.Context, tenantID stri
 			       WHERE restored.tenant_id = $1 AND restored.tenant_id = i.tenant_id
 			         AND restored.identity_id = i.id AND restored.fingerprint = c.fingerprint
 			         AND restored.destination = 'connector.rollback' AND restored.status = 'rolled_back'
-			    )))
+			    )) OR `+supersededButServedSQL+`)
 			    AND c.not_after IS NOT NULL
 			    AND (
 			         c.not_after < $2
@@ -967,7 +979,7 @@ func (s *Store) TenantsWithRenewalIdentityCandidates(ctx context.Context, fixedC
 		       WHERE restored.tenant_id = i.tenant_id
 		         AND restored.identity_id = i.id AND restored.fingerprint = c.fingerprint
 		         AND restored.destination = 'connector.rollback' AND restored.status = 'rolled_back'
-		    )))
+		    )) OR `+supersededButServedSQL+`)
 		    AND c.not_after IS NOT NULL
 		    AND (
 		         c.not_after < $1

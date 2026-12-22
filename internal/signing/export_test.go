@@ -11,6 +11,10 @@ import (
 	signerpb "trstctl.com/trstctl/internal/signing/proto"
 )
 
+// SuperviseWithLiveness is Supervise with its own liveness timing, so a test does
+// not wait a minute for a hung child. Test-only.
+var SuperviseWithLiveness = supervise
+
 // RawGenerateKeyForTest drives a GenerateKey RPC with a raw algorithm and
 // returns the raw gRPC error, so saturation tests can inspect the status code
 // (e.g. codes.ResourceExhausted) without the higher-level helpers swallowing it.

@@ -2077,6 +2077,7 @@ func startBackgroundRuntime(ctx context.Context, cfg *config.Config, srv *Server
 	srv.spiffeBoundListener = spiffeListener
 	srv.spiffeRuntimeFailure = runtimeFailure
 	spiffeW := startRuntimeWorker(ctx, srv.RunSPIFFE)
+	renewalW := startRuntimeWorker(ctx, srv.RunRenewalHealthMonitor)
 	agentW := startRuntimeWorker(ctx, srv.RunAgentChannel)
 	agentHTTPRenewalW := startRuntimeWorker(ctx, srv.RunAgentHTTPRenewal)
 	estMTLSW := startRuntimeWorker(ctx, srv.RunESTMTLS)
@@ -2098,6 +2099,7 @@ func startBackgroundRuntime(ctx context.Context, cfg *config.Config, srv *Server
 		agentW.Stop()
 		agentHTTPRenewalW.Stop()
 		estMTLSW.Stop()
+		renewalW.Stop()
 		kmipW.Stop()
 		acmeEmailW.Stop()
 		usageW.Stop()

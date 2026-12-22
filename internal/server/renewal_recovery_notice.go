@@ -27,7 +27,7 @@ const renewalRecoveryNoticeBatch = 500
 // runRenewalRecoveryNoticesAt announces, once each, the renewal incidents that
 // ended in (now-window, now]: the identity is deployed again after a failed
 // renewal. Without it an operator who received the failure notice cannot tell
-// from mail that the incident is over (blind trial 2).
+// from mail that the incident is over.
 func (s *Server) runRenewalRecoveryNoticesAt(ctx context.Context, now time.Time) (int, error) {
 	if s.store == nil || s.outbox == nil {
 		return 0, nil
@@ -109,7 +109,7 @@ func renewalRecoveryNoticeKey(r store.RenewalRecovery) string {
 
 func renewalRecoveryNotice(tenant string, r store.RenewalRecovery, owner store.Owner) notify.Alert {
 	how := "a retried renewal issued and deployed a new certificate."
-	if r.From == "renewal_failed" {
+	if !r.NewCertificate() {
 		how = "an operator accepted the certificate it serves and cleared the failure; no new certificate was issued."
 	}
 	return notify.Alert{

@@ -1157,6 +1157,8 @@ type Server struct {
 	// Signer telemetry (SF.3): the out-of-process signer can't serve its own
 	// /metrics (AN-4), so the control plane samples its health/restarts here.
 	mSigner *observ.SignerMetrics
+	// signerSample is the monitor's last sample; only its goroutine uses it.
+	signerSample signerSample
 
 	// Per-feature telemetry (COVER-009): served issuance/revocation/deployment/
 	// discovery/ingest operations emit a non-sensitive feature/action/outcome signal,
@@ -1247,6 +1249,9 @@ type Server struct {
 	mLifecycleAlerts   *observ.Counter
 	mLifecycleFailures *observ.Counter
 	mLifecycleLastOK   *observ.Gauge
+	mRenewalsFailing   *observ.Gauge
+	mRenewalsOverdue   *observ.Gauge
+	mServedExpired     *observ.Gauge
 
 	// Fleet-health telemetry (OPS-002): aggregate, low-cardinality gauges/counters
 	// for enrollment, heartbeat, and missed-heartbeat thresholds.
@@ -1431,7 +1436,14 @@ func buildAdmitted(ctx context.Context, d Deps) (_ *Server, err error) {
 			c.SetTenantApprovalProvider(d.TenantApprovalProvider)
 		}
 	}
+	// Every service built below keeps the logger it is given, so it is set
+	// before any of them.
+	logger := d.Logger
+	if logger == nil {
+		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
 	s = &Server{
+		logger:                    logger,
 		metricsTokenDigest:        append([]byte(nil), d.MetricsTokenDigest...),
 		tenantServiceCheck:        d.TenantServiceCheck,
 		machineCredentialUseLimit: d.MachineCredentialUseLimit,
@@ -3177,10 +3189,6 @@ func (s *Server) configureAgentChannelSurface(d Deps, idem *orchestrator.Idempot
 }
 
 func (s *Server) configureObservability(ctx context.Context, d Deps, proj *projections.Projector, auditSvc *audit.Service, orch *orchestrator.Orchestrator) error {
-	s.logger = d.Logger
-	if s.logger == nil {
-		s.logger = slog.New(slog.NewTextHandler(io.Discard, nil))
-	}
 	if s.registry == nil {
 		s.registry = observ.NewRegistry()
 	}
@@ -3257,6 +3265,9 @@ func (s *Server) configureObservability(ctx context.Context, d Deps, proj *proje
 	s.mLifecycleAlerts = s.registry.CounterVec("trstctl_lifecycle_expiry_alerts_queued_total", "Expiry notifications queued by the lifecycle scheduler.", nil).WithLabelValues()
 	s.mLifecycleLastOK = s.registry.Gauge("trstctl_lifecycle_scheduler_last_success_timestamp_seconds", "Unix timestamp of the last successful lifecycle scheduler sweep.")
 	s.mLifecycleFailures = s.registry.CounterVec("trstctl_lifecycle_scheduler_failures_total", "Lifecycle scheduler sweeps that failed.", nil).WithLabelValues()
+	s.mRenewalsFailing = s.registry.Gauge("trstctl_lifecycle_renewals_failing", "Managed certificates whose last renewal failed.")
+	s.mRenewalsOverdue = s.registry.Gauge("trstctl_lifecycle_renewals_overdue", "Managed certificates in service with under a sixth of their lifetime left and no replacement.")
+	s.mServedExpired = s.registry.Gauge("trstctl_lifecycle_certificates_expired", "Managed certificates that have expired and are still in service.")
 	s.configureAuditRetentionMetrics()
 	s.configurePrivacyRetentionWorker(d, orch)
 	s.readiness = observ.NewReadiness(s.tracer, s.readinessChecks(ctx, d)...)
@@ -3352,7 +3363,7 @@ func (s *Server) readinessChecks(ctx context.Context, d Deps) []observ.Check {
 		return checks
 	}
 	checks = append(checks, observ.Check{Name: "signer", Probe: func(ctx context.Context) error {
-		// Blind trial 6: a hung signer held /readyz for the 10-second RPC
+		// A hung signer held /readyz for the 10-second RPC
 		// limit. Readiness answers within its own bound.
 		hctx, cancel := context.WithTimeout(ctx, signerReadinessTimeout)
 		defer cancel()
@@ -4598,6 +4609,44 @@ func (s *Server) RunAgentFleetMonitor(ctx context.Context) {
 	}
 }
 
+// renewalHealthInterval is how often the renewal gauges are read. A large
+// estate waits longer between reads, so they take a few percent of one
+// connection's time at most.
+const (
+	renewalHealthInterval = 30 * time.Second
+	renewalHealthDuty     = 30
+)
+
+func (s *Server) sampleRenewalHealth(ctx context.Context) error {
+	if s.store == nil || s.mRenewalsFailing == nil {
+		return nil
+	}
+	health, err := s.store.RenewalHealth(ctx, time.Now())
+	if err != nil {
+		return err
+	}
+	s.mRenewalsFailing.Set(float64(health.Failing))
+	s.mRenewalsOverdue.Set(float64(health.Overdue))
+	s.mServedExpired.Set(float64(health.Expired))
+	return nil
+}
+
+// RunRenewalHealthMonitor keeps the renewal gauges fresh on every replica, so
+// an alert does not depend on which one leads or on the scheduler running.
+func (s *Server) RunRenewalHealthMonitor(ctx context.Context) {
+	for {
+		start := time.Now()
+		if err := s.sampleRenewalHealth(ctx); err != nil && ctx.Err() == nil && s.logger != nil {
+			s.logger.Warn("renewal-health metrics sample failed", slog.String("error", err.Error()))
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(max(renewalHealthInterval, renewalHealthDuty*time.Since(start))):
+		}
+	}
+}
+
 // SetSnapshotInterval configures how often RunSnapshotWorker writes a read-model
 // snapshot (SPINE-007). Run calls it from config.HA.SnapshotInterval; <=0 disables
 // the worker. It is a plain setter so the production composition and a test can both
@@ -4921,7 +4970,7 @@ func (s *Server) queueTenantLifecycleRenewals(ctx context.Context, tenant string
 		seen[ident.ID] = struct{}{}
 		// Resolve the certificate actually served by this identity before
 		// applying ARI or the fixed renewal window.
-		servedCertificate, eligible, resolveErr := s.lifecycleServedRenewalCertificate(ctx, tenant, candidate)
+		servedCertificate, predecessor, eligible, resolveErr := s.lifecycleServedRenewalCertificate(ctx, tenant, candidate)
 		if resolveErr != nil {
 			return queued, resolveErr
 		}
@@ -4947,7 +4996,7 @@ func (s *Server) queueTenantLifecycleRenewals(ctx context.Context, tenant string
 			To:                     string(orchestrator.StateRenewing),
 			Reason:                 reason,
 			Origin:                 lifecycleTransitionOriginScheduler,
-			PredecessorFingerprint: candidate.Certificate.Fingerprint,
+			PredecessorFingerprint: predecessor,
 		})
 		if err != nil {
 			return queued, err
@@ -4971,36 +5020,44 @@ func (s *Server) queueTenantLifecycleRenewals(ctx context.Context, tenant string
 // one exists. The legacy owner/SAN match is allowed only for identities with
 // no delivery history; a failed or unverified rollout never becomes the
 // unattended renewal predecessor.
-func (s *Server) lifecycleServedRenewalCertificate(ctx context.Context, tenant string, candidate store.RenewalIdentityCandidate) (store.Certificate, bool, error) {
+//
+// It returns the certificate in service, whose dates decide whether a renewal is
+// due, and the fingerprint the renewal replaces in the inventory. The two differ
+// only when the last host renewal was signed but ended before its host changed.
+func (s *Server) lifecycleServedRenewalCertificate(ctx context.Context, tenant string, candidate store.RenewalIdentityCandidate) (served store.Certificate, predecessor string, eligible bool, err error) {
+	none := store.Certificate{}
 	identityID := candidate.Identity.ID
 	fingerprint, deployed, err := s.store.LatestDeployedCertificateFingerprintForIdentity(ctx, tenant, identityID)
 	if err != nil {
-		return store.Certificate{}, false, err
+		return none, "", false, err
 	}
+	uninstalled, found := store.UninstalledRenewal{}, false
 	if !deployed {
 		hasHistory, err := s.store.HasConnectorDeliveryHistoryForIdentity(ctx, tenant, identityID)
 		if err != nil {
-			return store.Certificate{}, false, err
+			return none, "", false, err
 		}
 		if hasHistory {
-			return store.Certificate{}, false, nil
+			if uninstalled, found, err = s.store.UninstalledRenewalForIdentity(ctx, tenant, identityID); err != nil || !found {
+				return none, "", false, err
+			}
 		}
 	}
 	unverified, err := s.store.HasUnverifiedConnectorDeliveryAfterConfirmedServe(ctx, tenant, identityID)
-	if err != nil {
-		return store.Certificate{}, false, err
+	if err != nil || unverified {
+		return none, "", false, err
 	}
-	if unverified {
-		return store.Certificate{}, false, nil
+	if found {
+		return uninstalled.Served, uninstalled.Signed.Fingerprint, true, nil
 	}
 	if !deployed || fingerprint == candidate.Certificate.Fingerprint {
-		return candidate.Certificate, true, nil
+		return candidate.Certificate, candidate.Certificate.Fingerprint, true, nil
 	}
 	certificate, err := s.store.GetCertificateByFingerprint(ctx, tenant, fingerprint)
 	if err != nil {
-		return store.Certificate{}, false, err
+		return none, "", false, err
 	}
-	return certificate, true, nil
+	return certificate, certificate.Fingerprint, true, nil
 }
 
 // runOwnershipReattestationOnce is bounded twice: tenant discovery selects only
@@ -5255,6 +5312,40 @@ func (s *Server) sampleSigner(ctx context.Context) {
 		restarts = r.Restarts()
 	}
 	s.mSigner.Observe(up, restarts)
+	s.logSignerChange(up, restarts)
+}
+
+// signerSample is the last signer sample the monitor logged a change from.
+type signerSample struct {
+	seen     bool
+	up       bool
+	restarts uint64
+}
+
+// logSignerChange writes one line when the signer stops answering, answers
+// again or was restarted. Nothing can be signed while it is down, so these
+// belong in the log an operator reads after a failed issuance, not only in the
+// metrics.
+func (s *Server) logSignerChange(up bool, restarts uint64) {
+	last := s.signerSample
+	s.signerSample = signerSample{seen: true, up: up, restarts: restarts}
+	if s.logger == nil || !last.seen {
+		return
+	}
+	if restarts > last.restarts {
+		attrs := []any{slog.Uint64("restarts", restarts)}
+		if r, ok := s.signer.(interface{ LastExit() signing.ExitSummary }); ok {
+			exit := r.LastExit()
+			attrs = append(attrs, slog.String("kind", string(exit.Kind)), slog.String("cause", exit.Summary), slog.Time("stopped_at", exit.At))
+		}
+		s.logger.Warn("signer process stopped and was restarted; interrupted signing requests are retried", attrs...)
+	}
+	switch {
+	case last.up && !up:
+		s.logger.Error("signer is not answering; nothing can be signed until it does")
+	case !last.up && up:
+		s.logger.Info("signer is answering again")
+	}
 }
 
 func (s *Server) sampleBulkheads() {

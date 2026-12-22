@@ -73,7 +73,17 @@ The control plane emits, at minimum:
   (with `_bucket`, `_sum`, `_count`).
 - `trstctl_signer_up` — `1` when the out-of-process signer is healthy, else `0`.
 - `trstctl_signer_restarts_total` — cumulative signer-child relaunches by the
-  supervisor.
+  supervisor. In `signer.mode: child` the control plane restarts a signer that
+  exits, and one that is running but has not answered for a minute. Issuance from
+  every CA continues through the new process; the control plane does not need a
+  restart.
+- `trstctl_lifecycle_certificates_expired`, `trstctl_lifecycle_renewals_overdue`
+  and `trstctl_lifecycle_renewals_failing` — managed certificates that expired in
+  service, that have under a sixth of their lifetime left without a replacement,
+  and whose last renewal failed. They count the certificate each endpoint serves,
+  so a renewal that was signed and never installed still shows. The counts cover
+  every tenant and carry no names: `GET /api/v1/lifecycle/automation-plan` and the
+  Certificates page list the certificates of one tenant with their expiry.
 - `trstctl_event_log_replicas_desired` and `trstctl_event_log_replicas_actual` —
   configured vs. observed JetStream replicas; actual below desired is a
   durability incident with a shipped alert.
@@ -283,6 +293,17 @@ Logs contain zero secret material: the access log never records the
 `Authorization` header, the request body, or the query string — only the method,
 route, and status. This is asserted by a test.
 
+When issuance or a renewal fails, look for these messages. Each names the tenant,
+identity, destination, job and attempt where it applies:
+
+| Message | Meaning |
+| --- | --- |
+| `signer is not answering` | Nothing can be signed. `signer is answering again` marks the end. |
+| `signer process stopped and was restarted` | The control plane replaced its signer child; `cause` says how the old one ended. |
+| `host certificate request was not signed` | A host asked for a certificate and did not get one; `reason` is the control plane's own error. |
+| `agent job attempt failed` | An agent reported a failure; `retries` says whether the same job runs again. |
+| `outbox delivery failed` | An outbound call (a CA, a connector, a notification) failed; `class` is its closed reason. |
+
 ## Dashboards & alerts
 
 Baseline operator assets ship under
@@ -304,6 +325,10 @@ Baseline operator assets ship under
 
 | Failure mode | Primary metric | Alert |
 | --- | --- | --- |
+| A managed certificate expired and is still in service | `trstctl_lifecycle_certificates_expired` | `TrstctlManagedCertificateExpired` |
+| A managed certificate has under a sixth of its lifetime left and no replacement | `trstctl_lifecycle_renewals_overdue` | `TrstctlRenewalsOverdue` |
+| Renewals keep failing | `trstctl_lifecycle_renewals_failing` | `TrstctlRenewalsFailing` |
+| The renewal scheduler stopped completing passes | `trstctl_lifecycle_scheduler_last_success_timestamp_seconds` | `TrstctlLifecycleSchedulerStale` |
 | A committed hot-path p99 SLO is exceeded | `trstctl:slo_p99_latency_seconds` | `TrstctlPerfSLOLatencyPERFSLO###` |
 | A committed 0.10% hot-path error budget is burning too fast | `trstctl:slo_error_ratio:5m`, `trstctl:slo_error_ratio:1h` | `TrstctlPerfSLOBurnRatePERFSLO###` |
 | Read model is lagging; a poisoned tail also makes `/readyz` fail | `trstctl_projection_lag_events` | `TrstctlProjectionLagHigh` |

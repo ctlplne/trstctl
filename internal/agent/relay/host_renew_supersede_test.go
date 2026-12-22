@@ -14,10 +14,11 @@ import (
 )
 
 // A36 heal: a slot is released only when the control plane says its job has
-// ended and its key was never signed. An open job's slot, the current job's
-// own slot and a signed key keep the first-writer fence; a released target
-// takes the next job's key.
-func TestReleaseEndedHostRenewPendingWipesOnlyAnEndedJobsUnsignedKey(t *testing.T) {
+// ended, whether or not that job's certificate was signed: nothing can resume
+// an ended job, and rollback keeps its own copy of an installed key. An open
+// job's slot and the current job's own slot keep the first-writer fence; a
+// released target takes the next job's key.
+func TestReleaseEndedHostRenewPendingWipesOnlyAnEndedJobsKey(t *testing.T) {
 	state, err := relay.NewHostRollbackStore(filepath.Join(t.TempDir(), "rollback"), "tenant-a")
 	if err != nil {
 		t.Fatal(err)
@@ -50,19 +51,23 @@ func TestReleaseEndedHostRenewPendingWipesOnlyAnEndedJobsUnsignedKey(t *testing.
 	if err := state.RecordHostRenewKey("nginx", "target-a", 11, binding(11), csr, key); err != nil {
 		t.Fatalf("the next job could not take the released slot: %v", err)
 	}
-	// A signed key stays: its certificate exists, and the rollback path owns it.
+	// A signed key is held for its own job while that job is open.
 	if err := state.RecordHostRenewCertificate("nginx", "target-a", 11, binding(11), []byte("cert"), nil, "fp-11"); err != nil {
 		t.Fatal(err)
 	}
-	if released, err := state.ReleaseEndedHostRenewPending("nginx", "target-a", []int64{11, 9, 8, 7, 6}, 12); err != nil || released {
-		t.Fatalf("a signed key was released: %v %v", released, err)
+	if released, err := state.ReleaseEndedHostRenewPending("nginx", "target-a", []int64{9, 8, 7, 6}, 12); err != nil || released {
+		t.Fatalf("an open job's signed key was released: %v %v", released, err)
 	}
 	p, err := state.LoadHostRenewPending("nginx", "target-a", 11, binding(11))
-	if err != nil || p == nil {
-		t.Fatalf("the signed key is gone: %v", err)
+	if err != nil || p == nil || !bytes.Equal(p.CertPEM, []byte("cert")) {
+		t.Fatalf("the open job's signed slot changed: %v", err)
 	}
-	if !bytes.Equal(p.CertPEM, []byte("cert")) {
-		t.Fatalf("the signed slot changed")
+	// Once job 11 has ended, the next renewal is not refused forever.
+	if released, err := state.ReleaseEndedHostRenewPending("nginx", "target-a", []int64{11, 9, 8, 7, 6}, 12); err != nil || !released {
+		t.Fatalf("an ended job's signed key was not released: %v %v", released, err)
+	}
+	if err := state.RecordHostRenewKey("nginx", "target-a", 12, binding(12), csr, key); err != nil {
+		t.Fatalf("the next job could not take the slot of a signed job: %v", err)
 	}
 	// Nothing to release is not an error.
 	if released, err := state.ReleaseEndedHostRenewPending("nginx", "target-b", []int64{6}, 7); err != nil || released {
@@ -87,11 +92,9 @@ func TestReleaseRetiredHostRenewPendingWipesARetiredJobsSignedKey(t *testing.T) 
 	if err := state.RecordHostRenewCertificate("nginx", "target-a", 6, binding(6), []byte("cert"), nil, "fp-6"); err != nil {
 		t.Fatal(err)
 	}
-	// The ended-job release keeps a signed key, as before.
-	if released, err := state.ReleaseEndedHostRenewPending("nginx", "target-a", []int64{6}, 11); err != nil || released {
-		t.Fatalf("the ended-job release dropped a signed key: %v %v", released, err)
-	}
-	// A list without job 6, and job 6 itself resuming, keep the record.
+	// A list without job 6, and job 6 itself resuming, keep the record. A
+	// retired identity's job can be missing from the ended list, which stops
+	// below the target's oldest open job.
 	if released, err := state.ReleaseRetiredHostRenewPending("nginx", "target-a", []int64{5, 4}, 11); err != nil || released {
 		t.Fatalf("another identity's record was released: %v %v", released, err)
 	}

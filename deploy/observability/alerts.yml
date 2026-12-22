@@ -757,6 +757,45 @@ groups:
           summary: "trstctl agent channel is shedding load"
           description: "The agent-channel bulkhead rejected heartbeat or renewal RPCs. Slow or pause the rollout and follow docs/runbooks/fleet-rollout.md."
 
+      # Certificate renewal. These watch the certificates endpoints serve, so
+      # they fire for a renewal that was signed and never installed too. The
+      # counts are platform-wide; the Certificates page names the identities.
+      - alert: TrstctlManagedCertificateExpired
+        expr: max(trstctl_lifecycle_certificates_expired) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "a managed certificate has expired and is still in service"
+          description: "Clients that check certificates refuse this endpoint now. Open Certificates in the console (or GET /api/v1/lifecycle/automation-plan) for the identity, read why its last renewal failed, and choose Retry renewal once that is fixed."
+
+      - alert: TrstctlRenewalsOverdue
+        expr: max(trstctl_lifecycle_renewals_overdue) > 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "a managed certificate is close to expiry without a replacement"
+          description: "Under a sixth of the certificate's lifetime is left, and renewal started in its last third or earlier. Check the signer (trstctl_signer_up), the agent of the destination, and the identity's renewal failure."
+
+      - alert: TrstctlRenewalsFailing
+        expr: max(trstctl_lifecycle_renewals_failing) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "certificate renewals have been failing for 15 minutes"
+          description: "The endpoints still serve their current certificates. The identity page names the cause and whether the renewal retries on its own."
+
+      - alert: TrstctlLifecycleSchedulerStale
+        expr: max(trstctl_lifecycle_scheduler_last_success_timestamp_seconds) > 0 and (time() - max(trstctl_lifecycle_scheduler_last_success_timestamp_seconds)) > 900
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "the renewal scheduler has not completed a pass for 15 minutes"
+          description: "No certificate renews on its own until it does. Check trstctl_lifecycle_scheduler_failures_total, the leader replica's log and PostgreSQL."
+
       # A6: job-ledger health. A queue that has stopped draining looks exactly
       # like a quiet estate until something expires, which is why the ALERT is on
       # the oldest wait rather than on depth: depth alone cannot tell a busy

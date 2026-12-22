@@ -747,7 +747,7 @@ func issuanceRecordingContext(ctx context.Context) context.Context {
 }
 
 func (d *issuanceDispatcher) handleIssue(ctx context.Context, m orchestrator.Message) error {
-	ctx = withLeafCommand(ctx, d.idem, m.TenantID, m.IdempotencyKey)
+	ctx = d.withLeafCommand(ctx, m.TenantID, m.IdempotencyKey, "issue:"+m.IdempotencyKey)
 	var p transitionTrigger
 	if err := json.Unmarshal(m.Payload, &p); err != nil {
 		return fmt.Errorf("server: decode ca.issue payload: %w", err)
@@ -974,7 +974,7 @@ func (d *issuanceDispatcher) mintServedLeafMaterial(ctx context.Context, tenantI
 // moves the identity back to deployed via identity.renewed. It is idempotent on
 // the outbox key (AN-5), so a redelivery cannot mint a second successor.
 func (d *issuanceDispatcher) handleRenew(ctx context.Context, m orchestrator.Message) error {
-	ctx = withLeafCommand(ctx, d.idem, m.TenantID, m.IdempotencyKey)
+	ctx = d.withLeafCommand(ctx, m.TenantID, m.IdempotencyKey, "renew:"+m.IdempotencyKey)
 	p, err := decodeRenewalTrigger(m.Payload)
 	if err != nil {
 		return fmt.Errorf("server: decode ca.renew payload: %w", err)

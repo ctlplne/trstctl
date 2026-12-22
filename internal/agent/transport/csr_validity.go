@@ -18,6 +18,12 @@ const HostRenewNoRetainedKeyDetail = "a reclaimed host issuance has no retained 
 // before generating its own.
 const HostRenewSlotBusyDetail = "the encrypted pending host key belongs to another job or cannot be read"
 
+// HostRenewCertificateExpiredDetail is the fixed report a host agent sends when
+// the certificate signed for its job expired before the host could install it.
+// The host keeps the certificate it serves; retrying the same job cannot help,
+// because one job has one certificate.
+const HostRenewCertificateExpiredDetail = "the certificate signed for this job expired before the host could install it; the host kept its current certificate"
+
 // CSRValidityRefusalDetail is a fixed public report, never remote error text.
 const CSRValidityRefusalDetail = "the control plane refused this host request because the certificate profile signed-validity limits were not met"
 

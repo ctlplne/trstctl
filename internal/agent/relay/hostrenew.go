@@ -14,6 +14,7 @@ import (
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/custody"
 )
@@ -199,9 +200,9 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 		}
 		defer wipePQCPending(pending)
 	} else if hostRollback != nil {
-		// A36 heal: a job the control plane ended before its key was signed
-		// left that key in the target's slot; this job says it has ended, so
-		// wipe it rather than refuse this renewal as another job's.
+		// A36 heal: a job the control plane ended may have left its key in the
+		// target's slot; this job says it has ended, so wipe that key rather
+		// than refuse this renewal as another job's.
 		if len(intent.EndedJobIDs) > 0 {
 			if _, err := hostRollback.ReleaseEndedHostRenewPending(intent.Connector, intent.TargetID, intent.EndedJobIDs, job.JobID); err != nil {
 				report(ctx, ch, job, OutcomeFailed, "the ended job's pending host key could not be released")
@@ -318,6 +319,16 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 		report(ctx, ch, job, OutcomeFailed, "signing returned no certificate")
 		return false
 	}
+	// A job resumed after a long outage can hold a certificate that has expired
+	// in the meantime. Installing it would replace a listener's certificate with
+	// one every client refuses, so the job ends and the next renewal starts with
+	// its own key and certificate.
+	if notAfter, expired := expiredCertificate(certPEM, time.Now()); expired {
+		log.Printf("trstctl-agent: job %d attempt %d: the certificate signed for it expired at %s and was not installed (this host's clock reads %s)",
+			job.JobID, job.Attempt, notAfter.Format(time.RFC3339), time.Now().UTC().Format(time.RFC3339))
+		report(ctx, ch, job, OutcomeFailed, transport.HostRenewCertificateExpiredDetail)
+		return false
+	}
 	if claim != nil {
 		if err := claim.confirm(); err != nil {
 			report(ctx, ch, job, OutcomeFailed, "the host renewal job claim was lost before installation")
@@ -427,6 +438,16 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 		}
 	}
 	return outcome != OutcomeFailed
+}
+
+// expiredCertificate reports whether the leaf's validity has ended, and when. A
+// leaf that cannot be read is left to the checks that install and verify it.
+func expiredCertificate(certPEM []byte, now time.Time) (time.Time, bool) {
+	leaf, err := certinfo.Inspect(certPEM)
+	if err != nil || leaf.NotAfter.IsZero() {
+		return time.Time{}, false
+	}
+	return leaf.NotAfter.UTC(), !now.Before(leaf.NotAfter)
 }
 
 // HostRenewCustody maps a host connector to the storage boundary it actually

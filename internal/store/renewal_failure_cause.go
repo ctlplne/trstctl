@@ -27,11 +27,12 @@ const (
 	RenewalCauseCADidNotIssue    = "The certificate authority did not issue the new certificate. The renewal retries on its own while the authority is unavailable."
 	RenewalCauseEnded            = "The attempt was ended before the certificate authority answered. Retry the renewal to start a new one."
 	RenewalCauseIssuedNotServing = "The new certificate was issued, but the endpoint is not serving it: the host did not install it, or the endpoint did not present it when checked."
-	RenewalCauseHostConfigTest   = "The new certificate was issued, but the service's configuration test refused it before activation, so the host kept serving its current certificate. Fix the service configuration on the host, then retry the renewal."
+	RenewalCauseHostConfigTest   = "The new certificate was issued, but the service's configuration test refused it before activation, so the host kept serving its current certificate. Run the service's own configuration test on the host (for NGINX, nginx -t) to see what it refuses and fix that; the renewal then retries on its own, or choose Retry renewal."
 	RenewalCauseHostReload       = "The new certificate was issued, but the service's reload command failed, so the host kept its current certificate. Check the service and its reload action on the host, then retry the renewal."
 	RenewalCauseHostWriteRefused = "The new certificate was issued, but the host refused to write it to the destination's paths. Check the directories the host profile allows, then retry the renewal."
 	RenewalCauseHostSlotBusy     = "The host still holds the key of an earlier renewal for this destination, so this renewal stopped before creating its own key. Retry the renewal: trstctl ends the stuck job and tells the host which earlier keys it may release."
 	RenewalCauseHostKeyLost      = "The host no longer holds the key this renewal job started with, and it will not create a second key for the same job. Retry the renewal to start a new job."
+	RenewalCauseHostCertExpired  = "The certificate signed for this renewal expired before the host could install it, so the host kept its current certificate. The renewal starts again on its own; Retry renewal starts it now. If this repeats, compare the host's clock with the control plane's."
 	RenewalCauseNotSigned        = "The host's request for the new certificate was not signed. Check that the signer is running and ready (/readyz names it); the renewal retries on its own once it answers."
 )
 
@@ -97,6 +98,8 @@ func hostRenewalFailureCauseTx(ctx context.Context, tx pgx.Tx, tenantID string, 
 		return RenewalCauseHostSlotBusy, nil
 	case transport.HostRenewNoRetainedKeyDetail:
 		return RenewalCauseHostKeyLost, nil
+	case transport.HostRenewCertificateExpiredDetail:
+		return RenewalCauseHostCertExpired, nil
 	default:
 		return RenewalCauseNotSigned, nil
 	}
@@ -132,6 +135,10 @@ func hostInstallFailureCauseTx(ctx context.Context, tx pgx.Tx, tenantID string, 
 	switch phrase {
 	case transport.RenewInstallFailedConfigTest:
 		return RenewalCauseHostConfigTest, nil
+	case transport.HostRenewCertificateExpiredDetail:
+		return RenewalCauseHostCertExpired, nil
+	case transport.HostRenewNoRetainedKeyDetail:
+		return RenewalCauseHostKeyLost, nil
 	case transport.RenewInstallFailedReload:
 		return RenewalCauseHostReload, nil
 	case transport.RenewInstallRefusedWrite:

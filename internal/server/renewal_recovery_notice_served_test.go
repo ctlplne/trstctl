@@ -17,10 +17,11 @@ import (
 	"trstctl.com/trstctl/internal/store"
 )
 
-// Blind trial 2: an operator watching mail got the renewal failure but never
+// An operator watching mail got the renewal failure but never
 // learned the incident ended. The lifecycle sweep announces each recovery once:
-// a retried renewal that deployed, and an operator who accepted the serving
-// certificate. A renewal that never failed announces nothing.
+// a retried renewal that deployed, a failed host job whose own next attempt
+// deployed, and an operator who accepted the serving certificate. A renewal that
+// never failed announces nothing.
 func TestServedRenewalRecoveryIsAnnouncedOnce(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{})
 	ctx := context.Background()
@@ -45,7 +46,11 @@ func TestServedRenewalRecoveryIsAnnouncedOnce(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := orch.Transition(ctx, h.tenant, identity.ID, to, "walk to "+string(to)); err != nil {
+			reason := "walk to " + string(to)
+			if to == orchestrator.StateDeployed && strings.HasPrefix(name, "healed.") {
+				reason = store.RenewalRetryDeployedReason
+			}
+			if err := orch.Transition(ctx, h.tenant, identity.ID, to, reason); err != nil {
 				t.Fatalf("%s -> %s: %v", name, to, err)
 			}
 		}
@@ -54,6 +59,8 @@ func TestServedRenewalRecoveryIsAnnouncedOnce(t *testing.T) {
 	retried := walk("retried.example.test", orchestrator.StateIssued, orchestrator.StateDeployed, orchestrator.StateRenewing,
 		orchestrator.StateRenewalFailed, orchestrator.StateRenewing, orchestrator.StateDeployed)
 	accepted := walk("accepted.example.test", orchestrator.StateIssued, orchestrator.StateDeployed, orchestrator.StateRenewing,
+		orchestrator.StateRenewalFailed, orchestrator.StateDeployed)
+	healed := walk("healed.example.test", orchestrator.StateIssued, orchestrator.StateDeployed, orchestrator.StateRenewing,
 		orchestrator.StateRenewalFailed, orchestrator.StateDeployed)
 	walk("routine.example.test", orchestrator.StateIssued, orchestrator.StateDeployed, orchestrator.StateRenewing, orchestrator.StateDeployed)
 
@@ -91,16 +98,18 @@ func TestServedRenewalRecoveryIsAnnouncedOnce(t *testing.T) {
 
 	now := time.Now().UTC()
 	queued, err := h.srv.runRenewalRecoveryNoticesAt(ctx, now)
-	if err != nil || queued != 2 {
-		t.Fatalf("first sweep queued %d notices (%v), want 2", queued, err)
+	if err != nil || queued != 3 {
+		t.Fatalf("first sweep queued %d notices (%v), want 3", queued, err)
 	}
 	got := notices()
-	if len(got) != 2 {
-		t.Fatalf("recovery notices = %d, want 2: %+v", len(got), got)
+	if len(got) != 3 {
+		t.Fatalf("recovery notices = %d, want 3: %+v", len(got), got)
 	}
-	if a := got[retried]; a.Kind != notify.KindRenewalRecovered || !strings.Contains(a.Detail, "retried renewal") ||
-		a.OwnerEmail != "payments@example.test" {
-		t.Fatalf("retried recovery notice = %+v", a)
+	for name, id := range map[string]string{"retried": retried, "healed": healed} {
+		if a := got[id]; a.Kind != notify.KindRenewalRecovered || !strings.Contains(a.Detail, "retried renewal issued and deployed a new certificate") ||
+			a.OwnerEmail != "payments@example.test" {
+			t.Fatalf("%s recovery notice = %+v", name, a)
+		}
 	}
 	if a := got[accepted]; a.Kind != notify.KindRenewalRecovered || !strings.Contains(a.Detail, "accepted the certificate") {
 		t.Fatalf("accepted recovery notice = %+v", a)

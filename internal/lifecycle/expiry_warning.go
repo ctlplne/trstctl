@@ -46,13 +46,14 @@ func automaticRenewalWarningDue(c store.Certificate, now time.Time, alertBefore,
 }
 
 // renewedAutomatically reports whether the lifecycle scheduler renews this
-// certificate for a deployed identity and no operator rollback holds that
-// renewal: it renews without anyone acting.
+// certificate for an identity in service and no operator rollback holds that
+// renewal: it renews without anyone acting. A renewal already under way counts:
+// the pass that starts it also runs this check.
 func (m *Manager) renewedAutomatically(ctx context.Context, tenantID string, c store.Certificate) (bool, error) {
 	if c.ID == "" {
 		return false, nil
 	}
-	serving, err := m.store.DeployedIdentitiesRenewingCertificate(ctx, tenantID, c.ID)
+	serving, err := m.store.IdentitiesRenewingCertificate(ctx, tenantID, c.ID)
 	if err != nil {
 		return false, err
 	}

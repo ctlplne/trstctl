@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"time"
 
 	"trstctl.com/trstctl/internal/crypto"
@@ -21,12 +22,24 @@ type leafCommand struct {
 	key      string
 	idem     *orchestrator.Idempotency
 	slot     string
+	// recorded reports whether this command's certificate with that serial is
+	// in the inventory.
+	recorded func(ctx context.Context, serial string) (bool, error)
 }
 
 type leafCommandContextKey struct{}
 
 func withLeafCommand(ctx context.Context, idem *orchestrator.Idempotency, tenantID, key string) context.Context {
 	return context.WithValue(ctx, leafCommandContextKey{}, leafCommand{tenantID: tenantID, key: key, idem: idem})
+}
+
+// withLeafCommand binds ctx to a command whose certificate is recorded under
+// issuanceKey.
+func (d *issuanceDispatcher) withLeafCommand(ctx context.Context, tenantID, key, issuanceKey string) context.Context {
+	return context.WithValue(ctx, leafCommandContextKey{}, leafCommand{tenantID: tenantID, key: key, idem: d.idem,
+		recorded: func(ctx context.Context, serial string) (bool, error) {
+			return d.store.IssuedCertificateRecorded(ctx, tenantID, issuanceKey, serial)
+		}})
 }
 
 func withLeafSlot(ctx context.Context, slot string) context.Context {
@@ -139,24 +152,109 @@ func signLifecycleLeafUsing(ctx context.Context, caDER []byte, signer crypto.Dig
 	if err != nil {
 		return crypto.IssuedLeaf{}, err
 	}
-	preparedJSON, err := command.idem.DoBound(ctx, command.tenantID, command.preparationKey("leaf-template:v1:"), crypto.SHA256Hex(binding), func(context.Context) ([]byte, error) {
-		prepared, err := crypto.NewLeafPreparation()
-		if err != nil {
-			return nil, err
-		}
-		return json.Marshal(prepared)
-	})
-	defer secret.Wipe(preparedJSON)
+	command, prepared, err := command.leafTemplate(ctx, crypto.SHA256Hex(binding), ttl, profile, time.Now())
 	if err != nil {
 		return crypto.IssuedLeaf{}, err
-	}
-	var prepared crypto.LeafPreparation
-	if err := json.Unmarshal(preparedJSON, &prepared); err != nil {
-		return crypto.IssuedLeaf{}, errors.New("server: retained leaf template is invalid")
 	}
 	operation, err := json.Marshal([]string{"lifecycle-leaf-v1", command.tenantID, command.key, command.slot})
 	if err != nil {
 		return crypto.IssuedLeaf{}, err
 	}
 	return issue(caDER, newLeafOperationSigner(ctx, journal, command.tenantID, crypto.SHA256Hex(operation)), csr, ttl, profile, prepared)
+}
+
+// leafTemplate returns the retained template this command signs with, and the
+// command narrowed to the signing operation that template belongs to.
+//
+// The first template is kept so that a lost reply asks the signer for exactly
+// the certificate it already signed. It also fixes the certificate's dates: a
+// command retried after a long signer or network outage would otherwise sign a
+// certificate that is close to expiry or past it, and its host would install
+// it. So a template is used while its certificate is worth having, or once that
+// certificate is in the inventory, where it stays this command's only one. An
+// older template that was never recorded gave nobody a certificate; the command
+// then moves to a new template under a new signing operation.
+//
+// Later templates are kept per window of the first one's length. The previous
+// window's is preferred while it is usable, so a retry does not change template
+// just because a window ended.
+func (c leafCommand) leafTemplate(ctx context.Context, binding string, ttl time.Duration, profile crypto.LeafProfile, now time.Time) (leafCommand, crypto.LeafPreparation, error) {
+	first, err := c.retainLeafTemplate(ctx, binding, now)
+	if err != nil {
+		return c, first, err
+	}
+	usable, err := c.leafTemplateUsable(ctx, first, ttl, profile, now)
+	if err != nil || usable {
+		return c, first, err
+	}
+	window := int64(now.Sub(first.ValidityAnchor) / first.ReuseWindow(ttl, profile))
+	if window > 1 {
+		previous := c.inWindow(window - 1)
+		template, found, err := previous.retainedLeafTemplate(ctx, binding)
+		if err != nil {
+			return c, template, err
+		}
+		if found {
+			if usable, err = previous.leafTemplateUsable(ctx, template, ttl, profile, now); err != nil || usable {
+				return previous, template, err
+			}
+		}
+	}
+	current := c.inWindow(window)
+	template, err := current.retainLeafTemplate(ctx, binding, now)
+	return current, template, err
+}
+
+func (c leafCommand) inWindow(window int64) leafCommand {
+	c.slot += "#" + strconv.FormatInt(window, 10)
+	return c
+}
+
+func (c leafCommand) leafTemplateUsable(ctx context.Context, template crypto.LeafPreparation, ttl time.Duration, profile crypto.LeafProfile, now time.Time) (bool, error) {
+	reuse := template.ReuseWindow(ttl, profile)
+	if reuse <= 0 || now.Sub(template.ValidityAnchor) < reuse {
+		return true, nil
+	}
+	if c.recorded == nil {
+		return false, nil
+	}
+	return c.recorded(ctx, template.SerialHex())
+}
+
+const leafTemplatePrefix = "leaf-template:v1:"
+
+// retainLeafTemplate returns the template kept for this operation, keeping a
+// new one dated now first when there is none.
+func (c leafCommand) retainLeafTemplate(ctx context.Context, binding string, now time.Time) (crypto.LeafPreparation, error) {
+	raw, err := c.idem.DoBound(ctx, c.tenantID, c.preparationKey(leafTemplatePrefix), binding, func(context.Context) ([]byte, error) {
+		prepared, err := crypto.NewLeafPreparation()
+		if err != nil {
+			return nil, err
+		}
+		prepared.ValidityAnchor = now.UTC().Truncate(time.Microsecond)
+		return json.Marshal(prepared)
+	})
+	defer secret.Wipe(raw)
+	if err != nil {
+		return crypto.LeafPreparation{}, err
+	}
+	return decodeLeafTemplate(raw)
+}
+
+func (c leafCommand) retainedLeafTemplate(ctx context.Context, binding string) (crypto.LeafPreparation, bool, error) {
+	raw, found, err := c.idem.LookupBound(ctx, c.tenantID, c.preparationKey(leafTemplatePrefix), binding)
+	defer secret.Wipe(raw)
+	if err != nil || !found {
+		return crypto.LeafPreparation{}, false, err
+	}
+	prepared, err := decodeLeafTemplate(raw)
+	return prepared, err == nil, err
+}
+
+func decodeLeafTemplate(raw []byte) (crypto.LeafPreparation, error) {
+	var prepared crypto.LeafPreparation
+	if err := json.Unmarshal(raw, &prepared); err != nil || prepared.ValidityAnchor.IsZero() {
+		return crypto.LeafPreparation{}, errors.New("server: retained leaf template is invalid")
+	}
+	return prepared, nil
 }

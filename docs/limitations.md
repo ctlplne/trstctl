@@ -3988,7 +3988,8 @@ than sending an operator looking for a credential that was never there.
   resumes with it. If the control plane ends the job instead (a retry
   superseded it, an operator cancelled it, or it failed for good), the next
   renewal of that target says the job has ended and the agent wipes the key
-  it left unsigned (A36); nothing on the host is cleared by hand.
+  it left, whether or not its certificate was signed (A36); nothing on the
+  host is cleared by hand.
   When the certificate was issued but the host could not install it, the
   agent's receipt names the step that failed (the host sandbox refused the
   write, the connector's configuration test refused the new pair, or the

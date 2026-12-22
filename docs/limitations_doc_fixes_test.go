@@ -194,15 +194,16 @@ func TestLimitationsClickHouseRulesAreBuiltWithoutCategories(t *testing.T) {
 }
 
 // DOC-O2: a target whose host renewals are refused as another job's, because
-// a signed record from a rolled-back successor holds its slot, is freed by the
-// stuck host renewal runbook. The guard anchors the runbook's record name,
+// the control plane cannot name the job whose record holds its slot, is freed by
+// the stuck host renewal runbook. An ended job's record is released by the agent,
+// signed or not, so the runbook must not send an operator to delete one. The guard anchors the runbook's record name,
 // directory and symptom on the agent's code, and on the relay test that
 // proves the removal frees the slot.
 func TestStuckHostRenewalRunbookMatchesTheAgent(t *testing.T) {
 	requireDocAnchor(t, "internal/agent/relay/host_renew_pending.go", read(t, "../internal/agent/relay/host_renew_pending.go"),
 		`trstcrypto.SHA256Hex([]byte(s.tenantID + "\x00" + connectorName + "\x00" + targetID))`,
 		`filepath.Join(s.root, name+".renew")`,
-		`p.Fingerprint != "" || len(p.CertPEM) != 0`,
+		`if !slices.Contains(endedJobIDs, p.JobID) || p.JobID == currentJobID {`,
 	)
 	requireDocAnchor(t, "internal/agent/transport/csr_validity.go", read(t, "../internal/agent/transport/csr_validity.go"),
 		`HostRenewSlotBusyDetail = "the encrypted pending host key belongs to another job or cannot be read"`,
@@ -215,7 +216,7 @@ func TestStuckHostRenewalRunbookMatchesTheAgent(t *testing.T) {
 		`"trstctl-agent: encrypted host rollback state enabled at %s\n"`,
 	)
 	requireDocAnchor(t, "internal/agent/relay/host_renew_manual_release_test.go", read(t, "../internal/agent/relay/host_renew_manual_release_test.go"),
-		"func TestTheRunbooksManualReleaseFreesASignedPendingHostKeyDOCO2(",
+		"func TestTheRunbooksManualReleaseFreesAnUnknownJobsPendingHostKeyDOCO2(",
 	)
 	runbook := flatDoc(t, "runbooks/stuck-host-renewal.md")
 	for _, want := range []string{

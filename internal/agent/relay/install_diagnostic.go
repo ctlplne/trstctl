@@ -73,11 +73,31 @@ func mysqlRecoveryDetail(cause error) string {
 	return ""
 }
 
+// serviceConfigurationTest is the command an administrator runs for the test
+// the connector ran.
+func serviceConfigurationTest(service string) string {
+	switch service {
+	case "nginx":
+		return "nginx -t"
+	case "apache":
+		return "apachectl configtest"
+	case "haproxy":
+		return "haproxy -c -f <its configuration file>"
+	}
+	return ""
+}
+
 func deployRecoveryHint(service, step, reason string) string {
 	var next string
 	switch step {
 	case DeployStepConfiguration:
-		next = "Review the service configuration and file access under the service account. Check the active certificate and the files on disk before retrying."
+		// The command's own output is never kept (it can quote a private
+		// file), so name the command that shows it.
+		next = "Run the service's configuration test on this host to see its own message"
+		if test := serviceConfigurationTest(service); test != "" {
+			next += ": " + test
+		}
+		next += ". Then review the configuration and file access under the service account. Check the active certificate and the files on disk before retrying."
 	case DeployStepReload:
 		next = "Check the service log, worker startup and file permissions. Compare the live certificate with the files on disk before retrying."
 		if service == "mysql" {

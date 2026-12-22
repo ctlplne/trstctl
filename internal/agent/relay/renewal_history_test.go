@@ -115,6 +115,9 @@ func TestHostRenewalFailuresReachTheLocalDeploymentHistory(t *testing.T) {
 			if tc.stage != "verify" && !strings.Contains(entry.Reason, "permission denied") {
 				t.Error("missing local permission hint")
 			}
+			if tc.stage == "configuration" && !strings.Contains(entry.Reason, "nginx -t") {
+				t.Error("missing the command that shows the service's own message")
+			}
 			if strings.Contains(entry.Reason+output.String()+ch.reports[0].detail, "local-only-test-path") {
 				t.Error("private command output escaped")
 			}

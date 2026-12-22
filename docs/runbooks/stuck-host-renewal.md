@@ -24,25 +24,27 @@ a key it cannot tie to itself. Records whose job has ended are released without 
 operator:
 
 - every renewal the control plane queues names the target's renewal jobs that
-  have ended, and the agent wipes an ended job's record whose key was never
-  signed;
-- it also names the target's ended jobs whose identity has left service
-  (revoked or retired, for example during a key-compromise response), and the
-  agent wipes their records even when the certificate was signed, because no
-  destination may install it;
-- the agent's rollback of a failed successor frees the successor's signed record.
+  have ended (completed, failed, cancelled or replaced by a retry), and the agent
+  wipes an ended job's record, whether or not its certificate was signed. A key
+  that was installed stays in the service's files and in the agent's encrypted
+  predecessor state, which rollback uses;
+- it also names the target's jobs whose identity has left service (revoked or
+  retired, for example during a key-compromise response);
+- the agent's rollback of a failed successor frees the successor's record.
 
 The identity shows *The host still holds the key of an earlier renewal for this
 destination*. Choose **Retry renewal** on the identity (or transition it to
 `renewing`): trstctl ends the stuck job and the new job tells the agent which
 records it may release.
 
-A record from a successor that was signed and then rolled back by an agent that did
-not yet free it is neither, so it keeps the slot until it is removed by hand. The
-key inside it is encrypted for this agent and was never served: the rollback put the
-predecessor back. Removing the record discards that key, and the certificate issued
-for it then has no key anywhere; revoke it from the inventory if your policy
-requires that for unused certificates.
+A record keeps the slot only when the control plane cannot name its job, or the
+agent cannot read it: the job was queued after the backup the control plane was
+later restored from, or the agent's sealing key was replaced. An agent older than
+the control plane also keeps the record of an ended job whose certificate was
+signed; upgrade the agent. The key inside a record is encrypted for this agent.
+Removing a record whose certificate was never installed discards the only copy of
+that key; revoke the certificate from the inventory if your policy requires that
+for unused certificates.
 
 ## When Retry renewal is not enough
 

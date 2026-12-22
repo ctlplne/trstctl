@@ -13,6 +13,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 )
 
 // ExitKind classifies why the signer child stopped from the supervisor's point
@@ -24,6 +27,19 @@ const (
 	ExitUnexpected       ExitKind = "unexpected"
 	ExitStartFailure     ExitKind = "start_failure"
 	ExitReadinessFailure ExitKind = "readiness_failure"
+	// ExitUnresponsive is a child that kept running but stopped answering, so
+	// the supervisor ended it.
+	ExitUnresponsive ExitKind = "unresponsive"
+)
+
+// How the supervisor tells a hung child from a busy one. Health is not behind
+// the signer's work limit and needs no key or HSM, so a child that misses every
+// check for a whole minute is not signing anything either. Signing requests are
+// journaled, so a request the child was holding is asked again, not lost.
+const (
+	livenessInterval  = 5 * time.Second
+	livenessTimeout   = 5 * time.Second
+	unresponsiveAfter = time.Minute
 )
 
 // ExitSummary is the narrow diagnostic surface operators can inspect when the
@@ -74,23 +90,27 @@ func StartChild(ctx context.Context, binaryPath, socketPath string, extraArgs ..
 }
 
 // Supervisor keeps the signer child process running: it launches
-// cmd/trstctl-signer, and if the child exits it relaunches it with capped
-// exponential backoff until its context is canceled. The control plane signs
+// cmd/trstctl-signer, ends a child that stops answering, and relaunches one that
+// exits with capped exponential backoff until its context is canceled. The control plane signs
 // only through the current child (AN-4); when the child is down, Client returns
 // nil and signing operations fail closed.
 //
-// Keys live in the signer's memory and do NOT survive a restart — recovery means
-// the process is back and serving, not that prior keys are restored.
+// One Client serves for the supervisor's whole life and its connection follows
+// the running child, so a key bound before a restart signs through the child
+// after it, and the admission hook and authorization providers installed on the
+// Client stay installed. Whether the key itself survives is the signer's
+// business: a signer with a key store reopens it, one without starts empty.
 type Supervisor struct {
+	client *Client
+
 	mu       sync.RWMutex
-	client   *Client
-	pid      int
+	pid      int // the healthy child's process ID; 0 while none is attached
 	lastExit ExitSummary
 
 	restarts atomic.Uint64 // cumulative relaunches after the first healthy start (SF.3 telemetry)
-	// admission is copied to each replacement Client so a signer restart cannot
-	// silently bypass the control plane's configured signing bulkhead.
-	admission atomic.Value // admissionHook
+
+	livenessInterval  time.Duration
+	unresponsiveAfter time.Duration
 
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -100,8 +120,13 @@ type Supervisor struct {
 // launch is healthy (returning a connected Supervisor) or that first launch
 // fails (returning an error) — so a bad binary fails fast rather than looping.
 func Supervise(ctx context.Context, binaryPath, socketPath string, extraArgs ...string) (*Supervisor, error) {
+	return supervise(ctx, livenessInterval, unresponsiveAfter, binaryPath, socketPath, extraArgs...)
+}
+
+func supervise(ctx context.Context, checkEvery, hungAfter time.Duration, binaryPath, socketPath string, extraArgs ...string) (*Supervisor, error) {
 	sctx, cancel := context.WithCancel(ctx)
-	s := &Supervisor{cancel: cancel, done: make(chan struct{})}
+	s := &Supervisor{client: newClient(), cancel: cancel, done: make(chan struct{}),
+		livenessInterval: checkEvery, unresponsiveAfter: hungAfter}
 	ready := make(chan error, 1)
 	go s.run(sctx, binaryPath, socketPath, ready, extraArgs)
 	select {
@@ -119,12 +144,16 @@ func Supervise(ctx context.Context, binaryPath, socketPath string, extraArgs ...
 	}
 }
 
-// Client returns the current connected signer client, or nil while no child is
-// healthy (e.g. mid-restart). Callers must treat nil as "signer unavailable" and
-// fail closed.
+// Client returns the signer client, or nil while no child is healthy (e.g.
+// mid-restart). Callers must treat nil as "signer unavailable" and fail closed.
+// A client obtained earlier stays valid: its calls fail while the signer is down
+// and work again once it is back.
 func (s *Supervisor) Client() *Client {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if s.pid == 0 {
+		return nil
+	}
 	return s.client
 }
 
@@ -154,32 +183,25 @@ func (s *Supervisor) Close() {
 	<-s.done
 }
 
-func (s *Supervisor) set(c *Client, pid int) {
-	if c != nil {
-		hook, _ := s.admission.Load().(admissionHook)
-		c.SetAdmission(hook.admit)
-	}
+// attach routes the client to the child with this process ID.
+func (s *Supervisor) attach(conn *grpc.ClientConn, pid int) {
+	_ = s.client.attach(conn)
 	s.mu.Lock()
-	old := s.client
-	s.client = c
 	s.pid = pid
 	s.mu.Unlock()
-	if old != nil && old != c {
-		_ = old.Close()
-	}
 }
 
-// SetAdmission binds both the current connection and every post-restart
-// replacement to the same control-plane admission hook.
-func (s *Supervisor) SetAdmission(admit func(call func() error) error) {
-	s.admission.Store(admissionHook{admit: admit})
-	s.mu.RLock()
-	client := s.client
-	s.mu.RUnlock()
-	if client != nil {
-		client.SetAdmission(admit)
-	}
+// detach records that no child is healthy and closes the last one's connection.
+func (s *Supervisor) detach() {
+	s.mu.Lock()
+	s.pid = 0
+	s.mu.Unlock()
+	_ = s.client.attach(nil)
 }
+
+// SetAdmission binds the client, for this child and every later one, to the
+// control plane's configured signing bulkhead.
+func (s *Supervisor) SetAdmission(admit func(call func() error) error) { s.client.SetAdmission(admit) }
 
 func (s *Supervisor) recordLastExit(kind ExitKind, err error) {
 	summary := "process exited cleanly"
@@ -259,17 +281,7 @@ func (s *Supervisor) run(ctx context.Context, binaryPath, socketPath string, rea
 			continue
 		}
 
-		client, err := dialReady(ctx, socketPath, 10*time.Second)
-		if err == nil {
-			oerr := checkSocketOwner(socketPath)
-			if oerr == nil {
-				oerr = checkSocketPeerPID(socketPath, cmd.Process.Pid)
-			}
-			if oerr != nil {
-				_ = client.Close()
-				err = oerr
-			}
-		}
+		conn, err := s.readyConn(ctx, socketPath, cmd.Process.Pid)
 		if err != nil {
 			_ = cmd.Process.Kill()
 			_ = cmd.Wait()
@@ -282,21 +294,88 @@ func (s *Supervisor) run(ctx context.Context, binaryPath, socketPath string, rea
 			continue
 		}
 
-		s.set(client, cmd.Process.Pid)
+		s.attach(conn, cmd.Process.Pid)
 		if first {
 			ready <- nil
 			first = false
 		}
 		backoff = 100 * time.Millisecond // healthy run resets backoff
 
-		// Block until the child exits (killed, crashed, or stopped on cancel).
-		waitErr := cmd.Wait()
-		s.set(nil, 0)
+		// Block until the child exits (killed, crashed, hung and ended, or
+		// stopped on cancel).
+		exitKind, waitErr := s.waitForExit(ctx, cmd, conn)
+		s.detach()
 		if ctx.Err() != nil {
 			return
 		}
-		s.recordLastExit(ExitUnexpected, waitErr)
+		s.recordLastExit(exitKind, waitErr)
 		s.backoffSleep(ctx, &backoff, maxBackoff)
+	}
+}
+
+// readyConn connects to the child just started and returns that connection once
+// the child answers on it and the socket is provably the child's own.
+func (s *Supervisor) readyConn(ctx context.Context, socketPath string, pid int) (*grpc.ClientConn, error) {
+	conn, err := s.client.newConn("unix://"+socketPath, insecure.NewCredentials())
+	if err != nil {
+		return nil, fmt.Errorf("dial signer: %w", err)
+	}
+	probe := newClient()
+	_ = probe.attach(conn)
+	if _, err := waitReady(context.WithValue(ctx, readinessProbe{}, true), probe, 10*time.Second); err != nil {
+		return nil, err
+	}
+	err = checkSocketOwner(socketPath)
+	if err == nil {
+		err = checkSocketPeerPID(socketPath, pid)
+	}
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return conn, nil
+}
+
+// waitForExit blocks until the child exits, ending it first if it stops
+// answering. A hung process never exits on its own, and until it does nothing
+// can be signed.
+func (s *Supervisor) waitForExit(ctx context.Context, cmd *exec.Cmd, conn *grpc.ClientConn) (ExitKind, error) {
+	watch, stop := context.WithCancel(ctx)
+	unresponsive := make(chan bool, 1)
+	go func() { unresponsive <- s.endUnresponsive(watch, cmd.Process, conn) }()
+	err := cmd.Wait()
+	stop()
+	if <-unresponsive {
+		return ExitUnresponsive, fmt.Errorf("the signer stopped answering for %s and was ended", s.unresponsiveAfter)
+	}
+	return ExitUnexpected, err
+}
+
+// endUnresponsive checks the child until ctx is canceled and kills it once it
+// has missed every check for unresponsiveAfter. It reports whether it did.
+func (s *Supervisor) endUnresponsive(ctx context.Context, child *os.Process, conn *grpc.ClientConn) bool {
+	probe := newClient()
+	_ = probe.attach(conn)
+	lastAnswer := time.Now()
+	ticker := time.NewTicker(s.livenessInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-ticker.C:
+		}
+		check, cancel := context.WithTimeout(context.WithValue(ctx, readinessProbe{}, true), livenessTimeout)
+		answered := probe.Healthy(check)
+		cancel()
+		switch {
+		case ctx.Err() != nil:
+			return false
+		case answered:
+			lastAnswer = time.Now()
+		case time.Since(lastAnswer) >= s.unresponsiveAfter:
+			return child.Kill() == nil
+		}
 	}
 }
 

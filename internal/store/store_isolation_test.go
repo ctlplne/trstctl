@@ -342,6 +342,10 @@ func TestSystemPoolProductionUseInventory(t *testing.T) {
 		"internal/store/identity_terminal_commands.go":       1,
 		"internal/store/provider_suspend_commands.go":        1,
 		"internal/store/workload_attester_trust_commands.go": 1,
+		// Renewal monitoring: three platform-wide counts (failing, overdue and
+		// expired managed certificates) for the metrics endpoint. Like the queue
+		// reads above, no tenant, identity or certificate leaves the query.
+		"internal/store/renewal_health.go": 1,
 		// A1: two process-wide reads of the signed receipt ledger for the same
 		// operations surface. "Is the evidence on this control plane intact" is
 		// a question about the deployment, not about one tenant's certificates —

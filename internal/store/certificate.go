@@ -13,6 +13,10 @@ import (
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 )
 
+// CertificateSourceProtocolRA is the Source of the installation's own SCEP and
+// CMP registration-authority certificates. trstctl owns and rotates them.
+const CertificateSourceProtocolRA = "protocol-ra"
+
 // Certificate is an inventoried certificate's metadata (F1). It is keyed within a
 // tenant by its fingerprint, so re-ingesting the same certificate refreshes the
 // existing row rather than duplicating it.
@@ -584,6 +588,21 @@ func (s *Store) ListCertificatesByIssuanceIdempotencyKey(ctx context.Context, te
 		return rows.Err()
 	})
 	return out, err
+}
+
+// IssuedCertificateRecorded reports whether the certificate with this serial was
+// recorded under this issuance key.
+func (s *Store) IssuedCertificateRecorded(ctx context.Context, tenantID, key, serial string) (bool, error) {
+	if key == "" || serial == "" {
+		return false, nil
+	}
+	var recorded bool
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM certificates
+			WHERE tenant_id = $1 AND issuance_idempotency_key = $2 AND issuance_idempotency_key <> '' AND serial = $3)`,
+			tenantID, key, serial).Scan(&recorded)
+	})
+	return recorded, err
 }
 
 // GetIssuedCertificateRecovery returns the single projected result for an

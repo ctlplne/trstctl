@@ -1,5 +1,23 @@
 ## [Unreleased]
 
+- Issuance continues after the signer restarts. The control plane restarted a
+  signer that stopped, but every CA it had already used kept the old process's
+  connection: `/readyz` was green while each private CA refused to issue until the
+  control plane itself was restarted. It now also replaces a signer that runs but
+  has not answered for a minute, and its log says when the signer stopped, why, and
+  when it was back.
+- A renewal retried after a long outage gets a certificate dated then. It used to
+  sign the certificate prepared at the first attempt, which could have expired. A
+  host refuses to install a certificate that has expired and keeps the one it serves.
+- Retry renewal works after a service refused the new certificate or a deployment
+  was not confirmed. The host kept the ended job's key and refused every later
+  renewal for that destination until someone deleted a file. A renewal that ended
+  before it changed anything on its host starts again without an operator, up to
+  three times in a row.
+- The server log records failed agent jobs and host certificate requests that were
+  not signed, with the reason. The notice that a renewal recovered no longer says an
+  operator accepted the old certificate when a retry installed a new one, and a
+  failed configuration test names the command that shows the service's own message.
 - A certificate delivery or an external CA order whose first attempt could not
   reach the other side (its name did not resolve, the connection was refused, TLS
   or the outbound policy stopped it, a credential reference could not be read) runs

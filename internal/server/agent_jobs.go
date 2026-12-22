@@ -1369,9 +1369,11 @@ func (a *agentService) acceptFailedReport(ctx context.Context, info mtls.PeerCer
 		}
 	}
 	if ok {
+		history := a.agentDetailForHistory(ctx, info.TenantID, agentID, req)
+		a.logFailedJob(info, claim, req, history, permanent)
 		failed := map[string]any{
 			"agent": info.CommonName, "job_id": req.JobID,
-			"detail": a.agentDetailForHistory(ctx, info.TenantID, agentID, req),
+			"detail": history,
 		}
 		// A failure receipt matters more than a success one, not less: it is
 		// the record that says a machine tried and could not, and it is the
@@ -1380,6 +1382,21 @@ func (a *agentService) acceptFailedReport(ctx context.Context, info mtls.PeerCer
 		a.recordAgentJobEvent(ctx, info.TenantID, "agent.job.failed", failed)
 	}
 	return &transport.ReportJobResultResponse{Accepted: ok}, nil
+}
+
+// logFailedJob writes one line per failed attempt, so a renewal that keeps
+// failing is visible in the server's own log and not only in the agent's.
+// history is the detail the tenant's history keeps, already redacted.
+func (a *agentService) logFailedJob(info mtls.PeerCertInfo, claim store.AgentJobResultClaim,
+	req *transport.ReportJobResultRequest, history string, ended bool) {
+	if a.logger == nil {
+		return
+	}
+	intent, _ := deployIntentForVerificationReceipt(claim.Payload)
+	a.logger.Warn("agent job attempt failed",
+		slog.String("tenant_id", info.TenantID), slog.String("agent", info.CommonName), slog.String("kind", claim.Destination),
+		slog.String("identity_id", intent.IdentityID), slog.String("target_id", intent.TargetID),
+		slog.Int64("job_id", req.JobID), slog.Int("attempt", req.Attempt), slog.Bool("retries", !ended), slog.String("reason", history))
 }
 
 // recordFailedJobOutcome runs every per-kind receiver for a failed report
@@ -1624,14 +1641,19 @@ func (a *agentService) failedJobDisposition(ctx context.Context, info mtls.PeerC
 	// A reclaimed host issuance whose retained key is gone cannot succeed on
 	// any later attempt; requeueing it would claim the same job forever.
 	if claim.Destination == agentJobKindEndpointRenew && detail == transport.HostRenewNoRetainedKeyDetail {
-		permanent, terminalReason = true, "host_key_not_retained"
+		permanent, terminalReason = true, store.OutboxLastErrorHostKeyNotRetained
 	}
 	// Another job's key holds the target's slot, so this job stopped before
 	// creating a key. A later attempt of the same job could only meet the rule
 	// above; end it now so the identity names the cause and Retry renewal
 	// queues a fresh job that tells the agent which keys it may release.
 	if claim.Destination == agentJobKindEndpointRenew && detail == transport.HostRenewSlotBusyDetail {
-		permanent, terminalReason = true, "host_slot_busy"
+		permanent, terminalReason = true, store.OutboxLastErrorHostSlotBusy
+	}
+	// One job has one certificate; once that has expired uninstalled, only a new
+	// job can put a valid one on the host.
+	if claim.Destination == agentJobKindEndpointRenew && detail == transport.HostRenewCertificateExpiredDetail {
+		permanent, terminalReason = true, store.OutboxLastErrorHostCertificateExpired
 	}
 	if dest, derr := a.store.AgentJobDestination(ctx, info.TenantID, req.JobID); derr == nil &&
 		dest == "connector.rollback" && transport.RollbackReasonIsPermanent(detail) {

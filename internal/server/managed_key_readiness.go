@@ -25,8 +25,8 @@ func managedKeyProvidersCheck(signer SignerProvider) observ.Check {
 		if client == nil {
 			return nil
 		}
-		// A stopped signer must not hold /readyz for the signer RPC limit
-		// (replay of blind trial 6). This check only ever reports degraded and
+		// A stopped signer must not hold /readyz for the signer RPC limit.
+		// This check only ever reports degraded and
 		// the signer check reports an unreachable signer, so it waits briefly.
 		bounded, cancel := context.WithTimeout(ctx, managedKeyReadinessTimeout)
 		defer cancel()

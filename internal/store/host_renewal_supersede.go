@@ -14,6 +14,20 @@ import (
 // a renewal retry ended (A36 heal).
 const OutboxLastErrorSupersededByRetry = "superseded_by_retry"
 
+// The closed last_error classes of a host renewal job that ended before it
+// changed anything on its host, so the host still serves what it served.
+const (
+	OutboxLastErrorHostKeyNotRetained     = "host_key_not_retained"
+	OutboxLastErrorHostSlotBusy           = "host_slot_busy"
+	OutboxLastErrorHostCertificateExpired = "host_certificate_expired"
+)
+
+// unattendedHostRenewalRestarts is how many renewals the scheduler may start in
+// a row for an identity whose last ones all ended before they changed the host.
+// One new job normally clears each cause; a host that keeps refusing them needs
+// a person.
+const unattendedHostRenewalRestarts = 3
+
 // SupersedeFailedHostRenewalTx ends, for a renewal retry, the identity's host
 // renewal jobs that already failed and that no agent holds right now. Each is
 // cancelled and recalled, so its claim, signing and result are refused from

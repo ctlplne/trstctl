@@ -290,7 +290,7 @@ func (d *issuanceDispatcher) signAgentSubjectCSRUnderFence(
 		// One durable job owns one CSR and key across claims. Transport retries
 		// must preserve its serial/time/signature even if recording the result
 		// fails. A different CSR is refused by the job-wide first-writer check.
-		ctx = withLeafCommand(ctx, d.idem, tenantID, idemKey)
+		ctx = d.withLeafCommand(ctx, tenantID, idemKey, idemKey)
 		csrPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER})
 		selection := endpointAuthoritySelection{
 			Source: strings.TrimSpace(intent.IssuingAuthoritySource),

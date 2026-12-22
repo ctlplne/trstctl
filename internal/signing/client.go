@@ -13,6 +13,7 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -28,10 +29,17 @@ import (
 // socket. UDS is a local channel, so transport security is the socket's
 // filesystem permissions plus SO_PEERCRED peer authentication (see peer.go),
 // not TLS.
+//
+// A Client outlives its connection. The control plane binds each signing key
+// once (the issuing CA, every private CA, OCSP, SSH, SPIFFE, audit evidence)
+// and holds that RemoteSigner for the life of the process, while a supervised
+// signer is a new process and connection after every restart. The supervisor
+// therefore replaces the connection under one Client, and every key, hook and
+// provider bound to it works again as soon as the new signer is ready.
 type Client struct {
-	conn      *grpc.ClientConn
+	conn      atomic.Pointer[grpc.ClientConn] // nil while no signer runs
 	svc       signerpb.SignerServiceClient
-	admission atomic.Value // admissionHook; scoped to this signer connection
+	admission atomic.Value // admissionHook; scoped to this client
 	// rpcObserver, when set, hears each RPC's method and wall time — the
 	// signer's own work, its journal fsyncs included (measurement only: the
 	// perf harness's per-request breakdown, CI-L37).
@@ -103,12 +111,19 @@ func SetSignerCallTimeout(d time.Duration) error {
 // a deadline no looser than SignerCallTimeout.
 func perCallDeadline(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
 	limit := SignerCallTimeout()
+	call := ctx
 	if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > limit {
 		bounded, cancel := context.WithTimeout(ctx, limit)
 		defer cancel()
-		ctx = bounded
+		call = bounded
 	}
-	return markSignerUnavailable(invoker(ctx, method, req, reply, cc, opts...))
+	err := invoker(call, method, req, reply, cc, opts...)
+	if status.Code(err) == codes.DeadlineExceeded && ctx.Err() == nil {
+		// The limit is this client's, not the caller's: the signer is running
+		// but did not answer, which is as unavailable as one that is stopped.
+		return fmt.Errorf("%w: no answer within %s: %w", crypto.ErrSignerUnavailable, limit, err)
+	}
+	return markSignerUnavailable(err)
 }
 
 // markSignerUnavailable adds crypto.ErrSignerUnavailable to a call that could
@@ -149,12 +164,17 @@ type admissionHook struct {
 	admit func(call func() error) error
 }
 
+// readinessProbe marks the supervisor's own check of a signer child it just
+// started. It must not wait behind, or be refused by, a pool full of the
+// requests that child is being started to serve.
+type readinessProbe struct{}
+
 // admissionGate is a unary interceptor that routes this client's signer RPCs
 // through its installed admission hook. A saturated pool rejects fast with a
 // structured error before the RPC is attempted — backpressure, not queue-and-hope.
 func (c *Client) admissionGate(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
 	hook, _ := c.admission.Load().(admissionHook)
-	if hook.admit == nil {
+	if hook.admit == nil || ctx.Value(readinessProbe{}) != nil {
 		return invoker(ctx, method, req, reply, cc, opts...)
 	}
 	return hook.admit(func() error {
@@ -162,20 +182,80 @@ func (c *Client) admissionGate(ctx context.Context, method string, req, reply an
 	})
 }
 
+// newClient returns a client with no connection yet: until one is attached,
+// every call answers that the signer is unavailable.
+func newClient() *Client {
+	client := &Client{}
+	client.svc = signerpb.NewSignerServiceClient(channel{client})
+	return client
+}
+
+// newConn builds a connection whose calls pass through this client's deadline,
+// admission and timing. gRPC connects on the first call. The caller attaches
+// or closes it.
+func (c *Client) newConn(target string, creds credentials.TransportCredentials) (*grpc.ClientConn, error) {
+	return grpc.NewClient(target, grpc.WithTransportCredentials(creds),
+		grpc.WithChainUnaryInterceptor(perCallDeadline, c.admissionGate, c.rpcTimer))
+}
+
+// attach makes conn the client's connection, or leaves it without one when conn
+// is nil, and closes the connection it replaces.
+func (c *Client) attach(conn *grpc.ClientConn) error {
+	old := c.conn.Swap(conn)
+	if old == nil || old == conn {
+		return nil
+	}
+	return old.Close()
+}
+
+// channel sends a Client's calls over whichever connection is attached when
+// each call starts.
+type channel struct{ c *Client }
+
+func (ch channel) Invoke(ctx context.Context, method string, args, reply any, opts ...grpc.CallOption) error {
+	conn := ch.c.conn.Load()
+	if conn == nil {
+		return errSignerNotRunning()
+	}
+	return connectionReplaced(ctx, conn.Invoke(ctx, method, args, reply, opts...))
+}
+
+func (ch channel) NewStream(ctx context.Context, desc *grpc.StreamDesc, method string, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+	conn := ch.c.conn.Load()
+	if conn == nil {
+		return nil, errSignerNotRunning()
+	}
+	stream, err := conn.NewStream(ctx, desc, method, opts...)
+	return stream, connectionReplaced(ctx, err)
+}
+
+func errSignerNotRunning() error {
+	return markSignerUnavailable(status.Error(codes.Unavailable, "the signer is not running"))
+}
+
+// connectionReplaced reports a call the client itself canceled as an
+// unavailable signer. gRPC cancels a call when its connection is closed, which
+// the supervisor does once the signer process has exited; the caller did not
+// cancel anything and may retry.
+func connectionReplaced(ctx context.Context, err error) error {
+	if status.Code(err) == codes.Canceled && ctx.Err() == nil {
+		return markSignerUnavailable(status.Error(codes.Unavailable, "the signer stopped before it answered"))
+	}
+	return err
+}
+
 // Dial connects to the signing service listening at socketPath.
 func Dial(socketPath string) (*Client, error) {
-	client := &Client{}
-	conn, err := grpc.NewClient(
-		"unix://"+socketPath,
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithChainUnaryInterceptor(perCallDeadline, client.admissionGate, client.rpcTimer),
-	)
+	return dial("unix://"+socketPath, insecure.NewCredentials())
+}
+
+func dial(target string, creds credentials.TransportCredentials) (*Client, error) {
+	client := newClient()
+	conn, err := client.newConn(target, creds)
 	if err != nil {
 		return nil, fmt.Errorf("dial signer: %w", err)
 	}
-	client.conn = conn
-	client.svc = signerpb.NewSignerServiceClient(conn)
-	return client, nil
+	return client, client.attach(conn)
 }
 
 // DialMTLS connects to an isolated signer over the cross-node mTLS channel
@@ -191,18 +271,16 @@ func DialMTLS(addr string, tlsCfg mtls.SignerPeerConfig, serverName string) (*Cl
 	if err != nil {
 		return nil, fmt.Errorf("signer mTLS credentials: %w", err)
 	}
-	client := &Client{}
-	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(creds), grpc.WithChainUnaryInterceptor(perCallDeadline, client.admissionGate, client.rpcTimer))
+	client, err := dial(addr, creds)
 	if err != nil {
-		return nil, fmt.Errorf("dial signer over mTLS: %w", err)
+		return nil, fmt.Errorf("signer mTLS: %w", err)
 	}
-	client.conn = conn
-	client.svc = signerpb.NewSignerServiceClient(conn)
 	return client, nil
 }
 
-// Close closes the underlying connection.
-func (c *Client) Close() error { return c.conn.Close() }
+// Close closes the underlying connection. Later calls answer that the signer is
+// unavailable.
+func (c *Client) Close() error { return c.attach(nil) }
 
 // MintSuccessor asks the isolated signer to mint a dual-signed PCAS succession
 // record over the authenticated transport (INT-01). The request carries no private

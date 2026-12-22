@@ -58,8 +58,8 @@ func (a *API) writeError(w http.ResponseWriter, err error) {
 	case store.IsUnavailable(err):
 		writeDatastoreUnavailable(a, w)
 	case errors.Is(err, crypto.ErrSignerUnavailable):
-		// Nothing was signed; the request is retryable once trstctl-signer
-		// is running again (a child signer restarts with the control plane).
+		// No signature came back; the request is retryable once trstctl-signer
+		// answers again. The control plane restarts a child signer itself.
 		w.Header().Set("Retry-After", "5")
 		a.writeProblem(w, problem.New(http.StatusServiceUnavailable,
 			"the signer is unreachable; check that trstctl-signer is running, then retry the request").
@@ -188,7 +188,7 @@ func (a *API) writeError(w http.ResponseWriter, err error) {
 	case errors.Is(err, orchestrator.ErrDiscoveryScheduleInactive):
 		a.writeProblem(w, problem.New(http.StatusConflict, "discovery schedule is paused or retired"))
 	case errors.Is(err, issuancerequest.ErrStateConflict):
-		// Blind trial 7: a second approval of an approved request was a 500.
+		// A second approval of an approved request was a 500.
 		a.writeProblem(w, problem.New(http.StatusConflict, err.Error()).WithExtension("code", "issuance_request_state"))
 	case errors.Is(err, orchestrator.ErrInvalidTransition):
 		p := problem.New(http.StatusConflict, err.Error())

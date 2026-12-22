@@ -418,7 +418,7 @@ func (s *Server) completeHostRenewal(ctx context.Context, tenantID string, paylo
 	case orchestrator.StateRenewalFailed:
 		if outcome == transport.JobOutcomeExecuted || outcome == transport.JobOutcomeVerified {
 			return s.orch.Transition(ctx, tenantID, identityID, orchestrator.StateDeployed,
-				"host-generated renewal retry deployed")
+				store.RenewalRetryDeployedReason)
 		}
 		return nil
 	default:

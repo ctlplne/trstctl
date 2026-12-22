@@ -9,18 +9,30 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// RenewalRetryDeployedReason is the reason a transition from renewal_failed to
+// deployed carries when the failed job's own next attempt installed its new
+// certificate. Any other transition between the two is an operator accepting
+// the certificate the endpoint serves.
+const RenewalRetryDeployedReason = "host-generated renewal retry deployed"
+
 // RenewalRecovery is an identity that returned to deployed after a failed
-// renewal: either a retried renewal deployed a new certificate (from
-// renewing), or an operator accepted the certificate it serves and cleared the
-// failure (from renewal_failed). The lifecycle sweep announces each one once,
-// so an operator who received the failure notice also learns the incident
-// ended.
+// renewal: a new certificate was deployed, by a renewal started again or by the
+// failed job's own next attempt, or an operator accepted the certificate the
+// endpoint serves and cleared the failure. The lifecycle sweep announces each
+// one once, so an operator who received the failure notice also learns the
+// incident ended.
 type RenewalRecovery struct {
 	IdentityID string
 	Name       string
 	OwnerID    string
 	From       string
+	Reason     string
 	OccurredAt time.Time
+}
+
+// NewCertificate reports whether the recovery deployed a new certificate.
+func (r RenewalRecovery) NewCertificate() bool {
+	return r.From != "renewal_failed" || r.Reason == RenewalRetryDeployedReason
 }
 
 // A recovery is a transition into deployed with a renewal failure after the
@@ -53,7 +65,7 @@ func (s *Store) ListRenewalRecoveries(ctx context.Context, tenantID string, sinc
 	var out []RenewalRecovery
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
-			`SELECT t.identity_id::text, i.name, i.owner_id::text, t.from_state, t.occurred_at
+			`SELECT t.identity_id::text, i.name, i.owner_id::text, t.from_state, t.reason, t.occurred_at
 			   FROM identity_transitions t
 			   JOIN identities i ON i.tenant_id = t.tenant_id AND i.id = t.identity_id`+renewalRecoveryWhereSQL+`
 			   AND t.tenant_id = $3
@@ -63,7 +75,7 @@ func (s *Store) ListRenewalRecoveries(ctx context.Context, tenantID string, sinc
 		}
 		out, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (RenewalRecovery, error) {
 			var r RenewalRecovery
-			err := row.Scan(&r.IdentityID, &r.Name, &r.OwnerID, &r.From, &r.OccurredAt)
+			err := row.Scan(&r.IdentityID, &r.Name, &r.OwnerID, &r.From, &r.Reason, &r.OccurredAt)
 			return r, err
 		})
 		return err

@@ -459,6 +459,39 @@
           "legendFormat": "{{tenant_id}}/{{destination}}"
         }
       ]
+    },
+    {
+      "id": 17,
+      "title": "Certificate renewals needing attention",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 64
+      },
+      "targets": [
+        {
+          "expr": "max(trstctl_lifecycle_certificates_expired)",
+          "legendFormat": "expired in service"
+        },
+        {
+          "expr": "max(trstctl_lifecycle_renewals_overdue)",
+          "legendFormat": "overdue"
+        },
+        {
+          "expr": "max(trstctl_lifecycle_renewals_failing)",
+          "legendFormat": "failing"
+        },
+        {
+          "expr": "time() - max(trstctl_lifecycle_scheduler_last_success_timestamp_seconds)",
+          "legendFormat": "seconds since the scheduler's last pass"
+        }
+      ]
     }
   ]
 }

@@ -87,6 +87,13 @@ func TestAlertRulesReferenceRealMetrics(t *testing.T) {
 	reg.Gauge("trstctl_federation_peers_rpo_breached", "Stalled federation peers whose stall has outlasted the configured recovery point objective.").Set(1)
 	reg.Gauge("trstctl_federation_tenants_held", "Source tenants a federation import is passing over because their events cannot be read on this cluster.").Set(1)
 	reg.Gauge("trstctl_protocol_ra_certificate_expiry_timestamp_seconds", "Unix time at which the earliest SCEP/CMP RA certificate in use expires.").Set(1)
+	// The renewal gauges and the scheduler's clock, sampled by the server's
+	// renewal-health monitor and lifecycle sweep.
+	reg.Gauge("trstctl_lifecycle_renewals_failing", "Managed certificates whose last renewal failed.").Set(1)
+	reg.Gauge("trstctl_lifecycle_renewals_overdue", "Managed certificates in service with under a sixth of their lifetime left and no replacement.").Set(1)
+	reg.Gauge("trstctl_lifecycle_certificates_expired", "Managed certificates that have expired and are still in service.").Set(1)
+	reg.Gauge("trstctl_lifecycle_scheduler_last_success_timestamp_seconds", "Unix timestamp of the last successful lifecycle scheduler sweep.").Set(123)
+	reg.CounterVec("trstctl_lifecycle_scheduler_failures_total", "Lifecycle scheduler sweeps that failed.", nil).WithLabelValues().Inc()
 	reg.Gauge("trstctl_agents_total", "Total agents currently known to the control plane.").Set(10)
 	reg.Gauge("trstctl_agents_stale_total", "Agents whose last heartbeat is older than two heartbeat intervals.").Set(1)
 	reg.Gauge("trstctl_agents_clock_skewed_total", "Agents whose newest heartbeat carried a clock reading further from the control plane's than agent_channel.clock_skew_warning.").Set(1)
@@ -280,6 +287,10 @@ func opsCriticalMetrics() []string {
 		"trstctl_agent_enrollments_total",
 		"trstctl_agent_heartbeats_total",
 		"trstctl_agent_bulkhead_rejections_total",
+		"trstctl_lifecycle_certificates_expired",
+		"trstctl_lifecycle_renewals_overdue",
+		"trstctl_lifecycle_renewals_failing",
+		"trstctl_lifecycle_scheduler_last_success_timestamp_seconds",
 		"trstctl_agents_total",
 		"trstctl_agents_stale_total",
 		"trstctl_agents_clock_skewed_total",
