@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/mail"
 	"time"
 
 	guuid "github.com/google/uuid"
@@ -54,6 +55,7 @@ func (a *API) issueAdministratorInvitation(w http.ResponseWriter, r *http.Reques
 	var req struct {
 		Username string          `json:"username"`
 		Role     json.RawMessage `json:"role"`
+		Email    string          `json:"email"`
 	}
 	if err := decodeJSONWithLimitOptions(r, &req, 2048, true); err != nil {
 		a.writeProblem(w, problem.New(http.StatusBadRequest, "enter the new user name and role"))
@@ -69,19 +71,25 @@ func (a *API) issueAdministratorInvitation(w http.ResponseWriter, r *http.Reques
 	role := "admin"
 	if req.Role != nil {
 		role = ""
-		if json.Unmarshal(req.Role, &role) != nil || !authz.LocalInvitationRole(role) {
-			a.writeProblem(w, problem.New(http.StatusBadRequest, "choose a built-in local user role"))
+		if json.Unmarshal(req.Role, &role) != nil || !authz.LocalInvitationRole(role) && projections.ValidateTenantCustomRoleName(role) != nil {
+			a.writeProblem(w, problem.New(http.StatusBadRequest, "choose a built-in local user role or one of this workspace's own roles"))
 			return
 		}
 	}
+	if !invitationEmailOK(req.Email) {
+		a.writeProblem(w, problem.New(http.StatusBadRequest, "enter one contact email address, such as person@example.com, or leave it out"))
+		return
+	}
 	grant, err := a.orch.IssueAdministratorInvitation(r.Context(), orchestrator.IssueAdministratorInvitationInput{
-		Tenant: sess.TenantID, Issuer: sess.Subject, Subject: subject, Role: role, IdempotencyKey: r.Header.Get("Idempotency-Key"), SessionHash: crypto.SHA256Hex([]byte(sess.ID)),
+		Tenant: sess.TenantID, Issuer: sess.Subject, Subject: subject, Role: role, Email: req.Email, IdempotencyKey: r.Header.Get("Idempotency-Key"), SessionHash: crypto.SHA256Hex([]byte(sess.ID)),
 		SessionRegistrationID: sess.LocalPasskeyID, PolicyID: sess.LocalPolicyID, FreshUntil: time.Unix(sess.AuthTime, 0).Add(localStepUpWindow), LinkKey: a.localSignIn.cfg.DeviceKey,
 	})
 	if err != nil {
 		switch {
 		case errors.Is(err, store.ErrInvitationSubjectTaken):
 			a.writeProblem(w, problem.New(http.StatusConflict, "that user name belongs to an existing member; offboard a former local account before inviting it again, and people who sign in through single sign-on or SCIM keep that sign-in"))
+		case errors.Is(err, store.ErrInvitationRoleUnknown):
+			a.writeProblem(w, problem.New(http.StatusBadRequest, "that role is not defined in this workspace; choose another one"))
 		case errors.Is(err, store.ErrInvitationUnavailable), errors.Is(err, store.ErrLocalSigninDisabled), errors.Is(err, store.ErrPasskeyChallengeUnavailable):
 			a.writeProblem(w, problem.New(http.StatusForbidden, "this account cannot issue that invitation; check the user name and sign in again"))
 		default:
@@ -101,9 +109,19 @@ func (a *API) issueAdministratorInvitation(w http.ResponseWriter, r *http.Reques
 		ID        string          `json:"invitation_id"`
 		Username  string          `json:"username"`
 		Role      string          `json:"role"`
+		Email     string          `json:"email,omitempty"`
 		Code      json.RawMessage `json:"code"`
 		ExpiresAt time.Time       `json:"expires_at"`
-	}{grant.ID, subject, role, code, grant.ExpiresAt})
+	}{grant.ID, subject, role, req.Email, code, grant.ExpiresAt})
+}
+
+// invitationEmailOK accepts no address, or exactly one plain address.
+func invitationEmailOK(email string) bool {
+	if email == "" {
+		return true
+	}
+	parsed, err := mail.ParseAddress(email)
+	return err == nil && parsed.Address == email && len(email) <= 320
 }
 
 func (a *API) acceptAdministratorInvitation(w http.ResponseWriter, r *http.Request) {
@@ -124,6 +142,7 @@ func (a *API) serveLocalInvitation(w http.ResponseWriter, r *http.Request, previ
 	var req struct {
 		ID         string      `json:"invitation_id"`
 		Username   string      `json:"username"`
+		Email      string      `json:"email"`
 		Code       localSecret `json:"code"`
 		Passphrase localSecret `json:"passphrase"`
 	}
@@ -139,7 +158,7 @@ func (a *API) serveLocalInvitation(w http.ResponseWriter, r *http.Request, previ
 	}
 	subject, ok := localUsername(req.Username)
 	id, err := guuid.Parse(req.ID)
-	if !ok || err != nil || id == guuid.Nil || id.String() != req.ID || len(req.Code) != 43 {
+	if !ok || err != nil || id == guuid.Nil || id.String() != req.ID || len(req.Code) != 43 || !invitationEmailOK(req.Email) {
 		refuse()
 		return
 	}
@@ -168,7 +187,7 @@ func (a *API) serveLocalInvitation(w http.ResponseWriter, r *http.Request, previ
 		digest = firstrun.AdministratorAcceptanceDigest(a.localSignIn.cfg.DeviceKey, tenant, req.ID, subject, r.Header.Get("Idempotency-Key"), req.Passphrase)
 		defer secret.Wipe(digest)
 	}
-	retry, role, err := a.store.CheckAdministratorInvitation(ctx, tenant, privacy.SubjectRef(tenant, subject), req.ID, crypto.SHA256Sum(req.Code), digest)
+	offer, err := a.store.CheckAdministratorInvitation(ctx, tenant, privacy.SubjectRef(tenant, subject), req.ID, req.Email, crypto.SHA256Sum(req.Code), digest)
 	if errors.Is(err, store.ErrInvitationUnavailable) {
 		refuse()
 		return
@@ -180,10 +199,15 @@ func (a *API) serveLocalInvitation(w http.ResponseWriter, r *http.Request, previ
 	if preview {
 		a.writeJSON(w, http.StatusOK, struct {
 			Role string `json:"role"`
-		}{role})
+			// The tenant's own role is described, since its name alone does not
+			// say what the person accepts.
+			Description string   `json:"description,omitempty"`
+			Permissions []string `json:"permissions,omitempty"`
+			Email       string   `json:"email,omitempty"`
+		}{offer.Role, offer.Custom.Description, offer.Custom.Permissions, req.Email})
 		return
 	}
-	if !retry {
+	if !offer.Retry {
 		prepared, busy, err := a.hashAndSealPassphraseForEvent(ctx, tenant, subject, req.Passphrase, projections.InvitationCredentialFormat, req.ID)
 		if busy {
 			a.writeHashBusy(w)
@@ -193,7 +217,7 @@ func (a *API) serveLocalInvitation(w http.ResponseWriter, r *http.Request, previ
 			a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "the new credential could not be protected"))
 			return
 		}
-		err = a.orch.AcceptAdministratorInvitation(ctx, orchestrator.AcceptAdministratorInvitationInput{Tenant: tenant, Subject: subject, ID: req.ID, Code: req.Code, AcceptanceDigest: digest, SealedHash: prepared.SealedHash})
+		err = a.orch.AcceptAdministratorInvitation(ctx, orchestrator.AcceptAdministratorInvitationInput{Tenant: tenant, Subject: subject, ID: req.ID, Email: req.Email, Code: req.Code, AcceptanceDigest: digest, SealedHash: prepared.SealedHash})
 		if errors.Is(err, store.ErrInvitationUnavailable) {
 			refuse()
 			return

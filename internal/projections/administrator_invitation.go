@@ -25,6 +25,10 @@ const (
 	// RoleInvitationSchema requires an explicit non-administrator role on
 	// both events. Only the original schema grants administrator access.
 	RoleInvitationSchema = 2
+	// OwnRoleInvitationSchema can also grant one of the tenant's own roles, and
+	// starts the account with a contact email. The issued event never holds the
+	// email: the link carries it, so an unused invitation leaves none behind.
+	OwnRoleInvitationSchema = 3
 )
 
 // Issuance does not create a tenant member. A fresh interactive administrator
@@ -61,6 +65,18 @@ type MemberInvitationAccepted struct {
 	Role string `json:"role"`
 }
 
+// OwnRoleInvitationIssued binds one of the tenant's own roles to the
+// permissions it had when the administrator chose it.
+type OwnRoleInvitationIssued struct {
+	MemberInvitationIssued
+	RoleDigest []byte `json:"role_digest"`
+}
+
+type OwnRoleInvitationAccepted struct {
+	MemberInvitationAccepted
+	Email string `json:"email"`
+}
+
 // InvitationRole normalizes historical admin-only records. A missing role
 // in the new format is an error, including during recovery.
 func InvitationRole(version int, role string) (string, error) {
@@ -70,13 +86,16 @@ func InvitationRole(version int, role string) (string, error) {
 	if version == RoleInvitationSchema && role != "admin" && authz.LocalInvitationRole(role) {
 		return role, nil
 	}
+	if version == OwnRoleInvitationSchema && (authz.LocalInvitationRole(role) || ValidateTenantCustomRoleName(role) == nil) {
+		return role, nil
+	}
 	return "", store.ErrInvitationUnavailable
 }
 
 func (p *Projector) applyAdministratorInvitationTx(ctx context.Context, tx pgx.Tx, e events.Event) (bool, error) {
 	switch e.Type {
 	case EventAdministratorInvitationIssued:
-		var pl MemberInvitationIssued
+		var pl OwnRoleInvitationIssued
 		if err := decode(e, &pl); err != nil {
 			return true, err
 		}
@@ -85,12 +104,12 @@ func (p *Projector) applyAdministratorInvitationTx(ctx context.Context, tx pgx.T
 			return true, err
 		}
 		return true, p.store.ApplyAdministratorInvitationIssuedTx(ctx, tx, e.TenantID, store.AdministratorInvitation{
-			ID: pl.ID, Role: role, IssuerRef: pl.IssuerRef, SubjectRef: pl.SubjectRef, IssuerMemberSequence: pl.IssuerMemberSequence,
+			ID: pl.ID, Role: role, RoleDigest: pl.RoleDigest, IssuerRef: pl.IssuerRef, SubjectRef: pl.SubjectRef, IssuerMemberSequence: pl.IssuerMemberSequence,
 			IssuerCredentialID: pl.IssuerCredentialID, PolicyDisableID: pl.PolicyDisableID, CommandDigest: pl.CommandDigest,
 			CodeHash: pl.CodeHash, IssuedSequence: e.Sequence, IssuedAt: pl.IssuedAt, ExpiresAt: pl.ExpiresAt,
 		})
 	case EventAdministratorInvitationAccepted:
-		var pl MemberInvitationAccepted
+		var pl OwnRoleInvitationAccepted
 		if err := decode(e, &pl); err != nil {
 			return true, err
 		}
@@ -98,12 +117,15 @@ func (p *Projector) applyAdministratorInvitationTx(ctx context.Context, tx pgx.T
 		if err != nil {
 			return true, err
 		}
-		return true, p.applyAcceptedInvitationTx(ctx, tx, e, pl.AdministratorInvitationAccepted, role)
+		if schemaVersionOf(e) != OwnRoleInvitationSchema {
+			pl.Email = ""
+		}
+		return true, p.applyAcceptedInvitationTx(ctx, tx, e, pl.AdministratorInvitationAccepted, role, pl.Email)
 	}
 	return false, nil
 }
 
-func (p *Projector) applyAcceptedInvitationTx(ctx context.Context, tx pgx.Tx, e events.Event, pl AdministratorInvitationAccepted, role string) error {
+func (p *Projector) applyAcceptedInvitationTx(ctx context.Context, tx pgx.Tx, e events.Event, pl AdministratorInvitationAccepted, role, email string) error {
 	name, valid := auth.NormalizeLocalUsername(pl.Subject)
 	if !valid || name != pl.Subject || len(pl.SealedHash) == 0 || pl.AcceptedAt.IsZero() {
 		return errors.New("incomplete accepted administrator invitation")
@@ -119,7 +141,7 @@ func (p *Projector) applyAcceptedInvitationTx(ctx context.Context, tx pgx.Tx, e 
 	if err := p.store.RequireInvitableSubjectTx(ctx, tx, e.TenantID, pl.Subject, ref); err != nil {
 		return err
 	}
-	m := store.TenantMember{TenantID: e.TenantID, Subject: pl.Subject, DisplayName: pl.Subject, Roles: []string{role}, Source: "local", CreatedAt: pl.AcceptedAt, UpdatedAt: pl.AcceptedAt, EventSequence: e.Sequence}
+	m := store.TenantMember{TenantID: e.TenantID, Subject: pl.Subject, DisplayName: pl.Subject, Email: email, Roles: []string{role}, Source: "local", CreatedAt: pl.AcceptedAt, UpdatedAt: pl.AcceptedAt, EventSequence: e.Sequence}
 	if err := p.store.ApplyTenantMemberUpsertedTx(ctx, tx, m); err != nil {
 		return err
 	}

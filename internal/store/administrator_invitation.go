@@ -4,8 +4,11 @@ package store
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -18,7 +21,9 @@ import (
 // was made. The command checks the same member, credential and policy again
 // before accepting the link. Only a digest of the link enters durable state.
 type AdministratorInvitation struct {
-	ID, IssuerRef, SubjectRef, Role     string
+	ID, IssuerRef, SubjectRef, Role string
+	// RoleDigest is set exactly when Role is one of the tenant's own roles.
+	RoleDigest                          []byte
 	IssuerMemberSequence                uint64
 	IssuerCredentialID, PolicyDisableID string
 	CommandDigest, CodeHash             []byte
@@ -34,29 +39,85 @@ var ErrInvitationUnavailable = errors.New("this local invitation is unavailable"
 // current member, a directory account or an erased member's record holds.
 var ErrInvitationSubjectTaken = fmt.Errorf("%w: the user name belongs to an existing member", ErrInvitationUnavailable)
 
+// ErrInvitationRoleUnknown is ErrInvitationUnavailable for a role that is
+// neither built in nor defined by the tenant now.
+var ErrInvitationRoleUnknown = fmt.Errorf("%w: the role is not defined", ErrInvitationUnavailable)
+
 // InvitationCodeHash preserves the original administrator link format.
 // Bind limited grants to a separate digest so a pre-upgrade control plane
-// sharing this database cannot accept them as administrator links.
-func InvitationCodeHash(role string, sum []byte) []byte {
+// sharing this database cannot accept them as administrator links. A tenant's
+// own role and a contact email are bound the same way: the link carries the
+// email, and only this hash of it is kept until the person accepts.
+func InvitationCodeHash(role string, roleDigest []byte, email string, sum []byte) []byte {
+	if len(roleDigest) > 0 || email != "" {
+		bound := []byte("trstctl/local-invitation/v3\x00" + role + "\x00" + hex.EncodeToString(roleDigest) + "\x00" + email + "\x00")
+		return crypto.SHA256Sum(append(bound, sum...))
+	}
 	if role == "admin" {
 		return sum
 	}
 	return crypto.SHA256Sum(append([]byte("trstctl/local-invitation/role/v2\x00"+role+"\x00"), sum...))
 }
 
+// invitationRoleBound reports a built-in role without a digest, or a tenant's
+// own role with one. The table's constraint checks the name's form.
+func invitationRoleBound(role string, digest []byte) bool {
+	if len(digest) == 0 {
+		return authz.LocalInvitationRole(role)
+	}
+	_, builtin := authz.BuiltinRoles()[role]
+	return role != "" && !builtin && len(digest) == 32
+}
+
+// InvitationRoleTx returns one of the tenant's own roles and the digest of what
+// it grants now. It holds the definition until the transaction ends.
+func (s *Store) InvitationRoleTx(ctx context.Context, tx pgx.Tx, tenant, name string) (TenantCustomRole, []byte, error) {
+	var role TenantCustomRole
+	err := scanTenantCustomRole(tx.QueryRow(ctx, `SELECT `+tenantCustomRoleColumns+` FROM tenant_custom_roles
+		WHERE tenant_id=$1 AND name=$2 AND deleted_at IS NULL FOR SHARE`, tenant, name), &role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return TenantCustomRole{}, nil, ErrInvitationRoleUnknown
+	}
+	if err != nil {
+		return TenantCustomRole{}, nil, err
+	}
+	slices.Sort(role.Permissions)
+	role.Permissions = slices.Compact(role.Permissions)
+	return role, crypto.SHA256Sum([]byte("trstctl/invited-role/v1\x00" + name + "\x00" + strings.Join(role.Permissions, "\x00"))), nil
+}
+
+// RequireInvitedRoleTx refuses a link whose role was edited or deleted since.
+func (s *Store) RequireInvitedRoleTx(ctx context.Context, tx pgx.Tx, tenant string, grant AdministratorInvitation) (TenantCustomRole, error) {
+	if len(grant.RoleDigest) == 0 {
+		return TenantCustomRole{}, nil
+	}
+	role, digest, err := s.InvitationRoleTx(ctx, tx, tenant, grant.Role)
+	if err != nil {
+		return TenantCustomRole{}, err
+	}
+	if !crypto.ConstantTimeEqual(digest, grant.RoleDigest) {
+		return TenantCustomRole{}, ErrInvitationUnavailable
+	}
+	return role, nil
+}
+
 // ApplyAdministratorInvitationIssuedTx projects an immutable grant. Exact
 // retries of a source event succeed. A different grant cannot take its receipt.
 func (s *Store) ApplyAdministratorInvitationIssuedTx(ctx context.Context, tx pgx.Tx, tenant string, grant AdministratorInvitation) error {
-	if !authz.LocalInvitationRole(grant.Role) {
+	if !invitationRoleBound(grant.Role, grant.RoleDigest) {
 		return ErrInvitationUnavailable
+	}
+	var roleDigest []byte // NULL for a built-in role
+	if len(grant.RoleDigest) > 0 {
+		roleDigest = grant.RoleDigest
 	}
 	args := []any{tenant, grant.ID, grant.IssuerRef, grant.SubjectRef, grant.IssuerMemberSequence,
 		grant.IssuerCredentialID, grant.PolicyDisableID, grant.CommandDigest, grant.CodeHash,
-		grant.IssuedSequence, grant.IssuedAt.UTC(), grant.ExpiresAt.UTC(), grant.Role}
+		grant.IssuedSequence, grant.IssuedAt.UTC(), grant.ExpiresAt.UTC(), grant.Role, roleDigest}
 	tag, err := tx.Exec(ctx, `INSERT INTO administrator_invitations
 		(tenant_id,invitation_id,issuer_ref,subject_ref,issuer_member_sequence,issuer_credential_id,
-		 policy_disable_id,command_digest,code_hash,issued_sequence,issued_at,expires_at,invited_role)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT DO NOTHING`, args...)
+		 policy_disable_id,command_digest,code_hash,issued_sequence,issued_at,expires_at,invited_role,role_digest)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT DO NOTHING`, args...)
 	if err != nil || tag.RowsAffected() == 1 {
 		return err
 	}
@@ -67,7 +128,7 @@ func (s *Store) ApplyAdministratorInvitationIssuedTx(ctx context.Context, tx pgx
 		WHERE tenant_id=$1 AND invitation_id=$2 AND issuer_ref=$3 AND subject_ref=$4
 		AND issuer_member_sequence=$5 AND issuer_credential_id=$6 AND policy_disable_id=$7
 		AND command_digest=$8 AND code_hash=$9 AND issued_sequence=$10
-		AND issued_at=$11 AND expires_at=$12 AND invited_role=$13)`, args...).Scan(&identical)
+		AND issued_at=$11 AND expires_at=$12 AND invited_role=$13 AND role_digest IS NOT DISTINCT FROM $14::bytea)`, args...).Scan(&identical)
 	if err == nil && !identical {
 		return ErrInvitationUnavailable
 	}
@@ -79,12 +140,12 @@ func (s *Store) ApplyAdministratorInvitationIssuedTx(ctx context.Context, tx pgx
 func (s *Store) CurrentAdministratorInvitationTx(ctx context.Context, tx pgx.Tx, tenant, subjectRef string) (AdministratorInvitation, error) {
 	var grant AdministratorInvitation
 	err := tx.QueryRow(ctx, `SELECT invitation_id::text,issuer_ref,subject_ref,issuer_member_sequence,issuer_credential_id,
-		policy_disable_id,command_digest,code_hash,issued_sequence,issued_at,expires_at,accepted_at,acceptance_digest,invited_role
+		policy_disable_id,command_digest,code_hash,issued_sequence,issued_at,expires_at,accepted_at,acceptance_digest,invited_role,role_digest
 		FROM administrator_invitations WHERE tenant_id=$1 AND subject_ref=$2
 		ORDER BY issued_sequence DESC LIMIT 1 FOR UPDATE`, tenant, subjectRef).
 		Scan(&grant.ID, &grant.IssuerRef, &grant.SubjectRef, &grant.IssuerMemberSequence, &grant.IssuerCredentialID,
-			&grant.PolicyDisableID, &grant.CommandDigest, &grant.CodeHash, &grant.IssuedSequence, &grant.IssuedAt, &grant.ExpiresAt, &grant.AcceptedAt, &grant.AcceptanceDigest, &grant.Role)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !authz.LocalInvitationRole(grant.Role)) {
+			&grant.PolicyDisableID, &grant.CommandDigest, &grant.CodeHash, &grant.IssuedSequence, &grant.IssuedAt, &grant.ExpiresAt, &grant.AcceptedAt, &grant.AcceptanceDigest, &grant.Role, &grant.RoleDigest)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !invitationRoleBound(grant.Role, grant.RoleDigest)) {
 		return AdministratorInvitation{}, ErrInvitationUnavailable
 	}
 	return grant, err
@@ -164,25 +225,32 @@ func (s *Store) InvitationIssuerTx(ctx context.Context, tx pgx.Tx, tenant, ref s
 	return sequence, credential, err
 }
 
+// InvitationOffer is what a valid link grants. Custom describes the tenant's own
+// role, and is empty for a built-in one. Retry reports that this very acceptance
+// already succeeded.
+type InvitationOffer struct {
+	Role   string
+	Custom TenantCustomRole
+	Retry  bool
+}
+
 // CheckAdministratorInvitation is the inexpensive first check before a public
 // request may take an Argon2 worker. The command repeats it under its locks.
-func (s *Store) CheckAdministratorInvitation(ctx context.Context, tenant, subjectRef, id string, codeHash, digest []byte) (bool, string, error) {
-	var retry bool
-	var role string
+func (s *Store) CheckAdministratorInvitation(ctx context.Context, tenant, subjectRef, id, email string, codeHash, digest []byte) (InvitationOffer, error) {
+	var offer InvitationOffer
 	err := s.WithTenant(ctx, tenant, func(tx pgx.Tx) error {
 		grant, err := s.CurrentAdministratorInvitationTx(ctx, tx, tenant, subjectRef)
 		if err != nil {
 			return err
 		}
-		if grant.ID != id || !crypto.ConstantTimeEqual(InvitationCodeHash(grant.Role, codeHash), grant.CodeHash) {
+		if grant.ID != id || !crypto.ConstantTimeEqual(InvitationCodeHash(grant.Role, grant.RoleDigest, email, codeHash), grant.CodeHash) {
 			return ErrInvitationUnavailable
 		}
 		if grant.AcceptedAt != nil {
 			if len(digest) == 0 || !crypto.ConstantTimeEqual(grant.AcceptanceDigest, digest) {
 				return ErrInvitationUnavailable
 			}
-			role = grant.Role
-			retry = true
+			offer = InvitationOffer{Role: grant.Role, Retry: true}
 			return nil
 		}
 		now, err := s.TenantDatabaseTimeTx(ctx, tx, tenant)
@@ -192,11 +260,15 @@ func (s *Store) CheckAdministratorInvitation(ctx context.Context, tenant, subjec
 		if now.Before(grant.IssuedAt) || !now.Before(grant.ExpiresAt) {
 			return ErrInvitationUnavailable
 		}
-		role = grant.Role
+		custom, err := s.RequireInvitedRoleTx(ctx, tx, tenant, grant)
+		if err != nil {
+			return err
+		}
+		offer = InvitationOffer{Role: grant.Role, Custom: custom}
 		return nil
 	})
 	if err != nil {
-		return false, "", err
+		return InvitationOffer{}, err
 	}
-	return retry, role, nil
+	return offer, nil
 }

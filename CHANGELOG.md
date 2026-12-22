@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+- An invitation can give a new colleague one of the workspace's own roles and a contact
+  email. It offered only the five built-in roles, so a least-privilege responder needed a
+  second administrator action after joining. The person sees what the role allows before
+  choosing a passphrase. Editing the role ends an open link, and the address enters the
+  event log only when the invitation is accepted.
 - An AI agent's read says more than that it worked. 249 of the 319 MCP reads returned
   only a receipt. They now return what the API contract types: counts, states,
   numbers, times and IDs. Names, addresses, notes and errors stay out, so they can

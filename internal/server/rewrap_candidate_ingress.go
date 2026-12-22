@@ -297,6 +297,15 @@ func validateSealedIngressCandidate(ctx context.Context, access tenantseal.Acces
 				return err
 			}
 			acceptance = scoped.AdministratorInvitationAccepted
+		case projections.OwnRoleInvitationSchema:
+			var scoped projections.OwnRoleInvitationAccepted
+			if err := decodeSealedIngressPayload(event.Data, &scoped); err != nil {
+				return err
+			}
+			if _, err := projections.InvitationRole(event.SchemaVersion, scoped.Role); err != nil {
+				return err
+			}
+			acceptance = scoped.AdministratorInvitationAccepted
 		default:
 			return fmt.Errorf("server: unsupported administrator invitation format")
 		}

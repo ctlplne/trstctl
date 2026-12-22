@@ -57,23 +57,16 @@ group on a shared trstctl deployment.
    only on that team's data.
 
 2. Wire browser sign-in to your identity provider. For OIDC, set the issuer, client
-   id, and redirect URI. For SAML, set the SP entity ID, metadata URL, ACS URL, and
+   id, redirect URI and, for a confidential client, its
+   [secret](../operator/oidc-runbooks/index.md#store-the-client-secret). For SAML, set
+   the SP entity ID, metadata URL, ACS URL, and
    IdP metadata file. For LDAP / Active Directory, set the directory URL, user lookup
-   or direct-bind template, group search, and session-secret file. The callback
+   or direct-bind template, and group search. The callback
    verifies the OIDC id_token, SAML signature, or LDAP bind before minting an
    `HttpOnly` session cookie. See [Platform & API](../features/platform-and-api.md).
 
-   ```yaml
-   auth:
-     oidc:
-       enabled: true
-     saml:
-       enabled: false
-     ldap:
-       enabled: false
-   ```
-
    ```sh
+   export TRSTCTL_AUTH_OIDC_ENABLED=true
    export TRSTCTL_AUTH_OIDC_ISSUER=https://login.example.com/
    export TRSTCTL_AUTH_OIDC_CLIENT_ID=trstctl-web
    export TRSTCTL_AUTH_OIDC_REDIRECT_URI=https://trstctl.example.com/auth/callback
@@ -120,7 +113,11 @@ group on a shared trstctl deployment.
    ```yaml
    auth:
      oidc:
-       tenant_claim: "tenant"
+       groups_claim: groups
+       tenant_mappings:
+         - group: payments-team
+           tenant_id: 22222222-2222-2222-2222-222222222222
+           roles: [operator]
    ```
 
    -> each browser session is confined to its mapped tenant; cross-team leakage is

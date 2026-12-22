@@ -619,7 +619,9 @@ continue** records the decisions in the tenant's audit history.
 Give each person their own account so you can see who made each change.
 Sign in as a local administrator, open **Operations → People and roles** at `/admin/access`,
 choose **Invite a local user** and enter a new user name. Choose an initial
-role before creating the invitation link. The form starts with Viewer.
+role before creating the invitation link. The form starts with Viewer. It also
+lists the [roles your workspace defined](configuration.md#custom-roles). Add a
+**contact email** if this person should receive notices such as certificate expiry.
 
 | Role | What this person can do |
 | --- | --- |
@@ -634,17 +636,19 @@ receipt, then send the link privately to the intended person. The link works
 once and expires in one hour. If the role is wrong, create a replacement for
 the same user name before the person joins. Only the newest link works.
 Invitations issued by earlier administrator-only versions still grant Administrator.
+A link for one of your own roles stops working when somebody edits or deletes that
+role, because it would then grant something else. Create a new link in that case.
 
-The recipient opens the link on the same installation and checks the role
-shown by the server before choosing a passphrase. They select **Go to sign-in**
-and sign in with their own account. Under **People and roles**, select
-**Refresh access data** and expand **SSO groups and role bindings** to
-check the role in the roster. Use **Edit roles** to add an email address or
-change the role. For [personal expiry alerts](features/policy-and-governance.md#personal-expiry-email),
+The recipient opens the link on the same installation and checks the role, what it
+allows and the contact email shown by the server before choosing a passphrase. They
+select **Go to sign-in** and sign in with their own account. Under **People and
+roles**, select **Refresh access data** and expand **SSO groups and role bindings** to
+check the role in the roster. Use **Edit roles** to change the role or the email
+address later. For [personal expiry alerts](features/policy-and-governance.md#personal-expiry-email),
 give each responder a distinct mailbox and check the primary and backup
-when assigning the certificate.
-Local invitations offer the five built-in human roles. Use the dedicated
-enrollment flows for automation identities.
+when assigning the certificate. The address is recorded only when the person accepts,
+so an unused invitation leaves none behind.
+Use the dedicated enrollment flows for automation identities.
 
 When a local user leaves, offboard them under **People and roles**: their
 sessions, API tokens, passkeys and passphrase stop working at once. If they come
