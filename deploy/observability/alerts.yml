@@ -757,6 +757,24 @@ groups:
           summary: "a certificate that trstctl signs for itself ends in under 60 days"
           description: "The certificate named {{ $labels.certificate }} is renewed when a control plane starts, so this one has run for a very long time or could not renew it. When it ends, what it signs ends too. Restart the control plane and read its log; see docs/operations.md, section \"The certificates trstctl signs for itself\"."
 
+      - alert: TrstctlAPITokensEnding
+        expr: max(trstctl_api_tokens_ending) > 0
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "an API token that somebody relies on ends soon"
+          description: "A pipeline, a Kubernetes issuer or an integration that uses such a token is refused from that moment. List them with 'trstctl-cli access tokens list' (ends_soon) or in Access. Make a new token, put it wherever the old one is used, then revoke the old one; the alert clears with the revocation."
+
+      - alert: TrstctlLicenseEnding
+        expr: (trstctl_license_expiry_timestamp_seconds - time()) < 30 * 86400
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "the trstctl license ends within 30 days, or has ended"
+          description: "After its end a license keeps working for 30 more days. Then commercial features become read-only; everything in the free core keeps working. Install the new license file and restart the control plane."
+
       - alert: TrstctlAgentBulkheadSaturated
         expr: sum(increase(trstctl_agent_bulkhead_rejections_total[5m])) > 0
         for: 1m

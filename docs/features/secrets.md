@@ -144,9 +144,9 @@ and listings; another tenant gets a 404 — every table is RLS-scoped.
 A deleted secret is kept, sealed with its version history, for
 `secrets.deleted_retention` (default 30 days; `0s` keeps none) so it can be restored
 (A236-L4). `GET /api/v1/secrets/deleted` lists what is kept, without values
-(`trstctl secrets deleted list`). `POST /api/v1/secrets/deleted/{name}` brings one back
-at the version it had, with its owner and history (`trstctl secrets deleted restore`).
-`DELETE /api/v1/secrets/deleted/{name}` purges it now (`trstctl secrets deleted purge
+(`trstctl-cli secrets deleted list`). `POST /api/v1/secrets/deleted/{name}` brings one back
+at the version it had, with its owner and history (`trstctl-cli secrets deleted restore`).
+`DELETE /api/v1/secrets/deleted/{name}` purges it now (`trstctl-cli secrets deleted purge
 --force`). A restore is a secret change like any other: it's idempotent, takes dual
 control when the tenant requires it, and answers `409` while a live secret holds the
 name. Deleting a secret again replaces what was kept, and the leader's hourly sweep
@@ -182,13 +182,13 @@ writes go through the path above.
 A **project** groups an application's secrets by environment over the same native
 store: a secret belongs to project `payments`, environment `stage` when its name starts
 with `payments/stage/` (the rest is its folder path and key), so references, history,
-recovery, sync and `trstctl run` work unchanged and nothing is copied to a second store.
+recovery, sync and `trstctl-cli run` work unchanged and nothing is copied to a second store.
 Set one up with slugs only:
 
 ```
-trstctl secrets projects create -f payments.json   # {"slug":"payments","environments":[{"slug":"dev"},{"slug":"stage","restricted":true}]}
-trstctl secrets projects members grant payments team-a-ci -f grant.json   # {"role":"developer","environments":["stage"]}
-trstctl secrets projects show payments
+trstctl-cli secrets projects create -f payments.json   # {"slug":"payments","environments":[{"slug":"dev"},{"slug":"stage","restricted":true}]}
+trstctl-cli secrets projects members grant payments team-a-ci -f grant.json   # {"role":"developer","environments":["stage"]}
+trstctl-cli secrets projects show payments
 ```
 
 An unrestricted environment behaves like any tenant secret. A **restricted** environment
@@ -300,7 +300,7 @@ To answer "who read this secret and when", search the audit log by type and
 name: in the console's **Audit** page, or
 
 ```bash
-trstctl audit events --type secret.read_recorded --q payments/stage/db/password
+trstctl-cli audit events --type secret.read_recorded --q payments/stage/db/password
 ```
 
 or `GET /api/v1/audit/events?type=secret.read_recorded&q=payments/stage/db/password`.
@@ -318,8 +318,8 @@ shows it, a source with no owner gives none, and an update keeps the target's ow
 Apply the plan by that digest:
 
 ```
-trstctl secrets projects promote preview payments -f promote.json   # {"from":"dev","to":"stage","folder":"db"}
-trstctl secrets projects promote apply payments -f apply.json       # the same body plus "plan_digest"
+trstctl-cli secrets projects promote preview payments -f promote.json   # {"from":"dev","to":"stage","folder":"db"}
+trstctl-cli secrets projects promote apply payments -f apply.json       # the same body plus "plan_digest"
 ```
 
 A reference into the source environment (`${secret.payments/dev/db/password}`) is
@@ -369,8 +369,8 @@ Like a promotion, the plan is value-free and applied by its digest, the whole fo
 changes in one batch or not at all, and a change after the preview makes the plan stale:
 
 ```
-trstctl secrets projects restore preview payments -f restore.json   # {"environment":"stage","folder":"db","at":"2026-11-01T10:00:00Z"}
-trstctl secrets projects restore apply payments -f apply.json       # the same body plus "plan_digest"
+trstctl-cli secrets projects restore preview payments -f restore.json   # {"environment":"stage","folder":"db","at":"2026-11-01T10:00:00Z"}
+trstctl-cli secrets projects restore apply payments -f apply.json       # the same body plus "plan_digest"
 ```
 
 A restore never brings back a dead credential silently. A version whose credential a
@@ -1200,12 +1200,12 @@ but timed out waiting for delivery, HTTP 504 includes `code=lease_request_pendin
 and `lease_id`. A proxy may discard the entire reply. A missing ID or an empty
 page does not prove cancellation. Refresh before deciding what to do next.
 
-- `trstctl secrets leases list --limit 10` calls `GET /api/v1/secrets/leases`
+- `trstctl-cli secrets leases list --limit 10` calls `GET /api/v1/secrets/leases`
   with `secrets:read`. It lists your own requests for currently visible providers
   in this tenant, newest first. The page size defaults to 20 and accepts 1 to 100.
   Pass `next_cursor` as `--cursor` to continue. Requests with no recorded requester
   or with a disconnected provider cannot be found here. Ask an administrator to
-  check them. Use `trstctl secrets leases get LEASE_ID` to inspect a result.
+  check them. Use `trstctl-cli secrets leases get LEASE_ID` to inspect a result.
 - `GET /api/v1/secrets/leases/providers` returns the running version’s setup recipes (including the
   `aws-iam` compatibility name for `aws-sts`, and `auth0`, `unix`, `windows`, `iosxe`,
   `junos`, `eos`, `fortigate`, `bigip`, `redfish`, `esxi`, `vcenter-sso`, `okta-user`,
@@ -2855,9 +2855,9 @@ delete keys, so one whose source is gone stays, `orphaned`). Define it once, the
 and apply:
 
 ```
-trstctl secrets scoped-syncs define -f sync.json   # {"name":"payments-prod","source_prefix":"payments/prod/","target":"vault","destination_prefix":"payments","delete_scope":"managed"}
-trstctl secrets scoped-syncs preview <id>
-trstctl secrets scoped-syncs apply <id> -f apply.json   # {"plan_digest":"…"}
+trstctl-cli secrets scoped-syncs define -f sync.json   # {"name":"payments-prod","source_prefix":"payments/prod/","target":"vault","destination_prefix":"payments","delete_scope":"managed"}
+trstctl-cli secrets scoped-syncs preview <id>
+trstctl-cli secrets scoped-syncs apply <id> -f apply.json   # {"plan_digest":"…"}
 ```
 
 Preview and apply bound destination discovery to 1,000 keys and a 30-second
@@ -2899,7 +2899,7 @@ records alike, so a rebuild reaches the same names (A237-L5). The definition's n
 slug, stays as written, and the subject's export lists each sync that names them.
 
 A definition is `manual` (it waits for a reviewed apply) or `auto`
-(`trstctl secrets scoped-syncs mode <id> -f mode.json` with `{"mode":"auto"}`, or
+(`trstctl-cli secrets scoped-syncs mode <id> -f mode.json` with `{"mode":"auto"}`, or
 `"mode":"auto"` at definition). On the leader, the control plane checks auto syncs every
 30 seconds. When a sync's source names or versions changed, or every 15 minutes for
 drift, it plans the sync again. A sync can set its own drift-check interval
@@ -2925,7 +2925,7 @@ asks again. Leaving the `approved` mode, or removing an approved sync, needs
 `access:write`, so the members it gates can't lift the gate themselves.
 
 A definition is replaced in place, under the same ID and history (A237-L3), with `PUT
-/api/v1/secrets/scoped-syncs/{id}` (`trstctl secrets scoped-syncs replace <id> -f def.json`).
+/api/v1/secrets/scoped-syncs/{id}` (`trstctl-cli secrets scoped-syncs replace <id> -f def.json`).
 It takes the same body and checks as a new definition. A replacement that keeps the
 destination keeps the keys the sync manages there. One that moves it (another target,
 destination prefix or key transform) releases them: they stay where they are, as on
@@ -3117,7 +3117,7 @@ the stored secret is indistinguishable from any other, and then registers it. Fr
 the CLI, create the secret yourself and register it:
 
 ```bash
-trstctl-cli secrets store create -f bait.json
+trstctl-cli secrets store put -f bait.json
 trstctl-cli secrets honeytokens secrets register -f decoy.json
 ```
 
@@ -3618,7 +3618,7 @@ command line.
 A leaked secret a scan found moves into the native store from the CLI (P6):
 
 ```
-trstctl secrets scans move <finding-id> --repo ./payments --name payments/slack-bot-token
+trstctl-cli secrets scans move <finding-id> --repo ./payments --name payments/slack-bot-token
 ```
 
 The served finding is redacted — it names the rule, the file and the line, never the
@@ -3629,14 +3629,14 @@ finding with `POST /api/v1/discovery/findings/{id}/secret-move` by the secret's 
 version only. The same local run lists every history commit that still holds the value;
 those locations (commit, file, line, rule — no value) are kept on the finding as
 `secret_move.history_residue`. The CLI prints the reference to use instead
-(`${secret.payments/slack-bot-token}`, or `trstctl run --secret ENV=payments/slack-bot-token`).
+(`${secret.payments/slack-bot-token}`, or `trstctl-cli run --secret ENV=payments/slack-bot-token`).
 The value appears in no finding, event or log.
 
 A leak a third-party scan found (in a Slack or Jira export, a CI log or a registry
 export) moves the same way from your copy of that export (P6-L7):
 
 ```
-trstctl secrets scans move <finding-id> --export ./slack-export --name deploys/slack-bot-token
+trstctl-cli secrets scans move <finding-id> --export ./slack-export --name deploys/slack-bot-token
 ```
 
 The finding names the file inside the export and the line; the CLI re-finds the value in
@@ -4386,11 +4386,11 @@ The saved URL reopens that exact review or its already queued operation.
 The CLI follows the same contract:
 
 ```sh
-trstctl access discovery rotation preview ACCOUNT -f reconcile-preview.json
-trstctl access discovery rotation approval ACCOUNT -f reconcile-approval.json
-trstctl access discovery rotation review PLAN_ID
-trstctl access discovery rotation pending ACCOUNT PLAN_ID --approval-request-id APPROVAL_ID
-trstctl access discovery rotation queue ACCOUNT -f approved-reconcile.json
+trstctl-cli access discovery rotation preview ACCOUNT -f reconcile-preview.json
+trstctl-cli access discovery rotation approval ACCOUNT -f reconcile-approval.json
+trstctl-cli access discovery rotation review PLAN_ID
+trstctl-cli access discovery rotation pending ACCOUNT PLAN_ID --approval-request-id APPROVAL_ID
+trstctl-cli access discovery rotation queue ACCOUNT -f approved-reconcile.json
 ```
 
 The preview input sets `mode: "reconcile"` alongside `secret_name`, `order` and
@@ -4452,9 +4452,9 @@ forward work cannot be replaced this way.
 Headless operators use the same review and queue:
 
 ```sh
-trstctl access discovery rotation get ROTATION_ID
-trstctl access discovery rotation recovery-preview ROTATION_ID --step-id STEP_ID
-trstctl access discovery rotation recovery-queue ROTATION_ID --force -f recovery.json
+trstctl-cli access discovery rotation get ROTATION_ID
+trstctl-cli access discovery rotation recovery-preview ROTATION_ID --step-id STEP_ID
+trstctl-cli access discovery rotation recovery-queue ROTATION_ID --force -f recovery.json
 ```
 
 `recovery.json` contains `step_id`, `intent_digest`, `recovery_digest`, a bounded
@@ -4507,11 +4507,11 @@ control. Existing operations expose the same frozen pages to read-only operators
 The server rechecks authority when the exact sealed intent is queued.
 
 ```sh
-trstctl access discovery reviews open ACCOUNT_ID -f review.json
-trstctl access discovery reviews append REVIEW_ID 0 -f page-0.json
-trstctl access discovery reviews page REVIEW_ID 0
-trstctl access discovery reviews get REVIEW_ID
-trstctl access discovery reviews seal REVIEW_ID -f seal.json
+trstctl-cli access discovery reviews open ACCOUNT_ID -f review.json
+trstctl-cli access discovery reviews append REVIEW_ID 0 -f page-0.json
+trstctl-cli access discovery reviews page REVIEW_ID 0
+trstctl-cli access discovery reviews get REVIEW_ID
+trstctl-cli access discovery reviews seal REVIEW_ID -f seal.json
 ```
 
 A reconciliation uses the same sealed intent with `mode: "reconcile"`. Request

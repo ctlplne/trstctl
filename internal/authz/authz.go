@@ -459,6 +459,9 @@ type Principal struct {
 	// TokenExpiresAt bounds the lifetime of a successor minted with this
 	// bearer. It is zero for browser sessions and non-expiring credentials.
 	TokenExpiresAt time.Time
+	// TokenEndsSoon marks a bearer that should be replaced before TokenExpiresAt. The
+	// answers to its requests say so.
+	TokenEndsSoon bool
 	// TokenID is the API token or machine session the request authenticated
 	// with, empty for browser sessions (M0021).
 	TokenID string

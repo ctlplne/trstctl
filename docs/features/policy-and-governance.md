@@ -443,18 +443,18 @@ A user with `owners:write` can revoke an active exception with a reason. API and
 CLI equivalents are `GET` and `POST`
 `/api/v1/identities/{id}/ownership-exceptions` and `POST`
 `/api/v1/identities/{id}/ownership-exceptions/{exception_id}/revoke`, or
-`trstctl owners exceptions list|grant|revoke`. The CLI requires `--force` for
+`trstctl-cli owners exceptions list|grant|revoke`. The CLI requires `--force` for
 revocation. Expiry or revocation removes this temporary admission proof; it
 does not repair the owner record or provide a permanent waiver.
 
 **Status:** served for managed identities plus discovery-fed NHIs.
 
 For a one-time ownership CSV import, create the owner record first, then run
-`trstctl owners import -f ownership.csv`. The file needs an `owner` column; it may
+`trstctl-cli owners import -f ownership.csv`. The file needs an `owner` column; it may
 also carry `application_id`, `service`, `business_unit`, `environment`, and
 `source_ref`. The CLI sends it as `text/csv`. An import records disagreements in
-`trstctl owners ownership-conflicts`; resolve each one with a reason using
-`trstctl owners resolve-conflict <id> -f request.json`. A CSV row cannot invent
+`trstctl-cli owners ownership-conflicts`; resolve each one with a reason using
+`trstctl-cli owners resolve-conflict <id> -f request.json`. A CSV row cannot invent
 an owner or overwrite an attested field. The decision target must be an
 existing, open disagreement in the caller's tenant: an unknown ID returns 404,
 and a second decision with a new idempotency key returns 409 rather than
@@ -470,7 +470,7 @@ Scheduled ServiceNow reconciliation is configured with
 URL, a `secret://` token reference, an interval of at least 300 seconds, and
 relay execution. `GET /api/v1/owners/cmdb-schedule` distinguishes never
 configured, paused, incomplete, failed, and completed coverage.
-`POST /api/v1/owners/cmdb-schedule/run` (`trstctl owners cmdb-schedule run`)
+`POST /api/v1/owners/cmdb-schedule/run` (`trstctl-cli owners cmdb-schedule run`)
 starts a sweep now, as the scheduler's own durable relay job, without waiting
 for the interval; it refuses a paused schedule and never stacks a read behind a
 sweep that is still in flight.
@@ -1908,7 +1908,7 @@ observer's matching report.
 The response carries the record, a compact JWS over its exact bytes (artifact domain
 `trstctl.audit-evidence/credential-assurance-record/v1`, signed by the isolated
 signer's `audit-export` key), its SHA-256, the signer's public JWK set, and a
-Markdown rendering. `trstctl certificates verify-assurance-record --record <file>
+Markdown rendering. `trstctl-cli certificates verify-assurance-record --record <file>
 --audit-jwks <pinned file>` checks a saved record offline: the signature and its
 domain against a JWK set you pinned separately (the file's own copy is never
 trusted), and that the record beside the signature is exactly the signed one; a

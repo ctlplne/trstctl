@@ -372,7 +372,7 @@ input after successful issuance; a failed attempt retains it for an unchanged re
 The CLI supports the same no-effect review:
 
 ```sh
-trstctl workloads attested-issuance preview -f attested-request.json
+trstctl-cli workloads attested-issuance preview -f attested-request.json
 ```
 
 The JSON uses the same `method`, `payload_base64`, `public_key_pem`, and optional

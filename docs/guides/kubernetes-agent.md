@@ -34,6 +34,12 @@ controller did not renew its certificate: from the second day on, a restart of t
 control plane ended its posture reports and trust rollouts. Give it a new token when you
 upgrade it from one of these releases.
 
+The API token that the controller issues with, `token` in
+`Secret/trstctl-cert-manager-issuer`, ends as every API token does, by default 90 days
+after it was made. The controller says so in its log once a day during the last 14 days.
+Make a new token with the same scope and replace the Secret; the controller uses it from
+its next request, without a restart. Then revoke the old one.
+
 The shipped RBAC lets the controller write Secrets only in its own namespace
 (`trstctl-agents`). A `Certificate` in another namespace (for example `apps`)
 needs a namespaced Role and RoleBinding there that lets

@@ -1063,7 +1063,7 @@ func (a *API) previewDynamicSecretLease(w http.ResponseWriter, r *http.Request) 
 		ExecuteExternalEffects: []string{externalEffect},
 		RecoverySteps:          recoverySteps,
 		VerificationSteps:      verificationSteps,
-		CLIArgv:                []string{"trstctl", "secrets", "leases", "preview", "-f", "dynamic-lease.json"},
+		CLIArgv:                []string{"trstctl-cli", "secrets", "leases", "preview", "-f", "dynamic-lease.json"},
 		DataHandling:           "Preview never resolves or receives provider credentials. Issue returns the generated credential once; only sealed recovery state and non-secret lease/provider handles remain. Never place the generated credential in URLs, logs, screenshots, or browser storage.",
 	})
 }

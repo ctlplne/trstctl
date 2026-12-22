@@ -1194,6 +1194,7 @@ APIToken = TypedDict(
     'APIToken',
     {
         'created_at': str,
+        'ends_soon': bool,
         'expires_at': str,
         'id': str,
         'minted_by': str,
@@ -1222,6 +1223,7 @@ APITokenCreateResponse = TypedDict(
     'APITokenCreateResponse',
     {
         'created_at': str,
+        'ends_soon': bool,
         'expires_at': str,
         'id': str,
         'minted_by': str,

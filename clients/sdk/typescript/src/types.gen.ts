@@ -14023,6 +14023,8 @@ export interface components {
         APIToken: {
             /** Format: date-time */
             created_at: string;
+            /** @description Replace the token now: it ends within 14 days, or a quarter of its life if that is shorter. False for a token that was made for less than a week. The answer to a request that uses such a token carries its end in the Trstctl-Token-Expires header. */
+            ends_soon: boolean;
             /** Format: date-time */
             expires_at?: string;
             /** Format: uuid */
@@ -14051,6 +14053,8 @@ export interface components {
         APITokenCreateResponse: {
             /** Format: date-time */
             created_at: string;
+            /** @description Replace the token now: it ends within 14 days, or a quarter of its life if that is shorter. False for a token that was made for less than a week. The answer to a request that uses such a token carries its end in the Trstctl-Token-Expires header. */
+            ends_soon: boolean;
             /** Format: date-time */
             expires_at?: string;
             /** Format: uuid */

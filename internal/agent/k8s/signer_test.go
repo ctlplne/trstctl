@@ -8,6 +8,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -165,3 +167,50 @@ type readErrorCloser struct {
 
 func (r readErrorCloser) Read([]byte) (int, error) { return 0, r.err }
 func (r readErrorCloser) Close() error             { return nil }
+
+// The controller runs for months and its API token for 90 days. A new token in the mounted
+// Secret takes effect at once, and the control plane's word that one ends is passed on.
+func TestHTTPSignerFollowsItsTokenFile(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "token")
+	write := func(token string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(token+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	end := time.Now().Add(72 * time.Hour).UTC().Truncate(time.Second)
+	var sent []string
+	httpClient := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		sent = append(sent, req.Header.Get("Authorization"))
+		header := make(http.Header)
+		if req.Header.Get("Authorization") == "Bearer first" {
+			header.Set("Trstctl-Token-Expires", end.Format(time.RFC3339))
+		}
+		return &http.Response{StatusCode: http.StatusCreated, Header: header, Request: req,
+			Body: io.NopCloser(strings.NewReader(`{"certificate_pem":"-----BEGIN CERTIFICATE-----\nserved\n-----END CERTIFICATE-----\n"}`))}, nil
+	})}
+	var ends []time.Time
+	signer := k8s.NewHTTPSigner("https://trstctl.example/issue", httpClient, k8s.WithBearerTokenFile(file), k8s.WithTokenEnd(func(at time.Time) { ends = append(ends, at) }))
+	sign := func() error {
+		_, err := signer.Sign(t.Context(), []byte("csr-der"), time.Hour)
+		return err
+	}
+	for _, token := range []string{"first", "second"} {
+		write(token)
+		if err := sign(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(sent) != 2 || sent[0] != "Bearer first" || sent[1] != "Bearer second" {
+		t.Errorf("the requests carried %q, want each token as it was in the file", sent)
+	}
+	if len(ends) != 1 || !ends[0].Equal(end) {
+		t.Errorf("reported ends %v, want only the first token's, %s", ends, end)
+	}
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := sign(); err == nil || len(sent) != 2 {
+		t.Errorf("without its token file the signer sent a request: %v", err)
+	}
+}

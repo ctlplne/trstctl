@@ -149,6 +149,35 @@ type APITokenRecord struct {
 	EventSequence uint64
 }
 
+// Whatever uses an API token stops when the token ends. Its users hear of that in the last
+// quarter of its life, at most apiTokenNotice ahead. A token made for less than
+// apiTokenNoticeLife is meant to end, and says nothing.
+const (
+	apiTokenNotice     = 14 * 24 * time.Hour
+	apiTokenNoticeLife = 7 * 24 * time.Hour
+)
+
+// EndsSoon reports whether the token should be replaced now. APITokensEndingSoon applies
+// the same rule.
+func (r APITokenRecord) EndsSoon(now time.Time) bool {
+	if r.RevokedAt != nil || r.ExpiresAt == nil || !r.ExpiresAt.After(now) {
+		return false
+	}
+	life := r.ExpiresAt.Sub(r.CreatedAt)
+	return life >= apiTokenNoticeLife && r.ExpiresAt.Sub(now) <= min(apiTokenNotice, life/4)
+}
+
+// APITokensEndingSoon counts the API tokens that should be replaced now.
+func (s *Store) APITokensEndingSoon(ctx context.Context, now time.Time) (count int64, err error) {
+	err = s.pool.QueryRow(ctx,
+		//trstctl:system-query — cross-tenant by design: a deployment-wide count for the metrics; no tenant, subject or token leaves the query.
+		`SELECT count(*) FROM api_tokens
+		  WHERE revoked_at IS NULL AND expires_at > $1::timestamptz AND expires_at - created_at >= $2::interval
+		    AND expires_at - $1::timestamptz <= least($3::interval, (expires_at - created_at) / 4)`,
+		now, apiTokenNoticeLife, apiTokenNotice).Scan(&count)
+	return count, err
+}
+
 // Where a token was minted.
 const (
 	// APITokenOriginAPI is a token minted through the served API.

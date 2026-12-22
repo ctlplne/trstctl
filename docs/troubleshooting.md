@@ -409,5 +409,5 @@ trstctl support-bundle --output trstctl-support.tar.gz \
 
 The addendum excludes tenant ids, timestamps, diagnostic ids, and exact
 operation, identity, and endpoint references. Use the authenticated Protocols
-console or `trstctl enrollment diagnostics` when those troubleshooting refs are
+console or `trstctl-cli enrollment diagnostics` when those troubleshooting refs are
 needed; do not move them into a support ticket by copying the live API response.

@@ -3670,6 +3670,10 @@
             "format": "date-time",
             "type": "string"
           },
+          "ends_soon": {
+            "description": "Replace the token now: it ends within 14 days, or a quarter of its life if that is shorter. False for a token that was made for less than a week. The answer to a request that uses such a token carries its end in the Trstctl-Token-Expires header.",
+            "type": "boolean"
+          },
           "expires_at": {
             "format": "date-time",
             "type": "string"
@@ -3719,7 +3723,8 @@
           "subject",
           "minted_by",
           "scopes",
-          "created_at"
+          "created_at",
+          "ends_soon"
         ],
         "type": "object"
       },
@@ -3750,6 +3755,10 @@
           "created_at": {
             "format": "date-time",
             "type": "string"
+          },
+          "ends_soon": {
+            "description": "Replace the token now: it ends within 14 days, or a quarter of its life if that is shorter. False for a token that was made for less than a week. The answer to a request that uses such a token carries its end in the Trstctl-Token-Expires header.",
+            "type": "boolean"
           },
           "expires_at": {
             "format": "date-time",
@@ -3793,6 +3802,7 @@
           "minted_by",
           "scopes",
           "created_at",
+          "ends_soon",
           "token"
         ],
         "type": "object"

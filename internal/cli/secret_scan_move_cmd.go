@@ -139,15 +139,15 @@ func runSecretScanMove(ctx context.Context, args []string, env Env, stdout, stde
 	}
 	_, _ = fmt.Fprintf(stdout, "moved finding %s into %s (version %d)\n", findingID, *name, version)
 	_, _ = fmt.Fprintf(stdout, "reference: ${secret.%s}\n", *name)
-	_, _ = fmt.Fprintf(stdout, "use it:    trstctl run --secret ENV_NAME=%s -- <command>\n", *name)
+	_, _ = fmt.Fprintf(stdout, "use it:    trstctl-cli run --secret ENV_NAME=%s -- <command>\n", *name)
 	if len(residue) > 0 {
 		_, _ = fmt.Fprintf(stdout, "history:   %d commit(s) still hold the value; cleaning the file does not end the exposure, rotating does\n", len(residue))
 	}
 	if thirdParty {
-		_, _ = fmt.Fprintf(stdout, "next:      rotate the value at its issuer, store the new one (trstctl secrets store update %s -f new.json) and remove it at %s; the finding closes when a consumer reads the new version and a scan of a new export no longer sees the leak\n", *name, finding.Metadata.Provider)
+		_, _ = fmt.Fprintf(stdout, "next:      rotate the value at its issuer, store the new one (trstctl-cli secrets store update %s -f new.json) and remove it at %s; the finding closes when a consumer reads the new version and a scan of a new export no longer sees the leak\n", *name, finding.Metadata.Provider)
 		return 0
 	}
-	_, _ = fmt.Fprintf(stdout, "next:      rotate the value at its issuer, store the new one (trstctl secrets store update %s -f new.json), remove it from %s and commit; the finding closes when a consumer reads the new version and a scan no longer sees the leak\n", *name, finding.Metadata.File)
+	_, _ = fmt.Fprintf(stdout, "next:      rotate the value at its issuer, store the new one (trstctl-cli secrets store update %s -f new.json), remove it from %s and commit; the finding closes when a consumer reads the new version and a scan no longer sees the leak\n", *name, finding.Metadata.File)
 	return 0
 }
 

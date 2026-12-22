@@ -7898,7 +7898,7 @@ export const messages = {
   "secrets.sessions.revoke": { defaultMessage: "Revoke", description: "Session ledger action: deny the linked bearer and mark the session revoked." },
   "secrets.sessions.endedItself": {
     defaultMessage: "Ended itself",
-    description: "Session ledger: a revoked session that ended itself (a CSI volume's session at unpublish, or `trstctl secrets sessions end`).",
+    description: "Session ledger: a revoked session that ended itself (a CSI volume's session at unpublish, or `trstctl-cli secrets sessions end`).",
   },
   "secrets.sessions.revokedBy": { defaultMessage: "Revoked by {subject}", description: "Session ledger: who revoked a session." },
   "secrets.sessions.empty": { defaultMessage: "No sessions issued yet.", description: "Session ledger empty state." },
@@ -11351,6 +11351,10 @@ export const messages = {
   "keyReview.failed": {
     defaultMessage: "Revocation could not be confirmed. Reload the key list before trying again.",
     description: "API key identification, confirmation and safe recovery in Access and Secrets.",
+  },
+  "keyReview.endsSoon": {
+    defaultMessage: "Ends soon: replace it",
+    description: "Warning under the status of an API token that ends within two weeks.",
   },
   "keyReview.verified": {
     defaultMessage: "Confirmed revocation of key {id}.",
@@ -22575,7 +22579,7 @@ export const messages = {
   },
   "sshTrust.krlFleet.refusingHint": {
     defaultMessage:
-      "A refusing host keeps its list on purpose. If this control plane replaced or restored the one that host followed, adopt the list the host holds with trstctl ssh krl adopt.",
+      "A refusing host keeps its list on purpose. If this control plane replaced or restored the one that host followed, adopt the list the host holds with trstctl-cli ssh krl adopt.",
     description: "Next step for hosts refusing the current SSH KRL.",
   },
   "sshTrust.hostTrust.heading": {

@@ -29,7 +29,7 @@ function embeddedSignature(bom: unknown): { algorithm: string; keyId: string } |
 // Q3: the crypto inventory as a signed CycloneDX CBOM. "CycloneDX CBOM"
 // saves the BOM a scanner or an agency ingests, signed in place (Q3-L1);
 // "Signed export" saves it with the JWS beside it for offline verification
-// (trstctl cbom verify-cyclonedx).
+// (trstctl-cli cbom verify-cyclonedx).
 export function CBOMCycloneDXExport() {
   const { t } = useTranslation();
   const [version, setVersion] = useState<CycloneDXVersion>("1.6");

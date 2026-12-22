@@ -1316,6 +1316,26 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     expect(row("key-a").getByRole("button", { name: "Revoke" })).toBeEnabled();
   });
 
+  it("asks to replace the access keys that end soon", async () => {
+    const meta = { tenant_id: "tenant-a", subject: "nightly-pipeline", scopes: ["access:read"], created_at: "2026-08-20T10:00:00Z", minted_by: "" };
+    const end = "2999-01-01T00:00:00Z";
+    apiMock.apiTokens.mockResolvedValue({
+      items: [
+        { ...meta, id: "key-ends", expires_at: end, ends_soon: true },
+        { ...meta, id: "key-lasts", expires_at: end, ends_soon: false },
+        { ...meta, id: "key-gone", expires_at: end, ends_soon: true, revoked_at: "2026-08-21T10:00:00Z" },
+      ],
+    });
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("heading", { level: 1, name: "People and roles" });
+    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    const row = async (id: string) => within((await screen.findByText(id)).closest("tr") as HTMLTableRowElement);
+    expect((await row("key-ends")).getByText("Ends soon: replace it")).toBeInTheDocument();
+    expect((await row("key-lasts")).queryByText("Ends soon: replace it")).toBeNull();
+    expect((await row("key-gone")).queryByText("Ends soon: replace it")).toBeNull();
+  });
+
   it("keeps denied key revocation separate from success and withholds server details", async () => {
     authFixture.subject = member.subject;
     apiMock.revokeAPIToken.mockRejectedValue(new ApiError(403, JSON.stringify({ detail: "unsafe test token detail" })));

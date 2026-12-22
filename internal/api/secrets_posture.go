@@ -403,7 +403,7 @@ func (a *API) previewSecretSync(w http.ResponseWriter, r *http.Request) {
 			"Read the external platform independently and verify its version or value digest without putting the value in evidence.",
 			"Confirm audit and event evidence contain metadata only.",
 		},
-		CLIArgv:      []string{"trstctl", "secrets", "syncs", "preview", "-f", "secret-sync.json"},
+		CLIArgv:      []string{"trstctl-cli", "secrets", "syncs", "preview", "-f", "secret-sync.json"},
 		DataHandling: "Preview reads metadata only and never decrypts, returns, logs, sends, or enqueues the secret value. Execution opens it only long enough to seal the outbox payload, then wipes the plaintext buffer.",
 	}
 	if a.secrets.be.QueueSecretSync == nil {

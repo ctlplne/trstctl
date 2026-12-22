@@ -46,7 +46,7 @@ type pcasKEMRewrapIntent struct {
 
 func pcasSuccessionApprovalUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "Usage: trstctl-cli pcas succession approval prepare -f intent.json --out payload.json")
-	_, _ = fmt.Fprintln(w, "       trstctl pcas succession approval assemble -f intent.json --payload payload.json --signature signature.bin --public-key authority.pem --out request.json")
+	_, _ = fmt.Fprintln(w, "       trstctl-cli pcas succession approval assemble -f intent.json --payload payload.json --signature signature.bin --public-key authority.pem --out request.json")
 	_, _ = fmt.Fprintln(w, "Prepare the exact request-bound payload for an independent Ed25519 approval authority; assemble verifies its detached signature and writes the body for 'pcas succession request -f'. The authority private key never enters trstctl.")
 }
 

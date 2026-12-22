@@ -275,7 +275,7 @@ For the built-in scheduled drill, retain the product evidence rather than a
 screenshot:
 
 ```sh
-trstctl platform dr-posture > restore-drill-history.json
+trstctl-cli platform dr-posture > restore-drill-history.json
 ```
 
 The `drill_history` array is newest first. Each row reports

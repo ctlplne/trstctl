@@ -410,7 +410,7 @@ The console shows newest runs first; **Load older runs** follows the bounded
 history. API clients can request `GET /api/v1/discovery/runs?order=recent&limit=50`
 and pass each returned `next_cursor` with the same `order` to page by creation
 time and run ID. The CLI exposes the same mode with
-`trstctl discovery runs list --order recent --limit 50` and accepts the returned
+`trstctl-cli discovery runs list --order recent --limit 50` and accepts the returned
 cursor with `--cursor`. Omitting `order` keeps the original ID-order contract.
 
 For a successful read of one DigiCert CertCentral or Sectigo SCM account, choose **Compare
@@ -426,7 +426,7 @@ credential's visibility or the order's status changes. This observation
 leaves renewal ownership, policy, deployment and revocation unchanged.
 Failed reads and dry runs cannot establish a baseline. Saving a new source
 configuration starts a fresh series. The CLI exposes the same records with
-`trstctl discovery runs get RUN_ID --account_changes_after 0`.
+`trstctl-cli discovery runs get RUN_ID --account_changes_after 0`.
 Pass the returned `next_after` to read the next 100 orders.
 
 To move renewal of the current order, choose **Review renewal handoff** and select
@@ -461,7 +461,7 @@ old failed run remains in the audit trail.
 
 ### Continuous monitoring rollup
 
-`GET /api/v1/discovery/monitoring` (CLI: `trstctl discovery monitoring`) is a paged
+`GET /api/v1/discovery/monitoring` (CLI: `trstctl-cli discovery monitoring`) is a paged
 read-side rollup over the tenant's discovery sources, enabled schedules, last runs,
 findings, and certificate inventory — it creates no new state and joins the same
 `discovery.*` and `certificate.recorded` projections other endpoints already read. Each
@@ -569,15 +569,15 @@ path segment is refused before a token is created. Selecting **Network relay**,
 observer** also requires `agents:relay.grant`; ordinary `agents:write` authority cannot
 silently turn a host agent into a relay or an observer. If the public
 agent address or TLS name is missing, preview says exactly what must be configured and
-minting stays unavailable. Headless operators use `trstctl agents enroll-token-preview`
-with the same JSON body before `trstctl agents enroll-token`.
+minting stays unavailable. Headless operators use `trstctl-cli agents enroll-token-preview`
+with the same JSON body before `trstctl-cli agents enroll-token`.
 
 **Changing an enrolled agent's roles.** The roles live in signed SANs on the
 agent's certificate, so they change at a renewal, never by editing a row, and no
 re-enrollment is needed. An operator holding `agents:relay.grant` records the
 complete role set with **Agents → Fleet status and safe actions → Change roles**,
 `POST /api/v1/agents/{id}/roles` with `{"roles": ["host", "network"], "reason": "…"}`,
-or `trstctl agents roles grant <agent-id>`. The grant is an `agent.roles.granted`
+or `trstctl-cli agents roles grant <agent-id>`. The grant is an `agent.roles.granted`
 event; `agents:write` alone cannot record one. The agent's next heartbeat asks it
 to renew, the renewal over the agent channel signs exactly the granted roles and
 records which grant it signed (`agent.cert.renewed`, schema 2, carries the new
@@ -2134,7 +2134,7 @@ previous counts. Run the relay on a domain-joined Windows host with
 another path) and enable `adcs.ca_database` in
 `agent_channel.claimable_job_kinds`. Automation uses `POST
 /api/v1/adcs/ca-database/collect` with `ca_config` and `relay_agent_id`
-(`discovery:write`) or `trstctl adcs ca-database collect -f read.json`, and
+(`discovery:write`) or `trstctl-cli adcs ca-database collect -f read.json`, and
 `GET /api/v1/adcs/ca-database` for the counts and reads.
 
 certutil signs in to the CA as the relay's own domain identity, so a caller
@@ -2161,7 +2161,7 @@ through the normal profile path; a profile that already has the name is refused.
 The domain comes from the publishing CA's observed DNS name unless you name a
 `dns_suffix`. Automation uses `POST /api/v1/posture/adcs/templates/modernize/preview`
 and `POST /api/v1/posture/adcs/templates/modernize` (`profiles:write`), or
-`trstctl posture adcs modernize-preview -f req.json` and `... modernize -f req.json`.
+`trstctl-cli posture adcs modernize-preview -f req.json` and `... modernize -f req.json`.
 
 The baseline is 90 days, ECDSA or RSA keys, and RSA of at least 2048 bits, and it can
 only be tightened (A160-L2): `max_validity_days` (1 to 90), `key_algorithms` (a non-empty
@@ -2528,10 +2528,10 @@ and the graph's coverage statement.
 The same workflow is available through the existing CLI commands:
 
 ```sh
-trstctl discovery sources create -f source.json
-trstctl discovery sources preflight SOURCE_ID
-trstctl discovery runs start -f run.json
-trstctl discovery findings list --run_id RUN_ID
+trstctl-cli discovery sources create -f source.json
+trstctl-cli discovery sources preflight SOURCE_ID
+trstctl-cli discovery runs start -f run.json
+trstctl-cli discovery findings list --run_id RUN_ID
 ```
 
 `source.json` contains `kind`, `name` and `config`; `run.json` contains
@@ -2561,11 +2561,11 @@ For automation, write a public proposal body to a file (never credential values)
 {"finding_id":"<finding UUID>","action":"revoke_key","access_key_id":"<captured key ID>","writer_session_file_ref":"env:TRSTCTL_AWS_WRITER_SESSION_PATH","reason":"Workload replacement verified; retire this exact key","required_approvals":2}
 ```
 
-Use `trstctl access cloud changes propose --file proposal.json`,
-`trstctl access cloud changes list`, and `trstctl access cloud changes get <id>`.
+Use `trstctl-cli access cloud changes propose --file proposal.json`,
+`trstctl-cli access cloud changes list`, and `trstctl-cli access cloud changes get <id>`.
 Approve the returned approval request and exact digest through the existing
 approval commands or console. Then run
-`trstctl access cloud changes execute <id>`. Execution queues an outbox command;
+`trstctl-cli access cloud changes execute <id>`. Execution queues an outbox command;
 read the change again for its final result. A failed request can have an uncertain
 native effect: rescan before proposing recovery. A verified deletion does not
 supply replacement credentials or prove that a workload remains healthy.
@@ -2589,7 +2589,7 @@ permission for private sources.
 {"finding_id":"<user finding UUID>","action":"replace_key","access_key_id":"<captured key ID>","replacement_role_finding_id":"<role finding UUID>","replacement_provider_id":"workload-sts","replacement_role":"orders","ttl_seconds":900,"consumer":"orders-agent","consumer_subject":"<authenticated workload subject>","writer_session_file_ref":"env:TRSTCTL_AWS_WRITER_SESSION_PATH","reason":"Verify the temporary session before retiring this exact key","required_approvals":2}
 ```
 
-Use `trstctl access cloud changes propose --file replacement.json`, inspect the
+Use `trstctl-cli access cloud changes propose --file replacement.json`, inspect the
 returned exact intent, approve its digest through the human approval queue, and
 execute it with the same requester. The intent freezes both native identities,
 role authority, source configurations, provider revision, current secret version,

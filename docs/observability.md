@@ -122,6 +122,13 @@ The control plane emits, at minimum:
   `spiffe_ca` (the earliest of all tenants) and `timestamping`. A control plane renews
   them when it starts; see
   [the certificates trstctl signs for itself](operations.md#the-certificates-trstctl-signs-for-itself).
+- `trstctl_api_tokens_ending` — how many API tokens should be replaced now: they end
+  within 14 days, or within a quarter of their life if that is shorter. Tokens made for
+  less than a week do not count. `GET /api/v1/access/api-tokens` marks them with
+  `ends_soon`, and the answer to a request that uses one carries the
+  `Trstctl-Token-Expires` header, which `trstctl-cli` repeats on standard error.
+- `trstctl_license_expiry_timestamp_seconds` — when the license ends (Unix time). Absent
+  without a license.
 - `trstctl_audit_append_failures_total` — process-wide count of failed or
   unacknowledged audit event appends, with no tenant label. Any increase means
   audit evidence is uncertain; inspect the server warning and event-log health,
@@ -333,6 +340,9 @@ Baseline operator assets ship under
 | A managed certificate expired and is still in service | `trstctl_lifecycle_certificates_expired` | `TrstctlManagedCertificateExpired` |
 | A managed certificate has under a sixth of its lifetime left and no replacement | `trstctl_lifecycle_renewals_overdue` | `TrstctlRenewalsOverdue` |
 | Renewals keep failing | `trstctl_lifecycle_renewals_failing` | `TrstctlRenewalsFailing` |
+| A certificate of trstctl's own ends within 60 days | `trstctl_own_certificate_expiry_timestamp_seconds` | `TrstctlOwnCertificateExpiring` |
+| An API token that somebody relies on ends soon | `trstctl_api_tokens_ending` | `TrstctlAPITokensEnding` |
+| The license ends within 30 days | `trstctl_license_expiry_timestamp_seconds` | `TrstctlLicenseEnding` |
 | The renewal scheduler stopped completing passes | `trstctl_lifecycle_scheduler_last_success_timestamp_seconds` | `TrstctlLifecycleSchedulerStale` |
 | A committed hot-path p99 SLO is exceeded | `trstctl:slo_p99_latency_seconds` | `TrstctlPerfSLOLatencyPERFSLO###` |
 | A committed 0.10% hot-path error budget is burning too fast | `trstctl:slo_error_ratio:5m`, `trstctl:slo_error_ratio:1h` | `TrstctlPerfSLOBurnRatePERFSLO###` |

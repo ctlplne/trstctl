@@ -19,7 +19,7 @@ import (
 
 func main() {
 	// A257-L2: run as the helper that confines a launched command's network
-	// (trstctl access agent --confine-network re-runs this binary for it).
+	// (trstctl-cli access agent --confine-network re-runs this binary for it).
 	if len(os.Args) > 1 && os.Args[1] == netconfine.HelperArg {
 		os.Exit(netconfine.RunHelper(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}

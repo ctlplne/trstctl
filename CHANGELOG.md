@@ -15,6 +15,15 @@
   makes a token that brings the same agent back with its destinations and history.
   `TRSTCTL_AGENT_CHANNEL_RENEW_EXPIRED_FOR` lets a whole fleet renew by itself after an
   outage; it is off by default.
+- The docs, the console and the previews of the Secrets API name the right program. Some
+  280 commands of `trstctl-cli` were written as commands of the server, which refuses
+  them, and a few did not exist at all. A test now compares every command they name with
+  the commands there are.
+- API tokens say when they end. A token lasts 90 days by default, and nothing warned the
+  pipeline or cluster that used it. `trstctl-cli` and the Kubernetes issuer controller
+  now report it during the last 14 days, the token list marks it, and there are a metric
+  and an alert for it and for the end of the license. The controller also takes a new
+  token from its Secret without a restart.
 - An agent that restarts in the middle of a certificate renewal finishes it. If the
   answer was lost, the restarted agent was refused until its certificate ended, and a
   crash between writing the key and the certificate left an agent that did not start.

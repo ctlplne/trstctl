@@ -55,7 +55,7 @@ func TestServedSecretProjectAndEnvironmentRenameA235L3(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if code := cli.Run(t.Context(), []string{"--server", h.ts.URL, "--token", admin, "--tenant", h.tenant,
 		"secrets", "projects", "rename", "rename235", "-f", nameFile}, cli.Env{HTTPClient: h.ts.Client()}, nil, &stdout, &stderr); code != 0 {
-		t.Fatalf("trstctl secrets projects rename: %s%s", stdout.String(), stderr.String())
+		t.Fatalf("trstctl-cli secrets projects rename: %s%s", stdout.String(), stderr.String())
 	}
 	call(admin, http.MethodPost, project+"/environments/prod/rename", map[string]any{"name": "Live"}, http.StatusOK)
 

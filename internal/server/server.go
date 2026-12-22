@@ -1264,6 +1264,7 @@ type Server struct {
 	mLifecycleFailures *observ.Counter
 	mLifecycleLastOK   *observ.Gauge
 	mRenewalsFailing   *observ.Gauge
+	mTokensEnding      *observ.Gauge
 	mRenewalsOverdue   *observ.Gauge
 	mServedExpired     *observ.Gauge
 
@@ -3287,6 +3288,12 @@ func (s *Server) configureObservability(ctx context.Context, d Deps, proj *proje
 	s.mLifecycleLastOK = s.registry.Gauge("trstctl_lifecycle_scheduler_last_success_timestamp_seconds", "Unix timestamp of the last successful lifecycle scheduler sweep.")
 	s.mLifecycleFailures = s.registry.CounterVec("trstctl_lifecycle_scheduler_failures_total", "Lifecycle scheduler sweeps that failed.", nil).WithLabelValues()
 	s.mRenewalsFailing = s.registry.Gauge("trstctl_lifecycle_renewals_failing", "Managed certificates whose last renewal failed.")
+	s.mTokensEnding = s.registry.Gauge("trstctl_api_tokens_ending", "API tokens to replace now: they end within 14 days, or a quarter of their life if that is shorter.")
+	if d.License != nil {
+		if end := d.License.Info().ExpiresAt; end != nil {
+			s.registry.Gauge("trstctl_license_expiry_timestamp_seconds", "Unix time at which the license ends.").Set(float64(end.Unix()))
+		}
+	}
 	s.mRenewalsOverdue = s.registry.Gauge("trstctl_lifecycle_renewals_overdue", "Managed certificates in service with under a sixth of their lifetime left and no replacement.")
 	s.mServedExpired = s.registry.Gauge("trstctl_lifecycle_certificates_expired", "Managed certificates that have expired and are still in service.")
 	s.configureAuditRetentionMetrics()
@@ -4664,7 +4671,20 @@ func (s *Server) RunAgentFleetMonitor(ctx context.Context) {
 const (
 	renewalHealthInterval = 30 * time.Second
 	renewalHealthDuty     = 30
+	endingTokensInterval  = 10 * time.Minute
 )
+
+func (s *Server) sampleEndingTokens(ctx context.Context) error {
+	if s.store == nil || s.mTokensEnding == nil {
+		return nil
+	}
+	count, err := s.store.APITokensEndingSoon(ctx, time.Now())
+	if err != nil {
+		return err
+	}
+	s.mTokensEnding.Set(float64(count))
+	return nil
+}
 
 func (s *Server) sampleRenewalHealth(ctx context.Context) error {
 	if s.store == nil || s.mRenewalsFailing == nil {
@@ -4681,12 +4701,20 @@ func (s *Server) sampleRenewalHealth(ctx context.Context) error {
 }
 
 // RunRenewalHealthMonitor keeps the renewal gauges fresh on every replica, so
-// an alert does not depend on which one leads or on the scheduler running.
+// an alert does not depend on which one leads or on the scheduler running. It
+// also counts, less often, the API tokens that should be replaced.
 func (s *Server) RunRenewalHealthMonitor(ctx context.Context) {
+	var tokensCounted time.Time
 	for {
 		start := time.Now()
 		if err := s.sampleRenewalHealth(ctx); err != nil && ctx.Err() == nil && s.logger != nil {
 			s.logger.Warn("renewal-health metrics sample failed", slog.String("error", err.Error()))
+		}
+		if start.Sub(tokensCounted) >= endingTokensInterval {
+			tokensCounted = start
+			if err := s.sampleEndingTokens(ctx); err != nil && ctx.Err() == nil && s.logger != nil {
+				s.logger.Warn("counting the API tokens that end soon failed", slog.String("error", err.Error()))
+			}
 		}
 		select {
 		case <-ctx.Done():

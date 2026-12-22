@@ -176,7 +176,7 @@ func TestServedMovedSecretResidueIsRecheckedByLaterScansP6L5(t *testing.T) {
 	if code := cli.Run(t.Context(), []string{"--server", h.ts.URL, "--token", operator, "--tenant", h.tenant,
 		"secrets", "scans", "move", leakID, "--repo", origin, "--name", "ledger/slack-bot-token", "--gitleaks-bin", bin},
 		cli.Env{HTTPClient: h.ts.Client()}, nil, &stdout, &stderr); code != 0 {
-		t.Fatalf("trstctl secrets scans move = %d: %s %s", code, stdout.String(), stderr.String())
+		t.Fatalf("trstctl-cli secrets scans move = %d: %s %s", code, stdout.String(), stderr.String())
 	}
 	if f := view(leakID); len(f.SecretMove.HistoryResidue) != 1 || !commits(f)[leakCommit] || f.SecretMove.CheckedAt != nil || f.SecretMove.RunID != "" {
 		t.Fatalf("after the move: %+v", f.SecretMove)

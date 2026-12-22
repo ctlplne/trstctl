@@ -88,7 +88,7 @@ configured binding explicitly permits that private/eval endpoint and grants the
 destination CIDR.
 
 **Closing an incident (P13).** `POST /api/v1/incidents/executions/{id}/close`
-(`trstctl incidents executions close <id> -f close.json`) records the incident's
+(`trstctl-cli incidents executions close <id> -f close.json`) records the incident's
 closure with a `resolution`. Naming the approved ServiceNow binding
 (`servicenow.instance_url` and `token_ref`) also resolves the ServiceNow incident
 the response dispatch opened for it: tickets dispatched for an incident carry the
@@ -167,7 +167,7 @@ reference. A sign-in keeps the verdict of the run that first read it, the one it
 came from; a later run only refreshes when it was last seen. Access readers list them,
 newest first, under Access → Privileged access → **Sign-ins to managed accounts**, with
 `GET /api/v1/access/signins` (`provider_id`, `unexplained=true`, `limit` 1-500) or with
-`trstctl access signins list`. Recorded sign-ins are kept for `pam.signin_retention`
+`trstctl-cli access signins list`. Recorded sign-ins are kept for `pam.signin_retention`
 (default 90 days) and then purged; the findings they raised stay.
 
 Bypass detection counts only syslog lines tagged as the real `sshd` (the journal is read for the `sshd` processes only), and a host whose provider administrator can read none of its sign-in sources, or that has more than 5,000 matching sign-ins in one read, fails the run instead of reporting no sign-ins; a root-level intruder can still edit local logs, so ship them to a remote log host where that matters. Privileged account discovery marks every line of a host's authorized keys and sudoers files as content so no file can forge an account, a section or a key record.
@@ -1211,10 +1211,10 @@ the gateway's final chunk returns `verified:false` with a final-chunk problem;
 the seal event retains `final_received:false`, a risk alert links the session,
 and the console marks the recording incomplete. Desktop replay refuses it.
 With `recordings:read`, play a complete recording back
-or watch a live session (`trstctl access sessions watch <id>`, which neutralizes terminal
+or watch a live session (`trstctl-cli access sessions watch <id>`, which neutralizes terminal
 control sequences in the replayed bytes and event text; `--raw` replays them untouched) (C0392); with `recordings:export`,
 export it with its signed manifest and place a legal hold. With `access:terminate`, end a
-live session (`trstctl access sessions terminate <id> -f reason.json`); until the gateway
+live session (`trstctl-cli access sessions terminate <id> -f reason.json`); until the gateway
 reports the end, the session reads `uncertain_until` its deadline. Recording uploads go
 through the outbox (A278): the control plane seals and stages each chunk with its outbox
 entry in one transaction and answers the gateway at once, then stores the chunks in order —
@@ -1327,9 +1327,9 @@ a run needs `incidents:game-day`, like a fleet re-issuance game day; saving a
 scenario needs `incidents:write`.
 
 ```sh
-trstctl rehearsals scenarios save -f scenario.json
-trstctl rehearsals run <scenario-id> -f run.json      # {"mode":"mocked_rehearsal"}
-trstctl rehearsals runs list <scenario-id>
+trstctl-cli rehearsals scenarios save -f scenario.json
+trstctl-cli rehearsals run <scenario-id> -f run.json      # {"mode":"mocked_rehearsal"}
+trstctl-cli rehearsals runs list <scenario-id>
 ```
 
 ### Response playbooks for SOAR tools (N7)
@@ -1850,10 +1850,10 @@ The scan and host stay in the URL so a reader can reopen the same signed result.
 Use the CLI to page the same eligible hosts and scans:
 
 ```sh
-trstctl access discovery windows-local hosts --limit 25
-trstctl access discovery windows-local scan HOST_UUID
-trstctl access discovery windows-local runs HOST_UUID --limit 25
-trstctl access discovery windows-local run HOST_UUID RUN_UUID
+trstctl-cli access discovery windows-local hosts --limit 25
+trstctl-cli access discovery windows-local scan HOST_UUID
+trstctl-cli access discovery windows-local runs HOST_UUID --limit 25
+trstctl-cli access discovery windows-local run HOST_UUID RUN_UUID
 ```
 
 The equivalent API root is
@@ -1989,7 +1989,7 @@ through: set `desktop_clipboard` on the template (`deny`, the default;
 the templates API. Reviewers see the policy in the request's evidence; the
 gateway applies exactly what they approved. With `deny`, text the viewer offers is
 refused and indexed (`clipboard_refused`), and the session continues. Search a
-recording's index with `trstctl access sessions recording-index <session-id> --q
+recording's index with `trstctl-cli access sessions recording-index <session-id> --q
 clipboard`. Drives and printers are never redirected through the gateway.
 
 #### Check out an enrolled host's local administrator password
@@ -2003,13 +2003,13 @@ the native provider and the account secret, which is its only role.
 ```
 
 ```sh
-trstctl access targets register -f windows-local-target.json
+trstctl-cli access targets register -f windows-local-target.json
 ```
 
 Registration is refused unless that provider binds the secret's role to an
 exact local account SID on its enrolled host and the secret is readable. A
 `windows_local` target has no sessions: a session request for it is refused.
-Check it out like any vaulted account (`trstctl access checkouts request`,
+Check it out like any vaulted account (`trstctl-cli access checkouts request`,
 reviewed by others, then `reveal` once): the reveal shows the stored `host`,
 `username` and `password`. Checking it in, or its deadline passing, queues the
 account's native rotation. If the host is offline, the rotation waits in
@@ -2033,16 +2033,16 @@ sessions and no reviewed check-out: only a named emergency responder releases it
 ```
 
 ```sh
-trstctl access emergency checkout -f release.json
+trstctl-cli access emergency checkout -f release.json
 ```
 
 Every approver is notified on the approval channels first. The reply shows the credential
 once: the username, the password and, when the provider maps the role to a `totp`
 provider, the current TOTP code and when it stops being valid — never the seed. It also
 lists who holds the account's hardware security keys, which stay with those people. The
-same release is never shown again. Checking it in (`trstctl access checkouts checkin`), or
+same release is never shown again. Checking it in (`trstctl-cli access checkouts checkin`), or
 its deadline, rotates the password at the identity provider, and the grant waits for a
-post-incident review by someone else (`trstctl access emergency review`). The rotation
+post-incident review by someone else (`trstctl-cli access emergency review`). The rotation
 reports `completed` only after Okta, Entra ID or Google Workspace accepts a request to
 end the account's sessions and supported OAuth grants. If that call fails, the rotation
 stays `retire_pending`: retry its retirement and treat the released session as live.
@@ -2083,7 +2083,7 @@ the account secret, which is its only role.
 
 Registration is refused unless that provider rotates the secret's role in place and the
 secret is readable. An `account` target has no sessions; check it out
-(`trstctl access checkouts request`, reviewed by others, then `reveal` once). Checking it
+(`trstctl-cli access checkouts request`, reviewed by others, then `reveal` once). Checking it
 in, or its deadline passing, queues the provider's rotation: the revealed password stops
 working at the target once the new one is proved there. In the console, register one under
 the access targets (type **Account rotated in place (check-out)**: the provider and the
@@ -2108,7 +2108,7 @@ Registration is refused for the enable secret's role and for a provider with no 
 route. Enable `access.gateway.session.netdevice.v1` (and
 `access.gateway.session.rules.netdevice.v1` for command rules) in
 `agent_channel.claimable_job_kinds`. A reviewed session is delivered only through
-the gateway: `trstctl access sessions connect` prints a stock `ssh` command for the
+the gateway: `trstctl-cli access sessions connect` prints a stock `ssh` command for the
 tunnel, the gateway signs in to the device as the vaulted account with its current
 password, and the client holds no credential. The session is recorded with the
 password masked. A template's command rules for the `netdevice` protocol name
@@ -2178,7 +2178,7 @@ the console origin in the request's evidence. A single sign-on request also
 shows the identity provider's origin. The target digest binds the complete
 route, and the gateway applies exactly the sign-in the reviewers approved.
 Enable `access.gateway.session.web.v1` in
-`agent_channel.claimable_job_kinds`. `trstctl access sessions connect` prints the tunnel's
+`agent_channel.claimable_job_kinds`. `trstctl-cli access sessions connect` prints the tunnel's
 address to open in a browser: the gateway signs in for the operator and the browser never
 receives the password, the token or the console's session cookies. A console page that
 shows the password gets asterisks; the browser cannot post to the sign-in page; a refused
@@ -2244,7 +2244,7 @@ In the console, register one under the access targets (type **Web admin console*
 secret, console address, optional CA and certificate name, optional rotation provider, gateway) and set a template's
 web sign-in from the template table. Request the session from the privileged session dialog
 (type **Web admin console**); once it is approved and activated, the dialog shows the
-`trstctl access sessions connect` command and, on request, the one-time gateway ticket to
+`trstctl-cli access sessions connect` command and, on request, the one-time gateway ticket to
 save for it. The dialog requests every gateway session type the same way.
 
 The generic migration pause, resume and rollback routes refuse a run an incident owns, resuming a legacy fleet-reissuance run needs `certs:issue`, a sandbox rehearsal run needs `connectors:write` and its ABAC check, a PAM target of any type that names an account secret needs `secrets:read` on it, and a signed post-quantum campaign closure names the authenticated subject.

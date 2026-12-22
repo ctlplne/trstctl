@@ -75,7 +75,7 @@ New notifications do not shift an older page's ID cursor.
 
 ## One operations view: rotation, revocation and proof (A245)
 
-`GET /api/v1/operations/ledger` (`trstctl operations ledger`, the **Operations
+`GET /api/v1/operations/ledger` (`trstctl-cli operations ledger`, the **Operations
 ledger** on the Operations page) lists every certificate rotation, connector
 delivery, secret rotation and open approval, newest first, in one of nine
 states: reviewed, awaiting approval, queued, executing, delivered, verified,
@@ -90,7 +90,7 @@ failed, uncertain or recovered. The source's own status travels beside it.
   `credential_type` filter the normalized result (a filtered page may hold
   fewer items than `limit`; follow `next_cursor`).
 
-`GET /api/v1/operations/ledger/{id}` (`trstctl operations ledger get <id>`)
+`GET /api/v1/operations/ledger/{id}` (`trstctl-cli operations ledger get <id>`)
 shows one operation's causal chain — the request and what asked for it, the
 authority it ran under (the approval consumed for it, or the caller's
 permission), the external action's command and attempts, the receipt, the
@@ -98,7 +98,7 @@ consumer's observation, and for a revoked identity its revocation report — and
 the retry and rollback that apply to exactly it, each naming its scope and
 route, or why it does not apply.
 
-`GET /api/v1/identities/{id}/revocation-report` (`trstctl identities
+`GET /api/v1/identities/{id}/revocation-report` (`trstctl-cli identities
 revocation-report <id>`, the **Revocation report** in a revoked identity's
 detail) keeps four answers apart for each revoked certificate, each confirmed,
 pending, failed or not observed: the CA status (what OCSP and the CRL answer,
@@ -136,7 +136,7 @@ agent allowed to reach the destination. Check **Worker pools and queue
 limits** for the queue, claim count and signed receipts. If counts are
 unavailable, ask a deployment operator to verify the queue.
 
-`GET /api/v1/operations/dashboard` (`trstctl operations dashboard`, **Deployment
+`GET /api/v1/operations/dashboard` (`trstctl-cli operations dashboard`, **Deployment
 health** at the top of the Operations page) answers six questions, each ok,
 warning, critical or unknown, with the numbers behind the answer:
 
@@ -373,7 +373,7 @@ commit that was waited for.
 `ssh_krl` brings the served SSH revocation list up to the event log — the same
 step a KRL request takes — and fails while it cannot: behind by more than one
 request's replay page, or on a revocation generation this issuer has not
-reconciled (`trstctl ssh krl adopt`). Each probe advances one page, so a lagging
+reconciled (`trstctl-cli ssh krl adopt`). Each probe advances one page, so a lagging
 replica catches up and turns ready by itself. `audit_read` takes the history read
 an audit query takes and fails while history reads are refused, such as while a
 restored history awaits cutover. Both read **ok** on a deployment without the SSH
@@ -574,13 +574,13 @@ through a `ca.certificate.inventory_recovered` event, and logs how many it
 recovered and how many it could not verify. An unverifiable leaf stays serial
 evidence: the issuing CA may have changed since it was minted. A version-1 mint
 kept only the serial; submit the leaf's public certificate with
-`trstctl certificates inventory-pki-secret -f leaf.pem` to give it the same
+`trstctl-cli certificates inventory-pki-secret -f leaf.pem` to give it the same
 inventory row once the issuing CA's signature and the recorded serial match.
 The same sweep recovers a managed-CA leaf recorded only in the version-2
 responder form of `ca.endentity.issued` when no other event inventoried it,
 checking it against that managed CA's stored certificate. A managed-CA leaf a
 version-1 `ca.endentity.issued` mint recorded by serial only joins inventory
 the same way once its public certificate is submitted with
-`trstctl certificates inventory-managed-ca -f leaf.pem`: the managed CA's
+`trstctl-cli certificates inventory-managed-ca -f leaf.pem`: the managed CA's
 stored certificate must have signed it and that CA's version-1 mint must have
 recorded its serial.

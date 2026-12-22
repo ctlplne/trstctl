@@ -194,7 +194,7 @@ func main() {
 	sshKRLResetKeys := flag.String("ssh-krl-reset-keys", "", "PEM file of SSH KRL reset public keys this host pins; --ssh-krl-watch then takes a list that stops revoking something only under a reset one of them signed for --ssh-krl-tenant. Without it the host never does")
 	sshKRLResetKeygen := flag.Bool("ssh-krl-reset-keygen", false, "one-shot, offline: create an SSH KRL reset key at --ssh-krl-reset-key (never overwritten) and print the public key that hosts and the control plane pin")
 	sshKRLResetKey := flag.String("ssh-krl-reset-key", "", "0600 PKCS#8 PEM file holding an SSH KRL reset private key (ECDSA); keep it offline")
-	sshKRLResetSign := flag.String("ssh-krl-reset-sign", "", "one-shot, offline: sign a reset for the release list with this SHA-256 (64 hex digits, from `trstctl ssh krl adoption`) using --ssh-krl-reset-key for --ssh-krl-tenant, and print it as base64")
+	sshKRLResetSign := flag.String("ssh-krl-reset-sign", "", "one-shot, offline: sign a reset for the release list with this SHA-256 (64 hex digits, from `trstctl-cli ssh krl adoption`) using --ssh-krl-reset-key for --ssh-krl-tenant, and print it as base64")
 	sshKRLResetLifetime := flag.Duration("ssh-krl-reset-lifetime", 30*24*time.Hour, "how long hosts accept a reset signed with --ssh-krl-reset-sign; at most 2160h (90 days)")
 	sshKRLAllowPrivateCIDRs := flag.String("ssh-krl-allow-private-cidrs", "", "comma-separated exact private CIDRs allowed for the KRL HTTPS endpoint; metadata, link-local, and loopback stay blocked")
 	// Workload-held predecessor co-sign (PCAS claim 19, INT-16) — DEFAULT OFF. When
@@ -261,13 +261,13 @@ func main() {
 	edgeIssueTTL := flag.Duration("edge-issue-ttl", 24*time.Hour, "leaf validity; capped so a leaf never outlives the delegated CA")
 	edgeCertOut := flag.String("edge-cert-out", "edge-leaf.crt", "where edge-issue writes the leaf certificate")
 	edgeLeafKeyOut := flag.String("edge-leaf-key-out", "edge-leaf.key", "where edge-issue writes the leaf private key (0600)")
-	edgeJournalPath := flag.String("edge-journal", "edge-journal.json", "issuance journal, maintained in the exact shape `trstctl edge delegations reconcile -f` posts")
+	edgeJournalPath := flag.String("edge-journal", "edge-journal.json", "issuance journal, maintained in the exact shape `trstctl-cli edge delegations reconcile -f` posts")
 	edgeJournalUpload := flag.Bool("edge-journal-upload", false, "send the edge issuance journal (--edge-journal) over the agent channel when the agent connects or reconnects, for the control plane to reconcile")
 	factoryIssueMode := flag.Bool("factory-issue", false, "one-shot factory station (P12): certify one device's own CSR as a birth certificate for a factory batch under the delegated edge CA, refusing past the batch's quota, and append it to the batch journal; no listener, no network")
-	factoryManifest := flag.String("factory-manifest", "", "factory-issue: the batch manifest (trstctl edge factory-batches manifest <batch>)")
+	factoryManifest := flag.String("factory-manifest", "", "factory-issue: the batch manifest (trstctl-cli edge factory-batches manifest <batch>)")
 	factoryCSR := flag.String("factory-csr", "", "factory-issue: the device's certificate request (DER or PEM), made with the device's own key")
 	factoryDevice := flag.String("factory-device", "", "factory-issue: the device's name, inside the delegation's name constraints; the CSR must name it")
-	factoryJournal := flag.String("factory-journal", "factory-journal.json", "factory-issue: the batch journal, in the shape `trstctl edge factory-batches reconcile -f` posts")
+	factoryJournal := flag.String("factory-journal", "factory-journal.json", "factory-issue: the batch journal, in the shape `trstctl-cli edge factory-batches reconcile -f` posts")
 	factoryAttestation := flag.String("factory-attestation", "", "factory-issue (P12-L1): the device's TPM attestation of its own key (trstctl-agent --edge-attest on the device, segment factory/<batch>/<device>); required when the batch pins device attestation roots")
 	edgeRenew := flag.Bool("edge-renew", false, "renew the delegated edge CA in --edge-ca-cert over the agent channel with a fresh TPM attestation when it nears expiry; uses the --edge-* TPM handle, AIK, tenant and segment flags")
 	edgeRenewBefore := flag.Duration("edge-renew-before", 7*24*time.Hour, "with --edge-renew, how long before the delegation expires the agent asks to renew it")
@@ -945,14 +945,14 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 		return err
 	}
 	if strings.TrimSpace(o.enrollProxyListen) != "" && !agentCarriesRole(a.Roles(), mtls.AgentRoleNetwork) {
-		return fmt.Errorf("--enroll-proxy-listen requires a certificate carrying the %q role; have an operator grant it (trstctl agents roles grant) and let this agent renew, or enroll it with a network-role bootstrap token", mtls.AgentRoleNetwork)
+		return fmt.Errorf("--enroll-proxy-listen requires a certificate carrying the %q role; have an operator grant it (trstctl-cli agents roles grant) and let this agent renew, or enroll it with a network-role bootstrap token", mtls.AgentRoleNetwork)
 	}
 	if revocationCacheConfigured(o) && !agentCarriesRole(a.Roles(), mtls.AgentRoleNetwork) {
-		return fmt.Errorf("revocation caching requires a certificate carrying the %q role; have an operator grant it (trstctl agents roles grant) and let this agent renew, or enroll it with a network-role bootstrap token", mtls.AgentRoleNetwork)
+		return fmt.Errorf("revocation caching requires a certificate carrying the %q role; have an operator grant it (trstctl-cli agents roles grant) and let this agent renew, or enroll it with a network-role bootstrap token", mtls.AgentRoleNetwork)
 	}
 	if w := o.sshKRLWatch; w != nil {
 		if !agentCarriesRole(a.Roles(), mtls.AgentRoleHost) {
-			return fmt.Errorf("--ssh-krl-watch beside an enrolled agent requires a certificate carrying the %q role; have an operator grant it (trstctl agents roles grant) and let this agent renew, or enroll it with a host-role bootstrap token", mtls.AgentRoleHost)
+			return fmt.Errorf("--ssh-krl-watch beside an enrolled agent requires a certificate carrying the %q role; have an operator grant it (trstctl-cli agents roles grant) and let this agent renew, or enroll it with a host-role bootstrap token", mtls.AgentRoleHost)
 		}
 		if id := a.Identity(); id == nil || id.TenantID() != w.options.TenantID {
 			return errors.New("--ssh-krl-tenant must be this agent's own tenant: its KRL receipts are reported on the agent's heartbeat")

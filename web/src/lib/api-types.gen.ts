@@ -858,6 +858,7 @@ export interface AIStatus {
 
 export interface APIToken {
   created_at: string;
+  ends_soon: boolean;
   expires_at?: string;
   id: string;
   minted_by: string;
@@ -878,6 +879,7 @@ export interface APITokenCreateRequest {
 
 export interface APITokenCreateResponse {
   created_at: string;
+  ends_soon: boolean;
   expires_at?: string;
   id: string;
   minted_by: string;

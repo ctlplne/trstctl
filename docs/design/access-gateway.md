@@ -15,7 +15,7 @@ separate design with no component in the call path, and does not reuse the gatew
 |---|---|
 | Control plane | Approves and opens the session (F33), binds it to its gateway, mints a one-time ticket (stores only its SHA-256), queues the session as one agent job, revokes. |
 | Gateway | `trstctl-agent` in its own process with the **gateway** role (granted explicitly, with `agents:relay.grant`; a host-role agent cannot serve it) and `--access-gateway-listen`. It claims session jobs in a claim loop of its own, holds each session's upstream credential in locked memory (a redeemed PostgreSQL login or Redis ACL user, or a key it generated for an SSH session and the certificate the tenant SSH CA issued for it), admits only connections carrying the session's ticket, signs in upstream itself and never returns the credential. |
-| CLI | `trstctl access sessions connect <id> --ticket-file F`: a loopback listener; each local connection becomes one TLS connection to the gateway, verified as below. Stock clients (`psql`, `redis-cli`, `ssh`) connect to the loopback address. |
+| CLI | `trstctl-cli access sessions connect <id> --ticket-file F`: a loopback listener; each local connection becomes one TLS connection to the gateway, verified as below. Stock clients (`psql`, `redis-cli`, `ssh`) connect to the loopback address. |
 
 For credentialed HTTP tunnels (web console, Kubernetes, ClickHouse, AWS API,
 GCP/Azure API and Snowflake), the gateway checks both the local origin and a
@@ -154,7 +154,7 @@ tenant sealing and the audit signing key — every gateway session job carries
   audit key's JWS (`GET .../recording/export`) and places or releases a legal hold. Neither
   comes with `access:read`; the built-in auditor role holds both and the CLI machine role
   neither. Every read is recorded (`pam.session.recording_read`: who, which recording, how).
-  `trstctl access sessions watch <id>` renders a session live.
+  `trstctl-cli access sessions watch <id>` renders a session live.
 - **Termination and its uncertainty.** `access:terminate` ends another principal's live
   gateway session (`POST .../terminate`): its job is recalled — the gateway closes its
   connections at its next lease extension, within seconds — and its credential is revoked
@@ -587,8 +587,8 @@ A ruled session refuses interactive `shell`, `subsystem` and `env` requests;
 it does not pretend to filter keystrokes in an interactive shell. Ordinary SSH
 sessions retain their interactive terminal and subsystem support.
 
-A stock client can use `trstctl-cli access connect SESSION_ID` and the printed SSH
-command, adding its remote command. A browser session presents an **SSH command**
+A stock client can use `trstctl-cli access sessions connect SESSION_ID` and the printed
+SSH command, adding its remote command. A browser session presents an **SSH command**
 form. The existing terminal endpoint accepts `ssh_command` (a complete command,
 up to 64 KiB), then returns the command's output and exit status. A matching review
 rule holds startup while the action list shows the exact occurrence, deadline and
@@ -825,7 +825,7 @@ approved session. This target cannot use direct credential delivery. Session job
 carry only endpoint/authority references; only their exact gateway can redeem the
 sealed credential. Rules for other protocols cannot be silently attached here.
 
-Run `trstctl access sessions connect <session-id> --ticket-file <file>` and use the
+Run `trstctl-cli access sessions connect <session-id> --ticket-file <file>` and use the
 printed curl command. Send ordinary SQL API JSON such as
 `{"statement":"SELECT CURRENT_ROLE()"}`. The client needs no Snowflake password,
 key file or bearer token. The gateway strips client authentication and cookies,
@@ -881,7 +881,7 @@ provider name does not enable gateway accounts; use `aws-sts`.
 
 Register the account through the console or API with `target_type: "aws"`, its
 provider ID, allowed roles and gateway binding. Approve the usual session, then
-run `trstctl access sessions connect <id> --ticket-file <file>`. The CLI reads the
+run `trstctl-cli access sessions connect <id> --ticket-file <file>`. The CLI reads the
 service and region from the original tenant-scoped session outbox intent and
 prints a command such as:
 
@@ -955,7 +955,7 @@ and session job. The credential's `token_uri` and client headers never select th
 destination or authority. There is no `sub` claim or user impersonation. A target
 without the OAuth binding is refused before approval. Register it in the console
 or through the API with `target_type: "gcp"`, provider, allowed roles and gateway.
-Use `trstctl access sessions connect <id> --ticket-file <file>`, then the printed
+Use `trstctl-cli access sessions connect <id> --ticket-file <file>`, then the printed
 stock curl command with the required API path. The client holds no cloud key or
 token; this is API access with a service account, and does not implement gcloud's
 login state or human Cloud Console sign-in.
@@ -1016,7 +1016,7 @@ configuration freezes origin, authority, application, tenant and scope. User
 impersonation and delegated user permissions are not part of this grant.
 
 Register `target_type: "azure"` in the console or API with the provider, allowed
-roles and gateway. Approve a session, run `trstctl access sessions connect <id>
+roles and gateway. Approve a session, run `trstctl-cli access sessions connect <id>
 --ticket-file <file>`, and use its printed stock curl command with the API path.
 The client receives a gateway ticket and holds no Azure password or access token.
 This does not implement Azure CLI login or human Azure Portal sign-in.
@@ -1070,7 +1070,7 @@ query strings and fragments are refused. Federation uses `/federation`. An
 explicit loopback lab exception supports the stand-in. Other AWS partitions and
 arbitrary destinations are unqualified. Register the `aws-console` target with
 its provider, allowed role and gateway in the console or API, and approve a
-session (STS requires at least 900 seconds). `trstctl access sessions connect
+session (STS requires at least 900 seconds). `trstctl-cli access sessions connect
 <id> --ticket-file <file>` prints the local browser URL.
 
 The local page names the approved target/role and the capture limits. GET mints
@@ -1174,7 +1174,7 @@ Register a `rdp` target with `provider_id`,
 `allowed_roles: ["desktop/operations"]`, `account_secret: "desktop/operations"`,
 and its `gateway_agent_id` and `gateway_address`. The console offers the same
 account-secret and gateway fields. Request and approve a session normally, then
-run `trstctl access sessions connect` with its ticket file. The CLI prints the
+run `trstctl-cli access sessions connect` with its ticket file. The CLI prints the
 stock VNC command. RDP runs upstream; RFB 3.8 runs inside the authenticated
 mTLS/ticket tunnel downstream. Never expose this anonymous inner RFB endpoint as
 a public listener. The viewer receives pixels and input events, not the upstream

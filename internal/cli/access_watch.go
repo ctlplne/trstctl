@@ -15,7 +15,7 @@ import (
 	"unicode/utf8"
 )
 
-// runAccessWatch is "trstctl access sessions watch <session-id>" (A255): it
+// runAccessWatch is "trstctl-cli access sessions watch <session-id>" (A255): it
 // plays a gateway session's recording from the start and keeps following it
 // while the session runs, printing what the client saw (already masked at the
 // gateway) and each command, statement and SFTP operation. It ends when the

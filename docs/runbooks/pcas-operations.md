@@ -35,13 +35,13 @@ request status says `delivered` and the chain endpoint returns `genesis` and
 cat > /secure/operator-genesis.json <<'JSON'
 {"identity_id":"spiffe://example.test/workload/api","algorithm":"ECDSA-P256","deployment_scope":"spiffe://example.test"}
 JSON
-trstctl pcas genesis register -f /secure/operator-genesis.json
-trstctl pcas requests status REQUEST_ID
-trstctl pcas chain get --identity_id spiffe://example.test/workload/api
+trstctl-cli pcas genesis register -f /secure/operator-genesis.json
+trstctl-cli pcas requests status REQUEST_ID
+trstctl-cli pcas chain get --identity_id spiffe://example.test/workload/api
 ```
 
 If checkpoint generation is enabled, read the latest epoch checkpoint with
-`trstctl pcas checkpoints get --identity_id spiffe://example.test/workload/api`
+`trstctl-cli pcas checkpoints get --identity_id spiffe://example.test/workload/api`
 or the Posture console's **Read signed checkpoint** action. The response keeps
 the checkpoint signer's public DER captured when that checkpoint was minted,
 alongside the signed identity, epoch, successor public key and transparency log
@@ -125,7 +125,7 @@ registered deployment scope, and the intended credential type and policy.
 cat > /secure/operator-succession-intent.json <<'JSON'
 {"tenant_id":"TENANT_UUID","identity_id":"spiffe://example.test/workload/api","credential_type":"workload-svid","predecessor_custody":"signer","predecessor_epoch":0,"target_algorithm":"ECDSA-P384","policy_ref":"policy:operator","deployment_scope":"spiffe://example.test"}
 JSON
-trstctl pcas succession approval prepare -f /secure/operator-succession-intent.json --out /secure/approval-payload.json
+trstctl-cli pcas succession approval prepare -f /secure/operator-succession-intent.json --out /secure/approval-payload.json
 ```
 
 Send `/secure/approval-payload.json` to the independently controlled authority.
@@ -136,15 +136,15 @@ does not read the authority private key or count approvers; the authority's
 custody and approval process enforce that quorum. Once the signed file returns:
 
 ```bash
-trstctl pcas succession approval assemble \
+trstctl-cli pcas succession approval assemble \
   -f /secure/operator-succession-intent.json \
   --payload /secure/approval-payload.json \
   --signature /secure/approval-signature.bin \
   --public-key /secure/pcas-dual-control-authority.pem \
   --out /secure/operator-succession.json
-trstctl pcas succession request -f /secure/operator-succession.json
-trstctl pcas requests status REQUEST_ID
-trstctl pcas chain get --identity_id spiffe://example.test/workload/api
+trstctl-cli pcas succession request -f /secure/operator-succession.json
+trstctl-cli pcas requests status REQUEST_ID
+trstctl-cli pcas chain get --identity_id spiffe://example.test/workload/api
 ```
 
 A paired KEM rewrap is approved the same way, because it also mints a successor
@@ -157,8 +157,8 @@ one rewrap only.
 cat > /secure/kem-rewrap-intent.json <<'JSON'
 {"tenant_id":"TENANT_UUID","identity_id":"spiffe://example.test/workload/api","predecessor_custody":"signer","predecessor_epoch":0,"target_algorithm":"ML-DSA-65","kem_rewrap":{"kem_algorithm":"ML-KEM-768","idempotency_key":"REWRAP_IDEMPOTENCY_KEY"}}
 JSON
-trstctl pcas succession approval prepare -f /secure/kem-rewrap-intent.json --out /secure/kem-approval-payload.json
-trstctl pcas succession approval assemble \
+trstctl-cli pcas succession approval prepare -f /secure/kem-rewrap-intent.json --out /secure/kem-approval-payload.json
+trstctl-cli pcas succession approval assemble \
   -f /secure/kem-rewrap-intent.json \
   --payload /secure/kem-approval-payload.json \
   --signature /secure/kem-approval-signature.bin \
@@ -233,9 +233,9 @@ unusual ID cannot be created again.
 cat > /secure/pcas-root-scope.json <<'JSON'
 {"scope_id":"qa-root","epoch_floor":1}
 JSON
-trstctl pcas delegation scopes set -f /secure/pcas-root-scope.json
-trstctl pcas requests status REQUEST_ID
-trstctl pcas delegation scopes list
+trstctl-cli pcas delegation scopes set -f /secure/pcas-root-scope.json
+trstctl-cli pcas requests status REQUEST_ID
+trstctl-cli pcas delegation scopes list
 ```
 
 The POST returns HTTP 202 and `queued`; only the outbox command is durable at
@@ -248,7 +248,7 @@ through an independent trusted channel. A key returned alongside its own
 signature is not an independently trusted anchor.
 
 To raise a floor, send `{"scope_id":"qa-root","epoch_floor":3}` through
-`trstctl pcas delegation floors raise -f /secure/pcas-floor.json`. The signer
+`trstctl-cli pcas delegation floors raise -f /secure/pcas-floor.json`. The signer
 refuses a lower floor, unknown scope, unknown parent, or changed parent. A lost
 worker response reuses the same operation ID and signed receipt. In the
 Posture console, open **Proof-carrying key succession → Signer-enforced
@@ -274,11 +274,11 @@ are base64-encoded DER public keys, not private keys. Keep the policy JSON in a
 protected operator file and do not place private key material in it.
 
 ```bash
-trstctl pcas retirement show \
+trstctl-cli pcas retirement show \
   --identity_id spiffe://example.test/workload/api \
   --predecessor_epoch 0
-trstctl pcas retirement policy set -f /secure/retirement-policy.json
-trstctl pcas retirement show \
+trstctl-cli pcas retirement policy set -f /secure/retirement-policy.json
+trstctl-cli pcas retirement show \
   --identity_id spiffe://example.test/workload/api \
   --predecessor_epoch 0
 ```
@@ -350,7 +350,7 @@ them through the API, CLI, or console before requesting recovery. Reuse the
 same `Idempotency-Key` when retrying an uncertain configuration response.
 
 Before asking custodians to sign, run
-`trstctl pcas recovery successor prepare -f successor.json --force` (or POST
+`trstctl-cli pcas recovery successor prepare -f successor.json --force` (or POST
 `/api/v1/pcas/recovery/successors/prepare`). The document names the registered
 `identity_id`, its exact `deployment_scope`, the next `epoch`, and a signature
 `algorithm` the isolated signer can generate. Preparation creates a tenant,
@@ -360,7 +360,7 @@ names, not the epoch's own key handle, so an unapproved preparation never blocks
 the identity's ordinary or workload-held succession of that epoch. The approved
 recovery binds it to the epoch handle. A receipt recorded by an earlier release
 names the epoch handle and is read back there. Poll the returned request status to `delivered`, then
-read `trstctl pcas recovery successor get --identity_id ID --epoch N` (or GET
+read `trstctl-cli pcas recovery successor get --identity_id ID --epoch N` (or GET
 `/api/v1/pcas/recovery/successors?identity_id=ID&epoch=N`). Compare the public
 key and signer receipt independently. Give the custodians the **public key from
 that readback**, never a separately generated key. A second preparation with a
@@ -520,7 +520,7 @@ tree contains every event-sourced recovery commitment for this identity in
 epoch order; its signing key is the tenant root public key already pinned from
 genesis. A crash after either append can replay the same outbox command without
 changing the record or its first proof. Fetch the chain with the API or
-`trstctl pcas chain get --identity_id ID`, and verify the recovery record with
+`trstctl-cli pcas chain get --identity_id ID`, and verify the recovery record with
 the pinned genesis root and `rpverify.VerifyRecovery` (including its minimum
 approval threshold and signed tree head). A queued response or SQL status alone
 is not proof of minting, signer custody or relying-party acceptance.
@@ -623,19 +623,19 @@ signing key follows the same retry rule: the worker first binds the existing
 epoch handle, mints only when absent, and refuses an algorithm mismatch before
 it appends the signed paired record.
 
-The native CLI mirrors these routes: `trstctl pcas federation bridges list`,
-`trstctl pcas federation imports request -f import.json`,
-`trstctl pcas kem rewrap request -f rewrap.json`, and
-`trstctl pcas rewrap status --identity_id <identity>`.
-Recovery uses `trstctl pcas recovery policy set -f policy.json --force` and
-`trstctl pcas recovery policy get --identity_id ID` to read back the exact
+The native CLI mirrors these routes: `trstctl-cli pcas federation bridges list`,
+`trstctl-cli pcas federation imports request -f import.json`,
+`trstctl-cli pcas kem rewrap request -f rewrap.json`, and
+`trstctl-cli pcas rewrap status --identity_id <identity>`.
+Recovery uses `trstctl-cli pcas recovery policy set -f policy.json --force` and
+`trstctl-cli pcas recovery policy get --identity_id ID` to read back the exact
 public quorum and trust root currently enforced for that tenant identity,
-`trstctl pcas recovery successor prepare -f successor.json --force`, the
+`trstctl-cli pcas recovery successor prepare -f successor.json --force`, the
 successor readback command above, and
-`trstctl pcas recovery request -f request.json --force`; the force flag makes
+`trstctl-cli pcas recovery request -f request.json --force`; the force flag makes
 the operator acknowledge the authority change or mint. Issuer registration and
-leaf issuance use `trstctl pcas issuers register`,
-`trstctl pcas issuers leaf issue`, and `trstctl pcas staple leaf issue`, each
+leaf issuance use `trstctl-cli pcas issuers register`,
+`trstctl-cli pcas issuers leaf issue`, and `trstctl-cli pcas staple leaf issue`, each
 with `-f` and the reviewed JSON body. These commands use the same tenant and
 idempotency headers as the API.
 

@@ -468,13 +468,13 @@ on the waves step does the same by profile or issuer, and **Use these cohorts** 
 the waves for review.
 
 ```sh
-trstctl migrations plan-cohorts --profile web-tls --canary_size 1 --cohort_size 25
+trstctl-cli migrations plan-cohorts --profile web-tls --canary_size 1 --cohort_size 25
 ```
 
 Then run the read-only assessment:
 
 ```sh
-trstctl migrations assess -f assessment.json
+trstctl-cli migrations assess -f assessment.json
 ```
 
 Then start a reviewed manifest with a fresh `Idempotency-Key` (the CLI supplies one
@@ -664,12 +664,12 @@ assessments per tenant run at once on each control-plane process. Split larger
 plans into reviewed cohorts before assessing them.
 
 ```sh
-trstctl migrations start -f run.json
-trstctl migrations list
-trstctl migrations show RUN_ID
-trstctl migrations pause RUN_ID
-trstctl migrations resume RUN_ID
-trstctl migrations rollback RUN_ID
+trstctl-cli migrations start -f run.json
+trstctl-cli migrations list
+trstctl-cli migrations show RUN_ID
+trstctl-cli migrations pause RUN_ID
+trstctl-cli migrations resume RUN_ID
+trstctl-cli migrations rollback RUN_ID
 ```
 
 The REST equivalents are `POST /api/v1/migrations/runs`, `GET
@@ -885,7 +885,7 @@ submission would perform. Preview itself appends no event, writes no projection,
 creates no idempotency record, and contacts no CA. The console fails closed: it
 enables submission only while a green preview still matches every reviewed field.
 Operators and automation can ask the same question with
-`trstctl issuance-requests preview --body request.json`.
+`trstctl-cli issuance-requests preview --body request.json`.
 
 Once the exact approved issuance has a recorded certificate, the signing worker
 marks the request fulfilled without requiring the requester to keep a browser
@@ -1547,7 +1547,7 @@ new approval request and supersedes the old one; the custodians must approve the
 new request. API and CLI callers must likewise retain and reuse their original
 `Idempotency-Key` across the approval wait. A different key is a new intent.
 
-The CLI mirrors those verbs under `trstctl managed-keys`, including `list`,
+The CLI mirrors those verbs under `trstctl-cli managed-keys`, including `list`,
 `get <provider> <key_id>`, and `approve`.
 `operation <operation_id>` reads a pending command without issuing it again.
 Approval requires `keys:approve`; lifecycle mutation requires `keys:write`; the

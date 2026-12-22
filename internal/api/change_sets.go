@@ -22,7 +22,7 @@ import (
 // targets, member role grants, and owners with their application model; and
 // (A248-L3) the lifecycle policy module, notification channels, report
 // schedules, agent role grants and secrets projects. It is
-// authored by form, API or GitOps (`trstctl changes plan|apply -f`), and every
+// authored by form, API or GitOps (`trstctl-cli changes plan|apply -f`), and every
 // author's set goes through the same plan.
 //
 // Planning checks each object as the operator's own request for it is checked,

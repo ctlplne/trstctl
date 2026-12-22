@@ -2194,6 +2194,7 @@ func (a *API) resolvePrincipal(r *http.Request) (authz.Principal, error) {
 			}
 			if rec.ExpiresAt != nil {
 				principal.TokenExpiresAt = *rec.ExpiresAt
+				principal.TokenEndsSoon = rec.EndsSoon(time.Now())
 			}
 			principal.TokenID = rec.ID
 			principal.HostOrigin = rec.EffectiveOrigin() == store.APITokenOriginHostCLI
@@ -2334,6 +2335,11 @@ func (a *API) guard(perm authz.Permission, scope routeScope, h http.HandlerFunc)
 			}
 			a.writeProblem(w, problemUnauthorized())
 			return
+		}
+		if principal.TokenEndsSoon {
+			// Whatever uses the token stops when it ends, and nobody may be looking
+			// at it. trstctl-cli and the Kubernetes controller repeat this.
+			w.Header().Set("Trstctl-Token-Expires", principal.TokenExpiresAt.UTC().Format(time.RFC3339))
 		}
 		if !tenantHeaderMatchesPrincipal(r, principal) {
 			a.writeProblem(w, problem.New(http.StatusForbidden, "authenticated tenant does not match X-Tenant-ID"))

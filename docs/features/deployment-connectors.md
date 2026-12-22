@@ -2604,8 +2604,8 @@ enabled observer with an events URL: the certificate the endpoints should now
 serve, the one before it, the endpoints and the connector targets. The outbox
 posts it with `X-Trstctl-Signature: sha256=<HMAC>`; delivery is at least once.
 The full contract for an observer's side is in
-[External observers](../guides/external-observers.md). CLI: `trstctl observers
-register|list|update`, `trstctl observations record|list`.
+[External observers](../guides/external-observers.md). CLI: `trstctl-cli observers
+register|list|update`, `trstctl-cli observations record|list`.
 
 ## Pitfalls & limits
 

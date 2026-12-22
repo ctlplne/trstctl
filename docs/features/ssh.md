@@ -347,7 +347,7 @@ or a different credential.
 
 Preview/preflight only validates the plan; it makes no SSH connection and queues
 no job. Save it, then use the source's Run action, the existing
-`trstctl discovery plans preview`, `sources create`, `sources preflight`,
+`trstctl-cli discovery plans preview`, `sources create`, `sources preflight`,
 `runs start` and `runs get` commands, or the discovery source/run API.
 The immutable command and same-transaction outbox bind the exact source, relay,
 targets and reference names. Redemption needs that relay's authenticated live
@@ -520,7 +520,7 @@ Use a separate approval workflow if your policy requires two people.
   digest and version read back from its `RevokedKeys` file and how its latest
   attempt ended, which the control plane checks against the agent's
   certificate before recording. `GET /api/v1/ssh/krl/receipts`
-  (`trstctl ssh krl receipts`) places each reporting host against the served
+  (`trstctl-cli ssh krl receipts`) places each reporting host against the served
   list as current, behind, refusing (with what the served list would drop),
   failing, or stale; **SSH access** shows the same view under **Revocation
   list on hosts**. Existing SSH sessions are not
@@ -537,7 +537,7 @@ Use a separate approval workflow if your policy requires two people.
   for any CA keeps one scoped to a single CA). The installed list stays in
   force and the refusal counts what the served list would drop. To move hosts
   to a restored or replacement control plane, adopt the list they hold there:
-  `POST /api/v1/ssh/krl/adoptions` (needs `ssh:krl.adopt`, held by `admin` and grantable in a custom role, because adopted revocations are permanent; `trstctl ssh krl adopt -f old.krl`; a predecessor serial range wider than 2^32 serials is refused) takes
+  `POST /api/v1/ssh/krl/adoptions` (needs `ssh:krl.adopt`, held by `admin` and grantable in a custom role, because adopted revocations are permanent; `trstctl-cli ssh krl adopt -f old.krl`; a predecessor serial range wider than 2^32 serials is refused) takes
   the predecessor's binary KRL as served or as a host installed it, records
   every revocation it holds (serials and serial ranges, key IDs, revoked keys
   and key hashes; a revocation the predecessor scoped to one CA stays under
@@ -555,7 +555,7 @@ Use a separate approval workflow if your policy requires two people.
   request (`POST /api/v1/approval-requests/{id}/approvals`, or the Approvals
   page; the requester cannot approve their own), and the requester sends the
   same list again with `approval_request_id=<id>`
-  (`trstctl ssh krl adopt -f old.krl --approval-request-id <id>`). The
+  (`trstctl-cli ssh krl adopt -f old.krl --approval-request-id <id>`). The
   approval covers that exact list, is used once, and lapses after 24 hours.
   A tenant with one admin has no second person, so that operator adopts alone
   by repeating the list's SHA-256: `confirm_sha256=<sha256 of old.krl>`. The
@@ -575,15 +575,15 @@ Use a separate approval workflow if your policy requires two people.
      `TRSTCTL_PROTOCOLS_SSH_KRL_RESET_KEYS_FILE`). The file holds one or more
      ECDSA P-256 or P-384 `PUBLIC KEY` blocks. A host with no pinned key
      accepts no reset, ever; a control plane with none records none.
-  2. `trstctl ssh krl adoptions` lists what was adopted;
-     `trstctl ssh krl adoption <id>` (the id is the adopted file's SHA-256)
+  2. `trstctl-cli ssh krl adoptions` lists what was adopted;
+     `trstctl-cli ssh krl adoption <id>` (the id is the adopted file's SHA-256)
      returns its release list, an OpenSSH KRL holding exactly what that
      adoption added, and its `release_sha256`. Read it with
      `ssh-keygen -Q -l -f` before signing.
   3. Offline: `trstctl-agent --ssh-krl-reset-sign <release_sha256> --ssh-krl-reset-key reset.key --ssh-krl-tenant <tenant id>`
      prints the reset. It names the tenant and that one release list and
      lapses after `--ssh-krl-reset-lifetime` (default 30 days, at most 90).
-  4. `trstctl ssh krl reset <id> -f reset.json` (body `{"reset": "<base64>"}`;
+  4. `trstctl-cli ssh krl reset <id> -f reset.json` (body `{"reset": "<base64>"}`;
      `POST /api/v1/ssh/krl/adoptions/{id}/reset`) needs `ssh:krl.reset`, which
      only `admin` holds and no custom role can grant. The control plane checks
      the signature against its pinned keys, records `ssh.krl.adoption.reset`,

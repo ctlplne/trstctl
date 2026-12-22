@@ -55,7 +55,7 @@ func (m *a238l7Mounter) Unmount(target string) error {
 //     then reads nothing, a retry is refused, and the ledger shows it revoked
 //     by itself, while another session of the same method still reads;
 //   - an operator's API token is not a machine session: 404, and it still works;
-//   - `trstctl secrets sessions end` ends the session the CLI's token is;
+//   - `trstctl-cli secrets sessions end` ends the session the CLI's token is;
 //   - the node plugin, logged in with a pod's token, ends the volume's session
 //     when the volume is unpublished.
 func TestServedMachineSessionEndsItselfA238L7(t *testing.T) {
@@ -177,7 +177,7 @@ func TestServedMachineSessionEndsItselfA238L7(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if code := cli.Run(t.Context(), []string{"--server", h.ts.URL, "--token", second.Token, "--tenant", h.tenant,
 		"secrets", "sessions", "end"}, cli.Env{HTTPClient: h.ts.Client()}, nil, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "revoked") {
-		t.Fatalf("trstctl secrets sessions end: exit %d %s%s", code, stdout.String(), stderr.String())
+		t.Fatalf("trstctl-cli secrets sessions end: exit %d %s%s", code, stdout.String(), stderr.String())
 	}
 	call(second.Token, http.MethodGet, readURL, "", nil, http.StatusUnauthorized)
 

@@ -112,7 +112,7 @@ export const journeySmokeMatrix: readonly JourneySmokeCell[] = [
   served("platform_sre_operator", "onboard", {
     route: "wizard",
     apiPaths: ["/api/v1/issuers", "/api/v1/agents/enrollment-tokens"],
-    cliCommands: ["trstctl-cli issuers create", "trstctl-cli agents enrollment-token create"],
+    cliCommands: ["trstctl-cli issuers create", "trstctl-cli agents enroll-token"],
     docs: docs.firstCertificate,
   }),
   served("platform_sre_operator", "discover", {
@@ -137,7 +137,7 @@ export const journeySmokeMatrix: readonly JourneySmokeCell[] = [
   served("platform_sre_operator", "revoke", {
     route: "incidents",
     apiPaths: ["/api/v1/identities/{id}/transitions", "/api/v1/incidents/executions"],
-    cliCommands: ["trstctl-cli identities transition revoked", "trstctl-cli incidents execute"],
+    cliCommands: ["trstctl-cli identities transition revoked", "trstctl-cli incidents executions execute"],
     docs: docs.incident,
   }),
   served("platform_sre_operator", "offboard", {
@@ -151,7 +151,7 @@ export const journeySmokeMatrix: readonly JourneySmokeCell[] = [
   served("security_pki_admin", "onboard", {
     route: "caHierarchy",
     apiPaths: ["/api/v1/ca/ceremonies", "/api/v1/profiles"],
-    cliCommands: ["trstctl-cli ca ceremony start", "trstctl-cli profiles create"],
+    cliCommands: ["trstctl-cli ca ceremonies start", "trstctl-cli profiles create"],
     docs: docs.ca,
   }),
   served("security_pki_admin", "discover", {
@@ -163,7 +163,7 @@ export const journeySmokeMatrix: readonly JourneySmokeCell[] = [
   served("security_pki_admin", "issue", {
     route: "certificates",
     apiPaths: ["/api/v1/certificates", "/api/v1/identities/{id}/transitions"],
-    cliCommands: ["trstctl-cli certificates issue", "trstctl-cli identities transition issued"],
+    cliCommands: ["trstctl-cli certificates list", "trstctl-cli identities transition issued"],
     docs: docs.firstCertificate,
   }),
   served("security_pki_admin", "rotate", {
@@ -175,13 +175,13 @@ export const journeySmokeMatrix: readonly JourneySmokeCell[] = [
   served("security_pki_admin", "revoke", {
     route: "identities",
     apiPaths: ["/api/v1/identities/{id}/transitions", "/api/v1/ssh/certificates/revoke"],
-    cliCommands: ["trstctl-cli identities transition revoked", "trstctl-cli ssh certificates revoke"],
+    cliCommands: ["trstctl-cli identities transition revoked", "trstctl-cli ssh revoke"],
     docs: docs.incident,
   }),
   served("security_pki_admin", "offboard", {
     route: "platform",
     apiPaths: ["/api/v1/access/members/{subject}/offboard", "/api/v1/access/api-tokens/{id}"],
-    cliCommands: ["trstctl-cli access members offboard", "trstctl-cli access api-tokens revoke"],
+    cliCommands: ["trstctl-cli access members offboard", "trstctl-cli access tokens revoke"],
     docs: docs.governance,
   }),
 
@@ -225,7 +225,7 @@ export const journeySmokeMatrix: readonly JourneySmokeCell[] = [
   served("workload_application_owner", "onboard", {
     route: "workloads",
     apiPaths: ["/api/v1/workloads/attester-trust-sources", "/api/v1/workloads/attested-issuance"],
-    cliCommands: ["trstctl-cli workloads trust-sources create", "trstctl-cli workloads svid issue"],
+    cliCommands: ["trstctl-cli workloads attester-trust-sources create", "trstctl-cli workloads attested-issuance"],
     docs: docs.workload,
     acceptance: ["JOURNEY-001", "JOURNEY-004"],
   }),
@@ -239,28 +239,28 @@ export const journeySmokeMatrix: readonly JourneySmokeCell[] = [
   served("workload_application_owner", "issue", {
     route: "workloads",
     apiPaths: ["/api/v1/workloads/attested-issuance", "/api/v1/secrets/dynamic-leases"],
-    cliCommands: ["trstctl-cli workloads svid issue", "trstctl-cli secrets leases issue"],
+    cliCommands: ["trstctl-cli workloads attested-issuance", "trstctl-cli secrets leases issue"],
     docs: docs.workload,
     acceptance: ["JOURNEY-001", "JOURNEY-004"],
   }),
   served("workload_application_owner", "rotate", {
     route: "workloads",
     apiPaths: ["/api/v1/workloads/attester-trust-sources/{id}/rotate", "/api/v1/secrets/dynamic-leases/{id}/renew"],
-    cliCommands: ["trstctl-cli workloads trust-sources rotate", "trstctl-cli secrets leases renew"],
+    cliCommands: ["trstctl-cli workloads attester-trust-sources rotate", "trstctl-cli secrets leases renew"],
     docs: docs.workload,
     acceptance: ["JOURNEY-001", "JOURNEY-004"],
   }),
   served("workload_application_owner", "revoke", {
     route: "workloads",
     apiPaths: ["/api/v1/workloads/attester-trust-sources/{id}/revoke", "/api/v1/secrets/dynamic-leases/{id}/revoke"],
-    cliCommands: ["trstctl-cli workloads trust-sources revoke", "trstctl-cli secrets leases revoke"],
+    cliCommands: ["trstctl-cli workloads attester-trust-sources revoke", "trstctl-cli secrets leases revoke"],
     docs: docs.workload,
     acceptance: ["JOURNEY-001", "JOURNEY-004"],
   }),
   served("workload_application_owner", "offboard", {
     route: "workloads",
     apiPaths: ["/api/v1/workloads/attester-trust-sources/{id}", "/api/v1/nhi/decommission"],
-    cliCommands: ["trstctl-cli workloads trust-sources delete", "trstctl-cli nhi decommission"],
+    cliCommands: ["trstctl-cli workloads attester-trust-sources delete", "trstctl-cli nhi decommission"],
     docs: docs.workload,
     acceptance: ["JOURNEY-001", "JOURNEY-004"],
   }),
@@ -290,7 +290,7 @@ export const journeySmokeMatrix: readonly JourneySmokeCell[] = [
   served("agent_ci_principal", "onboard", {
     route: "integrate",
     apiPaths: ["/api/v1/access/api-tokens", "/api/v1/agents/enrollment-tokens"],
-    cliCommands: ["trstctl-cli access api-tokens create", "trstctl-cli agents enrollment-token create"],
+    cliCommands: ["trstctl-cli access tokens create", "trstctl-cli agents enroll-token"],
     docs: docs.integration,
   }),
   served("agent_ci_principal", "discover", {
@@ -327,7 +327,7 @@ export const journeySmokeMatrix: readonly JourneySmokeCell[] = [
   served("agent_ci_principal", "offboard", {
     route: "agents",
     apiPaths: ["/api/v1/agents/{id}/offboard", "/api/v1/access/api-tokens/{id}"],
-    cliCommands: ["trstctl-cli agents offboard", "trstctl-cli access api-tokens revoke"],
+    cliCommands: ["trstctl-cli agents offboard", "trstctl-cli access tokens revoke"],
     docs: docs.agent,
     acceptance: ["JOURNEY-003", "JOURNEY-004"],
   }),

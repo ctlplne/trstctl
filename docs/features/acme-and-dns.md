@@ -113,7 +113,7 @@ activation gate, issuing profile, EAB admission state, and DNS-01 configuration.
 also names the one next step and the safe recovery steps. Loading the plan performs
 no writes and contacts no external system.
 
-Headless operators get the identical JSON plan with `trstctl acme readiness`. It is
+Headless operators get the identical JSON plan with `trstctl-cli acme readiness`. It is
 an authenticated `GET`; it sends no body or idempotency key and performs no mutation.
 
 Below the readiness plan, the **ACME accounts and orders** panel is the admin
@@ -125,7 +125,7 @@ through the governed certificate revocation path, and **Deactivate**, which refu
 further requests under the account key and cancels its pending orders while leaving
 issued certificates alone. The same views are `GET /api/v1/acme/accounts`,
 `GET /api/v1/acme/accounts/{id}/orders` and `POST /api/v1/acme/accounts/{id}/deactivate`
-(`trstctl acme accounts list|orders|deactivate`). Accounts are named by the public
+(`trstctl-cli acme accounts list|orders|deactivate`). Accounts are named by the public
 thumbprint of their key; nothing served carries key material.
 
 In the evaluation profile, an operator with `issuers:write` can activate the already
@@ -337,7 +337,7 @@ live CAA, method policy, and wildcard policy against one of those configs and re
 `_acme-challenge` record itself (five-second budget) and the response's
 `txt_observation` says what it saw; a caller-supplied `observed_txt` is still
 accepted and labeled as such. An empty answer or a lookup error fails the check. The matching CLI commands are
-`trstctl acme dns-01 provider-configs ...` and `trstctl acme dns-01 preflight`.
+`trstctl-cli acme dns-01 provider-configs ...` and `trstctl-cli acme dns-01 preflight`.
 
 The Protocols page also provides a review-before-run provider test:
 
@@ -362,9 +362,9 @@ The Protocols page also provides a review-before-run provider test:
    browser or CLI to resend it.
 
 Headless operators have identical commands:
-`trstctl acme dns-01 provider-configs qualification preview <id> -f request.json`,
+`trstctl-cli acme dns-01 provider-configs qualification preview <id> -f request.json`,
 `... qualification run`, `... qualification history`, and
-`trstctl acme dns-01 qualification retry-cleanup <run-id>`. The request file contains
+`trstctl-cli acme dns-01 qualification retry-cleanup <run-id>`. The request file contains
 only `{"domain":"example.com"}`. Qualification responses never return provider
 tokens, secret-reference values, raw provider configuration, the TXT probe,
 idempotency keys, raw outbox payloads, or raw worker errors. Cleanup uses an independent
@@ -396,7 +396,7 @@ if the governing CAA set denies that issuer or cannot be read.
 
 A tenant can also name one CAA issuer for all of its ACME orders:
 `PUT /api/v1/acme/caa-policy` with `{"issuer_domain": "ca.example.com"}`
-(`trstctl acme caa-policy set`). With an issuer set, every order is checked
+(`trstctl-cli acme caa-policy set`). With an issuer set, every order is checked
 against live CAA records just before it is finalized, whichever challenge
 validated it and whether or not a managed zone covers the name. Server
 certificates read the `issue` or `issuewild` property; S/MIME orders read

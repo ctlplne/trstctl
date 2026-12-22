@@ -492,6 +492,57 @@
           "legendFormat": "seconds since the scheduler's last pass"
         }
       ]
+    },
+    {
+      "id": 18,
+      "title": "Time left for trstctl's own certificates and its license",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 72
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        }
+      },
+      "targets": [
+        {
+          "expr": "min(trstctl_own_certificate_expiry_timestamp_seconds) by (certificate) - time()",
+          "legendFormat": "{{certificate}}"
+        },
+        {
+          "expr": "min(trstctl_license_expiry_timestamp_seconds) - time()",
+          "legendFormat": "license"
+        }
+      ]
+    },
+    {
+      "id": 19,
+      "title": "API tokens to replace",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 72
+      },
+      "targets": [
+        {
+          "expr": "max(trstctl_api_tokens_ending)",
+          "legendFormat": "end soon"
+        }
+      ]
     }
   ]
 }

@@ -452,7 +452,7 @@ describe("WIRE-09 secret scanning and sync wiring", () => {
       execute_external_effects: ["deliver through the bounded outbox worker"],
       recovery_steps: ["Retry with the same Idempotency-Key."],
       verification_steps: ["Read the durable delivery receipt."],
-      cli_argv: ["trstctl", "secrets", "syncs", "preview", "-f", "secret-sync.json"],
+      cli_argv: ["trstctl-cli", "secrets", "syncs", "preview", "-f", "secret-sync.json"],
       secret_data_handling: "Preview reads metadata only and never opens the value.",
     });
     apiMock.previewSecretScan.mockResolvedValue({
@@ -476,7 +476,7 @@ describe("WIRE-09 secret scanning and sync wiring", () => {
       execute_external_effects: ["run Gitleaks with redaction"],
       recovery_steps: ["Retry with the same Idempotency-Key."],
       verification_steps: ["Open the discovery run."],
-      cli_argv: ["trstctl", "secrets", "scans", "preview", "-f", "secret-scan.json"],
+      cli_argv: ["trstctl-cli", "secrets", "scans", "preview", "-f", "secret-scan.json"],
       secret_data_handling: "Matched values never enter the response.",
     });
     apiMock.scanSecrets.mockResolvedValue({

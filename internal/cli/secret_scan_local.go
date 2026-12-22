@@ -43,7 +43,7 @@ type preCommitInstallResponse struct {
 }
 
 func runSecretScanStagedDiff(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("trstctl secrets scans staged-diff", flag.ContinueOnError)
+	fs := flag.NewFlagSet("trstctl-cli secrets scans staged-diff", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	repo := fs.String("repo", ".", "git repository path")
 	base := fs.String("base", "", "base ref for CI diff scans")
@@ -97,7 +97,7 @@ func runSecretScanStagedDiff(ctx context.Context, args []string, stdout, stderr 
 }
 
 func runSecretScanPreCommitInstall(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("trstctl secrets scans pre-commit install", flag.ContinueOnError)
+	fs := flag.NewFlagSet("trstctl-cli secrets scans pre-commit install", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	repo := fs.String("repo", ".", "git repository path")
 	command := fs.String("command", "trstctl-cli", "trstctl CLI command used by the hook")

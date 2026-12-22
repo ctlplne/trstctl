@@ -129,7 +129,7 @@ describe("WIRE-07 dynamic secret lease wiring", () => {
       execute_external_effects: ["ask payments-db to create one readonly-reporting credential"],
       recovery_steps: ["Retry with the same Idempotency-Key after an ambiguous response."],
       verification_steps: ["Use the credential, revoke it, and prove the old login fails."],
-      cli_argv: ["trstctl", "secrets", "leases", "issue", "-f", "dynamic-secret-lease.json"],
+      cli_argv: ["trstctl-cli", "secrets", "leases", "issue", "-f", "dynamic-secret-lease.json"],
       secret_data_handling: "Execution returns the credential once; metadata reads cannot replay it.",
     });
     currentLease = {
@@ -346,7 +346,7 @@ describe("WIRE-07 dynamic secret lease wiring", () => {
       execute_external_effects: ["create one scoped PostgreSQL credential"],
       recovery_steps: ["Revoke the lease."],
       verification_steps: ["Prove the revoked login fails."],
-      cli_argv: ["trstctl", "secrets", "leases", "issue", "-f", "dynamic-secret-lease.json"],
+      cli_argv: ["trstctl-cli", "secrets", "leases", "issue", "-f", "dynamic-secret-lease.json"],
       secret_data_handling: "Execution returns the credential once.",
     });
     currentLease = {

@@ -414,7 +414,7 @@ func (a *API) previewSecretScan(w http.ResponseWriter, r *http.Request) {
 			"Review finding rule, file, line, fingerprint, and credential reference metadata; no matched secret value should be present.",
 			"Use the discovery, graph, risk, and incident views to assign and remediate confirmed findings.",
 		},
-		CLIArgv:      []string{"trstctl", "secrets", "scans", "preview", "-f", "secret-scan.json"},
+		CLIArgv:      []string{"trstctl-cli", "secrets", "scans", "preview", "-f", "secret-scan.json"},
 		DataHandling: "Preview reads only path metadata and validated custom-rule configuration. Execution runs Gitleaks with redaction; matched values are dropped before tenant-scoped discovery events, API responses, logs, or evidence are created.",
 	})
 }

@@ -662,7 +662,7 @@ never live in the API process. What you can do end to end against the running bi
   issuance (agent `-edge-issue`) enforces the constraints read FROM THE
   DELEGATION CERTIFICATE and fails closed on an out-of-constraint name; every
   issuance lands in a journal in exactly the reconcile request's shape, and
-  `trstctl edge delegations reconcile -f <journal>` posts it when a path or a
+  `trstctl-cli edge delegations reconcile -f <journal>` posts it when a path or a
   courier exists. Reconciliation re-verifies each leaf (signature chains to
   the delegated CA; DNS, IP, email, URI, subject and usages re-checked) and
   records an out-of-constraint leaf AS
@@ -865,7 +865,7 @@ never live in the API process. What you can do end to end against the running bi
   (`internal/connector/readback_census_test.go`), and a NetScaler certkey that no
   SSL virtual server uses is reported as installed but not bound.
   Served DR posture (J2): `GET /api/v1/platform/dr-posture` and
-  `trstctl platform dr-posture` report when this deployment's backup was last
+  `trstctl-cli platform dr-posture` report when this deployment's backup was last
   VERIFIED — meaning its artifacts were re-hashed and matched — rather than when one
   was last taken. The distinction is the point: a nightly job that writes a corrupt
   file runs perfectly, and reading a manifest's recorded checksums back only proves
@@ -929,7 +929,7 @@ never live in the API process. What you can do end to end against the running bi
   verification key is rejected.
   `last_drill` is derived from the newest durable row and `drill_history` exposes
   the newest 50 through the authenticated tenant API, generated SDKs,
-  `trstctl platform dr-posture`, and the Platform console. A cold projection
+  `trstctl-cli platform dr-posture`, and the Platform console. A cold projection
   rebuild reproduces the history; it is no longer a process-memory pointer.
   The console shows signature status and signer identity and downloads the whole
   portable signed JSON evidence object.
@@ -979,7 +979,7 @@ never live in the API process. What you can do end to end against the running bi
   connection is not reported as one failing. All three properties are
   mutation-verified.
   Diagnoses are served at `GET /api/v1/enrollment/diagnostics`, available as
-  `trstctl enrollment diagnostics`, and shown on the Protocols console — where an
+  `trstctl-cli enrollment diagnostics`, and shown on the Protocols console — where an
   unclassified failure renders "cause could not be established" rather than an empty
   remediation cell, because a blank reads as a rendering bug and the honest answer is
   a real one. Repeats collapse only when the stable diagnostic id names the same
@@ -1313,7 +1313,7 @@ never live in the API process. What you can do end to end against the running bi
   `Idempotency-Key`), read runs and findings (keyset-paginated), and read
   `GET /api/v1/discovery/monitoring` for the centralized continuous-monitoring view
   across sources, schedules, last runs, findings, and inventory counts.
-  `GET /api/v1/certificates/health` and `trstctl certificates health` serve the
+  `GET /api/v1/certificates/health` and `trstctl-cli certificates health` serve the
   estate-wide expiry/source dashboard over the same inventory projection,
   including certificates issued elsewhere and later imported or discovered.
   Queuing a run is an immutable `discovery.run.queued` event. For **network** and
@@ -1500,7 +1500,7 @@ never live in the API process. What you can do end to end against the running bi
   working until it is changed, because redemption runs with no caller to check; and
   references in the configuration file are the operator's.
 - Environment promotion (A236 part a): `POST /api/v1/secrets/projects/{project}/promotions/preview`
-  and `.../promotions` (`trstctl secrets projects promote preview|apply`) promote an
+  and `.../promotions` (`trstctl-cli secrets projects promote preview|apply`) promote an
   environment or folder into another as one reserved batch of new versions after a
   value-free plan applied by its digest; references into the source environment are
   rewritten to the target; a reference that cycles, crosses into an ungranted restricted
@@ -1511,13 +1511,13 @@ never live in the API process. What you can do end to end against the running bi
   environment waits for the tenant's required number of distinct approvers who write there,
   and consumes that exact plan's approval with the versions it writes (A236-L1).
 - Folder restore (A236 part b): `POST /api/v1/secrets/projects/{project}/restores/preview`
-  and `.../restores` (`trstctl secrets projects restore preview|apply`, console Promote or
+  and `.../restores` (`trstctl-cli secrets projects restore preview|apply`, console Promote or
   restore) put an environment or folder back to a point in time as one reserved batch of
   new versions naming the restored version; secrets created since are kept and nothing
   outside the folder changes; a version whose credential a rotation retired, revoked or let
   expire is refused by name; a secret deleted since comes back only while it's kept
   (`secrets.deleted_retention`, A236-L5).
-- Moving a leaked secret into the vault (P6): `trstctl secrets scans move` re-finds a
+- Moving a leaked secret into the vault (P6): `trstctl-cli secrets scans move` re-finds a
   redacted repository finding's value in the operator's checkout, or a third-party
   finding's in the operator's copy of the export (P6-L7), with the pinned
   gitleaks, stores it as a native secret and links the finding
@@ -1782,7 +1782,7 @@ never live in the API process. What you can do end to end against the running bi
   `game_day` mode structurally refuses production owner/target environments. It has
   pause/resume/current-cohort rollback and evidence export routes under
   `/api/v1/incidents/fleet-reissuance-runs/{id}`, matching
-  `trstctl incidents fleet-reissuance *` CLI commands, and the `/incidents` console.
+  `trstctl-cli incidents fleet-reissuance *` CLI commands, and the `/incidents` console.
   Online break-glass at `POST /api/v1/breakglass/issue` is conditionally served when
   `breakglass.online_enabled=true`: production `buildRunDeps` binds the configured CA
   and public key to one persisted, purpose-constrained dual-control signer handle.
@@ -2392,7 +2392,7 @@ reviews `POST /api/v1/privacy/event-protection/preview` (effect-free blockers,
 writes and warnings) and enables with `POST /api/v1/privacy/event-protection`
 (`privacy:write`, `Idempotency-Key`, answers 202), naming that registration and
 a retention window its own policy chooses; trstctl never picks one. The CLI is
-`trstctl privacy event-protection status|preview|enable`, and the console has
+`trstctl-cli privacy event-protection status|preview|enable`, and the console has
 **Privacy → Event-field protection**. The operator first sets
 `privacy.event_protection.key_directory`; that setting enables no tenant. A
 bounded worker creates the tenant key and records its activation. Status reads
@@ -2530,7 +2530,7 @@ hold decisions remain operator privacy/compliance work, but the product gives
 that work a queryable evidence ledger: record deletion, legal-hold exemption, or
 cryptographic shredding with `POST /api/v1/privacy/archive-erasure-attestations`,
 inspect it with `GET /api/v1/privacy/archive-erasure-attestations`, or use
-`trstctl privacy archives attest/list`. The attestation stores `subject_ref` and
+`trstctl-cli privacy archives attest/list`. The attestation stores `subject_ref` and
 redacted evidence refs rather than the raw subject.
 
 An empty Change history search reports the tenant's sealed archived-prefix
@@ -3448,7 +3448,7 @@ readiness and refusals are a re-bind family's: a bound identity and a
 predecessor delivered to that vault certificate. An operator's
 rollback also pauses automatic renewal of that identity on that target until
 an operator resumes it (`POST /api/v1/identities/{id}/renewal/resume`,
-`trstctl identities renewal-resume`): the identity's `renewal_paused` list and
+`trstctl-cli identities renewal-resume`): the identity's `renewal_paused` list and
 the target's `renewal_paused_identities` show the hold, the lifecycle plan
 reports it as `paused_by_operator_rollback`, expiry alerts keep firing, the
 scheduler and posture remediation never redeploy there on their own, the
@@ -4173,12 +4173,12 @@ than sending an operator looking for a credential that was never there.
   default) or an active identity-bound exception with authenticated grantor, reason,
   and expiry of at most 30 days. The scheduler writes one immutable request and one
   outbox notification per stale verification edge. Served through the owner and
-  ownership-exception APIs, `trstctl owners attest/exceptions`, and the Owners
+  ownership-exception APIs, `trstctl-cli owners attest/exceptions`, and the Owners
   console, which can create/edit the full model, attest it, separate all four queue
   counts, and grant a bounded exception. Expiry is enforced from event time and
   needs no cleanup timer to become effective.
 - Asset-specific ownership assignment: `POST /api/v1/ownership/assignments`,
-  `trstctl owners assign`, and the Owners action queue accept one durable owner,
+  `trstctl-cli owners assign`, and the Owners action queue accept one durable owner,
   1–100 canonical NHI inventory IDs, and an attributed reason. The mutation is
   tenant-scoped, permission-gated, idempotency-protected, and capped at 2,000 reason
   characters and 1,024 characters per inventory ID. It emits one immutable
@@ -4213,8 +4213,8 @@ than sending an operator looking for a credential that was never there.
   `ownership_source_ref`, `ownership_source_observed_at`. All three are nullable
   and unset means UNKNOWN, never "manual": an unrecorded origin is not evidence
   a human said so, and the Owners grid renders it as "not recorded". Two ingest
-  paths write it. `POST /api/v1/owners/import` (`trstctl owners import`) takes a
-  CSV; `PUT/GET /api/v1/owners/cmdb-schedule` (`trstctl owners cmdb-schedule
+  paths write it. `POST /api/v1/owners/import` (`trstctl-cli owners import`) takes a
+  CSV; `PUT/GET /api/v1/owners/cmdb-schedule` (`trstctl-cli owners cmdb-schedule
   set|show`) configures a per-tenant, leader-only ticker that re-reads
   ServiceNow `cmdb_ci` on the tenant's own interval. Both funnel through one
   reconcile rule: a source FILLS IN what nobody recorded and NEVER overwrites
@@ -4249,7 +4249,7 @@ than sending an operator looking for a credential that was never there.
   and the next `cmdb.sync` outbox intent in one tenant transaction. A short or
   empty page is the only terminal proof. Dispatch and intermediate pages never
   set `last_run_at`; `GET /api/v1/owners/cmdb-schedule`,
-  `trstctl owners cmdb-schedule show`, and the Owners console expose
+  `trstctl-cli owners cmdb-schedule show`, and the Owners console expose
   `read_count`, optional `expected_count`, `pages_completed`, `next_cursor`,
   `coverage_complete`, and the retained failure. Restart recovery derives the
   same idempotent next job from the event/checkpoint, so it resumes rather than
@@ -4273,7 +4273,7 @@ than sending an operator looking for a credential that was never there.
   One page is in flight per tenant; a second due tick leaves that incomplete
   checkpoint untouched instead of stacking an identical read. Scope, stated
   exactly: relay execution is mandatory. `POST /api/v1/owners/cmdb-schedule/run`
-  (`trstctl owners cmdb-schedule run`, the panel's **Run CMDB sweep now**)
+  (`trstctl-cli owners cmdb-schedule run`, the panel's **Run CMDB sweep now**)
   starts a sweep without waiting for the interval, as the scheduler's own
   durable relay job: it refuses an unconfigured (404) or paused (409) schedule
   by name, answers 409 naming the sweep already in flight rather than stacking
@@ -4281,7 +4281,7 @@ than sending an operator looking for a credential that was never there.
   terminal page. A newly enabled schedule is still due immediately and fires
   within one scheduler tick.
   A disagreement is CLOSED through `POST /api/v1/owners/ownership-conflicts/{id}/resolve`
-  (`trstctl owners resolve-conflict`), which REQUIRES both a reason and an
+  (`trstctl-cli owners resolve-conflict`), which REQUIRES both a reason and an
   attributed operator — "resolved" with no explanation tells the next reader
   nothing about which side was right, and an unattributed judgment cannot be
   questioned later. The command checks the tenant-bound open row under the
@@ -4298,7 +4298,7 @@ than sending an operator looking for a credential that was never there.
 - Issuance requests as first-class objects (I3): the effect-free
   `POST /api/v1/issuance-requests/preview`, the mutating
   `POST/GET /api/v1/issuance-requests`, and `/{id}/approve|deny|cancel`
-  (`trstctl issuance-requests preview|open|list|approve|deny|cancel`) give a request
+  (`trstctl-cli issuance-requests preview|open|list|approve|deny|cancel`) give a request
   a real lifecycle —
   `requested` then `approved`, `denied`, `expired`, or `cancelled`, and
   `approved` is NOT terminal because issuance can still fail. Collapsing
@@ -4338,7 +4338,7 @@ than sending an operator looking for a credential that was never there.
   tenant's roster. Historical requests and intakes without a unique configured owner match
   can still project with no owner; that absence stays explicit and blocks
   preparation instead of being backfilled with a guessed account. TICKET-DRIVEN INTAKE is now real: `PUT/GET
-  /api/v1/issuance-requests/intake-schedule` (`trstctl issuance-requests
+  /api/v1/issuance-requests/intake-schedule` (`trstctl-cli issuance-requests
   intake-schedule set|show|list|delete`) configures named ServiceNow or Jira
   reads within a tenant. `name` is a 1-40 character lowercase slug; omitted
   names and retained legacy jobs bind only to `default`. The list route is
@@ -4513,7 +4513,7 @@ than sending an operator looking for a credential that was never there.
   silently un-revoke anything on a host; before this guard a newer list that
   omitted an installed serial replaced it. A restored or replacement control
   plane takes over a lineage by adopting the list its hosts hold
-  (`trstctl ssh krl adopt`): it records every predecessor revocation under the
+  (`trstctl-cli ssh krl adopt`): it records every predecessor revocation under the
   CA the predecessor named and moves its version past the predecessor's, and a served test proves a
   host refuses the replacement list before adoption and takes it after,
   with stock `ssh-keygen` reading the result. One adoption reads at most
@@ -4525,7 +4525,7 @@ than sending an operator looking for a credential that was never there.
   an enrolled host-role agent: each heartbeat carries a receipt, signed with
   the agent's certificate key, of the digest and version read back from its
   `RevokedKeys` file and how its latest attempt ended, and
-  `trstctl ssh krl receipts` (and the **SSH access** console page) places
+  `trstctl-cli ssh krl receipts` (and the **SSH access** console page) places
   each host against the served list (current, behind, refusing, failing,
   stale). A standalone watcher still
   reports nothing, a receipt is the host's own account rather than a login
@@ -4542,7 +4542,7 @@ than sending an operator looking for a credential that was never there.
   operator wrote is the dangerous direction, and zero cannot do that.
 - MDM device correlation and per-device enrollment trace (I5): `GET
   /api/v1/mdm/devices` and `GET /api/v1/mdm/{mdm}/devices/{id}/trace`
-  (`trstctl mdm devices|trace`) join Intune and Jamf device records to SCEP
+  (`trstctl-cli mdm devices|trace`) join Intune and Jamf device records to SCEP
   transactions and answer the question a status field cannot: WHICH STEP an
   enrollment broke at. The trace runs `requested -> issued -> installed ->
   renewing` and the distinctions are the feature. A step nobody reported is
@@ -4578,7 +4578,7 @@ than sending an operator looking for a credential that was never there.
   estate look covered by hiding the gaps; the join key is the hardware serial,
   matched case-insensitively, because device NAME would silently join two
   laptops an admin happened to name the same. THE SURFACE NOW HAS ITS PRODUCER:
-  `PUT/GET /api/v1/mdm/poll-schedule` (`trstctl mdm poll-schedule set|show`)
+  `PUT/GET /api/v1/mdm/poll-schedule` (`trstctl-cli mdm poll-schedule set|show`)
   configures a per-tenant, per-MDM schedule and a leader-only ticker re-reads
   Intune/Jamf on that interval. An identity inventory join remains metadata only;
   the lifecycle trace joins the MDM hardware serial to immutable
@@ -4682,7 +4682,7 @@ than sending an operator looking for a credential that was never there.
   asks for each read), and XREC has no AD CS source, so a certificate's
   issued/pending/revoked state at the CA is not reconciled by C4/XREC.
   **The AD CS issuer health view is served** (A161):
-  `GET /api/v1/adcs/issuers/health` (`trstctl adcs issuers health`; console
+  `GET /api/v1/adcs/issuers/health` (`trstctl-cli adcs issuers health`; console
   Posture → AD CS issuers) reports, per `adcs` external CA the tenant can use,
   healthy / degraded / failing / idle over seven days from the certificates
   its issuance service recorded and the refusals trstctl diagnosed, with the
@@ -4737,8 +4737,8 @@ than sending an operator looking for a credential that was never there.
   trstctl's revocation instead.
 - Staged agent upgrades with an automatic canary halt (A5): `GET/POST
   /api/v1/agents/upgrade-campaign`, `/pause`, `/resume`, and
-  `POST /api/v1/agents/upgrade-ring` (`trstctl agents upgrade-campaign
-  show|start|pause|resume`, `trstctl agents upgrade-ring`) run a rollout through
+  `POST /api/v1/agents/upgrade-ring` (`trstctl-cli agents upgrade-campaign
+  show|start|pause|resume`, `trstctl-cli agents upgrade-ring`) run a rollout through
   canary, early, then broad rings. Opening or resuming a campaign and assigning
   rings require `agents:relay.grant`; `agents:write` may pause a campaign. A
   caller with only routine fleet-write authority cannot dispatch an upgrade.
@@ -4795,7 +4795,7 @@ than sending an operator looking for a credential that was never there.
   before fetching any binary. Publisher verification happens before the download;
   the digest check happens before binary replacement. Ring assignment is
   by hand per agent (`POST /api/v1/agents/upgrade-ring`) or by one deterministic
-  placement (`POST /api/v1/agents/upgrade-rings/auto-assign`, `trstctl agents
+  placement (`POST /api/v1/agents/upgrade-rings/auto-assign`, `trstctl-cli agents
   upgrade-rings auto`). Manual assignment requires an existing agent's UUID;
   malformed IDs return `400` and unknown agents return `404` before an event is
   appended. Automatic placement considers unassigned in-service agents only, heartbeating ones
@@ -4923,7 +4923,7 @@ than sending an operator looking for a credential that was never there.
   in license read-only mode.
 - AD CS certificate-database lifecycle visibility (F4, PARTIAL): `POST
   /api/v1/adcs/ca-database/ingest` and `GET /api/v1/adcs/ca-database` (plus
-  `trstctl adcs ca-database ingest|list` and a Posture console panel) turn
+  `trstctl-cli adcs ca-database ingest|list` and a Posture console panel) turn
   certutil rows a domain-joined relay collected into a per-CA breakdown by
   disposition — issued, PENDING a CA manager's approval, revoked, denied,
   failed. Pending is kept distinct from failed and denied throughout, because
@@ -4936,7 +4936,7 @@ than sending an operator looking for a credential that was never there.
   summary nobody saw. It is deliberately VISIBILITY, not control: trstctl reads
   the CA database, it does not approve or revoke through this surface. **The
   relay-side collection is served** (A162): `POST
-  /api/v1/adcs/ca-database/collect` (`trstctl adcs ca-database collect`, or
+  /api/v1/adcs/ca-database/collect` (`trstctl-cli adcs ca-database collect`, or
   **Read with certutil** on the Posture panel) queues a read of one CA for one
   exact domain-joined network relay; the relay runs `certutil -config
   <HOST\CA-Name> -view -out <columns> csv` with a fixed argument vector as its
@@ -5014,7 +5014,7 @@ than sending an operator looking for a credential that was never there.
   the probe streams (`event_audit_stream_cleanup`). Siloed placement itself is
   still exercised by the drill rather than by customer provisioning.
   Tenant-scoped break-glass with dual consent is served (A95): a customer sets
-  `PUT /api/v1/provider-access/policy` (`trstctl provider-access policy set`)
+  `PUT /api/v1/provider-access/policy` (`trstctl-cli provider-access policy set`)
   to require its own consent and how many distinct approvals it takes; the
   Provider's emergency requests appear under the customer at
   `GET /api/v1/provider-access/requests` (projected from the Provider's own
@@ -5177,10 +5177,10 @@ than sending an operator looking for a credential that was never there.
   its next run with that setting on, and fetching by serial from external CAs is
   what comes next.
 - CA-key retirement (H4): `GET /api/v1/ca/keys/{id}/retirement` and
-  `trstctl ca keys retirement` list the dependents standing between a CA key and
+  `trstctl-cli ca keys retirement` list the dependents standing between a CA key and
   destruction. An operator with `keys:write` can submit the exact final dependency
   epoch through `POST /api/v1/ca/keys/{id}/retirement`, the explicit-confirmation
-  lifecycle control, or `trstctl ca keys retire <id> --force -f <request.json>`.
+  lifecycle control, or `trstctl-cli ca keys retire <id> --force -f <request.json>`.
   The wire request contains only `final_epoch` and `confirm_irreversible`: the
   server fixes the policy class to `ca-signing-key` and derives the sole approval
   identity from the authenticated principal, so a caller cannot name a weaker
@@ -5359,7 +5359,7 @@ than sending an operator looking for a credential that was never there.
   projection loss and event replay.
 
   Served through `/api/v1/migrations/runs` plus `/{id}/pause`, `/{id}/resume`, and
-  `/{id}/rollback`, the matching `trstctl migrations` commands, SDKs, and the
+  `/{id}/rollback`, the matching `trstctl-cli migrations` commands, SDKs, and the
   `/migration` console. Scope: executable membership is deliberately narrower than
   assessment today — one active predecessor per identity that
   carries any mix of DNS names, IP addresses, rfc822Names and URIs, an enabled
@@ -5458,7 +5458,7 @@ than sending an operator looking for a credential that was never there.
 - Trust in the graph (H1): trust-store anchors agents collect are promoted from
   flat discovery findings into relationships — a `trust-store` node kind, `TRUSTS`
   (store → issuer, oriented the way impact travels) and `HOSTS` (resource → store).
-  `GET /api/v1/graph/trust-stores/{id}`, `trstctl graph trust-stores`, and the
+  `GET /api/v1/graph/trust-stores/{id}`, `trstctl-cli graph trust-stores`, and the
   Graph console's issuer detail answer "trusted by N stores across M hosts"; hosts
   are counted distinctly, because one machine running both an OS store and a JVM
   cacerts is two stores and one machine to visit. A store is its own node rather
@@ -6286,7 +6286,7 @@ when off, requiring a KEK when on):
   already in inventory, is left as it is. Version-1 events retain only a
   serial: an operator who still holds such a leaf's public certificate submits
   it to `POST /api/v1/certificates/pki-secret-recoveries`
-  (`trstctl certificates inventory-pki-secret -f leaf.pem`), which accepts it
+  (`trstctl-cli certificates inventory-pki-secret -f leaf.pem`), which accepts it
   only when the issuing CA signed it and a PKI-secret mint recorded its serial,
   and then gives it the same recovered inventory row. A version-1 leaf whose
   certificate nobody kept remains serial evidence.
@@ -6335,7 +6335,7 @@ the lane until an operator records what they saw through `POST
 /api/v1/secrets/syncs/{id}/reconcile`; `GET /api/v1/secrets/syncs/{id}` names that
 blocking predecessor.
 Scoped sync (A237 part a): `POST /api/v1/secrets/scoped-syncs` and its preview/apply
-(`trstctl secrets scoped-syncs`) sync every secret under a source prefix to a KV v2
+(`trstctl-cli secrets scoped-syncs`) sync every secret under a source prefix to a KV v2
 target under a destination prefix from a value-free plan applied by its digest: create,
 update (drift named), delete within a reviewed scope (managed keys, or every key under
 the prefix), unmanaged keys never touched otherwise, nested-key and two-source
@@ -6372,7 +6372,7 @@ open here blocks its secrets unless accepted), stages by the assessment's digest
 the export's system as each secret's one writer until cutover, records each
 consumer's first read, cuts over only when every consumer has read, reissues the
 credentials the export could not carry (never counted as migrated), and rolls back
-from its manifest. API, CLI (`trstctl secrets migrate …`) and the project page in the
+from its manifest. API, CLI (`trstctl-cli secrets migrate …`) and the project page in the
 console; the served journey proves a three-source, two-environment export end to end
 with no value in the logs. What comes next: a stage writes at most 100 secrets (a
 larger export is assessed per environment or folder), and the old system's
@@ -6611,7 +6611,7 @@ pair is served for profile-bound certificate requests: it records
 requester/profile/purpose metadata, keeps the request in `requested`, blocks
 requester self-issue, accepts a distinct approval, and mints through the
 signer-backed outbox. The request is a first-class object
-(`/api/v1/issuance-requests`, `trstctl issuance-requests`) with its own
+(`/api/v1/issuance-requests`, `trstctl-cli issuance-requests`) with its own
 lifecycle: `requested`, then `approved`, `denied` (by a distinct approver, with
 a reason), `cancelled` (by the requester), `expired` (seven days after it
 opened, recorded with no decider because nobody decided), or `issued`; the
@@ -7555,7 +7555,7 @@ event remains its revocation authority. Version-1 events retain only a serial;
 trstctl cannot reconstruct their missing public certificate or infer key custody
 from that serial. An operator who still holds such a leaf's public certificate
 submits it to `POST /api/v1/certificates/managed-ca-recoveries`
-(`trstctl certificates inventory-managed-ca -f leaf.pem`), which accepts it only
+(`trstctl-cli certificates inventory-managed-ca -f leaf.pem`), which accepts it only
 when one of the tenant's managed CAs signed it, by that CA's stored
 certificate, and a version-1 mint of that CA recorded its serial; the leaf then
 gets its own inventory row once (custody unknown) and is revoked against that
@@ -8446,7 +8446,7 @@ remains `waiting_verification` until a bound agent reports the endpoint result.
 
 ## Dated lifetime-reduction readiness
 
-`GET /api/v1/certificates/validity-readiness` (and `trstctl certificates
+`GET /api/v1/certificates/validity-readiness` (and `trstctl-cli certificates
 validity-readiness`, the **Lifetime-reduction readiness** panel on the
 Certificates renewal tab) evaluates the CA/Browser Forum TLS Baseline
 Requirements 2.3.1 (published 2026-10-04), section 6.3.2: 200 days for
@@ -8486,7 +8486,7 @@ it does not see:
 
 ## One operations view for rotation, revocation and proof (A245) — served
 
-The operations ledger (`GET /api/v1/operations/ledger`, `trstctl operations
+The operations ledger (`GET /api/v1/operations/ledger`, `trstctl-cli operations
 ledger`, the Operations page) reads certificate rotations, connector deliveries,
 secret rotations and approvals from their projections in nine normalized states;
 verified needs a connector readback, a clean endpoint verification or every
@@ -8542,7 +8542,7 @@ approval standing (A245-L5). What it reads from, and what comes next:
 
 ## Application view for certificates (A244) — served
 
-`GET /api/v1/identities/{id}/application`, `trstctl identities application` and the
+`GET /api/v1/identities/{id}/application`, `trstctl-cli identities application` and the
 **Application view** in an identity's detail show one certificate's owner, profile
 (with its enrollment methods), exact issuer, destination, the latest delivery, what
 was seen at the endpoint and from which vantage, approvals with what changed under
@@ -8576,7 +8576,7 @@ decides from, and what comes next:
 
 ## Operations dashboard, upgrade preflight and rollback (A246) — served
 
-`GET /api/v1/operations/dashboard`, `trstctl operations dashboard` and **Deployment
+`GET /api/v1/operations/dashboard`, `trstctl-cli operations dashboard` and **Deployment
 health** on the Operations page show backup freshness, restore proof, queue lag,
 signer readiness, data freshness and dependency health, each with an independent
 read to check it against ([Deployment health](operations.md#deployment-health-a246)).
@@ -8612,7 +8612,7 @@ failover have runbooks under `docs/runbooks/`. What comes next:
 
 ## Reviewed configuration change sets (A248) — served
 
-`POST /api/v1/changes/plan` and `/apply` (`trstctl changes plan|apply -f`, JSON or YAML) plan
+`POST /api/v1/changes/plan` and `/apply` (`trstctl-cli changes plan|apply -f`, JSON or YAML) plan
 and apply a typed change set of certificate profiles, CA bindings, connector targets, member
 role grants and owners. The console's **Change sets** page writes the same set from a template,
 a form or JSON, and `POST /api/v1/changes/draft` drafts one with the configured model. A
@@ -8634,11 +8634,11 @@ working when no model is configured. What comes next:
 
 ## Rehearsals of failure scenarios (A247) — served
 
-`POST /api/v1/rehearsals/scenarios` (`trstctl rehearsals scenarios save`) saves a
+`POST /api/v1/rehearsals/scenarios` (`trstctl-cli rehearsals scenarios save`) saves a
 scenario — approval resumption, target outage, renewal failure, revoked credential,
 stale policy, restore or retry — with its candidate, data set (named identities, or
 a scrubbed failure carrying identifiers and codes only) and the effect each step
-should have; `trstctl rehearsals run` replays it as a static preview, a mocked
+should have; `trstctl-cli rehearsals run` replays it as a static preview, a mocked
 rehearsal, a sandbox execution or a live observation. Every run records the tool
 and connector versions, the candidate, the data set's digest, the expected effects
 and what it observed, with each observation's source; its label is its mode's, so a
@@ -8705,7 +8705,7 @@ one certificate; it collects nothing new. Read it with these limits:
   to 100 (`truncated` names any list that hit its bound); an evidence pack carries
   up to 50 records, those whose lifecycle changed in its window.
 - **Verify against keys you pinned.** The response's `public_jwks` is a convenience;
-  `trstctl certificates verify-assurance-record` requires a JWK set you obtained
+  `trstctl-cli certificates verify-assurance-record` requires a JWK set you obtained
   separately and never trusts the file's own copy.
 
 ## Outcome pages
@@ -8744,7 +8744,7 @@ and writes a signed evidence pack. Read the pack with these limits:
 ### Evaluation across journeys (A249) — served
 
 `--journeys certificate,secrets,ssh,workload,incident` adds the secrets journey
-(create, read, rotate, `trstctl run` into a child process, delete), the SSH journey
+(create, read, rotate, `trstctl-cli run` into a child process, delete), the SSH journey
 (issue, verify offline against the served CA key, revoke, find the serial in the
 served KRL), the workload identity journey (an X.509-SVID and a JWT-SVID from a
 Workload API socket, checked against the trust bundle and the JWT bundle, and the
@@ -8783,7 +8783,7 @@ that is a release decision, and the release job first runs at the next tag.
 
 ## Agent access bundles (A251) — served
 
-`POST /api/v1/access/bundles` (`trstctl access bundles create`) saves a reusable set of
+`POST /api/v1/access/bundles` (`trstctl-cli access bundles create`) saves a reusable set of
 permissions for custom agents, CI jobs and private MCP endpoints; a grant gives it to a user or
 a machine, optionally until a time; `POST /api/v1/access/runs` mints a run's short-lived
 credential under the caller's own live grants. A run's authority is derived again from its
@@ -8792,7 +8792,7 @@ give, and deleting a bundle, offboarding a member or revoking the run stops it o
 request; a replayed request cannot bring a deleted bundle back. Nobody can hand an agent more
 than they hold, and a bundle never carries authority over access. `GET /api/v1/access/activity`
 searches every change and each run's recorded uses, and its export is metadata only (no
-token, token hash, `Authorization` value or request body); `trstctl access run -- <command>`
+token, token hash, `Authorization` value or request body); `trstctl-cli access run -- <command>`
 gives a command a run's token and revokes it on exit. The console's **Agent access** page does
 all of this and shows the effective authority after every grant change. What comes next:
 
@@ -8896,7 +8896,7 @@ watched log records (revoking the precertificate where a CA accepts that), and c
 A factory batch is a quota of birth certificates a station on a production line issues offline under one edge
 delegation. `trstctl-agent --factory-issue` certifies a device's own CSR with the station's TPM-held (or PKCS#11)
 delegation key, refuses past the quota and appends to the batch journal; it holds no network listener. The journal
-reconciles with `trstctl edge factory-batches reconcile` when the station reconnects, where a birth certificate past the
+reconciles with `trstctl-cli edge factory-batches reconcile` when the station reconnects, where a birth certificate past the
 quota is recorded as over-production and cannot enroll. On first boot a device gets its operational certificate over
 EST at `/.well-known/est/factory` with a proof signed by its birth key, through the relay enrollment proxy where it
 has no route, and renews in the field with a proof signed by its operational key. Proven with a TPM-attested station
@@ -8961,11 +8961,11 @@ in this file. Edition boundaries did not change.
 Five scheduled report types — `lifecycle_evidence`, `access_evidence`, `rotation_evidence`,
 `incident_response_evidence` and `qualification_evidence` — replay one window of the tenant's event log
 and are signed like every scheduled report, so a saved run verifies offline with only the published key
-(`trstctl report verify`). Each names the event types it read, counts each section's events by type,
+(`trstctl-cli compliance report-runs verify`). Each names the event types it read, counts each section's events by type,
 tallies closed outcome words, lists up to 25 subject IDs per section, reads the current state as counts,
 and says what it could not observe (the window's edges, sections that recorded nothing, and what the
 product cannot see). No event body, certificate, secret, token or person's name has a field to travel in.
-`GET /api/v1/reports/evidence/{kind}` (`trstctl reports evidence`) renders one unsigned over up to 92 days
+`GET /api/v1/reports/evidence/{kind}` (`trstctl-cli reports evidence`) renders one unsigned over up to 92 days
 for review, and the console's report schedule form offers all five. What it does not establish:
 
 - **Outside trstctl.** Certificates issued, credentials used, secrets rotated or incidents handled outside
@@ -9160,7 +9160,7 @@ observers, which also receive rotation and rollback events. What it relies on:
 - **What comes next.** Observer management is served through the API and CLI;
   console pages for it, and probectl's own client for this contract, come next.
 
-`GET /api/v1/issuers/capabilities` and `trstctl issuers capabilities` serve one
+`GET /api/v1/issuers/capabilities` and `trstctl-cli issuers capabilities` serve one
 row per authority kind: discover, issue, renew, revoke, whether trstctl can
 satisfy its domain validation unattended, where the private key is generated,
 and what the authority validates before issuing. The console shows revocation
@@ -9834,7 +9834,7 @@ results. The session's injected credential and well-known token shapes are maske
 gateway before anything leaves it; chunks upload in order with backpressure, are sealed for
 the tenant into the object store and chained, and the recording closes with a manifest
 signed by the audit key. `recordings:read` plays a recording back and watches a live one
-(long-polling `.../recording/frames?wait=`, or `trstctl access sessions watch`);
+(long-polling `.../recording/frames?wait=`, or `trstctl-cli access sessions watch`);
 `recordings:export` exports it with its signed manifest and places legal holds; every read
 is recorded. `access:terminate` ends a live session; the gateway's end report acknowledges
 it, and until then the session reads `uncertain_until` its native deadline.
@@ -10591,7 +10591,7 @@ desktop continues. The gateway never offers drive or printer redirection: the
 operator's viewer speaks RFB to the gateway, which has no client-device channel
 to forward. Each desktop recording carries an index — who signed in where, each
 refused redirection and the end — searchable through
-`GET /api/v1/access/sessions/{id}/recording/index?q=` (`trstctl access sessions
+`GET /api/v1/access/sessions/{id}/recording/index?q=` (`trstctl-cli access sessions
 recording-index`, `recordings:read`, each read audited). The xrdp lab journey
 proves it with the stock viewer's own clipboard: refused, indexed, and the
 in-session task still completes; the index never carries the clipboard text.
@@ -10811,7 +10811,7 @@ unexplained sign-in as a `compromised_credential` finding. A dated sign-in under
 old waits for the next run (A274-L1), so trstctl's own record of a health check that signed
 in just before the run is there to explain it; an outside sign-in is flagged one run later. The console creates the source.
 Each sign-in read is recorded, metadata only, with the verdict of the run that first read it;
-the console, `GET /api/v1/access/signins` and `trstctl access signins list` list them, and
+the console, `GET /api/v1/access/signins` and `trstctl-cli access signins list` list them, and
 `pam.signin_retention` (default 90 days) purges them while their findings stay.
 Proof today: `TestServedBypassDetectionOnALinuxHostA274` (an outside password sign-in on a
 Debian host raises a finding with its address and method; the provider's own rotation,

@@ -1886,7 +1886,7 @@ automatically. Record the outcome of your legal-hold, WORM,
 backup-deletion, or cryptographic-shredding procedure with
 `POST /api/v1/privacy/archive-erasure-attestations`; inspect the tenant evidence
 ledger with `GET /api/v1/privacy/archive-erasure-attestations` or
-`trstctl privacy archives attest/list`. The attestation event stores
+`trstctl-cli privacy archives attest/list`. The attestation event stores
 `subject_ref` and redacted evidence refs, not the raw subject.
 
 | Variable | Default | Meaning |
@@ -1906,7 +1906,7 @@ ledger with `GET /api/v1/privacy/archive-erasure-attestations` or
 
 Operators can trigger and inspect the same served path with
 `POST /api/v1/privacy/retention-runs`, `GET /api/v1/privacy/retention-runs`, or
-the matching `trstctl privacy retention run/list` CLI commands.
+the matching `trstctl-cli privacy retention run/list` CLI commands.
 
 ### Independent event-key custody
 
@@ -3035,7 +3035,7 @@ feature and is unchanged.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `TRSTCTL_AUTH_API_TOKEN_MAX_LIFETIME` | `2160h` (90 days) | Longest lifetime of a token minted through `POST /api/v1/access/api-tokens`, and the expiry a token gets when its request names none. A later `expires_at` is refused with 422. `0` means unlimited, an explicit opt-out. Tokens from `trstctl token create` (deployment custody) and short-TTL ephemeral keys are not affected. |
+| `TRSTCTL_AUTH_API_TOKEN_MAX_LIFETIME` | `2160h` (90 days) | Longest lifetime of a token minted through `POST /api/v1/access/api-tokens`, and the expiry a token gets when its request names none. A later `expires_at` is refused with 422. `0` means unlimited, an explicit opt-out. Tokens from `trstctl token create` (deployment custody) and short-TTL ephemeral keys are not affected. In the last 14 days of a token, `trstctl-cli` and the Kubernetes controller say when it ends, and [`trstctl_api_tokens_ending`](observability.md#metrics) counts it. |
 
 A token minted through the API for a different subject is delegated: it works with its
 subject's scopes, but approval and denial routes refuse it (see
@@ -5387,7 +5387,7 @@ See the [disaster-recovery runbook](disaster-recovery.md) for the full backup/re
 procedure, including what each artifact covers and how to restore a signer host.
 Every scheduled result is signed by the isolated `audit-export` signer handle,
 appended to tenant-isolated history, and available through
-`trstctl platform dr-posture`. Failed, skipped, and objective-breaching results
+`trstctl-cli platform dr-posture`. Failed, skipped, and objective-breaching results
 create an idempotent `notification.restore_drill` intent in the same PostgreSQL
 transaction as that history row.
 

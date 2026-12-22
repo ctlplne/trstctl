@@ -51,12 +51,15 @@ type Env struct {
 	// AllowInsecureHTTP permits a cleartext http:// server URL on a host that is
 	// not loopback (C0393). It is an explicit, named opt-in.
 	AllowInsecureHTTP bool
+
+	notices io.Writer // where Run says what the operator should know beside the answer
 }
 
 // Run parses args, performs the requested API operation, prints the JSON
 // response to stdout, and returns a process exit code: 0 on success, 1 on a
 // request/response error, 2 on a usage error.
 func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, stderr io.Writer) int {
+	env.notices = stderr
 	if commandHelpRequested(args) {
 		usage(stdout)
 		return 0
@@ -414,6 +417,14 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 const defaultHTTPTimeout = 30 * time.Second
 
 func httpClientForEnv(env Env, caFile string, minimumTimeout ...time.Duration) (*http.Client, error) {
+	client, err := baseHTTPClientForEnv(env, caFile, minimumTimeout...)
+	if err != nil {
+		return nil, err
+	}
+	return withTokenEndNotice(client, env.notices), nil
+}
+
+func baseHTTPClientForEnv(env Env, caFile string, minimumTimeout ...time.Duration) (*http.Client, error) {
 	timeout := defaultHTTPTimeout
 	if len(minimumTimeout) > 0 && minimumTimeout[0] > timeout {
 		timeout = minimumTimeout[0]

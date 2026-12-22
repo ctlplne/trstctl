@@ -575,7 +575,7 @@ Metering is durable: usage is recorded in PostgreSQL under the same row-level
 security fence as every other tenant table, so it survives a restart and cannot
 be read across tenancies.
 
-`GET /api/v1/provider/usage-evidence` (CLI: `trstctl usage evidence`, console:
+`GET /api/v1/provider/usage-evidence` (CLI: `trstctl-cli usage evidence`, console:
 Platform → Usage & invoice evidence) returns the evidence document for a period.
 The tenant console accepts an exact UTC start and end to the minute, including a
 single closed meter hour, and clears an older verdict when the selected period

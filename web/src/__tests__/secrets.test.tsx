@@ -293,7 +293,7 @@ function primeSecretsMocks() {
     execute_data_flow: ["return the value only to this authorized caller"],
     recovery_steps: ["Keep this reviewed plan and retry after restoring the dependency."],
     verification_steps: ["Confirm the response name and version match this plan."],
-    cli_argv: ["trstctl", "run", "--secret", "DB_PASSWORD=app/db/password", "--", "./service"],
+    cli_argv: ["trstctl-cli", "run", "--secret", "DB_PASSWORD=app/db/password", "--", "./service"],
     api_request: { method: "GET", path: "/api/v1/secrets/store/app/db/password" },
     typescript:
       'const secret = await client.secrets.get("app/db/password", { resolve: false });\nprocess.env["DB_PASSWORD"] = secret.value; // memory only; never log or persist',
@@ -427,7 +427,7 @@ function primeSecretsMocks() {
     execute_external_effects: ["ask the signer to sign one certificate"],
     recovery_steps: ["revoke the exact issued serial"],
     verification_steps: ["verify the returned certificate"],
-    cli_argv: ["trstctl", "secrets", "pki", "-f", "pki-request.json"],
+    cli_argv: ["trstctl-cli", "secrets", "pki", "-f", "pki-request.json"],
     secret_data_handling: "The private key stays with the requester.",
   });
   apiMock.issuePKISecret.mockResolvedValue({
@@ -554,7 +554,7 @@ function primeSecretsMocks() {
       "Confirm the returned method, principal, scopes, and expiry match the reviewed plan.",
       "Confirm the session appears in Issued sessions.",
     ],
-    cli_argv: ["trstctl", "secrets", "login", "-f", "machine-login.json"],
+    cli_argv: ["trstctl-cli", "secrets", "login", "-f", "machine-login.json"],
     secret_data_handling: "Preview never receives a credential. Execution consumes it once, never echoes it, and clears the browser field after every attempt.",
   });
   apiMock.machineLogin.mockResolvedValue({
@@ -584,7 +584,7 @@ function primeSecretsMocks() {
     execute_external_effects: [],
     recovery_steps: ["Retry with the same recovery key after an ambiguous response."],
     verification_steps: ["Redeem once; confirm a second redeem fails closed."],
-    cli_argv: ["trstctl", "secrets", "shares", "create", "-f", "share-request.json"],
+    cli_argv: ["trstctl-cli", "secrets", "shares", "create", "-f", "share-request.json"],
     secret_data_handling: "Preview never receives the value. Execution seals it and returns the bearer token once.",
   });
   apiMock.redeemShare.mockResolvedValue({ value: "redeemed-secret" });
@@ -608,7 +608,7 @@ function primeSecretsMocks() {
     execute_external_effects: [],
     recovery_steps: ["Retry the same reviewed command with the same Idempotency-Key."],
     verification_steps: ["Use the bearer on an API allowed by its scopes.", "Revoke the key and confirm it is rejected."],
-    cli_argv: ["trstctl", "ephemeral", "api-keys", "issue", "-f", "ephemeral-api-key.json"],
+    cli_argv: ["trstctl-cli", "ephemeral", "api-keys", "issue", "-f", "ephemeral-api-key.json"],
     token_data_handling: "The raw bearer is returned once and is never written to events or metadata reads.",
     native_secret_store_needed: false,
   });
@@ -698,7 +698,7 @@ function primeSecretsMocks() {
     execute_external_effects: ["ask payments-db to create one readonly-reporting credential"],
     recovery_steps: ["Retry with the same Idempotency-Key after an ambiguous response."],
     verification_steps: ["Use the credential, revoke it, and prove the old login fails."],
-    cli_argv: ["trstctl", "secrets", "leases", "issue", "-f", "dynamic-secret-lease.json"],
+    cli_argv: ["trstctl-cli", "secrets", "leases", "issue", "-f", "dynamic-secret-lease.json"],
     secret_data_handling: "Execution returns the credential once; metadata reads cannot replay it.",
   });
   let currentDynamicLease: DynamicLease = {
@@ -817,7 +817,7 @@ function primeSecretsMocks() {
     execute_external_effects: ["deliver version 3 to durable-target at DB_PASSWORD"],
     recovery_steps: ["Retry the same command with the same Idempotency-Key after an ambiguous response."],
     verification_steps: ["Confirm the durable delivery receipt before retiring the prior remote value."],
-    cli_argv: ["trstctl", "secrets", "syncs", "run", "-f", "secret-sync.json"],
+    cli_argv: ["trstctl-cli", "secrets", "syncs", "run", "-f", "secret-sync.json"],
     secret_data_handling: "Preview reads metadata only and never opens, returns, logs, or sends the secret value.",
   });
   apiMock.previewSecretScan.mockResolvedValue(secretScanPreviewFixture());
@@ -934,7 +934,7 @@ function secretScanPreviewFixture() {
     execute_external_effects: ["start the pinned Gitleaks process with redaction enabled"],
     recovery_steps: ["Retry the identical reviewed request with the same Idempotency-Key."],
     verification_steps: ["Open the returned discovery run and confirm its completed state."],
-    cli_argv: ["trstctl", "secrets", "scans", "preview", "-f", "secret-scan.json"],
+    cli_argv: ["trstctl-cli", "secrets", "scans", "preview", "-f", "secret-scan.json"],
     secret_data_handling: "Matched secret values are dropped before events, API responses, logs, or evidence are created.",
   };
 }
@@ -3116,7 +3116,7 @@ describe("secrets surface", () => {
     renderSecretsWithRuntime(view, "/secrets/developer");
     await screen.findByDisplayValue("app/db/password");
     await user.click(screen.getByRole("button", { name: "Review access plan" }));
-    expect(await screen.findByText("trstctl run --secret DB_PASSWORD=app/db/password -- ./service")).toBeInTheDocument();
+    expect(await screen.findByText("trstctl-cli run --secret DB_PASSWORD=app/db/password -- ./service")).toBeInTheDocument();
     expect(screen.queryByText("Ready to test")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Run reviewed access test" })).not.toBeInTheDocument();
     expect(apiMock.getSecret).not.toHaveBeenCalled();
@@ -3169,7 +3169,7 @@ describe("secrets surface", () => {
     renderSecrets("/secrets/developer");
 
     const reviewForm = within(await screen.findByRole("form", { name: "Review developer secret access" }));
-    expect(screen.queryByText(/trstctl run --secret/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/trstctl-cli run --secret/)).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Bulk secret import" })).toBeInTheDocument();
     expect(screen.getByLabelText("Choose JSON import file")).toBeEnabled();
     expect(screen.queryByText("SUPER-SECRET")).not.toBeInTheDocument();
@@ -3183,7 +3183,7 @@ describe("secrets surface", () => {
       }),
     );
     expect(await screen.findByText("Ready to test")).toBeInTheDocument();
-    expect(screen.getByText("trstctl run --secret DB_PASSWORD=app/db/password -- ./service")).toBeInTheDocument();
+    expect(screen.getByText("trstctl-cli run --secret DB_PASSWORD=app/db/password -- ./service")).toBeInTheDocument();
     expect(screen.getByText(/client\.secrets\.get\("app\/db\/password", \{ resolve: false \}\)/)).toBeInTheDocument();
     expect(screen.getByText("secrets:read")).toBeInTheDocument();
     expect(screen.getByText(/preview made no writes and no external calls/i)).toBeInTheDocument();
@@ -4127,7 +4127,7 @@ describe("secrets surface", () => {
       execute_external_effects: ["ask the signer to sign one certificate"],
       recovery_steps: ["revoke the exact issued serial"],
       verification_steps: ["verify the returned certificate"],
-      cli_argv: ["trstctl", "secrets", "pki", "-f", "pki-request.json"],
+      cli_argv: ["trstctl-cli", "secrets", "pki", "-f", "pki-request.json"],
       secret_data_handling: "The private key stays with the requester.",
     });
     apiMock.issuePKISecret.mockResolvedValueOnce({
@@ -4204,7 +4204,7 @@ describe("secrets surface", () => {
       execute_external_effects: ["ask the signer to sign one certificate"],
       recovery_steps: ["revoke the exact issued serial"],
       verification_steps: ["verify the returned certificate"],
-      cli_argv: ["trstctl", "secrets", "pki", "-f", "pki-request.json"],
+      cli_argv: ["trstctl-cli", "secrets", "pki", "-f", "pki-request.json"],
       secret_data_handling: "The control plane returns the private key once.",
     });
     await user.selectOptions(legacyForm.getByLabelText("Key custody"), "legacy");
@@ -4967,7 +4967,7 @@ describe("secrets auth-method console (C-S4 / DA-02)", () => {
       execute_external_effects: [],
       recovery_steps: ["Enable ci-jwt, then build a new review."],
       verification_steps: ["Confirm no session was issued while the method was disabled."],
-      cli_argv: ["trstctl", "secrets", "login", "preview", "-f", "machine-login.json"],
+      cli_argv: ["trstctl-cli", "secrets", "login", "preview", "-f", "machine-login.json"],
       secret_data_handling: "Preview never receives a credential.",
     });
     const user = await openAccessTab();

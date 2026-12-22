@@ -192,7 +192,7 @@ agent-executed target.
 
 **Per-tenant switch.** Each tenant decides whether this fallback may run at all:
 `GET`/`PUT /api/v1/tenant/key-generation` (`access:read`/`access:write`),
-`trstctl tenant key-generation show|set`, or Platform → Configuration →
+`trstctl-cli tenant key-generation show|set`, or Platform → Configuration →
 Control-plane key generation. A tenant registered after the switch starts with
 it off; the evaluation preset starts with it on and records why; a tenant that
 predates the switch is decided once, on the leader's first start of a version that

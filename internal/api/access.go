@@ -102,9 +102,11 @@ type apiTokenResponse struct {
 	// "host_cli" for `trstctl token create` on the deployment host (or a token
 	// minted by one that was). A claimed tenant's trust switches refuse a
 	// host_cli token.
-	Origin           string     `json:"origin"`
-	Scopes           []string   `json:"scopes"`
-	ExpiresAt        *time.Time `json:"expires_at,omitempty"`
+	Origin    string     `json:"origin"`
+	Scopes    []string   `json:"scopes"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	// EndsSoon asks for a new token now, so that what uses this one does not stop.
+	EndsSoon         bool       `json:"ends_soon"`
 	CreatedAt        time.Time  `json:"created_at"`
 	RevokedAt        *time.Time `json:"revoked_at,omitempty"`
 	RevokedBy        string     `json:"revoked_by,omitempty"`
@@ -637,7 +639,7 @@ func toMemberResponse(m store.TenantMember) memberResponse {
 func toAPITokenResponse(t store.APITokenRecord) apiTokenResponse {
 	return apiTokenResponse{
 		ID: t.ID, TenantID: t.TenantID, Subject: t.Subject, MintedBy: t.MintedBy, Origin: t.EffectiveOrigin(), Scopes: append([]string(nil), t.Scopes...),
-		ExpiresAt: t.ExpiresAt, CreatedAt: t.CreatedAt, RevokedAt: t.RevokedAt,
+		ExpiresAt: t.ExpiresAt, EndsSoon: t.EndsSoon(time.Now()), CreatedAt: t.CreatedAt, RevokedAt: t.RevokedAt,
 		RevokedBy: t.RevokedBy, RevocationReason: t.RevocationReason,
 	}
 }

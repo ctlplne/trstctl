@@ -135,7 +135,7 @@ failed, and a `cloud_certificate` source that has never completed a run.
 | `cloud-certificate` | `OBSERVABLE-UNOBSERVED` | source "acm-prod" is configured but has never completed a run — **run discovery source "acm-prod"** |
 | `cloud-kms-key` | `OBSERVABLE-UNOBSERVED` | no configured source observes this class — **configure a discovery source of kind cloud_kms_key (needs: cloud-credential-configured)** |
 | `compromised-credential` | `OBSERVABLE-UNOBSERVED` | no configured source observes this class — **configure a discovery source of kind credential_compromise or pam_signin (needs: connector-credential-configured)** |
-| `container-image-crypto` | `OBSERVABLE-UNOBSERVED` | no configured source observes this class — **import a CycloneDX CBOM with trstctl cbom import --source image:<name> (needs: cbom-imported)** |
+| `container-image-crypto` | `OBSERVABLE-UNOBSERVED` | no configured source observes this class — **import a CycloneDX CBOM with trstctl-cli cbom import --source image:<name> (needs: cbom-imported)** |
 | `ct-exposed-certificate` | `OBSERVABLE-UNOBSERVED` | last run of "ct-watch" finished "failed", not "succeeded" — **fix and re-run discovery source "ct-watch"** |
 | `deployed-certificate` | `OBSERVABLE-UNOBSERVED` | no configured source observes this class — **configure a discovery source of kind drift (needs: deployment-baseline-configured)** |
 | `host-tls-sessions` | `OBSERVABLE-UNOBSERVED` | no configured source observes this class — **grant a Linux host's agent the session-observer role and start it with --observe-tls-sessions (needs: session-observer-agent-reporting)** |
@@ -148,14 +148,14 @@ failed, and a `cloud_certificate` source that has never completed a run.
 | `passive-wire-traffic` | `OBSERVABLE-UNOBSERVED` | no configured source observes this class — **grant an agent the observer role and start it with --observe-interface on the interface to watch (needs: observer-agent-reporting)** |
 | `repository-secret` | `OBSERVABLE-UNOBSERVED` | no configured source observes this class — **configure a discovery source of kind secret_repo (needs: repository-configured)** |
 | `service-account` | `OBSERVABLE-UNOBSERVED` | no configured source observes this class — **configure a discovery source of kind service_account (needs: connector-credential-configured)** |
-| `source-code-crypto` | `OBSERVABLE-UNOBSERVED` | no configured source observes this class — **import a CycloneDX CBOM with trstctl cbom import --source source:<name> (needs: cbom-imported)** |
+| `source-code-crypto` | `OBSERVABLE-UNOBSERVED` | no configured source observes this class — **import a CycloneDX CBOM with trstctl-cli cbom import --source source:<name> (needs: cbom-imported)** |
 | `ssh-host-key` | `OBSERVABLE-UNOBSERVED` | last successful run of "bastions" completed 2026-07-29T12:00:00Z, older than the 24h0m0s freshness window — **re-run discovery source "bastions"** |
 | `ssh-private-key` | `OBSERVABLE-UNOBSERVED` | last successful run of "bastions" completed 2026-07-29T12:00:00Z, older than the 24h0m0s freshness window — **re-run discovery source "bastions"** |
 | `stored-secret` | `OBSERVABLE-UNOBSERVED` | no configured source observes this class — **configure a discovery source of kind cloud_secret or secret_store (needs: cloud-credential-configured)** |
 | `third-party-secret` | `OBSERVABLE-UNOBSERVED` | no configured source observes this class — **configure a discovery source of kind secret_third_party (needs: connector-credential-configured)** |
 | `tls-endpoint` | `OBSERVED` | observed by dc-east |
 | `tls-listener-policy` | `OBSERVABLE-UNOBSERVED` | no configured source observes this class — **configure a discovery source of kind load_balancer_tls (needs: cloud-credential-configured)** |
-| `vendor-embedded-crypto` | `OBSERVABLE-UNOBSERVED` | no configured source observes this class — **import a CycloneDX CBOM with trstctl cbom import --source vendor:<name> (needs: cbom-imported)** |
+| `vendor-embedded-crypto` | `OBSERVABLE-UNOBSERVED` | no configured source observes this class — **import a CycloneDX CBOM with trstctl-cli cbom import --source vendor:<name> (needs: cbom-imported)** |
 | `firmware-embedded-crypto` | `STRUCTURALLY-UNOBSERVABLE` | no source inspects device firmware, and a firmware scanner is a standing non-goal; a vendor's published CBOM for it imports as vendor-embedded-crypto |
 | `data-at-rest-posture` | `STRUCTURALLY-UNOBSERVABLE` | volume, database, and KMS at-rest encryption state is invisible to network or API observation; the agent posture source (WS-4) is not built |
 | `unroutable-segment` | `STRUCTURALLY-UNOBSERVABLE` | workloads scans cannot reach and where no agent runs are invisible — the cloudcert blind-spot admission generalized: reachability is a precondition of every active source |

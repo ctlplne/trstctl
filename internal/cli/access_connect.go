@@ -23,7 +23,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/secret"
 )
 
-// runAccessConnect is "trstctl access sessions connect <session-id>" (A254):
+// runAccessConnect is "trstctl-cli access sessions connect <session-id>" (A254):
 // it reads a gateway-delivered session, listens on a loopback address, and
 // carries each local connection to the session's gateway over TLS verified
 // against the gateway's agent certificate, opening with the session's ticket.

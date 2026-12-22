@@ -135,7 +135,12 @@ export function AccessKeyLedger({ page, admin = false, canRevoke, onAccepted, on
                   <td className="font-medium">{token.subject}</td>
                   <td>{token.minted_by || "—"}</td>
                   <td className="font-mono text-xs">{token.scopes.join(", ")}</td>
-                  <td>{token.revoked_at ? revoked : pending ? t("keyReview.pending") : ended ? translateNow("source.expired.424a2551d3") : active}</td>
+                  <td>
+                    {token.revoked_at ? revoked : pending ? t("keyReview.pending") : ended ? translateNow("source.expired.424a2551d3") : active}
+                    {token.ends_soon && !token.revoked_at && !pending && !ended && (
+                      <span className="block text-xs font-medium text-status-warning">{t("keyReview.endsSoon")}</span>
+                    )}
+                  </td>
                   <td>{formatDateTime(token.created_at, { locale, timeZone })}</td>
                   <td>{token.expires_at ? formatDateTime(token.expires_at, { locale, timeZone }) : "—"}</td>
                   {canRevoke && (

@@ -299,7 +299,7 @@ mutation stays in the operator-confirmed agent path.
    against the agent's certificate before recording it:
 
    ```sh
-   trstctl ssh krl receipts
+   trstctl-cli ssh krl receipts
    ```
 
    Each reporting host is `current` (it enforces the served list), `behind`
@@ -318,7 +318,7 @@ mutation stays in the operator-confirmed agent path.
    ```sh
    scp edge-1.internal:/etc/ssh/revoked_keys predecessor.krl
    ssh-keygen -Q -l -f predecessor.krl
-   trstctl ssh krl adopt -f predecessor.krl --confirm-sha256 "$(shasum -a 256 predecessor.krl | cut -d' ' -f1)"
+   trstctl-cli ssh krl adopt -f predecessor.krl --confirm-sha256 "$(shasum -a 256 predecessor.krl | cut -d' ' -f1)"
    trstctl ssh status
    ```
 
@@ -326,7 +326,7 @@ mutation stays in the operator-confirmed agent path.
    a tenant with one admin. With two or more, run `adopt` without it: the
    response is `pending_approval` with an `approval_request_id`. Have another
    admin approve that request, then run
-   `trstctl ssh krl adopt -f predecessor.krl --approval-request-id <id>`.
+   `trstctl-cli ssh krl adopt -f predecessor.krl --approval-request-id <id>`.
 
    The response counts what was carried (`scoped_to_ca` counts the revocations
    the predecessor made under one named CA, which stay under that CA) and shows the new KRL version,

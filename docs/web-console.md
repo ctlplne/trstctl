@@ -184,7 +184,7 @@ and the [47-day journey](journeys/crypto-agility-pqc.md). Backed by
 `/api/v1/certificates/{id}/assurance-record`, `/api/v1/revocation/crls`,
 `/api/v1/revocation/health`, `/api/v1/revocation/ct-submissions`,
 `/api/v1/identities/{id}/transitions/preview`, `/api/v1/identities/{id}/transitions`,
-`/api/v1/graph/nodes/{id}/blast-radius`, `/api/v1/lifecycle/rotation-runs`, and
+`/api/v1/graph/blast-radius/{id}`, `/api/v1/lifecycle/rotation-runs`, and
 `/api/v1/connectors/deliveries`.
 
 ### Identities & NHI governance (`/identities`)

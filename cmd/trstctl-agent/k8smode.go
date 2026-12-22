@@ -3,12 +3,13 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"trstctl.com/trstctl/internal/agent"
@@ -122,12 +123,10 @@ func runKubernetes(ctx context.Context, o agentOptions, k k8sOptions) error {
 	case k.issuer == "" && !k.controller:
 		// No cert-manager integration configured.
 	default:
-		signerToken, err := os.ReadFile(k.signerTokenFile)
-		if err != nil {
+		if _, err := os.Stat(k.signerTokenFile); err != nil {
 			return fmt.Errorf("read cert-manager signer token: %w", err)
 		}
-		defer secret.Wipe(signerToken)
-		signer := k8s.NewHTTPSigner(k.signerURL, enrollClient, k8s.WithBearerToken(bytes.TrimSpace(signerToken)))
+		signer := k8s.NewHTTPSigner(k.signerURL, enrollClient, k8s.WithBearerTokenFile(k.signerTokenFile), k8s.WithTokenEnd(signerTokenEndNotice(k.signerTokenFile, os.Stderr)))
 		if k.issuer != "" {
 			bridge = k8s.NewBridge(client, signer, k.issuer, k.group)
 			fmt.Printf("trstctl-agent: cert-manager bridge active for issuer %q\n", k.issuer)
@@ -179,6 +178,21 @@ func runKubernetes(ctx context.Context, o agentOptions, k k8sOptions) error {
 		case <-ticker.C:
 			reconcile()
 		}
+	}
+}
+
+// signerTokenEndNotice says once a day that the token in file has to be replaced.
+func signerTokenEndNotice(file string, out io.Writer) func(time.Time) {
+	var mu sync.Mutex
+	var last time.Time
+	return func(end time.Time) {
+		mu.Lock()
+		defer mu.Unlock()
+		if !last.IsZero() && time.Since(last) < 24*time.Hour {
+			return
+		}
+		last = time.Now()
+		_, _ = fmt.Fprintf(out, "trstctl-agent: the API token in %s ends %s; put a new one there before then, or this cluster gets no more certificates\n", file, end.UTC().Format(time.RFC3339))
 	}
 }
 

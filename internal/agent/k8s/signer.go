@@ -11,11 +11,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/netsec"
 )
 
@@ -31,6 +33,8 @@ type HTTPSigner struct {
 	url         string
 	client      *http.Client
 	bearerToken []byte
+	tokenFile   string
+	tokenEnds   func(time.Time)
 }
 
 var _ Signer = (*HTTPSigner)(nil)
@@ -44,6 +48,42 @@ func WithBearerToken(token []byte) HTTPSignerOption {
 	return func(s *HTTPSigner) {
 		s.bearerToken = token
 	}
+}
+
+// WithBearerTokenFile reads the credential from path for each request, so a new token in
+// a mounted Secret needs no restart.
+func WithBearerTokenFile(path string) HTTPSignerOption {
+	return func(s *HTTPSigner) { s.tokenFile = path }
+}
+
+// WithTokenEnd calls ends whenever the control plane says that the credential should be
+// replaced, with the time from which it is refused.
+func WithTokenEnd(ends func(time.Time)) HTTPSignerOption {
+	return func(s *HTTPSigner) { s.tokenEnds = ends }
+}
+
+// send authorizes and sends a request to the control plane.
+func (s *HTTPSigner) send(req *http.Request) (*http.Response, error) {
+	token := s.bearerToken
+	if s.tokenFile != "" {
+		raw, err := os.ReadFile(s.tokenFile) // #nosec G304 -- operator-configured credential file (CWE-22)
+		if err != nil {
+			return nil, fmt.Errorf("read the token: %w", err)
+		}
+		defer secret.Wipe(raw)
+		token = bytes.TrimSpace(raw)
+	}
+	if len(token) > 0 {
+		req.Header.Set("Authorization", "Bearer "+string(token))
+	}
+	resp, err := s.client.Do(req)
+	if err != nil || s.tokenEnds == nil {
+		return resp, err
+	}
+	if end, err := time.Parse(time.RFC3339, resp.Header.Get("Trstctl-Token-Expires")); err == nil {
+		s.tokenEnds(end)
+	}
+	return resp, nil
 }
 
 // NewHTTPSigner returns a signer posting to url (using client, or a default
@@ -94,10 +134,7 @@ func (s *HTTPSigner) Sign(ctx context.Context, csrDER []byte, ttl time.Duration)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Idempotency-Key", signerIdempotencyKey(s.url, csrDER, ttl, csrUsagesFromContext(ctx)))
-	if len(s.bearerToken) > 0 {
-		req.Header.Set("Authorization", "Bearer "+string(s.bearerToken))
-	}
-	resp, err := s.client.Do(req)
+	resp, err := s.send(req)
 	if err != nil {
 		return nil, fmt.Errorf("k8s: signer request: %w", err)
 	}
@@ -149,10 +186,7 @@ func (s *HTTPSigner) Evaluate(ctx context.Context, csrDER []byte, ttl time.Durat
 		return ApprovalDecision{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if len(s.bearerToken) > 0 {
-		req.Header.Set("Authorization", "Bearer "+string(s.bearerToken))
-	}
-	resp, err := s.client.Do(req)
+	resp, err := s.send(req)
 	if err != nil {
 		return ApprovalDecision{}, fmt.Errorf("k8s: evaluation request: %w", err)
 	}

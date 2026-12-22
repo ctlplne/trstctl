@@ -5027,18 +5027,20 @@ func componentSchemas() map[string]*Schema {
 	offboardMemberResp := object(map[string]*Schema{
 		"member": ref("Member"), "revoked_token_count": {Type: "integer"}, "rotation_evidence": str(),
 	}, "member", "revoked_token_count", "rotation_evidence")
+	apiTokenEndsSoon := &Schema{Type: "boolean", Description: "Replace the token now: it ends within 14 days, or a quarter of its life if that is shorter. False for a token that was made for less than a week. The answer to a request that uses such a token carries its end in the Trstctl-Token-Expires header."}
 	apiToken := object(map[string]*Schema{
 		"id": uuid(), "tenant_id": uuid(), "subject": str(), "minted_by": str(), "origin": {Type: "string", Enum: []string{"api", "host_cli"}, Description: "Where the token was minted: api (the served API) or host_cli (trstctl token create on the deployment host, or a token minted by one)."}, "scopes": {Type: "array", Items: str()},
 		"expires_at": timestamp(), "created_at": timestamp(), "revoked_at": timestamp(),
+		"ends_soon":  apiTokenEndsSoon,
 		"revoked_by": str(), "revocation_reason": str(),
-	}, "id", "tenant_id", "subject", "minted_by", "scopes", "created_at")
+	}, "id", "tenant_id", "subject", "minted_by", "scopes", "created_at", "ends_soon")
 	apiTokenCreateReq := object(map[string]*Schema{
 		"subject": str(), "scopes": {Type: "array", Items: str()}, "expires_at": timestamp(),
 	}, "subject", "scopes")
 	apiTokenCreateResp := object(map[string]*Schema{
 		"id": uuid(), "tenant_id": uuid(), "subject": str(), "minted_by": str(), "origin": {Type: "string", Enum: []string{"api", "host_cli"}}, "scopes": {Type: "array", Items: str()},
-		"expires_at": timestamp(), "created_at": timestamp(), "token": str(),
-	}, "id", "tenant_id", "subject", "minted_by", "scopes", "created_at", "token")
+		"expires_at": timestamp(), "ends_soon": apiTokenEndsSoon, "created_at": timestamp(), "token": str(),
+	}, "id", "tenant_id", "subject", "minted_by", "scopes", "created_at", "ends_soon", "token")
 	apiTokenRevokeReq := object(map[string]*Schema{"reason": str()})
 	honeyToken := object(map[string]*Schema{
 		"id": uuid(), "kind": {Type: "string", Enum: []string{"native"}}, "name": str(), "placement": str(), "state": {Type: "string", Enum: []string{"active", "triggered", "revoked"}},

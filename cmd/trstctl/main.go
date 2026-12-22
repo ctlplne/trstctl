@@ -286,7 +286,7 @@ func parseRootFlags(args []string, stderr io.Writer) (rootFlags, bool, error) {
 		return flags, false, errors.New("--expect-external-ca requires --check-config and cannot be used with --version")
 	}
 	if fs.NArg() != 0 {
-		return flags, false, errors.New("unexpected command or argument; use --help for usage")
+		return flags, false, errors.New("unexpected command or argument; use --help for usage. The commands that work with a running control plane, such as 'owners list', belong to trstctl-cli")
 	}
 	return flags, false, nil
 }

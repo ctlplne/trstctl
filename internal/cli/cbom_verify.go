@@ -33,7 +33,7 @@ func cbomVerifyCycloneDXUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "signature. --bom verifies a BOM saved on its own (the console's CycloneDX CBOM download) by its embedded")
 	_, _ = fmt.Fprintln(w, "signature, whatever its formatting. --bom-out writes the verified BOM. Nothing is sent anywhere.")
 	_, _ = fmt.Fprintln(w, "\nExample: trstctl-cli cbom verify-cyclonedx --export cbom-export.json --audit-jwks audit.jwks.json --bom-out cbom.cdx.json")
-	_, _ = fmt.Fprintln(w, "         trstctl cbom verify-cyclonedx --bom trstctl-cbom.cdx.json --audit-jwks audit.jwks.json")
+	_, _ = fmt.Fprintln(w, "         trstctl-cli cbom verify-cyclonedx --bom trstctl-cbom.cdx.json --audit-jwks audit.jwks.json")
 }
 
 func runCBOMVerifyCycloneDX(args []string, stdout, stderr io.Writer) int {

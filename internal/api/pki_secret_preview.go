@@ -230,7 +230,7 @@ func (a *API) previewPKISecret(w http.ResponseWriter, r *http.Request) {
 			"Confirm certificate_id and serial identify the same leaf in tenant-scoped inventory and revocation tracking.",
 			"Check the owner and alert coverage for that certificate_id in Ownership. Assign a responsible person if the record has none.",
 		},
-		CLIArgv:      []string{"trstctl", "secrets", "pki", "-f", requestFile},
+		CLIArgv:      []string{"trstctl-cli", "secrets", "pki", "-f", requestFile},
 		DataHandling: "Preview parses only public CSR/subject data in transient memory. It never generates, receives, returns, logs, persists, signs with, or sends a subject private key; legacy execution returns a generated key once and is explicitly deprecated.",
 	})
 }

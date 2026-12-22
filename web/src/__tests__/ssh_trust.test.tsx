@@ -316,7 +316,7 @@ describe("SSH trust served workflow surface", () => {
     expect(within(table).getByText("Refusing")).toBeInTheDocument();
     expect(within(table).getByText(/would drop revocations it holds \(serials: 3 · key IDs: 1 · keys: 0\)/)).toBeInTheDocument();
     expect(within(table).getByText("Could not fetch the current list; keeps its installed list")).toBeInTheDocument();
-    expect(within(panel).getByText(/adopt the list the host holds with trstctl ssh krl adopt/)).toBeInTheDocument();
+    expect(within(panel).getByText(/adopt the list the host holds with trstctl-cli ssh krl adopt/)).toBeInTheDocument();
   });
 
   it("judges each host's sshd trust against this tenant's CA (A115)", async () => {

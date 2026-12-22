@@ -426,7 +426,7 @@ Correct the request or use the approved enrollment method for that device.
 Automation can run the same check.
 
 ```sh
-trstctl protocols cmp qualify
+trstctl-cli protocols cmp qualify
 ```
 
 After the checks pass, verify issuance with a real CMP client that owns its
@@ -495,7 +495,7 @@ presented to that attempt is consumed. Keep the existing key for authenticated
 renewal, or review the replacement's host-pinned assignments when its name
 changes. A pre-upgrade certificate with no retained heartbeat or renewal chain
 cannot claim the old name automatically. Headless operators use
-`trstctl agents enroll-token-preview` before `trstctl agents enroll-token`; the same
+`trstctl-cli agents enroll-token-preview` before `trstctl-cli agents enroll-token`; the same
 server-owned blockers protect both console and direct API mutation.
 
 ### Factory first boot (P12)
@@ -581,7 +581,7 @@ Automation has the same safety rail. Preview a create with `POST
 /api/v1/mdm/scep/policies/{id}/preview`, and a challenge rotation with `POST
 /api/v1/mdm/scep/policies/{id}/rotate-challenge/preview`. Those calls make zero
 policy writes, event writes, outside calls, and signer calls. The matching CLI
-commands are `trstctl mdm scep policies preview-create --file policy.json`,
+commands are `trstctl-cli mdm scep policies preview-create --file policy.json`,
 `preview-update --id POLICY_ID --file policy.json`, and `preview-rotation --id
 POLICY_ID`. Execute only after reviewing the plan with the existing `create`,
 `update`, or `rotate-challenge` command. Mutations still require an idempotency key
@@ -589,7 +589,7 @@ and run the identical readiness planner again, so a caller cannot bypass the gat
 
 The other served operations are `POST/GET/PUT/DELETE
 /api/v1/mdm/scep/policies`, `GET /api/v1/mdm/scep/status`, and their matching
-`trstctl mdm scep ...` commands. Policy names are distinct per tenant in any case: a
+`trstctl-cli mdm scep ...` commands. Policy names are distinct per tenant in any case: a
 policy under a name another holds answers 409 (`code: name_held`) and records nothing.
 They keep profile guidance, challenge mode,
 trust-anchor references, rotation version, and telemetry visible without storing
@@ -831,7 +831,7 @@ with approval. Confirm client eligibility and perform an actual enrollment.
 - **SCEP:** `/scep?operation=GetCACaps|GetCACert|PKIOperation` (RFC 8894).
 - **CMP:** `POST /cmp` (RFC 4210 / RFC 6712) for protected `p10cr` enrollment;
   authenticated read-only `POST /api/v1/protocols/cmp/qualification` and
-  `trstctl protocols cmp qualify` for effect-free runtime qualification.
+  `trstctl-cli protocols cmp qualify` for effect-free runtime qualification.
 - **Embedded:** `POST /enroll/bootstrap` (one-time token) and `POST /enroll/renewal`
   (verified client certificate) are served by the running control plane.
 - **Events:** `protocol.est.est-enroll`, `protocol.scep.*`, `protocol.cmp.enroll`,

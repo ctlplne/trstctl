@@ -234,7 +234,7 @@ questions in one place:
 - Which actions are real, and where are the rotation, delivery, and rollback receipts?
 
 The panel reads `GET /api/v1/lifecycle/automation-plan`; headless operators use the same
-contract with `trstctl lifecycle automation-plan`. This is an effect-free preview: it
+contract with `trstctl-cli lifecycle automation-plan`. This is an effect-free preview: it
 writes no row or event and contacts no CA, connector, or notification service. Its
 tenant-scoped inventory includes public metadata only. Certificate bytes, private keys,
 outbox payloads, and idempotency keys are not returned.
@@ -588,7 +588,7 @@ pure ML-DSA target: the plan marks that reissue `cutover` and the console says
 it waits for acknowledgments. Starting the run queues nothing for it; the
 finding reads `awaiting_acknowledgment` and the start response counts it in
 `certificate_cutovers_awaiting_acknowledgment`. Record the identity's
-relying-party roster, threshold and window with `trstctl pcas retirement policy
+relying-party roster, threshold and window with `trstctl-cli pcas retirement policy
 set` (see [PCAS operations](../runbooks/pcas-operations.md)); once a quorum of
 signed acknowledgments for the policy's epoch is recorded inside its window, the
 leader queues the held host job unchanged within a minute and records
@@ -702,7 +702,7 @@ profile is flagged for 2026, 2027 and 2029.
 
 `GET /api/v1/certificates/validity-readiness/export` returns the same report as
 CSV, one row per certificate or profile and step; the file name and every row
-name the BR version. `trstctl certificates validity-readiness [export]` reads
+name the BR version. `trstctl-cli certificates validity-readiness [export]` reads
 both. The rogue-certificate posture applies the same dated maximum to a public
 TLS certificate's own lifetime, by its issuance date.
 
@@ -1658,7 +1658,7 @@ expected certificate and target.
   calculation. It does not change a campaign or ticket, discover undeclared
   systems or establish that clients can use the certificate.
 
-`GET /api/v1/identities/{id}/application` (`trstctl identities application <id>`,
+`GET /api/v1/identities/{id}/application` (`trstctl-cli identities application <id>`,
 and the **Application view** section of an identity's detail in the console) reads
 everything one certificate's application depends on in one answer:
 
@@ -1764,7 +1764,7 @@ observation empty.
 
 ### Operations ledger sources (A245-L1)
 
-The operations ledger (`GET /api/v1/operations/ledger`, `trstctl operations ledger`, the
+The operations ledger (`GET /api/v1/operations/ledger`, `trstctl-cli operations ledger`, the
 Operations page) reads, besides certificate rotations, connector deliveries, secret
 rotations and approvals:
 
@@ -1838,7 +1838,7 @@ counted or its holders could not be read. A containment stop still confirms it a
 What a change would reach is answered before it is made:
 `GET /api/v1/connectors/targets/{id}/impact` and
 `GET /api/v1/profiles/impact/{name}` (`trstctl connector target impact`,
-`trstctl profiles impact`) list the certificates that use the target or profile
+`trstctl-cli profiles impact`) list the certificates that use the target or profile
 and the open approvals the change would supersede. An issuance approval records
 the destination, its configuration revision and the issuer in its evidence, so
 editing the target, rebinding the identity or a different issuer supersedes it
@@ -1961,7 +1961,7 @@ A transition to `renewing` through `POST /api/v1/identities/{id}/transitions` is
 
 - **Lifetime-reduction readiness:** `GET /api/v1/certificates/validity-readiness`,
   `GET /api/v1/certificates/validity-readiness/export` (`certs:read`);
-  `trstctl certificates validity-readiness [export]`; profile field `public_tls`.
+  `trstctl-cli certificates validity-readiness [export]`; profile field `public_tls`.
 - **Config:** `lifecycle.renew_before` (default `720h`), `lifecycle.alert_before`
   (default `336h`), `lifecycle.not_before_skew` (default `5m`; Go duration
   strings); `TRSTCTL_LIFECYCLE_RENEW_BEFORE`, `TRSTCTL_LIFECYCLE_ALERT_BEFORE`,
