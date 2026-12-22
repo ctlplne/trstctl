@@ -152,14 +152,14 @@ func (h *rekorHandler) DeliverWithReceipt(ctx context.Context, message orchestra
 		return codeSigningTransparencyReceipt{}, fmt.Errorf("rekor: encode HashedRekord: %w", err)
 	}
 	defer secret.Wipe(body)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.endpoint, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.endpoint, bytes.NewReader(body)) // #nosec G704 -- the operator's configured log endpoint (CWE-918)
 	if err != nil {
 		return codeSigningTransparencyReceipt{}, fmt.Errorf("rekor: build request")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("X-Trstctl-Idempotency-Key", message.IdempotencyKey)
-	resp, err := h.client.Do(req)
+	resp, err := h.client.Do(req) // #nosec G704 -- the operator's configured log endpoint, through the guarded client (CWE-918)
 	if err != nil {
 		return codeSigningTransparencyReceipt{}, fmt.Errorf("rekor: publish HashedRekord: request failed")
 	}
@@ -232,12 +232,12 @@ func (h *rekorHandler) fetchExistingReceipt(ctx context.Context, rawLocation str
 	if _, err := hex.DecodeString(entryID); err != nil {
 		return nil, fmt.Errorf("rekor: duplicate entry Location has a malformed entry id")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, resolved.String(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, resolved.String(), nil) // #nosec G704 -- checked above to be an entry of the configured log endpoint (CWE-918)
 	if err != nil {
 		return nil, fmt.Errorf("rekor: build duplicate-entry lookup")
 	}
 	req.Header.Set("Accept", "application/json")
-	resp, err := h.client.Do(req)
+	resp, err := h.client.Do(req) // #nosec G704 -- an entry of the configured log endpoint, through the guarded client (CWE-918)
 	if err != nil {
 		return nil, fmt.Errorf("rekor: retrieve existing entry: request failed")
 	}

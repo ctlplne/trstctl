@@ -92,7 +92,7 @@ func (d *observerEventDelivery) Deliver(ctx context.Context, m orchestrator.Mess
 		credential.Destroy()
 		req.Header.Set(observerEventSignatureHeader, "sha256="+sig)
 	}
-	resp, err := d.client.Do(req)
+	resp, err := d.client.Do(req) // #nosec G704 -- the tenant's saved observer URL, through the egress-guarded client (CWE-918)
 	if err != nil {
 		if errors.Is(err, netsec.ErrSSRFBlocked) {
 			return orchestrator.DefiniteNoEffect(fmt.Errorf("server: post observer event: %w", netsec.ErrSSRFBlocked))

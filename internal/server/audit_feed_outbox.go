@@ -135,7 +135,7 @@ func (d *issuanceDispatcher) handleAuditFeedBatch(ctx context.Context, message o
 	if err := authorizeAuditFeedRequest(req, batch.Provider, batch.AuthScheme, batch.BatchID, tokenBytes); err != nil {
 		return err
 	}
-	response, err := client.Do(req)
+	response, err := client.Do(req) // #nosec G704 -- the tenant's saved audit feed, through the egress-guarded client (CWE-918)
 	if err != nil {
 		return fmt.Errorf("server: audit feed collector request failed: %w", err)
 	}

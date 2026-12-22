@@ -119,11 +119,11 @@ type httpOnceProvider struct {
 }
 
 func (p *httpOnceProvider) Generate(ctx context.Context, req dynsecret.GenerateRequest) (dynsecret.Credential, error) {
-	order, err := http.NewRequestWithContext(ctx, http.MethodPost, p.url, http.NoBody)
+	order, err := http.NewRequestWithContext(ctx, http.MethodPost, p.url, http.NoBody) // #nosec G704 -- the test's own loopback server (CWE-918)
 	if err != nil {
 		return dynsecret.Credential{}, err
 	}
-	resp, err := p.client.Do(order)
+	resp, err := p.client.Do(order) // #nosec G704 -- the test's own loopback server (CWE-918)
 	if err != nil {
 		return dynsecret.Credential{}, err
 	}

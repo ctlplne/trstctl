@@ -82,7 +82,7 @@ func (d *issuanceDispatcher) handleServiceNowTicket(ctx context.Context, m orche
 
 	// From this point, even a transport or HTTP error cannot prove that the
 	// receiver stopped without an effect. Keep those outcomes unclassified.
-	resp, err := client.Do(req)
+	resp, err := client.Do(req) // #nosec G704 -- the operator's configured ticket system, through the egress-guarded client (CWE-918)
 	if err != nil {
 		return fmt.Errorf("server: deliver ServiceNow ticket: %w", err)
 	}

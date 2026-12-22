@@ -174,7 +174,7 @@ func jiraIssueEndpoint(baseURL string) (string, error) {
 }
 
 func doResponseIntegrationRequest(client *http.Client, req *http.Request, label string) error {
-	resp, err := client.Do(req)
+	resp, err := client.Do(req) // #nosec G704 -- the operator's configured integration endpoint, through the egress-guarded client (CWE-918)
 	if err != nil {
 		return fmt.Errorf("server: deliver %s: %w", label, err)
 	}

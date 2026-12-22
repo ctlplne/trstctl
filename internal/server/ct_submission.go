@@ -377,7 +377,7 @@ func (d *issuanceDispatcher) handleCTSubmission(ctx context.Context, m orchestra
 	req.Header.Set("Idempotency-Key", m.IdempotencyKey)
 	req.Header.Set("X-Trstctl-Idempotency-Key", m.IdempotencyKey)
 	req.Header.Set("X-Trstctl-Capability", ctSubmissionCapability)
-	resp, err := client.Do(req)
+	resp, err := client.Do(req) // #nosec G704 -- the reviewed CT log URL, through the egress-guarded client (CWE-918)
 	if err != nil {
 		return fmt.Errorf("server: submit CT %s to %s: %w", p.EntryType, p.LogURL, err)
 	}

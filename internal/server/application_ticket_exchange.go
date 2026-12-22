@@ -49,7 +49,7 @@ func (t *applicationTickets) exchange(ctx context.Context, b config.ApplicationT
 			req.Header.Set("If-Match", `"`+u.Revision+`"`)
 			req.Header.Set("Idempotency-Key", op)
 		}
-		resp, err := client.Do(req)
+		resp, err := client.Do(req) // #nosec G704 -- the operator's configured ticket binding, through the egress-guarded client (CWE-918)
 		if err != nil {
 			return nil, errors.New("ticket request interrupted, check delivery status")
 		}

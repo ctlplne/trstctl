@@ -66,7 +66,7 @@ func (d *issuanceDispatcher) handleServiceNowClose(ctx context.Context, m orches
 			req.Header.Set("Content-Type", "application/json")
 		}
 		req.Header.Set("X-Trstctl-Idempotency-Key", m.IdempotencyKey)
-		resp, err := client.Do(req)
+		resp, err := client.Do(req) // #nosec G704 -- the operator's configured ticket system, through the egress-guarded client (CWE-918)
 		if err != nil {
 			return nil, err
 		}

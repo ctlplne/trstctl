@@ -464,7 +464,7 @@ func (f *firstRunner) printLink(l firstrun.Link) {
 // readPreseededSecret reads the operator-supplied secret from its file and
 // returns it in canonical form. The raw read is wiped.
 func readPreseededSecret(path string) ([]byte, error) {
-	raw, err := os.ReadFile(path) // #nosec G304 -- operator-configured setup.secret_file path (CWE-22)
+	raw, err := os.ReadFile(path) // #nosec G304,G703 -- operator-configured setup.secret_file path (CWE-22)
 	if err != nil {
 		return nil, fmt.Errorf("first run: read setup.secret_file: %w", err)
 	}

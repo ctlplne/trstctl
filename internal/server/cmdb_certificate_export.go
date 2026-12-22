@@ -252,7 +252,7 @@ func (s *certificateCIExporter) Deliver(ctx context.Context, message orchestrato
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Idempotency-Key", command.ID)
-	response, err := client.Do(req)
+	response, err := client.Do(req) // #nosec G704 -- the operator's configured CMDB instance, through the egress-guarded client (CWE-918)
 	if err != nil {
 		return errors.New("CMDB certificate IRE request failed; outcome requires reconciliation")
 	}
@@ -274,7 +274,7 @@ func (s *certificateCIExporter) Deliver(ctx context.Context, message orchestrato
 	}
 	get.Header.Set("Authorization", secrettext.Prefixed("Bearer ", credential.Bytes()))
 	get.Header.Set("Accept", "application/json")
-	observed, err := client.Do(get)
+	observed, err := client.Do(get) // #nosec G704 -- the operator's configured CMDB instance, through the egress-guarded client (CWE-918)
 	if err != nil {
 		return errors.New("CMDB certificate independent read failed")
 	}

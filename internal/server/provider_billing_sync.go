@@ -127,7 +127,7 @@ func (d *issuanceDispatcher) pushBillingJSON(ctx context.Context, m orchestrator
 	}
 	// From here a transport error cannot prove the receiver did nothing; the
 	// receiver dedupes on Idempotency-Key, so a retry is safe.
-	resp, err := client.Do(req)
+	resp, err := client.Do(req) // #nosec G704 -- the operator's configured billing endpoint, through the egress-guarded client (CWE-918)
 	if err != nil {
 		return fmt.Errorf("server: deliver billing sync period: %w", err)
 	}

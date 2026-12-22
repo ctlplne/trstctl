@@ -500,7 +500,7 @@ func oidcExchange(o config.OIDC, client *http.Client, secretSource oidcClientSec
 		}
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.Header.Set("Accept", "application/json")
-		resp, err := client.Do(req)
+		resp, err := client.Do(req) // #nosec G704 -- the operator's configured https token endpoint (CWE-918)
 		if err != nil {
 			return "", fmt.Errorf("server: oidc token exchange: %w", err)
 		}

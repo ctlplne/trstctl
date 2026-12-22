@@ -825,7 +825,7 @@ func decodeMDMSCEPTrustAnchorSecret(raw []byte) ([][]byte, error) {
 }
 
 func loadSCEPIntuneTrustAnchor(path string) ([]byte, error) {
-	raw, err := os.ReadFile(path) // #nosec G304 -- operator-configured local file path from deployment config (CWE-22)
+	raw, err := os.ReadFile(path) // #nosec G304,G703 -- operator-configured local file path from deployment config (CWE-22)
 	if err != nil {
 		return nil, fmt.Errorf("server: read SCEP Intune trust anchor %q: %w", path, err)
 	}
