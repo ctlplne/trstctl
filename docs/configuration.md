@@ -6093,7 +6093,9 @@ externalKMS:
 
 Endpoints follow the managed-key rules: HTTPS,
 or HTTP to loopback only with `allow_insecure_loopback`, and private addresses
-only inside `private_egress_cidrs`. You may still name your own adapter in
+only inside `private_egress_cidrs`. Both belong inside the provider's block, for
+example `{"aws": {"endpoint": "http://127.0.0.1:4566", "allow_insecure_loopback": true, …}}`
+for a KMS stand-in on the same machine. You may still name your own adapter in
 `wrapCommand`; it must speak the same contract.
 
 A key store the local KEK already sealed moves onto the adapter with a one-shot

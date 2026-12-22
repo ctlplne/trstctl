@@ -15,8 +15,10 @@ PostgreSQL releases the lock and a follower takes it within
 in flight resumes when its outbox lease runs out (30 s), so expect up to about a
 minute with no deliveries, then a backlog drain. Confirm:
 
-1. One replica logs `leader election: this replica is now the leader (running
-   continuous background workers)`.
+1. `trstctl-cli platform system`, asked at any replica, names the new leader in
+   `replica.leader`. That replica also logs `leader election: this replica is now the
+   leader (running continuous background workers)`; the others log that they follow and
+   whom.
 2. `/readyz` answers `200` on the remaining replicas.
 3. `trstctl_projection_lag_events` returns toward zero, and the oldest pending
    outbox command on **Deployment health** stops aging.
@@ -32,7 +34,7 @@ minute with no deliveries, then a backlog drain. Confirm:
    only operator alone in single-operator mode). Until released they block
    offboarding, suspension, erasure and an in-place restore.
 
-If no replica logs leadership: check that `TRSTCTL_HA_LEADER_ELECTION` is not
+If `replica.leader` stays empty: check that `TRSTCTL_HA_LEADER_ELECTION` is not
 `false` (with more than one replica that reintroduces double projection), and that
 the replicas reach PostgreSQL. Do not delete the lock by hand; a lock is held only
 by a live session.

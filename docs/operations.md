@@ -168,9 +168,52 @@ without changing anything ([Database migrations & upgrades](migrations.md)).
 | --- | --- |
 | [Install](runbooks/install.md) | a production install, proven before it takes traffic |
 | [Upgrade and rollback](runbooks/upgrade-rollback.md) | the chart upgrade, the database preflight, both rollback methods |
+| [Compose evaluation](runbooks/compose-upgrade.md) | backup, preflight, upgrade and rollback of the Compose stack |
 | [Disaster recovery drill](runbooks/disaster-recovery-drill.md) | backup, restore into an isolated target, the read-back checks |
 | [Failover](runbooks/failover.md) | replica, leader, datastore and signer failover |
+| [Failover rehearsal](runbooks/failover-rehearsal.md) | two replicas and their signer on one computer, and the signing keys under a KMS |
 | [Poisoned historical event](runbooks/poisoned-event-quarantine.md) | a retained NUL/invalid-UTF-8 event, tenant quarantine, and safe recovery evidence |
+
+## What replicas share
+
+The Helm chart arranges all of this. If you run replicas another way, for example as
+services on two hosts, give each of them the same:
+
+| What | Setting | Where it is by default |
+| --- | --- | --- |
+| PostgreSQL and NATS | `TRSTCTL_POSTGRES_DSN`, `TRSTCTL_NATS_URL` | |
+| The key that authenticates events | `TRSTCTL_NATS_EVENT_AUTH_KEY_FILE` | |
+| The signer: one for all, or one each over the same key store and signer KEK | `TRSTCTL_SIGNER_SOCKET`, or the `TRSTCTL_SIGNER_MTLS_*` settings | |
+| The key for stored credentials | `TRSTCTL_SECRETS_KEK_FILE` | `data/secrets/kek.bin` |
+| The issuing CA's certificate | `TRSTCTL_CA_CERT_FILE` | `data/ca/issuing-ca.crt` |
+| The control plane's key that the signer trusts | `TRSTCTL_SIGNER_KEY_STORE_DIR` | `data/signer/keys/agid-control-plane/` |
+| The browser session secret | `TRSTCTL_AUTH_SESSION_SECRET_FILE` | `data/auth/session.secret` |
+| The license, for a paid edition | `TRSTCTL_LICENSE_FILE` | |
+
+Start the first replica alone, then give the files to the next one before it starts:
+over a shared volume, or as copies readable only by the service account. They are
+secrets, except for the CA certificate. A replica that misses one stops at startup and
+names it. Copy the file; never rotate the CA or approve another key to get past that
+message.
+
+Each replica has its own server certificate. The built-in one names only its own host,
+so replicas behind a load balancer need `TRSTCTL_SERVER_TLS_MODE=file` with a
+certificate for the shared name.
+
+Every replica serves requests. One of them, the leader, also runs the scheduled and
+background work. Ask any of them which one leads:
+
+```sh
+trstctl-cli platform system
+```
+
+`replica.name` answered, and `replica.leader` leads. The console shows the same under
+**Operations → Platform**. When the leader stops, another replica takes over within a
+few seconds; see [Failover](runbooks/failover.md). To see it on one computer first,
+follow [Rehearse failover](runbooks/failover-rehearsal.md).
+
+A replica starts in seconds from the shared state. If it waits for another replica's
+startup lock for longer than five seconds, its log says so.
 
 ## Bulkheads (isolation + backpressure)
 

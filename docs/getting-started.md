@@ -1135,7 +1135,8 @@ issuance (`certs:issue`) and separately delegated permissions such as
 authority. A host administrator who needs one of those for automation names it
 explicitly, for example `--scopes connectors:read,connectors:write,certs:issue`.
 `trstctl token create --list-scopes` prints every valid scope name, and a
-misspelled scope is refused before any token is created. For the first member of a new tenant, follow the explicit
+misspelled scope is refused before any token is created. `--scopes "*"` grants
+everything; keep it for a rehearsal. For the first member of a new tenant, follow the explicit
 [role-provisioning handoff](journeys/onboard-a-team.md#steps). Use it as
 `Authorization: Bearer <token>`; shell examples keep it in
 `TRSTCTL_BOOTSTRAP_TOKEN`.
@@ -1187,6 +1188,7 @@ docker compose -f deploy/docker/docker-compose.yml cp \
 openssl x509 -in trstctl-eval-ca.pem -noout -fingerprint -sha256
 export TRSTCTL_CA_FILE="$PWD/trstctl-eval-ca.pem"
 
+# Only the Compose evaluation has this protocol profile. Leave the line out elsewhere.
 "$TRSTCTL_CLI" --idempotency-key first-run-eval-protocols setup protocols activate
 
 # Stable keys recover the same first request when these exact commands are retried.

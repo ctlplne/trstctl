@@ -4,9 +4,11 @@ This runbook upgrades the Helm chart and rolls it back when readiness, signer
 health, agent heartbeat, or inventory checks fail. It covers the control-plane
 chart in `deploy/helm/trstctl` and the fleet surfaces that chart exposes.
 
+A Compose evaluation has its own [upgrade and rollback](compose-upgrade.md).
+
 Use `trstctl --check-config` in the deployment environment first.
-`--upgrade-preflight` requires external PostgreSQL. The bundled PostgreSQL
-evaluation cannot use this procedure. Full backup and restore also need
+`--upgrade-preflight` requires external PostgreSQL. The standalone evaluation with its
+bundled PostgreSQL cannot use this procedure. Full backup and restore also need
 external NATS. See [storage and recovery](../install.md#storage-and-recovery)
 before selecting an upgrade path. A command that exits without a verdict has
 not approved the upgrade.
@@ -379,9 +381,13 @@ changes nothing, and it exits 1 when the upgrade is blocked:
 ```sh
 docker run --rm \
   -e TRSTCTL_POSTGRES_MODE=external -e TRSTCTL_POSTGRES_DSN \
-  -e TRSTCTL_BACKUP_DIRECTORY=/backups -v /backups:/backups:ro \
+  -e TRSTCTL_BACKUP_DIRECTORY=/backups/<latest backup> -v /backups:/backups:ro \
+  -e TRSTCTL_SECRETS_KEK_FILE=/kek.bin -v /secure/kek.bin:/kek.bin:ro \
   <new image> --upgrade-preflight
 ```
+
+Name the backup's own directory. The deployment KEK shows that the backup belongs to
+this installation; without it the preflight counts no backup.
 
 Record its `rollback:` line in the change ticket. `redeploy_previous_binary`
 means the rollback below is enough; `restore_backup` means a pending migration is

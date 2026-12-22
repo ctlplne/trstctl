@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+- A Compose evaluation has a tested path to back up, upgrade and roll back. The
+  installer names it when it finds another release's stack, and the upgrade preflight
+  says which directory is the backup when it was given the parent.
 - The CLI names a field in your request file that the operation does not document. The
   server ignores most of them, so a misspelled field had no effect and no warning.
 - A refused lifecycle step says which steps are possible from the current state.

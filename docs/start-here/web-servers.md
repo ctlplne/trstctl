@@ -23,7 +23,7 @@ pages in the order you will use them and links the full journey for each step.
 | A host profile on the web-server host | The agent writes only the paths and runs only the commands named in its operator-owned `--host-exec-profile`. Write it before adding the destination; [Where credentials are installed](../features/deployment-connectors.md#console-journey-where-credentials-are-installed) has the NGINX example. A containment stop and its recovery action are entries in the same file. |
 | Revocation links in new certificates | Set `ca.publication_base_url` for the built-in CA, or `ca.hierarchy_revocation_base_url` for a CA created in trstctl, to an origin clients can reach, such as this control plane's own address, **before** issuing. Certificates issued earlier carry no CRL or OCSP link, so clients cannot check them ([publishing links](../configuration.md#publishing-issuer-and-revocation-links-for-the-built-in-ca)). |
 | A CA you can create alone | On a one-person evaluation choose **Just me** in the setup wizard's organization step. The built-in CA ceremony then asks for one approval, which you give with **Approve as the only operator**. With **Me and others**, another custodian approves. |
-| An owner with a current attestation | **Ownership → Add owner** attests on create; an owner without a current attestation is refused at the endpoint preview |
+| An owner with a current attestation | **Ownership → Add owner** attests on create; from the command line, run `owners attest` after `owners create`. An owner without a current attestation is refused at the endpoint preview |
 | Your CA registered (or the built-in evaluation CA) | [Keep your existing CA](../journeys/preserve-existing-ca.md#operator-prerequisites): for ACME CAs, a DNS-01 provider configuration that covers the listener's zone |
 
 ## The seven clicks
@@ -107,6 +107,15 @@ with its own `-p` or `-c`, put those in `args`.
 }
 ```
 
+NGINX in a container works the same way when its certificate directory is a directory of
+this host. List that directory under `allowed_roots`, and make `command` a small
+program of yours that passes its arguments on:
+
+```sh
+#!/bin/sh
+exec docker exec shop-nginx nginx "$@"
+```
+
 **3. Connect the agent.** In **Agents → Add agent**, enter a name, choose **Host**,
 review the plan and mint the token. Turn on **Deploy certificates on this host**, save
 the token to the file the command names, and copy the two public certificates it asks
@@ -115,14 +124,15 @@ for from the control plane's data directory (`data/tls/internal-server.crt` and
 in `--relay-claim --host-exec-profile ./trstctl-host.json`. Wait until **Agents**
 shows it online.
 
-**4. Add the destination.** Choose NGINX and set the paths NGINX already uses, the
-address it listens on and the name on the certificate. Tick **Enable lifecycle
+**4. Add the destination.** Choose NGINX and the machine from step 3, and set the paths
+NGINX already uses, the address it listens on and the name on the certificate. Tick **Enable lifecycle
 actions**, or enable it later from the endpoint form.
 
 ```json
 {
   "executor": "agent",
   "required_agent_role": "host",
+  "required_agent_id": "<the machine's agent ID>",
   "cert_path": "/etc/nginx/tls/server.crt",
   "key_path": "/etc/nginx/tls/server.key",
   "verify_address": "127.0.0.1:443",
@@ -156,6 +166,50 @@ serial changes on its own in the last third of each lifetime. Break the NGINX
 configuration before a renewal: NGINX keeps serving its current certificate, the alert
 says its configuration test refused the new one, and `nginx -t` on the host shows why.
 Fix it and the same renewal completes by itself.
+
+### The same from the command line
+
+Steps 4 and 5 as commands, for scripts and for a control plane without a browser. The
+token needs `agents:read`, `owners:read`, `owners:write`, `identities:read`,
+`identities:write`, `certs:read`, `certs:issue`, `connectors:read` and
+`connectors:write`; `web-1` is the name you gave the agent.
+
+```bash
+agent="$(trstctl-cli agents list | jq -er '.agents[] | select(.name == "web-1") | .id')"
+owner="$(jq -n '{kind: "team", name: "web-ops", application_id: "shop", environment: "production"}' \
+  | trstctl-cli owners create -f - | jq -er .id)"
+trstctl-cli owners attest "$owner"
+
+jq -n --arg owner "$owner" --arg agent "$agent" '{
+  owner_id: $owner, identity_name: "shop.example.test", reason: "first binding",
+  issuer: {source: "platform", id: "trstctl-issuing-ca"},
+  target: {name: "web-1-nginx", connector: "nginx", enabled: true, config: {
+    executor: "agent", required_agent_role: "host", required_agent_id: $agent,
+    cert_path: "/etc/nginx/tls/server.crt", key_path: "/etc/nginx/tls/server.key",
+    verify_address: "127.0.0.1:443", verify_server_name: "shop.example.test"}}}' > endpoint.json
+
+# The preview changes nothing. Its fingerprint authorizes exactly what it showed.
+trstctl-cli lifecycle endpoint-bindings preview -f endpoint.json > preview.json
+jq --slurpfile preview preview.json '. + {preview_fingerprint: $preview[0].request_fingerprint}' endpoint.json \
+  | trstctl-cli lifecycle endpoint-bindings create -f - > binding.json
+identity="$(jq -er .identity.id binding.json)"
+trstctl-cli identities application "$identity" | jq '{certificate, destination}'
+```
+
+For another CA, name it in `issuer`: `private` with the ID of a CA created in trstctl
+(`trstctl-cli ca authorities list`), or `external` with a registered CA's ID.
+
+To renew now instead of waiting for the renewal window, preview and authorize in the
+same way. Preview again whenever the certificate, account or destination has changed:
+
+```bash
+certificate="$(trstctl-cli identities application "$identity" | jq -er .certificate.id)"
+jq -n --arg id "$certificate" '{to: "renewing", selected_certificate_id: $id, reason: "renewal rehearsal"}' > renew.json
+trstctl-cli identities transition-preview "$identity" -f renew.json > preview.json
+jq --slurpfile preview preview.json '. + {preview_fingerprint: $preview[0].request_fingerprint,
+    expected_version: $preview[0].expected_version}' renew.json \
+  | trstctl-cli identities transition "$identity" -f -
+```
 
 ## IIS
 

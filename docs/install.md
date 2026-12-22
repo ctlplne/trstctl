@@ -77,7 +77,8 @@ docker compose exec -T trstctl /usr/local/bin/trstctl setup-link
 [Trust the public certificate in your evaluation browser](local-evaluation-tls.md)
 and [issue the first certificate](getting-started.md#make-the-public-request).
 Use `docker compose stop` to stop the evaluation and `docker compose start` to
-resume with the same credentials and data. The stack binds its published ports
+resume with the same credentials and data. To move to another release, follow
+[Compose backup, upgrade and rollback](runbooks/compose-upgrade.md). The stack binds its published ports
 only to localhost. Production deployment and source-based evaluation follow below.
 
 ### Run from a checkout

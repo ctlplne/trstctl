@@ -569,8 +569,8 @@ escalation chain.
 Viewer role cannot answer; Operator can but also holds issuance and secrets.
 For a least-privilege responder, define a custom role (see
 [Custom roles](../configuration.md#custom-roles)) with `notifications:read`,
-`notifications:write`, `owners:read` and `certs:read`, invite the person with a
-built-in role, then assign the custom role in **People and roles**.
+`notifications:write`, `owners:read` and `certs:read`, then choose it and enter the
+person's contact email when you [invite them](../getting-started.md#invite-a-local-user).
 
 The single-owner read `GET /api/v1/owners/{id}` includes `expiry_readiness`
 only for callers with `owners:read`, `owners:write` and `notifications:read`.
@@ -596,9 +596,9 @@ Enabling named recipients also enables individual emergency access notices.
 Leaving the domain list empty allows any domain. Named mail shares the relay's
 per-tenant rate limit. The additional expiry setting defaults to off.
 
-Local invitations set the username and role. After each person signs in, a
-different administrator can open **People and roles → SSO groups and role
-bindings**. Find that person's account, select **Edit roles**, fill in **Email**
+Local invitations set the username, the role and a contact email. To add or change
+an address later, a different administrator can open **People and roles → SSO groups
+and role bindings**. Find that person's account, select **Edit roles**, fill in **Email**
 and select **Save roles**. Leave the existing roles selected unless you intend
 to change permissions. Reopen the account and check the address. Do this for
 the primary and each backup using a separate mailbox for each person. For a
@@ -1306,9 +1306,10 @@ Two gates are set in configuration, because they are not per tenant:
   custodian signature is still required.
 
 When the mode is on and you are the requester, a refused self-approval says so and
-names `single_operator` in its message. Two gates on the same operation (for
-example an issuance request and the identity's own issue approval) each need
-their own marked approval: they record different facts.
+names `single_operator` in its message. Two gates on different operations each
+need their own marked approval: they record different facts. A marked approval of
+an issuance request also covers [the signature of that same
+request](issuance-and-cas.md#who-can-review-signing-after-intake), so issuing one certificate takes one mark.
 
 Renewal follows deployment: an identity moves to `renewing` only from `deployed`.
 

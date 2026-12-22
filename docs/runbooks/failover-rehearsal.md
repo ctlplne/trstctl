@@ -1,0 +1,217 @@
+# Runbook: rehearse failover and key custody on one computer
+
+Run two control-plane replicas and one signer on your own Linux or macOS computer,
+stop the replica that leads, and watch the other take over without losing a
+certificate. The last part moves the signing keys under a KMS key and shows that
+nothing signs while that key is disabled.
+
+You need Docker, `openssl`, `jq` and the four standalone programs
+([install them](../install.md#download-the-standalone-bundle)). It takes about 20
+minutes and uses ports 8443, 8444, 55432 and 54222 on this computer only.
+
+This is a rehearsal, not a production layout: both replicas, the signer and the
+datastores share one machine, and the datastore connections are not encrypted.
+
+## Prepare
+
+Use one Bash terminal for everything. A short path matters, because a Unix socket's
+path may have about 100 characters.
+
+```bash
+export BIN="$HOME/.local/share/trstctl/bin"
+mkdir -p "$HOME/trstctl-ha" && cd "$HOME/trstctl-ha" && chmod 700 . && umask 077
+mkdir -p a b shared signer sock
+for key in kek.bin session.secret sign-auth.bin nats-event.key; do openssl rand -out "shared/$key" 32; done
+openssl rand -out signer/kek.bin 32
+password="$(openssl rand -hex 24)"
+docker run --detach --name trstctl-ha-postgres -p 127.0.0.1:55432:5432 \
+  -e POSTGRES_USER=trstctl -e POSTGRES_DB=trstctl -e POSTGRES_PASSWORD="$password" postgres:16.15-alpine
+docker run --detach --name trstctl-ha-nats -p 127.0.0.1:54222:4222 \
+  nats:2.11-alpine --jetstream --store_dir=/data
+until docker exec trstctl-ha-postgres pg_isready -h 127.0.0.1 -U trstctl > /dev/null 2>&1; do sleep 1; done
+```
+
+Both replicas read the same settings, and the same files in `shared`.
+[What replicas share](../operations.md#what-replicas-share) explains each of them.
+
+```bash
+cat > replica.env <<SETTINGS
+export TRSTCTL_POSTGRES_MODE=external
+export TRSTCTL_POSTGRES_DSN="postgres://trstctl:$password@127.0.0.1:55432/trstctl?sslmode=disable"
+export TRSTCTL_NATS_MODE=external
+export TRSTCTL_NATS_URL=nats://127.0.0.1:54222
+export TRSTCTL_NATS_ALLOW_PLAINTEXT_DEV=true
+export TRSTCTL_NATS_REPLICAS=1
+export TRSTCTL_NATS_ALLOW_SINGLE_REPLICA=true
+export TRSTCTL_NATS_EVENT_AUTH_KEY_FILE="$PWD/shared/nats-event.key"
+export TRSTCTL_SECRETS_KEK_FILE="$PWD/shared/kek.bin"
+export TRSTCTL_AUTH_SESSION_SECRET_FILE="$PWD/shared/session.secret"
+export TRSTCTL_CA_CERT_FILE="$PWD/shared/issuing-ca.crt"
+export TRSTCTL_SIGNER_KEY_STORE_DIR="$PWD/shared/keys"
+export TRSTCTL_SIGNER_MODE=external
+export TRSTCTL_SIGNER_SOCKET="$PWD/sock/signer.sock"
+export TRSTCTL_SIGNER_AUTH_SECRET_FILE="$PWD/shared/sign-auth.bin"
+export TRSTCTL_SIGNER_ALLOW_CO_RESIDENT_AUTHORIZER=true
+export TRSTCTL_SETUP_PRINT_LINK=never
+SETTINGS
+unset password
+. ./replica.env
+```
+
+## Start the signer
+
+The signer's operator makes it trust this control plane once, before either runs:
+
+```bash
+signer_options=(--keystore="$PWD/signer/keys")
+# macOS has none of the Linux process protections; this accepts that for a rehearsal.
+[ "$(uname -s)" = Linux ] || signer_options+=(--allow-insecure-dev-nonlinux)
+"$BIN/trstctl" --export-agid-verdict-key
+"$BIN/trstctl-signer" "${signer_options[@]}" \
+  --agid-provision-verdict-pem="$PWD/shared/keys/agid-control-plane/reachability-verdict-v1.pub" \
+  --agid-verdict-key-id=agentid-reach-verdict
+```
+
+```bash
+start_signer() { # how the key store is protected...
+  "$BIN/trstctl-signer" "${signer_options[@]}" --socket="$PWD/sock/signer.sock" \
+    --auth-secret="$PWD/shared/sign-auth.bin" "$@" >> signer.log 2>&1 &
+  signer=$!
+}
+start_signer --kek="$PWD/signer/kek.bin"
+```
+
+## Start two replicas
+
+```bash
+start_replica() { # name, port
+  (cd "$1" && TRSTCTL_SERVER_ADDR="127.0.0.1:$2" exec "$BIN/trstctl" >> "../$1.log" 2>&1) &
+}
+wait_ready() { # name, port, process
+  until (cd "$1" && TRSTCTL_SERVER_ADDR="127.0.0.1:$2" "$BIN/trstctl" --ready-check) > /dev/null 2>&1; do
+    kill -0 "$3" 2>/dev/null || { echo "replica $1 stopped:"; tail -n 1 "$1.log"; return 1; }
+    sleep 1
+  done
+  echo "replica $1 is ready"
+}
+start_replica a 8443; a=$!
+wait_ready a 8443 "$a"
+start_replica b 8444; b=$!
+wait_ready b 8444 "$b"
+```
+
+Print the one-time link, open it, and create the first administrator. The console
+warns about each replica's own certificate, which only this rehearsal has.
+
+```bash
+(cd a && TRSTCTL_SERVER_ADDR=127.0.0.1:8443 "$BIN/trstctl" setup-link)
+```
+
+Then make an API token, and one CA file with both replicas' certificates:
+
+```bash
+"$BIN/trstctl" token create --claimed --subject rehearsal --scopes "*" > shared/token
+cat a/data/tls/internal-server.crt b/data/tls/internal-server.crt > shared/replicas.crt
+ask() { # port, command...
+  local port="$1"; shift
+  TRSTCTL_SERVER="https://127.0.0.1:$port" TRSTCTL_CA_FILE="$PWD/shared/replicas.crt" TRSTCTL_TOKEN="$(cat shared/token)" "$BIN/trstctl-cli" "$@"
+}
+ask 8443 platform system | jq .replica
+ask 8444 platform system | jq .replica
+```
+
+Both answers name the same `leader`. The replica started first has `"leads": true`.
+
+## Issue through either replica
+
+```bash
+owner="$(jq -n '{kind:"team",name:"rehearsal"}' | ask 8443 owners create -f - | jq -r .id)"
+issue() { # port, name
+  openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "shared/$2.key" \
+    -subj "/CN=$2" -addext "subjectAltName=DNS:$2" -out "shared/$2.csr" 2>/dev/null
+  local id
+  id="$(jq -n --arg owner "$owner" --arg name "$2" '{kind:"x509_certificate",name:$name,owner_id:$owner}' \
+    | ask "$1" --idempotency-key "create-$2" identities create -f - | jq -r .id)"
+  ask "$1" --idempotency-key "issue-$2" identities transition "$id" --csr "shared/$2.csr" > /dev/null
+  until [ "$(ask "$1" identities get "$id" | jq -r .status)" = issued ]; do sleep 1; done
+  echo "$2 issued through port $1"
+}
+issue 8443 one.example.test
+issue 8444 two.example.test
+```
+
+## Stop the leader
+
+```bash
+kill -9 "$a"
+until [ "$(ask 8444 platform system | jq -r .replica.leads)" = true ]; do sleep 0.2; done
+ask 8444 platform system | jq .replica
+issue 8444 three.example.test
+ask 8444 certificates list | jq -r '.items[].subject'
+```
+
+Replica `b` leads within a few seconds, and all three certificates are there. Bring
+`a` back; it follows, because leadership does not move while the leader is healthy:
+
+```bash
+start_replica a 8443; a=$!
+wait_ready a 8443 "$a"
+ask 8443 platform system | jq .replica
+issue 8443 four.example.test
+```
+
+## Put the signing keys under a KMS key
+
+This part needs an Enterprise license, because the signer's keys then open only with a
+key in AWS KMS, Google Cloud KMS, Azure Key Vault or an HSM. For a real key, use its
+ARN and credentials instead of the stand-in below.
+
+```bash
+docker run --detach --name trstctl-ha-kms -p 127.0.0.1:4566:4566 -e SERVICES=kms localstack/localstack:3.8
+until curl -fsS http://127.0.0.1:4566/_localstack/health > /dev/null 2>&1; do sleep 1; done
+key="$(docker exec trstctl-ha-kms awslocal kms create-key --query KeyMetadata.Arn --output text)"
+printf test > signer/aws-secret
+jq -n --arg secret "$PWD/signer/aws-secret" '{aws: {access_key_id: "test", secret_access_key_file: $secret,
+  region: "us-east-1", endpoint: "http://127.0.0.1:4566", allow_insecure_loopback: true}}' > signer/kms-wrap.json
+export TRSTCTL_KMS_WRAP_CONFIG="$PWD/signer/kms-wrap.json"
+license=(--license=/path/to/license.json --license-install-id="$("$BIN/trstctl" license install-id)")
+```
+
+Stop the signer, move its keys, and start it under the KMS key. The issuing CA stays
+the same:
+
+```bash
+kill "$signer"; wait "$signer" 2>/dev/null
+"$BIN/trstctl-signer" "${signer_options[@]}" --rewrap-keystore --kek="$PWD/signer/kek.bin" \
+  --kms-provider awskms --kms-key-ref "$key" "${license[@]}"
+start_signer --kms-provider=awskms --kms-key-ref="$key" "${license[@]}"
+issue 8444 five.example.test
+```
+
+Disable the KMS key and restart the signer. It refuses to start and says that the key
+is disabled; `/readyz` reports the signer as failed, and requests wait:
+
+```bash
+docker exec trstctl-ha-kms awslocal kms disable-key --key-id "$key"
+kill "$signer"; wait "$signer" 2>/dev/null
+start_signer --kms-provider=awskms --kms-key-ref="$key" "${license[@]}"
+sleep 5; tail -n 1 signer.log
+curl -s --cacert shared/replicas.crt https://127.0.0.1:8444/readyz | jq -r .status
+```
+
+Enable it again and start the signer; signing resumes, and waiting requests finish by
+themselves:
+
+```bash
+docker exec trstctl-ha-kms awslocal kms enable-key --key-id "$key"
+start_signer --kms-provider=awskms --kms-key-ref="$key" "${license[@]}"
+issue 8444 six.example.test
+```
+
+## Clean up
+
+```bash
+kill "$a" "$b" "$signer"
+docker rm --force --volumes trstctl-ha-postgres trstctl-ha-nats trstctl-ha-kms
+cd "$HOME" && rm -rf trstctl-ha
+```

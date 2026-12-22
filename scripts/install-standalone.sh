@@ -33,6 +33,10 @@ With no mode, verify and install the standalone programs without starting them.
                      Use a free port from 1024 to 65535 except 8443, 19443 and 19444.
   -h, --help  Show this help without downloading anything.
 
+Set TRSTCTL_INSTALL_DIR to an absolute directory of yours to install elsewhere than
+$HOME/.local/share/trstctl. The Compose files go into its compose subdirectory. Their
+private .env holds the Docker project name, trstctl-eval- and a random ending.
+
 Omit the tag for the latest published release, or put it before or after the mode.
   bash install-standalone.sh
   bash install-standalone.sh --start
@@ -223,7 +227,7 @@ if [[ "$mode" == compose ]]; then
   # A retry after an interrupted pull must use the original database password.
   if ! ln trstctl-compose.yaml "$stack/compose.yaml" 2>/dev/null; then
     [[ -f "$stack/compose.yaml" && ! -L "$stack/compose.yaml" ]] && cmp -s trstctl-compose.yaml "$stack/compose.yaml" ||
-      fail "A different Compose configuration exists at $stack. Keep it for the existing deployment; choose a fresh TRSTCTL_INSTALL_DIR for a new evaluation."
+      fail "Another release's compose.yaml exists in $stack. To upgrade that evaluation, back it up, rename its compose.yaml and run this again: https://github.com/ctlplne/trstctl/blob/main/docs/runbooks/compose-upgrade.md. For a separate evaluation, choose a fresh TRSTCTL_INSTALL_DIR."
   fi
   created_settings=false
   if [[ ! -e "$stack/.env" ]]; then

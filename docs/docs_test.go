@@ -1109,7 +1109,7 @@ func TestOperationsRunbooksAreLinkedAndReal(t *testing.T) {
 	// The binary at the start of a command line or of inline code; "helm
 	// rollback trstctl --wait" names the release, not the binary.
 	flag := regexp.MustCompile("(?m)(?:^\\s*|`)trstctl (--[a-z][a-z-]+)")
-	for _, runbook := range []string{"install.md", "upgrade-rollback.md", "disaster-recovery-drill.md", "failover.md"} {
+	for _, runbook := range []string{"install.md", "upgrade-rollback.md", "compose-upgrade.md", "disaster-recovery-drill.md", "failover.md"} {
 		if !strings.Contains(ops, "(runbooks/"+runbook+")") {
 			t.Errorf("operations.md does not link runbooks/%s", runbook)
 		}
