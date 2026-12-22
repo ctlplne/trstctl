@@ -928,7 +928,8 @@ is the site's normal `-t` and `-s reload` action; while the site is parked,
 `-t` first checks the new certificate's name, dates, key, chain and CRL
 status and only then restores the block. Edit the settings at the top for
 your paths, install both as root-owned regular files mode 0755, and test them
-on a spare site before you rely on them:
+on a spare site before you rely on them. They need bash, `curl` and any OpenSSL or
+LibreSSL, including the one macOS ships:
 
 ```bash
 #!/bin/bash
@@ -973,7 +974,7 @@ TRUST=/etc/nginx/tls/issuing-root.pem   # the root your clients trust
 CURL_TRUST=()                           # e.g. (--cacert /etc/nginx/tls/control-plane.pem) for an HTTPS CRL
 
 [[ $# -ge 3 && $1 =~ ^[a-z0-9][a-z0-9-]*$ && $2 =~ ^[A-Za-z0-9.-]+$ ]] || { echo "usage: nginx-recover SITE SERVER_NAME -t|-s reload" >&2; exit 2; }
-site=$1 name=$2
+site=$1 name=$(tr A-Z a-z <<<"$2")
 shift 2
 case "$*" in
   "-s reload") exec "${NGINX[@]}" -s reload ;;
@@ -988,11 +989,18 @@ trap 'rm -rf "$work"' EXIT
 awk '/BEGIN CERTIFICATE/{n++} n==1' "$TLS/$site.crt" > "$work/leaf.pem"
 awk '/BEGIN CERTIFICATE/{n++} n>1' "$TLS/$site.crt" > "$work/chain.pem"
 openssl x509 -in "$work/leaf.pem" -noout -checkend 0 >/dev/null || refuse "the new certificate has expired"
-openssl x509 -in "$work/leaf.pem" -noout -checkhost "$name" | grep -q ' does match ' || refuse "the new certificate is not valid for $name"
+# Names and the CRL address come from the text form, which every OpenSSL and
+# LibreSSL prints; -checkhost and -ext are missing from some (macOS among them).
+text=$(openssl x509 -in "$work/leaf.pem" -noout -text)
+covered=
+while read -r dns; do
+  if [[ $dns == "$name" || $dns == "*.${name#*.}" ]]; then covered=yes; fi
+done < <(sed -n '/Subject Alternative Name/{n;p;}' <<<"$text" | tr ',A-Z' '\na-z' | sed -n 's/^ *dns://p')
+[[ $covered ]] || refuse "the new certificate is not valid for $name"
 leaf=$(openssl x509 -in "$work/leaf.pem" -noout -pubkey | openssl pkey -pubin -outform DER | openssl dgst -sha256)
 key=$(openssl pkey -in "$TLS/$site.key" -pubout -outform DER | openssl dgst -sha256)
 [[ $leaf == "$key" ]] || refuse "the certificate does not match the private key"
-crl=$(openssl x509 -in "$work/leaf.pem" -noout -ext crlDistributionPoints | grep -o 'URI:[^ ]*' | head -1 | cut -c5-)
+crl=$(sed -n '/CRL Distribution Points/,/URI:/s/.*URI:\([^ ]*\).*/\1/p' <<<"$text" | head -1)
 [[ -n $crl ]] || refuse "the certificate names no CRL, so its revocation cannot be checked"
 curl -fsS -m 10 ${CURL_TRUST[@]+"${CURL_TRUST[@]}"} -o "$work/crl.der" "$crl" || refuse "could not fetch the CRL from $crl"
 openssl crl -inform DER -in "$work/crl.der" -out "$work/crl.pem" 2>/dev/null ||
