@@ -599,10 +599,11 @@ func TestServedEndpointBindingPushesCredentialsCAPLIFE05(t *testing.T) {
 		name      string
 		connector string
 		route     string
+		refField  string
 	}{
-		{name: "cap-life-05-acm.served.test", connector: "aws-acm", route: acmARN},
-		{name: "cap-life-05-azure.served.test", connector: "azure-keyvault", route: azureName},
-		{name: "cap-life-05-kemp.served.test", connector: "kemp", route: kempVS},
+		{name: "cap-life-05-acm.served.test", connector: "aws-acm", route: acmARN, refField: "secret_access_key_ref"},
+		{name: "cap-life-05-azure.served.test", connector: "azure-keyvault", route: azureName, refField: "bearer_token_ref"},
+		{name: "cap-life-05-kemp.served.test", connector: "kemp", route: kempVS, refField: "token_ref"},
 	} {
 		request := map[string]any{
 			"owner_id":      owner.ID,
@@ -612,8 +613,8 @@ func TestServedEndpointBindingPushesCredentialsCAPLIFE05(t *testing.T) {
 				"name":      "cap-life-05/" + tc.connector + "/" + tc.name,
 				"connector": tc.connector,
 				"config": map[string]any{
-					"target":         tc.route,
-					"credential_ref": "secret://connectors/" + tc.connector + "/cap-life-05",
+					"target":    tc.route,
+					tc.refField: "secret://connectors/" + tc.connector + "/cap-life-05",
 				},
 			},
 		}

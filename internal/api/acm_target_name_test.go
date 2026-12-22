@@ -44,3 +44,36 @@ func TestACMTargetWithoutListenerMustBeNamedByItsCertificateARN(t *testing.T) {
 		t.Fatalf("a listener ACM target with a plain name was refused: %v", err)
 	}
 }
+
+// RC-02: a cloud certificate store target with a key nothing reads was saved
+// and then refused at every delivery, after the certificate was issued. The
+// save names the key, on both ways of writing a target.
+func TestCloudStoreTargetRefusesAFieldNothingReads(t *testing.T) {
+	// #nosec G101 -- a test key id and a secret reference, no credential value (CWE-798)
+	config := map[string]any{"endpoint": "https://acm.us-east-1.amazonaws.com", "region": "us-east-1", "access_key_id": "AKIDTESTONLY",
+		"secret_access_key_ref": "secret://aws/key", "listener_arn": "arn:aws:elasticloadbalancing:us-east-1:123456789012:listener/app/web/abc/def",
+		"verify_address": "web.example.test:443", "verify_server_name": "web.example.test"}
+	save := func() (first, second error) {
+		raw, err := json.Marshal(map[string]any{"name": "web-frontend", "connector": "aws-acm", "config": config})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, first = parseDeploymentTargetRequest(raw)
+		var req deploymentTargetRequest
+		if err := json.Unmarshal(raw, &req); err != nil {
+			t.Fatal(err)
+		}
+		_, second = validateDeploymentTargetRequest(req)
+		return first, second
+	}
+	if first, second := save(); first != nil || second != nil {
+		t.Fatalf("a target with its listener check was refused: %v / %v", first, second)
+	}
+	config["allow_insecure_loopback"] = true
+	first, second := save()
+	for _, err := range []error{first, second} {
+		if err == nil || !strings.Contains(err.Error(), `"allow_insecure_loopback"`) || !strings.Contains(err.Error(), "listener_arn") {
+			t.Fatalf("the refusal must name the field and the ones the connector takes: %v", err)
+		}
+	}
+}

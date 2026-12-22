@@ -125,7 +125,10 @@ func exerciseVaultRecovery(t *testing.T, renewable bool) {
 	)
 	status, body := secretsReq(t, h, http.MethodPost, "/api/v1/connectors/targets", tok, map[string]any{
 		"name": certID, "connector": "azure-keyvault",
-		"config": map[string]any{"endpoint": endpoint, field: "secret://connectors/akv/a166l1"},
+		// The served runtime decodes the same configuration the listener check
+		// reads, so a target that names its listener must still deliver.
+		"config": map[string]any{"endpoint": endpoint, field: "secret://connectors/akv/a166l1",
+			"verify_address": "storefront.example.test:443", "verify_server_name": "storefront.example.test"},
 	})
 	if status != http.StatusCreated {
 		t.Fatalf("create target: status %d body %s", status, body)

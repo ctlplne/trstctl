@@ -52,6 +52,9 @@ type DeployIntent struct {
 	Fingerprint    string          `json:"fingerprint,omitempty"`
 	TargetConfig   json.RawMessage `json:"target_config,omitempty"`
 	CredentialRefs []string        `json:"credential_refs,omitempty"`
+	// Redelivery is set by the job loop, never by the job: an earlier claim of
+	// this job may have reached the target (connector.Deployment.Redelivery).
+	Redelivery bool `json:"-"`
 
 	// VerifyAddress is the host:port of the listener this deploy updates, and
 	// it is the one thing the pipeline could never derive (epic D2).
@@ -277,6 +280,7 @@ func Execute(ctx context.Context, client *http.Client, intent DeployIntent, mate
 		CertPEM:     certPEM,
 		KeyPEM:      keyPEM,
 		Fingerprint: intent.Fingerprint,
+		Redelivery:  intent.Redelivery,
 	})
 }
 

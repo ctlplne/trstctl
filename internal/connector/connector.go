@@ -47,6 +47,10 @@ type Deployment struct {
 	// Fingerprint is the SHA-256 of the certificate, used for idempotency and
 	// audit. NewDeployment fills it via the crypto boundary.
 	Fingerprint string
+	// Redelivery says an earlier attempt of this same delivery may have reached
+	// the target, so a connector whose import creates a new object looks for
+	// that attempt's object before it creates another.
+	Redelivery bool `json:",omitempty"`
 }
 
 // CertificateFingerprint returns the canonical certificate fingerprint used by

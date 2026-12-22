@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"trstctl.com/trstctl/internal/connector/acm/acmtest"
 	"trstctl.com/trstctl/internal/crypto/ctlog/ctlogtest"
 	"trstctl.com/trstctl/internal/discovery/cloudcert/acmdisc"
 )
@@ -38,9 +39,14 @@ func acmChainDouble(arnToPEM, arnToChain map[string]string, seen *[]string) *htt
 		w.Header().Set("Content-Type", "application/x-amz-json-1.1")
 		switch target {
 		case "CertificateManager.ListCertificates":
+			// Like the real service, leave out key types the caller did not ask for.
+			var asked struct{ Includes struct{ KeyTypes []string } }
+			_ = json.Unmarshal(body, &asked)
 			var summaries []map[string]string
-			for arn := range arnToPEM {
-				summaries = append(summaries, map[string]string{"CertificateArn": arn})
+			for arn, certificate := range arnToPEM {
+				if acmtest.ListedKeyType([]byte(certificate), asked.Includes.KeyTypes) {
+					summaries = append(summaries, map[string]string{"CertificateArn": arn})
+				}
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"CertificateSummaryList": summaries})
 		case "CertificateManager.GetCertificate":

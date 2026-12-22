@@ -5,12 +5,16 @@ package azurekv_test
 import (
 	"bytes"
 	"context"
+	"encoding/pem"
+	"io"
 	"net/http"
+	"strings"
 	"testing"
 
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/connector/azurekv"
 	"trstctl.com/trstctl/internal/connector/azurekv/azurekvtest"
+	"trstctl.com/trstctl/internal/crypto/ctlog/ctlogtest"
 	"trstctl.com/trstctl/internal/pluginhost"
 )
 
@@ -149,5 +153,53 @@ func TestAzureKVPassesConformance(t *testing.T) {
 				t.Errorf("conformance %q failed: %s", ch.Name, ch.Detail)
 			}
 		}
+	}
+}
+
+// refusingReads answers 403 to every read, as an identity that may only import
+// certificates gets.
+type refusingReads struct{ next http.RoundTripper }
+
+func (r refusingReads) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Method == http.MethodGet {
+		return &http.Response{Request: req, StatusCode: http.StatusForbidden, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+	}
+	return r.next.RoundTrip(req)
+}
+
+// A redelivery adds no second version when the vault already serves the
+// certificate; when the vault serves another one, or will not say, it imports.
+func TestRedeliveryImportsOnlyWhatTheVaultDoesNotServe(t *testing.T) {
+	srv := azurekvtest.New(token)
+	defer srv.Close()
+	c := azurekv.New(srv.URL(), azurekv.StaticToken([]byte(token)))
+	deploy := func(client *http.Client, cn string, redelivery bool) {
+		t.Helper()
+		der, _, err := ctlogtest.IssueCert(cn, cn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dep := connector.NewDeployment(certName, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), sampleKey)
+		dep.Redelivery = redelivery
+		for range 2 {
+			if _, err := connector.Run(context.Background(), c, connector.NewHTTPOps(client), dep); err != nil {
+				t.Fatal(err)
+			}
+			dep.Redelivery = true
+		}
+	}
+	deploy(srv.Client(), "one.example.test", false)
+	if got := len(srv.Versions(certName)); got != 1 {
+		t.Fatalf("a redelivered import left %d versions, want 1", got)
+	}
+	deploy(srv.Client(), "two.example.test", true)
+	if got := len(srv.Versions(certName)); got != 2 {
+		t.Fatalf("a redelivery the vault never received left %d versions, want 2", got)
+	}
+	blind := srv.Client()
+	blind.Transport = refusingReads{next: blind.Transport}
+	deploy(blind, "three.example.test", false)
+	if got := len(srv.Versions(certName)); got != 4 {
+		t.Fatalf("an import-only identity's redelivery left %d versions, want the import repeated", got)
 	}
 }

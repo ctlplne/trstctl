@@ -48,6 +48,14 @@ func ControlPlaneCarriesNatively(name string) bool {
 	return false
 }
 
+// RouteConfigKeys are the deployment-target config keys that name the remote
+// object a deploy writes, in the order they are read; without one the target's
+// own name does. trstctl reads them and hands the connector only the resulting
+// Deployment.Target.
+func RouteConfigKeys() []string {
+	return []string{"target", "route", "deployment_route", "object", "virtual_service"}
+}
+
 // VantageConfigKey is the deployment-target config key through which a target
 // may declare where its work executes, for the one family that admits a
 // per-target choice (A61).

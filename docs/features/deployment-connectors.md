@@ -81,6 +81,18 @@ replay contract are claimed before I/O and left operator-indeterminate after an
 ambiguous failure, avoiding a duplicate mutation. Connectors compute fingerprints and
 request signing through the signer boundary; none do crypto directly.
 
+**What retries by itself.** An attempt that never contacted the target (its name did
+not resolve, the connection was refused, TLS or the outbound policy stopped it, or a
+credential reference could not be read) changed nothing, so the same delivery runs
+again whatever the connector. Its receipt is `failed` with reason
+`target_not_contacted` and says what stopped it. The cloud certificate stores also
+retry after an answer was lost or the store reported an error, without repeating the
+change blindly: Google Certificate Manager and Azure Key Vault are asked first
+whether they already serve the certificate, an ACM listener target looks for the
+certificate the earlier attempt imported (by its fingerprint tag) and reuses it, and
+an in-place ACM import overwrites the same ARN. A target whose saved configuration
+the connector refuses gets the reason `target_config_refused`, naming the field.
+
 ### Verified relay plugins
 
 A network relay reports what its running plugin loader actually accepted through a
@@ -1493,7 +1505,11 @@ certificate — receipts keep only identity, route, fingerprint, and status meta
 (metadata-only operator actions still produce a receipt but claim no target mutation).
 
 The target JSON is closed and provider-specific; unknown fields fail the attempt
-instead of being ignored:
+instead of being ignored. The `profile` of the host families in the first rows names
+an entry of this control plane's own `connectors.local_profiles`, for a service on
+the same computer. Leave it out for `"executor": "agent"`: the agent uses the
+`--host-exec-profile` file on its host, and the console's templates have no
+`profile` for that reason:
 
 | Connector(s) | Required target `config` fields |
 | --- | --- |
@@ -1510,11 +1526,22 @@ instead of being ignored:
 | `kemp` | `endpoint`, `token_ref` |
 | `fortigate` | `endpoint`, `token_ref`; optional `bind_to` (`admin` or `ssl-vpn`) makes deploys fingerprint-named and the target rollback-capable (target name 22 characters or fewer) |
 | `paloalto` | `endpoint`, `api_key_ref`; optional `ssl_tls_profile` with `commit_admin` makes imports fingerprint-named, points the shared SSL/TLS service profile at them with a partial commit, and makes the target rollback-capable |
-| `aws-acm` | `endpoint`, `region`, `access_key_id`, `secret_access_key_ref`; optional `session_token_ref` |
+| `aws-acm` | `endpoint`, `region`, `access_key_id`, `secret_access_key_ref`; optional `session_token_ref`; `listener_arn` (with `elb_endpoint` for a private endpoint) makes each deploy import a new certificate and point that listener at it, rollback-capable |
 | `azure-keyvault` | `endpoint`, one of `oauth_credentials_ref` or `bearer_token_ref`, optional `api_version` |
 | `gcp-certificate-manager` | `endpoint`, `project`, `location`, one of `oauth_credentials_ref` or `bearer_token_ref`, optional `poll_interval`; optional `certificate_map_entry` (`<map>/<entry>`) makes deploys create fingerprint-named certificates bound through that map entry and the target rollback-capable (target name 50 characters or fewer) |
 
-**AWS Certificate Manager targets.** Without `listener_arn`, an `aws-acm` target
+Any target also takes the keys trstctl reads itself: `verify_address`,
+`verify_server_name`, `strict_chain`, `verify_private_egress_cidrs` and
+`observed_addresses` for the listener check after a deploy. A cloud certificate
+store target saved with a key that neither trstctl nor its connector reads is
+refused, naming the key and the ones the connector takes.
+
+**AWS Certificate Manager targets.** The access key needs `acm:ImportCertificate`.
+A `listener_arn` target also needs `acm:AddTagsToCertificate`,
+`acm:ListCertificates`, `acm:ListTagsForCertificate`, `acm:GetCertificate`,
+`elasticloadbalancing:DescribeListeners` and `elasticloadbalancing:ModifyListener`:
+the fingerprint tag is how a rollback, or a retry after a lost answer, finds a
+certificate it already imported. Without `listener_arn`, an `aws-acm` target
 re-imports each renewal in place into one existing ACM certificate, and the
 target's **name is that certificate's ARN**
 (`arn:aws:acm:<region>:<account>:certificate/<id>`); trstctl refuses to save an

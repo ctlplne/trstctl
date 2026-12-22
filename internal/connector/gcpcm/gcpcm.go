@@ -204,6 +204,19 @@ func (c *Connector) Deploy(ctx context.Context, sb connector.Sandbox, dep connec
 	}
 	defer secret.Wipe(token)
 
+	if dep.Redelivery {
+		// An earlier attempt whose answer was lost may have applied this
+		// certificate. Ask before starting another update operation; without an
+		// answer nothing is sent again.
+		current, err := c.servedFingerprint(ctx, sb, token, dep.Target)
+		if err != nil {
+			return fmt.Errorf("gcpcm: read what an earlier attempt applied to %q: %w", dep.Target, err)
+		}
+		if current == dep.Fingerprint {
+			return nil
+		}
+	}
+
 	body, err := json.Marshal(patchRequest{SelfManaged: selfManaged{
 		PEMCertificate: secretjson.StringBytes(dep.CertPEM),
 		PEMPrivateKey:  secretjson.StringBytes(dep.KeyPEM),

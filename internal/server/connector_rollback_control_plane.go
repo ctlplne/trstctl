@@ -183,6 +183,15 @@ func (d *issuanceDispatcher) handleControlPlaneConnectorRollback(ctx context.Con
 			}
 			return nil, err
 		case err != nil:
+			// An attempt that never contacted the provider releases the claim, so
+			// a rollback queued while the provider was unreachable still runs.
+			if reason, uncontacted := connector.NotContacted(err); uncontacted {
+				receipt.Detail = clipDeliveryDetail("the rollback stopped before contacting the provider, so nothing changed there and it is retried: " + reason)
+				if recordErr := d.recordConnectorDelivery(ctx, m.TenantID, receipt, servedstatus.ConnectorRollbackFailed, "rollback_not_started"); recordErr != nil {
+					err = errors.Join(err, recordErr)
+				}
+				return nil, orchestrator.ConfirmedNoMutation(orchestrator.NoRequestSent(err))
+			}
 			receipt.Detail = "the control plane reached the provider and the rollback did not succeed: " + transport.RollbackFailedAtTarget + " (" + err.Error() + ")"
 			if recordErr := d.recordConnectorDelivery(ctx, m.TenantID, receipt, servedstatus.ConnectorRollbackFailed, "rollback_failed"); recordErr != nil {
 				return nil, errors.Join(err, recordErr)

@@ -115,14 +115,21 @@ func nativeConnectorReplaySafety(name string) connector.ReplaySafety {
 	// these exact implementations in run_connectors_test.go.
 	case "envoy", "kemp", "fortigate":
 		return connector.ReplaySafetyReconciled
-	// These connectors use import/create or un-reconciled exec paths. In
-	// particular, ACM permits an empty CertificateArn and then creates a new
-	// certificate. GCP Certificate Manager PATCH creates a fresh long-running
-	// operation and does not read back the named resource before retrying. Neither
-	// can receive a name-wide durable-safe classification.
+	// The cloud certificate stores converge on one certificate, so a store that
+	// answered late or not at all heals on the next attempt, and none is sent the
+	// same change blindly. Certificate Manager names a map-entry certificate for
+	// its fingerprint (a repeated create finds it), and a redelivered in-place
+	// update first reads what the earlier attempt applied. An in-place ACM import
+	// overwrites one ARN; a listener import has no idempotency token, so a
+	// redelivery looks for the certificate the earlier attempt tagged and imports
+	// nothing when it cannot look. A redelivered Key Vault import is skipped when
+	// the vault already serves the certificate; an identity that may only import
+	// adds one more version of the same certificate.
+	case "azure-keyvault", "aws-acm", "gcp-certificate-manager":
+		return connector.ReplaySafetyReconciled
+	// These connectors use import/create or un-reconciled exec paths.
 	case "nginx", "apache", "iis", "haproxy", "postgresql", "mysql", "rabbitmq",
-		"elasticsearch", "tomcat", "f5", "netscaler", "a10", "cisco", "paloalto",
-		"azure-keyvault", "aws-acm", "gcp-certificate-manager":
+		"elasticsearch", "tomcat", "f5", "netscaler", "a10", "cisco", "paloalto":
 		return connector.ReplaySafetyAtMostOnce
 	default:
 		return connector.ReplaySafetyAtMostOnce

@@ -18,9 +18,15 @@ import (
 
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/connector"
+	"trstctl.com/trstctl/internal/connector/acm"
+	"trstctl.com/trstctl/internal/connector/acm/acmtest"
+	"trstctl.com/trstctl/internal/connector/azurekv"
+	"trstctl.com/trstctl/internal/connector/azurekv/azurekvtest"
 	"trstctl.com/trstctl/internal/connector/caddy"
 	"trstctl.com/trstctl/internal/connector/envoy"
 	"trstctl.com/trstctl/internal/connector/fortigate"
+	"trstctl.com/trstctl/internal/connector/gcpcm"
+	"trstctl.com/trstctl/internal/connector/gcpcm/gcpcmtest"
 	"trstctl.com/trstctl/internal/connector/javakeystore"
 	"trstctl.com/trstctl/internal/connector/kemp"
 	"trstctl.com/trstctl/internal/connector/native"
@@ -125,11 +131,11 @@ func TestProductionNativeConnectorReplaySafetyIsExplicitAndConservative(t *testi
 	reconciled := []string{
 		"caddy", "postfix", "traefik", "java-keystore",
 		"envoy", "kemp", "fortigate",
+		"azure-keyvault", "aws-acm", "gcp-certificate-manager",
 	}
 	atMostOnce := []string{
 		"nginx", "apache", "iis", "haproxy", "postgresql", "mysql", "rabbitmq",
 		"elasticsearch", "tomcat", "f5", "netscaler", "a10", "cisco", "paloalto",
-		"azure-keyvault", "aws-acm", "gcp-certificate-manager",
 	}
 	proof := map[string]func(*testing.T){
 		"caddy":         func(t *testing.T) { proveNativeFileReplayNoop(t, caddy.New("/tls/cert.pem", "/tls/key.pem")) },
@@ -139,6 +145,10 @@ func TestProductionNativeConnectorReplaySafetyIsExplicitAndConservative(t *testi
 		"envoy":         proveNativeEnvoyReplay,
 		"kemp":          proveNativeKempReplay,
 		"fortigate":     proveNativeFortiGateReplay,
+
+		"azure-keyvault":          proveNativeKeyVaultReplay,
+		"aws-acm":                 proveNativeACMReplay,
+		"gcp-certificate-manager": proveNativeCertificateManagerReplay,
 	}
 	enabled := append(append([]string(nil), reconciled...), atMostOnce...)
 	registry, err := connectorRegistryFromConfig(config.Connectors{Enabled: enabled}, nil, nil, nil)
@@ -275,6 +285,67 @@ func proveNativeFortiGateReplay(t *testing.T) {
 	conn := fortigate.New("https://fortigate-replay.test", []byte("token"))
 	t.Cleanup(conn.Close)
 	proveNativeFixedHTTPState(t, conn)
+}
+
+// proveCloudRedelivery deploys once and then redelivers the same credential, as
+// the worker does after an attempt whose answer was lost.
+func proveCloudRedelivery(t *testing.T, conn connector.Connector, client *http.Client, target string) {
+	t.Helper()
+	dep := nativeReplayDeployment(t)
+	dep.Target = target
+	for attempt := 1; attempt <= 2; attempt++ {
+		dep.Redelivery = attempt > 1
+		if _, err := connector.Run(context.Background(), conn, connector.NewHTTPOps(client), dep); err != nil {
+			t.Fatalf("attempt %d: %v", attempt, err)
+		}
+	}
+}
+
+func proveNativeKeyVaultReplay(t *testing.T) {
+	vault := azurekvtest.New("vault-token")
+	t.Cleanup(vault.Close)
+	proveCloudRedelivery(t, azurekv.New(vault.URL(), azurekv.StaticToken([]byte("vault-token"))), vault.Client(), "web-prod")
+	if got := len(vault.Versions("web-prod")); got != 1 {
+		t.Fatalf("a redelivery left %d versions, want one", got)
+	}
+}
+
+func proveNativeACMReplay(t *testing.T) {
+	const listener = "arn:aws:elasticloadbalancing:us-east-1:000000000000:listener/app/web/0123456789abcdef/fedcba9876543210"
+	credentials := acm.Credentials{AccessKeyID: "AKIDTESTONLY", SecretAccessKey: []byte("acm-secret")} // #nosec G101 -- fabricated fixture credential (CWE-798)
+	store := acmtest.New("AKIDTESTONLY", "acm-secret")
+	t.Cleanup(store.Close)
+	elb := acmtest.NewELB("AKIDTESTONLY", "acm-secret", listener)
+	t.Cleanup(elb.Close)
+	proveCloudRedelivery(t, acm.New("us-east-1", credentials, acm.WithEndpoint(store.URL()), acm.WithListener(listener), acm.WithELBEndpoint(elb.URL())),
+		store.Client(), "web-listener")
+	if arns := store.ARNs(); len(arns) != 1 || elb.Serving() != arns[0] {
+		t.Fatalf("a listener redelivery left %v with %q served, want the one import served", arns, elb.Serving())
+	}
+	const inPlace = "arn:aws:acm:us-east-1:000000000000:certificate/in-place"
+	proveCloudRedelivery(t, acm.New("us-east-1", credentials, acm.WithEndpoint(store.URL())), store.Client(), inPlace)
+	if arns := store.ARNs(); len(arns) != 2 || arns[1] != inPlace {
+		t.Fatalf("an in-place redelivery left %v, want only the named certificate added", arns)
+	}
+}
+
+func proveNativeCertificateManagerReplay(t *testing.T) {
+	store := gcpcmtest.New("gcp-token")
+	t.Cleanup(store.Close)
+	entry, err := gcpcm.ParseCertificateMapEntry("web-map/web-entry")
+	if err != nil {
+		t.Fatal(err)
+	}
+	options := []gcpcm.Option{gcpcm.WithEndpoint(store.URL()), gcpcm.WithPollInterval(0)}
+	proveCloudRedelivery(t, gcpcm.New("project", "global", gcpcm.StaticToken([]byte("gcp-token")), append(options, gcpcm.WithCertificateMapEntry(entry))...), store.Client(), "web")
+	want := connector.DeployedObjectName("web", nativeReplayDeployment(t).Fingerprint)
+	if bound := store.MapEntry("web-map/web-entry"); len(bound) != 1 || !strings.HasSuffix(bound[0], "/"+want) {
+		t.Fatalf("a map-entry redelivery bound %v, want the fingerprint-named certificate", bound)
+	}
+	proveCloudRedelivery(t, gcpcm.New("project", "global", gcpcm.StaticToken([]byte("gcp-token")), options...), store.Client(), "in-place")
+	if got, ok := store.Imported("in-place"); !ok || !bytes.Equal(got.PEMCertificate, nativeReplayCert) {
+		t.Fatal("an in-place redelivery did not converge on the credential")
+	}
 }
 
 func proveNativeFixedHTTPState(t *testing.T, conn connector.Connector) {

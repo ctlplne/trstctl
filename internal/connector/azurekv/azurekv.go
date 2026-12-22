@@ -123,6 +123,15 @@ func (c *Connector) Deploy(ctx context.Context, sb connector.Sandbox, dep connec
 	}
 	defer secret.Wipe(token)
 
+	if dep.Redelivery {
+		// An earlier attempt whose answer was lost may have imported this
+		// certificate. Importing it again would only add a version with the same
+		// certificate, so a vault that will not say is simply asked again.
+		if current, err := c.versionFingerprint(ctx, sb, token, dep.Target, ""); err == nil && current != "" && current == dep.Fingerprint {
+			return nil
+		}
+	}
+
 	bundle := pemBundle(dep.KeyPEM, dep.CertPEM)
 	defer secret.Wipe(bundle)
 	return c.importBundle(ctx, sb, token, dep.Target, secretjson.Base64Bytes(bundle), pemContentType)

@@ -21,6 +21,7 @@ import (
 	"trstctl.com/trstctl/internal/approval"
 	"trstctl.com/trstctl/internal/auth"
 	"trstctl.com/trstctl/internal/authz"
+	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/mtls"
@@ -1822,7 +1823,7 @@ func deploymentRoute(target store.DeploymentTarget) string {
 	// endpoint selects the management API. It is not the remote object that
 	// receives the certificate. Treating it as the deployment route makes HTTP
 	// connectors upload an object literally named after their own URL.
-	for _, key := range []string{"target", "route", "deployment_route", "object", "virtual_service"} {
+	for _, key := range connector.RouteConfigKeys() {
 		if raw, ok := cfg[key]; ok {
 			if s, ok := raw.(string); ok && strings.TrimSpace(s) != "" {
 				return strings.TrimSpace(s)

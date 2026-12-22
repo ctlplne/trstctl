@@ -6,7 +6,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -73,6 +77,58 @@ func TestAWSSTSOutboxNeverRetriesAmbiguousAssumeRole(t *testing.T) {
 	if provider.calls != 1 {
 		t.Fatalf("ambiguous AWS STS operation was submitted %d times", provider.calls)
 	}
+}
+
+// A provider that could not be reached got no request, so the lease's next
+// attempt asks again; only an attempt that may have minted stays fenced.
+func TestAtMostOnceLeaseRetriesAfterAnUnreachableProvider(t *testing.T) {
+	var down atomic.Bool
+	down.Store(true)
+	provider := &httpOnceProvider{client: &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+		if down.Load() {
+			return nil, &net.OpError{Op: "dial", Net: network, Err: errors.New("connection refused")}
+		}
+		return (&net.Dialer{}).DialContext(ctx, network, address)
+	}}}}
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { provider.minted.Add(1) }))
+	t.Cleanup(server.Close)
+	provider.url = server.URL
+	d := &secretIntegrationOutboxDispatcher{idem: orchestrator.NewMemoryIdempotency()}
+	m := orchestrator.Message{TenantID: "11111111-1111-1111-1111-111111111111"}
+	command := projections.DynamicSecretIssueCommand{ID: "44444444-4444-4444-4444-444444444444"}
+	req := dynsecret.GenerateRequest{Role: "reader", LeaseID: command.ID, TTL: 20 * time.Minute}
+	if _, err := d.generateDynamicSecretCredential(t.Context(), m, command, store.DynamicSecretLease{}, provider, req); err == nil || errors.Is(err, orchestrator.ErrEffectIndeterminate) {
+		t.Fatalf("an unreachable provider = %v, want a failure that is not uncertain", err)
+	}
+	down.Store(false)
+	for range 2 {
+		if _, err := d.generateDynamicSecretCredential(t.Context(), m, command, store.DynamicSecretLease{}, provider, req); err != nil {
+			t.Fatalf("the same lease after the provider came back: %v", err)
+		}
+	}
+	if got := provider.minted.Load(); got != 1 {
+		t.Fatalf("the provider minted %d credentials for one lease, want 1", got)
+	}
+}
+
+type httpOnceProvider struct {
+	onceAWSSTSProvider
+	client *http.Client
+	url    string
+	minted atomic.Int32
+}
+
+func (p *httpOnceProvider) Generate(ctx context.Context, req dynsecret.GenerateRequest) (dynsecret.Credential, error) {
+	order, err := http.NewRequestWithContext(ctx, http.MethodPost, p.url, http.NoBody)
+	if err != nil {
+		return dynsecret.Credential{}, err
+	}
+	resp, err := p.client.Do(order)
+	if err != nil {
+		return dynsecret.Credential{}, err
+	}
+	_ = resp.Body.Close()
+	return p.onceAWSSTSProvider.Generate(ctx, req)
 }
 
 func TestAWSSTSIndeterminateTerminalReceiptNamesCloudTrailReconciliation(t *testing.T) {

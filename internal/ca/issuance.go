@@ -22,6 +22,7 @@ import (
 	"trstctl.com/trstctl/internal/dependents"
 	"trstctl.com/trstctl/internal/enrollmentdiag"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/profile"
 	"trstctl.com/trstctl/internal/projections"
@@ -294,6 +295,20 @@ func ProviderIdempotencyKey(idempotencyKey string) string {
 // orchestrator.DefiniteNoEffect, which proves that no receiver I/O began.
 var ErrIssuanceNotSubmitted = errors.New("ca: certificate signing was not submitted")
 
+// issueTraced asks the CA for one certificate. When the attempt failed before
+// any HTTP request byte left (the CA's name did not resolve, its connection was
+// refused, TLS or the outbound policy stopped it), nothing was submitted, so the
+// at-most-once claim is released and the job's next attempt asks again. Without
+// that, one failed connection ended an unattended renewal.
+func (s *IssuanceService) issueTraced(ctx context.Context, req IssueRequest) (Certificate, error) {
+	traced, sent := netsec.TraceSend(ctx)
+	cert, err := s.ca.Issue(traced, req)
+	if sent.BeforeSend(err) && !errors.Is(err, ErrIssuanceNotSubmitted) {
+		return Certificate{}, fmt.Errorf("%w: %w", ErrIssuanceNotSubmitted, err)
+	}
+	return cert, err
+}
+
 // ValidateRequestedDNSNames refuses a requested DNS name that an upstream CA
 // adapter could read as more than one name or as something other than a name
 // (N0122): adapters join the names with commas, so a name holding a comma, a
@@ -344,7 +359,7 @@ func (s *IssuanceService) Issue(ctx context.Context, req IssueRequest, idempoten
 		return Certificate{}, err
 	}
 	raw, err := s.idem.DoAtMostOnceEffect(ctx, req.TenantID, idempotencyKey, func(ctx context.Context) ([]byte, error) {
-		cert, err := s.ca.Issue(ctx, req)
+		cert, err := s.issueTraced(ctx, req)
 		if err != nil {
 			if errors.Is(err, ErrIssuanceNotSubmitted) {
 				return nil, orchestrator.ConfirmedNoMutation(err)
@@ -649,15 +664,19 @@ func (s *IssuanceService) deliverExternalIssue(ctx context.Context, m orchestrat
 			return s.idem.DoAtMostOnceEffect(ctx, m.TenantID, second, func(ctx context.Context) ([]byte, error) {
 				next := req
 				next.ProviderIdempotencyKey = ProviderIdempotencyKey(second)
-				cert, err := s.ca.Issue(ctx, next)
+				cert, err := s.issueTraced(ctx, next)
 				if err != nil {
-					return nil, preserveOrClassifyExternalIssueError("external_ca_provider_failed", "Vault signing after verified refusal failed", err)
+					safe := preserveOrClassifyExternalIssueError("external_ca_provider_failed", "Vault signing after verified refusal failed", err)
+					if errors.Is(err, ErrIssuanceNotSubmitted) {
+						return nil, orchestrator.ConfirmedNoMutation(safe)
+					}
+					return nil, safe
 				}
 				s.observeLifetime(m.TenantID, cert)
 				return json.Marshal(cert)
 			})
 		} else {
-			cert, err = s.ca.Issue(ctx, req)
+			cert, err = s.issueTraced(ctx, req)
 		}
 		if err != nil {
 			// The CA holds the request for a manager's approval: record its

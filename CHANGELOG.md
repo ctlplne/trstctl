@@ -1,5 +1,21 @@
 ## [Unreleased]
 
+- A certificate delivery or an external CA order whose first attempt could not
+  reach the other side (its name did not resolve, the connection was refused, TLS
+  or the outbound policy stopped it, a credential reference could not be read) runs
+  again. Before, one such failure ended the delivery or renewal for good: every
+  retry was refused as possibly already done. The receipt now says
+  `target_not_contacted` and what stopped it. Deliveries to AWS Certificate
+  Manager, Azure Key Vault and Google Certificate Manager also recover after a lost
+  answer, checking first what the earlier attempt left.
+- AWS Certificate Manager is asked for certificates of every key type. Its list
+  returns only RSA certificates by default, so cloud discovery left every ECDSA
+  certificate out of the inventory and a listener rollback could not find an ECDSA
+  predecessor.
+- A cloud certificate store target may name its listener check (`verify_address`,
+  `verify_server_name`): the control plane refused to deliver to such a target.
+  Saving one of these targets with a key nothing reads is refused, naming the key,
+  and a delivery refused for its configuration names the field.
 - `auth.oidc.client_secret_ref` takes the references other integrations take:
   `secret://name` in the workspace's secret store, or `file:/path`. An operator
   can now store a confidential client's secret with the CLI or console, and a

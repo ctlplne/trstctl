@@ -23,6 +23,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/dynsecret"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/pamdiscovery"
 	"trstctl.com/trstctl/internal/projections"
@@ -797,7 +798,13 @@ func (d *secretIntegrationOutboxDispatcher) generateDynamicSecretCredential(
 				}
 			}
 			result, err := d.idem.DoAtMostOnceEffect(ctx, m.TenantID, key, func(callCtx context.Context) ([]byte, error) {
-				credential, generateErr := provider.Generate(callCtx, request)
+				traced, sent := netsec.TraceSend(callCtx)
+				credential, generateErr := provider.Generate(traced, request)
+				if sent.BeforeSend(generateErr) {
+					// The provider never got the request, so it minted nothing and
+					// the lease's next attempt may ask again.
+					return nil, orchestrator.ConfirmedNoMutation(generateErr)
+				}
 				if generateErr != nil {
 					return nil, generateErr
 				}

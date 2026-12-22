@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -18,6 +19,7 @@ import (
 	"trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/connector"
+	"trstctl.com/trstctl/internal/connector/native"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/migration"
@@ -1747,6 +1749,9 @@ func parseDeploymentTargetRequest(raw json.RawMessage) (deploymentTargetRequest,
 	if _, ok := cfg.(map[string]any); !ok {
 		return deploymentTargetRequest{}, errStatus(http.StatusBadRequest, "config must be a JSON object")
 	}
+	if err := unknownTargetFieldError(req.Connector, cfg.(map[string]any)); err != nil {
+		return deploymentTargetRequest{}, err
+	}
 	if req.Connector == "aws-acm" {
 		// C-07: without listener_arn the connector re-imports in place under
 		// the target's name, so that name must be the ACM certificate's ARN; a
@@ -1868,7 +1873,23 @@ func validateDeploymentTargetRequest(req deploymentTargetRequest) (deploymentTar
 	if err := applianceEndpointSchemeError(req.Connector, cfgObject); err != nil {
 		return deploymentTargetRequest{}, err
 	}
+	if err := unknownTargetFieldError(req.Connector, cfgObject); err != nil {
+		return deploymentTargetRequest{}, err
+	}
 	return req, nil
+}
+
+// unknownTargetFieldError refuses a cloud certificate store target with a key
+// nothing reads (RC-02): its connector would refuse the whole target at every
+// delivery, after the certificate was issued.
+func unknownTargetFieldError(connectorName string, cfg map[string]any) error {
+	field, accepted := native.UnknownField(connectorName, cfg)
+	if field == "" {
+		return nil
+	}
+	return errStatus(http.StatusUnprocessableEntity, fmt.Sprintf(
+		"%s does not read config field %q; it takes %s, and any target takes verify_address and verify_server_name",
+		connectorName, field, strings.Join(accepted, ", ")))
 }
 
 // applianceConnectorFamilies are the connectors that send an admin credential

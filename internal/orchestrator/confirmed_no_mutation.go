@@ -35,7 +35,14 @@ func (e noMutationSafeError) Error() string {
 	return "orchestrator: protected mutation was not submitted; retry permitted"
 }
 func (e noMutationSafeError) SafeDeliveryClass() string { return e.class }
+
+// noMutationSafeResult drops the raw cause and keeps its closed class. An
+// attempt that also proved it wrote no request keeps that proof, so its
+// receiver-pending marker is released.
 func noMutationSafeResult(err error) error {
 	class, _ := safePersistableDeliveryClass(err)
+	if IsNoRequestSent(err) {
+		return NoRequestSent(noMutationSafeError{class: class})
+	}
 	return noMutationSafeError{class: class}
 }

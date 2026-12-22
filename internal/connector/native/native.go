@@ -16,6 +16,7 @@ import (
 	"net/netip"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -160,18 +161,67 @@ var targetFields = map[string]map[string]bool{
 	"gcp-certificate-manager": fields("endpoint", "project", "location", "bearer_token_ref", "oauth_credentials_ref", "poll_interval", "certificate_map_entry"),
 }
 
+// platformFields are the keys trstctl itself reads from any target, whichever
+// connector delivers to it: the listener it checks after a deploy, how strictly,
+// the private ranges that check may reach, where an observer sees the endpoint,
+// and the remote object's name (connector.RouteConfigKeys). The connector has no
+// use for them, so DecodeTarget passes over them.
+var platformFields = fields(append(connector.RouteConfigKeys(),
+	"verify_address", "verify_server_name", "verify_private_egress_cidrs", "strict_chain", "observed_addresses")...)
+
+// assignmentFields say which agent carries a target's work. The control plane
+// never honors them, so DecodeTarget refuses them; a saved target may hold them.
+var assignmentFields = fields("executor", "required_agent_id", "required_agent_role")
+
+// UnknownField returns the first key of config that neither family's connector
+// nor trstctl reads, with the keys the connector takes. It answers for the
+// families the control plane can carry itself, whose schema is closed.
+func UnknownField(family string, config map[string]any) (field string, accepted []string) {
+	allowed := targetFields[family]
+	if allowed == nil || !connector.ControlPlaneCarriesNatively(family) {
+		return "", nil
+	}
+	for name := range config {
+		if !allowed[name] && !platformFields[name] && !assignmentFields[name] && (field == "" || name < field) {
+			field = name
+		}
+	}
+	if field == "" {
+		return "", nil
+	}
+	for name := range allowed {
+		accepted = append(accepted, name)
+	}
+	slices.Sort(accepted)
+	return field, accepted
+}
+
 // DecodeTarget decodes and validates family's closed target schema: a field
-// another family uses, or an unknown field, is refused.
+// another family uses, or an unknown field, is refused. Every refusal is a
+// connector.TargetConfigError.
 func DecodeTarget(family string, raw json.RawMessage) (Target, error) {
+	target, err := decodeTarget(family, raw)
+	return target, connector.RefuseTargetConfig(err)
+}
+
+func decodeTarget(family string, raw json.RawMessage) (Target, error) {
 	var object map[string]json.RawMessage
 	if len(raw) == 0 || json.Unmarshal(raw, &object) != nil || object == nil {
 		return Target{}, fmt.Errorf("connector: %s target_config must be a JSON object", family)
 	}
 	allowed := targetFields[family]
 	for field := range object {
+		if allowed != nil && platformFields[field] {
+			delete(object, field)
+			continue
+		}
 		if !allowed[field] {
 			return Target{}, fmt.Errorf("connector: %s target_config field %q is not allowed", family, field)
 		}
+	}
+	raw, err := json.Marshal(object)
+	if err != nil {
+		return Target{}, fmt.Errorf("connector: encode %s target_config: %w", family, err)
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()

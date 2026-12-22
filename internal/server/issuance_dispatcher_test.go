@@ -9,9 +9,11 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 	"trstctl.com/trstctl/internal/eventstest"
@@ -21,6 +23,8 @@ import (
 	"trstctl.com/trstctl/internal/app"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/connector"
+	"trstctl.com/trstctl/internal/connector/azurekv"
+	"trstctl.com/trstctl/internal/connector/azurekv/azurekvtest"
 	"trstctl.com/trstctl/internal/connector/gcpcm"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
@@ -497,7 +501,8 @@ type connectorPluginProbe struct {
 
 type gcpcmAmbiguousReceiverOps struct {
 	patches int
-	applied bool
+	reads   int
+	applied string
 }
 
 func (o *gcpcmAmbiguousReceiverOps) Send(string, []byte) error {
@@ -513,12 +518,29 @@ func (o *gcpcmAmbiguousReceiverOps) Exec(string, []string) error {
 }
 
 func (o *gcpcmAmbiguousReceiverOps) Request(req *http.Request) (*http.Response, error) {
-	if req.Method != http.MethodPatch {
+	switch req.Method {
+	case http.MethodPatch:
+		var update struct {
+			SelfManaged struct {
+				PEMCertificate string `json:"pemCertificate"`
+			} `json:"selfManaged"`
+		}
+		if err := json.NewDecoder(req.Body).Decode(&update); err != nil {
+			return nil, err
+		}
+		o.patches++
+		o.applied = update.SelfManaged.PEMCertificate
+		return nil, errors.New("receiver applied PATCH but response was lost")
+	case http.MethodGet:
+		o.reads++
+		body, err := json.Marshal(map[string]string{"pemCertificate": o.applied})
+		if err != nil {
+			return nil, err
+		}
+		return &http.Response{Request: req, StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(body))}, nil
+	default:
 		return nil, fmt.Errorf("unexpected GCP request %s %s", req.Method, req.URL)
 	}
-	o.patches++
-	o.applied = true
-	return nil, errors.New("receiver applied PATCH but response was lost")
 }
 
 func (p *connectorPluginProbe) Has(name string) bool { return p != nil && p.owned[name] }
@@ -589,6 +611,9 @@ func TestConnectorReplaySafetyControlsAmbiguousFailureRetry(t *testing.T) {
 	})
 }
 
+// An update whose answer was lost is never sent again blindly: the next attempt
+// reads what the store holds, finds the certificate applied, and reports the
+// delivery instead of leaving it uncertain for good.
 func TestGCPConnectorAmbiguousAppliedPatchIsNeverBlindlyRetried(t *testing.T) {
 	provider := gcpcm.StaticToken([]byte("gcp-replay-token"))
 	if destroyer, ok := provider.(interface{ Destroy() }); ok {
@@ -596,8 +621,8 @@ func TestGCPConnectorAmbiguousAppliedPatchIsNeverBlindlyRetried(t *testing.T) {
 	}
 	conn := gcpcm.New("replay-project", "global", provider,
 		gcpcm.WithEndpoint("https://gcp-replay.test"), gcpcm.WithPollInterval(0))
-	if got := nativeConnectorReplaySafety(conn.Name()); got != connector.ReplaySafetyAtMostOnce {
-		t.Fatalf("GCP replay safety = %v, want at-most-once", got)
+	if got := nativeConnectorReplaySafety(conn.Name()); got != connector.ReplaySafetyReconciled {
+		t.Fatalf("GCP replay safety = %v, want reconciled", got)
 	}
 
 	receiver := &gcpcmAmbiguousReceiverOps{}
@@ -606,13 +631,15 @@ func TestGCPConnectorAmbiguousAppliedPatchIsNeverBlindlyRetried(t *testing.T) {
 	dispatcher := &issuanceDispatcher{idem: orchestrator.NewMemoryIdempotency(), connectorRegistry: registry}
 	message := connectorDeployTestMessage(t, conn.Name(), "gcpcm-applied-crash")
 
-	for attempt := 1; attempt <= 2; attempt++ {
-		if err := dispatcher.Deliver(context.Background(), message); !errors.Is(err, orchestrator.ErrEffectIndeterminate) {
-			t.Fatalf("attempt %d = %v, want ErrEffectIndeterminate", attempt, err)
-		}
+	if err := dispatcher.Deliver(context.Background(), message); err == nil {
+		t.Fatal("a delivery whose answer was lost reported success")
 	}
-	if !receiver.applied || receiver.patches != 1 {
-		t.Fatalf("GCP ambiguous receiver applied=%v PATCHes=%d, want one applied mutation and no blind retry", receiver.applied, receiver.patches)
+	message.Attempts = 2
+	if err := dispatcher.Deliver(context.Background(), message); err != nil {
+		t.Fatalf("the second attempt did not find the applied certificate: %v", err)
+	}
+	if receiver.applied == "" || receiver.patches != 1 || receiver.reads != 1 {
+		t.Fatalf("GCP receiver applied=%v PATCHes=%d reads=%d, want one applied update found by one read", receiver.applied != "", receiver.patches, receiver.reads)
 	}
 }
 
@@ -759,6 +786,133 @@ func TestConnectorFailureReceiptRedactsCredentialEchoFromReceiverError(t *testin
 	}
 	if !found {
 		t.Fatal("connector failure did not emit its delivery receipt event")
+	}
+}
+
+// RC-02: a target configuration the connector refuses is refused before any
+// contact, so the receipt names the field instead of a generic failure, and the
+// attempt leaves no remote hold.
+func TestConnectorRefusedTargetConfigurationNamesTheField(t *testing.T) {
+	h := newIssuanceDispatcherHarness(t)
+	ctx := context.Background()
+	registry, err := connectorRegistryFromConfig(config.Connectors{Enabled: []string{"azure-keyvault"}}, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.handler.connectorRegistry = registry
+	deployment := connector.NewDeployment("web-prod", nativeReplayCert, nativeReplayKey)
+	payload, err := json.Marshal(connector.DeployPayload{
+		Connector: "azure-keyvault", Target: "web-prod", CertPEM: deployment.CertPEM, KeyPEM: deployment.KeyPEM, Fingerprint: deployment.Fingerprint,
+		TargetConfig: json.RawMessage(`{"endpoint":"https://vault.vault.azure.net","bearer_token_ref":"secret://az","allow_insecure_loopback":true}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var outboxID int64
+	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
+		outboxID, err = h.outbox.Enqueue(ctx, tx, orchestrator.Entry{
+			TenantID: h.tenant, Destination: "connector.deploy", IdempotencyKey: "refused-config", Payload: payload,
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := h.outbox.Dispatch(ctx, h.handler); err != nil || n != 1 {
+		t.Fatalf("Dispatch = (%d, %v), want (1, nil)", n, err)
+	}
+	receipt, err := h.store.GetConnectorDeliveryReceipt(ctx, h.tenant, evidenceID("connector-delivery", h.tenant, "refused-config", outboxID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if receipt.Status != "failed" || receipt.Reason != "target_config_refused" || !strings.Contains(receipt.Detail, `"allow_insecure_loopback"`) {
+		t.Fatalf("receipt = %+v, want the refused field named", receipt)
+	}
+	var holds int
+	if err := h.store.SystemPool().QueryRow(ctx, `SELECT cardinality(receiver_pending_ids) FROM outbox WHERE tenant_id=$1 AND id=$2`, h.tenant, outboxID).Scan(&holds); err != nil || holds != 0 {
+		t.Fatalf("a refusal before contact left %d remote holds (%v)", holds, err)
+	}
+}
+
+// A store that could not be reached for a moment used to end the delivery: the
+// at-most-once claim taken before the attempt was kept although nothing had been
+// sent, so every later attempt was refused and an issued certificate was never
+// installed. The claim is released when the attempt provably contacted nothing,
+// the receipt says why, and the next attempt delivers.
+func TestConnectorDeliveryRecoversAfterAnUncontactedTarget(t *testing.T) {
+	const token = "stand-in-vault-token" // #nosec G101 -- fabricated fixture credential (CWE-798)
+	for name, safety := range map[string]connector.ReplaySafety{
+		"at-most-once": connector.ReplaySafetyAtMostOnce, "reconciled": connector.ReplaySafetyReconciled,
+	} {
+		for stop, wantDetail := range map[string]string{"unreachable": "connection refused", "credential": "vault credential is not stored yet"} { // #nosec G101 -- test case names and expected error text; no credential value present (CWE-798)
+			t.Run(name+"/"+stop, func(t *testing.T) {
+				h := newIssuanceDispatcherHarness(t)
+				ctx := context.Background()
+				vault := azurekvtest.New(token)
+				t.Cleanup(vault.Close)
+				var broken atomic.Bool
+				broken.Store(true)
+				client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+					if stop == "unreachable" && broken.Load() {
+						return nil, &net.OpError{Op: "dial", Net: network, Err: errors.New("connection refused")}
+					}
+					return (&net.Dialer{}).DialContext(ctx, network, address)
+				}}}
+				registry := connector.NewRegistry(nil)
+				if err := registry.RegisterFactoryWithReplaySafety("azure-keyvault", func(context.Context, connector.DeployPayload) (connector.Connector, connector.Ops, func(), error) {
+					if stop == "credential" && broken.Load() {
+						return nil, nil, nil, errors.New("vault credential is not stored yet")
+					}
+					return azurekv.New(vault.URL(), azurekv.StaticToken([]byte(token))), connector.NewHTTPOps(client), nil, nil
+				}, safety); err != nil {
+					t.Fatal(err)
+				}
+				h.handler.connectorRegistry = registry
+				outbox := orchestrator.NewOutbox(h.store,
+					orchestrator.WithBackoff(func(int) time.Duration { return 0 }),
+					orchestrator.WithRetryJitter(func(time.Duration) time.Duration { return 0 }))
+				deployment := connector.NewDeployment("web-prod", nativeReplayCert, nativeReplayKey)
+				payload, err := json.Marshal(connector.DeployPayload{Connector: "azure-keyvault", Target: "web-prod",
+					CertPEM: deployment.CertPEM, KeyPEM: deployment.KeyPEM, Fingerprint: deployment.Fingerprint})
+				if err != nil {
+					t.Fatal(err)
+				}
+				var id int64
+				if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
+					id, err = outbox.Enqueue(ctx, tx, orchestrator.Entry{
+						TenantID: h.tenant, Destination: "connector.deploy", IdempotencyKey: "uncontacted", Payload: payload,
+					})
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				attempt := func() (string, int, store.ConnectorDeliveryReceipt) {
+					t.Helper()
+					if _, err := outbox.Dispatch(ctx, h.handler); err != nil {
+						t.Fatal(err)
+					}
+					var status string
+					var holds int
+					if err := h.store.SystemPool().QueryRow(ctx, `SELECT status, cardinality(receiver_pending_ids) FROM outbox WHERE id=$1`, id).Scan(&status, &holds); err != nil {
+						t.Fatal(err)
+					}
+					receipt, err := h.store.GetConnectorDeliveryReceipt(ctx, h.tenant, evidenceID("connector-delivery", h.tenant, "uncontacted", id))
+					if err != nil {
+						t.Fatal(err)
+					}
+					return status, holds, receipt
+				}
+				status, holds, receipt := attempt()
+				if status != "pending" || holds != 0 || receipt.Status != "failed" || receipt.Reason != "target_not_contacted" || !strings.Contains(receipt.Detail, wantDetail) {
+					t.Fatalf("first attempt: row %s with %d holds, receipt %s/%s %q", status, holds, receipt.Status, receipt.Reason, receipt.Detail)
+				}
+				broken.Store(false)
+				status, holds, receipt = attempt()
+				if status != "delivered" || holds != 0 || receipt.Status != "delivered" || len(vault.Versions("web-prod")) != 1 {
+					t.Fatalf("after the target came back: row %s with %d holds, receipt %s/%s %q, %d versions; want one delivery",
+						status, holds, receipt.Status, receipt.Reason, receipt.Detail, len(vault.Versions("web-prod")))
+				}
+			})
+		}
 	}
 }
 

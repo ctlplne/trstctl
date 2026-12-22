@@ -585,6 +585,7 @@ func runJob(ctx context.Context, ch Channel, client *http.Client, hostProfile co
 		deployStarted = time.Now()
 		stats, execErr = ExecuteOnHost(ctx, hostProfile, intent, material, client)
 	} else {
+		intent.Redelivery = job.Attempt > 1
 		stats, execErr = Execute(ctx, client, intent, material)
 	}
 	var moduleFailure *ModuleFailure

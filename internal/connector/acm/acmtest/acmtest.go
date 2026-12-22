@@ -21,10 +21,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/certinfo"
 )
 
 const (
@@ -192,29 +194,59 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 func (s *Server) listCertificates(w http.ResponseWriter, body []byte) {
 	var in struct {
 		NextToken string `json:"NextToken"`
+		Includes  struct {
+			KeyTypes []string `json:"keyTypes"`
+		} `json:"Includes"`
 	}
 	_ = json.Unmarshal(body, &in)
 	s.mu.Lock()
 	s.preview++
+	// The real service leaves out every certificate whose key type the caller
+	// did not ask for, and asks only for RSA 1024 and 2048 when it says nothing.
+	listed := make([]string, 0, len(s.order))
+	for _, arn := range s.order {
+		if ListedKeyType(s.imports[arn].Certificate, in.Includes.KeyTypes) {
+			listed = append(listed, arn)
+		}
+	}
 	start := 0
 	if in.NextToken != "" {
 		_, _ = fmt.Sscanf(in.NextToken, "page-%d", &start)
 	}
-	end := min(start+2, len(s.order))
+	end := min(start+2, len(listed))
 	if start > end {
 		start = end
 	}
 	items := make([]map[string]string, 0, end-start)
-	for _, arn := range s.order[start:end] {
+	for _, arn := range listed[start:end] {
 		items = append(items, map[string]string{"CertificateArn": arn})
 	}
 	out := map[string]any{"CertificateSummaryList": items}
-	if end < len(s.order) {
+	if end < len(listed) {
 		out["NextToken"] = fmt.Sprintf("page-%d", end)
 	}
 	s.mu.Unlock()
 	w.Header().Set("Content-Type", "application/x-amz-json-1.1")
 	_ = json.NewEncoder(w).Encode(out)
+}
+
+// ListedKeyType reports whether ACM's ListCertificates returns certPEM to a
+// caller whose Includes.keyTypes filter is asked: without the filter the
+// service answers only RSA 1024 and 2048 certificates.
+func ListedKeyType(certPEM []byte, asked []string) bool {
+	if len(asked) == 0 {
+		asked = []string{"RSA_1024", "RSA_2048"}
+	}
+	keyType := "RSA_2048" // a fixture that is not a certificate
+	if info, err := certinfo.Inspect(certPEM); err == nil {
+		switch keyType = fmt.Sprintf("%s_%d", info.KeyAlgorithm, info.PublicKeyBits); keyType {
+		case "ECDSA_256":
+			keyType = "EC_prime256v1"
+		case "ECDSA_384", "ECDSA_521":
+			keyType = "EC_secp" + strings.TrimPrefix(keyType, "ECDSA_") + "r1"
+		}
+	}
+	return slices.Contains(asked, keyType)
 }
 
 // readCertificate answers ListTagsForCertificate and GetCertificate.

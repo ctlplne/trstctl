@@ -1525,6 +1525,7 @@ func (d *issuanceDispatcher) handleDeploy(ctx context.Context, m orchestrator.Me
 		return err
 	}
 	p.TenantID = m.TenantID
+	p.Redelivery = m.Attempts > 1
 	receipt := connectorDeliveryEvidence{
 		ID:                evidenceID("connector-delivery", m.TenantID, m.IdempotencyKey, m.ID),
 		OutboxID:          outboxPtr(m.ID),
@@ -1566,8 +1567,7 @@ func (d *issuanceDispatcher) handleDeploy(ctx context.Context, m orchestrator.Me
 		}
 		effect := func(ctx context.Context) ([]byte, error) {
 			if derr := d.connectorRegistry.Deploy(ctx, p); derr != nil {
-				return nil, d.failConnectorDelivery(ctx, m.TenantID, receipt,
-					"native_delivery_failed", "served native connector reported a deployment failure", derr)
+				return nil, d.failNativeDelivery(ctx, m.TenantID, receipt, derr)
 			}
 			receipt.Detail = "delivered by served native connector registry"
 			receipt.RollbackRef = "restore previous certificate for " + p.Target
@@ -1732,6 +1732,35 @@ func (d *issuanceDispatcher) runConnectorEffect(ctx context.Context, m orchestra
 	}
 	_, err = d.idem.DoAtMostOnceEffect(ctx, m.TenantID, key, effect)
 	return err
+}
+
+// failNativeDelivery records why a served native connector did not deliver. An
+// attempt that never contacted the target also releases its at-most-once claim:
+// a store that was unreachable, or a credential or setting fixed since, lets the
+// next attempt run. A failure after contact keeps the claim, because the target
+// may have taken the certificate.
+func (d *issuanceDispatcher) failNativeDelivery(ctx context.Context, tenantID string, receipt connectorDeliveryEvidence, cause error) error {
+	reason, uncontacted := connector.NotContacted(cause)
+	if !uncontacted {
+		return d.failConnectorDelivery(ctx, tenantID, receipt,
+			"native_delivery_failed", "served native connector reported a deployment failure", cause)
+	}
+	class, detail := "target_not_contacted", "the delivery stopped before contacting the target, so nothing changed there and it is retried: "+reason
+	if refusal, refused := connector.RefusedTargetConfig(cause); refused {
+		class, detail = "target_config_refused", "the connector refused the target's saved configuration, so nothing was sent: "+refusal
+	}
+	return orchestrator.ConfirmedNoMutation(orchestrator.NoRequestSent(
+		d.failConnectorDelivery(ctx, tenantID, receipt, class, clipDeliveryDetail(detail), cause)))
+}
+
+// clipDeliveryDetail keeps one receipt line readable and bounded.
+func clipDeliveryDetail(detail string) string {
+	const limit = 400
+	detail = strings.Join(strings.Fields(detail), " ")
+	if len(detail) <= limit {
+		return detail
+	}
+	return strings.ToValidUTF8(detail[:limit], "") + "…"
 }
 
 func (d *issuanceDispatcher) failConnectorDelivery(ctx context.Context, tenantID string, receipt connectorDeliveryEvidence, reason, detail string, cause error) error {

@@ -23,6 +23,9 @@ type DeployPayload struct {
 	CertPEM        []byte          `json:"cert_pem"`
 	KeyPEM         []byte          `json:"key_pem"`
 	Fingerprint    string          `json:"fingerprint"`
+	// Redelivery is Deployment.Redelivery: set by the worker for this attempt,
+	// never stored in the queued message.
+	Redelivery bool `json:"-"`
 	// MigrationRunID, MigrationWaveID and RequiredAgentID correlate an
 	// appliance member's successor deploy with the CA migration that licensed
 	// it (A33). They are public routing facts, carried outside the seal too,
@@ -514,7 +517,7 @@ func (r *Registry) Deploy(ctx context.Context, p DeployPayload) error {
 	if factory != nil {
 		c, ops, cleanup, err = factory(ctx, p)
 		if err != nil {
-			return fmt.Errorf("connector: build target %q: %w", p.Connector, err)
+			return notBuilt(fmt.Errorf("connector: build target %q: %w", p.Connector, err))
 		}
 		if cleanup != nil {
 			defer cleanup()
@@ -528,10 +531,12 @@ func (r *Registry) Deploy(ctx context.Context, p DeployPayload) error {
 	if ops == nil {
 		return fmt.Errorf("connector: no ops configured for %q", p.Connector)
 	}
-	_, err = Run(ctx, c, ops, Deployment{
-		Target: p.Target, CertPEM: p.CertPEM, KeyPEM: p.KeyPEM, Fingerprint: p.Fingerprint,
+	return contactTraced(ctx, ops, func(ctx context.Context, ops Ops) error {
+		_, err := Run(ctx, c, ops, Deployment{
+			Target: p.Target, CertPEM: p.CertPEM, KeyPEM: p.KeyPEM, Fingerprint: p.Fingerprint, Redelivery: p.Redelivery,
+		})
+		return err
 	})
-	return err
 }
 
 // Preview constructs the same immutable, tenant-scoped target connector a
@@ -597,10 +602,15 @@ func (r *Registry) Rollback(ctx context.Context, p DeployPayload, rb Rollback) (
 	}
 	c, ops, cleanup, err := r.resolveForTarget(ctx, p, "rollback")
 	if err != nil {
-		return RollbackResult{}, err
+		return RollbackResult{}, notBuilt(err)
 	}
 	defer cleanup()
-	_, result, err := RunRollbackWithResult(ctx, c, ops, rb)
+	var result RollbackResult
+	err = contactTraced(ctx, ops, func(ctx context.Context, ops Ops) error {
+		var err error
+		_, result, err = RunRollbackWithResult(ctx, c, ops, rb)
+		return err
+	})
 	return result, err
 }
 
