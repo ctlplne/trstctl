@@ -541,7 +541,7 @@ func (a *API) mcpTools(w http.ResponseWriter, r *http.Request) {
 			descriptions[tool] += " " + view.usage
 		} else if rt, rest := srv.RESTTool(tool); rest {
 			if toolImpact == mcpserver.Read {
-				descriptions[tool] += fmt.Sprintf(" Receipt only. To inspect the response, call %s %s directly with the same permissions.", rt.Method, rt.Path)
+				descriptions[tool] += a.mcpReadUsage(rt)
 			}
 			descriptions[tool] += a.mcpArguments(byOperation[rt.OperationID])
 		}
@@ -734,6 +734,10 @@ func (a *API) mcpCallREST(w http.ResponseWriter, r *http.Request, principal auth
 			return
 		}
 		review.applyPublicSerials(result.Findings)
+		a.writeJSON(w, http.StatusOK, result)
+		return
+	}
+	if result, ok := a.mcpTypedFacts(tool, rt, status, rec.body.Bytes()); ok {
 		a.writeJSON(w, http.StatusOK, result)
 		return
 	}

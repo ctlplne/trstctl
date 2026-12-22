@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+- An AI agent's read says more than that it worked. 249 of the 319 MCP reads returned
+  only a receipt. They now return what the API contract types: counts, states,
+  numbers, times and IDs. Names, addresses, notes and errors stay out, so they can
+  neither leak into a model's context nor give it instructions.
 - A containment review says whether the host can stop the listener. That is written
   only in the host operator's own profile, so a missing binding came to light when the
   stop failed, during the incident. **Check host readiness** asks the host at any time

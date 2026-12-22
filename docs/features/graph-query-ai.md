@@ -279,12 +279,18 @@ temporary credential after its issuer is disabled receives HTTP 503 before a
 new approval is opened. Drafting a change set requires a model. Manual plans
 and deterministic queries remain available to authorized callers without one.
 
-A read marked **Receipt only** reports the HTTP status and names the operation
-to call directly with the same permissions. The result has `sufficient: false`
-and a `rest_response` finding. A successful call leaves the contents and record
-count unknown. Check another tool that returns selected fields or use the named
-API operation before answering a question about the data. Keep these receipts
-separate from an empty page returned by a tool that actually lists records.
+Many reads return selected fields that were reviewed one by one. Every other
+read returns what the API contract types: counts, states, numbers, times, yes or
+no values and IDs. A `response_facts` finding describes the response, and up to 20
+`response_record` findings describe each list in it. Names, addresses, notes and
+errors are text that somebody wrote, so they are left out. They can neither leak
+into a model's context nor give it instructions. The result then has
+`sufficient: false` and names the operation that returns the text with the same
+permissions. `truncated: true` means that more records follow.
+
+A read marked **Receipt only** returns a document that the contract does not
+describe. It reports the HTTP status in a `rest_response` finding, and the contents
+stay unknown. Use the named API operation before answering a question about them.
 
 To check deployment settings in **Product help**, choose **Use read-only
 tools**. With `connectors:read`, use `rest_list_connector_targets` to find
