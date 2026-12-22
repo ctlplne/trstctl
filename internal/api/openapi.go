@@ -1237,7 +1237,7 @@ func componentSchemas() map[string]*Schema {
 		"not_before":            timestamp(), "not_after": timestamp(), "attributes": {Type: "object"}, "created_at": timestamp(),
 		// A244: what the inventory says the certificate is.
 		"inventory_state": {Type: "string", Enum: inventoryStates(),
-			Description: "issuing means signing is pending. issuance_failed means work failed before a certificate was recorded. issuance_unconfirmed means the public result cannot be established. issued means the active certificate awaits delivery. delivered means a target took it. verify_failed means the bound destination failed a check. served requires a successful readback with no outstanding contradictory check for that delivery."},
+			Description: "issuing means signing is pending. issuance_failed means work failed before a certificate was recorded. issuance_unconfirmed means the public result cannot be established. issued means the active certificate awaits delivery. delivery_failed means the last attempt to deliver it failed; the delivery receipt says why and an attempt that can retry does. delivered means a target took it. verify_failed means the bound destination failed a check. served requires a successful readback with no outstanding contradictory check for that delivery."},
 		// A36: why the last host renewal did not complete.
 		"renewal_failure": func() *Schema {
 			s := object(map[string]*Schema{
@@ -7532,7 +7532,8 @@ func componentSchemas() map[string]*Schema {
 		"privilege": {Type: "integer"}, "sensitivity": {Type: "integer"},
 		"exposure": {Type: "integer"}, "owner_active": {Type: "boolean"},
 		"expires_at": timestamp(), "score": {Type: "number"},
-		"components": ref("RiskComponents"),
+		"components":   ref("RiskComponents"),
+		"key_findings": {Type: "array", Items: str(), Description: "Why the certificate's key itself must be replaced (weak, or on the distrust list). Present, it raises the score to that finding's floor whatever the factors say."},
 	}, "credential_id", "subject", "kind", "privilege", "sensitivity", "exposure", "owner_active", "expires_at", "score", "components")
 	credentialRiskList := object(map[string]*Schema{
 		"credentials": {Type: "array", Items: ref("CredentialRisk")},
@@ -7585,6 +7586,7 @@ func componentSchemas() map[string]*Schema {
 		"owner_active":              {Type: "boolean"},
 		"expires_at":                timestamp(),
 		"components":                ref("RiskComponents"),
+		"key_findings":              {Type: "array", Items: str(), Description: "Why the certificate's key itself must be replaced (weak, or on the distrust list)."},
 		"priority_reasons":          {Type: "array", Items: str()},
 		"evidence_refs":             {Type: "array", Items: str()},
 		"recommended_action":        str(),

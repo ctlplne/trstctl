@@ -41,6 +41,18 @@ func TestMCPReceiptOnlyReadCatalogAndAnswer(t *testing.T) {
 			t.Errorf("incorrect receipt label on %s", tool)
 		}
 	}
+	// B8-08: every tool shares one input schema, so a required argument was
+	// learned only from being refused. The catalog names each tool's arguments.
+	for tool, want := range map[string]string{
+		"rest_get_access_authority": " Arguments: query.principal (required): the user or machine principal.",
+		"rest_delete_owner":         " Arguments: path_params.id (required).",
+		"rest_create_owner":         "body.kind (required); body.name (required)",
+		read:                        " Takes no arguments.",
+	} {
+		if !strings.Contains(catalog.Descriptions[tool], want) {
+			t.Errorf("%s does not name its arguments, want %q: %s", tool, want, catalog.Descriptions[tool])
+		}
+	}
 	if catalog.Impact[read] != mcpserver.Read || catalog.Impact["rest_delete_owner"] != mcpserver.Destructive {
 		t.Fatal("the evidence label changed operation impact")
 	}

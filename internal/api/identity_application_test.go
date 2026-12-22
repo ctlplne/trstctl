@@ -46,8 +46,25 @@ func TestInventoryStateTellsTheSixStatesApartA244(t *testing.T) {
 		{"revoked", served, true, "revoked"},
 		{"retired", served, true, "retired"},
 	} {
-		if got := inventoryState(tc.status, tc.e, tc.found); got != tc.want {
+		if got := inventoryState(tc.status, tc.e, tc.found, false); got != tc.want {
 			t.Errorf("%s %+v: %s, want %s", tc.status, tc.e, got, tc.want)
+		}
+	}
+	// A failed attempt speaks only for a certificate nothing has delivered yet.
+	for _, tc := range []struct {
+		status string
+		e      store.InventoryEvidence
+		found  bool
+		want   string
+	}{
+		{"deployed", store.InventoryEvidence{}, false, "delivery_failed"},
+		{"deployed", store.InventoryEvidence{ReceiptStatus: "delivered", Active: false}, true, "delivery_failed"},
+		{"deployed", store.InventoryEvidence{ReceiptStatus: "delivered", Active: true}, true, "delivered"},
+		{"requested", store.InventoryEvidence{}, false, "requested"},
+		{"revoked", store.InventoryEvidence{}, false, "revoked"},
+	} {
+		if got := inventoryState(tc.status, tc.e, tc.found, true); got != tc.want {
+			t.Errorf("%s %+v after a failed delivery: %s, want %s", tc.status, tc.e, got, tc.want)
 		}
 	}
 }

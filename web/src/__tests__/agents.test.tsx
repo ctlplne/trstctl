@@ -819,6 +819,15 @@ describe("agent fleet surface", () => {
     const storageSpy = vi.spyOn(Storage.prototype, "setItem");
     renderAgents();
     await screen.findByRole("heading", { name: /1 of 3 active agents/i });
+    // As long as a real token: it is shown once, so all of it must be readable.
+    const oneTimeToken = "BOOT-TOKEN-XYZ-" + "0123456789abcdef".repeat(4);
+    apiMock.createEnrollmentToken.mockResolvedValue({
+      token: oneTimeToken,
+      enroll_path: "/enroll/bootstrap",
+      agent_server: "localhost:19443",
+      agent_server_name: "localhost",
+      roles: ["host"],
+    });
     fireEvent.click(screen.getByRole("button", { name: "Add agent" }));
 
     fireEvent.change(screen.getByLabelText(/agent identity/i), { target: { value: "edge-01" } });
@@ -839,7 +848,7 @@ describe("agent fleet surface", () => {
     // the default because it is what an agent with no grant already is — the
     // form cannot offer "no capability", because no such agent exists.
     expect(apiMock.createEnrollmentToken).toHaveBeenCalledWith({ allowed_identity: "edge-01", roles: ["host"] });
-    expect(await screen.findByText("BOOT-TOKEN-XYZ")).toBeInTheDocument();
+    expect(await screen.findByText(oneTimeToken)).toBeInTheDocument();
     expect(screen.getByText(/shown once/i)).toBeInTheDocument();
     expect(screen.queryByText(/no one-time token exists yet/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/no token minted and no agent contacted/i)).not.toBeInTheDocument();

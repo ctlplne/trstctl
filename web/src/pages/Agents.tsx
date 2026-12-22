@@ -742,7 +742,7 @@ function ScopedAgents() {
                 <div>
                   <dt className="font-medium text-muted-foreground">{translateNow("source.bootstrap.token.2996dc8b78")}</dt>
                   <dd className="mt-0.5">
-                    <CredentialChip value={token.token} label="bootstrap token" head={14} tail={8} />
+                    <CredentialChip value={token.token} label="bootstrap token" fullValue />
                   </dd>
                 </div>
                 <div>

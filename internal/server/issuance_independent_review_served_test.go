@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"trstctl.com/trstctl/internal/authz"
@@ -188,6 +189,60 @@ func TestServedTwoPersonIssuanceRequestWithCSRNeedsOnlyApplicantAndReviewer(t *t
 	}
 	if n := eventCount(t, h.log, h.tenant, projections.EventIdentityIssued); n != 1 {
 		t.Fatalf("got %d issuance events, want one", n)
+	}
+}
+
+// One person running the whole installation confirms their own request once,
+// with the explicit mark: that decision stands for the signature of the same
+// request while they are still the only operator. When someone else can operate
+// the workspace, the signature waits for that person.
+func TestServedSingleOperatorIssuanceRequestIsConfirmedOnce(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
+		d.RequireApproval = true
+		d.RequiredApprovals = 1
+	})
+	const subject = "solo-issuer@example.test"
+	solo := seedScopedTokenSubject(t, h.store, h.tenant, subject, "*")
+	if _, err := h.srv.orch.SetSingleOperator(t.Context(), h.tenant, true, subject); err != nil {
+		t.Fatal(err)
+	}
+	prepare := func(name, service string) (identityID, issueKey string) {
+		t.Helper()
+		request := openRequest(t, h, solo, name, service)
+		path := "/api/v1/issuance-requests/" + request.ID
+		if code, body := secretsReqKey(t, h, http.MethodPost, path+"/approve", solo, name+"-approve", map[string]any{"single_operator": true}); code != http.StatusOK {
+			t.Fatalf("marked approval of the own request returned %d: %s", code, body)
+		}
+		code, body := secretsReqKey(t, h, http.MethodPost, path+"/prepare", solo, name+"-prepare", nil)
+		var prepared struct{ Request servedRequest }
+		if code != http.StatusOK || json.Unmarshal(body, &prepared) != nil || prepared.Request.IdentityID == "" {
+			t.Fatalf("prepare returned %d: %s", code, body)
+		}
+		return prepared.Request.IdentityID, "issuance-request-issue:" + request.ID
+	}
+	issue := func(identityID, key string) (int, string) {
+		t.Helper()
+		code, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/identities/"+identityID+"/transitions", solo, key, map[string]string{"to": "issued"})
+		return code, string(body)
+	}
+	identityID, issueKey := prepare("solo-first", "first.solo.example.test")
+	if code, body := issue(identityID, "another-issue-key"); code != http.StatusForbidden {
+		t.Fatalf("signing with a key the request does not carry returned %d: %s", code, body)
+	}
+	if code, body := issue(identityID, issueKey); code != http.StatusOK {
+		t.Fatalf("signing the confirmed request returned %d: %s", code, body)
+	}
+	if n := eventCount(t, h.log, h.tenant, projections.EventApprovalDecisionRecorded); n != 0 {
+		t.Fatalf("the signature recorded %d more decisions, want the one marked confirmation to cover it", n)
+	}
+
+	identityID, issueKey = prepare("solo-second", "second.solo.example.test")
+	if code, body := secretsReqKey(t, h, http.MethodPut, "/api/v1/access/members/second-operator", solo, "add-second",
+		map[string]any{"display_name": "second", "email": "second@solo.example.test", "roles": []string{"operator"}, "source": "manual"}); code != http.StatusOK {
+		t.Fatalf("add a second operator: %d %s", code, body)
+	}
+	if code, body := issue(identityID, issueKey); code != http.StatusForbidden || !strings.Contains(body, "identity_approval_required") {
+		t.Fatalf("signing after a second operator joined returned %d: %s; want that person's approval", code, body)
 	}
 }
 

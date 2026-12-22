@@ -62,7 +62,7 @@ const (
 	// protocolRAClaimStale is when a rotation claim left by a replica that
 	// died is taken over.
 	protocolRAClaimStale = time.Minute
-	protocolRASource     = "protocol-ra"
+	protocolRASource     = store.CertificateSourceProtocolRA
 )
 
 // protocolRARotationInterval is how often a running server checks the

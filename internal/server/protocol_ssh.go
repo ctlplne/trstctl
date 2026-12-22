@@ -619,6 +619,9 @@ type spiffeProtocol struct {
 	tenantID               string
 	registrationEntryCount int
 	bulkheadReady          bool
+	// activated is the listener an eval profile's activation bound. It is set
+	// before the activation gate opens and read only after it.
+	activated net.Listener
 	// localWorkloadsServed (A85): protocols.spiffe.serve_local_workloads.
 	localWorkloadsServed bool
 	running              atomic.Bool
@@ -688,6 +691,9 @@ func (s *Server) runSPIFFE(ctx context.Context, bound net.Listener) error {
 		return nil
 	}
 	sp := s.protocols.spiffe
+	if bound == nil {
+		bound = sp.activated
+	}
 	sp.running.Store(true)
 	defer sp.running.Store(false)
 	if bound != nil {

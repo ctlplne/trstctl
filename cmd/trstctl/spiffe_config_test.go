@@ -13,7 +13,14 @@ import (
 )
 
 func TestCheckConfigSPIFFESocket(t *testing.T) {
-	base, err := filepath.EvalSymlinks(t.TempDir())
+	// A Unix socket path has to fit in about 100 bytes, and t.TempDir names its
+	// directory after the test.
+	short, err := os.MkdirTemp("", "ts-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(short) })
+	base, err := filepath.EvalSymlinks(short)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,6 +58,15 @@ func TestCheckConfigSPIFFESocket(t *testing.T) {
 		_, err := check(t, "eval", socket)
 		if err == nil || !strings.Contains(err.Error(), socket) || !strings.Contains(err.Error(), "TRSTCTL_PROTOCOLS_SPIFFE_SOCKET_PATH") {
 			t.Fatalf("need the failing path and the operator setting, got %v", err)
+		}
+	})
+	t.Run("a path no system can bind names the limit", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("socket ownership is checked first")
+		}
+		socket := filepath.Join(work, strings.Repeat("s", 120)+".sock")
+		if _, err := check(t, "eval", socket); err == nil || !strings.Contains(err.Error(), "choose a shorter path") {
+			t.Fatalf("need the length limit before startup fails on it, got %v", err)
 		}
 	})
 	t.Run("one missing directory is checked without creation", func(t *testing.T) {

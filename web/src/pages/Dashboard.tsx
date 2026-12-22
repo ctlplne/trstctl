@@ -84,6 +84,8 @@ function dashboardRiskReason(priority: ContextualRiskPriority): string {
     case "high_blast_radius":
     case "resource_blast_radius":
       return translateNow("risk.reason.wideImpact");
+    case "replace_key":
+      return translateNow("risk.reason.replaceKey");
     case "weak_crypto_context":
       return translateNow("risk.reason.weakCrypto");
     case "orphaned_owner":
@@ -185,6 +187,7 @@ function dashboardWorkspace(kind?: string | null): string {
 
 function dashboardConsequence(priority: Pick<ContextualRiskPriority, "priority_reasons">): string {
   const reasons = priority.priority_reasons ?? [];
+  if (reasons.includes("replace_key")) return translateNow("dashboard.attention.consequence.key");
   if (reasons.includes("near_expiry")) return translateNow("dashboard.attention.consequence.expiry");
   if (reasons.includes("orphaned_owner")) return translateNow("dashboard.attention.consequence.owner");
   if (reasons.includes("weak_crypto_context")) return translateNow("dashboard.attention.consequence.crypto");

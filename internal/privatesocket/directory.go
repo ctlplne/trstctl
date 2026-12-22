@@ -9,7 +9,21 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 )
+
+// maxPath is the longest socket path this system binds: the kernel's address
+// field without its closing NUL (103 bytes on macOS, 107 on Linux).
+const maxPath = len(syscall.RawSockaddrUnix{}.Path) - 1
+
+// CheckPathLength refuses a socket path the kernel cannot bind. Binding it
+// fails with only "invalid argument", and only when the listener starts.
+func CheckPathLength(path string) error {
+	if len(path) > maxPath {
+		return fmt.Errorf("socket path is %d bytes long and this system allows at most %d: choose a shorter path", len(path), maxPath)
+	}
+	return nil
+}
 
 // EnsureDirectory creates one missing socket directory with mode 0700, or
 // verifies an existing one. It never changes permissions on an existing path.
@@ -106,7 +120,12 @@ func verifyAncestors(dir string) error {
 	if err != nil {
 		return err
 	}
-	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || (uid != 0 && uid != os.Geteuid()) {
+	if info.Mode()&os.ModeSymlink != 0 {
+		if real, err := filepath.EvalSymlinks(dir); err == nil {
+			return fmt.Errorf("socket directory ancestor is not trusted: %s is a symbolic link; write its real path, %s", dir, real)
+		}
+	}
+	if !info.IsDir() || (uid != 0 && uid != os.Geteuid()) {
 		return fmt.Errorf("socket directory ancestor is not trusted: %s", dir)
 	}
 	if info.Mode().Perm()&0o022 != 0 && (info.Mode()&os.ModeSticky == 0 || uid != 0) {

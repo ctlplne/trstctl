@@ -11,7 +11,7 @@ import (
 	"trstctl.com/trstctl/internal/config"
 )
 
-// Blind trial 7: a second reviewer approving an already-approved issuance
+// A second reviewer approving an already-approved issuance
 // request got a 500 internal error for a correct action. It is a conflict with
 // the request's state, answered 409 with what to do.
 func TestServedSecondApprovalOfAnApprovedRequestIsAConflict(t *testing.T) {

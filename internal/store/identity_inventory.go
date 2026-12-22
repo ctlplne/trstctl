@@ -144,6 +144,40 @@ func identityInventoryEvidenceTx(ctx context.Context, tx pgx.Tx, tenantID string
 	return out, rows.Err()
 }
 
+// IdentityFailedDeliveries returns which of ids have an active certificate
+// whose newest delivery to the identity's bound destination failed. A delivery
+// that can retry still does; this is the last attempt's outcome.
+func (s *Store) IdentityFailedDeliveries(ctx context.Context, tenantID string, ids []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT identity_id FROM (
+			  SELECT DISTINCT ON (r.identity_id) r.identity_id::text AS identity_id, r.status
+			    FROM connector_delivery_receipts r
+			    JOIN identities i ON i.tenant_id = r.tenant_id AND i.id = r.identity_id
+			    JOIN certificates c ON c.tenant_id = r.tenant_id AND c.fingerprint = r.fingerprint AND c.status = 'active'
+			    LEFT JOIN outbox job ON job.tenant_id = r.tenant_id AND job.id = r.outbox_id
+			    CROSS JOIN LATERAL (SELECT `+deliveryReceiptTargetID+` AS target_id) binding
+			   WHERE r.tenant_id = $1 AND r.identity_id = ANY($2::uuid[]) AND r.fingerprint <> ''
+			     AND r.destination IN ('connector.deploy', 'endpoint.renew')
+			     AND (nullif(i.attributes->>'deployment_target_id', '') IS NULL OR i.attributes->>'deployment_target_id' = binding.target_id)
+			   ORDER BY r.identity_id, coalesce(r.latest_event_sequence, 0) DESC, r.updated_at DESC, r.id DESC) newest
+			 WHERE status = 'failed'`, tenantID, ids)
+		if err != nil {
+			return err
+		}
+		failed, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		for _, id := range failed {
+			out[id] = true
+		}
+		return err
+	})
+	return out, err
+}
+
 // IdentityApprovals lists an identity's newest operation approvals, any
 // status.
 func (s *Store) IdentityApprovals(ctx context.Context, tenantID, identityID string, limit int) ([]OperationApprovalRequest, error) {

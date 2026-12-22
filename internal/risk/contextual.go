@@ -38,6 +38,7 @@ type ContextualPriority struct {
 	OwnerActive            bool           `json:"owner_active"`
 	ExpiresAt              time.Time      `json:"expires_at"`
 	Components             Components     `json:"components"`
+	KeyFindings            []string       `json:"key_findings,omitempty"`
 	PriorityReasons        []string       `json:"priority_reasons"`
 	EvidenceRefs           []string       `json:"evidence_refs"`
 	RecommendedAction      string         `json:"recommended_action"`
@@ -381,6 +382,9 @@ func contextualPriority(base CredentialRisk, impact graph.Impact, now time.Time)
 
 	reasons := []string{}
 	score := base.Score
+	if len(base.KeyFindings) > 0 {
+		reasons = append(reasons, "replace_key")
+	}
 	if totalBlast >= highBlastRadiusThreshold {
 		reasons = append(reasons, "high_blast_radius")
 		score += 18
@@ -444,9 +448,10 @@ func contextualPriority(base CredentialRisk, impact graph.Impact, now time.Time)
 		OwnerActive:            base.OwnerActive,
 		ExpiresAt:              base.ExpiresAt,
 		Components:             base.Components,
+		KeyFindings:            base.KeyFindings,
 		PriorityReasons:        reasons,
 		EvidenceRefs:           evidenceRefs,
-		RecommendedAction:      contextualAction(score, totalBlast, weakCrypto, base.OwnerActive),
+		RecommendedAction:      contextualAction(score, totalBlast, weakCrypto, base.OwnerActive, len(base.KeyFindings) > 0),
 	}
 }
 
@@ -473,8 +478,10 @@ func contextualSeverity(score float64) string {
 	}
 }
 
-func contextualAction(score float64, blastRadius, weakCrypto int, ownerActive bool) string {
+func contextualAction(score float64, blastRadius, weakCrypto int, ownerActive, replaceKey bool) string {
 	switch {
+	case replaceKey:
+		return "Replace this certificate with one on a new key before any scheduled rotation: the key itself is not safe to keep. Then check every known affected item."
 	case score >= 85 || (blastRadius >= highBlastRadiusThreshold && weakCrypto > 0):
 		return "Rotate and redeploy this credential before lower-impact work. Check every known affected item and replace outdated cryptography first."
 	case !ownerActive:

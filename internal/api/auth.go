@@ -513,7 +513,7 @@ func (a *API) authCallback(w http.ResponseWriter, r *http.Request) {
 	// (AN-1).
 	tenantID, roles, err := a.resolveLoginTenant(claims)
 	if err != nil {
-		// Blind trial 7: this refusal left nothing in the server log. The log
+		// This refusal left nothing in the server log. The log
 		// names the subject and issuer to map; the browser and the response
 		// keep them out of the URL and the body.
 		a.refuseBrowserSignIn(w, r, "oidc", http.StatusForbidden, "no tenant for this user",

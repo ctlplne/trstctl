@@ -54,6 +54,94 @@ pages in the order you will use them and links the full journey for each step.
    **Review exact route**, save, then **Channels & test → Queue test**. Export the
    evidence bundle from **Audit → Signatures and evidence export**.
 
+## NGINX on one computer, start to finish
+
+This is every setting the seven clicks need when trstctl, its agent and NGINX run on
+one Linux or macOS computer. Replace the paths and `shop.example.test` with your own.
+
+**1. Start the control plane with its agent channel.** Set these before you start it,
+because each needs a restart and the revocation links go only into certificates
+issued afterwards. Check them with `trstctl --check-config` first.
+
+```bash
+export TRSTCTL_AGENT_CHANNEL_ENABLED=true
+export TRSTCTL_AGENT_CHANNEL_ADDR=127.0.0.1:19443
+export TRSTCTL_AGENT_CHANNEL_PUBLIC_ADDRESS=localhost:19443
+export TRSTCTL_AGENT_CHANNEL_SERVER_NAME=localhost
+export TRSTCTL_AGENT_CHANNEL_HTTP_RENEWAL_ADDR=127.0.0.1:19444
+export TRSTCTL_AGENT_CHANNEL_CLAIMABLE_JOB_KINDS=discovery.run,endpoint.verify,connector.test,endpoint.renew,endpoint.contain
+export TRSTCTL_CA_PUBLICATION_BASE_URL=https://127.0.0.1:8443
+export TRSTCTL_CA_HIERARCHY_REVOCATION_BASE_URL=https://127.0.0.1:8443
+```
+
+To receive alerts by email and scrape metrics, add these too. They have no form in
+the console; it shows whether the channel is configured and tests it.
+
+```bash
+export TRSTCTL_NOTIFICATIONS_EMAIL_ENABLED=true
+export TRSTCTL_NOTIFICATIONS_EMAIL_SMTP_ADDR=smtp.example.test:587
+export TRSTCTL_NOTIFICATIONS_EMAIL_FROM=trstctl@example.test
+export TRSTCTL_NOTIFICATIONS_EMAIL_TO=web-ops@example.test
+export TRSTCTL_METRICS_TOKEN_FILE=/path/to/a/0600/file/with/a/random/token
+```
+
+**2. Write the host profile.** Save it as `trstctl-host.json` in a private directory
+for the agent. The agent writes only under `allowed_roots` and runs only the commands
+named here. `command` is the program itself, not a symbolic link; if your NGINX runs
+with its own `-p` or `-c`, put those in `args`.
+
+```json
+{
+  "allowed_roots": ["/etc/nginx/tls"],
+  "actions": [{
+    "logical_name": "nginx",
+    "command": "/usr/sbin/nginx",
+    "pass_args": true,
+    "timeout_seconds": 15
+  }]
+}
+```
+
+**3. Connect the agent.** In **Agents → Add agent**, enter a name, choose **Host**,
+review the plan and mint the token. Turn on **Deploy certificates on this host**, save
+the token to the file the command names, and copy the two public certificates it asks
+for from the control plane's data directory (`data/tls/internal-server.crt` and
+`data/ca/agent-ca.crt`). Then run the copied command in the agent's directory. It ends
+in `--relay-claim --host-exec-profile ./trstctl-host.json`. Wait until **Agents**
+shows it online.
+
+**4. Add the destination.** Choose NGINX and set the paths NGINX already uses, the
+address it listens on and the name on the certificate. Tick **Enable lifecycle
+actions**, or enable it later from the endpoint form.
+
+```json
+{
+  "executor": "agent",
+  "required_agent_role": "host",
+  "cert_path": "/etc/nginx/tls/server.crt",
+  "key_path": "/etc/nginx/tls/server.key",
+  "verify_address": "127.0.0.1:443",
+  "verify_server_name": "shop.example.test"
+}
+```
+
+**5. Authorize, then check from outside.** Follow clicks 4 and 5 above. Then ask NGINX
+for its certificate with a fresh connection:
+
+```bash
+openssl s_client -connect 127.0.0.1:443 -servername shop.example.test \
+  -CAfile ca-root.pem -verify_hostname shop.example.test </dev/null | openssl x509 -noout -serial -dates
+```
+
+Get `ca-root.pem` from the CA's page in the console, not from the listener.
+
+**6. See it renew, fail and recover.** With a
+[short profile](../features/lifecycle-and-pqc.md#short-lifetimes-for-an-evaluation) the
+serial changes on its own in the last third of each lifetime. Break the NGINX
+configuration before a renewal: NGINX keeps serving its current certificate, the alert
+says its configuration test refused the new one, and `nginx -t` on the host shows why.
+Fix it and the same renewal completes by itself.
+
 ## IIS
 
 IIS is a host family like the others: the agent runs on Windows, binds the certificate

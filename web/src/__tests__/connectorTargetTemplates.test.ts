@@ -65,7 +65,9 @@ describe("connector target templates", () => {
       key_path: "/etc/traefik/tls/server.key",
       config_path: "/etc/traefik/dynamic.yml",
     });
-    expect(defaultTargetConfigObject("iis")).toMatchObject({ binding: "*:443:service.example.com", import_dir: "C:/trstctl/import" });
+    // A wildcard or named binding, or the "My" spelling, is refused by the agent.
+    expect(defaultTargetConfigObject("iis")).toMatchObject({ binding: "10.0.0.14:443", import_dir: "C:/ProgramData/trstctl/iis-service" });
+    expect(defaultTargetConfigObject("iis")).not.toHaveProperty("store");
     expect(defaultTargetConfigObject("k8s_secret")).toMatchObject({ namespace: "payments", secret_name: "payments-web-tls" });
     expect(defaultTargetConfigObject("java-keystore")).toMatchObject({
       alias: "server",

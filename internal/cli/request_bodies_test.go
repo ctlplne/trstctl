@@ -178,6 +178,9 @@ func TestCommandHelpShowsTheRequestBody(t *testing.T) {
 		"connector target create":            {"name (string, required)", "connector (string, required)", "config (object). Connector settings", `"required_agent_id":"<agent UUID>"`, `"connector": "<connector>"`},
 		"lifecycle endpoint-bindings create": {"owner_id (string (uuid), required)", "identity_name (string, required)", "issuer (EndpointIssuer, required)", "preview_fingerprint (string, required)", "replace_identity_id (string (uuid))"},
 		"owners create":                      {"kind (string, required): one of user, team, workload, service, vendor", `"kind": "user"`},
+		"secrets approvals approve":          {"action (string, required): one of rotate, recover, delete, undelete", "request_id (string (uuid), required). The refusal", `"intent_digest": "<intent_digest>"`},
+		"identities approve revoke":          {"action (string, required): one of revoke\n", `"action": "revoke"`},
+		"identities transition":              {"to (string, required): one of issued", "subject_csr_pem (string)"},
 	} {
 		cmd, ok := commands[name]
 		if !ok {

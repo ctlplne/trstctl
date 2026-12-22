@@ -7,7 +7,9 @@ import { CapabilityFixtureProvider } from "@/lib/capabilities";
 import { ApiError } from "@/lib/api";
 import { EndpointBindingWorkflow } from "@/pages/connectors/EndpointBindingWorkflow";
 
-const { mock } = vi.hoisted(() => ({ mock: { owners: vi.fn(), caAuthorities: vi.fn(), profiles: vi.fn(), externalCAs: vi.fn() } }));
+const { mock } = vi.hoisted(() => ({
+  mock: { owners: vi.fn(), caAuthorities: vi.fn(), profiles: vi.fn(), externalCAs: vi.fn(), updateConnectorTarget: vi.fn() },
+}));
 vi.mock("@/lib/api", async (orig) => {
   const actual = await orig<typeof import("@/lib/api")>();
   return { ...actual, api: { ...actual.api, ...mock } };
@@ -68,5 +70,47 @@ describe("external CA choices during endpoint setup", () => {
     await waitFor(() => expect(screen.queryByText("External CA choices could not be loaded.")).not.toBeInTheDocument());
     expect(mock.owners).toHaveBeenCalledOnce();
     expect(screen.getByLabelText("Enrollment reason")).toHaveValue("Preserve this draft");
+  });
+});
+
+// A destination is saved without lifecycle actions unless the operator ticks
+// them. The form that needs it says so and enables it there.
+describe("a saved destination that is not enabled", () => {
+  const target = { id: "target-a", name: "edge/shop", connector: "nginx", config: { cert_path: "/etc/nginx/tls/server.crt" }, enabled: false };
+  beforeEach(() => {
+    mock.owners.mockReset().mockResolvedValue([{ id: "owner-a", name: "Payments", kind: "team" }]);
+    mock.caAuthorities.mockReset().mockResolvedValue({ items: [] });
+    mock.profiles.mockReset().mockResolvedValue([]);
+    mock.externalCAs.mockReset().mockResolvedValue([]);
+    mock.updateConnectorTarget.mockReset().mockResolvedValue({ ...target, enabled: true });
+  });
+  function renderTargets(onTargetEnabled?: () => void) {
+    return render(
+      <MemoryRouter>
+        <AppQueryProvider>
+          <EndpointBindingWorkflow targets={[target] as never} identities={[]} onComplete={() => {}} onTargetEnabled={onTargetEnabled} />
+        </AppQueryProvider>
+      </MemoryRouter>,
+    );
+  }
+  it("is enabled with its own configuration, and the destinations reload", async () => {
+    const reloaded = vi.fn();
+    renderTargets(reloaded);
+    fireEvent.click(await screen.findByRole("button", { name: "Enable edge/shop" }));
+    await waitFor(() => expect(reloaded).toHaveBeenCalledOnce());
+    expect(mock.updateConnectorTarget).toHaveBeenCalledWith("target-a", { name: "edge/shop", connector: "nginx", config: target.config, enabled: true });
+  });
+  it("shows why enabling was refused", async () => {
+    mock.updateConnectorTarget.mockRejectedValue(new Error("the destination has no agent"));
+    const reloaded = vi.fn();
+    renderTargets(reloaded);
+    fireEvent.click(await screen.findByRole("button", { name: "Enable edge/shop" }));
+    expect(await screen.findByText("the destination has no agent")).toBeInTheDocument();
+    expect(reloaded).not.toHaveBeenCalled();
+  });
+  it("is not offered where the page cannot reload its destinations", async () => {
+    renderTargets();
+    await screen.findByText("edge/shop — nginx — Disabled — prepared only");
+    expect(screen.queryByRole("button", { name: "Enable edge/shop" })).toBeNull();
   });
 });

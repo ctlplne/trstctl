@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -172,6 +174,12 @@ func TestCheckWorkloadSocketRejectsUnsafePaths(t *testing.T) {
 			t.Errorf("unsafe socket path passed inspection: %q", path)
 		}
 	}
+	// The kernel would refuse this path only when the listener binds it, with
+	// "invalid argument" and nothing else (B8-01).
+	long := filepath.Join(dir, strings.Repeat("s", 120)+".sock")
+	if err := CheckWorkloadSocket(long); err == nil || !strings.Contains(err.Error(), "allows at most") {
+		t.Errorf("a socket path no listener can bind passed inspection: %v", err)
+	}
 	if runtime.GOOS == "windows" {
 		return
 	}
@@ -183,6 +191,30 @@ func TestCheckWorkloadSocketRejectsUnsafePaths(t *testing.T) {
 		if err := CheckWorkloadSocket(path); err == nil {
 			t.Errorf("socket directory symlink passed inspection: %q", path)
 		}
+	}
+	// macOS's /tmp is such a link: the refusal names the path to write instead.
+	err := CheckWorkloadSocket(filepath.Join(alias, "missing", "workload.sock"))
+	if err == nil || !strings.Contains(err.Error(), "symbolic link; write its real path, "+dir) {
+		t.Errorf("the symlink refusal does not name the real path %s: %v", dir, err)
+	}
+}
+
+// The longest accepted path is one the kernel really binds.
+func TestCheckWorkloadSocketAcceptsTheLongestBindablePath(t *testing.T) {
+	dir := privateSocketTestDir(t)
+	limit := len(syscall.RawSockaddrUnix{}.Path) - 1
+	path := filepath.Join(dir, strings.Repeat("s", limit-len(dir)-1))
+	if len(path) != limit {
+		t.Fatalf("fixture path is %d bytes, want %d", len(path), limit)
+	}
+	if err := CheckWorkloadSocket(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := serveSocketForBoundaryTest(path); err != nil {
+		t.Fatalf("the longest accepted path does not bind: %v", err)
+	}
+	if err := CheckWorkloadSocket(path + "s"); err == nil {
+		t.Fatal("one byte past the limit passed inspection")
 	}
 }
 

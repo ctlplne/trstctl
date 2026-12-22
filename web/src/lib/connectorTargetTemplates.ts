@@ -45,7 +45,9 @@ export function defaultTargetConfigObject(connector: string): Record<string, str
     case "haproxy":
       return { ...hostCustody, crt_path: "/etc/haproxy/tls/server.pem", config_path: "/etc/haproxy/haproxy.cfg", ...hostVerification };
     case "iis":
-      return { ...hostCustody, binding: "*:443:service.example.com", import_dir: "C:/trstctl/import", store: "My", ...hostVerification };
+      // The agent matches the binding and folder exactly against its host
+      // profile: one literal IP and port, and the machine's MY store by default.
+      return { ...hostCustody, binding: "10.0.0.14:443", import_dir: "C:/ProgramData/trstctl/iis-service", ...hostVerification };
     case "postfix":
       return {
         ...hostCustody,

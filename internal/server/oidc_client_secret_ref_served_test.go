@@ -25,7 +25,7 @@ import (
 func TestServedOIDCClientSecretComesFromTheSecretStore(t *testing.T) {
 	const (
 		clientID   = "trstctl-ui"
-		secretName = "sso/oidc-client"
+		secretName = "sso/oidc-client" // #nosec G101 -- the name a secret is stored under; no credential value present (CWE-798)
 	)
 	idp := newMockIdP(t, clientID)
 	idp.registerUser("code-alice", "alice", map[string]any{"tenant": servedTestTenant})

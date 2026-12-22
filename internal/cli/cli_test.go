@@ -2753,7 +2753,7 @@ func TestOwnerHelpSuppliesUsableJSON(t *testing.T) {
 	}
 }
 
-// Blind trial 7: the evidence pack the CLI wrote was pretty-printed, so the
+// The evidence pack the CLI wrote was pretty-printed, so the
 // documented `compliance evidence-pack verify` refused its signature. The
 // command writes the server's exact signed bytes.
 func TestComplianceEvidencePackPreservesExactSignedBytes(t *testing.T) {

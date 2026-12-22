@@ -2053,6 +2053,10 @@ func startBackgroundRuntime(ctx context.Context, cfg *config.Config, srv *Server
 			spiffeListener, err = spiffe.ListenWorkloadAPI(path)
 		} else {
 			err = spiffe.PrepareWorkloadSocket(path)
+			if srv.protocolProfile != nil {
+				srv.protocolProfile.bindWorkloadAPI = func() (net.Listener, error) { return spiffe.ListenWorkloadAPI(path) }
+				srv.protocolProfile.serveWorkloadAPI = func(ln net.Listener) { srv.protocols.spiffe.activated = ln }
+			}
 		}
 		if err != nil {
 			return nil, nil, fmt.Errorf("start enabled SPIFFE Workload API: %w", err)
@@ -2073,11 +2077,11 @@ func startBackgroundRuntime(ctx context.Context, cfg *config.Config, srv *Server
 	}
 	signerW := startRuntimeWorker(ctx, srv.RunSignerMonitor)
 	fleetW := startRuntimeWorker(ctx, srv.RunAgentFleetMonitor)
+	renewalW := startRuntimeWorker(ctx, srv.RunRenewalHealthMonitor)
 	runtimeFailure := make(chan error, 1)
 	srv.spiffeBoundListener = spiffeListener
 	srv.spiffeRuntimeFailure = runtimeFailure
 	spiffeW := startRuntimeWorker(ctx, srv.RunSPIFFE)
-	renewalW := startRuntimeWorker(ctx, srv.RunRenewalHealthMonitor)
 	agentW := startRuntimeWorker(ctx, srv.RunAgentChannel)
 	agentHTTPRenewalW := startRuntimeWorker(ctx, srv.RunAgentHTTPRenewal)
 	estMTLSW := startRuntimeWorker(ctx, srv.RunESTMTLS)
@@ -2095,11 +2099,11 @@ func startBackgroundRuntime(ctx context.Context, cfg *config.Config, srv *Server
 		<-leaderDone
 		signerW.Stop()
 		fleetW.Stop()
+		renewalW.Stop()
 		spiffeW.Stop()
 		agentW.Stop()
 		agentHTTPRenewalW.Stop()
 		estMTLSW.Stop()
-		renewalW.Stop()
 		kmipW.Stop()
 		acmeEmailW.Stop()
 		usageW.Stop()

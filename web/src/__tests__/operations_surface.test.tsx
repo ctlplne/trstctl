@@ -1335,7 +1335,8 @@ describe("operational console surface", () => {
           owner_active: false,
           expires_at: "2026-09-02T00:00:00Z",
           components: { age: 0.5, rotation: 0.6, privilege: 0.4, exposure: 0.2, owner: 1, sensitivity: 0.5 },
-          priority_reasons: ["orphaned_owner"],
+          key_findings: ["weak key: RSA-1024 is below the 2048-bit minimum"],
+          priority_reasons: ["replace_key", "orphaned_owner"],
           evidence_refs: ["credential:cert-unnamed"],
           recommended_action: "Assign an active owner before the next rotation.",
         },
@@ -1357,6 +1358,8 @@ describe("operational console surface", () => {
     expect(screen.getByRole("button", { name: "Review Unnamed TLS certificate #2" })).toBeInTheDocument();
     expect(screen.getByText("Wide impact")).toBeInTheDocument();
     expect(screen.getByText("Outdated cryptography")).toBeInTheDocument();
+    expect(screen.getByText("Weak or distrusted key")).toBeInTheDocument();
+    expect(screen.getByText("weak key: RSA-1024 is below the 2048-bit minimum")).toBeInTheDocument();
     expect(screen.queryByText("high_blast_radius, weak_crypto_context")).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Crypto migration sequencing" })).not.toBeVisible();
 

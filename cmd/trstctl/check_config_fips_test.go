@@ -11,7 +11,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 )
 
-// Blind trial 7: --check-config passed a FIPS requirement the start refused.
+// --check-config passed a FIPS requirement the start refused.
 // Without an active module it refuses the same way; with one it passes.
 func TestCheckConfigEnforcesARequiredFIPSModule(t *testing.T) {
 	cfg := config.Default()

@@ -189,7 +189,7 @@ func rekeyCAPurpose(authorityID string, spec api.CASpec, reason string) (string,
 // validateIntermediateIssuerPathLength refuses, before custodians approve and
 // before the ceremony's key is made, an intermediate under a CA whose
 // path-length constraint is exhausted. Found only at execution, the failure
-// used to destroy the approved ceremony (blind trial 7).
+// used to destroy the approved ceremony.
 func validateIntermediateIssuerPathLength(issuer store.CAAuthority) error {
 	der, err := firstCertDER(issuer.CertificatePEM)
 	if err != nil {

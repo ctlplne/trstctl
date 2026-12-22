@@ -59,8 +59,9 @@ func signingApplicantsTx(ctx context.Context, tx pgx.Tx, request OperationApprov
 // request, when the signing evidence binds the request's own issue key and
 // exactly the CSR the reviewer saw (none when the request carried none), and
 // when a person other than the applicant, who did not mint the applicant's
-// token, approved it. A count above one (for
-// example under regulated governance) still needs independent signing votes.
+// token, approved it, or the tenant's only operator approved their own request in
+// single-operator mode. A count above one (for example under regulated
+// governance) still needs independent signing votes.
 func (s *Store) signingIntakeApprovalTx(ctx context.Context, tx pgx.Tx, request OperationApprovalRequest) (bool, error) {
 	if request.RequiredApprovals != 1 || request.ResourceKind != "identity" || request.Action != "issue" || request.FromState != "requested" {
 		return false, nil
@@ -89,7 +90,7 @@ func (s *Store) signingIntakeApprovalTx(ctx context.Context, tx pgx.Tx, request 
 	in := linked[0]
 	decider := strings.TrimSpace(in.DecidedBy)
 	csr := strings.TrimSpace(in.CSRPEM)
-	if in.Status != "approved" || in.SoleOperator || decider == "" ||
+	if in.Status != "approved" || decider == "" ||
 		strings.HasPrefix(decider, "auto-approval:") || strings.HasPrefix(decider, "trstctl:") {
 		return false, nil
 	}
@@ -107,6 +108,16 @@ func (s *Store) signingIntakeApprovalTx(ctx context.Context, tx pgx.Tx, request 
 	if csr == "" && csrRefs != 0 ||
 		csr != "" && (csrRefs != 1 || !slices.Contains(request.EvidenceRefs, "csr-sha256:"+crypto.SHA256Hex([]byte(csr)))) {
 		return false, nil
+	}
+	if in.SoleOperator {
+		// The tenant's only operator already decided this exact request with the
+		// explicit single-operator mark, which its decision records. The mark
+		// stands for the signature too while that person is still the only
+		// operator and asks for the signature themselves.
+		if !authz.SameApprovalPrincipal(request.Requester, decider) {
+			return false, nil
+		}
+		return s.SingleOperatorStandingTx(ctx, tx, request.TenantID, decider)
 	}
 	conflict, err := s.signingReviewerConflictTx(ctx, tx, request.TenantID, []string{in.Requester}, decider)
 	if err != nil || conflict {

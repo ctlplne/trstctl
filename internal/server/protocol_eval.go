@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"slices"
 	"sync"
@@ -71,6 +72,12 @@ type evalProtocolProfileControl struct {
 	protocols []string
 	log       *events.Log
 	gate      *protocolActivationGate
+	// bindWorkloadAPI opens the SPIFFE Workload API socket before the activation
+	// is recorded, so a socket this host cannot bind refuses the request instead
+	// of stopping the server that accepted it. The runtime sets it; nil serves no
+	// socket. serveWorkloadAPI hands the listener to the waiting worker.
+	bindWorkloadAPI  func() (net.Listener, error)
+	serveWorkloadAPI func(net.Listener)
 }
 
 func newEvalProtocolProfileControl(ctx context.Context, protocols config.Protocols, served *servedProtocols, log *events.Log) (*evalProtocolProfileControl, error) {
@@ -142,10 +149,22 @@ func (c *evalProtocolProfileControl) Activate(ctx context.Context, tenantID, _ s
 	if err != nil {
 		return api.ProtocolProfileStatus{}, err
 	}
+	var workloadAPI net.Listener
+	if c.bindWorkloadAPI != nil {
+		if workloadAPI, err = c.bindWorkloadAPI(); err != nil {
+			return api.ProtocolProfileStatus{}, fmt.Errorf("%w: %w", api.ErrProtocolProfileNotReady, err)
+		}
+	}
 	if _, err := c.log.Append(ctx, events.Event{
 		Type: protocolEvalProfileActivatedEvent, TenantID: c.tenantID, SchemaVersion: 1, Data: payload,
 	}); err != nil {
+		if workloadAPI != nil {
+			_ = workloadAPI.Close()
+		}
 		return api.ProtocolProfileStatus{}, fmt.Errorf("append eval protocol activation: %w", err)
+	}
+	if workloadAPI != nil {
+		c.serveWorkloadAPI(workloadAPI)
 	}
 	c.gate.Activate()
 	return c.status(), nil

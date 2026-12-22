@@ -299,7 +299,7 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 		cfg.Backup.AllowUnencrypted = true
 	}
 	if flags.checkConfig {
-		// Blind trial 7: --check-config passed a FIPS requirement the start then
+		// --check-config passed a FIPS requirement the start then
 		// refused. It checks the module the same way the start does.
 		if (flags.fipsRequired || (cfg.CA.GovernanceModeValue() == config.GovernanceRegulated && cfg.CA.RequireFIPS)) && !crypto.FIPSEnabled() {
 			return true, fmt.Errorf("check-config: %w", crypto.ErrFIPSRequiredButInactive)

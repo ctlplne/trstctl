@@ -4114,6 +4114,14 @@ export const messages = {
   "wizard.firstLeaf.reviewSetup": { defaultMessage: "Review recorded setup", description: "First-certificate wizard: reviewSetup" },
 
   "wizard.firstLeaf.heading": { defaultMessage: "Issue your first certificate", description: "First-certificate wizard: heading" },
+  "wizard.firstLeaf.webServer": {
+    defaultMessage: "For a certificate that an NGINX, Apache or IIS server serves and that renews itself, skip this step and follow",
+    description: "First-certificate wizard: lead-in to the web server guide link, which completes the sentence.",
+  },
+  "wizard.firstLeaf.webServerGuide": {
+    defaultMessage: "the web server guide",
+    description: "First-certificate wizard: link to the web server guide, the end of the lead-in sentence.",
+  },
   "wizard.firstLeaf.custody": {
     defaultMessage:
       "Use an operator credential with certificate issuance authority. Generate the private key and CSR on the workload, keep the key there, and paste only the public CSR. Setup and agent tokens cannot issue certificates.",
@@ -6799,6 +6807,10 @@ export const messages = {
   "dashboard.attention.consequence.owner": {
     defaultMessage: "Nobody is accountable for restoring this credential if it fails.",
     description: "Home consequence for ownerless work.",
+  },
+  "dashboard.attention.consequence.key": {
+    defaultMessage: "Its key is weak or distrusted, so the certificate cannot be relied on.",
+    description: "Home consequence for a certificate whose key itself must be replaced.",
   },
   "dashboard.attention.consequence.crypto": {
     defaultMessage: "A weaker credential may be easier to misuse.",
@@ -27710,6 +27722,10 @@ export const messages = {
     defaultMessage: "Wide impact",
     description: "Human risk reason for a large graph blast radius.",
   },
+  "risk.reason.replaceKey": {
+    defaultMessage: "Weak or distrusted key",
+    description: "Human risk reason for a certificate whose key itself must be replaced.",
+  },
   "risk.reason.weakCrypto": {
     defaultMessage: "Outdated cryptography",
     description: "Human risk reason for weak or quantum-vulnerable cryptography.",
@@ -31764,6 +31780,20 @@ export const messages = {
     defaultMessage:
       "Leave this off while the destination is only prepared. Turn it on after the agent or relay, endpoint address, credential reference, and rollback path have been reviewed.",
     description: "Technical ELI5 readiness boundary beside the destination enabled checkbox.",
+  },
+  "connectors.binding.disabledDestinations": {
+    defaultMessage: "Destinations that are not enabled",
+    description: "Endpoint enrollment: region naming saved destinations without lifecycle actions.",
+  },
+  "connectors.binding.disabledDestinationsHelp": {
+    defaultMessage:
+      "These destinations are saved but not enabled, so nothing can be delivered to them. Enable one once its agent is connected and its address and paths are right.",
+    description: "Endpoint enrollment: why a saved destination cannot be chosen.",
+  },
+  "connectors.binding.enableDestination": { defaultMessage: "Enable", description: "Endpoint enrollment: enables a saved destination." },
+  "connectors.binding.enableNamedDestination": {
+    defaultMessage: "Enable {name}",
+    description: "Endpoint enrollment: accessible name of the button that enables a saved destination.",
   },
   "connectors.targetReadiness.enrollmentReason": {
     defaultMessage: "Enrollment reason",
@@ -46685,6 +46715,10 @@ export const messages = {
     defaultMessage: "Review this certificate and revocation",
     description: "Exact historical certificate deployment evidence in identity detail.",
   },
+  "identities.inventory.deliveryFailed": {
+    defaultMessage: "Delivery failed",
+    description: "Inventory badge: the newest delivery attempt of the active certificate failed.",
+  },
   "identities.inventory.delivered": {
     defaultMessage: "Delivered",
     description: "Inventory state: a destination accepted the active certificate and nothing has seen an endpoint present it yet.",
@@ -47258,6 +47292,10 @@ export const messages = {
   "identities.application.state.issued": {
     defaultMessage: "Issued, but no completed delivery carries the active certificate yet.",
     description: "Application view of one certificate in identity detail.",
+  },
+  "identities.application.state.deliveryFailed": {
+    defaultMessage: "The last attempt to deliver the active certificate failed. The delivery receipt says why; an attempt that can retry does.",
+    description: "Application view of a certificate whose newest delivery attempt failed.",
   },
   "identities.application.state.verifyFailed": {
     defaultMessage: "Check the certificate the endpoint serves. Open connector health to see what failed.",
@@ -48005,6 +48043,10 @@ export const messages = {
   "identities.automation.renewConfigured": { defaultMessage: "Renewal lead time: {duration}.", description: "Fallback renewal lead time." },
   "identities.automation.alertDays": { defaultMessage: "Alert {count} days before expiry.", description: "Configured alert lead time in days." },
   "identities.automation.alertConfigured": { defaultMessage: "Alert lead time: {duration}.", description: "Fallback alert lead time." },
+  "identities.automation.shortLived": {
+    defaultMessage: "A certificate that lives for less than this renews in the last third of its lifetime, and warns only if that renewal is late.",
+    description: "How the lead times apply to certificates shorter than they are.",
+  },
   "identities.automation.ariFirst": {
     defaultMessage: "The CA's ARI window opens first; the fixed deadline is the safety net.",
     description: "ELI5 explanation of ARI-first scheduling.",

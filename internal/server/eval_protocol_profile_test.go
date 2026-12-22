@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -99,6 +100,54 @@ func TestEvalProfileActivationReplaysAndStaysTenantBound(t *testing.T) {
 	}
 	if !second.gate.Active() {
 		t.Fatal("restart replay did not restore eval protocol activation")
+	}
+}
+
+// B8-01: activating the evaluation protocols bound the Workload API socket only
+// after the activation was accepted, so a path the host cannot bind stopped the
+// whole server. The socket is bound first: a failure refuses the activation,
+// records nothing and leaves the gate closed, and a later attempt can succeed.
+func TestEvalProfileActivationRefusesASocketItCannotBind(t *testing.T) {
+	ctx := context.Background()
+	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: filepath.Join(t.TempDir(), "nats")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	protocols := config.Default().Protocols
+	protocols.Profile = config.ProtocolProfileEval
+	protocols.EvalTenantID = evalProtocolTenant
+	control, err := newEvalProtocolProfileControl(ctx, protocols, &servedProtocols{names: append([]string(nil), evalProtocolNames...)}, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bindErr := errors.New("listen unix /too/long: bind: invalid argument")
+	control.bindWorkloadAPI = func() (net.Listener, error) { return nil, bindErr }
+	var served net.Listener
+	control.serveWorkloadAPI = func(ln net.Listener) { served = ln }
+	if _, err := control.Activate(ctx, evalProtocolTenant, "first"); !errors.Is(err, api.ErrProtocolProfileNotReady) || !errors.Is(err, bindErr) {
+		t.Fatalf("activation with an unbindable socket = %v, want a refusal that names the cause", err)
+	}
+	if control.gate.Active() || served != nil {
+		t.Fatal("the refused activation opened the protocol gate")
+	}
+	if err := log.Replay(ctx, 0, func(event events.Event) error {
+		if event.Type == protocolEvalProfileActivatedEvent {
+			t.Error("the refused activation was recorded, so the next start would stop on the same socket")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	control.bindWorkloadAPI = func() (net.Listener, error) { return ln, nil }
+	if status, err := control.Activate(ctx, evalProtocolTenant, "second"); err != nil || !status.Active || served != ln {
+		t.Fatalf("activation after the socket was fixed = %+v/%v, listener handed over = %v", status, err, served == ln)
 	}
 }
 

@@ -19152,6 +19152,8 @@ export interface components {
             evidence_refs: string[];
             /** Format: date-time */
             expires_at: string;
+            /** @description Why the certificate's key itself must be replaced (weak, or on the distrust list). */
+            key_findings?: string[];
             kind: string;
             owner_active: boolean;
             priority_reasons: string[];
@@ -19235,6 +19237,8 @@ export interface components {
             /** Format: date-time */
             expires_at: string;
             exposure: number;
+            /** @description Why the certificate's key itself must be replaced (weak, or on the distrust list). Present, it raises the score to that finding's floor whatever the factors say. */
+            key_findings?: string[];
             kind: string;
             owner_active: boolean;
             privilege: number;
@@ -22036,10 +22040,10 @@ export interface components {
             /** Format: uuid */
             id: string;
             /**
-             * @description issuing means signing is pending. issuance_failed means work failed before a certificate was recorded. issuance_unconfirmed means the public result cannot be established. issued means the active certificate awaits delivery. delivered means a target took it. verify_failed means the bound destination failed a check. served requires a successful readback with no outstanding contradictory check for that delivery.
+             * @description issuing means signing is pending. issuance_failed means work failed before a certificate was recorded. issuance_unconfirmed means the public result cannot be established. issued means the active certificate awaits delivery. delivery_failed means the last attempt to deliver it failed; the delivery receipt says why and an attempt that can retry does. delivered means a target took it. verify_failed means the bound destination failed a check. served requires a successful readback with no outstanding contradictory check for that delivery.
              * @enum {string}
              */
-            inventory_state?: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivered" | "verify_failed" | "served" | "revoked" | "retired";
+            inventory_state?: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivery_failed" | "delivered" | "verify_failed" | "served" | "revoked" | "retired";
             /** @description Safe category for a failed signing attempt. The worker may still be active. Check the exact issuer result before recovery. */
             issuance_failure_code?: string;
             /** Format: uuid */
@@ -22228,7 +22232,7 @@ export interface components {
             };
             identity: components["schemas"]["Identity"];
             /** @enum {string} */
-            inventory_state: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivered" | "verify_failed" | "served" | "revoked" | "retired";
+            inventory_state: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivery_failed" | "delivered" | "verify_failed" | "served" | "revoked" | "retired";
             issuer: {
                 certificate_issuer?: string;
                 id?: string;

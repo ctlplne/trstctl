@@ -520,6 +520,7 @@ function ContextualRiskPanel({
                     <td>
                       <p className="font-medium">{subject}</p>
                       <p className="text-caption text-muted-foreground">{humanCredentialKind(priority.kind)}</p>
+                      <KeyFindings findings={priority.key_findings} />
                     </td>
                     <td>
                       <div className="flex flex-wrap items-center gap-2">
@@ -654,6 +655,8 @@ function contextualReasonLabel(reason: string): string {
     case "high_blast_radius":
     case "resource_blast_radius":
       return translateNow("risk.reason.wideImpact");
+    case "replace_key":
+      return translateNow("risk.reason.replaceKey");
     case "weak_crypto_context":
       return translateNow("risk.reason.weakCrypto");
     case "orphaned_owner":
@@ -1595,7 +1598,19 @@ export function rankedRiskFactors(risk: CredentialRisk, limit = 2): Array<{ fact
     .slice(0, limit);
 }
 
+// Why the key itself must be replaced, in the server's words.
+function KeyFindings({ findings }: { findings?: string[] }) {
+  if (!findings?.length) return null;
+  return (
+    <p className="text-caption text-destructive" data-testid="risk-key-findings">
+      {findings.join(" · ")}
+    </p>
+  );
+}
+
 function RiskFactorChips({ risk }: { risk: CredentialRisk }) {
+  // A key finding sets the score by itself; the factors no longer explain it.
+  if (risk.key_findings?.length) return <KeyFindings findings={risk.key_findings} />;
   const ranked = rankedRiskFactors(risk);
   if (ranked.length === 0) return <span className="text-caption text-muted-foreground">{translateNow("risk.factorChips.none")}</span>;
   return (

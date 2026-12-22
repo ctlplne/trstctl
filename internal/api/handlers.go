@@ -684,8 +684,13 @@ func (a *API) getIdentity(w http.ResponseWriter, r *http.Request) {
 			a.writeError(w, err)
 			return
 		}
+		failed, err := a.store.IdentityFailedDeliveries(r.Context(), tenantID, undelivered([]string{it.ID}, evidence))
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
 		e, found := evidence[it.ID]
-		response.InventoryState = inventoryState(response.Status, e, found)
+		response.InventoryState = inventoryState(response.Status, e, found, failed[it.ID])
 	}
 	response.TerminalTargetState = pending[it.ID]
 	response.TerminalPending = response.TerminalTargetState != ""
@@ -755,6 +760,11 @@ func (a *API) listIdentities(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	failed, err := a.store.IdentityFailedDeliveries(r.Context(), tenantID, undelivered(ids, evidence))
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
 	var issuingIDs []string
 	for _, it := range idents {
 		if it.NeedsIssuanceEvidence() {
@@ -775,7 +785,7 @@ func (a *API) listIdentities(w http.ResponseWriter, r *http.Request) {
 		response.TerminalTargetState = pending[it.ID]
 		response.TerminalPending = response.TerminalTargetState != ""
 		e, found := evidence[it.ID]
-		response.InventoryState = inventoryState(response.Status, e, found)
+		response.InventoryState = inventoryState(response.Status, e, found, failed[it.ID])
 		items = append(items, response)
 	}
 	next := ""

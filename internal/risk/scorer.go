@@ -10,6 +10,7 @@ import (
 
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/graph"
+	"trstctl.com/trstctl/internal/keyposture"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -28,8 +29,13 @@ type CredentialRisk struct {
 	ExpiresAt    time.Time      `json:"expires_at"`
 	Score        float64        `json:"score"`
 	Components   Components     `json:"components"`
-	GraphNodeID  string         `json:"-"`
-	EvidenceRefs []string       `json:"-"`
+	// KeyFindings says why the certificate's key itself must be replaced: it is
+	// weak (too small, a known defect) or on the distrust list. It raises Score
+	// to the floor every other posture view gives the same key, whatever the six
+	// factors say.
+	KeyFindings  []string `json:"key_findings,omitempty"`
+	GraphNodeID  string   `json:"-"`
+	EvidenceRefs []string `json:"-"`
 }
 
 // ScoreInventory builds the tenant's credential graph (F21) and scores every
@@ -115,12 +121,42 @@ func (u inventoryUse) inUse(c store.Certificate) bool {
 }
 
 func (u inventoryUse) ownCA(c store.Certificate) bool {
-	return u.ownCAs[strings.ToLower(c.Fingerprint)]
+	return u.ownCAs[strings.ToLower(c.Fingerprint)] || c.Source == store.CertificateSourceProtocolRA
+}
+
+// keyVerdict rates the certificate's key and chain from its bytes, or from the
+// recorded names when the row kept none.
+func keyVerdict(c store.Certificate) keyposture.Verdict {
+	raw := c.CertificatePEM
+	if len(raw) == 0 {
+		raw = c.CertificateDER
+	}
+	if len(raw) > 0 {
+		if v, err := keyposture.RateCertificateBytes(raw); err == nil {
+			return v
+		}
+	}
+	return keyposture.RateRecorded(c.Issuer, c.KeyAlgorithm)
+}
+
+func keyFindings(v keyposture.Verdict) []string {
+	var out []string
+	if v.Weak() {
+		out = append(out, "weak key: "+strings.Join(v.WeakReasons, "; "))
+	}
+	if v.Distrusted() {
+		finding := "distrusted: " + v.DistrustEntry
+		if v.DistrustReason != "" {
+			finding += " (" + v.DistrustReason + ")"
+		}
+		out = append(out, finding)
+	}
+	return out
 }
 
 // scoreCertificate derives a certificate's signals (exposure from the graph, the
-// rest from the inventory row) and scores it. ownCA marks one of the tenant's
-// own CA certificates.
+// rest from the inventory row) and scores it. ownCA marks a certificate the
+// installation custodies itself: a tenant CA or its protocol RA.
 func scoreCertificate(g reacher, c store.Certificate, now time.Time, ownCA bool) CredentialRisk {
 	exposure := credentialExposure(g, "cert:"+c.ID)
 	priv := inferPrivilege(c, exposure)
@@ -148,11 +184,13 @@ func scoreCertificate(g reacher, c store.Certificate, now time.Time, ownCA bool)
 		OwnerActive: ownerActive,
 		Sensitivity: sens,
 	})
+	verdict := keyVerdict(c)
 	return CredentialRisk{
 		CredentialID: c.ID, Subject: c.Subject, Kind: "certificate",
 		Privilege: priv, Sensitivity: sens, Exposure: exposure,
 		OwnerActive: ownerActive, ExpiresAt: deref(c.NotAfter),
-		Score: sc.Total, Components: sc.Components,
+		Score: max(sc.Total, float64(verdict.RiskFloor())), Components: sc.Components,
+		KeyFindings: keyFindings(verdict),
 		GraphNodeID: "cert:" + c.ID, EvidenceRefs: []string{"credential:" + c.ID},
 	}
 }

@@ -969,8 +969,13 @@ applicant who did not mint the applicant's token.
 With a higher count (for example under regulated governance), signing needs its
 own independent votes. Neither the original applicant nor the operator who
 started signing can supply one. This applies to the shared approval inbox and
-to reviews on the identity itself. The tenant's explicit single-operator
-procedure remains separate and records that exception.
+to reviews on the identity itself.
+
+In single-operator mode the only operator confirms their own request once, with
+the explicit mark, and that recorded exception also covers the signature of the
+same request: same identity, issue key and CSR, asked for by the same person
+while they are still the only operator. If someone else can operate the workspace
+by then, the signature needs that person's approval.
 
 An enabled single-operator setting alone cannot authorize a decision.
 The exception stops applying when another operator joins. The request

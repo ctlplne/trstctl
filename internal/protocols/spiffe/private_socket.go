@@ -27,6 +27,9 @@ func inspectWorkloadSocket(path string, checkDir func(string) error) (bool, erro
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || strings.IndexFunc(path, unicode.IsControl) >= 0 {
 		return false, errors.New("spiffe: workload API socket path must be absolute and clean")
 	}
+	if err := privatesocket.CheckPathLength(path); err != nil {
+		return false, fmt.Errorf("spiffe: workload API %w", err)
+	}
 	if err := checkDir(filepath.Dir(path)); err != nil {
 		return false, fmt.Errorf("spiffe: workload API socket directory: %w", err)
 	}

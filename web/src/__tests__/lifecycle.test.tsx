@@ -2052,6 +2052,7 @@ describe("lifecycle actions from the UI", () => {
     expect(within(panel!).getByText(longIdentityName)).toHaveClass("break-all");
     expect(screen.getByText("Automatic renewals are running")).toBeInTheDocument();
     expect(screen.getByText(/Renew 30 days before expiry/)).toBeInTheDocument();
+    expect(screen.getByText(/lives for less than this renews in the last third of its lifetime/)).toBeInTheDocument();
     expect(screen.getByText(/ARI window opens first/)).toBeInTheDocument();
     expect(screen.getByText(/Maintenance windows pause new starts/)).toBeInTheDocument();
     expect(screen.getByText(/Revocation or retirement cancels queued issuance and renewal retries/)).toBeInTheDocument();

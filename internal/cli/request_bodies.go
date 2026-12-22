@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -54,7 +55,7 @@ func requestBodyFor(cmd Command) (requestBody, bool) {
 // takesBodyFile reports whether the command reads its request body from -f.
 func takesBodyFile(cmd Command) bool {
 	switch cmd.Body {
-	case bodyFile, bodyOptionalFile, bodyChangeSetFile:
+	case bodyFile, bodyOptionalFile, bodyChangeSetFile, bodyApprovalFile, bodyTransition:
 		return true
 	default:
 		return false
@@ -70,14 +71,31 @@ func writeRequestBodyHelp(w io.Writer, cmd Command) {
 	if !ok {
 		return
 	}
+	if cmd.Action != "" {
+		// This command approves one action; the others belong to its siblings.
+		body.Fields = slices.Clone(body.Fields)
+		for i, field := range body.Fields {
+			if field.Name == "action" {
+				body.Fields[i].Enum = []string{cmd.Action}
+			}
+		}
+	}
 	_, _ = fmt.Fprintln(w, "\nRequest body (-f file.json or -f - for standard input; JSON or YAML):")
 	writeBodyFields(w, body.Schema, body.Fields, "  ")
 	_, _ = fmt.Fprintf(w, "\nMinimal request body:\n%s\n", minimalBody(body.Fields))
 }
 
+// approvalIDNote says where an approver finds the two values an approval names.
+const approvalIDNote = "The refusal that asked for approval names request_id and intent_digest; approval-requests list shows them for every waiting request"
+
 // fieldNotes add guidance a schema cannot carry, keyed by schema and field.
 var fieldNotes = map[string]string{
 	"DeploymentTargetRequest.config": `Connector settings, described per connector in the deployment connectors guide. A host-agent target uses {"executor":"agent","required_agent_role":"host","required_agent_id":"<agent UUID>","cert_path":"/path/site.crt","key_path":"/path/site.key","verify_address":"127.0.0.1:443","verify_server_name":"site.example"}`,
+
+	"ApprovalRequest.request_id":           approvalIDNote,
+	"EphemeralApprovalRequest.request_id":  approvalIDNote,
+	"ManagedKeyApprovalRequest.request_id": approvalIDNote,
+	"SecretApprovalRequest.request_id":     approvalIDNote,
 }
 
 func writeBodyFields(w io.Writer, schema string, fields []bodyField, indent string) {

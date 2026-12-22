@@ -6,15 +6,33 @@ through MCP, run by a small team. This page lists what to switch on before you
 start and how many people each control needs. Enterprise-edition capabilities
 need a signed license; see [Plan and license](../editions.md).
 
+## The first hour, in order
+
+1. [Install](../install.md) the control plane, open the setup link and claim it.
+2. Open **Account and preferences** and copy the UUID under your name. It is your
+   workspace's ID, which several settings below need.
+3. Stop the server, set the settings from the next section, run
+   `trstctl --check-config` with the same environment, and start it again.
+4. Turn on the evaluation protocols: in the setup wizard, or with
+   `trstctl-cli setup protocols activate`.
+5. Invite your colleagues under **Operations → People and roles → Invite a local
+   user**. Each opens their own link and chooses their own passphrase.
+6. For the CLI, each person creates their own key under **Operations → People and
+   roles → Sessions and access keys → Create access key**, with the scopes they
+   need. Nobody can grant a scope they do not hold.
+7. With two-person issuance on, create a certificate rule before the first
+   request: see [Certificates need a rule](#certificates-need-a-rule).
+
 ## Switch on what you will evaluate
 
-Most of these surfaces are off on a new installation. Each is a server setting:
-set it, run `trstctl --check-config` with the same environment, and restart.
+Most of these surfaces are off on a new installation. Each is a server setting.
 For the protocols, `TRSTCTL_PROTOCOLS_PROFILE=eval` with
 `TRSTCTL_PROTOCOLS_EVAL_TENANT_ID` set to your workspace's ID turns on ACME, EST,
-SCEP, CMP, SSH, TSA and SPIFFE together; activate them in the setup wizard or
-with `POST /api/v1/setup/protocols/activate`
+SCEP, CMP, SSH, TSA and SPIFFE together
 ([Served protocol listeners](../configuration.md#served-protocol-listeners)).
+SPIFFE needs a Unix socket path (`TRSTCTL_PROTOCOLS_SPIFFE_SOCKET_PATH`) in a
+private `0700` directory: at most 103 bytes on macOS and 107 on Linux, and by its
+real location, so `/private/tmp/...` rather than `/tmp/...` on macOS.
 
 | Capability | Setting | Read first |
 | --- | --- | --- |
@@ -24,6 +42,41 @@ with `POST /api/v1/setup/protocols/activate`
 | SPIFFE Workload API | `TRSTCTL_PROTOCOLS_SPIFFE_ENABLED=true`, `…_TENANT_ID` and `TRSTCTL_PROTOCOLS_SPIFFE_TRUST_DOMAIN` | [Workload identity](../features/workload-identity.md) |
 | Attested workload issuance | `TRSTCTL_ATTESTED_ISSUANCE_ENABLED=true` | [Workload identity](../features/workload-identity.md) |
 | Two-person issuance control | `TRSTCTL_CA_POLICY_ENABLED=true` and `TRSTCTL_CA_POLICY_REQUIRE_APPROVAL=true`; one reviewer besides the requester is the default (`TRSTCTL_CA_POLICY_REQUIRED_APPROVALS` raises it) | [Configuration](../configuration.md) |
+
+## Certificates need a rule
+
+Two-person issuance control switches on the policy gate, and its default policy
+refuses to issue without a certificate profile ("issuance and deployment require
+a bound certificate profile"). Create one under **Certificate rules → Create
+rule** ([Authoring certificate profiles](../guides/profile-authoring.md)); a rule
+that itself requires approval needs a second person before it is active. Then
+either name it for every request with `TRSTCTL_CA_DEFAULT_PROFILE=<rule name>`, or
+on one identity when you create it:
+
+```sh
+trstctl-cli identities create -f - <<'JSON'
+{"kind": "x509_certificate", "name": "payments.svc", "owner_id": "<owner UUID>",
+ "attributes": {"profile_name": "<rule name>"}}
+JSON
+```
+
+## Check the results yourself
+
+[`trstctl evaluate`](../operations/evaluate.md) checks the surfaces from outside
+the product's own records, so you need no other client to judge them. With
+`TRSTCTL_SERVER`, `TRSTCTL_TOKEN` and `TRSTCTL_CA_FILE` set as for `trstctl-cli`:
+
+```sh
+trstctl evaluate --journeys secrets,ssh,workload \
+  --workload-socket /path/to/workload.sock --out evaluation-pack.json
+```
+
+The workload journey fetches an identity from a SPIFFE Workload API socket as a
+workload would and verifies the certificate, its chain and its key. Point it at
+the socket of a host agent (`trstctl-agent --workload-api-socket`), which makes
+each workload's key on its own host. The control plane's own socket issues
+certificates only after an administrator turns on control-plane key generation
+for the workspace, with a reason.
 
 ## Enterprise edition first steps
 
@@ -55,8 +108,8 @@ with `POST /api/v1/setup/protocols/activate`
   it. The mark belongs to your own sign-in: a CLI token a host administrator
   minted for your name is a different principal, so it cannot use the mark, and
   a request it makes is approved from your console sign-in like anyone else's.
-  An issuance under single-operator mode asks for the marked approval twice, at
-  the request and again at signing.
+  The marked approval of a certificate request also covers its signature, as long
+  as you are still the only operator when you ask for it.
 - **Keys under your own KMS or HSM (BYOK)**: the KMS and HSM key-store wrap runs
   in the signer, so the signer runs as its own process or container (the
   standalone single binary's child signer takes no KMS settings); see
@@ -69,7 +122,12 @@ with `POST /api/v1/setup/protocols/activate`
   `ca.ceremony_min_approvals`, raises the floor.
 - **Secrets**: per-person access comes from a secrets project's restricted
   environment. Grant each person membership of the environment they may read;
-  approvers of a rotation there must be members too.
+  approvers of a rotation there must be members too. A non-member's read answers
+  "no such secret"; their write or approval names the restricted environment, the
+  same for every name in it whether or not the secret exists.
+- **SSH certificates**: issuing one needs no second person. It is short-lived, tied to the
+  caller's `certs:issue` permission and audited; changing which hosts trust the
+  SSH CA is the step that asks for a reviewer.
 - **Responders**: accepting a personal expiry request needs
   `notifications:write` (see [Custom roles](../configuration.md#custom-roles)
   for a narrow responder role).

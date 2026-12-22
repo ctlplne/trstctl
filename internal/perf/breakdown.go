@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -165,6 +166,9 @@ func (r *issuanceRecorder) addStatement(sql string, d time.Duration) {
 	if len(key) > 200 {
 		key = key[:200]
 	}
+	if os.Getenv("TRSTCTL_PERF_SQL_CALLERS") != "" {
+		key += "\n                     " + productCallers()
+	}
 	t := r.stmts[key]
 	if t == nil {
 		t = &statementTotal{}
@@ -172,6 +176,24 @@ func (r *issuanceRecorder) addStatement(sql string, d time.Duration) {
 	}
 	t.n++
 	t.d += d
+}
+
+// productCallers names the nearest functions of this repository that led to the
+// statement being traced, innermost first.
+func productCallers() string {
+	pcs := make([]uintptr, 64)
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(3, pcs)])
+	var names []string
+	for len(names) < 7 {
+		frame, more := frames.Next()
+		if name, ok := strings.CutPrefix(frame.Function, "trstctl.com/trstctl/internal/"); ok && !strings.HasPrefix(name, "perf.") {
+			names = append(names, name)
+		}
+		if !more {
+			break
+		}
+	}
+	return strings.Join(names, " < ")
 }
 
 // writeStatements writes the per-request statement list, most time first.

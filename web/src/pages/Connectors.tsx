@@ -645,6 +645,7 @@ export function Connectors() {
                 targets={targets}
                 identities={identities}
                 defaults={bindingDefaults}
+                onTargetEnabled={() => refresh()}
                 onComplete={async (binding, bindingReason) => {
                   setActionResult(null);
                   setSelectedTarget(binding.target.id);

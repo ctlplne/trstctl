@@ -1,4 +1,4 @@
-import { lazy, Suspense, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
@@ -6,6 +6,7 @@ import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type SetupIssuerSelection, type TenantSetupChecklist } from "@/lib/api";
 import { newIdempotencyKey } from "@/lib/apiTransport";
 import { useApiQuery } from "@/lib/query";
+import { rootCeremonyRequest } from "@/lib/rootCeremony";
 
 const SetupRootCeremony = lazy(() => import("./SetupRootCeremony").then((module) => ({ default: module.SetupRootCeremony })));
 type Props = {
@@ -32,6 +33,21 @@ export function SetupIssuerChoice({ user, checklist, canConfigure, onSaved, onEd
     (item) => (item.source === "private" && item.availability === "active") || (item.source === "external" && item.availability === "available"),
   );
   const option = options.find((item) => item.source + ":" + item.id === selected);
+  // The server keeps the root ceremony this person started. Show it again after a
+  // reload instead of the bare choice, which looked as if nothing had happened.
+  const openRoot = useApiQuery(
+    ["setup-open-root", user.tenant_id, user.subject],
+    () => api.previewCACeremony({ ...rootCeremonyRequest, find_existing_root: true }),
+    { enabled: canConfigure && !checklist.setup_issuer_source && path === null, retry: false },
+  );
+  const existingRoot = openRoot.data?.existing_root_ceremony?.id;
+  const resumed = useRef(false);
+  useEffect(() => {
+    if (!existingRoot || resumed.current || path !== null) return;
+    resumed.current = true;
+    setPath("root");
+    onEditing(true);
+  }, [existingRoot, onEditing, path]);
   function choose(next: "root" | "existing") {
     setError("");
     setPath(next);

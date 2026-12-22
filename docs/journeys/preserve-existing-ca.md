@@ -441,7 +441,9 @@ renewal failure, this ordinary transition refuses before queuing CA publication.
 Open **Certificates → Revocation & CT → Revocation center**, select the exact
 identity and host, and review the combined CA revocation and host containment
 command. The API/CLI equivalent is `identities compromise-preview` followed by
-`identities compromise` with the exact reviewed fields. If the host is not
+`identities compromise` with the exact reviewed fields; the token needs
+`identities:write` and `connectors:write`, and `endpoint.contain` must already be
+in `agent_channel.claimable_job_kinds`. If the host is not
 managed by trstctl, revoke the exact certificate through its issuing CA and
 stop the workload through an independently verified host procedure. Neither
 path may call a mere `revoked` identity state proof of endpoint containment.

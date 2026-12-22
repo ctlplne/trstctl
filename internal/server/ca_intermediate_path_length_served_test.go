@@ -12,7 +12,7 @@ import (
 	"trstctl.com/trstctl/internal/config"
 )
 
-// Blind trial 7: an intermediate ceremony under a root with max_path_len 0
+// An intermediate ceremony under a root with max_path_len 0
 // collected its approvals and then failed at execution, destroying the
 // ceremony's key. The path-length constraint is checked when the ceremony is
 // previewed and opened, before anyone approves or any key is made.

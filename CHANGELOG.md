@@ -34,6 +34,18 @@
   `verify_server_name`): the control plane refused to deliver to such a target.
   Saving one of these targets with a key nothing reads is refused, naming the key,
   and a delivery refused for its configuration names the field.
+- A SPIFFE Workload API socket path longer than the system allows is refused by
+  `--check-config` and at start, and activating the evaluation protocols binds the
+  socket first: a socket that cannot open answers 409 instead of stopping the
+  server. The refusal of a symbolic link such as macOS's `/tmp` names the real path.
+- The risk ranking gives a certificate with a weak or distrusted key the same floor
+  as the other posture views, with the reason (`key_findings`), and no longer
+  counts trstctl's own SCEP and CMP certificates as orphans.
+- `trstctl-cli` prints the request body of approval commands and `identities
+  transition`; each MCP tool's description names its arguments and which are
+  required; a refusal for a missing certificate profile says how to bind one. The
+  enterprise evaluation page adds the first hour in order, certificate rules and
+  `trstctl evaluate`. The IIS destination template uses a binding the agent accepts.
 - `auth.oidc.client_secret_ref` takes the references other integrations take:
   `secret://name` in the workspace's secret store, or `file:/path`. An operator
   can now store a confidential client's secret with the CLI or console, and a
@@ -41,9 +53,8 @@
 - The enterprise evaluation page says regulated governance needs three people,
   how single-operator mode treats a host-minted CLI token, and that the KMS or
   HSM key-store wrap needs the signer as its own process.
-- From blind trials 6 and 7 and the stand-in re-check: `trstctl-cli compliance
-  evidence-pack` writes the exact signed bytes, so the documented `verify` accepts
-  them; a second approval of an approved issuance request is a 409, not a 500; an
+- Smaller fixes: `trstctl-cli compliance evidence-pack` writes the exact signed
+  bytes, so the documented `verify` accepts them; a second approval of an approved issuance request is a 409, not a 500; an
   intermediate under a CA with `max_path_len 0` is refused when the ceremony is
   previewed or opened, before approvals are spent; `--check-config` refuses a FIPS
   requirement without the module, as startup does; an OIDC sign-in with no

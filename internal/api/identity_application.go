@@ -32,25 +32,27 @@ import (
 
 // Inventory states (A244).
 const (
-	inventoryRequested    = "requested"
-	inventoryIssued       = "issued"
-	inventoryDelivered    = "delivered"
-	inventoryVerifyFailed = "verify_failed"
-	inventoryServed       = "served"
-	inventoryRevoked      = "revoked"
-	inventoryRetired      = "retired"
+	inventoryRequested      = "requested"
+	inventoryIssued         = "issued"
+	inventoryDeliveryFailed = "delivery_failed"
+	inventoryDelivered      = "delivered"
+	inventoryVerifyFailed   = "verify_failed"
+	inventoryServed         = "served"
+	inventoryRevoked        = "revoked"
+	inventoryRetired        = "retired"
 )
 
 func inventoryStates() []string {
-	return []string{inventoryRequested, store.IdentityIssuing, store.IdentityIssuanceFailed, store.IdentityIssuanceUnconfirmed, inventoryIssued, inventoryDelivered, inventoryVerifyFailed, inventoryServed, inventoryRevoked, inventoryRetired}
+	return []string{inventoryRequested, store.IdentityIssuing, store.IdentityIssuanceFailed, store.IdentityIssuanceUnconfirmed, inventoryIssued, inventoryDeliveryFailed, inventoryDelivered, inventoryVerifyFailed, inventoryServed, inventoryRevoked, inventoryRetired}
 }
 
 // inventoryState is what the inventory says an identity's certificate is:
 // requested; issued (its active certificate has not been delivered);
-// delivered (a target took the active certificate); served (it was seen
-// served — read back by the delivering connector, or observed by an endpoint
-// verification); revoked; retired.
-func inventoryState(status string, e store.InventoryEvidence, found bool) string {
+// delivery_failed (the last attempt to deliver it failed); delivered (a target
+// took the active certificate); served (it was seen served — read back by the
+// delivering connector, or observed by an endpoint verification); revoked;
+// retired.
+func inventoryState(status string, e store.InventoryEvidence, found, deliveryFailed bool) string {
 	switch status {
 	case store.IdentityIssuing, store.IdentityIssuanceFailed, store.IdentityIssuanceUnconfirmed:
 		return status
@@ -65,12 +67,27 @@ func inventoryState(status string, e store.InventoryEvidence, found bool) string
 	case status == "requested":
 		return inventoryRequested
 	case !found || !e.Active:
+		if deliveryFailed {
+			return inventoryDeliveryFailed
+		}
 		return inventoryIssued
 	case e.ConnectorVerified() || e.ObservedVantage != "":
 		return inventoryServed
 	default:
 		return inventoryDelivered
 	}
+}
+
+// undelivered is the ids whose active certificate no completed delivery covers,
+// the only ones a failed attempt says anything new about.
+func undelivered(ids []string, evidence map[string]store.InventoryEvidence) []string {
+	var out []string
+	for _, id := range ids {
+		if e, found := evidence[id]; !found || !e.Active {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 type applicationOwner struct {
@@ -456,7 +473,11 @@ func (a *API) identityApplicationCore(ctx context.Context, tenantID, id string) 
 		}
 		shown, shownFound = installed[id]
 	}
-	view.InventoryState = inventoryState(view.Identity.Status, shown, shownFound)
+	failed, err := a.store.IdentityFailedDeliveries(ctx, tenantID, undelivered([]string{id}, evidence))
+	if err != nil {
+		return identityApplicationView{}, store.Identity{}, err
+	}
+	view.InventoryState = inventoryState(view.Identity.Status, shown, shownFound, failed[id])
 	view.Identity.InventoryState = view.InventoryState
 	if !found && shownFound && !shown.VerificationFailed() && shown.ObservedVantage != "" {
 		current := view.Certificate != nil && strings.EqualFold(view.Certificate.Fingerprint, shown.Fingerprint)

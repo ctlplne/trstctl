@@ -2,6 +2,8 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, expect, it, vi } from "vitest";
 import { AppQueryProvider } from "@/lib/query";
+import type { TenantSetupChecklist } from "@/lib/api";
+import { SetupIssuerChoice } from "@/pages/wizard/SetupIssuerChoice";
 import { SetupRootCeremony } from "@/pages/wizard/SetupRootCeremony";
 
 const { api } = vi.hoisted(() => ({
@@ -186,4 +188,28 @@ it("starts the count a regulated server asks for and refuses a ceremony with ano
   await reviewAndOpen();
   expect(api.createCACeremony).toHaveBeenCalledWith(expect.objectContaining({ threshold: 2 }), expect.any(String));
   expect(screen.getByRole("button", { name: "Create approved root CA" })).toBeDisabled();
+});
+
+it("shows a ceremony that is already open when the guide loads, and only the choice when there is none", async () => {
+  const editing = vi.fn();
+  const mountChoice = () =>
+    render(
+      <MemoryRouter>
+        <AppQueryProvider>
+          <SetupIssuerChoice user={admin} checklist={{} as TenantSetupChecklist} canConfigure onSaved={vi.fn()} onEditing={editing} />
+        </AppQueryProvider>
+      </MemoryRouter>,
+    );
+  const first = mountChoice();
+  await waitFor(() => expect(api.previewCACeremony).toHaveBeenCalledWith(expect.objectContaining({ find_existing_root: true })));
+  expect(screen.getByRole("button", { name: "Create a built-in CA" })).toBeEnabled();
+  expect(screen.queryByText(opened.id)).toBeNull();
+  expect(editing).not.toHaveBeenCalled();
+  first.unmount();
+
+  api.previewCACeremony.mockResolvedValue({ ...preview, existing_root_ceremony: { id: opened.id, purpose: opened.purpose } });
+  mountChoice();
+  await screen.findByText(opened.id);
+  expect(editing).toHaveBeenCalledWith(true);
+  expect(api.createCACeremony).not.toHaveBeenCalled();
 });

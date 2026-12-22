@@ -323,10 +323,13 @@ The control limits are intentional and visible:
 
 ### Short lifetimes for an evaluation
 
-To watch unattended renewals in one sitting, use a profile of 30 minutes or
-more, or lower `lifecycle.not_before_skew` (minimum `30s`) and restart. The
-scheduler checks once a minute and renews in the last third of the signed
-lifetime. A failed renewal is retried with backoff, and a fix applied after
+To watch unattended renewals in one sitting, use a short profile. Every
+certificate starts five minutes in the past for clients whose clocks run slow, and
+that time counts toward the profile's maximum, so with the default setting keep the
+profile at 30 minutes or more. For a shorter one, such as the six to eight minutes
+used in the evaluation guides, first set `lifecycle.not_before_skew` to its minimum
+of `30s` and restart. The scheduler checks once a minute and renews in the last
+third of the signed lifetime. A failed renewal is retried with backoff, and a fix applied after
 the old certificate expires still leaves a short gap: with a six-minute
 certificate, a configuration error fixed four minutes later can mean about
 half a minute of an expired certificate. Expiry warnings for certificates
@@ -1716,8 +1719,8 @@ report the same `inventory_state` for an X.509 certificate. For an X.509
 identity, use that field to decide what to check next. The lifecycle `state`
 answers a different question: `deployed` means a deployment was accepted and
 its job queued, not that it reached the destination. Until a target's agent
-claims and runs the job, `inventory_state` stays `issued`; `delivered` and
-`served` are the outcomes. A job nothing claims (for example a network target
+claims and runs the job, `inventory_state` stays `issued`; `delivery_failed`,
+`delivered` and `served` are the outcomes. A job nothing claims (for example a network target
 whose relay agent or required role is not set) stays queued under
 **Operations → Jobs**, and `trstctl-cli connector target cancel` withdraws it.
 
@@ -1728,6 +1731,7 @@ whose relay agent or required role is not set) stays queued under
 | `issuance_failed` | The worker exhausted its attempts. Check `issuance_failure_code`, the original request and the issuer before retrying. |
 | `issuance_unconfirmed` | The retained evidence cannot establish the outcome. Check the original job and issuer before starting another request. |
 | `issued` | The identity has an issued certificate. Check its validity and deployment separately. |
+| `delivery_failed` | The last attempt to deliver the active certificate failed. The delivery receipt says why; an attempt that can retry does, and the state clears when one succeeds. |
 | `delivered` | A destination accepted the active certificate. Confirm what the listener serves. |
 | `verify_failed` | The destination failed verification. Open connector health and check the endpoint and the delivery receipt before renewing. |
 | `served` | A readback or endpoint check observed the active certificate. The console shows *Seen in use*. |

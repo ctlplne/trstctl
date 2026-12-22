@@ -4,12 +4,14 @@ package risk
 
 import (
 	"encoding/json"
+	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"trstctl.com/trstctl/internal/graph"
+	"trstctl.com/trstctl/internal/keyposture"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -56,7 +58,7 @@ func TestContextualActionsUsePlainOperatorLanguage(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := contextualAction(tt.score, tt.impact, tt.weakCrypto, tt.ownerActive)
+			got := contextualAction(tt.score, tt.impact, tt.weakCrypto, tt.ownerActive, false)
 			if got != tt.want {
 				t.Fatalf("contextualAction() = %q, want %q", got, tt.want)
 			}
@@ -115,7 +117,7 @@ func TestContextualPriorityRaisesBlastRadiusWeakCryptoAndOwnershipReasons(t *tes
 	if !slices.Contains(got.EvidenceRefs, "graph:blast-radius:id:api-key-1") || !slices.Contains(got.EvidenceRefs, "cbom:weak-crypto-assets:1") {
 		t.Fatalf("evidence refs missing graph/cbom context: %#v", got.EvidenceRefs)
 	}
-	if got.RecommendedAction == "" || got.RecommendedAction == contextualAction(10, 0, 0, true) {
+	if got.RecommendedAction == "" || got.RecommendedAction == contextualAction(10, 0, 0, true, false) {
 		t.Fatalf("unexpected recommended action: %q", got.RecommendedAction)
 	}
 }
@@ -314,6 +316,43 @@ func TestOwnCACertificateIsCustodiedAndRotatesFromIssuance(t *testing.T) {
 	foreign := scoreCertificate(g, discovered, now, false)
 	if foreign.OwnerActive || foreign.Components.Rotation != 1 {
 		t.Fatalf("unknown CA signals = owner %t rotation %.3f; want unowned with unknown rotation", foreign.OwnerActive, foreign.Components.Rotation)
+	}
+}
+
+// B8-06: the ranking ignored the key itself, so an imported RSA-1024 certificate
+// ranked below the installation's own fresh protocol certificates. A weak key now
+// carries the floor every other posture view gives it, with the reason, and the
+// installation's own certificates are not orphans.
+func TestWeakKeyOutranksTheInstallationsOwnCertificates(t *testing.T) {
+	now := time.Date(2026, 12, 22, 8, 0, 0, 0, time.UTC)
+	notBefore, notAfter := now.Add(-time.Hour), now.Add(90*24*time.Hour)
+	weakPEM, err := os.ReadFile("../keyposture/testdata/rsa-1024.pem")
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := "11111111-1111-1111-1111-111111111111"
+	g := graph.New()
+	score := func(c store.Certificate) CredentialRisk {
+		c.NotBefore, c.NotAfter, c.CreatedAt, c.Status = &notBefore, &notAfter, now, "active"
+		return scoreCertificate(g, c, now, inventoryUse{}.ownCA(c))
+	}
+	weak := score(store.Certificate{ID: "weak", Subject: "CN=legacy", Source: "import", OwnerID: &owner, CertificatePEM: weakPEM})
+	own := score(store.Certificate{ID: "ra", Subject: "CN=trstctl SCEP RA signing", Source: store.CertificateSourceProtocolRA, KeyAlgorithm: "ECDSA"})
+	recorded := score(store.Certificate{ID: "recorded", Subject: "CN=ordinary", Source: "import", OwnerID: &owner, KeyAlgorithm: "ECDSA"})
+	if weak.Score != float64(keyposture.RiskWeak) || len(weak.KeyFindings) != 1 || !strings.Contains(weak.KeyFindings[0], "RSA-1024") {
+		t.Fatalf("RSA-1024 = score %.1f findings %v, want the weak-key floor and its reason", weak.Score, weak.KeyFindings)
+	}
+	if !own.OwnerActive || own.Components.Rotation >= 0.75 || own.Score >= recorded.Score || own.Score >= weak.Score {
+		t.Fatalf("the installation's own certificate = owner %t rotation %.2f score %.1f, want it custodied, fresh and below both imports (%.1f, %.1f)",
+			own.OwnerActive, own.Components.Rotation, own.Score, recorded.Score, weak.Score)
+	}
+	if len(own.KeyFindings)+len(recorded.KeyFindings) != 0 {
+		t.Fatalf("ordinary keys were given findings: %v %v", own.KeyFindings, recorded.KeyFindings)
+	}
+	priority := contextualPriority(weak, graph.Impact{}, now)
+	if priority.Severity != "critical" || priority.PriorityReasons[0] != "replace_key" || !strings.Contains(priority.RecommendedAction, "new key") ||
+		len(priority.KeyFindings) != 1 {
+		t.Fatalf("contextual priority of a weak key = %+v", priority)
 	}
 }
 

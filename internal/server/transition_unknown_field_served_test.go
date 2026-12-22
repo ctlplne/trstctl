@@ -12,7 +12,7 @@ import (
 
 // A misspelled transition field (csr_pem for subject_csr_pem) is refused with
 // 400 naming it, before the Idempotency-Key is recorded, so the corrected
-// request with the same key still runs (blind trial 5).
+// request with the same key still runs.
 func TestServedTransitionRefusesAnUnknownFieldBeforeRecordingTheKey(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{})
 	writer := seedScopedTokenSubject(t, h.store, h.tenant, "field-author", "owners:write", "identities:write", "identities:read", "certs:issue", "certs:read")

@@ -24,8 +24,11 @@ Never run two copies of the same installation at once.
 
 Run `"$HOME/.local/share/trstctl/bin/trstctl-eval" --help` first. Use the
 launcher commands below only if it lists backup, verify, preflight and restore.
-The v0.7.5 binary predates these operations. Updating the installer alone
-cannot add them. Keep the old installation stopped and unchanged. Install a
+v0.7.5 and earlier releases do not have these operations, and updating the
+installer alone cannot add them. If you run the binaries straight from a release
+archive there is no launcher: use the direct `trstctl standalone` commands below.
+For a release without the operations, keep the old installation stopped and
+unchanged. Install a
 newer verified release in a separate directory without `--start`. Check that
 its `bin/trstctl standalone --help` lists all four operations. Use that binary
 as `tool` in the direct commands below with `root` pointing to the original
@@ -47,7 +50,8 @@ openssl rand -out "$key" 32
 
 Save the paths and transfer the recovery key to separate secure storage.
 Never regenerate a key over a key used for an earlier archive.
-The key is exactly 32 random bytes in a private file. Backup refuses a busy
+The key is exactly 32 random bytes in a private file; every record of the
+archive is encrypted and authenticated with AES-256-GCM under it. Backup refuses a busy
 database, a busy event store, links, a key inside the installation or an
 existing archive. Verification authenticates every record, including its
 position and the end of the snapshot. An interrupted or altered backup fails.

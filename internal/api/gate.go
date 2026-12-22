@@ -172,6 +172,12 @@ type MutationGate struct {
 	Checker ApprovalChecker
 }
 
+// missingProfileGuidance follows a policy refusal of a request that carries no
+// certificate profile: the default policy refuses exactly that, and the refusal
+// alone named no way forward (B8-03).
+const missingProfileGuidance = ". This request has no certificate profile: set profile_name in the identity's attributes when you create it, " +
+	"or ask an administrator to set ca.default_profile (TRSTCTL_CA_DEFAULT_PROFILE) for every request without one"
+
 // CheckProtocolIssue applies the same issuance permission, ABAC, policy and
 // approval decision used by served API mutations to an authenticated protocol
 // principal and the certificate request's selected profile and issuer.
@@ -324,6 +330,9 @@ func (g MutationGate) checkWithApprovalScopeAttrs(ctx context.Context, p authz.P
 			reason := d.Reason
 			if reason == "" {
 				reason = "denied by policy"
+			}
+			if g.Profile == "" && action != policy.ActionRevoke {
+				reason += missingProfileGuidance
 			}
 			return nil, &gateError{status: http.StatusForbidden, detail: "denied by policy: " + reason}
 		}

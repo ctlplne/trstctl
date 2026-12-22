@@ -4098,6 +4098,7 @@ export interface ContextualRiskPriority {
   crypto_asset_blast_radius: number;
   evidence_refs: string[];
   expires_at: string;
+  key_findings?: string[];
   kind: string;
   owner_active: boolean;
   priority_reasons: string[];
@@ -4163,6 +4164,7 @@ export interface CredentialRisk {
   credential_id: string;
   expires_at: string;
   exposure: number;
+  key_findings?: string[];
   kind: string;
   owner_active: boolean;
   privilege: number;
@@ -6327,7 +6329,7 @@ export interface Identity {
   attributes?: Record<string, unknown>;
   created_at?: string;
   id: string;
-  inventory_state?: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivered" | "verify_failed" | "served" | "revoked" | "retired";
+  inventory_state?: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivery_failed" | "delivered" | "verify_failed" | "served" | "revoked" | "retired";
   issuance_failure_code?: string;
   issuer_id?: string;
   kind: "x509_certificate" | "ssh_certificate" | "ssh_key" | "secret" | "api_key" | "workload_identity";
@@ -6368,7 +6370,7 @@ export interface IdentityApplicationView {
   enrollment?: { current_method?: string; first_certificate_id?: string; first_method?: string };
   host_pool?: { can_renew: boolean; id: string; members: ({ address?: string; certificate_id?: string; checked_at?: string; fingerprint?: string; identity_id: string; observed_fingerprint?: string; receipt_id?: string; revision?: string; state: "verified" | "unconfirmed" | "blocked" | "pending" | "failed"; target_id: string; target_name: string })[]; truncated?: boolean; verified: number };
   identity: Identity;
-  inventory_state: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivered" | "verify_failed" | "served" | "revoked" | "retired";
+  inventory_state: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivery_failed" | "delivered" | "verify_failed" | "served" | "revoked" | "retired";
   issuer: { certificate_issuer?: string; id?: string; name?: string; source: "platform" | "private" | "external" };
   owner?: { application?: string; environment?: string; id: string; kind: string; name: string; service?: string };
   profile?: { enrollment_methods: string[]; name: string; requires_approval: boolean; spec_digest: string; version: number };

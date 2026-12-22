@@ -1825,8 +1825,7 @@ func validateCASpec(spec api.CASpec) error {
 // algorithm that path produces. Imported (offline-held) CAs are not bound by it.
 func validateSignerBackedCASpec(spec api.CASpec) error {
 	// A CA trstctl creates is minted by the signer, which makes fewer key
-	// types than an import accepts; say that before the import list
-	// (blind trial 7).
+	// types than an import accepts; say that before the import list.
 	if _, err := crypto.SignerBackedCAKeyAlgorithm(spec.SignatureAlgorithm); err != nil {
 		return fmt.Errorf("%w: signature_algorithm %q cannot be created here: a CA trstctl creates uses ecdsa-p256 (the default) or ML-DSA (ml-dsa-44, ml-dsa-65, ml-dsa-87); an existing CA you import may use any of %s",
 			api.ErrCAHierarchyInvalid, spec.SignatureAlgorithm, strings.Join(crypto.ImportedCASignatureAlgorithms, ", "))

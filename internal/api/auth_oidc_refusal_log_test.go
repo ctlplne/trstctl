@@ -14,7 +14,7 @@ import (
 	"trstctl.com/trstctl/internal/auth"
 )
 
-// Blind trial 7: an OIDC sign-in with no tenant mapping ended at
+// An OIDC sign-in with no tenant mapping ended at
 // /login?error=tenant_access_not_configured with nothing in the server log.
 // The log now names the refusal, the subject to map and the setting.
 func TestOIDCUnmappedSignInIsLoggedWithTheFix(t *testing.T) {

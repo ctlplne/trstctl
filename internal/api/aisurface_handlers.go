@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -521,6 +523,10 @@ func (a *API) mcpTools(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	byOperation := make(map[string]route, len(routes))
+	for _, rt := range routes {
+		byOperation[rt.opID] = rt
+	}
 	descriptions := make(map[string]string, len(tools))
 	impact := make(map[string]mcpserver.Impact, len(tools))
 	for _, tool := range tools {
@@ -533,8 +539,11 @@ func (a *API) mcpTools(w http.ResponseWriter, r *http.Request) {
 		descriptions[tool] = srv.Describe(tool)
 		if view, ok := mcpInventoryViews[tool]; ok {
 			descriptions[tool] += " " + view.usage
-		} else if rt, rest := srv.RESTTool(tool); rest && toolImpact == mcpserver.Read {
-			descriptions[tool] += fmt.Sprintf(" Receipt only. To inspect the response, call %s %s directly with the same permissions.", rt.Method, rt.Path)
+		} else if rt, rest := srv.RESTTool(tool); rest {
+			if toolImpact == mcpserver.Read {
+				descriptions[tool] += fmt.Sprintf(" Receipt only. To inspect the response, call %s %s directly with the same permissions.", rt.Method, rt.Path)
+			}
+			descriptions[tool] += a.mcpArguments(byOperation[rt.OperationID])
 		}
 	}
 	a.writeJSON(w, http.StatusOK, mcpToolsResponse{
@@ -545,6 +554,37 @@ func (a *API) mcpTools(w http.ResponseWriter, r *http.Request) {
 		Impact:       impact,
 		ResultSchema: mcpserver.ResultSchema(),
 	})
+}
+
+// mcpArguments lists what a REST-backed tool takes. Every tool shares one input
+// schema (path_params, query and body), so without this a caller learned a
+// required argument only from the refusal of a call without it.
+func (a *API) mcpArguments(rt route) string {
+	var args []string
+	add := func(name string, required bool, desc string) {
+		if required {
+			name += " (required)"
+		}
+		if desc != "" {
+			name += ": " + desc
+		}
+		args = append(args, name)
+	}
+	for _, p := range rt.pathParams {
+		add("path_params."+p.name, true, p.desc)
+	}
+	for _, p := range rt.query {
+		add("query."+p.name, p.required, p.desc)
+	}
+	if schema := a.spec.Components.Schemas[rt.reqSchema]; schema != nil {
+		for _, name := range slices.Sorted(maps.Keys(schema.Properties)) {
+			add("body."+name, slices.Contains(schema.Required, name), "")
+		}
+	}
+	if len(args) == 0 {
+		return " Takes no arguments."
+	}
+	return " Arguments: " + strings.Join(args, "; ") + "."
 }
 
 // mcpCall invokes one MCP tool, scoped to the caller's tenant via SF.7. Investigation

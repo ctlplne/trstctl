@@ -259,6 +259,12 @@ export function FirstCertificateStep({
           {t("wizard.firstLeaf.agentFirst")}
         </Button>
       )}
+      <p className="text-sm">
+        {t("wizard.firstLeaf.webServer")}{" "}
+        <a className="text-link underline" href="https://docs.trstctl.com/start-here/web-servers/" target="_blank" rel="noopener noreferrer">
+          {t("wizard.firstLeaf.webServerGuide")}
+        </a>
+      </p>
       <p className="text-sm text-muted-foreground">{t("wizard.firstLeaf.custody")}</p>
       <p className="text-caption text-muted-foreground">{t("wizard.firstLeaf.reload")}</p>
       <form onSubmit={(event) => void handleSubmit((input) => void submit(input))(event)} className="grid gap-3">

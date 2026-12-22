@@ -294,7 +294,7 @@ func TestComplianceReportWorkerDeadLetterRequeueAndRecover(t *testing.T) {
 
 // "Run now" makes an enabled schedule due at once, so the report worker makes
 // a signed run on its next pass instead of after a full interval; a paused
-// schedule is refused (blind trial 5 could not exercise a run for an hour).
+// schedule is refused.
 func TestComplianceReportScheduleRunNowMakesTheNextPassRunIt(t *testing.T) {
 	key, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
 	if err != nil {

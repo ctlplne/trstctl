@@ -136,6 +136,7 @@ export function LifecycleAutomationPanel({
                   ? t("identities.automation.alertConfigured", { duration: plan.scheduler.alert_before })
                   : t("identities.automation.alertDays", { count: alertDays })}
               </p>
+              <p className="mt-2 text-sm text-muted-foreground">{t("identities.automation.shortLived")}</p>
               <p className="mt-2 text-sm text-muted-foreground">{t("identities.automation.ariFirst")}</p>
             </div>
             <Metric label={t("identities.automation.monitored")} value={plan.summary.monitored} />

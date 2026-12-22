@@ -22381,6 +22381,13 @@
             "format": "date-time",
             "type": "string"
           },
+          "key_findings": {
+            "description": "Why the certificate's key itself must be replaced (weak, or on the distrust list).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "kind": {
             "type": "string"
           },
@@ -22674,6 +22681,13 @@
           },
           "exposure": {
             "type": "integer"
+          },
+          "key_findings": {
+            "description": "Why the certificate's key itself must be replaced (weak, or on the distrust list). Present, it raises the score to that finding's floor whatever the factors say.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "kind": {
             "type": "string"
@@ -32768,13 +32782,14 @@
             "type": "string"
           },
           "inventory_state": {
-            "description": "issuing means signing is pending. issuance_failed means work failed before a certificate was recorded. issuance_unconfirmed means the public result cannot be established. issued means the active certificate awaits delivery. delivered means a target took it. verify_failed means the bound destination failed a check. served requires a successful readback with no outstanding contradictory check for that delivery.",
+            "description": "issuing means signing is pending. issuance_failed means work failed before a certificate was recorded. issuance_unconfirmed means the public result cannot be established. issued means the active certificate awaits delivery. delivery_failed means the last attempt to deliver it failed; the delivery receipt says why and an attempt that can retry does. delivered means a target took it. verify_failed means the bound destination failed a check. served requires a successful readback with no outstanding contradictory check for that delivery.",
             "enum": [
               "requested",
               "issuing",
               "issuance_failed",
               "issuance_unconfirmed",
               "issued",
+              "delivery_failed",
               "delivered",
               "verify_failed",
               "served",
@@ -33397,6 +33412,7 @@
               "issuance_failed",
               "issuance_unconfirmed",
               "issued",
+              "delivery_failed",
               "delivered",
               "verify_failed",
               "served",

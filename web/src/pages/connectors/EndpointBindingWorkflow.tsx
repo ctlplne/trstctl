@@ -59,11 +59,14 @@ export function EndpointBindingWorkflow({
   identities,
   defaults,
   onComplete,
+  onTargetEnabled,
 }: {
   targets: DeploymentTarget[];
   identities: Identity[];
   defaults?: EndpointBindingDefaults;
   onComplete: (binding: EndpointBinding, reason: string) => Promise<void> | void;
+  /** Reloads the destinations after one was enabled here. */
+  onTargetEnabled?: () => Promise<void> | void;
 }) {
   const { t } = useTranslation();
   const profiles = useApiQuery(["endpoint-binding-profiles"], () => api.profiles(), { retry: false });
@@ -84,6 +87,20 @@ export function EndpointBindingWorkflow({
   const [approvalPending, setApprovalPending] = useState(false);
   const [completed, setCompleted] = useState<EndpointBinding | null>(null);
   const [latestPoolSource, setLatestPoolSource] = useState<Identity | null>(null);
+  const [enabling, setEnabling] = useState("");
+  const disabledTargets = onTargetEnabled ? targets.filter((target) => !target.enabled) : [];
+  async function enableTarget(target: DeploymentTarget) {
+    setEnabling(target.id);
+    setActionError(null);
+    try {
+      await api.updateConnectorTarget(target.id, { name: target.name, connector: target.connector, config: target.config ?? {}, enabled: true });
+      await onTargetEnabled?.();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setEnabling("");
+    }
+  }
 
   const schema = useMemo(
     () =>
@@ -372,6 +389,29 @@ export function EndpointBindingWorkflow({
                 </Select>
               )}
             </Field>
+            {disabledTargets.length > 0 ? (
+              <section aria-label={t("connectors.binding.disabledDestinations")} className="min-w-0 text-sm md:col-span-2">
+                <p>{t("connectors.binding.disabledDestinationsHelp")}</p>
+                <ul className="mt-2 grid gap-2">
+                  {disabledTargets.map((target) => (
+                    <li key={target.id} className="flex flex-wrap items-center gap-3">
+                      <span className="wrap-anywhere">{target.name}</span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        loading={enabling === target.id}
+                        disabled={enabling !== ""}
+                        aria-label={t("connectors.binding.enableNamedDestination", { name: target.name })}
+                        onClick={() => void enableTarget(target)}
+                      >
+                        {t("connectors.binding.enableDestination")}
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ) : null}
             {mode !== "enroll" ? (
               <Field
                 label={t(mode === "pool" ? "connectors.binding.firstServer" : "connectors.binding.original")}
