@@ -720,9 +720,15 @@ func (l *Log) withHistoryOperationLock(
 }
 
 // recoverUnfinishedRewriteWithCutover assumes the caller already owns the
-// deployment-wide rewrite-operation lock. It takes the exclusive history barrier
-// only for the authority decision and any required recovery.
+// deployment-wide rewrite-operation lock. Only an owner of that lock starts or
+// changes a rewrite, so what it finds here stays as it is. It takes the exclusive
+// history barrier only when there is something to recover: the barrier waits for a
+// gap between all readers of the deployment, and a busy leader leaves a replica
+// that is starting almost none.
 func (l *Log) recoverUnfinishedRewriteWithCutover(ctx context.Context) error {
+	if state, err := l.findRewriteStreams(ctx); err != nil || state == nil {
+		return err
+	}
 	return l.history.WithCutover(ctx, func(ctx context.Context) error {
 		state, err := l.findRewriteStreams(ctx)
 		if err != nil {

@@ -301,60 +301,64 @@ func (l *Log) ReplayTenantThrough(ctx context.Context, tenantID string, from, th
 		}
 		next := uint64(1)
 		lastSource := uint64(0)
-		for {
-			rawIndex, err := index.GetMsg(readCtx, next,
-				jetstream.WithGetMsgSubject(tenantIndexEventSubject(epoch, tenantID)))
-			if errors.Is(err, jetstream.ErrMsgNotFound) {
-				break
-			}
+		positioned := l.positioned(func(event Event) error {
+			event, err := l.openProtectedEvent(readCtx, event)
 			if err != nil {
 				return err
 			}
-			entry, err := decodeTenantIndexEntry(rawIndex)
-			if err != nil {
-				return err
-			}
-			if entry.SourceSequence <= lastSource {
-				return errors.New("events: tenant projection source order regressed")
-			}
-			lastSource = entry.SourceSequence
-			if entry.SourceSequence > through {
-				break
-			}
-			if entry.SourceSequence >= from {
-				rawSource, err := source.GetMsg(readCtx, entry.SourceSequence)
+			return fn(event)
+		})
+		if err := positioned.finish(readCtx, func() error {
+			for {
+				rawIndex, err := index.GetMsg(readCtx, next,
+					jetstream.WithGetMsgSubject(tenantIndexEventSubject(epoch, tenantID)))
 				if errors.Is(err, jetstream.ErrMsgNotFound) {
-					// Retention may have removed this formerly indexed source
-					// event. The pinned source is authoritative for visibility.
-				} else if err != nil {
+					return nil
+				}
+				if err != nil {
 					return err
-				} else {
-					if crypto.SHA256Hex(rawSource.Data) != entry.Digest {
-						return errors.New("events: tenant projection differs from retained source")
-					}
-					event, err := l.decodeStored(rawSource.Data, entry.SourceSequence)
-					if err != nil {
+				}
+				entry, err := decodeTenantIndexEntry(rawIndex)
+				if err != nil {
+					return err
+				}
+				if entry.SourceSequence <= lastSource {
+					return errors.New("events: tenant projection source order regressed")
+				}
+				lastSource = entry.SourceSequence
+				if entry.SourceSequence > through {
+					return nil
+				}
+				if entry.SourceSequence >= from {
+					rawSource, err := source.GetMsg(readCtx, entry.SourceSequence)
+					if errors.Is(err, jetstream.ErrMsgNotFound) {
+						// Retention may have removed this formerly indexed source
+						// event. The pinned source is authoritative for visibility.
+					} else if err != nil {
 						return err
-					}
-					if normalizedTenantScope(event.TenantID) != tenantID {
-						return errors.New("events: tenant projection selected a different tenant")
-					}
-					if err := l.verifyAuthenticatedPosition(readCtx, event); err != nil {
-						return err
-					}
-					event, err = l.openProtectedEvent(readCtx, event)
-					if err != nil {
-						return err
-					}
-					if err := fn(event); err != nil {
-						return err
+					} else {
+						if crypto.SHA256Hex(rawSource.Data) != entry.Digest {
+							return errors.New("events: tenant projection differs from retained source")
+						}
+						event, err := l.decodeStored(rawSource.Data, entry.SourceSequence)
+						if err != nil {
+							return err
+						}
+						if normalizedTenantScope(event.TenantID) != tenantID {
+							return errors.New("events: tenant projection selected a different tenant")
+						}
+						if err := positioned.add(readCtx, event); err != nil {
+							return err
+						}
 					}
 				}
+				if rawIndex.Sequence == ^uint64(0) {
+					return errors.New("events: tenant projection sequence overflow")
+				}
+				next = rawIndex.Sequence + 1
 			}
-			if rawIndex.Sequence == ^uint64(0) {
-				return errors.New("events: tenant projection sequence overflow")
-			}
-			next = rawIndex.Sequence + 1
+		}()); err != nil {
+			return err
 		}
 		current, err := l.schedulerSafetySnapshot(readCtx)
 		if err != nil {

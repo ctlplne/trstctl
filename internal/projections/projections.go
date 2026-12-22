@@ -6281,6 +6281,8 @@ func (p *Projector) rebuildEventProjectionsThrough(
 	if replayHead == 0 {
 		return nil
 	}
+	quarantine.remember = extensionReplayRecheck
+	defer func() { quarantine.remember = 0 }()
 	err := replayProjectionThrough(ctx, log, 0, replayHead, func(e events.Event) error {
 		for _, plan := range plans {
 			if plan.contains(e) {

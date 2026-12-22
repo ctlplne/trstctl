@@ -1,5 +1,15 @@
 ## [Unreleased]
 
+- A control plane with a long history starts in seconds. It checked every event's
+  authenticity with several broker requests and read the history more than once: with
+  630 certificates on an external broker a restart took almost five minutes, and now
+  takes about ten seconds. A second replica no longer waits for all readers before it
+  starts, and takes over from a stopped leader within three seconds.
+- The signer starts within a 128 MiB memory limit. Its table of known weak keys took
+  more, so Kubernetes stopped the signer of a default Helm installation at every start.
+  Building the table now takes a tenth of the memory and two thirds of the time.
+- The control plane and the signer keep their memory below their container's limit
+  instead of being stopped when they reach it. `GOMEMLIMIT` still overrides this.
 - You can ask which replica leads. `trstctl-cli platform system` and **Platform** in
   the console name the replica that answered and the one that runs scheduled work;
   before, only one line in one replica's log did.

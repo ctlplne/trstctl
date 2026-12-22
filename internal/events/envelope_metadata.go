@@ -140,62 +140,68 @@ func (l *Log) replayTenantIndexedTypes(ctx context.Context, tenantID string, fro
 			cursors = append(cursors, cursor)
 		}
 		var lastSource uint64
-		for {
-			pick := -1
-			for i := range cursors {
-				if cursors[i].raw != nil && (pick < 0 || cursors[i].raw.Sequence < cursors[pick].raw.Sequence) {
-					pick = i
+		positioned := l.positioned(func(event Event) error {
+			if open {
+				opened, err := l.openProtectedEvent(readCtx, event)
+				if err != nil {
+					return err
 				}
+				event = opened
 			}
-			if pick < 0 {
-				break
-			}
-			cursor := &cursors[pick]
-			entry, err := decodeTenantIndexEntry(cursor.raw)
-			if err != nil {
-				return err
-			}
-			if entry.SourceSequence <= lastSource {
-				return errors.New("events: metadata source order regressed")
-			}
-			lastSource = entry.SourceSequence
-			if entry.SourceSequence > through {
-				break
-			}
-			if entry.SourceSequence >= from {
-				raw, err := source.GetMsg(readCtx, entry.SourceSequence)
-				if !errors.Is(err, jetstream.ErrMsgNotFound) {
-					if err != nil {
-						return err
+			return visit(event)
+		})
+		if err := positioned.finish(readCtx, func() error {
+			for {
+				pick := -1
+				for i := range cursors {
+					if cursors[i].raw != nil && (pick < 0 || cursors[i].raw.Sequence < cursors[pick].raw.Sequence) {
+						pick = i
 					}
-					if crypto.SHA256Hex(raw.Data) != entry.Digest {
-						return errors.New("events: metadata index differs from source")
-					}
-					event, err := l.decodeStored(raw.Data, entry.SourceSequence)
-					if err != nil {
-						return err
-					}
-					if normalizedTenantScope(event.TenantID) != tenantID || !selected[event.Type] || cursor.raw.Subject != tenantIndexTypedEventSubject(epoch, tenantID, event.Type) {
-						return errors.New("events: metadata index selected another scope")
-					}
-					if err := l.verifyAuthenticatedPosition(readCtx, event); err != nil {
-						return err
-					}
-					if open {
-						if event, err = l.openProtectedEvent(readCtx, event); err != nil {
+				}
+				if pick < 0 {
+					return nil
+				}
+				cursor := &cursors[pick]
+				entry, err := decodeTenantIndexEntry(cursor.raw)
+				if err != nil {
+					return err
+				}
+				if entry.SourceSequence <= lastSource {
+					return errors.New("events: metadata source order regressed")
+				}
+				lastSource = entry.SourceSequence
+				if entry.SourceSequence > through {
+					return nil
+				}
+				if entry.SourceSequence >= from {
+					raw, err := source.GetMsg(readCtx, entry.SourceSequence)
+					if !errors.Is(err, jetstream.ErrMsgNotFound) {
+						if err != nil {
+							return err
+						}
+						if crypto.SHA256Hex(raw.Data) != entry.Digest {
+							return errors.New("events: metadata index differs from source")
+						}
+						event, err := l.decodeStored(raw.Data, entry.SourceSequence)
+						if err != nil {
+							return err
+						}
+						if normalizedTenantScope(event.TenantID) != tenantID || !selected[event.Type] || cursor.raw.Subject != tenantIndexTypedEventSubject(epoch, tenantID, event.Type) {
+							return errors.New("events: metadata index selected another scope")
+						}
+						if err := positioned.add(readCtx, event); err != nil {
 							return err
 						}
 					}
-					if err := visit(event); err != nil {
-						return err
-					}
+				}
+				if cursor.raw.Sequence == indexHead {
+					cursor.raw = nil
+				} else if err := cursor.next(readCtx, index, cursor.raw.Sequence+1, indexHead); err != nil {
+					return err
 				}
 			}
-			if cursor.raw.Sequence == indexHead {
-				cursor.raw = nil
-			} else if err := cursor.next(readCtx, index, cursor.raw.Sequence+1, indexHead); err != nil {
-				return err
-			}
+		}()); err != nil {
+			return err
 		}
 		after, err := l.schedulerSafetySnapshot(readCtx)
 		if err != nil {

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -40,6 +41,31 @@ type tenantPoisonQuarantine struct {
 	clearResolved     bool
 	resolutionsLoaded bool
 	cleared           map[string]bool
+	// remember is how long a replay of the whole history reuses what the
+	// database said about a tenant, instead of asking again for every event.
+	remember time.Duration
+	healthy  map[string]healthyTenant
+}
+
+// healthyTenant is what the database said, at asked, about a tenant that is not
+// quarantined: a committed offboard erased its rows for every event before
+// erasedBefore, or that is zero.
+type healthyTenant struct {
+	asked        time.Time
+	erasedBefore uint64
+}
+
+// extensionReplayRecheck bounds how long the replay that rebuilds the in-memory
+// projections at start-up keeps a healthy answer. It asked three questions about
+// every event there is, so a restart took longer the longer the history was. A
+// peer's quarantine is seen this much later at most, as if it had come after the
+// events in between.
+const extensionReplayRecheck = 50 * time.Millisecond
+
+// remembered returns a healthy answer that may still be used.
+func (q *tenantPoisonQuarantine) remembered(tx pgx.Tx, tenantID string) (healthyTenant, bool) {
+	answer, ok := q.healthy[tenantID]
+	return answer, ok && tx == nil && q.remember > 0 && time.Since(answer.asked) < q.remember
 }
 
 // ErrTenantProjectionData marks a deterministic tenant read-model rejection.
@@ -75,7 +101,9 @@ func (q *tenantPoisonQuarantine) skipWithReplayTx(ctx context.Context, e events.
 		return true, nil
 	}
 	quarantined, seen := q.known[e.TenantID]
-	if !seen {
+	answer, remembered := q.remembered(tx, e.TenantID)
+	if !seen && !remembered {
+		answer = healthyTenant{asked: time.Now()}
 		var err error
 		quarantined, err = q.durablyQuarantined(ctx, tx, e.TenantID)
 		if err != nil {
@@ -98,6 +126,7 @@ func (q *tenantPoisonQuarantine) skipWithReplayTx(ctx context.Context, e events.
 				// of the same UUID must query it again rather than inherit this
 				// replay worker's positive cache from the prior lifecycle.
 				delete(q.known, e.TenantID)
+				delete(q.healthy, e.TenantID)
 			}
 			return false, nil
 		}
@@ -161,9 +190,18 @@ func (q *tenantPoisonQuarantine) skipWithReplayTx(ctx context.Context, e events.
 			// effects were erased in that commit. Reapplying them would create
 			// residue that the offboard's strict retry must refuse. The offboard
 			// itself still runs and verifies the sole pending row and no residue.
-			skip, err := q.store.PendingEventKeyDestructionAfter(ctx, e.TenantID, e.Sequence)
-			if err != nil || skip {
-				return skip, err
+			if !remembered {
+				var err error
+				if answer.erasedBefore, err = q.store.PendingEventKeyDestructionSequence(ctx, e.TenantID); err != nil {
+					return false, err
+				}
+				if q.healthy == nil {
+					q.healthy = make(map[string]healthyTenant)
+				}
+				q.healthy[e.TenantID] = answer
+			}
+			if answer.erasedBefore > e.Sequence {
+				return true, nil
 			}
 		}
 		if e.Type == succession.TypeDelegationApplied {

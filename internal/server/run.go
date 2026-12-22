@@ -41,6 +41,7 @@ import (
 	"trstctl.com/trstctl/internal/leader"
 	"trstctl.com/trstctl/internal/license"
 	"trstctl.com/trstctl/internal/logging"
+	"trstctl.com/trstctl/internal/memlimit"
 	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/notify"
 	notifyemail "trstctl.com/trstctl/internal/notify/email"
@@ -105,6 +106,9 @@ func RunWithExtraMigrations(ctx context.Context, cfg *config.Config, extraMigrat
 	// failure log, for one) lands in the same structured stream at the configured
 	// level instead of the text handler at INFO.
 	slog.SetDefault(logger)
+	if threshold := memlimit.Apply(); threshold > 0 {
+		logger.Info("the heap stays inside this container's memory limit", slog.Int64("bytes", threshold))
+	}
 	// Every certifying path runs the structural weak-key checks; build their
 	// one-time tables now, off the request path, so the first issuance after a
 	// start is not seconds slower than the rest.

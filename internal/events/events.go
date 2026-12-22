@@ -1333,10 +1333,7 @@ func (l *Log) replayResolvedPassingSealed(
 	if from == 0 {
 		from = 1
 	}
-	if err := readRetainedEventsThrough(ctx, stream, from, through, func(event Event) error {
-		if err := l.verifyAuthenticatedPosition(ctx, event); err != nil {
-			return err
-		}
+	positioned := l.positioned(func(event Event) error {
 		opened, err := l.openProtectedEvent(ctx, event)
 		if err != nil {
 			if sealed != nil && errors.Is(err, ErrEventProtectionUnavailable) {
@@ -1345,7 +1342,10 @@ func (l *Log) replayResolvedPassingSealed(
 			return err
 		}
 		return fn(opened)
-	}, l.decodeStored); err != nil {
+	})
+	if err := positioned.finish(ctx, readRetainedEventsThrough(ctx, stream, from, through, func(event Event) error {
+		return positioned.add(ctx, event)
+	}, l.decodeStored)); err != nil {
 		return err
 	}
 	current, err := l.activeStreamName(ctx)

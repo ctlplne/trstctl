@@ -285,7 +285,11 @@ func (l *Log) readMetadataTail(ctx context.Context, source jetstream.Stream, fro
 	}
 	inspect := l.rejectLegacySchedulerRuns.Load()
 	next := from
-	err := readRetainedEventsThrough(ctx, source, from, through, func(event Event) error {
+	positioned := l.positioned(func(event Event) error {
+		offer(envelopeMetadata(event))
+		return nil
+	})
+	err := positioned.finish(ctx, readRetainedEventsThrough(ctx, source, from, through, func(event Event) error {
 		if event.Sequence != next {
 			return ErrGenerationChanged // the pinned state has no hole here
 		}
@@ -300,12 +304,8 @@ func (l *Log) readMetadataTail(ctx context.Context, source jetstream.Stream, fro
 		if !wanted(meta.TenantID, meta.Type) {
 			return nil
 		}
-		if err := l.verifyAuthenticatedPosition(ctx, event); err != nil {
-			return err
-		}
-		offer(meta)
-		return nil
-	}, l.decodeStored)
+		return positioned.add(ctx, event)
+	}, l.decodeStored))
 	if err != nil {
 		return err
 	}

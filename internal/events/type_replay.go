@@ -82,41 +82,20 @@ func (l *Log) replayTypesThrough(ctx context.Context, tenantID string, from, thr
 					return err
 				}
 			}
-			for {
-				pick := -1
-				for i := range cursors {
-					if cursors[i].raw != nil && (pick < 0 || cursors[i].raw.Sequence < cursors[pick].raw.Sequence) {
-						pick = i
-					}
-				}
-				if pick < 0 {
-					break
-				}
-				cursor := &cursors[pick]
-				event, err := l.decodeStored(cursor.raw.Data, cursor.raw.Sequence)
+			positioned := l.positioned(func(event Event) error {
+				event, err := l.openProtectedEvent(ctx, event)
 				if err != nil {
 					return err
 				}
-				if !typedReplaySubject(cursor.raw.Subject, event.Type) {
-					return fmt.Errorf("events: typed replay subject and retained envelope differ at sequence %d", event.Sequence)
+				return fn(event)
+			})
+			if err := positioned.finish(ctx, mergeTypedReplay(ctx, l, stream, cursors, through, func(event Event) error {
+				if (tenantID != "" && event.TenantID != tenantID) || !seen[event.Type] {
+					return nil
 				}
-				if (tenantID == "" || event.TenantID == tenantID) && seen[event.Type] {
-					if err := l.verifyAuthenticatedPosition(ctx, event); err != nil {
-						return err
-					}
-					event, err = l.openProtectedEvent(ctx, event)
-					if err != nil {
-						return err
-					}
-					if err := fn(event); err != nil {
-						return err
-					}
-				}
-				if cursor.raw.Sequence == through {
-					cursor.raw = nil
-				} else if err := cursor.next(ctx, stream, cursor.raw.Sequence+1, through); err != nil {
-					return err
-				}
+				return positioned.add(ctx, event)
+			})); err != nil {
+				return err
 			}
 		}
 		current, err := l.activeStreamName(ctx)
@@ -128,6 +107,37 @@ func (l *Log) replayTypesThrough(ctx context.Context, tenantID string, from, thr
 		}
 		return nil
 	})
+}
+
+// mergeTypedReplay visits the events that cursors hold in source order.
+func mergeTypedReplay(ctx context.Context, l *Log, stream jetstream.Stream, cursors []typedReplayCursor, through uint64, visit func(Event) error) error {
+	for {
+		pick := -1
+		for i := range cursors {
+			if cursors[i].raw != nil && (pick < 0 || cursors[i].raw.Sequence < cursors[pick].raw.Sequence) {
+				pick = i
+			}
+		}
+		if pick < 0 {
+			return nil
+		}
+		cursor := &cursors[pick]
+		event, err := l.decodeStored(cursor.raw.Data, cursor.raw.Sequence)
+		if err != nil {
+			return err
+		}
+		if !typedReplaySubject(cursor.raw.Subject, event.Type) {
+			return fmt.Errorf("events: typed replay subject and retained envelope differ at sequence %d", event.Sequence)
+		}
+		if err := visit(event); err != nil {
+			return err
+		}
+		if cursor.raw.Sequence == through {
+			cursor.raw = nil
+		} else if err := cursor.next(ctx, stream, cursor.raw.Sequence+1, through); err != nil {
+			return err
+		}
+	}
 }
 
 type typedReplayCursor struct {

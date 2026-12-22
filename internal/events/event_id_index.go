@@ -197,30 +197,38 @@ func readEventIDEntry(ctx context.Context, stream jetstream.Stream, epoch, event
 	if err != nil {
 		return eventIDIndexEntry{}, 0, false, err
 	}
+	entry, err := decodeEventIDEntry(raw, epoch, eventID, authenticator)
+	if err != nil {
+		return eventIDIndexEntry{}, 0, false, err
+	}
+	return entry, raw.Sequence, true, nil
+}
+
+func decodeEventIDEntry(raw *jetstream.RawStreamMsg, epoch, eventID string, authenticator *eventauth.File) (eventIDIndexEntry, error) {
 	var entry eventIDIndexEntry
 	if err := json.Unmarshal(raw.Data, &entry); err != nil {
-		return eventIDIndexEntry{}, 0, false, fmt.Errorf("events: decode identity projection entry: %w", err)
+		return eventIDIndexEntry{}, fmt.Errorf("events: decode identity projection entry: %w", err)
 	}
 	if authenticator != nil {
 		tag := entry.Authentication
 		entry.Authentication = nil
 		canonical, err := json.Marshal(entry)
 		if err != nil {
-			return eventIDIndexEntry{}, 0, false, err
+			return eventIDIndexEntry{}, err
 		}
 		if err := authenticator.Verify(indexAuthenticationBody(eventIDKeySubject(epoch, eventID), canonical), tag); err != nil {
-			return eventIDIndexEntry{}, 0, false, err
+			return eventIDIndexEntry{}, err
 		}
 		entry.Authentication = tag
 		encoded, err := json.Marshal(entry)
 		if err != nil || !bytes.Equal(encoded, raw.Data) {
-			return eventIDIndexEntry{}, 0, false, ErrEventAuthentication
+			return eventIDIndexEntry{}, ErrEventAuthentication
 		}
 	}
 	if entry.Sequence == 0 || len(entry.Digest) != 64 {
-		return eventIDIndexEntry{}, 0, false, errors.New("events: malformed identity projection entry")
+		return eventIDIndexEntry{}, errors.New("events: malformed identity projection entry")
 	}
-	return entry, raw.Sequence, true, nil
+	return entry, nil
 }
 
 // pendingEventID is one new index entry on its way to the broker.

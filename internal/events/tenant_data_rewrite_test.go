@@ -2670,3 +2670,34 @@ func TestRecoveryAuthenticatesReportBeforeWalkingSourceCutSequence(t *testing.T)
 		t.Fatal("Open traversed attacker-controlled SourceCutSequence before signature verification")
 	}
 }
+
+// A replica that starts runs history operations of its own. With no unfinished
+// rewrite to recover they must not wait until every reader of the deployment
+// pauses at the same moment.
+func TestHistoryOperationDoesNotWaitForReadersWhenNothingIsUnfinished(t *testing.T) {
+	log, err := openFixture(t.Context(), config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	reading, release, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() {
+		done <- log.WithHistoryRead(t.Context(), func(context.Context) error {
+			close(reading)
+			<-release
+			return nil
+		})
+	}()
+	<-reading
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	ran := false
+	err = log.WithHistoryOperation(ctx, func(context.Context) error { ran = true; return nil })
+	close(release)
+	if readErr := <-done; readErr != nil {
+		t.Fatal(readErr)
+	}
+	if err != nil || !ran {
+		t.Fatalf("a history operation beside a reader: ran=%t err=%v", ran, err)
+	}
+}

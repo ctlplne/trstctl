@@ -15,6 +15,7 @@ import (
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/mtls"
+	"trstctl.com/trstctl/internal/memlimit"
 	signerpb "trstctl.com/trstctl/internal/signing/proto"
 )
 
@@ -106,6 +107,7 @@ func ServeServerMTLS(ctx context.Context, addr string, svc *Server, tlsCfg mtls.
 func serveGRPC(ctx context.Context, ln net.Listener, svc *Server, opts ServeOptions, creds grpc.ServerOption) error {
 	// The signer certifies keys too (leaf, agent and ceremony paths); warm the
 	// weak-key checks' one-time tables off the request path.
+	memlimit.Apply()
 	go crypto.WarmWeakKeyChecks()
 	// AN-7 backpressure: bound concurrent expensive RPCs and reject the excess
 	// fast with RESOURCE_EXHAUSTED, so a flood of Sign/GenerateKey calls cannot
