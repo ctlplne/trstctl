@@ -73,6 +73,9 @@ type ExternalCA struct {
 	// RevokeBy is how a venafi authority's revocations address the
 	// certificate (OD-7): thumbprint or certificate_dn; empty for others.
 	RevokeBy string
+	// ClientCertFile is the certificate this deployment shows to the authority, if it
+	// uses mutual TLS.
+	ClientCertFile string
 }
 
 type factoryExternalCA struct {

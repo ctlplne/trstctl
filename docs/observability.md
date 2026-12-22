@@ -129,6 +129,9 @@ The control plane emits, at minimum:
   `Trstctl-Token-Expires` header, which `trstctl-cli` repeats on standard error.
 - `trstctl_license_expiry_timestamp_seconds` — when the license ends (Unix time). Absent
   without a license.
+- `trstctl_external_ca_client_certificate_expiry_timestamp_seconds{external_ca}` — when
+  the certificate ends that trstctl shows to an external CA over mutual TLS. You replace
+  `network.client_cert_file` and `network.client_key_file`; no restart is needed.
 - `trstctl_audit_append_failures_total` — process-wide count of failed or
   unacknowledged audit event appends, with no tenant label. Any increase means
   audit evidence is uncertain; inspect the server warning and event-log health,
@@ -343,6 +346,7 @@ Baseline operator assets ship under
 | A certificate of trstctl's own ends within 60 days | `trstctl_own_certificate_expiry_timestamp_seconds` | `TrstctlOwnCertificateExpiring` |
 | An API token that somebody relies on ends soon | `trstctl_api_tokens_ending` | `TrstctlAPITokensEnding` |
 | The license ends within 30 days | `trstctl_license_expiry_timestamp_seconds` | `TrstctlLicenseEnding` |
+| The client certificate for an external CA ends within 30 days | `trstctl_external_ca_client_certificate_expiry_timestamp_seconds` | `TrstctlExternalCAClientCertificateExpiring` |
 | The renewal scheduler stopped completing passes | `trstctl_lifecycle_scheduler_last_success_timestamp_seconds` | `TrstctlLifecycleSchedulerStale` |
 | A committed hot-path p99 SLO is exceeded | `trstctl:slo_p99_latency_seconds` | `TrstctlPerfSLOLatencyPERFSLO###` |
 | A committed 0.10% hot-path error budget is burning too fast | `trstctl:slo_error_ratio:5m`, `trstctl:slo_error_ratio:1h` | `TrstctlPerfSLOBurnRatePERFSLO###` |

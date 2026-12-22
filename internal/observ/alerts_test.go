@@ -90,6 +90,7 @@ func TestAlertRulesReferenceRealMetrics(t *testing.T) {
 	reg.GaugeVec("trstctl_own_certificate_expiry_timestamp_seconds", "Unix time at which a certificate that the deployment signed for itself ends, by its use.", []string{"certificate"}).WithLabelValues("agent_ca").Set(1)
 	reg.Gauge("trstctl_api_tokens_ending", "API tokens to replace now: they end within 14 days, or a quarter of their life if that is shorter.").Set(1)
 	reg.Gauge("trstctl_license_expiry_timestamp_seconds", "Unix time at which the license ends.").Set(1)
+	reg.GaugeVec("trstctl_external_ca_client_certificate_expiry_timestamp_seconds", "Unix time at which the certificate that this deployment shows to an external CA ends.", []string{"external_ca"}).WithLabelValues("ejbca").Set(1)
 	// The renewal gauges and the scheduler's clock, sampled by the server's
 	// renewal-health monitor and lifecycle sweep.
 	reg.Gauge("trstctl_lifecycle_renewals_failing", "Managed certificates whose last renewal failed.").Set(1)
@@ -293,6 +294,7 @@ func opsCriticalMetrics() []string {
 		"trstctl_own_certificate_expiry_timestamp_seconds",
 		"trstctl_api_tokens_ending",
 		"trstctl_license_expiry_timestamp_seconds",
+		"trstctl_external_ca_client_certificate_expiry_timestamp_seconds",
 		"trstctl_lifecycle_certificates_expired",
 		"trstctl_lifecycle_renewals_overdue",
 		"trstctl_lifecycle_renewals_failing",

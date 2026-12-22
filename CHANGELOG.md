@@ -24,9 +24,10 @@
   `unblock-oauth-app` and `annotate` work without a request file; the reason is optional.
 - API tokens say when they end. A token lasts 90 days by default, and nothing warned the
   pipeline or cluster that used it. `trstctl-cli` and the Kubernetes issuer controller
-  now report it during the last 14 days, the token list marks it, and there are a metric
-  and an alert for it and for the end of the license. The controller also takes a new
-  token from its Secret without a restart.
+  now report it during the last 14 days, the token list marks it, and there are metrics
+  and alerts for it, for the end of the license and for the client certificates that
+  trstctl shows to external CAs. The controller also takes a new token from its Secret
+  without a restart.
 - An agent that restarts in the middle of a certificate renewal finishes it. If the
   answer was lost, the restarted agent was refused until its certificate ended, and a
   crash between writing the key and the certificate left an agent that did not start.

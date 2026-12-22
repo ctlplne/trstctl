@@ -6,11 +6,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/pem"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,6 +22,7 @@ import (
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/mtls"
+	"trstctl.com/trstctl/internal/observ"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -353,5 +356,42 @@ func TestAStartRenewsTheTimestampingAndSAMLCertificates(t *testing.T) {
 	renewed("the SAML certificate", ending, next, again, kept)
 	if !bytes.Equal(sameKey, pkcs8) {
 		t.Error("an identity provider that has the previous SAML certificate encrypts to a key that is gone")
+	}
+}
+
+// The certificate that trstctl shows to an external CA is the operator's to replace, and
+// when it ends that CA issues nothing any more. The metric follows the file.
+func TestTheCertificateShownToAnExternalCAIsWatched(t *testing.T) {
+	bed := newRATestBed(t)
+	file := filepath.Join(t.TempDir(), "client.pem")
+	certificate := func(life time.Duration) time.Time {
+		t.Helper()
+		der, err := crypto.SelfSignedTransportCert(bed.caKey, "trstctl client", life)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := writeCertPEM(file, der); err != nil {
+			t.Fatal(err)
+		}
+		return certificateEnd(t, der)
+	}
+	registry := observ.NewRegistry()
+	s := &Server{caClientCerts: map[string]string{"corporate-ejbca": file},
+		mCAClientExpiry: registry.GaugeVec("trstctl_external_ca_client_certificate_expiry_timestamp_seconds", "end", []string{"external_ca"})}
+	if err := s.sampleExternalCAClients(); err == nil {
+		t.Error("a missing client certificate was not reported")
+	}
+	for _, life := range []time.Duration{24 * time.Hour, 48 * time.Hour} {
+		end := certificate(life)
+		if err := s.sampleExternalCAClients(); err != nil {
+			t.Fatal(err)
+		}
+		var metrics bytes.Buffer
+		if err := registry.WriteProm(&metrics); err != nil {
+			t.Fatal(err)
+		}
+		if want := fmt.Sprintf(`{external_ca="corporate-ejbca"} %v`, float64(end.Unix())); !strings.Contains(metrics.String(), want) {
+			t.Errorf("the metric does not follow the file: want %s in\n%s", want, metrics.String())
+		}
 	}
 }

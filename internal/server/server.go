@@ -1265,6 +1265,8 @@ type Server struct {
 	mLifecycleLastOK   *observ.Gauge
 	mRenewalsFailing   *observ.Gauge
 	mTokensEnding      *observ.Gauge
+	mCAClientExpiry    *observ.GaugeVec
+	caClientCerts      map[string]string // files of the certificates shown to external CAs, by CA
 	mRenewalsOverdue   *observ.Gauge
 	mServedExpired     *observ.Gauge
 
@@ -3289,6 +3291,15 @@ func (s *Server) configureObservability(ctx context.Context, d Deps, proj *proje
 	s.mLifecycleFailures = s.registry.CounterVec("trstctl_lifecycle_scheduler_failures_total", "Lifecycle scheduler sweeps that failed.", nil).WithLabelValues()
 	s.mRenewalsFailing = s.registry.Gauge("trstctl_lifecycle_renewals_failing", "Managed certificates whose last renewal failed.")
 	s.mTokensEnding = s.registry.Gauge("trstctl_api_tokens_ending", "API tokens to replace now: they end within 14 days, or a quarter of their life if that is shorter.")
+	for _, external := range d.ExternalCAs {
+		if external.ClientCertFile != "" {
+			if s.caClientCerts == nil {
+				s.caClientCerts = map[string]string{}
+				s.mCAClientExpiry = s.registry.GaugeVec("trstctl_external_ca_client_certificate_expiry_timestamp_seconds", "Unix time at which the certificate that this deployment shows to an external CA ends.", []string{"external_ca"})
+			}
+			s.caClientCerts[external.ID] = external.ClientCertFile
+		}
+	}
 	if d.License != nil {
 		if end := d.License.Info().ExpiresAt; end != nil {
 			s.registry.Gauge("trstctl_license_expiry_timestamp_seconds", "Unix time at which the license ends.").Set(float64(end.Unix()))
@@ -4700,9 +4711,30 @@ func (s *Server) sampleRenewalHealth(ctx context.Context) error {
 	return nil
 }
 
+// sampleExternalCAClients notes when the certificates end that this deployment shows to
+// external CAs. Their operator replaces the files; the next request uses the new one.
+func (s *Server) sampleExternalCAClients() (err error) {
+	for ca, file := range s.caClientCerts {
+		der, found, readErr := readCertPEM(file)
+		if readErr == nil && !found {
+			readErr = fmt.Errorf("%s: %w", file, os.ErrNotExist)
+		}
+		if readErr == nil {
+			var end time.Time
+			if _, end, readErr = crypto.CertValidity(der); readErr == nil {
+				s.mCAClientExpiry.WithLabelValues(ca).Set(float64(end.Unix()))
+			}
+		}
+		if readErr != nil {
+			err = errors.Join(err, fmt.Errorf("client certificate for external CA %q: %w", ca, readErr))
+		}
+	}
+	return err
+}
+
 // RunRenewalHealthMonitor keeps the renewal gauges fresh on every replica, so
 // an alert does not depend on which one leads or on the scheduler running. It
-// also counts, less often, the API tokens that should be replaced.
+// also looks, less often, at the credentials that people have to replace.
 func (s *Server) RunRenewalHealthMonitor(ctx context.Context) {
 	var tokensCounted time.Time
 	for {
@@ -4712,8 +4744,8 @@ func (s *Server) RunRenewalHealthMonitor(ctx context.Context) {
 		}
 		if start.Sub(tokensCounted) >= endingTokensInterval {
 			tokensCounted = start
-			if err := s.sampleEndingTokens(ctx); err != nil && ctx.Err() == nil && s.logger != nil {
-				s.logger.Warn("counting the API tokens that end soon failed", slog.String("error", err.Error()))
+			if err := errors.Join(s.sampleEndingTokens(ctx), s.sampleExternalCAClients()); err != nil && ctx.Err() == nil && s.logger != nil {
+				s.logger.Warn("looking for credentials that end soon failed", slog.String("error", err.Error()))
 			}
 		}
 		select {

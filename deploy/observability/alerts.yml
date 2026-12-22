@@ -766,6 +766,15 @@ groups:
           summary: "an API token that somebody relies on ends soon"
           description: "A pipeline, a Kubernetes issuer or an integration that uses such a token is refused from that moment. List them with 'trstctl-cli access tokens list' (ends_soon) or in Access. Make a new token, put it wherever the old one is used, then revoke the old one; the alert clears with the revocation."
 
+      - alert: TrstctlExternalCAClientCertificateExpiring
+        expr: (trstctl_external_ca_client_certificate_expiry_timestamp_seconds - time()) < 30 * 86400
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "the certificate that trstctl shows to an external CA ends within 30 days"
+          description: "When it ends, the external CA {{ $labels.external_ca }} refuses trstctl and nothing is issued or renewed there. Get a new client certificate from that CA and replace network.client_cert_file and network.client_key_file. The next request uses the new files; no restart is needed."
+
       - alert: TrstctlLicenseEnding
         expr: (trstctl_license_expiry_timestamp_seconds - time()) < 30 * 86400
         for: 1h

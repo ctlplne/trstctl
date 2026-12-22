@@ -495,7 +495,7 @@
     },
     {
       "id": 18,
-      "title": "Time left for trstctl's own certificates and its license",
+      "title": "Time left for trstctl's own certificates, its license and its CA clients",
       "type": "stat",
       "datasource": {
         "type": "prometheus",
@@ -520,6 +520,10 @@
         {
           "expr": "min(trstctl_license_expiry_timestamp_seconds) - time()",
           "legendFormat": "license"
+        },
+        {
+          "expr": "min(trstctl_external_ca_client_certificate_expiry_timestamp_seconds) by (external_ca) - time()",
+          "legendFormat": "client certificate for {{external_ca}}"
         }
       ]
     },
