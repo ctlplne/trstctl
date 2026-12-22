@@ -922,6 +922,22 @@ func (o *Outbox) DispatchOneScoped(ctx context.Context, h Handler, scope Destina
 	return true, o.dispatchClaim(ctx, h, claim)
 }
 
+// HasOpenWork reports whether a sweep of any family could find something to claim: a
+// row that waits for delivery, or one whose worker let its lease run out.
+func (o *Outbox) HasOpenWork(ctx context.Context) (open bool, err error) {
+	batch := &pgx.Batch{}
+	batch.Queue(
+		//trstctl:system-query — the dispatcher serves every tenant, cross-tenant by design; it learns only whether any row is open (AN-1 exemption).
+		`SELECT EXISTS (SELECT 1 FROM outbox WHERE status = 'pending')
+		     OR EXISTS (SELECT 1 FROM outbox WHERE status = 'processing' AND lease_until <= $1)`, o.clockNow())
+	if err := o.store.WithSystemBatch(ctx, batch, func(results pgx.BatchResults) error {
+		return results.QueryRow().Scan(&open)
+	}); err != nil {
+		return false, fmt.Errorf("orchestrator: look for open outbox work: %w", err)
+	}
+	return open, nil
+}
+
 // DeliveryActivity distinguishes a worker handling a claimed row from a worker
 // checking an empty queue. A handler can enqueue work in a different family
 // before it finishes. Its completion invalidates older empty scans.

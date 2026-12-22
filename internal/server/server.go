@@ -3921,11 +3921,19 @@ func (s *Server) RunDispatcher(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			s.dispatchOnce(ctx)
+			s.sweepOutbox(ctx)
 		case <-s.outboxWake:
 			s.dispatchOnce(ctx)
 		}
 	}
+}
+
+// sweepOutbox is the periodic sweep. A sweep is a claim for every worker of every
+// family, some sixty transactions a second in an idle deployment, so it first asks once
+// whether there is anything to claim.
+func (s *Server) sweepOutbox(ctx context.Context) {
+	open, err := s.outbox.HasOpenWork(ctx)
+	s.dispatchFamilies(ctx, open || err != nil)
 }
 
 // wakeOutbox asks the normal bounded dispatcher worker to sweep promptly after a
@@ -3951,7 +3959,11 @@ func (s *Server) wakeOutbox() {
 // Older embedded compositions and focused tests may provide only the legacy
 // SubsystemOutbox pool. In that case retain the old one-task/unscoped behavior;
 // production Configs always installs every family pool.
-func (s *Server) dispatchOnce(ctx context.Context) {
+func (s *Server) dispatchOnce(ctx context.Context) { s.dispatchFamilies(ctx, true) }
+
+// dispatchFamilies is dispatchOnce, or with claim false only what the families do
+// besides claiming: event-key destruction cleans up after its deliveries.
+func (s *Server) dispatchFamilies(ctx context.Context, claim bool) {
 	// While Drain owns the family sweeps, more ticks would only refill the live
 	// pools with duplicate searches. Count a submission that crossed its start
 	// so the drain can still wait for any work it hands to a pool.
@@ -3961,6 +3973,9 @@ func (s *Server) dispatchOnce(ctx context.Context) {
 		return
 	}
 	if !s.hasOutboxFamilyPool() && s.eventKeyDelivery == nil {
+		if !claim {
+			return
+		}
 		run := func() { _, _ = s.outbox.Dispatch(ctx, s.obHandler) }
 		if s.bulk == nil || s.bulk.Pool(bulkhead.SubsystemOutbox) == nil {
 			run()
@@ -3972,7 +3987,14 @@ func (s *Server) dispatchOnce(ctx context.Context) {
 
 	for _, family := range outboxDispatchFamilies {
 		family := family
-		for range s.outboxFamilyConcurrency(family) {
+		sweeps := s.outboxFamilyConcurrency(family)
+		if !claim {
+			sweeps = 0
+			if family.eventKeyKind == 2 {
+				sweeps = 1
+			}
+		}
+		for range sweeps {
 			run := func() { _, _ = s.dispatchOutboxFamily(ctx, family) }
 			pool := family.pool
 			if s.bulk.Pool(pool) == nil {

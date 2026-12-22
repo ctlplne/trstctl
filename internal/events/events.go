@@ -1785,6 +1785,36 @@ func (l *Log) TailFromAdmitted(
 	return l.tailFrom(ctx, checkpoint, admit, fn)
 }
 
+const (
+	// tailIdleInterval is how often an idle tail looks at the log's head, and so the
+	// longest it adds to the first event after a pause.
+	tailIdleInterval = 250 * time.Millisecond
+	// tailIdleLimit is how long it goes without a fetch. Only a fetch sees a replaced
+	// stream generation, and an event that was applied but not acknowledged.
+	tailIdleLimit = 5 * time.Second
+)
+
+// awaitTailWork returns once the log's head is not the one an empty fetch saw, once
+// tailIdleLimit has passed, or when ctx ends.
+func (l *Log) awaitTailWork(ctx context.Context, head uint64) {
+	limit := time.NewTimer(tailIdleLimit)
+	defer limit.Stop()
+	tick := time.NewTicker(tailIdleInterval)
+	defer tick.Stop()
+	for {
+		if current, err := l.LastSequence(ctx); err != nil || current != head {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-limit.C:
+			return
+		case <-tick.C:
+		}
+	}
+}
+
 func (l *Log) tailFrom(
 	ctx context.Context,
 	checkpoint TailCheckpointSource,
@@ -1800,12 +1830,20 @@ func (l *Log) tailFrom(
 		lastApplied        uint64
 		haveLastApplied    bool
 		responderRetries   int
+		idle               bool   // the last fetch found nothing to deliver
+		idleHead           uint64 // the log's head when it did
 	)
 
 	for {
+		// An empty fetch still costs an admission in PostgreSQL and a history view.
+		// While the log stands still the only question is whether it does.
+		if idle {
+			l.awaitTailWork(ctx, idleHead)
+		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		idle = false
 		read := func(admitted context.Context) error {
 			return l.withHistoryRead(admitted, func(readCtx context.Context) error {
 				name, stream, err := l.resolveActiveStream(readCtx)
@@ -1876,7 +1914,11 @@ func (l *Log) tailFrom(
 					}
 					return fmt.Errorf("events: tail fetch: %w", err)
 				}
+				if info := stream.CachedInfo(); info != nil {
+					idle, idleHead = true, info.State.LastSeq
+				}
 				for msg := range batch.Messages() {
+					idle = false
 					md, metadataErr := msg.Metadata()
 					if metadataErr != nil {
 						_ = msg.Nak()

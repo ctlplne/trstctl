@@ -309,6 +309,11 @@ func (r *DeploymentRotation) Step(ctx context.Context) (done bool, err error) {
 	if r == nil || r.store == nil {
 		return true, nil
 	}
+	// A step keeps every other use of a key waiting, and an idle server asks for one
+	// every few seconds.
+	if _, _, due, err := r.due(ctx); err != nil || !due {
+		return true, err
+	}
 	err = r.store.WithRestoreActivity(ctx, store.RestoreControlTenantID, uuid.NewString(),
 		"maintenance", "deployment-kek-step", func(restoreCtx context.Context) error {
 			return r.store.WithGlobalKeyStateAdmission(restoreCtx, store.KeyStateExclusive, func(admitted context.Context) error {
@@ -320,32 +325,39 @@ func (r *DeploymentRotation) Step(ctx context.Context) (done bool, err error) {
 	return done, err
 }
 
+// due reads the recorded rotation and says whether it has work for a step now: finish is
+// the last piece of a completed one, reopening the application-secret gate.
+func (r *DeploymentRotation) due(ctx context.Context) (current store.DeploymentKEKDomain, finish, due bool, err error) {
+	current, found, err := r.store.DeploymentKEKDomain(ctx)
+	if err != nil || !found {
+		return current, false, false, err
+	}
+	if current.OperationStatus == store.DeploymentKEKOperationCompleted {
+		gate, gateFound, err := r.store.GetTenantApplicationSecretRewrapGate(ctx, current.OperatorTenantID)
+		finish = err == nil && gateFound && gate.InProgress && gate.Kind == "deployment" && gate.OperationID == current.OperationID
+		return current, finish, finish, err
+	}
+	if !current.Rotating() || current.OperationStatus != store.DeploymentKEKOperationRunning {
+		return current, false, false, nil
+	}
+	r.keyring.Observe(current)
+	settling := current.Stage == store.DeploymentKEKStageSettling && current.StartedAt != nil && r.now().Sub(*current.StartedAt) < r.settle
+	return current, false, !settling, nil
+}
+
 func (r *DeploymentRotation) stepAdmitted(ctx context.Context) (done bool, err error) {
 	if r == nil {
 		return true, nil
 	}
-	current, found, err := r.store.DeploymentKEKDomain(ctx)
-	if err != nil {
+	current, finish, due, err := r.due(ctx)
+	if err != nil || !due {
 		return true, err
 	}
-	if found && current.OperationStatus == store.DeploymentKEKOperationCompleted {
-		gate, gateFound, err := r.store.GetTenantApplicationSecretRewrapGate(ctx, current.OperatorTenantID)
-		if err != nil {
-			return true, err
-		}
-		if gateFound && gate.InProgress && gate.Kind == "deployment" && gate.OperationID == current.OperationID {
-			return true, r.store.CompleteDeploymentApplicationSecretRewrap(ctx, current.OperationID)
-		}
+	if finish {
+		return true, r.store.CompleteDeploymentApplicationSecretRewrap(ctx, current.OperationID)
 	}
-	if !found || !current.Rotating() || current.OperationStatus != store.DeploymentKEKOperationRunning {
-		return true, nil
-	}
-	r.keyring.Observe(current)
 	switch current.Stage {
 	case store.DeploymentKEKStageSettling:
-		if current.StartedAt != nil && r.now().Sub(*current.StartedAt) < r.settle {
-			return true, nil
-		}
 		tenants, err := r.tenantIDs(ctx)
 		if err != nil {
 			return true, err

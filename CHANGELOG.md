@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+- An idle server asks far less of PostgreSQL: some 70 transactions a second became about
+  ten. It also no longer keeps all key use waiting every five seconds to ask whether a
+  key rotation needs a step.
 - After a control plane was killed, the tenants it was working for can migrate and rotate
   their keys again. The operations it left open blocked that for good, and an in-place
   full restore with it; the leading replica now settles them from the event log.
