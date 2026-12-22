@@ -38,7 +38,7 @@ API keys, and SPIFFE workload identities. No per-certificate or ephemeral-identi
 Run this command as your own user to verify the release, install the server, signer, agent and CLI, and start a local evaluation. On macOS, review the signer protections described in the terminal and confirm before starting.
 
 ```bash
-installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/b539ba13df54e4fa593674d027be2c3192cefc42/scripts/install-standalone.sh) && bash -c "$installer" -- --start
+installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/4b95ecf28bd738c6c1c4a0d9eadfec657ef25d66/scripts/install-standalone.sh) && bash -c "$installer" -- --start
 ```
 
 Keep this terminal open. [Claim the administrator account](docs/getting-started.md#claim-the-install) with the one-time link. If the link is hidden, run `"$HOME/.local/share/trstctl/bin/trstctl-eval" setup-link` in a second private terminal. Press Ctrl-C to stop.
@@ -56,7 +56,7 @@ Download the latest archives directly for [Linux x86-64](https://github.com/ctlp
 On a workstation with Docker Compose, this command verifies the release manifest, pulls the pinned images and starts a blank installation.
 
 ```bash
-installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/b539ba13df54e4fa593674d027be2c3192cefc42/scripts/install-standalone.sh) && bash -c "$installer" -- --compose
+installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/4b95ecf28bd738c6c1c4a0d9eadfec657ef25d66/scripts/install-standalone.sh) && bash -c "$installer" -- --compose
 ```
 
 If you already created an administrator, sign in at https://localhost:8443.

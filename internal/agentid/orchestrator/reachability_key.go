@@ -37,7 +37,7 @@ func provisionReachabilityVerdictSigner(floorDir string, wrapper seal.KeyWrapper
 		return nil, reach.VerdictKeyRef{}, err
 	}
 	if err := remote.ProvisionAgentReachabilityKey(context.Background(), key.ID, public.DER); status.Code(err) == codes.AlreadyExists {
-		return nil, reach.VerdictKeyRef{}, fmt.Errorf("agentid outbox: the signer trusts the verdict key of another control plane, not %s: %w; a further replica of a running deployment starts with the first one's sealed key: remove this new one and copy the files the replicas share (docs/operations.md, section \"What replicas share\")", ReachabilityPublicKeyPath(floorDir), err)
+		return nil, reach.VerdictKeyRef{}, fmt.Errorf("agentid outbox: the signer trusts the verdict key of another control plane, not %s: %w; a signer never replaces that trust, so remove this new key and put back the sealed one it belongs to: from a backup of the signer key store, or, for a further replica of a running deployment, with the files the replicas share (docs/operations.md, section \"What replicas share\")", ReachabilityPublicKeyPath(floorDir), err)
 	} else if err != nil {
 		return nil, reach.VerdictKeyRef{}, fmt.Errorf("agentid outbox: confirm signer verdict trust (operator public key: %s): %w; this is the one-time signer-operator step: review that public key, run trstctl-signer --keystore <the signer key store> --agid-provision-trust=<binding.json> once (or --agid-provision-verdict-pem=<that public key PEM file, or - for stdin> --agid-verdict-key-id=%s), then start again (see docs/getting-started.md, section \"Bare-binary first boot\"). Public key PEM:\n%s", ReachabilityPublicKeyPath(floorDir), err, key.ID, crypto.MarshalPublicKeyPEM(public.DER))
 	}

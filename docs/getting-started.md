@@ -13,7 +13,7 @@ as your own user.
 **Standalone.** Install the four verified programs and start a local evaluation. macOS asks for explicit consent to run the signer with its local evaluation settings.
 
 ```bash
-installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/b539ba13df54e4fa593674d027be2c3192cefc42/scripts/install-standalone.sh) && bash -c "$installer" -- --start
+installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/4b95ecf28bd738c6c1c4a0d9eadfec657ef25d66/scripts/install-standalone.sh) && bash -c "$installer" -- --start
 ```
 
 Keep the terminal open and [follow the private administrator setup link](#claim-the-install). If the link is hidden, use `"$HOME/.local/share/trstctl/bin/trstctl-eval" setup-link` in a second private terminal. The evaluation uses `$HOME/.local/share/trstctl/evaluation`. Press Ctrl-C to stop.
@@ -24,7 +24,7 @@ To reopen the installed version, run `"$HOME/.local/share/trstctl/bin/trstctl-ev
 three pinned images.
 
 ```bash
-installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/b539ba13df54e4fa593674d027be2c3192cefc42/scripts/install-standalone.sh) && bash -c "$installer" -- --compose
+installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/4b95ecf28bd738c6c1c4a0d9eadfec657ef25d66/scripts/install-standalone.sh) && bash -c "$installer" -- --compose
 ```
 
 If you already created your administrator, sign in at https://localhost:8443.

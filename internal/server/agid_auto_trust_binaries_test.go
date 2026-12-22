@@ -259,8 +259,8 @@ func TestAutoTrustFirstBootOfTheRealBinariesNeedsNoManualStep(t *testing.T) {
 	third.stop(t)
 
 	// A changed control-plane key (here: its custody replaced) meets trust the
-	// signer already holds. It must fail closed, naming the manual step, and must
-	// not re-provision or touch the signer's trust.
+	// signer already holds. It must fail closed, saying to put the old key back, and
+	// must not re-provision or touch the signer's trust.
 	if err := os.RemoveAll(lab.controlPlaneDir()); err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +269,7 @@ func TestAutoTrustFirstBootOfTheRealBinariesNeedsNoManualStep(t *testing.T) {
 	if err == nil {
 		t.Fatalf("a changed verdict key was accepted\n%s", output)
 	}
-	for _, want := range []string{"bound to another authority", "--agid-provision-trust"} {
+	for _, want := range []string{"bound to another authority", "from a backup of the signer key store", "What replicas share"} {
 		if !strings.Contains(output, want) {
 			t.Fatalf("refusal does not say %q\n%s", want, output)
 		}
