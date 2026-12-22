@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -165,6 +166,66 @@ func TestStagedProjectionReplayWaitsForCommittedReceipt(t *testing.T) {
 	}
 	if err := <-replayDone; !errors.Is(err, store.ErrProjectionStagedEventMismatch) {
 		t.Fatalf("replay checked committed event binding: %v", err)
+	}
+}
+
+// certificateOrderProbe is an extension that notes the certificate order it runs in.
+type certificateOrderProbe struct{ orders []string }
+
+func (*certificateOrderProbe) Name() string                              { return "certificate-order-probe" }
+func (*certificateOrderProbe) Reset(context.Context) error               { return nil }
+func (*certificateOrderProbe) Apply(context.Context, events.Event) error { return nil }
+func (p *certificateOrderProbe) PreviewTx(ctx context.Context, tx pgx.Tx, _ events.Event) error {
+	var order string
+	err := tx.QueryRow(ctx, `SELECT coalesce(current_setting('trstctl.certificate_projection_tenant',true),'')
+		|| '@' || coalesce(current_setting('trstctl.certificate_projection_sequence',true),'')`).Scan(&order)
+	p.orders = append(p.orders, order)
+	return err
+}
+
+// Staging opens the certificate order of its event and closes it again, so neither an
+// extension's preview nor what the producer writes next looks like part of that event.
+func TestStagingClosesItsCertificateOrder(t *testing.T) {
+	st := newStore(t)
+	ctx := t.Context()
+	for name, options := range map[string]func(*certificateOrderProbe) []projections.Option{
+		"alone": func(*certificateOrderProbe) []projections.Option { return nil },
+		"with an extension": func(p *certificateOrderProbe) []projections.Option {
+			return []projections.Option{projections.WithEventProjection(p)}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			extension, after := &certificateOrderProbe{}, &certificateOrderProbe{}
+			attached := options(extension)
+			projector := projections.New(st, attached...)
+			if err := st.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+				for sequence := uint64(1); sequence <= 2; sequence++ {
+					data, err := json.Marshal(projections.NotificationRoutingPolicyUpserted{
+						ID: uuid.NewString(), Name: "Staged route", ScopeKind: "manual",
+					})
+					if err != nil {
+						return err
+					}
+					event := events.Event{ID: uuid.NewString(), Type: projections.EventNotificationRoutingPolicyUpserted,
+						TenantID: tenantA, Sequence: sequence, Time: time.Now().UTC(), SchemaVersion: 1, Data: data}
+					if err := projector.StagePreappendTx(ctx, tx, event); err != nil {
+						return err
+					}
+					if err := after.PreviewTx(ctx, tx, event); err != nil {
+						return err
+					}
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if want := []string{"@", "@"}; !slices.Equal(after.orders, want) {
+				t.Errorf("the producer's transaction stayed in the certificate order %q", after.orders)
+			}
+			if len(extension.orders) != 2*len(attached) || slices.ContainsFunc(extension.orders, func(order string) bool { return order != "@" }) {
+				t.Errorf("the extension's previews ran in the certificate orders %q", extension.orders)
+			}
+		})
 	}
 }
 

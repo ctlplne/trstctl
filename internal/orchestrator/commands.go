@@ -406,28 +406,13 @@ func (o *Orchestrator) emitPreparedTx(ctx context.Context, tx pgx.Tx, next event
 			// that nothing retains the ID yet (events.MintEventID).
 			ctx, next.ID = events.MintEventID(ctx)
 		}
-		candidate := next
-		if candidate.Time.IsZero() {
-			candidate.Time = time.Now().UTC()
-		}
-		if candidate.SchemaVersion == 0 {
-			candidate.SchemaVersion = events.DefaultSchemaVersion
-		}
-		if candidate.Actor == nil {
-			if actor, ok := events.ActorFromContext(ctx); ok {
-				candidate.Actor = &actor
+		// The served log applies the exact event to this transaction before it
+		// publishes it, and refuses one that does not project. Any other log
+		// needs that preview here.
+		if !o.log.StagesCoreEvents() || !(projections.OrdinaryCoreEvent(next) || projections.ProtectedCoreEvent(next)) {
+			if err := o.previewEventTx(ctx, tx, next); err != nil {
+				return err
 			}
-		}
-		latest, err := o.log.LastSequence(ctx)
-		if err != nil {
-			return err
-		}
-		if latest == ^uint64(0) {
-			return errors.New("orchestrator: event sequence exhausted")
-		}
-		candidate.Sequence = latest + 1
-		if err := o.proj.PreviewTx(ctx, tx, candidate); err != nil {
-			return err
 		}
 	}
 	var err error
@@ -436,6 +421,31 @@ func (o *Orchestrator) emitPreparedTx(ctx context.Context, tx pgx.Tx, next event
 		return err
 	}
 	return o.proj.ApplyTx(ctx, tx, *ev)
+}
+
+// previewEventTx proves that next would project at the log's current position, and
+// changes nothing.
+func (o *Orchestrator) previewEventTx(ctx context.Context, tx pgx.Tx, candidate events.Event) error {
+	if candidate.Time.IsZero() {
+		candidate.Time = time.Now().UTC()
+	}
+	if candidate.SchemaVersion == 0 {
+		candidate.SchemaVersion = events.DefaultSchemaVersion
+	}
+	if candidate.Actor == nil {
+		if actor, ok := events.ActorFromContext(ctx); ok {
+			candidate.Actor = &actor
+		}
+	}
+	latest, err := o.log.LastSequence(ctx)
+	if err != nil {
+		return err
+	}
+	if latest == ^uint64(0) {
+		return errors.New("orchestrator: event sequence exhausted")
+	}
+	candidate.Sequence = latest + 1
+	return o.proj.PreviewTx(ctx, tx, candidate)
 }
 
 // RecordAuthzDecision appends an immutable authorization decision event. It does
@@ -2339,7 +2349,7 @@ func (o *Orchestrator) projectApprovedCertificateFenceUnbarriered(
 		}
 		event := retained
 		if !retainedFound {
-			if err := o.guardCertificateRecordingAppendTx(ctx, tx, tenantID, material); err != nil {
+			if _, err := o.guardCertificateRecordingAppendTx(ctx, tx, tenantID, material); err != nil {
 				return err
 			}
 			event, err = o.log.Append(ctx, candidate)

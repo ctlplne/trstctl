@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 )
@@ -20,25 +21,37 @@ import (
 // exists. The transaction is already tenant/RLS scoped; this lock does not
 // replace that boundary. Hash collisions only serialize unrelated fingerprints.
 func (s *Store) LockCertificateRecordingTx(ctx context.Context, tx pgx.Tx, tenantID, fingerprint string) error {
+	return s.lockCertificateRecordingThenTx(ctx, tx, tenantID, fingerprint, nil, nil)
+}
+
+// LockCertificateRecordingHeadTx is LockCertificateRecordingTx followed by
+// CertificateRecordingHeadTx, which reads under the locks, in one round trip.
+func (s *Store) LockCertificateRecordingHeadTx(ctx context.Context, tx pgx.Tx, tenantID, fingerprint string) (head CertificateRecordingHead, err error) {
+	err = s.lockCertificateRecordingThenTx(ctx, tx, tenantID, fingerprint,
+		func(batch *pgx.Batch) { batch.Queue(certificateRecordingHeadSQL, tenantID, fingerprint) },
+		func(r pgx.BatchResults) (err error) {
+			head, err = scanCertificateRecordingHead(r.QueryRow())
+			return err
+		})
+	return head, err
+}
+
+func (s *Store) lockCertificateRecordingThenTx(ctx context.Context, tx pgx.Tx, tenantID, fingerprint string,
+	queue func(*pgx.Batch), read func(pgx.BatchResults) error,
+) error {
 	if tenantID == "" || fingerprint == "" {
 		return errors.New("store: certificate recording requires tenant and fingerprint")
 	}
-	var scoped bool
-	if err := tx.QueryRow(ctx,
-		`SELECT current_setting('trstctl.tenant_id',true)::uuid = $1::uuid`, tenantID).Scan(&scoped); err != nil {
-		return err
-	}
-	if !scoped {
-		return errors.New("store: certificate recording tenant differs from transaction scope (AN-1)")
-	}
+	batch := &pgx.Batch{}
+	// A transaction of another tenant fails here, and PostgreSQL then runs nothing
+	// that follows: no lock is taken for a tenant outside the transaction's scope.
+	batch.Queue(`SELECT 1 / CASE WHEN current_setting('trstctl.tenant_id',true)::uuid = $1::uuid THEN 1 ELSE 0 END`, tenantID)
 	// Live writers must take the relation lock before the fingerprint lock.
 	// Otherwise a rebuild could hold the table and wait on our fingerprint
 	// while we hold that fingerprint and wait on its table: a lock inversion.
-	// The scope check above completes before any lock is sent. PostgreSQL then
-	// executes this finite batch in the same relation -> metadata -> fingerprint
-	// order as individual calls. Close drains every result and propagates any
-	// statement failure before the caller can read history or append an event.
-	batch := &pgx.Batch{}
+	// PostgreSQL executes this finite batch in the same relation -> metadata ->
+	// fingerprint order as individual calls, and any statement failure is
+	// returned before the caller can read history or append an event.
 	batch.Queue(`LOCK TABLE certificates IN ROW EXCLUSIVE MODE`)
 	batch.Queue(certificateMetadataOrderLockSQL, tenantID)
 	// Atomic rebuild/restore already excludes every other certificate writer.
@@ -51,7 +64,27 @@ func (s *Store) LockCertificateRecordingTx(ctx context.Context, tx pgx.Tx, tenan
 		SELECT 1 FROM pg_locks WHERE pid=pg_backend_pid() AND locktype='relation'
 		AND relation='certificates'::regclass AND mode='AccessExclusiveLock' AND granted
 	)`, tenantID, fingerprint)
-	return tx.SendBatch(ctx, batch).Close()
+	if queue != nil {
+		queue(batch)
+	}
+	return runTxBatch(ctx, tx, batch, func(r pgx.BatchResults) error {
+		if _, err := r.Exec(); err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "22012" {
+				return errors.New("store: certificate recording tenant differs from transaction scope (AN-1)")
+			}
+			return err
+		}
+		for range 3 {
+			if _, err := r.Exec(); err != nil {
+				return err
+			}
+		}
+		if read == nil {
+			return nil
+		}
+		return read(r)
+	})
 }
 
 // ErrCertificateRecordingRebuildRequired distinguishes an upgraded old row from
@@ -66,11 +99,15 @@ type CertificateRecordingHead struct {
 }
 
 func (s *Store) CertificateRecordingHeadTx(ctx context.Context, tx pgx.Tx, tenantID, fingerprint string) (CertificateRecordingHead, error) {
+	return scanCertificateRecordingHead(tx.QueryRow(ctx, certificateRecordingHeadSQL, tenantID, fingerprint))
+}
+
+const certificateRecordingHeadSQL = `SELECT recording_event_id,recording_sequence FROM certificates WHERE tenant_id=$1 AND fingerprint=$2`
+
+func scanCertificateRecordingHead(row pgx.Row) (CertificateRecordingHead, error) {
 	var head CertificateRecordingHead
 	var seq int64
-	err := tx.QueryRow(ctx,
-		`SELECT recording_event_id,recording_sequence FROM certificates WHERE tenant_id=$1 AND fingerprint=$2`,
-		tenantID, fingerprint).Scan(&head.EventID, &seq)
+	err := row.Scan(&head.EventID, &seq)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return head, nil
 	}

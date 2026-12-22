@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -30,8 +31,17 @@ type staggeredOutboxClaims struct {
 	lane   chan struct{}
 }
 
-func (s *staggeredOutboxClaims) TraceQueryStart(ctx context.Context, _ *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
-	if !s.armed.Load() || !strings.Contains(q.SQL, "WITH candidate AS") || !strings.Contains(q.SQL, "FROM outbox o") {
+func (s *staggeredOutboxClaims) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	return ctx
+}
+
+func (*staggeredOutboxClaims) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// A claim travels with the lease recovery before it and its commit.
+func (s *staggeredOutboxClaims) TraceBatchStart(ctx context.Context, _ *pgx.Conn, batch pgx.TraceBatchStartData) context.Context {
+	if !s.armed.Load() || !slices.ContainsFunc(batch.Batch.QueuedQueries, func(q *pgx.QueuedQuery) bool {
+		return strings.Contains(q.SQL, "WITH candidate AS") && strings.Contains(q.SQL, "FROM outbox o")
+	}) {
 		return ctx
 	}
 	select {
@@ -50,7 +60,9 @@ func (s *staggeredOutboxClaims) TraceQueryStart(ctx context.Context, _ *pgx.Conn
 	return ctx
 }
 
-func (*staggeredOutboxClaims) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+func (*staggeredOutboxClaims) TraceBatchQuery(context.Context, *pgx.Conn, pgx.TraceBatchQueryData) {}
+
+func (*staggeredOutboxClaims) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData) {}
 
 func TestOutboxDrainBacksOffOnlyRepeatedEmptyPolls(t *testing.T) {
 	var worker outboxDrainWorker

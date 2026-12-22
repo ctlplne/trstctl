@@ -342,6 +342,13 @@ func Open(ctx context.Context, dsn string, opts ...OpenOption) (*Store, error) {
 	}
 	slog.Info("store: connection budget", slog.Int("request", int(sizes.Request)), slog.Int("probe", int(sizes.Probe)), slog.Int("reserved", int(sizes.Reserved)),
 		slog.Int("bookkeeping", int(sizes.Bookkeeping)), slog.Int("lock", int(sizes.Lock)), slog.Int("restore", int(sizes.Restore)), slog.Int("total_per_replica", int(sizes.Total())))
+	lossy, err := lossySettings(ctx, pool)
+	if err != nil {
+		slog.Warn("store: read PostgreSQL's durability settings", slog.String("error", err.Error()))
+	}
+	for _, setting := range lossy {
+		slog.Warn("PostgreSQL can lose a change that it has confirmed; turn this setting on", slog.String("setting", setting))
+	}
 	return &Store{
 		pool:                        pool,
 		rewrapFleetCutover:          options.rewrapFleetCutover,
@@ -648,6 +655,7 @@ func (s *Store) withTenantTxOptions(ctx context.Context, tenantID string, option
 			tx, err = s.beginTenantTx(ctx, setup)
 			setUp = true
 		} else {
+			options.CommitQuery = s.admittedCommit(ctx)
 			tx, err = s.beginTx(ctx, options)
 		}
 		if err != nil {
@@ -686,10 +694,12 @@ func (s *Store) withTenantTxOptions(ctx context.Context, tenantID string, option
 	if err := fn(tx); err != nil {
 		return err
 	}
-	if err := s.AssertGlobalKeyStateAdmissionAlive(ctx); err != nil {
-		return err
+	if ownsExclusiveFence {
+		if err := s.AssertGlobalKeyStateAdmissionAlive(ctx); err != nil {
+			return err
+		}
 	}
-	return tx.Commit(ctx)
+	return s.commitAdmitted(ctx, tx)
 }
 
 // WithTenantProjection runs trusted event-derived state maintenance under the
@@ -735,6 +745,7 @@ func (s *Store) withTenantProjectionTxOptions(
 			tx, err = s.beginTenantTx(ctx, setup)
 			setUp = true
 		} else {
+			options.CommitQuery = s.admittedCommit(ctx)
 			tx, err = s.beginTx(ctx, options)
 		}
 	}
@@ -764,10 +775,12 @@ func (s *Store) withTenantProjectionTxOptions(
 	if err := fn(tx); err != nil {
 		return err
 	}
-	if err := s.AssertGlobalKeyStateAdmissionAlive(ctx); err != nil {
-		return err
+	if ownsExclusiveFence {
+		if err := s.AssertGlobalKeyStateAdmissionAlive(ctx); err != nil {
+			return err
+		}
 	}
-	return tx.Commit(ctx)
+	return s.commitAdmitted(ctx, tx)
 }
 
 // TruncateTenants empties the tenants read model (used when rebuilding a

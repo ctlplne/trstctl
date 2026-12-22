@@ -32,14 +32,26 @@ func (s *Store) ProjectionTenantQuarantinedTx(ctx context.Context, tx pgx.Tx, te
 	// round trip.
 	var quarantined bool
 	batch := &pgx.Batch{}
+	queueTenantQuarantineCheck(batch, tenantID)
+	if err := runTxBatch(ctx, tx, batch, func(r pgx.BatchResults) (err error) {
+		quarantined, err = readTenantQuarantineCheck(r)
+		return err
+	}); err != nil {
+		return false, err
+	}
+	return quarantined, nil
+}
+
+func queueTenantQuarantineCheck(batch *pgx.Batch, tenantID string) {
 	batch.Queue(lockProjectionTenantQuarantineSQL, projectionTenantQuarantineLockName(tenantID))
 	batch.Queue(`SELECT EXISTS (SELECT 1 FROM projection_tenant_quarantines WHERE tenant_id=$1)`, tenantID)
-	if err := runTxBatch(ctx, tx, batch, func(r pgx.BatchResults) error {
-		if _, err := r.Exec(); err != nil {
-			return fmt.Errorf("store: lock projection tenant quarantine: %w", err)
-		}
-		return r.QueryRow().Scan(&quarantined)
-	}); err != nil {
+}
+
+func readTenantQuarantineCheck(r pgx.BatchResults) (quarantined bool, err error) {
+	if _, err := r.Exec(); err != nil {
+		return false, fmt.Errorf("store: lock projection tenant quarantine: %w", err)
+	}
+	if err := r.QueryRow().Scan(&quarantined); err != nil {
 		return false, fmt.Errorf("store: read projection tenant quarantine in transaction: %w", err)
 	}
 	return quarantined, nil

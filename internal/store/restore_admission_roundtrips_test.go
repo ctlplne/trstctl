@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -85,15 +86,25 @@ func TestAdmissionChecksAreOneRoundTripEach(t *testing.T) {
 	err = s.WithGlobalKeyStateAdmission(ctx, store.KeyStateShared, func(admitted context.Context) error {
 		return s.WithTenant(admitted, tenantA, func(tx pgx.Tx) error {
 			tracer.take()
+			tracer.takeBatched()
 			owned, err := s.BindKeyStateOwnerTx(admitted, tx, tenantA, store.KeyStateShared)
 			if err != nil {
 				return err
 			}
-			// One batch for the lock and the owner marker, then one liveness probe.
-			if sent := tracer.take(); !reflect.DeepEqual(sent, []string{"[batch]", "SELECT 1"}) {
-				t.Fatalf("BindKeyStateOwnerTx sent %q; want one batch and one liveness probe", sent)
+			// The commit lock, the proof that the admission still stands now that the
+			// lock is held, and the owner's marker, in that order.
+			want := []string{"pg_advisory_xact_lock_shared", "pg_try_advisory_xact_lock_shared", "trstctl.key_state_owner"}
+			if sent, batched := tracer.take(), tracer.takeBatched(); !reflect.DeepEqual(sent, []string{"[batch]"}) || !slices.EqualFunc(batched, want, strings.Contains) {
+				t.Fatalf("BindKeyStateOwnerTx sent %q with %q; want one batch of %q", sent, batched, want)
 			}
-			return s.RequireKeyStateOwnerTx(owned, tx, tenantA, store.KeyStateShared)
+			if err := s.RequireKeyStateOwnerTx(owned, tx, tenantA, store.KeyStateShared); err != nil {
+				return err
+			}
+			want = []string{"current_setting('trstctl.key_state_owner', true), current_role, pg_try_advisory_xact_lock_shared"}
+			if sent, batched := tracer.take(), tracer.takeBatched(); !reflect.DeepEqual(sent, []string{"[batch]"}) || !slices.EqualFunc(batched, want, strings.Contains) {
+				t.Fatalf("RequireKeyStateOwnerTx sent %q with %q; want the marker and the admission's proof in one statement", sent, batched)
+			}
+			return nil
 		})
 	})
 	if err != nil {

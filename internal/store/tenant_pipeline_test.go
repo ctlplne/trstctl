@@ -56,15 +56,21 @@ func tracedStore(t *testing.T) (*store.Store, *setupTracer) {
 
 func TestTenantStatementsRecheckLiveKeyStateAdmissionBeforeCommit(t *testing.T) {
 	s, tracer := tracedStore(t)
+	// The proof that the admission's session still stands is the statement right before
+	// COMMIT, in the round trip that carries it.
 	checkCommit := func() {
 		t.Helper()
-		sent := tracer.take()
-		if len(sent) < 2 || sent[len(sent)-2] != "SELECT 1" || sent[len(sent)-1] != "commit" {
-			t.Fatalf("tenant transaction must check its admission session immediately before commit, got %q", sent)
+		sent, batched := tracer.take(), tracer.takeBatched()
+		if last := sent[len(sent)-1]; last != "[batch]" {
+			batched = strings.Split(last, "; ")
+		}
+		if n := len(batched); n < 2 || !strings.Contains(batched[n-2], "SELECT 1 / CASE WHEN pg_try_advisory_xact_lock_shared(") || !strings.EqualFold(batched[n-1], "commit") {
+			t.Fatalf("tenant transaction must check its admission session immediately before commit, got %q with %q", sent, batched)
 		}
 	}
 	err := s.WithGlobalKeyStateAdmission(t.Context(), store.KeyStateShared, func(ctx context.Context) error {
 		tracer.take()
+		tracer.takeBatched()
 		err := s.WithTenantFirst(ctx, tenantA, insertOwner, []any{tenantA, "admitted-owner"},
 			func(_ pgconn.CommandTag, err error, _ store.TxStatements) error { return err })
 		if err != nil {

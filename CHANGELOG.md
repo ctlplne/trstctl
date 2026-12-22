@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+- Issuing a certificate or writing a secret waits for the database about half as often.
+  One issuance needs 139 round trips to PostgreSQL where it needed 258, and 10 commits
+  that wait for the disk where it needed 24, so a slow disk or a distant database costs
+  much less. What a caller, a certificate authority or a device has been told is still on
+  disk first, as a test that crashes PostgreSQL shows.
+- The server warns at startup when PostgreSQL is set to lose commits it has confirmed
+  (`fsync`, `full_page_writes` or `synchronous_commit` off).
 - An administrator can find the ID that gives a single sign-on user a role: the person
   reads it in their account menu, and the server log names people who signed in without
   a member record.

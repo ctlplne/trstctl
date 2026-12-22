@@ -782,7 +782,7 @@ func (d *issuanceDispatcher) handleIssue(ctx context.Context, m orchestrator.Mes
 	idemKey := "issue:" + m.IdempotencyKey
 	// Idempotent on the outbox key: a redelivery returns the recorded result
 	// without minting again (AN-5 ↔ AN-6).
-	result, err := d.idem.Do(ctx, m.TenantID, idemKey, func(ctx context.Context) ([]byte, error) {
+	result, err := d.idem.Do(store.LeaveFlushToDelivery(ctx), m.TenantID, idemKey, func(ctx context.Context) ([]byte, error) {
 		if shouldRecoverIssuedCertificate(m.Attempts) {
 			recovered, err := recoverCertificatesByIssuanceKey(ctx, d.store, d.log, m.TenantID, idemKey)
 			if err != nil {

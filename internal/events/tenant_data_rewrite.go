@@ -2817,7 +2817,7 @@ func (l *Log) WithHistoryRead(ctx context.Context, fn func(context.Context) erro
 		if err := l.requireNoPendingBackupRestoreStream(readCtx, stream); err != nil {
 			return err
 		}
-		grant := &ingressHistoryReadGrant{log: l}
+		grant := &ingressHistoryReadGrant{log: l, outer: l.routeGrant(ctx)}
 		grant.setRouteClear(name)
 		grant.active.Store(true)
 		defer grant.active.Store(false)

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -75,9 +76,26 @@ type tenantServiceFence struct {
 	conn      *pgxpool.Conn
 	active    atomic.Bool
 	use       sync.Mutex
+	// live is the tenant's service state as read right after the shared fence was
+	// acquired, or nil (answersLive).
+	live   *tenantServiceState
+	liveAt time.Time
 	// stacked counts session locks other fences hold on this session for the
 	// request (holdOnTenantServiceSession). Guarded by use.
 	stacked int
+}
+
+// liveTenantServiceReuse bounds how long one answer serves an operation. Nothing can
+// end a tenant's service while the operation holds the shared side of the fence, but a
+// suspension or erasure that is waiting for it should stop a long one at its next step.
+const liveTenantServiceReuse = time.Second
+
+// answersLive reports that the fence has just seen the tenant's service live. A
+// refusal is never remembered: it is always read again.
+func (f *tenantServiceFence) answersLive(s *Store, tenantID string) bool {
+	return f != nil && f.store == s && f.live != nil && f.active.Load() &&
+		strings.EqualFold(f.tenantID, tenantID) && f.live.refusal() == nil &&
+		time.Since(f.liveAt) < liveTenantServiceReuse
 }
 
 // BeginTenantService keeps an admitted operation on the shared side of the
@@ -136,15 +154,11 @@ func (s *Store) beginTenantServiceFence(ctx context.Context, tenantID string, ex
 	name := "tenant-service\x1f" + tenantID
 	commitName := "tenant-service-commit\x1f" + tenantID
 	var serviceHeld, commitHeld bool
+	var live *tenantServiceState
 	if exclusive {
 		err = conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(hashtextextended($1,0))`, name).Scan(&serviceHeld)
 	} else {
-		// Only try the commit lock after acquiring the service lock. A
-		// materialized row evaluates the session lock exactly once.
-		err = conn.QueryRow(ctx, `WITH first_lock AS MATERIALIZED (
-			SELECT pg_try_advisory_lock_shared(hashtextextended($1,0)) AS held)
-			SELECT held, CASE WHEN held THEN pg_try_advisory_lock_shared(hashtextextended($2,0))
-				ELSE false END FROM first_lock`, name, commitName).Scan(&serviceHeld, &commitHeld)
+		serviceHeld, commitHeld, live, err = s.shareTenantService(ctx, conn, tenantID, name, commitName)
 	}
 	if err != nil || serviceHeld && !exclusive && !commitHeld {
 		// A failed or partially answered acquire can leave a lock behind.
@@ -162,7 +176,7 @@ func (s *Store) beginTenantServiceFence(ctx context.Context, tenantID string, ex
 		conn.Release()
 		return ctx, nil, ErrTenantServiceBusy
 	}
-	fence := &tenantServiceFence{store: s, tenantID: tenantID, exclusive: exclusive, conn: conn}
+	fence := &tenantServiceFence{store: s, tenantID: tenantID, exclusive: exclusive, conn: conn, live: live, liveAt: time.Now()}
 	fence.active.Store(true)
 	var once sync.Once
 	release := func() {
@@ -197,6 +211,49 @@ func (s *Store) beginTenantServiceFence(ctx context.Context, tenantID string, ex
 	return context.WithValue(ctx, tenantServiceFenceKey{}, fence), release, nil
 }
 
+// shareTenantService tries the shared side of the service fence on conn and, in the
+// same round trip, reads the tenant's service state behind it: the check every admitted
+// operation starts with. live is nil when that read has to be a transaction of its own.
+func (s *Store) shareTenantService(ctx context.Context, conn *pgxpool.Conn, tenantID, name, commitName string) (service, commit bool, live *tenantServiceState, err error) {
+	reads, err := s.pipelinesTenant(ctx, tenantID)
+	if err != nil {
+		return false, false, nil, err
+	}
+	batch := &pgx.Batch{}
+	// Only try the commit lock after acquiring the service lock. A
+	// materialized row evaluates the session lock exactly once.
+	batch.Queue(`WITH first_lock AS MATERIALIZED (
+			SELECT pg_try_advisory_lock_shared(hashtextextended($1,0)) AS held)
+			SELECT held, CASE WHEN held THEN pg_try_advisory_lock_shared(hashtextextended($2,0))
+				ELSE false END FROM first_lock`, name, commitName)
+	if reads {
+		queueTenantSetup(batch, "begin read only", tenantID)
+		batch.Queue(liveTenantServiceSQL, tenantID)
+		batch.Queue("commit")
+	}
+	results := conn.SendBatch(ctx, batch)
+	err = func() error {
+		if err := results.QueryRow().Scan(&service, &commit); err != nil || !reads {
+			return err
+		}
+		for range tenantSetupStatements {
+			if _, err := results.Exec(); err != nil {
+				return err
+			}
+		}
+		live = &tenantServiceState{}
+		if err := live.scan(results.QueryRow()); err != nil {
+			return err
+		}
+		_, err := results.Exec()
+		return err
+	}()
+	if closeErr := results.Close(); err == nil {
+		err = closeErr
+	}
+	return service, commit, live, err
+}
+
 // borrowTenantServiceSession lets sequential identity/projection operations reuse
 // the lease's session instead of requiring a second slot in the bounded lock pool.
 // Concurrent users fail promptly; they must never issue concurrent pgx commands.
@@ -226,7 +283,12 @@ func (s *Store) borrowTenantServiceSession(ctx context.Context) (*pgxpool.Conn, 
 // no usable fence for tenantID, or its session is in use right now; the caller
 // then takes its own fence. The session's other users run between lock and
 // unlock, never during them.
-func (s *Store) holdOnTenantServiceSession(ctx context.Context, tenantID, lockSQL, unlockSQL, key string) (release func(), ok bool, err error) {
+//
+// queue and read, if set, add statements that run on the session behind the lock, in
+// the same round trip: a read that must not start before the lock is held.
+func (s *Store) holdOnTenantServiceSession(ctx context.Context, tenantID, lockSQL, unlockSQL, key string,
+	queue func(*pgx.Batch), read func(pgx.BatchResults) error,
+) (release func(), ok bool, err error) {
 	fence, _ := ctx.Value(tenantServiceFenceKey{}).(*tenantServiceFence)
 	canonical, parseErr := uuid.Parse(tenantID)
 	if fence == nil || parseErr != nil || fence.store != s || fence.tenantID != canonical.String() || !fence.active.Load() {
@@ -239,7 +301,21 @@ func (s *Store) holdOnTenantServiceSession(ctx context.Context, tenantID, lockSQ
 		fence.use.Unlock()
 		return nil, false, nil
 	}
-	if _, err := fence.conn.Exec(ctx, lockSQL, key); err != nil {
+	batch := &pgx.Batch{}
+	batch.Queue(lockSQL, key)
+	if queue != nil {
+		queue(batch)
+	}
+	results := fence.conn.SendBatch(ctx, batch)
+	_, err = results.Exec()
+	if err == nil && read != nil {
+		err = read(results)
+	}
+	if closeErr := results.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		rollbackSession(fence.conn)
 		// A canceled wait may have taken the lock before losing its result.
 		cleanup, stop := context.WithTimeout(context.Background(), time.Second)
 		var released bool

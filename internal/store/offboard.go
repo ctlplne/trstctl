@@ -49,41 +49,62 @@ func (s *Store) TenantOffboardPending(ctx context.Context, tenantID string) (boo
 // authorize an old credential. This is independent of editions and does not
 // replace the operation lifetime that excludes concurrent lifecycle changes.
 func (s *Store) RequireLiveTenantService(ctx context.Context, tenantID string) error {
+	if fence, _ := ctx.Value(tenantServiceFenceKey{}).(*tenantServiceFence); fence.answersLive(s, tenantID) {
+		return nil
+	}
 	// The five conditions are read in one statement, in a read-only
 	// transaction of its own sent as one round trip, and refused in the order
 	// they always were, each naming its own reason.
-	//
+	return s.tenantQueryRow(ctx, tenantID, liveTenantServiceSQL, []any{tenantID}, func(row pgx.Row) error {
+		var state tenantServiceState
+		if err := state.scan(row); err != nil {
+			return err
+		}
+		return state.refusal()
+	})
+}
+
+// liveTenantServiceSQL reads a tenantServiceState.
+const liveTenantServiceSQL = `SELECT EXISTS (SELECT 1 FROM tenants WHERE tenant_id=$1),
+			EXISTS (SELECT 1 FROM provider_tenants WHERE tenant_id=$1 AND status IS DISTINCT FROM 'active'),
+			` + providerSuspendCommandActiveSQL + `,
+			` + tenantOffboardReceiverExistsSQL + `,
+			EXISTS (SELECT 1 FROM projection_tenant_quarantines WHERE tenant_id=$1)`
+
+type tenantServiceState struct {
+	registered, restricted, suspended, erasing, quarantined bool
+}
+
+func (t *tenantServiceState) scan(row pgx.Row) error {
+	if err := row.Scan(&t.registered, &t.restricted, &t.suspended, &t.erasing, &t.quarantined); err != nil {
+		return fmt.Errorf("store: inspect live tenant service: %w", err)
+	}
+	return nil
+}
+
+// refusal says why the tenant's service is not live, or nil when it is.
+func (t *tenantServiceState) refusal() error {
 	// The provider_tenants registry is retained during core-only rebuild
 	// and in PostgreSQL backups. Removing an edition must not restore a
 	// suspended or legacy offboarded customer's access. Ordinary core
 	// tenants have no row there; only an explicit active row is
 	// unrestricted when a row does exist.
-	return s.tenantQueryRow(ctx, tenantID, `SELECT EXISTS (SELECT 1 FROM tenants WHERE tenant_id=$1),
-			EXISTS (SELECT 1 FROM provider_tenants WHERE tenant_id=$1 AND status IS DISTINCT FROM 'active'),
-			`+providerSuspendCommandActiveSQL+`,
-			`+tenantOffboardReceiverExistsSQL+`,
-			EXISTS (SELECT 1 FROM projection_tenant_quarantines WHERE tenant_id=$1)`,
-		[]any{tenantID}, func(row pgx.Row) error {
-			var registered, restricted, suspended, erasing, quarantined bool
-			if err := row.Scan(&registered, &restricted, &suspended, &erasing, &quarantined); err != nil {
-				return fmt.Errorf("store: inspect live tenant service: %w", err)
-			}
-			// Each refusal reads as ErrServiceUnavailable, as it always did, so
-			// no caller's answer changes; the reason rides on it for the server.
-			switch {
-			case !registered:
-				return tenancy.Refused("the tenant is not registered")
-			case restricted:
-				return tenancy.Refused("the tenant's provider record is not active")
-			case suspended:
-				return tenancy.Refused("a provider suspension is pending or in force")
-			case erasing:
-				return tenancy.Refused("the tenant's erasure is pending")
-			case quarantined:
-				return tenancy.Refused("the tenant's projection is quarantined")
-			}
-			return nil
-		})
+	//
+	// Each refusal reads as ErrServiceUnavailable, as it always did, so no caller's
+	// answer changes; the reason rides on it for the server.
+	switch {
+	case !t.registered:
+		return tenancy.Refused("the tenant is not registered")
+	case t.restricted:
+		return tenancy.Refused("the tenant's provider record is not active")
+	case t.suspended:
+		return tenancy.Refused("a provider suspension is pending or in force")
+	case t.erasing:
+		return tenancy.Refused("the tenant's erasure is pending")
+	case t.quarantined:
+		return tenancy.Refused("the tenant's projection is quarantined")
+	}
+	return nil
 }
 
 // The reserved prefix is fixed for every request. Keeping it in the statement

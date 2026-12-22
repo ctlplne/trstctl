@@ -13,6 +13,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // ErrProjectionAdmissionUnavailable means an attached read model cannot join
@@ -53,8 +54,16 @@ func (p *Projector) stagePreappendTx(ctx context.Context, tx pgx.Tx, candidate e
 		return err
 	}
 	previewCtx := context.WithValue(ctx, preappendPreviewContextKey{}, true)
-	if err := p.ApplyTx(previewCtx, tx, candidate); err != nil {
+	// The candidate's certificate order closes with its receipt, one round trip
+	// fewer, unless an extension's preview has to run between them.
+	stageCtx, order := store.WithStagedCertificateOrder(previewCtx)
+	if err := p.ApplyTx(stageCtx, tx, candidate); err != nil {
 		return err
+	}
+	if len(p.eventProjections) > 0 {
+		if err := order.LeaveTx(ctx, tx); err != nil {
+			return err
+		}
 	}
 	if err := p.previewTransactionalExtensionsTx(previewCtx, tx, candidate); err != nil {
 		return err
@@ -64,7 +73,7 @@ func (p *Projector) stagePreappendTx(ctx context.Context, tx pgx.Tx, candidate e
 		return err
 	}
 	defer secret.Wipe(digest)
-	return p.store.RecordStagedProjectionEventReceiptTx(ctx, tx,
+	return p.store.RecordStagedProjectionEventReceiptTx(stageCtx, tx,
 		candidate.TenantID, candidate.ID, candidate.Sequence, digest)
 }
 

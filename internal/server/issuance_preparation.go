@@ -13,6 +13,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // A durable lifecycle delivery owns one signing operation. Keep its original
@@ -226,7 +227,7 @@ const leafTemplatePrefix = "leaf-template:v1:"
 // retainLeafTemplate returns the template kept for this operation, keeping a
 // new one dated now first when there is none.
 func (c leafCommand) retainLeafTemplate(ctx context.Context, binding string, now time.Time) (crypto.LeafPreparation, error) {
-	raw, err := c.idem.DoBound(ctx, c.tenantID, c.preparationKey(leafTemplatePrefix), binding, func(context.Context) ([]byte, error) {
+	raw, err := c.idem.Retain(store.FlushHere(ctx), c.tenantID, c.preparationKey(leafTemplatePrefix), binding, func(context.Context) ([]byte, error) {
 		prepared, err := crypto.NewLeafPreparation()
 		if err != nil {
 			return nil, err

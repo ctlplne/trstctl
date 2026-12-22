@@ -95,7 +95,17 @@ func (s *Store) ApplicationSecretTenantEpoch(ctx context.Context, tenantID strin
 		return "", errors.New("store: application-secret tenant epoch requires a tenant id")
 	}
 	var epoch string
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+	// A live tenant keeps its epoch, and the event that uses it validates it again
+	// under the lifecycle lock (ValidateApplicationSecretTenantEpochTx). Only the
+	// tenant's first secret has one to create.
+	err := s.tenantQueryRow(ctx, tenantID, `
+			SELECT e.epoch_id::text
+			  FROM application_secret_tenant_epochs e JOIN tenants t ON t.tenant_id = e.tenant_id
+			 WHERE e.tenant_id = $1`, []any{tenantID}, func(row pgx.Row) error { return row.Scan(&epoch) })
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return epoch, err
+	}
+	err = s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		if err := lockLiveTenantRegistrationTx(ctx, tx, tenantID); err != nil {
 			return err
 		}

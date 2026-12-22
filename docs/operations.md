@@ -321,6 +321,19 @@ command's result unrecorded and wall its key as "indeterminate" (bookkeeping
 pool), or convoy commands behind the projection lock in acquire-window steps
 (lock pool).
 
+### Durability
+
+trstctl tells a caller, a certificate authority or a device only what PostgreSQL has
+confirmed as written to disk. Leave `fsync`, `full_page_writes` and
+`synchronous_commit` on, as they are by default; if one is off, the server logs a
+warning that names it when it starts. For a failover that loses nothing, configure a
+synchronous standby: the same commits then wait for it too.
+
+Within one operation trstctl lets the commits between those points reach the disk
+together with the next one that matters. A PostgreSQL that crashes can lose such an
+intermediate step. Nobody outside has seen it, and the operation resumes from the last
+commit that was waited for.
+
 ### Readiness after a restart
 
 `ssh_krl` brings the served SSH revocation list up to the event log — the same

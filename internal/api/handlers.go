@@ -532,6 +532,8 @@ func (a *API) listIssuers(w http.ResponseWriter, r *http.Request) {
 //trstctl:mutation
 func (a *API) createIdentity(w http.ResponseWriter, r *http.Request) {
 	idempotencyKey := r.Header.Get("Idempotency-Key")
+	// One event is all it does before its result is recorded.
+	r = r.WithContext(store.LeaveFlushToCompletion(r.Context()))
 	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
 		var req identityRequest
 		if err := decodeJSON(r, &req); err != nil {
@@ -847,6 +849,9 @@ func (a *API) transitionIdentity(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	// It writes events and outbox rows, which a delivery acts on after this result is
+	// recorded.
+	r = r.WithContext(store.LeaveFlushToCompletion(r.Context()))
 	a.mutateDurableBound(w, r, idempotencyKey, binding, func(ctx context.Context, tenantID string) (int, any, error) {
 		return a.executeIdentityTransition(ctx, tenantID, principal, id, req, idempotencyKey)
 	})

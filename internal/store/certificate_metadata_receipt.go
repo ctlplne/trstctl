@@ -31,19 +31,24 @@ func (s *Store) CertificateMetadataEventAppliedTx(ctx context.Context, tx pgx.Tx
 	if err != nil {
 		return false, err
 	}
-	rows, err := tx.Query(ctx, `SELECT event_id,event_digest FROM certificate_metadata_receipts
-		WHERE tenant_id=$1 AND (event_sequence=$2 OR event_id=$3)`, e.TenantID, int64(e.Sequence), e.ID)
+	rows, err := tx.Query(ctx, certificateMetadataEventAppliedSQL, e.TenantID, int64(e.Sequence), e.ID)
 	if err != nil {
 		return false, err
 	}
+	return scanCertificateMetadataEventApplied(rows, e.ID, digest)
+}
+
+const certificateMetadataEventAppliedSQL = `SELECT event_id,event_digest FROM certificate_metadata_receipts
+		WHERE tenant_id=$1 AND (event_sequence=$2 OR event_id=$3)`
+
+func scanCertificateMetadataEventApplied(rows pgx.Rows, eventID, digest string) (done bool, err error) {
 	defer rows.Close()
-	done := false
 	for rows.Next() {
 		var id, retainedDigest string
 		if err := rows.Scan(&id, &retainedDigest); err != nil {
 			return false, err
 		}
-		if id != e.ID || retainedDigest != digest {
+		if id != eventID || retainedDigest != digest {
 			return false, fmt.Errorf("%w: certificate metadata event differs from its completed envelope", ErrIdempotencyConflict)
 		}
 		done = true
@@ -233,26 +238,49 @@ func (s *Store) WithCertificateMetadataEventTx(ctx context.Context, tx pgx.Tx, e
 	if e.Sequence > math.MaxInt64 {
 		return errors.New("store: certificate metadata sequence exceeds PostgreSQL bigint")
 	}
-	if err := s.LockCertificateMetadataOrderTx(ctx, tx, e.TenantID); err != nil {
-		return err
-	}
 	if e.Sequence == 0 {
+		if err := s.LockCertificateMetadataOrderTx(ctx, tx, e.TenantID); err != nil {
+			return err
+		}
 		return apply()
 	}
-	done, err := s.CertificateMetadataEventAppliedTx(ctx, tx, e)
+	digest, err := certificateMetadataEventDigest(e)
 	if err != nil {
+		return err
+	}
+	if e.ID == "" {
+		return errors.New("store: invalid certificate metadata event identity")
+	}
+	// The fence, then the two reads with a snapshot taken under it, in one round trip.
+	var done bool
+	var latest int64
+	var unknown bool
+	batch := &pgx.Batch{}
+	batch.Queue(certificateMetadataOrderLockSQL, e.TenantID)
+	batch.Queue(certificateMetadataEventAppliedSQL, e.TenantID, int64(e.Sequence), e.ID)
+	batch.Queue(`SELECT latest_sequence,unknown_write FROM certificate_metadata_watermarks WHERE tenant_id=$1`, e.TenantID)
+	if err := runTxBatch(ctx, tx, batch, func(results pgx.BatchResults) error {
+		if _, err := results.Exec(); err != nil {
+			return err
+		}
+		rows, err := results.Query()
+		if err != nil {
+			return err
+		}
+		if done, err = scanCertificateMetadataEventApplied(rows, e.ID, digest); err != nil {
+			return err
+		}
+		if err := results.QueryRow().Scan(&latest, &unknown); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		return nil
+	}); err != nil {
 		return err
 	}
 	if done {
 		return nil
 	}
-	var latest int64
-	var unknown bool
-	err = tx.QueryRow(ctx, `SELECT latest_sequence,unknown_write FROM certificate_metadata_watermarks WHERE tenant_id=$1`, e.TenantID).Scan(&latest, &unknown)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return err
-	}
-	if err == nil && (unknown || latest < 0 || uint64(latest) > e.Sequence) {
+	if unknown || latest < 0 || uint64(latest) > e.Sequence {
 		return fmt.Errorf("%w: missing certificate metadata event %d follows statement %d (unknown=%t)", ErrCertificateRecordingRebuildRequired, e.Sequence, latest, unknown)
 	}
 	if err := apply(); err != nil {
@@ -262,11 +290,7 @@ func (s *Store) WithCertificateMetadataEventTx(ctx context.Context, tx pgx.Tx, e
 	if err != nil {
 		return err
 	}
-	digest, err := certificateMetadataEventDigest(e)
-	if err != nil {
-		return err
-	}
-	batch := &pgx.Batch{}
+	batch = &pgx.Batch{}
 	batch.Queue(`INSERT INTO certificate_metadata_receipts
 		(tenant_id,event_sequence,event_id,event_digest,issuance_status,issuance_fingerprint,issuance_time,legacy_inventory_projected)
 		VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, e.TenantID, int64(e.Sequence), e.ID, digest,

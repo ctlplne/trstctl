@@ -917,6 +917,9 @@ func (a *API) rotateApplicationSecret(w http.ResponseWriter, r *http.Request, na
 		a.writeError(w, err)
 		return
 	}
+	// The sealed version is one event, and nothing else leaves PostgreSQL before the
+	// result is recorded.
+	r = r.WithContext(store.LeaveFlushToCompletion(r.Context()))
 	a.mutateBound(w, r, idempotencyKey, requestBinding, func(ctx context.Context, tenantID string) (int, any, error) {
 		if tenantID != bindingTenantID {
 			return 0, nil, errors.New("api: application-secret binding tenant changed")

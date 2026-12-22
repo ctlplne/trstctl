@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -120,7 +121,21 @@ type restoreActivityLease struct {
 	conn   *pgxpool.Conn
 	active atomic.Bool
 	mu     sync.Mutex // pgx connections cannot run two token statements at once
+	// admission is what conn holds of the shared restore admission. Guarded by mu.
+	// A lease opened for one activity starts without it: the activity's start takes it
+	// and its settlement gives it back, each in the round trip it makes anyway.
+	admission restoreSessionAdmission
 }
+
+type restoreSessionAdmission uint8
+
+const (
+	restoreAdmissionNone restoreSessionAdmission = iota
+	restoreAdmissionHeld
+	// restoreAdmissionUnknown is a session whose answer was lost: only closing it
+	// proves that it holds nothing.
+	restoreAdmissionUnknown
+)
 
 type restoreActivityTokenContextKey struct{}
 
@@ -237,9 +252,13 @@ func (s *Store) withRestoreAdmission(ctx context.Context, exclusive bool, fn fun
 	return tx.Commit(ctx)
 }
 
-// runTxBatch sends queued statements in the caller's transaction as one round
+// RunTxBatch sends queued statements in the caller's transaction as one round
 // trip. The statements keep their order and their transaction, so every
 // tenant-GUC setting and lock still runs before the statement that follows it.
+func RunTxBatch(ctx context.Context, tx pgx.Tx, batch *pgx.Batch, read func(pgx.BatchResults) error) error {
+	return runTxBatch(ctx, tx, batch, read)
+}
+
 func runTxBatch(ctx context.Context, tx pgx.Tx, batch *pgx.Batch, read func(pgx.BatchResults) error) error {
 	results := tx.SendBatch(ctx, batch)
 	err := read(results)
@@ -252,42 +271,39 @@ func runTxBatch(ctx context.Context, tx pgx.Tx, batch *pgx.Batch, read func(pgx.
 const restoreMarkerPresentSQL = `SELECT EXISTS(SELECT 1 FROM trstctl_recovery.restore_markers
 		WHERE tenant_id=$1)`
 
-func (s *Store) restoreMarkerPresentTx(ctx context.Context, tx pgx.Tx) (bool, error) {
-	var present bool
-	batch := &pgx.Batch{}
-	batch.Queue(`SELECT set_config('trstctl.tenant_id', $1, true)`, RestoreControlTenantID)
-	batch.Queue(restoreMarkerPresentSQL, RestoreControlTenantID)
-	err := runTxBatch(ctx, tx, batch, func(r pgx.BatchResults) error {
-		if _, err := r.Exec(); err != nil {
+// TenantEffectAdmission is the first batch of the transaction that retains a receiver
+// attempt (receiver_pending_ids): it serializes the restore-marker decision with that
+// insert, then does what TryTenantServiceAdmissionTx does. Once the transaction
+// commits, BeginFullRestore sees the attempt even if the worker connection dies while
+// the external receiver is still executing.
+func (s *Store) TenantEffectAdmission(tenantID string) (queue func(*pgx.Batch), read func(pgx.BatchResults) error, err error) {
+	canonical, err := uuid.Parse(tenantID)
+	if s == nil || err != nil {
+		return nil, nil, ErrRestoreAdmissionLost
+	}
+	locks := []string{"tenant-service\x1f" + canonical.String(), "tenant-service-commit\x1f" + canonical.String()}
+	queue = func(batch *pgx.Batch) {
+		queueRestoreProjectionCheck(batch, tenantID)
+		for _, name := range locks {
+			batch.Queue(`SELECT pg_try_advisory_xact_lock_shared(hashtextextended($1,0))`, name)
+		}
+	}
+	read = func(results pgx.BatchResults) error {
+		if err := readRestoreProjectionCheck(results); err != nil {
 			return err
 		}
-		return r.QueryRow().Scan(&present)
-	})
-	return present, err
-}
-
-// RequireRestoreEffectStartTx serializes the marker decision with the durable
-// receiver_pending_ids insert in this same caller transaction. Once the insert
-// commits, BeginFullRestore sees that token even if the worker connection dies
-// while the external receiver is still executing.
-func (s *Store) RequireRestoreEffectStartTx(ctx context.Context, tx pgx.Tx, tenantID string) error {
-	if s == nil || tx == nil {
-		return ErrRestoreAdmissionLost
+		for range locks {
+			var admitted bool
+			if err := results.QueryRow().Scan(&admitted); err != nil {
+				return fmt.Errorf("store: protect remote delivery admission: %w", err)
+			}
+			if !admitted {
+				return ErrTenantServiceBusy
+			}
+		}
+		return nil
 	}
-	if _, err := uuid.Parse(tenantID); err != nil {
-		return ErrRestoreAdmissionLost
-	}
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared($1)`, restoreAdmissionCommitKey); err != nil {
-		return err
-	}
-	present, err := s.restoreMarkerPresentTx(ctx, tx)
-	if err != nil {
-		return err
-	}
-	if present {
-		return ErrRestoreInProgress
-	}
-	return s.SetTenantGUCTx(ctx, tx, tenantID)
+	return queue, read, nil
 }
 
 // The target-local journal cannot replace independent receiver evidence:
@@ -419,7 +435,9 @@ func (s *Store) WithRestoreEventIngress(ctx context.Context, tenantID, eventID, 
 	// Preserve the restore session -> key-state A -> key-state B order, but
 	// create the durable ingress start only after A/B are held. A queued
 	// exclusive rewrap must not wait on a token whose writer is waiting on it.
-	return s.withRestoreActivitySession(ctx, func(session context.Context, lease *restoreActivityLease) error {
+	// An owner arrives with A and B held, so its session has no order left to keep:
+	// the start takes the session's admission itself.
+	return s.withRestoreActivitySession(ctx, s.HasKeyStateOwnerContext(ctx), func(session context.Context, lease *restoreActivityLease) error {
 		return s.withRewrapEventIngress(session, tenantID, eventType, func(locked context.Context) error {
 			// Both starts must be durable before the publication callback runs.
 			// When this append runs under a bound key-state owner and its event
@@ -516,37 +534,31 @@ func (s *Store) withRewrapEventIngress(ctx context.Context, tenantID, eventType 
 		if err := fn(ctx); err != nil {
 			return err
 		}
+		if owner.provenAtCommit {
+			return nil // COMMIT carries the proof that the admission still stands
+		}
 		return s.RequireKeyStateOwnerTx(ctx, owner.tx, tenantID, mode)
 	}
 	return s.WithGlobalKeyStateAdmission(ctx, mode, func(admitted context.Context) error {
-		tx, err := s.begin(admitted)
+		tx, err := s.beginTx(admitted, pgx.TxOptions{CommitQuery: s.admittedCommit(admitted)})
 		if err != nil {
 			return err
 		}
 		defer func() { _ = tx.Rollback(context.Background()) }()
-		if err := s.LockGlobalKeyStateCommitTx(admitted, tx, mode); err != nil {
-			return err
-		}
-		if err := s.requireTenantEventGateOpenTx(admitted, tx, tenantID); err != nil {
+		if err := s.lockKeyStateCommitThenTx(admitted, tx, mode, func(batch *pgx.Batch) func(pgx.BatchResults) error {
+			if _, err := uuid.Parse(tenantID); err != nil {
+				return nil // Non-UUID fixture identities cannot own a tenant gate row.
+			}
+			queueEventGateCheck(batch, tenantID)
+			return readEventGateCheck
+		}); err != nil {
 			return err
 		}
 		if err := fn(admitted); err != nil {
 			return err
 		}
-		if err := s.AssertGlobalKeyStateAdmissionAlive(admitted); err != nil {
-			return err
-		}
-		return tx.Commit(admitted)
+		return s.commitAdmitted(admitted, tx)
 	})
-}
-
-func (s *Store) requireTenantEventGateOpenTx(ctx context.Context, tx pgx.Tx, tenantID string) error {
-	if _, err := uuid.Parse(tenantID); err != nil {
-		return nil // Non-UUID fixture identities cannot own a tenant gate row.
-	}
-	batch := &pgx.Batch{}
-	queueEventGateCheck(batch, tenantID)
-	return runTxBatch(ctx, tx, batch, readEventGateCheck)
 }
 
 // queueEventGateCheck queues the tenant partition and the gate read, in that
@@ -571,8 +583,8 @@ func readEventGateCheck(r pgx.BatchResults) error {
 	return nil
 }
 
-// requireOwnerWithOpenGateTx is RequireKeyStateOwnerTx followed by
-// requireTenantEventGateOpenTx on the same transaction, sent together.
+// requireOwnerWithOpenGateTx is RequireKeyStateOwnerTx followed by the tenant's
+// gate check on the same transaction, sent together.
 func (s *Store) requireOwnerWithOpenGateTx(ctx context.Context, tx pgx.Tx, tenantID string, mode KeyStateAdmissionMode) error {
 	if _, err := uuid.Parse(tenantID); err != nil {
 		return s.RequireKeyStateOwnerTx(ctx, tx, tenantID, mode)
@@ -673,6 +685,22 @@ type ProjectionAdmission struct {
 	StagedDigest []byte
 }
 
+// TenantQuarantineCheck asks the next AdmitProjectionTx made with its context to begin
+// with ProjectionTenantQuarantinedTx, in the same round trip. Done says that it did.
+type TenantQuarantineCheck struct {
+	Done, Quarantined bool
+}
+
+type tenantQuarantineCheckKey struct{}
+
+// WithTenantQuarantineCheck returns the context that carries check.
+func WithTenantQuarantineCheck(ctx context.Context, check *TenantQuarantineCheck) context.Context {
+	return context.WithValue(ctx, tenantQuarantineCheckKey{}, check)
+}
+
+// ErrTenantQuarantined stops a projection that a TenantQuarantineCheck refused.
+var ErrTenantQuarantined = errors.New("store: the tenant's projection is quarantined")
+
 // AdmitProjectionTx runs RequireRestoreProjectionTx, LockAndCheckCommandProjectionTx,
 // GetTenantApplicationSecretRewrapGateTx and StagedProjectionEventReceiptTx in
 // one round trip. PostgreSQL runs the statements in that order, each with its own
@@ -681,6 +709,9 @@ type ProjectionAdmission struct {
 // batched is false, and nothing has run, for an event the combined form does not
 // cover: one replayed under a restore or rebuild lease, one of a textual tenant,
 // or one without an identity or position. The caller then checks step by step.
+//
+// While staging, the event's certificate order opens behind the checks
+// (WithStagedCertificateOrder).
 func (s *Store) AdmitProjectionTx(ctx context.Context, tx pgx.Tx, tenantID, eventID string, sequence uint64) (admission ProjectionAdmission, batched bool, err error) {
 	if s == nil || tx == nil {
 		return admission, false, ErrRestoreAdmissionLost
@@ -690,12 +721,33 @@ func (s *Store) AdmitProjectionTx(ctx context.Context, tx pgx.Tx, tenantID, even
 		return admission, false, nil
 	}
 	batch := &pgx.Batch{}
+	check, _ := ctx.Value(tenantQuarantineCheckKey{}).(*TenantQuarantineCheck)
+	if check != nil && check.Done {
+		check = nil
+	}
+	if check != nil {
+		queueTenantQuarantineCheck(batch, tenantID)
+	}
 	queueRestoreProjectionCheck(batch, tenantID)
 	batch.Queue(lockProjectionEventSQL, projectionEventLockName(tenantID, eventID))
 	batch.Queue(commandProjectionPendingSQL, tenantID, eventID, s.ownProjectionActivity(ctx, tx, tenantID, eventID))
 	batch.Queue(rewrapGateSQL, tenantID)
 	batch.Queue(stagedProjectionEventReceiptSQL, tenantID, eventID)
+	order := stagedCertificateOrder(ctx)
+	if order != nil {
+		batch.Queue(enterCertificateProjectionOrderSQL, tenantID, strconv.FormatUint(sequence, 10))
+	}
 	err = runTxBatch(ctx, tx, batch, func(r pgx.BatchResults) error {
+		if check != nil {
+			quarantined, err := readTenantQuarantineCheck(r)
+			if err != nil {
+				return err
+			}
+			check.Done, check.Quarantined = true, quarantined
+			if quarantined {
+				return ErrTenantQuarantined
+			}
+		}
 		if err := readRestoreProjectionCheck(r); err != nil {
 			return err
 		}
@@ -709,8 +761,10 @@ func (s *Store) AdmitProjectionTx(ctx context.Context, tx pgx.Tx, tenantID, even
 		if admission.Gate, admission.GateFound, err = scanRewrapGate(r.QueryRow()); err != nil {
 			return err
 		}
-		admission.StagedDigest, err = scanStagedProjectionReceipt(r.QueryRow(), sequence)
-		return err
+		if admission.StagedDigest, err = scanStagedProjectionReceipt(r.QueryRow(), sequence); err != nil || order == nil {
+			return err
+		}
+		return order.scanEnter(r.QueryRow(), tenantID, sequence)
 	})
 	return admission, true, err
 }
@@ -729,26 +783,27 @@ func (s *Store) SettleCommandProjectionTx(ctx context.Context, tx pgx.Tx, tenant
 	if operationID == "" {
 		return nil
 	}
-	originalRole, err := s.keyStateOwnerRoleTx(ctx, tx, tenantID, KeyStateShared)
-	if err != nil {
-		return err
-	}
-	// Recovery tokens are owner-write only. Briefly switch this already proven
-	// transaction to its session owner, then restore its exact original role.
-	// The three statements keep their order and travel as one round trip; a
-	// failure aborts the transaction, which skips the rest, so the transaction
-	// can never go on running as the session owner.
-	batch := &pgx.Batch{}
-	batch.Queue(`RESET ROLE`)
-	batch.Queue(`UPDATE trstctl_recovery.restore_activity_tokens
-		SET phase='terminal',terminal_at=now()
-		WHERE tenant_id=$1 AND operation_id=$2 AND activity_kind='projection'
-		AND lane='command-apply' AND event_id=$3 AND phase='started'`, tenantID, operationID, eventID)
-	batch.Queue("SET LOCAL ROLE " + pgx.Identifier{originalRole}.Sanitize())
+	// Recovery tokens are owner-write only. Behind the proof that this is the
+	// owner's own transaction, briefly switch it to its session owner, then restore
+	// its exact original role. The statements keep their order and travel as one
+	// round trip; the update matches nothing unless the owner's marker is this
+	// transaction's, and a failure aborts the transaction, which skips the rest, so
+	// it can never go on running as the session owner.
 	var rows int64
-	if err := runTxBatch(ctx, tx, batch, func(r pgx.BatchResults) error {
-		if _, err := r.Exec(); err != nil {
-			return err
+	if _, err := s.keyStateOwnerThenTx(ctx, tx, tenantID, KeyStateShared, func(batch *pgx.Batch) {
+		batch.Queue(`SELECT set_config('trstctl.settling_role', current_setting('role'), true)`)
+		batch.Queue(`RESET ROLE`)
+		batch.Queue(`UPDATE trstctl_recovery.restore_activity_tokens
+			SET phase='terminal',terminal_at=now()
+			WHERE tenant_id=$1 AND operation_id=$2 AND activity_kind='projection'
+			AND lane='command-apply' AND event_id=$3 AND phase='started'
+			AND current_setting('trstctl.key_state_owner', true)=$4`, tenantID, operationID, eventID, owner.marker)
+		batch.Queue(`SELECT set_config('role', current_setting('trstctl.settling_role'), true)`)
+	}, func(r pgx.BatchResults) error {
+		for range 2 {
+			if _, err := r.Exec(); err != nil {
+				return err
+			}
 		}
 		tag, err := r.Exec()
 		if err != nil {
@@ -879,7 +934,7 @@ func (s *Store) withRestoreActivity(ctx context.Context, tenantID, operationID, 
 	default:
 		return errors.New("store: restore activity kind is unclassified")
 	}
-	return s.withRestoreActivitySession(ctx, func(session context.Context, lease *restoreActivityLease) error {
+	return s.withRestoreActivitySession(ctx, true, func(session context.Context, lease *restoreActivityLease) error {
 		return s.withRestoreActivityOnLease(session, lease, tenantID, operationID,
 			kind, lane, eventID, fn)
 	})
@@ -892,12 +947,15 @@ func (s *Store) WithRestoreIngressSession(ctx context.Context, fn func(context.C
 	if fn == nil {
 		return ErrRestoreAdmissionLost
 	}
-	return s.withRestoreActivitySession(ctx, func(session context.Context, _ *restoreActivityLease) error {
+	return s.withRestoreActivitySession(ctx, false, func(session context.Context, _ *restoreActivityLease) error {
 		return fn(session)
 	})
 }
 
-func (s *Store) withRestoreActivitySession(ctx context.Context,
+// withRestoreActivitySession lends fn a session of the restore pool that holds the
+// shared restore admission. startTakesAdmission says that all fn does with it is run
+// one activity (withRestoreActivityOnLease), whose start then takes the admission.
+func (s *Store) withRestoreActivitySession(ctx context.Context, startTakesAdmission bool,
 	fn func(context.Context, *restoreActivityLease) error,
 ) (retErr error) {
 	if s == nil || fn == nil {
@@ -925,23 +983,112 @@ func (s *Store) withRestoreActivitySession(ctx context.Context,
 	if err != nil {
 		return err
 	}
-	if err := acquireHistoryRewriteLock(ctx, conn, restoreAdmissionSessionKey, true); err != nil {
-		_ = discardHistoryRewriteSession(conn)
-		return err
-	}
 	lease := &restoreActivityLease{origin: s, conn: conn}
+	if !startTakesAdmission {
+		if err := lease.admit(ctx); err != nil {
+			_ = discardHistoryRewriteSession(conn)
+			return err
+		}
+	}
 	lease.active.Store(true)
 	defer func() {
 		lease.mu.Lock()
 		defer lease.mu.Unlock()
 		lease.active.Store(false)
-		if err := releaseHistoryRewriteLock(conn, restoreAdmissionSessionKey, true); err != nil {
-			retErr = errors.Join(retErr, fmt.Errorf("store: release restore activity admission: %w", err), discardHistoryRewriteSession(conn))
-		} else {
-			conn.Release()
+		if lease.admission == restoreAdmissionHeld {
+			if err := releaseHistoryRewriteLock(conn, restoreAdmissionSessionKey, true); err != nil {
+				lease.admission = restoreAdmissionUnknown
+				retErr = errors.Join(retErr, fmt.Errorf("store: release restore activity admission: %w", err))
+			}
 		}
+		if lease.admission == restoreAdmissionUnknown {
+			retErr = errors.Join(retErr, discardHistoryRewriteSession(conn))
+			return
+		}
+		conn.Release()
 	}()
 	return fn(context.WithValue(ctx, restoreActivityContextKey{}, lease), lease)
+}
+
+// disown ends this session's ownership of an operation it could not settle. If that
+// cannot be said on the session, the session is closed when the lease ends, which says it.
+func (lease *restoreActivityLease) disown(ctx context.Context, operationID string) {
+	lease.mu.Lock()
+	defer lease.mu.Unlock()
+	lease.disownLocked(ctx, operationID)
+}
+
+func (lease *restoreActivityLease) disownLocked(ctx context.Context, operationID string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if _, err := lease.conn.Exec(ctx, releaseActivityOwnerSQL, operationID); err != nil {
+		lease.admission = restoreAdmissionUnknown
+	}
+}
+
+// admit waits for the shared restore admission on the lease's session.
+func (lease *restoreActivityLease) admit(ctx context.Context) error {
+	lease.admission = restoreAdmissionUnknown
+	if err := acquireHistoryRewriteLock(ctx, lease.conn, restoreAdmissionSessionKey, true); err != nil {
+		return err
+	}
+	lease.admission = restoreAdmissionHeld
+	return nil
+}
+
+// start commits write's start, taking the session's admission in the same round trip
+// when the lease does not hold it yet. Called with mu held.
+func (lease *restoreActivityLease) start(ctx context.Context, write restoreTokenWrite) error {
+	write.owned = true
+	run := func() error {
+		_, err := write.run(ctx, lease.conn)
+		if err != nil {
+			lease.disownLocked(ctx, write.operationID)
+		}
+		return err
+	}
+	if lease.admission == restoreAdmissionHeld {
+		return run()
+	}
+	write.admit = true
+	lease.admission = restoreAdmissionUnknown
+	admitted, err := write.run(ctx, lease.conn)
+	if admitted != nil && *admitted {
+		lease.admission = restoreAdmissionHeld
+		if err != nil {
+			lease.disownLocked(ctx, write.operationID)
+		}
+		return err
+	}
+	if err != nil {
+		return err // the session is closed when the lease ends
+	}
+	// A restore holds the other side right now; nothing was started.
+	if err := lease.admit(ctx); err != nil {
+		return err
+	}
+	write.admit = false
+	return run()
+}
+
+// settle commits write's settlement. The activity whose start took the session's
+// admission also gives it back, in the same round trip: every activity nested in it
+// has ended. Called with mu held.
+func (lease *restoreActivityLease) settle(ctx context.Context, write restoreTokenWrite, tookAdmission bool) error {
+	write.terminal, write.owned = true, true
+	write.release = tookAdmission && lease.admission == restoreAdmissionHeld
+	if !write.release {
+		_, err := write.run(ctx, lease.conn)
+		return err
+	}
+	lease.admission = restoreAdmissionUnknown
+	released, err := write.run(ctx, lease.conn)
+	if released != nil && *released {
+		lease.admission = restoreAdmissionNone
+	} else if err == nil {
+		err = fmt.Errorf("%w: the session did not hold it at settlement", ErrRestoreAdmissionLost)
+	}
+	return err
 }
 
 // projectionPrestartFor decides whether this ingress start also starts the
@@ -980,7 +1127,11 @@ func (s *Store) withRestoreActivityOnLease(ctx context.Context, lease *restoreAc
 		companions = append(companions, restoreTokenRow{operationID: pre.operationID,
 			kind: "projection", lane: "command-apply"})
 	}
-	err := withRestoreActivityTokenTx(ctx, lease.conn, tenantID, operationID, kind, lane, eventID, false, companions...)
+	write := restoreTokenWrite{tenantID: tenantID, operationID: operationID, kind: kind, lane: lane, eventID: eventID}
+	starting := write
+	starting.companions = companions
+	tookAdmission := lease.admission != restoreAdmissionHeld
+	err := lease.start(ctx, starting)
 	lease.mu.Unlock()
 	if err != nil {
 		return err
@@ -996,6 +1147,9 @@ func (s *Store) withRestoreActivityOnLease(ctx context.Context, lease *restoreAc
 	var noEffect *restoreActivityNoEffectError
 	var terminal *restoreActivityTerminalError
 	if callbackErr != nil && !errors.As(callbackErr, &noEffect) && !errors.As(callbackErr, &terminal) {
+		// The outcome is unknown here. Without an owner the leader finds it out
+		// (restore_activity_ledger.go).
+		lease.disown(ctx, operationID)
 		return callbackErr
 	}
 	// A nil callback means its effect committed. Cancellation between that
@@ -1009,10 +1163,11 @@ func (s *Store) withRestoreActivityOnLease(ctx context.Context, lease *restoreAc
 	if !lease.active.Load() {
 		return ErrRestoreAdmissionLost
 	}
-	if err := withRestoreActivityTokenTx(settleCtx, lease.conn, tenantID, operationID, kind, lane, eventID, true); err != nil {
+	if err := lease.settle(settleCtx, write, tookAdmission); err != nil {
 		// The outcome is proven; only recording it failed. Retry the exact
 		// settle so the start cannot block a restore or key rotation forever.
 		s.retryTokenSettle(tenantID, operationID, kind, lane, eventID)
+		lease.disownLocked(settleCtx, operationID)
 		return errors.Join(callbackErr, err)
 	}
 	if noEffect != nil {
@@ -1056,7 +1211,8 @@ func (s *Store) retryTokenSettle(tenantID, operationID, kind, lane, eventID stri
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			conn, err := s.restorePool.Acquire(ctx)
 			if err == nil {
-				err = withRestoreActivityTokenTx(ctx, conn, tenantID, operationID, kind, lane, eventID, true)
+				_, err = restoreTokenWrite{tenantID: tenantID, operationID: operationID, kind: kind, lane: lane,
+					eventID: eventID, terminal: true}.run(ctx, conn)
 				conn.Release()
 			}
 			cancel()
@@ -1077,32 +1233,70 @@ func (lease *restoreActivityLease) writeProjectionToken(ctx context.Context, ten
 	if !lease.active.Load() {
 		return ErrRestoreAdmissionLost
 	}
-	return withRestoreActivityTokenTx(ctx, lease.conn, tenantID, operationID, "projection", "command-apply", eventID, terminal)
+	write := restoreTokenWrite{tenantID: tenantID, operationID: operationID, kind: "projection", lane: "command-apply", eventID: eventID, terminal: terminal}
+	_, err := write.run(ctx, lease.conn)
+	return err
 }
 
-func withRestoreActivityTokenTx(ctx context.Context, conn *pgxpool.Conn,
-	tenantID, operationID, kind, lane, eventID string, terminal bool, companions ...restoreTokenRow,
-) (err error) {
-	// An event producer may already hold the last request connection. The
-	// restore session is locked by the caller, so it can own this independent
-	// transaction as well as the session lock, and a COMMIT it answers proves
-	// that lock was still held.
-	//
-	// The whole transaction is one round trip. Nothing in it can commit that a
-	// caller would have rolled back: a start is inserted only where no restore
-	// marker was read ahead of it, and a settlement that matches no open start
-	// changes nothing. The results then say which of these happened.
+// restoreTokenWrite is one start or settlement of an activity token, a transaction of
+// its own on a restore session.
+type restoreTokenWrite struct {
+	tenantID, operationID, kind, lane, eventID string
+	companions                                 []restoreTokenRow
+	terminal                                   bool // a settlement, not a start
+	owned                                      bool // the session owns the operation from its start to its settlement
+	admit                                      bool // a start that first takes the session's shared admission
+	release                                    bool // a settlement that then gives it back
+}
+
+// leavesFlush says that the write's commit need not wait for the disk (commit_flush.go).
+// The leader settles again, from evidence, whatever settlement a crash of PostgreSQL
+// takes back (restore_activity_ledger.go). And the projection of an event changes
+// nothing outside PostgreSQL: its start is on the disk before anything it covers is.
+func (w restoreTokenWrite) leavesFlush() bool {
+	switch w.kind {
+	case "ingress":
+		return w.terminal
+	case "projection":
+		return w.terminal || w.lane == "direct-apply"
+	case "worker":
+		return true
+	}
+	return false
+}
+
+// run commits the write. An event producer may already hold the last request
+// connection. The restore session is the caller's, so it can own this independent
+// transaction as well as the session lock, and a COMMIT it answers proves that lock
+// was still held.
+//
+// The whole transaction is one round trip. Nothing in it can commit that a caller
+// would have rolled back: a start is inserted only where the admission is held and no
+// restore marker was read ahead of it, and a settlement that matches no open start
+// changes nothing. The results then say which of these happened. admission is what
+// PostgreSQL answered to admit or release, or nil when it gave no answer.
+func (w restoreTokenWrite) run(ctx context.Context, conn *pgxpool.Conn) (admission *bool, err error) {
 	defer func() { err = restoreSessionError(conn, err) }()
 	defer rollbackSession(conn)
 	batch := &pgx.Batch{}
 	batch.Queue(`begin`)
-	batch.Queue(`SELECT pg_advisory_xact_lock_shared($1)`, restoreAdmissionCommitKey)
-	if terminal {
-		batch.Queue(`SELECT set_config('trstctl.tenant_id', $1, true)`, tenantID)
+	if w.leavesFlush() {
+		batch.Queue(leaveFlushSQL)
+	}
+	if w.admit {
+		// Try, as every waiter for this lock does: a restore keeps the other side for
+		// its whole run. Without the admission the statements below change nothing.
+		batch.Queue(`SELECT set_config('trstctl.restore_admitted', pg_try_advisory_lock_shared($1)::text, true)::boolean`, restoreAdmissionSessionKey)
+		batch.Queue(`SELECT CASE WHEN current_setting('trstctl.restore_admitted')='true' THEN pg_advisory_xact_lock_shared($1) END`, restoreAdmissionCommitKey)
+	} else {
+		batch.Queue(`SELECT pg_advisory_xact_lock_shared($1)`, restoreAdmissionCommitKey)
+	}
+	if w.terminal {
+		batch.Queue(`SELECT set_config('trstctl.tenant_id', $1, true)`, w.tenantID)
 		batch.Queue(`UPDATE trstctl_recovery.restore_activity_tokens
 			SET phase='terminal',terminal_at=now()
 			WHERE tenant_id=$1 AND operation_id=$2 AND activity_kind=$3 AND lane=$4 AND event_id=$5 AND phase='started'`,
-			tenantID, operationID, kind, lane, eventID)
+			w.tenantID, w.operationID, w.kind, w.lane, w.eventID)
 	} else {
 		// The marker is read under the restore-control partition and the start
 		// is written under the tenant's, so the answer crosses in a setting of
@@ -1110,70 +1304,121 @@ func withRestoreActivityTokenTx(ctx context.Context, conn *pgxpool.Conn,
 		batch.Queue(`SELECT set_config('trstctl.tenant_id', $1, true)`, RestoreControlTenantID)
 		batch.Queue(`SELECT set_config('trstctl.restore_marker', (EXISTS(SELECT 1 FROM trstctl_recovery.restore_markers
 			WHERE tenant_id=$1))::text, true)`, RestoreControlTenantID)
-		batch.Queue(`SELECT set_config('trstctl.tenant_id', $1, true)`, tenantID)
-		starts := append([]restoreTokenRow{{operationID: operationID, kind: kind, lane: lane}}, companions...)
-		for _, start := range starts {
-			batch.Queue(`INSERT INTO trstctl_recovery.restore_activity_tokens
+		batch.Queue(`SELECT set_config('trstctl.tenant_id', $1, true)`, w.tenantID)
+		insert := `INSERT INTO trstctl_recovery.restore_activity_tokens
 				(tenant_id,operation_id,activity_kind,lane,event_id)
-				SELECT $1::uuid,$2::uuid,$3::text,$4::text,$5::text WHERE current_setting('trstctl.restore_marker')='false'`,
-				tenantID, start.operationID, start.kind, start.lane, eventID)
+				SELECT $1::uuid,$2::uuid,$3::text,$4::text,$5::text WHERE current_setting('trstctl.restore_marker')='false'`
+		if w.admit {
+			insert += ` AND current_setting('trstctl.restore_admitted')='true'`
+		}
+		starts := append([]restoreTokenRow{{operationID: w.operationID, kind: w.kind, lane: w.lane}}, w.companions...)
+		for _, start := range starts {
+			batch.Queue(insert, w.tenantID, start.operationID, start.kind, start.lane, w.eventID)
+		}
+		if w.owned {
+			// Before the start can be seen, it has an owner.
+			batch.Queue(lockActivityOwnerSQL, w.operationID)
 		}
 	}
 	batch.Queue(`commit`)
+	if w.owned && w.terminal {
+		batch.Queue(releaseActivityOwnerSQL, w.operationID)
+	}
+	if w.release {
+		batch.Queue(`SELECT pg_advisory_unlock_shared($1)`, restoreAdmissionSessionKey)
+	}
 	results := conn.SendBatch(ctx, batch)
-	err = checkRestoreTokenResults(results, terminal, len(companions))
+	admission, err = w.read(results)
 	if closeErr := results.Close(); err == nil {
 		err = closeErr
 	}
-	return err
+	return admission, err
 }
 
-func checkRestoreTokenResults(results pgx.BatchResults, terminal bool, companions int) error {
-	// BEGIN, the shared admission lock and the first tenant partition.
-	for range 3 {
+func (w restoreTokenWrite) read(results pgx.BatchResults) (admission *bool, err error) {
+	if _, err := results.Exec(); err != nil { // BEGIN
+		return nil, err
+	}
+	if w.leavesFlush() {
 		if _, err := results.Exec(); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	if terminal {
+	if w.admit {
+		var admitted bool
+		if err := results.QueryRow().Scan(&admitted); err != nil {
+			return nil, err
+		}
+		if !admitted {
+			return &admitted, nil
+		}
+		admission = &admitted
+	}
+	// The shared commit lock and the first tenant partition.
+	for range 2 {
+		if _, err := results.Exec(); err != nil {
+			return admission, err
+		}
+	}
+	// What the write found, decided before COMMIT is read: the answer to a release
+	// follows it whatever that was.
+	var outcome error
+	if w.terminal {
 		tag, err := results.Exec()
 		if err != nil {
-			return err
+			return admission, err
 		}
 		if tag.RowsAffected() != 1 {
-			return ErrRestoreActivityUnresolved
+			outcome = ErrRestoreActivityUnresolved
 		}
 	} else {
 		var marker string
 		if err := results.QueryRow().Scan(&marker); err != nil {
-			return err
+			return admission, err
 		}
 		if marker != "false" {
-			return ErrRestoreInProgress
+			return admission, ErrRestoreInProgress
 		}
 		// The tenant partition, then this start and any companion projection
 		// start for the same event.
 		if _, err := results.Exec(); err != nil {
-			return err
+			return admission, err
 		}
-		for range 1 + companions {
+		for range 1 + len(w.companions) {
 			tag, err := results.Exec()
 			if err != nil {
-				return fmt.Errorf("%w: %v", ErrRestoreActivityUnresolved, err)
+				return admission, fmt.Errorf("%w: %v", ErrRestoreActivityUnresolved, err)
 			}
 			if tag.RowsAffected() != 1 {
-				return ErrRestoreActivityUnresolved
+				return admission, ErrRestoreActivityUnresolved
+			}
+		}
+		if w.owned {
+			if _, err := results.Exec(); err != nil {
+				return admission, err
 			}
 		}
 	}
 	committed, err := results.Exec()
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrRestoreAdmissionLost, err)
+		return admission, errors.Join(outcome, fmt.Errorf("%w: %v", ErrRestoreAdmissionLost, err))
 	}
 	if committed.String() != "COMMIT" {
-		return pgx.ErrTxCommitRollback
+		outcome = errors.Join(outcome, pgx.ErrTxCommitRollback)
 	}
-	return nil
+	if w.owned && w.terminal {
+		if _, err := results.Exec(); err != nil {
+			return admission, errors.Join(outcome, fmt.Errorf("store: end restore activity ownership: %w", err))
+		}
+	}
+	if w.release {
+		var released bool
+		if err := results.QueryRow().Scan(&released); err != nil {
+			return nil, errors.Join(outcome, fmt.Errorf("store: release restore activity admission: %w", err))
+		}
+		admission = &released
+	}
+	return admission, outcome
 }
 
 // Losing the lease during any statement invalidates admission, including when

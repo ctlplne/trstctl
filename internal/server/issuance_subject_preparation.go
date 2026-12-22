@@ -10,6 +10,7 @@ import (
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/store"
 )
 
 type preparedLeafSubject struct {
@@ -94,7 +95,13 @@ func (d *issuanceDispatcher) leafSubjectPreparationFromTemplate(ctx context.Cont
 			err = errors.New("server: original subject preparation is missing or its issuance binding changed; reconcile the recorded certificate before deployment")
 		}
 	} else {
-		sealed, err = command.idem.DoBound(ctx, tenantID, key, crypto.SHA256Hex(binding), func(ctx context.Context) ([]byte, error) {
+		if selection.Source != "platform" {
+			// The request leaves for another authority as soon as this returns. For the
+			// built-in one, keeping the certificate's template is what comes before the
+			// signature, and that commit waits for both.
+			ctx = store.FlushHere(ctx)
+		}
+		sealed, err = command.idem.Retain(ctx, tenantID, key, crypto.SHA256Hex(binding), func(ctx context.Context) ([]byte, error) {
 			generated, err := generateLeafSubjectFromTemplate(tmpl)
 			if err != nil {
 				return nil, err

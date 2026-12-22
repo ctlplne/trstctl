@@ -80,12 +80,16 @@ func (s *Store) beginTenantTx(ctx context.Context, setup string) (pgx.Tx, error)
 		}
 		return nil, err
 	}
-	tx, err := conn.BeginTx(ctx, pgx.TxOptions{BeginQuery: setup})
+	if leavesTxFlush(ctx) {
+		setup += "; " + leaveFlushSQL
+	}
+	commit := s.admittedCommit(ctx)
+	tx, err := conn.BeginTx(ctx, pgx.TxOptions{BeginQuery: setup, CommitQuery: commit})
 	if err != nil {
 		conn.Release()
 		return nil, fmt.Errorf("store: begin tenant transaction (fence, role, tenant): %w", err)
 	}
-	return &pooledConnTx{Tx: tx, conn: conn}, nil
+	return &pooledConnTx{Tx: tx, conn: conn, proven: commit != ""}, nil
 }
 
 // prepareTenantRoleTx is the parameterized setup for a tenant ID outside

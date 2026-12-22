@@ -171,9 +171,12 @@ func (p *Projector) ApplyTx(ctx context.Context, tx pgx.Tx, e events.Event) erro
 			return err
 		}
 	}
-	stagedDigest, err := p.admitProjectionTx(ctx, tx, e, admissionTenant)
-	if err != nil {
-		return err
+	stagedDigest := p.store.StagedProjectionInTx(ctx, tx, e.TenantID, e.ID, e.Sequence)
+	if stagedDigest == nil {
+		var err error
+		if stagedDigest, err = p.admitProjectionTx(ctx, tx, e, admissionTenant); err != nil {
+			return err
+		}
 	}
 	if stagedDigest != nil {
 		currentDigest, err := p.stagedProjectionEventDigest(e)
@@ -303,10 +306,7 @@ func (p *Projector) applyCertificateOrderedEventTx(ctx context.Context, tx pgx.T
 	if !recording {
 		return p.applyCoreEventTx(ctx, tx, e)
 	}
-	if err := p.store.LockCertificateRecordingTx(ctx, tx, e.TenantID, material.Fingerprint); err != nil {
-		return err
-	}
-	head, err := p.store.CertificateRecordingHeadTx(ctx, tx, e.TenantID, material.Fingerprint)
+	head, err := p.store.LockCertificateRecordingHeadTx(ctx, tx, e.TenantID, material.Fingerprint)
 	if err != nil {
 		return err
 	}
@@ -327,8 +327,12 @@ func (p *Projector) applyCertificateOrderedEventTx(ctx context.Context, tx pgx.T
 	if err := p.store.GuardCertificateRecordingMetadataTx(ctx, tx, e.TenantID, material.Fingerprint, material.ReplacesID, e.Sequence); err != nil {
 		return err
 	}
-	if err := p.store.ValidateCertificateIssuanceBindingTx(ctx, tx, e.TenantID, material); err != nil {
-		return err
+	// certificate.recorded carries the whole certificate, which the store checks
+	// against the retained binding itself before it writes (ApplyCertificateRecordedTx).
+	if e.Type != EventCertificateRecorded {
+		if err := p.store.ValidateCertificateIssuanceBindingTx(ctx, tx, e.TenantID, material); err != nil {
+			return err
+		}
 	}
 	if err := p.applyCoreEventTx(ctx, tx, e); err != nil {
 		return err

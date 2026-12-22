@@ -416,7 +416,7 @@ type (
 func classifySQL(sql string) breakdownKind {
 	s := strings.ToLower(strings.TrimSpace(sql))
 	switch {
-	case s == "commit":
+	case s == "commit" || strings.HasSuffix(s, "; commit"): // the latter behind an admission's proof
 		return kindPGCommit
 	case strings.Contains(s, "idempotency"):
 		return kindIdempotency

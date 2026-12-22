@@ -5,12 +5,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -42,6 +46,9 @@ type keyStateOwner struct {
 	marker               string
 	mu                   sync.Mutex
 	projectionActivities map[string]string // event ID -> durable operation ID
+	// provenAtCommit says that tx's COMMIT carries the proof that the admission
+	// still stands (admittedCommitSQL).
+	provenAtCommit bool
 }
 
 type keyStateReplayGrant struct {
@@ -63,6 +70,120 @@ type keyStateAdmissionGrant struct {
 	// session is the connection check asks, whether the grant owns it or stacks
 	// on another holder's.
 	session *pgx.Conn
+	// witness is an advisory lock of this one admission, held exclusively by session
+	// for as long as it holds the admission. PostgreSQL grants the shared side to
+	// another session only once that hold is gone, so a transaction that depends on
+	// the admission learns whether it still stands by trying the lock: in the same
+	// round trip as its own statements, at the moment they run. The try is shared so
+	// that two such transactions cannot hide a lost admission from each other.
+	witness int64
+	// ended reports a holder this process has already let go of.
+	ended func() error
+}
+
+// admissionLostSQL answers whether the admission whose witness is $1 has ended.
+const admissionLostSQL = `pg_try_advisory_xact_lock_shared($1)`
+
+// admittedCommitSQL is the COMMIT of a transaction that depends on the admission
+// with this witness. Once the admission is lost the first statement fails with
+// division_by_zero (22012), and PostgreSQL never reaches COMMIT.
+func admittedCommitSQL(witness int64) string {
+	return strings.Replace(requireAdmissionSQL, "$1", strconv.FormatInt(witness, 10), 1) + "; COMMIT"
+}
+
+// requireAdmissionSQL is that first statement on its own.
+const requireAdmissionSQL = `SELECT 1 / CASE WHEN ` + admissionLostSQL + ` THEN 0 ELSE 1 END`
+
+// admissionProofError names what a failed requireAdmissionSQL means.
+func admissionProofError(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "22012" {
+		return fmt.Errorf("%w: outer session ended before commit", ErrKeyStateAdmissionUnavailable)
+	}
+	return err
+}
+
+// admissionFor returns the admission ctx carries, or nil without one.
+func (s *Store) admissionFor(ctx context.Context) (*keyStateAdmissionGrant, error) {
+	grant, ok := ctx.Value(keyStateAdmissionContextKey{}).(*keyStateAdmissionGrant)
+	if !ok {
+		return nil, nil
+	}
+	if grant == nil || grant.store != s || !grant.active.Load() {
+		return nil, ErrKeyStateAdmissionUnavailable
+	}
+	if grant.ended != nil {
+		if err := grant.ended(); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrKeyStateAdmissionUnavailable, err)
+		}
+	}
+	return grant, nil
+}
+
+// admittedCommit is the CommitQuery of a transaction begun on a pooled connection
+// of its own under ctx: COMMIT, or COMMIT behind the proof that the admission ctx
+// carries still stands. commitAdmitted ends such a transaction.
+func (s *Store) admittedCommit(ctx context.Context) string {
+	if grant, err := s.admissionFor(ctx); err == nil && grant != nil {
+		return admittedCommitSQL(grant.witness)
+	}
+	return ""
+}
+
+// commitAdmitted commits a transaction begun with admittedCommit under this ctx.
+func (s *Store) commitAdmitted(ctx context.Context, tx pgx.Tx) error {
+	if _, err := s.admissionFor(ctx); err != nil {
+		return err
+	}
+	return admissionProofError(tx.Commit(ctx))
+}
+
+// acquireWitnessedAdmission takes the admission lock and a witness on conn.
+func acquireWitnessedAdmission(ctx context.Context, conn *pgxpool.Conn, shared bool) (witness int64, err error) {
+	lock := "pg_try_advisory_lock($1)"
+	if shared {
+		lock = "pg_try_advisory_lock_shared($1)"
+	}
+	//trstctl:system-query — the cross-tenant system admission is two advisory locks; this query takes them and reads no table.
+	query := "WITH admission AS MATERIALIZED (SELECT " + lock + " AS held) SELECT held, CASE WHEN held THEN pg_try_advisory_lock($2) ELSE false END FROM admission"
+	witness = rand.Int64() // #nosec G404 -- a lock number that must only be unique among live sessions, not secret (CWE-338)
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return 0, context.Cause(ctx)
+		case <-timer.C:
+		}
+		var held, witnessed bool
+		if err := conn.QueryRow(ctx, query, keyStateAdmissionLockKey, witness).Scan(&held, &witnessed); err != nil {
+			return 0, err
+		}
+		if held && !witnessed {
+			return 0, errors.New("another session holds this admission's witness lock")
+		}
+		if held {
+			return witness, nil
+		}
+		timer.Reset(historyRewriteLockPollInterval)
+	}
+}
+
+func releaseWitnessedAdmission(conn *pgxpool.Conn, shared bool, witness int64) error {
+	unlock := "pg_advisory_unlock($1)"
+	if shared {
+		unlock = "pg_advisory_unlock_shared($1)"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var admission, witnessed bool
+	if err := conn.QueryRow(ctx, "SELECT pg_advisory_unlock($2), "+unlock, keyStateAdmissionLockKey, witness).Scan(&witnessed, &admission); err != nil {
+		return err
+	}
+	if !admission || !witnessed {
+		return errors.New("PostgreSQL session did not own the expected advisory lock")
+	}
+	return nil
 }
 
 // HasKeyStateOwnerContext identifies a caller that arrived with an already
@@ -129,6 +250,7 @@ func (s *Store) WithGlobalKeyStateAdmission(
 		return fmt.Errorf("store: acquire key-state admission session: %w", err)
 	}
 	shared := mode == KeyStateShared
+	var witness int64
 	locked := false
 	acquireUncertain := false
 	defer func() {
@@ -140,19 +262,19 @@ func (s *Store) WithGlobalKeyStateAdmission(
 			conn.Release()
 			return
 		}
-		if err := releaseHistoryRewriteLock(conn, keyStateAdmissionLockKey, shared); err != nil {
+		if err := releaseWitnessedAdmission(conn, shared, witness); err != nil {
 			retErr = errors.Join(retErr, fmt.Errorf("store: release key-state admission: %w", err), discardHistoryRewriteSession(conn))
 			return
 		}
 		conn.Release()
 	}()
-	if err := acquireHistoryRewriteLock(ctx, conn, keyStateAdmissionLockKey, shared); err != nil {
+	if witness, err = acquireWitnessedAdmission(ctx, conn, shared); err != nil {
 		acquireUncertain = true
 		return fmt.Errorf("store: acquire key-state admission: %w", err)
 	}
 	locked = true
 	use := new(sync.Mutex)
-	grant := &keyStateAdmissionGrant{store: s, mode: mode, conn: conn, use: use, session: conn.Conn(),
+	grant := &keyStateAdmissionGrant{store: s, mode: mode, conn: conn, use: use, session: conn.Conn(), witness: witness,
 		check: func(checkCtx context.Context) error {
 			return checkStackedSession(checkCtx, use, conn)
 		}}
@@ -178,7 +300,8 @@ func (s *Store) withSharedKeyStateAdmissionOnProjectionSession(
 	if !projection.use.TryLock() {
 		return ErrDatastoreBusy
 	}
-	if err := acquireHistoryRewriteLock(ctx, conn, keyStateAdmissionLockKey, true); err != nil {
+	witness, err := acquireWitnessedAdmission(ctx, conn, true)
+	if err != nil {
 		// The lock may or may not be held. Close the session so nothing it
 		// might hold outlives this call; the projection holder then fails closed.
 		closeProjectionSessionConn(conn)
@@ -186,10 +309,16 @@ func (s *Store) withSharedKeyStateAdmissionOnProjectionSession(
 		return fmt.Errorf("store: acquire key-state admission: %w", err)
 	}
 	projection.use.Unlock()
-	grant := &keyStateAdmissionGrant{store: s, mode: KeyStateShared, session: conn.Conn(),
+	ended := func() error {
+		if !projection.active.Load() {
+			return errors.New("projection session has ended")
+		}
+		return nil
+	}
+	grant := &keyStateAdmissionGrant{store: s, mode: KeyStateShared, session: conn.Conn(), witness: witness, ended: ended,
 		check: func(checkCtx context.Context) error {
-			if !projection.active.Load() {
-				return errors.New("projection session has ended")
+			if err := ended(); err != nil {
+				return err
 			}
 			return checkStackedSession(checkCtx, projection.use, conn)
 		}}
@@ -198,7 +327,7 @@ func (s *Store) withSharedKeyStateAdmissionOnProjectionSession(
 		grant.active.Store(false)
 		projection.use.Lock()
 		defer projection.use.Unlock()
-		if err := releaseHistoryRewriteLock(conn, keyStateAdmissionLockKey, true); err != nil {
+		if err := releaseWitnessedAdmission(conn, true, witness); err != nil {
 			closeProjectionSessionConn(conn)
 			retErr = errors.Join(retErr, fmt.Errorf("store: release key-state admission: %w", err))
 		}
@@ -226,7 +355,8 @@ func (s *Store) withSharedKeyStateAdmissionOnTenantService(
 		return false, nil
 	}
 	conn := fence.conn
-	if err := acquireHistoryRewriteLock(ctx, conn, keyStateAdmissionLockKey, true); err != nil {
+	witness, err := acquireWitnessedAdmission(ctx, conn, true)
+	if err != nil {
 		// The lock may or may not be held: end the fence so its release
 		// closes the session instead of pooling it.
 		fence.active.Store(false)
@@ -236,10 +366,16 @@ func (s *Store) withSharedKeyStateAdmissionOnTenantService(
 	}
 	fence.stacked++
 	fence.use.Unlock()
-	grant := &keyStateAdmissionGrant{store: s, mode: KeyStateShared, session: conn.Conn(),
+	ended := func() error {
+		if !fence.active.Load() {
+			return errors.New("tenant service session has ended")
+		}
+		return nil
+	}
+	grant := &keyStateAdmissionGrant{store: s, mode: KeyStateShared, session: conn.Conn(), witness: witness, ended: ended,
 		check: func(checkCtx context.Context) error {
-			if !fence.active.Load() {
-				return errors.New("tenant service session has ended")
+			if err := ended(); err != nil {
+				return err
 			}
 			return checkStackedSession(checkCtx, &fence.use, conn)
 		}}
@@ -248,7 +384,7 @@ func (s *Store) withSharedKeyStateAdmissionOnTenantService(
 		grant.active.Store(false)
 		fence.use.Lock()
 		defer fence.use.Unlock()
-		if err := releaseHistoryRewriteLock(conn, keyStateAdmissionLockKey, true); err != nil {
+		if err := releaseWitnessedAdmission(conn, true, witness); err != nil {
 			fence.active.Store(false)
 			retErr = errors.Join(retErr, fmt.Errorf("store: release key-state admission: %w", err))
 			return
@@ -300,13 +436,15 @@ func closeProjectionSessionConn(conn *pgxpool.Conn) {
 // The caller owns tx and must keep it open through its final apply/commit. The
 // distinct advisory key makes it safe to hold A and B on separate connections.
 func (s *Store) LockGlobalKeyStateCommitTx(ctx context.Context, tx pgx.Tx, mode KeyStateAdmissionMode) error {
-	return s.lockGlobalKeyStateCommitTx(ctx, tx, mode, "")
+	return s.lockKeyStateCommitThenTx(ctx, tx, mode, nil)
 }
 
-// lockGlobalKeyStateCommitTx takes the commit lock and, when marker is set,
-// writes the transaction-local owner marker in the same round trip. The outer
-// session is then proven alive once, after both statements.
-func (s *Store) lockGlobalKeyStateCommitTx(ctx context.Context, tx pgx.Tx, mode KeyStateAdmissionMode, marker string) error {
+// lockKeyStateCommitThenTx takes the commit lock and proves the outer session
+// alive once the lock is held. What then queues travels in the same round trip and
+// runs after both; the function it returns, if any, reads those results.
+func (s *Store) lockKeyStateCommitThenTx(
+	ctx context.Context, tx pgx.Tx, mode KeyStateAdmissionMode, then func(*pgx.Batch) func(pgx.BatchResults) error,
+) error {
 	if s == nil || tx == nil || mode != KeyStateShared && mode != KeyStateExclusive {
 		return ErrKeyStateAdmissionUnavailable
 	}
@@ -317,34 +455,43 @@ func (s *Store) lockGlobalKeyStateCommitTx(ctx context.Context, tx pgx.Tx, mode 
 	if err := ctx.Err(); err != nil {
 		return context.Cause(ctx)
 	}
-	query := `SELECT pg_advisory_xact_lock_shared($1)`
+	lock := `SELECT pg_advisory_xact_lock_shared($1)`
 	if mode == KeyStateExclusive {
-		query = `SELECT pg_advisory_xact_lock($1)`
+		lock = `SELECT pg_advisory_xact_lock($1)`
 	}
-	if marker == "" {
-		if _, err := tx.Exec(ctx, query, keyStateCommitLockKey); err != nil {
-			return fmt.Errorf("store: acquire key-state commit lock: %w", err)
-		}
-	} else {
-		batch := &pgx.Batch{}
-		batch.Queue(query, keyStateCommitLockKey)
-		batch.Queue(`SELECT set_config('trstctl.key_state_owner', $1, true)`, marker)
-		if err := runTxBatch(ctx, tx, batch, func(r pgx.BatchResults) error {
-			if _, err := r.Exec(); err != nil {
-				return fmt.Errorf("store: acquire key-state commit lock: %w", err)
-			}
-			if _, err := r.Exec(); err != nil {
-				return fmt.Errorf("%w: set transaction marker: %v", ErrKeyStateOwnerUnavailable, err)
-			}
-			return nil
-		}); err != nil {
+	batch := &pgx.Batch{}
+	readSavepoint := queueStageSavepoint(ctx, tx, batch)
+	batch.Queue(lock, keyStateCommitLockKey)
+	// A transaction on the admission's own session proves it by running at all.
+	other := grant.session != tx.Conn()
+	if other {
+		batch.Queue("SELECT "+admissionLostSQL, grant.witness)
+	}
+	var read func(pgx.BatchResults) error
+	if then != nil {
+		read = then(batch)
+	}
+	return runTxBatch(ctx, tx, batch, func(r pgx.BatchResults) error {
+		if err := readSavepoint(r); err != nil {
 			return err
 		}
-	}
-	if err := grant.check(ctx); err != nil {
-		return fmt.Errorf("%w: outer session ended before transaction admission: %v", ErrKeyStateAdmissionUnavailable, err)
-	}
-	return nil
+		if _, err := r.Exec(); err != nil {
+			return fmt.Errorf("store: acquire key-state commit lock: %w", err)
+		}
+		if other {
+			var lost bool
+			if err := r.QueryRow().Scan(&lost); err != nil {
+				return fmt.Errorf("store: prove key-state admission: %w", err)
+			}
+			if lost {
+				return fmt.Errorf("%w: outer session ended before transaction admission", ErrKeyStateAdmissionUnavailable)
+			}
+		}
+		if read == nil {
+			return nil
+		}
+		return read(r)
+	})
 }
 
 // AssertGlobalKeyStateAdmissionAlive is called immediately before committing
@@ -374,11 +521,35 @@ func (s *Store) BindKeyStateOwnerTx(
 		return nil, ErrKeyStateOwnerUnavailable
 	}
 	marker := uuid.NewString()
-	if err := s.lockGlobalKeyStateCommitTx(ctx, tx, mode, marker); err != nil {
+	if err := s.lockKeyStateCommitThenTx(ctx, tx, mode, func(batch *pgx.Batch) func(pgx.BatchResults) error {
+		batch.Queue(`SELECT set_config('trstctl.key_state_owner', $1, true)`, marker)
+		return func(r pgx.BatchResults) error {
+			if _, err := r.Exec(); err != nil {
+				return fmt.Errorf("%w: set transaction marker: %v", ErrKeyStateOwnerUnavailable, err)
+			}
+			return nil
+		}
+	}); err != nil {
 		return nil, err
 	}
 	owner := &keyStateOwner{store: s, tx: tx, tenantID: tenantID, mode: mode, marker: marker}
+	if pooled, ok := tx.(*pooledConnTx); ok {
+		owner.provenAtCommit = pooled.proven
+	}
 	return context.WithValue(ctx, keyStateOwnerContextKey{}, owner), nil
+}
+
+// RequireKeyStateOwnerHandle is the half of RequireKeyStateOwnerTx that needs no
+// statement: ctx's owner is bound to this very transaction and tenant. It is for a
+// caller whose next statement carries the other half, as WithRestoreEventIngress's
+// first one does.
+func (s *Store) RequireKeyStateOwnerHandle(ctx context.Context, tx pgx.Tx, tenantID string, required KeyStateAdmissionMode) error {
+	owner, ok := ctx.Value(keyStateOwnerContextKey{}).(*keyStateOwner)
+	if !ok || owner == nil || owner.store != s || owner.tx != tx || owner.tenantID != tenantID ||
+		required == KeyStateExclusive && owner.mode != KeyStateExclusive {
+		return ErrKeyStateOwnerUnavailable
+	}
+	return nil
 }
 
 // RequireKeyStateOwnerTx is the store sink's final check before it changes key
@@ -422,56 +593,58 @@ func (s *Store) keyStateOwnerThenTx(
 		}
 		want = owner.marker
 	}
+	// The proof that the outer admission still stands is part of the same statement.
+	// A transaction on the admission's own session proves it by running at all.
+	grant, err := s.admissionFor(ctx)
+	if err != nil {
+		return "", err
+	}
+	var args []any
+	if grant != nil && grant.session == tx.Conn() {
+		if err := s.AssertGlobalKeyStateAdmissionAlive(ctx); err != nil {
+			return "", err
+		}
+	} else if grant != nil {
+		proof += ", " + admissionLostSQL
+		args = append(args, grant.witness)
+	}
 	var role string
 	check := func(row pgx.Row) error {
 		var marker string
-		if err := row.Scan(&marker, &role); err != nil {
+		var lost bool
+		dest := []any{&marker, &role}
+		if len(args) > 0 {
+			dest = append(dest, &lost)
+		}
+		if err := row.Scan(dest...); err != nil {
 			return fmt.Errorf("%w: transaction marker unavailable: %v", ErrKeyStateOwnerUnavailable, err)
+		}
+		if lost {
+			return fmt.Errorf("%w: outer session ended", ErrKeyStateAdmissionUnavailable)
 		}
 		if want == "" || marker != want {
 			return ErrKeyStateOwnerUnavailable
 		}
 		return nil
 	}
-	if err := s.withAliveKeyStateAdmission(ctx, tx, func() error {
-		if queue == nil {
-			return check(tx.QueryRow(ctx, proof))
-		}
-		batch := &pgx.Batch{}
-		batch.Queue(proof)
+	batch := &pgx.Batch{}
+	readSavepoint := queueStageSavepoint(ctx, tx, batch)
+	batch.Queue(proof, args...)
+	if queue != nil {
 		queue(batch)
-		return runTxBatch(ctx, tx, batch, func(r pgx.BatchResults) error {
-			if err := check(r.QueryRow()); err != nil {
-				return err
-			}
-			return read(r)
-		})
+	}
+	if err := runTxBatch(ctx, tx, batch, func(r pgx.BatchResults) error {
+		if err := readSavepoint(r); err != nil {
+			return err
+		}
+		if err := check(r.QueryRow()); err != nil || queue == nil {
+			return err
+		}
+		return read(r)
 	}); err != nil {
 		return "", err
 	}
 	return role, nil
-}
-
-// withAliveKeyStateAdmission runs query on tx and proves that the admission ctx
-// carries is still alive, as AssertGlobalKeyStateAdmissionAlive does. They are two
-// PostgreSQL sessions, so it asks both at once: the answers together say what one
-// after the other did, that both held during this call. A lost admission is the
-// error returned whatever query found.
-func (s *Store) withAliveKeyStateAdmission(ctx context.Context, tx pgx.Tx, query func() error) error {
-	grant, _ := ctx.Value(keyStateAdmissionContextKey{}).(*keyStateAdmissionGrant)
-	if grant == nil || grant.session == nil || grant.session == tx.Conn() {
-		if err := s.AssertGlobalKeyStateAdmissionAlive(ctx); err != nil {
-			return err
-		}
-		return query()
-	}
-	alive := make(chan error, 1)
-	go func() { alive <- s.AssertGlobalKeyStateAdmissionAlive(ctx) }()
-	queryErr := query()
-	if err := <-alive; err != nil {
-		return err
-	}
-	return queryErr
 }
 
 func (s *Store) keyStateReplayContext(ctx context.Context, tx pgx.Tx) (context.Context, error) {

@@ -116,7 +116,7 @@ func TestProductionEventLogConstructorsCannotBypassHistorySafety(t *testing.T) {
 					found[rel] = true
 				case "WithFixtureAppendAdmission":
 					fixtureOptionFound[rel]++
-				case "WithRequiredAppendAdmission", "WithAppendAdmission",
+				case "WithRequiredAppendAdmission", "WithAppendAdmission", "WithStagingAppendAdmission",
 					"WithRequiredBackupHistoryAdmission", "WithBackupHistoryAdmission":
 					productionOptionFound[rel+":"+selector.Sel.Name]++
 				}
@@ -167,7 +167,7 @@ func TestProductionEventLogConstructorsCannotBypassHistorySafety(t *testing.T) {
 	// its own required admission, so neither path can silently lose custody.
 	expectedProductionOptions := map[string]int{
 		"internal/server/event_protection_source.go:WithRequiredAppendAdmission":        1,
-		"internal/server/event_protection_source.go:WithAppendAdmission":                2,
+		"internal/server/event_protection_source.go:WithStagingAppendAdmission":         2,
 		"internal/server/event_protection_source.go:WithRequiredBackupHistoryAdmission": 1,
 		"internal/server/event_protection_source.go:WithBackupHistoryAdmission":         1,
 		"ee/provider/grantcmd.go:WithRequiredAppendAdmission":                           1,

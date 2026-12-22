@@ -950,6 +950,7 @@ func (o *Outbox) dispatchClaim(ctx context.Context, h Handler, claim claimedOutb
 	}
 	workCtx, release, admissionErr := o.store.BeginTenantService(ctx, claim.msg.TenantID)
 	var deliverErr error
+	attemptID := "" // set when this attempt's hold is released with its delivery
 	admission := ""
 	if admissionErr != nil {
 		deliverErr = DeferDelivery(admissionErr)
@@ -957,7 +958,7 @@ func (o *Outbox) dispatchClaim(ctx context.Context, h Handler, claim claimedOutb
 	} else {
 		defer release()
 		ctx = workCtx
-		deliverErr = o.deliver(ctx, h, claim)
+		attemptID, deliverErr = o.deliver(ctx, h, claim)
 		if errors.Is(deliverErr, errPublicationCancelled) {
 			return nil
 		}
@@ -980,7 +981,7 @@ func (o *Outbox) dispatchClaim(ctx context.Context, h Handler, claim claimedOutb
 			}
 		}
 	}
-	finalizeErr := o.finalizeClaim(ctx, claim, deliverErr)
+	finalizeErr := o.finalizeClaim(ctx, claim, attemptID, deliverErr)
 	if deliverErr != nil {
 		// Delivery errors may contain credential bytes or provider responses.
 		// Use the same closed class as durable storage at every level.
@@ -1004,17 +1005,20 @@ func (o *Outbox) dispatchClaim(ctx context.Context, h Handler, claim claimedOutb
 	return finalizeErr
 }
 
-func (o *Outbox) deliver(ctx context.Context, h Handler, claim claimedOutboxEntry) error {
+// deliver hands one claimed row to its handler. After a success it returns the
+// attempt whose hold is still in place, for finalizeClaim to release in the statement
+// that records the delivery; every other outcome settles its hold here.
+func (o *Outbox) deliver(ctx context.Context, h Handler, claim claimedOutboxEntry) (held string, err error) {
 	attemptID := uuid.NewString()
 	if err := o.beginRemoteDelivery(ctx, claim, attemptID); err != nil {
-		return err
+		return "", err
 	}
 	// Check authority after the durable handoff, outside its transaction. The
 	// token now blocks a lifecycle transition even if the session disappears.
 	// A transition that finished before the handoff is observed here. Keeping
 	// this separate also permits a one-connection request pool.
 	if err := o.tenantServiceCheck.Check(ctx, claim.msg.TenantID); err != nil {
-		return DeferDelivery(errors.Join(err, o.completeRemoteDelivery(ctx, claim, attemptID)))
+		return "", DeferDelivery(errors.Join(err, o.completeRemoteDelivery(ctx, claim, attemptID)))
 	}
 	deliverCtx := ctx
 	cancel := func() {}
@@ -1041,12 +1045,16 @@ func (o *Outbox) deliver(ctx context.Context, h Handler, claim claimedOutboxEntr
 	var existingClaim existingAtMostOnceClaimError
 	// A call-bounded handler has stopped once Deliver returns, whatever it
 	// returned, so its own token can be released; no other invocation's is touched.
-	if deliverErr == nil || IsDefiniteNoEffect(deliverErr) || IsDeliveryDeferred(deliverErr) || errors.As(deliverErr, &existingClaim) ||
+	if deliverErr == nil {
+		cancel()
+		return attemptID, nil
+	}
+	if IsDefiniteNoEffect(deliverErr) || IsDeliveryDeferred(deliverErr) || errors.As(deliverErr, &existingClaim) ||
 		IsReceiverReplied(deliverErr) || IsNoRequestSent(deliverErr) || o.callBoundedDestinations[claim.msg.Destination] {
 		if err := o.completeRemoteDelivery(ctx, claim, attemptID); err != nil {
 			cancel()
 			destroyDeliveryError(deliverErr)
-			return err
+			return "", err
 		}
 	}
 	timedOut := timeout > 0 &&
@@ -1058,9 +1066,9 @@ func (o *Outbox) deliver(ctx context.Context, h Handler, claim claimedOutboxEntr
 		if o.deliveryTimeoutObserver != nil {
 			o.deliveryTimeoutObserver(claim.msg)
 		}
-		return fmt.Errorf("outbox delivery timed out after %s: %w", timeout, deliverErr)
+		return "", fmt.Errorf("outbox delivery timed out after %s: %w", timeout, deliverErr)
 	}
-	return deliverErr
+	return "", deliverErr
 }
 
 var errOutboxClaimLost = errors.New("orchestrator: outbox delivery claim is no longer current")
@@ -1071,15 +1079,10 @@ var errOutboxClaimLost = errors.New("orchestrator: outbox delivery claim is no l
 // connections while the network is blocked. An explicit recovery grant consumed
 // before a worker crash is failed, not refunded through lease reclamation.
 func (o *Outbox) claimOne(ctx context.Context, cutoff time.Time, seenTenants, seenTenantLanes map[string]bool, scope DestinationScope) (claimedOutboxEntry, bool, error) {
-	tx, err := o.store.SystemPool().Begin(ctx)
-	if err != nil {
-		return claimedOutboxEntry{}, false, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
 	now := o.clockNow()
 	blockedCircuitKeys, reservedHalfOpen := o.reserveHalfOpenProbes(now, scope)
-	if _, err := tx.Exec(ctx,
+	batch := &pgx.Batch{}
+	batch.Queue(
 		//trstctl:system-query — lease recovery is a cross-tenant system worker path; expired rows return to their family queue unless their explicit recovery grant was consumed.
 		`UPDATE outbox o
 		    SET status = CASE WHEN o.retry_attempt_limit > 0 AND o.attempts >= o.retry_attempt_limit THEN 'failed' ELSE 'pending' END,
@@ -1102,14 +1105,10 @@ func (o *Outbox) claimOne(ctx context.Context, cutoff time.Time, seenTenants, se
 		    AND NOT EXISTS (
 		        SELECT 1 FROM unnest($5::text[]) AS excluded(destination)
 		         WHERE o.destination = excluded.destination
-		    )`, now, scope.IncludePrefixes, scope.ExcludePrefixes, scope.IncludeDestinations, scope.ExcludeDestinations); err != nil {
-		o.releaseUnclaimedHalfOpenProbes(reservedHalfOpen, circuitKey{}, now, circuitUnclaimedProbeBackoff)
-		return claimedOutboxEntry{}, false, fmt.Errorf("orchestrator: recover expired outbox leases: %w", err)
-	}
+		    )`, now, scope.IncludePrefixes, scope.ExcludePrefixes, scope.IncludeDestinations, scope.ExcludeDestinations)
 
 	leaseUntil := now.Add(o.leaseTTL)
-	var claim claimedOutboxEntry
-	err = tx.QueryRow(ctx,
+	batch.Queue(
 		//trstctl:system-query — the dispatcher fairly drains every tenant's due entries; tenant_id is read back and carried in the Message. Cross-tenant by design (AN-1 exemption).
 		`WITH candidate AS (
 		     SELECT o.id
@@ -1280,17 +1279,29 @@ func (o *Outbox) claimOne(ctx context.Context, cutoff time.Time, seenTenants, se
 		           COALESCE(o.required_agent_role, ''),o.retry_attempt_limit,o.created_at,COALESCE(o.vault_recovery_sha256,'')`,
 		cutoff, now, o.maxInFlightPerDestination, o.maxInFlightPerTenant,
 		o.workerID, leaseUntil, mapKeys(seenTenants), mapKeys(seenTenantLanes), blockedCircuitKeys,
-		scope.IncludePrefixes, scope.ExcludePrefixes, scope.IncludeDestinations, scope.ExcludeDestinations, enrollmentdiag.ExternalSigningClasses(), o.agentOnlyDestinations).
-		Scan(&claim.id, &claim.msg.TenantID, &claim.msg.Destination, &claim.msg.Payload, &claim.msg.IdempotencyKey, &claim.attempts, &claim.msg.EffectLane, &claim.msg.RequiredAgentRole, &claim.retryAttemptLimit, &claim.msg.QueuedAt, &claim.msg.VaultRecoverySHA256)
-	if errors.Is(err, pgx.ErrNoRows) {
-		o.releaseUnclaimedHalfOpenProbes(reservedHalfOpen, circuitKey{}, now, circuitUnclaimedProbeBackoff)
-		return claimedOutboxEntry{}, false, tx.Commit(ctx)
-	}
-	if err != nil {
-		o.releaseUnclaimedHalfOpenProbes(reservedHalfOpen, circuitKey{}, now, circuitUnclaimedProbeBackoff)
-		return claimedOutboxEntry{}, false, fmt.Errorf("orchestrator: claim outbox: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
+		scope.IncludePrefixes, scope.ExcludePrefixes, scope.IncludeDestinations, scope.ExcludeDestinations, enrollmentdiag.ExternalSigningClasses(), o.agentOnlyDestinations)
+	// Nothing the worker learns from the claim would stop its commit, so the recovery,
+	// the claim and COMMIT are one round trip.
+	var claim claimedOutboxEntry
+	claimed := false
+	//
+	// Nor does it wait for the disk: before the claim is acted on, the attempt is
+	// retained by a commit that does (beginRemoteDelivery).
+	err := o.store.WithSystemBatch(store.LeaveFlushToDelivery(ctx), batch, func(results pgx.BatchResults) error {
+		if _, err := results.Exec(); err != nil {
+			return fmt.Errorf("orchestrator: recover expired outbox leases: %w", err)
+		}
+		err := results.QueryRow().Scan(&claim.id, &claim.msg.TenantID, &claim.msg.Destination, &claim.msg.Payload, &claim.msg.IdempotencyKey, &claim.attempts, &claim.msg.EffectLane, &claim.msg.RequiredAgentRole, &claim.retryAttemptLimit, &claim.msg.QueuedAt, &claim.msg.VaultRecoverySHA256)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("orchestrator: claim outbox: %w", err)
+		}
+		claimed = true
+		return nil
+	})
+	if err != nil || !claimed {
 		o.releaseUnclaimedHalfOpenProbes(reservedHalfOpen, circuitKey{}, now, circuitUnclaimedProbeBackoff)
 		return claimedOutboxEntry{}, false, err
 	}
@@ -1318,7 +1329,7 @@ func mapKeys(m map[string]bool) []string {
 // Each outcome is one UPDATE in a system transaction whose BEGIN travels with
 // it in one round trip; COMMIT follows only once the update is seen to hold
 // the lease (CI-L37 d′).
-func (o *Outbox) finalizeClaim(ctx context.Context, claim claimedOutboxEntry, deliverErr error) error {
+func (o *Outbox) finalizeClaim(ctx context.Context, claim claimedOutboxEntry, attemptID string, deliverErr error) error {
 	if deliverErr != nil {
 		deferred := IsDeliveryDeferred(deliverErr)
 		status := "pending"
@@ -1381,28 +1392,30 @@ func (o *Outbox) finalizeClaim(ctx context.Context, claim claimedOutboxEntry, de
 		return nil
 	}
 
-	err := o.store.WithSystemFirst(ctx,
+	// The delivery and the release of its hold are one fact, so one statement.
+	tag, err := o.store.ExecSystem(ctx,
 		`UPDATE outbox
 		    SET status = 'delivered',
 		        delivered_at = now(),
 		        last_error = NULL,
 		        worker_id = NULL,
-		        lease_until = NULL
+		        lease_until = NULL,
+		        receiver_pending_ids = array_remove(receiver_pending_ids, nullif($4, '')::uuid)
 		  WHERE id = $1
 		    AND tenant_id = $2
 		    AND status = 'processing'
 		    AND worker_id = $3`,
-		[]any{claim.id, claim.msg.TenantID, o.workerID},
-		func(tag pgconn.CommandTag, err error, _ store.TxStatements) error {
-			if err != nil {
-				return fmt.Errorf("orchestrator: record delivery: %w", err)
-			}
-			if tag.RowsAffected() != 1 {
-				return fmt.Errorf("orchestrator: finalize outbox delivery: lease for row %d was lost", claim.id)
-			}
-			return nil
-		})
+		claim.id, claim.msg.TenantID, o.workerID, attemptID)
 	if err != nil {
+		err = fmt.Errorf("orchestrator: record delivery: %w", err)
+	} else if tag.RowsAffected() != 1 {
+		err = fmt.Errorf("orchestrator: finalize outbox delivery: lease for row %d was lost", claim.id)
+	}
+	if err != nil {
+		if attemptID != "" {
+			// The receiver answered, whatever became of the row.
+			err = errors.Join(err, o.completeRemoteDelivery(ctx, claim, attemptID))
+		}
 		return err
 	}
 	o.recordCircuitSuccess(claim.msg, o.clockNow())

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -38,7 +39,10 @@ func terminateRestoreLease(t *testing.T, s *store.Store) {
 // COMMIT, on the lease's own session. The COMMIT may travel with the statements
 // ahead of it because none of them can write what a caller would have rolled
 // back: a start is inserted only where the probe before it read no restore
-// marker, and a settlement that matches no open start changes nothing.
+// marker, and a settlement that matches no open start changes nothing. The
+// session's shared admission and the operation's ownership begin with the start,
+// before it can be seen, and end after the settlement. Work that only projects
+// events waits for the disk with neither.
 func TestRestoreActivityTokenTransactionsAreOneBatchEach(t *testing.T) {
 	_ = newStore(t)
 	tracer := &setupTracer{}
@@ -48,47 +52,41 @@ func TestRestoreActivityTokenTransactionsAreOneBatchEach(t *testing.T) {
 	}
 	defer s.Close()
 	const tenant = "49900000-0000-4000-8000-0000000000e1"
-	const op = "49900000-0000-4000-8000-0000000000e2"
-	var start, settle []string
-	tracer.take()
-	tracer.takeBatched()
-	err = s.WithRestoreActivity(t.Context(), tenant, op, "worker", "batch-shape", func(context.Context) error {
-		start = tracer.take()
-		startBatched := tracer.takeBatched()
-		wantStart := []string{"begin", "pg_advisory_xact_lock_shared", "set_config", "restore_markers", "set_config", "INSERT INTO trstctl_recovery.restore_activity_tokens", "commit"}
-		if len(startBatched) != len(wantStart) {
-			t.Fatalf("start batched %q; want %d statements", startBatched, len(wantStart))
-		}
-		for i, w := range wantStart {
-			if !strings.Contains(startBatched[i], w) {
-				t.Fatalf("start statement %d is %q; want it to contain %q", i, startBatched[i], w)
+	for _, work := range []struct {
+		kind, op string
+		waits    bool
+	}{
+		{"maintenance", "49900000-0000-4000-8000-0000000000e2", true},
+		{"worker", "49900000-0000-4000-8000-0000000000d2", false},
+	} {
+		check := func(label string, want ...string) {
+			t.Helper()
+			if !work.waits {
+				want = append([]string{want[0], "synchronous_commit TO off"}, want[1:]...)
+			}
+			if sent := tracer.take(); !reflect.DeepEqual(sent, []string{"[batch]"}) {
+				t.Fatalf("%s %s sent %q; want a single batch that carries its own commit", work.kind, label, sent)
+			}
+			if batched := tracer.takeBatched(); !slices.EqualFunc(batched, want, strings.Contains) {
+				t.Fatalf("%s %s batched %q; want %q", work.kind, label, batched, want)
 			}
 		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	settle = tracer.take()
-	settleBatched := tracer.takeBatched()
-	// lease lock release and the lease session's own statements are outside the token transactions.
-	for label, sent := range map[string][]string{"start": start, "settle": settle} {
-		if countOf(sent, "[batch]") != 1 || countOf(sent, "commit") != 0 || countOf(sent, "begin") != 0 {
-			t.Fatalf("%s sent %q; want a single batch that carries its own commit", label, sent)
+		tracer.take()
+		tracer.takeBatched()
+		err = s.WithRestoreActivity(t.Context(), tenant, work.op, work.kind, "batch-shape", func(context.Context) error {
+			check("start", "begin", "pg_try_advisory_lock_shared", "pg_advisory_xact_lock_shared", "set_config", "restore_markers", "set_config",
+				"INSERT INTO trstctl_recovery.restore_activity_tokens", "SELECT pg_advisory_lock_shared(hashtextextended('restore-activity'", "commit")
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	wantSettle := []string{"begin", "pg_advisory_xact_lock_shared", "set_config", "UPDATE trstctl_recovery.restore_activity_tokens", "commit"}
-	if len(settleBatched) != len(wantSettle) {
-		t.Fatalf("settle batched %q", settleBatched)
-	}
-	for i, w := range wantSettle {
-		if !strings.Contains(settleBatched[i], w) {
-			t.Fatalf("settle statement %d is %q; want it to contain %q", i, settleBatched[i], w)
+		check("settlement", "begin", "pg_advisory_xact_lock_shared", "set_config", "UPDATE trstctl_recovery.restore_activity_tokens", "commit",
+			"SELECT pg_advisory_unlock_shared(hashtextextended('restore-activity'", "SELECT pg_advisory_unlock_shared($1)")
+		var phase string
+		if err := s.SystemPool().QueryRow(t.Context(), `SELECT phase FROM trstctl_recovery.restore_activity_tokens WHERE tenant_id=$1 AND operation_id=$2`, tenant, work.op).Scan(&phase); err != nil || phase != "terminal" {
+			t.Fatalf("phase=%q err=%v; want terminal", phase, err)
 		}
-	}
-	var phase string
-	if err := s.SystemPool().QueryRow(t.Context(), `SELECT phase FROM trstctl_recovery.restore_activity_tokens WHERE tenant_id=$1 AND operation_id=$2`, tenant, op).Scan(&phase); err != nil || phase != "terminal" {
-		t.Fatalf("phase=%q err=%v; want terminal", phase, err)
 	}
 }
 
@@ -189,8 +187,9 @@ func TestRestoreActivitySettlesOnlyAnOpenStart(t *testing.T) {
 	}
 }
 
-// Settling a command projection is RESET ROLE, the token update and the role
-// restore in one round trip, and the transaction ends in its original role.
+// Settling a command projection is the owner's proof, RESET ROLE, the token update
+// and the role restore in one round trip, and the transaction ends in its original
+// role.
 func TestSettleCommandProjectionIsOneBatchAndRestoresRole(t *testing.T) {
 	_ = newStore(t)
 	tracer := &setupTracer{}
@@ -218,24 +217,13 @@ func TestSettleCommandProjectionIsOneBatchAndRestoresRole(t *testing.T) {
 			if err := s.SettleCommandProjectionTx(owned, tx, tenant, eventID); err != nil {
 				return err
 			}
-			sent := tracer.take()
-			// The marker and the role to restore must come from the same
-			// statement on the already-admitted tenant transaction.
-			if !strings.Contains(strings.Join(sent, "\n"), "current_setting('trstctl.key_state_owner', true), current_role") {
-				t.Fatalf("settlement did not read the owner marker and role together: %q", sent)
+			if sent := tracer.take(); !reflect.DeepEqual(sent, []string{"[batch]"}) {
+				t.Fatalf("settlement sent %q; want one batch", sent)
 			}
-			if len(sent) < 1 || sent[len(sent)-1] != "[batch]" {
-				t.Fatalf("settlement sent %q; want it to end in one batch", sent)
-			}
-			batched := tracer.takeBatched()
-			want := []string{"RESET ROLE", "UPDATE trstctl_recovery.restore_activity_tokens", "SET LOCAL ROLE"}
-			if len(batched) != len(want) {
-				t.Fatalf("batched %q; want %d statements", batched, len(want))
-			}
-			for i, w := range want {
-				if !strings.Contains(batched[i], w) {
-					t.Fatalf("statement %d is %q; want %q", i, batched[i], w)
-				}
+			want := []string{"current_setting('trstctl.key_state_owner', true), current_role, pg_try_advisory_xact_lock_shared", "current_setting('role')",
+				"RESET ROLE", "UPDATE trstctl_recovery.restore_activity_tokens", "set_config('role'"}
+			if batched := tracer.takeBatched(); !slices.EqualFunc(batched, want, strings.Contains) {
+				t.Fatalf("settlement batched %q; want %q", batched, want)
 			}
 			var role string
 			if err := tx.QueryRow(owned, `SELECT current_role`).Scan(&role); err != nil || role != "trstctl_app" {
@@ -251,7 +239,6 @@ func TestSettleCommandProjectionIsOneBatchAndRestoresRole(t *testing.T) {
 	if err := s.SystemPool().QueryRow(t.Context(), `SELECT phase FROM trstctl_recovery.restore_activity_tokens WHERE tenant_id=$1 AND event_id=$2 AND lane='command-apply'`, tenant, eventID).Scan(&phase); err != nil || phase != "terminal" {
 		t.Fatalf("phase=%q err=%v; want terminal", phase, err)
 	}
-	_ = reflect.DeepEqual
 }
 
 // The staged receipt's delete, insert and read-back are one round trip, and a

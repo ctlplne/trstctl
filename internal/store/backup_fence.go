@@ -34,6 +34,8 @@ type backupWriteFenceContextKey struct{}
 type pooledConnTx struct {
 	pgx.Tx
 	conn *pgxpool.Conn
+	// proven says that COMMIT carries an admission's proof (Store.admittedCommit).
+	proven bool
 }
 
 func (tx *pooledConnTx) Commit(ctx context.Context) error {

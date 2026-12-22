@@ -121,7 +121,8 @@ type Log struct {
 	eventIDLookups atomic.Uint64
 	// appendAdmission encloses normalized Append and Import payloads before
 	// either reaches the common JetStream publish path.
-	appendAdmission AppendAdmission
+	appendAdmission  AppendAdmission
+	stagesCoreEvents bool // see WithStagingAppendAdmission
 	// ingressWireStage commits the exact serialized candidate hash before the
 	// first broker call. Production supplies a target-local journal adapter.
 	ingressWireStage IngressWireStage
@@ -287,8 +288,19 @@ func WithBackupHistoryJournal(journal BackupHistoryJournal) OpenOption {
 }
 
 func WithAppendAdmission(admit AppendAdmission) OpenOption {
-	return func(log *Log) { log.appendAdmission = admit }
+	return func(log *Log) { log.appendAdmission, log.stagesCoreEvents = admit, false }
 }
+
+// WithStagingAppendAdmission is WithAppendAdmission for an admission that applies
+// every tenant core event to the read model, in the producer's own transaction, before
+// it publishes the event: an event that cannot be projected is refused there.
+func WithStagingAppendAdmission(admit AppendAdmission) OpenOption {
+	return func(log *Log) { log.appendAdmission, log.stagesCoreEvents = admit, admit != nil }
+}
+
+// StagesCoreEvents reports whether the log's admission is such a one
+// (WithStagingAppendAdmission), so its producers need no preview of their own.
+func (l *Log) StagesCoreEvents() bool { return l != nil && l.stagesCoreEvents }
 
 func WithIngressWireStage(stage IngressWireStage) OpenOption {
 	return func(log *Log) { log.ingressWireStage = stage }
@@ -999,6 +1011,19 @@ func (l *Log) acknowledgedCanonicalRaw(ctx context.Context, streamName string,
 	return canonical, crypto.SHA256Hex(raw.Data), nil
 }
 
+// EventRetained reports whether the log holds an event with this ID, without opening it.
+func (l *Log) EventRetained(ctx context.Context, eventID string) (retained bool, err error) {
+	err = l.withHistoryRead(ctx, func(readCtx context.Context) error {
+		var err error
+		_, retained, err = l.rawEventByID(readCtx, eventID)
+		if errors.Is(err, ErrConflictingEventIdentity) {
+			return nil // two of them are retained
+		}
+		return err
+	})
+	return retained, err
+}
+
 // EventByID reads the durable, generation-specific identity projection and then
 // verifies the exact canonical source envelope. The projection cursor must cover
 // the pinned head before absence or a conflict-free match is returned. A bounded
@@ -1033,6 +1058,9 @@ func (l *Log) rawEventByID(ctx context.Context, eventID string) (Event, bool, er
 	l.eventIDLookups.Add(1)
 	if strings.TrimSpace(eventID) == "" {
 		return Event{}, false, errors.New("events: event id lookup is empty")
+	}
+	if l.stillAbsent(ctx, eventID) {
+		return Event{}, false, nil
 	}
 	for pin := 1; ; pin++ {
 		canonical, found, err := l.rawEventByIDPinned(ctx, eventID)
@@ -1132,6 +1160,9 @@ func (l *Log) rawEventByIDPinned(ctx context.Context, eventID string) (Event, bo
 		}
 		if entry.Conflict {
 			return fmt.Errorf("%w: event id %q has conflicting retained envelopes", ErrConflictingEventIdentity, eventID)
+		}
+		if !found {
+			l.routeGrant(ctx).noteAbsent(eventID, state)
 		}
 		return nil
 	})

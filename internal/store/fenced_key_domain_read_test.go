@@ -21,11 +21,15 @@ type fencedDomainTrace struct {
 }
 
 func (tr *fencedDomainTrace) TraceBatchStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceBatchStartData) context.Context {
+	// With a service session, the shared lock and the transaction's begin precede the
+	// pair in the same batch.
 	queries := data.Batch.QueuedQueries
-	if len(queries) == 2 && strings.Contains(queries[0].SQL, "FROM public.deployment_kek_domain") &&
-		strings.Contains(queries[1].SQL, "FROM tenant_key_domains") && len(queries[1].Arguments) == 1 {
-		if tenant, ok := queries[1].Arguments[0].(string); ok && tenant == tr.expected.Load() {
-			tr.paired.Add(1)
+	for i := 1; i < len(queries); i++ {
+		if strings.Contains(queries[i-1].SQL, "FROM public.deployment_kek_domain") &&
+			strings.Contains(queries[i].SQL, "FROM tenant_key_domains") && len(queries[i].Arguments) == 1 {
+			if tenant, ok := queries[i].Arguments[0].(string); ok && tenant == tr.expected.Load() {
+				tr.paired.Add(1)
+			}
 		}
 	}
 	return tr.setupTracer.TraceBatchStart(ctx, conn, data)

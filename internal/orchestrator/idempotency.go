@@ -526,21 +526,14 @@ func isCredentialExchangeKey(key string) bool {
 // claimKey inserts the pending claim in its own short transaction.
 func (i *Idempotency) claimKey(ctx context.Context, tenantID, key, binding string) (bool, error) {
 	ctx = store.WithBookkeepingPool(ctx)
-	claimed := false
-	// The claim's BEGIN, setup and INSERT travel as one round trip; COMMIT
-	// follows once the result is seen (CI-L37 d′).
-	err := i.store.WithTenantFirst(ctx, tenantID,
+	tag, err := i.store.ExecTenant(ctx, tenantID,
 		`INSERT INTO idempotency_keys (tenant_id, key, status, request_binding)
 			 VALUES ($1, $2, 'pending', $3)
-			 ON CONFLICT (tenant_id, key) DO NOTHING`,
-		[]any{tenantID, key, binding}, func(tag pgconn.CommandTag, err error, _ store.TxStatements) error {
-			if err != nil {
-				return fmt.Errorf("orchestrator: claim idempotency key: %w", err)
-			}
-			claimed = tag.RowsAffected() == 1
-			return nil
-		})
-	return claimed, err
+			 ON CONFLICT (tenant_id, key) DO NOTHING`, tenantID, key, binding)
+	if err != nil {
+		return false, fmt.Errorf("orchestrator: claim idempotency key: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
 }
 
 // awaitClaim reads a key another caller claimed: a completed claim replays, an
@@ -696,26 +689,21 @@ func (i *Idempotency) executeClaim(ctx context.Context, tenantID, key, binding s
 	// through a burst's pool pressure (each attempt already waits the acquire
 	// window) before walling the claim.
 	var recordErr error
-	recordCtx := store.WithBookkeepingPool(ctx)
+	recordCtx := store.FlushCompletion(store.WithBookkeepingPool(ctx))
 	for attempt := 0; attempt < recordAttempts; attempt++ {
-		recorded := false
-		recordErr = i.store.WithTenantFirst(recordCtx, tenantID,
+		var tag pgconn.CommandTag
+		tag, recordErr = i.store.ExecTenant(recordCtx, tenantID,
 			`UPDATE idempotency_keys
 				    SET status = 'completed', result_codec = $4, result = $5, completed_at = now()
 				  WHERE tenant_id = $1 AND key = $2 AND request_binding = $3 AND status = 'pending'`,
-			[]any{tenantID, key, binding, codec, protected}, func(tag pgconn.CommandTag, err error, _ store.TxStatements) error {
-				if err != nil {
-					return fmt.Errorf("orchestrator: record idempotency result: %w", err)
-				}
-				recorded = tag.RowsAffected() == 1
-				return nil
-			})
+			tenantID, key, binding, codec, protected)
 		if recordErr == nil {
-			if !recorded {
+			if tag.RowsAffected() != 1 {
 				return nil, ErrInProgress
 			}
 			return append([]byte(nil), out...), nil
 		}
+		recordErr = fmt.Errorf("orchestrator: record idempotency result: %w", recordErr)
 		if ctx.Err() != nil {
 			break
 		}
@@ -961,6 +949,40 @@ func (i *Idempotency) LookupBound(ctx context.Context, tenantID, key, binding st
 		return nil, false, openErr
 	}
 	return plaintext, true, nil
+}
+
+// Retain returns the value kept under key, and keeps the one build computes when
+// there is none. build must have no effect besides its result: a value that is
+// computed and then not kept changed nothing, so there is no claim to take before it
+// and nothing to wall after it, as DoBound needs for an effect.
+func (i *Idempotency) Retain(ctx context.Context, tenantID, key, binding string, build func(context.Context) ([]byte, error)) ([]byte, error) {
+	if i == nil || i.memory != nil || i.store == nil || tenantID == "" || binding == "" || validateApplicationIdempotencyKey(key) != nil {
+		return i.DoBound(ctx, tenantID, key, binding, build) // which refuses what is incomplete
+	}
+	value, err := build(ctx)
+	if err != nil {
+		secret.Wipe(value)
+		return nil, err
+	}
+	codec, protected, err := i.protectResult(ctx, tenantID, key, binding, value)
+	if err != nil {
+		secret.Wipe(value)
+		return nil, err
+	}
+	defer secret.Wipe(protected)
+	tag, err := i.store.ExecTenant(store.WithBookkeepingPool(ctx), tenantID,
+		`INSERT INTO idempotency_keys (tenant_id, key, status, request_binding, result_codec, result, completed_at)
+			 VALUES ($1, $2, 'completed', $3, $4, $5, now())
+			 ON CONFLICT (tenant_id, key) DO NOTHING`, tenantID, key, binding, codec, protected)
+	if err != nil {
+		secret.Wipe(value)
+		return nil, fmt.Errorf("orchestrator: retain value: %w", err)
+	}
+	if tag.RowsAffected() == 1 {
+		return value, nil
+	}
+	secret.Wipe(value)
+	return i.DoBound(ctx, tenantID, key, binding, build) // reads the one kept first
 }
 
 // DoBound runs fn at most once per (tenantID, key, binding) and replays the
@@ -1415,15 +1437,12 @@ func (i *Idempotency) DoDurableEffectBound(ctx context.Context, tenantID, key, b
 	const bindDurableKey = `INSERT INTO idempotency_keys (tenant_id, key, status, request_binding)
 			 VALUES ($1, $2, 'bound', $3)
 			 ON CONFLICT (tenant_id, key) DO NOTHING`
-	err := i.store.WithTenantFirst(ctx, tenantID, bindDurableKey, []any{tenantID, key, binding}, func(tag pgconn.CommandTag, err error, tx store.TxStatements) error {
-		if err != nil {
-			return fmt.Errorf("orchestrator: bind durable key: %w", err)
-		}
-		if tag.RowsAffected() == 1 {
-			claimed = true
-			return nil
-		}
-
+	tag, err := i.store.ExecTenant(ctx, tenantID, bindDurableKey, tenantID, key, binding)
+	if err != nil {
+		return nil, fmt.Errorf("orchestrator: bind durable key: %w", err)
+	}
+	claimed = tag.RowsAffected() == 1
+	loadBound := func(tx pgx.Tx) error {
 		var status, storedBinding string
 		if err := tx.QueryRow(ctx,
 			`SELECT status, request_binding
@@ -1452,9 +1471,11 @@ func (i *Idempotency) DoDurableEffectBound(ctx context.Context, tenantID, key, b
 		default:
 			return ErrInProgress
 		}
-	})
-	if err != nil {
-		return nil, err
+	}
+	if !claimed {
+		if err := i.store.WithTenant(ctx, tenantID, loadBound); err != nil {
+			return nil, err
+		}
 	}
 	if completed {
 		return i.openResult(ctx, tenantID, key, binding, resultCodec, storedResult)
@@ -1491,14 +1512,14 @@ func (i *Idempotency) DoDurableEffectBound(ctx context.Context, tenantID, key, b
 			    SET status = 'completed', result_codec = $4, result = $5, completed_at = now()
 			  WHERE tenant_id = $1 AND key = $2
 			    AND status = 'bound' AND request_binding = $3`
-	err = i.store.WithTenantFirst(ctx, tenantID, completeDurableKey, []any{tenantID, key, binding, codec, protected}, func(tag pgconn.CommandTag, err error, tx store.TxStatements) error {
-		if err != nil {
-			return fmt.Errorf("orchestrator: complete bound durable key: %w", err)
-		}
-		if tag.RowsAffected() == 1 {
-			return nil
-		}
-
+	tag, err = i.store.ExecTenant(store.FlushCompletion(ctx), tenantID, completeDurableKey, tenantID, key, binding, codec, protected)
+	if err != nil {
+		return nil, fmt.Errorf("orchestrator: complete bound durable key: %w", err)
+	}
+	if tag.RowsAffected() == 1 {
+		return append([]byte(nil), out...), nil
+	}
+	err = i.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		var status, storedBinding string
 		if err := tx.QueryRow(ctx,
 			`SELECT status, request_binding

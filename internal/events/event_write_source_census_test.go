@@ -23,7 +23,7 @@ func TestEventWriteSourceCensus(t *testing.T) {
 		// that installs required store-backed custody admission.
 		"internal/eventstest/serving/serving.go": {"Open": 1, "WithRequiredAppendAdmission": 1},
 		"internal/server/history_rewrite.go":     {"Open": 1},
-		"internal/server/event_protection_source.go": {"WithAppendAdmission": 2,
+		"internal/server/event_protection_source.go": {"WithStagingAppendAdmission": 2,
 			"WithBackupHistoryAdmission": 1, "WithBackupHistoryJournal": 1,
 			"WithRequiredAppendAdmission":        1,
 			"WithRequiredBackupHistoryAdmission": 1,
@@ -88,7 +88,7 @@ func TestEventWriteSourceCensus(t *testing.T) {
 				}
 				if ident, ok := sel.X.(*ast.Ident); ok && ident.Name == eventsAlias && eventsAlias != "" {
 					switch sel.Sel.Name {
-					case "Open", "WithFixtureAppendAdmission", "WithAppendAdmission",
+					case "Open", "WithFixtureAppendAdmission", "WithAppendAdmission", "WithStagingAppendAdmission",
 						"WithIngressWireStage", "WithIngressCanonicalProof",
 						"WithBackupHistoryAdmission", "WithBackupHistoryJournal", "WithRequiredAppendAdmission",
 						"WithRequiredBackupHistoryAdmission":

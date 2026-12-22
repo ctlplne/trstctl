@@ -31,6 +31,9 @@ import (
 //     seen the result and returned nil, as WithTenant does. A caller that fails
 //     or gives up before then commits nothing: the session is rolled back.
 //
+// Work that depends on a key-state admission carries the proof that the admission
+// still stands ahead of its COMMIT, in the same batch (admittedCommitSQL).
+//
 // When a statement fails, PostgreSQL skips the rest of the batch, and the
 // session is rolled back before it returns to the pool. A caller holding the
 // exclusive backup fence, and a tenant routed to a schema of its own, keep
@@ -60,10 +63,7 @@ func queueTenantSetup(batch *pgx.Batch, begin, tenantID string) {
 // pipelinesTenant reports whether a transaction for tenantID may start as one
 // batch in ctx, resolving the tenant's route as WithTenant does.
 func (s *Store) pipelinesTenant(ctx context.Context, tenantID string) (bool, error) {
-	// WithTenant checks the live key-state admission on its owning session
-	// immediately before COMMIT. A batch on a different connection cannot
-	// do that check between its statement and its commit.
-	if ctx.Value(keyStateAdmissionContextKey{}) != nil || underBackupWriteFence(ctx, s) {
+	if underBackupWriteFence(ctx, s) {
 		return false, nil
 	}
 	schema, err := tenancy.PostgresSchema(ctx, tenantID)
@@ -98,6 +98,10 @@ func (s *Store) tenantQuery(ctx context.Context, tenantID, sql string, args []an
 			return consume(rows)
 		})
 	}
+	admitted, err := s.admissionFor(ctx)
+	if err != nil {
+		return err
+	}
 	conn, err := s.acquireTenantConn(ctx)
 	if err != nil {
 		return err
@@ -106,7 +110,7 @@ func (s *Store) tenantQuery(ctx context.Context, tenantID, sql string, args []an
 	batch := &pgx.Batch{}
 	queueTenantSetup(batch, "begin read only", tenantID)
 	batch.Queue(sql, args...)
-	batch.Queue("commit")
+	queueCommit(batch, admitted)
 	results := conn.SendBatch(ctx, batch)
 	err = func() error {
 		for i := 0; i < tenantSetupStatements; i++ {
@@ -121,8 +125,7 @@ func (s *Store) tenantQuery(ctx context.Context, tenantID, sql string, args []an
 		if err := consume(rows); err != nil {
 			return err
 		}
-		_, err = results.Exec()
-		return err
+		return readCommit(results, admitted)
 	}()
 	if closeErr := results.Close(); err == nil {
 		err = closeErr
@@ -178,6 +181,10 @@ func (s *Store) WithTenantFirst(ctx context.Context, tenantID, sql string, args 
 			return fn(tag, err, tx)
 		})
 	}
+	admitted, err := s.admissionFor(ctx)
+	if err != nil {
+		return err
+	}
 	conn, err := s.acquireTenantConn(ctx)
 	if err != nil {
 		return err
@@ -191,7 +198,214 @@ func (s *Store) WithTenantFirst(ctx context.Context, tenantID, sql string, args 
 		rollbackSession(conn)
 		return fmt.Errorf("store: begin tenant transaction (fence, role, tenant): %w", setupErr)
 	}
-	return finishFirst(ctx, conn, tag, stmtErr, fn)
+	return finishFirst(ctx, conn, admitted, tag, stmtErr, fn)
+}
+
+// ExecTenant runs one statement in a tenant transaction of its own, BEGIN through
+// COMMIT in one round trip. It is for a statement that decides by itself what
+// changes: nothing the caller could learn from its result would stop the commit.
+// The commit waits for the disk unless ctx leaves that to a later one (commit_flush.go).
+func (s *Store) ExecTenant(ctx context.Context, tenantID, sql string, args ...any) (tag pgconn.CommandTag, err error) {
+	pipelined, err := s.pipelinesTenant(ctx, tenantID)
+	if err != nil {
+		return tag, err
+	}
+	if !pipelined {
+		err = s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+			var err error
+			tag, err = tx.Exec(ctx, sql, args...)
+			return err
+		})
+		return tag, err
+	}
+	admitted, err := s.admissionFor(ctx)
+	if err != nil {
+		return tag, err
+	}
+	conn, err := s.acquireTenantConn(ctx)
+	if err != nil {
+		return tag, err
+	}
+	defer conn.Release()
+	batch := &pgx.Batch{}
+	setup := tenantSetupStatements
+	queueTenantSetup(batch, "begin", tenantID)
+	if leavesFlush(ctx) {
+		batch.Queue(leaveFlushSQL)
+		setup++
+	}
+	tag, setupErr, err := execOnly(ctx, conn, admitted, batch, setup, sql, args)
+	if setupErr != nil {
+		return tag, fmt.Errorf("store: begin tenant transaction (fence, role, tenant): %w", setupErr)
+	}
+	return tag, err
+}
+
+// ExecSystem is ExecTenant on the system pool; see WithSystemFirst.
+func (s *Store) ExecSystem(ctx context.Context, sql string, args ...any) (tag pgconn.CommandTag, err error) {
+	conn, err := s.pool.Acquire(ctx)
+	if err != nil {
+		return tag, err
+	}
+	defer conn.Release()
+	batch := &pgx.Batch{}
+	batch.Queue("begin")
+	tag, setupErr, err := execOnly(ctx, conn, nil, batch, 1, sql, args)
+	return tag, errors.Join(setupErr, err)
+}
+
+// WithSystemBatch runs statements as one transaction on the system pool, BEGIN through
+// COMMIT in one round trip; see ExecTenant for what may be written so. read reads their
+// results in order. An error it returns is returned after the statements have run: it
+// does not undo them. The commit waits for the disk as ExecTenant's does.
+func (s *Store) WithSystemBatch(ctx context.Context, statements *pgx.Batch, read func(pgx.BatchResults) error) error {
+	conn, err := s.pool.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Release()
+	defer rollbackSession(conn)
+	batch := &pgx.Batch{}
+	setup := 1
+	batch.Queue("begin")
+	if leavesFlush(ctx) {
+		batch.Queue(leaveFlushSQL)
+		setup++
+	}
+	batch.QueuedQueries = append(batch.QueuedQueries, statements.QueuedQueries...)
+	batch.Queue("commit")
+	results := conn.SendBatch(ctx, batch)
+	err = func() error {
+		for range setup {
+			if _, err := results.Exec(); err != nil {
+				return err
+			}
+		}
+		if err := read(results); err != nil {
+			return err
+		}
+		return readCommit(results, nil)
+	}()
+	if closeErr := results.Close(); err == nil {
+		err = closeErr
+	}
+	return err
+}
+
+// WithTenantBatches is a tenant transaction in two round trips. first, behind BEGIN and
+// WithTenant's setup, and readFirst decide whether to go on; an error there rolls back.
+// last is what the transaction then changes, sent with its COMMIT, and readLast reads
+// it: an error from it no longer undoes the change.
+func (s *Store) WithTenantBatches(ctx context.Context, tenantID string,
+	first func(*pgx.Batch), readFirst func(pgx.BatchResults) error,
+	last func(*pgx.Batch), readLast func(pgx.BatchResults) error,
+) error {
+	pipelined, err := s.pipelinesTenant(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	if !pipelined {
+		return s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+			opening, closing := &pgx.Batch{}, &pgx.Batch{}
+			first(opening)
+			if err := runTxBatch(ctx, tx, opening, readFirst); err != nil {
+				return err
+			}
+			if last(closing); closing.Len() == 0 {
+				return nil
+			}
+			return runTxBatch(ctx, tx, closing, readLast)
+		})
+	}
+	admitted, err := s.admissionFor(ctx)
+	if err != nil {
+		return err
+	}
+	conn, err := s.acquireTenantConn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Release()
+	defer rollbackSession(conn)
+	run := func(batch *pgx.Batch, read func(pgx.BatchResults) error) error {
+		results := conn.SendBatch(ctx, batch)
+		err := read(results)
+		if closeErr := results.Close(); err == nil {
+			err = closeErr
+		}
+		return err
+	}
+	opening := &pgx.Batch{}
+	queueTenantSetup(opening, "begin", tenantID)
+	first(opening)
+	if err := run(opening, func(results pgx.BatchResults) error {
+		for range tenantSetupStatements {
+			if _, err := results.Exec(); err != nil {
+				return fmt.Errorf("store: begin tenant transaction (fence, role, tenant): %w", err)
+			}
+		}
+		return readFirst(results)
+	}); err != nil {
+		return err
+	}
+	closing := &pgx.Batch{}
+	last(closing)
+	changes := closing.Len() > 0
+	queueCommit(closing, admitted)
+	return run(closing, func(results pgx.BatchResults) error {
+		if changes {
+			if err := readLast(results); err != nil {
+				return err
+			}
+		}
+		return readCommit(results, admitted)
+	})
+}
+
+// queueCommit queues COMMIT, behind the proof that the admission the transaction
+// depends on still stands; readCommit reads what it queued.
+func queueCommit(batch *pgx.Batch, admitted *keyStateAdmissionGrant) {
+	if admitted != nil {
+		batch.Queue(requireAdmissionSQL, admitted.witness)
+	}
+	batch.Queue("commit")
+}
+
+func readCommit(results pgx.BatchResults, admitted *keyStateAdmissionGrant) error {
+	if admitted != nil {
+		if _, err := results.Exec(); err != nil {
+			return admissionProofError(err)
+		}
+	}
+	committed, err := results.Exec()
+	if err == nil && committed.String() == "ROLLBACK" {
+		return pgx.ErrTxCommitRollback
+	}
+	return err
+}
+
+// execOnly completes a batch that begins a transaction with its one statement and
+// COMMIT. PostgreSQL skips the commit when the statement fails; the session is then
+// rolled back.
+func execOnly(ctx context.Context, conn *pgxpool.Conn, admitted *keyStateAdmissionGrant, batch *pgx.Batch, setup int, sql string, args []any) (tag pgconn.CommandTag, setupErr, err error) {
+	batch.Queue(sql, args...)
+	queueCommit(batch, admitted)
+	results := conn.SendBatch(ctx, batch)
+	defer rollbackSession(conn)
+	defer func() {
+		if closeErr := results.Close(); setupErr == nil && err == nil {
+			err = closeErr
+		}
+	}()
+	for i := 0; i < setup; i++ {
+		if _, setupErr = results.Exec(); setupErr != nil {
+			return tag, setupErr, nil
+		}
+	}
+	if tag, err = results.Exec(); err != nil {
+		return tag, nil, err
+	}
+	return tag, nil, readCommit(results, admitted)
 }
 
 // WithSystemFirst is WithTenantFirst on the system pool, for the system work
@@ -212,7 +426,7 @@ func (s *Store) WithSystemFirst(ctx context.Context, sql string, args []any, fn 
 		rollbackSession(conn)
 		return beginErr
 	}
-	return finishFirst(ctx, conn, tag, stmtErr, fn)
+	return finishFirst(ctx, conn, nil, tag, stmtErr, fn)
 }
 
 // firstResult reads a batch's setup results, then its first statement's.
@@ -232,24 +446,32 @@ func firstResult(results pgx.BatchResults, setup int) (tag pgconn.CommandTag, st
 
 // finishFirst hands the first statement's result to fn, then commits as
 // pgx's Tx.Commit does, or rolls back.
-func finishFirst(ctx context.Context, conn *pgxpool.Conn, tag pgconn.CommandTag, stmtErr error, fn func(pgconn.CommandTag, error, TxStatements) error) error {
+func finishFirst(ctx context.Context, conn *pgxpool.Conn, admitted *keyStateAdmissionGrant, tag pgconn.CommandTag, stmtErr error, fn func(pgconn.CommandTag, error, TxStatements) error) error {
 	if err := fn(tag, stmtErr, conn); err != nil {
 		rollbackSession(conn)
 		return err
 	}
-	return commitSession(ctx, conn)
+	commit := "commit"
+	if admitted != nil {
+		if !admitted.active.Load() {
+			rollbackSession(conn)
+			return ErrKeyStateAdmissionUnavailable
+		}
+		commit = admittedCommitSQL(admitted.witness)
+	}
+	return commitSession(ctx, conn, commit)
 }
 
 // commitSession sends COMMIT on a session whose transaction a batch began, as
 // pgx's Tx.Commit does: a session that cannot answer is closed, and a commit
 // PostgreSQL turned into a rollback is an error.
-func commitSession(ctx context.Context, conn *pgxpool.Conn) error {
-	committed, err := conn.Exec(ctx, "commit")
+func commitSession(ctx context.Context, conn *pgxpool.Conn, commit string) error {
+	committed, err := conn.Exec(ctx, commit)
 	if err != nil {
 		if conn.Conn().PgConn().TxStatus() != 'I' {
 			_ = conn.Conn().Close(ctx)
 		}
-		return err
+		return admissionProofError(err)
 	}
 	if committed.String() == "ROLLBACK" {
 		return pgx.ErrTxCommitRollback

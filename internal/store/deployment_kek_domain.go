@@ -235,22 +235,55 @@ func (s *Store) WithTenantKeyDomainSharedDeployment(
 	if fn == nil {
 		return errors.New("store: tenant key-domain access callback is required")
 	}
-	if release, held, err := s.holdTenantKeyDomainSharedOnServiceSession(ctx, tenantID); err != nil {
+	// The shared fence is held on the request's service session, so the reads commit
+	// at once, behind it in the same round trip, and fn runs without a request-pool
+	// transaction held open around it. A rotation's re-wrap of this tenant still
+	// waits for the fence.
+	reads, err := s.pipelinesTenant(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	admitted, err := s.admissionFor(ctx)
+	if err != nil {
+		return err
+	}
+	var domain *TenantKeyDomain
+	var deployment *DeploymentKEKDomain
+	var queue func(*pgx.Batch)
+	var read func(pgx.BatchResults) error
+	// A shared admission usually stacks on this very session, which then proves it by
+	// answering; any other one needs WithTenant's proof at commit.
+	if fence, _ := ctx.Value(tenantServiceFenceKey{}).(*tenantServiceFence); reads &&
+		(admitted == nil || fence != nil && admitted.session == fence.conn.Conn()) {
+		queue = func(batch *pgx.Batch) {
+			queueTenantSetup(batch, "begin read only", tenantID)
+			queueFencedKeyDomains(batch, tenantID)
+			batch.Queue("commit")
+		}
+		read = func(results pgx.BatchResults) (err error) {
+			for range tenantSetupStatements {
+				if _, err := results.Exec(); err != nil {
+					return fmt.Errorf("store: begin tenant transaction (fence, role, tenant): %w", err)
+				}
+			}
+			if domain, deployment, err = scanFencedKeyDomains(results); err != nil {
+				return err
+			}
+			return readCommit(results, nil)
+		}
+	}
+	if release, held, err := s.holdTenantKeyDomainSharedOnServiceSession(ctx, tenantID, queue, read); err != nil {
 		return err
 	} else if held {
-		// The shared fence is held on the request's service session, so the
-		// reads below commit at once and fn runs without a request-pool
-		// transaction held open around it. A rotation's re-wrap of this tenant
-		// still waits for the fence.
 		defer release()
-		var domain *TenantKeyDomain
-		var deployment *DeploymentKEKDomain
-		if err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-			var err error
-			domain, deployment, err = readFencedKeyDomains(ctx, tx, tenantID)
-			return err
-		}); err != nil {
-			return err
+		if read == nil {
+			if err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+				var err error
+				domain, deployment, err = readFencedKeyDomains(ctx, tx, tenantID)
+				return err
+			}); err != nil {
+				return err
+			}
 		}
 		return fn(domain, deployment)
 	}
@@ -270,20 +303,29 @@ func (s *Store) WithTenantKeyDomainSharedDeployment(
 // waiting for a separate request from the client between the two results.
 func readFencedKeyDomains(ctx context.Context, tx pgx.Tx, tenantID string) (*TenantKeyDomain, *DeploymentKEKDomain, error) {
 	batch := &pgx.Batch{}
+	queueFencedKeyDomains(batch, tenantID)
+	results := tx.SendBatch(ctx, batch)
+	domain, deployment, err := scanFencedKeyDomains(results)
+	if err := errors.Join(err, results.Close()); err != nil {
+		return nil, nil, err
+	}
+	return domain, deployment, nil
+}
+
+func queueFencedKeyDomains(batch *pgx.Batch, tenantID string) {
 	batch.Queue(deploymentKEKDomainSQL)
 	batch.Queue(tenantKeyDomainSQL, tenantID)
-	results := tx.SendBatch(ctx, batch)
+}
+
+func scanFencedKeyDomains(results pgx.BatchResults) (*TenantKeyDomain, *DeploymentKEKDomain, error) {
 	deployment, found, err := scanDeploymentKEKDomain(results.QueryRow())
 	if err != nil {
-		return nil, nil, fmt.Errorf("store: read the deployment KEK under the tenant fence: %w", errors.Join(err, results.Close()))
+		return nil, nil, fmt.Errorf("store: read the deployment KEK under the tenant fence: %w", err)
 	}
 	domain, err := scanTenantKeyDomain(results.QueryRow())
 	missing := errors.Is(err, ErrTenantKeyDomainNotFound)
 	if err != nil && !missing {
-		return nil, nil, fmt.Errorf("store: read tenant key domain under shared fence: %w", errors.Join(err, results.Close()))
-	}
-	if err := results.Close(); err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("store: read tenant key domain under shared fence: %w", err)
 	}
 	var tenant *TenantKeyDomain
 	if !missing {

@@ -263,16 +263,15 @@ func (s *Store) SecretScopeFor(ctx context.Context, tenantID, name, subject stri
 		return SecretScope{}, nil
 	}
 	scope := SecretScope{Project: parts[0], Environment: parts[1]}
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		var role *string
-		var envs []string
-		err := tx.QueryRow(ctx, `
+	err := s.tenantQueryRow(ctx, tenantID, `
 			SELECT e.restricted, m.role, coalesce(m.environments, '{}')
 			  FROM secret_project_environments e
 			  LEFT JOIN secret_project_members m
 			    ON m.tenant_id = e.tenant_id AND m.project = e.project AND m.subject = $4
-			 WHERE e.tenant_id = $1 AND e.project = $2 AND e.slug = $3`,
-			tenantID, scope.Project, scope.Environment, subject).Scan(&scope.Restricted, &role, &envs)
+			 WHERE e.tenant_id = $1 AND e.project = $2 AND e.slug = $3`, []any{tenantID, scope.Project, scope.Environment, subject}, func(row pgx.Row) error {
+		var role *string
+		var envs []string
+		err := row.Scan(&scope.Restricted, &role, &envs)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}

@@ -319,7 +319,7 @@ func openConfiguredEventSourceWithCustodyBeforeOpen(ctx context.Context, cfg *co
 func restoreEventIngressOptionWithCustody(st *store.Store, access func() tenantseal.Access,
 	projector ...func() *projections.Projector,
 ) events.OpenOption {
-	return events.WithAppendAdmission(restoreEventIngressAdmissionWithCustody(st, access, projector...))
+	return events.WithStagingAppendAdmission(restoreEventIngressAdmissionWithCustody(st, access, projector...))
 }
 
 // CustodyValidatedEventIngressOption lets an isolated local harness use the
@@ -423,7 +423,11 @@ func admitStagedTenantEvent(ctx context.Context, st *store.Store, projector *pro
 		run := func(tx pgx.Tx) error {
 			owned := admitted
 			if st.HasKeyStateOwnerContext(admitted) {
-				if err := st.RequireKeyStateOwnerTx(admitted, tx, event.TenantID, store.KeyStateShared); err != nil {
+				require := st.RequireKeyStateOwnerHandle // WithRestoreEventIngress asks PostgreSQL
+				if st.HasKeyStateSnapshotEvent(admitted) {
+					require = st.RequireKeyStateOwnerTx
+				}
+				if err := require(admitted, tx, event.TenantID, store.KeyStateShared); err != nil {
 					return err
 				}
 			} else {
@@ -435,12 +439,21 @@ func admitStagedTenantEvent(ctx context.Context, st *store.Store, projector *pro
 			}
 			return st.WithRestoreEventIngress(owned, event.TenantID, event.ID, event.Type,
 				func(ingress context.Context) error {
-					quarantined, err := st.ProjectionTenantQuarantinedTx(ingress, tx, event.TenantID)
-					if err != nil {
-						return store.RestoreActivityNoEffect(err)
-					}
-					if quarantined {
-						return store.RestoreActivityNoEffect(errProjectionTenantQuarantined)
+					// A quarantined tenant is refused before anything is published.
+					// Staging asks with its own first round trip on the transaction.
+					quarantine := &store.TenantQuarantineCheck{}
+					requireNotQuarantined := func() error {
+						if !quarantine.Done {
+							quarantined, err := st.ProjectionTenantQuarantinedTx(ingress, tx, event.TenantID)
+							if err != nil {
+								return err
+							}
+							quarantine.Done, quarantine.Quarantined = true, quarantined
+						}
+						if quarantine.Quarantined {
+							return errProjectionTenantQuarantined
+						}
+						return nil
 					}
 					var current tenantseal.Access
 					if access != nil {
@@ -455,6 +468,9 @@ func admitStagedTenantEvent(ctx context.Context, st *store.Store, projector *pro
 					if _, found, err := events.IngressEventByID(ingress, event.ID); err != nil {
 						return store.RestoreActivityNoEffect(err)
 					} else if found {
+						if err := requireNotQuarantined(); err != nil {
+							return store.RestoreActivityNoEffect(err)
+						}
 						var publishErr error
 						published, publishErr = publish(ingress)
 						if publishErr != nil {
@@ -471,12 +487,13 @@ func admitStagedTenantEvent(ctx context.Context, st *store.Store, projector *pro
 					}
 					candidate := event
 					candidate.Sequence = position.Sequence() + 1
+					staging := store.WithTenantQuarantineCheck(ingress, quarantine)
 					var stageErr error
 					if stageCore {
-						stageErr = projector.StagePreappendTx(ingress, tx, candidate)
+						stageErr = projector.StagePreappendTx(staging, tx, candidate)
 					} else if previewProtectedCore {
 						if projector.ProtectedStagingReady() {
-							stageErr = projector.StageProtectedPreappendTx(ingress, tx, candidate)
+							stageErr = projector.StageProtectedPreappendTx(staging, tx, candidate)
 						} else {
 							stageErr = projector.PreviewProtectedCoreTx(ingress, tx, candidate)
 						}
@@ -484,6 +501,10 @@ func admitStagedTenantEvent(ctx context.Context, st *store.Store, projector *pro
 						stageErr = projector.PreviewTenantRegistrationTx(ingress, tx, candidate)
 					} else {
 						stageErr = projector.PreviewTransactionalExtensionsTx(ingress, tx, candidate)
+					}
+					if stageErr == nil || errors.Is(stageErr, store.ErrTenantQuarantined) {
+						// Staging that did not ask is asked for here, before publication.
+						stageErr = requireNotQuarantined()
 					}
 					if stageErr != nil {
 						return store.RestoreActivityNoEffect(stageErr)
@@ -504,10 +525,10 @@ func admitStagedTenantEvent(ctx context.Context, st *store.Store, projector *pro
 					return settleAcknowledgedCommandProjection(ingress, st, tx, event)
 				})
 		}
-		if found, err := st.UseTenantEventTx(admitted, event.TenantID, run); found || err != nil {
+		if found, err := st.StageTenantEventTx(admitted, event.TenantID, run); found || err != nil {
 			return err
 		}
-		return st.WithTenantProjection(admitted, event.TenantID, run)
+		return st.WithTenantEventProjection(admitted, event.TenantID, run)
 	})
 	return published, err
 }
@@ -638,7 +659,7 @@ func restoreEventIngressOptionsWithJournal(st *store.Store, access func() tenant
 		events.WithIngressWireStage(func(ctx context.Context, _ events.Event, wireHash string) error {
 			return st.StageEventIngressCandidateWire(ctx, wireHash)
 		}),
-		events.WithAppendAdmission(func(admitCtx context.Context, event events.Event,
+		events.WithStagingAppendAdmission(func(admitCtx context.Context, event events.Event,
 			publish func(context.Context) (events.Event, error),
 		) (events.Event, error) {
 			if err := validateKnownCoreIngress(event); err != nil {

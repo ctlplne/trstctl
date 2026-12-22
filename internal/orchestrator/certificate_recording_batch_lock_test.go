@@ -4,6 +4,7 @@ package orchestrator_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,8 +12,9 @@ import (
 )
 
 // Count driver dispatches while executing every statement against PostgreSQL.
-// Scope must be checked before batching; lock ordering and ownership are covered
-// by the concurrent writer/rebuild tests in certificate_recording_lock_test.go.
+// The scope check leads the batch that takes the locks, so a transaction of another
+// tenant takes none of them; lock ordering and ownership are covered by the concurrent
+// writer/rebuild tests in certificate_recording_lock_test.go.
 func TestCertificateRecordingLockBatchesAfterTenantValidation(t *testing.T) {
 	s, _, _ := recordingSpine(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
@@ -22,8 +24,8 @@ func TestCertificateRecordingLockBatchesAfterTenantValidation(t *testing.T) {
 		if err := s.LockCertificateRecordingTx(ctx, measured, tenantA, "bounded-lock-dispatch"); err != nil {
 			return err
 		}
-		if measured.calls+measured.batches > 2 {
-			t.Errorf("recording lock used %d individual calls and %d batches; want at most two driver dispatches", measured.calls, measured.batches)
+		if measured.calls != 0 || measured.batches != 1 {
+			t.Errorf("recording lock used %d individual calls and %d batches; want one batch", measured.calls, measured.batches)
 		}
 		// The batch must be drained, leaving this transaction usable.
 		var scoped bool
@@ -34,13 +36,19 @@ func TestCertificateRecordingLockBatchesAfterTenantValidation(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
-		measured := &recordingLockDispatchTx{recoveryWorkTx: recoveryWorkTx{Tx: tx}}
-		if err := s.LockCertificateRecordingTx(ctx, measured, tenantB, "wrong-tenant"); err == nil {
-			t.Fatal("another tenant reached recording locks")
+	// A transaction of another tenant is refused before it asks for any lock: were it to
+	// ask, it would wait here for the tenant's own recording.
+	if err := s.WithTenant(ctx, tenantB, func(owner pgx.Tx) error {
+		if err := s.LockCertificateRecordingTx(ctx, owner, tenantB, "wrong-tenant"); err != nil {
+			return err
 		}
-		if measured.calls != 1 || measured.batches != 0 {
-			t.Fatalf("tenant refusal dispatched locking work: calls=%d batches=%d", measured.calls, measured.batches)
+		refusal, stop := context.WithTimeout(ctx, 5*time.Second)
+		defer stop()
+		err := s.WithTenant(refusal, tenantA, func(tx pgx.Tx) error {
+			return s.LockCertificateRecordingTx(refusal, tx, tenantB, "wrong-tenant")
+		})
+		if err == nil || refusal.Err() != nil || !strings.Contains(err.Error(), "AN-1") {
+			t.Errorf("another tenant's transaction reached recording locks: %v", err)
 		}
 		return nil
 	}); err != nil {

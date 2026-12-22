@@ -65,48 +65,56 @@ func (o *Orchestrator) appendCertificateRecording(ctx context.Context, next even
 	var result events.Event
 	err = o.store.WithPrivacyRecoveryBarrier(ctx, next.TenantID, "certificate recording recovery", func(readCtx context.Context) error {
 		return o.store.WithTenantEvent(readCtx, next.TenantID, func(readCtx context.Context, tx pgx.Tx) error {
-			if err := o.store.LockCertificateRecordingTx(readCtx, tx, next.TenantID, material.Fingerprint); err != nil {
-				return err
-			}
-			retained, found, err := o.catchUpCertificateRecordingAndLookupTx(readCtx, tx, next.TenantID, material.Fingerprint, next.ID)
-			if err != nil {
-				return err
-			}
-			if onlyIfMissing {
-				head, err := o.store.CertificateRecordingHeadTx(readCtx, tx, next.TenantID, material.Fingerprint)
+			// It reads the log several times before it appends; one history read wall
+			// covers them all.
+			return o.log.WithHistoryRead(readCtx, func(readCtx context.Context) error {
+				head, err := o.store.LockCertificateRecordingHeadTx(readCtx, tx, next.TenantID, material.Fingerprint)
 				if err != nil {
 					return err
 				}
-				if head.Exists {
-					return nil
+				retained, found, err := o.catchUpCertificateRecordingFromHeadTx(readCtx, tx, next.TenantID, head, next.ID)
+				if err != nil {
+					return err
 				}
-			}
-			if err := o.store.ValidateCertificateIssuanceBindingTx(readCtx, tx, next.TenantID, material); err != nil {
-				return err
-			}
-			if found {
-				version := next.SchemaVersion
-				if version == 0 {
-					version = events.DefaultSchemaVersion
+				if onlyIfMissing {
+					head, err := o.store.CertificateRecordingHeadTx(readCtx, tx, next.TenantID, material.Fingerprint)
+					if err != nil {
+						return err
+					}
+					if head.Exists {
+						return nil
+					}
 				}
-				if retained.Type != next.Type || !sameCertificateRecordingTenant(retained.TenantID, next.TenantID) ||
-					retained.SchemaVersion != version || !bytes.Equal(retained.Data, next.Data) {
-					return fmt.Errorf("%w: retained certificate command differs", store.ErrIdempotencyConflict)
+				if err := o.store.ValidateCertificateIssuanceBindingTx(readCtx, tx, next.TenantID, material); err != nil {
+					return err
 				}
-				result = retained
-				return o.proj.ApplyTx(readCtx, tx, retained)
-			}
-			if err := o.guardCertificateRecordingAppendTx(readCtx, tx, next.TenantID, material); err != nil {
-				return err
-			}
-			if err := o.admitNewCertificateTx(readCtx, tx, next, material); err != nil {
-				return err
-			}
-			result, err = o.log.Append(readCtx, next)
-			if err != nil {
-				return err
-			}
-			return o.proj.ApplyTx(readCtx, tx, result)
+				if found {
+					version := next.SchemaVersion
+					if version == 0 {
+						version = events.DefaultSchemaVersion
+					}
+					if retained.Type != next.Type || !sameCertificateRecordingTenant(retained.TenantID, next.TenantID) ||
+						retained.SchemaVersion != version || !bytes.Equal(retained.Data, next.Data) {
+						return fmt.Errorf("%w: retained certificate command differs", store.ErrIdempotencyConflict)
+					}
+					result = retained
+					return o.proj.ApplyTx(readCtx, tx, retained)
+				}
+				recorded, err := o.guardCertificateRecordingAppendTx(readCtx, tx, next.TenantID, material)
+				if err != nil {
+					return err
+				}
+				if !recorded {
+					if err := o.admitNewCertificateTx(readCtx, tx, next, material); err != nil {
+						return err
+					}
+				}
+				result, err = o.log.Append(readCtx, next)
+				if err != nil {
+					return err
+				}
+				return o.proj.ApplyTx(readCtx, tx, result)
+			})
 		})
 	})
 	return result, err
@@ -127,6 +135,10 @@ func (o *Orchestrator) catchUpCertificateRecordingAndLookupTx(ctx context.Contex
 	if err != nil {
 		return events.Event{}, false, err
 	}
+	return o.catchUpCertificateRecordingFromHeadTx(ctx, tx, tenantID, head, eventID)
+}
+
+func (o *Orchestrator) catchUpCertificateRecordingFromHeadTx(ctx context.Context, tx pgx.Tx, tenantID string, head store.CertificateRecordingHead, eventID string) (events.Event, bool, error) {
 	if head.Exists && head.Sequence == 0 {
 		return events.Event{}, false, store.ErrCertificateRecordingRebuildRequired
 	}
@@ -404,15 +416,17 @@ func sameCertificateRecordingTenant(left, right string) bool {
 // projection. The actual retained head is a bound, never a guessed next sequence.
 // A concurrent later writer can cause a conservative refusal; retry reads a new
 // head. Unknown provenance requires explicit rebuild, with no new event appended.
-func (o *Orchestrator) guardCertificateRecordingAppendTx(ctx context.Context, tx pgx.Tx, tenantID string, material store.Certificate) error {
+//
+// recorded says whether the leaf is already in the inventory.
+func (o *Orchestrator) guardCertificateRecordingAppendTx(ctx context.Context, tx pgx.Tx, tenantID string, material store.Certificate) (recorded bool, err error) {
 	through, err := o.log.LastSequence(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	// A first recording may be the first event after tenant bootstrap. Zero
 	// still goes through the metadata fence: unknown writes and SQL state
 	// ahead of the retained source are rejected before any append.
-	return o.store.GuardCertificateRecordingMetadataTx(ctx, tx, tenantID, material.Fingerprint, material.ReplacesID, through)
+	return o.store.GuardCertificateRecordingTx(ctx, tx, tenantID, material.Fingerprint, material.ReplacesID, through)
 }
 
 // admitNewCertificateTx applies the tenant's cap on current certificates
@@ -423,8 +437,8 @@ func (o *Orchestrator) guardCertificateRecordingAppendTx(ctx context.Context, tx
 // overtaken by another recording before this one commits.
 //
 // Only a certificate that adds to the current stock is checked. A certificate
-// already in the inventory, an expired one and a rotation successor add
-// nothing. A renewal always passes (owner decision 2026-12-05): a certificate
+// already in the inventory (the caller has looked), an expired one and a rotation
+// successor add nothing. A renewal always passes (owner decision 2026-12-05): a certificate
 // for an identity the tenant already holds a current certificate for is
 // admitted even at the cap, because refusing it would turn a storage limit
 // into an outage.
@@ -434,13 +448,6 @@ func (o *Orchestrator) admitNewCertificateTx(ctx context.Context, tx pgx.Tx, nex
 	}
 	now := time.Now().UTC()
 	if material.NotAfter != nil && !material.NotAfter.After(now) {
-		return nil
-	}
-	head, err := o.store.CertificateRecordingHeadTx(ctx, tx, next.TenantID, material.Fingerprint)
-	if err != nil {
-		return err
-	}
-	if head.Exists {
 		return nil
 	}
 	quotaErr := usage.AllowCreate(ctx, next.TenantID, usage.MeterCertificatesCurrent)

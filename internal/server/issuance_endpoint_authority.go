@@ -81,6 +81,11 @@ func (d *issuanceDispatcher) issueEndpointCSR(
 	if err := refuseCompromisedCSRKey(ctx, d.store, tenantID, csrDER); err != nil {
 		return nil, nil, "", "", nil, err
 	}
+	if selection.Source != "platform" {
+		// The authority is another system: what is recorded for it is on the disk
+		// before it is asked.
+		ctx = store.FlushHere(ctx)
+	}
 	var issued crypto.IssuedLeaf
 	switch selection.Source {
 	case "platform":

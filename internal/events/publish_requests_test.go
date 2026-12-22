@@ -227,3 +227,54 @@ func TestAMovedRouteIsNotConfirmedByTheOldStream(t *testing.T) {
 		t.Errorf("looking up a shared source sent %d requests, want 2", sent)
 	}
 }
+
+// Inside one read wall a second lookup of an identity that was absent is a single
+// question: is the log still where it was. An event appended since, whoever appended
+// it, sends the lookup through the index again, and one with that ID is found.
+func TestAnAbsentIdentityIsLookedUpOncePerState(t *testing.T) {
+	ctx := t.Context()
+	log, err := openFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	add := func(id string) {
+		t.Helper()
+		if _, err := log.Append(ctx, Event{ID: id, Type: "test.absent", TenantID: "tenant-absent", Data: []byte(`{}`)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("first")
+	const id = "looked-for"
+	if err := log.WithHistoryRead(ctx, func(outer context.Context) error {
+		lookup := func(wall context.Context, want bool) uint64 {
+			t.Helper()
+			return requestsFor(t, log, func() {
+				if _, found, err := log.EventByID(wall, id); err != nil || found != want {
+					t.Fatalf("found=%t, %v; want %t", found, err, want)
+				}
+			})
+		}
+		lookup(outer, false)
+		if sent := lookup(outer, false); sent != 1 {
+			t.Errorf("a second lookup sent %d requests, want 1", sent)
+		}
+		if err := log.WithHistoryRead(outer, func(inner context.Context) error {
+			if sent := lookup(inner, false); sent != 1 {
+				t.Errorf("a lookup in a wall inside this one sent %d requests, want 1", sent)
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+		add("another")
+		if sent := lookup(outer, false); sent < 3 {
+			t.Errorf("a lookup after an append sent only %d requests", sent)
+		}
+		add(id)
+		lookup(outer, true)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
