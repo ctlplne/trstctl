@@ -16,7 +16,7 @@ import (
 // normalized Append/Import path. A new API selector must be added here first.
 func TestDirectNATSMutationSitesAreReviewed(t *testing.T) {
 	mutation := map[string]bool{
-		"Publish": true, "PublishMsg": true,
+		"Publish": true, "PublishMsg": true, "PublishAsync": true, "PublishMsgAsync": true,
 		"DeleteMsg": true, "SecureDeleteMsg": true,
 		"CreateStream": true, "UpdateStream": true, "DeleteStream": true,
 		"PurgeStream": true,
@@ -31,8 +31,9 @@ func TestDirectNATSMutationSitesAreReviewed(t *testing.T) {
 		"backup_history.go:restoreBackupGapAtSequence:SecureDeleteMsg":         1,
 		"event_id_index.go:deleteEventIDIndexesExcept:DeleteStream":            1,
 		"event_id_index.go:eventIDIndexFor:CreateStream":                       1,
-		"event_id_index.go:indexEventID:Publish":                               2,
-		"event_id_index.go:indexEventIDsThrough:Publish":                       1,
+		"event_id_index.go:indexEventIDsFrom:Publish":                          1,
+		"event_id_index.go:publishEventID:PublishAsync":                        1,
+		"event_id_index.go:settleEventID:Publish":                              1,
 		"events.go:Delete:DeleteMsg":                                           1,
 		"events.go:PruneTenantThroughCheckpoint:SecureDeleteMsg":               1,
 		"ingress_resend.go:IngressResendStagedPublish:Publish":                 1,

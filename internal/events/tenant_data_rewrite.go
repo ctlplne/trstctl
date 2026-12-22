@@ -2812,7 +2812,7 @@ func (l *Log) WithHistoryRead(ctx context.Context, fn func(context.Context) erro
 			return err
 		}
 		grant := &ingressHistoryReadGrant{log: l}
-		grant.setRouteName(name)
+		grant.setRouteClear(name)
 		grant.active.Store(true)
 		defer grant.active.Store(false)
 		return fn(context.WithValue(readCtx, ingressHistoryReadContextKey{}, grant))
@@ -3001,6 +3001,9 @@ func (l *Log) resolveActiveStreamVia(ctx context.Context, useMemo bool) (string,
 		}
 		return name, stream, nil
 	}
+	if name, stream, ok := l.confirmActiveStream(ctx, useMemo); ok {
+		return name, stream, nil
+	}
 	name, err := l.activeStreamNameVia(ctx, useMemo)
 	if err != nil {
 		if !errors.Is(err, jetstream.ErrStreamNotFound) {
@@ -3030,6 +3033,57 @@ func (l *Log) resolveActiveStreamVia(ctx context.Context, useMemo bool) (string,
 	return name, stream, nil
 }
 
+// confirmActiveStream asks the stream this process last resolved whether it
+// still owns events.>, in the one broker answer that also carries its
+// generation, head and restore state. JetStream refuses a second stream on a
+// subject another one has, so a stream configured with exactly events.> is the
+// owner; a cutover and a restore both move that subject off the old stream.
+// Any other answer, an error included, is left to the lookup by subject.
+//
+// A read wall that already resolved its route keeps using that name
+// (activeStreamNameVia).
+func (l *Log) confirmActiveStream(ctx context.Context, useMemo bool) (string, jetstream.Stream, bool) {
+	grant := l.routeGrant(ctx)
+	if useMemo && grant != nil && grant.cachedRouteName() != "" {
+		return "", nil, false
+	}
+	l.activeMu.RLock()
+	name, sole := l.activeName, l.activeSole
+	l.activeMu.RUnlock()
+	if name == "" || !sole {
+		return "", nil, false
+	}
+	stream, err := l.js.Stream(ctx, name)
+	if err != nil {
+		return "", nil, false
+	}
+	if info := stream.CachedInfo(); !ownsOnlyEvents(info) || info.Config.Name != name {
+		return "", nil, false
+	}
+	if grant != nil {
+		grant.setRouteName(name)
+	}
+	l.setActiveStreamNamed(name, stream)
+	return name, stream, true
+}
+
+// ownsOnlyEvents reports whether a stream's one subject is events.>. A source
+// this process does not manage may serve it among others; its owner is then
+// always looked up by subject.
+func ownsOnlyEvents(info *jetstream.StreamInfo) bool {
+	return info != nil && len(info.Config.Subjects) == 1 && info.Config.Subjects[0] == subjectFilter
+}
+
+// provenRoute names the stream this append's read wall proved, when it opened,
+// to own events.> with no backup restore bound to it, or "". A publication to it
+// carries the name, so the broker refuses the event if either changed since.
+func (l *Log) provenRoute(ctx context.Context) string {
+	if grant := l.routeGrant(ctx); grant != nil {
+		return grant.clearRoute()
+	}
+	return ""
+}
+
 func (l *Log) setActiveStream(stream jetstream.Stream) {
 	name := ""
 	if stream != nil && stream.CachedInfo() != nil {
@@ -3039,8 +3093,10 @@ func (l *Log) setActiveStream(stream jetstream.Stream) {
 }
 
 func (l *Log) setActiveStreamNamed(name string, stream jetstream.Stream) {
+	sole := stream != nil && ownsOnlyEvents(stream.CachedInfo())
 	l.activeMu.Lock()
 	l.activeName = name
+	l.activeSole = sole
 	l.stream = stream
 	l.activeMu.Unlock()
 }
@@ -3062,7 +3118,17 @@ func (l *Log) publishToActive(
 		if l.publishAttemptTestHook != nil {
 			l.publishAttemptTestHook()
 		}
-		name, stream, err := l.resolveActiveStreamVia(ctx, attempt == 0)
+		var (
+			name   string
+			stream jetstream.Stream // nil once the read wall has proved the route
+			err    error
+		)
+		if attempt == 0 {
+			name = l.provenRoute(ctx)
+		}
+		if name == "" {
+			name, stream, err = l.resolveActiveStreamVia(ctx, attempt == 0)
+		}
 		if err == nil {
 			if conditional && (name != position.stream || subject != position.subject) {
 				return nil, ErrAppendPositionChanged
@@ -3074,7 +3140,10 @@ func (l *Log) publishToActive(
 			// error. The broker route installed in the same UpdateStream as the
 			// binding is the race-free authority: if another replica binds after
 			// this check, JetStream no longer accepts subject events.> into name.
-			if err = l.requireNoPendingBackupRestoreStream(ctx, stream); err == nil {
+			if stream != nil {
+				err = l.requireNoPendingBackupRestoreStream(ctx, stream)
+			}
+			if err == nil {
 				if l.publishAfterRestoreCheckTestHook != nil {
 					l.publishAfterRestoreCheckTestHook()
 				}
@@ -3088,10 +3157,9 @@ func (l *Log) publishToActive(
 				}
 				ack, publishErr := l.js.Publish(ctx, subject, payload, opts...)
 				if publishErr == nil {
-					// resolveActiveStream above already cached this exact stream,
-					// and WithExpectStream(name) makes the broker refuse a publish
-					// that would land in another one, so ack.Stream is name. A second
-					// stream lookup here would only re-store an equivalent handle.
+					// WithExpectStream(name) makes the broker refuse a publish that
+					// would land in another stream, so ack.Stream is name, the stream
+					// this process already has a handle for.
 					return ack, nil
 				}
 				if (conditional || streamConditional) && appendPositionConflict(publishErr) {

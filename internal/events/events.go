@@ -149,9 +149,11 @@ type Log struct {
 	// for package-local helpers, but production operations resolve by subject
 	// ownership instead of trusting this cached handle across a generation switch.
 	stream jetstream.Stream
-	// activeName and stream move together under activeMu.
+	// activeName and stream move together under activeMu. activeSole says that
+	// stream's configuration alone proves it owns events.> (confirmActiveStream).
 	activeMu   sync.RWMutex
 	activeName string
+	activeSole bool
 	mode       string
 	// desiredReplicas is the durability contract the control plane was configured
 	// to require for the source-of-truth event stream. Readiness compares it with
@@ -199,6 +201,9 @@ type Log struct {
 	idIndexStop       context.CancelFunc
 	idIndexDone       chan struct{}
 	idIndexCloseOnce  sync.Once
+	// metadata answers the control-history read every append makes from memory
+	// (tenant_metadata_view.go).
+	metadata metadataViews
 	// tenantIndexMu serializes this process's source-ordered tenant index
 	// catch-up. The index stream's last-sequence CAS orders other replicas.
 	tenantIndexMu sync.Mutex
@@ -1065,7 +1070,7 @@ func (l *Log) rawEventByIDPinned(ctx context.Context, eventID string) (Event, bo
 			l.idIndexMu.Unlock()
 			return err
 		}
-		covered, _, err := readEventIDCursor(ctx, index, epoch, l.eventAuth)
+		covered, cursor, err := readEventIDCursor(ctx, index, epoch, l.eventAuth)
 		if err != nil {
 			l.idIndexMu.Unlock()
 			return err
@@ -1076,8 +1081,7 @@ func (l *Log) rawEventByIDPinned(ctx context.Context, eventID string) (Event, bo
 		}
 		limit := min(head, covered+eventIDIndexReadLimit)
 		for covered < limit {
-			cut := min(limit, covered+eventIDIndexBatch)
-			covered, err = l.indexEventIDsThrough(ctx, stream, state, cut)
+			covered, cursor, err = l.indexEventIDsFrom(ctx, stream, index, epoch, state, covered, cursor, min(limit, covered+eventIDIndexBatch))
 			if err != nil {
 				l.idIndexMu.Unlock()
 				return err

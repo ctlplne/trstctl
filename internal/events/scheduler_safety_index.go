@@ -87,6 +87,21 @@ func (l *Log) preflightPinnedSchedulerPrefix(ctx context.Context, stream jetstre
 	return l.checkSchedulerPrefixLocked(ctx, stream, through, pinned)
 }
 
+// schedulerPrefixInspected extends the checked prefix over from..state's head,
+// which the caller just read from the stream state names and inspected event by
+// event. It leaves a prefix that does not reach from, or already goes further.
+func (l *Log) schedulerPrefixInspected(from uint64, state schedulerSafetyState) {
+	if !l.rejectLegacySchedulerRuns.Load() {
+		return
+	}
+	l.legacySafetyMu.Lock()
+	defer l.legacySafetyMu.Unlock()
+	if l.legacySafetyPresent && appendOnlySince(l.legacySafety, state) &&
+		l.legacySafeThrough+1 >= from && l.legacySafeThrough < state.LastSequence {
+		l.legacySafety, l.legacySafeThrough = state, state.LastSequence
+	}
+}
+
 func (l *Log) checkSchedulerPrefixLocked(ctx context.Context, stream jetstream.Stream, through uint64, before schedulerSafetyState) error {
 	readInfo, err := cachedInfoForResolvedStream(stream)
 	if err != nil {
@@ -98,6 +113,11 @@ func (l *Log) checkSchedulerPrefixLocked(ctx context.Context, stream jetstream.S
 		return fmt.Errorf("%w: scheduler preflight stream or cut changed", ErrGenerationChanged)
 	}
 	from := uint64(1)
+	if l.legacySafetyPresent && appendOnlySince(before, l.legacySafety) && through <= l.legacySafeThrough {
+		// Another reader checked a later head of the same stream meanwhile. Its
+		// prefix contains this one; checking it again would read all of history.
+		return nil
+	}
 	if l.legacySafetyPresent && appendOnlySince(l.legacySafety, before) {
 		if through <= l.legacySafeThrough {
 			return nil

@@ -133,19 +133,36 @@ func (l *Log) replayTypesThrough(ctx context.Context, tenantID string, from, thr
 type typedReplayCursor struct {
 	subject string
 	raw     *jetstream.RawStreamMsg
+	// page holds the events after raw that the last request also returned, and
+	// ended says the subject had none after those.
+	page  []*jetstream.RawStreamMsg
+	ended bool
+	pages int
+}
+
+// A cursor asks for a short page first, because most replays need the newest few
+// events of a type, then for longer ones.
+const (
+	typedReplayFirstPage = 8
+	typedReplayPage      = 64
+)
+
+// subjectPager reads several events of one subject with one broker request.
+type subjectPager interface {
+	readSubjectPage(ctx context.Context, subject string, from uint64, count int) ([]*jetstream.RawStreamMsg, bool, error)
 }
 
 func (c *typedReplayCursor) next(ctx context.Context, stream jetstream.Stream, from, through uint64) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	raw, err := stream.GetMsg(ctx, from, jetstream.WithGetMsgSubject(c.subject))
-	if errors.Is(err, jetstream.ErrMsgNotFound) {
-		c.raw = nil
-		return nil
-	}
+	raw, err := c.read(ctx, stream, from)
 	if err != nil {
 		return err
+	}
+	if raw == nil {
+		c.raw = nil
+		return nil
 	}
 	if raw.Sequence < from {
 		return errors.New("events: typed replay subject index regressed")
@@ -156,6 +173,35 @@ func (c *typedReplayCursor) next(ctx context.Context, stream jetstream.Stream, f
 	}
 	c.raw = raw
 	return nil
+}
+
+// read returns the subject's first event at or after from, or nil.
+func (c *typedReplayCursor) read(ctx context.Context, stream jetstream.Stream, from uint64) (*jetstream.RawStreamMsg, error) {
+	pager, paged := stream.(subjectPager)
+	if !paged {
+		raw, err := stream.GetMsg(ctx, from, jetstream.WithGetMsgSubject(c.subject))
+		if errors.Is(err, jetstream.ErrMsgNotFound) {
+			return nil, nil
+		}
+		return raw, err
+	}
+	if len(c.page) == 0 && !c.ended {
+		count := typedReplayPage
+		if c.pages == 0 {
+			count = typedReplayFirstPage
+		}
+		var err error
+		if c.page, c.ended, err = pager.readSubjectPage(ctx, c.subject, from, count); err != nil {
+			return nil, err
+		}
+		c.pages++
+	}
+	if len(c.page) == 0 {
+		return nil, nil
+	}
+	raw := c.page[0]
+	c.page = c.page[1:]
+	return raw, nil
 }
 
 func typedReplaySubject(subject, eventType string) bool {

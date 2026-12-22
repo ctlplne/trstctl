@@ -63,6 +63,26 @@ type ingressHistoryReadGrant struct {
 	// until the wall closes, and never past it: the grant ends with the wall.
 	routeMu   sync.Mutex
 	routeName string
+	// routeClear is that same stream once the wall has also seen that no backup
+	// restore is bound to it.
+	routeClear string
+}
+
+// clearRoute returns the wall's stream if the wall has already proven it owns
+// events.> and has no pending restore.
+func (g *ingressHistoryReadGrant) clearRoute() string {
+	g.routeMu.Lock()
+	defer g.routeMu.Unlock()
+	if g.routeName == "" || g.routeName != g.routeClear {
+		return ""
+	}
+	return g.routeName
+}
+
+func (g *ingressHistoryReadGrant) setRouteClear(name string) {
+	g.routeMu.Lock()
+	g.routeName, g.routeClear = name, name
+	g.routeMu.Unlock()
 }
 
 func (g *ingressHistoryReadGrant) cachedRouteName() string {

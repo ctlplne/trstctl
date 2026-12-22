@@ -60,17 +60,29 @@ func (l *Log) ReplayTenantIndexedTypesThrough(ctx context.Context, tenantID stri
 	return l.replayTenantIndexedTypes(ctx, tenantID, from, through, types, true, fn)
 }
 
+// indexedReplayTypes is the closed set of event types an indexed replay selects.
+func indexedReplayTypes(types []string) (map[string]bool, error) {
+	if len(types) > 16 {
+		return nil, errors.New("events: metadata replay requires bounded tenant/type scope")
+	}
+	selected := make(map[string]bool, len(types))
+	for _, kind := range types {
+		if kind == "" || strings.ContainsAny(kind, "*> ") || strings.HasPrefix(kind, ".") || strings.HasSuffix(kind, ".") || strings.Contains(kind, "..") {
+			return nil, errors.New("events: invalid metadata event type")
+		}
+		selected[kind] = true
+	}
+	return selected, nil
+}
+
 func (l *Log) replayTenantIndexedTypes(ctx context.Context, tenantID string, from, through uint64, types []string, open bool, visit func(Event) error) error {
-	if l == nil || tenantID == "" || visit == nil || len(types) > 16 {
+	if l == nil || tenantID == "" || visit == nil {
 		return errors.New("events: metadata replay requires bounded tenant/type scope")
 	}
 	tenantID = normalizedTenantScope(tenantID)
-	selected := make(map[string]bool, len(types))
-	for _, kind := range types {
-		if kind == "" || strings.ContainsAny(kind, "*>") || strings.HasPrefix(kind, ".") || strings.HasSuffix(kind, ".") || strings.Contains(kind, "..") {
-			return errors.New("events: invalid metadata event type")
-		}
-		selected[kind] = true
+	selected, err := indexedReplayTypes(types)
+	if err != nil {
+		return err
 	}
 	if from == 0 {
 		from = 1

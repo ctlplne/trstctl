@@ -9,12 +9,12 @@ import (
 	"trstctl.com/trstctl/internal/config"
 )
 
-// A publish asks the broker for the active stream's name, opens that stream and
-// publishes. It no longer opens the stream a second time after the ack: the
-// handle resolved before publishing is the one that stays cached, and the
-// publish itself carries WithExpectStream(name), so the ack cannot name another
-// stream.
-func TestPublishToActiveSendsThreeBrokerRequests(t *testing.T) {
+// A publish outside an append's read wall opens the stream this process last
+// used, whose own configuration says whether it still owns events.>, and
+// publishes. It asks who owns the subject only if that stream does not, and it
+// does not open the stream again after the ack: the publish carries
+// WithExpectStream(name), so the ack cannot name another stream.
+func TestPublishToActiveSendsTwoBrokerRequests(t *testing.T) {
 	ctx := t.Context()
 	log, err := openFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
 	if err != nil {
@@ -36,8 +36,8 @@ func TestPublishToActiveSendsThreeBrokerRequests(t *testing.T) {
 	if err := log.nc.Flush(); err != nil {
 		t.Fatal(err)
 	}
-	if got := log.nc.Stats().OutMsgs - before; got != 3 {
-		t.Fatalf("publishToActive sent %d broker requests; want 3 (stream name, stream open, publish)", got)
+	if got := log.nc.Stats().OutMsgs - before; got != 2 {
+		t.Fatalf("publishToActive sent %d broker requests; want 2 (stream open, publish)", got)
 	}
 	if ack.Sequence <= first.Sequence {
 		t.Fatalf("ack sequence %d does not follow %d", ack.Sequence, first.Sequence)
@@ -99,7 +99,7 @@ func TestActiveStreamNameIsAskedOncePerIngressWall(t *testing.T) {
 			})
 		}
 		// A wall opened inside this one resolves for itself: opening it is a
-		// broker answer (stream route and stream info), never the outer wall's
+		// broker answer about the stream and its route, never the outer wall's
 		// memo.
 		reopened = requestsFor(t, log, func() {
 			if err := log.WithHistoryRead(wall, func(nested context.Context) error { return nil }); err != nil {
@@ -114,8 +114,8 @@ func TestActiveStreamNameIsAskedOncePerIngressWall(t *testing.T) {
 	if inside != 0 {
 		t.Fatalf("three resolutions inside one wall sent %d requests; want 0 (the wall's first resolution was memoized)", inside)
 	}
-	if reopened != 2 {
-		t.Fatalf("opening a nested wall sent %d requests; want 2 (never the outer wall's memo)", reopened)
+	if reopened != 1 {
+		t.Fatalf("opening a nested wall sent %d requests; want 1 (never the outer wall's memo)", reopened)
 	}
 	// After the wall closes its grant is inactive: the retained context gets a
 	// broker answer, not the memo.
@@ -130,10 +130,9 @@ func TestActiveStreamNameIsAskedOncePerIngressWall(t *testing.T) {
 }
 
 // An append through the production ingress shape (read wall, observed stream
-// head, publication fenced at that head) with a fresh ID: stream route,
-// stream info for the head, stream info for the restore check and for the
-// publication, and the publication itself. Before the route memo and the
-// single head read it sent ten requests, before the fresh-ID skip thirty-one.
+// head, publication fenced at that head) with a fresh ID: the stream's route and
+// restore state when the wall opens, its head for the fence, and the publication
+// itself, which names the stream the wall proved. It once sent thirty-one.
 func TestFreshIngressAppendSendsFewBrokerRequests(t *testing.T) {
 	ctx := t.Context()
 	log, err := Open(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()},
@@ -168,7 +167,63 @@ func TestFreshIngressAppendSendsFewBrokerRequests(t *testing.T) {
 		})
 		smallest = min(smallest, got)
 	}
-	if smallest > 6 {
-		t.Fatalf("a fresh-ID ingress append sent %d broker requests; want at most 6", smallest)
+	if smallest > 3 {
+		t.Fatalf("a fresh-ID ingress append sent %d broker requests; want at most 3", smallest)
+	}
+}
+
+// The stream this process last used proves the route only while it is configured
+// for exactly events.>. Once another stream takes that subject, the next
+// resolution finds the new owner, and never answers with the old one.
+func TestAMovedRouteIsNotConfirmedByTheOldStream(t *testing.T) {
+	ctx := t.Context()
+	log, err := openFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	oldName, stream, err := log.resolveActiveStream(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sent := requestsFor(t, log, func() {
+		if name, _, err := log.resolveActiveStream(ctx); err != nil || name != oldName {
+			t.Fatalf("resolved %q, %v; want %q", name, err, oldName)
+		}
+	}); sent != 1 {
+		t.Errorf("confirming an unchanged route sent %d requests, want 1", sent)
+	}
+	parked := stream.CachedInfo().Config
+	parked.Subjects = []string{"parked.>"}
+	if _, err := log.js.UpdateStream(ctx, parked); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := log.resolveActiveStream(ctx); err == nil {
+		t.Fatal("a stream that no longer owns events.> was still taken for the active one")
+	}
+	next := parked
+	next.Name, next.Subjects = "TRSTCTL_NEXT_OWNER", []string{subjectFilter}
+	if _, err := log.js.CreateStream(ctx, next); err != nil {
+		t.Fatal(err)
+	}
+	if name, _, err := log.resolveActiveStream(ctx); err != nil || name != next.Name {
+		t.Fatalf("resolved %q, %v; want the new owner", name, err)
+	}
+
+	// A source that serves events.> among other subjects is always looked up by
+	// subject, without asking the stream first.
+	next.Subjects = []string{subjectFilter, "other.>"}
+	if _, err := log.js.UpdateStream(ctx, next); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := log.resolveActiveStream(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if sent := requestsFor(t, log, func() {
+		if name, _, err := log.resolveActiveStream(ctx); err != nil || name != next.Name {
+			t.Fatalf("resolved %q, %v; want %q", name, err, next.Name)
+		}
+	}); sent != 2 {
+		t.Errorf("looking up a shared source sent %d requests, want 2", sent)
 	}
 }

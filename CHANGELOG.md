@@ -1,5 +1,14 @@
 ## [Unreleased]
 
+- Issuing a certificate asks the event broker a third as many questions. Every
+  event first re-read its tenant's control history through some twenty requests; a
+  replica now keeps that history in memory and reads only what was appended since,
+  and one answer confirms which stream is active. With an external broker each
+  request is a network round trip, so the saving grows with the distance.
+- Several writers at once no longer make a replica re-read the whole event history.
+  A read that started just before another one finished found the checked prefix
+  ahead of it and checked again from the first event, holding a lock the other
+  writers need.
 - Issuance continues after the signer restarts. The control plane restarted a
   signer that stopped, but every CA it had already used kept the old process's
   connection: `/readyz` was green while each private CA refused to issue until the

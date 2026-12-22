@@ -22,6 +22,8 @@ const (
 	eventIDIndexSubject   = "trstctl_event_ids"
 	eventIDIndexBatch     = uint64(256)
 	eventIDIndexReadLimit = uint64(1024)
+	// eventIDIndexPublishes bounds the index entries waiting for the broker.
+	eventIDIndexPublishes = 64
 )
 
 // ErrEventIDIndexBehind means the source has advanced beyond the bounded
@@ -221,24 +223,49 @@ func readEventIDEntry(ctx context.Context, stream jetstream.Stream, epoch, event
 	return entry, raw.Sequence, true, nil
 }
 
-func (l *Log) indexEventID(ctx context.Context, source, index jetstream.Stream, epoch string, raw *jetstream.RawStreamMsg) error {
+// pendingEventID is one new index entry on its way to the broker.
+type pendingEventID struct {
+	event    Event
+	subject  string
+	digest   string
+	sequence uint64
+	ack      jetstream.PubAckFuture
+}
+
+// publishEventID sends the first index entry for raw's identity without waiting
+// for the broker. Entries of different identities do not depend on each other,
+// so a page of them travels together; settleEventID confirms each one.
+func (l *Log) publishEventID(index jetstream.Stream, epoch string, raw *jetstream.RawStreamMsg) (*pendingEventID, error) {
 	event, err := l.decodeStored(raw.Data, raw.Sequence)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if event.ID == "" {
-		return nil
+		return nil, nil
 	}
-	subject := eventIDKeySubject(epoch, event.ID)
-	newEntry := eventIDIndexEntry{Sequence: raw.Sequence, Digest: crypto.SHA256Hex(raw.Data)}
-	payload, err := l.marshalEventIDEntry(epoch, event.ID, newEntry)
+	entry := &pendingEventID{event: event, subject: eventIDKeySubject(epoch, event.ID), digest: crypto.SHA256Hex(raw.Data), sequence: raw.Sequence}
+	payload, err := l.marshalEventIDEntry(epoch, event.ID, eventIDIndexEntry{Sequence: entry.sequence, Digest: entry.digest})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if _, err := l.js.Publish(ctx, subject, payload,
-		jetstream.WithExpectStream(index.CachedInfo().Config.Name), jetstream.WithExpectLastSequencePerSubject(0)); err == nil {
+	entry.ack, err = l.js.PublishAsync(entry.subject, payload,
+		jetstream.WithExpectStream(index.CachedInfo().Config.Name), jetstream.WithExpectLastSequencePerSubject(0))
+	if err != nil {
+		return nil, fmt.Errorf("events: publish identity projection entry: %w", err)
+	}
+	return entry, nil
+}
+
+// settleEventID waits for one entry's acknowledgement and resolves a refusal.
+func (l *Log) settleEventID(ctx context.Context, source, index jetstream.Stream, epoch string, pending *pendingEventID) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-pending.ack.Ok():
 		return nil
+	case <-pending.ack.Err():
 	}
+	event, subject := pending.event, pending.subject
 	// The first-write CAS failed. Read the winner and compare its immutable
 	// canonical envelope. Unique IDs use one broker write, not a read and write.
 	for attempt := 0; attempt < 4; attempt++ {
@@ -260,7 +287,7 @@ func (l *Log) indexEventID(ctx context.Context, source, index jetstream.Stream, 
 		if err != nil || canonical.ID != event.ID {
 			return errors.New("events: identity projection canonical ID differs from retained history")
 		}
-		if l.eventAuth != nil && entry.Sequence != raw.Sequence {
+		if l.eventAuth != nil && entry.Sequence != pending.sequence {
 			return ErrEventAuthentication
 		}
 		if sameRetainedEvent(canonical, event) || entry.Conflict {
@@ -291,47 +318,74 @@ func (l *Log) indexEventIDsThrough(ctx context.Context, source jetstream.Stream,
 	if err != nil {
 		return 0, err
 	}
+	covered, _, err = l.indexEventIDsFrom(ctx, source, index, epoch, state, covered, cursorSequence, through)
+	return covered, err
+}
+
+// indexEventIDsFrom is indexEventIDsThrough for a caller that has just opened the
+// index and read its durable cursor: covered, at cursorSequence. It returns the
+// cursor it leaves.
+func (l *Log) indexEventIDsFrom(ctx context.Context, source, index jetstream.Stream, epoch string, state schedulerSafetyState,
+	covered, cursorSequence, through uint64) (uint64, uint64, error) {
 	if covered > state.LastSequence {
-		return 0, errors.New("events: identity projection cursor is beyond source head")
+		return 0, 0, errors.New("events: identity projection cursor is beyond source head")
 	}
 	if through <= covered {
-		return covered, nil
+		return covered, cursorSequence, nil
 	}
-	if err := readRetainedThrough(ctx, source, covered+1, through, func(raw *jetstream.RawStreamMsg) error {
-		return l.indexEventID(ctx, source, index, epoch, raw)
-	}); err != nil {
-		return covered, err
+	var page []*pendingEventID
+	settle := func() error {
+		for _, entry := range page {
+			if err := l.settleEventID(ctx, source, index, epoch, entry); err != nil {
+				return err
+			}
+		}
+		page = page[:0]
+		return nil
+	}
+	err := readRetainedThrough(ctx, source, covered+1, through, func(raw *jetstream.RawStreamMsg) error {
+		entry, err := l.publishEventID(index, epoch, raw)
+		if err != nil || entry == nil {
+			return err
+		}
+		if page = append(page, entry); len(page) < eventIDIndexPublishes {
+			return nil
+		}
+		return settle()
+	})
+	if err = errors.Join(err, settle()); err != nil {
+		return covered, cursorSequence, err
 	}
 	after, err := l.schedulerSafetySnapshot(ctx)
 	if err != nil {
-		return covered, err
+		return covered, cursorSequence, err
 	}
 	if !appendOnlySince(state, after) || l.eventIDIndexEpoch(after) != epoch {
-		return covered, ErrGenerationChanged
+		return covered, cursorSequence, ErrGenerationChanged
 	}
 	payload, err := l.marshalEventIDCursor(epoch, eventIDIndexCursor{Through: through})
 	if err != nil {
-		return covered, err
+		return covered, cursorSequence, err
 	}
 	for attempt := 0; attempt < 4; attempt++ {
-		if _, err := l.js.Publish(ctx, eventIDCursorSubject(epoch), payload,
+		if ack, err := l.js.Publish(ctx, eventIDCursorSubject(epoch), payload,
 			jetstream.WithExpectStream(index.CachedInfo().Config.Name),
 			jetstream.WithExpectLastSequencePerSubject(cursorSequence)); err == nil {
-			return through, nil
+			return through, ack.Sequence, nil
 		}
 		// Every entry through this cut was already written. A competing
 		// replica may have advanced an earlier cursor; CAS from its durable
 		// sequence without replaying the source or moving the cursor back.
 		current, sequence, err := readEventIDCursor(ctx, index, epoch, l.eventAuth)
 		if err != nil {
-			return covered, err
+			return covered, cursorSequence, err
 		}
 		if current >= through {
-			return current, nil
+			return current, sequence, nil
 		}
 		cursorSequence = sequence
 	}
-	return covered, errors.New("events: identity projection cursor contention did not converge")
+	return covered, cursorSequence, errors.New("events: identity projection cursor contention did not converge")
 }
 
 // eventIDIndexerInterval is how often the background identity indexer looks
@@ -377,6 +431,7 @@ func (l *Log) startEventIDIndexer() {
 			// A failed round (a generation switch, a broker error) leaves the
 			// durable cursor where it was; the next wake resumes from it.
 			_ = l.catchUpEventIDIndex(ctx)
+			_ = l.catchUpTenantIndex(ctx)
 		}
 	}()
 }
@@ -575,6 +630,9 @@ func (l *Log) discardEventIDIndexesAtCutover(ctx context.Context, sourceName str
 	if err := l.deleteEventIDIndexesExcept(ctx, sourceName, ""); err != nil {
 		return err
 	}
+	l.metadata.mu.Lock()
+	l.metadata.reset()
+	l.metadata.mu.Unlock()
 	l.tenantIndexMu.Lock()
 	defer l.tenantIndexMu.Unlock()
 	return l.deleteTenantIndexesExcept(ctx, sourceName, "")

@@ -402,6 +402,57 @@ func (l *Log) warmTenantIndex(ctx context.Context) error {
 	})
 }
 
+// tenantIndexerLag is how many events the tenant index may trail the source
+// before the background indexer advances it. Appends no longer extend it, and a
+// reader that needs it through a later cut catches up the rest itself.
+const tenantIndexerLag = uint64(64)
+
+// catchUpTenantIndex advances the tenant index to the head one page at a time.
+// Like catchUpEventIDIndex it holds the history read view and the index lock for
+// one page only.
+func (l *Log) catchUpTenantIndex(ctx context.Context) error {
+	for lag := tenantIndexerLag; ctx.Err() == nil; lag = 1 {
+		done, err := l.indexTenantPage(ctx, lag)
+		if err != nil || done {
+			return err
+		}
+	}
+	return ctx.Err()
+}
+
+// indexTenantPage indexes at most one page of source events if at least lag of
+// them are unindexed, and otherwise reports that there is nothing to do.
+func (l *Log) indexTenantPage(ctx context.Context, lag uint64) (bool, error) {
+	done := false
+	err := l.withHistoryRead(ctx, func(readCtx context.Context) error {
+		name, source, head, err := l.resolveReplayStream(readCtx)
+		if err != nil {
+			return err
+		}
+		state, err := schedulerSafetyForResolvedStream(name, source)
+		if err != nil {
+			return err
+		}
+		l.tenantIndexMu.Lock()
+		defer l.tenantIndexMu.Unlock()
+		index, _, err := l.tenantIndexFor(readCtx, state)
+		if err != nil {
+			return err
+		}
+		covered, _, _, err := tenantIndexHead(readCtx, index)
+		if err != nil {
+			return err
+		}
+		if head < covered+lag {
+			done = true
+			return nil
+		}
+		_, err = l.indexTenantEventsThrough(readCtx, source, state, min(head, covered+tenantIndexBatch))
+		return err
+	})
+	return done, err
+}
+
 func (l *Log) deleteTenantIndexesExcept(ctx context.Context, sourceName, keepEpoch string) error {
 	if sourceName == "" {
 		return errors.New("events: tenant projection cleanup requires a source stream")

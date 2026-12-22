@@ -126,7 +126,11 @@ func TestEventIDIndexCrashBetweenEntryAndCursorReplaysWithoutConflict(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := log.indexEventID(ctx, source, index, epoch, first); err != nil {
+	entry, err := log.publishEventID(index, epoch, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := log.settleEventID(ctx, source, index, epoch, entry); err != nil {
 		t.Fatal(err)
 	}
 	if covered, _, err := readEventIDCursor(ctx, index, epoch, nil); err != nil || covered != 0 {

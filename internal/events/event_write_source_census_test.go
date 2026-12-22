@@ -34,7 +34,7 @@ func TestEventWriteSourceCensus(t *testing.T) {
 		"ee/provider/grantcmd.go": {"WithRequiredAppendAdmission": 1, "WithAppendAdmission": 1},
 	}
 	allowedDirectWrites := map[string]map[string]int{
-		"internal/events/event_id_index.go":      {"Publish": 3},
+		"internal/events/event_id_index.go":      {"Publish": 2, "PublishAsync": 1},
 		"internal/events/tenant_data_rewrite.go": {"Publish": 4, "SecureDeleteMsg": 3},
 		"internal/events/backup_history.go":      {"Publish": 1, "PublishMsg": 1, "SecureDeleteMsg": 2},
 		"internal/events/tenant_index.go":        {"Publish": 2},
@@ -97,7 +97,7 @@ func TestEventWriteSourceCensus(t *testing.T) {
 				}
 				if strings.HasPrefix(rel, "internal/events/") {
 					switch sel.Sel.Name {
-					case "Publish", "PublishMsg", "SecureDeleteMsg":
+					case "Publish", "PublishMsg", "PublishAsync", "PublishMsgAsync", "SecureDeleteMsg":
 						countSourceCall(seenDirect, rel, sel.Sel.Name)
 					}
 				}

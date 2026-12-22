@@ -94,18 +94,34 @@ func (s retainedBatchStream) readRetainedPages(ctx context.Context, from, throug
 }
 
 func (s retainedBatchStream) readBatch(ctx context.Context, from, through uint64) (page []*jetstream.RawStreamMsg, last uint64, complete bool, err error) {
-	if err := ctx.Err(); err != nil {
-		return nil, 0, false, err
-	}
 	count := retainedBatchMessages
 	if remaining := through - from; remaining < retainedBatchMessages {
 		count = int(remaining) + 1
 	}
+	return s.requestBatch(ctx, "", from, count)
+}
+
+// readSubjectPage returns up to count retained events on one subject from
+// sequence from onward, in order. complete means no later one existed. A server
+// that ignores batch fields answers with the first event alone, which is still
+// the right next event; the caller reads on from there.
+func (s retainedBatchStream) readSubjectPage(ctx context.Context, subject string, from uint64, count int) (page []*jetstream.RawStreamMsg, complete bool, err error) {
+	page, _, complete, err = s.requestBatch(ctx, subject, from, min(count, retainedBatchMessages))
+	return page, complete, err
+}
+
+// requestBatch sends one direct batch request. An empty subject reads the
+// stream itself from sequence from; a subject skips every other one.
+func (s retainedBatchStream) requestBatch(ctx context.Context, subject string, from uint64, count int) (page []*jetstream.RawStreamMsg, last uint64, complete bool, err error) {
+	if err := ctx.Err(); err != nil {
+		return nil, 0, false, err
+	}
 	request, err := json.Marshal(struct {
 		Seq      uint64 `json:"seq"`
+		NextFor  string `json:"next_by_subj,omitempty"`
 		Batch    int    `json:"batch"`
 		MaxBytes int    `json:"max_bytes"`
-	}{from, count, retainedBatchBytes})
+	}{from, subject, count, retainedBatchBytes})
 	if err != nil {
 		return nil, 0, false, err
 	}
@@ -143,6 +159,9 @@ func (s retainedBatchStream) readBatch(ctx context.Context, from, through uint64
 			return nil, 0, false, errors.New("events: ambiguous retained batch status")
 		}
 		if msg.Header.Get("Status") == "404" && len(page) == 0 && len(msg.Data) == 0 {
+			if subject != "" {
+				return nil, 0, true, nil // nothing on this subject from here on, batched or not
+			}
 			// A server without batch support can mean only that the requested
 			// first sequence was deleted. It does not prove the range is empty.
 			return nil, 0, false, errRetainedBatchUnsupported
@@ -160,10 +179,14 @@ func (s retainedBatchStream) readBatch(ctx context.Context, from, through uint64
 		}
 		if len(page) == 0 && msg.Header.Get("Nats-Last-Sequence") == "" && msg.Header.Get("Nats-Num-Pending") == "" {
 			legacySequence, legacyErr := retainedUintHeader(msg.Header, "Nats-Sequence")
-			_, stampErr := time.Parse(time.RFC3339Nano, msg.Header.Get("Nats-Time-Stamp"))
-			if legacyErr != nil || stampErr != nil || legacySequence != from ||
-				msg.Header.Get("Nats-Stream") != s.name || msg.Header.Get("Nats-Subject") == "" {
+			legacyStamp, stampErr := time.Parse(time.RFC3339Nano, msg.Header.Get("Nats-Time-Stamp"))
+			if legacyErr != nil || stampErr != nil || msg.Header.Get("Nats-Stream") != s.name || msg.Header.Get("Nats-Subject") == "" ||
+				subject == "" && legacySequence != from ||
+				subject != "" && (legacySequence < from || msg.Header.Get("Nats-Subject") != subject) {
 				return nil, 0, false, errors.New("events: invalid legacy direct response")
+			}
+			if subject != "" {
+				return []*jetstream.RawStreamMsg{{Subject: subject, Sequence: legacySequence, Header: msg.Header, Data: msg.Data, Time: legacyStamp}}, legacySequence, false, nil
 			}
 			return nil, 0, false, errRetainedBatchUnsupported
 		}
@@ -174,6 +197,7 @@ func (s retainedBatchStream) readBatch(ctx context.Context, from, through uint64
 		bytesRead += msg.Size()
 		if seqErr != nil || priorErr != nil || pendingErr != nil || timeErr != nil ||
 			msg.Header.Get("Nats-Stream") != s.name || msg.Header.Get("Nats-Subject") == "" ||
+			subject != "" && msg.Header.Get("Nats-Subject") != subject ||
 			sequence < from || sequence <= last || prior != last ||
 			(len(page) > 0 && (previousPending == 0 || pending != previousPending-1)) ||
 			len(page) >= count || bytesRead > byteLimit {

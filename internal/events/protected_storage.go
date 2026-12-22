@@ -94,13 +94,18 @@ func (l *Log) appendWithEventProtection(ctx context.Context, e Event, explicitTi
 	if l.eventProtection == nil {
 		var result Event
 		err := l.withHistoryRead(ctx, func(readCtx context.Context) error {
-			name, stream, err := l.resolveActiveStream(readCtx)
-			if err != nil {
-				return err
+			name := l.provenRoute(readCtx)
+			if name == "" {
+				resolved, stream, err := l.resolveActiveStream(readCtx)
+				if err != nil {
+					return err
+				}
+				if err := l.requireNoPendingBackupRestoreStream(readCtx, stream); err != nil {
+					return err
+				}
+				name = resolved
 			}
-			if err := l.requireNoPendingBackupRestoreStream(readCtx, stream); err != nil {
-				return err
-			}
+			var err error
 			if strings.HasPrefix(name, rewriteStreamPrefix) {
 				// A rewritten generation uses position-bound broker IDs. Resolve the
 				// logical event through retained history before another publication.
