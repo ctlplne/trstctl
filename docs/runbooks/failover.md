@@ -33,6 +33,13 @@ minute with no deliveries, then a backlog drain. Confirm:
    tenant's approval rule (one approver besides the requester by default, or the
    only operator alone in single-operator mode). Until released they block
    offboarding, suspension, erasure and an in-place restore.
+5. Other work that the old leader had started stays open until the new one knows
+   what became of it. It asks the event log once a minute, and logs `settled
+   operations that a stopped control plane had left open`. This takes a minute or
+   two; a change that never reached the event log takes five minutes and waits for
+   the next event. Until then, migrating or rotating that tenant's keys answers
+   `503` with `"code": "tenant_activity_unresolved"`, and an in-place restore is
+   refused. Try again later; there is nothing to clear by hand.
 
 If `replica.leader` stays empty: check that `TRSTCTL_HA_LEADER_ELECTION` is not
 `false` (with more than one replica that reintroduces double projection), and that

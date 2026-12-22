@@ -414,9 +414,12 @@ func (s *Store) requireNoUnresolvedRewrapActivityTx(ctx context.Context, tx pgx.
 		(token.lane == "tenant-domain-migrate" || token.lane == "tenant-domain-rotate") {
 		excluded = token.operationID
 	}
+	// A change of this tenant's keys that died part way is continued by repeating it:
+	// its state is in the gate and the domain, not in its abandoned start.
 	var unresolved bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM trstctl_recovery.restore_activity_tokens
-		WHERE tenant_id=$1 AND phase='started' AND operation_id<>$2)`, tenantID, excluded).Scan(&unresolved); err != nil {
+		WHERE tenant_id=$1 AND phase='started' AND operation_id<>$2
+		AND CASE WHEN activity_kind='maintenance' AND lane LIKE 'tenant-domain-%' THEN NOT `+activityAbandoned+` ELSE true END)`, tenantID, excluded).Scan(&unresolved); err != nil {
 		return err
 	}
 	if unresolved {

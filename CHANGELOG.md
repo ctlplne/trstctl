@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+- After a control plane was killed, the tenants it was working for can migrate and rotate
+  their keys again. The operations it left open blocked that for good, and an in-place
+  full restore with it; the leading replica now settles them from the event log.
+- The ledger of work in progress in PostgreSQL no longer grows without limit: finished
+  work leaves it after an hour.
 - Issuing a certificate or writing a secret waits for the database about half as often.
   One issuance needs 139 round trips to PostgreSQL where it needed 258, and 10 commits
   that wait for the disk where it needed 24, so a slow disk or a distant database costs
