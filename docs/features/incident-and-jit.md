@@ -1419,7 +1419,7 @@ trstctl-cli incidents fleet-reissuance evidence 33333333-3333-4333-8333-33333333
 trstctl-cli incidents response-integrations dispatch -f response-dispatch.json
 trstctl-cli itsm servicenow tickets create -f servicenow-ticket.json
 trstctl-cli remediation playbooks
-trstctl-cli remediation playbooks run nhi-right-size -f right-size.json
+trstctl-cli remediation playbooks run nhi-right-size -f right-size.json --force
 trstctl-cli remediation playbook-runs list --playbook_id nhi-right-size
 trstctl-cli remediation owner-actions list
 trstctl-cli remediation owner-actions accept right-size-aWRlbnRpdHkvMTEx -f accept-owner-action.json
@@ -1575,14 +1575,26 @@ curl -fsS --cacert "$TRSTCTL_CA_FILE" -X POST "https://trstctl.example.com/api/v
 The caller needs `certs:issue`; audit readers can then confirm the result with
 `GET /api/v1/audit/events?type=breakglass.issued`.
 
-Open a short-lived Postgres session:
+Open a short-lived Postgres session in two steps. First ask for it, with a UUID of your
+own as `request_id`:
+
+```bash
+curl -fsS --cacert "$TRSTCTL_CA_FILE" -X POST "https://trstctl.example.com/api/v1/access/session-requests" \
+  -H "Authorization: Bearer $TRSTCTL_TOKEN" \
+  -H "Idempotency-Key: incident-2026-06-25-pg-request" \
+  -H "Content-Type: application/json" \
+  -d '{"request_id":"<uuid>","target_type":"postgres","target_id":"pg-main","role":"readonly","reason":"production incident 42","method":"k8s_sat","payload_base64":"...","ttl_seconds":900}'
+```
+
+The answer has an `approval_request_id` and an `intent_digest`. When the request is
+approved, send the same fields with these two values:
 
 ```bash
 curl -fsS --cacert "$TRSTCTL_CA_FILE" -X POST "https://trstctl.example.com/api/v1/access/sessions" \
   -H "Authorization: Bearer $TRSTCTL_TOKEN" \
   -H "Idempotency-Key: incident-2026-06-25-pg-readonly" \
   -H "Content-Type: application/json" \
-  -d '{"target_type":"postgres","target_id":"pg-main","role":"readonly","reason":"production incident 42","method":"k8s_sat","payload_base64":"...","ttl_seconds":900}'
+  -d '{"request_id":"<uuid>","approval_request_id":"<approval-request-id>","intent_digest":"<sha256>","target_type":"postgres","target_id":"pg-main","role":"readonly","reason":"production incident 42","method":"k8s_sat","payload_base64":"...","ttl_seconds":900}'
 ```
 
 The response includes the session id, expiry, and a one-time Postgres DSN. Store it
@@ -1593,18 +1605,19 @@ After `expires_at`, the worker also drops the generated database role and record
 omitted to use the configured default; a negative value or a value above the
 configured maximum returns HTTP 422 before any target credential is created.
 
-Open a short-lived SSH session:
+An SSH session goes the same way. Both requests also carry your public key and the login
+name:
 
 ```bash
 ssh-keygen -t ed25519 -N "" -f /tmp/pam_id
-curl -fsS --cacert "$TRSTCTL_CA_FILE" -X POST "https://trstctl.example.com/api/v1/access/sessions" \
+curl -fsS --cacert "$TRSTCTL_CA_FILE" -X POST "https://trstctl.example.com/api/v1/access/session-requests" \
   -H "Authorization: Bearer $TRSTCTL_TOKEN" \
-  -H "Idempotency-Key: incident-2026-06-25-ssh" \
+  -H "Idempotency-Key: incident-2026-06-25-ssh-request" \
   -H "Content-Type: application/json" \
-  -d '{"target_type":"ssh","target_id":"ssh-edge","role":"user","reason":"production incident 42","method":"k8s_sat","payload_base64":"...","ssh_public_key":"'"$(cat /tmp/pam_id.pub)"'","ssh_principal":"alice","ttl_seconds":900}'
+  -d '{"request_id":"<uuid>","target_type":"ssh","target_id":"ssh-edge","role":"user","reason":"production incident 42","method":"k8s_sat","payload_base64":"...","ssh_public_key":"'"$(cat /tmp/pam_id.pub)"'","ssh_principal":"alice","ttl_seconds":900}'
 ```
 
-Write the returned `ssh.certificate` value to `/tmp/pam_id-cert.pub` and connect with
+Once it is approved and you have activated it as above, write the returned `ssh.certificate` value to `/tmp/pam_id-cert.pub` and connect with
 the matching private key. The target host must trust the trstctl SSH CA through its
 `TrustedUserCAKeys` configuration.
 

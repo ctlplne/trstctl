@@ -306,9 +306,8 @@ no event, creates no approval, changes no rule, and contacts no external system.
 After checking that receipt, submit the same body:
 
 ```bash
-trstctl-cli profiles restore web-server 1 \
-  --idempotency-key profile-recovery-2026-08-28 \
-  -f profile-restore.json
+trstctl-cli --idempotency-key profile-recovery-2026-08-28 \
+  profiles restore web-server 1 -f profile-restore.json
 ```
 
 The server rechecks `expected_active_version` while holding the projection lock. If

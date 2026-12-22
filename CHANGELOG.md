@@ -17,8 +17,11 @@
   outage; it is off by default.
 - The docs, the console and the previews of the Secrets API name the right program. Some
   280 commands of `trstctl-cli` were written as commands of the server, which refuses
-  them, and a few did not exist at all. A test now compares every command they name with
-  the commands there are.
+  them, and a few did not exist at all. Another 25 examples had a wrong option, lacked
+  `--force` or sent an incomplete request. Tests now run every documented command line
+  through the CLI's own parser and compare every documented `curl` call with the API.
+- `trstctl-cli discovery findings revoke-oauth-grant`, `block-oauth-app`,
+  `unblock-oauth-app` and `annotate` work without a request file; the reason is optional.
 - API tokens say when they end. A token lasts 90 days by default, and nothing warned the
   pipeline or cluster that used it. `trstctl-cli` and the Kubernetes issuer controller
   now report it during the last 14 days, the token list marks it, and there are a metric

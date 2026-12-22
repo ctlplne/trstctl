@@ -3066,7 +3066,7 @@ file or provide it through a protected pipe; do not put credentials in shell his
 trstctl-cli secrets login preview -f machine-login.json
 trstctl-cli --idempotency-key workload-login-20260902 secrets login -f machine-login.json
 trstctl-cli secrets sessions list
-trstctl-cli --idempotency-key revoke-synthetic-session-1 secrets sessions revoke SESSION_ID
+trstctl-cli --idempotency-key revoke-synthetic-session-1 secrets sessions revoke SESSION_ID --force
 TRSTCTL_TOKEN="$SESSION_TOKEN" trstctl-cli --idempotency-key end-ci-session-1 secrets sessions end
 ```
 

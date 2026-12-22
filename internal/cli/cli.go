@@ -909,6 +909,9 @@ func splitArgs(args, queryNames []string) (positionals []string, query url.Value
 				canonicalName = strings.ReplaceAll(name, "-", "_")
 			}
 			if !allowed[canonicalName] {
+				if slices.Contains([]string{"server", "token", "token-file", "tenant", "ca-file", "idempotency-key", "allow-insecure-http"}, name) {
+					return nil, nil, "", false, fmt.Errorf("--%s goes before the command: trstctl-cli --%s ... <command>", name, name)
+				}
 				return nil, nil, "", false, fmt.Errorf("unknown flag --%s", name)
 			}
 			if canonicalName == "csr" && query.Has(canonicalName) {

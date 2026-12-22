@@ -1081,7 +1081,7 @@ read side is projected from `access.change_request.created` and
 
 ```bash
 trstctl-cli access requests create -f access-request.json
-trstctl-cli access requests list --status pending
+trstctl-cli access requests list
 trstctl-cli access requests get <request-id>
 trstctl-cli access requests decide <request-id> -f access-decision.json
 ```
@@ -2121,7 +2121,7 @@ trstctl-cli compliance inventory-report
 trstctl-cli compliance nhi-report
 
 # dry-run a candidate Rego module, then author/activate a lifecycle policy version
-trstctl-cli policy dry-run --body policy-dry-run.json
+trstctl-cli policy dry-run -f policy-dry-run.json
 trstctl-cli --idempotency-key policy-author-42 policy versions create -f lifecycle-policy-version.json
 printf '{"reason":"CAB approved"}' | trstctl-cli --idempotency-key policy-activate-42 policy versions activate <version-id> -f -
 
@@ -2146,7 +2146,7 @@ trstctl-cli compliance report-runs get RUN_ID
 trstctl-cli compliance report-runs download RUN_ID > signed-report.json
 trstctl-cli --idempotency-key retry-run-1 compliance report-runs requeue FAILED_RUN_ID
 trstctl-cli --idempotency-key hold-run-1 compliance report-runs legal-hold RUN_ID -f hold.json
-trstctl-cli --idempotency-key release-run-1 compliance report-runs release-hold RUN_ID
+trstctl-cli --idempotency-key release-run-1 compliance report-runs release-hold RUN_ID --force
 
 # start and decide an NHI access certification campaign
 # The start request assigns a reviewer distinct from this authenticated creator.
@@ -2158,8 +2158,8 @@ trstctl-cli --idempotency-key pg-review-1 access reviews generate -f generate.js
 
 # file and review data-subject privacy controls
 trstctl-cli privacy erasures preview -f subject-erasure.json   # copy normalized_request into reviewed-erasure.json
-trstctl-cli privacy erasures erase -f reviewed-erasure.json
-trstctl-cli privacy retention run
+trstctl-cli privacy erasures erase -f reviewed-erasure.json --force
+trstctl-cli privacy retention run --force
 trstctl-cli privacy catalog
 ```
 

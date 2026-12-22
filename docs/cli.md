@@ -661,24 +661,21 @@ trstctl-cli run --resolve --secret DATABASE_URL=app/db/dsn -- ./payments-api
   invalidates it when an input or secret version changes, and shows only a
   name/version/fingerprint receipt after its real access test.
 
-Secret-store approvals use the same m-of-n dual-control store as privileged
-issuance. A distinct approver records a pending secret change like this:
+An approval names the exact request that it decides: its ID and the digest of what was
+asked for. `trstctl-cli approval-requests list --status pending` shows both, and
+`approval-requests approve` (below) takes them as arguments. The resource's own approval
+command takes them in a file:
 
 ```bash
 cat > approval.json <<'JSON'
-{"action":"rotate"}
+{"action":"rotate","request_id":"<request-id>","intent_digest":"<sha256>"}
 JSON
 trstctl-cli --idempotency-key approve-db-password secrets approvals approve db/password -f approval.json
+trstctl-cli --idempotency-key approve-web-rotate identities approve rotate 11111111-1111-1111-1111-111111111111 -f approval.json
 ```
 
-Identity approvals can be sent with either an explicit JSON body or the fixed-action
-aliases. The aliases post the same served approval route with the action body filled in:
-
-```bash
-trstctl-cli --idempotency-key approve-web-issue identities approve issue 11111111-1111-1111-1111-111111111111
-trstctl-cli --idempotency-key approve-web-rotate identities approve rotate 11111111-1111-1111-1111-111111111111
-trstctl-cli --idempotency-key approve-web-revoke identities approve revoke 11111111-1111-1111-1111-111111111111
-```
+`identities approve issue`, `approve rotate` and `approve revoke` refuse a file with
+another action, so a script cannot approve something else by mistake.
 
 The cross-resource review queue is permission-filtered: `certs:issue` can review
 certificate operations, `secrets:write` can review secret operations, and
@@ -723,7 +720,7 @@ cat > access-request.json <<'JSON'
 JSON
 
 trstctl-cli --idempotency-key access-4821-open access requests create -f access-request.json
-trstctl-cli access requests list --status pending
+trstctl-cli access requests list
 trstctl-cli access requests get 77777777-7777-4777-8777-777777777777
 
 cat > access-decision.json <<'JSON'
@@ -1262,7 +1259,7 @@ trstctl-cli ca ceremonies approve <revoke-ceremony-id>
 cat > revoke.json <<'JSON'
 {"ceremony_id":"<revoke-ceremony-id>","reason":"key_compromise"}
 JSON
-trstctl-cli ca authorities revoke <ca-authority-id> -f revoke.json
+trstctl-cli ca authorities revoke <ca-authority-id> -f revoke.json --force
 
 # Re-check a certificate's device-bound custody claim offline: fetch the
 # evidence once, then verify it anywhere against TPM roots you choose.
@@ -1722,7 +1719,7 @@ JSON
 trstctl-cli --idempotency-key agent-7-issue-1 broker agent-identities issue -f broker-agent.json
 # Revoke it in one call; relying parties refuse its next use (OCSP, CRL, agent key set).
 echo '{"reason":"keyCompromise"}' > revoke.json
-trstctl-cli --idempotency-key agent-7-revoke-1 broker agent-identities revoke <certificate-id> -f revoke.json
+trstctl-cli --idempotency-key agent-7-revoke-1 broker agent-identities revoke <certificate-id> -f revoke.json --force
 
 # Open an attestation-gated JIT credential request, approve it, then mint it.
 cat > ephemeral-jit.json <<'JSON'
@@ -1765,11 +1762,14 @@ trstctl-cli managed-keys get aws-kms <key-id> # provider comes from the list res
 # key before using it; inspect custody_status and custody_checked_at afterward.
 printf '{"key_id":"<key-id>"}' | trstctl-cli --idempotency-key kms-key-1-proof managed-keys verify-custody -f - --force
 trstctl-cli managed-keys get aws-kms <key-id>
-printf '{"key_id":"<key-id>","action":"rotate"}' | trstctl-cli --idempotency-key kms-key-1-approve-a managed-keys approve -f -
-printf '{"key_id":"<key-id>","action":"rotate"}' | trstctl-cli --idempotency-key kms-key-1-approve-b managed-keys approve -f -
+# A rotation needs the approval of a custodian other than you. The first attempt opens the
+# request and is refused with its approval_request_id and intent_digest.
 printf '{"key_id":"<key-id>"}' | trstctl-cli --idempotency-key kms-key-1-rotate managed-keys rotate -f - --force
-printf '{"key_id":"<rotated-key-id>","action":"zeroize"}' | trstctl-cli --idempotency-key kms-key-1-zeroize-approve-a managed-keys approve -f -
-printf '{"key_id":"<rotated-key-id>","action":"zeroize"}' | trstctl-cli --idempotency-key kms-key-1-zeroize-approve-b managed-keys approve -f -
+# The custodian approves exactly that request, with a token of their own.
+trstctl-cli --idempotency-key kms-key-1-rotate-approve approval-requests approve <request-id> <sha256>
+# You repeat the command with the same idempotency key.
+printf '{"key_id":"<key-id>"}' | trstctl-cli --idempotency-key kms-key-1-rotate managed-keys rotate -f - --force
+# Revoke and zeroize take the same three steps.
 printf '{"key_id":"<rotated-key-id>"}' | trstctl-cli --idempotency-key kms-key-1-zeroize managed-keys zeroize -f - --force
 
 # Review the exact plan first. Preview has no Idempotency-Key because it makes no
@@ -1900,7 +1900,7 @@ cat > transit-encrypt.json <<'JSON'
 {"key":"payments","plaintext":"Y2FyZC10b2tlbi0xMjM=","aad":"dGVuYW50PXBheW1lbnRz"}
 JSON
 trstctl-cli --idempotency-key transit-payments-encrypt transit encrypt -f transit-encrypt.json
-trstctl-cli --idempotency-key transit-payments-rotate transit keys rotate -f transit-key.json
+printf '{"name":"payments"}' | trstctl-cli --idempotency-key transit-payments-rotate transit keys rotate -f -
 
 cat > transit-rewrap.json <<'JSON'
 {"key":"payments","ciphertext":"trv:1:<ciphertext-from-encrypt>","aad":"dGVuYW50PXBheW1lbnRz"}
@@ -1995,11 +1995,10 @@ trstctl-cli graph path --from person:alice@example.com --to res:pam:postgres:pg-
 trstctl-cli graph query "MATCH (c:Certificate)-[:SIGNED_BY]->(i:Issuer) RETURN c,i"
 ```
 
-Run the two managed-key `approve` commands with tokens for two different
-authenticated principals holding `keys:approve`. The requester cannot approve their
-own action, even if that principal also holds `keys:approve`. Approval bodies keep
-`key_id` in JSON so opaque cloud-KMS URLs and HSM handles containing `/` are
-preserved exactly; `action` is one of `rotate`, `revoke`, or `zeroize`.
+A custodian who approves a managed-key action holds `keys:approve`. The requester cannot
+approve their own action, even with that permission, unless the deployment runs in
+single-operator mode. `managed-keys approve` records the same approval from a file with
+`key_id`, `action` (`rotate`, `revoke` or `zeroize`), `request_id` and `intent_digest`.
 
 `--inventory-private-key-roots` locates and classifies private-key files on the host
 but reports only metadata: path, key format, algorithm, file-mode status, and a

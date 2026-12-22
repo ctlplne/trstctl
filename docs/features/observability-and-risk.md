@@ -805,7 +805,7 @@ CT monitoring has a dedicated watchlist/checkpoint endpoint:
 
 ```sh
 # CT-log monitoring: configure watched domains/logs and queue a poll.
-trstctl-cli discovery ct-monitoring update --body ct-monitoring.json
+trstctl-cli discovery ct-monitoring update -f ct-monitoring.json
 trstctl-cli discovery ct-monitoring get
 trstctl-cli discovery findings list --run_id "$RUN_ID"
 ```
@@ -848,7 +848,7 @@ trstctl-cli discovery runs retry "$FAILED_RUN_ID"
 
 # list drift remediation rows and record an operator decision
 trstctl-cli discovery drift-remediation
-trstctl-cli discovery drift-remediation decide "$FINDING_ID" --body drift-decision.json
+trstctl-cli discovery drift-remediation decide "$FINDING_ID" -f drift-decision.json
 ```
 
 ```json

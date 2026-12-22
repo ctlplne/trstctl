@@ -346,7 +346,7 @@ cat > hold.json <<'JSON'
 {"reason":"litigation hold 2026-117"}
 JSON
 trstctl-cli --idempotency-key hold-soc2-run-1 compliance report-runs legal-hold RUN_ID -f hold.json
-trstctl-cli --idempotency-key release-soc2-run-1 compliance report-runs release-hold RUN_ID
+trstctl-cli --idempotency-key release-soc2-run-1 compliance report-runs release-hold RUN_ID --force
 ```
 
 A hold placed while that run's removal is in progress is refused with a retry,
@@ -375,7 +375,7 @@ cat > hold.json <<'JSON'
 JSON
 trstctl-cli --idempotency-key hold-segment-1 archives legal-holds place -f hold.json
 trstctl-cli archives legal-holds list
-trstctl-cli --idempotency-key release-segment-1 archives legal-holds release HOLD_ID
+trstctl-cli --idempotency-key release-segment-1 archives legal-holds release HOLD_ID --force
 ```
 
 A hold reads failed, with the reason, when the bucket does not have Object Lock or
@@ -393,7 +393,7 @@ release fails, find its ID with `archives legal-holds list` (the row names its
 `report_run_id`), then retry that storage release:
 
 ```sh
-trstctl-cli --idempotency-key release-segment-retry-2 archives legal-holds release HOLD_ID
+trstctl-cli --idempotency-key release-segment-retry-2 archives legal-holds release HOLD_ID --force
 ```
 
 The storage route refuses direct release while the report remains held. Once the

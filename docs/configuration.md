@@ -5701,15 +5701,15 @@ Use the published artifact built by `deploy/docker/Dockerfile.signer-hsm`; its
 release profile enables cgo and installs `/usr/local/bin/trstctl-signer-hsm`.
 
 When the licensed attach seam succeeds, operators with `keys:write` can exercise
-`POST /api/v1/managed-keys` and the rotate/revoke/zeroize API and CLI shapes. Before
-each destructive action, two different principals with `keys:approve` record the
-exact opaque `key_id` and `rotate`, `revoke`, or `zeroize` action through
-`POST /api/v1/managed-keys/approvals`; the requester cannot self-approve. Requests
+`POST /api/v1/managed-keys` and the rotate/revoke/zeroize API and CLI shapes. The first
+attempt at a destructive action opens an approval request. A principal with
+`keys:approve` other than the requester approves it (two under regulated governance or a
+higher `ca.policy.required_approvals`), and the requester repeats the action. Requests
 require `Idempotency-Key`; the requester must replay that same key after approval,
 because a different key creates and supersedes a different immutable request. The
 console retains its key in first-party storage for the signed-in tenant, requester,
 key, and action until the provider effect is terminal. Clearing site storage or
-switching browser profiles requires a new request and two new approvals. Lifecycle
+switching browser profiles requires a new request and a new approval. Lifecycle
 events omit private bytes; tenant projections
 use PostgreSQL RLS; and provider work is delivered by the durable outbox to the
 separate signer. The signer writes an fsync-backed operation intent before provider I/O.

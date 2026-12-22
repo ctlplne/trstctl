@@ -1210,7 +1210,7 @@ open https://trstctl.example.com/
 
 # It is the same served control plane the CLI drives:
 trstctl-cli certificates list --limit 50
-trstctl-cli privacy retention run
+trstctl-cli privacy retention run --force
 ```
 
 ## Pitfalls & limits
