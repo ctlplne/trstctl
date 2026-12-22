@@ -53,6 +53,13 @@ settings the path needs and links the full journey for each step.
    New certificates from it chain to your root. The ceremony needs a second
    custodian unless the workspace's only operator works in single-operator
    mode. The full journey is [Keep your existing CA](../journeys/preserve-existing-ca.md).
+7. **Replace a found certificate** (optional): on the certificate, choose
+   **Found, not managed: replace it**. The request starts from its name and owner, and
+   its command makes a request for every name and address the old one has. Choose your
+   issuing CA from step 6. **Let an agent do it** takes the same name and owner to the
+   destination form instead: the agent on the server makes the key, installs the
+   certificate, checks it and renews it. The found certificate stays in place until the
+   new one is installed, and its record stays in the inventory.
 
 ## When something is refused
 

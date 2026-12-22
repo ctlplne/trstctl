@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
+import { FoundCertificateNote } from "@/components/certs/FoundCertificateNote";
 import { ErrorState, LoadingState } from "@/components/StatePrimitives";
 import { StepShell, type CarouselStep } from "@/components/wizard/StepShell";
 import { Button } from "@/components/ui/button";
@@ -170,6 +171,19 @@ export function EndpointBindingWorkflow({
       setValue("issuer_key", defaults.issuer_key, { shouldDirty: true });
     }
   }, [defaults, loading, owners, issuerOptions, setValue, external.state]);
+  // A certificate that trstctl found: show what is replaced, and start from its name.
+  const foundID = defaults?.certificate_id ?? "";
+  const found = useApiQuery(["endpoint-binding-found", foundID], ({ signal }) => api.getCertificate(foundID, { signal }), {
+    retry: false,
+    enabled: foundID !== "",
+  });
+  const appliedName = useRef(false);
+  useEffect(() => {
+    if (!defaults?.identity_name || appliedName.current) return;
+    appliedName.current = true;
+    setValue("identity_name", defaults.identity_name, { shouldDirty: true });
+    if (defaults.certificate_id) setValue("reason", t("certificates.replace.purpose", { name: defaults.identity_name }), { shouldDirty: true });
+  }, [defaults, setValue, t]);
   const appliedProfileDefault = useRef(false);
   useEffect(() => {
     if (!defaults?.profile_name || !profiles.data || appliedProfileDefault.current) return;
@@ -353,6 +367,7 @@ export function EndpointBindingWorkflow({
     <div className="grid gap-3">
       <ExternalCAStatus choices={external} />
       {issuerWarning ? <p className="rounded-control border border-status-warning/30 bg-status-warning/10 px-3 py-2 text-sm">{issuerWarning}</p> : null}
+      {found.data && !completed ? <FoundCertificateNote certificate={found.data} way="agent" /> : null}
       <StepShell
         steps={steps}
         currentIndex={step}

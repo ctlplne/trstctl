@@ -678,6 +678,12 @@ export function AppShell() {
                       <span className="sr-only">{t("shell.tenant")}: </span>
                       {user.tenant_id}
                     </span>
+                    {user.email && user.subject && user.email !== user.subject ? (
+                      <span className="mt-2 block text-caption text-muted-foreground">
+                        {t("shell.userId")}
+                        <code className="block select-all break-all text-foreground">{user.subject}</code>
+                      </span>
+                    ) : null}
                   </div>
                   {localAccount && (
                     <Button

@@ -1123,7 +1123,7 @@ describe("Certificate Lifecycle cockpit", () => {
     expect(within(detail).getByText("No trstctl-managed rotation run is recorded for this leaf. The cert-manager request is shown below.")).toBeInTheDocument();
     expect(within(detail).queryByText("No renewal history for this certificate yet.")).not.toBeInTheDocument();
     expect(within(detail).getByText(/Check the Kubernetes Secret and workload endpoint separately/)).toBeInTheDocument();
-    expect(within(detail).queryByText(/Not identity-managed/)).not.toBeInTheDocument();
+    expect(within(detail).queryByText(/Found, not managed/)).not.toBeInTheDocument();
   });
 
   it("keeps inventory and certificate details on the selected local calendar day", async () => {
@@ -1709,7 +1709,7 @@ describe("Certificate Lifecycle cockpit", () => {
     expect(row.getByText("Certificate is expired")).toBeVisible();
     expect(row.getByText("Casey Example")).toBeVisible();
     expect(row.getByText("certificate/short-assigned")).toBeVisible();
-    expect(row.getByRole("link", { name: /Replace certificate/ })).toHaveAttribute("href", "/request");
+    expect(row.getByRole("link", { name: /Replace certificate/ })).toHaveAttribute("href", expect.stringMatching(/^\/request\?replaces=/));
     expect(queue.queryByText("Expires within 7 days")).toBeNull();
   });
 

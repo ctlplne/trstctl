@@ -639,6 +639,8 @@ describe("auth + dashboards", () => {
     renderAt("/");
 
     await user.click(await screen.findByRole("button", { name: "Account and preferences" }));
+    // An administrator needs the exact ID to give this person a role.
+    expect(screen.getByText("User ID, for an administrator who gives you a role")).toHaveTextContent("user-1");
     await user.click(await screen.findByRole("button", { name: "Sign out" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Sign-out failed");
@@ -1361,7 +1363,10 @@ describe("auth + dashboards", () => {
     expect(orphanRow).not.toBeNull();
     await user.click(within(orphanRow!).getByRole("button", { name: /view|review/i }));
     const orphanDialog = await screen.findByRole("dialog", { name: /certificate details/i });
-    expect(within(orphanDialog).getByRole("link", { name: /Replace via request/i })).toHaveAttribute("href", "/request");
+    expect(within(orphanDialog).getByRole("link", { name: /Found, not managed: replace it/ })).toHaveAttribute(
+      "href",
+      expect.stringMatching(/^\/request\?replaces=c/),
+    );
     await user.click(within(orphanDialog).getByRole("button", { name: "Close" }));
 
     // Revoked records get no lifecycle affordance in their detail drawer.

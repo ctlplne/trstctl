@@ -70,6 +70,7 @@ export function CapabilityNavStatus({ featureIds }: { featureIds: readonly Canon
   return (
     <span
       data-capability-nav-state={summary.state}
+      title={t("capabilities.nav.hint")}
       className={cn(
         "ms-auto shrink-0 rounded-control border px-1.5 py-0.5 text-2xs font-semibold",
         summary.state === "permission_blocked"

@@ -406,6 +406,25 @@ describe("C-A1 /admin split + permanent /platform redirects", () => {
     expect(screen.getByRole("button", { name: "Try again" })).toBeVisible();
   });
 
+  it("says which replica answered and which one runs the scheduled work", async () => {
+    const user = userEvent.setup();
+    const readout = { signer_mode: "external", idempotency_results: { state: "complete" }, dependencies: [{ name: "signer", ready: true }] };
+    const replica = { name: "node-b:8443", leads: false, leader_election: true, leader: "node-a:8443" };
+    apiMock.platformSystem
+      .mockResolvedValueOnce({ ...readout, replica })
+      .mockResolvedValueOnce({ ...readout, replica: { ...replica, leader: undefined } })
+      .mockResolvedValueOnce({ ...readout, replica: { ...replica, leads: true, leader: "node-b:8443" } })
+      .mockResolvedValueOnce({ ...readout, replica: { name: "node-a:8443", leads: true, leader_election: false, leader: "node-a:8443" } });
+    renderAt("/admin/system");
+    expect(await screen.findByText("node-b:8443 answered; node-a:8443 leads")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Refresh health" }));
+    expect(await screen.findByText("No replica leads right now")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Refresh health" }));
+    expect(await screen.findByText("node-b:8443 answered and leads")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Refresh health" }));
+    await waitFor(() => expect(screen.queryByText("Scheduled work")).not.toBeInTheDocument());
+  });
+
   it("answers system health first and loads exact evidence only when the operator asks", async () => {
     const user = userEvent.setup();
     const view = renderAt("/admin/system");

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -7,8 +7,9 @@ import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { translateNow as t } from "@/i18n/I18nProvider";
+import { api, type Role } from "@/lib/api";
 import { csrfHeaders, newIdempotencyKey } from "@/lib/apiTransport";
-import { invitationRole, invitationRoles, invitationSummary, roleDescription, roleLabel } from "@/lib/localInvitation";
+import { invitationRoles, invitationSummary, roleDescription, roleLabel } from "@/lib/localInvitation";
 
 const formSchema = z.object({
   username: z
@@ -16,7 +17,12 @@ const formSchema = z.object({
     .trim()
     .toLowerCase()
     .regex(/^[a-z0-9._@-]{3,64}$/, t("auth.setup.usernameInvalid")),
-  role: invitationRole,
+  role: z.string().min(1),
+  email: z
+    .string()
+    .trim()
+    .max(320)
+    .refine((value) => value === "" || z.email().safeParse(value).success, t("auth.invite.emailInvalid")),
 });
 
 export function AdministratorInvitation() {
@@ -31,11 +37,24 @@ export function AdministratorInvitation() {
     formState: { errors, isSubmitting },
   } = useForm<z.infer<typeof formSchema>>({
     resolver: zodResolver(formSchema),
-    defaultValues: { username: "", role: "viewer" },
+    defaultValues: { username: "", role: "viewer", email: "" },
   });
   const selected = useWatch({ control, name: "role" });
+  // The workspace's own roles. Without them the built-in ones still work.
+  const [ownRoles, setOwnRoles] = useState<Role[]>([]);
+  useEffect(() => {
+    if (!open) return;
+    let current = true;
+    api.accessRoles().then(
+      (list) => current && setOwnRoles(list.items.filter((role) => role.custom)),
+      () => current && setOwnRoles([]),
+    );
+    return () => {
+      current = false;
+    };
+  }, [open]);
   const [command, setCommand] = useState(newIdempotencyKey);
-  const issue = handleSubmit(async ({ username, role }) => {
+  const issue = handleSubmit(async ({ username, role, email }) => {
     if (isSubmitting || issued) return;
     setError("");
     try {
@@ -45,19 +64,19 @@ export function AdministratorInvitation() {
         cache: "no-store",
         referrerPolicy: "no-referrer",
         headers: { "Content-Type": "application/json", "Idempotency-Key": command, ...csrfHeaders("POST") },
-        body: JSON.stringify({ username, role }),
+        body: JSON.stringify({ username, role, ...(email ? { email } : {}) }),
       });
       if (!response.ok) {
         setError(t(response.status === 401 ? "auth.invite.fresh" : response.status === 409 ? "auth.invite.nameTaken" : "auth.invite.issueFailed"));
         return;
       }
       const grant = await response.json();
-      if (grant.role !== role || grant.username !== username || !grant.invitation_id || !grant.code) {
+      if (grant.role !== role || grant.username !== username || (grant.email ?? "") !== email || !grant.invitation_id || !grant.code) {
         setError(t("auth.invite.mismatch"));
         return;
       }
       const url = new URL("/setup", window.location.origin);
-      url.hash = new URLSearchParams({ invite: grant.invitation_id, code: grant.code, user: username }).toString();
+      url.hash = new URLSearchParams({ invite: grant.invitation_id, code: grant.code, user: username, ...(email ? { email } : {}) }).toString();
       setIssued({ summary: invitationSummary(username, role), link: url.href });
     } catch {
       setError(t("auth.invite.retry"));
@@ -107,18 +126,38 @@ export function AdministratorInvitation() {
               />
             )}
           </Field>
-          <Field label={t("auth.invite.role")} description={roleDescription(selected)} error={errors.role?.message} required>
+          <Field
+            label={t("auth.invite.role")}
+            description={roleDescription({ ...ownRoles.find((role) => role.name === selected), role: selected })}
+            error={errors.role?.message}
+            required
+          >
             {(control) => (
               <Select {...control} {...register("role", { onChange: changed })} required disabled={isSubmitting}>
-                {invitationRoles.map((role) => (
-                  <option key={role} value={role}>
-                    {roleLabel(role)}
-                  </option>
-                ))}
+                <optgroup label={t("auth.invite.builtInRoles")}>
+                  {invitationRoles.map((role) => (
+                    <option key={role} value={role}>
+                      {roleLabel(role)}
+                    </option>
+                  ))}
+                </optgroup>
+                {ownRoles.length > 0 && (
+                  <optgroup label={t("auth.invite.ownRoles")}>
+                    {ownRoles.map((role) => (
+                      <option key={role.name} value={role.name}>
+                        {role.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </Select>
             )}
           </Field>
-          <p className="text-sm text-muted-foreground">{t("auth.invite.laterRolesEmail")}</p>
+          <Field label={t("auth.invite.email")} description={t("auth.invite.emailHelp")} error={errors.email?.message}>
+            {(control) => (
+              <Input {...control} {...register("email", { onChange: changed })} type="email" maxLength={320} autoComplete="off" disabled={isSubmitting} />
+            )}
+          </Field>
         </>
       )}
       {error && <p role="alert">{error}</p>}

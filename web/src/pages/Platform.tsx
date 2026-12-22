@@ -339,6 +339,19 @@ export function AdminSystem() {
                 <dl className="grid gap-3 text-sm sm:grid-cols-2 xl:grid-cols-3">
                   <SystemFact label={t("admin.system.runningBuild")} value={systemReadout.version || "-"} />
                   <SystemFact label={t("admin.system.runningCommit")} value={systemReadout.commit || "-"} mono />
+                  {systemReadout.replica?.leader_election ? (
+                    <SystemCheck
+                      label={t("admin.system.replicaCheck")}
+                      value={
+                        !systemReadout.replica.leader
+                          ? t("admin.system.replicaNoLeader")
+                          : systemReadout.replica.leads
+                            ? t("admin.system.replicaLeads", { name: systemReadout.replica.name })
+                            : t("admin.system.replicaFollows", { name: systemReadout.replica.name, leader: systemReadout.replica.leader })
+                      }
+                      issue={!systemReadout.replica.leader}
+                    />
+                  ) : null}
                   <SystemCheck
                     label={t("admin.system.dependenciesCheck")}
                     value={t("admin.system.dependenciesReady", {

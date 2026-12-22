@@ -4520,10 +4520,21 @@ export const messages = {
   "auth.ldap.rateLimited": { defaultMessage: "Too many sign-in attempts. Wait a moment and try again.", description: "LDAP rate limit recovery." },
   "auth.ldap.failed": { defaultMessage: "Sign-in failed", description: "LDAP submission error heading." },
   "auth.invite.role": { defaultMessage: "Initial role", description: "Local role invitation." },
-  "auth.invite.laterRolesEmail": {
-    defaultMessage:
-      "An invitation starts with a built-in role. After the person accepts, give them a custom role or a contact email for notices in People and roles: edit their membership there.",
-    description: "Explains how to add custom roles and a contact email to an invited local user.",
+  "auth.invite.builtInRoles": { defaultMessage: "Built-in roles", description: "Local role invitation: group of roles every workspace has." },
+  "auth.invite.ownRoles": { defaultMessage: "This workspace's roles", description: "Local role invitation: group of roles this workspace defined." },
+  "auth.invite.ownRoleAllows": {
+    defaultMessage: "Allows: {permissions}.",
+    description: "Local role invitation: the permissions of a role this workspace defined.",
+  },
+  "auth.invite.email": { defaultMessage: "Contact email", description: "Local role invitation: optional address." },
+  "auth.invite.emailHelp": {
+    defaultMessage: "Optional. Notices for this person, such as certificate expiry, go here. You can add or change it later in People and roles.",
+    description: "Local role invitation: what the contact email is for.",
+  },
+  "auth.invite.emailInvalid": { defaultMessage: "Enter one email address, or leave it empty.", description: "Local role invitation." },
+  "auth.invite.emailOffer": {
+    defaultMessage: "Notices for you go to {email}.",
+    description: "Local role invitation: shown to the invited person before they accept.",
   },
   "auth.invite.viewer": { defaultMessage: "Viewer", description: "Local role invitation." },
   "auth.invite.auditor": { defaultMessage: "Auditor", description: "Local role invitation." },
@@ -4819,6 +4830,10 @@ export const messages = {
   "capabilities.tool.mixed": {
     defaultMessage: "{ready} of {total} tool capabilities are fully ready. Limited routes explain the rest.",
     description: "Quiet sidebar summary when a tool mixes ready and limited capabilities.",
+  },
+  "capabilities.nav.hint": {
+    defaultMessage: "Some actions here need a setting or a permission. The page says which.",
+    description: "Tooltip on the Limited, Permission needed or Unavailable tag beside a navigation entry.",
   },
   "capabilities.state.ready": { defaultMessage: "Ready", description: "Runtime capability is attached and fully authorized." },
   "capabilities.state.limited": { defaultMessage: "Limited", description: "Runtime capability has usable and unavailable or scoped actions." },
@@ -6619,8 +6634,53 @@ export const messages = {
     description: "Request list: link from an approved request that has no certificate yet to the signing step in Approvals.",
   },
   "certificates.lifecycle.notManaged": {
-    defaultMessage: "Not identity-managed — replace via request →",
+    defaultMessage: "Found, not managed: replace it →",
     description: "Certificate detail affordance when no managing identity exists; links to the request flow.",
+  },
+  "certificates.replace.heading": {
+    defaultMessage: "You are replacing a certificate trstctl found",
+    description: "Heading of the note above a request that replaces a certificate trstctl discovered but does not manage.",
+  },
+  "certificates.replace.facts": {
+    defaultMessage: "{name}, issued by {issuer}, valid until {expires}, found at {place}.",
+    description: "The discovered certificate's name, issuer, expiry date and the place it was seen.",
+  },
+  "certificates.replace.allNames": {
+    defaultMessage: "It covers several names: {names}. The command below asks for all of them, so no client loses one.",
+    description: "The request flow's note when the found certificate has more than one DNS name.",
+  },
+  "certificates.replace.oneName": {
+    defaultMessage:
+      "It covers several names: {names}. A certificate that an agent installs covers one, {name}. Give each other name its own destination, or request one certificate for all of them.",
+    description: "The destination form's note when the found certificate has more than one DNS name.",
+  },
+  "certificates.replace.requestHelp": {
+    defaultMessage: "This request gives you a certificate to install yourself. An agent on the server can install it and renew it from then on.",
+    description: "Explains the request flow for a found certificate and introduces the link to the agent flow.",
+  },
+  "certificates.replace.agentHelp": {
+    defaultMessage: "The agent on the server makes the key, installs the certificate, checks it and renews it. The found one stays in place until then.",
+    description: "Explains the agent flow for a found certificate and introduces the link to the request flow.",
+  },
+  "certificates.replace.byAgent": {
+    defaultMessage: "Let an agent do it",
+    description: "Link from the request flow to the destination form for a found certificate.",
+  },
+  "certificates.replace.byRequest": {
+    defaultMessage: "Request one and install it yourself",
+    description: "Link from the destination form to the request flow for a found certificate.",
+  },
+  "certificates.replace.purpose": {
+    defaultMessage: "Replaces the certificate found for {name}",
+    description: "Prefilled reason of a request that replaces a discovered certificate.",
+  },
+  "certificates.replace.unavailableTitle": {
+    defaultMessage: "The found certificate could not be read",
+    description: "Error heading when the certificate named in the link cannot be read.",
+  },
+  "certificates.replace.unavailable": {
+    defaultMessage: "Fill in the name and owner yourself, or open the certificate again from the inventory.",
+    description: "What to do when the certificate named in the link cannot be read.",
   },
   "certificates.lifecycle.reviewKubernetes": {
     defaultMessage: "Review cert-manager request →",
@@ -11767,6 +11827,16 @@ export const messages = {
   "admin.system.tryAgain": { defaultMessage: "Try again", description: "Retry the minimal System health read." },
   "admin.system.dependenciesCheck": { defaultMessage: "Core dependencies", description: "Health check label for served dependencies." },
   "admin.system.dependenciesReady": { defaultMessage: "{ready} of {total} ready", description: "Ready dependency count." },
+  "admin.system.replicaCheck": { defaultMessage: "Scheduled work", description: "Health check label: which control-plane replica runs the background work." },
+  "admin.system.replicaLeads": { defaultMessage: "{name} answered and leads", description: "The replica that answered also runs the background work." },
+  "admin.system.replicaFollows": {
+    defaultMessage: "{name} answered; {leader} leads",
+    description: "Another replica than the one that answered runs the background work.",
+  },
+  "admin.system.replicaNoLeader": {
+    defaultMessage: "No replica leads right now",
+    description: "No control-plane replica runs the background work at this moment.",
+  },
   "admin.system.signerCheck": { defaultMessage: "Signer isolation", description: "Health check label for signer process mode." },
   "admin.system.retryProtectionCheck": { defaultMessage: "Retry-result protection", description: "Health check label for encrypted idempotency results." },
   "admin.system.deliveryCheck": {
@@ -15697,6 +15767,10 @@ export const messages = {
   "shell.tenantContext": {
     defaultMessage: "Tenant context",
     description: "Accessible label for tenant context in the global header.",
+  },
+  "shell.userId": {
+    defaultMessage: "User ID, for an administrator who gives you a role",
+    description: "Account menu: label above the signed-in person's exact user ID from the identity provider.",
   },
   "shell.tenant": {
     defaultMessage: "Tenant",

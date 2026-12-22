@@ -10,7 +10,7 @@ import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { BrandMark } from "@/components/BrandMark";
 import { ErrorState } from "@/components/StatePrimitives";
-import { invitationRole, invitationSummary, roleDescription, type LocalInvitationRole } from "@/lib/localInvitation";
+import { invitationOffer, invitationSummary, roleDescription, type InvitationOffer } from "@/lib/localInvitation";
 import { bootstrapApi } from "@/lib/bootstrapApi";
 import { translateNow } from "@/i18n/I18nProvider";
 
@@ -69,11 +69,12 @@ const USERNAME = /^[A-Za-z0-9._@-]{3,64}$/;
 export function Setup() {
   const [resetLink] = useState(() => resetFromFragment(window.location.hash));
   const [invitation] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get("invite"));
+  const [contactEmail] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get("email"));
   const isInvite = invitation !== null;
-  const [assigned, setAssigned] = useState<LocalInvitationRole | null>(null);
+  const [assigned, setAssigned] = useState<InvitationOffer | null>(null);
   const [previewError, setPreviewError] = useState("");
   const [attempt, setAttempt] = useState(0);
-  const inviteAdmin = assigned === "admin";
+  const inviteAdmin = assigned?.role === "admin";
   const isReset = !isInvite && resetLink.code !== "";
   const mode = isInvite ? "invite" : isReset ? "reset" : "claim";
   const screen = {
@@ -114,7 +115,7 @@ export function Setup() {
           referrerPolicy: "no-referrer",
           signal: controller.signal,
           headers: { "Content-Type": "application/json", "Idempotency-Key": newIdempotencyKey() },
-          body: JSON.stringify({ invitation_id: invitation, username: resetLink.user, code: initialCode }),
+          body: JSON.stringify({ invitation_id: invitation, username: resetLink.user, code: initialCode, ...(contactEmail ? { email: contactEmail } : {}) }),
         });
         if (controller.signal.aborted) return;
         if (!response.ok) {
@@ -123,7 +124,7 @@ export function Setup() {
           );
           return;
         }
-        const parsed = invitationRole.safeParse((await response.json()).role);
+        const parsed = invitationOffer.safeParse(await response.json());
         if (controller.signal.aborted) return;
         if (parsed.success) setAssigned(parsed.data);
         else setPreviewError(translateNow("auth.invite.rejected"));
@@ -133,7 +134,7 @@ export function Setup() {
     }
     void preview();
     return () => controller.abort();
-  }, [invitation, initialCode, resetLink.user, attempt]);
+  }, [invitation, initialCode, resetLink.user, contactEmail, attempt]);
 
   const schema = z
     .object({
@@ -174,7 +175,7 @@ export function Setup() {
         referrerPolicy: "no-referrer",
         headers: { "Content-Type": "application/json", Accept: "application/json", "Idempotency-Key": idempotencyKey },
         body: JSON.stringify({
-          ...(isInvite ? { invitation_id: invitation } : {}),
+          ...(isInvite ? { invitation_id: invitation, ...(contactEmail ? { email: contactEmail } : {}) } : {}),
           code: values.code,
           username: values.username,
           passphrase: values.passphrase,
@@ -290,8 +291,11 @@ export function Setup() {
               <form className="space-y-4" onSubmit={submit} noValidate>
                 {assigned && (
                   <div className="space-y-1 rounded-md border p-3">
-                    <p className="text-body font-medium">{invitationSummary(resetLink.user, assigned)}</p>
+                    <p className="text-body font-medium">{invitationSummary(resetLink.user, assigned.role)}</p>
                     <p className="text-caption text-muted-foreground">{roleDescription(assigned)}</p>
+                    {assigned.email && (
+                      <p className="text-caption text-muted-foreground">{translateNow("auth.invite.emailOffer", { email: assigned.email })}</p>
+                    )}
                   </div>
                 )}
                 <p className="text-body text-muted-foreground">{translateNow(screen[mode].body)}</p>

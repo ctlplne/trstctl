@@ -18,11 +18,23 @@ import { Button } from "@/components/ui/button";
 import { Card, CardTitle } from "@/components/ui/card";
 import { StepShell, type CarouselStep } from "@/components/wizard/StepShell";
 import { signingNeedsAttention } from "@/components/IssuanceRequestsPanel";
-import { api, ApiError, type IssuanceRequest, type IssuanceRequestInput, type IssuanceRequestPreview, type Owner, type Profile } from "@/lib/api";
+import {
+  api,
+  ApiError,
+  type Certificate,
+  type IssuanceRequest,
+  type IssuanceRequestInput,
+  type IssuanceRequestPreview,
+  type Owner,
+  type Profile,
+} from "@/lib/api";
 import type { EndpointIssuer } from "@/lib/api-types.gen";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import { formatDateTime as formatDateTimePolicy } from "@/i18n/format";
+import { FoundCertificateNote } from "@/components/certs/FoundCertificateNote";
+import { certificateDisplayName } from "@/lib/certificatePresentation";
 import { safeCSRExampleName } from "@/lib/csrCommand";
+import { certificateDNSNames, certificateRequestCommand } from "@/lib/foundCertificate";
 
 function problemMessage(err: unknown, fallback: string): string {
   if (err instanceof ApiError) {
@@ -125,16 +137,18 @@ export function RequestCredential() {
   const [params] = useSearchParams();
   const replacementID = params.get("from_request") ?? "";
   const setupIssuer = replacementID ? "" : (params.get("setup_issuer") ?? "");
+  const foundID = replacementID || setupIssuer ? "" : (params.get("replaces") ?? "");
   return (
     <RequestCredentialForm
-      key={JSON.stringify([user?.tenant_id, user?.subject, user?.email, replacementID, setupIssuer])}
+      key={JSON.stringify([user?.tenant_id, user?.subject, user?.email, replacementID, setupIssuer, foundID])}
       replacementID={replacementID}
       setupIssuer={setupIssuer}
+      foundID={foundID}
     />
   );
 }
 
-function RequestCredentialForm({ replacementID, setupIssuer }: { replacementID: string; setupIssuer: string }) {
+function RequestCredentialForm({ replacementID, setupIssuer, foundID }: { replacementID: string; setupIssuer: string; foundID: string }) {
   const { user } = useAuth();
   const { t } = useTranslation();
   const [step, setStep] = useState(0);
@@ -173,6 +187,9 @@ function RequestCredentialForm({ replacementID, setupIssuer }: { replacementID: 
   const selectedIssuerKey = useWatch({ control, name: "issuerKey" });
   const name = useWatch({ control, name: "name" });
   const csrExampleName = safeCSRExampleName(name.trim() || "service");
+  const [found, setFound] = useState<Certificate | null>(null);
+  const [foundError, setFoundError] = useState(false);
+  const foundNames = useMemo(() => (found ? certificateDNSNames(found) : []), [found]);
   const ownerId = useWatch({ control, name: "ownerId" });
   const purpose = useWatch({ control, name: "purpose" });
   const subjectCSRPEM = useWatch({ control, name: "subjectCSRPEM" });
@@ -209,6 +226,27 @@ function RequestCredentialForm({ replacementID, setupIssuer }: { replacementID: 
       subjectCSRPEM: "",
     });
   }, [ownerError, owners, replacementSource, reset]);
+
+  // The person arrived from a certificate that trstctl found: start from its name and
+  // owner. Nothing here is submitted without them.
+  useEffect(() => {
+    if (!foundID) return;
+    let current = true;
+    void api
+      .getCertificate(foundID)
+      .then((certificate) => {
+        if (!current) return;
+        setFound(certificate);
+        const known = certificateDNSNames(certificate)[0];
+        if (known) setValue("name", known);
+        if (certificate.owner_id) setValue("ownerId", certificate.owner_id);
+        setValue("purpose", t("certificates.replace.purpose", { name: certificateDisplayName(certificate) }));
+      })
+      .catch(() => current && setFoundError(true));
+    return () => {
+      current = false;
+    };
+  }, [foundID, setValue, t]);
 
   const loadProfiles = useCallback(async () => {
     try {
@@ -449,6 +487,9 @@ function RequestCredentialForm({ replacementID, setupIssuer }: { replacementID: 
         </p>
       )}
 
+      {found && <FoundCertificateNote certificate={found} way="request" />}
+      {foundError && <ErrorState title={t("certificates.replace.unavailableTitle")}>{t("certificates.replace.unavailable")}</ErrorState>}
+
       {notice && (
         <p role="status" className="rounded-control border border-status-success/30 bg-status-success/10 px-3 py-2 text-body text-status-success">
           {notice}
@@ -624,7 +665,9 @@ function RequestCredentialForm({ replacementID, setupIssuer }: { replacementID: 
                   </Field>
                   <div className="grid gap-1 rounded-panel border border-border bg-muted/40 p-3 text-caption">
                     <span className="text-muted-foreground">{t("request.csr.generate")}</span>
-                    {csrExampleName ? (
+                    {found && name.trim() !== "" && name.trim().toLowerCase() === foundNames[0] ? (
+                      <code className="break-all font-mono text-xs">{certificateRequestCommand(found)}</code>
+                    ) : csrExampleName ? (
                       <code className="break-all font-mono text-xs">
                         {translateNow("source.openssl.req.new.newkey.ec.pkeyopt.ec.param.c1a1d7efe2", { value1: csrExampleName })}
                       </code>

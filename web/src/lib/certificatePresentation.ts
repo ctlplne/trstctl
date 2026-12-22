@@ -1,5 +1,6 @@
 import type { Certificate, Identity } from "@/lib/api";
 import type { MessageKey } from "@/i18n/messages";
+import { replaceFoundCertificateHref } from "@/lib/foundCertificate";
 
 // Display only: never use this fallback to match an identity or authorize a
 // renewal. SPIFFE certificates legitimately have an empty X.509 subject.
@@ -31,8 +32,8 @@ export function certificateDeadline(value: string | undefined, now: number, t: (
   return t(days === 1 ? "certificateCockpit.deadline.one" : "certificateCockpit.deadline.many", { count: String(days) });
 }
 
-export function certificateReplacementPath(certificate: Pick<Certificate, "source">): string {
-  return certificate.source?.startsWith("attested:") ? "/workloads?workflow=attested" : "/request";
+export function certificateReplacementPath(certificate: Pick<Certificate, "id" | "source">): string {
+  return certificate.source?.startsWith("attested:") ? "/workloads?workflow=attested" : replaceFoundCertificateHref(certificate);
 }
 
 /** Only the server's retained issuance/delivery evidence can select a managing

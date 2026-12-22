@@ -1,0 +1,1 @@
+import{_ as s,t}from"./schemas-B1r8a1rz.js";function r(r){return s(t,r)}export{r as t};

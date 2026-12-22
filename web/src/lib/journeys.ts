@@ -331,7 +331,7 @@ export const journeys: Journey[] = [
         titleKey: "journeys.team.sso.title",
         bodyMessage: "journeys.team.sso.body",
         command:
-          "export TRSTCTL_AUTH_OIDC_ISSUER=https://login.example.com/\nexport TRSTCTL_AUTH_OIDC_CLIENT_ID=trstctl-web\nexport TRSTCTL_AUTH_OIDC_REDIRECT_URI=https://trstctl.example.com/auth/callback",
+          "export TRSTCTL_AUTH_OIDC_ENABLED=true\nexport TRSTCTL_AUTH_OIDC_ISSUER=https://login.example.com/\nexport TRSTCTL_AUTH_OIDC_CLIENT_ID=trstctl-web\nexport TRSTCTL_AUTH_OIDC_REDIRECT_URI=https://trstctl.example.com/auth/callback",
       },
       { id: "roles", titleKey: "journeys.team.roles.title", bodyMessage: "journeys.team.roles.body", to: "/admin/access", detect: "members" },
       { id: "policy", titleKey: "journeys.team.policy.title", bodyMessage: "journeys.team.policy.body", to: "/policy" },
