@@ -437,23 +437,21 @@ func admitStagedTenantEvent(ctx context.Context, st *store.Store, projector *pro
 					return err
 				}
 			}
-			return st.WithRestoreEventIngress(owned, event.TenantID, event.ID, event.Type,
+			// A quarantined tenant is refused before anything is published. The check
+			// also queues this writer behind the tenant's others, so it comes before
+			// the event's identity and the log's position are read.
+			quarantine := &store.TenantQuarantineCheck{}
+			return st.WithRestoreEventIngress(store.WithTenantQuarantineCheck(owned, quarantine), event.TenantID, event.ID, event.Type,
 				func(ingress context.Context) error {
-					// A quarantined tenant is refused before anything is published.
-					// Staging asks with its own first round trip on the transaction.
-					quarantine := &store.TenantQuarantineCheck{}
-					requireNotQuarantined := func() error {
-						if !quarantine.Done {
-							quarantined, err := st.ProjectionTenantQuarantinedTx(ingress, tx, event.TenantID)
-							if err != nil {
-								return err
-							}
-							quarantine.Done, quarantine.Quarantined = true, quarantined
+					if !quarantine.Done {
+						quarantined, err := st.ProjectionTenantQuarantinedTx(ingress, tx, event.TenantID)
+						if err != nil {
+							return store.RestoreActivityNoEffect(err)
 						}
-						if quarantine.Quarantined {
-							return errProjectionTenantQuarantined
-						}
-						return nil
+						quarantine.Done, quarantine.Quarantined = true, quarantined
+					}
+					if quarantine.Quarantined {
+						return store.RestoreActivityNoEffect(errProjectionTenantQuarantined)
 					}
 					var current tenantseal.Access
 					if access != nil {
@@ -468,9 +466,6 @@ func admitStagedTenantEvent(ctx context.Context, st *store.Store, projector *pro
 					if _, found, err := events.IngressEventByID(ingress, event.ID); err != nil {
 						return store.RestoreActivityNoEffect(err)
 					} else if found {
-						if err := requireNotQuarantined(); err != nil {
-							return store.RestoreActivityNoEffect(err)
-						}
 						var publishErr error
 						published, publishErr = publish(ingress)
 						if publishErr != nil {
@@ -487,13 +482,12 @@ func admitStagedTenantEvent(ctx context.Context, st *store.Store, projector *pro
 					}
 					candidate := event
 					candidate.Sequence = position.Sequence() + 1
-					staging := store.WithTenantQuarantineCheck(ingress, quarantine)
 					var stageErr error
 					if stageCore {
-						stageErr = projector.StagePreappendTx(staging, tx, candidate)
+						stageErr = projector.StagePreappendTx(ingress, tx, candidate)
 					} else if previewProtectedCore {
 						if projector.ProtectedStagingReady() {
-							stageErr = projector.StageProtectedPreappendTx(staging, tx, candidate)
+							stageErr = projector.StageProtectedPreappendTx(ingress, tx, candidate)
 						} else {
 							stageErr = projector.PreviewProtectedCoreTx(ingress, tx, candidate)
 						}
@@ -501,10 +495,6 @@ func admitStagedTenantEvent(ctx context.Context, st *store.Store, projector *pro
 						stageErr = projector.PreviewTenantRegistrationTx(ingress, tx, candidate)
 					} else {
 						stageErr = projector.PreviewTransactionalExtensionsTx(ingress, tx, candidate)
-					}
-					if stageErr == nil || errors.Is(stageErr, store.ErrTenantQuarantined) {
-						// Staging that did not ask is asked for here, before publication.
-						stageErr = requireNotQuarantined()
 					}
 					if stageErr != nil {
 						return store.RestoreActivityNoEffect(stageErr)

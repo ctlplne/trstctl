@@ -41,7 +41,7 @@ func startCrashingPostgres(t *testing.T) *crashingPostgres {
 	if err := pg.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = db.control(context.Background(), "stop", "-m", "immediate") })
+	t.Cleanup(func() { _ = pg.Stop() }) // also after a crash and a restart of its own
 	return db
 }
 

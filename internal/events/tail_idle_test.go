@@ -22,16 +22,17 @@ func TestAnIdleTailAdmitsFewFetches(t *testing.T) {
 	t.Cleanup(func() { _ = log.Close() })
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
-	var admitted, applied atomic.Int64
+	var admitted atomic.Int64
+	var applied atomic.Uint64
 	arrived := make(chan Event, 4)
 	done := make(chan error, 1)
 	go func() {
-		done <- log.TailFromAdmitted(ctx, func(context.Context) (uint64, error) { return uint64(applied.Load()), nil },
+		done <- log.TailFromAdmitted(ctx, func(context.Context) (uint64, error) { return applied.Load(), nil },
 			func(ctx context.Context, read func(context.Context) error) error {
 				admitted.Add(1)
 				return read(ctx)
 			}, func(_ context.Context, event Event) error {
-				applied.Store(int64(event.Sequence)) // #nosec G115 -- a fixture's few events (CWE-190)
+				applied.Store(event.Sequence)
 				arrived <- event
 				return nil
 			})

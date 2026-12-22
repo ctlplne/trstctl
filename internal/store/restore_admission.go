@@ -584,13 +584,31 @@ func readEventGateCheck(r pgx.BatchResults) error {
 }
 
 // requireOwnerWithOpenGateTx is RequireKeyStateOwnerTx followed by the tenant's
-// gate check on the same transaction, sent together.
+// gate check on the same transaction, sent together. A TenantQuarantineCheck in ctx
+// follows them, before the caller's event is started.
 func (s *Store) requireOwnerWithOpenGateTx(ctx context.Context, tx pgx.Tx, tenantID string, mode KeyStateAdmissionMode) error {
 	if _, err := uuid.Parse(tenantID); err != nil {
 		return s.RequireKeyStateOwnerTx(ctx, tx, tenantID, mode)
 	}
-	_, err := s.keyStateOwnerThenTx(ctx, tx, tenantID, mode,
-		func(batch *pgx.Batch) { queueEventGateCheck(batch, tenantID) }, readEventGateCheck)
+	check, _ := ctx.Value(tenantQuarantineCheckKey{}).(*TenantQuarantineCheck)
+	if check != nil && check.Done {
+		check = nil
+	}
+	_, err := s.keyStateOwnerThenTx(ctx, tx, tenantID, mode, func(batch *pgx.Batch) {
+		queueEventGateCheck(batch, tenantID)
+		if check != nil {
+			queueTenantQuarantineCheck(batch, tenantID)
+		}
+	}, func(r pgx.BatchResults) error {
+		if err := readEventGateCheck(r); err != nil || check == nil {
+			return err
+		}
+		quarantined, err := readTenantQuarantineCheck(r)
+		if err == nil {
+			check.Done, check.Quarantined = true, quarantined
+		}
+		return err
+	})
 	return err
 }
 
@@ -685,8 +703,11 @@ type ProjectionAdmission struct {
 	StagedDigest []byte
 }
 
-// TenantQuarantineCheck asks the next AdmitProjectionTx made with its context to begin
-// with ProjectionTenantQuarantinedTx, in the same round trip. Done says that it did.
+// TenantQuarantineCheck asks WithRestoreEventIngress to run ProjectionTenantQuarantinedTx
+// on the owner's transaction before it starts the event, in a round trip it makes anyway.
+// Done says that it did. The lock this takes is the queue of the tenant's writers: an
+// event's identity and the log's position have to be read behind it, or a writer reads
+// them before the one ahead of it has published.
 type TenantQuarantineCheck struct {
 	Done, Quarantined bool
 }
@@ -697,9 +718,6 @@ type tenantQuarantineCheckKey struct{}
 func WithTenantQuarantineCheck(ctx context.Context, check *TenantQuarantineCheck) context.Context {
 	return context.WithValue(ctx, tenantQuarantineCheckKey{}, check)
 }
-
-// ErrTenantQuarantined stops a projection that a TenantQuarantineCheck refused.
-var ErrTenantQuarantined = errors.New("store: the tenant's projection is quarantined")
 
 // AdmitProjectionTx runs RequireRestoreProjectionTx, LockAndCheckCommandProjectionTx,
 // GetTenantApplicationSecretRewrapGateTx and StagedProjectionEventReceiptTx in
@@ -721,13 +739,6 @@ func (s *Store) AdmitProjectionTx(ctx context.Context, tx pgx.Tx, tenantID, even
 		return admission, false, nil
 	}
 	batch := &pgx.Batch{}
-	check, _ := ctx.Value(tenantQuarantineCheckKey{}).(*TenantQuarantineCheck)
-	if check != nil && check.Done {
-		check = nil
-	}
-	if check != nil {
-		queueTenantQuarantineCheck(batch, tenantID)
-	}
 	queueRestoreProjectionCheck(batch, tenantID)
 	batch.Queue(lockProjectionEventSQL, projectionEventLockName(tenantID, eventID))
 	batch.Queue(commandProjectionPendingSQL, tenantID, eventID, s.ownProjectionActivity(ctx, tx, tenantID, eventID))
@@ -738,16 +749,6 @@ func (s *Store) AdmitProjectionTx(ctx context.Context, tx pgx.Tx, tenantID, even
 		batch.Queue(enterCertificateProjectionOrderSQL, tenantID, strconv.FormatUint(sequence, 10))
 	}
 	err = runTxBatch(ctx, tx, batch, func(r pgx.BatchResults) error {
-		if check != nil {
-			quarantined, err := readTenantQuarantineCheck(r)
-			if err != nil {
-				return err
-			}
-			check.Done, check.Quarantined = true, quarantined
-			if quarantined {
-				return ErrTenantQuarantined
-			}
-		}
 		if err := readRestoreProjectionCheck(r); err != nil {
 			return err
 		}
@@ -1278,8 +1279,35 @@ func (w restoreTokenWrite) leavesFlush() bool {
 func (w restoreTokenWrite) run(ctx context.Context, conn *pgxpool.Conn) (admission *bool, err error) {
 	defer func() { err = restoreSessionError(conn, err) }()
 	defer rollbackSession(conn)
+	admission, err = w.send(ctx, conn, false)
+	if !errors.Is(err, errRestoreCommitLockBusy) {
+		return admission, err
+	}
+	// A restore is writing its marker. Wait for it before the start itself is sent:
+	// PostgreSQL carries out every statement it has received, so a start behind the
+	// lock would be recorded even after its caller had given up.
+	if _, err := conn.Exec(ctx, `begin`); err != nil {
+		return admission, err
+	}
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_xact_lock_shared($1)`, restoreAdmissionCommitKey); err != nil {
+		return admission, err
+	}
+	w.admit = false // the first try has taken it
+	_, err = w.send(ctx, conn, true)
+	return admission, err
+}
+
+// errRestoreCommitLockBusy says that a start changed nothing because the lock it shares
+// with a restore's marker was taken.
+var errRestoreCommitLockBusy = errors.New("store: the restore commit lock is busy")
+
+// send is one round trip of run. With locked, the caller has opened the transaction and
+// taken the commit lock.
+func (w restoreTokenWrite) send(ctx context.Context, conn *pgxpool.Conn, locked bool) (admission *bool, err error) {
 	batch := &pgx.Batch{}
-	batch.Queue(`begin`)
+	if !locked {
+		batch.Queue(`begin`)
+	}
 	if w.leavesFlush() {
 		batch.Queue(leaveFlushSQL)
 	}
@@ -1287,9 +1315,19 @@ func (w restoreTokenWrite) run(ctx context.Context, conn *pgxpool.Conn) (admissi
 		// Try, as every waiter for this lock does: a restore keeps the other side for
 		// its whole run. Without the admission the statements below change nothing.
 		batch.Queue(`SELECT set_config('trstctl.restore_admitted', pg_try_advisory_lock_shared($1)::text, true)::boolean`, restoreAdmissionSessionKey)
-		batch.Queue(`SELECT CASE WHEN current_setting('trstctl.restore_admitted')='true' THEN pg_advisory_xact_lock_shared($1) END`, restoreAdmissionCommitKey)
-	} else {
+	}
+	switch {
+	case w.terminal && w.admit:
+		return nil, errors.New("store: a settlement does not take the restore admission")
+	case w.terminal:
 		batch.Queue(`SELECT pg_advisory_xact_lock_shared($1)`, restoreAdmissionCommitKey)
+	case locked:
+		batch.Queue(`SELECT set_config('trstctl.restore_start', 'true', true)::boolean`)
+	case w.admit:
+		batch.Queue(`SELECT set_config('trstctl.restore_start', CASE WHEN current_setting('trstctl.restore_admitted')='true'
+			THEN pg_try_advisory_xact_lock_shared($1)::text ELSE 'false' END, true)::boolean`, restoreAdmissionCommitKey)
+	default:
+		batch.Queue(`SELECT set_config('trstctl.restore_start', pg_try_advisory_xact_lock_shared($1)::text, true)::boolean`, restoreAdmissionCommitKey)
 	}
 	if w.terminal {
 		batch.Queue(`SELECT set_config('trstctl.tenant_id', $1, true)`, w.tenantID)
@@ -1307,17 +1345,15 @@ func (w restoreTokenWrite) run(ctx context.Context, conn *pgxpool.Conn) (admissi
 		batch.Queue(`SELECT set_config('trstctl.tenant_id', $1, true)`, w.tenantID)
 		insert := `INSERT INTO trstctl_recovery.restore_activity_tokens
 				(tenant_id,operation_id,activity_kind,lane,event_id)
-				SELECT $1::uuid,$2::uuid,$3::text,$4::text,$5::text WHERE current_setting('trstctl.restore_marker')='false'`
-		if w.admit {
-			insert += ` AND current_setting('trstctl.restore_admitted')='true'`
-		}
+				SELECT $1::uuid,$2::uuid,$3::text,$4::text,$5::text
+				WHERE current_setting('trstctl.restore_marker')='false' AND current_setting('trstctl.restore_start')='true'`
 		starts := append([]restoreTokenRow{{operationID: w.operationID, kind: w.kind, lane: w.lane}}, w.companions...)
 		for _, start := range starts {
 			batch.Queue(insert, w.tenantID, start.operationID, start.kind, start.lane, w.eventID)
 		}
 		if w.owned {
 			// Before the start can be seen, it has an owner.
-			batch.Queue(lockActivityOwnerSQL, w.operationID)
+			batch.Queue(lockActivityOwnerSQL+` WHERE current_setting('trstctl.restore_start')='true'`, w.operationID)
 		}
 	}
 	batch.Queue(`commit`)
@@ -1328,16 +1364,18 @@ func (w restoreTokenWrite) run(ctx context.Context, conn *pgxpool.Conn) (admissi
 		batch.Queue(`SELECT pg_advisory_unlock_shared($1)`, restoreAdmissionSessionKey)
 	}
 	results := conn.SendBatch(ctx, batch)
-	admission, err = w.read(results)
+	admission, err = w.read(results, locked)
 	if closeErr := results.Close(); err == nil {
 		err = closeErr
 	}
 	return admission, err
 }
 
-func (w restoreTokenWrite) read(results pgx.BatchResults) (admission *bool, err error) {
-	if _, err := results.Exec(); err != nil { // BEGIN
-		return nil, err
+func (w restoreTokenWrite) read(results pgx.BatchResults, locked bool) (admission *bool, err error) {
+	if !locked {
+		if _, err := results.Exec(); err != nil { // BEGIN
+			return nil, err
+		}
 	}
 	if w.leavesFlush() {
 		if _, err := results.Exec(); err != nil {
@@ -1354,11 +1392,21 @@ func (w restoreTokenWrite) read(results pgx.BatchResults) (admission *bool, err 
 		}
 		admission = &admitted
 	}
-	// The shared commit lock and the first tenant partition.
-	for range 2 {
+	if w.terminal { // the shared commit lock
 		if _, err := results.Exec(); err != nil {
 			return admission, err
 		}
+	} else {
+		var starts bool
+		if err := results.QueryRow().Scan(&starts); err != nil {
+			return admission, err
+		}
+		if !starts {
+			return admission, errRestoreCommitLockBusy
+		}
+	}
+	if _, err := results.Exec(); err != nil { // the first tenant partition
+		return admission, err
 	}
 	// What the write found, decided before COMMIT is read: the answer to a release
 	// follows it whatever that was.

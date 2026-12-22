@@ -233,13 +233,15 @@ func TestSystemPoolProductionUseInventory(t *testing.T) {
 		"internal/perf/live.go": 2,
 		// finalizeClaim records its outcome — one UPDATE of the claimed row by
 		// id, tenant and lease worker, never a payload — through WithSystemFirst
-		// (CI-L37 d′), once per outcome: those are two calls. The third
+		// or, for a delivery, ExecSystem: those are two calls. The third
 		// system-pool call is claimOne's cross-tenant lease recovery and fair
 		// claim transaction, with each row still selected by its tenant and ID.
 		// The fourth scans one bounded page of receipt_observed row identities
 		// (tenant_id, destination, idempotency_key) and then completes each
 		// through its tenant RLS transaction; no payload or secret is read.
-		"internal/orchestrator/outbox.go": 4,
+		// The fifth asks before a sweep whether any row is open at all, and
+		// reads nothing but that answer.
+		"internal/orchestrator/outbox.go": 5,
 		// A98-L1: the lease hold moves a live claim's lease_until ahead while
 		// its worker delivers it — the same one-row UPDATE by id, tenant, lease
 		// worker and attempt as finalizeClaim, through WithSystemFirst, reading
@@ -454,9 +456,13 @@ func TestSystemPoolProductionUseInventory(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		// WithSystemFirst is a system-pool transaction too (CI-L37 d′), so its
-		// call sites count as SystemPool uses.
-		if n := strings.Count(string(src), ".SystemPool()") + strings.Count(string(src), ".WithSystemFirst("); n > 0 {
+		// WithSystemFirst, WithSystemBatch and ExecSystem are system-pool
+		// transactions too (CI-L37 d′), so their call sites count.
+		n := 0
+		for _, use := range []string{".SystemPool()", ".WithSystemFirst(", ".WithSystemBatch(", ".ExecSystem("} {
+			n += strings.Count(string(src), use)
+		}
+		if n > 0 {
 			found[rel] = n
 		}
 		return nil

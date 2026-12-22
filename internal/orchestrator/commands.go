@@ -409,7 +409,8 @@ func (o *Orchestrator) emitPreparedTx(ctx context.Context, tx pgx.Tx, next event
 		// The served log applies the exact event to this transaction before it
 		// publishes it, and refuses one that does not project. Any other log
 		// needs that preview here.
-		if !o.log.StagesCoreEvents() || !(projections.OrdinaryCoreEvent(next) || projections.ProtectedCoreEvent(next)) {
+		staged := o.log.StagesCoreEvents() && (projections.OrdinaryCoreEvent(next) || projections.ProtectedCoreEvent(next))
+		if !staged {
 			if err := o.previewEventTx(ctx, tx, next); err != nil {
 				return err
 			}

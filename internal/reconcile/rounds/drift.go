@@ -200,14 +200,13 @@ func (p *DriftProjection) Apply(ev eventspec.Event) error {
 	return nil
 }
 
+// Validate checks what a candidate carries, not where it would land: its sequence is the
+// producer's guess at the next position. If another producer has taken that position, the
+// fold may be past it already; the broker then refuses the candidate and its producer
+// tries again.
 func (p *DriftProjection) Validate(ev eventspec.Event) error {
 	if p == nil {
 		return nil
-	}
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	if ev.Sequence != 0 && ev.Sequence <= p.watermark {
-		return ErrReplayRegressed
 	}
 	_, err := decodeDriftChange(ev)
 	return err

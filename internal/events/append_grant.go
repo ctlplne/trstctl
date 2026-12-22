@@ -22,8 +22,8 @@ type IngressAppend struct {
 }
 
 // RetryableIngressAppend lets a borrowed producer transaction associate a
-// rolled-back staging attempt with its retry. Caller-fenced appends never
-// retry internally and have no such identity.
+// rolled-back staging attempt with its retry. An append at a stream position never
+// retries internally and has no such identity.
 func RetryableIngressAppend(ctx context.Context) *IngressAppend {
 	scope, _ := ctx.Value(ingressProducerContextKey{}).(*ingressProducerScope)
 	if scope == nil {

@@ -786,21 +786,28 @@ const ingressFenceAttempts = 16
 // admitAppendRetryingIngressFence retries only the ingress's own fence. A
 // caller that conditioned the append on a position it observed
 // (AppendAtSubjectPosition, AppendAtStreamPosition) still gets
-// ErrAppendPositionChanged at once: its observation is stale.
+// ErrAppendPositionChanged at once if its observation is stale. A subject position is
+// stale only when that subject has moved; any other event in the deployment moves
+// nothing but the ingress's fence.
 func (l *Log) admitAppendRetryingIngressFence(ctx context.Context, e Event, explicitTime, freshID bool) (Event, error) {
-	_, subjectFenced := ctx.Value(appendSubjectPositionKey{}).(AppendSubjectPosition)
+	subject, subjectFenced := ctx.Value(appendSubjectPositionKey{}).(AppendSubjectPosition)
 	_, streamFenced := ctx.Value(appendStreamPositionKey{}).(AppendStreamPosition)
 	var call *IngressAppend
-	if !subjectFenced && !streamFenced {
+	if !streamFenced {
 		call = &IngressAppend{eventID: e.ID}
 	}
 	for attempt := 1; ; attempt++ {
 		// Only the first attempt may trust the ID's provenance: a retry follows
 		// an attempt that may have reached the broker.
 		out, err := l.admitAppend(ctx, e, explicitTime, freshID && attempt == 1, call)
-		if err == nil || subjectFenced || streamFenced || attempt >= ingressFenceAttempts ||
+		if err == nil || streamFenced || attempt >= ingressFenceAttempts ||
 			!errors.Is(err, ErrAppendPositionChanged) {
 			return out, err
+		}
+		if subjectFenced {
+			if now, observeErr := l.ObserveAppendSubject(ctx, e.TenantID, e.Type); observeErr != nil || now != subject {
+				return out, err
+			}
 		}
 		wait := time.Duration(attempt)*2*time.Millisecond + rand.N(5*time.Millisecond) // #nosec G404 -- retry backoff jitter, not a security decision (CWE-338)
 		timer := time.NewTimer(wait)

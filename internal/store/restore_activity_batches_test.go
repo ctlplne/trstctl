@@ -74,7 +74,7 @@ func TestRestoreActivityTokenTransactionsAreOneBatchEach(t *testing.T) {
 		tracer.take()
 		tracer.takeBatched()
 		err = s.WithRestoreActivity(t.Context(), tenant, work.op, work.kind, "batch-shape", func(context.Context) error {
-			check("start", "begin", "pg_try_advisory_lock_shared", "pg_advisory_xact_lock_shared", "set_config", "restore_markers", "set_config",
+			check("start", "begin", "pg_try_advisory_lock_shared", "pg_try_advisory_xact_lock_shared", "set_config", "restore_markers", "set_config",
 				"INSERT INTO trstctl_recovery.restore_activity_tokens", "SELECT pg_advisory_lock_shared(hashtextextended('restore-activity'", "commit")
 			return nil
 		})
@@ -151,6 +151,86 @@ func TestRestoreActivityTokenWithMarkerLeavesNoRowBehind(t *testing.T) {
 	var n int
 	if err := s.SystemPool().QueryRow(t.Context(), `SELECT count(*) FROM trstctl_recovery.restore_activity_tokens WHERE tenant_id=$1`, tenant).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("a token row survived the marker: n=%d err=%v", n, err)
+	}
+}
+
+// A start waits for a restore that is writing its marker, and its caller may give up
+// while it waits. PostgreSQL then still carries out what it has received, so the start
+// itself is not sent before the lock is free: a stopped worker leaves nothing open.
+func TestRestoreActivityWaitsForTheCommitLockBeforeItStarts(t *testing.T) {
+	s := newStore(t)
+	const tenant = "49900000-0000-4000-8000-0000000000f5"
+	const restoreAdmissionCommitKey int64 = 0x726573746f726542
+	count := func(op string) (rows int) {
+		t.Helper()
+		if err := s.SystemPool().QueryRow(t.Context(), `SELECT count(*) FROM trstctl_recovery.restore_activity_tokens
+			WHERE tenant_id=$1 AND operation_id=$2`, tenant, op).Scan(&rows); err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	t.Cleanup(func() {
+		_, _ = s.SystemPool().Exec(context.Background(), `DELETE FROM trstctl_recovery.restore_activity_tokens WHERE tenant_id=$1`, tenant)
+	})
+	blocker, err := s.SystemPool().Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = blocker.Rollback(context.Background()) }()
+	if _, err := blocker.Exec(t.Context(), `SELECT pg_advisory_xact_lock($1)`, restoreAdmissionCommitKey); err != nil {
+		t.Fatal(err)
+	}
+	// waiting returns once n sessions wait for the commit lock.
+	waiting := func(n int) {
+		t.Helper()
+		deadline := time.Now().Add(30 * time.Second)
+		for {
+			var waiters int
+			if err := s.SystemPool().QueryRow(t.Context(), `SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND NOT granted
+				AND classid=(($1::bigint>>32)&4294967295)::oid AND objid=($1::bigint&4294967295)::oid`, restoreAdmissionCommitKey).Scan(&waiters); err != nil {
+				t.Fatal(err)
+			}
+			if waiters >= n {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%d sessions wait for the commit lock, want %d", waiters, n)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	start := func(ctx context.Context, op string) <-chan error {
+		done := make(chan error, 1)
+		go func() {
+			done <- s.WithRestoreActivity(ctx, tenant, op, "maintenance", "commit-lock", func(context.Context) error {
+				if count(op) != 1 {
+					t.Error("the work ran without its start on record")
+				}
+				return nil
+			})
+		}()
+		return done
+	}
+
+	const givenUp, patient = "49900000-0000-4000-8000-0000000000f6", "49900000-0000-4000-8000-0000000000f7"
+	stopped, stop := context.WithCancel(t.Context())
+	defer stop()
+	abandoned := start(stopped, givenUp)
+	waiting(1)
+	stop()
+	if err := <-abandoned; !errors.Is(err, context.Canceled) {
+		t.Fatalf("a start given up while it waited = %v, want the cancellation", err)
+	}
+	kept := start(t.Context(), patient)
+	waiting(1)
+	if err := blocker.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-kept; err != nil {
+		t.Fatalf("a start that waited for the lock: %v", err)
+	}
+	if rows := count(givenUp); rows != 0 {
+		t.Fatalf("a start given up while it waited left %d rows", rows)
 	}
 }
 

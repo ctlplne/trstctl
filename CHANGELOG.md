@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+- A write no longer fails because another one landed in the same instant. Under load
+  about one in two thousand was answered with `replay watermark regressed` or
+  `resource creation is in progress`.
 - Issuing a certificate or writing a secret waits for the database about half as often.
   One issuance needs 139 round trips to PostgreSQL where it needed 258, and 10 commits
   that wait for the disk where it needed 24, so a slow disk or a distant database costs
