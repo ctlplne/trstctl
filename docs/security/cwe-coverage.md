@@ -55,18 +55,18 @@ coverage ledger applies to assets, applied to weaknesses.
 
 | CWE | Waived sites | Register section |
 |---|---|---|
-| CWE-22 | 1153 | [cwe-register.md](cwe-register.md) |
+| CWE-22 | 1158 | [cwe-register.md](cwe-register.md) |
 | CWE-798 | 1001 | [cwe-register.md](cwe-register.md) |
-| CWE-190 | 659 | [cwe-register.md](cwe-register.md) |
+| CWE-190 | 658 | [cwe-register.md](cwe-register.md) |
 | CWE-78 | 563 | [cwe-register.md](cwe-register.md) |
-| CWE-276 | 319 | [cwe-register.md](cwe-register.md) |
+| CWE-276 | 318 | [cwe-register.md](cwe-register.md) |
 | CWE-? | 104 | [cwe-register.md](cwe-register.md) |
 | CWE-918 | 79 | [cwe-register.md](cwe-register.md) |
 | CWE-200 | 75 | [cwe-register.md](cwe-register.md) |
 | CWE-1004 | 58 | [cwe-register.md](cwe-register.md) |
 | CWE-79 | 45 | [cwe-register.md](cwe-register.md) |
 | CWE-328 | 42 | [cwe-register.md](cwe-register.md) |
-| CWE-338 | 40 | [cwe-register.md](cwe-register.md) |
+| CWE-338 | 41 | [cwe-register.md](cwe-register.md) |
 | CWE-367 | 25 | [cwe-register.md](cwe-register.md) |
 | CWE-400 | 25 | [cwe-register.md](cwe-register.md) |
 | CWE-88 | 15 | [cwe-register.md](cwe-register.md) |
