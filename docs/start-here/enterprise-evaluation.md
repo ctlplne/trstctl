@@ -91,6 +91,17 @@ for the workspace, with a reason.
   [runbook for your provider](../operator/oidc-runbooks/index.md). SAML, LDAP, Kerberos
   and NTLM examples are in [Configuration](../configuration.md#browser-sso).
 
+## Rehearse operations on one computer
+
+Each page has every command and needs nothing but Docker:
+
+| What you want to see | Page |
+| --- | --- |
+| One of two replicas dies while certificates are issued; the signing keys move under a KMS | [Rehearse failover and key custody](../runbooks/failover-rehearsal.md) |
+| The Helm chart on kind, minikube or k3s | [Evaluate on a small cluster](../install.md#evaluate-on-a-small-cluster) |
+| Backup, upgrade and rollback of the Compose evaluation | [Compose evaluation runbook](../runbooks/compose-upgrade.md) |
+| A certificate on your own web server, renewed without you | [Web servers](web-servers.md) |
+
 ## How many people each control needs
 
 - **Approvals**: every gate takes the two-person way by default, the requester
