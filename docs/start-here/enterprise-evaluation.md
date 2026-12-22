@@ -134,8 +134,10 @@ for the workspace, with a reason.
 
 ## What the free core records today
 
-- Secret reads are counted per token and hour, without the secret's name, and
-  refused reads are counted too.
+- Each read of a secret's value is an audit event with the reader, the secret's name
+  and the outcome: read, denied or not found
+  ([who read a secret](../features/secrets.md#who-read-a-secret)). Frequent reads of
+  one secret are summarized within the hour.
 - The MCP tool list shows the tools the caller's permissions allow, and each
   call is checked and audited. With writes off, the default, write tools are not
   listed; a call to one is refused as an unknown tool and recorded as
