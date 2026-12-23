@@ -1385,7 +1385,10 @@ func componentSchemas() map[string]*Schema {
 		"resource_kind": {Type: "string", Enum: operationApprovalResourceKinds},
 		"action":        {Type: "string", Enum: operationApprovalActions}, "requester": str(),
 		"from_state": str(), "to_state": str(), "target_version": str(), "reason": str(),
-		"evidence_refs":      {Type: "array", Items: str()},
+		"evidence_refs": {Type: "array", Items: str()},
+		"asked": {Type: "array", Description: "What the request asks for, one argument at a time, for a person to read. An argument that could hold a secret is named and its value is not shown.",
+			Items: object(map[string]*Schema{"argument": str(), "value": str()}, "argument", "value")},
+		"own_request":        {Type: "boolean", Description: "The caller made this request, or an API token that the caller created did. Another person approves it, or the caller as the only operator in single-operator mode."},
 		"approval_count":     {Type: "integer"},
 		"required_approvals": {Type: "integer"},
 		"status":             {Type: "string", Enum: operationApprovalStatuses},
@@ -1393,12 +1396,14 @@ func componentSchemas() map[string]*Schema {
 	}, "id", "intent_digest", "resource_id", "resource_name", "resource_kind", "action", "requester", "target_version", "evidence_refs", "approval_count", "required_approvals", "status", "created_at", "expires_at")
 	approvalRequestRecord.ApprovalActions = byKind
 	approvalRequestList := object(map[string]*Schema{
-		"items":       {Type: "array", Items: ref("PendingApprovalRequest")},
-		"next_cursor": str(),
+		"items":                  {Type: "array", Items: ref("PendingApprovalRequest")},
+		"next_cursor":            str(),
+		"awaiting_administrator": {Type: "integer", Description: "How many waiting requests only an administrator may see and decide; absent for administrators and when there are none."},
 	}, "items")
 	approvalDecisionInput := object(map[string]*Schema{
 		"intent_digest":   str(),
 		"single_operator": {Type: "boolean", Description: "The requester approving their own request under the tenant's single-operator mode; refused otherwise and under regulated governance."},
+		"reason":          {Type: "string", Description: "What the reviewer wants to keep with the approval, at most 1000 characters. It is recorded in the audit log."},
 	}, "intent_digest")
 	approvalDenialInput := object(map[string]*Schema{
 		"intent_digest": str(),

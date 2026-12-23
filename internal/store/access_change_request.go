@@ -80,7 +80,13 @@ func (s *Store) CheckAccessChangeDecisionAuthoritySoleTx(ctx context.Context, tx
 		return err
 	}
 	if soleOperator {
-		if approver == "" || approver != requester {
+		own := false
+		if approver != "" {
+			if own, err = s.OwnRequestTx(ctx, tx, tenantID, requester, approver); err != nil {
+				return err
+			}
+		}
+		if !own {
 			return ErrApprovalSoleOperatorNotRequester
 		}
 		standing, err := s.SingleOperatorStandingTx(ctx, tx, tenantID, approver)
@@ -228,7 +234,7 @@ func (s *Store) countIndependentAccessChangeApprovalsTx(ctx context.Context, tx 
 
 func (s *Store) independentAccessChangeApprovalCountTx(ctx context.Context, tx pgx.Tx, tenantID, requester string, required int, decisions []AccessChangeDecision) (int, error) {
 	for _, d := range decisions {
-		if d.Decision == "approved" && d.SoleOperator && d.ApproverSubject == requester {
+		if d.Decision == "approved" && d.SoleOperator {
 			// A recorded single-operator approval stands for the whole count.
 			return required, nil
 		}

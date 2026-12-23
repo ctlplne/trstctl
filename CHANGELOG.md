@@ -1,15 +1,5 @@
 ## [Unreleased]
 
-- The first API token needs no browser: `trstctl token create --claimed` works before
-  anyone has claimed the installation. The documented way was a second workspace, beside
-  which the built-in CA then refused every name; such a workspace is now refused unless
-  you add `--allow-unassigned-names`.
-- A change goes on for up to a minute after its client stopped waiting, and its result is
-  kept for a repeated request with the same `Idempotency-Key`. A browser that was closed or
-  a script with a short timeout left a site half set up. `trstctl-cli` waits two minutes
-  instead of 30 seconds (`--timeout`, `TRSTCTL_TIMEOUT`) and says how to ask again.
-- An agent that lost the key of a renewal in the middle, for example because its host was
-  rebuilt, makes a new key and finishes the renewal. The renewal ended as failed.
 - Renewals go on when the server is busy. Three slow ones stopped all others for half a
   minute, again and again, so on a loaded host sites whose certificates live for minutes
   served an expired one. A command that ends inside the installation now has 75 seconds
@@ -18,8 +8,28 @@
 - When the leading replica stops, the next one goes on at once with the certificates that
   the first had begun. They waited for the first one's claims to run out, for up to two
   minutes.
+- An agent that lost the key of a renewal in the middle, for example because its host was
+  rebuilt, makes a new key and finishes the renewal. The renewal ended as failed.
+- A change goes on for up to a minute after its client stopped waiting, and its result is
+  kept for a repeated request with the same `Idempotency-Key`. A browser that was closed or
+  a script with a short timeout left a site half set up. `trstctl-cli` waits two minutes
+  instead of 30 seconds (`--timeout`, `TRSTCTL_TIMEOUT`) and says how to ask again.
 - An expiry warning no longer arrives for a certificate that is being installed for the
   first time.
+- The first API token needs no browser: `trstctl token create --claimed` works before
+  anyone has claimed the installation. The documented way was a second workspace, beside
+  which the built-in CA then refused every name; such a workspace is now refused unless
+  you add `--allow-unassigned-names`.
+- **Approvals** shows what an assistant asked for through MCP: each argument by its name,
+  with the names of the certificates, identities, owners and destinations behind it.
+  Reviewers saw an operation and two digests. A second request no longer withdraws the
+  first when both create something, and an operation that needs an approval of its own
+  says so. The page also counts what waits for an administrator and the key ceremonies.
+- The only operator of a workspace can approve what their own assistant asked for and
+  their own privileged sessions, in the console where they are signed in. A token cannot
+  give these approvals. A request made with a token that you created counts as yours at
+  every gate.
+- An approval may carry a reason (`reason`, `approval-requests approve --reason`).
 - An outage of the signer or of the event log is waited out, and requests say so. After
   about eight minutes without the signer, every waiting request, renewal and revocation
   ended as failed, and until then nothing told why. They now wait for as long as the

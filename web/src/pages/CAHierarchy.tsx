@@ -1,10 +1,11 @@
 import { ExternalCASetupLink } from "@/components/ExternalCAStatus";
 import { CEREMONY_SERVER_FLOOR, rootCeremonyRequest } from "@/lib/rootCeremony";
 import { hasPermission } from "@/lib/access";
+import { useApiQuery } from "@/lib/query";
 import { useAuth } from "@/auth/AuthProvider";
 import { isSignedInPerson, useSingleOperatorMode } from "@/components/SingleOperatorApproval";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   Building2,
   CheckCircle2,
@@ -1193,9 +1194,15 @@ function CAWorkspaceOverview({
     discovered: discovery?.summary.authority_count ?? authorities.length,
   });
   const custody = t("caHierarchy.workspace.custodyEmpty");
+  const waiting = useApiQuery(["ca-ceremonies-pending", ceremony?.id, ceremony?.status], () => api.caCeremonies("pending"), { retry: false });
+  const waitingCount = waiting.data?.length ?? 0;
   const pending = ceremony
     ? t("caHierarchy.workspace.pendingCeremony", { status: ceremony.status, approvals: ceremony.approvals, threshold: ceremony.threshold })
-    : t("caHierarchy.workspace.pendingEmpty");
+    : waitingCount > 0
+      ? t("approvals.design.ceremonies", { count: waitingCount })
+      : waiting.data
+        ? t("caHierarchy.workspace.pendingEmpty")
+        : t(waiting.error ? "caHierarchy.workspace.pendingUnknown" : "caHierarchy.workspace.healthLoading");
 
   return (
     <section aria-label={t("caHierarchy.workspace.overviewLabel")} className="grid gap-4 border-y border-border py-4">
@@ -1220,7 +1227,14 @@ function CAWorkspaceOverview({
         </div>
         <div>
           <dt className="font-medium text-foreground">{t("caHierarchy.workspace.pendingActions")}</dt>
-          <dd className="mt-1 text-muted-foreground">{pending}</dd>
+          <dd className="mt-1 text-muted-foreground">
+            {pending}{" "}
+            {!ceremony && waitingCount > 0 ? (
+              <Link className="text-brand-accent underline" to="/ca-hierarchy?tab=lifecycle">
+                {t("approvals.design.openCeremonies")}
+              </Link>
+            ) : null}
+          </dd>
         </div>
       </dl>
     </section>

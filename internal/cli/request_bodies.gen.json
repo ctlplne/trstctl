@@ -1907,6 +1907,11 @@
     "required": true
    },
    {
+    "name": "reason",
+    "type": "string",
+    "description": "What the reviewer wants to keep with the approval, at most 1000 characters"
+   },
+   {
     "name": "single_operator",
     "type": "boolean",
     "description": "The requester approving their own request under the tenant's single-operator mode; refused otherwise and under regulated governance"

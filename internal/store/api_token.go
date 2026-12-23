@@ -33,6 +33,19 @@ func (s *Store) DelegatedTokenMinterMatches(ctx context.Context, tenantID, reque
 	return matched, err
 }
 
+// OwnRequestTx reports whether a request counts as principal's own: principal made it, or an
+// API token that principal created did, such as the one a script or an assistant uses. Nobody
+// approves such a request as a second person. The only operator of a tenant approves it as
+// their own, with the single-operator mark.
+func (s *Store) OwnRequestTx(ctx context.Context, tx pgx.Tx, tenantID, requester, principal string) (bool, error) {
+	return s.DelegatedTokenMinterMatchesTx(ctx, tx, tenantID, requester, []string{principal})
+}
+
+// OwnRequest is OwnRequestTx in a tenant read of its own.
+func (s *Store) OwnRequest(ctx context.Context, tenantID, requester, principal string) (bool, error) {
+	return s.DelegatedTokenMinterMatches(ctx, tenantID, requester, []string{principal})
+}
+
 // DelegatedTokenMinterMatchesTx is the transaction-local form for approval
 // recorders that already hold the request row lock.
 func (s *Store) DelegatedTokenMinterMatchesTx(ctx context.Context, tx pgx.Tx, tenantID, requester string, reviewers []string) (bool, error) {

@@ -14,7 +14,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/events"
@@ -326,13 +325,17 @@ func (o *Orchestrator) decideIssuanceRequestLocked(ctx context.Context, tenantID
 }
 
 // checkIssuanceSoleOperator admits a requester approving their own issuance
-// request: the decider is the requester (by subject or by their member record),
-// the decision is an approval, and the tenant has single-operator standing.
+// request: the decider is the requester (by subject, by their member record or as
+// the one who created the requesting token), the decision is an approval, and the
+// tenant has single-operator standing.
 func (o *Orchestrator) checkIssuanceSoleOperator(ctx context.Context, tenantID, requester, decidedBy, to string) error {
 	if to != issuancerequest.StateApproved {
 		return fmt.Errorf("%w: a single-operator decision is an approval; withdraw the request instead", store.ErrApprovalSoleOperatorUnavailable)
 	}
-	isRequester := authz.SameApprovalPrincipal(requester, decidedBy)
+	isRequester, err := o.store.OwnRequest(ctx, tenantID, requester, decidedBy)
+	if err != nil {
+		return err
+	}
 	if !isRequester {
 		member, err := o.store.GetTenantMember(ctx, tenantID, decidedBy)
 		if err != nil && !store.IsNotFound(err) {

@@ -703,12 +703,12 @@ can continue beyond the first page without skipping requests that share a timest
 ```bash
 trstctl-cli approval-requests list --status pending --limit 100
 trstctl-cli approval-requests list --status pending --limit 100 --cursor '<next_cursor>'
-trstctl-cli --idempotency-key approve-request-42 approval-requests approve <request-id> <sha256>
+trstctl-cli --idempotency-key approve-request-42 approval-requests approve <request-id> <sha256> --reason 'checked with the web team'
 trstctl-cli --idempotency-key deny-request-42 approval-requests deny <request-id> <sha256> 'change window closed'
 ```
 
 Approve and deny bind to the request's exact kind, action, resource, and intent
-digest. A denial is an immutable terminal decision on the request; it never revokes,
+digest. An approval may carry a reason of up to 1000 characters; a denial needs one. A denial is an immutable terminal decision on the request; it never revokes,
 retires, deletes, or otherwise mutates the target resource.
 
 ### Which queue holds which approval

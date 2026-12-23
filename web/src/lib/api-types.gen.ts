@@ -1641,6 +1641,7 @@ export interface ApprovalDecision {
 
 export interface ApprovalDecisionInput {
   intent_digest: string;
+  reason?: string;
   single_operator?: boolean;
 }
 
@@ -1657,6 +1658,7 @@ export interface ApprovalRequest {
 }
 
 export interface ApprovalRequestList {
+  awaiting_administrator?: number;
   items: PendingApprovalRequest[];
   next_cursor?: string;
 }
@@ -10906,6 +10908,7 @@ export interface PQCPilotWaveRequest {
 export interface PendingApprovalRequest {
   action: "issue" | "rotate" | "revoke" | "sign" | "csr" | "attach_certificate" | "detach_certificate" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
   approval_count: number;
+  asked?: { argument: string; value: string }[];
   certificate_review?: CertificateSigningReview;
   created_at: string;
   evidence_refs: string[];
@@ -10913,6 +10916,7 @@ export interface PendingApprovalRequest {
   from_state?: string;
   id: string;
   intent_digest: string;
+  own_request?: boolean;
   reason?: string;
   requester: string;
   required_approvals: number;

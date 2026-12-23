@@ -2653,6 +2653,8 @@ export interface Api {
   approvalRequests(): Promise<PendingApprovalRequest[]>;
   /** One newest-first page across all statuses; a completed decision stays visible after it leaves the pending queue. */
   approvalRequestHistory(options: { cursor: string; limit: number }): Promise<PendingApprovalRequestList>;
+  /** How many requests wait that only an administrator may see and decide. */
+  approvalsForAdministrators(): Promise<number>;
   /** AUD-77: bind the vote to both the immutable request id and its intent digest. */
   approveApprovalRequest(id: string, intentDigest: string, options?: SingleOperatorApprovalOptions): Promise<ApprovalRequestDecision>;
   /** AUD-77: deny the immutable request itself; never mutate its target resource. */
@@ -3781,6 +3783,8 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
       signal: options?.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000),
     }),
   approvalRequests: allPendingApprovalRequests,
+  approvalsForAdministrators: () =>
+    req<PendingApprovalRequestList>("/api/v1/approval-requests?status=pending&limit=1").then((page) => page.awaiting_administrator ?? 0),
   approvalRequestHistory: ({ cursor, limit }) => {
     const query = new URLSearchParams({ limit: String(limit) });
     if (cursor) query.set("cursor", cursor);

@@ -119,9 +119,9 @@ Each page has every command and needs nothing but Docker:
 - **One person**: a workspace's only operator turns on single-operator mode
   ("Just me" in setup) and approves their own marked requests at every gate; it
   stops applying once a second operator joins, and regulated governance refuses
-  it. The mark belongs to your own sign-in: a CLI token a host administrator
-  minted for your name is a different principal, so it cannot use the mark, and
-  a request it makes is approved from your console sign-in like anyone else's.
+  it. A token that you create in the console counts as you. A CLI token that a host
+  administrator minted for your name is a different principal, so it cannot use the
+  mark, and a request it makes is approved from your console sign-in like anyone else's.
   The marked approval of a certificate request also covers its signature, as long
   as you are still the only operator when you ask for it.
 - **Keys under your own KMS or HSM (BYOK)**: the KMS and HSM key-store wrap runs

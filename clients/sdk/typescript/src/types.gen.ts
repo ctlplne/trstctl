@@ -15796,6 +15796,8 @@ export interface components {
         };
         ApprovalDecisionInput: {
             intent_digest: string;
+            /** @description What the reviewer wants to keep with the approval, at most 1000 characters. It is recorded in the audit log. */
+            reason?: string;
             /** @description The requester approving their own request under the tenant's single-operator mode; refused otherwise and under regulated governance. */
             single_operator?: boolean;
         };
@@ -15813,6 +15815,8 @@ export interface components {
             single_operator?: boolean;
         };
         ApprovalRequestList: {
+            /** @description How many waiting requests only an administrator may see and decide; absent for administrators and when there are none. */
+            awaiting_administrator?: number;
             items: components["schemas"]["PendingApprovalRequest"][];
             next_cursor?: string;
         };
@@ -28036,6 +28040,11 @@ export interface components {
             /** @enum {string} */
             action: "issue" | "rotate" | "revoke" | "sign" | "csr" | "attach_certificate" | "detach_certificate" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
             approval_count: number;
+            /** @description What the request asks for, one argument at a time, for a person to read. An argument that could hold a secret is named and its value is not shown. */
+            asked?: {
+                argument: string;
+                value: string;
+            }[];
             certificate_review?: components["schemas"]["CertificateSigningReview"];
             /** Format: date-time */
             created_at: string;
@@ -28046,6 +28055,8 @@ export interface components {
             /** Format: uuid */
             id: string;
             intent_digest: string;
+            /** @description The caller made this request, or an API token that the caller created did. Another person approves it, or the caller as the only operator in single-operator mode. */
+            own_request?: boolean;
             reason?: string;
             requester: string;
             required_approvals: number;

@@ -881,7 +881,7 @@ var ErrProfileEditApprovalPending = errors.New("orchestrator: profile edit appro
 func (o *Orchestrator) independentProfileEditApprovalCount(ctx context.Context, tenantID string, parked store.ProfileEditApproval) (int, error) {
 	count := 0
 	for _, decision := range parked.Approvals {
-		if decision.Decision == "approve" && decision.SoleOperator && authz.SameApprovalPrincipal(decision.Approver, parked.Requester) {
+		if decision.Decision == "approve" && decision.SoleOperator {
 			// A recorded single-operator approval stands for the whole count.
 			return parked.RequiredApprovals, nil
 		}
@@ -992,8 +992,12 @@ func (o *Orchestrator) ApproveProfileEditAs(ctx context.Context, tenantID, reque
 	case string(approval.StateExpired):
 		return parked, ErrProfileEditApprovalExpired
 	}
+	own, err := o.store.OwnRequest(ctx, tenantID, parked.Requester, approver)
+	if err != nil {
+		return store.ProfileEditApproval{}, err
+	}
 	if soleOperator {
-		if !authz.SameApprovalPrincipal(approver, parked.Requester) {
+		if !own {
 			return parked, store.ErrApprovalSoleOperatorNotRequester
 		}
 		standing, err := o.store.SingleOperatorStanding(ctx, tenantID, approver)
@@ -1004,11 +1008,7 @@ func (o *Orchestrator) ApproveProfileEditAs(ctx context.Context, tenantID, reque
 			return parked, store.ErrApprovalSoleOperatorUnavailable
 		}
 	}
-	minter, err := o.store.DelegatedTokenMinterMatches(ctx, tenantID, parked.Requester, []string{approver})
-	if err != nil {
-		return store.ProfileEditApproval{}, err
-	}
-	if !soleOperator && (authz.SameApprovalPrincipal(approver, parked.Requester) || minter) {
+	if !soleOperator && own {
 		payload, _ := json.Marshal(map[string]string{"id": parked.ID, "approver": approver, "reason": "self-approval"})
 		if _, err := o.emit(ctx, eventProfileEditApprovalRefused, tenantID, payload); err != nil {
 			return store.ProfileEditApproval{}, err

@@ -7,10 +7,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	googleuuid "github.com/google/uuid"
 
@@ -38,6 +40,8 @@ type ApprovalRequestRecord struct {
 	TargetVersion     string                    `json:"target_version"`
 	Reason            string                    `json:"reason,omitempty"`
 	EvidenceRefs      []string                  `json:"evidence_refs"`
+	Asked             []approvalAsked           `json:"asked,omitempty"`
+	OwnRequest        bool                      `json:"own_request"`
 	ApprovalCount     int                       `json:"approval_count"`
 	RequiredApprovals int                       `json:"required_approvals"`
 	Status            string                    `json:"status"`
@@ -58,7 +62,11 @@ type ApprovalDecisionCommand struct {
 	// single-operator mode. The recorder refuses it unless the mode is on
 	// and no other member can operate the tenant.
 	SoleOperator bool
+	// SignedIn says that the decision comes from the browser session of the approver.
+	SignedIn bool `json:"SignedIn,omitempty"`
 }
+
+const maxApprovalReason = 1000
 
 // ApprovalRecorder is the shared event-sourced approval service. Recording a
 // decision always names the exact request ID and digest; implementations must
@@ -108,6 +116,8 @@ type approvalDecisionInput struct {
 	// SingleOperator is the requester approving their own request. It is
 	// accepted only under the tenant's single-operator mode.
 	SingleOperator bool `json:"single_operator,omitempty"`
+	// Reason is what the reviewer wants to keep with the approval.
+	Reason string `json:"reason,omitempty"`
 }
 
 type approvalDenialInput struct {
@@ -130,6 +140,27 @@ type approvalResponse struct {
 type approvalRequestList struct {
 	Items      []ApprovalRequestRecord `json:"items"`
 	NextCursor string                  `json:"next_cursor,omitempty"`
+	// AwaitingAdministrator tells a reviewer who is no administrator that requests wait
+	// which only an administrator may see and decide.
+	AwaitingAdministrator int `json:"awaiting_administrator,omitempty"`
+}
+
+// describeForReviewer adds to each request what the caller needs beside it: the arguments in
+// plain words, and whether it is the caller's own.
+func (a *API) describeForReviewer(ctx context.Context, tenantID, principal string, items []ApprovalRequestRecord) error {
+	own := map[string]bool{}
+	for i := range items {
+		items[i].Asked = askedFromEvidence(items[i].EvidenceRefs)
+		requester := items[i].Requester
+		if _, known := own[requester]; !known {
+			var err error
+			if own[requester], err = a.ownRequest(ctx, tenantID, requester, principal); err != nil {
+				return err
+			}
+		}
+		items[i].OwnRequest = own[requester]
+	}
+	return nil
 }
 
 func (a *API) listApprovalRequests(w http.ResponseWriter, r *http.Request) {
@@ -190,7 +221,18 @@ func (a *API) listApprovalRequests(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	a.writeJSON(w, http.StatusOK, approvalRequestList{Items: items, NextCursor: next})
+	if err := a.describeForReviewer(r.Context(), tenantID, principal.Subject, items); err != nil {
+		a.writeError(w, err)
+		return
+	}
+	list := approvalRequestList{Items: items, NextCursor: next}
+	if !visibility.AdministratorOperations && a.store != nil && (status == "" || status == store.ApprovalStatusPending) {
+		if list.AwaitingAdministrator, err = a.store.CountApprovalsForAdministrators(r.Context(), tenantID); err != nil {
+			a.writeError(w, err)
+			return
+		}
+	}
+	a.writeJSON(w, http.StatusOK, list)
 }
 
 // approveApprovalRequest is the canonical reviewer command. The request digest
@@ -220,7 +262,11 @@ func (a *API) approveApprovalRequest(w http.ResponseWriter, r *http.Request) {
 	command := ApprovalDecisionCommand{
 		RequestID: strings.TrimSpace(r.PathValue("id")), IntentDigest: strings.TrimSpace(body.IntentDigest),
 		Approver: principal.Subject, Decision: store.ApprovalDecisionApprove,
-		SoleOperator: body.SingleOperator,
+		Reason: strings.TrimSpace(body.Reason), SoleOperator: body.SingleOperator, SignedIn: a.decidesInOwnBrowser(r),
+	}
+	if utf8.RuneCountInString(command.Reason) > maxApprovalReason {
+		a.writeError(w, errStatus(http.StatusBadRequest, fmt.Sprintf("reason is longer than %d characters", maxApprovalReason)))
+		return
 	}
 	record, err := a.preflightApprovalDecision(r, command)
 	if err != nil {
@@ -470,28 +516,54 @@ func (a *API) authorizeGenericApprovalDecision(r *http.Request, record ApprovalR
 	return nil
 }
 
+// decidesInOwnBrowser reports whether the request comes from a browser session and carries
+// no token, which would take precedence over it.
+func (a *API) decidesInOwnBrowser(r *http.Request) bool {
+	if a.auth == nil || hasTokenAuthHeader(r) {
+		return false
+	}
+	_, signedIn := a.sessionFrom(r)
+	return signedIn
+}
+
 // checkApprovalSelfDecision applies the requester rules every approval route
 // shares: a self-approval is refused unless it carries the single-operator mark,
 // and the mark is for the requester alone and never under regulated governance.
 // The engine repeats the standing check under its row lock at record time.
 func (a *API) checkApprovalSelfDecision(r *http.Request, record ApprovalRequestRecord, command ApprovalDecisionCommand) error {
-	if record.ResourceKind == store.MCPApprovalKind && command.SoleOperator {
-		return errStatus(http.StatusForbidden, "a different administrator must review this MCP action")
+	needsPerson := store.OperationApprovalRequest{ResourceKind: record.ResourceKind, Action: record.Action, EvidenceRefs: record.EvidenceRefs}.RequiresSignedInPerson()
+	if needsPerson && command.SoleOperator && !a.decidesInOwnBrowser(r) {
+		return approvalAPIError(store.ErrApprovalNeedsSignedInPerson)
 	}
 	if command.SoleOperator && a.regulatedGovernance {
 		return errStatus(http.StatusForbidden, "single-operator approval is not available under regulated governance")
 	}
-	same := authz.SameApprovalPrincipal(record.Requester, command.Approver)
+	tenantID, authenticated := a.tenant(r)
+	own, err := a.ownRequest(r.Context(), tenantID, record.Requester, command.Approver)
+	if err != nil {
+		return err
+	}
 	switch {
-	case same && !command.SoleOperator:
-		if tenantID, ok := a.tenant(r); ok {
+	case own && !command.SoleOperator:
+		if authenticated {
 			return a.approvalAPIErrorFor(r.Context(), tenantID, store.ErrApprovalSelfDecision)
 		}
 		return approvalAPIError(store.ErrApprovalSelfDecision)
-	case !same && command.SoleOperator:
+	case !own && command.SoleOperator:
 		return approvalAPIError(store.ErrApprovalSoleOperatorNotRequester)
 	}
 	return nil
+}
+
+// ownRequest reports whether a request counts as the principal's own; see store.OwnRequestTx.
+func (a *API) ownRequest(ctx context.Context, tenantID, requester, principal string) (bool, error) {
+	if authz.SameApprovalPrincipal(requester, principal) {
+		return true, nil
+	}
+	if a.store == nil || tenantID == "" || requester == "" || principal == "" {
+		return false, nil
+	}
+	return a.store.OwnRequest(ctx, tenantID, requester, principal)
 }
 
 // The served queue and its API contract share this list. A resource may have
@@ -686,6 +758,8 @@ func approvalAPIError(err error) error {
 		return errStatus(http.StatusForbidden, "the original certificate applicant cannot review signing. Ask an independent reviewer to decide this request.")
 	case errors.Is(err, store.ErrApprovalReviewerNotIndependent):
 		return errStatus(http.StatusForbidden, "approval requires an independent reviewer")
+	case errors.Is(err, store.ErrApprovalNeedsSignedInPerson):
+		return errStatus(http.StatusForbidden, "approve this request in the console, where you are signed in: a token of yours may be the program that asked for it")
 	case errors.Is(err, store.ErrApprovalExpired):
 		return errStatus(http.StatusConflict, "approval request expired")
 	case errors.Is(err, store.ErrApprovalSuperseded):

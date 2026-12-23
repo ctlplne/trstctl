@@ -703,6 +703,9 @@ func buildRequest(cmd Command, args []string, stdin io.Reader) (path string, que
 	if cmd.Body == bodyUncertainRelease {
 		queryNames = append(append([]string(nil), cmd.Query...), "reason", "acknowledge", "approval_request_id")
 	}
+	if cmd.Body == bodyIntentDigest {
+		queryNames = append(append([]string(nil), queryNames...), "reason")
+	}
 	if cmd.SingleOperator {
 		queryNames = append(append([]string(nil), queryNames...), "single_operator")
 	}
@@ -849,6 +852,10 @@ func buildRequest(cmd Command, args []string, stdin io.Reader) (path string, que
 		if singleOperator {
 			approval["single_operator"] = true
 		}
+		if reason := strings.TrimSpace(query.Get("reason")); reason != "" {
+			approval["reason"] = reason
+		}
+		query.Del("reason")
 		body, err = json.Marshal(approval)
 		if err != nil {
 			return "", nil, nil, false, err
@@ -1154,7 +1161,7 @@ func commandUsage(w io.Writer, cmd Command) {
 		_, _ = fmt.Fprint(w, " --reason text --acknowledge text [--approval-request-id id]")
 	}
 	if cmd.Body == bodyIntentDigest {
-		_, _ = fmt.Fprint(w, " <intent_digest>")
+		_, _ = fmt.Fprint(w, " <intent_digest> [--reason text]")
 	}
 	if cmd.SingleOperator {
 		_, _ = fmt.Fprint(w, " [--single-operator=true]")

@@ -32,7 +32,12 @@ func (a *API) revokeSelectedCertificates(w http.ResponseWriter, ctx context.Cont
 	result, err := a.revokeCertificatesAs(ctx, tenantID, commandKey, route, principal, request)
 	var denial *gateError
 	if errors.As(err, &denial) {
-		return 0, nil, errStatus(denial.status, denial.detail)
+		refusal := errStatus(denial.status, denial.detail)
+		if denial.approval != nil && denial.approval.RequestID != "" {
+			refusal.ext = map[string]any{"code": "certificate_approval_required",
+				"approval_request_id": denial.approval.RequestID, "approval_status": denial.approval.Disposition}
+		}
+		return 0, nil, refusal
 	}
 	if errors.Is(err, orchestrator.ErrCertificateRevocationInvalid) {
 		return 0, nil, errStatus(http.StatusBadRequest, fmt.Sprintf("supply 1 to %d valid certificate_ids and an RFC 5280 reason", projections.MaxCertificateRevocationBatch))

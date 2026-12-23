@@ -2293,6 +2293,7 @@ ApprovalDecisionInput = TypedDict(
     'ApprovalDecisionInput',
     {
         'intent_digest': str,
+        'reason': str,
         'single_operator': bool,
     },
     total=False,
@@ -2321,6 +2322,7 @@ ApprovalRequest = TypedDict(
 ApprovalRequestList = TypedDict(
     'ApprovalRequestList',
     {
+        'awaiting_administrator': int,
         'items': list[dict[str, Any]],
         'next_cursor': str,
     },
@@ -15162,6 +15164,7 @@ PendingApprovalRequest = TypedDict(
     {
         'action': str,
         'approval_count': int,
+        'asked': list[dict[str, Any]],
         'certificate_review': dict[str, Any],
         'created_at': str,
         'evidence_refs': list[str],
@@ -15169,6 +15172,7 @@ PendingApprovalRequest = TypedDict(
         'from_state': str,
         'id': str,
         'intent_digest': str,
+        'own_request': bool,
         'reason': str,
         'requester': str,
         'required_approvals': int,

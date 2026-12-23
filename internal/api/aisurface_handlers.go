@@ -712,7 +712,7 @@ func (a *API) mcpCallREST(w http.ResponseWriter, r *http.Request, principal auth
 	a.ServeHTTP(rec, inner)
 	status := rec.status()
 	if status == http.StatusAccepted && review.proposalID != "" {
-		a.writeMCPReviewProposal(w, r, principal, tool, review.proposalID)
+		a.writeMCPReviewProposal(w, r, principal, tool, review)
 		return
 	}
 	if err := auditsink.Emit(r.Context(), a.ai.be.Audit, nil, "mcp.tool.rest", principal.TenantID,
@@ -879,8 +879,9 @@ func (a *API) mcpCallWrite(w http.ResponseWriter, r *http.Request, principal aut
 	a.writeJSON(w, http.StatusOK, res)
 }
 
-// mcpApprovalProposal reports the approval request a dual-control refusal of the
-// transition route names; that refusal is where the request was recorded.
+// mcpApprovalProposal reports the approval request that a dual-control refusal names. The
+// refusal is where the request was recorded. One that was denied or has ended waits for
+// nothing, so its refusal is passed on.
 func mcpApprovalProposal(status int, body []byte) (string, bool) {
 	if status != http.StatusForbidden {
 		return "", false
@@ -888,8 +889,10 @@ func mcpApprovalProposal(status int, body []byte) (string, bool) {
 	var p struct {
 		Code              string `json:"code"`
 		ApprovalRequestID string `json:"approval_request_id"`
+		Status            string `json:"approval_status"`
 	}
-	if err := json.Unmarshal(body, &p); err != nil || p.Code != "identity_approval_required" || p.ApprovalRequestID == "" {
+	if err := json.Unmarshal(body, &p); err != nil || p.ApprovalRequestID == "" || ApprovalDisposition(p.Status).Terminal() ||
+		!strings.HasSuffix(p.Code, "_approval_required") && !strings.HasSuffix(p.Code, "_approval_pending") {
 		return "", false
 	}
 	return p.ApprovalRequestID, true

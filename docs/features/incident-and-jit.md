@@ -332,8 +332,10 @@ If the deployment already supplies the target, start at step 2.
    **Open in the browser** for a supported gateway session.
 3. Select **Request review**. Keep the dialog open. The service records a
    request without creating a login. Independent reviewers inspect the exact
-   target, role, purpose and duration under **Approvals**. A personal session
-   cannot use a sole-operator exception, automatic approval or emergency opening.
+   target, role, purpose and duration under **Approvals**. If you run the workspace alone
+   in [single-operator mode](policy-and-governance.md#approving-your-own-request), approve
+   it there yourself, in the browser where you are signed in. A personal session cannot use
+   automatic approval or emergency opening.
 4. Select **Refresh approval status**, then **Activate approved session** after
    the required reviews. The original applicant must activate the same request.
    If prompted, sign in again as that person and retry. For a direct PostgreSQL

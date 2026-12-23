@@ -1263,7 +1263,7 @@ Every gate that asks for a second person has the same single-operator path. It
 never happens by default: the caller sends `"single_operator": true` on the
 approval, and the server then checks, at that moment, that
 
-1. the caller is the person who opened the request,
+1. the caller is the person who opened the request, or who created the API token that did,
 2. the tenant has single-operator mode on,
 3. no other active member holds a role that can operate the tenant, and
 4. the deployment does not run `ca.governance_mode: regulated`.
@@ -1271,6 +1271,10 @@ approval, and the server then checks, at that moment, that
 From the CLI, add `--single-operator=true` to `trstctl-cli ca ceremonies
 approve`, `approval-requests approve` or `issuance-requests approve`; other
 approval commands take the mark in their `-f` request body.
+
+Two kinds of request take this approval only in the console, from the person who is
+signed in: what an assistant asked for through MCP, and a personal session of privileged
+access. A token cannot give it, because the program that asked may hold one of yours.
 
 If all four hold, that one approval stands for the gate's whole count, and it is
 recorded as `sole_operator: true` on the event and on the record, so an auditor

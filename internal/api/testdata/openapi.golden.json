@@ -10342,6 +10342,10 @@
           "intent_digest": {
             "type": "string"
           },
+          "reason": {
+            "description": "What the reviewer wants to keep with the approval, at most 1000 characters. It is recorded in the audit log.",
+            "type": "string"
+          },
           "single_operator": {
             "description": "The requester approving their own request under the tenant's single-operator mode; refused otherwise and under regulated governance.",
             "type": "boolean"
@@ -10399,6 +10403,10 @@
       },
       "ApprovalRequestList": {
         "properties": {
+          "awaiting_administrator": {
+            "description": "How many waiting requests only an administrator may see and decide; absent for administrators and when there are none.",
+            "type": "integer"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/PendingApprovalRequest"
@@ -54112,6 +54120,25 @@
           "approval_count": {
             "type": "integer"
           },
+          "asked": {
+            "description": "What the request asks for, one argument at a time, for a person to read. An argument that could hold a secret is named and its value is not shown.",
+            "items": {
+              "properties": {
+                "argument": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "argument",
+                "value"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "certificate_review": {
             "$ref": "#/components/schemas/CertificateSigningReview"
           },
@@ -54138,6 +54165,10 @@
           },
           "intent_digest": {
             "type": "string"
+          },
+          "own_request": {
+            "description": "The caller made this request, or an API token that the caller created did. Another person approves it, or the caller as the only operator in single-operator mode.",
+            "type": "boolean"
           },
           "reason": {
             "type": "string"

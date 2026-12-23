@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Info } from "lucide-react";
 import { useInfiniteQuery } from "@tanstack/react-query";
@@ -38,7 +38,6 @@ import {
   requesterMatchesPrincipal,
   type ApprovalQueueRow,
 } from "@/lib/approvalQueue";
-import { MCPAssignmentLabels } from "./MCPAssignmentLabels";
 import { PAMReconciliationIntent } from "./PAMReconciliationIntent";
 import { SlackApprovalsPanel } from "./SlackApprovalsPanel";
 import { CloudChangeIntent } from "./discovery/CloudChangeIntent";
@@ -49,72 +48,6 @@ import { OnlyOperatorOffer, SingleOperatorApproveAction, useSingleOperatorMode }
 type Notice = { kind: "permission" | "error"; message: string };
 type OpenSections = { queue: boolean; history: boolean; specialized: boolean; slack: boolean };
 const profileApprovalsQueryKey = ["profile-edit-approvals"] as const;
-
-// Mirror store.OperationApprovalRequest.RequiresIndependentDecision. A subject
-// or a reason containing the method name is not evidence of personal sign-in.
-function personalPAMApproval(row: ApprovalQueueRow) {
-  return row.resource_kind === "pam" && row.action === "activate" && row.evidence_refs.includes("pam-attestor:browser_session");
-}
-
-function requiresIndependentDecision(row: ApprovalQueueRow) {
-  return row.resource_kind === "mcp_tool" || personalPAMApproval(row);
-}
-
-// mcpReview.intent records only the operation, escaped route digest and public
-// UUID. Resolve a current name separately. Never put the name into the intent.
-function useMCPOwnerReview(row: ApprovalQueueRow | null) {
-  const { user } = useAuth();
-  const tenant = user?.tenant_id;
-  const subject = user?.subject;
-  const allowed = hasPermission(user, "owners:read");
-  const [result, setResult] = useState<{ row: ApprovalQueueRow; tenant: string; subject: string; name: string | null } | null>(null);
-  const deletion = row?.resource_kind === "mcp_tool" && row.action === "execute" && row.evidence_refs.includes("operation:deleteOwner");
-  const lookup = deletion && allowed && tenant && subject;
-
-  useEffect(() => {
-    if (!lookup || !row || !tenant || !subject) {
-      setResult(null);
-      return;
-    }
-    const controller = new AbortController();
-    const { signal } = controller;
-
-    async function resolveName(proposal: ApprovalQueueRow) {
-      // The operation, target and request evidence must all agree. The label
-      // supplies only an ID candidate, never a URL or an authoritative name.
-      const match = /^Delete an owner · id ([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/.exec(proposal.resource_name);
-      if (!match || !proposal.to_state || !/^request:[a-f0-9]{64}$/.test(proposal.to_state)) return null;
-      const id = match[1];
-      const targetBytes = new TextEncoder().encode(tenant + "\0deleteOwner\0/api/v1/owners/" + id);
-      const digest = await crypto.subtle.digest("SHA-256", targetBytes);
-      const target = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
-      const expected = ["operation:deleteOwner", "target:" + target, proposal.to_state];
-      if (
-        signal.aborted ||
-        proposal.resource_id !== "mcp:" + target ||
-        proposal.from_state !== "target:" + target ||
-        proposal.evidence_refs.length !== expected.length ||
-        !expected.every((ref) => proposal.evidence_refs.includes(ref))
-      )
-        return null;
-      const owner = await api.owner(id, signal);
-      if (owner.id !== id || owner.tenant_id !== tenant || typeof owner.name !== "string") return null;
-      return owner.name.trim() || null;
-    }
-
-    void resolveName(row)
-      .catch(() => null)
-      .then((name) => {
-        if (!signal.aborted) setResult({ row, tenant, subject, name });
-      });
-    return () => controller.abort();
-  }, [lookup, row, subject, tenant]);
-
-  if (!deletion) return null;
-  if (!lookup) return { pending: false, name: null };
-  if (!result || result.row !== row || result.tenant !== tenant || result.subject !== subject) return { pending: true, name: null };
-  return { pending: false, name: result.name };
-}
 
 export function Approvals() {
   const { user } = useAuth();
@@ -143,8 +76,6 @@ function ScopedApprovals({ scope }: { scope: string }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [selectedRequest, setSelectedRequest] = useState<ApprovalQueueRow | null>(null);
   const [reviewDialogOpen, setReviewDialogOpen] = useState(false);
-  const ownerReview = useMCPOwnerReview(reviewDialogOpen ? selectedRequest : null);
-  const ownerReviewUnavailable = ownerReview !== null && !ownerReview.name;
   const cloudReview = useApiQuery(
     ["cloud-machine-approval", selectedRequest?.resource_id, selectedRequest?.intent_digest],
     ({ signal }) => getCloudMachineChange(selectedRequest?.resource_id ?? "", signal),
@@ -229,9 +160,11 @@ function ScopedApprovals({ scope }: { scope: string }) {
   const independentIssuance = waitingIssuance.find((request) => !issuanceRequesterMatchesPrincipal(request, user));
   const reviewableProfile = canApproveProfiles ? (waitingProfiles.find((request) => !profileRequesterMatchesPrincipal(request, user)) ?? null) : null;
   const hasOwnRequest =
-    rows.some((row) => !requiresIndependentDecision(row) && requesterMatchesPrincipal(row, user)) ||
+    rows.some((row) => requesterMatchesPrincipal(row, user)) ||
     waitingIssuance.some((request) => issuanceRequesterMatchesPrincipal(request, user)) ||
     waitingProfiles.some((request) => profileRequesterMatchesPrincipal(request, user));
+  // What was asked is shown in plain words above; the rest is the evidence behind it.
+  const evidence = (selectedRequest?.evidence_refs ?? []).filter((reference) => !reference.startsWith("asks:"));
   const singleOperatorOn = useSingleOperatorMode(hasOwnRequest && hasPermission(user, "access:read"));
   const ownIssuance = singleOperatorOn && canApproveIssuance ? waitingIssuance.find((request) => issuanceRequesterMatchesPrincipal(request, user)) : undefined;
   const reviewableIssuance = independentIssuance ?? ownIssuance;
@@ -344,8 +277,7 @@ function ScopedApprovals({ scope }: { scope: string }) {
 
   const approve = useCallback(
     async (row: ApprovalQueueRow, singleOperator = false) => {
-      if (singleOperator && requiresIndependentDecision(row)) return;
-      if (!approvalActionText(row) || ownerReviewUnavailable || rotationPreview(row) === "") return;
+      if (!approvalActionText(row) || rotationPreview(row) === "") return;
       if (row.resource_kind === "pam_service_reconcile" && (reconcileUnavailable || selectedRequest?.id !== row.id)) return;
       const key = rowKey(row);
       setBusyKey(key);
@@ -370,7 +302,7 @@ function ScopedApprovals({ scope }: { scope: string }) {
         setBusyKey(null);
       }
     },
-    [closeReview, queryClient, retainDecision, t, ownerReviewUnavailable, reconcileUnavailable, selectedRequest?.id],
+    [closeReview, queryClient, retainDecision, t, reconcileUnavailable, selectedRequest?.id],
   );
 
   async function deny(event: FormEvent<HTMLFormElement>, row: ApprovalQueueRow) {
@@ -605,6 +537,7 @@ function ScopedApprovals({ scope }: { scope: string }) {
         }
       />
       <OnlyOperatorOffer wanted={hasOwnRequest && hasPermission(user, "access:read")} />
+      <WaitingElsewhere canReview={canReadGeneral} canReadCeremonies={canReadIssuance} />
 
       <section aria-labelledby="approval-summary-heading" className="ui-panel grid gap-4 p-comfortable">
         <div className="grid gap-1">
@@ -819,22 +752,7 @@ function ScopedApprovals({ scope }: { scope: string }) {
             </div>
 
             <GenericRequestSummary row={selectedRequest} detailed />
-            {reviewDialogOpen && canReadGeneral && !visibleError && !requests.loading && rows.includes(selectedRequest) && (
-              <MCPAssignmentLabels row={selectedRequest} />
-            )}
-            {ownerReview ? (
-              <div className="grid gap-1 rounded-control border border-border p-3 text-sm" role="status">
-                {ownerReview.name ? (
-                  <>
-                    <span className="font-semibold">{t("approvals.design.mcpCurrentOwner")}</span>
-                    <bdi className="break-all">{ownerReview.name}</bdi>
-                    <p>{t("approvals.design.mcpOwnerContext")}</p>
-                  </>
-                ) : (
-                  <p>{t(ownerReview.pending ? "approvals.design.mcpOwnerLoading" : "approvals.design.mcpOwnerUnavailable")}</p>
-                )}
-              </div>
-            ) : null}
+            <AskedList asked={selectedRequest.asked ?? []} />
             {selectedRequest.resource_kind === "pam_service_reconcile" ? (
               reconcileReview.data && !reconcileSourceUnavailable ? (
                 <PAMReconciliationIntent
@@ -879,9 +797,9 @@ function ScopedApprovals({ scope }: { scope: string }) {
               <h3 id="approval-evidence-heading" className="font-semibold">
                 {t("approvals.design.evidence")}
               </h3>
-              {selectedRequest.evidence_refs.length > 0 ? (
+              {evidence.length > 0 ? (
                 <ul className="grid gap-1 rounded-control border border-border p-3 font-mono text-xs">
-                  {selectedRequest.evidence_refs.map((reference) => (
+                  {evidence.map((reference) => (
                     <li key={reference} className="break-all">
                       {reference}
                     </li>
@@ -898,11 +816,7 @@ function ScopedApprovals({ scope }: { scope: string }) {
 
             {requesterMatchesPrincipal(selectedRequest, user) ? (
               <p id="self-approval-help" className="rounded-control border border-warning-border bg-warning-subtle p-3 text-sm text-warning-foreground">
-                {selectedRequest.resource_kind === "mcp_tool"
-                  ? t("approvals.design.mcpReviewIndependent")
-                  : personalPAMApproval(selectedRequest)
-                    ? t("approvals.design.personalPAMReviewIndependent")
-                    : t("approvals.design.selfApproval")}
+                {selectedRequest.resource_kind === "mcp_tool" ? t("approvals.design.ownAssistant") : t("approvals.design.selfApproval")}
               </p>
             ) : null}
 
@@ -945,11 +859,7 @@ function ScopedApprovals({ scope }: { scope: string }) {
                   type="button"
                   disabled={
                     Boolean(
-                      ownerReviewUnavailable ||
-                      cloudReviewUnavailable ||
-                      reconcileUnavailable ||
-                      !approvalActionText(selectedRequest) ||
-                      rotationPreview(selectedRequest) === "",
+                      cloudReviewUnavailable || reconcileUnavailable || !approvalActionText(selectedRequest) || rotationPreview(selectedRequest) === "",
                     ) ||
                     busyKey === rowKey(selectedRequest) ||
                     requesterMatchesPrincipal(selectedRequest, user)
@@ -959,10 +869,10 @@ function ScopedApprovals({ scope }: { scope: string }) {
                 >
                   {t("approvals.design.approve")}
                 </Button>
-                {singleOperatorOn && !requiresIndependentDecision(selectedRequest) && requesterMatchesPrincipal(selectedRequest, user) ? (
+                {singleOperatorOn && requesterMatchesPrincipal(selectedRequest, user) ? (
                   <SingleOperatorApproveAction
                     busy={busyKey === rowKey(selectedRequest)}
-                    disabled={Boolean(ownerReviewUnavailable || cloudReviewUnavailable || reconcileUnavailable || !approvalActionText(selectedRequest))}
+                    disabled={Boolean(cloudReviewUnavailable || reconcileUnavailable || !approvalActionText(selectedRequest))}
                     onConfirm={() => approve(selectedRequest, true)}
                   />
                 ) : null}
@@ -1279,6 +1189,54 @@ function ReviewedTarget({ row }: { row: ApprovalQueueRow }) {
       <ReviewFact label={t("approvals.design.reviewedLease")} value={id} mono />
       <ReviewFact label={t("approvals.design.reviewedLeaseState")} value={digest} mono className="sm:col-span-2" />
     </>
+  );
+}
+
+/** What an assistant asked for, one argument at a time. The texts come from its request. */
+function AskedList({ asked }: { asked: { argument: string; value: string }[] }) {
+  const { t } = useTranslation();
+  if (asked.length === 0) return null;
+  return (
+    <section aria-labelledby="approval-asked-heading" className="grid gap-2 rounded-control border border-border p-4">
+      <h3 id="approval-asked-heading" className="font-semibold">
+        {t("approvals.design.asked")}
+      </h3>
+      <p className="text-caption text-muted-foreground">{t("approvals.design.askedHelp")}</p>
+      <dl className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-[minmax(8rem,auto)_1fr]">
+        {asked.map(({ argument, value }) => (
+          <Fragment key={argument}>
+            <dt className="text-caption font-medium text-muted-foreground">{argument}</dt>
+            <dd className="wrap-anywhere text-sm">
+              <bdi>{value}</bdi>
+            </dd>
+          </Fragment>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
+/** What waits and is not in this list: requests that only an administrator may see, and key
+ * ceremonies, which are decided with their authority. */
+function WaitingElsewhere({ canReview, canReadCeremonies }: { canReview: boolean; canReadCeremonies: boolean }) {
+  const { t } = useTranslation();
+  const administrators = useApiQuery(["approval-requests", "administrators"], api.approvalsForAdministrators, { enabled: canReview, retry: false });
+  const ceremonies = useApiQuery(["ca-ceremonies-pending"], () => api.caCeremonies("pending"), { enabled: canReadCeremonies, retry: false });
+  const hidden = administrators.data ?? 0;
+  const waiting = ceremonies.data?.length ?? 0;
+  if (hidden === 0 && waiting === 0) return null;
+  return (
+    <ul className="grid gap-2 rounded-control border border-border bg-muted p-3 text-sm">
+      {hidden > 0 ? <li>{t("approvals.design.forAdministrators", { count: hidden })}</li> : null}
+      {waiting > 0 ? (
+        <li>
+          {t("approvals.design.ceremonies", { count: waiting })}{" "}
+          <Link className="text-brand-accent underline" to="/ca-hierarchy?tab=lifecycle">
+            {t("approvals.design.openCeremonies")}
+          </Link>
+        </li>
+      ) : null}
+    </ul>
   );
 }
 

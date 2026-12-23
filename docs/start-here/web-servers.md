@@ -318,8 +318,8 @@ There are two revocations, and only one of them keeps the site running:
   while the site goes on. trstctl replaces it at the next lifecycle check.
 - **Revoking the identity** ends the site's place in trstctl. Nothing replaces the
   certificate, and a web server that is still running goes on serving a revoked one. The
-  preview names the destination, the owner is told if it still serves the certificate ten
-  minutes later, and the identity's page offers to authorize a new one.
+  preview names the destination, the owner is told within twenty minutes if it still serves
+  the certificate, and the identity's page offers to authorize a new one.
 
 `certificates bulk-revoke` takes the certificate's ID and one of the reasons
 `unspecified`, `keyCompromise`, `caCompromise`, `affiliationChanged`, `superseded`,

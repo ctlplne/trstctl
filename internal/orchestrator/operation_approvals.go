@@ -17,7 +17,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/approvalresource"
-	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/notify"
@@ -61,6 +60,8 @@ type OperationApprovalDecision struct {
 	// SoleOperator asks to record the requester's own approval under the
 	// tenant's single-operator mode.
 	SoleOperator bool
+	// SignedIn says that the decision comes from the approver's browser session.
+	SignedIn bool
 }
 
 // EnsureOperationApprovalRequest returns the one event-sourced request for an
@@ -312,7 +313,11 @@ func (o *Orchestrator) RecordOperationApprovalDecision(ctx context.Context, tena
 			if request.ResourceKind != preview.ResourceKind || request.ResourceID != preview.ResourceID {
 				return fmt.Errorf("%w: approval request identity changed", store.ErrIdempotencyConflict)
 			}
-			if err := validateOperationApprovalDecisionTarget(request, decision); err != nil {
+			own, err := o.store.OwnRequestTx(ctx, tx, tenantID, request.Requester, decision.Approver)
+			if err != nil {
+				return err
+			}
+			if err := validateOperationApprovalDecisionTarget(request, decision, own); err != nil {
 				return err
 			}
 			if decision.SoleOperator {
@@ -324,13 +329,6 @@ func (o *Orchestrator) RecordOperationApprovalDecision(ctx context.Context, tena
 					return store.ErrApprovalSoleOperatorUnavailable
 				}
 			} else {
-				minter, err := o.store.DelegatedTokenMinterMatchesTx(ctx, tx, tenantID, request.Requester, []string{decision.Approver})
-				if err != nil {
-					return err
-				}
-				if minter {
-					return store.ErrApprovalSelfDecision
-				}
 				if err := o.store.CheckSigningReviewerTx(ctx, tx, request, decision.Approver); err != nil {
 					return err
 				}
@@ -374,7 +372,7 @@ func (o *Orchestrator) RecordOperationApprovalDecision(ctx context.Context, tena
 				Approver: decision.Approver, Decision: decision.Decision, Reason: decision.Reason,
 				EventID: eventID, ExpectedResourceKind: decision.ExpectedResourceKind,
 				ExpectedResourceID: decision.ExpectedResourceID, ExpectedAction: decision.ExpectedAction,
-				SoleOperator: decision.SoleOperator,
+				SoleOperator: decision.SoleOperator, SignedIn: decision.SignedIn,
 			}
 			if replay, replayErr := o.store.MatchOperationApprovalDecisionCommandTx(ctx, tx, projectedDecision); replayErr != nil {
 				return replayErr
@@ -546,16 +544,17 @@ func canonicalOperationApprovalTime(now time.Time) time.Time {
 	return now.UTC().Truncate(time.Microsecond)
 }
 
-func validateOperationApprovalDecisionTarget(request store.OperationApprovalRequest, decision OperationApprovalDecision) error {
+// own: see store.OwnRequestTx.
+func validateOperationApprovalDecisionTarget(request store.OperationApprovalRequest, decision OperationApprovalDecision, own bool) error {
 	if request.IntentDigest != decision.IntentDigest {
 		return store.ErrApprovalDigestMismatch
 	}
-	if request.RequiresIndependentDecision() && decision.SoleOperator {
-		return store.ErrApprovalSelfDecision
+	if decision.SoleOperator && !decision.SignedIn && request.RequiresSignedInPerson() {
+		return store.ErrApprovalNeedsSignedInPerson
 	}
-	if same := authz.SameApprovalPrincipal(request.Requester, decision.Approver); same && !decision.SoleOperator {
+	if own && !decision.SoleOperator {
 		return store.ErrApprovalSelfDecision
-	} else if !same && decision.SoleOperator {
+	} else if !own && decision.SoleOperator {
 		return store.ErrApprovalSoleOperatorNotRequester
 	}
 	if decision.SoleOperator && decision.Decision != store.ApprovalDecisionApprove {

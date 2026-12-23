@@ -29,7 +29,10 @@ type mcpReview struct {
 	route           mcpserver.RESTTool
 	subject, tenant string
 	proposalID      string
-	publicSerials   map[mcpPublicLeaf]string
+	// operationApproval says that proposalID is the operation's own approval request: the
+	// assistant's request has been approved, and the change needs a decision of its kind.
+	operationApproval bool
+	publicSerials     map[mcpPublicLeaf]string
 }
 
 func (m *mcpReview) bind(r *http.Request) *http.Request {
@@ -61,7 +64,13 @@ func (a *API) guardMCPReview(operation string, next http.HandlerFunc) http.Handl
 // digest reaches the queue, together with a readable operation and any
 // canonical public record ID. Do not copy free-form paths or credentials.
 func (m *mcpReview) intent(r *http.Request, binding string) orchestrator.OperationApprovalIntent {
-	target := crypto.SHA256Hex([]byte(m.tenant + "\x00" + m.route.OperationID + "\x00" + r.URL.EscapedPath()))
+	scope := m.tenant + "\x00" + m.route.OperationID + "\x00" + r.URL.EscapedPath()
+	if len(mcpPathParamNames(m.route.Path)) == 0 {
+		// A later request about the same object replaces the earlier one. This one names no
+		// object: to create a second owner is not to withdraw the request for the first.
+		scope += "\x00" + binding
+	}
+	target := crypto.SHA256Hex([]byte(scope))
 	label := m.route.Summary
 	if label == "" {
 		label = m.route.OperationID
@@ -76,7 +85,7 @@ func (m *mcpReview) intent(r *http.Request, binding string) orchestrator.Operati
 		ResourceKind: store.MCPApprovalKind, ResourceID: "mcp:" + target, ResourceName: label,
 		Action: store.MCPApprovalAction, Requester: m.subject, RequiredApprovals: 1,
 		FromState: "target:" + target, ToState: "request:" + binding,
-		Reason:       "Independent review required before " + m.route.OperationID + " through MCP.",
+		Reason:       "An assistant asked for this through MCP. Nothing runs before an administrator approves it.",
 		EvidenceRefs: []string{"operation:" + m.route.OperationID, "target:" + target, "request:" + binding},
 	}
 }
@@ -108,7 +117,9 @@ func (a *API) reviewMCPMutation(w http.ResponseWriter, r *http.Request, m *mcpRe
 	receiptKey := "mcp-reviewed:" + keyDigest
 	var refused *mcpRESTRecorder
 	pending := errors.New("review pending")
-	raw, err := a.idem.DoBound(r.Context(), m.tenant, receiptKey, binding, func(ctx context.Context) ([]byte, error) {
+	change, done := a.changeContext(r)
+	defer done()
+	raw, err := a.idem.DoBound(change, m.tenant, receiptKey, binding, func(ctx context.Context) ([]byte, error) {
 		// A client may retain an old tool list. Refuse a new review when the
 		// issuer is disabled, while still allowing a completed receipt to replay.
 		if m.route.OperationID == "issueEphemeralCredential" && !a.ephemeralIssuanceAvailable() {
@@ -116,6 +127,11 @@ func (a *API) reviewMCPMutation(w http.ResponseWriter, r *http.Request, m *mcpRe
 		}
 		intent := m.intent(r, binding)
 		describeMCPReview(r, m.route.OperationID, body, &intent)
+		asked, err := a.askedInPlainWords(ctx, r, m.tenant, m.route.Path, body)
+		if err != nil {
+			return nil, err
+		}
+		intent.EvidenceRefs = append(intent.EvidenceRefs, asked...)
 		if m.route.OperationID == "startRehearsalRun" {
 			bound, err := a.bindRehearsalReview(ctx, r, body, m.tenant, &intent)
 			if err != nil {
@@ -148,17 +164,19 @@ func (a *API) reviewMCPMutation(w http.ResponseWriter, r *http.Request, m *mcpRe
 			m.proposalID = row.ID
 			return nil, pending
 		case store.ApprovalStatusApproved:
+			if err := a.orch.AuthorizeMCPTool(ctx, m.tenant, intent, row); err != nil {
+				return nil, err
+			}
 		case store.ApprovalStatusDenied:
-			return nil, errStatus(http.StatusForbidden, "an independent reviewer denied this operation")
+			return nil, errStatus(http.StatusForbidden, "an administrator denied this operation")
 		case store.ApprovalStatusSuperseded:
 			return nil, store.ErrApprovalSuperseded
 		case store.ApprovalStatusConsumed:
-			return nil, errStatus(http.StatusConflict, "the prior dispatch has no completed receipt. Check the target and its audit history before requesting a new review")
+			// This exact request ran before and has no receipt: the operation refused it, for
+			// example until its own approval was given, or the process stopped. It runs again
+			// under the same key, by which the operation itself knows what it has done.
 		default:
 			return nil, store.ErrApprovalNotReady
-		}
-		if err := a.orch.AuthorizeMCPTool(ctx, m.tenant, intent, row); err != nil {
-			return nil, err
 		}
 		target := newMCPRESTRecorder()
 		defer func() { secret.Wipe(target.body.Bytes()) }()
@@ -178,6 +196,11 @@ func (a *API) reviewMCPMutation(w http.ResponseWriter, r *http.Request, m *mcpRe
 		return
 	case refused != nil:
 		defer secret.Wipe(refused.body.Bytes())
+		if id, waits := mcpApprovalProposal(refused.status(), refused.body.Bytes()); waits {
+			m.proposalID, m.operationApproval = id, true
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
 		copyMCPRESTResponseHeaders(w.Header(), refused.header)
 		w.WriteHeader(refused.status())
 		_, _ = w.Write(refused.body.Bytes())
@@ -197,13 +220,17 @@ func (a *API) reviewMCPMutation(w http.ResponseWriter, r *http.Request, m *mcpRe
 	w.WriteHeader(status)
 }
 
-func (a *API) writeMCPReviewProposal(w http.ResponseWriter, r *http.Request, p authz.Principal, tool, id string) {
+func (a *API) writeMCPReviewProposal(w http.ResponseWriter, r *http.Request, p authz.Principal, tool string, review *mcpReview) {
+	id := review.proposalID
 	if err := auditsink.Emit(r.Context(), a.ai.be.Audit, nil, "mcp.tool.rest.proposed", p.TenantID,
 		mcpAuditPayload(map[string]any{"caller": p.Subject, "tool": tool, "approval_request_id": id})); err != nil {
 		a.writeError(w, mcpserver.ErrAuditUnavailable)
 		return
 	}
-	text := "A different administrator must review " + tool + " in Approvals. Nothing has run. After approval, repeat the exact request with the same Idempotency-Key."
+	text := "An administrator has to approve " + tool + " in the console, under Approvals: a second person, or in single-operator mode the only operator. Nothing has run. After the approval, repeat the exact request with the same Idempotency-Key."
+	if review.operationApproval {
+		text = "The request to run " + tool + " is approved, and this kind of change needs an approval of its own: request " + id + " waits in the console, under Approvals. Nothing has run. After the approval, repeat the exact request with the same Idempotency-Key."
+	}
 	ref := "approval_request:" + id
 	res := mcpResult(tool, text, []string{ref}, []mcpserver.Finding{{
 		FindingID: "write_proposed:" + ref, Kind: "write_proposed", Summary: text, EvidenceIDs: []string{ref}, Source: "approvals", ObservedAt: mcpserver.At(time.Now()), Confidence: mcpserver.ConfidenceRecorded,

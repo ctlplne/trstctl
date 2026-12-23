@@ -42,6 +42,9 @@ var (
 	ErrApprovalDigestMismatch         = errors.New("store: approval intent digest mismatch")
 	ErrApprovalSelfDecision           = errors.New("store: approval requester cannot decide their own request")
 	ErrApprovalReviewerNotIndependent = errors.New("store: approval reviewer is not independent")
+	// ErrApprovalNeedsSignedInPerson refuses the only operator's own approval when it does
+	// not come from the browser where they signed in; see RequiresSignedInPerson.
+	ErrApprovalNeedsSignedInPerson = errors.New("store: this approval needs the operator's signed-in browser session")
 	// ErrApprovalSoleOperatorUnavailable refuses a requester's approval of
 	// their own request when the tenant's single-operator mode is off or
 	// another member can operate the tenant.
@@ -146,9 +149,11 @@ func PersonalPAMApproval(kind, action string, evidence []string) bool {
 	return kind == "pam" && action == "activate" && slices.Contains(evidence, "pam-attestor:"+PAMPersonalMethod)
 }
 
-// RequiresIndependentDecision also applies when replaying an event into
-// the read model. A sole-operator vote cannot replace these reviews.
-func (r OperationApprovalRequest) RequiresIndependentDecision() bool {
+// RequiresSignedInPerson holds for a request whose requester may be a program or a session
+// left open: what an assistant asks for with a person's token, and a privileged session that
+// rests on a personal sign-in. The only operator may decide these too, but in the browser
+// where they signed in and never with a token.
+func (r OperationApprovalRequest) RequiresSignedInPerson() bool {
 	return r.ResourceKind == MCPApprovalKind || PersonalPAMApproval(r.ResourceKind, r.Action, r.EvidenceRefs)
 }
 
@@ -213,6 +218,9 @@ type OperationApprovalDecision struct {
 	// SoleOperator is the requester approving their own request under the
 	// tenant's single-operator mode. It stands for the whole quorum.
 	SoleOperator bool
+	// SignedIn says that the approver decided in the browser session they signed in to.
+	// Only a new decision needs it; a recorded one was checked when it was made.
+	SignedIn bool
 }
 
 const (
@@ -479,21 +487,25 @@ func (s *Store) applyOperationApprovalDecisionTx(ctx context.Context, tx pgx.Tx,
 	if d.Approver == "" {
 		return ErrAnonymousIssuanceApproval
 	}
-	if r.RequiresIndependentDecision() && d.SoleOperator {
-		return ErrApprovalSelfDecision
+	if d.SoleOperator && !recorded && !d.SignedIn && r.RequiresSignedInPerson() {
+		return ErrApprovalNeedsSignedInPerson
 	}
 	if d.SoleOperator {
 		// The one case a requester decides their own request: the tenant has
 		// turned single-operator mode on and nobody else can operate it. The
 		// recorded form is trusted as a fact; the live form is checked here,
 		// under the request row's lock.
-		if !authz.SameApprovalPrincipal(r.Requester, d.Approver) {
-			return ErrApprovalSoleOperatorNotRequester
-		}
 		if d.Decision != ApprovalDecisionApprove {
 			return fmt.Errorf("store: a single-operator decision is an approval; withdraw the request instead of denying it")
 		}
 		if !recorded {
+			own, err := s.OwnRequestTx(ctx, tx, d.TenantID, r.Requester, d.Approver)
+			if err != nil {
+				return err
+			}
+			if !own {
+				return ErrApprovalSoleOperatorNotRequester
+			}
 			standing, err := s.SingleOperatorStandingTx(ctx, tx, d.TenantID, d.Approver)
 			if err != nil {
 				return err
@@ -622,9 +634,7 @@ func (s *Store) countIndependentOperationApprovalsTx(ctx context.Context, tx pgx
 			rows.Close()
 			return 0, err
 		}
-		if sole && authz.SameApprovalPrincipal(request.Requester, approver) {
-			soleOperator = true
-		}
+		soleOperator = soleOperator || sole
 		approvers = append(approvers, approver)
 	}
 	if err := rows.Err(); err != nil {
@@ -860,6 +870,17 @@ func (s *Store) ListOperationApprovals(ctx context.Context, tenantID, status str
 	return s.ListOperationApprovalsPage(ctx, tenantID, OperationApprovalListOptions{
 		Status: status, Limit: limit, Visibility: AllOperationApprovalDomains(),
 	})
+}
+
+// CountApprovalsForAdministrators counts the waiting requests that only an administrator may
+// see: what an assistant asked for, and the release of an uncertain delivery.
+func (s *Store) CountApprovalsForAdministrators(ctx context.Context, tenantID string) (int, error) {
+	var waiting int
+	err := s.tenantQueryRow(ctx, tenantID, `
+		SELECT count(*) FROM operation_approval_requests
+		 WHERE tenant_id = $1 AND status = 'pending' AND expires_at > now() AND resource_kind IN ('mcp_tool', 'uncertain_delivery')`,
+		[]any{tenantID}, func(row pgx.Row) error { return row.Scan(&waiting) })
+	return waiting, err
 }
 
 // ListOperationApprovalsPage returns one tenant-scoped reviewer page. Status is

@@ -43,6 +43,8 @@ export function approvalRows(requests: PendingApprovalRequest[]): ApprovalQueueR
 
 export function requesterMatchesPrincipal(row: ApprovalQueueRow, user: Me | null): boolean {
   if (!user) return false;
+  // The server also knows which API tokens the signed-in person created.
+  if (row.own_request) return true;
   const requester = row.requester.toLowerCase();
   if (!requester) return false;
   return requester === user.email?.toLowerCase() || requester === user.subject.toLowerCase();

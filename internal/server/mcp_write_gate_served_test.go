@@ -146,7 +146,7 @@ func TestServedMCPWritesTakeTheLifecycleGateA184(t *testing.T) {
 			t.Fatalf("the proposal's approval request %s is not listed: %s", got.ApprovalRequestID, raw)
 		}
 		if st, raw := secretsReqKey(t, h, http.MethodPost, "/api/v1/approval-requests/"+got.ApprovalRequestID+"/approvals", reviewer,
-			"mcp-gate-approve", map[string]any{"intent_digest": digest, "reason": "reviewed the agent's request"}); st/100 != 2 {
+			"mcp-gate-approve", map[string]any{"intent_digest": digest}); st/100 != 2 {
 			t.Fatalf("approve: %d %s", st, raw)
 		}
 		// The agent makes the same call again: same arguments, same Idempotency-Key.

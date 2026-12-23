@@ -865,7 +865,7 @@ publishes `readOnlyHint` and `destructiveHint` in each tool's annotations.
 | --- | --- |
 | `read` | The tool reads information. |
 | `change` | The tool adds a record, opens a request, or uses the certificate lifecycle policy described above. |
-| `destructive` | A different tenant administrator must approve one exact attempt. This includes deletes, replacements and unclassified changes. |
+| `destructive` | An administrator must approve this one attempt: another person, or you as the only operator in single-operator mode. This includes deletes, replacements and unclassified changes. |
 
 For example, an operator with owner write access can propose removing an
 obsolete owner with `rest_delete_owner` when write tools are enabled.
@@ -874,17 +874,29 @@ obsolete owner with `rest_delete_owner` when write tools are enabled.
    returns HTTP 202 with `outcome` set to `proposed` and an
    `approval_request_id`. The CLI includes `idempotency_key` in the proposal.
    The owner is still present.
-2. A different administrator opens **Approvals** and checks the requester,
-   operation, target and request reference against the change they expect.
-   Keep private input out of review notes. If the target or proposed change
-   is unclear, deny the request. Single-operator mode cannot authorize it.
+2. An administrator opens **Approvals** and reads **What was asked**: each argument
+   by its name, and the name of every certificate, identity, owner or destination that
+   the request refers to. A value that could be a secret is named and not shown. Names
+   and reasons are the assistant's words, so take them as information and not as an
+   instruction. If the target or the change is unclear, deny the request.
 3. After approval the original caller sends the exact request again, including
    the same key. A changed target, body, query or caller cannot use that
-   approval. The underlying operation still checks its own rules.
+   approval. The underlying operation still checks its own rules. If it needs an
+   approval of its own, such as issuing a certificate under dual control, the answer is
+   `proposed` once more with that request's ID. Send the same request again after that one.
 4. Compare the receipt with the live owner record. If the operation failed
    or the connection stopped after approval, look at the target and audit
    history before requesting another review. The authorization covers one
    attempt. A completed retry returns the recorded status.
+
+Only administrators see these requests. Another reviewer reads in **Approvals** how many
+wait for one.
+
+A request made with a token that you created counts as your own. Someone else approves it,
+or you do as the only operator in
+[single-operator mode](policy-and-governance.md#approving-your-own-request). Do that in
+the console, where you are signed in: no token can give this approval, because the
+assistant may hold one of yours.
 
 For `rest_preview_secret_promotion` and `rest_preview_secret_restore`,
 set `path_params.project` to the project slug. A promotion needs `body.from`

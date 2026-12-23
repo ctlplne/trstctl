@@ -225,8 +225,9 @@ was down longer than that does not announce a recovery late, and the identity's
 history still shows it.
 
 A revoked identity is not renewed, so a service that still runs keeps its revoked
-certificate. When a destination serves one ten minutes after the revocation, the owner gets
-one notice, `notification.revocation`, kind `certificate.revoked_in_service`, that names
+certificate. When a destination still serves one ten minutes after the revocation, the owner
+gets one notice at the next check, within ten to twenty minutes of the revocation:
+`notification.revocation`, kind `certificate.revoked_in_service`. It names
 the identities and where they are served. Several identities of one owner that were revoked
 together share a notice. It does not repeat; the revocation report on the identity's page
 goes on listing the destination until it has another certificate or is removed.

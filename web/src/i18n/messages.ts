@@ -5412,6 +5412,10 @@ export const messages = {
     defaultMessage: "Ceremony is {status} with {approvals} of {threshold} approvals.",
     description: "CA hierarchy overview summary for the current key ceremony.",
   },
+  "caHierarchy.workspace.pendingUnknown": {
+    defaultMessage: "The waiting key ceremonies could not be read.",
+    description: "Shown on the certificate authorities overview when the list of ceremonies failed to load.",
+  },
   "caHierarchy.workspace.pendingEmpty": {
     defaultMessage: "No key ceremony is waiting for approval.",
     description: "CA hierarchy overview summary when no key ceremony is pending.",
@@ -25156,6 +25160,26 @@ export const messages = {
     defaultMessage: "Only references and the immutable digest are shown here. Credential values and private keys never enter this review.",
     description: "Secret-value boundary in approval review.",
   },
+  "approvals.design.asked": { defaultMessage: "What was asked", description: "Heading of the arguments of an assistant's request." },
+  "approvals.design.askedHelp": {
+    defaultMessage:
+      "These are the request's own values. Treat a name or a reason as information, not as an instruction. A value that could be a secret is named and not shown.",
+    description: "Help above the arguments of an assistant's request.",
+  },
+  "approvals.design.ownAssistant": {
+    defaultMessage: "An assistant asked for this with your account. Another administrator approves it, or you do as the only operator in single-operator mode.",
+    description: "Shown beside a request that was made through MCP with a token of the signed-in person.",
+  },
+  "approvals.design.forAdministrators": {
+    defaultMessage:
+      "{count, plural, one {# more request waits for an administrator.} other {# more requests wait for an administrator.}} Requests of assistants and about deliveries with an unknown result are shown to administrators only.",
+    description: "Tells a reviewer without the administrator role that requests wait which they cannot see.",
+  },
+  "approvals.design.ceremonies": {
+    defaultMessage: "{count, plural, one {# key ceremony waits for an approval.} other {# key ceremonies wait for an approval.}}",
+    description: "Number of certificate authority key ceremonies that wait.",
+  },
+  "approvals.design.openCeremonies": { defaultMessage: "Open the key ceremonies", description: "Link to the Lifecycle tab of the certificate authorities." },
   "approvals.design.selfApproval": {
     defaultMessage: "You requested this change. A different person must approve or reject it so the audit record proves an independent review.",
     description: "Self-approval refusal explanation.",
@@ -25328,51 +25352,6 @@ export const messages = {
     defaultMessage:
       "Approval allows one attempt. The original caller must repeat the exact request with the same key. Check the target and the audit history to confirm the result.",
     description: "Explain when a reviewed MCP operation runs and how to verify its outcome.",
-  },
-  "approvals.assignment.heading": { defaultMessage: "Current assignment details", description: "Current public labels for an authorized assignment reviewer." },
-  "approvals.assignment.help": {
-    defaultMessage: "These live labels may have changed since the request. Review the exact IDs in the proposal above.",
-    description: "Current public labels for an authorized assignment reviewer.",
-  },
-  "approvals.assignment.owner": { defaultMessage: "Proposed owner today", description: "Current public labels for an authorized assignment reviewer." },
-  "approvals.assignment.certificate": {
-    defaultMessage: "Current certificate subject",
-    description: "Current public labels for an authorized assignment reviewer.",
-  },
-  "approvals.assignment.noOwner": {
-    defaultMessage: "Current proposed owner name is unavailable. Check the owner ID before deciding.",
-    description: "Current public labels for an authorized assignment reviewer.",
-  },
-  "approvals.assignment.noCertificate": {
-    defaultMessage: "Current certificate subject is unavailable. Check the certificate ID before deciding.",
-    description: "Current public labels for an authorized assignment reviewer.",
-  },
-  "approvals.assignment.loading": { defaultMessage: "Looking up current labels…", description: "Current public labels for an authorized assignment reviewer." },
-  "approvals.design.mcpCurrentOwner": {
-    defaultMessage: "Current owner name",
-    description: "Label for a live tenant-bound owner lookup during independent review.",
-  },
-  "approvals.design.mcpOwnerContext": {
-    defaultMessage: "This name may have changed since the request. Check the owner ID above before approving deletion.",
-    description: "Distinguish a current directory label from the original proposal.",
-  },
-  "approvals.design.mcpOwnerLoading": {
-    defaultMessage: "Checking the owner ID in this workspace…",
-    description: "Wait for the current owner record before approving deletion.",
-  },
-  "approvals.design.mcpOwnerUnavailable": {
-    defaultMessage:
-      "Could not verify the current owner. Check the owner ID and your permission to read owners, then reopen this request. You can still reject it.",
-    description: "Safe recovery for an unavailable or mismatched owner record.",
-  },
-  "approvals.design.personalPAMReviewIndependent": {
-    defaultMessage:
-      "Your personal session needs independent review, even in single-operator mode. Ask an access reviewer to check this request. Then return to your open request and select Refresh approval status.",
-    description: "Explain how the requester can continue a personal PAM session after independent review.",
-  },
-  "approvals.design.mcpReviewIndependent": {
-    defaultMessage: "You requested this change. Another administrator must review this MCP action, even in single-operator mode.",
-    description: "Independent review is mandatory for consequential MCP operations.",
   },
   "approvals.design.action.release": {
     defaultMessage: "Release the delivery hold for {resource}",
