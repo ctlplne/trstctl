@@ -4508,7 +4508,7 @@ func TestTenantStrengthGuardsStayRequired(t *testing.T) {
 		"a.rateLimiter.Allow(r.Context(), principal.TenantID)",
 		"ctx = events.ContextWithActor(ctx, events.Actor",
 		"a.idem.DoDurableEffectBound(r.Context(), tenantID, idempotencyKey, binding",
-		"a.idem.DoBound(r.Context(), tenantID, idempotencyKey, binding",
+		"a.idem.DoBound(ctx, tenantID, idempotencyKey, binding",
 	)
 	failClosed := read(t, "../internal/api/failclosed_guard_test.go")
 	check("internal/api/failclosed_guard_test.go", failClosed,

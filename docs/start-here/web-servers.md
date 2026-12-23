@@ -276,20 +276,24 @@ docs.example.test  127.0.0.1:443  /etc/nginx/tls/docs
 ```bash
 mkdir -p sites
 while read -r name address files; do
+  site="sites/$name"
+  [ -s "$site.binding.json" ] && continue
   jq --arg name "$name" --arg address "$address" --arg files "$files" '
     .identity_name = $name | .reason = "onboarding" | .target.name = "web-1-" + $name
     | .target.config += {cert_path: ($files + ".crt"), key_path: ($files + ".key"),
-        verify_address: $address, verify_server_name: $name}' endpoint.json > "sites/$name.json"
-  trstctl-cli lifecycle endpoint-bindings preview -f "sites/$name.json" > "sites/$name.preview.json" &&
-    jq --slurpfile preview "sites/$name.preview.json" \
-      '. + {preview_fingerprint: $preview[0].request_fingerprint}' "sites/$name.json" |
-    trstctl-cli lifecycle endpoint-bindings create -f - > "sites/$name.binding.json" ||
+        verify_address: $address, verify_server_name: $name}' endpoint.json > "$site.json"
+  trstctl-cli lifecycle endpoint-bindings preview -f "$site.json" > "$site.preview.json" &&
+    jq --slurpfile preview "$site.preview.json" \
+      '. + {preview_fingerprint: $preview[0].request_fingerprint}' "$site.json" > "$site.request.json"
+  [ -s "$site.request.json" ] && trstctl-cli --idempotency-key "onboard-$name" \
+    lifecycle endpoint-bindings create -f "$site.request.json" > "$site.binding.json" ||
     echo "$name was not set up" >&2
 done < sites.txt
 ```
 
-A site that is refused changes nothing and can be run again after the fix. One that is set
-up already is refused too, so keep it out of the file. For a second host, change
+A site that is refused changes nothing. Run the loop again after the fix, or when the
+connection was lost: it skips the sites that have their answer, and repeats an unanswered
+request under the same key, so nothing is set up twice. For a second host, change
 `required_agent_id` and the prefix `web-1-` in the template. The certificates arrive within
 a minute or two. `trstctl-cli identities list --q example.test --all` shows the state of
 each, and **Certificates** counts those that need you.
@@ -359,7 +363,8 @@ fine. Then choose **Renew** on the identity, or wait for its renewal: the new ce
 and its key arrive on the new host.
 
 Every site of that host needs this, each with its own key. For the sites set up with
-[the loop above](#many-sites), this renews them all at once:
+[the loop above](#many-sites), this renews them all at once. A site that was renewing when
+the host was lost answers `409` and needs nothing: the new agent finishes that renewal.
 
 ```bash
 for binding in sites/*.binding.json; do

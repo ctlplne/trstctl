@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+- A change goes on for up to a minute after its client stopped waiting, and its result is
+  kept for a repeated request with the same `Idempotency-Key`. A browser that was closed or
+  a script with a short timeout left a site half set up. `trstctl-cli` waits two minutes
+  instead of 30 seconds (`--timeout`, `TRSTCTL_TIMEOUT`) and says how to ask again.
 - An agent that lost the key of a renewal in the middle, for example because its host was
   rebuilt, makes a new key and finishes the renewal. The renewal ended as failed.
 - Renewals go on when the server is busy. Three slow ones stopped all others for half a

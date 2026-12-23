@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
@@ -36,7 +37,13 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	timeout, err := cli.ParseTimeout(os.Getenv("TRSTCTL_TIMEOUT"))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: TRSTCTL_TIMEOUT: %v\n", err)
+		os.Exit(2)
+	}
 	env := cli.Env{
+		Timeout:        timeout,
 		Server:         os.Getenv("TRSTCTL_SERVER"),
 		Token:          os.Getenv("TRSTCTL_TOKEN"),
 		Tenant:         os.Getenv("TRSTCTL_TENANT"),

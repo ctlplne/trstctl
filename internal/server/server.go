@@ -5897,6 +5897,9 @@ func (s *Server) shutdownForRun(ctx context.Context) error {
 
 func (s *Server) shutdown(ctx context.Context, closeStore bool) error {
 	var errs []error
+	if s.api != nil {
+		s.api.Stop()
+	}
 	// Drain the outbox BEFORE closing the pools, not after.
 	//
 	// Pool.Close does more than stop accepting work: it closes the queue and waits

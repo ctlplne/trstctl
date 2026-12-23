@@ -234,8 +234,10 @@ func (a *API) mutatePreparedDurableBound(
 			ContentType: cachedResponseContentType(body), SchedulerTerminalDigest: digest,
 		})
 	}
+	ctx, done := a.changeContext(r)
+	defer done()
 	raw, err := a.idem.DoPreparedDurableEffectBound(
-		r.Context(), tenantID, idempotencyKey, binding,
+		ctx, tenantID, idempotencyKey, binding,
 		func(ctx context.Context, tx pgx.Tx) (orchestrator.PreparedDurableEffectClaim, error) {
 			return prepare(ctx, tenantID, tx)
 		},
@@ -368,10 +370,12 @@ func (a *API) mutateWithRecorderLimit(w http.ResponseWriter, r *http.Request, id
 		raw []byte
 		err error
 	)
+	ctx, done := a.changeContext(r)
+	defer done()
 	if durable {
-		raw, err = a.idem.DoDurableEffectBound(r.Context(), tenantID, idempotencyKey, binding, recordResult)
+		raw, err = a.idem.DoDurableEffectBound(ctx, tenantID, idempotencyKey, binding, recordResult)
 	} else {
-		raw, err = a.idem.DoBound(r.Context(), tenantID, idempotencyKey, binding, recordResult)
+		raw, err = a.idem.DoBound(ctx, tenantID, idempotencyKey, binding, recordResult)
 	}
 	if err != nil {
 		if errors.Is(err, orchestrator.ErrIdempotencyConflict) || errors.Is(err, store.ErrIdempotencyConflict) {

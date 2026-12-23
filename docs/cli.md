@@ -85,17 +85,22 @@ environment form of `TRSTCTL_TOKEN` (or `--token-file`):
 | `--tenant`          | `TRSTCTL_TENANT`          | Tenant id (`X-Tenant-ID`) for header/dev auth.            |
 | `--ca-file`         | `TRSTCTL_CA_FILE`         | PEM CA bundle used to verify the control plane.           |
 | `--idempotency-key` | `TRSTCTL_IDEMPOTENCY_KEY` | Stable key for safe retries; generated per call if unset. |
+| `--timeout`         | `TRSTCTL_TIMEOUT`         | How long to wait for an answer, such as `5m`; 2 minutes if unset. |
 
 `--token` puts the token in process arguments, where other local users can read it,
 so the CLI prints a warning when it is used. A trstctl API token carries its own tenant and scopes, so with a token you
 usually need nothing else. Mutations always send an `Idempotency-Key` so a
 retried command can never execute twice.
 
-Ordinary API calls have a 30-second client deadline. Direct subject erasure and
-retention enforcement automatically use a 10-minute deadline because they may
-perform a synchronous, crash-recoverable event-history rewrite on a large
-tenant. If either command is interrupted, retry it with the same explicit
-`--idempotency-key`; do not assume a client timeout means the server rolled back.
+The CLI waits two minutes for an answer, and longer for commands that need it: direct
+subject erasure and retention enforcement wait 10 minutes, because they may rewrite the
+event history of a large tenant. `--timeout` changes that for one command. `TRSTCTL_TIMEOUT`
+changes it for all of them and never cuts a command short that needs longer.
+
+A change does not stop when the CLI stops waiting, or when a browser is closed: the server
+goes on for up to a minute and records the result. The CLI then prints the key it used.
+Repeat the same command with that `--idempotency-key` to get the result without doing the
+change twice.
 
 For an evaluation server using its self-signed internal certificate, point
 `--ca-file` at the public certificate you inspected and chose to trust. Internal

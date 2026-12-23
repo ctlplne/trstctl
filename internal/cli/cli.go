@@ -51,8 +51,12 @@ type Env struct {
 	// AllowInsecureHTTP permits a cleartext http:// server URL on a host that is
 	// not loopback (C0393). It is an explicit, named opt-in.
 	AllowInsecureHTTP bool
+	// Timeout is how long one request may take; zero means the default of its command. It
+	// does not shorten a command that needs longer, which only the flag does.
+	Timeout time.Duration
 
-	notices io.Writer // where Run says what the operator should know beside the answer
+	timeoutFlag bool
+	notices     io.Writer // where Run says what the operator should know beside the answer
 }
 
 // Run parses args, performs the requested API operation, prints the JSON
@@ -73,6 +77,7 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 	caFile := fs.String("ca-file", env.CAFile, "PEM CA bundle for control-plane TLS (env TRSTCTL_CA_FILE)")
 	idem := fs.String("idempotency-key", env.IdempotencyKey, "Idempotency-Key for a mutation (generated if unset)")
 	allowInsecure := fs.Bool("allow-insecure-http", env.AllowInsecureHTTP || os.Getenv("TRSTCTL_ALLOW_INSECURE_HTTP") == "1", "permit an http:// control-plane URL on a non-loopback host (the token then crosses the network in clear text; env TRSTCTL_ALLOW_INSECURE_HTTP)")
+	timeout := fs.Duration("timeout", 0, "how long to wait for the server's answer, for example 5m (env TRSTCTL_TIMEOUT; the default is 2m, and more for commands that take longer)")
 	globalForce := fs.Bool("force", false, "allow a destructive command")
 	showVersion := false
 	fs.BoolVar(&showVersion, "version", false, "print client version information and exit")
@@ -82,6 +87,13 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 			return 0
 		}
 		return 2
+	}
+	if *timeout < 0 {
+		_, _ = fmt.Fprintln(stderr, "error: --timeout must be a positive duration, for example 5m")
+		return 2
+	}
+	if *timeout > 0 {
+		env.Timeout, env.timeoutFlag = *timeout, true
 	}
 	rest := fs.Args()
 	if len(rest) > 0 && rest[0] == "completion" {
@@ -405,6 +417,10 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 	status, respBody, err := send(query)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "error: %v\n", err)
+		var waiting net.Error
+		if errors.As(err, &waiting) && waiting.Timeout() {
+			_, _ = fmt.Fprintln(stderr, stoppedWaiting(idemKey))
+		}
 		return 1
 	}
 
@@ -432,7 +448,32 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 	return 0
 }
 
-const defaultHTTPTimeout = 30 * time.Second
+// ParseTimeout reads the TRSTCTL_TIMEOUT setting; empty means the default.
+func ParseTimeout(raw string) (time.Duration, error) {
+	if raw = strings.TrimSpace(raw); raw == "" {
+		return 0, nil
+	}
+	timeout, err := time.ParseDuration(raw)
+	if err != nil || timeout <= 0 {
+		return 0, fmt.Errorf("%q is not a duration such as 90s or 5m", raw)
+	}
+	return timeout, nil
+}
+
+// The server gives up on an answer after two minutes, so before that a client that still
+// waits may get one.
+const defaultHTTPTimeout = 2 * time.Minute
+
+// stoppedWaiting says what an operator can do after a timeout. A change is not undone by it:
+// the server goes on with what it has begun.
+func stoppedWaiting(idemKey string) string {
+	const longer = "To wait longer, use --timeout or TRSTCTL_TIMEOUT, for example --timeout 5m."
+	if idemKey == "" {
+		return "The server did not answer in time. " + longer
+	}
+	return "The server did not answer in time and may still finish this change. To get its result without doing it twice, repeat the same command with --idempotency-key " +
+		idemKey + ". " + longer
+}
 
 func httpClientForEnv(env Env, caFile string, minimumTimeout ...time.Duration) (*http.Client, error) {
 	client, err := baseHTTPClientForEnv(env, caFile, minimumTimeout...)
@@ -444,7 +485,10 @@ func httpClientForEnv(env Env, caFile string, minimumTimeout ...time.Duration) (
 
 func baseHTTPClientForEnv(env Env, caFile string, minimumTimeout ...time.Duration) (*http.Client, error) {
 	timeout := defaultHTTPTimeout
-	if len(minimumTimeout) > 0 && minimumTimeout[0] > timeout {
+	if env.Timeout > 0 {
+		timeout = env.Timeout
+	}
+	if len(minimumTimeout) > 0 && minimumTimeout[0] > timeout && !env.timeoutFlag {
 		timeout = minimumTimeout[0]
 	}
 	if env.HTTPClient != nil {
@@ -927,7 +971,7 @@ func splitArgs(args, queryNames []string) (positionals []string, query url.Value
 				canonicalName = strings.ReplaceAll(name, "-", "_")
 			}
 			if !allowed[canonicalName] {
-				if slices.Contains([]string{"server", "token", "token-file", "tenant", "ca-file", "idempotency-key", "allow-insecure-http"}, name) {
+				if slices.Contains([]string{"server", "token", "token-file", "tenant", "ca-file", "idempotency-key", "allow-insecure-http", "timeout"}, name) {
 					return nil, nil, "", false, fmt.Errorf("--%s goes before the command: trstctl-cli --%s ... <command>", name, name)
 				}
 				return nil, nil, "", false, fmt.Errorf("unknown flag --%s", name)
