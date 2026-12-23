@@ -23550,12 +23550,27 @@ export interface components {
             impact?: {
                 [key: string]: "read" | "change" | "destructive";
             };
+            /** @description With schemas=true: one JSON Schema per listed tool. It holds only the members the tool takes (path_params, query, body, subject, identity_id, csr_pem, reason, idempotency_key). An oversized or cyclic part is a plain object that names its schema in GET /api/v1/openapi.json. The MCP bridge sends idempotency_key as the Idempotency-Key header. */
+            input_schemas?: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
             read_only: boolean;
             /** @description The published JSON Schema (draft-07) every tool result conforms to; MCP clients use it as each tool's output schema. */
             result_schema?: {
                 [key: string]: unknown;
             };
+            /**
+             * @description Present when the request names q, names, set, limit or schemas: the set the answer was taken from.
+             * @enum {string}
+             */
+            set?: "all" | "everyday";
             tools: string[];
+            /** @description Present with set: how many tools matched before limit. */
+            total?: number;
+            /** @description True when limit left matching tools out. */
+            truncated?: boolean;
         };
         MCPToolResult: {
             approval_request_id?: string;
@@ -54965,7 +54980,18 @@ export interface operations {
     };
     listMCPTools: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description words that must all occur in a tool's name, description or path, in any case; at most 200 characters */
+                q?: string;
+                /** @description comma-separated exact tool names */
+                names?: string;
+                /** @description all (the default) or everyday, the reviewed set of tools for daily certificate questions */
+                set?: string;
+                /** @description most tools to list (1-100); total and truncated say what was left out */
+                limit?: number;
+                /** @description true adds input_schemas: one JSON Schema per listed tool, for the arguments of POST /api/v1/mcp/tools/{tool} */
+                schemas?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;

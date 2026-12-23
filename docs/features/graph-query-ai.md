@@ -271,7 +271,16 @@ history; it does not infer a cause from unrelated certificate events.
 The [Model Context Protocol](../glossary.md) is how external AI agents call tools.
 With `ai.enable_api` enabled, use `GET /api/v1/mcp/tools` to see the current
 account's tools and `POST /api/v1/mcp/tools/{tool}` to call one. The CLI exposes
-the same list over MCP. By default the tools only read data.
+the same list over MCP. By default the tools only read data. To connect an
+assistant step by step, read [Connect an AI assistant](../guides/connect-an-assistant.md).
+
+A control plane can offer several hundred tools, so the list narrows. Add `q` (words
+that must all occur in a tool's name, description or path), `names` (exact names,
+comma-separated), `set` (`all`, the default, or `everyday`, a reviewed set of at most
+45 tools) and `limit` (1 to 100) to `GET /api/v1/mcp/tools`. With `schemas=true` the
+answer also holds `input_schemas`: for each listed tool one JSON Schema built from its
+route, with only the arguments the tool accepts. `total` and `truncated` say what
+`limit` left out. A caller never sees a tool it cannot call, with any of these options.
 
 The control plane lists temporary credentials and attested workload previews
 only when their respective issuers are enabled. An old client that requests a

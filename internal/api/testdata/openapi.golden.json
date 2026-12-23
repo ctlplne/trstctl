@@ -37852,6 +37852,14 @@
             "description": "Impact per visible tool. Destructive operations require independent approval.",
             "type": "object"
           },
+          "input_schemas": {
+            "additionalProperties": {
+              "additionalProperties": {},
+              "type": "object"
+            },
+            "description": "With schemas=true: one JSON Schema per listed tool. It holds only the members the tool takes (path_params, query, body, subject, identity_id, csr_pem, reason, idempotency_key). An oversized or cyclic part is a plain object that names its schema in GET /api/v1/openapi.json. The MCP bridge sends idempotency_key as the Idempotency-Key header.",
+            "type": "object"
+          },
           "read_only": {
             "type": "boolean"
           },
@@ -37860,11 +37868,27 @@
             "description": "The published JSON Schema (draft-07) every tool result conforms to; MCP clients use it as each tool's output schema.",
             "type": "object"
           },
+          "set": {
+            "description": "Present when the request names q, names, set, limit or schemas: the set the answer was taken from.",
+            "enum": [
+              "all",
+              "everyday"
+            ],
+            "type": "string"
+          },
           "tools": {
             "items": {
               "type": "string"
             },
             "type": "array"
+          },
+          "total": {
+            "description": "Present with set: how many tools matched before limit.",
+            "type": "integer"
+          },
+          "truncated": {
+            "description": "True when limit left matching tools out.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -105056,6 +105080,48 @@
     "/api/v1/mcp/tools": {
       "get": {
         "operationId": "listMCPTools",
+        "parameters": [
+          {
+            "description": "words that must all occur in a tool's name, description or path, in any case; at most 200 characters",
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "comma-separated exact tool names",
+            "in": "query",
+            "name": "names",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "all (the default) or everyday, the reviewed set of tools for daily certificate questions",
+            "in": "query",
+            "name": "set",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "most tools to list (1-100); total and truncated say what was left out",
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "true adds input_schemas: one JSON Schema per listed tool, for the arguments of POST /api/v1/mcp/tools/{tool}",
+            "in": "query",
+            "name": "schemas",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {

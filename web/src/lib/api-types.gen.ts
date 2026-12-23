@@ -7267,9 +7267,13 @@ export interface MCPToolList {
   descriptions?: Record<string, unknown>;
   identity?: string;
   impact?: Record<string, unknown>;
+  input_schemas?: Record<string, unknown>;
   read_only: boolean;
   result_schema?: Record<string, unknown>;
+  set?: "all" | "everyday";
   tools: string[];
+  total?: number;
+  truncated?: boolean;
 }
 
 export interface MCPToolResult {

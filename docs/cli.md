@@ -2183,7 +2183,18 @@ and talks JSON-RPC 2.0 over stdin/stdout, one message per line:
 ```
 
 `initialize`, `ping`, `tools/list` and `tools/call` are served; the token travels in
-the environment, never on the command line. Every `tools/call` becomes
+the environment, never on the command line. A step-by-step setup is in
+[Connect an AI assistant](guides/connect-an-assistant.md).
+
+The default list is the everyday set (at most 45 tools) plus two tools of the bridge:
+`search_tools` (`query`, `limit`) finds any tool this token may call, with its exact
+input schema, and `use_tool` (`name`, `arguments`, `idempotency_key`) calls it. Choose
+the list with `trstctl-cli mcp serve --tools everyday` (the default),
+`--tools all` for every tool, or `--tools name1,name2` for exactly those. Every tool
+carries its exact input schema and a compact output schema. Against a control plane
+that does not know these options, the bridge lists all of its tools as before.
+`trstctl-cli mcp tools` takes `--q`, `--names`, `--set`, `--limit` and `--schemas`
+for the same views. Every `tools/call` becomes
 `POST /api/v1/mcp/tools/{tool}` with your token and a fresh `Idempotency-Key`, so the
 server's tenant scope, RBAC, rate limit and audit apply exactly as for REST; a
 refused call comes back as a readable tool error (`isError: true`), not as a

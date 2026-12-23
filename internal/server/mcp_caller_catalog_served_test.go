@@ -88,7 +88,7 @@ func checkOwnerToolCLI(t *testing.T, env cli.Env, wantNames []string, impact map
 	in.WriteString(`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n")
 	in.WriteString(`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}` + "\n")
 	in.WriteString(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"rest_list_owners","arguments":{}}}` + "\n")
-	if exit := cli.Run(t.Context(), []string{"mcp", "serve"}, env, &in, &out, io.Discard); exit != 0 {
+	if exit := cli.Run(t.Context(), []string{"mcp", "serve", "--tools", "all"}, env, &in, &out, io.Discard); exit != 0 {
 		t.Fatalf("MCP command failed with exit code %d", exit)
 	}
 	dec := json.NewDecoder(&out)

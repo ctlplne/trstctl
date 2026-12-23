@@ -10063,9 +10063,13 @@ MCPToolList = TypedDict(
         'descriptions': dict[str, Any],
         'identity': str,
         'impact': dict[str, Any],
+        'input_schemas': dict[str, Any],
         'read_only': bool,
         'result_schema': dict[str, Any],
+        'set': str,
         'tools': list[str],
+        'total': int,
+        'truncated': bool,
     },
     total=False,
 )

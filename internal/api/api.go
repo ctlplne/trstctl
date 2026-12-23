@@ -1863,7 +1863,13 @@ func (a *API) routes() []route {
 		{method: "GET", path: "/api/v1/ai/status", opID: "aiStatus", summary: "Report the served AI runtime/model posture without leaking model endpoint secrets", handler: a.aiStatus, resSchema: "AIStatus", successCode: "200", perm: authz.GraphRead},
 		{method: "POST", path: "/api/v1/ai/query", opID: "aiQuery", summary: "Answer a typed semantic/NL query over the tenant's data (read-only, grounded)", handler: a.aiQuery, reqSchema: "AIQueryRequest", resSchema: "AIAnswer", successCode: "200", perm: authz.GraphRead},
 		{method: "POST", path: "/api/v1/ai/rca", opID: "aiRCA", summary: "Answer a grounded root-cause / NL question from cited tenant records (read-only)", handler: a.aiRCA, reqSchema: "RCARequest", resSchema: "AIAnswer", successCode: "200", perm: authz.GraphRead},
-		{method: "GET", path: "/api/v1/mcp/tools", opID: "listMCPTools", summary: "List the tenant-scoped MCP tools available to this caller", handler: a.mcpTools, resSchema: "MCPToolList", successCode: "200", perm: authz.MCPTools},
+		{method: "GET", path: "/api/v1/mcp/tools", opID: "listMCPTools", summary: "List the tenant-scoped MCP tools available to this caller", handler: a.mcpTools, query: []param{
+			{name: "q", typ: "string", desc: "words that must all occur in a tool's name, description or path, in any case; at most 200 characters"},
+			{name: "names", typ: "string", desc: "comma-separated exact tool names"},
+			{name: "set", typ: "string", desc: "all (the default) or everyday, the reviewed set of tools for daily certificate questions"},
+			{name: "limit", typ: "integer", desc: "most tools to list (1-100); total and truncated say what was left out"},
+			{name: "schemas", typ: "boolean", desc: "true adds input_schemas: one JSON Schema per listed tool, for the arguments of POST /api/v1/mcp/tools/{tool}"},
+		}, resSchema: "MCPToolList", successCode: "200", perm: authz.MCPTools},
 		{method: "POST", path: "/api/v1/mcp/tools/{tool}", opID: "callMCPTool", summary: "Invoke one MCP tool (read by default; guarded writes when enabled)", handler: a.mcpCall, pathParams: mcpToolPath, reqSchema: "MCPToolCall", resSchema: "MCPToolResult", successCode: "200", perm: authz.MCPTools},
 
 		{method: "GET", path: "/api/v1/agents", opID: "listAgents", summary: "List in-network agents", handler: a.listAgents, query: append([]param{{name: "name", typ: "string", desc: "Exact certificate-bound agent identity. Returns at most one agent and cannot be combined with a search or a cursor."}, nameSearch}, wholePage...), resSchema: "AgentList", successCode: "200", perm: authz.AgentsRead},

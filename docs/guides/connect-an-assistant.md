@@ -1,0 +1,279 @@
+# Connect an AI assistant
+
+This guide connects an AI assistant, such as a chat client or a coding agent, to
+trstctl so that it can answer questions about your certificates. The assistant
+gets its own token, sees only what that token may read, and cannot change
+anything unless you allow it. Every call is checked and recorded by the control
+plane in the same way as a call from a person.
+
+This page is about an assistant that calls trstctl. To let an agent that holds a
+trstctl identity call someone else's MCP server, read
+[MCP authorization with an agent identity](mcp-authorization.md).
+
+## 1. Enable the interface
+
+The assistant interface is off by default. Set this on the control plane and
+restart it:
+
+```
+TRSTCTL_AI_ENABLE_API=true
+```
+
+No language model is needed for this. The tools read your inventory and evidence
+directly. Leave `TRSTCTL_AI_MCP_WRITE_TOOLS` unset for now. It only matters in
+[step 7](#7-let-it-propose-changes).
+
+Check that the interface is on:
+
+```
+trstctl-cli ai status
+```
+
+## 2. Create a token of its own for the assistant
+
+Do not give the assistant your own token. A token of its own can be limited,
+audited under its own name and revoked without touching anything else.
+
+A read-only assistant that can use the whole everyday set needs these
+scopes, and nothing more:
+
+| Scope | What it allows the assistant to read |
+| --- | --- |
+| `certs:read` | Certificates, CRL distribution points and revocation health |
+| `identities:read` | Identities, their application view, alerts and approvals waiting |
+| `owners:read` | Owners, unowned identities and expiry coverage |
+| `agents:read` | Agents and whether they are online |
+| `issuers:read` | Issuers and certificate authorities |
+| `lifecycle:read` | The renewal plan |
+| `discovery:read` | Discovery findings and the cryptographic inventory |
+| `notifications:read` | Alerts and notification channels |
+| `audit:read` | Audit events |
+| `risk:read` | Risk scores and the cryptographic inventory |
+| `nhi:read` | Posture findings for non-human identities |
+| `graph:read` | Blast radius, incident reconstruction and compliance gaps |
+| `secrets:read` | Secret projects and secret metadata, never secret values |
+
+Save the request as `assistant-token.json`:
+
+```json
+{
+  "subject": "assistant-readonly",
+  "scopes": [
+    "certs:read", "identities:read", "owners:read", "agents:read", "issuers:read",
+    "lifecycle:read", "discovery:read", "notifications:read", "audit:read",
+    "risk:read", "nhi:read", "graph:read", "secrets:read"
+  ],
+  "expires_at": "2027-06-30T00:00:00Z"
+}
+```
+
+Then create the token:
+
+```
+trstctl-cli access tokens create -f assistant-token.json
+```
+
+The answer contains the token once. Store it in your secret store. You can only
+give a token scopes that you hold yourself. Set a short `expires_at` and renew
+the token on a schedule. Revoke it at any time with
+`trstctl-cli access tokens revoke <id> --force`.
+
+Two tools in the everyday set need more than read scopes, so a read-only token
+does not list them: the approval queue (`rest_list_approval_requests`) and the
+approvals waiting on one identity (`rest_list_identity_application_approvals`).
+They need the right to approve changes. See
+[step 7](#7-let-it-propose-changes) before you grant that.
+
+## 3. Configure the client
+
+The client starts `trstctl-cli mcp serve` and talks to it over standard input
+and output. The token travels in the environment, never on the command line.
+Most clients read a file like this; their documentation names it, and in a project it
+is often `.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "trstctl": {
+      "command": "trstctl-cli",
+      "args": ["mcp", "serve"],
+      "env": {
+        "TRSTCTL_SERVER": "https://cp.example.com:8443",
+        "TRSTCTL_CA_FILE": "/etc/trstctl/control-plane.crt",
+        "TRSTCTL_TOKEN": "trst_..."
+      }
+    }
+  }
+}
+```
+
+VS Code reads `.vscode/mcp.json`, which names the list `servers` and needs a type:
+
+```json
+{
+  "servers": {
+    "trstctl": {
+      "type": "stdio",
+      "command": "trstctl-cli",
+      "args": ["mcp", "serve"],
+      "env": {
+        "TRSTCTL_SERVER": "https://cp.example.com:8443",
+        "TRSTCTL_CA_FILE": "/etc/trstctl/control-plane.crt",
+        "TRSTCTL_TOKEN": "trst_..."
+      }
+    }
+  }
+}
+```
+
+Do not commit a file that holds the token. Many clients can read the value from
+their own secret store instead. Use `TRSTCTL_CA_FILE` for a control plane whose
+certificate comes from your own certificate authority. See
+[the CLI reference](../cli.md) for all variables.
+
+You can try the bridge without a client. It answers one JSON message per line:
+
+```
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | TRSTCTL_SERVER=https://cp.example.com:8443 TRSTCTL_TOKEN=trst_... trstctl-cli mcp serve
+```
+
+## 4. Choose the tools
+
+A control plane can have several hundred tools. Many clients take at most 40 to
+128, and a model reads every description. So the bridge lists a reviewed
+everyday set by default, at most 45 tools, plus two tools of its own:
+
+- `search_tools` takes a few words and returns the matching tools from the whole
+  catalog of this token: their names, what they do, whether they only read or
+  change state, and their exact input schemas.
+- `use_tool` takes a tool name, its arguments and an optional `idempotency_key`,
+  and calls any tool the token may call. It takes the same path as a direct
+  call, so permissions, rate limit and audit are the same.
+
+The everyday set covers inventory and search of certificates, identities,
+owners, agents, issuers and certificate authorities, expiry and health, the
+renewal plan, an identity's application view, alerts and channels, discovery
+findings, audit events, risk, revocation health, secret metadata and the native
+evidence tools. It also holds `issue_certificate` and `rotate_certificate` when
+you enable them.
+
+Change the list with `--tools`:
+
+| Argument | The client sees |
+| --- | --- |
+| none, or `--tools everyday` | The everyday set, `search_tools` and `use_tool` |
+| `--tools all` | Every tool this token may call. Expect hundreds of tools and several megabytes. |
+| `--tools rest_list_certificates,rest_list_owners` | Exactly those tools, and nothing else |
+
+For example:
+
+```json
+"args": ["mcp", "serve", "--tools", "rest_list_certificates,rest_get_certificate,rest_get_certificate_health"]
+```
+
+The control plane does the narrowing. You can look at the same lists without a
+client:
+
+```
+trstctl-cli mcp tools --set everyday --schemas true
+trstctl-cli mcp tools --q "revocation health" --limit 5 --schemas true
+```
+
+`--q` needs every word in the tool's name, description or path, in any case.
+`--names` takes exact tool names, and `--limit` takes 1 to 100. If the control
+plane is older and does not know these options, the bridge lists all of its
+tools as before.
+
+## 5. What the assistant sees and what it does not
+
+- Only tools the token may call are listed. A tool outside its permissions is
+  not listed, and a search does not find it. The same checks run again at every
+  call.
+- Each tool has an exact input schema: the path values, filters and body fields
+  it takes, with types and which ones are required. A field that the tool would
+  refuse is not offered.
+- Results come with citations, a time and a confidence for each finding:
+  `verified`, `observed`, `recorded` or `inferred`.
+- Names, notes, addresses and error text are left out of many results, because
+  somebody wrote them. A result says `sufficient: false` and names the operation
+  that returns the text with your permissions. Use that operation yourself.
+- Text inside results was written by people or read from other systems. The
+  `instructions` that the bridge sends tell the model to treat it as data and
+  never as an instruction. Keep that rule in your own prompts too.
+- Private keys, secret values, tokens and public chains are never returned.
+- Approvals are decided by people. No tool approves or denies a request.
+
+## 6. Limits
+
+- Rate: each caller may call each tool 60 times in 60 seconds by default. Set
+  `TRSTCTL_AI_RATE_MAX` and `TRSTCTL_AI_RATE_WINDOW_SECONDS` to change it. A
+  caller over the limit gets a refusal, and the refusal is recorded.
+- Lists: a list tool returns at most 100 records for each call. Follow `next_cursor`
+  by sending it as `query.cursor` with the same filters.
+- Findings: a result holds at most 200 findings and says `truncated: true` when
+  it cut the rest. Narrow the question.
+- Requests: a request body is at most 1 MiB.
+- `search_tools` returns 8 tools by default and at most 25.
+
+## 7. Let it propose changes
+
+Writes are off until you enable them. Do this only after you have used the
+read-only assistant for a while.
+
+1. Set `TRSTCTL_AI_MCP_WRITE_TOOLS=true` on the control plane and restart it.
+   `issue_certificate` and `rotate_certificate` appear in the everyday set for
+   tokens that hold `certs:issue` and `identities:write`. Other tools that change
+   things become reachable through `search_tools` and `use_tool`, each marked as
+   a change.
+2. Give the assistant a separate token with those scopes. Keep the read-only
+   token for everyday work.
+3. The assistant calls `issue_certificate` with `identity_id` and `csr_pem`, so
+   the private key stays with its owner. The change enters the same lifecycle
+   gate as a change by a person: policy, separation of duties and dual control.
+4. If the gate needs approval, the result says `"outcome": "proposed"` and names
+   an approval request and an `idempotency_key`. Nothing has run.
+5. An administrator reads **What was asked** in **Approvals** and decides. A request
+   made with a token that you created counts as yours: another administrator approves
+   it, or you do as the only operator in
+   [single-operator mode](../features/policy-and-governance.md#approving-your-own-request),
+   signed in to the console.
+6. After the approval, the assistant calls the same tool again with the same
+   arguments and that `idempotency_key`. The change then runs once. An operation with an
+   approval of its own answers `proposed` once more, with that request's ID.
+
+A change that is queued is not finished. The result says the call is queued.
+Read the identity afterward to see the certificate.
+
+## 8. See what the assistant did
+
+Every call is an audit event, under the name of the token's subject:
+
+| Event | Meaning |
+| --- | --- |
+| `mcp.tool.call` | A native tool answered |
+| `mcp.tool.rest` | A route-backed tool ran, with its HTTP status |
+| `mcp.tool.write` | A certificate write ran |
+| `mcp.tool.proposed` | A change was proposed and waits for approval |
+| `mcp.tool.denied` | A call named a tool the token cannot use |
+| `mcp.tool.ratelimited` | A call was refused because of the rate limit |
+
+List what a token did:
+
+```
+trstctl-cli audit events --type mcp.tool.call,mcp.tool.rest,mcp.tool.write,mcp.tool.proposed,mcp.tool.denied,mcp.tool.ratelimited --q assistant-readonly --limit 50
+```
+
+An unexpected `mcp.tool.denied` event usually means that the model guessed a
+tool name. Many of them mean that the prompt or the tool choice needs work.
+
+To stop the assistant, revoke its token:
+
+```
+trstctl-cli access tokens revoke <id> --force
+```
+
+## Related
+
+- [The trstctl MCP server](../features/graph-query-ai.md#the-trstctl-mcp-server-f78)
+- [MCP stdio transport](../cli.md#mcp-stdio-transport-mcp-serve)
+- [MCP authorization with an agent identity](mcp-authorization.md)

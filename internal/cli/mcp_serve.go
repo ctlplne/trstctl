@@ -38,7 +38,7 @@ var mcpSupportedProtocolVersions = map[string]bool{"2024-11-05": true, "2025-03-
 
 // mcpServeUsage documents the command the way the other custom verbs do.
 func mcpServeUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "usage: trstctl-cli [--server URL] [--token TOKEN] [--ca-file PATH] mcp serve")
+	_, _ = fmt.Fprintln(w, "usage: trstctl-cli [--server URL] [--token TOKEN] [--ca-file PATH] mcp serve [--tools everyday|all|NAME,NAME]")
 	_, _ = fmt.Fprintln(w, "")
 	_, _ = fmt.Fprintln(w, "Serve the trstctl MCP tools to a standard Model Context Protocol client over the")
 	_, _ = fmt.Fprintln(w, "stdio transport (JSON-RPC 2.0, one message per line). The client spawns this command;")
@@ -47,6 +47,11 @@ func mcpServeUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "Writes require server opt-in and permission for the action. Calls are forwarded to")
 	_, _ = fmt.Fprintln(w, "/api/v1/mcp/tools with your token, so the server's tenant scope, RBAC, rate limit and")
 	_, _ = fmt.Fprintln(w, "audit apply unchanged.")
+	_, _ = fmt.Fprintln(w, "")
+	_, _ = fmt.Fprintln(w, "--tools everyday  (default) list the reviewed everyday tools plus search_tools and use_tool;")
+	_, _ = fmt.Fprintln(w, "                  search_tools finds any other tool and use_tool calls it")
+	_, _ = fmt.Fprintln(w, "--tools all       list every tool this token may call")
+	_, _ = fmt.Fprintln(w, "--tools a,b       list exactly the named tools")
 }
 
 type jsonRPCRequest struct {
@@ -76,6 +81,8 @@ type mcpStdioServer struct {
 	server string
 	token  string
 	tenant string
+	// tools is the --tools choice: "everyday", "all" or a comma-separated list.
+	tools  string
 	out    io.Writer
 	errOut io.Writer
 	mu     sync.Mutex
@@ -86,8 +93,9 @@ func runMCPServe(ctx context.Context, args []string, env Env, stdin io.Reader, s
 		mcpServeUsage(stdout)
 		return 0
 	}
-	if len(args) != 0 {
-		_, _ = fmt.Fprintln(stderr, "error: mcp serve takes no arguments")
+	tools, err := parseMCPToolsFlag(args)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "error: %v\n", err)
 		mcpServeUsage(stderr)
 		return 2
 	}
@@ -104,7 +112,7 @@ func runMCPServe(ctx context.Context, args []string, env Env, stdin io.Reader, s
 		_, _ = fmt.Fprintf(stderr, "error: %v\n", err)
 		return 2
 	}
-	s := &mcpStdioServer{ctx: ctx, client: client, server: server, token: token, tenant: tenant, out: stdout, errOut: stderr}
+	s := &mcpStdioServer{ctx: ctx, client: client, server: server, token: token, tenant: tenant, tools: tools, out: stdout, errOut: stderr}
 	return s.serve(stdin)
 }
 
@@ -165,8 +173,7 @@ func (s *mcpStdioServer) dispatch(req jsonRPCRequest) (any, *jsonRPCError) {
 			"protocolVersion": version,
 			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
 			"serverInfo":      map[string]any{"name": "trstctl-cli", "version": buildinfo.Version()},
-			"instructions": "Tools are the tenant-scoped trstctl operations the presented token may call. Read tools answer from served " +
-				"inventory and evidence. Writes require server opt-in and the permissions for the selected operation.",
+			"instructions":    s.instructions(),
 		}, nil
 	case "notifications/initialized", "notifications/cancelled", "notifications/roots/list_changed":
 		return nil, nil
@@ -179,7 +186,7 @@ func (s *mcpStdioServer) dispatch(req jsonRPCRequest) (any, *jsonRPCError) {
 	case "tools/list":
 		return s.listTools()
 	case "tools/call":
-		return s.callTool(req.Params)
+		return s.handleToolCall(req.Params)
 	default:
 		return nil, &jsonRPCError{Code: -32601, Message: "method not found: " + req.Method}
 	}
@@ -192,10 +199,17 @@ type mcpToolsListing struct {
 	Descriptions map[string]string `json:"descriptions"`
 	Impact       map[string]string `json:"impact"`
 	ResultSchema json.RawMessage   `json:"result_schema"`
+	// Set, Total, Truncated and InputSchemas answer the query parameters of a
+	// control plane that knows them. An older one leaves Set empty.
+	Set          string                     `json:"set"`
+	Total        int                        `json:"total"`
+	Truncated    bool                       `json:"truncated"`
+	InputSchemas map[string]json.RawMessage `json:"input_schemas"`
 }
 
 // mcpToolInputSchema is the request contract of POST /api/v1/mcp/tools/{tool}:
-// every field is optional and the server validates what a given tool needs.
+// every field is optional and the server validates what a given tool needs. It
+// is what a tool gets from a control plane that does not publish exact schemas.
 var mcpToolInputSchema = map[string]any{
 	"type": "object",
 	"properties": map[string]any{
@@ -212,7 +226,7 @@ var mcpToolInputSchema = map[string]any{
 	"additionalProperties": true,
 }
 
-func (s *mcpStdioServer) listTools() (any, *jsonRPCError) {
+func (s *mcpStdioServer) listAllToolsLegacy() (any, *jsonRPCError) {
 	status, body, err := do(s.ctx, s.client, s.server, http.MethodGet, "/api/v1/mcp/tools", nil, nil, s.token, s.tenant, "", "")
 	if err != nil {
 		return nil, &jsonRPCError{Code: -32603, Message: "control plane unreachable: " + err.Error()}
@@ -243,7 +257,7 @@ func (s *mcpStdioServer) listTools() (any, *jsonRPCError) {
 			case "change":
 				desc += ". Changes state."
 			case "destructive":
-				desc += ". Requires independent approval. Review the target before proceeding."
+				desc += ". An administrator must approve each call. Review the target before proceeding."
 			}
 		}
 		tool["description"] = desc

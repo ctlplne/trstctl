@@ -119,6 +119,14 @@ type mcpToolsResponse struct {
 	Descriptions map[string]string           `json:"descriptions,omitempty"`
 	Impact       map[string]mcpserver.Impact `json:"impact"`
 	ResultSchema json.RawMessage             `json:"result_schema,omitempty"`
+	// The members below appear only when the request names q, names, set,
+	// limit or schemas. Set names the set the answer was taken from, Total
+	// counts the matching tools before limit, and InputSchemas holds one JSON
+	// Schema per listed tool when schemas=true.
+	Set          string                     `json:"set,omitempty"`
+	Total        *int                       `json:"total,omitempty"`
+	Truncated    bool                       `json:"truncated,omitempty"`
+	InputSchemas map[string]json.RawMessage `json:"input_schemas,omitempty"`
 }
 
 // mcpCallRequest invokes one MCP tool (F78). Read tools use Subject. The guarded
@@ -516,12 +524,20 @@ func (a *API) mcpTools(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, problemUnauthorized())
 		return
 	}
+	filter, err := parseMCPToolFilter(r)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
 	routes := a.routes()
 	srv := a.mcpServerFor(principal, routes, a.aiSurfaceGate(r, principal))
 	tools, readOnly, err := a.mcpVisibleTools(r, principal, srv, routes)
 	if err != nil {
 		a.writeError(w, err)
 		return
+	}
+	if filter.active {
+		tools = slices.DeleteFunc(tools, func(name string) bool { return !filter.keepsName(name) })
 	}
 	byOperation := make(map[string]route, len(routes))
 	for _, rt := range routes {
@@ -543,17 +559,63 @@ func (a *API) mcpTools(w http.ResponseWriter, r *http.Request) {
 			if toolImpact == mcpserver.Read {
 				descriptions[tool] += a.mcpReadUsage(rt)
 			}
-			descriptions[tool] += a.mcpArguments(byOperation[rt.OperationID])
+			if !filter.schemas {
+				descriptions[tool] += a.mcpArguments(byOperation[rt.OperationID])
+			}
 		}
 	}
-	a.writeJSON(w, http.StatusOK, mcpToolsResponse{
+	resp := mcpToolsResponse{
 		Identity:     srv.Identity(),
 		ReadOnly:     readOnly,
 		Tools:        tools,
 		Descriptions: descriptions,
 		Impact:       impact,
 		ResultSchema: mcpserver.ResultSchema(),
-	})
+	}
+	if filter.active {
+		a.narrowMCPTools(&resp, srv, filter, byOperation)
+	}
+	a.writeJSON(w, http.StatusOK, resp)
+}
+
+// narrowMCPTools applies the text search and the limit to a listing whose
+// tools already passed the caller's permissions, then adds the input schemas.
+// Nothing here can add a tool the caller was not offered.
+func (a *API) narrowMCPTools(resp *mcpToolsResponse, srv *mcpserver.Server, filter mcpToolFilter, byOperation map[string]route) {
+	if len(filter.words) > 0 {
+		resp.Tools = slices.DeleteFunc(resp.Tools, func(name string) bool {
+			haystack := name + " " + resp.Descriptions[name]
+			if rt, ok := srv.RESTTool(name); ok {
+				haystack += " " + rt.Path
+			}
+			return !filter.keepsText(haystack)
+		})
+	}
+	total := len(resp.Tools)
+	resp.Set, resp.Total = filter.set(), &total
+	if filter.limit > 0 && total > filter.limit {
+		resp.Tools = resp.Tools[:filter.limit]
+		resp.Truncated = true
+	}
+	kept := make(map[string]bool, len(resp.Tools))
+	for _, name := range resp.Tools {
+		kept[name] = true
+	}
+	for name := range resp.Descriptions {
+		if !kept[name] {
+			delete(resp.Descriptions, name)
+			delete(resp.Impact, name)
+		}
+	}
+	if !filter.schemas {
+		return
+	}
+	resp.InputSchemas = make(map[string]json.RawMessage, len(resp.Tools))
+	for _, name := range resp.Tools {
+		if schema := a.mcpInputSchema(srv, name, byOperation); schema != nil {
+			resp.InputSchemas[name] = mustRawJSON(schema)
+		}
+	}
 }
 
 // mcpArguments lists what a REST-backed tool takes. Every tool shares one input

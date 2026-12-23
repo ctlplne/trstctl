@@ -1,5 +1,11 @@
 ## [Unreleased]
 
+- An assistant finds the right tool. `trstctl-cli mcp serve` listed every tool that its token
+  may call: hundreds, and megabytes of text, which most clients refuse. It now lists about 40
+  for everyday questions, and `search_tools` and `use_tool` reach all the others.
+  `--tools all` lists everything as before. Each tool has an exact input schema.
+  [Connect an AI assistant](docs/guides/connect-an-assistant.md) has the steps and the
+  scopes of a read-only token.
 - Renewals go on when the server is busy. Three slow ones stopped all others for half a
   minute, again and again, so on a loaded host sites whose certificates live for minutes
   served an expired one. A command that ends inside the installation now has 75 seconds

@@ -9055,6 +9055,10 @@ func componentSchemas() map[string]*Schema {
 		"descriptions":  {Type: "object", AdditionalProperties: str(), Description: "What each listed tool does."},
 		"impact":        {Type: "object", AdditionalProperties: &Schema{Type: "string", Enum: []string{"read", "change", "destructive"}}, Description: "Impact per visible tool. Destructive operations require independent approval."},
 		"result_schema": {Type: "object", AdditionalProperties: &Schema{}, Description: "The published JSON Schema (draft-07) every tool result conforms to; MCP clients use it as each tool's output schema."},
+		"set":           {Type: "string", Enum: []string{"all", "everyday"}, Description: "Present when the request names q, names, set, limit or schemas: the set the answer was taken from."},
+		"total":         {Type: "integer", Description: "Present with set: how many tools matched before limit."},
+		"truncated":     {Type: "boolean", Description: "True when limit left matching tools out."},
+		"input_schemas": {Type: "object", AdditionalProperties: &Schema{Type: "object", AdditionalProperties: &Schema{}}, Description: "With schemas=true: one JSON Schema per listed tool. It holds only the members the tool takes (path_params, query, body, subject, identity_id, csr_pem, reason, idempotency_key). An oversized or cyclic part is a plain object that names its schema in GET /api/v1/openapi.json. The MCP bridge sends idempotency_key as the Idempotency-Key header."},
 	}, "read_only", "tools")
 	mcpFinding := object(map[string]*Schema{
 		"finding_id":   {Type: "string", Description: "Stable for the same fact: the same evidence yields the same ID on every call."},

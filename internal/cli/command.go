@@ -914,7 +914,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"ai", "rca"}, Method: "POST", Path: "/api/v1/ai/rca", Body: bodyFile, Summary: "Run an AI root-cause analysis"},
 
 	// MCP tool surface (SURFACE-003).
-	{Name: []string{"mcp", "tools"}, Method: "GET", Path: "/api/v1/mcp/tools", Summary: "List the MCP tools the server exposes"},
+	{Name: []string{"mcp", "tools"}, Method: "GET", Path: "/api/v1/mcp/tools", Query: []string{"q", "names", "set", "limit", "schemas"}, Summary: "List the MCP tools the server exposes"},
 	{Name: []string{"mcp", "call"}, Method: "POST", Path: "/api/v1/mcp/tools/{tool}", Body: bodyFile, Summary: "Invoke an MCP tool"},
 
 	// Secret store, dynamic leases, secret sharing, and dynamic PKI secret (GAP-006).
