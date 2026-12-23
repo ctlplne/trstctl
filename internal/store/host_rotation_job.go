@@ -151,6 +151,9 @@ func (s *Store) SaveHostRotationLookup(ctx context.Context, tenantID string, job
 	})
 }
 
+// ErrHostRotationResultBusy says that somebody else records the result right now.
+var ErrHostRotationResultBusy = errors.New("host rotation result is already being reconciled")
+
 // WithHostRotationResultLock serializes result lookup/publish for one retired
 // job across replicas. A busy job rejects fast; unrelated jobs do not wait on it.
 func (s *Store) WithHostRotationResultLock(ctx context.Context, tenantID string, jobID int64, fn func(context.Context) error) error {
@@ -165,7 +168,7 @@ func (s *Store) WithHostRotationResultLock(ctx context.Context, tenantID string,
 		return err
 	}
 	if !held {
-		return errors.New("host rotation result is already being reconciled")
+		return ErrHostRotationResultBusy
 	}
 	defer func() {
 		unlockCtx, cancel := context.WithTimeout(context.Background(), time.Second)

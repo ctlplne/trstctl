@@ -672,13 +672,18 @@ func (a *API) listAgents(w http.ResponseWriter, r *http.Request) {
 		afterCreatedAt = ts
 		afterID = id
 	}
+	text, err := searchText(r)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
 	var agents []store.Agent
 	name := r.URL.Query().Get("name")
 	if name == "" {
-		agents, err = a.store.ListAgentsPage(r.Context(), tenantID, afterCreatedAt, afterID, limit)
+		agents, err = a.store.SearchAgentsPage(r.Context(), tenantID, text, afterCreatedAt, afterID, limit)
 	} else {
-		if afterCreatedAt != nil || mtls.ValidateAgentCommonName(name) != nil {
-			a.writeError(w, errStatus(http.StatusBadRequest, "use an exact agent name without a pagination cursor"))
+		if afterCreatedAt != nil || text != "" || mtls.ValidateAgentCommonName(name) != nil {
+			a.writeError(w, errStatus(http.StatusBadRequest, "use an exact agent name without a search or a pagination cursor"))
 			return
 		}
 		var ag store.Agent

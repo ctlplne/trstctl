@@ -54,6 +54,10 @@ type identityLifecyclePreviewResponse struct {
 	ProfileRefusal string `json:"profile_refusal,omitempty"`
 	// KeyPlan says, before a renewal runs, who will create the next key.
 	KeyPlan *renewalKeyPlan `json:"key_plan,omitempty"`
+	// ServedCertificateID is the certificate that the endpoint of an identity about to be
+	// revoked serves now. Revoking only that certificate keeps the identity, and trstctl
+	// replaces it where it is served.
+	ServedCertificateID string `json:"served_certificate_id,omitempty"`
 	// refusals are the warnings that made Ready false, each as it reads in
 	// Warnings; the application view's review plan names them apart from
 	// the other warnings (A244-L2).
@@ -435,7 +439,20 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 			if binding.TargetID != "" {
 				target = "deployment target " + binding.TargetID
 			}
-			plan.Warnings = append(plan.Warnings,
+			served, deployed, err := a.store.LatestDeployedCertificateFingerprintForIdentity(ctx, tenantID, id)
+			if err != nil {
+				return identityLifecyclePreviewResponse{}, err
+			}
+			for _, cert := range certs {
+				if deployed && cert.Fingerprint == served {
+					plan.ServedCertificateID = cert.ID
+				}
+			}
+			replace := "Nothing replaces the certificate of “" + identity.Name + "” after this: revoking the identity also ends its renewals."
+			if plan.ServedCertificateID != "" && plan.Ready && store.ReplacedWhenRevoked(req.Reason) {
+				replace += " To withdraw the certificate and get a new one in its place, revoke only the certificate: POST /api/v1/certificates/bulk-revoke with certificate_ids [\"" + plan.ServedCertificateID + "\"]."
+			}
+			plan.Warnings = append(plan.Warnings, replace,
 				"CA revocation and an identity state change alone do not stop "+target+
 					". It may still serve the revoked certificate to clients that do not enforce CRLs or OCSP. For key compromise, stop or replace the serving credential immediately; never roll back to a revoked predecessor.")
 			plan.VerificationSteps = append(plan.VerificationSteps,

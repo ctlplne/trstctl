@@ -165,11 +165,27 @@ For the same view over the API, send an inclusive `expiring_from` and an
 exclusive `expiring_before` to `GET /api/v1/certificates`. Reuse both timestamps
 with every cursor so the window stays fixed while you page through the estate.
 
+### See which certificates need you
+
+The top of **Certificates** says how many active certificates need a person, out of the
+whole inventory: those that have ended, those whose renewal failed, and those that end
+within 30 days and that neither trstctl nor a client of its own renews. A certificate that
+trstctl renews on time is not among them, however short its life is. The same list is
+`GET /api/v1/certificates?needs_action=true` and
+`trstctl-cli certificates list --needs-action=true --all`. The page also counts the
+certificates that nobody is responsible for.
+
+A certificate's own page names each place where trstctl installed it, whether the service
+was seen presenting it, and whether that place holds another certificate since. This part
+needs `connectors:read`.
+
 ### Find a certificate across the inventory
 
 Open **Certificates** and use **Search certificates** to find a known credential
 without loading unrelated pages first. Search checks the authenticated tenant's
 subject, SANs, issuer, serial, fingerprint, lifecycle status, and deployment location.
+A serial number is found as `openssl` or a browser prints it too, with colons, capital
+letters or leading zeros.
 The list stays paginated; its loaded count is not a total search-result count.
 
 The console waits briefly after typing, cancels obsolete reads, and keeps the search

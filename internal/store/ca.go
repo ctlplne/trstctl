@@ -752,6 +752,22 @@ func (s *Store) GetKeyCeremony(ctx context.Context, tenantID, id string) (KeyCer
 	return c, err
 }
 
+// ListKeyCeremonyIDs returns the ceremonies of a tenant with that status, or with any for an
+// empty one, the newest first.
+func (s *Store) ListKeyCeremonyIDs(ctx context.Context, tenantID, status string, limit int) ([]string, error) {
+	var ids []string
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT id::text FROM ca_key_ceremonies
+			WHERE tenant_id = $1 AND ($2 = '' OR status = $2) ORDER BY created_at DESC, id LIMIT $3`, tenantID, status, limit)
+		if err != nil {
+			return err
+		}
+		ids, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		return err
+	})
+	return ids, err
+}
+
 // Keep pre-fix event-backed approvals in the audit history, but give them no
 // quorum power when the custodian minted a token for the ceremony opener.
 func (s *Store) countIndependentKeyCeremonyApprovalsTx(ctx context.Context, tx pgx.Tx, tenantID, ceremonyID, opener string) (int, error) {

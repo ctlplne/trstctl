@@ -3,6 +3,7 @@
 package server
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -82,5 +83,68 @@ func TestServedSingleOperatorSettingRefusedUnderRegulatedGovernance(t *testing.T
 	}
 	if status, body := secretsReqKey(t, h, http.MethodPut, path, admin, "so-reg-off", map[string]any{"enabled": false}); status != http.StatusOK {
 		t.Fatalf("disable under regulated governance = %d %s, want 200", status, body)
+	}
+}
+
+// A one-person installation that never turned the mode on has nobody who could approve, and
+// neither the answer nor the refusal said how to go on. Both do now, and not to a tenant
+// that has a second operator.
+func TestServedOnlyOperatorHearsAboutSingleOperatorMode(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	alone := seedScopedTokenSubject(t, h.store, h.tenant, "alice@customer.test", "*")
+	spec := map[string]any{"common_name": "Only operator root", "max_path_len": 1, "ttl_seconds": 31536000,
+		"extended_key_usages": []string{"serverAuth"}, "signature_algorithm": "ecdsa-p256"}
+	approve := func(key string) string {
+		t.Helper()
+		ceremony := createCACeremony(t, h, alone, "create_root", "", spec, 1, key)
+		status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/ca/ceremonies/"+ceremony.ID+"/approvals", alone, key+"-approve", map[string]any{})
+		if status != http.StatusConflict {
+			t.Fatalf("the opener's ordinary approval = %d %s, want 409", status, body)
+		}
+		return string(body)
+	}
+	only := func() bool {
+		t.Helper()
+		status, body := secretsReq(t, h, http.MethodGet, "/api/v1/tenant/single-operator", alone, nil)
+		if status != http.StatusOK {
+			t.Fatalf("read the setting = %d %s", status, body)
+		}
+		return strings.Contains(string(body), `"only_operator":true`)
+	}
+	if refusal := approve("alone"); !only() || !strings.Contains(refusal, "PUT /api/v1/tenant/single-operator") {
+		t.Fatalf("the only operator is told %s (only_operator=%t), want how to approve alone", refusal, only())
+	}
+	if status, body := secretsReqKey(t, h, http.MethodPut, "/api/v1/access/members/bob@customer.test", alone, "second-operator",
+		map[string]any{"roles": []string{"operator"}}); status != http.StatusOK {
+		t.Fatalf("add a second operator = %d %s", status, body)
+	}
+	if refusal := approve("two"); only() || strings.Contains(refusal, "single-operator") {
+		t.Fatalf("with a second operator the refusal reads %s (only_operator=%t)", refusal, only())
+	}
+	// The second operator finds what waits without being sent an ID.
+	listed := func(query string) int {
+		t.Helper()
+		status, body := secretsReq(t, h, http.MethodGet, "/api/v1/ca/ceremonies"+query, alone, nil)
+		if query == "?status=done" {
+			return status
+		}
+		var list struct {
+			Items []struct {
+				Status, Opener string
+				Threshold      int
+			}
+		}
+		if err := json.Unmarshal(body, &list); err != nil || status != http.StatusOK {
+			t.Fatalf("list the ceremonies = %d %s, %v", status, body, err)
+		}
+		for _, item := range list.Items {
+			if item.Status != "pending" || item.Opener != "alice@customer.test" || item.Threshold != 1 {
+				t.Fatalf("listed ceremony %+v", item)
+			}
+		}
+		return len(list.Items)
+	}
+	if listed("?status=pending") != 2 || listed("") != 2 || listed("?status=completed") != 0 || listed("?status=done") != http.StatusBadRequest {
+		t.Fatal("the list does not hold exactly the two waiting ceremonies")
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -114,6 +115,140 @@ func TestServedRevokedCertificateInServiceIsReplaced(t *testing.T) {
 	}
 	if got := host.status(); got != "deployed" {
 		t.Fatalf("the refused renewal left the identity %s", got)
+	}
+}
+
+// Who revokes the identity instead of its certificate ends the renewals too, and the
+// endpoint keeps the revoked certificate. The review says so and names the certificate to
+// revoke instead, the report says where it still is, and its owner hears of it once when
+// nobody has acted.
+func TestServedRevokedIdentityInServiceIsAnnounced(t *testing.T) {
+	host := newHealingHost(t, "revoked-identity.test", "720h", nil)
+	ctx := t.Context()
+	cert, err := host.store.GetCertificateByFingerprint(ctx, host.tenant, host.issueFirst())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if setup, err := host.store.TenantSetupChecklistFor(ctx, host.tenant); err != nil || !setup.FirstWorkloadCertificate {
+		t.Fatalf("with a certificate that an agent put in service, setup still asks for the first one (%v)", err)
+	}
+	revoke := map[string]any{"to": "revoked", "reason": "superseded"}
+	if code, body := host.transition("/transitions/preview", revoke); code != http.StatusOK || !strings.Contains(string(body), "Nothing replaces the certificate") ||
+		!strings.Contains(string(body), `"served_certificate_id":"`+cert.ID+`"`) {
+		t.Fatalf("preview revoking the identity = %d %s", code, body)
+	}
+	if code, body := host.transition("/transitions", revoke); code != http.StatusOK {
+		t.Fatalf("revoke the identity = %d %s", code, body)
+	}
+	if _, err := host.srv.outbox.DispatchOneScoped(ctx, host.srv.obHandler, orchestrator.DestinationScope{IncludePrefixes: []string{"revocation.publish"}}); err != nil {
+		t.Fatal(err)
+	}
+	old := host.identityID
+	holds := func() string {
+		t.Helper()
+		code, body := secretsReq(t, host.servedHarness, http.MethodGet, "/api/v1/identities/"+old+"/revocation-report", host.token, nil)
+		var report struct {
+			Certificates []struct {
+				Destinations []struct{ Target, Now string }
+			}
+		}
+		if err := json.Unmarshal(body, &report); err != nil || code != http.StatusOK || len(report.Certificates) != 1 || len(report.Certificates[0].Destinations) != 1 {
+			t.Fatalf("revocation report = %d %s, %v", code, body, err)
+		}
+		return report.Certificates[0].Destinations[0].Now
+	}
+	if got := holds(); got != "still_deployed" {
+		t.Fatalf("after the revocation the destination reads %q", got)
+	}
+	// deployed is what the certificate's own page says about the destination.
+	deployed := func(permissions ...string) (now string, verified bool) {
+		t.Helper()
+		code, body := secretsReq(t, host.servedHarness, http.MethodGet, "/api/v1/certificates/"+cert.ID, seedScopedToken(t, host.store, host.tenant, permissions...), nil)
+		var detail struct {
+			Deployments []struct {
+				Target, Now string
+				Verified    bool
+			}
+		}
+		if err := json.Unmarshal(body, &detail); err != nil || code != http.StatusOK || len(detail.Deployments) > 1 {
+			t.Fatalf("certificate detail = %d %s, %v", code, body, err)
+		}
+		if len(detail.Deployments) == 0 {
+			return "", false
+		}
+		if detail.Deployments[0].Target != host.target.Name {
+			t.Fatalf("the certificate is said to be on %q", detail.Deployments[0].Target)
+		}
+		return detail.Deployments[0].Now, detail.Deployments[0].Verified
+	}
+	if now, verified := deployed("certs:read", "connectors:read"); now != "still_deployed" || !verified {
+		t.Fatalf("the certificate's page says %q, verified %t; want the destination that still serves it", now, verified)
+	}
+	if now, _ := deployed("certs:read"); now != "" {
+		t.Fatal("a reader without access to the destinations was told one")
+	}
+	sweep := func(after time.Duration) int {
+		t.Helper()
+		n, err := host.srv.runRevokedInServiceNoticesAt(ctx, time.Now().UTC().Add(after))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := sweep(0); n != 0 {
+		t.Fatalf("%d notices went out before anybody could act", n)
+	}
+	if n := sweep(25 * time.Minute); n != 1 {
+		t.Fatalf("%d notices went out for one revoked identity in service", n)
+	}
+	host.srv.revokedInServiceUntil.Store(0) // a restarted control plane looks at the same day again
+	if n := sweep(26 * time.Minute); n != 0 {
+		t.Fatalf("%d more notices went out for the same revocation", n)
+	}
+	var payload []byte
+	if err := host.store.WithTenant(ctx, host.tenant, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT payload FROM outbox WHERE tenant_id = $1 AND destination = $2`, host.tenant, notify.DestinationRevocation).Scan(&payload)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var alert notify.Alert
+	if err := json.Unmarshal(payload, &alert); err != nil || alert.Kind != notify.KindRevokedInService || alert.IdentityID != old ||
+		!strings.Contains(alert.Detail, host.target.Name) || !strings.Contains(alert.Detail, "replace_identity_id") {
+		t.Fatalf("the notice reads %+v, %v", alert, err)
+	}
+
+	// Another identity takes over the destination, as a replacement binding does.
+	identity, err := host.store.GetIdentity(ctx, host.tenant, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host.identityID = uuid.NewString()
+	if _, err := host.srv.orch.EnsureIdentity(ctx, host.tenant, host.identityID, store.Identity{Kind: identity.Kind, Name: identity.Name, OwnerID: identity.OwnerID, Attributes: identity.Attributes}); err != nil {
+		t.Fatal(err)
+	}
+	host.issueFirst()
+	if got := holds(); got != "replaced" {
+		t.Fatalf("after another identity took over the destination reads %q", got)
+	}
+	if now, _ := deployed("certs:read", "connectors:read"); now != "replaced" {
+		t.Fatalf("after another identity took over the certificate's page says %q", now)
+	}
+	now := time.Now().UTC()
+	if rows, err := host.store.ListRevokedInService(ctx, host.tenant, now.Add(-time.Hour), now, 10); err != nil || len(rows) != 0 {
+		t.Fatalf("after the replacement %+v still count as in service, %v", rows, err)
+	}
+}
+
+func TestRevokedInServiceNoticeNamesAFewOfMany(t *testing.T) {
+	at := time.Date(2026, 12, 23, 6, 7, 0, 0, time.UTC)
+	var group []store.RevokedInService
+	for _, name := range []string{"a", "b", "c", "d", "e", "f", "g"} {
+		group = append(group, store.RevokedInService{IdentityID: name, Name: name + ".example.test", OwnerID: "o", RevokedAt: at})
+	}
+	alert := revokedInServiceNotice("tenant", revokedInServiceNoticeKey(group[0]), group, store.Owner{Name: "Web"})
+	if alert.Subject != "7 services" || !strings.Contains(alert.Detail, "e.example.test and 2 more still present") || strings.Contains(alert.Detail, "f.example.test") ||
+		alert.OperationID != "revoked-in-service:o:2026-12-23T06:00:00Z" || alert.IdentityID != "" {
+		t.Fatalf("notice of many = %+v", alert)
 	}
 }
 

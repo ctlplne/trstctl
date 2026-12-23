@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
+	"unicode/utf8"
 
 	"trstctl.com/trstctl/internal/store"
 )
@@ -54,6 +56,15 @@ func pageLimitUpTo(r *http.Request, most int) (int, error) {
 		limit = n
 	}
 	return limit, nil
+}
+
+// searchText reads the q parameter of a list that is searched before it is paged.
+func searchText(r *http.Request) (string, error) {
+	text := strings.TrimSpace(r.URL.Query().Get("q"))
+	if !utf8.ValidString(text) || utf8.RuneCountInString(text) > 256 || strings.ContainsRune(text, 0) {
+		return "", errStatus(http.StatusBadRequest, "q must be valid UTF-8, at most 256 characters, without NUL")
+	}
+	return text, nil
 }
 
 // topRows reads the limit of a report that is not paged: how many rows to return, or -1

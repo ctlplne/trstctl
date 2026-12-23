@@ -6389,6 +6389,11 @@
   "schema": "ManagedTenantProvisionRequest",
   "fields": [
    {
+    "name": "allow_unassigned_names",
+    "type": "boolean",
+    "description": "Registers a second tenant although no DNS names are assigned to the tenants that would share the built-in issuing CA, and the first tenant's certificates from…"
+   },
+   {
     "name": "data_residency",
     "type": "string"
    },

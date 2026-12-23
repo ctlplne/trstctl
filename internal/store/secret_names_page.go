@@ -13,7 +13,8 @@ import (
 // name after, in name order, leaving out every name under one of hidden
 // ("<project>/<environment>/" prefixes): the graph's keyset read of the
 // secret store (G1-L4).
-func (s *Store) ListSecretNamesAfter(ctx context.Context, tenantID, after string, hidden []string, limit int) ([]Secret, error) {
+// Only names that contain text are returned, whatever its case; all of them for an empty one.
+func (s *Store) ListSecretNamesAfter(ctx context.Context, tenantID, after, text string, hidden []string, limit int) ([]Secret, error) {
 	if limit <= 0 || limit > 1000 {
 		limit = 1000
 	}
@@ -27,9 +28,10 @@ func (s *Store) ListSecretNamesAfter(ctx context.Context, tenantID, after string
 			`SELECT id::text, tenant_id::text, name, coalesce(owner_id::text, ''), version, created_at, updated_at
 			   FROM secret_store
 			  WHERE tenant_id = $1 AND name > $2 AND NOT (name LIKE ANY($3::text[]))
+			    AND ($5::text = '' OR position(lower($5) IN lower(name)) > 0)
 			  ORDER BY name
 			  LIMIT $4`,
-			tenantID, after, exclude, limit)
+			tenantID, after, exclude, limit, text)
 		if err != nil {
 			return err
 		}

@@ -26,7 +26,7 @@ helm get values trstctl -n trstctl -o yaml > trstctl-values.before.yaml
 - Confirm `trstctl_signer_up == 1`.
 - Set `TRSTCTL_CA_FILE` to the trusted public CA bundle for the control-plane
   certificate; never disable TLS verification to get through an outage.
-- Record `trstctl-cli agents list` and inventory counts before the upgrade.
+- Record `trstctl-cli agents list --all` and inventory counts before the upgrade.
 - Run `trstctl --check-config` in the candidate environment and confirm the
   `agent_channel.*` lines match the planned fleet topology.
 
@@ -447,7 +447,7 @@ kubectl -n trstctl rollout status deployment/trstctl-signer --timeout=10m
   heartbeat intervals.
 - `sum(increase(trstctl_agent_bulkhead_rejections_total[5m]))` stays `0`.
 - Agent logs return to `heartbeat ok`.
-- `trstctl-cli agents list` keeps the same fleet count and shows expected versions.
+- `trstctl-cli agents list --all` keeps the same fleet count and shows expected versions.
 - Inventory counts stay stable. Upgrade should not remove certificate, SSH, or
   agent inventory rows.
 - Kubernetes events do not show repeated crash loops, failed mounts, or readiness
@@ -463,7 +463,7 @@ Rollback immediately when:
   `TrstctlAgentFleetStale` fires; these alerts encode the 2 percent
   missed-heartbeat threshold.
 - `TrstctlAgentBulkheadSaturated` fires continuously.
-- `trstctl-cli agents list` loses hosts that were healthy before the upgrade.
+- `trstctl-cli agents list --all` loses hosts that were healthy before the upgrade.
 - Inventory counts decrease without an explicit migration note.
 - The rendered chart opens or closes the agent channel differently from the
   `trstctl --check-config` output.
@@ -504,7 +504,7 @@ curl --config "$TRSTCTL_METRICS_CURL_CONFIG" -fsS --cacert "$TRSTCTL_CA_FILE" ht
 1. `/readyz` is `200`.
 2. `trstctl_signer_up == 1`.
 3. `trstctl_agents_stale_total / clamp_min(trstctl_agents_total, 1) <= 0.02`.
-4. `trstctl-cli agents list` has the expected host count.
+4. `trstctl-cli agents list --all` has the expected host count.
 5. Inventory counts match the pre-upgrade baseline.
 6. Store `helm history`, rendered manifests, and the before/after counts in the
    change ticket.

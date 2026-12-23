@@ -752,7 +752,7 @@ func (d *Dispatcher) effectiveChannels(ctx context.Context, alert Alert) ([]Noti
 func routingSelectorForAlert(alert Alert) RoutingSelector {
 	selector := RoutingSelector{}
 	switch alert.Kind {
-	case KindCertificateExpiry, KindRenewalFailed, KindRenewalRecovered:
+	case KindCertificateExpiry, KindRenewalFailed, KindRenewalRecovered, KindRevokedInService:
 		selector.Workspace = "certificate-lifecycle"
 	default:
 		selector.Workspace = "trust-operations"
@@ -919,6 +919,8 @@ func FormatMessage(a Alert) string {
 		b.WriteString("Certificate renewal attempt failed")
 	case KindRenewalRecovered:
 		b.WriteString("Certificate renewal recovered")
+	case KindRevokedInService:
+		b.WriteString("A revoked certificate is still in service")
 	case KindUnexpectedIssuance:
 		b.WriteString("Unexpected certificate issuance")
 	case KindCredentialDrift:

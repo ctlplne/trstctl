@@ -38,6 +38,7 @@ source with a scoped credential after restart.
 | `TRSTCTL_SERVER_TLS_KEY_FILE` | — | Server private key (PEM); **required** when `mode=file`. |
 | `TRSTCTL_SERVER_TLS_INTERNAL_STATE_FILE` | `data/tls/internal-server.pem` | Mode-`0600` combined certificate/private-key state used only by `mode=internal`. Keep it on persistent private storage so an inspected evaluation trust pin survives restart. Never distribute this file; capture only the public certificate from the TLS endpoint. |
 | `TRSTCTL_SERVER_TLS_INTERNAL_TRUST_FILE` | `data/tls/internal-server.crt` | Certificate-only PEM published by `mode=internal`. Give this file to evaluation clients that must verify the self-signed server. It contains no private key and must never point at the private state file above. |
+| `TRSTCTL_SERVER_TLS_INTERNAL_NAMES` | — | Names and IP addresses, separated by commas, that the built-in certificate of `mode=internal` covers besides `localhost` and this machine's name, such as `trstctl.example.internal,10.0.0.5`. When the stored certificate lacks one, the next start renews it for the same key and says so; clients that trust a copy need the new public file. The Helm chart sets the names of its Service. In a file: `server.tls.internal_names`. |
 | `TRSTCTL_SERVER_TLS_MIN_VERSION` | `1.3` | Lowest TLS version the served listener negotiates. `1.3` is the default and the only floor for a credential control plane; `1.2` is an explicit opt-in for device-enrollment fleets whose stock EST/SCEP/CMP clients cap at TLS 1.2 (cisco libest does), and offers AEAD suites only. |
 | `TRSTCTL_DEV_ALLOW_PLAINTEXT` | `false` | Explicit local-dev override required when `TRSTCTL_SERVER_TLS_MODE=disabled`; `TRSTCTL_SERVER_ADDR` must also bind loopback only. |
 | `TRSTCTL_SERVER_TRUSTED_PROXIES` | empty (no proxy trusted) | Comma-separated CIDRs or addresses of the load balancers or reverse proxies in front of the control plane (`server.trusted_proxies`, M1-L1). From a peer inside one, `X-Forwarded-For` names the client: the right-most address that is not itself a trusted proxy. From any other peer it is ignored. Usage networks (M1), EST's and ACME's per-client limits and OIDC sign-in limits count that client. A prefix matching every address (`0.0.0.0/0`, `::/0`) is refused. |
@@ -5939,12 +5940,22 @@ deployment operator controls for it in the configuration file:
 
 These grants cover the built-in platform CA's common names and DNS SANs on API,
 protocol, and secret-PKI issuance. A tenant's certificate profile may narrow a
-grant but cannot widen it. Missing grants refuse issuance once multiple tenants
-exist; malformed or cross-tenant overlapping suffixes refuse startup. The
-single-tenant evaluation default keeps its existing name behavior until another
-tenant is registered. The shared platform CA has no multi-tenant grant for IP,
-email, or URI SANs; use an explicitly selected tenant authority for those names
-and the tenant SPIFFE issuer for workload identities.
+grant but cannot widen it. Malformed or cross-tenant overlapping suffixes refuse
+startup. The shared platform CA has no multi-tenant grant for IP, email, or URI SANs;
+use an explicitly selected tenant authority for those names and the tenant SPIFFE
+issuer for workload identities. A private or external CA needs no grant.
+
+A deployment with one tenant needs none either. As soon as there are two, the platform
+CA signs only assigned names, so:
+
+- Registering the second tenant is refused while nothing is assigned and the first one
+  has live certificates from this CA. They could no longer renew. Assign the names,
+  restart the control plane, and register the tenant again. `trstctl token create
+  --allow-unassigned-names` and `allow_unassigned_names` in the provider API go on
+  without them, for example when the first tenant is about to move to its own CA.
+- A request for a name that is not assigned is refused when it is made, with the code
+  `builtin_ca_names_refused` and the name. A renewal of such a certificate fails at once
+  with that reason instead of being tried again and again.
 
 In Helm deployments, the signer key store uses local KEK custody by default:
 `kek.existingSecret` or eval-only `kek.generate=true` mounts

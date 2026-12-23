@@ -5,6 +5,7 @@ package store_test
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -44,7 +45,7 @@ func TestCertificateOrderTiesMissingValuesAndTenantAnchor(t *testing.T) {
 		t.Run(string(order), func(t *testing.T) {
 			read := func(after string, limit int) []store.Certificate {
 				t.Helper()
-				rows, err := s.SearchOrderedCertificatesPage(ctx, tenantA, after, nil, limit, nil, nil, "", order)
+				rows, err := s.SearchOrderedCertificatesPage(ctx, tenantA, after, nil, limit, nil, nil, "", order, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -77,7 +78,36 @@ func TestCertificateOrderTiesMissingValuesAndTenantAnchor(t *testing.T) {
 			}
 		})
 	}
-	if _, err := s.SearchOrderedCertificatesPage(ctx, tenantA, store.ZeroUUID, nil, 1, nil, nil, "", "invalid"); err == nil {
+	if _, err := s.SearchOrderedCertificatesPage(ctx, tenantA, store.ZeroUUID, nil, 1, nil, nil, "", "invalid", nil); err == nil {
 		t.Fatal("invalid order accepted")
+	}
+}
+
+// openssl prints a serial number in whole bytes and with colons, and a fingerprint with
+// colons. A serial number that begins with a zero is stored without it.
+func TestSearchCertificatesTakesNumbersAsOpensslPrintsThem(t *testing.T) {
+	s := newStore(t)
+	seedTwoTenants(t, s)
+	ctx := t.Context()
+	for serial, fingerprint := range map[string]string{"cf472700bfbb22a05e0f00834872060": strings.Repeat("ab", 32), "804b59": strings.Repeat("cd", 32)} {
+		if _, err := s.UpsertCertificate(ctx, store.Certificate{TenantID: tenantA, Subject: "CN=" + serial[:2], Issuer: "CN=local", Serial: serial,
+			Fingerprint: fingerprint, Source: "discovery:network", Status: "active"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for query, want := range map[string]int{
+		"0CF472700BFBB22A05E0F00834872060":                1,
+		"0c:f4:72:70:0b:fb:b2:2a:05:e0:f0:08:34:87:20:60": 1,
+		"cf472700bfbb":            1,
+		"AB:AB:AB:AB":             1,
+		"00804B59":                1,
+		":":                       0,
+		"0000":                    0,
+		"0CF472700BFBB22A05E0F01": 0,
+	} {
+		rows, err := s.SearchCertificatesPage(ctx, tenantA, store.ZeroUUID, nil, 10, nil, nil, query)
+		if err != nil || len(rows) != want {
+			t.Errorf("search %q finds %d certificates, %v; want %d", query, len(rows), err, want)
+		}
 	}
 }

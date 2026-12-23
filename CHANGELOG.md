@@ -1,7 +1,47 @@
 ## [Unreleased]
 
+- An outage of the signer or of the event log is waited out, and requests say so. After
+  about eight minutes without the signer, every waiting request, renewal and revocation
+  ended as failed, and until then nothing told why. They now wait for as long as the
+  outage lasts, go on within seconds of its end, and name the cause on the request, on
+  the identity and in **System health**. EST, SCEP, CMP and ACME clients are asked to
+  come back (`503` with `Retry-After`), and `/readyz` still reports the signer.
+- One person can run every approval in the console. The pages that waited for a second
+  custodian, the setup wizard among them, showed a one-person installation an **Approve**
+  button that stayed disabled. They now offer single-operator mode where it is off and
+  the approval where it is on. The wizard asks whether you work alone.
+- CA ceremonies that wait for an approval are listed: under **Certificate authorities →
+  Lifecycle**, at `GET /api/v1/ca/ceremonies` and with `trstctl-cli ca ceremonies list`.
+  Finding one took its ID.
+- Revoking an identity warns when a service still uses its certificate. trstctl does not
+  renew a revoked identity, so the site went on serving a revoked certificate and nobody
+  was told. The preview names the destination, the owner gets a notice
+  (`certificate.revoked_in_service`) when the certificate is still there ten minutes
+  later, and the identity's page offers to authorize a new one or to revoke only the
+  certificate, which is then replaced
+  ([the difference](docs/start-here/web-servers.md#revoke-replace-and-retire)).
+- The **Certificates** page counts the whole inventory. "Certificates need action" and the
+  chart of the next 90 days counted the rows that were loaded and, with certificates that
+  live for hours, those that trstctl renews by itself. A certificate's page names the
+  places where it is installed and whether it was seen in use there.
+- The console's search looks through the whole inventory on the server. It searched the
+  first rows of each kind and called sources unavailable that were only switched off. A
+  serial number is found in the form that `openssl` and browsers print, with leading zeros
+  and colons.
+- `trstctl-cli` lists read every page with `--all` and take every filter that the API has.
+  Without `--all`, a list that has more rows says so on standard error; scripts took the
+  first 20 rows for all of them.
 - `trstctl token create --list-scopes` says what each scope allows. **Each line now has a
   second column**; a script that reads the names takes the first.
+- **The API refuses a field it does not know** (`400`, with the field and the ones that the
+  operation takes). It ignored the field, so a misspelled option had no effect and no
+  warning. A `PUT` still takes back what the matching read returned. Run your automation
+  against a test installation before you upgrade production.
+- Registering a second tenant cannot stop the first one's renewals. From two tenants on,
+  the built-in CA signs only the DNS names assigned to each, and none were. The
+  registration is now refused with `tenant_names_unassigned` until they are, and a refused
+  certificate says `builtin_ca_names_refused` instead of an internal error
+  ([names per tenant](docs/configuration.md#tenant-names-under-the-platform-ca)).
 - Agents in the same Kubernetes cluster connect to a Helm installation without edits. The
   chart's network policy kept them out, and its HTTPS certificate lacked the Service's
   name. The chart now admits the namespace `trstctl-agents`
@@ -20,21 +60,16 @@
   in the issuer controller and left out the issuer.
 - Certificates of a CA that you create in trstctl name the address of their issuer's
   certificate, like those of the built-in CA, when a publication address is set.
-- **The API refuses a field it does not know** (`400`, with the field and the ones that the
-  operation takes). It ignored the field, so a misspelled option had no effect and no
-  warning. A `PUT` still takes back what the matching read returned. Run your automation
-  against a test installation before you upgrade production.
-- An outage of the signer or of the event log is waited out, and requests say so. After
-  about eight minutes without the signer, every waiting request, renewal and revocation
-  ended as failed, and until then nothing told why. They now wait for as long as the
-  outage lasts, go on within seconds of its end, and name the cause on the request, on
-  the identity and in **System health**. EST, SCEP, CMP and ACME clients are asked to
-  come back (`503` with `Retry-After`), and `/readyz` still reports the signer.
-- Registering a second tenant cannot stop the first one's renewals. From two tenants on,
-  the built-in CA signs only the DNS names assigned to each, and none were. The
-  registration is now refused with `tenant_names_unassigned` until they are, and a refused
-  certificate says `builtin_ca_names_refused` instead of an internal error
-  ([names per tenant](docs/configuration.md#tenant-names-under-the-platform-ca)).
+- **Workloads** no longer counts every host without a Workload API socket as needing
+  attention: most agents are there for certificates and serve none.
+- Home no longer asks for a first workload certificate when hosts already have theirs, and
+  **Agents** shows that a host can restore its previous certificate when it can.
+- The log says once an hour per tenant that an alert has no channel to go to, and not for
+  every alert. A renewal that waits because something else changed it at that moment no
+  longer logs an error.
+- The MCP lookups refuse a `limit` outside 1–100.
+- Upgrade: migrations 0643 to 0645 add a column, two indexes and one kind of Kubernetes
+  report. The indexes are built while writes go on.
 - The console counts the whole inventory. Home, the Agents page and several pickers took
   the first 20 rows for all of them: a fleet of 2,000 agents was shown as 20, "Expiring
   within 7 days" looked at 20 certificates, and most certificates had no **Renew** button

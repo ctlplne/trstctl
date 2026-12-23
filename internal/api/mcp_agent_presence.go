@@ -23,6 +23,11 @@ func mcpAgentSelectors(req mcpCallRequest) error {
 			return errStatus(http.StatusBadRequest, "Omit blank agent filters and leading or trailing spaces.")
 		}
 	}
+	if limit, set := req.Query["limit"]; set {
+		if n, err := strconv.Atoi(limit); err != nil || n < 1 || n > 100 {
+			return errStatus(http.StatusBadRequest, "query.limit must be an integer between 1 and 100")
+		}
+	}
 	if cursor := req.Query["cursor"]; cursor != "" {
 		if req.Query["name"] != "" || mcpAgentCursorID(cursor) == "" {
 			return errStatus(http.StatusBadRequest, "Use a returned agent cursor without a name.")

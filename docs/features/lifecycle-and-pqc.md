@@ -224,6 +224,13 @@ hours, once each (keyed by identity and transition time); a control plane that
 was down longer than that does not announce a recovery late, and the identity's
 history still shows it.
 
+A revoked identity is not renewed, so a service that still runs keeps its revoked
+certificate. When a destination serves one ten minutes after the revocation, the owner gets
+one notice, `notification.revocation`, kind `certificate.revoked_in_service`, that names
+the identities and where they are served. Several identities of one owner that were revoked
+together share a notice. It does not repeat; the revocation report on the identity's page
+goes on listing the destination until it has another certificate or is removed.
+
 `POST /api/v1/lifecycle/endpoint-bindings/preview` is the effect-free review path.
 The operator must choose one exact built-in, private, or external CA; the response
 names that CA, key custody, destination revision, planned records, queued effects,
@@ -372,7 +379,16 @@ certificate that lives for 15 minutes or less is checked at the moment it is due
 endpoint binding refuses a profile that is too short to renew without a gap: 90 seconds is
 the least with a `not_before_skew` of 30 seconds, and 8 minutes 15 seconds with the
 default of five minutes. That leaves half a minute for the agent to ask, the CA to sign
-and the service to reload.
+and the service to reload. On a host that is busy with other work, or with dozens of sites
+renewing at once, half a minute is not always enough and a site then serves an expired
+certificate for some seconds. Use five minutes or more there, and the least only to watch
+one or two sites.
+
+A change to a profile that exists needs an approval, because every later renewal follows
+it: another person's by default, or yours in
+[single-operator mode](policy-and-governance.md#single-operator-mode). Until then, `profiles create` answers
+`"state": "awaiting_approval"` and the current version stays in force. Existing endpoint
+bindings take the new version at their next renewal.
 
 A failed renewal is retried with backoff, and a fix applied after
 the old certificate expires still leaves a short gap: with a six-minute

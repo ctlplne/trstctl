@@ -22,7 +22,7 @@ pages in the order you will use them and links the full journey for each step.
 | The agent channel on, and this path's host jobs allowed | Start the control plane with its agent channel ([Connect an agent](../getting-started.md#connect-an-agent-optional) lists the five `TRSTCTL_AGENT_CHANNEL_*` settings for one computer). Agents claim only jobs in `agent_channel.claimable_job_kinds`, which is empty by default: add `endpoint.renew` (the host's key and every renewal) and `connector.test` (the destination test). Add `endpoint.contain` now if you want host containment during a key-compromise response; it cannot be added mid-incident without a restart. Each change needs a control-plane restart. |
 | A host profile on the web-server host | The agent writes only the paths and runs only the commands named in its operator-owned `--host-exec-profile`. Write it before adding the destination; [Where credentials are installed](../features/deployment-connectors.md#console-journey-where-credentials-are-installed) has the NGINX example. A containment stop and its recovery action are entries in the same file. |
 | Revocation links in new certificates | Set `ca.publication_base_url` for the built-in CA, or `ca.hierarchy_revocation_base_url` for a CA created in trstctl, to an origin clients can reach, such as this control plane's own address, **before** issuing. Certificates issued earlier carry no CRL or OCSP link, so clients cannot check them ([publishing links](../configuration.md#publishing-issuer-and-revocation-links-for-the-built-in-ca)). |
-| A CA you can create alone | On a one-person evaluation choose **Just me** in the setup wizard's organization step. The built-in CA ceremony then asks for one approval, which you give with **Approve as the only operator**. With **Me and others**, another custodian approves. |
+| A CA you can create alone | On a one-person evaluation choose **Just me** in the setup wizard's organization step. The ceremonies for your own CA then ask for one approval, which you give with **Approve as the only operator**. With **Me and others**, another custodian approves. If you chose that and are alone after all, **Policy → Single-operator mode** changes it, and every page that waits for a second person links there. |
 | An owner with a current attestation | **Ownership → Add owner** attests on create; from the command line, run `owners attest` after `owners create`. An owner without a current attestation is refused at the endpoint preview |
 | Your CA registered (or the built-in evaluation CA) | [Keep your existing CA](../journeys/preserve-existing-ca.md#operator-prerequisites): for ACME CAs, a DNS-01 provider configuration that covers the listener's zone |
 
@@ -236,7 +236,7 @@ token needs `agents:read`, `owners:read`, `owners:write`, `identities:read`,
 `connectors:write`; `web-1` is the name you gave the agent.
 
 ```bash
-agent="$(trstctl-cli agents list | jq -er '.agents[] | select(.name == "web-1") | .id')"
+agent="$(trstctl-cli agents list --name web-1 | jq -er '.agents[0].id')"
 owner="$(jq -n '{kind: "team", name: "web-ops", application_id: "shop", environment: "production"}' \
   | trstctl-cli owners create -f - | jq -er .id)"
 trstctl-cli owners attest "$owner"
@@ -260,6 +260,40 @@ trstctl-cli identities application "$identity" | jq '{certificate, destination}'
 For another CA, name it in `issuer`: `private` with the ID of a CA created in trstctl
 (`trstctl-cli ca authorities list`), or `external` with a registered CA's ID.
 
+### Many sites
+
+Each site gets a destination and an identity of its own, so that one site's problem never
+holds back another's renewal. `endpoint.json` from above becomes the template, and a file
+lists what differs: the name, the address it is served at, and its certificate files
+without their extension.
+
+```text
+shop.example.test  127.0.0.1:443  /etc/nginx/tls/shop
+blog.example.test  127.0.0.1:443  /etc/nginx/tls/blog
+docs.example.test  127.0.0.1:443  /etc/nginx/tls/docs
+```
+
+```bash
+mkdir -p sites
+while read -r name address files; do
+  jq --arg name "$name" --arg address "$address" --arg files "$files" '
+    .identity_name = $name | .reason = "onboarding" | .target.name = "web-1-" + $name
+    | .target.config += {cert_path: ($files + ".crt"), key_path: ($files + ".key"),
+        verify_address: $address, verify_server_name: $name}' endpoint.json > "sites/$name.json"
+  trstctl-cli lifecycle endpoint-bindings preview -f "sites/$name.json" > "sites/$name.preview.json" &&
+    jq --slurpfile preview "sites/$name.preview.json" \
+      '. + {preview_fingerprint: $preview[0].request_fingerprint}' "sites/$name.json" |
+    trstctl-cli lifecycle endpoint-bindings create -f - > "sites/$name.binding.json" ||
+    echo "$name was not set up" >&2
+done < sites.txt
+```
+
+A site that is refused changes nothing and can be run again after the fix. One that is set
+up already is refused too, so keep it out of the file. For a second host, change
+`required_agent_id` and the prefix `web-1-` in the template. The certificates arrive within
+a minute or two. `trstctl-cli identities list --q example.test --all` shows the state of
+each, and **Certificates** counts those that need you.
+
 To renew now instead of waiting for the renewal window, preview and authorize in the
 same way. Preview again whenever the certificate, account or destination has changed:
 
@@ -273,6 +307,15 @@ jq --slurpfile preview preview.json '. + {preview_fingerprint: $preview[0].reque
 ```
 
 ### Revoke, replace and retire
+
+There are two revocations, and only one of them keeps the site running:
+
+- **Revoking the certificate** is for a certificate that must not be trusted any longer
+  while the site goes on. trstctl replaces it at the next lifecycle check.
+- **Revoking the identity** ends the site's place in trstctl. Nothing replaces the
+  certificate, and a web server that is still running goes on serving a revoked one. The
+  preview names the destination, the owner is told if it still serves the certificate ten
+  minutes later, and the identity's page offers to authorize a new one.
 
 `certificates bulk-revoke` takes the certificate's ID and one of the reasons
 `unspecified`, `keyCompromise`, `caCompromise`, `affiliationChanged`, `superseded`,
@@ -314,6 +357,21 @@ step 3 ([commands](../troubleshooting.md#an-agent-stays-offline-after-its-machin
 NGINX needs some certificate at the two paths to start; a temporary self-signed one is
 fine. Then choose **Renew** on the identity, or wait for its renewal: the new certificate
 and its key arrive on the new host.
+
+Every site of that host needs this, each with its own key. For the sites set up with
+[the loop above](#many-sites), this renews them all at once:
+
+```bash
+for binding in sites/*.binding.json; do
+  identity="$(jq -er .identity.id "$binding")"
+  certificate="$(trstctl-cli identities application "$identity" | jq -er .certificate.id)"
+  jq -n --arg id "$certificate" '{to: "renewing", selected_certificate_id: $id, reason: "host rebuilt"}' > renew.json
+  trstctl-cli identities transition-preview "$identity" -f renew.json > preview.json
+  jq --slurpfile preview preview.json '. + {preview_fingerprint: $preview[0].request_fingerprint,
+      expected_version: $preview[0].expected_version}' renew.json |
+    trstctl-cli identities transition "$identity" -f -
+done
+```
 
 ## IIS
 

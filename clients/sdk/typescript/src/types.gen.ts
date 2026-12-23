@@ -3427,7 +3427,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** List the newest CA key ceremonies, at most 100 */
+        get: operations["listCACeremonies"];
         put?: never;
         /** Start an m-of-n CA key ceremony */
         post: operations["createCACeremony"];
@@ -7198,6 +7199,23 @@ export interface paths {
         };
         /** Get native Kubernetes CertificateSigningRequest support */
         get: operations["getKubernetesCSRSupport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/kubernetes/certificates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get trstctl's own Certificate objects as the controllers in the clusters report them */
+        get: operations["getKubernetesCertificates"];
         put?: never;
         post?: never;
         delete?: never;
@@ -17097,6 +17115,10 @@ export interface components {
             tenant_id: string;
             threshold: number;
         };
+        CAKeyCeremonyList: {
+            items: components["schemas"]["CAKeyCeremony"][];
+            next_cursor?: string;
+        };
         CAKeyImportOffer: {
             /** @description Signed signer protocol hash restrictions. The CA import's empty set keeps its current hash policy. */
             allowed_hashes?: number[];
@@ -17767,6 +17789,20 @@ export interface components {
             created_at?: string;
             custody_summary?: string;
             deployment_location?: string;
+            /** @description Destinations that trstctl put this certificate on, the newest delivery first (detail reads only, for a caller with connectors:read). */
+            deployments?: {
+                /** Format: date-time */
+                at: string;
+                connector: string;
+                /**
+                 * @description what the destination holds since
+                 * @enum {string}
+                 */
+                now: "replaced" | "removed" | "still_deployed" | "failed";
+                target: string;
+                /** @description whether the destination was seen presenting the certificate after a delivery */
+                verified: boolean;
+            }[];
             der_recovery?: components["schemas"]["CertificateDERRecoveryRecord"];
             /** @description True only for a JIT certificate whose immutable issuance command expects short expiry. Inventory and audit retain it, but it is not actionable renewal or owner-gap work. */
             expected_ephemeral_expiry?: boolean;
@@ -17895,6 +17931,8 @@ export interface components {
         };
         CertificateHealthDashboard: {
             expiring: components["schemas"]["CertificateHealthItem"][];
+            /** @description active certificates that expire in each of the next six windows of 15 days, counted from generated_at */
+            expiring_by_15_days: number[];
             /** @description active certificates that expire on each of the next 90 days, in UTC; days without one are left out */
             expiring_by_day: components["schemas"]["CertificateDayCount"][];
             expiring_path: string;
@@ -17916,9 +17954,13 @@ export interface components {
                 manual: number;
                 /** @description those of the manual ones that expire within 47 days */
                 manual_expiring_47d: number;
+                /** @description certificates that a person has to look at: expired, with a failed renewal, or ending within 30 days with nothing that renews them. List them with needs_action=true */
+                needs_action: number;
             };
             source_breakdown: components["schemas"]["CertificateSourceHealth"][];
             summary: components["schemas"]["CertificateHealthSummary"];
+            /** @description active certificates without an owner */
+            without_owner: number;
         };
         CertificateHealthItem: {
             days_remaining: number;
@@ -22109,7 +22151,7 @@ export interface components {
             not_before?: string;
             /** Format: uuid */
             owner_id: string;
-            /** @description On a single identity read while status is renewal_failed: the newest host renewal job that did not complete, and why. Retry renewal (a transition to renewing) starts a new attempt. */
+            /** @description On a single identity read. While status is renewal_failed: the newest renewal that did not complete, and why; retry renewal (a transition to renewing) starts a new attempt. While status is renewing: present only when the renewal waits for the signer or the event log, and goes on by itself. */
             renewal_failure?: {
                 attempt: number;
                 /** @description Why, in plain words, from the control plane's own records (the job's certificate authority request, or whether a certificate was signed); never the agent's own text. */
@@ -22542,6 +22584,11 @@ export interface components {
                 target_id?: string;
                 target_revision?: string;
             };
+            /**
+             * Format: uuid
+             * @description On a revocation: the certificate that the identity's endpoint serves now. Revoking the identity ends its renewals, so nothing replaces that certificate. Revoke only the certificate to keep the identity and have trstctl put a new one in its place.
+             */
+            served_certificate_id?: string;
             side_effect: boolean;
             side_effect_destination?: string;
             to: string;
@@ -23114,6 +23161,18 @@ export interface components {
             report_id: string;
             request_name: string;
             request_uid: string;
+        };
+        /** @description Latest observations of trstctl's own Certificate objects by the enrolled controller of each cluster. A ready object includes the hash of the certificate that its Secret holds; this does not prove that a pod serves it. */
+        KubernetesCertificates: {
+            capability: string;
+            controllers: components["schemas"]["KubernetesPostureController"][];
+            /** Format: date-time */
+            generated_at: string;
+            /** Format: date-time */
+            last_sync?: string;
+            objects: components["schemas"]["KubernetesPostureObject"][];
+            served: boolean;
+            summary: components["schemas"]["KubernetesPostureSummary"];
         };
         KubernetesDecoy: {
             /** Format: date-time */
@@ -24173,6 +24232,8 @@ export interface components {
             tenant_id: string;
         };
         ManagedTenantProvisionRequest: {
+            /** @description Registers a second tenant although no DNS names are assigned to the tenants that would share the built-in issuing CA, and the first tenant's certificates from it then no longer renew. Without it such a request answers 409 tenant_names_unassigned. */
+            allow_unassigned_names?: boolean;
             data_residency?: string;
             name: string;
             plan?: string;
@@ -31201,6 +31262,8 @@ export interface components {
             /** @description True when the only operator of this tenant may approve their own requests. */
             enabled: boolean;
             guidance: string;
+            /** @description True when nobody else can operate this tenant, whether or not the mode is on. With the mode off, such a caller's own requests wait for an approver who does not exist. */
+            only_operator?: boolean;
             /** @description Whether the server requires review for new rotation, recovery, deletion and restoration requests in the built-in secret store. Initial creation and one-time shares are separate. Omitted on the setup endpoint if this store is unavailable. */
             secret_change_approval_required?: boolean;
             /** Format: date-time */
@@ -39637,8 +39700,10 @@ export interface operations {
     listAgents: {
         parameters: {
             query?: {
-                /** @description Exact certificate-bound agent identity. Returns at most one agent and cannot be combined with a cursor. */
+                /** @description Exact certificate-bound agent identity. Returns at most one agent and cannot be combined with a search or a cursor. */
                 name?: string;
+                /** @description Case-insensitive literal part of the name, at most 256 characters. Applied before pagination; keep it with a cursor. */
+                q?: string;
                 /** @description maximum items per page (1-1000, default 20) */
                 limit?: number;
                 /** @description opaque pagination cursor from a prior page */
@@ -42908,6 +42973,47 @@ export interface operations {
             };
         };
     };
+    listCACeremonies: {
+        parameters: {
+            query?: {
+                /** @description only ceremonies that are pending, completed or cancelled */
+                status?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CAKeyCeremonyList"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     createCACeremony: {
         parameters: {
             query?: never;
@@ -43814,6 +43920,8 @@ export interface operations {
     listCertificates: {
         parameters: {
             query?: {
+                /** @description When true, only certificates that a person has to look at: expired, with a failed renewal, or ending within 30 days with nothing that renews them. Ordered by expiry unless order says otherwise. */
+                needs_action?: boolean;
                 /** @description Optional subject_asc, subject_desc, expires_asc or expires_desc. Order the matching inventory before paging. Unknown deadlines sort last. Keep order, search and expiry bounds unchanged with a cursor. */
                 order?: string;
                 /** @description Case-insensitive literal substring of subject, SAN, issuer, serial, fingerprint, status or deployment location; also matches an exact certificate UUID. At most 256 characters, valid UTF-8 without NUL. Applied within the authenticated tenant before pagination; keep the same search and expiry filter on subsequent pages. */
@@ -53684,6 +53792,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KubernetesCSRSupport"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getKubernetesCertificates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KubernetesCertificates"];
                 };
             };
             /** @description client error */
@@ -67043,6 +67189,8 @@ export interface operations {
     listSecrets: {
         parameters: {
             query?: {
+                /** @description Case-insensitive literal part of the name, at most 256 characters. Applied before pagination; keep it with a cursor. */
+                q?: string;
                 /** @description maximum items per page (1-100, default 20) */
                 limit?: number;
                 /** @description opaque pagination cursor from a prior page */

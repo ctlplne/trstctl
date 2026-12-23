@@ -360,6 +360,7 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 	if certificateList {
 		cmd.Query = append(slices.Clone(cmd.Query), "expiring_in", "output")
 	}
+	cmdArgs, all := takeAll(cmd, cmdArgs)
 	path, query, body, force, err := buildRequest(cmd, cmdArgs, stdin)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "error: %v\n", err)
@@ -391,7 +392,17 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		_, _ = fmt.Fprintf(stderr, "error: CA file: %v\n", err)
 		return 2
 	}
-	status, respBody, err := do(ctx, client, *server, cmd.Method, path, query, body, *token, *tenant, idemKey, cmd.ContentType)
+	send := func(query url.Values) (int, []byte, error) {
+		return do(ctx, client, *server, cmd.Method, path, query, body, *token, *tenant, idemKey, cmd.ContentType)
+	}
+	if all {
+		if slices.Contains(cmd.Query, "limit") && !query.Has("limit") {
+			query.Set("limit", largestPage(cmd.Path))
+		}
+		one := send
+		send = func(query url.Values) (int, []byte, error) { return readAllPages(query, one) }
+	}
+	status, respBody, err := send(query)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1
@@ -409,6 +420,10 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		_, _ = fmt.Fprintf(stderr, "%s: done\n", strings.Join(cmd.Name, " "))
 	} else {
 		writeJSON(stdout, respBody)
+		// Who gave neither a size nor a cursor may take the first page for the whole list.
+		if status/100 == 2 && cmd.paged() && !query.Has("limit") && !query.Has("cursor") {
+			sayThereIsMore(stderr, respBody)
+		}
 	}
 	if status/100 != 2 {
 		_, _ = fmt.Fprintf(stderr, "error: server returned status %d\n", status)
@@ -1123,6 +1138,9 @@ func commandUsage(w io.Writer, cmd Command) {
 			_, _ = fmt.Fprintf(w, " [--%s value]", option)
 		}
 	}
+	if cmd.paged() {
+		_, _ = fmt.Fprint(w, " [--all]")
+	}
 	if cmd.Destructive() {
 		_, _ = fmt.Fprint(w, " --force")
 	}
@@ -1137,6 +1155,9 @@ func commandUsage(w io.Writer, cmd Command) {
 		}
 		_, _ = fmt.Fprintln(w, "\nMinimal request.json")
 		_, _ = fmt.Fprintln(w, `{"kind":"team","name":"Payments"}`)
+	}
+	if cmd.paged() {
+		_, _ = fmt.Fprintln(w, "The answer is one page. --all reads every page and prints the rows together.")
 	}
 	writeRequestBodyHelp(w, cmd)
 	if cmd.Path == "/api/v1/certificates" && cmd.Method == http.MethodGet {

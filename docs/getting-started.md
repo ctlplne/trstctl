@@ -1140,7 +1140,7 @@ issuance (`certs:issue`) and separately delegated permissions such as
 `access:role.assign`; it cannot assign a member's roles or grant itself issuance
 authority. A host administrator who needs one of those for automation names it
 explicitly, for example `--scopes connectors:read,connectors:write,certs:issue`.
-`trstctl token create --list-scopes` prints every valid scope name, and a
+`trstctl token create --list-scopes` prints every scope with what it allows, and a
 misspelled scope is refused before any token is created. `--scopes "*"` grants
 everything; keep it for a rehearsal. For the first member of a new tenant, follow the explicit
 [role-provisioning handoff](journeys/onboard-a-team.md#steps). Use it as

@@ -397,6 +397,25 @@ func (h *caHierarchyService) StartCeremony(ctx context.Context, tenantID string,
 	return h.GetCeremony(ctx, tenantID, id)
 }
 
+// ListCeremonies returns the newest ceremonies with that status. A tenant opens a handful a
+// year, so there is no second page.
+func (h *caHierarchyService) ListCeremonies(ctx context.Context, tenantID, status string) ([]api.CAKeyCeremony, error) {
+	const most = 100
+	ids, err := h.store.ListKeyCeremonyIDs(ctx, tenantID, status, most)
+	if err != nil {
+		return nil, err
+	}
+	ceremonies := make([]api.CAKeyCeremony, 0, len(ids))
+	for _, id := range ids {
+		ceremony, err := h.GetCeremony(ctx, tenantID, id)
+		if err != nil {
+			return nil, err
+		}
+		ceremonies = append(ceremonies, ceremony)
+	}
+	return ceremonies, nil
+}
+
 func (h *caHierarchyService) GetCeremony(ctx context.Context, tenantID, id string) (api.CAKeyCeremony, error) {
 	c, err := h.store.GetKeyCeremony(ctx, tenantID, id)
 	if err != nil {

@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"log/slog"
 	"time"
+
+	"trstctl.com/trstctl/internal/store"
 )
 
 // Only the elected worker owns this cursor. Advance before trying a job: a
@@ -55,7 +57,9 @@ func (s *Server) reconcileHostRotationResults(ctx context.Context, cursor *hostR
 		}
 		id := ids[0]
 		cursor.AfterJob = id
-		if err := receiver.recordHostRotationResult(ctx, cursor.Tenant, id); err != nil && !errors.Is(err, errHostRotationLookupPending) {
+		// The agent's own report may be recording the same result; then there is nothing to do.
+		if err := receiver.recordHostRotationResult(ctx, cursor.Tenant, id); err != nil && !errors.Is(err, errHostRotationLookupPending) &&
+			!errors.Is(err, store.ErrHostRotationResultBusy) {
 			failures = append(failures, fmt.Errorf("host rotation recovery tenant %s job %d: %w", cursor.Tenant, id, err))
 		}
 	}

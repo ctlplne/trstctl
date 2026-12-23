@@ -120,7 +120,7 @@ func (s *Store) WithProjectionLock(ctx context.Context, fn func(context.Context)
 	if sessionUse != nil {
 		sessionUse.Lock()
 	}
-	lockErr := lockSessionSayingSo(ctx, conn, ProjectionAdvisoryLockKey, "another control plane that is updating the read model")
+	lockErr := lockSessionSayingSo(ctx, conn, ProjectionAdvisoryLockKey, "the read model, which another operation is updating")
 	if sessionUse != nil {
 		sessionUse.Unlock()
 	}

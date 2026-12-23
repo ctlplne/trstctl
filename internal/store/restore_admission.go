@@ -88,6 +88,20 @@ var (
 	restoreArtifactDigest        = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
+// errActivityClosed is what an operation gets whose record was closed before the operation
+// ended: by recovery, which found it without an owner, or by the catch-up of the read model,
+// which applied its event first. It counts as unresolved for a restore, but whoever ran the
+// operation asked for no restore.
+var errActivityClosed error = activityClosedError{}
+
+type activityClosedError struct{}
+
+func (activityClosedError) Error() string {
+	return "store: the record of this operation was closed before the operation ended, by recovery or by the catch-up of the read model, as on an overloaded or paused server; read its result before you repeat it"
+}
+
+func (activityClosedError) Is(target error) bool { return target == ErrRestoreActivityUnresolved }
+
 type RestoreMarker struct {
 	OperationID        string
 	ArtifactSHA256     string
@@ -819,7 +833,7 @@ func (s *Store) SettleCommandProjectionTx(ctx context.Context, tx pgx.Tx, tenant
 		return err
 	}
 	if rows != 1 {
-		return ErrRestoreActivityUnresolved
+		return errActivityClosed
 	}
 	owner.mu.Lock()
 	if owner.projectionActivities[eventID] == operationID {
@@ -1417,7 +1431,7 @@ func (w restoreTokenWrite) read(results pgx.BatchResults, locked bool) (admissio
 			return admission, err
 		}
 		if tag.RowsAffected() != 1 {
-			outcome = ErrRestoreActivityUnresolved
+			outcome = errActivityClosed
 		}
 	} else {
 		var marker string

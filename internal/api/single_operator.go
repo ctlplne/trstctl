@@ -39,6 +39,10 @@ type singleOperatorResponse struct {
 	SetAt                string `json:"set_at"`
 	Available            bool   `json:"available"`
 	SoleOperatorStanding bool   `json:"sole_operator_standing"`
+	// OnlyOperator says that nobody else can operate the tenant, whether or not the mode is
+	// on. With the mode off, such a caller's own requests wait for an approver who does not
+	// exist, so a client offers to turn it on.
+	OnlyOperator bool `json:"only_operator"`
 	// ZeroTrustApproval is true while this tenant runs zero-trust approval
 	// mode (its own approver key is pinned in the signer). The setting then
 	// cannot be turned on and gives no standing.
@@ -52,6 +56,7 @@ func (a *API) singleOperatorFrom(ctx context.Context, p store.SingleOperatorPoli
 	out := singleOperatorResponse{Configured: found, Enabled: p.Enabled, SetBy: p.SetBy,
 		Available: !a.regulatedGovernance && !zeroTrust, ZeroTrustApproval: zeroTrust, Guidance: singleOperatorGuidance}
 	out.SoleOperatorStanding = out.Enabled && out.Available && a.hasSingleOperatorStanding(ctx, p.TenantID)
+	out.OnlyOperator = a.isOnlyOperator(ctx, p.TenantID)
 	if a.secrets != nil {
 		required := a.gate.RequireApproval
 		out.SecretChangeApprovalRequired = &required
@@ -116,15 +121,26 @@ func (a *API) hasSingleOperatorStanding(ctx context.Context, tenantID string) bo
 	return err == nil && ok
 }
 
+func (a *API) isOnlyOperator(ctx context.Context, tenantID string) bool {
+	if a.store == nil {
+		return false
+	}
+	only, err := a.store.OnlyOperator(ctx, tenantID, principalSubject(ctx))
+	return err == nil && only
+}
+
 // singleOperatorHint is the sentence a refusal appends when the caller tried to
-// approve their own request and could do it with the mark: the tenant has
-// single-operator mode on and this deployment allows it. It is empty otherwise,
-// so a two-person tenant never hears about an option it does not have.
+// approve their own request and nobody else can: with the mode on, that they may
+// mark the approval; with it off, how to turn it on. It is empty otherwise, so a
+// two-person tenant never hears about an option it does not have.
 func (a *API) singleOperatorHint(ctx context.Context, tenantID string) string {
-	if !a.hasSingleOperatorStanding(ctx, tenantID) {
+	if a.hasSingleOperatorStanding(ctx, tenantID) {
+		return `; single-operator mode is on for this tenant, so if you are its only operator, send "single_operator": true with this approval`
+	}
+	if a.store == nil || a.regulatedGovernance || a.store.TenantApprovalPinned(tenantID) || !a.isOnlyOperator(ctx, tenantID) {
 		return ""
 	}
-	return `; single-operator mode is on for this tenant, so if you are its only operator, send "single_operator": true with this approval`
+	return `; nobody else can operate this tenant, so an administrator may turn on single-operator mode (PUT /api/v1/tenant/single-operator with "enabled": true) and approve it alone`
 }
 
 // selfApprovalRefusal is the 403 for a requester deciding their own request,

@@ -98,18 +98,14 @@ func buildRevocationCertificateReport(cert store.Certificate, ev store.Revocatio
 
 	counts := map[string]int{}
 	for _, d := range ev.Deliveries {
-		dest := revocationDestination{Target: d.Target, At: d.LatestAt}
-		switch {
-		case strings.HasSuffix(d.LatestStatus, "failed") || d.LatestStatus == "rollback_refused" || d.LatestStatus == "takedown_refused":
-			dest.State, dest.Now = revocationFailed, "failed"
-		case d.LatestPrint == cert.Fingerprint && (d.LatestStatus == "containment_stopped" || d.LatestStatus == "purged" ||
-			d.LatestStatus == "taken_down" || d.LatestStatus == "purge_absent" || d.LatestStatus == "takedown_absent"):
-			dest.State, dest.Now = revocationConfirmed, "removed"
-		case d.LatestPrint != "" && d.LatestPrint != cert.Fingerprint &&
-			(d.LatestStatus == "delivered" || d.LatestStatus == "verified" || d.LatestStatus == "rolled_back"):
-			dest.State, dest.Now = revocationConfirmed, "replaced"
+		dest := revocationDestination{Target: d.Target, At: d.LatestAt, Now: d.Now(cert.Fingerprint)}
+		switch dest.Now {
+		case store.DestinationFailed:
+			dest.State = revocationFailed
+		case store.DestinationStillDeployed:
+			dest.State = revocationPending
 		default:
-			dest.State, dest.Now = revocationPending, "still_deployed"
+			dest.State = revocationConfirmed
 		}
 		counts[dest.State]++
 		out.Destinations = append(out.Destinations, dest)
@@ -302,7 +298,7 @@ func revocationReportSchemas() map[string]*Schema {
 				"ca_status": facet(), "deployed_material": facet(), "new_connections": facet(), "existing_sessions": facet(),
 				"destinations": {Type: "array", Items: object(map[string]*Schema{
 					"target": str(), "state": {Type: "string", Enum: revocationFacetStates},
-					"now": {Type: "string", Enum: []string{"replaced", "removed", "still_deployed", "failed"}}, "at": timestamp(),
+					"now": {Type: "string", Enum: []string{store.DestinationReplaced, store.DestinationRemoved, store.DestinationStillDeployed, store.DestinationFailed}}, "at": timestamp(),
 				}, "target", "state", "now", "at")},
 				"endpoints": {Type: "array", Items: object(map[string]*Schema{
 					"endpoint_id": str(), "vantage": str(), "state": {Type: "string", Enum: revocationFacetStates}, "detail": str(), "checked_at": timestamp(),

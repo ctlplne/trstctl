@@ -152,11 +152,14 @@ what the agent has first: **Agents → Revoke certificate → Every working cert
 From the command line:
 
 ```bash
-agent="$(trstctl-cli agents list | jq -er '.agents[] | select(.name == "edge-agent-1") | .id')"
+agent="$(trstctl-cli agents list --name edge-agent-1 | jq -er '.agents[0].id')"
 printf '{"all":true,"reason":"host rebuilt"}' | trstctl-cli agents revoke-cert "$agent" -f - --force
 ```
 
 Then remove the agent's key and certificate files from the host, if they are still there.
+Once the agent is back, renew the identities of a rebuilt host: their keys were on it.
+**Renew** on each identity does that, and
+[a loop does it for many](start-here/web-servers.md#when-the-host-is-rebuilt).
 The name of an agent you offboarded stays retired; enroll that host under another name.
 
 **A whole fleet was cut off.** After an outage of more than a day, set
@@ -295,6 +298,28 @@ network where its clients connect, using the same address and TLS server name.
 Keep the previous and new deployment receipts with that observation.
 [Operations ledger](operations.md#one-operations-view-rotation-revocation-and-proof-a245)
 and [deployment connectors](features/deployment-connectors.md).
+
+## A request, renewal or revocation does not go on
+
+Open the identity; **Renewal** or **Issuance** says why it waits or failed. On the command
+line, `trstctl-cli identities get <id>` shows the same as `issuance_failure_code` or
+`renewal_failure`. The control plane's log has one line for each attempt that did not
+succeed: `outbox delivery failed`, or `outbox delivery waits for a system of this
+installation`. It names the kind of work in `destination`, how it ended in `class`, and
+in `cause` which part of this installation did not answer:
+
+| `cause` | What to do |
+| --- | --- |
+| `the signer did not answer` | It is stopped or cannot start. See [The signer stops](runbooks/failover.md#the-signer-stops). |
+| `the event log did not confirm an event` | NATS does not take events. Check the service, its disk and `/readyz`. |
+| `the event log is full` | Raise its limit or free space; [Operations](operations.md) says how to see its size. |
+| `PostgreSQL is unreachable`, or `refused a statement` with its code | Check the service and its log for that code. |
+
+Work that waits for the signer or the event log waits for as long as it takes and goes on
+by itself within seconds after it answers. Nothing needs to be repeated. A line without
+`cause` is about the other side, such as an external CA or an appliance: its own record
+in **Jobs and queues** has the answer that it gave, and trstctl tries ten times over about
+eight minutes before it gives up and says so.
 
 ## A renewal is waiting for DNS validation
 

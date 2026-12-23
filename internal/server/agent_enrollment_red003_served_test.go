@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -93,6 +94,12 @@ func TestFirstRunNamesTheNewAgentAndWaitsForItsHeartbeat(t *testing.T) {
 		t.Fatalf("named heartbeat absent from the API: %+v", rows)
 	}
 	first := *rows[0].FirstHeartbeatAt
+	if status, body := secretsReq(t, h, http.MethodGet, "/api/v1/agents?q="+strings.ToUpper(name[1:len(name)-1]), bearer, nil); status != http.StatusOK || !strings.Contains(string(body), `"name":"`+name+`"`) {
+		t.Fatalf("search for a part of the name = HTTP %d %s", status, body)
+	}
+	if status, _ := secretsReq(t, h, http.MethodGet, "/api/v1/agents?name="+name+"&q=x", bearer, nil); status != http.StatusBadRequest {
+		t.Fatalf("an exact name together with a search = HTTP %d, want 400", status)
+	}
 	heartbeatEnrolledAgent(t, h, a)
 	rows = read(name)
 	if len(rows) != 1 || rows[0].FirstHeartbeatAt == nil || !first.Equal(*rows[0].FirstHeartbeatAt) {

@@ -660,25 +660,29 @@ func (s *Store) ListCertificatesPage(ctx context.Context, tenantID, afterID stri
 // preserves the existing unfiltered and expiry-index query plans. Public
 // certificate material, custody receipts and issuance responses are not searched.
 func (s *Store) SearchCertificatesPage(ctx context.Context, tenantID, afterID string, afterNotAfter *time.Time, limit int, expiringFrom, expiringBefore *time.Time, query string) ([]Certificate, error) {
-	return s.SearchOrderedCertificatesPage(ctx, tenantID, afterID, afterNotAfter, limit, expiringFrom, expiringBefore, query, "")
+	return s.SearchOrderedCertificatesPage(ctx, tenantID, afterID, afterNotAfter, limit, expiringFrom, expiringBefore, query, "", nil)
 }
 
 // SearchOrderedCertificatesPage applies the same literal search and expiry
-// bounds to each order. Only the legacy expiry cursor carries a timestamp.
-func (s *Store) SearchOrderedCertificatesPage(ctx context.Context, tenantID, afterID string, afterNotAfter *time.Time, limit int, expiringFrom, expiringBefore *time.Time, query string, order CertificateOrder) ([]Certificate, error) {
+// bounds to each order. Only the legacy expiry cursor carries a timestamp. needsActionAt
+// keeps, in an ordered page, the certificates that a person has to look at at that time.
+func (s *Store) SearchOrderedCertificatesPage(ctx context.Context, tenantID, afterID string, afterNotAfter *time.Time, limit int, expiringFrom, expiringBefore *time.Time, query string, order CertificateOrder, needsActionAt *time.Time) ([]Certificate, error) {
 	query = strings.TrimSpace(query)
 	searchClause := func(position int) string {
 		if query == "" {
 			return ""
 		}
 		// The only formatted value is a parameter position, never operator input.
-		// strpos treats percent, underscore, quotes and backslashes literally.
+		// strpos treats percent, underscore, quotes and backslashes literally. openssl
+		// prints a serial number in whole bytes, which can begin with a zero that is
+		// not stored, and both it and a fingerprint with colons.
 		return fmt.Sprintf(` AND (
    strpos(lower(subject), lower($%[1]d)) > 0 OR
    EXISTS (SELECT 1 FROM unnest(sans) AS name WHERE strpos(lower(name), lower($%[1]d)) > 0) OR
    strpos(lower(issuer), lower($%[1]d)) > 0 OR
    strpos(lower(serial), lower($%[1]d)) > 0 OR
-   strpos(lower(fingerprint), lower($%[1]d)) > 0 OR
+   strpos(lower(serial), nullif(ltrim(replace(lower($%[1]d), ':', ''), '0'), '')) > 0 OR
+   strpos(lower(fingerprint), nullif(replace(lower($%[1]d), ':', ''), '')) > 0 OR
    strpos(lower(status), lower($%[1]d)) > 0 OR
    strpos(lower(deployment_location), lower($%[1]d)) > 0 OR
    id::text = lower($%[1]d))`, position)
@@ -706,6 +710,14 @@ func (s *Store) SearchOrderedCertificatesPage(ctx context.Context, tenantID, aft
              AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
              AND not_after >= COALESCE($5::timestamptz, '-infinity'::timestamptz)`
 				args = append(args, *expiringBefore, expiringFrom)
+			}
+			if needsActionAt != nil {
+				now := len(args) + 1
+				bounds += ` AND id IN (WITH ` + managedServedSQL + `
+				  SELECT c.id FROM certificates c LEFT JOIN served ON served.fingerprint = c.fingerprint
+				   WHERE c.tenant_id = $1 AND c.status = 'active' AND c.issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
+				     AND ` + certificateNeedsActionSQL(now, now+1) + `)`
+				args = append(args, *needsActionAt, clientRenewedPatterns())
 			}
 			rows, qerr = tx.Query(ctx, `SELECT `+certificateColumns+`
      FROM certificates WHERE tenant_id = $1 AND `+seek+bounds+searchClause(len(args)+1)+`

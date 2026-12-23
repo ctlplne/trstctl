@@ -154,6 +154,9 @@ func TestMCPInventoryReadLimitsAndFilters(t *testing.T) {
 	}{
 		{"rest_list_identities", mcpCallRequest{Subject: "first", Query: map[string]string{"filter": "second"}}},
 		{"rest_list_owners", mcpCallRequest{Query: map[string]string{"q": "orders"}}},
+		{"rest_list_owners", mcpCallRequest{Query: map[string]string{"limit": "101"}}},
+		{"rest_list_issuers", mcpCallRequest{Query: map[string]string{"limit": "1000"}}},
+		{"rest_list_identities", mcpCallRequest{Query: map[string]string{"limit": "all"}}},
 		{"rest_list_owners", mcpCallRequest{Subject: "orders"}},
 		{"rest_get_owner", mcpCallRequest{Subject: "one", PathParams: map[string]string{"id": "two"}}},
 		{"rest_get_certificate", mcpCallRequest{Query: map[string]string{"include_public_chain": "true"}}},

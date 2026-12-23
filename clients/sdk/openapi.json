@@ -15011,6 +15011,23 @@
         ],
         "type": "object"
       },
+      "CAKeyCeremonyList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CAKeyCeremony"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "CAKeyImportOffer": {
         "properties": {
           "allowed_hashes": {
@@ -17297,6 +17314,46 @@
           "deployment_location": {
             "type": "string"
           },
+          "deployments": {
+            "description": "Destinations that trstctl put this certificate on, the newest delivery first (detail reads only, for a caller with connectors:read).",
+            "items": {
+              "properties": {
+                "at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "connector": {
+                  "type": "string"
+                },
+                "now": {
+                  "description": "what the destination holds since",
+                  "enum": [
+                    "replaced",
+                    "removed",
+                    "still_deployed",
+                    "failed"
+                  ],
+                  "type": "string"
+                },
+                "target": {
+                  "type": "string"
+                },
+                "verified": {
+                  "description": "whether the destination was seen presenting the certificate after a delivery",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "connector",
+                "target",
+                "at",
+                "verified",
+                "now"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "der_recovery": {
             "$ref": "#/components/schemas/CertificateDERRecoveryRecord"
           },
@@ -17705,6 +17762,13 @@
             },
             "type": "array"
           },
+          "expiring_by_15_days": {
+            "description": "active certificates that expire in each of the next six windows of 15 days, counted from generated_at",
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          },
           "expiring_by_day": {
             "description": "active certificates that expire on each of the next 90 days, in UTC; days without one are left out",
             "items": {
@@ -17767,12 +17831,17 @@
               "manual_expiring_47d": {
                 "description": "those of the manual ones that expire within 47 days",
                 "type": "integer"
+              },
+              "needs_action": {
+                "description": "certificates that a person has to look at: expired, with a failed renewal, or ending within 30 days with nothing that renews them. List them with needs_action=true",
+                "type": "integer"
               }
             },
             "required": [
               "automatic",
               "manual",
-              "manual_expiring_47d"
+              "manual_expiring_47d",
+              "needs_action"
             ],
             "type": "object"
           },
@@ -17784,6 +17853,10 @@
           },
           "summary": {
             "$ref": "#/components/schemas/CertificateHealthSummary"
+          },
+          "without_owner": {
+            "description": "active certificates without an owner",
+            "type": "integer"
           }
         },
         "required": [
@@ -17797,6 +17870,8 @@
           "key_algorithms",
           "recorded_by_day",
           "expiring_by_day",
+          "expiring_by_15_days",
+          "without_owner",
           "renewal"
         ],
         "type": "object"
@@ -32986,7 +33061,7 @@
             "type": "string"
           },
           "renewal_failure": {
-            "description": "On a single identity read while status is renewal_failed: the newest host renewal job that did not complete, and why. Retry renewal (a transition to renewing) starts a new attempt.",
+            "description": "On a single identity read. While status is renewal_failed: the newest renewal that did not complete, and why; retry renewal (a transition to renewing) starts a new attempt. While status is renewing: present only when the renewal waits for the signer or the event log, and goes on by itself.",
             "properties": {
               "attempt": {
                 "type": "integer"
@@ -34482,6 +34557,11 @@
               "profile"
             ],
             "type": "object"
+          },
+          "served_certificate_id": {
+            "description": "On a revocation: the certificate that the identity's endpoint serves now. Revoking the identity ends its renewals, so nothing replaces that certificate. Revoke only the certificate to keep the identity and have trstctl put a new one in its place.",
+            "format": "uuid",
+            "type": "string"
           },
           "side_effect": {
             "type": "boolean"
@@ -36487,6 +36567,49 @@
           "controller_id",
           "report_id",
           "observed_at"
+        ],
+        "type": "object"
+      },
+      "KubernetesCertificates": {
+        "description": "Latest observations of trstctl's own Certificate objects by the enrolled controller of each cluster. A ready object includes the hash of the certificate that its Secret holds; this does not prove that a pod serves it.",
+        "properties": {
+          "capability": {
+            "type": "string"
+          },
+          "controllers": {
+            "items": {
+              "$ref": "#/components/schemas/KubernetesPostureController"
+            },
+            "type": "array"
+          },
+          "generated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "last_sync": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "objects": {
+            "items": {
+              "$ref": "#/components/schemas/KubernetesPostureObject"
+            },
+            "type": "array"
+          },
+          "served": {
+            "type": "boolean"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/KubernetesPostureSummary"
+          }
+        },
+        "required": [
+          "capability",
+          "served",
+          "generated_at",
+          "summary",
+          "controllers",
+          "objects"
         ],
         "type": "object"
       },
@@ -40187,6 +40310,10 @@
       },
       "ManagedTenantProvisionRequest": {
         "properties": {
+          "allow_unassigned_names": {
+            "description": "Registers a second tenant although no DNS names are assigned to the tenants that would share the built-in issuing CA, and the first tenant's certificates from it then no longer renew. Without it such a request answers 409 tenant_names_unassigned.",
+            "type": "boolean"
+          },
           "data_residency": {
             "type": "string"
           },
@@ -65895,6 +66022,10 @@
           "guidance": {
             "type": "string"
           },
+          "only_operator": {
+            "description": "True when nobody else can operate this tenant, whether or not the mode is on. With the mode off, such a caller's own requests wait for an approver who does not exist.",
+            "type": "boolean"
+          },
           "secret_change_approval_required": {
             "description": "Whether the server requires review for new rotation, recovery, deletion and restoration requests in the built-in secret store. Initial creation and one-time shares are separate. Omitted on the setup endpoint if this store is unavailable.",
             "type": "boolean"
@@ -81676,9 +81807,17 @@
         "operationId": "listAgents",
         "parameters": [
           {
-            "description": "Exact certificate-bound agent identity. Returns at most one agent and cannot be combined with a cursor.",
+            "description": "Exact certificate-bound agent identity. Returns at most one agent and cannot be combined with a search or a cursor.",
             "in": "query",
             "name": "name",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Case-insensitive literal part of the name, at most 256 characters. Applied before pagination; keep it with a cursor.",
+            "in": "query",
+            "name": "q",
             "schema": {
               "type": "string"
             }
@@ -86788,6 +86927,61 @@
       }
     },
     "/api/v1/ca/ceremonies": {
+      "get": {
+        "operationId": "listCACeremonies",
+        "parameters": [
+          {
+            "description": "only ceremonies that are pending, completed or cancelled",
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CAKeyCeremonyList"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List the newest CA key ceremonies, at most 100",
+        "x-trstctl-permission": "issuers:read"
+      },
       "post": {
         "operationId": "createCACeremony",
         "parameters": [
@@ -88260,6 +88454,14 @@
       "get": {
         "operationId": "listCertificates",
         "parameters": [
+          {
+            "description": "When true, only certificates that a person has to look at: expired, with a failed renewal, or ending within 30 days with nothing that renews them. Ordered by expiry unless order says otherwise.",
+            "in": "query",
+            "name": "needs_action",
+            "schema": {
+              "type": "boolean"
+            }
+          },
           {
             "description": "Optional subject_asc, subject_desc, expires_asc or expires_desc. Order the matching inventory before paging. Unknown deadlines sort last. Keep order, search and expiry bounds unchanged with a cursor.",
             "in": "query",
@@ -103170,6 +103372,53 @@
           }
         ],
         "summary": "Get native Kubernetes CertificateSigningRequest support",
+        "x-trstctl-permission": "certs:read"
+      }
+    },
+    "/api/v1/kubernetes/certificates": {
+      "get": {
+        "operationId": "getKubernetesCertificates",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KubernetesCertificates"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Get trstctl's own Certificate objects as the controllers in the clusters report them",
         "x-trstctl-permission": "certs:read"
       }
     },
@@ -122824,6 +123073,14 @@
       "get": {
         "operationId": "listSecrets",
         "parameters": [
+          {
+            "description": "Case-insensitive literal part of the name, at most 256 characters. Applied before pagination; keep it with a cursor.",
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "description": "maximum items per page (1-100, default 20)",
             "in": "query",

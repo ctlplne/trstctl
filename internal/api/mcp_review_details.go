@@ -3,8 +3,7 @@
 package api
 
 import (
-	"bytes"
-	"io"
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
@@ -20,13 +19,11 @@ import (
 func describeMCPReview(r *http.Request, op string, body []byte, intent *orchestrator.OperationApprovalIntent) {
 	switch op {
 	case "assignOwnership":
-		view := r.WithContext(r.Context())
-		view.Body = io.NopCloser(bytes.NewReader(body))
 		var req struct {
 			OwnerID      string   `json:"owner_id"`
 			InventoryIDs []string `json:"inventory_ids"`
 		}
-		if decodeJSON(view, &req) != nil || len(req.InventoryIDs) < 1 || len(req.InventoryIDs) > projections.MaxOwnershipAssignmentAssets {
+		if json.Unmarshal(body, &req) != nil || len(req.InventoryIDs) < 1 || len(req.InventoryIDs) > projections.MaxOwnershipAssignmentAssets {
 			return
 		}
 		owner, ok := mcpPublicUUID(strings.TrimSpace(req.OwnerID))
@@ -59,8 +56,6 @@ func describeMCPReview(r *http.Request, op string, body []byte, intent *orchestr
 			intent.ResourceName += " · " + strconv.Itoa(hidden) + " private references omitted. Check the original request."
 		}
 	case "restoreProfileVersion":
-		view := r.WithContext(r.Context())
-		view.Body = io.NopCloser(bytes.NewReader(body))
 		source, err := profileVersionFromPath(r)
 		if err != nil {
 			return
@@ -68,7 +63,7 @@ func describeMCPReview(r *http.Request, op string, body []byte, intent *orchestr
 		var req struct {
 			ExpectedActiveVersion int `json:"expected_active_version"`
 		}
-		if decodeJSON(view, &req) != nil || req.ExpectedActiveVersion <= 0 {
+		if json.Unmarshal(body, &req) != nil || req.ExpectedActiveVersion <= 0 {
 			return
 		}
 		intent.TargetVersion = uint64(req.ExpectedActiveVersion)

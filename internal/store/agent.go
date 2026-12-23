@@ -753,6 +753,11 @@ func (s *Store) AgentSSHKRLReportedAt(ctx context.Context, tenantID, agentID str
 // agents_tenant_created_id_idx, so large fleets page without sorting or loading the
 // full tenant inventory.
 func (s *Store) ListAgentsPage(ctx context.Context, tenantID string, afterCreatedAt *time.Time, afterID string, limit int) ([]Agent, error) {
+	return s.SearchAgentsPage(ctx, tenantID, "", afterCreatedAt, afterID, limit)
+}
+
+// SearchAgentsPage is ListAgentsPage of the agents whose name contains text, whatever its case.
+func (s *Store) SearchAgentsPage(ctx context.Context, tenantID, text string, afterCreatedAt *time.Time, afterID string, limit int) ([]Agent, error) {
 	var out []Agent
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		var (
@@ -775,9 +780,10 @@ func (s *Store) ListAgentsPage(ctx context.Context, tenantID string, afterCreate
 				        executors, executors_reported_at, clock_skew_ms, clock_skew_observed_at
 				   FROM agents
 				  WHERE tenant_id = $1 AND (created_at, id) > ($2, $3)
+				    AND ($5::text = '' OR position(lower($5) IN lower(name)) > 0)
 				  ORDER BY created_at, id
 				  LIMIT $4`,
-				tenantID, *afterCreatedAt, afterID, limit)
+				tenantID, *afterCreatedAt, afterID, limit, text)
 		} else {
 			rows, err = tx.Query(ctx,
 				`SELECT id::text, tenant_id::text, name, status, version, coalesce(upgrade_ring, ''), roles, last_seen_at, first_heartbeat_at, created_at,
@@ -794,9 +800,10 @@ func (s *Store) ListAgentsPage(ctx context.Context, tenantID string, afterCreate
 				        executors, executors_reported_at, clock_skew_ms, clock_skew_observed_at
 				   FROM agents
 				  WHERE tenant_id = $1
+				    AND ($3::text = '' OR position(lower($3) IN lower(name)) > 0)
 				  ORDER BY created_at, id
 				  LIMIT $2`,
-				tenantID, limit)
+				tenantID, limit, text)
 		}
 		if err != nil {
 			return err

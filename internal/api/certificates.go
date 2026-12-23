@@ -13,10 +13,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	googleuuid "github.com/google/uuid"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/custody"
@@ -87,6 +87,9 @@ type certificateResponse struct {
 	// a custody record. Detail reads only; absent when none was reported or
 	// trstctl does not hold the certificate's bytes.
 	KeyObservations []certificateKeyObservation `json:"key_observations,omitempty"`
+	// Deployments are the destinations that trstctl put the certificate on (detail reads
+	// by a caller with connectors:read).
+	Deployments []certificateDeployment `json:"deployments,omitempty"`
 	// RevocationObservations (A211) are the relay-verified CRL and OCSP answers
 	// that name this certificate (detail reads only).
 	RevocationObservations []RevocationEndpointHealth `json:"revocation_observations,omitempty"`
@@ -103,6 +106,15 @@ type certificateResponse struct {
 	// DERRecovery is how those bytes were recovered for a row that recorded
 	// none (detail reads only).
 	DERRecovery *CertificateDERRecoveryRecord `json:"der_recovery,omitempty"`
+}
+
+// certificateDeployment is one destination that trstctl put a certificate on.
+type certificateDeployment struct {
+	Connector string    `json:"connector"`
+	Target    string    `json:"target"`
+	Verified  bool      `json:"verified"`
+	At        time.Time `json:"at"`
+	Now       string    `json:"now"`
 }
 
 // certificateKeyObservation is one agent-reported key file (metadata only).
@@ -127,7 +139,10 @@ type certificateHealthDashboard struct {
 	KeyAlgorithms   []certificateCountResponse        `json:"key_algorithms"`
 	RecordedByDay   []certificateDayResponse          `json:"recorded_by_day"`
 	ExpiringByDay   []certificateDayResponse          `json:"expiring_by_day"`
-	Renewal         certificateRenewalResponse        `json:"renewal"`
+	// ExpiringBy15Days are six windows of 15 days that begin at generated_at.
+	ExpiringBy15Days []int                      `json:"expiring_by_15_days"`
+	WithoutOwner     int                        `json:"without_owner"`
+	Renewal          certificateRenewalResponse `json:"renewal"`
 }
 
 type certificateCountResponse struct {
@@ -144,6 +159,7 @@ type certificateRenewalResponse struct {
 	Automatic         int `json:"automatic"`
 	Manual            int `json:"manual"`
 	ManualExpiring47d int `json:"manual_expiring_47d"`
+	NeedsAction       int `json:"needs_action"`
 }
 
 type certificateHealthSummary struct {
@@ -547,6 +563,16 @@ func (a *API) writeCertificateDetail(w http.ResponseWriter, r *http.Request, ten
 		return
 	}
 	response.KeyObservations = observations
+	if applicationSectionAllowed(r.Context(), tenantID, authz.ConnectorsRead) {
+		deployments, err := a.store.ListCertificateDeployments(r.Context(), tenantID, c.Fingerprint)
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
+		for _, d := range deployments {
+			response.Deployments = append(response.Deployments, certificateDeployment(d))
+		}
+	}
 	if response.RevocationObservations, err = a.certificateRevocationObservations(r.Context(), tenantID, c.ID); err != nil {
 		a.writeError(w, err)
 		return
@@ -576,9 +602,9 @@ func (a *API) listCertificates(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, problemUnauthorized())
 		return
 	}
-	query := strings.TrimSpace(r.URL.Query().Get("q"))
-	if !utf8.ValidString(query) || utf8.RuneCountInString(query) > 256 || strings.ContainsRune(query, 0) {
-		a.writeError(w, errStatus(http.StatusBadRequest, "q must be valid UTF-8, at most 256 characters, without NUL"))
+	query, err := searchText(r)
+	if err != nil {
+		a.writeError(w, err)
 		return
 	}
 	var expiringBefore *time.Time
@@ -611,12 +637,25 @@ func (a *API) listCertificates(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errStatus(http.StatusBadRequest, "supply one order: subject_asc, subject_desc, expires_asc or expires_desc"))
 		return
 	}
+	var needsActionAt *time.Time
+	switch params.Get("needs_action") {
+	case "", "false":
+	case "true":
+		now := time.Now().UTC()
+		needsActionAt = &now
+		if order == "" {
+			order = "expires_asc"
+		}
+	default:
+		a.writeError(w, errStatus(http.StatusBadRequest, "needs_action must be true or false"))
+		return
+	}
 	// Preserve legacy ID and expiry cursors. Explicit ordering uses a distinct
 	// cursor bound to the requested inventory, so a stale page cannot jump
 	// over matches in a new order, search, date window or tenant.
 	prefix := ""
 	if order != "" {
-		prefix = certificateOrderPrefix(tenantID, order, query, expiringFrom, expiringBefore)
+		prefix = certificateOrderPrefix(tenantID, order, query, expiringFrom, expiringBefore, needsActionAt != nil)
 	}
 	afterID := store.ZeroUUID
 	var afterNotAfter *time.Time
@@ -632,7 +671,7 @@ func (a *API) listCertificates(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	certs, err := a.store.SearchOrderedCertificatesPage(r.Context(), tenantID, afterID, afterNotAfter, limit, expiringFrom, expiringBefore, query, order)
+	certs, err := a.store.SearchOrderedCertificatesPage(r.Context(), tenantID, afterID, afterNotAfter, limit, expiringFrom, expiringBefore, query, order, needsActionAt)
 	if err != nil {
 		a.writeError(w, err)
 		return
@@ -720,12 +759,13 @@ func (a *API) getCertificateHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	out.RecordedByDay, out.ExpiringByDay = days(estate.RecordedByDay), days(estate.ExpiringByDay)
 	out.Renewal = certificateRenewalResponse(estate.Renewal)
+	out.ExpiringBy15Days, out.WithoutOwner = estate.ExpiringBy15Days, estate.WithoutOwner
 	a.writeJSON(w, http.StatusOK, out)
 }
 
 // The prefix distinguishes queries. It is not an authorization token. The
 // store still scopes both the anchor and the page to the caller's tenant.
-func certificateOrderPrefix(tenantID string, order store.CertificateOrder, q string, from, before *time.Time) string {
+func certificateOrderPrefix(tenantID string, order store.CertificateOrder, q string, from, before *time.Time, needsAction bool) string {
 	stamp := func(t *time.Time) string {
 		if t == nil {
 			return ""
@@ -733,6 +773,9 @@ func certificateOrderPrefix(tenantID string, order store.CertificateOrder, q str
 		return t.UTC().Format(time.RFC3339Nano)
 	}
 	scope := strings.Join([]string{tenantID, string(order), stamp(from), stamp(before), q}, "\x00")
+	if needsAction {
+		scope += "\x00needs-action"
+	}
 	return "cert:" + crypto.SHA256Base64URL([]byte(scope)) + ":"
 }
 

@@ -37,6 +37,12 @@ func (s *Store) SingleOperatorStandingTx(ctx context.Context, tx pgx.Tx, tenantI
 	if err != nil || !enabled {
 		return false, err
 	}
+	return onlyOperatorTx(ctx, tx, tenantID, subject)
+}
+
+// onlyOperatorTx reports whether no other active member holds a role that can operate the
+// tenant, whatever its setting says.
+func onlyOperatorTx(ctx context.Context, tx pgx.Tx, tenantID, subject string) (bool, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT subject FROM tenant_members
 		 WHERE tenant_id = $1 AND status <> 'offboarded'
@@ -56,6 +62,22 @@ func (s *Store) SingleOperatorStandingTx(ctx context.Context, tx pgx.Tx, tenantI
 		}
 	}
 	return true, rows.Err()
+}
+
+// OnlyOperator reports whether subject is the only one who can operate the tenant. Such a
+// person needs single-operator mode for every approval of their own requests, and an
+// installation that never turned it on has to be told so.
+func (s *Store) OnlyOperator(ctx context.Context, tenantID, subject string) (bool, error) {
+	if subject == "" {
+		return false, nil
+	}
+	var only bool
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		var err error
+		only, err = onlyOperatorTx(ctx, tx, tenantID, subject)
+		return err
+	})
+	return only, err
 }
 
 // SingleOperatorStanding is SingleOperatorStandingTx in its own tenant read.

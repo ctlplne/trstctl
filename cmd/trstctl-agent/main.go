@@ -1925,7 +1925,8 @@ func executorCensus(o agentOptions, relayCAStatus func() *transport.RelayCABundl
 		"--adcs-certutil":                 o.adcsCertutil != "",
 		"--ssh-trust-fleet":               o.sshTrust.fleet, "--ssh-trust-confirm": o.sshTrust.confirm, "--ssh-trust-ca-key": o.sshTrust.caKeyPath != "", "--ssh-trust-reload-cmd": o.sshTrust.reloadCmd != "", "--ssh-trust-health-cmd": o.sshTrust.healthCmd != "",
 		"--host-exec-profile": o.hostExecProfile != "",
-		"--host-rollback-dir": o.hostRollbackDir != "",
+		// Without the flag the store is beside the agent's key, so nothing is missing.
+		"--host-rollback-dir": true,
 	}
 	pinsProbe, profileError := hostProfileCensus(o)
 	report := &transport.ExecutorReport{Version: buildinfo.Version(), Kinds: []transport.ExecutorKind{}, HostTLSProbe: pinsProbe, HostProfileError: profileError}

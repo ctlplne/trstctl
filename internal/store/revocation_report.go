@@ -43,6 +43,41 @@ type RevocationDelivery struct {
 	LatestReceiptID string
 }
 
+// What a destination that received a certificate holds now.
+const (
+	DestinationReplaced      = "replaced"
+	DestinationRemoved       = "removed"
+	DestinationStillDeployed = "still_deployed"
+	DestinationFailed        = "failed"
+)
+
+// certificateRemovedStatusesSQL are the receipts of a host that serves the certificate no more.
+const certificateRemovedStatusesSQL = `('containment_stopped', 'purged', 'taken_down', 'purge_absent', 'takedown_absent')`
+
+// replacedByAnotherIdentitySQL holds for a receipt that put the certificate of another
+// identity on the same destination: the replacement of a revoked identity is a new one.
+func replacedByAnotherIdentitySQL(receipt, identityID, destination string) string {
+	return `(` + receipt + `.identity_id IS DISTINCT FROM ` + identityID + ` AND ` + receipt + `.connector = ` + destination + `.connector
+	   AND ` + receipt + `.destination IN ('connector.deploy', 'endpoint.renew', 'connector.rollback')
+	   AND ` + receipt + `.status IN ('delivered', 'verified', 'rolled_back'))`
+}
+
+// Now says what the destination holds, from the last receipt that bears on it.
+func (d RevocationDelivery) Now(fingerprint string) string {
+	switch {
+	case strings.HasSuffix(d.LatestStatus, "failed") || d.LatestStatus == "rollback_refused" || d.LatestStatus == "takedown_refused":
+		return DestinationFailed
+	case d.LatestPrint == fingerprint && (d.LatestStatus == "containment_stopped" || d.LatestStatus == "purged" ||
+		d.LatestStatus == "taken_down" || d.LatestStatus == "purge_absent" || d.LatestStatus == "takedown_absent"):
+		return DestinationRemoved
+	case d.LatestPrint != "" && d.LatestPrint != fingerprint &&
+		(d.LatestStatus == "delivered" || d.LatestStatus == "verified" || d.LatestStatus == "rolled_back"):
+		return DestinationReplaced
+	default:
+		return DestinationStillDeployed
+	}
+}
+
 // RevocationObservation is an endpoint's newest observation that bears on the
 // certificate: it presented it, or was expected to.
 type RevocationObservation struct {
@@ -159,7 +194,8 @@ func (s *Store) CertificateRevocationEvidence(ctx context.Context, tenantID, ide
 			  CROSS JOIN LATERAL (
 			        SELECT x.status, x.fingerprint, x.updated_at, x.detail, x.id
 			          FROM connector_delivery_receipts x
-			         WHERE x.tenant_id = d.tenant_id AND x.identity_id = d.identity_id AND x.target = d.target
+			         WHERE x.tenant_id = d.tenant_id AND x.target = d.target
+			           AND (x.identity_id = d.identity_id OR `+replacedByAnotherIdentitySQL("x", "d.identity_id", "d")+`)
 			         ORDER BY x.updated_at DESC, x.id DESC LIMIT 1) l
 			 WHERE d.tenant_id = $1 AND d.identity_id = $2::uuid AND d.fingerprint = $3
 			   AND d.destination IN ('connector.deploy', 'endpoint.renew') AND d.status IN ('delivered', 'verified')

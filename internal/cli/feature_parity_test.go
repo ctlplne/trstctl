@@ -515,9 +515,9 @@ func cliCommandSet(t *testing.T) map[string]bool {
 		}
 	}
 	// The offline `compliance evidence-pack verify` raised it to 965, and
-	// `compliance report-schedules run` to 966, on the compliance reporting row.
-	if len(out) != 966 {
-		t.Fatalf("CLI commands = %d, want 966", len(out))
+	// `compliance report-schedules run` to 968, on the compliance reporting row.
+	if len(out) != 968 {
+		t.Fatalf("CLI commands = %d, want 968", len(out))
 	}
 	return out
 }

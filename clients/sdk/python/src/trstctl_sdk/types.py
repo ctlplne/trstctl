@@ -3883,6 +3883,15 @@ CAKeyCeremony = TypedDict(
     total=False,
 )
 
+CAKeyCeremonyList = TypedDict(
+    'CAKeyCeremonyList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
 CAKeyImportOffer = TypedDict(
     'CAKeyImportOffer',
     {
@@ -4646,6 +4655,7 @@ Certificate = TypedDict(
         'created_at': str,
         'custody_summary': str,
         'deployment_location': str,
+        'deployments': list[dict[str, Any]],
         'der_recovery': dict[str, Any],
         'expected_ephemeral_expiry': bool,
         'fingerprint': str,
@@ -4762,6 +4772,7 @@ CertificateHealthDashboard = TypedDict(
     'CertificateHealthDashboard',
     {
         'expiring': list[dict[str, Any]],
+        'expiring_by_15_days': list[int],
         'expiring_by_day': list[dict[str, Any]],
         'expiring_path': str,
         'expiry_buckets': list[dict[str, Any]],
@@ -4772,6 +4783,7 @@ CertificateHealthDashboard = TypedDict(
         'renewal': dict[str, Any],
         'source_breakdown': list[dict[str, Any]],
         'summary': dict[str, Any],
+        'without_owner': int,
     },
     total=False,
 )
@@ -8993,6 +9005,7 @@ IdentityTransitionPreview = TypedDict(
         'request_fingerprint': str,
         'required_permission': str,
         'selected_renewal': dict[str, Any],
+        'served_certificate_id': str,
         'side_effect': bool,
         'side_effect_destination': str,
         'to': str,
@@ -9656,6 +9669,20 @@ KubernetesCertificateProvenance = TypedDict(
         'report_id': str,
         'request_name': str,
         'request_uid': str,
+    },
+    total=False,
+)
+
+KubernetesCertificates = TypedDict(
+    'KubernetesCertificates',
+    {
+        'capability': str,
+        'controllers': list[dict[str, Any]],
+        'generated_at': str,
+        'last_sync': str,
+        'objects': list[dict[str, Any]],
+        'served': bool,
+        'summary': dict[str, Any],
     },
     total=False,
 )
@@ -10818,6 +10845,7 @@ ManagedTenant = TypedDict(
 ManagedTenantProvisionRequest = TypedDict(
     'ManagedTenantProvisionRequest',
     {
+        'allow_unassigned_names': bool,
         'data_residency': str,
         'name': str,
         'plan': str,
@@ -18627,6 +18655,7 @@ SingleOperator = TypedDict(
         'configured': bool,
         'enabled': bool,
         'guidance': str,
+        'only_operator': bool,
         'secret_change_approval_required': bool,
         'set_at': str,
         'set_by': str,

@@ -482,6 +482,12 @@ func (v mcpInventoryView) query(req mcpCallRequest) (map[string]string, error) {
 	if _, set := query["limit"]; !set && v.defaultLimit != "" {
 		query["limit"] = v.defaultLimit
 	}
+	// One answer to a model stays at 100 records, also from a list whose own pages are larger.
+	if limit, set := query["limit"]; set && v.page {
+		if n, err := strconv.Atoi(limit); err != nil || n < 1 || n > 100 {
+			return bad("query.limit must be an integer between 1 and 100")
+		}
+	}
 	if chain, ok := query["include_public_chain"]; ok && chain != "false" {
 		return bad("MCP returns certificate metadata only. Use the certificate API for a public chain.")
 	}

@@ -135,7 +135,8 @@ verify delivery after the change.
 
 ### Auditor
 
-Start with [Audit and compliance](compliance.md), then inspect the
+Start with [Audit and compliance](compliance.md); it also has the commands for
+[a list of the certificates in use](compliance.md#a-list-of-the-certificates-in-use). Then inspect the
 [architecture invariants](design/architecture-invariants.md),
 [key-custody boundary](custody.md), [privacy data catalog](privacy-data-catalog.md),
 and [current limitations](limitations.md). A committed control description is not

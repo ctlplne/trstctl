@@ -12,7 +12,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
@@ -725,9 +724,9 @@ func (a *API) listIdentities(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errStatusFrom(http.StatusBadRequest, err))
 		return
 	}
-	query := strings.TrimSpace(r.URL.Query().Get("q"))
-	if !utf8.ValidString(query) || utf8.RuneCountInString(query) > 256 || strings.ContainsRune(query, 0) {
-		a.writeError(w, errStatus(http.StatusBadRequest, "q must be valid UTF-8, at most 256 characters, without NUL"))
+	query, err := searchText(r)
+	if err != nil {
+		a.writeError(w, err)
 		return
 	}
 	kind := store.IdentityKind(r.URL.Query().Get("kind"))

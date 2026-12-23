@@ -1310,6 +1310,7 @@ func componentSchemas() map[string]*Schema {
 			"consent_by":             str(),
 			"explanation":            str(),
 		}, "next_key", "replaces_requester_key", "explanation"),
+		"served_certificate_id": {Type: "string", Format: "uuid", Description: "On a revocation: the certificate that the identity's endpoint serves now. Revoking the identity ends its renewals, so nothing replaces that certificate. Revoke only the certificate to keep the identity and have trstctl put a new one in its place."},
 	}, "capability", "ready", "identity_id", "identity_name", "identity_kind", "owner_id", "from", "to", "expected_version", "event_type", "side_effect", "request_fingerprint", "required_permission", "prerequisites", "preview_writes", "preview_external_effects", "execution_writes", "execution_external_effects", "verification_steps", "warnings", "guidance")
 	revocationReasons := []string{"unspecified", "keyCompromise", "caCompromise", "affiliationChanged", "superseded", "cessationOfOperation", "certificateHold", "privilegeWithdrawn", "aaCompromise"}
 	// Q4: revoke one AI agent's broker identity in one call.
@@ -2194,6 +2195,11 @@ func componentSchemas() map[string]*Schema {
 		"key_origin_proof_event_id": {Type: "string", Description: "The retained issuance event that proves a derived key_origin."},
 		"custody_summary":           str(),
 		"key_observations":          {Type: "array", Items: ref("CertificateKeyObservation"), Description: "A121: private-key files host agents reported whose public key matches this certificate, newest first (detail reads only). Where a matching key was seen, from the agent's metadata-only report; not a custody record. Absent when none was reported or the certificate's bytes are not held."},
+		"deployments": {Type: "array", Description: "Destinations that trstctl put this certificate on, the newest delivery first (detail reads only, for a caller with connectors:read).", Items: object(map[string]*Schema{
+			"connector": str(), "target": str(), "at": timestamp(),
+			"verified": {Type: "boolean", Description: "whether the destination was seen presenting the certificate after a delivery"},
+			"now":      {Type: "string", Enum: []string{store.DestinationReplaced, store.DestinationRemoved, store.DestinationStillDeployed, store.DestinationFailed}, Description: "what the destination holds since"},
+		}, "connector", "target", "at", "verified", "now")},
 		"revocation_observations": {Type: "array", Items: ref("RevocationEndpointHealth"),
 			Description: "Relay-verified CRL and OCSP answers that name this certificate, newest first (detail reads only): checks of its own serial when it is known only from a scan, and endpoint checks it represents."},
 		"transparency": {Type: "array", Items: ref("CertificateTransparencyEntry"),
@@ -2343,14 +2349,17 @@ func componentSchemas() map[string]*Schema {
 		"key_algorithms": {Type: "array", Description: "active certificates by key algorithm, the most common first", Items: object(map[string]*Schema{
 			"name": str(), "count": {Type: "integer"},
 		}, "name", "count")},
-		"recorded_by_day": {Type: "array", Description: "certificates recorded on each of the last 30 days, in UTC; days without one are left out", Items: ref("CertificateDayCount")},
-		"expiring_by_day": {Type: "array", Description: "active certificates that expire on each of the next 90 days, in UTC; days without one are left out", Items: ref("CertificateDayCount")},
+		"recorded_by_day":     {Type: "array", Description: "certificates recorded on each of the last 30 days, in UTC; days without one are left out", Items: ref("CertificateDayCount")},
+		"expiring_by_day":     {Type: "array", Description: "active certificates that expire on each of the next 90 days, in UTC; days without one are left out", Items: ref("CertificateDayCount")},
+		"expiring_by_15_days": {Type: "array", Items: &Schema{Type: "integer"}, Description: "active certificates that expire in each of the next six windows of 15 days, counted from generated_at"},
+		"without_owner":       {Type: "integer", Description: "active certificates without an owner"},
 		"renewal": object(map[string]*Schema{
 			"automatic":           {Type: "integer", Description: "active certificates served for a managed identity, or renewed by their own client"},
 			"manual":              {Type: "integer", Description: "the other active certificates, without those that are meant to expire"},
 			"manual_expiring_47d": {Type: "integer", Description: "those of the manual ones that expire within 47 days"},
-		}, "automatic", "manual", "manual_expiring_47d"),
-	}, "generated_at", "inventory_path", "expiring_path", "summary", "expiry_buckets", "source_breakdown", "expiring", "key_algorithms", "recorded_by_day", "expiring_by_day", "renewal")
+			"needs_action":        {Type: "integer", Description: "certificates that a person has to look at: expired, with a failed renewal, or ending within 30 days with nothing that renews them. List them with needs_action=true"},
+		}, "automatic", "manual", "manual_expiring_47d", "needs_action"),
+	}, "generated_at", "inventory_path", "expiring_path", "summary", "expiry_buckets", "source_breakdown", "expiring", "key_algorithms", "recorded_by_day", "expiring_by_day", "expiring_by_15_days", "without_owner", "renewal")
 	rogueCertificateSummary := object(map[string]*Schema{
 		"total_analyzed":      {Type: "integer"},
 		"findings":            {Type: "integer"},
@@ -7182,6 +7191,7 @@ func componentSchemas() map[string]*Schema {
 	secretMetaList := list("SecretMeta")
 	secretMetaList.Properties["secret_change_approval_required"] = secretChangePolicy
 	singleOperator := object(map[string]*Schema{
+		"only_operator":                   {Type: "boolean", Description: "True when nobody else can operate this tenant, whether or not the mode is on. With the mode off, such a caller's own requests wait for an approver who does not exist."},
 		"sole_operator_standing":          {Type: "boolean", Description: "True when the caller currently has sole-operator standing. Each approval still checks its required permission and tenant membership at decision time."},
 		"secret_change_approval_required": secretChangePolicy,
 		"configured":                      {Type: "boolean", Description: "True once an administrator has made the setting; false means it was never made and reads as off."},
@@ -10327,6 +10337,7 @@ func componentSchemas() map[string]*Schema {
 		"ADCSTemplateDriftChange":        adcsTemplateDriftChange,
 		"ADCSTemplateLifecycleChange":    adcsTemplateLifecycleChange,
 		"CAAuthorityList":                list("CAAuthority"),
+		"CAKeyCeremonyList":              list("CAKeyCeremony"),
 		"CAUpstreamStandingApprovalList": list("CAUpstreamStandingApproval"),
 		"CADiscoveryItem":                caDiscoveryItem,
 		"CADiscoverySummary":             caDiscoverySummary,

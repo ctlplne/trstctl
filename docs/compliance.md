@@ -43,6 +43,28 @@ Non-audit privacy retention is independent and stays in the core.
   exact signed artifacts are available under `/api/v1/compliance/report-runs`.
 - Tenant isolation. Every audit query is tenant-scoped.
 
+## A list of the certificates in use
+
+Auditors often ask first for a table: every certificate that is in use, who answers for it,
+when it ends and when it was last renewed. This writes it as a file for a spreadsheet, with
+a token that has `certs:read` and `owners:read`:
+
+```bash
+trstctl-cli owners list --all > owners.json
+trstctl-cli certificates list --all | jq -r --slurpfile owners owners.json '
+  ($owners[0].items | map({(.id): .name}) | add // {}) as $owner
+  | ["name", "owner", "issuer", "serial", "ends", "last issued"],
+    (.items[] | select(.status == "active")
+      | [(.sans[0] // .subject), ($owner[.owner_id // ""] // "nobody"), .issuer, .serial, .not_after, .created_at])
+  | @csv' > certificates.csv
+```
+
+`last issued` is when trstctl recorded the certificate: the last renewal for one that it
+manages, and the first sighting for one that it found. What happened to a certificate in
+between is in the audit history of its identity
+(`trstctl-cli audit events --q shop.example.test`), and the
+[signed export](#the-tamper-evidence-trust-model-read-this) proves that history.
+
 ## The tamper-evidence trust model (read this)
 
 The event log lives in NATS JetStream with append-only file storage.

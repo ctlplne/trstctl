@@ -35,6 +35,13 @@ group on a shared trstctl deployment.
 
 ## Steps
 
+If the teams will use the built-in issuing CA, assign the DNS names of each team first,
+the one that is already there included, and restart the control plane:
+[Tenant names under the platform CA](../configuration.md#tenant-names-under-the-platform-ca).
+With two tenants that CA signs only assigned names, and step 1 is refused while existing
+certificates would stop renewing. Teams with their own private or external CA need no
+assignment.
+
 1. Pick a tenant id for the team and mint a tenant-scoped token. Isolation between
    tenants is enforced by the database itself, so one team can never read another's
    data — see [Platform & API](../features/platform-and-api.md).

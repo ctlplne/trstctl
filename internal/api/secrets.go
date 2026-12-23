@@ -1833,6 +1833,11 @@ func (a *API) listSecrets(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errStatusFrom(http.StatusBadRequest, err))
 		return
 	}
+	text, err := searchText(r)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
 	hidden, err := a.hiddenSecretPrefixes(r.Context(), tenantID)
 	if err != nil {
 		a.writeError(w, err)
@@ -1847,7 +1852,7 @@ func (a *API) listSecrets(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	recs, err := a.secrets.be.Store.ListSecretNamesAfter(r.Context(), tenantID, after, hidden, limit+1)
+	recs, err := a.secrets.be.Store.ListSecretNamesAfter(r.Context(), tenantID, after, text, hidden, limit+1)
 	if err != nil {
 		a.writeError(w, err)
 		return

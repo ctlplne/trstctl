@@ -50,6 +50,16 @@ REST JSON request strings and URL path values must be valid UTF-8 without U+0000
 An invalid value returns `400` before a mutation is appended to the event log;
 other control characters remain subject to each route's own field rules.
 
+A field that the operation does not know returns `400`, and the message names the field
+and the ones that the operation takes. So a misspelled option is never silently left out
+of what happens. An update with `PUT` also accepts what the matching read returned,
+such as `id` and timestamps, and ignores the fields that cannot be changed: read, edit
+and send back works.
+
+A list is served in pages of 20 unless you ask for more with `limit` (at most 100, or
+1,000 for identities, agents, owners and issuers). When the answer has a `next_cursor`,
+there are more rows; the CLI reads them all with `--all`.
+
 The CAP-API-07 receipt: the served `POST /api/v1/identities/{id}/transitions`
 route requires an `Idempotency-Key`, appends the lifecycle event once, and binds the
 matching `ca.issue` outbox row to that same key so a retry returns the first result
@@ -326,6 +336,12 @@ trstctl-cli --idempotency-key hosted-acme-create-001 \
   "slo_tier": "99.95"
 }
 ```
+
+When the hosted tenant would be the second one of the deployment and no DNS names are
+assigned to its tenants, the request returns `409` with the code
+`tenant_names_unassigned`: the tenant that is already there could no longer renew its
+certificates from the built-in CA. [Assign the names](../configuration.md#tenant-names-under-the-platform-ca)
+first, or send `"allow_unassigned_names": true` when no tenant uses that CA.
 
 The mutation is idempotent like every other state change. It emits
 `tenant.registered` for the hosted tenant and includes `managed_offering` metadata in the

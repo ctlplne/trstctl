@@ -4,6 +4,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -19,7 +20,12 @@ type CertificateEstate struct {
 	// Days without a certificate are left out.
 	RecordedByDay []NamedCount
 	ExpiringByDay []NamedCount
-	Renewal       CertificateRenewalCounts
+	// ExpiringBy15Days counts the active certificates that expire in each of the next six
+	// windows of 15 days, from now on.
+	ExpiringBy15Days []int
+	// WithoutOwner are the active certificates that nobody is responsible for.
+	WithoutOwner int
+	Renewal      CertificateRenewalCounts
 }
 
 // NamedCount is one bar of a chart.
@@ -36,11 +42,48 @@ type CertificateRenewalCounts struct {
 	Manual    int
 	// ManualExpiring47d expire within the longest lifetime that public TLS will allow.
 	ManualExpiring47d int
+	// NeedsAction are the certificates that a person has to look at; see
+	// certificateNeedsActionSQL.
+	NeedsAction int
 }
 
 // ClientRenewedIssuance are the issuance-key prefixes of certificates that their own client
 // renews: a protocol client, cert-manager, or an attested workload.
 var ClientRenewedIssuance = []string{"protocol-issue:", "k8s-auto:", "attested-issue:", "broker-issue:"}
+
+func clientRenewedPatterns() []string {
+	patterns := make([]string, 0, len(ClientRenewedIssuance))
+	for _, prefix := range ClientRenewedIssuance {
+		patterns = append(patterns, prefix+"%")
+	}
+	return patterns
+}
+
+// managedServedSQL lists, as served, the certificates of tenant $1 that managed identities
+// have in service, and whether the last renewal of one failed.
+const managedServedSQL = `managed AS MATERIALIZED (
+	  SELECT id, owner_id, name, status = 'renewal_failed' AS failed FROM identities
+	   WHERE tenant_id = $1 AND kind = 'x509_certificate' AND status IN ('deployed', 'renewing', 'renewal_failed')
+	), served AS MATERIALIZED (
+	  SELECT fingerprint, bool_or(failed) AS failed FROM (
+	    SELECT receipt.fingerprint, managed.failed FROM connector_delivery_receipts receipt JOIN managed ON managed.id = receipt.identity_id
+	     WHERE receipt.tenant_id = $1 AND receipt.destination = 'connector.deploy' AND receipt.status IN ('delivered', 'verified')
+	    UNION ALL
+	    SELECT c.fingerprint, managed.failed FROM certificates c CROSS JOIN LATERAL unnest(c.sans) AS san
+	      JOIN managed ON managed.owner_id = c.owner_id AND managed.name = san
+	     WHERE c.tenant_id = $1 AND c.status = 'active' AND c.source = 'issued') found
+	   GROUP BY fingerprint
+	)`
+
+// certificateNeedsActionSQL holds for an active certificate c, joined to served, that a
+// person has to look at: it has expired, its renewal failed, or it ends within 30 days and
+// nothing renews it. now and clients are the positions of the time and of the patterns of
+// client-renewed certificates among the parameters.
+func certificateNeedsActionSQL(now, clients int) string {
+	return fmt.Sprintf(`(c.not_after < $%[1]d::timestamptz OR coalesce(served.failed, false)
+	  OR (c.not_after < $%[1]d::timestamptz + interval '30 days' AND served.fingerprint IS NULL
+	      AND NOT c.issuance_idempotency_key LIKE ANY($%[2]d::text[])))`, now, clients)
+}
 
 // CertificateEstate counts a tenant's certificates for the charts of the console.
 func (s *Store) CertificateEstate(ctx context.Context, tenantID string, now time.Time) (CertificateEstate, error) {
@@ -72,30 +115,22 @@ func (s *Store) CertificateEstate(ctx context.Context, tenantID string, now time
 				return err
 			}
 		}
-		clients := make([]string, 0, len(ClientRenewedIssuance))
-		for _, prefix := range ClientRenewedIssuance {
-			clients = append(clients, prefix+"%")
-		}
 		return tx.QueryRow(ctx, `
-			WITH managed AS MATERIALIZED (
-			  SELECT id, owner_id, name FROM identities
-			   WHERE tenant_id = $1 AND kind = 'x509_certificate' AND status IN ('deployed', 'renewing', 'renewal_failed')
-			), served AS MATERIALIZED (
-			  SELECT receipt.fingerprint FROM connector_delivery_receipts receipt JOIN managed ON managed.id = receipt.identity_id
-			   WHERE receipt.tenant_id = $1 AND receipt.destination = 'connector.deploy' AND receipt.status IN ('delivered', 'verified')
-			  UNION
-			  SELECT c.fingerprint FROM certificates c CROSS JOIN LATERAL unnest(c.sans) AS san
-			    JOIN managed ON managed.owner_id = c.owner_id AND managed.name = san
-			   WHERE c.tenant_id = $1 AND c.status = 'active' AND c.source = 'issued'
-			), active AS (
-			  SELECT c.not_after, c.issuance_idempotency_key LIKE ANY($2::text[]) OR c.fingerprint IN (SELECT fingerprint FROM served) AS automatic
-			    FROM certificates c
+			WITH `+managedServedSQL+`, active AS (
+			  SELECT c.not_after, c.owner_id, c.issuance_idempotency_key LIKE ANY($2::text[]) OR served.fingerprint IS NOT NULL AS automatic,
+			         `+certificateNeedsActionSQL(3, 2)+` AS needs_action
+			    FROM certificates c LEFT JOIN served ON served.fingerprint = c.fingerprint
 			   WHERE c.tenant_id = $1 AND c.status = 'active' AND c.issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
 			)
 			SELECT count(*) FILTER (WHERE automatic), count(*) FILTER (WHERE NOT automatic),
-			       count(*) FILTER (WHERE NOT automatic AND not_after >= $3 AND not_after < $4)
-			  FROM active`, tenantID, clients, now, now.Add(47*day)).
-			Scan(&estate.Renewal.Automatic, &estate.Renewal.Manual, &estate.Renewal.ManualExpiring47d)
+			       count(*) FILTER (WHERE NOT automatic AND not_after >= $3 AND not_after < $4),
+			       count(*) FILTER (WHERE needs_action), count(*) FILTER (WHERE owner_id IS NULL),
+			       (SELECT array_agg((SELECT count(*) FROM active soon
+			                 WHERE soon.not_after >= $3::timestamptz + n * interval '15 days' AND soon.not_after < $3::timestamptz + (n + 1) * interval '15 days') ORDER BY n)
+			          FROM generate_series(0, 5) n)
+			  FROM active`, tenantID, clientRenewedPatterns(), now, now.Add(47*day)).
+			Scan(&estate.Renewal.Automatic, &estate.Renewal.Manual, &estate.Renewal.ManualExpiring47d, &estate.Renewal.NeedsAction,
+				&estate.WithoutOwner, &estate.ExpiringBy15Days)
 	})
 	return estate, err
 }

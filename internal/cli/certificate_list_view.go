@@ -114,7 +114,7 @@ func (v certificateListView) writePage(stdout, stderr io.Writer, body []byte) er
 		}
 	}
 	if page.NextCursor != "" {
-		_, _ = fmt.Fprintf(stderr, "Next page cursor: %s\n", certificateTableCell(page.NextCursor))
+		sayThereIsMore(stderr, body)
 		if v.relativeCutoff != "" {
 			_, _ = fmt.Fprintf(stderr, "Keep the same search and use --expiring-before %s with this cursor.\n", v.relativeCutoff)
 		}

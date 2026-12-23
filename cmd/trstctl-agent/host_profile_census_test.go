@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/agent/relay"
 )
 
 // B7: the executor census carries the reason the host exec profile could not
@@ -42,6 +44,13 @@ func TestExecutorCensusReportsAnUnloadableHostProfile(t *testing.T) {
 	report = executorCensus(agentOptions{relayClaim: true, hostExecProfile: loaded}, nil)
 	if !report.HostTLSProbe || report.HostProfileError != "" {
 		t.Fatalf("census for a loadable profile = probe %v error %q", report.HostTLSProbe, report.HostProfileError)
+	}
+	// The store of predecessors has a default place, so an agent that runs with one must
+	// not be reported as unable to roll back.
+	for _, kind := range report.Kinds {
+		if len(kind.MissingFlags) > 0 && (kind.Kind == relay.KindConnectorRollback || kind.Kind == relay.KindEndpointPurge) {
+			t.Errorf("%s is reported as not enabled, for want of %v", kind.Kind, kind.MissingFlags)
+		}
 	}
 	if report = executorCensus(agentOptions{relayClaim: true}, nil); report.HostTLSProbe || report.HostProfileError != "" {
 		t.Fatalf("census without a profile = probe %v error %q", report.HostTLSProbe, report.HostProfileError)

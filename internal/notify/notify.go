@@ -95,6 +95,9 @@ const (
 	// identity is deployed again, by a retried renewal or by an operator who
 	// accepted the certificate it serves.
 	KindRenewalRecovered = "identity.renewal_recovered"
+	// KindRevokedInService means that endpoints still present certificates that were revoked
+	// together with their identities, which nothing renews or replaces any more.
+	KindRevokedInService = "certificate.revoked_in_service"
 	// KindUnexpectedIssuance marks an alert raised because a certificate was
 	// found in a CT log for a watched domain that trstctl did not expect —
 	// shadow IT or rogue issuance (F17).

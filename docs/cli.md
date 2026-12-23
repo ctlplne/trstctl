@@ -142,6 +142,18 @@ Responses are pretty-printed JSON on stdout. Exit code is **0** on success, **1*
 on a request/response error (the status is written to stderr), and **2** on a
 usage error — scriptable end to end.
 
+A list prints one page. When more rows follow, a note on stderr says so. `--all` reads
+every page and prints the rows together, which is what a script that counts or compares
+needs:
+
+```bash
+trstctl-cli agents list --all | jq '.agents | length'
+trstctl-cli certificates list --all --needs-action true | jq -r '.items[].subject'
+```
+
+`--limit` and `--cursor` page by hand. Each list's `--help` names its filters, such as
+`--q` for a part of a name.
+
 ## Verify audit exports offline
 
 ### Save evidence from the console
@@ -427,7 +439,7 @@ exhaustive subcommand list:
 | `audit`                           | Query/export the signed audit log, pin public verification keys, verify every saved format offline, and configure native collector feeds (`events` · `export` · `verification-keys` · `anchors` · `verify` · `feeds set` · `feeds list`)                                                                                        |
 | `breakglass`                      | Effect-free emergency-request preview, ceremony-gated online issuance, rotation, cross-signing, and offline-bundle reconciliation (`issue-preview` · `issue-ceremony` · `issue` · `rotation-ceremony` · `rotate` · `cross-sign-ceremony` · `cross-sign` · `reconcile`)                                                                        |
 | `broker agent-identities`         | Issue a policy-gated AI/MCP agent identity and revoke one in one call (`issue` · `revoke`) |
-| `ca ceremonies`                   | Effect-free review, start, inspect, approve, and reasoned cancellation of m-of-n CA key ceremonies (`preview` · `start` · `get` · `approve` · `cancel`)                                                                                                                                                                                                  |
+| `ca ceremonies`                   | Effect-free review, start, inspect, approve, and reasoned cancellation of m-of-n CA key ceremonies (`preview` · `start` · `list` · `get` · `approve` · `cancel`)                                                                                                                                                                                                  |
 | `ca authorities`                  | Private CA authority lifecycle — create/import roots and intermediates, preview/activate rotation, rekey, cross-sign, issue leaf certs (`list` · `create-root` · `import-offline-root` · `import-existing` · `create-intermediate` · `rotate-preview` · `rotate` · `rekey` · `cross-sign` · `issue` · `standing-approvals`)                |
 | `ca keys`                         | Read retirement dependencies, record a successor and host route for a certificate (`reprotect plan`), queue re-protection jobs (`reprotect`), and request irreversible signer-gated retirement (`retirement` · `retire`). A plan or enqueue receipt is not evidence that a credential was reissued or deployed. |
 | `ca discovery`                    | List public and private CA discovery inventory (`list`)                                                                                                                                                                                                                                                             |
@@ -453,7 +465,7 @@ exhaustive subcommand list:
 | `incidents fleet-reissuance`      | Exact-H1, signed-gate H2 compromised-issuer cohorts: effect-free prerequisite preview, start, list, get, pause, resume, current-cohort rollback, evidence (`preview` · `start` · `list` · `get` · `pause` · `resume` · `rollback` · `evidence`)                                                                                                                   |
 | `issuers`                         | Create, list, get certificate issuers (`create` · `list` · `get`)                                                                                                                                                                                                                                                   |
 | `itsm servicenow tickets`         | Queue a ServiceNow ITSM ticket through the outbox (`create`)                                                                                                                                                                                                                                                        |
-| `kubernetes`                      | Native Kubernetes CertificateSigningRequest and trust-bundle distribution support (`csr` · `trust-bundles`)                                                                                                                                                                                                         |
+| `kubernetes`                      | What the agents in your clusters report: trstctl's own Certificates, CertificateSigningRequests, cert-manager requests and trust bundles (`certificates` · `csr` · `cert-manager-requests` · `trust-bundles`)                                                                                                                                                                                                         |
 | `lifecycle`                       | CA-explicit endpoint lifecycle review/execution and rotation-run history (`endpoint-bindings preview` · `endpoint-bindings create` · `rotation-runs list` · `rotation-runs get`)                                                                                                                                      |
 | `managed-keys`                    | BYOK/HSM-resident key lifecycle and recovery: custody readiness, preview, generate, tenant-scoped paginated inventory, exact provider/handle and pending-operation reads, dual-control approve, rotate, revoke, zeroize (`custody` · `preview` · `generate` · `list` · `get` · `operation` · `approve` · `rotate` · `revoke` · `zeroize`) |
 | `managed-offering`                | Managed-offering/provider-plane posture and hosted-tenant provisioning (`status` · `tenants provision`)                                                                                                                                                                                                             |
@@ -701,7 +713,7 @@ retires, deletes, or otherwise mutates the target resource.
 | Somebody asked for a certificate | `issuance-requests list` | `issuance-requests approve` or `deny` |
 | Issuing, renewing or revoking a certificate; short-lived credentials; secrets; managed keys; device, Windows CA, SSH trust and cloud changes | `approval-requests list --status pending` | `approval-requests approve` or `deny` |
 | A new or changed certificate rule | `profiles approvals list` | `profiles approvals approve` |
-| A CA key ceremony | `ca ceremonies list` | `ca ceremonies approve` |
+| A CA key ceremony | `ca ceremonies list --status pending` | `ca ceremonies approve` |
 | A change of a machine's access | `access requests list` | `access requests decide` |
 
 In the console all but the last two are under **Requests waiting for approval**.
@@ -942,8 +954,20 @@ running service would not accept: run it the way the service runs.
 
 ```bash
 trstctl token create --claimed [--subject <name>] [--scopes a,b,c] [--expires-in <duration>]
-trstctl token create --tenant <uuid> [--subject <name>] [--scopes a,b,c] [--tenant-name <label>] [--expires-in <duration>]
+trstctl token create --tenant <uuid> [--subject <name>] [--scopes a,b,c] [--tenant-name <label>] [--expires-in <duration>] [--allow-unassigned-names]
 ```
+
+`trstctl token create --list-scopes` prints every scope with what it allows.
+
+A new UUID is also the way to a first token without a browser: `--tenant "$(uuidgen)"`
+makes a workspace of its own, before or after somebody claims the installation in the
+console.
+
+The second workspace of an installation is refused while the first one has live
+certificates from the built-in CA and no DNS names are assigned, because those
+certificates could then no longer renew. [Assign the
+names](configuration.md#tenant-names-under-the-platform-ca), or add
+`--allow-unassigned-names` when that is intended.
 
 For the shipped evaluation Compose stack, run that server binary inside the
 control-plane container so it reaches the Compose-only PostgreSQL service.
@@ -960,6 +984,22 @@ Use `--tenant <uuid>` only for a workspace you know by its UUID.
 
 Running an unconfigured host binary can bootstrap a different local datastore;
 it does not recover the Compose deployment.
+
+### Certificates that clients and agents must trust
+
+Two commands print public certificates that this host holds. They work inside the
+container too, which has no shell to read the files with. Neither prints a private key.
+
+```bash
+trstctl server-certificate > trstctl-https.crt
+trstctl agent-trust-bundle > trstctl-agent-trust.pem
+```
+
+`server-certificate` prints the HTTPS certificate, for `--ca-file` and
+`TRSTCTL_CA_FILE` while the control plane uses its built-in one. `agent-trust-bundle`
+prints what an agent needs before it can enroll and stay connected: the CA of the agent
+channel and, with the built-in HTTPS certificate, that one as well. With your own HTTPS
+certificate, append the CA that issued it; the command reminds you on stderr.
 
 ### Back up and verify the deployment encryption key
 
@@ -1185,6 +1225,7 @@ JSON
 # creating a ceremony, key, certificate, event, or external request.
 trstctl-cli ca ceremonies preview -f root-ceremony.json
 trstctl-cli ca ceremonies start -f root-ceremony.json
+# Another custodian finds it with "ca ceremonies list --status pending".
 # Run each approval with a distinct custodian token.
 trstctl-cli ca ceremonies approve <ceremony-id>
 trstctl-cli ca ceremonies approve <ceremony-id>

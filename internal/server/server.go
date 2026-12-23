@@ -1264,14 +1264,16 @@ type Server struct {
 	maintenanceWindows lifecycle.WindowSet
 	mLifecycleQueued   *observ.Counter
 	mLifecycleAlerts   *observ.Counter
-	mLifecycleFailures *observ.Counter
-	mLifecycleLastOK   *observ.Gauge
-	mRenewalsFailing   *observ.Gauge
-	mTokensEnding      *observ.Gauge
-	mCAClientExpiry    *observ.GaugeVec
-	caClientCerts      map[string]string // files of the certificates shown to external CAs, by CA
-	mRenewalsOverdue   *observ.Gauge
-	mServedExpired     *observ.Gauge
+	// revokedInServiceUntil is the Unix time up to which revocations have been announced.
+	revokedInServiceUntil atomic.Int64
+	mLifecycleFailures    *observ.Counter
+	mLifecycleLastOK      *observ.Gauge
+	mRenewalsFailing      *observ.Gauge
+	mTokensEnding         *observ.Gauge
+	mCAClientExpiry       *observ.GaugeVec
+	caClientCerts         map[string]string // files of the certificates shown to external CAs, by CA
+	mRenewalsOverdue      *observ.Gauge
+	mServedExpired        *observ.Gauge
 
 	// Fleet-health telemetry (OPS-002): aggregate, low-cardinality gauges/counters
 	// for enrollment, heartbeat, and missed-heartbeat thresholds.
@@ -5059,6 +5061,11 @@ func (s *Server) runLifecycleOnceAt(ctx context.Context, renewalAt time.Time) (i
 		sweepErrors = append(sweepErrors, fmt.Errorf("renewal recovery notices: %w", err))
 	}
 	alerted += recovered
+	served, err := s.runRevokedInServiceNoticesAt(ctx, time.Now().UTC())
+	if err != nil {
+		sweepErrors = append(sweepErrors, fmt.Errorf("revoked certificates in service: %w", err))
+	}
+	alerted += served
 	// The CA calendar runs on the same sweep but its own clock: leaf expiry is
 	// measured in days, a trust anchor's in months (H5). Its alerts count toward
 	// the same metric so a stalled horizon sweep is as visible as a stalled leaf

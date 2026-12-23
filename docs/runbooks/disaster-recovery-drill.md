@@ -106,7 +106,7 @@ breach. Negative or malformed objective durations fail configuration validation.
 curl -fsS --cacert "$TRSTCTL_CA_FILE" https://cp.example.com/readyz
 curl --config "$TRSTCTL_METRICS_CURL_CONFIG" -fsS --cacert "$TRSTCTL_CA_FILE" https://cp.example.com/metrics | grep 'trstctl_signer_up\|trstctl_event_log_replicas'
 trstctl-cli certificates list --limit 50
-trstctl-cli agents list
+trstctl-cli agents list --all
 ```
 
 ## Step 1: take the full backup
@@ -223,7 +223,7 @@ and outbox path can operate.
 
 ```sh
 trstctl-cli certificates list --limit 50
-trstctl-cli agents list
+trstctl-cli agents list --all
 
 cat > owner.json <<'JSON'
 {"kind":"service","name":"dr-drill-owner"}

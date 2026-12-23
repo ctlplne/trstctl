@@ -52,7 +52,7 @@ Approval decisions require `certs:issue`, and the requester cannot self-approve.
 The default quorum is two distinct reviewers (or the configured quorum).
 
 Save a preview request with a name, reason, one plain `public_ca_key` line and
-`agent_ids` from `trstctl-cli agents list`. The plan supports at most 100 hosts:
+`agent_ids` from `trstctl-cli agents list --all`. The plan supports at most 100 hosts:
 
 ```sh
 trstctl-cli ssh trust-fleet preview --file preview-input.json > reviewed.json

@@ -1143,7 +1143,10 @@ remain fail-closed when the surface is disabled. The route is backed by
   next served workflow, such as issuing a certificate or connecting an issuer.
 - Open the command palette with Cmd+K or Ctrl+K. It combines local task
   shortcuts with server-side record search across certificates, issuers,
-  identities, agents and secret metadata. Search for **import** to
+  identities, agents and secret metadata. The search covers the whole inventory; it
+  shows five records of each kind, and **More matches** opens the list with the same
+  search. A serial number can be typed as another tool prints it, with colons or
+  leading zeros. Search for **import** to
   review certificate imports, **CBOM** for cryptographic inventory, or
   **issue a certificate** to open the request form. Under People and roles,
   **PAM**, **checkout** and **break-glass** lead directly to the corresponding

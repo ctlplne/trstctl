@@ -35,6 +35,7 @@ type CAHierarchyService interface {
 	PreviewCeremony(ctx context.Context, tenantID string, req CACeremonyStartRequest) (CACeremonyPlanPreview, error)
 	StartCeremony(ctx context.Context, tenantID string, req CACeremonyStartRequest) (CAKeyCeremony, error)
 	GetCeremony(ctx context.Context, tenantID, id string) (CAKeyCeremony, error)
+	ListCeremonies(ctx context.Context, tenantID, status string) ([]CAKeyCeremony, error)
 	ApproveCeremony(ctx context.Context, tenantID, id string, soleOperator bool) (CAKeyCeremony, error)
 	CancelCeremony(ctx context.Context, tenantID, id, reason string) (CAKeyCeremony, error)
 	ListAuthorities(ctx context.Context, tenantID string) ([]CAAuthority, error)
@@ -597,6 +598,29 @@ func (a *API) createCACeremony(w http.ResponseWriter, r *http.Request) {
 		}
 		return http.StatusCreated, c, nil
 	})
+}
+
+func (a *API) listCACeremonies(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := a.tenant(r)
+	if !ok {
+		a.writeProblem(w, problemUnauthorized())
+		return
+	}
+	if a.caHierarchy == nil {
+		a.writeError(w, ErrCAHierarchyUnavailable)
+		return
+	}
+	status := r.URL.Query().Get("status")
+	if status != "" && status != "pending" && status != "completed" && status != "cancelled" {
+		a.writeError(w, errStatus(http.StatusBadRequest, "status must be pending, completed or cancelled"))
+		return
+	}
+	items, err := a.caHierarchy.ListCeremonies(r.Context(), tenantID, status)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	a.writeJSON(w, http.StatusOK, listResponse{Items: items})
 }
 
 func (a *API) getCACeremony(w http.ResponseWriter, r *http.Request) {

@@ -30,7 +30,9 @@ func (s *Store) TenantSetupChecklistFor(ctx context.Context, tenantID string) (T
 	var c TenantSetupChecklist
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		// Match the exact issued transition to its persisted certificate. A
-		// protocol's bootstrap certificate has no such workload transition.
+		// protocol's bootstrap certificate has no such workload transition. A
+		// certificate whose key an agent made on the host has another key, and its
+		// identity is deployed only once a host has it.
 		return tx.QueryRow(ctx, `SELECT
 			COALESCE(NULLIF(p.organization_name,''),t.name), COALESCE(p.organization_name<>'',false),
 			COALESCE(p.guide_complete,false), COALESCE(p.key_backup_confirmed,false),
@@ -38,7 +40,9 @@ func (s *Store) TenantSetupChecklistFor(ctx context.Context, tenantID string) (T
 			EXISTS (SELECT 1 FROM identity_transitions i JOIN certificates c
 				ON c.tenant_id=i.tenant_id AND c.issuance_idempotency_key='issue:transition:' || i.idempotency_key
 				WHERE i.tenant_id=$1 AND i.event_type='identity.issued' AND i.from_state='requested'
-				AND i.to_state='issued' AND i.idempotency_key<>''),
+				AND i.to_state='issued' AND i.idempotency_key<>'')
+				OR EXISTS (SELECT 1 FROM identities WHERE tenant_id=$1 AND kind='x509_certificate'
+				AND status IN ('deployed','renewing','renewal_failed')),
 			EXISTS (SELECT 1 FROM agents WHERE tenant_id=$1 AND status<>'offboarded'
                 AND (first_heartbeat_at IS NOT NULL OR version<>'' OR workload_api_reported_at IS NOT NULL
                      OR enrollment_proxy_reported_at IS NOT NULL OR clock_skew_observed_at IS NOT NULL)),

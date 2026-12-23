@@ -100,14 +100,17 @@ start_replica b 8444; b=$!
 wait_ready b 8444 "$b"
 ```
 
-Print the one-time link, open it, and create the first administrator. The console
-warns about each replica's own certificate, which only this rehearsal has.
+Print the one-time link, open it, and create the first administrator; the token in the
+next step belongs to the workspace that this creates. The console warns about each
+replica's own certificate, which only this rehearsal has.
 
 ```bash
 (cd a && TRSTCTL_SERVER_ADDR=127.0.0.1:8443 "$BIN/trstctl" setup-link)
 ```
 
-Then make an API token, and one CA file with both replicas' certificates:
+Then make an API token, and one CA file with both replicas' certificates. Without a
+browser, skip the link and use `--tenant "$(uuidgen)"` instead of `--claimed`: that
+creates a workspace of its own.
 
 ```bash
 "$BIN/trstctl" token create --claimed --subject rehearsal --scopes "*" > shared/token
@@ -147,11 +150,16 @@ kill -9 "$a"
 until [ "$(ask 8444 platform system | jq -r .replica.leads)" = true ]; do sleep 0.2; done
 ask 8444 platform system | jq .replica
 issue 8444 three.example.test
-ask 8444 certificates list | jq -r '.items[].subject'
+ask 8444 certificates list --all | jq -r '.items[].subject'
 ```
 
-Replica `b` leads within a few seconds, and all three certificates are there. Bring
-`a` back; it follows, because leadership does not move while the leader is healthy:
+Replica `b` leads within a few seconds, and all three certificates are there. Work that
+`a` had in hand when it was killed takes up to 30 seconds longer: its claim has to run
+out first. If `a` had sent something without hearing back, `ask 8444
+uncertain-deliveries list` names it, and [the failover
+runbook](failover.md#a-control-plane-replica-or-the-leader-stops) says how to settle it.
+
+Bring `a` back; it follows, because leadership does not move while the leader is healthy:
 
 ```bash
 start_replica a 8443; a=$!
@@ -163,18 +171,25 @@ issue 8443 four.example.test
 ## Put the signing keys under a KMS key
 
 This part needs an Enterprise license, because the signer's keys then open only with a
-key in AWS KMS, Google Cloud KMS, Azure Key Vault or an HSM. For a real key, use its
-ARN and credentials instead of the stand-in below.
+key in AWS KMS, Google Cloud KMS, Azure Key Vault or an HSM. [Send the installation ID](../editions.md#signed-deployment-environment-entitlement)
+that the first command prints, and set `license_file` to the file that you get back.
+For a real key, use its ARN and credentials instead of the stand-in below.
 
 ```bash
-docker run --detach --name trstctl-ha-kms -p 127.0.0.1:4566:4566 -e SERVICES=kms localstack/localstack:3.8
-until curl -fsS http://127.0.0.1:4566/_localstack/health > /dev/null 2>&1; do sleep 1; done
+"$BIN/trstctl" license install-id
+license_file="$HOME/trstctl-license.json"
+```
+
+```bash
+kms_port=4566
+docker run --detach --name trstctl-ha-kms -p "127.0.0.1:$kms_port:4566" -e SERVICES=kms localstack/localstack:3.8
+until curl -fsS "http://127.0.0.1:$kms_port/_localstack/health" > /dev/null 2>&1; do sleep 1; done
 key="$(docker exec trstctl-ha-kms awslocal kms create-key --query KeyMetadata.Arn --output text)"
 printf test > signer/aws-secret
-jq -n --arg secret "$PWD/signer/aws-secret" '{aws: {access_key_id: "test", secret_access_key_file: $secret,
-  region: "us-east-1", endpoint: "http://127.0.0.1:4566", allow_insecure_loopback: true}}' > signer/kms-wrap.json
+jq -n --arg secret "$PWD/signer/aws-secret" --arg endpoint "http://127.0.0.1:$kms_port" '{aws: {access_key_id: "test",
+  secret_access_key_file: $secret, region: "us-east-1", endpoint: $endpoint, allow_insecure_loopback: true}}' > signer/kms-wrap.json
 export TRSTCTL_KMS_WRAP_CONFIG="$PWD/signer/kms-wrap.json"
-license=(--license=/path/to/license.json --license-install-id="$("$BIN/trstctl" license install-id)")
+license=(--license="$license_file" --license-install-id="$("$BIN/trstctl" license install-id)")
 ```
 
 Stop the signer, move its keys, and start it under the KMS key. The issuing CA stays
@@ -188,19 +203,26 @@ start_signer --kms-provider=awskms --kms-key-ref="$key" "${license[@]}"
 issue 8444 five.example.test
 ```
 
+The move leaves the old key store beside the new one, as `signer/keys.pre-rewrap-` and a
+date. It still opens with `signer/kek.bin`. In production, once the signer has run under
+the KMS key and you have a backup, destroy both: whoever holds them holds the CA keys
+without the KMS key.
+
 Disable the KMS key and restart the signer. It refuses to start and says that the key
-is disabled; `/readyz` reports the signer as failed, and requests wait:
+is disabled. The control plane stays up: `/healthz` answers `200`, `/readyz` answers
+`503` and names the signer, and a request that you make now is accepted and stays
+`issuing` with the reason `signer_unavailable`:
 
 ```bash
 docker exec trstctl-ha-kms awslocal kms disable-key --key-id "$key"
 kill "$signer"; wait "$signer" 2>/dev/null
 start_signer --kms-provider=awskms --kms-key-ref="$key" "${license[@]}"
 sleep 5; tail -n 1 signer.log
-curl -s --cacert shared/replicas.crt https://127.0.0.1:8444/readyz | jq -r .status
+curl -s --cacert shared/replicas.crt https://127.0.0.1:8444/readyz | jq .
 ```
 
-Enable it again and start the signer; signing resumes, and waiting requests finish by
-themselves:
+Enable it again and start the signer. Signing resumes, and waiting requests finish by
+themselves within seconds:
 
 ```bash
 docker exec trstctl-ha-kms awslocal kms enable-key --key-id "$key"

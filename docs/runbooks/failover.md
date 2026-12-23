@@ -68,12 +68,32 @@ A NATS node loss is absorbed by JetStream replication (`TRSTCTL_NATS_REPLICAS`,
 
 ## The signer stops
 
-With the default sidecar, each control-plane pod has its own signer over a
+Nothing signs without the signer, and nothing is lost by waiting for it:
+
+- Requests, renewals and revocations that were accepted wait for it, however long it
+  takes, and go on within about five seconds after it answers. Meanwhile an identity
+  stays `issuing` or `renewing` with the reason `signer_unavailable`, and the log says
+  `outbox delivery waits for a system of this installation`.
+- ACME, EST, SCEP and CMP clients get an answer that tells them to come back: `503` with
+  `Retry-After`.
+- `/readyz` answers `503` with the signer as the failed check. `/healthz` stays `200`,
+  because restarting the control plane would not help. **System health** names the signer.
+
+On Kubernetes with the default sidecar, each control-plane pod has its own signer over a
 shared, read-write-many key store; Kubernetes restarts a stopped signer and
-`trstctl_signer_up` returns to `1`. Signing requests during the gap fail closed;
-nothing signs without the signer. If the key store or its KEK is lost, follow
-[Signer recovery](signer-recovery.md); never generate a new issuing key to get
-through an outage.
+`trstctl_signer_up` returns to `1`.
+
+On a host:
+
+1. A child signer (`TRSTCTL_SIGNER_MODE=child`) is restarted by the control plane. If it
+   does not stay up, its last lines in the control plane's log say why.
+2. An external signer is a process of your own. Start it the way you do at boot, and read
+   its log if it stops again: a missing key-encryption key, a disabled KMS key and a
+   socket that it may not create are each named there.
+3. Check `trstctl-cli platform system`, or `/readyz`. Nothing needs to be repeated.
+
+If the key store or its KEK is lost, follow [Signer recovery](signer-recovery.md); never
+generate a new issuing key to get through an outage.
 
 ## Another region
 

@@ -5,6 +5,7 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -263,9 +264,61 @@ func TestServedCountsCoverEveryRowOfALargeEstate(t *testing.T) {
 	if len(owned.Items) != 1 || owned.Items[0].Owner.Name != "team-249" || owned.Summary["total"] < 3*size {
 		t.Errorf("attribution of one record: %+v, summary %v", owned.Items, owned.Summary)
 	}
-	for _, path := range []string{"/api/v1/risk/credentials?limit=-1", "/api/v1/nhi/inventory?limit=x"} {
+	for _, path := range []string{"/api/v1/risk/credentials?limit=-1", "/api/v1/nhi/inventory?limit=x", "/api/v1/certificates?needs_action=yes"} {
 		if status, body := secretsReq(t, h, http.MethodGet, path, tok, nil); status != http.StatusBadRequest {
 			t.Errorf("GET %s = %d %s; want 400", path, status, body)
 		}
+	}
+
+	// A person has to look at the ten found certificates that end within 30 days, at one that
+	// expired in service, and at one whose renewal failed. Not at one that ends in three days
+	// and is renewed by itself.
+	if err := h.store.WithTenant(t.Context(), h.tenant, func(tx pgx.Tx) error {
+		for _, update := range []string{
+			`UPDATE certificates SET not_after = now() - interval '1 hour' WHERE tenant_id = $1 AND id = md5('cert-9')::uuid`,
+			`UPDATE certificates SET not_after = now() + interval '3 days' WHERE tenant_id = $1 AND id = md5('cert-11')::uuid`,
+			`UPDATE identities SET status = 'renewal_failed' WHERE tenant_id = $1 AND id = md5('identity-7')::uuid`,
+		} {
+			if _, err := tx.Exec(t.Context(), update, h.tenant); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var attention struct {
+		Windows      []int `json:"expiring_by_15_days"`
+		WithoutOwner int   `json:"without_owner"`
+		Renewal      struct {
+			NeedsAction int `json:"needs_action"`
+		} `json:"renewal"`
+	}
+	read("/api/v1/certificates/health", &attention)
+	if !slices.Equal(attention.Windows, []int{2, 9, 0, 0, 0, 0}) || attention.WithoutOwner != 50 {
+		t.Errorf("windows of 15 days %v, %d without an owner; want two, nine and nothing later, and 50", attention.Windows, attention.WithoutOwner)
+	}
+	var subjects []string
+	for next, pages := "", 0; pages == 0 || next != "" && pages < 10; pages++ {
+		var page struct {
+			Items []struct {
+				Subject string `json:"subject"`
+			} `json:"items"`
+			Next string `json:"next_cursor"`
+		}
+		read("/api/v1/certificates?needs_action=true&limit=5&cursor="+next, &page)
+		for _, item := range page.Items {
+			subjects = append(subjects, item.Subject)
+		}
+		next = page.Next
+	}
+	if attention.Renewal.NeedsAction != 12 || len(subjects) != 12 || subjects[0] != "CN=host-9" || subjects[1] != "CN=host-201" || subjects[11] != "CN=host-7" {
+		t.Errorf("%d certificates need action, and the list names %v; want 12, first the expired one and last the one whose renewal failed", attention.Renewal.NeedsAction, subjects)
+	}
+	var found struct {
+		Items []json.RawMessage `json:"items"`
+	}
+	if read("/api/v1/certificates?needs_action=true&q=host-20", &found); len(found.Items) != 9 {
+		t.Errorf("a search among them finds %d, want 9", len(found.Items))
 	}
 }
