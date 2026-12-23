@@ -20,8 +20,7 @@ func TestServedTightSegmentThenSourceNeverInternalErrors(t *testing.T) {
 	for i := 0; i < 40; i++ {
 		seg := fmt.Sprintf("race-%d", i)
 		status, body := secretsReqKey(t, h.servedHarness, http.MethodPost, "/api/v1/discovery/segments", tok, "seg-"+seg, map[string]any{
-			"name": seg, "segment": seg, "targets": []string{"127.0.0.1:10443"},
-			"cidrs": []string{"127.0.0.1/32"}, "ranges": []string{"127.0.0.1/32"}, "ports": []int{10443}, "allow_loopback": true,
+			"name": seg, "ranges": []string{"127.0.0.1/32"},
 		})
 		if status != http.StatusCreated {
 			t.Fatalf("declare segment %d = %d body %s", i, status, body)

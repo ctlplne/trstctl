@@ -18,6 +18,7 @@ import (
 	"trstctl.com/trstctl/internal/auditsink"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/tenantnames"
 )
 
 // The lifecycle transaction can commit just before the additional MCP audit
@@ -41,6 +42,7 @@ func TestServedMCPWriteAuditOutageAndReplay(t *testing.T) {
 			}
 			return err
 		})
+		d.TenantDNSNamespaces = tenantnames.Grants{servedTestTenant: {"example.test"}}
 		d.APIOptions = append(d.APIOptions, api.WithAISurface(api.AISurfaceBackend{Audit: sink, MCPIdentity: d.AIMCPIdentity, MCPWriteTools: true}))
 	})
 	token := seedScopedToken(t, h.store, h.tenant, "graph:read", "identities:read", "identities:write", "certs:request", "certs:issue")

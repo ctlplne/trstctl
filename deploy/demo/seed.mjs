@@ -652,10 +652,7 @@ async function ensureMember(member, members) {
     assertFields({ ...existing, roles: [...(existing.roles || [])].sort() }, expected, `member ${member.subject}`);
     return existing;
   }
-  const created = await api("PUT", `/api/v1/access/members/${member.subject}`, {
-    ...member.body,
-    demo_observed_at: daysAgo(member.daysAgo),
-  }, stableKey(`member-${member.key}`));
+  const created = await api("PUT", `/api/v1/access/members/${member.subject}`, member.body, stableKey(`member-${member.key}`));
   members.push(created);
   return created;
 }

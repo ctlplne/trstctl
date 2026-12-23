@@ -309,7 +309,6 @@ func TestIACGitOpsPulumiGitLabDocsStayWired(t *testing.T) {
 		"deploy/iac/gitops/flux/kustomization.yaml",
 		"deploy/iac/pulumi/trstctl-resources",
 		"deploy/iac/gitlab/trstctl-iac.gitlab-ci.yml",
-		"testgitopsandpulumiexamplesprovisiontrstctlresources",
 		"/api/v1/profiles",
 		"/api/v1/secrets/pki",
 		"/api/v1/secrets/store",
@@ -336,10 +335,9 @@ func TestIACGitOpsPulumiGitLabDocsStayWired(t *testing.T) {
 	}
 	test := strings.ToLower(read(t, "../deploy/iac/iac_test.go"))
 	for _, want := range []string{
-		"testgitopsandpulumiexamplesprovisiontrstctlresources",
+		"testgitopsandpulumiexamplesdescribethesameresources",
 		"testgitopscontrollersandgitlabtemplatearewired",
-		"authorization",
-		"idempotency-key",
+		"testtheexamplessetfieldsthatexist",
 	} {
 		if !strings.Contains(test, want) {
 			t.Errorf("deploy/iac/iac_test.go missing %q", want)

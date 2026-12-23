@@ -172,7 +172,7 @@ func TestServedPublicationOverPlainHTTP(t *testing.T) {
 		}
 		code, kind, crl := fetch(http.MethodGet, leaf.CRLDistributionPoints[0], "", nil)
 		// The outbox publishes a private CA's first list right after its first certificate.
-		for deadline := time.Now().Add(30 * time.Second); code == http.StatusBadGateway && time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		for deadline := time.Now().Add(30 * time.Second); code != http.StatusOK && time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
 			code, kind, crl = fetch(http.MethodGet, leaf.CRLDistributionPoints[0], "", nil)
 		}
 		if code != http.StatusOK || kind != "application/pkix-crl" {

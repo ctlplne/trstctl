@@ -631,7 +631,9 @@ func TestApplyDesiredTrustBundleRetriesAnUpdateConflict(t *testing.T) {
 	if n, err := controller.ApplyDesiredTrustBundles(ctx, []DesiredTrustBundle{moved}); err != nil || n != 1 {
 		t.Fatalf("apply after a conflicting update = %d, %v", n, err)
 	}
-	if got := puts.Load(); got != 2 {
+	// The refused update and its retry. The running controller answers the operator's edit
+	// with a status write of its own, which can refuse one more.
+	if got := puts.Load(); got < 2 || got > trustBundleUpdateAttempts {
 		t.Fatalf("updates sent = %d, want the refused one and its retry", got)
 	}
 	obj, ok := f.api.get(resTrustBundles, "", "platform-roots")

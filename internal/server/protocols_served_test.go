@@ -572,9 +572,6 @@ func TestServedACMEDNS01ProviderConfigAndPreflightTRACE003(t *testing.T) {
 		"expected_txt":   "txt-proof",
 		"observed_txt":   []string{"txt-proof"},
 		"observed_cname": "tenant-123.auth.acme-dns.example.net.",
-		"caa_records": []map[string]any{
-			{"name": "example.test", "tag": "issuewild", "issuer_domain": "trstctl.example"},
-		},
 	}
 	status, body = secretsReq(t, h, http.MethodPost, "/api/v1/acme/dns-01/preflight", tok, preflight)
 	if status != http.StatusOK {
@@ -1258,7 +1255,7 @@ func TestServedACMEDNS01LiveCAAEnforcementTRACE015(t *testing.T) {
 	}
 
 	dns.setCAA("trace015.test", []acmesrv.CAARecord{{Tag: "issue", Value: "trstctl.example"}})
-	status, body = secretsReq(t, h, http.MethodPost, "/api/v1/acme/dns-01/preflight", tok, map[string]any{
+	allowed := map[string]any{
 		"config_id":    created.ID,
 		"domain":       "allowed.trace015.test",
 		"expected_txt": "txt-proof",
@@ -1266,7 +1263,13 @@ func TestServedACMEDNS01LiveCAAEnforcementTRACE015(t *testing.T) {
 		"caa_records": []map[string]any{
 			{"name": "trace015.test", "tag": "issue", "issuer_domain": "other.ca"},
 		},
-	})
+	}
+	// The CAA records come from the DNS and never from the caller.
+	if status, body := secretsReq(t, h, http.MethodPost, "/api/v1/acme/dns-01/preflight", tok, allowed); status != http.StatusBadRequest || !strings.Contains(string(body), "caa_records") {
+		t.Fatalf("CAA records of the caller = %d %s, want them refused", status, body)
+	}
+	delete(allowed, "caa_records")
+	status, body = secretsReq(t, h, http.MethodPost, "/api/v1/acme/dns-01/preflight", tok, allowed)
 	if status != http.StatusOK {
 		t.Fatalf("CAA live preflight: status %d body %s", status, body)
 	}

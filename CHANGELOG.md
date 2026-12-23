@@ -60,8 +60,10 @@
   second column**; a script that reads the names takes the first.
 - **The API refuses a field it does not know** (`400`, with the field and the ones that the
   operation takes). It ignored the field, so a misspelled option had no effect and no
-  warning. A `PUT` still takes back what the matching read returned. Run your automation
-  against a test installation before you upgrade production.
+  warning. A `PUT` still takes back what the matching read returned, and a step that starts
+  from the answer of the one before it, such as a request for approval after a preview, takes
+  that answer as it is. Run your automation against a test installation before you upgrade
+  production.
 - Registering a second tenant cannot stop the first one's renewals. From two tenants on,
   the built-in CA signs only the DNS names assigned to each, and none were. The
   registration is now refused with `tenant_names_unassigned` until they are, and a refused

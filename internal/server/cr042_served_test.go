@@ -20,6 +20,7 @@ import (
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/protocols/spiffe/workloadpb"
+	"trstctl.com/trstctl/internal/tenantnames"
 )
 
 const li6AttackerTenant = "66666666-6666-4666-8666-666666666666"
@@ -74,6 +75,8 @@ func TestCR042NeighbourTenantCannotMintVictimSPIFFEIdentity(t *testing.T) {
 		SPIFFE: config.SPIFFEProtocol{
 			Enabled: true, TenantID: servedTestTenant, TrustDomain: "served.test", SocketPath: socket, ServeLocalWorkloads: true,
 		},
+	}, func(d *Deps) {
+		d.TenantDNSNamespaces = tenantnames.Grants{li6AttackerTenant: {"example.test"}}
 	})
 	if got := h.srv.SPIFFESocket(); got != socket || !protoContains(h.srv.ServedProtocols(), "spiffe") {
 		t.Fatalf("SPIFFE mount not ready: socket=%q protocols=%v", got, h.srv.ServedProtocols())

@@ -4,6 +4,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -37,6 +38,7 @@ func TestEveryShippedClientSendsFieldsItsOperationTakes(t *testing.T) {
 		sdkWork  = "clients/sdk/go/trstctl/workloads.go"
 		sdkStore = "clients/sdk/go/trstctl/secrets.go"
 		action   = "clients/github-action/action.yml"
+		demo     = "deploy/demo/seed.mjs"
 	)
 	for _, c := range []struct{ source, method, path, body string }{
 		{k8s, "POST", "/api/v1/ca/authorities/{id}/issue", `{"csr":"","csr_pem":"","ttl_seconds":1,"usages":[""]}`},
@@ -58,6 +60,32 @@ func TestEveryShippedClientSendsFieldsItsOperationTakes(t *testing.T) {
 		{ssh, "POST", "/api/v1/ssh/trust-rollouts", `{"source_id":"","target_hosts":[""],"candidate_ca_fingerprint":"","reload_command":"","health_command":"","rollback_plan":"","status":"","confirmed":true}`},
 		{ssh, "POST", "/api/v1/ssh/certificates", `{"certificate_type":"","public_key":"","key_id":"","principals":[""],"ttl_seconds":1,"critical_options":{},"extensions":{}}`},
 		{ssh, "POST", "/api/v1/ssh/certificates/revoke", `{"key_id":"","reason":"","serial":1}`},
+		{demo, "PUT", "/api/v1/access/members/{subject}", `{"display_name":"","email":"","roles":[""],"source":""}`},
+		{demo, "POST", "/api/v1/owners", `{"kind":"","name":"","email":"","application_id":"","service":"","business_unit":"","environment":"","escalation_chain":[""]}`},
+		{demo, "POST", "/api/v1/profiles", `{"name":"","spec":{}}`},
+		{demo, "POST", "/api/v1/issuers", `{"kind":"","name":"","chain":[""],"internal":true}`},
+		{demo, "POST", "/api/v1/connectors/targets", `{"name":"","connector":"","enabled":true,"config":{}}`},
+		{demo, "PUT", "/api/v1/connectors/targets/{id}", `{"name":"","connector":"","enabled":true,"config":{}}`},
+		{demo, "POST", "/api/v1/identities", `{"kind":"","name":"","owner_id":"","issuer_id":"","attributes":{}}`},
+		{demo, "POST", "/api/v1/identities/{id}/transitions", `{"to":"","reason":"","subject_csr_pem":""}`},
+		{demo, "POST", "/api/v1/certificates", `{"pem":"","owner_id":"","deployment_location":"","source":""}`},
+		{demo, "POST", "/api/v1/secrets/store", `{"name":"","owner_id":"","value":""}`},
+		{demo, "PUT", "/api/v1/secrets/store/{name}", `{"value":""}`},
+		{demo, "POST", "/api/v1/secrets/shares", `{"value":"","ttl_seconds":1}`},
+		{demo, "POST", "/api/v1/secrets/pki", `{"csr_pem":"","ttl_seconds":1}`},
+		{demo, "POST", "/api/v1/transit/keys", `{"name":"","kind":""}`},
+		{demo, "POST", "/api/v1/transit/encrypt", `{"key":"","plaintext":"","aad":""}`},
+		{demo, "POST", "/api/v1/transit/rewrap", `{"key":"","ciphertext":"","aad":""}`},
+		{demo, "POST", "/api/v1/transit/sign", `{"key":"","message":""}`},
+		{demo, "POST", "/api/v1/transit/verify", `{"message":"","signature":"","public_der":""}`},
+		{demo, "POST", "/api/v1/managed-keys", `{"provider":"","algorithm":""}`},
+		{demo, "POST", "/api/v1/managed-keys/rotate", `{"key_id":""}`},
+		{demo, "POST", "/api/v1/managed-keys/approvals", `{"key_id":"","action":"","request_id":"","intent_digest":""}`},
+		{demo, "POST", "/api/v1/access/api-tokens", `{"subject":"","scopes":[""]}`},
+		{demo, "POST", "/api/v1/ephemeral/api-keys", `{"subject":"","scopes":[""],"ttl_seconds":1}`},
+		{demo, "POST", "/api/v1/discovery/sources", `{"name":"","kind":"","config":{}}`},
+		{demo, "POST", "/api/v1/discovery/segments", `{"name":"","ranges":[""],"staleness_hours":1}`},
+		{demo, "POST", "/api/v1/discovery/runs", `{"source_id":"","dry_run":true}`},
 		{ssh, "POST", "/api/v1/ssh/hosts/retire", `{"host":"","source_id":"","run_id":"","identity_id":"","reason":""}`},
 		{ssh, "POST", "/api/v1/ssh/attested-user-certs", `{"method":"","payload_base64":"","public_key":"","key_id":"","ttl_seconds":1,"principals":[""],"source_addresses":[""],"force_command":"","approver":""}`},
 		{sdk, "POST", "/api/v1/owners", `{"kind":"","name":"","email":""}`},
@@ -139,5 +167,56 @@ func TestAnIgnoredFieldIsLeftOutAndNoOther(t *testing.T) {
 	}
 	if handler(httptest.NewRecorder(), fieldsBody(`{"name":"a","csr":"MII","dry_run":true}`)); refused == nil || !strings.Contains(refused.Error(), `"dry_run"`) {
 		t.Fatalf("an unknown field beside it = %v, want it refused", refused)
+	}
+}
+
+// The answer of a preview or of a request for approval is a request for the step after it:
+// a runbook saves it to a file and sends the file. Refusing the fields that only the answer
+// has stopped the documented rollout of an SSH CA.
+func TestAStepTakesTheAnswerOfTheOneBefore(t *testing.T) {
+	a := New(nil, nil, nil)
+	routes := map[string]route{}
+	for _, r := range a.routes() {
+		routes[r.opID] = r
+	}
+	for operation, answers := range stepAfterAnswer {
+		r, served := routes[operation]
+		if !served {
+			t.Fatalf("the API has no operation %s", operation)
+		}
+		request := a.spec.Components.Schemas[r.reqSchema]
+		for _, name := range answers {
+			answer := a.spec.Components.Schemas[name]
+			if answer == nil {
+				t.Fatalf("%s: no schema %s", operation, name)
+			}
+			body := map[string]any{}
+			for field := range answer.Properties {
+				body[field] = nil
+			}
+			for _, required := range request.Required {
+				if _, given := body[required]; !given {
+					t.Errorf("%s needs %q, which %s does not give", operation, required, name)
+				}
+			}
+			body["dry_run"] = nil
+			raw, err := json.Marshal(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var refused error
+			handler := a.acceptAnswerFields(answers, func(_ http.ResponseWriter, r *http.Request) {
+				drop := r.Context().Value(readOnlyFieldsKey{}).(func(string) bool)
+				for field := range body {
+					if request.Properties[field] == nil && !drop(field) {
+						refused = errors.Join(refused, errors.New(field))
+					}
+				}
+			})
+			handler(httptest.NewRecorder(), fieldsBody(string(raw)))
+			if refused == nil || refused.Error() != "dry_run" {
+				t.Errorf("%s with the answer %s refuses %v, want dry_run and nothing else", operation, name, refused)
+			}
+		}
 	}
 }

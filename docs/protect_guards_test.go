@@ -4941,7 +4941,8 @@ func TestWireStrengthGuardsStayRequired(t *testing.T) {
 		"case config.TLSFile:",
 		"return sc.ServeHTTPS(srv, ln)",
 		"default: // TLSInternal, and the zero value defensively",
-		"mtls.LoadOrCreateSelfSignedServerCert(stateFile, serverHosts(), internalCertTTL, tlsCfg.InternalNames...)",
+		"publishedInternalServerCert(tlsCfg, warn)",
+		"mtls.LoadOrCreateSelfSignedServerCert(internalTLSStateFile(tlsCfg), serverHosts(), internalCertTTL, tlsCfg.InternalNames...)",
 		"defaultInternalTLSStateFile",
 	)
 	serverTLS := read(t, "../internal/crypto/mtls/server.go")

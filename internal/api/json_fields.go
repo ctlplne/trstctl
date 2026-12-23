@@ -22,18 +22,35 @@ import (
 //
 // One case is no mistake. An operator reads a resource, edits it and sends all of it back
 // with PUT, so the fields that only the answer has (id, created_at, status) are dropped.
-
+// Nor is it one to send the answer of a first step to the second, see stepAfterAnswer.
 //
 // Another is a field that released clients of ours send although their operation has no use
 // for it. An upgrade of the control plane must not stop them, so its route names the field.
 
 type readOnlyFieldsKey struct{}
 
-// acceptReadOnlyFields lets a PUT carry the fields of its own answer's schema.
-func (a *API) acceptReadOnlyFields(resSchema string, next http.HandlerFunc) http.HandlerFunc {
+// stepAfterAnswer names the operations that carry out what an earlier one reviewed or had
+// approved, with the answers of that one. Such an answer holds all that the second step asks
+// for, so an operator saves it to a file and sends the file, as the runbooks do.
+var stepAfterAnswer = map[string][]string{
+	"requestSSHTrustFleetApproval": {"SSHTrustFleetPreview"},
+	"startSSHTrustFleet":           {"SSHTrustFleetApproval"},
+	"revealPAMCheckout":            {"PAMCheckoutReview"},
+	"executeADCSDecision":          {"ADCSDecisionApproval"},
+	"executeMDMCheckIn":            {"MDMCheckInApproval", "MDMCheckInWaveApproval"},
+	"rotateStaticSecret":           {"SecretRotationPreview"},
+	"syncSecret":                   {"SecretSyncPreview"},
+	"createMDMSCEPPolicy":          {"MDMSCEPPolicyPreview"},
+	"modernizeADCSTemplate":        {"ADCSModernizePlan"},
+}
+
+// acceptAnswerFields lets a request carry the fields of these answers.
+func (a *API) acceptAnswerFields(schemas []string, next http.HandlerFunc) http.HandlerFunc {
 	return dropFields(func(name string) bool {
-		schema := a.spec.Components.Schemas[resSchema]
-		return schema != nil && schema.Properties[name] != nil
+		return slices.ContainsFunc(schemas, func(answer string) bool {
+			schema := a.spec.Components.Schemas[answer]
+			return schema != nil && schema.Properties[name] != nil
+		})
 	}, next)
 }
 

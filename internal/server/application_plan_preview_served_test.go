@@ -11,6 +11,7 @@ import (
 
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/tenantnames"
 )
 
 // a244l2Step is one review plan step as the application view returns it.
@@ -49,10 +50,12 @@ type a244l2Step struct {
 // After the issue is accepted, issue reads accepted and deploy is previewed
 // with the standalone preview's own prerequisites and verification steps.
 func TestServedApplicationReviewPlanCarriesTheTransitionPreviewA244L2(t *testing.T) {
-	h := newOperatingServedHarness(t, config.Protocols{})
-	ctx := t.Context()
 	// Its own tenant: its profiles are its own.
 	const tenant = "a2440002-24a2-4a24-8a24-0000a2440002"
+	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
+		d.TenantDNSNamespaces = tenantnames.Grants{tenant: {"orders.test"}}
+	})
+	ctx := t.Context()
 	registerServedTenantID(t, h, tenant, "A244-L2 tenant")
 	tok := seedScopedTokenSubject(t, h.store, tenant, "a244l2-operator", "owners:read", "owners:write", "identities:read",
 		"identities:write", "certs:read", "certs:issue", "connectors:read", "connectors:write", "profiles:read", "profiles:write")

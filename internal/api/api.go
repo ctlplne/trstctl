@@ -902,7 +902,10 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		}
 		handler := r.handler
 		if r.method == http.MethodPut && r.resSchema != "" {
-			handler = a.acceptReadOnlyFields(r.resSchema, handler)
+			handler = a.acceptAnswerFields([]string{r.resSchema}, handler)
+		}
+		if answers := stepAfterAnswer[r.opID]; len(answers) > 0 {
+			handler = a.acceptAnswerFields(answers, handler)
 		}
 		if len(r.ignoredFields) > 0 {
 			handler = dropFields(func(name string) bool { return slices.Contains(r.ignoredFields, name) }, handler)
