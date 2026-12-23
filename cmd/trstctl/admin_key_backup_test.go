@@ -148,7 +148,7 @@ func TestAdminKeyBackupReadsThePassphraseFromStandardInput(t *testing.T) {
 		}
 		return err
 	}
-	const pass = "local test recovery phrase only"
+	const pass = "local test recovery phrase only" // #nosec G101 -- synthetic passphrase of this test (CWE-798)
 	for name, input := range map[string]string{"empty": "", "short": "short\n", "two lines": pass + "\nand more\n", "endless": strings.Repeat("a", 4096)} {
 		if err := command(input, "create", "--passphrase-file", "-"); err == nil {
 			t.Fatalf("created a kit from %s input", name)

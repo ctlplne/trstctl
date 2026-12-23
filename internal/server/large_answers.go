@@ -96,7 +96,7 @@ func (w *largeAnswerWriter) write(p []byte) (int, error) {
 	if w.zip != nil {
 		return w.zip.Write(p)
 	}
-	return w.ResponseWriter.Write(p)
+	return w.ResponseWriter.Write(p) // #nosec G705 -- passes on the handler's answer unchanged; only declared JSON, CSV, scripts, styles and images are ever held back (CWE-79)
 }
 
 // release writes the bytes that were held back.

@@ -102,7 +102,7 @@ func TestLargeAnswersAreCompressedAndSecretsAreNot(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := io.Copy(&body, reader); err != nil || body.String() != plain.Body.String() {
+			if _, err := io.Copy(&body, reader); err != nil || body.String() != plain.Body.String() { // #nosec G110 -- decompresses the test's own body (CWE-409)
 				t.Errorf("the body does not decompress to the original: %v", err)
 			}
 		})

@@ -60,15 +60,16 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4073 annotated sites across 35 rules. Each row is
+4076 annotated sites across 36 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
-### G101 — CWE-798 Use of hardcoded credentials (1002 sites)
+### G101 — CWE-798 Use of hardcoded credentials (1003 sites)
 
 | Location | Reason |
 |---|---|
 | `cmd/trstctl-agent/bootstrap_token_test.go:96` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `cmd/trstctl/admin_key_backup_test.go:151` | synthetic passphrase of this test (CWE-798) |
 | `cmd/trstctl/main_test.go:661` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `cmd/trstctl/reconcile_cloudkms_mapping_test.go:15` | credential file paths only, no credential value (CWE-798) |
 | `cmd/trstctl/reconcile_gcp_azure_kms_mapping_test.go:15` | credential file paths only, no credential value (CWE-798) |
@@ -1196,6 +1197,12 @@ not this file.
 | `internal/server/mcp_authorization_keycloak_test.go:286` | the lab container's own loopback URL (CWE-88) |
 | `internal/server/pam_gateway_aws_served_test.go:108` | the test-owned loopback tunnel (CWE-918) |
 
+### G110 — CWE-? (unmapped rule) (1 sites)
+
+| Location | Reason |
+|---|---|
+| `internal/server/large_answers_test.go:105` | decompresses the test's own body (CWE-409) |
+
 ### G112 — CWE-400 Uncontrolled resource consumption (slowloris) (25 sites)
 
 | Location | Reason |
@@ -2007,8 +2014,8 @@ not this file.
 | `internal/server/secret_validity_providers_served_test.go:51` | test fixture under t.TempDir (CWE-22) |
 | `internal/signing/design_test.go:137` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `internal/signing/managedkeys_test.go:563` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
-| `internal/store/store_isolation_test.go:455` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
-| `internal/store/store_isolation_test.go:507` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
+| `internal/store/store_isolation_test.go:459` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
+| `internal/store/store_isolation_test.go:511` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 
 ### G124 — CWE-1004 Sensitive cookie without protective attributes (58 sites)
 
@@ -3594,8 +3601,8 @@ not this file.
 | `internal/store/dynamic_secret_lock_order_test.go:124` | fixed sibling path inside this package's own directory (CWE-22) |
 | `internal/store/keyset_order_test.go:43` | the package's own source files (CWE-22) |
 | `internal/store/migration_safety_test.go:87` | test reads its own fixture/tempdir path (CWE-22) |
-| `internal/store/store_isolation_test.go:455` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
-| `internal/store/store_isolation_test.go:507` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
+| `internal/store/store_isolation_test.go:459` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
+| `internal/store/store_isolation_test.go:511` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `internal/succession/agent/approval_results.go:77` | agent-owned state directory, random filename |
 | `internal/succession/delegation/durable.go:419` | signer-owned keystore directory selected at signer startup; fsync makes the scope rename durable (CWE-22) |
 | `internal/succession/delegation/durable_test.go:190` | the test's own temp directory (CWE-22) |
@@ -4418,7 +4425,7 @@ not this file.
 | `internal/server/vault_dynamic_credentials_cloud_test.go:181` | test calls the cluster its runner named (CWE-918) |
 | `tools/dodcensus/proof/launched.go:1926` | developer tool calling the endpoint it was pointed at (CWE-918) |
 
-### G705 — CWE-79 Cross-site scripting (taint) (45 sites)
+### G705 — CWE-79 Cross-site scripting (taint) (46 sites)
 
 | Location | Reason |
 |---|---|
@@ -4451,6 +4458,7 @@ not this file.
 | `internal/server/aws_honeytoken_trail_queue_served_test.go:56` | test writes fixture bytes to its own local server (CWE-79) |
 | `internal/server/aws_honeytoken_trail_queue_served_test.go:65` | test writes fixture bytes to its own local server (CWE-79) |
 | `internal/server/dynamic_secret_access_served_test.go:62` | test writes fixture bytes to its own recorder/local server (CWE-79) |
+| `internal/server/large_answers.go:99` | passes on the handler's answer unchanged; only declared JSON, CSV, scripts, styles and images are ever held back (CWE-79) |
 | `internal/server/secrets_sync_served_test.go:1131` | test writes fixture bytes to its own recorder/local server (CWE-79) |
 | `internal/server/secrets_sync_served_test.go:1202` | test writes fixture bytes to its own recorder/local server (CWE-79) |
 | `internal/server/secrets_sync_served_test.go:1312` | test writes fixture bytes to its own recorder/local server (CWE-79) |

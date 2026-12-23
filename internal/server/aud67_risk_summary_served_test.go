@@ -57,7 +57,7 @@ func TestAUD67ServedCanonicalRiskSummaryAndAlert(t *testing.T) {
 
 	token := seedScopedToken(t, h.store, h.tenant, "risk:read", "notifications:read", "certs:read", "identities:read", "discovery:read", "access:read")
 	status, body := secretsReq(t, h, http.MethodGet, "/api/v1/risk/credentials", token, nil)
-	if status != http.StatusOK || string(body) != `{"credentials":[]}` {
+	if status != http.StatusOK || string(body) != `{"credentials":[],"total":0,"critical":0,"high":0}` {
 		t.Fatalf("base credential risk = %d %s, want an honestly empty projection", status, body)
 	}
 	status, body = secretsReq(t, h, http.MethodGet, "/api/v1/risk/contextual-priorities", token, nil)

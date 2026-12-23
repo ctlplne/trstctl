@@ -348,6 +348,10 @@ func TestSystemPoolProductionUseInventory(t *testing.T) {
 		// expired managed certificates) for the metrics endpoint. Like the queue
 		// reads above, no tenant, identity or certificate leaves the query.
 		"internal/store/renewal_health.go": 1,
+		// The leader finds renewals of any tenant that ended without a result, and the time
+		// when the next short-lived certificate is due. It reads identifiers and one time
+		// only, and acts on each renewal under its tenant's own RLS context.
+		"internal/store/unfinished_renewal.go": 2,
 		// A1: two process-wide reads of the signed receipt ledger for the same
 		// operations surface. "Is the evidence on this control plane intact" is
 		// a question about the deployment, not about one tenant's certificates —
