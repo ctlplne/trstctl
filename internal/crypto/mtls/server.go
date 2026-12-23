@@ -36,6 +36,8 @@ type ServerCert struct {
 	// (OPS-TLS-RELOAD-001). TrustPEM keeps the boot-time chain: file-mode
 	// operators distribute trust out of band, so rotation does not mutate it.
 	reload *reloadingServerCert
+	// renewal is set for the built-in certificate; see RenewWhileServing.
+	renewal *servedRenewal
 	// TrustPEM is the certificate a client adds to its root pool to verify this
 	// server (for an internal cert, the self-signed certificate itself; for a
 	// file cert, the provided chain).
@@ -618,13 +620,7 @@ func (s *ServerCert) ServeHTTPS(srv *http.Server, ln net.Listener) error {
 		srv.TLSConfig.MinVersion = tls.VersionTLS12
 		srv.TLSConfig.CipherSuites = tls12AEADSuites()
 	}
-	if s.reload != nil {
-		// File mode: serve through the reload hook so a rotated pair is
-		// picked up without a restart (OPS-TLS-RELOAD-001).
-		srv.TLSConfig.GetCertificate = s.reload.GetCertificate
-	} else {
-		srv.TLSConfig.Certificates = []tls.Certificate{s.cert}
-	}
+	s.present(srv.TLSConfig)
 	return srv.ServeTLS(ln, "", "")
 }
 
@@ -709,11 +705,7 @@ func (s *ServerCert) ServeMutualHTTPS(srv *http.Server, ln net.Listener, clientC
 		srv.TLSConfig.MinVersion = tls.VersionTLS12
 		srv.TLSConfig.CipherSuites = tls12AEADSuites()
 	}
-	if s.reload != nil {
-		srv.TLSConfig.GetCertificate = s.reload.GetCertificate
-	} else {
-		srv.TLSConfig.Certificates = []tls.Certificate{s.cert}
-	}
+	s.present(srv.TLSConfig)
 	return srv.ServeTLS(ln, "", "")
 }
 

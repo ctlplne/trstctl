@@ -3,6 +3,7 @@
 package server
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -40,38 +41,68 @@ func serveControlPlane(srv *http.Server, ln net.Listener, tlsCfg config.TLS, war
 		sc.AllowTLS12 = tlsCfg.AllowsTLS12()
 		return sc.ServeHTTPS(srv, ln)
 	default: // TLSInternal, and the zero value defensively
-		stateFile := strings.TrimSpace(tlsCfg.InternalStateFile)
-		if stateFile == "" {
-			stateFile = defaultInternalTLSStateFile
-		}
-		sc, err := mtls.LoadOrCreateSelfSignedServerCert(stateFile, serverHosts(), internalCertTTL, tlsCfg.InternalNames...)
+		sc, err := publishedInternalServerCert(tlsCfg, warn)
 		if err != nil {
 			return err
 		}
-		trustFile := strings.TrimSpace(tlsCfg.InternalTrustFile)
-		if trustFile == "" {
-			return errors.New("server: internal TLS public trust file is required")
-		}
-		if err := mtls.PublishServerTrust(trustFile, sc.TrustPEM); err != nil {
-			return fmt.Errorf("server: publish internal TLS public trust: %w", err)
-		}
-		if !sc.RenewedFrom.IsZero() {
-			reason := "the previous one ends " + sc.RenewedFrom.UTC().Format(time.RFC3339)
-			if len(sc.AddedNames) > 0 {
-				reason = "it lacked the names " + strings.Join(sc.AddedNames, ", ")
+		sc.RenewWhileServing(func() (*mtls.ServerCert, error) {
+			renewed, err := publishedInternalServerCert(tlsCfg, warn)
+			if err != nil {
+				_, _ = fmt.Fprintf(warn, "WARNING: the built-in HTTPS certificate ends soon and was not renewed: %v\n", err)
 			}
-			_, _ = fmt.Fprintf(warn, "WARNING: the built-in HTTPS certificate was renewed because %s; browsers, agents and command lines that trust a copy of it need the new %s\n", reason, trustFile)
-		}
-		if sc.RenewalError != nil {
-			_, _ = fmt.Fprintf(warn, "WARNING: the built-in HTTPS certificate ends soon and was not renewed: %v\n", sc.RenewalError)
-		}
+			return renewed, err
+		})
 		sc.AllowTLS12 = tlsCfg.AllowsTLS12()
 		if sc.AllowTLS12 {
 			_, _ = fmt.Fprintln(warn, "serving with a TLS 1.2 floor (server.tls.min_version=1.2, AEAD suites only): an explicit opt-in for device-enrollment clients that cap at TLS 1.2")
 		}
-		_, _ = fmt.Fprintf(warn, "serving the control plane over TLS with a persistent self-signed internal certificate (private state %s, public trust %s); distribute only the public trust file for evaluation, or set server.tls.mode=file with an operator certificate for production\n", stateFile, trustFile)
+		_, _ = fmt.Fprintf(warn, "serving the control plane over TLS with a persistent self-signed internal certificate (private state %s, public trust %s); distribute only the public trust file for evaluation, or set server.tls.mode=file with an operator certificate for production\n", internalTLSStateFile(tlsCfg), strings.TrimSpace(tlsCfg.InternalTrustFile))
 		return sc.ServeHTTPS(srv, ln)
 	}
+}
+
+func internalTLSStateFile(tlsCfg config.TLS) string {
+	if stateFile := strings.TrimSpace(tlsCfg.InternalStateFile); stateFile != "" {
+		return stateFile
+	}
+	return defaultInternalTLSStateFile
+}
+
+func internalServerCert(tlsCfg config.TLS) (*mtls.ServerCert, error) {
+	return mtls.LoadOrCreateSelfSignedServerCert(internalTLSStateFile(tlsCfg), serverHosts(), internalCertTTL, tlsCfg.InternalNames...)
+}
+
+// publishedInternalServerCert loads the built-in certificate, which renews it when that is
+// due, and publishes its public half. When the published file changed, whoever keeps a copy
+// of it needs the new one, and warn hears why.
+func publishedInternalServerCert(tlsCfg config.TLS, warn io.Writer) (*mtls.ServerCert, error) {
+	trustFile := strings.TrimSpace(tlsCfg.InternalTrustFile)
+	if trustFile == "" {
+		return nil, errors.New("server: internal TLS public trust file is required")
+	}
+	sc, err := internalServerCert(tlsCfg)
+	if err != nil {
+		return nil, err
+	}
+	// Another listener may have renewed the certificate a moment ago; then only this file tells.
+	published, _ := os.ReadFile(trustFile) // #nosec G304 -- operator-configured path of a public certificate (CWE-22)
+	if err := mtls.PublishServerTrust(trustFile, sc.TrustPEM); err != nil {
+		return nil, fmt.Errorf("server: publish internal TLS public trust: %w", err)
+	}
+	if !sc.RenewedFrom.IsZero() || len(published) > 0 && !bytes.Equal(published, sc.TrustPEM) {
+		reason := "the previous one ends soon"
+		if !sc.RenewedFrom.IsZero() {
+			reason = "the previous one ends " + sc.RenewedFrom.UTC().Format(time.RFC3339)
+		}
+		if len(sc.AddedNames) > 0 {
+			reason = "it lacked the names " + strings.Join(sc.AddedNames, ", ")
+		}
+		_, _ = fmt.Fprintf(warn, "WARNING: the built-in HTTPS certificate was renewed because %s; browsers, agents and command lines that trust a copy of it need the new %s\n", reason, trustFile)
+	}
+	if sc.RenewalError != nil {
+		_, _ = fmt.Fprintf(warn, "WARNING: the built-in HTTPS certificate ends soon and was not renewed: %v\n", sc.RenewalError)
+	}
+	return sc, nil
 }
 
 // serverHosts are the SAN hosts for the internal self-signed certificate:
@@ -101,14 +132,11 @@ func controlPlaneServerCert(tlsCfg config.TLS) (*mtls.ServerCert, error) {
 		sc.AllowTLS12 = tlsCfg.AllowsTLS12()
 		return sc, nil
 	default:
-		stateFile := strings.TrimSpace(tlsCfg.InternalStateFile)
-		if stateFile == "" {
-			stateFile = defaultInternalTLSStateFile
-		}
-		sc, err := mtls.LoadOrCreateSelfSignedServerCert(stateFile, serverHosts(), internalCertTTL, tlsCfg.InternalNames...)
+		sc, err := internalServerCert(tlsCfg)
 		if err != nil {
 			return nil, err
 		}
+		sc.RenewWhileServing(func() (*mtls.ServerCert, error) { return internalServerCert(tlsCfg) })
 		sc.AllowTLS12 = tlsCfg.AllowsTLS12()
 		return sc, nil
 	}

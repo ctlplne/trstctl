@@ -283,9 +283,10 @@ ends.
 | SAML encryption | the sealed `sp_key_file` | 10 years | Your identity provider, which may keep using the old one |
 
 The renewal happens when a control plane starts: with less than two years left for a CA,
-half a year for timestamping and SAML, and one month for HTTPS. The log says which
-certificate was renewed and when the previous one ends. Replicas agree on one certificate
-through the database, and certificates issued before a renewal keep working.
+half a year for timestamping and SAML, and one month for HTTPS. The HTTPS certificate is
+also renewed in its last month while the server runs. The log says which certificate was
+renewed and when the previous one ends. Replicas agree on one certificate through the
+database, and certificates issued before a renewal keep working.
 
 `trstctl_own_certificate_expiry_timestamp_seconds` shows when each CA and the timestamping
 certificate end; the alert `TrstctlOwnCertificateExpiring` fires 60 days before. Restart
