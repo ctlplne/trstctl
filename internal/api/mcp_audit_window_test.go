@@ -43,8 +43,12 @@ func TestMCPAuditEvidenceIsBoundedAndPublic(t *testing.T) {
 		t.Fatal("wrong audit coordinates")
 	}
 	data, err := json.Marshal(got)
-	if err != nil || strings.Contains(string(data), "PRIVATE-") {
+	if err != nil || strings.Contains(string(data), "PRIVATE-DATA") || strings.Contains(string(data), "PRIVATE-HASH") || strings.Contains(string(data), "PRIVATE-COMPANION") {
 		t.Fatal("forwarded private audit evidence")
+	}
+	// The actor is a name the assistant needs, as a quoted field.
+	if f.Attributes["actor"] != "PRIVATE-ACTOR" || f.Attributes["quoted_fields"] != "actor" {
+		t.Fatalf("the actor is not a quoted field: %v", f.Attributes)
 	}
 	for _, bad := range []string{
 		`{}`, `{"count":0,"events":null}`, `{"events":[]}`,

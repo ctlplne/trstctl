@@ -17367,6 +17367,10 @@
       },
       "Certificate": {
         "properties": {
+          "already_known": {
+            "description": "Set only on the answer to an import of a certificate the inventory already held. The import is an observation and never replaces the recorded owner.",
+            "type": "boolean"
+          },
           "certificate_bytes_held": {
             "description": "Whether trstctl holds the certificate itself, not only what was recorded about it. A row without its bytes cannot take part in cross-authority reconciliation until they are recovered.",
             "type": "boolean"
@@ -17541,8 +17545,16 @@
             "format": "date-time",
             "type": "string"
           },
+          "owner_change": {
+            "description": "Set when an import named a different owner than the one kept: the command that changes the owner.",
+            "type": "string"
+          },
           "owner_id": {
             "format": "uuid",
+            "type": "string"
+          },
+          "owner_kept": {
+            "description": "Set with already_known: the owner the certificate keeps.",
             "type": "string"
           },
           "public_chain_state": {
@@ -17928,6 +17940,17 @@
           "without_owner": {
             "description": "active certificates without an owner",
             "type": "integer"
+          },
+          "without_owner_by_kind": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "the records without_owner counts, by kind: certificates only",
+            "type": "object"
+          },
+          "without_owner_scope": {
+            "description": "what without_owner counts and which other views count more kinds of record",
+            "type": "string"
           }
         },
         "required": [
@@ -42336,6 +42359,17 @@
           },
           "summary": {
             "type": "object"
+          },
+          "without_owner_by_kind": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "the records of this inventory that name no owner, by kind",
+            "type": "object"
+          },
+          "without_owner_scope": {
+            "description": "what without_owner_by_kind counts and which other views count fewer kinds of record",
+            "type": "string"
           }
         },
         "required": [
@@ -46725,6 +46759,17 @@
           },
           "summary": {
             "type": "object"
+          },
+          "without_owner_by_kind": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "the records no owner could be attributed to, by kind",
+            "type": "object"
+          },
+          "without_owner_scope": {
+            "description": "what without_owner_by_kind counts and which other views count fewer kinds of record",
+            "type": "string"
           }
         },
         "required": [

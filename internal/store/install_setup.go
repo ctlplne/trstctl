@@ -179,6 +179,20 @@ func (s *Store) SoleTenantID(ctx context.Context) (id string, count int, err err
 	return "", count, nil
 }
 
+// FirstTenantID returns the install's first registered organization, the one
+// first run claims, and false when none exists. It lets the setup status keep
+// saying "claimed" after more organizations are registered.
+func (s *Store) FirstTenantID(ctx context.Context) (string, bool, error) {
+	var id string
+	err := s.pool.QueryRow(ctx,
+		//trstctl:system-query — cross-tenant by design: the setup status names the install's first organization; it reads tenant_id only (AN-1 exemption).
+		`SELECT tenant_id::text FROM tenants ORDER BY event_seq, tenant_id LIMIT 1`).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	return id, err == nil, err
+}
+
 // WithFirstRunLock runs fn while holding a PostgreSQL advisory lock for the
 // install's first-run decision, so replicas that start together decide in the
 // database, one at a time, and the second sees the first one's result.

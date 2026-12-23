@@ -69,6 +69,19 @@ func (s *Server) buildAISurfaceBackend(d Deps) api.AISurfaceBackend {
 // AISurfaceServed). A startup log and the acceptance test consult it.
 func (s *Server) apiAISurfaceServed() bool { return s.api != nil && s.api.AISurfaceServed() }
 
+// apiAIWriteToolsServed reports whether the mounted surface offers MCP write tools.
+func (s *Server) apiAIWriteToolsServed() bool { return s.api != nil && s.api.AIWriteToolsServed() }
+
+// aiSurfaceMountedMessage is the startup line for the mounted surface. It says
+// what the setting allows: write tools turn the surface from read-only into one
+// that can queue certificate requests.
+func aiSurfaceMountedMessage(writeTools bool) string {
+	if writeTools {
+		return "served AI/RCA/NL-query/MCP surface mounted (tenant-scoped; MCP write tools enabled: certificate issue and renewal go through the lifecycle gate)"
+	}
+	return "served AI/RCA/NL-query/MCP surface mounted (read-only, tenant-scoped)"
+}
+
 // aiModelFromConfig builds the optional F76 model adapter from validated config. The
 // default mode is off: no adapter is returned, grounding/citations still work, and no
 // prompt leaves the process. Local mode targets an operator-owned Ollama/vLLM endpoint.

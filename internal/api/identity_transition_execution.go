@@ -13,6 +13,7 @@ import (
 	"trstctl.com/trstctl/internal/api/problem"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/usage"
@@ -31,7 +32,7 @@ func (a *API) executeIdentityTransition(ctx context.Context, tenantID string, pr
 	idempotencyKeyDigest, subjectCSRDigest := identityTransitionAttemptDigests(idempotencyKey, csrPEM)
 	if csrPEM != "" {
 		if state != orchestrator.StateIssued {
-			return 0, nil, errStatus(http.StatusBadRequest, "subject_csr_pem is only meaningful on a transition to issued")
+			return 0, nil, a.csrRefusal(ctx, tenantID, id, state)
 		}
 		if err := a.validateSubjectCSRPEM(ctx, tenantID, csrPEM); err != nil {
 			if store.IsBusy(err) {
@@ -73,7 +74,7 @@ func (a *API) executeIdentityTransition(ctx context.Context, tenantID string, pr
 				return acceptedTransitionResponse(updated, state)
 			}
 		}
-		return 0, nil, &orchestrator.TransitionError{IdentityID: id, From: orchestrator.State(identity.Status), To: state}
+		return 0, nil, a.transitionError(ctx, tenantID, id, orchestrator.State(identity.Status), state)
 	}
 	if orchestrator.KeyCompromiseNeedsContainment(identity, state, req.Reason) && req.compromise == nil {
 		return 0, nil, lifecyclePreviewAPIError(orchestrator.ErrKeyCompromiseContainmentRequired)
@@ -314,4 +315,31 @@ func acceptedIssuanceResponse(updated store.Identity) identityResponse {
 		response.InventoryState = store.IdentityIssuing
 	}
 	return response
+}
+
+// csrRefusal answers a certificate request sent with a transition that takes none.
+// For a renewal of an identity whose requester holds the key, that is the whole
+// story: a renewal in place has no key to sign with, and the answer says what to do.
+func (a *API) csrRefusal(ctx context.Context, tenantID, id string, to orchestrator.State) error {
+	if to == orchestrator.StateRenewing && a.requesterHoldsKey(ctx, tenantID, id) {
+		return errStatus(http.StatusBadRequest, orchestrator.RequesterKeyRenewal)
+	}
+	if to == orchestrator.StateRenewing {
+		return errStatus(http.StatusBadRequest, "a renewal in place takes no certificate request; send the transition to renewing without subject_csr_pem")
+	}
+	return errStatus(http.StatusBadRequest, "subject_csr_pem is only meaningful on a transition to issued")
+}
+
+// transitionError is the refusal of a transition the state machine does not allow.
+// A renewal of an identity whose requester holds the key says why it cannot work.
+func (a *API) transitionError(ctx context.Context, tenantID, id string, from, to orchestrator.State) error {
+	return &orchestrator.TransitionError{IdentityID: id, From: from, To: to,
+		RequesterKey: to == orchestrator.StateRenewing && a.requesterHoldsKey(ctx, tenantID, id)}
+}
+
+// requesterHoldsKey reports whether the identity's newest active certificate has
+// a private key that its requester made and kept.
+func (a *API) requesterHoldsKey(ctx context.Context, tenantID, id string) bool {
+	cert, found, err := a.store.LatestActiveIdentityCertificate(ctx, tenantID, id)
+	return err == nil && found && cert.KeyOrigin == string(custody.OriginRequester)
 }

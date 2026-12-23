@@ -240,7 +240,11 @@ func validateTransitionRequest(req transitionRequest) error {
 
 func canonicalizeTransitionRequest(req *transitionRequest) error {
 	if req.SelectedCertificateID != "" && req.To != string(orchestrator.StateRenewing) {
-		return errStatus(http.StatusBadRequest, `selected_certificate_id renews that certificate where it is deployed; set "to" to "renewing"`)
+		message := `selected_certificate_id renews that certificate where it is deployed and takes no certificate request; set "to" to "renewing"`
+		if strings.TrimSpace(req.SubjectCSRPEM) != "" {
+			message += ". If the requester holds the private key, " + lowerFirst(orchestrator.RequesterKeyRenewal)
+		}
+		return errStatus(http.StatusBadRequest, message)
 	}
 	if req.SelectedCertificateID != "" && !validUUIDText(req.SelectedCertificateID) {
 		return errStatus(http.StatusBadRequest, "selected_certificate_id must be one certificate's UUID")
@@ -995,4 +999,12 @@ func flattenABACResource(prefix string, attrs map[string]any, out map[string]str
 			out[key] = fmt.Sprint(x)
 		}
 	}
+}
+
+// lowerFirst continues a sentence with a text that starts one.
+func lowerFirst(text string) string {
+	if text == "" {
+		return text
+	}
+	return strings.ToLower(text[:1]) + text[1:]
 }

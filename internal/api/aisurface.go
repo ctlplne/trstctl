@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -169,6 +170,9 @@ func newAISurface(be AISurfaceBackend) *aiSurface {
 // surface (SURFACE-003) — the wiring assertion the server-level check and the
 // acceptance test consult.
 func (a *API) AISurfaceServed() bool { return a.ai != nil }
+
+// AIWriteToolsServed reports whether the mounted MCP surface offers write tools.
+func (a *API) AIWriteToolsServed() bool { return a.ai != nil && a.ai.be.MCPWriteTools }
 
 // engineQuery adapts the tenant-then-RBAC-scoped query.Engine to rca.Query: it binds
 // the authenticated principal and translates a (tenantID, kind, subject) request into
@@ -344,9 +348,9 @@ func rowSummary(row query.Row) string {
 		}
 		return summary
 	case query.SurfaceGraph:
-		return "graph node kind=" + row.Columns["kind"] + " name=" + row.Columns["name"]
+		return "graph node kind=" + row.Columns["kind"] + " name=" + quotedName(row.Columns["name"])
 	case query.SurfaceCBOM:
-		summary := "crypto asset algorithm=" + row.Columns["algorithm"] + " location=" + row.Columns["location"] + " strength=" + row.Columns["strength"]
+		summary := "crypto asset algorithm=" + row.Columns["algorithm"] + " location=" + quotedName(row.Columns["location"]) + " strength=" + row.Columns["strength"]
 		if bits := row.Columns["key_bits"]; bits != "" && bits != "0" {
 			summary += " key_bits=" + bits
 		}
@@ -355,20 +359,25 @@ func rowSummary(row query.Row) string {
 		}
 		return summary
 	case query.SurfaceCertificates:
-		summary := "certificate serial=" + row.Columns["serial"] + " subject=" + row.Columns["subject"]
+		summary := "certificate serial=" + row.Columns["serial"] + " subject=" + quotedName(row.Columns["subject"])
 		if issuer := row.Columns["issuer"]; issuer != "" {
-			summary += " issuer=" + issuer
+			summary += " issuer=" + quotedName(issuer)
 		}
 		if alg := row.Columns["key_algorithm"]; alg != "" {
 			summary += " key=" + alg
 		}
 		return summary + " status=" + row.Columns["status"] + " not_after=" + row.Columns["not_after"]
 	case query.SurfaceOwners:
-		return "owner name=" + row.Columns["name"]
+		return "owner name=" + quotedName(row.Columns["name"])
 	default:
 		return string(row.Surface)
 	}
 }
+
+// quotedName writes a name of the tenant's objects into an evidence line as a
+// double-quoted literal: cleaned, limited in length, and with its own quotes and line
+// breaks escaped, so it cannot end the field or start a new line of the answer.
+func quotedName(name string) string { return strconv.Quote(mcpQuoted(name)) }
 
 // principalFor returns the authenticated principal placed in the request context by
 // guard, and whether it is present. Every AI route is RBAC-gated, so guard has already

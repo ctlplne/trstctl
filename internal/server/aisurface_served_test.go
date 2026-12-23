@@ -431,7 +431,7 @@ func TestServedAIInjectionInertAndRedacted(t *testing.T) {
 func TestServedMCPListsAndInvokesReadOnlyTool(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{}, withAIEnabled())
 	seedTenantAIData(t, h.store, h.log, h.tenant, "payments-api")
-	tok := seedScopedToken(t, h.store, h.tenant, "graph:read", "owners:read", "risk:read", "audit:read")
+	tok := seedScopedToken(t, h.store, h.tenant, "graph:read", "owners:read", "risk:read", "audit:read", "access:read")
 
 	// List tools.
 	status, body := aiReq(t, h, http.MethodGet, "/api/v1/mcp/tools", tok, nil)
@@ -475,8 +475,11 @@ func TestServedMCPListsAndInvokesReadOnlyTool(t *testing.T) {
 		t.Fatalf("expected read-only tool %q in the list: %v", want, tools.Tools)
 	}
 
-	// Invoke a read-only tool.
-	status, body = aiReq(t, h, http.MethodPost, "/api/v1/mcp/tools/"+want, tok, map[string]any{"subject": "payments-api"})
+	// Invoke a read-only tool. The subject is the seeded owner's name, which resolves to
+	// that owner's node in the graph; its blast radius is cited. (The seeded renewal
+	// event names an identity that does not exist, so it cannot be tied to the owner.)
+	const invoked = "get_blast_radius"
+	status, body = aiReq(t, h, http.MethodPost, "/api/v1/mcp/tools/"+invoked, tok, map[string]any{"subject": "payments-api"})
 	if status != http.StatusOK {
 		t.Fatalf("MCP tool invoke: status %d body %s", status, body)
 	}
@@ -488,11 +491,10 @@ func TestServedMCPListsAndInvokesReadOnlyTool(t *testing.T) {
 	if err := json.Unmarshal(body, &res); err != nil {
 		t.Fatalf("decode tool result: %v (body %s)", err, body)
 	}
-	if res.Tool != want {
-		t.Fatalf("tool result tool = %q, want %q", res.Tool, want)
+	if res.Tool != invoked {
+		t.Fatalf("tool result tool = %q, want %q", res.Tool, invoked)
 	}
-	// The "explain_incident" tool plans the audit kind; the seeded renewal-failed event
-	// grounds it with a real citation. (Grounded-and-cited.)
+	// The blast radius of the resolved owner is grounded in graph records. (Grounded-and-cited.)
 	if len(res.Citations) == 0 {
 		t.Fatalf("MCP tool result is not cited (not grounded): %s", body)
 	}

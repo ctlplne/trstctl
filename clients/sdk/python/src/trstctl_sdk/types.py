@@ -4670,6 +4670,7 @@ CapabilityViewStage = TypedDict(
 Certificate = TypedDict(
     'Certificate',
     {
+        'already_known': bool,
         'certificate_bytes_held': bool,
         'certificate_pem': str,
         'created_at': str,
@@ -4694,7 +4695,9 @@ Certificate = TypedDict(
         'lifecycle_status': str,
         'not_after': str,
         'not_before': str,
+        'owner_change': str,
         'owner_id': str,
+        'owner_kept': str,
         'public_chain_state': str,
         'revocation_observations': list[dict[str, Any]],
         'revocation_pending': bool,
@@ -4804,6 +4807,8 @@ CertificateHealthDashboard = TypedDict(
         'source_breakdown': list[dict[str, Any]],
         'summary': dict[str, Any],
         'without_owner': int,
+        'without_owner_by_kind': dict[str, Any],
+        'without_owner_scope': str,
     },
     total=False,
 )
@@ -11506,6 +11511,8 @@ NHIInventory = TypedDict(
         'items': list[dict[str, Any]],
         'record_summary': dict[str, Any],
         'summary': dict[str, Any],
+        'without_owner_by_kind': dict[str, Any],
+        'without_owner_scope': str,
     },
     total=False,
 )
@@ -12827,6 +12834,8 @@ OwnershipAttribution = TypedDict(
         'generated_at': str,
         'items': list[dict[str, Any]],
         'summary': dict[str, Any],
+        'without_owner_by_kind': dict[str, Any],
+        'without_owner_scope': str,
     },
     total=False,
 )

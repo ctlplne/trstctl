@@ -1121,6 +1121,29 @@ authorized inventory when their minter metadata is retained, but native write
 routes return 403. Tokens with no recorded minter cannot authenticate. Replace
 them with self-minted credentials before using write automation.
 
+## Renew an identity whose requester holds the key
+
+`identities transition-preview` and `identities transition` renew an identity in place with
+`"to": "renewing"` when trstctl or an agent holds the private key. If the requester holds the
+key (the identity came from a request with `subject_csr_pem`), trstctl cannot renew it in place:
+the key is not on the control plane. Every one of these requests says so: a transition to
+`renewing`, with or without `subject_csr_pem`, a transition to `issued` with
+`selected_certificate_id`, and a deployment of that certificate. Request a new certificate for the
+same name with a new certificate request instead:
+
+```bash
+name=app.example.test
+openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$name.key" \
+  -subj "/CN=$name" -addext "subjectAltName=DNS:$name" -out "$name.csr"
+jq -n --arg subject "$name" --arg owner '<owner-id>' --rawfile csr "$name.csr" \
+  '{subject: $subject, owner_id: $owner, csr_pem: $csr, justification: "renewal"}' > request.json
+trstctl-cli issuance-requests open -f request.json
+```
+
+Make the certificate request where the key lives; the key stays there. [Who reviews the request
+and who signs it](features/issuance-and-cas.md#who-can-review-signing-after-intake) depends on your
+approval settings. When the new certificate is in service, revoke or retire the old identity.
+
 ## Owner request files
 
 Run `trstctl-cli owners create --help` or `trstctl-cli owners update --help`

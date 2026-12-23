@@ -82,6 +82,12 @@ type certificateResponse struct {
 	KeyOriginDerivation   string `json:"key_origin_derivation,omitempty"`
 	KeyOriginProofEventID string `json:"key_origin_proof_event_id,omitempty"`
 	CustodySummary        string `json:"custody_summary"`
+	// AlreadyKnown, OwnerKept and OwnerChange answer only an import of a
+	// certificate the inventory already holds: the import never replaces the
+	// recorded owner, and says so with the command that does.
+	AlreadyKnown bool   `json:"already_known,omitempty"`
+	OwnerKept    string `json:"owner_kept,omitempty"`
+	OwnerChange  string `json:"owner_change,omitempty"`
 	// KeyObservations (A121) are private-key files host agents reported whose
 	// public key matches this certificate: where a matching key was seen, not
 	// a custody record. Detail reads only; absent when none was reported or
@@ -140,9 +146,14 @@ type certificateHealthDashboard struct {
 	RecordedByDay   []certificateDayResponse          `json:"recorded_by_day"`
 	ExpiringByDay   []certificateDayResponse          `json:"expiring_by_day"`
 	// ExpiringBy15Days are six windows of 15 days that begin at generated_at.
-	ExpiringBy15Days []int                      `json:"expiring_by_15_days"`
-	WithoutOwner     int                        `json:"without_owner"`
-	Renewal          certificateRenewalResponse `json:"renewal"`
+	ExpiringBy15Days []int `json:"expiring_by_15_days"`
+	WithoutOwner     int   `json:"without_owner"`
+	// WithoutOwnerByKind and WithoutOwnerScope say what without_owner counts, so
+	// it is not compared with the ownership and inventory counts, which cover
+	// more kinds of record.
+	WithoutOwnerByKind map[string]int             `json:"without_owner_by_kind"`
+	WithoutOwnerScope  string                     `json:"without_owner_scope"`
+	Renewal            certificateRenewalResponse `json:"renewal"`
 }
 
 type certificateCountResponse struct {
@@ -341,6 +352,12 @@ func certificateHealthState(s store.CertificateHealthSummary) string {
 	}
 }
 
+// certificateWithoutOwnerScope says what the certificate views count as
+// without an owner.
+const certificateWithoutOwnerScope = "Counts active certificates only. The inventory of non-human identities and the ownership attribution " +
+	"also count API tokens, agents, identities, discovery findings and other records, so their totals are larger. " +
+	"Each answer lists its count per kind in without_owner_by_kind."
+
 func certificateExternallyIssued(source string) bool {
 	return strings.TrimSpace(strings.ToLower(source)) != "issued"
 }
@@ -402,10 +419,12 @@ func (a *API) ingestCertificate(w http.ResponseWriter, r *http.Request) {
 		// issuance recorded.
 		deploymentLocation := req.DeploymentLocation
 		isNew := true
+		var known *store.Certificate
 		if existing, err := a.store.CertificatesByFingerprints(ctx, tenantID, []string{info.SHA256Fingerprint}); err != nil {
 			return 0, nil, err
 		} else if prior, ok := existing[info.SHA256Fingerprint]; ok {
 			isNew = false
+			known = &prior
 			ownerID, deploymentLocation, source = preserveIssuedProvenance(prior, ownerID, deploymentLocation, source)
 		}
 		notBefore, notAfter := info.NotBefore, info.NotAfter
@@ -443,8 +462,29 @@ func (a *API) ingestCertificate(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
-		return http.StatusCreated, toCertificateResponse(c), nil
+		out := toCertificateResponse(c)
+		if known != nil {
+			markAlreadyKnown(&out, *known, req.OwnerID)
+		}
+		return http.StatusCreated, out, nil
 	})
+}
+
+// markAlreadyKnown tells an importer that the certificate was in the inventory
+// already. An import is an observation, so the recorded owner stays; the answer
+// names it and the command that changes it.
+func markAlreadyKnown(out *certificateResponse, prior store.Certificate, requestedOwner string) {
+	out.AlreadyKnown = true
+	out.OwnerID = prior.OwnerID
+	if prior.OwnerID != nil {
+		out.OwnerKept = *prior.OwnerID
+	}
+	if requestedOwner == "" || (prior.OwnerID != nil && *prior.OwnerID == requestedOwner) {
+		return
+	}
+	out.OwnerChange = "This certificate was already in the inventory, so the import kept its recorded owner. " +
+		"To change the owner, run: trstctl-cli owners assign -f assignment.json, with " +
+		`{"owner_id":"` + requestedOwner + `","inventory_ids":["certificate/` + prior.ID + `"],"reason":"<why>"}.`
 }
 
 func (a *API) getCertificate(w http.ResponseWriter, r *http.Request) {
@@ -765,6 +805,8 @@ func (a *API) getCertificateHealth(w http.ResponseWriter, r *http.Request) {
 	out.RecordedByDay, out.ExpiringByDay = days(estate.RecordedByDay), days(estate.ExpiringByDay)
 	out.Renewal = certificateRenewalResponse(estate.Renewal)
 	out.ExpiringBy15Days, out.WithoutOwner = estate.ExpiringBy15Days, estate.WithoutOwner
+	out.WithoutOwnerByKind = map[string]int{"certificate": estate.WithoutOwner}
+	out.WithoutOwnerScope = certificateWithoutOwnerScope
 	a.writeJSON(w, http.StatusOK, out)
 }
 

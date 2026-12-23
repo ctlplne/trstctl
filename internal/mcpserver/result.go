@@ -4,6 +4,7 @@ package mcpserver
 
 import (
 	_ "embed"
+	"maps"
 	"strings"
 	"time"
 
@@ -81,7 +82,7 @@ func evidenceFindings(ev rca.Evidence) []Finding {
 		out = append(out, Finding{
 			FindingID: "record:" + it.Citation, Kind: source + "_record", Summary: it.Summary,
 			EvidenceIDs: []string{it.Citation}, Source: source, ObservedAt: At(it.At),
-			Confidence: recordConfidence(source),
+			Confidence: recordConfidence(source), Attributes: maps.Clone(it.Attributes),
 		})
 	}
 	return out

@@ -170,7 +170,7 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 	to := orchestrator.State(req.To)
 	eventType, valid := orchestrator.EventTypeFor(orchestrator.State(identity.Status), to)
 	if !valid {
-		return identityLifecyclePreviewResponse{}, &orchestrator.TransitionError{IdentityID: id, From: orchestrator.State(identity.Status), To: to}
+		return identityLifecyclePreviewResponse{}, a.transitionError(ctx, tenantID, id, orchestrator.State(identity.Status), to)
 	}
 	var profileRefusal error
 	if to == orchestrator.StateIssued && (identity.Kind == store.KindX509Certificate || identity.Kind == "x509") {
@@ -210,7 +210,7 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 	csrPEM := strings.TrimSpace(req.SubjectCSRPEM)
 	if csrPEM != "" {
 		if to != orchestrator.StateIssued {
-			return identityLifecyclePreviewResponse{}, errStatus(http.StatusBadRequest, "subject_csr_pem is only meaningful on a transition to issued")
+			return identityLifecyclePreviewResponse{}, a.csrRefusal(ctx, tenantID, id, to)
 		}
 		if err := a.validateSubjectCSRPEM(ctx, tenantID, csrPEM); err != nil {
 			return identityLifecyclePreviewResponse{}, errWithStatus(http.StatusBadRequest, err)
@@ -506,7 +506,9 @@ func (a *API) deploymentCertificateRefusal(ctx context.Context, tenantID, id str
 	// This transition queues a connector job. It has no access to the
 	// requester's private key and cannot attest a manual installation.
 	if cert.KeyOrigin == string(custody.OriginRequester) {
-		return "The requester holds the private key. Deploy cannot install this certificate on its own. Download the public certificate from Certificates, install it where the key was created, then verify the live endpoint.", nil
+		return "The requester holds the private key, so trstctl cannot deploy this certificate on its own, and cannot renew this identity in place. " +
+			"Download the public certificate from Certificates, install it where the key was created, then verify the live endpoint. " +
+			orchestrator.RequesterKeyNewRequest, nil
 	}
 	return "", nil
 }

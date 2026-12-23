@@ -27,6 +27,10 @@ type ownershipAttributionResponse struct {
 	Items       []ownershipAttributionItem `json:"items"`
 	Summary     map[string]int             `json:"summary"`
 	Coverage    []string                   `json:"coverage"`
+	// WithoutOwnerByKind counts the records that no owner could be attributed to,
+	// for each kind of record, and WithoutOwnerScope says what that covers.
+	WithoutOwnerByKind map[string]int `json:"without_owner_by_kind"`
+	WithoutOwnerScope  string         `json:"without_owner_scope"`
 }
 
 type ownershipAttributionItem struct {
@@ -115,6 +119,9 @@ func (a *API) ownershipAttribution(ctx context.Context, tenantID string) (owners
 		GeneratedAt: inventory.GeneratedAt,
 		Summary:     map[string]int{},
 		Coverage:    append([]string(nil), ownershipAttributionCoverage...),
+
+		WithoutOwnerByKind: map[string]int{},
+		WithoutOwnerScope:  attributionWithoutOwnerScope,
 	}
 	for _, inv := range inventory.Items {
 		owner, source, evidence := resolveOwnershipAttribution(inv, idx, assignmentByInventoryID[inv.ID])
@@ -129,6 +136,7 @@ func (a *API) ownershipAttribution(ctx context.Context, tenantID string) (owners
 			}
 		} else {
 			out.Summary["orphaned"]++
+			out.WithoutOwnerByKind[inv.Kind]++
 		}
 		out.Items = append(out.Items, ownershipAttributionItem{
 			ID:                  inv.ID,
@@ -160,6 +168,11 @@ func (a *API) ownershipAttribution(ctx context.Context, tenantID string) (owners
 	})
 	return out, nil
 }
+
+// attributionWithoutOwnerScope says what attribution counts as orphaned.
+const attributionWithoutOwnerScope = "Counts every inventory record that no owner could be attributed to, by owner reference, assignment or metadata: " +
+	"certificates, API tokens, agents, identities, discovery findings and the rest, each listed by kind. " +
+	"The certificate health view counts active certificates only."
 
 func newOwnershipOwnerIndex(owners []store.Owner) ownershipOwnerIndex {
 	idx := ownershipOwnerIndex{

@@ -79,6 +79,12 @@ three signals, tenant-isolated at the database layer:
   immutable lifecycle/rotation evidence. Requester-held issuance retains the original
   authorized CSR through renewal; the requester keeps the private key. The deprecated
   server-generated path records its separate custody and key-generation event.
+  trstctl renews in place only the identities whose key it or an agent holds. For an identity
+  whose requester holds the key, a renewal, a certificate request sent with a renewal, a
+  selected-certificate renewal and a deployment for renewal are all refused with the same
+  answer: the key is not here. Request a new certificate for the same name with a new
+  certificate request (`trstctl-cli issuance-requests open -f request.json`), then revoke or
+  retire the old identity.
 
   An upstream CA can suggest a window that runs right up to expiry. If its chosen
   renewal time is still in the future, trstctl normally starts the fallback in the

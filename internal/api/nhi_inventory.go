@@ -42,6 +42,10 @@ type nhiInventoryResponse struct {
 	Summary       map[string]int            `json:"summary"`
 	RecordSummary nhiInventoryRecordSummary `json:"record_summary"`
 	Coverage      []string                  `json:"coverage"`
+	// WithoutOwnerByKind counts the records that name no owner, for each kind of
+	// record, and WithoutOwnerScope says what that covers.
+	WithoutOwnerByKind map[string]int `json:"without_owner_by_kind"`
+	WithoutOwnerScope  string         `json:"without_owner_scope"`
 }
 
 // nhiInventoryRecordSummary names the denominator behind the Home cockpit.
@@ -106,7 +110,9 @@ func (a *API) nhiInventory(ctx context.Context, tenantID string) (nhiInventoryRe
 		RecordSummary: nhiInventoryRecordSummary{
 			CountingMode: nhiInventoryCountingMode,
 		},
-		Coverage: append([]string(nil), nhiInventoryCoverage...),
+		Coverage:           append([]string(nil), nhiInventoryCoverage...),
+		WithoutOwnerByKind: map[string]int{},
+		WithoutOwnerScope:  nhiWithoutOwnerScope,
 	}
 	add := func(item nhiInventoryItem) {
 		item.Kind = normalizeNHIInventoryKind(item.Kind)
@@ -176,7 +182,7 @@ func (a *API) nhiInventory(ctx context.Context, tenantID string) (nhiInventoryRe
 			Source:      "certificate_inventory",
 			DisplayName: firstNonEmpty(cert.Subject, cert.Fingerprint),
 			OwnerID:     ownerID,
-			Status:      cert.Status,
+			Status:      inventoryStatus(cert, out.GeneratedAt),
 			Ref:         cert.ID,
 			Fingerprint: cert.Fingerprint,
 			Metadata: marshalNHIInventoryMetadata(map[string]any{
@@ -354,6 +360,9 @@ func (a *API) nhiInventory(ctx context.Context, tenantID string) (nhiInventoryRe
 		if owner := assigned[out.Items[i].ID]; owner != "" {
 			out.Items[i].OwnerID = owner
 		}
+		if out.Items[i].OwnerID == "" {
+			out.WithoutOwnerByKind[out.Items[i].Kind]++
+		}
 	}
 
 	sort.Slice(out.Items, func(i, j int) bool {
@@ -371,6 +380,11 @@ func (a *API) nhiInventory(ctx context.Context, tenantID string) (nhiInventoryRe
 	})
 	return out, nil
 }
+
+// nhiWithoutOwnerScope says what this inventory counts as without an owner.
+const nhiWithoutOwnerScope = "Counts every record in this inventory that names no owner: certificates, managed identities, API tokens, agents, " +
+	"discovery findings and the rest, each listed by kind. A certificate and the identity that manages it are separate records. " +
+	"The certificate health view counts active certificates only."
 
 func identityKindToNHIKind(kind store.IdentityKind) string {
 	switch kind {

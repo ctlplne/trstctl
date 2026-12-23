@@ -17842,6 +17842,8 @@ export interface components {
             reason?: string;
         };
         Certificate: {
+            /** @description Set only on the answer to an import of a certificate the inventory already held. The import is an observation and never replaces the recorded owner. */
+            already_known?: boolean;
             /** @description Whether trstctl holds the certificate itself, not only what was recorded about it. A row without its bytes cannot take part in cross-authority reconciliation until they are recovered. */
             certificate_bytes_held?: boolean;
             /** @description Only on a successful getCertificate with include_public_chain=true. Public certificate first, followed by any issuer certificates saved with this exact issuance. Never includes a private key. */
@@ -17901,8 +17903,12 @@ export interface components {
             not_after?: string;
             /** Format: date-time */
             not_before?: string;
+            /** @description Set when an import named a different owner than the one kept: the command that changes the owner. */
+            owner_change?: string;
             /** Format: uuid */
             owner_id?: string;
+            /** @description Set with already_known: the owner the certificate keeps. */
+            owner_kept?: string;
             /**
              * @description Certificate detail only. The saved issuance contains the leaf and one or more issuers, only the leaf, no verifiable issuance record, or conflicting data. This does not establish current trust or deployment.
              * @enum {string}
@@ -18022,6 +18028,12 @@ export interface components {
             summary: components["schemas"]["CertificateHealthSummary"];
             /** @description active certificates without an owner */
             without_owner: number;
+            /** @description the records without_owner counts, by kind: certificates only */
+            without_owner_by_kind?: {
+                [key: string]: number;
+            };
+            /** @description what without_owner counts and which other views count more kinds of record */
+            without_owner_scope?: string;
         };
         CertificateHealthItem: {
             days_remaining: number;
@@ -24827,6 +24839,12 @@ export interface components {
             items: components["schemas"]["NHIInventoryItem"][];
             record_summary: components["schemas"]["NHIInventoryRecordSummary"];
             summary: Record<string, never>;
+            /** @description the records of this inventory that name no owner, by kind */
+            without_owner_by_kind?: {
+                [key: string]: number;
+            };
+            /** @description what without_owner_by_kind counts and which other views count fewer kinds of record */
+            without_owner_scope?: string;
         };
         NHIInventoryItem: {
             /** Format: date-time */
@@ -26045,6 +26063,12 @@ export interface components {
             generated_at: string;
             items: components["schemas"]["OwnershipAttributionItem"][];
             summary: Record<string, never>;
+            /** @description the records no owner could be attributed to, by kind */
+            without_owner_by_kind?: {
+                [key: string]: number;
+            };
+            /** @description what without_owner_by_kind counts and which other views count fewer kinds of record */
+            without_owner_scope?: string;
         };
         OwnershipAttributionItem: {
             attribution_evidence: string[];

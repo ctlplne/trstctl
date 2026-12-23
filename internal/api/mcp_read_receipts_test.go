@@ -38,7 +38,7 @@ func TestMCPReadCatalogSaysWhatEachReadReturns(t *testing.T) {
 	if !strings.Contains(catalog.Descriptions[download], "Receipt only") {
 		t.Errorf("a download the contract does not describe must advertise a receipt: %s", catalog.Descriptions[download])
 	}
-	if d := catalog.Descriptions[custody]; strings.Contains(d, "Receipt only") || !strings.Contains(d, "Names and other text are left out") || !strings.Contains(d, route) {
+	if d := catalog.Descriptions[custody]; strings.Contains(d, "Receipt only") || !strings.Contains(d, "Free text that people wrote is left out") || !strings.Contains(d, route) {
 		t.Errorf("a typed read must say what it returns and where the rest is: %s", d)
 	}
 	for _, tool := range []string{"query_credentials", "rest_list_certificates", "rest_list_owners", "rest_create_owner", "rest_delete_owner"} {

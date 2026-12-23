@@ -275,6 +275,8 @@ func (f *firstRunner) Status(ctx context.Context) (string, error) {
 	switch {
 	case count == 0 && claimable:
 		return SetupStatusUnclaimed, nil
+	case count > 1:
+		return f.statusWithSeveralOrganizations(ctx)
 	case count != 1:
 		return SetupStatusDisabled, nil
 	}
@@ -295,6 +297,25 @@ func (f *firstRunner) Status(ctx context.Context) (string, error) {
 		return SetupStatusDisabled, err
 	}
 	return SetupStatusUnclaimed, nil
+}
+
+// statusWithSeveralOrganizations answers once a second organization exists. An
+// install whose first organization was claimed stays claimed. Nothing else can
+// be claimed any more, so every other state is disabled; the claim route
+// refuses every code while more than one organization exists.
+func (f *firstRunner) statusWithSeveralOrganizations(ctx context.Context) (string, error) {
+	first, found, err := f.st.FirstTenantID(ctx)
+	if err != nil || !found {
+		return SetupStatusDisabled, err
+	}
+	state, found, err := f.st.InstallStateFor(ctx, first)
+	if err != nil {
+		return "", err
+	}
+	if found && state.State == store.InstallClaimed {
+		return SetupStatusClaimed, nil
+	}
+	return SetupStatusDisabled, nil
 }
 
 // issueAndDeliver supersedes any live setup secret, issues a new one and hands

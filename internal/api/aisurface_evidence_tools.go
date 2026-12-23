@@ -148,7 +148,7 @@ func mcpResult(tool, text string, citations []string, findings []mcpserver.Findi
 	if findings == nil {
 		findings = []mcpserver.Finding{}
 	}
-	return mcpCallResponse{Schema: mcpserver.ResultSchemaID, Tool: tool, Text: text, Citations: citations,
+	return mcpCallResponse{Schema: mcpserver.ResultSchemaID, Tool: tool, Text: withQuotedNote(text, findings), Citations: citations,
 		GeneratedAt: time.Now().UTC(), Findings: findings}
 }
 

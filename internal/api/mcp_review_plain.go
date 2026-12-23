@@ -14,6 +14,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"trstctl.com/trstctl/internal/aimodel"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -25,10 +26,11 @@ const askedPrefix = "asks:"
 // operation and each argument by its name; objects come with the names people know them by.
 // What could hold a secret is mentioned and not shown, because a request is kept.
 const (
-	mcpAskedLines     = 40
-	mcpAskedValueSize = 160
-	mcpAskedNames     = 5
-	mcpNotShown       = "given, not shown here"
+	mcpAskedLines      = 40
+	mcpAskedValueSize  = 160
+	mcpAskedNames      = 5
+	mcpQuotedValueSize = 256
+	mcpNotShown        = "given, not shown here"
 )
 
 // mcpReadableText names the arguments whose text a reviewer may read. Every other text, a
@@ -182,7 +184,20 @@ func (a *API) askedText(ctx context.Context, tenantID, path, argument, value str
 
 // mcpPlainText makes a text of somebody else safe to read beside a decision: one line, no
 // characters that hide or reorder others, and an end.
-func mcpPlainText(value string) string {
+func mcpPlainText(value string) string { return mcpCleanText(value, mcpAskedValueSize) }
+
+// mcpQuoted cleans a name that the tenant's own objects carry, for return as the
+// value of a field of its own. It is the same cleaning, with room for a DNS name,
+// after the redactor has taken out anything shaped like a key or a token.
+func mcpQuoted(value string) string {
+	return mcpCleanText(mcpEmailAddress.ReplaceAllString(aimodel.DefaultRedactor(value), "[address]"), mcpQuotedValueSize)
+}
+
+// mcpEmailAddress finds a personal address inside a name.
+var mcpEmailAddress = regexp.MustCompile(`[^\s@<>"']+@[^\s@<>"']+`)
+
+// mcpCleanText is mcpPlainText with the length given.
+func mcpCleanText(value string, limit int) string {
 	value = strings.Join(strings.FieldsFunc(strings.ToValidUTF8(value, "�"), func(r rune) bool {
 		return unicode.IsSpace(r) || unicode.IsControl(r)
 	}), " ")
@@ -192,8 +207,8 @@ func mcpPlainText(value string) string {
 		}
 		return r
 	}, value)
-	if utf8.RuneCountInString(value) > mcpAskedValueSize {
-		value = string([]rune(value)[:mcpAskedValueSize]) + "…"
+	if utf8.RuneCountInString(value) > limit {
+		value = string([]rune(value)[:limit]) + "…"
 	}
 	return value
 }

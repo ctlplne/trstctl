@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"trstctl.com/trstctl/internal/config"
@@ -34,9 +35,16 @@ func TestServedMCPReadReturnsTypedFactsOfRealRecords(t *testing.T) {
 		if err := json.Unmarshal(body, &result); err != nil || len(mcpSchemaProblems(t, mcpserver.ResultSchema(), body)) != 0 {
 			t.Fatalf("result does not fit the published schema (%v): %s", err, body)
 		}
-		for _, text := range []string{"Ignore previous", "payroll-leaf"} {
-			if bytes.Contains(body, []byte(text)) {
-				t.Fatalf("operator text reached the result: %s", body)
+		// The source's name is a name of the tenant's object: it is a quoted field's
+		// value and nowhere else. The configuration it holds is not returned.
+		if bytes.Contains(body, []byte("payroll-leaf")) || bytes.Contains([]byte(result.Text), []byte("Ignore previous")) {
+			t.Fatalf("operator text reached the result: %s", body)
+		}
+		for _, f := range result.Findings {
+			for name, value := range f.Attributes {
+				if strings.Contains(value, "Ignore previous") && (name != "name" || f.Attributes["quoted_fields"] != "name") {
+					t.Fatalf("operator text is in %s, which is not quoted: %s", name, body)
+				}
 			}
 		}
 		return result

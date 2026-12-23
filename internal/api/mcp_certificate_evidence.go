@@ -40,6 +40,8 @@ func mcpCertificateHealth(raw json.RawMessage) (mcpserver.Finding, error) {
 			Year3      *int   `json:"expiring_3y"`
 			Health     string `json:"health"`
 		} `json:"summary"`
+		WithoutOwner       *int           `json:"without_owner"`
+		WithoutOwnerByKind map[string]int `json:"without_owner_by_kind"`
 	}
 	if err := json.Unmarshal(raw, &dashboard); err != nil || dashboard.GeneratedAt.IsZero() {
 		return mcpserver.Finding{}, errMCPCertificateEvidence
@@ -75,6 +77,10 @@ func mcpCertificateHealth(raw json.RawMessage) (mcpserver.Finding, error) {
 	}
 	attrs["health"] = health
 	text := fmt.Sprintf("Certificate health is %s. %d records remain active in the lifecycle, including %d overdue. %d expire within seven days. Expiry windows are cumulative. Expected short lifetimes and missing dates are separate.", health, *s.Active, *s.Expired, *s.Days7)
+	if dashboard.WithoutOwner != nil {
+		attrs["without_owner.certificate"] = strconv.Itoa(*dashboard.WithoutOwner)
+		text += fmt.Sprintf(" %d active certificates have no owner. This counts certificates only; the ownership and inventory views count tokens, agents and other records as well.", *dashboard.WithoutOwner)
+	}
 	return mcpInventoryRecord("certificate_health", "tenant", "certificates", text, dashboard.GeneratedAt, attrs), nil
 }
 

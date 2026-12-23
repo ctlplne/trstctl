@@ -3,6 +3,38 @@
 Coming from 0.7.5 or earlier? Read [what behaves
 differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-075) first.
 
+- An assistant asking about an unknown subject gets an honest answer. `get_blast_radius` and
+  `explain_incident` returned unrelated records marked `sufficient: true` for a subject that
+  matched nothing. They now resolve a certificate ID, an identity ID, a DNS name, a serial
+  number, a fingerprint, a graph node ID or an owner name to one node, name it, list the
+  candidates when several fit, and return `sufficient: false` with the tool that finds the
+  name when nothing matches. Blast radius now lists what the node reaches.
+- An assistant reads the names it needs. Subjects, DNS names, issuers, serials, validity,
+  deployment locations and the names of owners, roles, members, identities and targets come
+  back, each as a quoted field of its own that is cleaned and limited in length, and listed in
+  `quoted_fields`. Notes, reasons and errors stay out, and the answer names the operation that
+  returns them. `rest_search_audit` now gives time, event type, actor, object and outcome, and
+  no longer calls trstctl's own events uncatalogued.
+- `rest_ai_query` and `rest_ai_rca` return the answer text and its citations through MCP. They
+  returned only a count.
+- Importing a certificate that the inventory holds says so: the answer has `already_known`,
+  the owner it `owner_kept` and, when the import named another owner, `owner_change` with the
+  command that changes it. The owner is not replaced silently.
+- Each count of records without an owner says what it counts. The certificate health view, the
+  inventory of non-human identities and the ownership attribution add `without_owner_by_kind`
+  and `without_owner_scope`, and the matching MCP tools say it in their text. The inventory
+  shows an expired certificate as `expired`, not `active`.
+- A renewal of an identity whose requester holds the private key gets one answer from every
+  route: trstctl cannot renew it in place, request a new certificate for the same name with
+  `trstctl-cli issuance-requests open -f request.json`, then revoke or retire the old identity.
+  The answers contradicted each other.
+- The start-up line for the AI and MCP surface follows the setting: it says write tools are
+  enabled when they are, instead of "read-only". `GET /setup/status` stays `claimed` for an
+  installation that was claimed after a second organization exists, and a setup link still
+  cannot be used twice.
+- Documented: the built-in role `mcp` holds `discovery:write` and `certs:request`, so it is not
+  read-only. [Connect an AI assistant](docs/guides/connect-an-assistant.md) lists the scopes of
+  a read-only token.
 - Secret rotation schedules run by themselves. They waited for somebody to call `run-due`,
   so a schedule without a timer of its own never rotated anything. The leading replica now
   runs what is due, once a minute (`secrets.rotation_scheduler_interval`; set

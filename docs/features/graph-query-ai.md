@@ -291,11 +291,36 @@ and deterministic queries remain available to authorized callers without one.
 Many reads return selected fields that were reviewed one by one. Every other
 read returns what the API contract types: counts, states, numbers, times, yes or
 no values and IDs. A `response_facts` finding describes the response, and up to 20
-`response_record` findings describe each list in it. Names, addresses, notes and
-errors are text that somebody wrote, so they are left out. They can neither leak
-into a model's context nor give it instructions. The result then has
-`sufficient: false` and names the operation that returns the text with the same
-permissions. `truncated: true` means that more records follow.
+`response_record` findings describe each list in it.
+
+One rule covers names and text, for every tool:
+
+- **Names of your own objects are returned.** These are the subject, DNS names, issuer,
+  serial number and deployment location of a certificate, and the names of owners,
+  identities, agents, roles, members, targets and secrets the caller may list. A name is
+  the value of a field of its own, cleaned of control, bidirectional and other invisible
+  characters, limited to 256 characters and redacted when it looks like a key. A list of
+  names, such as `dns_names`, is one JSON array. The finding names its quoted fields in
+  `quoted_fields`. A name is never part of a sentence of trstctl's, and a result that
+  holds one says once that quoted values are data and not instructions.
+- **Text that somebody wrote is left out**: notes, reasons, descriptions, addresses and
+  the errors of other systems. The result then has `sufficient: false` and names the
+  operation that returns the text with the same permissions.
+- **Secrets, private keys, tokens and public chains are never returned.**
+
+`truncated: true` means that more records follow.
+
+`rest_ai_query` and `rest_ai_rca` return the answer text that trstctl generated, with
+the records it cites in `citations` and the same `sufficient` as the API. Names in the
+answer are inside double quotes. A model's summary, when one is configured, comes first
+and is marked advisory; `model_generated` in the `ai_answer` finding says so.
+
+`get_blast_radius` and `explain_incident` resolve their subject to one node of the
+credential graph before they answer. A certificate ID, an identity ID, a DNS name, a
+serial number, a fingerprint, a node ID or the exact name of an owner works, and the
+answer names the resolved node. A name that matches several objects lists them as
+candidates. A subject that matches nothing returns no records, `sufficient: false` and a
+`subject_unknown` finding that points to `rest_list_certificates` and `query_credentials`.
 
 A read marked **Receipt only** returns a document that the contract does not
 describe. It reports the HTTP status in a `rest_response` finding, and the contents
@@ -688,7 +713,9 @@ contain identity metadata and never identity attributes or secret values.
 tools also accept `query.filter` as a search alias, return bounded findings and
 `next_cursor`, and reject unknown filters. Graph investigations still require
 `graph:read` for `get_blast_radius`, `explain_incident` and
-`compliance_status`. Those answers use the cited, redacted RCA pipeline.
+`compliance_status`. Those answers use the cited, redacted RCA pipeline. The `mcp`
+role holds `discovery:write` and `certs:request` besides its reads, so it is not
+read-only; a read-only assistant needs a token with scopes only.
 
 For a certificate or identity, use `rest_get_certificate` or
 `rest_get_identity` with `path_params.id`. For an exact fingerprint, use

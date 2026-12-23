@@ -144,16 +144,34 @@ var ErrStaleLifecyclePreview = errors.New("orchestrator: stale lifecycle preview
 // an earlier attempt that can still run, including a retry after an agent error.
 var ErrRenewalWorkPending = errors.New("identity already has a renewal queued or running; follow its existing job and retry evidence before starting another renewal")
 
+// RequesterKeyNewRequest is what to do with an identity whose requester holds the
+// private key. trstctl never has that key, so it cannot renew the identity in
+// place; a new request for the same name replaces it.
+const RequesterKeyNewRequest = "Request a new certificate for the same name with a new certificate request: " +
+	"trstctl-cli issuance-requests open -f request.json (the same names, and a CSR made where the key lives). " +
+	"When the new certificate is in service, revoke or retire this identity."
+
+// RequesterKeyRenewal is the one answer to every attempt to renew, or to
+// deploy for renewal, an identity whose requester holds the private key.
+const RequesterKeyRenewal = "trstctl cannot renew this identity in place: the requester holds its private key, so the key is not here. " +
+	RequesterKeyNewRequest
+
 // TransitionError is the structured error returned when a transition is not
 // permitted by the state machine.
 type TransitionError struct {
 	IdentityID string
 	From       State
 	To         State
+	// RequesterKey is set when the identity's requester holds the private key,
+	// which is why trstctl cannot renew it.
+	RequesterKey bool
 }
 
 // Error implements error.
 func (e *TransitionError) Error() string {
+	if e.RequesterKey && e.To == StateRenewing {
+		return fmt.Sprintf("orchestrator: invalid transition for identity %s: %s -> %s; %s", e.IdentityID, e.From, e.To, RequesterKeyRenewal)
+	}
 	next := make([]string, 0, 4)
 	for step := range transitionEvents {
 		if step.from == e.From && CanTransition(step.from, step.to) {

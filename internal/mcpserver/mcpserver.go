@@ -108,6 +108,7 @@ type Server struct {
 	writes   map[string]string // explicit write tool -> description
 	evidence map[string]string // evidence tool (answered by the API layer) -> description
 	rest     map[string]RESTTool
+	subjects SubjectResolver
 }
 
 // Option customizes the MCP tool surface.
@@ -251,6 +252,10 @@ func New(tenantID string, p *rca.Pipeline, s *rca.Synthesizer, rate *RateLimiter
 	return srv
 }
 
+// UseSubjectResolver makes the tools that take a subject resolve it to one
+// object of the tenant before they answer. Without it they search by text.
+func (s *Server) UseSubjectResolver(r SubjectResolver) { s.subjects = r }
+
 // Identity returns the broker-issued identity of this MCP server.
 func (s *Server) Identity() string { return s.identity }
 
@@ -345,6 +350,9 @@ func (s *Server) Call(ctx context.Context, caller, tenantID, tool, subject strin
 			return ToolResult{}, fmt.Errorf("%w: %w", ErrAuditUnavailable, err)
 		}
 		return ToolResult{}, ErrRateLimited
+	}
+	if s.subjects != nil && subjectTools[tool] {
+		return s.callResolved(ctx, caller, tool, q, subject)
 	}
 	ev, err := s.pipeline.Gather(ctx, tenantID, subject, q+" "+subject)
 	if err != nil {

@@ -48,6 +48,10 @@ type EvidenceItem struct {
 	Source   string
 	ID       string
 	At       time.Time
+	// Attributes are facts of the record kept apart from its summary, so that a
+	// name somebody chose never becomes part of a sentence. A caller that sets
+	// them has cleaned every value.
+	Attributes map[string]string
 }
 
 // Evidence is the gathered, cited evidence bundle for a question.

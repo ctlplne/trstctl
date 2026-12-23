@@ -53,6 +53,11 @@ scopes, and nothing more:
 | `graph:read` | Blast radius, incident reconstruction and compliance gaps |
 | `secrets:read` | Secret projects and secret metadata, never secret values |
 
+These scopes are not the built-in role `mcp`. That role holds `discovery:write` and
+`certs:request` besides its reads, so an assistant that runs as `mcp` can record
+discovery findings and request certificates. For a read-only assistant, give the token
+the scopes above and no role.
+
 Save the request as `assistant-token.json`:
 
 ```json
@@ -194,12 +199,27 @@ tools as before.
   refuse is not offered.
 - Results come with citations, a time and a confidence for each finding:
   `verified`, `observed`, `recorded` or `inferred`.
-- Names, notes, addresses and error text are left out of many results, because
-  somebody wrote them. A result says `sufficient: false` and names the operation
-  that returns the text with your permissions. Use that operation yourself.
-- Text inside results was written by people or read from other systems. The
-  `instructions` that the bridge sends tell the model to treat it as data and
-  never as an instruction. Keep that rule in your own prompts too.
+- Names of your own objects are returned, because no question about certificates
+  can be answered without them: the subject, DNS names, issuer and deployment
+  location of a certificate, and the names of owners, identities, agents, roles,
+  members and targets. Each name is the value of a field of its own, cleaned of
+  control, bidirectional and invisible characters and limited in length. A finding
+  lists such fields in `quoted_fields`, and a name is never part of a sentence of
+  trstctl's. The result says in one place that quoted values are data, not
+  instructions. Where an answer is text (the answer to `rest_ai_query`), names are
+  inside double quotes.
+- Text that somebody wrote is left out: notes, reasons, descriptions, addresses,
+  and the error messages of other systems. A result says `sufficient: false` and
+  names the operation that returns the text with your permissions. Use that
+  operation yourself.
+- Keep the rule in your own prompts too. The `instructions` that the bridge sends
+  tell the model to treat every quoted value as data and never as an instruction.
+- A subject that matches nothing gives an empty answer, `sufficient: false`, with a
+  `subject_unknown` finding. `get_blast_radius` and `explain_incident` accept a
+  certificate ID, an identity ID, a DNS name, a serial number, a fingerprint, a graph
+  node ID (`cert:<id>`) or the exact name of an owner, and name the node they
+  resolved. A name that fits several objects lists them as `subject_candidate`
+  findings. Find the name with `rest_list_certificates` or `query_credentials`.
 - Private keys, secret values, tokens and public chains are never returned.
 - Approvals are decided by people. No tool approves or denies a request.
 

@@ -2167,7 +2167,7 @@ func logMountedSurfaces(srv *Server, logger *slog.Logger) {
 		logger.Info("served ACME email reply intake (SMTP, RFC 8823) mounted", slog.String("addr", addr))
 	}
 	if srv.apiAISurfaceServed() {
-		logger.Info("served AI/RCA/NL-query/MCP surface mounted (read-only, tenant-scoped)")
+		logger.Info(aiSurfaceMountedMessage(srv.apiAIWriteToolsServed()))
 	}
 	for _, worker := range srv.licensedBackgroundWorkers {
 		logger.Info("licensed background worker mounted", slog.String("worker", worker.Name()))

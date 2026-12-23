@@ -20,10 +20,12 @@ import (
 
 // Most reads have no reviewed projection of their own, and their tool said only
 // that the call worked. The contract types every response field, so such a read
-// now answers with the fields that cannot carry free text: booleans, numbers,
-// times, UUIDs, and strings the contract limits to a declared list. Names,
-// addresses, notes and errors are text somebody wrote. They are left out, so
-// they can neither leak into a model's context nor give it instructions.
+// answers with the fields that cannot carry free text: booleans, numbers, times,
+// UUIDs, and strings the contract limits to a declared list. It also returns the
+// names of the tenant's objects (see mcp_quoted.go), each as a field of its own.
+// Notes, reasons, descriptions and errors are text somebody wrote. They are left
+// out, and the answer names the operation that returns them, so they can neither
+// leak into a model's context nor give it instructions.
 
 const (
 	mcpFactRecords    = 20 // records listed from one collection
@@ -42,6 +44,19 @@ type mcpFacts struct {
 	lists    []mcpFactList
 	next     string
 	withheld bool // something in the response was left out
+	// quoted holds the attributes whose value is a name of the tenant's objects.
+	quoted map[string]bool
+}
+
+// quotedIn lists which of a record's attributes hold quoted names.
+func (f *mcpFacts) quotedIn(facts map[string]string) {
+	var names []string
+	for name := range facts {
+		if f.quoted[name] {
+			names = append(names, name)
+		}
+	}
+	listQuoted(facts, names)
 }
 
 // mcpFactList is a collection whose records are listed one by one.
@@ -131,6 +146,9 @@ func (f *mcpFacts) read(schema *Schema, value any, name string, depth int, top b
 		if name == "" {
 			name = "items"
 		}
+		if f.readNameList(schema, v, name, out) {
+			return
+		}
 		f.add(out, name+".count", strconv.Itoa(len(v)))
 		if len(v) == 0 {
 			return
@@ -141,13 +159,45 @@ func (f *mcpFacts) read(schema *Schema, value any, name string, depth int, top b
 		}
 		f.withheld = true
 	default:
-		fact, ok := mcpFact(name[strings.LastIndexByte(name, '.')+1:], schema, v)
+		field := name[strings.LastIndexByte(name, '.')+1:]
+		if text, isText := v.(string); isText && mcpQuotedNames[field] && schema.Type == "string" {
+			if text != "" {
+				f.add(out, name, mcpQuoted(text))
+				f.quoted[name] = true
+			}
+			return
+		}
+		fact, ok := mcpFact(field, schema, v)
 		if !ok {
 			f.withheld = true
 		} else if fact != "" {
 			f.add(out, name, fact)
 		}
 	}
+}
+
+// readNameList adds a list of the tenant's names, such as the DNS names of a
+// certificate or the roles of a member, as one attribute holding a JSON array.
+func (f *mcpFacts) readNameList(schema *Schema, values []any, name string, out map[string]string) bool {
+	field := name[strings.LastIndexByte(name, '.')+1:]
+	item := f.resolve(schema.Items)
+	if !mcpQuotedLists[field] || item == nil || item.Type != "string" || len(values) == 0 {
+		return false
+	}
+	texts := make([]string, 0, len(values))
+	for _, value := range values {
+		text, ok := value.(string)
+		if !ok {
+			return false
+		}
+		texts = append(texts, text)
+	}
+	f.add(out, name, mcpQuotedList(texts))
+	f.quoted[name] = true
+	if len(texts) > mcpQuotedListLimit {
+		f.withheld = true
+	}
+	return true
 }
 
 // mcpFact returns a value the contract types, checked against that type. An
@@ -218,12 +268,13 @@ func (a *API) mcpTypedFacts(tool string, rt mcpserver.RESTTool, status int, body
 	if _, err := dec.Token(); err != io.EOF {
 		return mcpCallResponse{}, false
 	}
-	f := &mcpFacts{schemas: a.spec.Components.Schemas}
+	f := &mcpFacts{schemas: a.spec.Components.Schemas, quoted: map[string]bool{}}
 	top := map[string]string{}
 	f.read(schema, value, "", mcpFactDepth, true, top)
 	if len(top) == 0 {
 		return mcpCallResponse{}, false
 	}
+	f.quotedIn(top)
 
 	operation := "operation:" + rt.OperationID
 	route := rt.Method + " " + rt.Path
@@ -246,6 +297,7 @@ func (a *API) mcpTypedFacts(tool string, rt mcpserver.RESTTool, status int, body
 		for i, row := range shown {
 			facts := map[string]string{}
 			f.read(list.item, row, "", mcpFactDepth, false, facts)
+			f.quotedIn(facts)
 			ref := fmt.Sprintf("%s:%s#%d", rt.OperationID, list.name, i+1)
 			if id, ok := mcpPublicUUID(facts["id"]); ok {
 				ref = rt.OperationID + ":" + list.name + ":" + id
@@ -271,14 +323,45 @@ func (a *API) mcpTypedFacts(tool string, rt mcpserver.RESTTool, status int, body
 		}
 	}
 	if f.withheld {
-		ev.notes = append(ev.notes, "Names and other text are left out. Call the operation with the same permissions to read them.")
+		ev.notes = append(ev.notes, "Free text that people wrote (notes, reasons, descriptions, errors) and anything the contract does not type is left out. Call "+route+" with the same permissions to read it.")
+	}
+	empty := mcpFactsMissing(rt.OperationID, top)
+	if empty != "" {
+		ev.notes = append(ev.notes, empty)
 	}
 	result := ev.result(tool)
-	if f.withheld {
+	if f.withheld || empty != "" {
 		sufficient := false
 		result.Sufficient = &sufficient
 	}
 	return result, true
+}
+
+// mcpFactsNeeded names, for a read whose answer can be empty of the very thing it is
+// asked for, the facts that must be present for the answer to count as one.
+var mcpFactsNeeded = map[string]struct {
+	prefixes []string
+	missing  string
+}{
+	"getIdentityDeploymentEvidence": {[]string{"receipt.", "certificate."},
+		"No completed deployment or rollback is recorded for this identity, so nothing says where it is installed. Check its connector deliveries."},
+}
+
+// mcpFactsMissing says what an answer lacks when none of the facts its read exists
+// to give are present.
+func mcpFactsMissing(operation string, facts map[string]string) string {
+	need, ok := mcpFactsNeeded[operation]
+	if !ok {
+		return ""
+	}
+	for name := range facts {
+		for _, prefix := range need.prefixes {
+			if strings.HasPrefix(name, prefix) {
+				return ""
+			}
+		}
+	}
+	return need.missing
 }
 
 // mcpFactTime is when the evidence was last observed or changed, if it says so.
@@ -298,5 +381,5 @@ func (a *API) mcpReadUsage(rt mcpserver.RESTTool) string {
 	if !facts.typed(a.mcpFactSchema(rt, http.StatusOK), "", mcpFactDepth) {
 		return fmt.Sprintf(" Receipt only. To inspect the response, call %s %s directly with the same permissions.", rt.Method, rt.Path)
 	}
-	return fmt.Sprintf(" Returns counts, states, numbers, times and IDs. Names and other text are left out: call %s %s directly with the same permissions to read them.", rt.Method, rt.Path)
+	return fmt.Sprintf(" Returns counts, states, numbers, times, IDs and the names of the tenant's objects, each quoted as data. Free text that people wrote is left out: call %s %s directly with the same permissions to read it.", rt.Method, rt.Path)
 }

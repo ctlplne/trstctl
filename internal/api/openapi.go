@@ -2203,6 +2203,9 @@ func componentSchemas() map[string]*Schema {
 			Description: "Set only when key_origin was derived from this certificate's retained issuance event because it was issued before its path recorded custody: the rule that proves it. Absent when the origin was recorded at issuance or is unrecorded."},
 		"key_origin_proof_event_id": {Type: "string", Description: "The retained issuance event that proves a derived key_origin."},
 		"custody_summary":           str(),
+		"already_known":             {Type: "boolean", Description: "Set only on the answer to an import of a certificate the inventory already held. The import is an observation and never replaces the recorded owner."},
+		"owner_kept":                {Type: "string", Description: "Set with already_known: the owner the certificate keeps."},
+		"owner_change":              {Type: "string", Description: "Set when an import named a different owner than the one kept: the command that changes the owner."},
 		"key_observations":          {Type: "array", Items: ref("CertificateKeyObservation"), Description: "A121: private-key files host agents reported whose public key matches this certificate, newest first (detail reads only). Where a matching key was seen, from the agent's metadata-only report; not a custody record. Absent when none was reported or the certificate's bytes are not held."},
 		"deployments": {Type: "array", Description: "Destinations that trstctl put this certificate on, the newest delivery first (detail reads only, for a caller with connectors:read).", Items: object(map[string]*Schema{
 			"connector": str(), "target": str(), "at": timestamp(),
@@ -2358,10 +2361,12 @@ func componentSchemas() map[string]*Schema {
 		"key_algorithms": {Type: "array", Description: "active certificates by key algorithm, the most common first", Items: object(map[string]*Schema{
 			"name": str(), "count": {Type: "integer"},
 		}, "name", "count")},
-		"recorded_by_day":     {Type: "array", Description: "certificates recorded on each of the last 30 days, in UTC; days without one are left out", Items: ref("CertificateDayCount")},
-		"expiring_by_day":     {Type: "array", Description: "active certificates that expire on each of the next 90 days, in UTC; days without one are left out", Items: ref("CertificateDayCount")},
-		"expiring_by_15_days": {Type: "array", Items: &Schema{Type: "integer"}, Description: "active certificates that expire in each of the next six windows of 15 days, counted from generated_at"},
-		"without_owner":       {Type: "integer", Description: "active certificates without an owner"},
+		"recorded_by_day":       {Type: "array", Description: "certificates recorded on each of the last 30 days, in UTC; days without one are left out", Items: ref("CertificateDayCount")},
+		"expiring_by_day":       {Type: "array", Description: "active certificates that expire on each of the next 90 days, in UTC; days without one are left out", Items: ref("CertificateDayCount")},
+		"expiring_by_15_days":   {Type: "array", Items: &Schema{Type: "integer"}, Description: "active certificates that expire in each of the next six windows of 15 days, counted from generated_at"},
+		"without_owner":         {Type: "integer", Description: "active certificates without an owner"},
+		"without_owner_by_kind": {Type: "object", Description: "the records without_owner counts, by kind: certificates only", AdditionalProperties: &Schema{Type: "integer"}},
+		"without_owner_scope":   {Type: "string", Description: "what without_owner counts and which other views count more kinds of record"},
 		"renewal": object(map[string]*Schema{
 			"automatic":           {Type: "integer", Description: "active certificates served for a managed identity, or renewed by their own client"},
 			"manual":              {Type: "integer", Description: "the other active certificates, without those that are meant to expire"},
@@ -3036,11 +3041,13 @@ func componentSchemas() map[string]*Schema {
 		"privileged_account_records": {Type: "integer", Description: "brokered accounts: privileged access targets (A276)"},
 	}, "counting_mode", "total_records", "managed_identity_records", "certificate_records", "api_token_records", "agent_records", "discovery_finding_records")
 	nhiInventory := object(map[string]*Schema{
-		"generated_at":   timestamp(),
-		"items":          {Type: "array", Items: ref("NHIInventoryItem")},
-		"summary":        {Type: "object"},
-		"record_summary": ref("NHIInventoryRecordSummary"),
-		"coverage":       {Type: "array", Items: str()},
+		"generated_at":          timestamp(),
+		"items":                 {Type: "array", Items: ref("NHIInventoryItem")},
+		"summary":               {Type: "object"},
+		"record_summary":        ref("NHIInventoryRecordSummary"),
+		"coverage":              {Type: "array", Items: str()},
+		"without_owner_by_kind": {Type: "object", Description: "the records of this inventory that name no owner, by kind", AdditionalProperties: &Schema{Type: "integer"}},
+		"without_owner_scope":   {Type: "string", Description: "what without_owner_by_kind counts and which other views count fewer kinds of record"},
 	}, "generated_at", "items", "summary", "record_summary", "coverage")
 	nhiShadowSummary := object(map[string]*Schema{
 		"total_analyzed": {Type: "integer"},
@@ -3466,10 +3473,12 @@ func componentSchemas() map[string]*Schema {
 		"discovered_at":        timestamp(),
 	}, "id", "tenant_id", "kind", "source", "display_name", "attribution_status", "attribution_source", "attribution_evidence", "created_at")
 	ownershipAttribution := object(map[string]*Schema{
-		"generated_at": timestamp(),
-		"items":        {Type: "array", Items: ref("OwnershipAttributionItem")},
-		"summary":      {Type: "object"},
-		"coverage":     {Type: "array", Items: str()},
+		"generated_at":          timestamp(),
+		"items":                 {Type: "array", Items: ref("OwnershipAttributionItem")},
+		"summary":               {Type: "object"},
+		"coverage":              {Type: "array", Items: str()},
+		"without_owner_by_kind": {Type: "object", Description: "the records no owner could be attributed to, by kind", AdditionalProperties: &Schema{Type: "integer"}},
+		"without_owner_scope":   {Type: "string", Description: "what without_owner_by_kind counts and which other views count fewer kinds of record"},
 	}, "generated_at", "items", "summary", "coverage")
 	connectorCatalogItem := object(map[string]*Schema{
 		"name": str(), "kind": str(), "delivery_mode": str(), "rollback": str(),

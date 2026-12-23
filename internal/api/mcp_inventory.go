@@ -382,6 +382,14 @@ var mcpInventoryViews = map[string]mcpInventoryView{
 		scoped:            mcpAuditWindow,
 		usage:             "Use query.tool, type, feature_id, action, since, until, as_of, q, limit (1–100, default 50) and window (earliest or latest). Returns tenant sequence, recorded time and cataloged event type only. Verify the signed export separately.",
 	},
+	"rest_ai_query": {
+		validateBody: mcpAIBody, scoped: mcpAIAnswer,
+		usage: "Pass body.surfaces (owners, certificates, graph, cbom, log) and body.question. Returns the answer text trstctl generated and the records it cites. Check sufficient: a question outside the grammar is answered with scoped evidence and marked insufficient.",
+	},
+	"rest_ai_rca": {
+		validateBody: mcpAIBody, scoped: mcpAIAnswer,
+		usage: "Pass body.question and optionally body.subject. Returns the answer text trstctl generated and the records it cites; sufficient is false when the evidence does not state a cause.",
+	},
 	"rest_get_certificate_health": {
 		project: mcpCertificateHealth,
 		usage:   "Read tenant-wide lifecycle, expiry and unknown-date totals. Expiry windows are cumulative. Expected short lifetimes are separate.",
@@ -631,6 +639,7 @@ func mcpOwnerFinding(raw json.RawMessage) (mcpserver.Finding, error) {
 	if !strings.Contains(o.Name, "@") {
 		attrs["name"] = o.Name
 	}
+	quoteAttributes(attrs, "name")
 	if o.OwnershipAttestationDueAt != nil {
 		attrs["ownership_attestation_due_at"] = o.OwnershipAttestationDueAt.UTC().Format(time.RFC3339)
 	}
@@ -659,9 +668,15 @@ func mcpCertificateFinding(raw json.RawMessage) (mcpserver.Finding, error) {
 	if c.OwnerID != nil {
 		attrs["owner_id"] = *c.OwnerID
 	}
+	if c.NotBefore != nil {
+		attrs["not_before"] = c.NotBefore.UTC().Format(time.RFC3339)
+	}
 	if c.NotAfter != nil {
 		attrs["not_after"] = c.NotAfter.UTC().Format(time.RFC3339)
 	}
+	attrs["deployment_location"] = c.DeploymentLocation
+	quoteAttributes(attrs, "subject", "issuer", "deployment_location")
+	quoteList(attrs, "dns_names", c.SANs)
 	return mcpInventoryRecord("certificate", c.ID, "certificates", "Certificate inventory record "+c.ID, c.CreatedAt, attrs), nil
 }
 
@@ -681,6 +696,7 @@ func mcpIdentityFinding(raw json.RawMessage) (mcpserver.Finding, error) {
 	if id.NotAfter != nil {
 		attrs["not_after"] = id.NotAfter.UTC().Format(time.RFC3339)
 	}
+	quoteAttributes(attrs, "name")
 	return mcpInventoryRecord("identity", id.ID, "identities", "Credential identity "+id.ID, id.CreatedAt, attrs), nil
 }
 
@@ -701,6 +717,7 @@ func mcpRequestFinding(raw json.RawMessage) (mcpserver.Finding, error) {
 		attrs["issuer_id"] = r.Issuer.ID
 		attrs["issuer_source"] = r.Issuer.Source
 	}
+	quoteAttributes(attrs, "subject")
 	at, _ := time.Parse(time.RFC3339, r.CreatedAt)
 	return mcpInventoryRecord("issuance_request", r.ID, "issuance_requests", "Issuance request "+r.ID+" is "+r.Status, at, attrs), nil
 }

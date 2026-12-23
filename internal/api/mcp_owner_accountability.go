@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/mcpserver"
@@ -82,7 +83,26 @@ func mcpOwnerAttribution(tool string, _ mcpCallRequest, raw []byte) (mcpCallResp
 		attrs[key] = strconv.Itoa(totals[key])
 	}
 	text := fmt.Sprintf("%d of %d inventory records have an owner. %d matches use metadata. %d lack an owner, including %d unresolved references. Check attestation and delivery separately.", totals["attributed"], totals["total"], inferred, totals["orphaned"], unresolved)
+	text += " This counts every kind of inventory record: " + mcpCountsByKind(snapshot.WithoutOwnerByKind, attrs, "without_owner.") +
+		". The certificate health view counts active certificates only, so its figure is smaller."
 	return mcpOwnershipSummary(tool, "ownership_attribution", "inventory", "ownership/attribution", text, snapshot.GeneratedAt, attrs), nil
+}
+
+// mcpCountsByKind lists a per-kind count as "kind n" pairs, sorted, and records each
+// one as an attribute under prefix. Kinds are the server's own words.
+func mcpCountsByKind(counts map[string]int, attrs map[string]string, prefix string) string {
+	if len(counts) == 0 {
+		return "no record lacks an owner"
+	}
+	parts := make([]string, 0, len(counts))
+	for _, kind := range slices.Sorted(maps.Keys(counts)) {
+		if !mcpStateWord.MatchString(kind) {
+			continue
+		}
+		attrs[prefix+kind] = strconv.Itoa(counts[kind])
+		parts = append(parts, fmt.Sprintf("%s %d", strings.ReplaceAll(kind, "_", " "), counts[kind]))
+	}
+	return "without an owner: " + strings.Join(parts, ", ")
 }
 
 func validateMCPOwnerQueue(req mcpCallRequest) error {

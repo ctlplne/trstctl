@@ -257,6 +257,37 @@ func TestFirstRunClaimedInstallNeverIssuesAgain(t *testing.T) {
 	}
 }
 
+// A claimed install stays claimed after a second organization exists, and nothing
+// can be claimed or issued again. An install nobody claimed stays disabled then.
+func TestFirstRunStatusAfterASecondOrganization(t *testing.T) {
+	lab := newFirstRunLab(t, nil)
+	if err := lab.runner().Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	tenant := lab.soleTenant(t)
+	active, _, _ := lab.h.store.ActiveSetupSecret(t.Context(), tenant)
+	ctx := events.ContextWithActor(t.Context(), events.Actor{Subject: "someone"})
+	registerServerTestTenant(t, lab.h.store, lab.h.log, uuid.NewString(), "Second organization before the claim")
+	if state, err := lab.runner().Status(t.Context()); err != nil || state != SetupStatusDisabled {
+		t.Fatalf("unclaimed install with two organizations = %q %v, want disabled", state, err)
+	}
+	if err := orchestrator.NewOrchestrator(lab.h.log, lab.h.store, nil).RecordInstallClaimed(ctx, tenant, projections.InstallClaimed{
+		SecretID: active.SecretID, ClaimedBy: "admin", ClaimedAt: lab.clock(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	registerServerTestTenant(t, lab.h.store, lab.h.log, uuid.NewString(), "Third organization")
+	if state, err := lab.runner().Status(t.Context()); err != nil || state != SetupStatusClaimed {
+		t.Fatalf("claimed install with three organizations = %q %v, want claimed", state, err)
+	}
+	if err := lab.runner().Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, _ := lab.h.store.ActiveSetupSecret(t.Context(), tenant); found {
+		t.Fatal("a claimed install with several organizations issued a setup secret")
+	}
+}
+
 func TestFirstRunActsOnlyOnAnEmptyInstallWithoutIdentityProviderOrProviderTenant(t *testing.T) {
 	// Eligibility from configuration.
 	base := func() *config.Config { return config.Default() }

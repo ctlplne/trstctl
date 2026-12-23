@@ -3322,6 +3322,7 @@ export interface CapabilityViewStage {
 }
 
 export interface Certificate {
+  already_known?: boolean;
   certificate_bytes_held?: boolean;
   certificate_pem?: string;
   created_at?: string;
@@ -3346,7 +3347,9 @@ export interface Certificate {
   lifecycle_status?: "active" | "superseded" | "revoked";
   not_after?: string;
   not_before?: string;
+  owner_change?: string;
   owner_id?: string;
+  owner_kept?: string;
   public_chain_state?: "chain" | "leaf_only" | "unavailable" | "inconsistent";
   revocation_observations?: RevocationEndpointHealth[];
   revocation_pending?: boolean;
@@ -3424,6 +3427,8 @@ export interface CertificateHealthDashboard {
   source_breakdown: CertificateSourceHealth[];
   summary: CertificateHealthSummary;
   without_owner: number;
+  without_owner_by_kind?: Record<string, unknown>;
+  without_owner_scope?: string;
 }
 
 export interface CertificateHealthItem {
@@ -8306,6 +8311,8 @@ export interface NHIInventory {
   items: NHIInventoryItem[];
   record_summary: NHIInventoryRecordSummary;
   summary: Record<string, unknown>;
+  without_owner_by_kind?: Record<string, unknown>;
+  without_owner_scope?: string;
 }
 
 export interface NHIInventoryItem {
@@ -9287,6 +9294,8 @@ export interface OwnershipAttribution {
   generated_at: string;
   items: OwnershipAttributionItem[];
   summary: Record<string, unknown>;
+  without_owner_by_kind?: Record<string, unknown>;
+  without_owner_scope?: string;
 }
 
 export interface OwnershipAttributionItem {

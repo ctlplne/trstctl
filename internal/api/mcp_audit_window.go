@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -45,18 +46,95 @@ func mcpAuditSelectors(req mcpCallRequest) error {
 	return nil
 }
 
-// Project only the coordinates required to find the event in Change history.
-// Neither raw data, actor, query text, caller-supplied names, nor the separate
-// readable_events companions belong in model context.
-func mcpAuditWindow(tool string, req mcpCallRequest, body []byte) (mcpCallResponse, error) {
-	var page struct {
-		Count  *int `json:"count"`
-		Events []struct {
-			Sequence uint64    `json:"sequence"`
-			Type     string    `json:"type"`
-			Time     time.Time `json:"time"`
-		} `json:"events"`
+// mcpAuditEvent is one event of the audit route's answer, as far as the assistant
+// reads it. The route has already applied the caller's permissions and the privacy
+// filter on actors.
+type mcpAuditEvent struct {
+	Sequence uint64    `json:"sequence"`
+	Type     string    `json:"type"`
+	Time     time.Time `json:"time"`
+	Actor    *struct {
+		Subject string   `json:"subject"`
+		Roles   []string `json:"roles"`
+	} `json:"actor"`
+	Data json.RawMessage `json:"data"`
+}
+
+type mcpAuditPage struct {
+	Count  *int            `json:"count"`
+	Events []mcpAuditEvent `json:"events"`
+}
+
+// An event type is a dotted name the server gave the event. One that is not in the
+// ledger is still one of trstctl's own words when it has that shape.
+var mcpEventTypeName = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z0-9_]+)*$`)
+
+// mcpAuditObjectKeys are the fields of an event's data that name the object it is
+// about, in the order they are tried.
+var mcpAuditObjectKeys = []string{"identity_id", "certificate_id", "target_id", "owner_id", "request_id", "agent_id", "id"}
+
+// mcpAuditAttributes states one event: when, which type, who acted, which object it
+// is about, and how it ended when trstctl itself wrote the outcome. Actor names and
+// a reason are quoted values. Free text in the event's data is not returned.
+func mcpAuditAttributes(row mcpAuditEvent) map[string]string {
+	eventType := "uncatalogued"
+	if mcpEventTypeName.MatchString(row.Type) && len(row.Type) <= 80 {
+		eventType = row.Type
 	}
+	attrs := map[string]string{
+		"sequence": strconv.FormatUint(row.Sequence, 10), "event_type": eventType,
+		"time": row.Time.UTC().Format(time.RFC3339Nano), "cataloged": strconv.FormatBool(eventledger.HasEventType(row.Type)),
+	}
+	var quoted []string
+	if row.Actor != nil && strings.TrimSpace(row.Actor.Subject) != "" {
+		attrs["actor"] = mcpQuoted(row.Actor.Subject)
+		quoted = append(quoted, "actor")
+		if len(row.Actor.Roles) > 0 {
+			attrs["actor_roles"] = mcpQuotedList(row.Actor.Roles)
+			quoted = append(quoted, "actor_roles")
+		}
+	}
+	var data map[string]json.RawMessage
+	if json.Unmarshal(row.Data, &data) == nil {
+		mcpAuditDataAttributes(data, attrs, &quoted)
+	}
+	listQuoted(attrs, quoted)
+	return attrs
+}
+
+func mcpAuditDataAttributes(data map[string]json.RawMessage, attrs map[string]string, quoted *[]string) {
+	for _, key := range mcpAuditObjectKeys {
+		var value string
+		if json.Unmarshal(data[key], &value) != nil {
+			continue
+		}
+		if id, ok := mcpPublicUUID(value); ok {
+			attrs["object_id"], attrs["object_kind"] = id, strings.TrimSuffix(key, "_id")
+			break
+		}
+	}
+	for _, key := range []string{"outcome", "status", "reason"} {
+		name := map[string]string{"outcome": "outcome", "status": "outcome", "reason": "reason"}[key]
+		var word string
+		if json.Unmarshal(data[key], &word) == nil && len(word) <= 32 && mcpStateWord.MatchString(word) && attrs[name] == "" {
+			attrs[name] = word
+			if name == "reason" {
+				*quoted = append(*quoted, "reason")
+			}
+			continue
+		}
+		var code int
+		if key == "status" && json.Unmarshal(data[key], &code) == nil && code >= 100 && code < 600 {
+			attrs["http_status"] = strconv.Itoa(code)
+		}
+	}
+}
+
+// Project the event's coordinates, its actor, its object and its outcome. Neither
+// the raw data nor query text nor the separate readable_events companions belong in
+// model context.
+func mcpAuditWindow(tool string, req mcpCallRequest, body []byte) (mcpCallResponse, error) {
+	var page mcpAuditPage
 	limitText := req.Query["limit"]
 	if limitText == "" {
 		limitText = mcpAuditPageSize
@@ -88,12 +166,9 @@ func mcpAuditWindow(tool string, req mcpCallRequest, body []byte) (mcpCallRespon
 			return mcpCallResponse{}, invalid
 		}
 		last = row.Sequence
-		kind := "uncatalogued"
-		if eventledger.HasEventType(row.Type) {
-			kind = row.Type
-		}
-		seq := strconv.FormatUint(row.Sequence, 10)
-		finding := mcpInventoryRecord("audit_event", seq, "audit", "Event "+seq+" · "+kind, row.Time, map[string]string{"sequence": seq, "event_type": kind})
+		attrs := mcpAuditAttributes(row)
+		seq := attrs["sequence"]
+		finding := mcpInventoryRecord("audit_event", seq, "audit", "Event "+seq+" · "+attrs["event_type"], row.Time, attrs)
 		findings = append(findings, finding)
 		refs = append(refs, finding.EvidenceIDs...)
 	}

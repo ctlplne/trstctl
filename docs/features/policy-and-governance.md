@@ -244,7 +244,11 @@ console waits for the current version list before offering rollback.
 Role-based access control decides *who* may do *what*. Permissions are
 `<resource>:<verb>` strings (`certs:issue`, `audit:read`); five built-in roles ship —
 `admin`, `operator`, `viewer`, `auditor`, and `ra-officer` (which can request but not
-self-issue, the registration-authority separation). Grants are scoped to a
+self-issue, the registration-authority separation). The machine roles `agent`, `cli` and
+`mcp` ship as well. The `mcp` role is not read-only: besides reads it holds
+`discovery:write` and `certs:request`. For a read-only assistant, create a token with the
+scopes in [Connect an AI assistant](../guides/connect-an-assistant.md) instead of the
+`mcp` role. Grants are scoped to a
 tenant, and a scope check hard-blocks cross-tenant access at the database layer, so one
 tenant can never read another's. The API's `guard` middleware checks the required
 permission on every route, returns `403 application/problem+json` on failure, and stamps

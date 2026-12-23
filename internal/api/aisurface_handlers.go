@@ -419,7 +419,7 @@ func plannedAnswer(plan query.Plan, ev rca.Evidence, res *query.Result, owners m
 			ownerID := res.Rows[i].Columns["owner_id"]
 			if name, ok := owners[ownerID]; ok && ownerID != "" {
 				cites = append(cites, "owners#"+ownerID)
-				fmt.Fprintf(&b, " owner=[owners#%s] %s", ownerID, aimodel.DefaultRedactor(name))
+				fmt.Fprintf(&b, " owner=[owners#%s] %s", ownerID, aimodel.DefaultRedactor(quotedName(name)))
 			} else {
 				b.WriteString(" owner=none recorded")
 			}
@@ -673,6 +673,7 @@ func (a *API) mcpCall(w http.ResponseWriter, r *http.Request) {
 	}
 
 	srv := a.mcpServerFor(principal, a.routes(), a.aiSurfaceGate(r, principal))
+	srv.UseSubjectResolver(a.mcpSubjectResolver(r, principal))
 	if rt, ok := srv.RESTTool(tool); ok {
 		a.mcpCallREST(w, r, principal, tool, rt, req)
 		return
