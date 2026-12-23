@@ -26,6 +26,7 @@ import { SSHHostTrustPanel } from "@/pages/ssh/SSHHostTrustPanel";
 import { SSHTrustFleetPanel } from "@/pages/ssh/SSHTrustFleetPanel";
 import { useAuth } from "@/auth/AuthProvider";
 import { hasPermission } from "@/lib/access";
+import { SSHKRLAdoptionPanel } from "@/pages/ssh/SSHKRLAdoptionPanel";
 import { SSHKRLFleetPanel } from "@/pages/ssh/SSHKRLFleetPanel";
 import { SSHRevocationWorkflow, type SSHRevocationSeed } from "@/pages/ssh/SSHRevocationWorkflow";
 
@@ -792,6 +793,8 @@ export function SSHTrust() {
                   setActionResult(`krl:${next.krl_version}`);
                 }}
               />
+
+              <SSHKRLAdoptionPanel />
 
               <section aria-labelledby="retire-heading" className="grid gap-3 border-y border-border py-4">
                 <div>

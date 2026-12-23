@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
@@ -76,7 +76,31 @@ export function AuditLegalHoldsPanel() {
 
   const unavailable = query.errorValue instanceof ApiError && (query.errorValue.status === 404 || query.errorValue.status === 503);
   const denied = !canRead || isAccessDenied(query.errorValue);
-  const holds = query.error ? [] : (query.data?.items ?? []);
+  // The list is cut short at one page. Further pages are read on request and
+  // dropped whenever the first page is read again.
+  const [more, setMore] = useState<{ items: ArchiveLegalHold[]; cursor: string | undefined }>({ items: [], cursor: undefined });
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState<string | null>(null);
+  useEffect(() => {
+    setMore({ items: [], cursor: undefined });
+    setMoreError(null);
+  }, [query.data]);
+  const holds = query.error ? [] : [...(query.data?.items ?? []), ...more.items];
+  const nextCursor = query.error ? undefined : more.items.length > 0 ? more.cursor : query.data?.next_cursor || undefined;
+
+  async function showMore() {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    setMoreError(null);
+    try {
+      const page = await archiveLegalHolds(undefined, nextCursor);
+      setMore((current) => ({ items: [...current.items, ...page.items], cursor: page.next_cursor || undefined }));
+    } catch (err) {
+      setMoreError(apiProblemMessage(err, t("audit.holds.moreFailed")));
+    } finally {
+      setLoadingMore(false);
+    }
+  }
 
   async function act(action: () => Promise<unknown>, done: string, close: () => void) {
     if (inFlight.current) return;
@@ -185,11 +209,17 @@ export function AuditLegalHoldsPanel() {
           ]}
         />
       ) : null}
-      {query.data?.next_cursor ? (
-        <p role="note" className="text-status-warning">
-          {t("audit.holds.truncated")}
-        </p>
+      {nextCursor ? (
+        <div className="grid justify-items-start gap-2">
+          <p role="note" className="text-muted-foreground">
+            {t("audit.holds.truncated")}
+          </p>
+          <Button type="button" variant="outline" size="sm" loading={loadingMore} onClick={() => void showMore()}>
+            {t("audit.holds.showMore")}
+          </Button>
+        </div>
       ) : null}
+      {moreError ? <ErrorState title={t("audit.holds.moreFailed")}>{moreError}</ErrorState> : null}
 
       {canWrite && !unavailable ? (
         <form

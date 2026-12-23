@@ -5,6 +5,8 @@ import { Button } from "@/components/ui/button";
 import { translateNow, useTranslation } from "@/i18n/I18nProvider";
 import { api, ApiError, type ADCSPendingRequests, type ExternalCA, type ExternalCAHeldIssue } from "@/lib/api";
 import { apiProblemMessage } from "@/lib/apiProblem";
+import type { ADCSDecisionApproval } from "@/lib/api-types.gen";
+import { ADCSDecisionDialog, ADCSDecisionHistory, type DecisionTarget } from "./ADCSDecisionPanel";
 
 type HeldNotice = { tone: "status" | "alert"; text: string };
 
@@ -28,6 +30,11 @@ export function ExternalCAHeldIssuesPanel({ externalCAs }: { externalCAs: Extern
   const [notice, setNotice] = useState<HeldNotice | null>(null);
 
   const [reloads, setReloads] = useState(0);
+  const canDecide = useCan("certs:issue");
+  const [deciding, setDeciding] = useState<DecisionTarget | null>(null);
+  // The approval each request waits on, kept until it is run or dropped.
+  const [asked, setAsked] = useState<Record<string, ADCSDecisionApproval>>({});
+  const [decisionReloads, setDecisionReloads] = useState(0);
 
   useEffect(() => {
     if (!canRead || authorityKey === "") return;
@@ -173,6 +180,9 @@ export function ExternalCAHeldIssuesPanel({ externalCAs }: { externalCAs: Extern
                         <th scope="col">{t("caHierarchy.heldIssues.requestedName")}</th>
                         <th scope="col">{t("caHierarchy.heldIssues.requester")}</th>
                         <th scope="col">{t("caHierarchy.heldIssues.trstctlIssuance")}</th>
+                        <th scope="col">
+                          <span className="sr-only">{t("caHierarchy.heldIssues.actions")}</span>
+                        </th>
                       </tr>
                     </thead>
                     <tbody>
@@ -183,6 +193,21 @@ export function ExternalCAHeldIssuesPanel({ externalCAs }: { externalCAs: Extern
                           <td>{request.common_name || "-"}</td>
                           <td>{request.requester || "-"}</td>
                           <td>{request.held_issuance ? t("caHierarchy.heldIssues.heldHere") : "-"}</td>
+                          <td>
+                            {canDecide ? (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                aria-label={t("adcsDecisions.decideLabel", { id: request.request_id })}
+                                onClick={() => setDeciding({ authorityID: authority.id, authorityName: authority.name, caConfig: atCA.ca_config, request })}
+                              >
+                                {asked[`${authority.id}:${request.request_id}`] ? t("adcsDecisions.continue") : t("adcsDecisions.decide")}
+                              </Button>
+                            ) : (
+                              <span className="text-2xs text-muted-foreground">{t("adcsDecisions.needsPermissionShort")}</span>
+                            )}
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -191,9 +216,38 @@ export function ExternalCAHeldIssuesPanel({ externalCAs }: { externalCAs: Extern
                 {atCA.truncated && <p className="mt-2 text-xs text-muted-foreground">{t("caHierarchy.heldIssues.pendingTruncated")}</p>}
               </div>
             )}
+            {atCA && <ADCSDecisionHistory authorityID={authority.id} reloadToken={decisionReloads} />}
           </section>
         );
       })}
+      {deciding && (
+        <ADCSDecisionDialog
+          key={`${deciding.authorityID}:${deciding.request.request_id}`}
+          target={deciding}
+          asked={asked[`${deciding.authorityID}:${deciding.request.request_id}`] ?? null}
+          onAsked={(approval) =>
+            setAsked((current) => {
+              const next = { ...current };
+              const key = `${deciding.authorityID}:${deciding.request.request_id}`;
+              if (approval) next[key] = approval;
+              else delete next[key];
+              return next;
+            })
+          }
+          onClose={() => setDeciding(null)}
+          onDone={(done) => {
+            setAsked((current) => {
+              const next = { ...current };
+              delete next[`${done.issuer_id}:${done.request_id}`];
+              return next;
+            });
+            setDeciding(null);
+            setNotice({ tone: "status", text: t("adcsDecisions.queuedNotice", { id: done.request_id }) });
+            setDecisionReloads((count) => count + 1);
+            setReloads((count) => count + 1);
+          }}
+        />
+      )}
     </section>
   );
 }

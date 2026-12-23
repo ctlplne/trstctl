@@ -38,7 +38,8 @@ export const cryptoRiskExport = (signal?: AbortSignal) => req<CryptoRiskExport>(
 export const evidenceReport = (kind: EvidenceReport["kind"], window: { from: string; through: string }, signal?: AbortSignal) =>
   req<EvidenceReport>(`/api/v1/reports/evidence/${encodeURIComponent(kind)}?${new URLSearchParams(window)}`, { signal });
 
-export const archiveLegalHolds = (signal?: AbortSignal) => req<ArchiveLegalHoldList>("/api/v1/archives/legal-holds", { signal });
+export const archiveLegalHolds = (signal?: AbortSignal, cursor?: string) =>
+  req<ArchiveLegalHoldList>(`/api/v1/archives/legal-holds${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`, { signal });
 
 export const placeArchiveLegalHold = (request: ArchiveLegalHoldRequest, idempotencyKey?: string) =>
   mutate<ArchiveLegalHold>("POST", "/api/v1/archives/legal-holds", request, idempotencyKey);

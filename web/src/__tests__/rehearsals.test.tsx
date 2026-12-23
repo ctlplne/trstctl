@@ -8,13 +8,14 @@ import type { RehearsalRun, RehearsalScenario } from "@/lib/api-types.gen";
 import { AppQueryProvider } from "@/lib/query";
 import { RehearsalsPanel } from "@/pages/incidents/RehearsalsPanel";
 
-const { listScenariosMock, listRunsMock, startMock, saveMock, reviseMock, identitiesMock } = vi.hoisted(() => ({
+const { listScenariosMock, listRunsMock, startMock, saveMock, reviseMock, identitiesMock, profilesMock } = vi.hoisted(() => ({
   listScenariosMock: vi.fn(),
   listRunsMock: vi.fn(),
   startMock: vi.fn(),
   saveMock: vi.fn(),
   reviseMock: vi.fn(),
   identitiesMock: vi.fn(),
+  profilesMock: vi.fn(),
 }));
 vi.mock("@/lib/rehearsalsApi", async (original) => {
   const actual = await original<typeof import("@/lib/rehearsalsApi")>();
@@ -35,7 +36,7 @@ vi.mock("@/lib/api", async (original) => {
       ...actual.api,
       identities: identitiesMock,
       issuers: vi.fn().mockResolvedValue([]),
-      profiles: vi.fn().mockResolvedValue([]),
+      profiles: profilesMock,
       connectorTargets: vi.fn().mockResolvedValue({ items: [] }),
     },
   };
@@ -101,7 +102,8 @@ async function openScenario(user: ReturnType<typeof userEvent.setup>) {
 }
 
 beforeEach(() => {
-  for (const mock of [listScenariosMock, listRunsMock, startMock, saveMock, reviseMock, identitiesMock]) mock.mockReset();
+  for (const mock of [listScenariosMock, listRunsMock, startMock, saveMock, reviseMock, identitiesMock, profilesMock]) mock.mockReset();
+  profilesMock.mockResolvedValue([]);
   listScenariosMock.mockResolvedValue({ scenarios: [scenario] });
   listRunsMock.mockResolvedValue({ runs: [] });
   identitiesMock.mockResolvedValue([{ id: identityID, name: "web-1", kind: "workload", status: "active" }]);
@@ -363,5 +365,42 @@ describe("Failure rehearsals", () => {
     expect(await axe(view.container)).toHaveNoViolations();
     await user.click(screen.getByRole("button", { name: "Revise" }));
     expect(await axe(view.container)).toHaveNoViolations();
+  });
+
+  async function toCandidateStep(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(await screen.findByRole("button", { name: "New scenario" }));
+    await user.type(screen.getByLabelText(/^Name/), "Profile drill");
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.selectOptions(screen.getByLabelText(/What to test/), "profile");
+  }
+
+  it("offers the existing profiles by name and says a profile is named", async () => {
+    const user = userEvent.setup();
+    profilesMock.mockResolvedValue([{ name: "web-server" }, { name: "short-lived" }]);
+    saveMock.mockResolvedValue(scenario);
+    mount();
+    await toCandidateStep(user);
+    expect(await screen.findByText("Choose a profile by its name. The rehearsal reads the active profile with that name.")).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Profile name"), "short-lived");
+    expect(screen.getByRole("button", { name: "Next" })).toBeEnabled();
+  });
+
+  it("says no profile exists yet", async () => {
+    const user = userEvent.setup();
+    mount();
+    await toCandidateStep(user);
+    expect(await screen.findByText(/No profile exists yet\. Create one on the Policy page/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+  });
+
+  it("lets the name be typed when the profiles cannot be listed", async () => {
+    const user = userEvent.setup();
+    profilesMock.mockRejectedValue(new ApiError(500, JSON.stringify({ detail: "database unavailable" })));
+    mount();
+    await toCandidateStep(user);
+    const field = await screen.findByRole("textbox", { name: "Profile name" });
+    expect(screen.getByText(/The profiles could not be listed\. Type the name of a profile/)).toBeInTheDocument();
+    await user.type(field, "web-server");
+    expect(screen.getByRole("button", { name: "Next" })).toBeEnabled();
   });
 });

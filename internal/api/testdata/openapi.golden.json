@@ -83602,6 +83602,24 @@
     "/api/v1/archives/legal-holds": {
       "get": {
         "operationId": "listArchiveLegalHolds",
+        "parameters": [
+          {
+            "description": "maximum holds (1-500, default 500)",
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "the next_cursor of the previous page",
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {

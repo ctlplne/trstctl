@@ -1,8 +1,9 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { StatusBadge } from "@/components/StatusBadge";
 import { translateNow, useTranslation } from "@/i18n/I18nProvider";
 import type { FleetReissuanceRun, IncidentExecution } from "@/lib/api";
 import { humanizeStatus } from "@/lib/statusVocab";
+import { IncidentClosurePanel } from "./IncidentClosurePanel";
 
 // S-C17 (extracted per R-09 before editing the Incidents monolith): a
 // compromise execution reported a bare `phase` string like
@@ -77,8 +78,10 @@ export function IncidentExecutionProof({ execution }: { execution: IncidentExecu
     ? t("incidents.proof.approvalMissingWithActor", { actor: execution.created_by })
     : t("incidents.proof.approvalMissing");
 
+  const [opened, setOpened] = useState(false);
+
   return (
-    <details className="group overflow-hidden rounded-panel border border-border bg-card">
+    <details className="group overflow-hidden rounded-panel border border-border bg-card" onToggle={(event) => setOpened(event.currentTarget.open)}>
       <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 px-4 py-3 marker:hidden hover:bg-muted/40">
         <span className="font-medium">{t("incidents.proof.open")}</span>
         <span className="font-mono text-xs text-muted-foreground">{execution.id}</span>
@@ -130,6 +133,7 @@ export function IncidentExecutionProof({ execution }: { execution: IncidentExecu
             </dl>
           </section>
         </div>
+        {opened ? <IncidentClosurePanel executionId={execution.id} /> : null}
       </div>
     </details>
   );

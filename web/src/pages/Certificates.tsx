@@ -70,6 +70,7 @@ import { revocationReasons } from "@/lib/revocation";
 import { RevocationCenter, RevocationTime } from "@/pages/certificates/RevocationCenter";
 import { CertificateRevocationObservations } from "@/pages/certificates/CertificateRevocationObservations";
 import { CertificateTransparency } from "@/pages/certificates/CertificateTransparency";
+import { KeyVaultDisablePanel, keyVaultSource } from "@/pages/certificates/KeyVaultDisablePanel";
 import { CertificateBytesRecovery } from "@/pages/certificates/CertificateBytesRecovery";
 import {
   certificateEnvironment,
@@ -2005,6 +2006,14 @@ function CertificateWorkspace() {
                   <CertificateActivityEvidence key={detail.id} certificate={detail} />
                 </dd>
               </div>
+              {detail.source === keyVaultSource ? (
+                <div className="md:col-span-2">
+                  <dt className="sr-only">{t("keyVaultDisable.heading")}</dt>
+                  <dd>
+                    <KeyVaultDisablePanel key={detail.id} certificateId={detail.id} location={detail.deployment_location} />
+                  </dd>
+                </div>
+              ) : null}
               <div className="md:col-span-2">
                 <dt className="font-medium text-muted-foreground">{t("certificates.assurance.heading")}</dt>
                 <dd>

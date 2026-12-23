@@ -202,6 +202,13 @@ and the [47-day journey](journeys/crypto-agility-pqc.md). Backed by
 `/api/v1/graph/blast-radius/{id}`, `/api/v1/lifecycle/rotation-runs`, and
 `/api/v1/connectors/deliveries`.
 
+The detail of a certificate that was found in Azure Key Vault has **Disable in Azure Key
+Vault** (`identities:write`). The confirmation names the vault, the certificate name and
+the version, and says what stops: applications that read that version from the vault stop
+getting it. It is not a revocation; the certificate stays valid until it expires or its CA
+revokes it. The history under it shows each request and what the vault read back, or why it
+failed.
+
 ### Identities & NHI governance (`/identities`)
 
 The identity grid carries the lifecycle actions (issue, deploy, revoke, with the
@@ -750,7 +757,8 @@ HTML is only ever saved, never shown in the console. A feature that is switched 
 reads as not available on this installation, not as an error.
 
 Under **Signatures and export**, **Archive legal holds** lists every hold with the state
-the bucket read back (`audit:read`). With `audit:write`, **Review hold** shows the exact
+the bucket read back (`audit:read`), newest first, 500 at a time; **Show more holds**
+reads the next page when there are more. With `audit:write`, **Review hold** shows the exact
 object and reason before **Place hold**, and each row's **Release** asks again before it
 sends the request. A hold that belongs to a report run is released from that run.
 
@@ -864,6 +872,13 @@ remain UTC.
   `/api/v1/incidents/outbox-reconciliation-conflicts`: source sequence, old outbox
   row, lanes, agent demands, and SHA-256 command identities are visible, while the
   executable payloads are never returned to the browser.
+  Each execution's proof opens with **Closing this incident**: an open incident has
+  **Close this incident** (`incidents:write`), which asks for the resolution and, if you
+  tick **Also resolve the ServiceNow incident that the response opened**, for the address
+  and token name of the ServiceNow connection an administrator approved; any other pair is
+  refused. A closed incident shows who closed it, when, the resolution, and the state of
+  the ServiceNow resolution (waiting, resolved, or failed with ServiceNow's reason).
+  An incident can be closed once.
 - **Code signing** — a preview-first signing console (managed key and
   keyless/Fulcio). The first step submits only a SHA-256 digest plus signer metadata
   to an effect-free readiness oracle. Review shows exact execution effects,
@@ -874,6 +889,19 @@ remain UTC.
   keyless identity proof is never rendered after input
   (`/api/v1/code-signing/preview`, `/api/v1/code-signing/keyless/preview`,
   `/api/v1/code-signing/sign`, `/api/v1/code-signing/keyless`).
+  Each recent signing operation has **Show log entry** (`certs:read`): the transparency log
+  index, entry and log identifiers and times, with **Download the bundle**, the file stock
+  signing tools use to check the entry offline. **Certificate request for a managed key**
+  (`keys:write`; with dual control also `keys:approve`) asks the signer to sign a request
+  with a managed key, for a name of up to 64 characters, and offers **Copy** and **Download**.
+  The private key never leaves the signer, and each request is recorded as a use of the key.
+- **Held requests at a Windows CA** (CA hierarchy → **Held for CA approval**) — each
+  request that a Windows CA (AD CS) holds for a manager has **Decide** (`certs:issue`).
+  Choose approve or deny and give a reason of up to 200 characters; a second person
+  approves it on **Approvals**; then **Approve request N at the CA** or **Deny request N at
+  the CA** sends exactly that decision, and the CA acts only while it still holds the
+  request as pending. **Decisions sent to this CA** lists each one with the CA's answer
+  (disposition and serial) or the reason it failed.
 - **CA hierarchy** — the m-of-n key ceremony flow, existing-CA-chain import,
   offline-root import/intermediate-CSR workflow, and HSM/KMS managed-key custody
   (generate, list, inspect, rotate, revoke, zeroize), guarded by RBAC. The
@@ -916,6 +944,13 @@ catalog and provider-config table (preflight, edit, delete; configs are provisio
 outside the console) support ACME's DNS-01 challenge; an MDM/SCEP panel does the same
 for Intune-style SCEP, plus challenge rotation and allow/deny telemetry.
 
+Under **Operations**, each device of the **MDM devices** list has **Check in now**
+(`certs:write`). It asks the MDM to have that one device check in, so it fetches a new
+or renewed certificate profile without waiting. A second person approves the request on
+**Approvals**, then you run exactly what they approved; the list under **Check-ins asked
+of** the MDM shows each one with what the MDM answered. A Jamf mobile device is read for
+renewal tracking and is refused here with the reason.
+
 The **CAA issuer for ACME orders** panel shows and sets the one issuer name the
 tenant's ACME server checks live CAA records against before it finalizes any order
 (`GET` and `PUT /api/v1/acme/caa-policy`, `issuers:read` and `issuers:write`). It says
@@ -956,6 +991,16 @@ key-based revocation publishing an updated KRL, and host retirement. See
 [SSH](features/ssh.md). Backed by `/api/v1/ssh/status`,
 `/api/v1/ssh/trust-rollouts`, `/api/v1/ssh/attested-user-certs`,
 `/api/v1/ssh/certificates/revoke`, and `/api/v1/ssh/hosts/retire`.
+
+Under **Remove**, **Adopt the revocation list of a previous control plane**
+(`ssh:krl.adopt`) is for moving hosts from another control plane to this one. Choose the
+binary list the old control plane served (at most 4 MiB); the page shows its SHA-256 and
+asks for a confirmation, because adopted revocations are permanent. With a second
+administrator, that person approves on **Approvals** and you send the same list again; an
+installation with one administrator types the list's SHA-256 to adopt alone. **Adopted
+lists** shows each list; **Open** shows its release list (downloadable) and, with
+`ssh:krl.reset` (administrators only), takes the list out again with a reset signed offline
+with a key your hosts pin, after a confirmation that names the list. See [SSH](features/ssh.md).
 
 ### Connect other tools (`/integrate`)
 

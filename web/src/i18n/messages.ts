@@ -49737,7 +49737,7 @@ export const messages = {
     description: "Shown when the list is refused.",
   },
   "audit.holds.truncated": {
-    defaultMessage: "The list shows only the first holds. Release or review those, then reload to see more.",
+    defaultMessage: "The list shows the newest holds. There are more.",
     description: "Shown when the list has more holds.",
   },
   "audit.holds.col.object": { defaultMessage: "Object", description: "Table column." },
@@ -50061,7 +50061,7 @@ export const messages = {
     description: "Failure rehearsals on the Incidents page.",
   },
   "incidents.rehearsal.wizard.candidateIssuer": { defaultMessage: "Issuer", description: "Failure rehearsals on the Incidents page." },
-  "incidents.rehearsal.wizard.candidateProfile": { defaultMessage: "Profile", description: "Failure rehearsals on the Incidents page." },
+  "incidents.rehearsal.wizard.candidateProfile": { defaultMessage: "Profile name", description: "Failure rehearsals on the Incidents page." },
   "incidents.rehearsal.wizard.candidateTarget": { defaultMessage: "Deployment target", description: "Failure rehearsals on the Incidents page." },
   "incidents.rehearsal.wizard.candidateBinary": { defaultMessage: "Binary version", description: "Failure rehearsals on the Incidents page." },
   "incidents.rehearsal.wizard.candidateBinaryHelp": {
@@ -50556,6 +50556,597 @@ export const messages = {
     description: "Destroying Transit key versions and keys on the Secrets page.",
   },
   "incidents.workspace.tabs.rehearsals": { defaultMessage: "Failure rehearsals", description: "Incident workspace tab for failure rehearsals." },
+  "approvalWait.approved": { defaultMessage: "Approved. You can run it now.", description: "Decisions on requests that a Windows CA holds." },
+  "approvalWait.waiting": {
+    defaultMessage: "Waiting for an approval: {count} of {required} so far.",
+    description: "Decisions on requests that a Windows CA holds.",
+  },
+  "approvalWait.open": { defaultMessage: "Open approval requests", description: "Decisions on requests that a Windows CA holds." },
+  "adcsDecisions.historyHeading": { defaultMessage: "Decisions sent to this CA", description: "Decisions on requests that a Windows CA holds." },
+  "adcsDecisions.historyLabel": { defaultMessage: "Decisions on held requests", description: "Decisions on requests that a Windows CA holds." },
+  "adcsDecisions.readDenied": {
+    defaultMessage: "You may not read these decisions. Ask an administrator for the certificate read permission.",
+    description: "Decisions on requests that a Windows CA holds.",
+  },
+  "adcsDecisions.unavailable": {
+    defaultMessage: "This installation does not keep decisions for this CA.",
+    description: "Decisions on requests that a Windows CA holds.",
+  },
+  "adcsDecisions.loadFailed": { defaultMessage: "The decisions could not be loaded.", description: "Decisions on requests that a Windows CA holds." },
+  "adcsDecisions.loading": { defaultMessage: "Loading the decisions.", description: "Decisions on requests that a Windows CA holds." },
+  "adcsDecisions.none": { defaultMessage: "No decision has been sent to this CA yet.", description: "Decisions on requests that a Windows CA holds." },
+  "adcsDecisions.col.request": { defaultMessage: "Request", description: "Decisions on requests that a Windows CA holds." },
+  "adcsDecisions.col.decision": { defaultMessage: "Decision", description: "Decisions on requests that a Windows CA holds." },
+  "adcsDecisions.col.reason": { defaultMessage: "Reason", description: "Decisions on requests that a Windows CA holds." },
+  "adcsDecisions.col.state": { defaultMessage: "State", description: "Decisions on requests that a Windows CA holds." },
+  "adcsDecisions.col.answer": { defaultMessage: "What the CA answered", description: "Decisions on requests that a Windows CA holds." },
+  "adcsDecisions.status.queued": { defaultMessage: "Sent to the CA relay", description: "Decisions on requests that a Windows CA holds." },
+  "adcsDecisions.status.decided": { defaultMessage: "Decided", description: "Decisions on requests that a Windows CA holds." },
+  "adcsDecisions.status.failed": { defaultMessage: "Failed", description: "Decisions on requests that a Windows CA holds." },
+  "adcsDecisions.approve": { defaultMessage: "Approve", description: "Decisions on requests that a Windows CA holds." },
+  "adcsDecisions.deny": { defaultMessage: "Deny", description: "Decisions on requests that a Windows CA holds." },
+  "adcsDecisions.by": { defaultMessage: "{name}, {time}", description: "Decisions on requests that a Windows CA holds." },
+  "adcsDecisions.serial": { defaultMessage: "serial {serial}", description: "Decisions on requests that a Windows CA holds." },
+  "adcsDecisions.failedNoReason": { defaultMessage: "The relay gave no reason.", description: "Decisions on requests that a Windows CA holds." },
+  "adcsDecisions.waitsForCA": {
+    defaultMessage: "Waiting for the relay to read the CA's answer.",
+    description: "Decisions on requests that a Windows CA holds.",
+  },
+  "adcsDecisions.decide": { defaultMessage: "Decide", description: "Decisions on requests that a Windows CA holds." },
+  "adcsDecisions.continue": { defaultMessage: "Continue", description: "Decisions on requests that a Windows CA holds." },
+  "adcsDecisions.decideLabel": { defaultMessage: "Decide CA request {id}", description: "Decisions on requests that a Windows CA holds." },
+  "adcsDecisions.needsPermissionShort": {
+    defaultMessage: "Needs permission to issue certificates",
+    description: "Decisions on requests that a Windows CA holds.",
+  },
+  "adcsDecisions.needsPermission": {
+    defaultMessage: "You may not decide requests at the CA. Ask an administrator for the permission to issue certificates.",
+    description: "Decisions on requests that a Windows CA holds.",
+  },
+  "adcsDecisions.dialogTitle": { defaultMessage: "Decide CA request {id}", description: "Decisions on requests that a Windows CA holds." },
+  "adcsDecisions.caLabel": { defaultMessage: "Certificate authority", description: "Decisions on requests that a Windows CA holds." },
+  "adcsDecisions.requestLabel": { defaultMessage: "Held request", description: "Decisions on requests that a Windows CA holds." },
+  "adcsDecisions.askExplain": {
+    defaultMessage:
+      "Nothing reaches the CA before this decision is approved on the Approvals page: by somebody else, or by you as the only operator in single-operator mode. Then you run exactly what was approved.",
+    description: "Decisions on requests that a Windows CA holds.",
+  },
+  "adcsDecisions.field.decision": { defaultMessage: "Decision", description: "Decisions on requests that a Windows CA holds." },
+  "adcsDecisions.field.reason": { defaultMessage: "Reason for the reviewer", description: "Decisions on requests that a Windows CA holds." },
+  "adcsDecisions.field.reasonHelp": {
+    defaultMessage: "At most 200 characters. The reviewer reads this.",
+    description: "Decisions on requests that a Windows CA holds.",
+  },
+  "adcsDecisions.ask": { defaultMessage: "Ask for approval", description: "Decisions on requests that a Windows CA holds." },
+  "adcsDecisions.close": { defaultMessage: "Close", description: "Decisions on requests that a Windows CA holds." },
+  "adcsDecisions.startOver": { defaultMessage: "Drop this approval request", description: "Decisions on requests that a Windows CA holds." },
+  "adcsDecisions.reasonShown": { defaultMessage: "Your reason: {reason}", description: "Decisions on requests that a Windows CA holds." },
+  "adcsDecisions.runApproveBody": {
+    defaultMessage:
+      "You are about to approve request {id} at {ca}. The CA issues the certificate. It does so only while it still holds the request as pending.",
+    description: "Decisions on requests that a Windows CA holds.",
+  },
+  "adcsDecisions.runDenyBody": {
+    defaultMessage: "You are about to deny request {id} at {ca}. The CA refuses the request, and the requester has to ask again.",
+    description: "Decisions on requests that a Windows CA holds.",
+  },
+  "adcsDecisions.runApprove": { defaultMessage: "Approve request {id} at the CA", description: "Decisions on requests that a Windows CA holds." },
+  "adcsDecisions.runDeny": { defaultMessage: "Deny request {id} at the CA", description: "Decisions on requests that a Windows CA holds." },
+  "adcsDecisions.notApprovedYet": {
+    defaultMessage: "This is not approved yet. Have it decided on the Approvals page, then run it again.",
+    description: "Decisions on requests that a Windows CA holds.",
+  },
+  "adcsDecisions.askFailed": { defaultMessage: "The approval request could not be made.", description: "Decisions on requests that a Windows CA holds." },
+  "adcsDecisions.runFailed": { defaultMessage: "The decision could not be sent to the CA.", description: "Decisions on requests that a Windows CA holds." },
+  "adcsDecisions.queuedNotice": {
+    defaultMessage: "The decision on request {id} is sent to the CA relay. This page shows what the CA answered.",
+    description: "Decisions on requests that a Windows CA holds.",
+  },
+  "keyVaultDisable.heading": { defaultMessage: "Disable in Azure Key Vault", description: "Disabling a certificate version in Azure Key Vault." },
+  "keyVaultDisable.description": {
+    defaultMessage:
+      "This certificate was found in {vault}. You can disable the version that was found there. Applications that read it from the vault stop getting it.",
+    description: "Disabling a certificate version in Azure Key Vault.",
+  },
+  "keyVaultDisable.open": { defaultMessage: "Disable this certificate version in {vault}", description: "Disabling a certificate version in Azure Key Vault." },
+  "keyVaultDisable.action": { defaultMessage: "Disable in Key Vault", description: "Disabling a certificate version in Azure Key Vault." },
+  "keyVaultDisable.needsPermission": {
+    defaultMessage: "You may not disable it. Ask an administrator for the permission to change identities.",
+    description: "Disabling a certificate version in Azure Key Vault.",
+  },
+  "keyVaultDisable.refresh": { defaultMessage: "Check the vault again", description: "Disabling a certificate version in Azure Key Vault." },
+  "keyVaultDisable.refreshHint": {
+    defaultMessage: "The vault has not answered yet. Check again in a minute.",
+    description: "Disabling a certificate version in Azure Key Vault.",
+  },
+  "keyVaultDisable.readDenied": {
+    defaultMessage: "You may not read the history. Ask an administrator for the certificate read permission.",
+    description: "Disabling a certificate version in Azure Key Vault.",
+  },
+  "keyVaultDisable.unavailable": {
+    defaultMessage: "This installation does not keep a history of disables.",
+    description: "Disabling a certificate version in Azure Key Vault.",
+  },
+  "keyVaultDisable.loadFailed": { defaultMessage: "The history could not be loaded.", description: "Disabling a certificate version in Azure Key Vault." },
+  "keyVaultDisable.loading": { defaultMessage: "Loading the history.", description: "Disabling a certificate version in Azure Key Vault." },
+  "keyVaultDisable.none": {
+    defaultMessage: "This certificate was never disabled in the vault.",
+    description: "Disabling a certificate version in Azure Key Vault.",
+  },
+  "keyVaultDisable.historyLabel": { defaultMessage: "Disables in Key Vault", description: "Disabling a certificate version in Azure Key Vault." },
+  "keyVaultDisable.col.asked": { defaultMessage: "Asked", description: "Disabling a certificate version in Azure Key Vault." },
+  "keyVaultDisable.col.reason": { defaultMessage: "Reason", description: "Disabling a certificate version in Azure Key Vault." },
+  "keyVaultDisable.col.state": { defaultMessage: "State", description: "Disabling a certificate version in Azure Key Vault." },
+  "keyVaultDisable.col.readback": { defaultMessage: "What the vault said", description: "Disabling a certificate version in Azure Key Vault." },
+  "keyVaultDisable.status.queued": { defaultMessage: "Waiting for the vault", description: "Disabling a certificate version in Azure Key Vault." },
+  "keyVaultDisable.status.disabled": { defaultMessage: "Disabled", description: "Disabling a certificate version in Azure Key Vault." },
+  "keyVaultDisable.status.failed": { defaultMessage: "Failed", description: "Disabling a certificate version in Azure Key Vault." },
+  "keyVaultDisable.askedBy": { defaultMessage: "{name}, {time}", description: "Disabling a certificate version in Azure Key Vault." },
+  "keyVaultDisable.readbackDisabled": {
+    defaultMessage: "The vault reads the version back as disabled ({time}).",
+    description: "Disabling a certificate version in Azure Key Vault.",
+  },
+  "keyVaultDisable.failedNoReason": { defaultMessage: "The vault gave no reason.", description: "Disabling a certificate version in Azure Key Vault." },
+  "keyVaultDisable.waitsForVault": { defaultMessage: "Waiting for the vault to confirm.", description: "Disabling a certificate version in Azure Key Vault." },
+  "keyVaultDisable.queuedNotice": {
+    defaultMessage: "The request is sent to {vault}. This page shows what the vault says.",
+    description: "Disabling a certificate version in Azure Key Vault.",
+  },
+  "keyVaultDisable.confirmTitle": { defaultMessage: "Disable this version in Key Vault", description: "Disabling a certificate version in Azure Key Vault." },
+  "keyVaultDisable.vault": { defaultMessage: "Vault", description: "Disabling a certificate version in Azure Key Vault." },
+  "keyVaultDisable.certName": { defaultMessage: "Certificate name", description: "Disabling a certificate version in Azure Key Vault." },
+  "keyVaultDisable.version": { defaultMessage: "Version", description: "Disabling a certificate version in Azure Key Vault." },
+  "keyVaultDisable.stops": {
+    defaultMessage: "Applications that read this version from {vault} stop getting it. Applications that already hold a copy keep using it.",
+    description: "Disabling a certificate version in Azure Key Vault.",
+  },
+  "keyVaultDisable.notRevoked": {
+    defaultMessage: "This is not a revocation. The certificate stays valid until it expires or its CA revokes it.",
+    description: "Disabling a certificate version in Azure Key Vault.",
+  },
+  "keyVaultDisable.reason": { defaultMessage: "Reason", description: "Disabling a certificate version in Azure Key Vault." },
+  "keyVaultDisable.reasonHelp": {
+    defaultMessage: "At most 200 characters. The history keeps it.",
+    description: "Disabling a certificate version in Azure Key Vault.",
+  },
+  "keyVaultDisable.confirm": { defaultMessage: "Disable version {version} in {vault}", description: "Disabling a certificate version in Azure Key Vault." },
+  "keyVaultDisable.confirmPlain": { defaultMessage: "Disable it in {vault}", description: "Disabling a certificate version in Azure Key Vault." },
+  "keyVaultDisable.cancel": { defaultMessage: "Cancel", description: "Disabling a certificate version in Azure Key Vault." },
+  "keyVaultDisable.failed": {
+    defaultMessage: "The vault could not be asked to disable this version.",
+    description: "Disabling a certificate version in Azure Key Vault.",
+  },
+  "incidents.closure.heading": { defaultMessage: "Closing this incident", description: "Closing an incident and resolving its ServiceNow incident." },
+  "incidents.closure.readDenied": {
+    defaultMessage: "You may not read the closure. Ask an administrator for the incident read permission.",
+    description: "Closing an incident and resolving its ServiceNow incident.",
+  },
+  "incidents.closure.loading": { defaultMessage: "Loading the closure.", description: "Closing an incident and resolving its ServiceNow incident." },
+  "incidents.closure.loadFailed": {
+    defaultMessage: "The closure could not be loaded.",
+    description: "Closing an incident and resolving its ServiceNow incident.",
+  },
+  "incidents.closure.closedBy": { defaultMessage: "Closed by", description: "Closing an incident and resolving its ServiceNow incident." },
+  "incidents.closure.closedByValue": { defaultMessage: "{name}, {time}", description: "Closing an incident and resolving its ServiceNow incident." },
+  "incidents.closure.resolution": { defaultMessage: "Resolution", description: "Closing an incident and resolving its ServiceNow incident." },
+  "incidents.closure.snow": { defaultMessage: "ServiceNow", description: "Closing an incident and resolving its ServiceNow incident." },
+  "incidents.closure.snow.queued": { defaultMessage: "Waiting for ServiceNow", description: "Closing an incident and resolving its ServiceNow incident." },
+  "incidents.closure.snow.resolved": { defaultMessage: "Resolved in ServiceNow", description: "Closing an incident and resolving its ServiceNow incident." },
+  "incidents.closure.snow.failed": { defaultMessage: "ServiceNow was not resolved", description: "Closing an incident and resolving its ServiceNow incident." },
+  "incidents.closure.snowNoReason": { defaultMessage: "ServiceNow gave no reason.", description: "Closing an incident and resolving its ServiceNow incident." },
+  "incidents.closure.snowNone": {
+    defaultMessage: "No ServiceNow incident was resolved with this closure.",
+    description: "Closing an incident and resolving its ServiceNow incident.",
+  },
+  "incidents.closure.refresh": { defaultMessage: "Check again", description: "Closing an incident and resolving its ServiceNow incident." },
+  "incidents.closure.open": { defaultMessage: "This incident is open.", description: "Closing an incident and resolving its ServiceNow incident." },
+  "incidents.closure.openLabel": { defaultMessage: "Close incident {id}", description: "Closing an incident and resolving its ServiceNow incident." },
+  "incidents.closure.action": { defaultMessage: "Close this incident", description: "Closing an incident and resolving its ServiceNow incident." },
+  "incidents.closure.needsPermission": {
+    defaultMessage: "You may not close incidents. Ask an administrator for the incident write permission.",
+    description: "Closing an incident and resolving its ServiceNow incident.",
+  },
+  "incidents.closure.confirmTitle": { defaultMessage: "Close incident {id}", description: "Closing an incident and resolving its ServiceNow incident." },
+  "incidents.closure.confirmBody": {
+    defaultMessage: "The closure records who closed the incident, when, and why.",
+    description: "Closing an incident and resolving its ServiceNow incident.",
+  },
+  "incidents.closure.field.resolution": { defaultMessage: "Resolution", description: "Closing an incident and resolving its ServiceNow incident." },
+  "incidents.closure.field.resolutionHelp": {
+    defaultMessage: "What was done. At most 500 characters.",
+    description: "Closing an incident and resolving its ServiceNow incident.",
+  },
+  "incidents.closure.field.withSnow": {
+    defaultMessage: "Also resolve the ServiceNow incident that the response opened",
+    description: "Closing an incident and resolving its ServiceNow incident.",
+  },
+  "incidents.closure.snowHelp": {
+    defaultMessage:
+      "Use the ServiceNow connection that an administrator approved for this installation. The closure is refused for any other address or token name.",
+    description: "Closing an incident and resolving its ServiceNow incident.",
+  },
+  "incidents.closure.field.instance": { defaultMessage: "ServiceNow address", description: "Closing an incident and resolving its ServiceNow incident." },
+  "incidents.closure.field.instanceHelp": {
+    defaultMessage: "The address of your ServiceNow instance.",
+    description: "Closing an incident and resolving its ServiceNow incident.",
+  },
+  "incidents.closure.field.token": { defaultMessage: "Name of the stored token", description: "Closing an incident and resolving its ServiceNow incident." },
+  "incidents.closure.field.tokenHelp": {
+    defaultMessage: "The name of the stored credential, not the credential itself.",
+    description: "Closing an incident and resolving its ServiceNow incident.",
+  },
+  "incidents.closure.field.private": {
+    defaultMessage: "The instance is on a private network",
+    description: "Closing an incident and resolving its ServiceNow incident.",
+  },
+  "incidents.closure.once": {
+    defaultMessage: "An incident can be closed once. This cannot be undone.",
+    description: "Closing an incident and resolving its ServiceNow incident.",
+  },
+  "incidents.closure.confirm": { defaultMessage: "Close incident {id}", description: "Closing an incident and resolving its ServiceNow incident." },
+  "incidents.closure.cancel": { defaultMessage: "Cancel", description: "Closing an incident and resolving its ServiceNow incident." },
+  "incidents.closure.failed": {
+    defaultMessage: "The incident could not be closed.",
+    description: "Closing an incident and resolving its ServiceNow incident.",
+  },
+  "mdm.checkIn.jamf": { defaultMessage: "Jamf Pro", description: "Asking an MDM to have one device check in." },
+  "mdm.checkIn.intune": { defaultMessage: "Intune", description: "Asking an MDM to have one device check in." },
+  "mdm.checkIn.historyFor": { defaultMessage: "Check-ins asked of {mdm}", description: "Asking an MDM to have one device check in." },
+  "mdm.checkIn.tableLabel": { defaultMessage: "Check-ins of {mdm}", description: "Asking an MDM to have one device check in." },
+  "mdm.checkIn.readDenied": {
+    defaultMessage: "You may not read the check-ins. Ask an administrator for the certificate read permission.",
+    description: "Asking an MDM to have one device check in.",
+  },
+  "mdm.checkIn.unavailable": {
+    defaultMessage: "This installation does not keep check-ins for this MDM.",
+    description: "Asking an MDM to have one device check in.",
+  },
+  "mdm.checkIn.loadFailed": { defaultMessage: "The check-ins could not be loaded.", description: "Asking an MDM to have one device check in." },
+  "mdm.checkIn.loading": { defaultMessage: "Loading the check-ins.", description: "Asking an MDM to have one device check in." },
+  "mdm.checkIn.none": { defaultMessage: "No device was asked to check in yet.", description: "Asking an MDM to have one device check in." },
+  "mdm.checkIn.col.device": { defaultMessage: "Device", description: "Asking an MDM to have one device check in." },
+  "mdm.checkIn.col.reason": { defaultMessage: "Reason", description: "Asking an MDM to have one device check in." },
+  "mdm.checkIn.col.asked": { defaultMessage: "Asked", description: "Asking an MDM to have one device check in." },
+  "mdm.checkIn.col.state": { defaultMessage: "State", description: "Asking an MDM to have one device check in." },
+  "mdm.checkIn.col.answer": { defaultMessage: "What the MDM answered", description: "Asking an MDM to have one device check in." },
+  "mdm.checkIn.status.queued": { defaultMessage: "Sent to the relay", description: "Asking an MDM to have one device check in." },
+  "mdm.checkIn.status.checkedIn": { defaultMessage: "Checked in", description: "Asking an MDM to have one device check in." },
+  "mdm.checkIn.status.failed": { defaultMessage: "Failed", description: "Asking an MDM to have one device check in." },
+  "mdm.checkIn.by": { defaultMessage: "{name}, {time}", description: "Asking an MDM to have one device check in." },
+  "mdm.checkIn.answered": { defaultMessage: "The MDM accepted the check-in ({time}).", description: "Asking an MDM to have one device check in." },
+  "mdm.checkIn.failedNoReason": { defaultMessage: "The relay gave no reason.", description: "Asking an MDM to have one device check in." },
+  "mdm.checkIn.waitsForMDM": { defaultMessage: "Waiting for the MDM's answer.", description: "Asking an MDM to have one device check in." },
+  "mdm.checkIn.open": { defaultMessage: "Check in now", description: "Asking an MDM to have one device check in." },
+  "mdm.checkIn.continue": { defaultMessage: "Continue the check-in", description: "Asking an MDM to have one device check in." },
+  "mdm.checkIn.openLabel": { defaultMessage: "Ask {name} to check in now", description: "Asking an MDM to have one device check in." },
+  "mdm.checkIn.needsPermission": {
+    defaultMessage: "You may not ask a device to check in. Ask an administrator for the permission to change certificates.",
+    description: "Asking an MDM to have one device check in.",
+  },
+  "mdm.checkIn.dialogTitle": { defaultMessage: "Check in {name}", description: "Asking an MDM to have one device check in." },
+  "mdm.checkIn.explain": {
+    defaultMessage:
+      "This asks {mdm} to have {name} check in now. The device then fetches a new or renewed certificate profile without waiting for its next scheduled check-in.",
+    description: "Asking an MDM to have one device check in.",
+  },
+  "mdm.checkIn.askExplain": {
+    defaultMessage:
+      "Nothing reaches the MDM before this is approved on the Approvals page: by somebody else, or by you as the only operator in single-operator mode. Then you run exactly what was approved.",
+    description: "Asking an MDM to have one device check in.",
+  },
+  "mdm.checkIn.field.reason": { defaultMessage: "Reason for the reviewer", description: "Asking an MDM to have one device check in." },
+  "mdm.checkIn.field.reasonHelp": {
+    defaultMessage: "At most 200 characters. The reviewer reads this.",
+    description: "Asking an MDM to have one device check in.",
+  },
+  "mdm.checkIn.ask": { defaultMessage: "Ask for approval", description: "Asking an MDM to have one device check in." },
+  "mdm.checkIn.reasonShown": { defaultMessage: "Your reason: {reason}", description: "Asking an MDM to have one device check in." },
+  "mdm.checkIn.notApprovedYet": {
+    defaultMessage: "This is not approved yet. Have it decided on the Approvals page, then run it again.",
+    description: "Asking an MDM to have one device check in.",
+  },
+  "mdm.checkIn.run": { defaultMessage: "Check in {name} now", description: "Asking an MDM to have one device check in." },
+  "mdm.checkIn.startOver": { defaultMessage: "Drop this approval request", description: "Asking an MDM to have one device check in." },
+  "mdm.checkIn.close": { defaultMessage: "Close", description: "Asking an MDM to have one device check in." },
+  "mdm.checkIn.askFailed": { defaultMessage: "The approval request could not be made.", description: "Asking an MDM to have one device check in." },
+  "mdm.checkIn.runFailed": { defaultMessage: "The check-in could not be sent to the MDM.", description: "Asking an MDM to have one device check in." },
+  "mdm.checkIn.queuedNotice": {
+    defaultMessage: "The check-in of {name} is sent to the relay. The list shows what the MDM answered.",
+    description: "Asking an MDM to have one device check in.",
+  },
+  "codesign.outcomes.logEntry": { defaultMessage: "Log entry", description: "Code signing: transparency log entry and certificate request for a managed key." },
+  "codesign.outcomes.noLogEntry": {
+    defaultMessage: "Not published",
+    description: "Code signing: transparency log entry and certificate request for a managed key.",
+  },
+  "codesign.rekor.title": {
+    defaultMessage: "Transparency log entry",
+    description: "Code signing: transparency log entry and certificate request for a managed key.",
+  },
+  "codesign.rekor.loading": {
+    defaultMessage: "Reading the log entry.",
+    description: "Code signing: transparency log entry and certificate request for a managed key.",
+  },
+  "codesign.rekor.missing": {
+    defaultMessage: "The transparency log has no entry for this operation yet. Check again later.",
+    description: "Code signing: transparency log entry and certificate request for a managed key.",
+  },
+  "codesign.rekor.denied": {
+    defaultMessage: "You may not read the log entry. Ask an administrator for the certificate read permission.",
+    description: "Code signing: transparency log entry and certificate request for a managed key.",
+  },
+  "codesign.rekor.failed": {
+    defaultMessage: "The log entry could not be read.",
+    description: "Code signing: transparency log entry and certificate request for a managed key.",
+  },
+  "codesign.rekor.explain": {
+    defaultMessage:
+      "The signing operation is recorded in the public transparency log. The bundle lets standard signing tools check this entry without network access.",
+    description: "Code signing: transparency log entry and certificate request for a managed key.",
+  },
+  "codesign.rekor.index": { defaultMessage: "Log index", description: "Code signing: transparency log entry and certificate request for a managed key." },
+  "codesign.rekor.uuid": { defaultMessage: "Entry identifier", description: "Code signing: transparency log entry and certificate request for a managed key." },
+  "codesign.rekor.logId": { defaultMessage: "Log identifier", description: "Code signing: transparency log entry and certificate request for a managed key." },
+  "codesign.rekor.integrated": {
+    defaultMessage: "Added to the log",
+    description: "Code signing: transparency log entry and certificate request for a managed key.",
+  },
+  "codesign.rekor.recorded": {
+    defaultMessage: "Recorded here",
+    description: "Code signing: transparency log entry and certificate request for a managed key.",
+  },
+  "codesign.rekor.download": {
+    defaultMessage: "Download the bundle",
+    description: "Code signing: transparency log entry and certificate request for a managed key.",
+  },
+  "codesign.rekor.close": { defaultMessage: "Close", description: "Code signing: transparency log entry and certificate request for a managed key." },
+  "codesign.rekor.needsPermission": {
+    defaultMessage: "Needs permission to read certificates",
+    description: "Code signing: transparency log entry and certificate request for a managed key.",
+  },
+  "codesign.rekor.open": { defaultMessage: "Show log entry", description: "Code signing: transparency log entry and certificate request for a managed key." },
+  "codesign.rekor.openLabel": {
+    defaultMessage: "Show the transparency log entry of operation {id}",
+    description: "Code signing: transparency log entry and certificate request for a managed key.",
+  },
+  "codesign.csr.title": {
+    defaultMessage: "Certificate request for a managed key",
+    description: "Code signing: transparency log entry and certificate request for a managed key.",
+  },
+  "codesign.csr.description": {
+    defaultMessage: "Get a certificate request that a managed signing key signs. Send it to your CA to get the key's certificate.",
+    description: "Code signing: transparency log entry and certificate request for a managed key.",
+  },
+  "codesign.csr.explain": {
+    defaultMessage: "The signer signs the request with the key. The private key never leaves the signer. Each request is recorded as a use of the key.",
+    description: "Code signing: transparency log entry and certificate request for a managed key.",
+  },
+  "codesign.csr.needsPermission": {
+    defaultMessage:
+      "You may not create a certificate request. Ask an administrator for the permission to manage keys. If your installation asks for a second person on key changes, you need the key approval permission too.",
+    description: "Code signing: transparency log entry and certificate request for a managed key.",
+  },
+  "codesign.csr.keyId": { defaultMessage: "Key identifier", description: "Code signing: transparency log entry and certificate request for a managed key." },
+  "codesign.csr.keyIdHelp": {
+    defaultMessage: "The identifier of the managed signing key.",
+    description: "Code signing: transparency log entry and certificate request for a managed key.",
+  },
+  "codesign.csr.commonName": {
+    defaultMessage: "Name for the certificate",
+    description: "Code signing: transparency log entry and certificate request for a managed key.",
+  },
+  "codesign.csr.commonNameHelp": {
+    defaultMessage: "At most 64 characters.",
+    description: "Code signing: transparency log entry and certificate request for a managed key.",
+  },
+  "codesign.csr.create": {
+    defaultMessage: "Create the request",
+    description: "Code signing: transparency log entry and certificate request for a managed key.",
+  },
+  "codesign.csr.failed": {
+    defaultMessage: "The certificate request could not be created.",
+    description: "Code signing: transparency log entry and certificate request for a managed key.",
+  },
+  "codesign.csr.done": {
+    defaultMessage: "Certificate request for key {keyId}.",
+    description: "Code signing: transparency log entry and certificate request for a managed key.",
+  },
+  "codesign.csr.pemLabel": {
+    defaultMessage: "Certificate request",
+    description: "Code signing: transparency log entry and certificate request for a managed key.",
+  },
+  "codesign.csr.copy": { defaultMessage: "Copy", description: "Code signing: transparency log entry and certificate request for a managed key." },
+  "codesign.csr.download": { defaultMessage: "Download", description: "Code signing: transparency log entry and certificate request for a managed key." },
+  "codesign.csr.copied": { defaultMessage: "Copied.", description: "Code signing: transparency log entry and certificate request for a managed key." },
+  "codesign.csr.copyFailed": {
+    defaultMessage: "The browser did not allow copying. Select the text and copy it.",
+    description: "Code signing: transparency log entry and certificate request for a managed key.",
+  },
+  "codesign.csr.next": {
+    defaultMessage: "Send this request to your CA. When you have the certificate, attach it to the key above.",
+    description: "Code signing: transparency log entry and certificate request for a managed key.",
+  },
+  "sshAdopt.heading": {
+    defaultMessage: "Adopt the revocation list of a previous control plane",
+    description: "Adopting the revocation list of a previous SSH control plane.",
+  },
+  "sshAdopt.when": {
+    defaultMessage:
+      "You need this only when you move hosts from another control plane to this one. Hosts keep the revocation list they installed. If this control plane starts with an empty list, they refuse it, and certificates that were revoked before stay trusted by this control plane.",
+    description: "Adopting the revocation list of a previous SSH control plane.",
+  },
+  "sshAdopt.how": {
+    defaultMessage:
+      "Adopt the list the hosts hold, and every revocation in it carries over. The list version moves past the old one, so hosts take the new list on their next poll.",
+    description: "Adopting the revocation list of a previous SSH control plane.",
+  },
+  "sshAdopt.needsPermission": {
+    defaultMessage: "You may not adopt revocation lists. Ask an administrator for the permission to adopt revocation lists.",
+    description: "Adopting the revocation list of a previous SSH control plane.",
+  },
+  "sshAdopt.unavailable": {
+    defaultMessage: "This installation does not offer revocation list adoption.",
+    description: "Adopting the revocation list of a previous SSH control plane.",
+  },
+  "sshAdopt.file": { defaultMessage: "Revocation list file", description: "Adopting the revocation list of a previous SSH control plane." },
+  "sshAdopt.fileHelp": {
+    defaultMessage: "The binary list of the previous control plane, as it published it or as a host installed it. At most 4 MiB.",
+    description: "Adopting the revocation list of a previous SSH control plane.",
+  },
+  "sshAdopt.fileSize": {
+    defaultMessage: "Choose a file that is not empty and not larger than 4 MiB.",
+    description: "Adopting the revocation list of a previous SSH control plane.",
+  },
+  "sshAdopt.hashFailed": {
+    defaultMessage: "The browser could not read this file.",
+    description: "Adopting the revocation list of a previous SSH control plane.",
+  },
+  "sshAdopt.fileName": { defaultMessage: "File", description: "Adopting the revocation list of a previous SSH control plane." },
+  "sshAdopt.fileDigest": { defaultMessage: "SHA-256 of the file", description: "Adopting the revocation list of a previous SSH control plane." },
+  "sshAdopt.review": { defaultMessage: "Adopt this list", description: "Adopting the revocation list of a previous SSH control plane." },
+  "sshAdopt.confirmTitle": { defaultMessage: "Adopt this revocation list", description: "Adopting the revocation list of a previous SSH control plane." },
+  "sshAdopt.confirmBody": {
+    defaultMessage: "Every revocation in {name} becomes a revocation of this control plane.",
+    description: "Adopting the revocation list of a previous SSH control plane.",
+  },
+  "sshAdopt.confirmPermanent": {
+    defaultMessage:
+      "Adopted revocations are permanent. Only a reset that you sign offline with a key your hosts pin can take them out again. If your installation has a second administrator, that person has to approve first.",
+    description: "Adopting the revocation list of a previous SSH control plane.",
+  },
+  "sshAdopt.confirm": { defaultMessage: "Adopt this list", description: "Adopting the revocation list of a previous SSH control plane." },
+  "sshAdopt.cancel": { defaultMessage: "Cancel", description: "Adopting the revocation list of a previous SSH control plane." },
+  "sshAdopt.failed": { defaultMessage: "The list could not be adopted.", description: "Adopting the revocation list of a previous SSH control plane." },
+  "sshAdopt.pending": {
+    defaultMessage:
+      "A second administrator must approve this list on the Approvals page. Nothing is recorded until then. When they have approved, send the same list again.",
+    description: "Adopting the revocation list of a previous SSH control plane.",
+  },
+  "sshAdopt.sendAgain": { defaultMessage: "Send the list again", description: "Adopting the revocation list of a previous SSH control plane." },
+  "sshAdopt.alone": {
+    defaultMessage: "Your installation has one administrator, so nobody else can approve this. To adopt it alone, type the SHA-256 of the file shown above.",
+    description: "Adopting the revocation list of a previous SSH control plane.",
+  },
+  "sshAdopt.typeDigest": { defaultMessage: "SHA-256 of the file", description: "Adopting the revocation list of a previous SSH control plane." },
+  "sshAdopt.typeDigestHelp": {
+    defaultMessage: "Type or paste all 64 characters.",
+    description: "Adopting the revocation list of a previous SSH control plane.",
+  },
+  "sshAdopt.adoptAlone": { defaultMessage: "Adopt this list on my own", description: "Adopting the revocation list of a previous SSH control plane." },
+  "sshAdopt.adopted": { defaultMessage: "The list is adopted.", description: "Adopting the revocation list of a previous SSH control plane." },
+  "sshAdopt.alreadyCarried": {
+    defaultMessage: "This control plane already carries this list. Nothing changed.",
+    description: "Adopting the revocation list of a previous SSH control plane.",
+  },
+  "sshAdopt.carried": {
+    defaultMessage: "Carried over: {serials} serial ranges, {ids} key IDs, {keys} keys, and {scoped} entries limited to one CA.",
+    description: "Adopting the revocation list of a previous SSH control plane.",
+  },
+  "sshAdopt.version": { defaultMessage: "The list now has version {version}.", description: "Adopting the revocation list of a previous SSH control plane." },
+  "sshAdopt.soleOperator": {
+    defaultMessage: "You adopted this alone. The record says so.",
+    description: "Adopting the revocation list of a previous SSH control plane.",
+  },
+  "sshAdopt.listHeading": { defaultMessage: "Adopted lists", description: "Adopting the revocation list of a previous SSH control plane." },
+  "sshAdopt.tableLabel": { defaultMessage: "Adopted revocation lists", description: "Adopting the revocation list of a previous SSH control plane." },
+  "sshAdopt.none": { defaultMessage: "No list was adopted yet.", description: "Adopting the revocation list of a previous SSH control plane." },
+  "sshAdopt.loading": { defaultMessage: "Loading.", description: "Adopting the revocation list of a previous SSH control plane." },
+  "sshAdopt.loadFailed": {
+    defaultMessage: "The adopted lists could not be loaded.",
+    description: "Adopting the revocation list of a previous SSH control plane.",
+  },
+  "sshAdopt.col.list": { defaultMessage: "List (SHA-256)", description: "Adopting the revocation list of a previous SSH control plane." },
+  "sshAdopt.col.version": { defaultMessage: "Version of the old list", description: "Adopting the revocation list of a previous SSH control plane." },
+  "sshAdopt.col.entries": { defaultMessage: "Entries", description: "Adopting the revocation list of a previous SSH control plane." },
+  "sshAdopt.col.state": { defaultMessage: "State", description: "Adopting the revocation list of a previous SSH control plane." },
+  "sshAdopt.col.actions": { defaultMessage: "Actions", description: "Adopting the revocation list of a previous SSH control plane." },
+  "sshAdopt.status.adopted": { defaultMessage: "Adopted", description: "Adopting the revocation list of a previous SSH control plane." },
+  "sshAdopt.status.reset": { defaultMessage: "Reset", description: "Adopting the revocation list of a previous SSH control plane." },
+  "sshAdopt.resetBy": { defaultMessage: "Reset by {by}, valid until {time}", description: "Adopting the revocation list of a previous SSH control plane." },
+  "sshAdopt.open": { defaultMessage: "Open", description: "Adopting the revocation list of a previous SSH control plane." },
+  "sshAdopt.openLabel": { defaultMessage: "Open the adopted list {id}", description: "Adopting the revocation list of a previous SSH control plane." },
+  "sshAdopt.detailTitle": { defaultMessage: "Adopted revocation list", description: "Adopting the revocation list of a previous SSH control plane." },
+  "sshAdopt.releaseDigest": { defaultMessage: "SHA-256 of the release list", description: "Adopting the revocation list of a previous SSH control plane." },
+  "sshAdopt.releaseHelp": {
+    defaultMessage: "The release list holds exactly what this adoption added. Read it with the OpenSSH tools before you sign a reset for it.",
+    description: "Adopting the revocation list of a previous SSH control plane.",
+  },
+  "sshAdopt.downloadRelease": { defaultMessage: "Download the release list", description: "Adopting the revocation list of a previous SSH control plane." },
+  "sshAdopt.alreadyReset": {
+    defaultMessage: "This list was taken out by {by}. The reset is valid until {time}.",
+    description: "Adopting the revocation list of a previous SSH control plane.",
+  },
+  "sshAdopt.resetNeedsPermission": {
+    defaultMessage: "You may not reset it. Only administrators can reset an adopted list.",
+    description: "Adopting the revocation list of a previous SSH control plane.",
+  },
+  "sshAdopt.noResetKey": {
+    defaultMessage: "This installation pins no reset key, so it accepts no reset. Ask whoever installed it to pin one.",
+    description: "Adopting the revocation list of a previous SSH control plane.",
+  },
+  "sshAdopt.resetExplain": {
+    defaultMessage:
+      "To take this list out, sign its release list digest offline with your reset key, and paste the signed reset here. Hosts that pin your reset key then drop these revocations.",
+    description: "Adopting the revocation list of a previous SSH control plane.",
+  },
+  "sshAdopt.signed": { defaultMessage: "Signed reset", description: "Adopting the revocation list of a previous SSH control plane." },
+  "sshAdopt.signedHelp": {
+    defaultMessage: "The text that the signing tool printed.",
+    description: "Adopting the revocation list of a previous SSH control plane.",
+  },
+  "sshAdopt.resetOpen": { defaultMessage: "Take out these {entries} entries", description: "Adopting the revocation list of a previous SSH control plane." },
+  "sshAdopt.resetConfirmTitle": { defaultMessage: "Take this list out", description: "Adopting the revocation list of a previous SSH control plane." },
+  "sshAdopt.resetConfirmBody": {
+    defaultMessage: "You are about to take {entries} adopted revocations out of the list that this control plane serves.",
+    description: "Adopting the revocation list of a previous SSH control plane.",
+  },
+  "sshAdopt.resetConfirmAfter": {
+    defaultMessage: "Certificates they revoked can be accepted by hosts again. A list that was reset is not adopted again.",
+    description: "Adopting the revocation list of a previous SSH control plane.",
+  },
+  "sshAdopt.resetConfirm": { defaultMessage: "Take this list out", description: "Adopting the revocation list of a previous SSH control plane." },
+  "sshAdopt.resetFailed": { defaultMessage: "The reset was not accepted.", description: "Adopting the revocation list of a previous SSH control plane." },
+  "sshAdopt.close": { defaultMessage: "Close", description: "Adopting the revocation list of a previous SSH control plane." },
+  "incidents.rehearsal.wizard.candidateProfileHelp": {
+    defaultMessage: "Choose a profile by its name. The rehearsal reads the active profile with that name.",
+    description: "Failure rehearsals on the Incidents page.",
+  },
+  "incidents.rehearsal.wizard.candidateProfileNone": {
+    defaultMessage: "No profile exists yet. Create one on the Policy page, then come back and choose it by its name.",
+    description: "Failure rehearsals on the Incidents page.",
+  },
+  "incidents.rehearsal.wizard.candidateProfileTyped": {
+    defaultMessage: "The profiles could not be listed. Type the name of a profile, exactly as the Policy page shows it. The server checks it when you save.",
+    description: "Failure rehearsals on the Incidents page.",
+  },
+  "audit.holds.showMore": { defaultMessage: "Show more holds", description: "Archive legal holds on the Audit page." },
+  "audit.holds.moreFailed": { defaultMessage: "The next holds could not be loaded.", description: "Archive legal holds on the Audit page." },
+  "incidents.closure.field.instanceExample": {
+    defaultMessage: "https://example.service-now.com",
+    description: "Closing an incident and deciding held requests at a Windows CA.",
+  },
+  "adcsDecisions.requestNamed": { defaultMessage: "{id} ({names})", description: "Closing an incident and deciding held requests at a Windows CA." },
+  "approvalWait.until": { defaultMessage: "It can be decided until {time}.", description: "Continuing an approval request that waits for a second person." },
+  "approvalWait.resumed": {
+    defaultMessage: "This is your open request from earlier. It continues here.",
+    description: "Continuing an approval request that waits for a second person.",
+  },
+  "approvalWait.whoIssue": {
+    defaultMessage: "Another person who may issue certificates can approve it.",
+    description: "Continuing an approval request that waits for a second person.",
+  },
+  "approvalWait.whoAdopt": {
+    defaultMessage: "Another person who may adopt revocation lists can approve it.",
+    description: "Continuing an approval request that waits for a second person.",
+  },
+  "mdm.checkIn.sameReason": {
+    defaultMessage: "Ask again with the same reason to continue a request that you already made. The server answers with the same request.",
+    description: "Continuing an approval request that waits for a second person.",
+  },
+  "sshAdopt.openRequest": {
+    defaultMessage: "You have an open request to adopt a list with SHA-256 {sha}. Choose the same file again to continue it.",
+    description: "Continuing an approval request that waits for a second person.",
+  },
 } as const;
 
 export type MessageKey = keyof typeof messages;

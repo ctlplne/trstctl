@@ -2115,7 +2115,9 @@ never live in the API process. What you can do end to end against the running bi
   (`POST /api/v1/archives/legal-holds`, `archives legal-holds place`) and
   releases it; the outbox sets or clears it in the bucket and the hold reads
   applied or released only after the bucket reads it back, or failed with the
-  reason (a bucket without Object Lock). A report legal hold placed while the
+  reason (a bucket without Object Lock). `GET /api/v1/archives/legal-holds` lists them
+  newest first, 500 at most (`limit` takes less); a longer list returns `next_cursor`,
+  which the next call sends as `cursor`. A report legal hold placed while the
   archive writes under Object Lock also holds the report's object, in the same
   event, and its release clears that hold.
   A failed release remains uncertain. After fixing the bucket problem, an

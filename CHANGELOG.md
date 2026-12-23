@@ -131,6 +131,15 @@
   custodian, the setup wizard among them, showed a one-person installation an **Approve**
   button that stayed disabled. They now offer single-operator mode where it is off and
   the approval where it is on. The wizard asks whether you work alone.
+- The console decides what a Windows CA holds (a second person approves, then the decision
+  is sent and the CA's answer is shown), disables a certificate version in Azure Key Vault
+  with the vault's readback, closes incidents and shows the state of the ServiceNow
+  resolution, asks one MDM device to check in, shows a signing operation's transparency
+  log entry with its bundle, creates a certificate request for a managed signing key, and
+  adopts the revocation list of a previous SSH control plane, with its reset. The audit
+  archive's legal holds list now reads on past 500 holds, and a wrong observer
+  `credential_ref` is refused with the form that is accepted. A rehearsal that tests a
+  profile asks for the profile's name and offers the existing ones.
 - The console has pages for what only the API and the CLI offered: reports on demand
   (customer assurance, cryptographic risk and five kinds of evidence) with their downloads,
   **Run now** and the signing key for scheduled reports, legal holds in the audit archive,

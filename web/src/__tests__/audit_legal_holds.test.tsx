@@ -76,10 +76,34 @@ describe("archive legal holds panel", () => {
     expect(await screen.findByText("No object is held")).toBeInTheDocument();
   });
 
-  it("says when the list is cut short", async () => {
-    mocks.archiveLegalHolds.mockResolvedValue({ items: [applied], next_cursor: "more" });
+  it("says when the list is cut short and reads the next page on request", async () => {
+    const user = userEvent.setup();
+    mocks.archiveLegalHolds.mockResolvedValueOnce({ items: [applied], next_cursor: "page-2" }).mockResolvedValueOnce({ items: [released] });
     renderPanel();
-    expect(await screen.findByText(/The list shows only the first holds/)).toBeInTheDocument();
+    expect(await screen.findByText("The list shows the newest holds. There are more.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Show more holds" }));
+    const table = await screen.findByRole("table", { name: "Held archive objects" });
+    expect(await within(table).findByText(released.object)).toBeInTheDocument();
+    expect(within(table).getByText(segment)).toBeInTheDocument();
+    expect(mocks.archiveLegalHolds).toHaveBeenLastCalledWith(undefined, "page-2");
+    expect(screen.queryByRole("button", { name: "Show more holds" })).not.toBeInTheDocument();
+  });
+
+  it("shows no cursor note when the list is whole", async () => {
+    mocks.archiveLegalHolds.mockResolvedValue({ items: [applied], next_cursor: "" });
+    renderPanel();
+    await screen.findByRole("table", { name: "Held archive objects" });
+    expect(screen.queryByText(/There are more/)).not.toBeInTheDocument();
+  });
+
+  it("says why the next page could not be read", async () => {
+    const user = userEvent.setup();
+    mocks.archiveLegalHolds
+      .mockResolvedValueOnce({ items: [applied], next_cursor: "page-2" })
+      .mockRejectedValueOnce(new ApiError(500, JSON.stringify({ status: 500, detail: "store down" })));
+    renderPanel();
+    await user.click(await screen.findByRole("button", { name: "Show more holds" }));
+    expect(await screen.findByText(/store down/)).toBeInTheDocument();
   });
 
   it("reviews a hold before placing it and sends one request with one idempotency key", async () => {

@@ -167,13 +167,23 @@ export function RehearsalScenarioWizard({
           />
         );
       case "profile":
-        return (
+        // A profile is named, not numbered: the rehearsal reads the active profile of that name.
+        return profiles.error !== null ? (
+          <Field label={t("incidents.rehearsal.wizard.candidateProfile")} description={t("incidents.rehearsal.wizard.candidateProfileTyped")}>
+            {(control) => <Input {...control} value={draft.candidateRef} autoComplete="off" onChange={(event) => set({ candidateRef: event.target.value })} />}
+          </Field>
+        ) : (
           <RosterSelect
             label={t("incidents.rehearsal.wizard.candidateProfile")}
+            help={
+              !profiles.loading && (profiles.data ?? []).length === 0
+                ? t("incidents.rehearsal.wizard.candidateProfileNone")
+                : t("incidents.rehearsal.wizard.candidateProfileHelp")
+            }
             value={draft.candidateRef}
             onChange={(value) => set({ candidateRef: value })}
             loading={profiles.loading}
-            failed={profiles.error !== null}
+            failed={false}
             options={(profiles.data ?? []).map((profile) => ({ value: profile.name, label: profile.name }))}
           />
         );
@@ -494,6 +504,7 @@ export function RehearsalScenarioWizard({
 
 function RosterSelect({
   label,
+  help,
   value,
   onChange,
   options,
@@ -501,6 +512,7 @@ function RosterSelect({
   failed,
 }: {
   label: string;
+  help?: string;
   value: string;
   onChange: (value: string) => void;
   options: Array<{ value: string; label: string }>;
@@ -509,7 +521,7 @@ function RosterSelect({
 }) {
   const { t } = useTranslation();
   return (
-    <Field label={label} description={failed ? t("incidents.rehearsal.wizard.rosterFailed") : undefined}>
+    <Field label={label} description={failed ? t("incidents.rehearsal.wizard.rosterFailed") : help}>
       {(control) => (
         <Select {...control} value={value} disabled={loading || failed} onChange={(event) => onChange(event.target.value)}>
           <option value="">{loading ? t("incidents.rehearsal.wizard.loadingRoster") : t("incidents.rehearsal.wizard.choose")}</option>

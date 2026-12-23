@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"trstctl.com/trstctl/internal/credref"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -104,6 +105,21 @@ func mapObserverError(err error) error {
 	return err
 }
 
+// requireObserverCredentialRef answers a credential_ref that is not a stored-secret
+// reference with the form that is accepted. A reference that names a secret in an
+// older spelling goes on to the scope check, which denies it by name.
+func requireObserverCredentialRef(ref string) error {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return nil
+	}
+	if _, err := credref.Parse(ref); err != nil && credref.NameForDenial(err) == "" {
+		return errStatus(http.StatusBadRequest,
+			"credential_ref must name a stored secret as secret://name or secret://folder/name. It is not the secret itself: store the secret first, then enter its reference")
+	}
+	return nil
+}
+
 //trstctl:mutation
 func (a *API) registerObserver(w http.ResponseWriter, r *http.Request) {
 	a.mutate(w, r, r.Header.Get("Idempotency-Key"), func(ctx context.Context, tenantID string) (int, any, error) {
@@ -116,6 +132,9 @@ func (a *API) registerObserver(w http.ResponseWriter, r *http.Request) {
 		}
 		// A235-L2: the observer signs events with this key for events_url; a
 		// caller may name only a secret it could read.
+		if err := requireObserverCredentialRef(req.CredentialRef); err != nil {
+			return 0, nil, err
+		}
 		if err := a.requireSecretReferencesRead(ctx, tenantID, "credential_ref", req.CredentialRef); err != nil {
 			return 0, nil, err
 		}
@@ -139,6 +158,9 @@ func (a *API) updateObserver(w http.ResponseWriter, r *http.Request) {
 		}
 		// A235-L2: the observer signs events with this key for events_url; a
 		// caller may name only a secret it could read.
+		if err := requireObserverCredentialRef(req.CredentialRef); err != nil {
+			return 0, nil, err
+		}
 		if err := a.requireSecretReferencesRead(ctx, tenantID, "credential_ref", req.CredentialRef); err != nil {
 			return 0, nil, err
 		}

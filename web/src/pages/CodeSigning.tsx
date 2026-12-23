@@ -10,6 +10,8 @@ import { useApiQuery } from "@/lib/query";
 import { useCapabilityExecution } from "@/lib/capabilities";
 import { CodeSigningWorkflow } from "@/pages/codesigning/CodeSigningWorkflow";
 import { CodeSigningKeyCertificate } from "@/pages/codesigning/CodeSigningKeyCertificate";
+import { CodeSigningKeyCSRForm } from "@/pages/codesigning/CodeSigningKeyCSR";
+import { CodeSigningRekorEntry } from "@/pages/codesigning/CodeSigningRekorEntry";
 
 const auditReceipts = [
   "the artifact digest is the signed subject; artifact bytes never enter the browser",
@@ -159,6 +161,10 @@ export function CodeSigning() {
         <CodeSigningKeyCertificate />
       </SectionCard>
 
+      <SectionCard title={t("codesign.csr.title")} description={t("codesign.csr.description")}>
+        <CodeSigningKeyCSRForm />
+      </SectionCard>
+
       <SectionCard title={translateNow("source.audit.and.key.boundary.1ff2138216")} description="What the browser can and cannot see during signing.">
         <ul className="grid gap-2 md:grid-cols-3">
           {auditReceipts.map((receipt) => (
@@ -211,6 +217,7 @@ function SigningOutcomes({ items }: { items: CodeSigningIdentity[] }) {
               <th scope="col">{t("codesign.outcomes.result")}</th>
               <th scope="col">{t("codesign.outcomes.transparency")}</th>
               <th scope="col">{t("codesign.outcomes.evidence")}</th>
+              <th scope="col">{t("codesign.outcomes.logEntry")}</th>
             </tr>
           </thead>
           <tbody>
@@ -231,6 +238,13 @@ function SigningOutcomes({ items }: { items: CodeSigningIdentity[] }) {
                   )}
                 </td>
                 <td className="max-w-sm text-sm text-muted-foreground">{item.last_error || item.transparency_error || t("codesign.outcomes.noError")}</td>
+                <td>
+                  {item.transparency === "not-published" ? (
+                    <span className="text-caption text-muted-foreground">{t("codesign.outcomes.noLogEntry")}</span>
+                  ) : (
+                    <CodeSigningRekorEntry operationId={item.operation_id} />
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>

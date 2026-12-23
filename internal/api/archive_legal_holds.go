@@ -5,7 +5,9 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -178,20 +180,54 @@ func (a *API) releaseArchiveLegalHold(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+const archiveLegalHoldPageMax = 500
+
+func archiveLegalHoldPageLimit(r *http.Request) (int, error) {
+	text := r.URL.Query().Get("limit")
+	if text == "" {
+		return archiveLegalHoldPageMax, nil
+	}
+	n, err := strconv.Atoi(text)
+	if err != nil || n < 1 || n > archiveLegalHoldPageMax {
+		return 0, fmt.Errorf("limit must be an integer between 1 and %d", archiveLegalHoldPageMax)
+	}
+	return n, nil
+}
+
 func (a *API) listArchiveLegalHolds(w http.ResponseWriter, r *http.Request) {
 	tenantID, ok := a.tenant(r)
 	if !ok {
 		a.writeProblem(w, problemUnauthorized())
 		return
 	}
-	holds, err := a.store.ListArchiveLegalHolds(r.Context(), tenantID, 500)
+	// Without parameters the list is every hold, newest first, up to one page of
+	// 500. A longer list says so with next_cursor, which the next call returns
+	// as cursor.
+	limit, err := archiveLegalHoldPageLimit(r)
+	if err != nil {
+		a.writeError(w, errStatusFrom(http.StatusBadRequest, err))
+		return
+	}
+	after := ""
+	if cursor := r.URL.Query().Get("cursor"); cursor != "" {
+		if after, err = decodeCursor(cursor); err != nil {
+			a.writeError(w, errStatus(http.StatusBadRequest, "invalid cursor"))
+			return
+		}
+	}
+	holds, err := a.store.ListArchiveLegalHolds(r.Context(), tenantID, after, limit+1)
 	if err != nil {
 		a.writeError(w, err)
 		return
+	}
+	next := ""
+	if len(holds) > limit {
+		holds = holds[:limit]
+		next = encodeCursor(holds[limit-1].ID)
 	}
 	items := make([]archiveLegalHoldResponse, 0, len(holds))
 	for _, h := range holds {
 		items = append(items, toArchiveLegalHoldResponse(h))
 	}
-	a.writeJSON(w, http.StatusOK, listResponse{Items: items})
+	a.writeJSON(w, http.StatusOK, listResponse{Items: items, NextCursor: next})
 }

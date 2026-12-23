@@ -40801,7 +40801,12 @@ export interface operations {
     };
     listArchiveLegalHolds: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description maximum holds (1-500, default 500) */
+                limit?: number;
+                /** @description the next_cursor of the previous page */
+                cursor?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
