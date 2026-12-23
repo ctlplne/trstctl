@@ -696,8 +696,8 @@ var coreCommandTable = []Command{
 	{Name: []string{"profiles", "approvals", "get"}, Method: "GET", Path: "/api/v1/profiles/approvals/{id}", Summary: "Get one parked profile create/edit approval request"},
 	{Name: []string{"profiles", "approvals", "approve"}, Method: "POST", Path: "/api/v1/profiles/approvals/{id}/approvals", Body: bodyOptionalFile, Summary: "Approve a parked profile create/edit as a distinct reviewer; quorum applies the queued spec"},
 
-	{Name: []string{"audit", "events"}, Method: "GET", Path: "/api/v1/audit/events", Query: []string{"tool", "feature_id", "action", "type", "since", "until", "as_of", "q", "limit", "window"}, Summary: "Query the audit log"},
-	{Name: []string{"audit", "export"}, Method: "GET", Path: "/api/v1/audit/export", Query: []string{"tool", "feature_id", "action", "type", "since", "until", "as_of", "q", "limit", "window", "format", "anchor_log_from"}, Summary: "Export a signed audit bundle or record stream"},
+	{Name: []string{"audit", "events"}, Method: "GET", Path: "/api/v1/audit/events", Query: []string{"tool", "feature_id", "action", "type", "since", "until", "as_of", "q", "about", "limit", "window"}, Summary: "Query the audit log"},
+	{Name: []string{"audit", "export"}, Method: "GET", Path: "/api/v1/audit/export", Query: []string{"tool", "feature_id", "action", "type", "since", "until", "as_of", "q", "about", "limit", "window", "format", "anchor_log_from"}, Summary: "Export a signed audit bundle or record stream"},
 	{Name: []string{"audit", "verification-keys"}, Method: "GET", Path: "/api/v1/audit/verification-keys", Summary: "Download and pin public keys for offline audit verification"},
 	{Name: []string{"audit", "archives", "list"}, Method: "GET", Path: "/api/v1/audit/archives", Summary: "List the tenant's archived signed audit segments"},
 	{Name: []string{"audit", "archives", "get"}, Method: "GET", Path: "/api/v1/audit/archives/{id}", Query: []string{"format"}, RawResponse: true, Summary: "Download one archived audit segment for offline verification (format=jws for the raw segment)"},

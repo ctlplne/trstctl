@@ -5285,7 +5285,19 @@ func componentSchemas() map[string]*Schema {
 		"record_count": {Type: "integer", Description: "Tenant-local records retired from the served audit view into signed offline archives."},
 		"chain_head":   str(),
 	}, "record_count", "chain_head")
+	auditAbout := object(map[string]*Schema{
+		"asked":              {Type: "string", Description: "What was asked about."},
+		"matched":            {Type: "string", Description: "What it turned out to be: name, identity, certificate, serial or fingerprint; none when nothing by that text is known."},
+		"rule":               {Type: "string", Description: "The rule that selects a record."},
+		"name":               {Type: "string", Description: "The text records are matched on when a name was asked."},
+		"identifiers":        {Type: "array", Items: str(), Description: "The identity IDs, certificate IDs, fingerprints, serials and target IDs the text resolved to, sorted. Listed up to 100; a larger set is stated by identifier_count and identifiers_digest."},
+		"identifier_count":   {Type: "integer"},
+		"identifiers_digest": {Type: "string", Description: "SHA-256 of the sorted identifiers, one per line."},
+		"cut":                {Type: "array", Items: str(), Description: "Kinds of object (identities, certificates, targets) of which more exist than the selection resolves; the oldest are left out."},
+		"note":               {Type: "string", Description: "What a reader needs to know in words: nothing found, or what was left out."},
+	}, "asked", "matched", "rule", "identifier_count", "identifiers_digest")
 	auditEventList := object(map[string]*Schema{
+		"about":           ref("AuditAbout"),
 		"events":          {Type: "array", Items: ref("AuditEvent")},
 		"readable_events": {Type: "array", Items: ref("AuditReadableEvent"), Description: "Authorized readable details matched by event sequence and ID. They are separate from the immutable signed records."},
 		"count":           {Type: "integer"},
@@ -9637,6 +9649,7 @@ func componentSchemas() map[string]*Schema {
 		"AuditEvent":                               auditEvent,
 		"AuditReadableEvent":                       auditReadableEvent,
 		"AuditArchivedPrefix":                      auditArchivedPrefix,
+		"AuditAbout":                               auditAbout,
 		"AuditEventList":                           auditEventList,
 		"AuditTimestampInfo":                       auditTimestampInfo,
 		"AuditTimestampToken":                      auditTimestampToken,

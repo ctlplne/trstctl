@@ -14,6 +14,7 @@ export function auditQueryParams(options?: AuditQuery): URLSearchParams {
   if (options?.until) params.set("until", options.until);
   if (options?.asOf != null) params.set("as_of", String(options.asOf));
   if (options?.q) params.set("q", options.q);
+  if (options?.about) params.set("about", options.about);
   return params;
 }
 

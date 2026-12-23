@@ -72,6 +72,13 @@
   to a host that cannot reach the control plane, the one-minute start of SSH certificates and
   accounts locked with `!` ([SSH](docs/features/ssh.md)), and the short socket path the
   evaluation profile needs.
+- An audit search and a signed export can be asked for everything about one thing.
+  `--about site01.web.test` (also `about=` in the API and an **About** field on the
+  Audit page) takes a name, identity ID, certificate ID, serial or fingerprint and selects
+  the records that mention any of them, including the revocation of the site's
+  certificate and the start of its renewals, which `--q` missed because they name only an
+  ID. The signed export states what was asked and the identifiers it resolved to. New
+  events are recorded with times in UTC.
 - An outage of the signer or of the event log is waited out, and requests say so. After
   about eight minutes without the signer, every waiting request, renewal and revocation
   ended as failed, and until then nothing told why. They now wait for as long as the

@@ -11539,6 +11539,59 @@
         ],
         "type": "object"
       },
+      "AuditAbout": {
+        "properties": {
+          "asked": {
+            "description": "What was asked about.",
+            "type": "string"
+          },
+          "cut": {
+            "description": "Kinds of object (identities, certificates, targets) of which more exist than the selection resolves; the oldest are left out.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "identifier_count": {
+            "type": "integer"
+          },
+          "identifiers": {
+            "description": "The identity IDs, certificate IDs, fingerprints, serials and target IDs the text resolved to, sorted. Listed up to 100; a larger set is stated by identifier_count and identifiers_digest.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "identifiers_digest": {
+            "description": "SHA-256 of the sorted identifiers, one per line.",
+            "type": "string"
+          },
+          "matched": {
+            "description": "What it turned out to be: name, identity, certificate, serial or fingerprint; none when nothing by that text is known.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The text records are matched on when a name was asked.",
+            "type": "string"
+          },
+          "note": {
+            "description": "What a reader needs to know in words: nothing found, or what was left out.",
+            "type": "string"
+          },
+          "rule": {
+            "description": "The rule that selects a record.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "asked",
+          "matched",
+          "rule",
+          "identifier_count",
+          "identifiers_digest"
+        ],
+        "type": "object"
+      },
       "AuditAnchor": {
         "properties": {
           "anchored_at": {
@@ -11898,6 +11951,9 @@
       },
       "AuditEventList": {
         "properties": {
+          "about": {
+            "$ref": "#/components/schemas/AuditAbout"
+          },
           "archived_prefix": {
             "$ref": "#/components/schemas/AuditArchivedPrefix"
           },
@@ -83880,6 +83936,14 @@
             }
           },
           {
+            "description": "everything about one thing: a name, identity ID, certificate ID, serial or fingerprint. The server resolves it in your tenant to the identities, certificates and deployment targets that belong to it and selects the records that mention any of them or the name. The signed export states the identifiers. Unlike q, it finds records that name the thing only by ID. Up to 100 certificates (the newest) are resolved; the answer says when more exist",
+            "in": "query",
+            "name": "about",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "maximum records to return (1-10000); without a limit, a result over 10000 records returns 413 rather than a partial export",
             "in": "query",
             "name": "limit",
@@ -84020,6 +84084,14 @@
             "description": "case-insensitive substring match on event type, privacy-filtered actor subject or role, or event data",
             "in": "query",
             "name": "q",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "everything about one thing: a name, identity ID, certificate ID, serial or fingerprint. The server resolves it in your tenant to the identities, certificates and deployment targets that belong to it and selects the records that mention any of them or the name. The signed export states the identifiers. Unlike q, it finds records that name the thing only by ID. Up to 100 certificates (the newest) are resolved; the answer says when more exist",
+            "in": "query",
+            "name": "about",
             "schema": {
               "type": "string"
             }

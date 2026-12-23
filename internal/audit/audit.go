@@ -88,10 +88,13 @@ type Query struct {
 	// the selected records only. A reference to one record then matches an
 	// unfiltered export of the same history.
 	FullChainHashes bool `json:"-"`
-	Limit           int  `json:"limit,omitempty"`  // cap on records returned (0 = all)
-	Latest          bool `json:"latest,omitempty"` // choose the newest matching records after all tenant and query filters
-	MaxRecords      int  `json:"-"`                // optional caller budget; exceeding it fails the query
-	MaxBytes        int  `json:"-"`                // optional selected JSON budget; exceeding it fails the query
+	// About selects the records about one thing by the identifiers it was
+	// resolved to. A signed bundle states it. All other selectors still apply.
+	About      *About `json:"about,omitempty"`
+	Limit      int    `json:"limit,omitempty"`  // cap on records returned (0 = all)
+	Latest     bool   `json:"latest,omitempty"` // choose the newest matching records after all tenant and query filters
+	MaxRecords int    `json:"-"`                // optional caller budget; exceeding it fails the query
+	MaxBytes   int    `json:"-"`                // optional selected JSON budget; exceeding it fails the query
 }
 
 // featureActionTypes resolves the query's feature_id/action selector to the event
@@ -425,7 +428,7 @@ func (s *Service) searchWithCapturedViews(ctx context.Context, q Query, views ma
 // rather than only by when or where they fall in the tenant's sequence.
 func (q Query) ContentFiltered() bool {
 	return q.Tool != "" || len(q.Types) > 0 || len(q.ExcludeTypePrefixes) > 0 ||
-		q.FeatureID != "" || q.Action != "" || q.Contains != "" || len(q.ContainsAny) > 0 || len(q.AnyEventIDs) > 0
+		q.FeatureID != "" || q.Action != "" || q.Contains != "" || len(q.ContainsAny) > 0 || len(q.AnyEventIDs) > 0 || q.About != nil
 }
 
 // Contiguous reports whether records are one unbroken run of tenant sequence
@@ -594,11 +597,14 @@ func (q Query) matches(e events.Event, tenantSequence uint64) bool {
 	if ftypes, set := q.featureActionTypes(); set && !contains(ftypes, e.Type) {
 		return false
 	}
-	if q.Contains == "" && len(q.ContainsAny) == 0 && len(q.AnyEventIDs) == 0 {
+	if q.Contains == "" && len(q.ContainsAny) == 0 && len(q.AnyEventIDs) == 0 && q.About == nil {
 		return true
 	}
 	text := newMentionText(e.Type, e.Data, e.Actor)
 	if q.Contains != "" && !text.mentions(q.Contains) {
+		return false
+	}
+	if q.About != nil && !q.About.mentionedIn(text) {
 		return false
 	}
 	if _, ok := q.AnyEventIDs[e.ID]; ok && e.ID != "" {
@@ -632,7 +638,10 @@ func newMentionText(typ string, data []byte, actor *events.Actor) mentionText {
 }
 
 func (t mentionText) mentions(term string) bool {
-	needle := strings.ToLower(term)
+	return t.mentionsLowered(strings.ToLower(term))
+}
+
+func (t mentionText) mentionsLowered(needle string) bool {
 	if strings.Contains(t.typ, needle) || strings.Contains(t.data, needle) {
 		return true
 	}
@@ -817,6 +826,9 @@ func verifyBundle(signed string, keys *jose.JWKSet, artifact string) (Bundle, er
 	}
 	if head != b.ChainHead {
 		return Bundle{}, errors.New("audit: bundle chain head does not match its records")
+	}
+	if err := b.Query.About.Check(); err != nil {
+		return Bundle{}, err
 	}
 	return b, nil
 }

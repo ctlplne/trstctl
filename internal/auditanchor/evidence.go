@@ -101,6 +101,9 @@ func verifySignedEvidenceEnvelope(raw []byte, keys *jose.JWKSet) (audit.Bundle, 
 	if len(bundle.Records) > maxArtifactRecords {
 		return audit.Bundle{}, EvidenceEnvelope{}, fmt.Errorf("auditanchor: signed bundle exceeds the %d-record limit", maxArtifactRecords)
 	}
+	if err := bundle.Query.About.Check(); err != nil {
+		return audit.Bundle{}, EvidenceEnvelope{}, err
+	}
 	if bundle.Count != len(bundle.Records) || bundle.TenantID == "" || bundle.Query.TenantID != bundle.TenantID {
 		return audit.Bundle{}, EvidenceEnvelope{}, errors.New("auditanchor: signed bundle count or tenant scope does not match its records")
 	}

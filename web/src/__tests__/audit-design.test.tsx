@@ -76,6 +76,27 @@ describe("Route 035 change-history hierarchy", () => {
     else expect(link).toBeNull();
   });
 
+  it("asks for everything about one name and says what the selection covers", async () => {
+    const user = userEvent.setup();
+    const about = { asked: "site01.web.test", matched: "name", rule: "r", identifier_count: 4, identifiers_digest: "d", cut: ["certificates"] };
+    apiMock.auditWindow.mockResolvedValue({ events: [], about });
+    renderAudit("/audit?about=site01.web.test");
+    await user.click(await screen.findByRole("button", { name: /^Filters/ }));
+    const field = await screen.findByTestId("audit-about");
+    expect(field).toHaveValue("site01.web.test");
+    expect(apiMock.auditWindow).toHaveBeenCalledWith(expect.objectContaining({ about: "site01.web.test" }), expect.anything());
+    const statement = await screen.findByTestId("audit-about-statement");
+    expect(statement).toHaveTextContent("any of its 4 identifiers");
+    expect(statement).toHaveTextContent("the oldest are left out");
+
+    apiMock.auditWindow.mockResolvedValue({ events: [], about: { ...about, asked: "unknown.test", matched: "none", identifier_count: 0, cut: [] } });
+    await user.clear(field);
+    await user.type(field, "unknown.test");
+    await user.click(screen.getByRole("button", { name: "Apply filters" }));
+    await waitFor(() => expect(apiMock.auditWindow).toHaveBeenLastCalledWith(expect.objectContaining({ about: "unknown.test" }), expect.anything()));
+    expect(await screen.findByTestId("audit-about-statement")).toHaveTextContent("Nothing by that name or identifier is known");
+  });
+
   it("shows rotation steps on one clock and retains the original event offset and precision in details", async () => {
     const events = ["2026-12-18T12:43:52.540617Z", "2026-12-18T18:13:53.447675+05:30", "2026-12-18T12:43:53.459182Z"].map((time, i) => ({
       id: "evt-" + i,

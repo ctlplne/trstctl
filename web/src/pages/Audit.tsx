@@ -40,6 +40,7 @@ interface FilterState {
   until: string;
   asOf: string;
   q: string;
+  about: string;
   limit: string;
   window: "earliest" | "latest";
 }
@@ -52,6 +53,7 @@ const defaultFilters: FilterState = {
   until: "",
   asOf: "",
   q: "",
+  about: "",
   limit: "50",
   window: "latest",
 };
@@ -89,6 +91,7 @@ function AuditWorkspace() {
   const archivedPrefix = result.data?.archived_prefix;
   const readableEvents = result.data?.readable_events ?? noReadableEvents;
   const loading = result.loading || result.fetching;
+  const aboutStatement = auditAboutStatement(result.data?.about, t);
   const error = result.errorValue ? noticeFor(result.errorValue, "Could not load audit events") : null;
 
   function clearModuleScope() {
@@ -351,6 +354,14 @@ function AuditWorkspace() {
                   filters={
                     <>
                       <AuditFilterInput
+                        id="audit-about"
+                        description={t("audit.filter.aboutHelp")}
+                        label={t("audit.filter.about")}
+                        value={filters.about}
+                        onChange={(value) => updateFilter("about", value)}
+                        placeholder={t("audit.filter.aboutPlaceholder")}
+                      />
+                      <AuditFilterInput
                         id="audit-feature"
                         label={t("audit.filter.feature")}
                         value={filters.featureID}
@@ -466,9 +477,14 @@ function AuditWorkspace() {
                 </Button>
               </div>
             ) : null}
+            {!loading && !error && aboutStatement ? (
+              <p className="text-sm text-muted-foreground" data-testid="audit-about-statement">
+                {aboutStatement}
+              </p>
+            ) : null}
           </form>
           <EventDetail
-            filtered={Boolean(applied.tool || applied.featureID || applied.action || applied.type || applied.q)}
+            filtered={Boolean(applied.tool || applied.featureID || applied.action || applied.type || applied.q || applied.about)}
             event={selectedCurrent}
             presentation={selectedCurrent ? auditPresentation(selectedCurrent, readableEvents) : undefined}
           />
@@ -606,13 +622,14 @@ function filtersFromSearchParams(searchParams: URLSearchParams): FilterState {
     until: searchParams.get("until") ?? "",
     asOf: searchParams.get("as_of") ?? "",
     q: searchParams.get("q") ?? "",
+    about: searchParams.get("about") ?? "",
     limit: searchParams.get("limit") ?? "50",
     window: searchParams.get("window") === "earliest" ? "earliest" : "latest",
   };
 }
 
 function hasExplicitAuditScope(searchParams: URLSearchParams): boolean {
-  return ["module", "tool", "feature_id", "action", "type", "since", "until", "as_of", "q", "limit", "window"].some((key) => searchParams.has(key));
+  return ["module", "tool", "feature_id", "action", "type", "since", "until", "as_of", "q", "about", "limit", "window"].some((key) => searchParams.has(key));
 }
 
 function lastAuditEventShown(events: AuditEvent[] | null): AuditEvent | null {
@@ -887,6 +904,14 @@ function affectedResourceLinks(event: AuditEvent, readable: AuditEvent["data"]):
   return links;
 }
 
+function auditAboutStatement(about: AuditWindow["about"], t: ReturnType<typeof useTranslation>["t"]): string {
+  if (!about) return "";
+  if (about.matched === "none") return t("audit.about.none");
+  const parts = [t("audit.about.resolved", { count: String(about.identifier_count) })];
+  if (about.cut?.length) parts.push(t("audit.about.cut"));
+  return parts.join(" ");
+}
+
 function toAuditQuery(state: FilterState, tool?: string): AuditQuery {
   const query: AuditQuery = { limit: clampLimit(state.limit), window: state.window };
   if (tool) query.tool = tool;
@@ -896,6 +921,7 @@ function toAuditQuery(state: FilterState, tool?: string): AuditQuery {
   if (state.since.trim()) query.since = state.since.trim();
   if (state.until.trim()) query.until = state.until.trim();
   if (state.q.trim()) query.q = state.q.trim();
+  if (state.about.trim()) query.about = state.about.trim();
   const asOf = Number(state.asOf);
   if (Number.isInteger(asOf) && asOf > 0) query.asOf = asOf;
   return query;

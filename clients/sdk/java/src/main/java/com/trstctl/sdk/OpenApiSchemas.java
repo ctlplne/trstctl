@@ -203,6 +203,7 @@ public final class OpenApiSchemas {
       "AttestedSVID",
       "AttestedSVIDPreview",
       "AttestedSVIDRequest",
+      "AuditAbout",
       "AuditAnchor",
       "AuditAnchorConsistency",
       "AuditAnchorInclusion",

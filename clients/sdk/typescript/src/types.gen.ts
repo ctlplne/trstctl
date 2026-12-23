@@ -16169,6 +16169,25 @@ export interface components {
             public_key_pem: string;
             ttl_seconds?: number;
         };
+        AuditAbout: {
+            /** @description What was asked about. */
+            asked: string;
+            /** @description Kinds of object (identities, certificates, targets) of which more exist than the selection resolves; the oldest are left out. */
+            cut?: string[];
+            identifier_count: number;
+            /** @description The identity IDs, certificate IDs, fingerprints, serials and target IDs the text resolved to, sorted. Listed up to 100; a larger set is stated by identifier_count and identifiers_digest. */
+            identifiers?: string[];
+            /** @description SHA-256 of the sorted identifiers, one per line. */
+            identifiers_digest: string;
+            /** @description What it turned out to be: name, identity, certificate, serial or fingerprint; none when nothing by that text is known. */
+            matched: string;
+            /** @description The text records are matched on when a name was asked. */
+            name?: string;
+            /** @description What a reader needs to know in words: nothing found, or what was left out. */
+            note?: string;
+            /** @description The rule that selects a record. */
+            rule: string;
+        };
         AuditAnchor: {
             /** Format: date-time */
             anchored_at: string;
@@ -16277,6 +16296,7 @@ export interface components {
             type: string;
         };
         AuditEventList: {
+            about?: components["schemas"]["AuditAbout"];
             archived_prefix?: components["schemas"]["AuditArchivedPrefix"];
             count?: number;
             events: components["schemas"]["AuditEvent"][];
@@ -41010,6 +41030,8 @@ export interface operations {
                 as_of?: number;
                 /** @description case-insensitive substring match on event type, privacy-filtered actor subject or role, or event data */
                 q?: string;
+                /** @description everything about one thing: a name, identity ID, certificate ID, serial or fingerprint. The server resolves it in your tenant to the identities, certificates and deployment targets that belong to it and selects the records that mention any of them or the name. The signed export states the identifiers. Unlike q, it finds records that name the thing only by ID. Up to 100 certificates (the newest) are resolved; the answer says when more exist */
+                about?: string;
                 /** @description maximum records to return (1-10000); without a limit, a result over 10000 records returns 413 rather than a partial export */
                 limit?: number;
                 /** @description earliest (default) or latest matching records after tenant and query filters, before the result limit */
@@ -41073,6 +41095,8 @@ export interface operations {
                 as_of?: number;
                 /** @description case-insensitive substring match on event type, privacy-filtered actor subject or role, or event data */
                 q?: string;
+                /** @description everything about one thing: a name, identity ID, certificate ID, serial or fingerprint. The server resolves it in your tenant to the identities, certificates and deployment targets that belong to it and selects the records that mention any of them or the name. The signed export states the identifiers. Unlike q, it finds records that name the thing only by ID. Up to 100 certificates (the newest) are resolved; the answer says when more exist */
+                about?: string;
                 /** @description maximum records to return (1-10000); without a limit, a result over 10000 records returns 413 rather than a partial export */
                 limit?: number;
                 /** @description earliest (default) or latest matching records after tenant and query filters, before the result limit */

@@ -192,7 +192,12 @@ An unavailable archive listing is separate from a live evidence export.
 ### Select an audit window
 
 Search and export accept the same optional filters: `--tool`, `--feature_id`,
-`--action`, `--type`, `--since`, `--until`, `--as_of`, `--q`, `--window`, and `--limit`.
+`--action`, `--type`, `--since`, `--until`, `--as_of`, `--q`, `--about`, `--window`, and `--limit`.
+`--q` keeps the events whose own text contains the string. `--about NAME-OR-ID` selects
+everything about one thing, a name, identity ID, certificate ID, serial or fingerprint,
+including events that name it only by ID (a revocation names the certificate ID, the start
+of a renewal the identity ID); a signed export states what it resolved to
+([an export for one site](compliance.md#an-export-for-one-site)).
 The server intersects filters, then selects the `earliest` (default) or `latest`
 matching events before applying the limit. `--tool` accepts `discover`,
 `certificates`, `workloads_machines`, `secrets`, `software_trust`, `operations`,
@@ -385,7 +390,7 @@ verified, how many cover only records before the window, and how many a later
 subject erasure superseded. `--anchor-cadence` also requires every record to be
 covered by an anchor within that cadence (plus `--anchor-skew`, five minutes by
 default); the newest records are covered by the export's own anchor. A run with
-a content filter (`--type`, `--q`, a tool or feature) is a chain of its own and
+a content filter (`--type`, `--q`, `--about`, a tool or feature) is a chain of its own and
 cannot carry the series; a run selected only by time or sequence keeps the hashes
 its records have in the tenant's full chain, and its `prev_hash` is that chain's
 head just before its first record.

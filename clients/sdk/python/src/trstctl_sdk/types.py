@@ -2679,6 +2679,22 @@ AttestedSVIDRequest = TypedDict(
     total=False,
 )
 
+AuditAbout = TypedDict(
+    'AuditAbout',
+    {
+        'asked': str,
+        'cut': list[str],
+        'identifier_count': int,
+        'identifiers': list[str],
+        'identifiers_digest': str,
+        'matched': str,
+        'name': str,
+        'note': str,
+        'rule': str,
+    },
+    total=False,
+)
+
 AuditAnchor = TypedDict(
     'AuditAnchor',
     {
@@ -2825,6 +2841,7 @@ AuditEvent = TypedDict(
 AuditEventList = TypedDict(
     'AuditEventList',
     {
+        'about': dict[str, Any],
         'archived_prefix': dict[str, Any],
         'count': int,
         'events': list[dict[str, Any]],

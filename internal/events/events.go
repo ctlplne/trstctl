@@ -712,7 +712,13 @@ func (l *Log) append(ctx context.Context, e Event, requireSourceEnvelope bool) (
 		return Event{}, errors.New(importMissingField)
 	}
 	if e.Time.IsZero() {
-		e.Time = time.Now().UTC()
+		e.Time = time.Now()
+	}
+	// A live producer may hand in a time with its own zone offset. One export
+	// must not mix offsets, so new events are always stamped in UTC. An imported
+	// event keeps the exact time it was recorded with.
+	if !requireSourceEnvelope {
+		e.Time = e.Time.UTC()
 	}
 	freshID := false
 	if e.ID == "" {

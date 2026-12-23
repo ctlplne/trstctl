@@ -2031,6 +2031,8 @@ export interface AuditQuery {
   until?: string;
   asOf?: number;
   q?: string;
+  /** A name, identity ID, certificate ID, serial or fingerprint: every record about it. */
+  about?: string;
   limit?: number;
   window?: "earliest" | "latest";
 }

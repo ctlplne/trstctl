@@ -62,8 +62,51 @@ trstctl-cli certificates list --all | jq -r --slurpfile owners owners.json '
 `last issued` is when trstctl recorded the certificate: the last renewal for one that it
 manages, and the first sighting for one that it found. What happened to a certificate in
 between is in the audit history of its identity
-(`trstctl-cli audit events --q shop.example.test`), and the
+(`trstctl-cli audit events --about shop.example.test`), and the
 [signed export](#the-tamper-evidence-trust-model-read-this) proves that history.
+
+### An export for one site
+
+An auditor who asks for "everything that happened to `shop.example.test`" gets it with
+`--about`:
+
+```bash
+trstctl-cli audit export --format jws --about shop.example.test > shop.jws.json
+```
+
+`--about` takes a name, an identity ID, a certificate ID, a serial or a fingerprint. The
+server looks it up in your tenant and selects every record that mentions the name or any
+identifier it found: the identity IDs of that name, their certificates (ID, fingerprint
+and serial) and the deployment targets bound to them. A certificate's ID or serial leads
+to its identity, and an identity's ID to its certificates and targets. The revocation of
+a certificate, which names only the certificate ID, and the start of a renewal, which
+names only the identity ID, are in the file.
+
+The signed bundle states the selection: what was asked, what it turned out to be, the
+rule, and the identifiers (up to 100; a larger set is stated by its count and a SHA-256
+digest). `trstctl-cli audit verify` prints it from the verified bundle, so a reader can
+check the rule against the records. Bundles made before this field existed still verify.
+
+Limits to know:
+
+- A name resolves to at most the newest 100 certificates, 20 identities and 20 targets.
+  When more exist, the statement and the page say that the oldest were left out. Records
+  that name the identity or the name itself are still selected.
+- Records are matched as text, ignoring case. A name that is part of a longer name
+  (`app.test` inside `myapp.test`) also matches. A serial shorter than eight characters
+  is not used as text; the certificate's ID and fingerprint select its records.
+- Nothing known by that text selects nothing: the answer is empty and says so. Another
+  tenant's ID is unknown to you.
+- Credentials that hold secrets (identities of kind `secret` or `api_key`) are not
+  resolved, so `--about` cannot tell you that one exists. Fields the audit view hides stay
+  hidden.
+- Only the signed bundle (`--format jws`) carries the statement. A record stream
+  (`ndjson`, `csv`) holds the selected records and the chain trailer.
+
+`--q` is different: it keeps the records whose own text contains what you typed. It finds
+a record that spells the name and misses one that names the same thing by ID, such as the
+revocation of the site's certificate. Use it for a phrase, such as an actor or a reason;
+use `--about` for a thing.
 
 ## The tamper-evidence trust model (read this)
 

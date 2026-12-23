@@ -84,6 +84,10 @@ type VerificationResult struct {
 	// TSARevocationChecked is true when every one of those certificates'
 	// status was established from evidence issued after its newest timestamp.
 	TSARevocationChecked bool `json:"tsa_revocation_checked"`
+	// About is the selection the signed bundle states, when the export was
+	// asked for the records about one thing. Its identifiers are signed with
+	// the records.
+	About *audit.About `json:"about,omitempty"`
 }
 
 // VerifyArtifact verifies any saved format served by /api/v1/audit/export.
@@ -237,6 +241,7 @@ func verifyJWSEvidence(raw []byte, opts VerificationOptions) (VerificationResult
 		AnchoredAt: envelope.Anchor.AnchoredAt.UTC(), NewestRecordAt: newestRecordTime(bundle.Records),
 		AuditSignatureVerified: true, AnchorVerified: !plain,
 		TimestampArtifactVerified: !plain && envelope.Anchor.Token != nil && len(envelope.Anchor.Token.DER) > 0,
+		About:                     bundle.Query.About,
 	}
 	if plain {
 		// Detail in the artifact is unauthenticated explanatory metadata. The

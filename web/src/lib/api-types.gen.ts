@@ -1917,6 +1917,18 @@ export interface AttestedSVIDRequest {
   ttl_seconds?: number;
 }
 
+export interface AuditAbout {
+  asked: string;
+  cut?: string[];
+  identifier_count: number;
+  identifiers?: string[];
+  identifiers_digest: string;
+  matched: string;
+  name?: string;
+  note?: string;
+  rule: string;
+}
+
 export interface AuditAnchor {
   anchored_at: string;
   chain_head: string;
@@ -2013,6 +2025,7 @@ export interface AuditEvent {
 }
 
 export interface AuditEventList {
+  about?: AuditAbout;
   archived_prefix?: AuditArchivedPrefix;
   count?: number;
   events: AuditEvent[];

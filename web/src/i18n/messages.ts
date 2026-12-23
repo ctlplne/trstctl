@@ -5829,6 +5829,31 @@ export const messages = {
     defaultMessage: "Feature ID",
     description: "Optional canonical feature identifier that intersects the audit tool and text filters.",
   },
+  "audit.filter.about": {
+    defaultMessage: "About",
+    description: "Label of the audit field that selects every event about one name or identifier.",
+  },
+  "audit.filter.aboutHelp": {
+    defaultMessage:
+      "A name, identity ID, certificate ID, serial or fingerprint. Shows every event about it, including events that name it only by ID. Search text finds only events that contain that text.",
+    description: "Help for the audit About field.",
+  },
+  "audit.filter.aboutPlaceholder": {
+    defaultMessage: "site01.web.test",
+    description: "Example name in the audit About field.",
+  },
+  "audit.about.none": {
+    defaultMessage: "Nothing by that name or identifier is known in this tenant, so no events are shown.",
+    description: "Audit About field: nothing is known by the text asked about.",
+  },
+  "audit.about.resolved": {
+    defaultMessage: "Showing events that mention this name or any of its {count} identifiers. The signed export states them.",
+    description: "Audit About field: what the selection covers.",
+  },
+  "audit.about.cut": {
+    defaultMessage: "More certificates belong to it than one selection follows, so the oldest are left out.",
+    description: "Audit About field: the selection was cut at its limit.",
+  },
   "audit.filter.actionHelp": {
     defaultMessage: "Use the catalog action, such as ingest. All selected filters must match.",
     description: "Help for audit.filter.actionHelp in the operator console.",

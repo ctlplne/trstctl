@@ -731,7 +731,11 @@ is signed with as a PEM file and shows its SHA-256 for comparison over another c
 **Change history** opens with the newest 50 matching tenant events and answers who
 changed what, when, and whether the last event shown records a result. It does not
 call that window the complete history. **Search activity** opens the filters, event rows, and
-exact event detail. Signatures and export, reports on demand, and collector delivery remain in three
+exact event detail. The **About** filter takes a name, identity ID, certificate ID, serial or
+fingerprint and shows every event about it, also the events that name it only by ID, such as
+a revocation or the start of a renewal; the search box finds only events that contain its
+text. The page says how many identifiers the selection covers, or that nothing by that text
+is known, and the signed export carries the same statement. Signatures and export, reports on demand, and collector delivery remain in three
 separate closed sections until requested. This keeps the default page calm without
 removing tenant-scoped evidence or operational controls.
 
