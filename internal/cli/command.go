@@ -197,7 +197,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"compliance", "report-runs", "release-hold"}, Method: "DELETE", Path: "/api/v1/compliance/report-runs/{id}/legal-hold", Summary: "Release a report run's legal hold back to the report retention"},
 	{Name: []string{"archives", "legal-holds", "place"}, Method: "POST", Path: "/api/v1/archives/legal-holds", Body: bodyFile, Summary: "Hold one archive object in the bucket with an S3 legal hold"},
 	{Name: []string{"archives", "legal-holds", "release"}, Method: "DELETE", Path: "/api/v1/archives/legal-holds/{id}", Summary: "Release an archive object's S3 legal hold"},
-	{Name: []string{"archives", "legal-holds", "list"}, Method: "GET", Path: "/api/v1/archives/legal-holds", Summary: "List archive legal holds and what the bucket read back"},
+	{Name: []string{"archives", "legal-holds", "list"}, Method: "GET", Path: "/api/v1/archives/legal-holds", Query: []string{"limit", "cursor"}, Summary: "List archive legal holds and what the bucket read back"},
 	{Name: []string{"spiffe", "upstream-jwt-keys", "list"}, Method: "GET", Path: "/api/v1/spiffe/upstream-jwt-keys", Query: []string{"ca_authority_id"}, Summary: "List the unexpired JWT signing keys of the caller's trust domain (every trust domain for an operator holding no standing approval)"},
 	{Name: []string{"endpoints", "key-custody"}, Method: "GET", Path: "/api/v1/endpoints/key-custody", Summary: "List where each deployment target's private key is generated: host agent or control plane"},
 	{Name: []string{"enrollment", "diagnostics"}, Method: "GET", Path: "/api/v1/enrollment/diagnostics", Summary: "List recent enrollment refusals with the failing step, cause and remediation"},

@@ -10,7 +10,11 @@ import { apiProblemMessage } from "@/lib/apiProblem";
 import { useRetryKey } from "@/lib/useRetryKey";
 
 // The same rule the invitation form applies to an address; an empty one removes it.
-const addressRule = z.string().trim().max(320).pipe(z.union([z.literal(""), z.email()]));
+const addressRule = z
+  .string()
+  .trim()
+  .max(320)
+  .pipe(z.union([z.literal(""), z.email()]));
 
 /** Every member can set their own display name and mail address here, whatever
  * their roles. Roles are not part of this change. */

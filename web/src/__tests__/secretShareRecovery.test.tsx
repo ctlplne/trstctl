@@ -77,8 +77,13 @@ describe("one-time share redemption recovery", () => {
 
   it("shows the time zone beside the expiry of a new share token", async () => {
     previewShare.mockResolvedValue({
-      effect_free: true, ready: true, blockers: [], request_fingerprint: "fp", effective_ttl_seconds: 300,
-      required_permission: "secrets:write", secret_data_handling: "Nothing is stored.",
+      effect_free: true,
+      ready: true,
+      blockers: [],
+      request_fingerprint: "fp",
+      effective_ttl_seconds: 300,
+      required_permission: "secrets:write",
+      secret_data_handling: "Nothing is stored.",
     });
     createShare.mockResolvedValue({ token: "fixture-share-token", expires_at: "2026-06-19T12:00:00Z" });
     render(

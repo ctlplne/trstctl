@@ -1179,6 +1179,7 @@ func TestMigration0197KeepsExistingRoutesManualAndConstrainsAutomaticScopes(t *t
 const contentPrefixVersion = 31
 
 var valueChangingMigrationContentHarnesses = map[int]bool{
+	647: true, // TestMigrationDataContentBackfills/0647_secret_rotation_value_form
 	643: true, // TestMigrationDataContentBackfills/0643_outbox_outage_attempts
 	636: true, // TestMigrationDataContentBackfills/0636_expiry_interim
 	624: true, // TestMigrationDataContentBackfills/0624_pam_personal_sessions_require_opt_in
@@ -2652,6 +2653,7 @@ func testMigration0527MemberRecoveryStateStartsClear(t *testing.T) {
 
 // TestMigrationDataContentBackfills checks each SCHEMA-002 value change on populated tenants at the exact N-1 -> N boundary.
 func TestMigrationDataContentBackfills(t *testing.T) {
+	t.Run("0647_secret_rotation_value_form", testMigration0647AcceptsNoChangeOfForm)
 	t.Run("0643_outbox_outage_attempts", testMigration0643CountsNoEarlierOutage)
 	t.Run("0636_expiry_interim", testMigration0636RetainsExpiryRouting)
 	t.Run("0624_pam_personal_sessions_require_opt_in", testMigration0624PAMPersonalSessionsRequireOptIn)
@@ -7766,6 +7768,30 @@ func testMigration0636RetainsExpiryRouting(t *testing.T) {
 			if err := pool.QueryRow(ctx, `INSERT INTO outbox (tenant_id,destination,payload,idempotency_key,status)
               VALUES ($1,'notification.expiry_owner',$2,'new-owner','pending') RETURNING expiry_interim`, tenantB, []byte("{}")).Scan(&interim); err != nil || interim {
 				t.Fatalf("0636 ordinary new owner message interim=%t: %v", interim, err)
+			}
+		})
+}
+
+// Nobody was asked about the form of the value when these schedules were made, so none of them
+// has accepted that it changes. Everything else in them stays, a recorded failure among it.
+func testMigration0647AcceptsNoChangeOfForm(t *testing.T) {
+	stable := fmt.Sprintf(`SELECT (to_jsonb(s) - 'value_form_accepted')::text
+        FROM secret_rotation_schedules s WHERE tenant_id IN ('%s','%s') ORDER BY tenant_id, id`, tenantA, tenantB)
+	runPopulatedDefaultMigrationHarness(t, 647, stable,
+		func(ctx context.Context, pool *pgxpool.Pool) {
+			for _, tenant := range []string{tenantA, tenantB} {
+				if _, err := pool.Exec(ctx, `INSERT INTO secret_rotation_schedules
+                    (tenant_id, id, name, provider, secret_key, old_ref, interval_seconds, enabled, next_run_at, last_run_status, last_error, created_at, updated_at)
+                    VALUES ($1, gen_random_uuid(), 'daily', 'static:db', 'db/app', 'app_a', 86400, true, now(), 'failed', 'scheduled rotation failed', now(), now()),
+                           ($1, gen_random_uuid(), 'paused', 'static:db', 'db/other', 'other_a', 3600, false, now(), '', '', now(), now())`, tenant); err != nil {
+					t.Fatalf("seed pre-0647 schedules: %v", err)
+				}
+			}
+		},
+		func(ctx context.Context, pool *pgxpool.Pool, want int) {
+			var asked int
+			if err := pool.QueryRow(ctx, `SELECT count(*) FROM secret_rotation_schedules WHERE tenant_id IN ($1,$2) AND NOT value_form_accepted`, tenantA, tenantB).Scan(&asked); err != nil || asked != want {
+				t.Fatalf("0647 left %d of %d schedules without an acceptance: %v", asked, want, err)
 			}
 		})
 }

@@ -164,9 +164,14 @@ func TestServedMCPImportReview(t *testing.T) {
 				t.Errorf("review missing %q", want)
 			}
 		}
-		for _, private := range []string{name, host, application, email, fp} {
+		// The label is the requester's own word for the import, and a reviewer reads what was
+		// asked. What the export says stays out of a request that is kept.
+		if !strings.Contains(string(list), name) {
+			t.Error("the review does not name the import")
+		}
+		for _, private := range []string{host, application, email, fp} {
 			if strings.Contains(string(list), private) {
-				t.Fatal("private source data leaked into the review")
+				t.Fatalf("the review shows %q of the export", private)
 			}
 		}
 		return row.mcpReviewRow

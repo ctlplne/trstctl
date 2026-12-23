@@ -237,7 +237,7 @@ func mapTransitError(err error) error {
 		return errStatus(http.StatusBadRequest, "min_available_version must be above the oldest retained version and at most the current version")
 	}
 	if errors.Is(err, transit.ErrKeyNotFound) {
-		return errStatus(http.StatusNotFound, err.Error())
+		return errStatusFrom(http.StatusNotFound, err)
 	}
 	msg := err.Error()
 	switch {

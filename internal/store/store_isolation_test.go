@@ -240,8 +240,10 @@ func TestSystemPoolProductionUseInventory(t *testing.T) {
 		// (tenant_id, destination, idempotency_key) and then completes each
 		// through its tenant RLS transaction; no payload or secret is read.
 		// The fifth asks before a sweep whether any row is open at all, and
-		// reads nothing but that answer.
-		"internal/orchestrator/outbox.go": 5,
+		// reads nothing but that answer. The sixth is a new leader's: it ends the
+		// leases of workers that are gone on work inside this installation, by
+		// destination, and reads no row.
+		"internal/orchestrator/outbox.go": 6,
 		// A98-L1: the lease hold moves a live claim's lease_until ahead while
 		// its worker delivers it — the same one-row UPDATE by id, tenant, lease
 		// worker and attempt as finalizeClaim, through WithSystemFirst, reading
