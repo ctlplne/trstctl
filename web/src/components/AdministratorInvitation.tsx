@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
+import { ReauthenticationNotice } from "@/components/ReauthenticationNotice";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -53,10 +54,14 @@ export function AdministratorInvitation() {
       current = false;
     };
   }, [open]);
+  // The server asks for a sign-in within the last 15 minutes. The person signs in
+  // in another window, so what they typed here stays.
+  const [needsSignIn, setNeedsSignIn] = useState(false);
   const [command, setCommand] = useState(newIdempotencyKey);
   const issue = handleSubmit(async ({ username, role, email }) => {
     if (isSubmitting || issued) return;
     setError("");
+    setNeedsSignIn(false);
     try {
       const response = await fetch("/auth/local/invitations", {
         method: "POST",
@@ -67,7 +72,8 @@ export function AdministratorInvitation() {
         body: JSON.stringify({ username, role, ...(email ? { email } : {}) }),
       });
       if (!response.ok) {
-        setError(t(response.status === 401 ? "auth.invite.fresh" : response.status === 409 ? "auth.invite.nameTaken" : "auth.invite.issueFailed"));
+        if (response.status === 401) setNeedsSignIn(true);
+        else setError(t(response.status === 409 ? "auth.invite.nameTaken" : "auth.invite.issueFailed"));
         return;
       }
       const grant = await response.json();
@@ -85,6 +91,7 @@ export function AdministratorInvitation() {
   function changed() {
     setCommand(newIdempotencyKey());
     setError("");
+    setNeedsSignIn(false);
   }
   function close() {
     setOpen(false);
@@ -161,6 +168,7 @@ export function AdministratorInvitation() {
         </>
       )}
       {error && <p role="alert">{error}</p>}
+      {needsSignIn && <ReauthenticationNotice maxAgeSeconds={900} />}
       <div className="flex flex-wrap gap-2">
         {!issued && (
           <Button type="submit" loading={isSubmitting}>

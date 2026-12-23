@@ -37,29 +37,32 @@ import {
   type Member,
   type OIDCMappingStatus,
   type PAMApprovalRequest,
+  type PAMOwnRequest,
   type PAMSession,
   type PAMSessionRequest,
-  type PAMTargetList,
   type RoleList,
   ReauthenticationRequiredError,
 } from "@/lib/api";
 import { apiProblemMessage } from "@/lib/apiProblem";
 import { isAccessDenied } from "@/lib/apiTransport";
 import { useCapabilities, useRuntimeOperationExecution } from "@/lib/capabilities";
-import { browserGrantState, sessionSummary } from "@/lib/pamSession";
-import { useApiQuery } from "@/lib/query";
+import { browserGrantState, hasSSHGateway, PAM_BROWSER_TYPES, sessionSummary } from "@/lib/pamSession";
+import { useApiQuery, useQueryClient } from "@/lib/query";
+import { useRetryKey } from "@/lib/useRetryKey";
 import { PAMAutoApprovalPanel } from "@/pages/PAMAutoApprovalPanel";
 import { PAMFoldersPanel } from "@/pages/PAMFoldersPanel";
 import { PAMGatewayPoolsPanel } from "@/pages/PAMGatewayPoolsPanel";
 import { PAMTargetsPanel } from "@/pages/PAMTargetsPanel";
 import { PAMDiscoveryPanel } from "@/pages/PAMDiscoveryPanel";
 import { PAMCheckoutPanel } from "@/pages/PAMCheckoutPanel";
+import { OWN_REQUESTS_KEY, PAMOwnRequestsPanel, type OwnRequestActivation } from "@/pages/PAMOwnRequestsPanel";
 import { PAMBreakGlassPanel } from "@/pages/PAMBreakGlassPanel";
 import { PAMEmergencyRespondersPanel } from "@/pages/PAMEmergencyRespondersPanel";
 import { PAMSignInsPanel } from "@/pages/PAMSignInsPanel";
 import { PAMRecordingSearchPanel } from "@/pages/PAMRecordingSearchPanel";
 import { PAMAccountFlagsPanel } from "@/pages/PAMAccountFlagsPanel";
 import { CustomRoleDialog } from "@/pages/access/CustomRoleDialog";
+import { OwnProfileDialog } from "@/pages/access/OwnProfileDialog";
 import type { StatusTone } from "@/lib/statusVocab";
 
 // Every session type a request may name: the browser opens SSH, PostgreSQL
@@ -82,7 +85,6 @@ const PAM_SESSION_TYPES = [
   "netdevice",
   "webconsole",
 ] as const;
-const PAM_BROWSER_TYPES = new Set<string>(["postgres", "ssh", "kubernetes", "mysql", "mongodb", "redis"]);
 // A259-L5: the session types with a database console in the browser.
 const PAM_CONSOLE_TYPES = new Set<string>(["postgres", "mysql", "mongodb", "redis"]);
 // Use the issuer's minimum even if the form is submitted with Enter.
@@ -127,20 +129,6 @@ const pamFormSchema = z
 
 type PAMSessionFormState = z.infer<typeof pamFormSchema>;
 
-// The target's gateway generates the SSH key for both CLI and browser sessions.
-// Never infer that binding from a name, a disabled row or another target type.
-function hasSSHGateway(catalog: PAMTargetList | null | undefined, id: string, personal: boolean) {
-  return catalog?.items.some(
-    (target) =>
-      target.target_type === "ssh" &&
-      target.enabled &&
-      (!personal || target.allow_personal_sessions) &&
-      target.id === id.trim() &&
-      !!target.gateway_agent_id?.trim() &&
-      !!target.gateway_address?.trim(),
-  );
-}
-
 const defaultPAMSessionForm: PAMSessionFormState = {
   target_type: "postgres",
   target_id: "",
@@ -179,6 +167,10 @@ function validMemberPage(rows: Member[], tenant: string | undefined, previous: M
 
 function AccessWorkspace() {
   const { user } = useAuth();
+  const queryClient = useQueryClient();
+  const memberKey = useRetryKey();
+  const tokenKey = useRetryKey();
+  const offboardKey = useRetryKey();
   const providers = useRuntimeOperationExecution("listDynamicSecretProviders");
   const capabilities = useCapabilities();
   const providerAccess =
@@ -241,6 +233,8 @@ function AccessWorkspace() {
   const editMemberTriggerRef = useRef<HTMLButtonElement | null>(null);
   const customRoleTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [customRoleOpen, setCustomRoleOpen] = useState(false);
+  const [ownProfileOpen, setOwnProfileOpen] = useState(false);
+  const ownProfileTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [roleNotice, setRoleNotice] = useState<string | null>(null);
   const [roleError, setRoleError] = useState<string | null>(null);
   const [accessKeyOpen, setAccessKeyOpen] = useState(false);
@@ -397,6 +391,7 @@ function AccessWorkspace() {
   const holdsExistingRoles = (member: Member) =>
     member.subject !== user?.subject && (member.roles?.length ? member.roles.every((role) => assignableNames.has(role)) : unrestricted);
   const permittedToOffboard = members.filter((member) => member.status === "active" && holdsExistingRoles(member));
+  const ownMember = members.find((member) => member.subject === user?.subject);
   const existingPerson = members.find((member) => member.subject === memberSubject.trim());
   const memberBlocked = memberSubject.trim() === user?.subject || (existingPerson && (!holdsExistingRoles(existingPerson) || existingPerson.source === "scim"));
   const canSaveMember =
@@ -599,13 +594,15 @@ function AccessWorkspace() {
     setNotice(null);
     const subject = memberSubject.trim();
     try {
-      await api.upsertMember(subject, {
+      const body = {
         display_name: memberDisplayName.trim(),
         email: memberEmail.trim(),
         roles: memberRoles,
         // A contact or role edit does not convert a local membership into a manual grant.
-        source: editingMember?.source === "local" ? "local" : "manual",
-      });
+        source: editingMember?.source === "local" ? ("local" as const) : ("manual" as const),
+      };
+      await api.upsertMember(subject, body, memberKey.keyFor({ subject, body }));
+      memberKey.finish();
       await loadOverview();
       setNotice(t(editingMember ? "admin.access.rolesSavedNotice" : "admin.access.addedNotice", { subject }));
       setMemberSubject("");
@@ -627,7 +624,9 @@ function AccessWorkspace() {
     setNotice(null);
     setRevealedToken(null);
     try {
-      const created = await api.createAPIToken({ subject: tokenSubject.trim(), scopes: csvList(tokenScopes) });
+      const tokenRequest = { subject: tokenSubject.trim(), scopes: csvList(tokenScopes) };
+      const created = await api.createAPIToken(tokenRequest, tokenKey.keyFor(tokenRequest));
+      tokenKey.finish();
       setRevealedToken({ id: created.id, token: created.token });
       const tokenPage = await api.apiTokens({ includeRevoked: true, limit: 50 });
       setTokens({ ...tokenPage, items: tokenPage.items ?? [] });
@@ -647,7 +646,9 @@ function AccessWorkspace() {
     setNotice(null);
     const subject = offboardSubject.trim();
     try {
-      const result = await api.offboardMember(subject, { reason: offboardReason.trim() });
+      const offboardRequest = { reason: offboardReason.trim() };
+      const result = await api.offboardMember(subject, offboardRequest, offboardKey.keyFor({ subject, offboardRequest }));
+      offboardKey.finish();
       await loadOverview();
       if (sessionDetailsLoaded) await loadSessionDetails(true);
       setNotice(t("admin.access.offboardedNotice", { subject: result.member.subject, count: result.revoked_token_count }));
@@ -710,6 +711,7 @@ function AccessWorkspace() {
   const pamDialogEpoch = useRef(0);
   function closePAMDialog() {
     pamDialogEpoch.current++;
+    void queryClient.invalidateQueries({ queryKey: OWN_REQUESTS_KEY });
     setPAMBusy(false);
     setPAMFormOpen(false);
     setPAMFormError(null);
@@ -732,6 +734,7 @@ function AccessWorkspace() {
 
   async function requestPrivilegedSession(form: PAMSessionFormState) {
     const epoch = pamDialogEpoch.current;
+    let sentRequestID = "";
     setPAMBusy(true);
     setPAMFormError(null);
     try {
@@ -753,18 +756,68 @@ function AccessWorkspace() {
       };
       if (!pamExact) setPAMBrowser(form.browser && PAM_BROWSER_TYPES.has(form.target_type));
       setPAMExact(input);
+      sentRequestID = input.request_id;
       const pending = await api.requestPAMSession(input, `pam-request-${requestID}`);
+      void queryClient.invalidateQueries({ queryKey: OWN_REQUESTS_KEY });
       if (epoch === pamDialogEpoch.current) setPAMPending(pending);
     } catch (err) {
       if (epoch !== pamDialogEpoch.current) return;
       if (err instanceof ReauthenticationRequiredError) {
         setPAMReauth(err.maxAgeSeconds);
+      } else if (answerLost(err)) {
+        await recoverLostRequest(sentRequestID, err, epoch);
       } else {
         setPAMFormError(accessProblemMessage(err, t("admin.access.sessionOpenFailed")));
       }
     } finally {
       if (epoch === pamDialogEpoch.current) setPAMBusy(false);
     }
+  }
+
+  // A request the server recorded can still look failed to the browser: the
+  // answer was lost or the server was slow. Before offering a retry, ask the
+  // server whether the request exists, and continue with it if it does.
+  async function recoverLostRequest(requestID: string, cause: unknown, epoch: number) {
+    try {
+      const page = await api.pamOwnRequests({ limit: 20 });
+      const found = page.items.find((item) => item.request_id === requestID && item.status !== "superseded");
+      if (found) {
+        setPAMPending(approvalFromOwnRequest(found, user?.subject ?? ""));
+        setPAMFormError(null);
+        void queryClient.invalidateQueries({ queryKey: OWN_REQUESTS_KEY });
+        return;
+      }
+      setPAMFormError(accessProblemMessage(cause, t("admin.access.sessionOpenFailed")));
+    } catch {
+      if (epoch === pamDialogEpoch.current) setPAMFormError(t("admin.access.myRequests.lookupFailed"));
+    }
+  }
+
+  // An approved request is activated from the list of one's own requests.
+  // The dialog continues the same path: the exact request, its approval and,
+  // where the server asks for one, a fresh sign-in.
+  function resumeOwnRequest(row: PAMOwnRequest, activation: OwnRequestActivation) {
+    const exact: PAMSessionRequest = {
+      request_id: row.request_id,
+      method: "browser_session",
+      payload_base64: "",
+      role: row.role,
+      target_id: row.target_id,
+      target_type: row.target_type as PAMSessionRequest["target_type"],
+      ...(row.reason ? { reason: row.reason } : {}),
+      ...(row.ttl_seconds ? { ttl_seconds: row.ttl_seconds } : {}),
+      ...(row.target_type === "ssh" && row.ssh_principal ? { ssh_principal: row.ssh_principal } : {}),
+      ...(row.target_type === "ssh" && activation.sshPublicKey ? { ssh_public_key: activation.sshPublicKey } : {}),
+    };
+    pamDialogEpoch.current++;
+    setPAMRequestID(row.request_id);
+    setPAMExact(exact);
+    setPAMBrowser(!!activation.browser);
+    setPAMPending(approvalFromOwnRequest(row, user?.subject ?? ""));
+    setPAMCreated(null);
+    setPAMFormError(null);
+    setPAMReauth(null);
+    setPAMFormOpen(true);
   }
 
   // A258: a named responder opens a session at once, without review; every
@@ -825,6 +878,7 @@ function AccessWorkspace() {
         },
         `pam-activate-${pamExact.request_id}`,
       );
+      void queryClient.invalidateQueries({ queryKey: OWN_REQUESTS_KEY });
       if (!recordPAMActivation(created, epoch)) return;
       setPAMCreated(pamBrowser ? sessionSummary(created) : created);
       setPAMExact(null);
@@ -1143,6 +1197,9 @@ function AccessWorkspace() {
                       <td>
                         <span className="font-medium">{member.display_name || member.subject}</span>
                         {member.display_name ? <span className="mt-1 block break-all font-mono text-xs text-muted-foreground">{member.subject}</span> : null}
+                        {member.email && member.email !== member.subject ? (
+                          <span className="mt-1 block break-all text-xs text-muted-foreground">{member.email}</span>
+                        ) : null}
                       </td>
                       <td className="font-mono text-xs">{(member.roles ?? []).join(", ") || "—"}</td>
                       <td>{member.status}</td>
@@ -1179,6 +1236,20 @@ function AccessWorkspace() {
                           </Button>
                         ) : member.source === "scim" ? (
                           <span className="text-xs text-muted-foreground">{t("admin.access.scimRolesAtIdP")}</span>
+                        ) : null}
+                        {member.subject === user?.subject && member.status === "active" && member.source !== "scim" ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={(event) => {
+                              ownProfileTriggerRef.current = event.currentTarget;
+                              setOwnProfileOpen(true);
+                            }}
+                          >
+                            <Pencil className="h-4 w-4" aria-hidden="true" />
+                            {t("admin.access.ownProfile.button")}
+                          </Button>
                         ) : null}
                       </td>
                     </tr>
@@ -1306,6 +1377,7 @@ function AccessWorkspace() {
                   </UnavailableState>
                 ) : null}
               </section>
+              {pamRows && canRequestSession ? <PAMOwnRequestsPanel onActivate={resumeOwnRequest} /> : null}
               {pamRows ? (
                 <>
                   {/* CR-001: a rule approves in reviewers' place, so changing one needs access:approve as well as access:write. */}
@@ -1636,6 +1708,19 @@ function AccessWorkspace() {
             </div>
           </form>
         </Dialog>
+      ) : null}
+
+      {ownProfileOpen && ownMember ? (
+        <OwnProfileDialog
+          member={ownMember}
+          returnFocusRef={ownProfileTriggerRef}
+          onClose={() => setOwnProfileOpen(false)}
+          onSaved={(saved) => {
+            setOwnProfileOpen(false);
+            setMembers((current) => current.map((item) => (item.subject === saved.subject ? { ...item, ...saved } : item)));
+            setNotice(t("admin.access.ownProfile.saved"));
+          }}
+        />
       ) : null}
 
       {pamDetail ? (
@@ -2489,6 +2574,28 @@ function accessProblemMessage(error: unknown, fallback: string): string {
 
 function formatOptionalDate(value: string | undefined, policy: FormatPolicy): string {
   return value ? formatDateTime(value, policy) : "—";
+}
+
+// Only an answer that never arrived, or a server failure, leaves the outcome
+// unknown. A refusal of the request itself is a clear answer.
+function answerLost(error: unknown): boolean {
+  return !(error instanceof ApiError) || error.status === 0 || error.status >= 500;
+}
+
+function approvalFromOwnRequest(row: PAMOwnRequest, subject: string): PAMApprovalRequest {
+  return {
+    request_id: row.request_id,
+    approval_request_id: row.approval_request_id,
+    intent_digest: row.intent_digest,
+    status: row.status,
+    subject,
+    target_type: row.target_type as PAMApprovalRequest["target_type"],
+    target_id: row.target_id,
+    role: row.role,
+    approval_count: row.approval_count,
+    required_approvals: row.required_approvals,
+    expires_at: row.expires_at,
+  };
 }
 
 function disabledPAMBroker(error: unknown): boolean {

@@ -798,9 +798,8 @@ func approvalRequestOutboxEntry(tenantID string, request projections.ApprovalReq
 	alert, err := json.Marshal(notify.Alert{
 		Kind: notify.KindApprovalRequest, TenantID: tenantID,
 		OperationID: "approval-" + request.ID, RequestBinding: request.IntentDigest,
-		Subject: request.ResourceID,
-		Detail: fmt.Sprintf("%s requested approval to %s %s %s", request.Requester,
-			request.Action, request.ResourceKind, request.ResourceID),
+		Subject:  request.ResourceID,
+		Detail:   approvalNoticeDetail(request),
 		Severity: notify.AlertSeverityWarning,
 	})
 	if err != nil {

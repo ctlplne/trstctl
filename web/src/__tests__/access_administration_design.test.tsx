@@ -1039,12 +1039,16 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     await user.click(within(dialog).getByRole("button", { name: "Add person" }));
 
     await waitFor(() =>
-      expect(apiMock.upsertMember).toHaveBeenCalledWith(member.subject, {
-        display_name: member.display_name,
-        email: member.email,
-        roles: ["operator", "auditor"],
-        source: "manual",
-      }),
+      expect(apiMock.upsertMember).toHaveBeenCalledWith(
+        member.subject,
+        {
+          display_name: member.display_name,
+          email: member.email,
+          roles: ["operator", "auditor"],
+          source: "manual",
+        },
+        expect.any(String),
+      ),
     );
     await waitFor(() => expect(apiMock.members).toHaveBeenCalledTimes(2));
     expect(screen.queryByRole("dialog", { name: "Add person" })).not.toBeInTheDocument();
@@ -1066,12 +1070,16 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     await user.type(within(dialog).getByRole("textbox", { name: "Email" }), email);
     await user.click(within(dialog).getByRole("button", { name: "Save roles" }));
     await waitFor(() => expect(apiMock.upsertMember).toHaveBeenCalledTimes(1));
-    expect(apiMock.upsertMember).toHaveBeenCalledWith(local.subject, {
-      display_name: local.display_name,
-      email,
-      roles: local.roles,
-      source: "local",
-    });
+    expect(apiMock.upsertMember).toHaveBeenCalledWith(
+      local.subject,
+      {
+        display_name: local.display_name,
+        email,
+        roles: local.roles,
+        source: "local",
+      },
+      expect.any(String),
+    );
   });
 
   const nextMember = { ...member, subject: "worker-51", email: "second@test.invalid" };
@@ -1207,12 +1215,16 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     await user.click(within(dialog).getByRole("checkbox", { name: "operator" }));
     await user.click(within(dialog).getByRole("button", { name: "Save roles" }));
     await waitFor(() =>
-      expect(apiMock.upsertMember).toHaveBeenCalledWith(member.subject, {
-        display_name: member.display_name,
-        email: member.email,
-        roles: ["auditor"],
-        source: "manual",
-      }),
+      expect(apiMock.upsertMember).toHaveBeenCalledWith(
+        member.subject,
+        {
+          display_name: member.display_name,
+          email: member.email,
+          roles: ["auditor"],
+          source: "manual",
+        },
+        expect.any(String),
+      ),
     );
     await waitFor(() => expect(apiMock.members).toHaveBeenCalledTimes(2));
     expect(screen.queryByRole("dialog", { name: "Edit person's roles" })).not.toBeInTheDocument();
@@ -1276,7 +1288,7 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
 
     await user.click(confirm);
     await user.click(offboard);
-    await waitFor(() => expect(apiMock.offboardMember).toHaveBeenCalledWith(member.subject, { reason: "Role ended" }));
+    await waitFor(() => expect(apiMock.offboardMember).toHaveBeenCalledWith(member.subject, { reason: "Role ended" }, expect.any(String)));
     await waitFor(() => expect(apiMock.members).toHaveBeenCalledTimes(2));
     expect(screen.queryByRole("alertdialog", { name: "Offboard a person?" })).not.toBeInTheDocument();
   });
@@ -1391,7 +1403,7 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     const dialog = screen.getByRole("dialog", { name: "Create access key" });
     expect(within(dialog).getByRole("textbox", { name: "Subject" })).toHaveValue(member.subject);
     await user.click(within(dialog).getByRole("button", { name: "Create access key" }));
-    await waitFor(() => expect(apiMock.createAPIToken).toHaveBeenCalledWith({ subject: member.subject, scopes: ["access:read"] }));
+    await waitFor(() => expect(apiMock.createAPIToken).toHaveBeenCalledWith({ subject: member.subject, scopes: ["access:read"] }, expect.any(String)));
     expect(await within(dialog).findByText("Copy this key now. It will not be shown again.")).toBeInTheDocument();
     expect(within(dialog).getByText("token-2")).toBeInTheDocument();
     expect(within(dialog).getByText("reveal-once-value")).toBeInTheDocument();

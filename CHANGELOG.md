@@ -48,6 +48,30 @@
 - Home stops asking for a second administrator after **Just me** and once two members can
   administer or approve. The weekly chart of results ends with today, and **Need attention**
   no longer counts alerts about certificates that were renewed since.
+- A request for privileged access can be found and used after its dialog is closed. Under
+  **People and roles → Sessions and access keys**, **Your access requests** lists what you
+  asked for (waiting, approved and not yet activated, denied, expired) with the target, role,
+  reason and deadline. **Activate** continues an approved request, asking for a fresh sign-in
+  where it is needed, and **Withdraw** takes back one that waits
+  (`trstctl-cli access sessions requests`, `access sessions withdraw`). When the answer to a
+  request is lost, the page looks for the request before it offers another try, so one click
+  no longer makes two requests; the member, access-key and offboarding forms send the same
+  key when you save again.
+- Approval mail says who asks for what: the target, role or account, the reason in the
+  requester's words (on its own line, cut at 200 characters), how long, and until when it can
+  be decided. The same goes for certificates, secrets and managed keys.
+- Every member can set their own display name and mail address, also the only administrator:
+  **Edit my details** in the roster, or `trstctl-cli access profile set`. Roles stay as they are.
+- Inviting a second local user in one sign-in offers **Sign in again** inside the form and
+  keeps what you typed.
+- New documentation: what offboarding a person ends and what it leaves
+  ([Policy & governance](docs/features/policy-and-governance.md#offboarding-a-person)), a worked
+  emergency access for a person with the proof a responder needs, the way from a discovered
+  database account to one that can be checked out
+  ([Incident response & JIT](docs/features/incident-and-jit.md)), carrying a revocation list
+  to a host that cannot reach the control plane, the one-minute start of SSH certificates and
+  accounts locked with `!` ([SSH](docs/features/ssh.md)), and the short socket path the
+  evaluation profile needs.
 - An outage of the signer or of the event log is waited out, and requests say so. After
   about eight minutes without the signer, every waiting request, renewal and revocation
   ended as failed, and until then nothing told why. They now wait for as long as the

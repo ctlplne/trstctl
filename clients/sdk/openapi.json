@@ -40495,6 +40495,22 @@
         ],
         "type": "object"
       },
+      "MemberProfileRequest": {
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "email": {
+            "description": "one plain mail address, or empty to remove it",
+            "type": "string"
+          }
+        },
+        "required": [
+          "display_name",
+          "email"
+        ],
+        "type": "object"
+      },
       "MemberRequest": {
         "properties": {
           "display_name": {
@@ -50411,6 +50427,101 @@
               "$ref": "#/components/schemas/PAMImportedAccount"
             },
             "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "PAMOwnRequest": {
+        "properties": {
+          "approval_count": {
+            "type": "integer"
+          },
+          "approval_request_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "intent_digest": {
+            "type": "string"
+          },
+          "personal": {
+            "description": "the request uses your own sign-in, so activation asks for a fresh sign-in",
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "request_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "required_approvals": {
+            "type": "integer"
+          },
+          "role": {
+            "type": "string"
+          },
+          "ssh_principal": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "approved",
+              "denied",
+              "expired",
+              "superseded",
+              "consumed"
+            ],
+            "type": "string"
+          },
+          "target_id": {
+            "type": "string"
+          },
+          "target_type": {
+            "type": "string"
+          },
+          "ttl_seconds": {
+            "description": "how long the session lasts once activated",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "request_id",
+          "approval_request_id",
+          "intent_digest",
+          "status",
+          "target_type",
+          "target_id",
+          "role",
+          "personal",
+          "approval_count",
+          "required_approvals",
+          "created_at",
+          "expires_at"
+        ],
+        "type": "object"
+      },
+      "PAMOwnRequestList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PAMOwnRequest"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": "string"
           }
         },
         "required": [
@@ -76536,6 +76647,74 @@
         "x-trstctl-permission": "access:read"
       }
     },
+    "/api/v1/access/profile": {
+      "put": {
+        "operationId": "updateOwnProfile",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemberProfileRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Member"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Set your own display name and mail address without changing your roles",
+        "x-trstctl-permission": "capabilities:read"
+      }
+    },
     "/api/v1/access/recordings/search": {
       "get": {
         "operationId": "searchPAMRecordings",
@@ -77786,6 +77965,69 @@
       }
     },
     "/api/v1/access/session-requests": {
+      "get": {
+        "operationId": "listPAMOwnRequests",
+        "parameters": [
+          {
+            "description": "maximum items per page (1-100, default 20)",
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "opaque pagination cursor from a prior page",
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PAMOwnRequestList"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List the privileged access requests you made, newest first, with their target, role, reason and deadline",
+        "x-trstctl-permission": "access:sessions.open"
+      },
       "post": {
         "operationId": "requestPAMSession",
         "parameters": [
@@ -77908,6 +78150,73 @@
           }
         ],
         "summary": "Read the current approval progress of one's own privileged access request",
+        "x-trstctl-permission": "access:sessions.open"
+      }
+    },
+    "/api/v1/access/session-requests/{id}/withdrawals": {
+      "post": {
+        "operationId": "withdrawPAMRequest",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PAMRequestProgress"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Withdraw your own privileged access request that nobody has used yet",
         "x-trstctl-permission": "access:sessions.open"
       }
     },

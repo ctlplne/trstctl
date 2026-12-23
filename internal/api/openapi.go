@@ -5051,6 +5051,9 @@ func componentSchemas() map[string]*Schema {
 		"scim_identity": {Type: "object", Description: "Required when source is scim: an operator-verified binding whose selected userName or externalId exactly equals the member subject; SCIM cannot adopt a local member itself.",
 			Properties: scimMemberBinding.Properties, Required: scimMemberBinding.Required},
 	}, "roles")
+	memberProfileReq := object(map[string]*Schema{
+		"display_name": str(), "email": {Type: "string", Description: "one plain mail address, or empty to remove it"},
+	}, "display_name", "email")
 	offboardMemberReq := object(map[string]*Schema{"reason": str()})
 	offboardMemberResp := object(map[string]*Schema{
 		"member": ref("Member"), "revoked_token_count": {Type: "integer"}, "rotation_evidence": str(),
@@ -6388,6 +6391,15 @@ func componentSchemas() map[string]*Schema {
 		"target_id":   str(), "role": str(), "approval_count": {Type: "integer"},
 		"required_approvals": {Type: "integer"}, "expires_at": timestamp(),
 	}, "request_id", "approval_request_id", "intent_digest", "status", "subject", "target_type", "target_id", "role", "approval_count", "required_approvals", "expires_at")
+	pamOwnRequest := object(map[string]*Schema{
+		"request_id": uuid(), "approval_request_id": uuid(), "intent_digest": str(),
+		"status":      {Type: "string", Enum: operationApprovalStatuses},
+		"target_type": str(), "target_id": str(), "role": str(), "reason": str(),
+		"ttl_seconds":   {Type: "integer", Description: "how long the session lasts once activated"},
+		"ssh_principal": str(), "personal": {Type: "boolean", Description: "the request uses your own sign-in, so activation asks for a fresh sign-in"},
+		"approval_count": {Type: "integer"}, "required_approvals": {Type: "integer"},
+		"created_at": timestamp(), "expires_at": timestamp(),
+	}, "request_id", "approval_request_id", "intent_digest", "status", "target_type", "target_id", "role", "personal", "approval_count", "required_approvals", "created_at", "expires_at")
 	pamRequestProgress := object(map[string]*Schema{
 		"request_id": uuid(), "approval_request_id": uuid(), "intent_digest": str(),
 		"status":         {Type: "string", Enum: operationApprovalStatuses},
@@ -9583,6 +9595,7 @@ func componentSchemas() map[string]*Schema {
 		"OIDCMappingStatus":                        oidcMappingStatus,
 		"Member":                                   member,
 		"MemberRequest":                            memberReq,
+		"MemberProfileRequest":                     memberProfileReq,
 		"MemberList":                               list("Member"),
 		"OffboardMemberRequest":                    offboardMemberReq,
 		"OffboardMemberResponse":                   offboardMemberResp,
@@ -9759,6 +9772,7 @@ func componentSchemas() map[string]*Schema {
 		"PAMSessionActivationRequest":    pamActivationReq,
 		"PAMApprovalRequest":             pamApprovalRequest,
 		"PAMRequestProgress":             pamRequestProgress,
+		"PAMOwnRequest":                  pamOwnRequest,
 		"PAMSession":                     pamSession,
 		"PAMAccessTemplate":              pamTemplate,
 		"PAMCommandRule":                 pamCommandRuleSchema(false),
@@ -10065,6 +10079,7 @@ func componentSchemas() map[string]*Schema {
 			"verified": {Type: "boolean"}, "chunks": {Type: "integer"}, "problems": {Type: "array", Items: str()},
 		}, "verified", "chunks"),
 		"PAMSessionList":                     list("PAMSession"),
+		"PAMOwnRequestList":                  list("PAMOwnRequest"),
 		"PAMPostgresCredential":              pamPostgresCredential,
 		"PAMSSHCredential":                   pamSSHCredential,
 		"GraphNode":                          graphNode,

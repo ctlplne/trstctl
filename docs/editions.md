@@ -68,6 +68,10 @@ expiry/read-only horizon, the signed deployment environment, production-unit
 consumption, remaining non-production slots, and packaging rules;
 `internal/license` owns the one feature-to-tier table and the one bundled
 allowance constant, and the API and docs are guarded against drift from them.
+The license's own ID is the `license_id` field, next to `customer`, `install_id` and
+the dates. Only a signed-in caller gets those fields; the same request without a
+credential leaves them out, so a script that reads `license_id` without a token sees
+`null`. Send the access key (`trstctl-cli editions status` does).
 
 ## Console journey
 

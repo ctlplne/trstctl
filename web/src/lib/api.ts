@@ -511,6 +511,7 @@ import type {
   MDMSCEPStatus,
   Member,
   MemberList,
+  MemberProfileRequest,
   MemberRequest,
   NHIComplianceReport,
   NHIDecommissionRequest,
@@ -576,6 +577,8 @@ import type {
   OwnershipExceptionRequest,
   OwnershipExceptionRevokeRequest,
   PAMApprovalRequest,
+  PAMOwnRequest,
+  PAMOwnRequestList,
   PAMCommandAction,
   PAMCommandActionList,
   PAMCommandRule,
@@ -1696,6 +1699,7 @@ export type {
   MDMSCEPStatus,
   Member,
   MemberList,
+  MemberProfileRequest,
   MemberRequest,
   NHIComplianceReport,
   NHIDecommissionRequest,
@@ -1750,6 +1754,8 @@ export type {
   OwnershipAttribution,
   OwnershipAttributionItem,
   PAMApprovalRequest,
+  PAMOwnRequest,
+  PAMOwnRequestList,
   PAMCommandAction,
   PAMCommandActionList,
   PAMCommandRule,
@@ -2885,8 +2891,10 @@ export interface Api {
   deleteTenantCustomRole(name: string): Promise<void>;
   oidcMappingStatus(): Promise<OIDCMappingStatus>;
   members(options?: { limit?: number; cursor?: string; includeOffboarded?: boolean }): Promise<MemberList>;
-  upsertMember(subject: string, input: MemberRequest): Promise<Member>;
-  offboardMember(subject: string, input: OffboardMemberRequest): Promise<OffboardMemberResponse>;
+  upsertMember(subject: string, input: MemberRequest, idempotencyKey?: string): Promise<Member>;
+  offboardMember(subject: string, input: OffboardMemberRequest, idempotencyKey?: string): Promise<OffboardMemberResponse>;
+  /** Set one's own display name and mail address; roles are not part of it. */
+  updateOwnProfile(input: MemberProfileRequest, idempotencyKey?: string): Promise<Member>;
   accessChangeRequests(options?: { limit?: number; cursor?: string }): Promise<AccessChangeRequestList>;
   createAccessChangeRequest(input: AccessChangeRequestCreateRequest): Promise<AccessChangeRequest>;
   getAccessChangeRequest(id: string): Promise<AccessChangeRequest>;
@@ -2897,7 +2905,7 @@ export interface Api {
   decideNHIReviewItem(campaignId: string, itemId: string, input: NHIReviewDecisionRequest): Promise<NHIReviewCampaign>;
   retryNHIReviewRevocation(campaignId: string, itemId: string, input: NHIReviewRevocationRetryRequest, idempotencyKey?: string): Promise<NHIReviewCampaign>;
   apiTokens(options?: { limit?: number; cursor?: string; subject?: string; includeRevoked?: boolean }): Promise<APITokenList>;
-  createAPIToken(input: APITokenCreateRequest): Promise<APITokenCreateResponse>;
+  createAPIToken(input: APITokenCreateRequest, idempotencyKey?: string): Promise<APITokenCreateResponse>;
   revokeAPIToken(id: string): Promise<void>;
   erasePrivacySubject(input: PrivacySubjectErasureRequest): Promise<PrivacySubjectErasure>;
   previewPrivacySubjectErasure(input: PrivacySubjectErasureRequest): Promise<PrivacySubjectErasurePreview>;
@@ -3100,6 +3108,10 @@ export interface Api {
   pamSession(id: string): Promise<PAMSession>;
   requestPAMSession(input: PAMSessionRequest, idempotencyKey?: string): Promise<PAMApprovalRequest>;
   pamRequestProgress(approvalId: string): Promise<PAMRequestProgress>;
+  /** The caller's own privileged access requests, newest first. */
+  pamOwnRequests(options?: { limit?: number; cursor?: string }): Promise<PAMOwnRequestList>;
+  /** Take back one's own request that nobody has used yet. */
+  withdrawPAMRequest(approvalId: string, idempotencyKey?: string): Promise<PAMRequestProgress>;
   openPAMSession(input: PAMSessionActivationRequest, idempotencyKey?: string): Promise<PAMSession>;
   revokePAMSession(id: string, reason: string, idempotencyKey?: string): Promise<PAMSession>;
   openPAMTerminal(sessionID: string, request: PAMTerminalRequest, idempotencyKey?: string, signal?: AbortSignal): Promise<PAMTerminal>;
@@ -4114,8 +4126,9 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   deleteTenantCustomRole: (name) => mutate<void>("DELETE", `/api/v1/access/roles/${encodeURIComponent(name)}`),
   oidcMappingStatus: () => req<OIDCMappingStatus>("/api/v1/access/oidc-mapping"),
   members: (options) => req<MemberList>(`/api/v1/access/members${accessMembersQueryString(options)}`),
-  upsertMember: (subject, input) => mutate<Member>("PUT", `/api/v1/access/members/${encodeURIComponent(subject)}`, input),
-  offboardMember: (subject, input) => mutate<OffboardMemberResponse>("POST", `/api/v1/access/members/${encodeURIComponent(subject)}/offboard`, input),
+  upsertMember: (subject, input, idempotencyKey) => mutate<Member>("PUT", `/api/v1/access/members/${encodeURIComponent(subject)}`, input, idempotencyKey),
+  offboardMember: (subject, input, idempotencyKey) =>
+    mutate<OffboardMemberResponse>("POST", `/api/v1/access/members/${encodeURIComponent(subject)}/offboard`, input, idempotencyKey),
   accessChangeRequests: (options) => req<AccessChangeRequestList>(`/api/v1/access/requests${pageQueryString(options)}`),
   createAccessChangeRequest: (input) => mutate<AccessChangeRequest>("POST", "/api/v1/access/requests", input),
   getAccessChangeRequest: (id) => req<AccessChangeRequest>(`/api/v1/access/requests/${encodeURIComponent(id)}`),
@@ -4133,7 +4146,8 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
       idempotencyKey,
     ),
   apiTokens: (options) => req<APITokenList>(`/api/v1/access/api-tokens${apiTokensQueryString(options)}`),
-  createAPIToken: (input) => mutate<APITokenCreateResponse>("POST", "/api/v1/access/api-tokens", input),
+  updateOwnProfile: (input, idempotencyKey) => mutate<Member>("PUT", "/api/v1/access/profile", input, idempotencyKey),
+  createAPIToken: (input, idempotencyKey) => mutate<APITokenCreateResponse>("POST", "/api/v1/access/api-tokens", input, idempotencyKey),
   revokeAPIToken: (id) => mutate<void>("DELETE", `/api/v1/access/api-tokens/${encodeURIComponent(id)}`),
   erasePrivacySubject: (input) => mutate<PrivacySubjectErasure>("POST", "/api/v1/privacy/subject-erasures", input),
   previewPrivacySubjectErasure: (input) => postRead<PrivacySubjectErasurePreview>("/api/v1/privacy/subject-erasures/preview", input),
@@ -4428,6 +4442,9 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   pamSession: (id) => req<PAMSession>(`/api/v1/access/sessions/${encodeURIComponent(id)}`),
   requestPAMSession: (input, idempotencyKey) => mutate<PAMApprovalRequest>("POST", "/api/v1/access/session-requests", input, idempotencyKey),
   pamRequestProgress: (approvalId) => req<PAMRequestProgress>(`/api/v1/access/session-requests/${encodeURIComponent(approvalId)}`),
+  pamOwnRequests: (options) => req<PAMOwnRequestList>(`/api/v1/access/session-requests${pageQueryString(options)}`),
+  withdrawPAMRequest: (approvalId, idempotencyKey) =>
+    mutate<PAMRequestProgress>("POST", `/api/v1/access/session-requests/${encodeURIComponent(approvalId)}/withdrawals`, undefined, idempotencyKey),
   openPAMSession: (input, idempotencyKey) => mutate<PAMSession>("POST", "/api/v1/access/sessions", input, idempotencyKey),
   revokePAMSession: (id, reason, idempotencyKey) =>
     mutate<PAMSession>("POST", `/api/v1/access/sessions/${encodeURIComponent(id)}/revoke`, { reason }, idempotencyKey),

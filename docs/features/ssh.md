@@ -489,6 +489,67 @@ and `-f` keeps the proof out of process arguments. The `approver` response
 field names the authenticated issuer; callers cannot name somebody else.
 Use a separate approval workflow if your policy requires two people.
 
+### A revocation list for a host that cannot reach the control plane
+
+The watcher (`--ssh-krl-watch`) needs a path from the host to the control plane's
+HTTPS address. A host in an isolated network does not have one, so carry the list
+to it instead. The list is public and carries its own digest, so the copy can
+travel on a jump host, a ticket attachment or removable media:
+
+1. On a machine that reaches the control plane, download the list and write down
+   its digest and version:
+
+   ```sh
+   curl -fsS --cacert "$TRSTCTL_CA_FILE" "$TRSTCTL_URL/ssh/krl" -o trstctl.krl
+   sha256sum trstctl.krl
+   ssh-keygen -Qlf trstctl.krl
+   ```
+
+2. Copy `trstctl.krl` to the host. On the host, apply it with the one-shot
+   operation, which pins the digest, checks sshd's effective `RevokedKeys` path,
+   keeps the old list and rolls back if the known-good login fails:
+
+   ```sh
+   trstctl-agent --ssh-krl-apply --ssh-krl-confirm \
+     --ssh-krl-file "$PWD/trstctl.krl" --ssh-krl-sha256 '<digest from step 1>' \
+     --ssh-krl-target /etc/ssh/revoked_keys --ssh-krl-sshd-config /etc/ssh/sshd_config \
+     --ssh-krl-rollback-dir /var/lib/trstctl/ssh-krl-rollback \
+     --ssh-krl-reload-cmd 'systemctl reload sshd' \
+     --ssh-krl-health-cmd '/usr/local/bin/check-known-good-ssh-login'
+   ```
+
+3. Repeat after every revocation that matters, and check the result from the
+   control plane's side with `trstctl-cli ssh krl receipts`. A host that cannot
+   report is listed as stale, which is the true state: its list may be old. Until
+   the list arrives, a revoked certificate still works on that host until its
+   short lifetime ends, so keep lifetimes for isolated hosts short.
+
+### Clock skew and the start of a certificate
+
+A certificate trstctl signs starts one minute in the past. `ssh-keygen -L` shows
+`Valid: from` a minute before the time you issued it. The minute absorbs a host
+clock that runs slightly behind the control plane, so a certificate works at once
+instead of being refused as "not yet valid". A host whose clock is more than a
+minute behind still refuses a new certificate; fix that clock (time
+synchronization), not the certificate. The end time is the requested lifetime
+counted from the real issue time.
+
+### A locked account fails the health check
+
+The trust change and the revocation-list update each run a health command that
+logs in as a known account and rolls the change back if the login fails. sshd
+refuses every login, with a key as well, to an account whose password field in
+`/etc/shadow` starts with `!`. Some minimal images (Alpine, for example) create
+service accounts that way, so the health command fails and the change is rolled
+back with `Permission denied (publickey)` even though nothing is wrong with the
+certificate. Put a `*` there instead: password logins stay impossible, and sshd
+accepts keys and certificates again. Then run the trust change once more.
+
+```sh
+getent shadow probe | cut -d: -f2    # a value that starts with ! means locked
+usermod -p '*' probe
+```
+
 ## Pitfalls & limits
 
 - **Never hand-edit trust on a live host.** Use the agent so the

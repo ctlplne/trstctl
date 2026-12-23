@@ -4570,7 +4570,6 @@ export const messages = {
   "auth.invite.newAction": { defaultMessage: "Create my local account", description: "Local role invitation." },
   "auth.invite.newDone": { defaultMessage: "Your local account is ready. Sign in with your new passphrase.", description: "Local role invitation." },
   "auth.invite.title": { defaultMessage: "Invite a local user", description: "Administrator invitation workflow." },
-  "auth.invite.fresh": { defaultMessage: "Sign in again before inviting another user.", description: "Administrator invitation workflow." },
   "auth.login.accessRemovedTitle": {
     defaultMessage: "Your access was removed",
     description: "Login page: the person's membership was ended here or by their directory.",
@@ -11774,6 +11773,166 @@ export const messages = {
   },
   "admin.access.retryRequestUnchanged": { defaultMessage: "Retry unchanged", description: "Retry the identical PAM request after an ambiguous response." },
   "admin.access.started": { defaultMessage: "Started", description: "Privileged-session start time label." },
+  "admin.access.myRequests.heading": {
+    defaultMessage: "Your access requests",
+    description: "Your own privileged access requests.",
+  },
+  "admin.access.myRequests.description": {
+    defaultMessage: "Sessions you asked for. A request that was approved while its window was closed waits here until you activate it.",
+    description: "Your own privileged access requests.",
+  },
+  "admin.access.myRequests.loading": {
+    defaultMessage: "Loading your requests",
+    description: "Your own privileged access requests.",
+  },
+  "admin.access.myRequests.loadFailed": {
+    defaultMessage: "Your requests did not load",
+    description: "Your own privileged access requests.",
+  },
+  "admin.access.myRequests.loadFailedBody": {
+    defaultMessage: "Reload the page. If this continues, ask an administrator to check the access broker.",
+    description: "Your own privileged access requests.",
+  },
+  "admin.access.myRequests.none": {
+    defaultMessage: "You have no open access requests.",
+    description: "Your own privileged access requests.",
+  },
+  "admin.access.myRequests.table": {
+    defaultMessage: "Your access requests",
+    description: "Your own privileged access requests.",
+  },
+  "admin.access.myRequests.role": {
+    defaultMessage: "Role",
+    description: "Your own privileged access requests.",
+  },
+  "admin.access.myRequests.reason": {
+    defaultMessage: "Reason",
+    description: "Your own privileged access requests.",
+  },
+  "admin.access.myRequests.noReason": {
+    defaultMessage: "No reason given",
+    description: "Your own privileged access requests.",
+  },
+  "admin.access.myRequests.status": {
+    defaultMessage: "Status",
+    description: "Your own privileged access requests.",
+  },
+  "admin.access.myRequests.until": {
+    defaultMessage: "Valid until",
+    description: "Your own privileged access requests.",
+  },
+  "admin.access.myRequests.actions": {
+    defaultMessage: "Actions",
+    description: "Your own privileged access requests.",
+  },
+  "admin.access.myRequests.statusWaiting": {
+    defaultMessage: "Waiting for approval ({approved} of {required})",
+    description: "Your own privileged access requests.",
+  },
+  "admin.access.myRequests.statusApproved": {
+    defaultMessage: "Approved, not activated",
+    description: "Your own privileged access requests.",
+  },
+  "admin.access.myRequests.statusDenied": {
+    defaultMessage: "Denied",
+    description: "Your own privileged access requests.",
+  },
+  "admin.access.myRequests.statusExpired": {
+    defaultMessage: "Expired",
+    description: "Your own privileged access requests.",
+  },
+  "admin.access.myRequests.statusWithdrawn": {
+    defaultMessage: "Withdrawn or replaced",
+    description: "Your own privileged access requests.",
+  },
+  "admin.access.myRequests.activate": {
+    defaultMessage: "Activate {target}",
+    description: "Your own privileged access requests.",
+  },
+  "admin.access.myRequests.withdraw": {
+    defaultMessage: "Withdraw {target}",
+    description: "Your own privileged access requests.",
+  },
+  "admin.access.myRequests.withdrawn": {
+    defaultMessage: "The request is withdrawn.",
+    description: "Your own privileged access requests.",
+  },
+  "admin.access.myRequests.withdrawFailed": {
+    defaultMessage: "The request was not withdrawn",
+    description: "Your own privileged access requests.",
+  },
+  "admin.access.myRequests.activateTitle": {
+    defaultMessage: "Activate {target}",
+    description: "Your own privileged access requests.",
+  },
+  "admin.access.myRequests.activateHelp": {
+    defaultMessage: "You may be asked to sign in again. Then the session opens and shows its credential once.",
+    description: "Your own privileged access requests.",
+  },
+  "admin.access.myRequests.keyLabel": {
+    defaultMessage: "SSH public key",
+    description: "Your own privileged access requests.",
+  },
+  "admin.access.myRequests.keyHelp": {
+    defaultMessage: "Paste the public key you named in the request. It is not stored, and the approval fits only that key.",
+    description: "Your own privileged access requests.",
+  },
+  "admin.access.myRequests.inBrowser": {
+    defaultMessage: "Open the session in this window",
+    description: "Your own privileged access requests.",
+  },
+  "admin.access.myRequests.cancel": {
+    defaultMessage: "Cancel",
+    description: "Your own privileged access requests.",
+  },
+  "admin.access.myRequests.continue": {
+    defaultMessage: "Continue",
+    description: "Your own privileged access requests.",
+  },
+  "admin.access.myRequests.lookupFailed": {
+    defaultMessage: "The answer was lost and your requests could not be read to check. Reload this page and look at your requests before you ask again.",
+    description: "Your own privileged access requests.",
+  },
+  "admin.access.ownProfile.title": {
+    defaultMessage: "Your contact details",
+    description: "Own contact details of a signed-in member.",
+  },
+  "admin.access.ownProfile.description": {
+    defaultMessage: "Your name and mail address. Approval and emergency notices that name you go to this address. Your roles do not change.",
+    description: "Own contact details of a signed-in member.",
+  },
+  "admin.access.ownProfile.displayName": {
+    defaultMessage: "Display name",
+    description: "Own contact details of a signed-in member.",
+  },
+  "admin.access.ownProfile.email": {
+    defaultMessage: "Mail address",
+    description: "Own contact details of a signed-in member.",
+  },
+  "admin.access.ownProfile.emailHelp": {
+    defaultMessage: "One address, such as name@example.com. Leave it empty to remove it.",
+    description: "Own contact details of a signed-in member.",
+  },
+  "admin.access.ownProfile.save": {
+    defaultMessage: "Save my details",
+    description: "Own contact details of a signed-in member.",
+  },
+  "admin.access.ownProfile.failed": {
+    defaultMessage: "Your details were not saved",
+    description: "Own contact details of a signed-in member.",
+  },
+  "admin.access.ownProfile.button": {
+    defaultMessage: "Edit my details",
+    description: "Own contact details of a signed-in member.",
+  },
+  "admin.access.ownProfile.saved": {
+    defaultMessage: "Your details are saved.",
+    description: "Own contact details of a signed-in member.",
+  },
+  "admin.access.ownProfile.noEmail": {
+    defaultMessage: "No mail address",
+    description: "Own contact details of a signed-in member.",
+  },
   "admin.access.target": { defaultMessage: "Target", description: "Privileged-session target label." },
   "admin.access.expires": { defaultMessage: "Expires", description: "Privileged-session expiry time label." },
   "admin.system.description": {

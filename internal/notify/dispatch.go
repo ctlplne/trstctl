@@ -911,6 +911,11 @@ func (a Alert) ContainmentReferences() *ContainmentReferences {
 // FormatMessage renders an alert as a short human-readable line for chat/email
 // channels. It is deliberately plain text so every channel can reuse it.
 func FormatMessage(a Alert) string {
+	if a.Kind == KindApprovalRequest && strings.Contains(a.Detail, "\n") {
+		// The detail says who asks for what, one fact to a line. The subject is
+		// only the internal resource identifier the approval is bound to.
+		return "Approval requested: " + a.Detail
+	}
 	var b strings.Builder
 	switch a.Kind {
 	case KindCertificateExpiry:

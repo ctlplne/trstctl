@@ -268,6 +268,22 @@ it("offers human roles, retries the same selection and names the granted role wi
   expect(screen.getByRole("combobox", { name: "Initial role" })).toHaveValue("viewer");
 });
 
+it("offers the fresh sign-in inside the invitation form and keeps what was typed", async () => {
+  const user = userEvent.setup();
+  render(<AdministratorInvitation />);
+  await user.click(screen.getByRole("button", { name: "Invite a local user" }));
+  await user.type(screen.getByLabelText("New local user name"), "second.admin");
+  fetchMock.mockResolvedValueOnce(new Response("{}", { status: 401 }));
+  await user.click(screen.getByRole("button", { name: "Create invitation link" }));
+  expect(await screen.findByText(/needs a fresh sign-in/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Sign in again" })).toBeVisible();
+  expect(screen.getByLabelText("New local user name")).toHaveValue("second.admin");
+  fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ role: "viewer", username: "second.admin", invitation_id: "grant", code: CODE })));
+  await user.click(screen.getByRole("button", { name: "Create invitation link" }));
+  expect(await screen.findByLabelText("Private invitation link")).toBeVisible();
+  expect(screen.queryByText(/needs a fresh sign-in/)).not.toBeInTheDocument();
+});
+
 it("invites someone to one of the workspace's own roles with a contact email", async () => {
   rolesMock.mockResolvedValue({
     items: [

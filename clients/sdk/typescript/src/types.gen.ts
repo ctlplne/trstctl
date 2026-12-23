@@ -1123,6 +1123,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/access/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set your own display name and mail address without changing your roles */
+        put: operations["updateOwnProfile"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/access/recordings/search": {
         parameters: {
             query?: never;
@@ -1372,7 +1389,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** List the privileged access requests you made, newest first, with their target, role, reason and deadline */
+        get: operations["listPAMOwnRequests"];
         put?: never;
         /** Request a reviewed privileged access session */
         post: operations["requestPAMSession"];
@@ -1393,6 +1411,23 @@ export interface paths {
         get: operations["getPAMRequestProgress"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/access/session-requests/{id}/withdrawals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Withdraw your own privileged access request that nobody has used yet */
+        post: operations["withdrawPAMRequest"];
         delete?: never;
         options?: never;
         head?: never;
@@ -24302,6 +24337,11 @@ export interface components {
             items: components["schemas"]["Member"][];
             next_cursor?: string;
         };
+        MemberProfileRequest: {
+            display_name: string;
+            /** @description one plain mail address, or empty to remove it */
+            email: string;
+        };
         MemberRequest: {
             display_name?: string;
             email?: string;
@@ -26931,6 +26971,34 @@ export interface components {
         };
         PAMImportedAccountList: {
             items: components["schemas"]["PAMImportedAccount"][];
+        };
+        PAMOwnRequest: {
+            approval_count: number;
+            /** Format: uuid */
+            approval_request_id: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            expires_at: string;
+            intent_digest: string;
+            /** @description the request uses your own sign-in, so activation asks for a fresh sign-in */
+            personal: boolean;
+            reason?: string;
+            /** Format: uuid */
+            request_id: string;
+            required_approvals: number;
+            role: string;
+            ssh_principal?: string;
+            /** @enum {string} */
+            status: "pending" | "approved" | "denied" | "expired" | "superseded" | "consumed";
+            target_id: string;
+            target_type: string;
+            /** @description how long the session lasts once activated */
+            ttl_seconds?: number;
+        };
+        PAMOwnRequestList: {
+            items: components["schemas"]["PAMOwnRequest"][];
+            next_cursor?: string;
         };
         PAMPostgresCredential: {
             dsn: string;
@@ -36242,6 +36310,51 @@ export interface operations {
             };
         };
     };
+    updateOwnProfile: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemberProfileRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Member"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     searchPAMRecordings: {
         parameters: {
             query?: {
@@ -37040,6 +37153,49 @@ export interface operations {
             };
         };
     };
+    listPAMOwnRequests: {
+        parameters: {
+            query?: {
+                /** @description maximum items per page (1-100, default 20) */
+                limit?: number;
+                /** @description opaque pagination cursor from a prior page */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PAMOwnRequestList"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     requestPAMSession: {
         parameters: {
             query?: never;
@@ -37089,6 +37245,49 @@ export interface operations {
         parameters: {
             query?: never;
             header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PAMRequestProgress"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    withdrawPAMRequest: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
             path: {
                 id: string;
             };

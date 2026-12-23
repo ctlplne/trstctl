@@ -250,6 +250,61 @@ the acting principal into the immutable event record for audit attribution.
 
 **Status:** enforced on every served route.
 
+### Offboarding a person
+
+Offboard a person when they leave or change role. In the console, open **People
+and roles** and select **Offboard person**; from the command line, with
+`reason.json` holding `{"reason": "left the company"}`:
+
+```sh
+trstctl-cli access members offboard bob -f reason.json --force
+```
+
+The command asks for `--force` because it cannot be undone. The last administrator
+cannot be offboarded; add a second one first.
+
+**What offboarding ends, at once:**
+
+- Their console sign-ins and every access key (API token) they hold, including
+  the keys they made for other subjects.
+- Their SSH certificates that are still valid. Each one is revoked, so the next
+  key revocation list carries it. A host stops accepting it only after the host
+  has that list; see [SSH certificates](ssh.md) for how the list reaches a host.
+- Their open privileged sessions. A gateway session is recalled, a direct
+  database session drops its temporary role, and the SSH certificate behind a
+  direct SSH session is revoked.
+- Their requests that still wait for approval. A reviewer no longer sees them
+  and nobody can approve them later.
+- Their entry on the emergency responder list. The responders-changed notice
+  goes out as for any change.
+
+**What offboarding does not end:**
+
+- Accounts on the systems themselves: operating system users, database roles
+  and cloud users. trstctl removes access it granted, not accounts it did not
+  create. A credential the person checked out stays valid until it is checked in
+  or its deadline passes, and then trstctl rotates the account.
+- A key revocation list on a host that has not fetched it yet. Check the host
+  as described in [SSH certificates](ssh.md).
+- Work assigned to them by name: the owner of a certificate or secret, a reviewer
+  on an access review campaign, and a named approver on an access template. Find
+  these with `trstctl-cli owners` and `trstctl-cli access reviews list`, then
+  reassign them. A review item that still names the person can no longer be
+  decided by them.
+- What they decided before. Their approvals, denials and reasons stay in the
+  audit log and in every evidence export.
+- The record of the person. It stays, marked offboarded, so the history reads
+  correctly. Their subject can be invited again later.
+
+To check what is left, list the person's access keys, their sessions and the
+responders:
+
+```sh
+trstctl-cli access tokens list --subject bob
+trstctl-cli access sessions list
+trstctl-cli access emergency responders
+```
+
 ### Agent access bundles (A251)
 
 An access bundle is a reusable set of permissions for something that is not a person: a
@@ -596,13 +651,27 @@ Enabling named recipients also enables individual emergency access notices.
 Leaving the domain list empty allows any domain. Named mail shares the relay's
 per-tenant rate limit. The additional expiry setting defaults to off.
 
-Local invitations set the username, the role and a contact email. To add or change
-an address later, a different administrator can open **People and roles → SSO groups
-and role bindings**. Find that person's account, select **Edit roles**, fill in **Email**
-and select **Save roles**. Leave the existing roles selected unless you intend
-to change permissions. Reopen the account and check the address. Do this for
-the primary and each backup using a separate mailbox for each person. For a
-directory-managed account, update the email at the identity provider instead.
+Local invitations set the username, the role and a contact email. Every person can
+set their own display name and mail address later, without any role change, and
+this works for the only administrator too. Open **People and roles → SSO groups
+and role bindings**, find your own row and select **Edit my details**. Or from the
+command line, with `profile.json` holding
+`{"display_name": "Alice Admin", "email": "alice@example.com"}`:
+
+```sh
+trstctl-cli access profile set -f profile.json
+```
+
+The address must be one plain address, as in the invitation form; an empty
+address removes it. The change is recorded as a member event like any other
+member change. A person whose account the directory manages changes the address
+at the identity provider instead.
+
+To change somebody else's address, an administrator selects **Edit roles** on
+that person's row, fills in **Email** and selects **Save roles**. Leave the
+existing roles selected unless you intend to change permissions. Reopen the
+account and check the address. Do this for the primary and each backup using a
+separate mailbox for each person.
 
 1. In **Ownership**, assign a user whose email matches one active tenant member.
    Confirm the application and environment, attest the assignment and list

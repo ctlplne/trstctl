@@ -32,7 +32,10 @@ SCEP, CMP, SSH, TSA and SPIFFE together
 ([Served protocol listeners](../configuration.md#served-protocol-listeners)).
 SPIFFE needs a Unix socket path (`TRSTCTL_PROTOCOLS_SPIFFE_SOCKET_PATH`) in a
 private `0700` directory: at most 103 bytes on macOS and 107 on Linux, and by its
-real location, so `/private/tmp/...` rather than `/tmp/...` on macOS.
+real location, so `/private/tmp/...` rather than `/tmp/...` on macOS. If you start
+the server from a deep working directory, the profile stops at startup with a
+path-too-long error until you set that variable to a short path, for example
+`/private/tmp/trstctl-spiffe/workload.sock`.
 
 | Capability | Setting | Read first |
 | --- | --- | --- |

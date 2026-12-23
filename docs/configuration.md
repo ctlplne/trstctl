@@ -6379,6 +6379,13 @@ until a tenant-authenticated operator activates them in the first-run wizard or 
 before the HTTP routes and SPIFFE socket become reachable. SSH status, certificate
 preview, issuance and new privileged SSH sessions wait for that same activation.
 Restarting the server replays the saved decision. The shortcut never enables KMIP.
+The profile also turns on the workload socket, and a Unix socket path has a hard
+length limit: 103 bytes on macOS and 107 on Linux, measured on the real location
+(`/private/tmp/...`, not `/tmp/...`, on macOS). When the socket sits under a long
+working directory, startup stops with a path-too-long error. Set
+`TRSTCTL_PROTOCOLS_SPIFFE_SOCKET_PATH` to a short absolute path in a private
+`0700` directory, for example `/run/trstctl-spiffe/workload.sock` on Linux or
+`/private/tmp/trstctl-spiffe/workload.sock` on macOS, and start again.
 Production can omit `PROFILE` and use
 the individual toggles below. To try a full certificate journey against an endpoint
 of your own, from discovery to a signed audit export, run
@@ -6386,7 +6393,7 @@ of your own, from discovery to a signed audit export, run
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `TRSTCTL_PROTOCOLS_PROFILE` | — | Set to `eval` only for the guided evaluation profile. Empty keeps the exact individual, default-off production toggles. |
+| `TRSTCTL_PROTOCOLS_PROFILE` | — | Set to `eval` only for the guided evaluation profile. Empty keeps the exact individual, default-off production toggles. The profile needs a short workload socket path: see `TRSTCTL_PROTOCOLS_SPIFFE_SOCKET_PATH` below. |
 | `TRSTCTL_PROTOCOLS_EVAL_TENANT_ID` | — | Required with `PROFILE=eval`; binds every eval responder and its activation event to one tenant. |
 | `TRSTCTL_PROTOCOLS_EVAL_SPIFFE_TRUST_DOMAIN` | `eval.trstctl.local` | SPIFFE trust domain used by the eval profile. The explicit SPIFFE setting below remains the production control. |
 | `TRSTCTL_PROTOCOLS_ACME_ENABLED` / `…_TENANT_ID` | `false` / — | Serve ACME at `/directory` + `/acme/...` for the named tenant. |

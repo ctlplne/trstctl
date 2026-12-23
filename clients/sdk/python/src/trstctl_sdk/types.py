@@ -10896,6 +10896,15 @@ MemberList = TypedDict(
     total=False,
 )
 
+MemberProfileRequest = TypedDict(
+    'MemberProfileRequest',
+    {
+        'display_name': str,
+        'email': str,
+    },
+    total=False,
+)
+
 MemberRequest = TypedDict(
     'MemberRequest',
     {
@@ -13883,6 +13892,37 @@ PAMImportedAccountList = TypedDict(
     'PAMImportedAccountList',
     {
         'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+PAMOwnRequest = TypedDict(
+    'PAMOwnRequest',
+    {
+        'approval_count': int,
+        'approval_request_id': str,
+        'created_at': str,
+        'expires_at': str,
+        'intent_digest': str,
+        'personal': bool,
+        'reason': str,
+        'request_id': str,
+        'required_approvals': int,
+        'role': str,
+        'ssh_principal': str,
+        'status': str,
+        'target_id': str,
+        'target_type': str,
+        'ttl_seconds': int,
+    },
+    total=False,
+)
+
+PAMOwnRequestList = TypedDict(
+    'PAMOwnRequestList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
     },
     total=False,
 )

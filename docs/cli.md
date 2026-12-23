@@ -434,7 +434,7 @@ exhaustive subcommand list:
 
 | Group                             | Purpose (representative verbs)                                                                                                                                                                                                                                                                                      |
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `access`                          | Tenant membership, custom roles, API tokens, JIT privileged-access sessions, and NHI access-change requests/reviews (`roles` · `roles define` · `roles delete` · `oidc-mapping` · `members` · `tokens` · `sessions` · `requests` · `reviews`)                                                                                                                       |
+| `access`                          | Tenant membership, custom roles, API tokens, JIT privileged-access sessions, and NHI access-change requests/reviews (`roles` · `roles define` · `roles delete` · `oidc-mapping` · `members` · `profile` · `tokens` · `sessions` · `requests` · `reviews`)                                                                                                                       |
 | `acme`                            | ACME ARI publication/scheduler posture plus DNS-01 provider coverage, secret-referenced provider configs, and propagation/CAA/wildcard preflight (`ari posture` · `dns-01 providers` · `dns-01 provider-configs` · `dns-01 preflight`)                                                                              |
 | `agents`                          | In-network agent inventory, enrollment tokens, cert revocation, offboarding (`list` · `enroll-token` · `revoke-cert` · `offboard`)                                                                                                                                                                                  |
 | `agent-delegation`                | Core chain-bound agent credentials: register/list root anchors, issue, follow the issuance receipt to its credential ID, read credential/chain, revoke with `--force`, and inspect exact directive jobs/evidence. See [agent delegation](features/agent-delegation.md).                                                                                             |
@@ -900,6 +900,12 @@ trstctl-cli --idempotency-key report-standing-revoke-1 access bundles standing-a
 ```
 
 ## Credential health, templates and emergency access
+
+`trstctl-cli access sessions requests` lists the privileged-access requests you made, newest
+first, with each one's target, role, reason, status and the time until which it can be decided;
+`access sessions withdraw <approval-request-id>` takes back one that nobody has used.
+`access profile set -f profile.json` (`{"display_name", "email"}`) sets your own display name and
+mail address; it never changes roles and works for every member.
 
 `trstctl-cli access targets health-check <type> <id>` signs in once now with the credential
 a provider-backed target's provider holds, read-only, and prints the target with its health

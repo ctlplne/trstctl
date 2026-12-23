@@ -7870,6 +7870,11 @@ export interface MemberList {
   next_cursor?: string;
 }
 
+export interface MemberProfileRequest {
+  display_name: string;
+  email: string;
+}
+
 export interface MemberRequest {
   display_name?: string;
   email?: string;
@@ -10007,6 +10012,29 @@ export interface PAMImportedAccount {
 
 export interface PAMImportedAccountList {
   items: PAMImportedAccount[];
+}
+
+export interface PAMOwnRequest {
+  approval_count: number;
+  approval_request_id: string;
+  created_at: string;
+  expires_at: string;
+  intent_digest: string;
+  personal: boolean;
+  reason?: string;
+  request_id: string;
+  required_approvals: number;
+  role: string;
+  ssh_principal?: string;
+  status: "pending" | "approved" | "denied" | "expired" | "superseded" | "consumed";
+  target_id: string;
+  target_type: string;
+  ttl_seconds?: number;
+}
+
+export interface PAMOwnRequestList {
+  items: PAMOwnRequest[];
+  next_cursor?: string;
 }
 
 export interface PAMPostgresCredential {

@@ -18,7 +18,14 @@ import (
 // messageSubject keeps triage text bounded without dropping any detail from the
 // body. Serial, owner, deadline and diagnostic prose belong in the full message.
 func messageSubject(alert notify.Alert) string {
-	subject := notify.FormatMessage(notify.Alert{Kind: alert.Kind, Subject: alert.Subject})
+	subjectLine := alert.Subject
+	if alert.Kind == notify.KindApprovalRequest {
+		// The first line of an approval's detail says who asks for what.
+		if first, _, found := strings.Cut(alert.Detail, "\n"); found {
+			subjectLine = first
+		}
+	}
+	subject := notify.FormatMessage(notify.Alert{Kind: alert.Kind, Subject: subjectLine})
 	subject = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return ' '

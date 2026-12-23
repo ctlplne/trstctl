@@ -330,15 +330,26 @@ If the deployment already supplies the target, start at step 2.
    type, target ID and role. Explain what you need to do and set the duration.
    For direct SSH, supply your public key and an allowed principal. Use
    **Open in the browser** for a supported gateway session.
-3. Select **Request review**. Keep the dialog open. The service records a
-   request without creating a login. Independent reviewers inspect the exact
-   target, role, purpose and duration under **Approvals**. If you run the workspace alone
-   in [single-operator mode](policy-and-governance.md#approving-your-own-request), approve
-   it there yourself, in the browser where you are signed in. A personal session cannot use
-   automatic approval or emergency opening.
-4. Select **Refresh approval status**, then **Activate approved session** after
-   the required reviews. The original applicant must activate the same request.
-   If prompted, sign in again as that person and retry. For a direct PostgreSQL
+3. Select **Request review**. The service records a request without creating a
+   login. Independent reviewers inspect the exact target, role, purpose and
+   duration under **Approvals**. If you run the workspace alone in
+   [single-operator mode](policy-and-governance.md#approving-your-own-request),
+   approve it there yourself, in the browser where you are signed in. A personal
+   session cannot use automatic approval or emergency opening. You can close the
+   dialog or reload the page: **Your access requests**, under the session list,
+   shows every request you made with its target, role, reason, status and the time
+   until which it can be decided. If the answer to your request is lost, the page
+   looks for the request there before it offers to send it again.
+4. Select **Refresh approval status** in the dialog, or find the request under
+   **Your access requests**. When it reads **Approved, not activated**, select
+   **Activate**. A direct SSH target asks for the public key you named in the
+   request, because trstctl keeps only its digest. Select **Withdraw** on a
+   request that still waits and you no longer need. The original applicant must
+   activate the same request. If prompted, sign in again as that person and
+   retry; the same list shows your requests from the command line with
+   `trstctl-cli access sessions requests`, and
+   `trstctl-cli access sessions withdraw <approval_request_id>` withdraws one.
+   A withdrawn request cannot be activated. For a direct PostgreSQL
    connection, reveal the one-time credential only when ready to connect. A
    gateway session keeps the upstream credential at the gateway. Continue
    personal sessions in your signed-in browser. An API token for the same
@@ -355,6 +366,76 @@ the applicant from that authenticated session. The wire method is
 reason. A retry checks the sign-in again before returning a cached grant.
 Existing targets keep their workload proof requirement. Checkout-only accounts
 and emergency access keep their separate procedures.
+
+#### Emergency access for a person: a worked example
+
+When reviewers cannot be reached, a named responder opens access at once, and every
+approver is told. A personal sign-in cannot open emergency access ("personal
+sessions require independent review"), so the responder proves a workload
+identity as well: here, a short-lived token from the Kubernetes service account
+they use on call. Their own access key authenticates the call; the token proves
+where it comes from.
+
+1. An administrator makes the cluster a trusted source of proof, once. The source
+   names the cluster's token issuer, the audience the tokens must carry and, to
+   keep it narrow, the namespace that holds the on-call service accounts:
+
+   ```sh
+   jq -n \
+     --argjson jwks "$(kubectl get --raw /openid/v1/jwks)" \
+     --arg issuer "$(kubectl get --raw /.well-known/openid-configuration | jq -r .issuer)" \
+     '{name: "oncall-cluster", method: "k8s_sat", issuer: $issuer, audience: "trstctl",
+       allowed_namespaces: ["oncall"], enabled: true, jwks: $jwks}' > trust.json
+   trstctl-cli workloads attester-trust-sources create --file trust.json
+   ```
+
+2. An administrator who holds `access:write`, `access:approve` and
+   `access:targets.write` names the responders, with their own token. They cannot
+   name themselves. Approval channels and, when named mail is on, each other
+   approver are told that the list changed:
+
+   ```sh
+   echo '{"subjects": ["bob"]}' > responders.json
+   trstctl-cli access emergency set-responders -f responders.json
+   ```
+
+3. During the incident, bob mints a ten-minute token for his on-call service
+   account, puts it in the request as the proof, and opens access with his own
+   access key (`TRSTCTL_TOKEN`). The reason is required, and the approvers read it:
+
+   ```sh
+   proof="$(kubectl -n oncall create token oncall-bob --audience trstctl --duration 10m | base64 | tr -d '\n')"
+   jq -n --arg proof "$proof" '{target_type: "postgres", target_id: "orders-db",
+     role: "readonly", reason: "INC-4712 orders API down", method: "k8s_sat",
+     payload_base64: $proof, ttl_seconds: 900}' > emergency.json
+   trstctl-cli access emergency open -f emergency.json
+   ```
+
+   The answer carries the one-time login for a database, or the short
+   certificate for an SSH target (add `ssh_public_key` and `ssh_principal` to the
+   body). The token is not stored. The session ends at its deadline, at most an
+   hour, and for a database the temporary role is dropped.
+
+4. Everybody else sees it at once: the approval channel gets "Emergency access
+   opened without approval", and each approver with an address on record gets
+   the same notice by name. List what is open and what waits for review:
+
+   ```sh
+   trstctl-cli access emergency list
+   ```
+
+5. After the incident, an approver other than bob records whether it was
+   justified. bob cannot review his own grant. Check separately that the login no
+   longer works:
+
+   ```sh
+   echo '{"outcome": "justified", "notes": "INC-4712, database restarted"}' > review.json
+   trstctl-cli access emergency review <session-id> -f review.json
+   ```
+
+If the open is refused, check the proof first: it must not be expired and must come
+from the issuer, audience and namespace the trust source names. Then check that bob
+is on the list and that the target allows the role.
 
 #### Request access for a workload
 
@@ -815,6 +896,58 @@ trstctl-cli access discovery import request -f import.json   # reviewers approve
 trstctl-cli access discovery import apply <request-id> -f import-with-approval.json
 trstctl-cli access accounts --folder db-admins
 ```
+
+Importing an account into a folder puts it under management and gives its reviewers a
+record, but it does not vault it. The path from a discovered database account to a
+credential that can be checked out has four more steps; the example takes `legacy_dba`,
+found on the PostgreSQL provider `orders-pg`.
+
+1. Make a twin. Rotation alternates between two existing accounts, so the database owner
+   creates a second login with exactly the same privileges, here `legacy_dba_b`. Name the
+   pair on the provider in the server configuration, with `allow_static_rotation: true`:
+   `"allowed_roles": ["dba"]` and `"rotation_accounts": {"dba": ["legacy_dba", "legacy_dba_b"]}`
+   (see [dynamic secret providers](../configuration.md#database-connection-authority)). The
+   provider's administrator must be allowed to end the old account's sessions, for example
+   with `pg_signal_backend`.
+2. Store the account's current password as a secret named like the role:
+
+   ```sh
+   chmod 600 dba-secret.json
+   # {"name": "dba", "owner_id": "<owner-uuid>", "value": "<current password of legacy_dba>"}
+   trstctl-cli --idempotency-key dba-secret-1 secrets store put -f dba-secret.json
+   ```
+
+3. Rotate once, so that trstctl holds a password nobody else knows. The first rotation
+   sets a new password on the twin and then retires the original account, so every
+   password people shared before it stops working:
+
+   ```sh
+   printf '{"provider": "orders-pg", "key": "dba", "old_ref": "legacy_dba"}' \
+     | trstctl-cli secrets rotations preview -f -
+   printf '{"provider": "orders-pg", "key": "dba", "old_ref": "legacy_dba"}' \
+     | trstctl-cli --idempotency-key dba-rotation-1 secrets rotations run -f -
+   trstctl-cli secrets rotations get <command-id>    # wait for "completed"
+   ```
+
+   Keep it fresh with a schedule (`trstctl-cli secrets rotation-schedules create`, see the
+   [CLI guide](../cli.md)).
+4. Register the vaulted target. It names the provider and the secret, allows only the
+   secret's role, and must be bound to a gateway agent even when you only check it out
+   (see [the access gateway](../design/access-gateway.md) for what the agent needs):
+
+   ```sh
+   echo '{"id": "orders-vault", "target_type": "postgres", "provider_id": "orders-pg",
+          "account_secret": "dba", "allowed_roles": ["dba"],
+          "gateway_agent_id": "<gateway agent id>", "gateway_address": "gateway.example.com:5433"}' \
+     > vault-target.json
+   trstctl-cli access targets register -f vault-target.json
+   ```
+
+Now people check the account out as described below. Test with the address the database
+listens on for other hosts: a connection from the database's own container to
+`127.0.0.1` may match a trust rule that accepts any password, and then proves nothing.
+After a check-in the revealed password must fail, and the secret has moved to the
+next version.
 
 A shared privileged account can be vaulted instead of leased (A261): keep its credential in
 an application secret that an A240 static rotation maintains, and register the PostgreSQL or

@@ -64,6 +64,7 @@ func TestAUD56ProductionCompositionBindsConfiguredLicenseEnvironment(t *testing.
 	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
 	httpServer := httptest.NewServer(srv.Handler())
 	t.Cleanup(httpServer.Close)
+	var servedLicenseID string
 	editions := func(bearer string) *license.DeploymentEntitlementInfo {
 		t.Helper()
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, httpServer.URL+"/api/v1/editions", nil)
@@ -86,20 +87,25 @@ func TestAUD56ProductionCompositionBindsConfiguredLicenseEnvironment(t *testing.
 			t.Fatalf("GET editions = %d", response.StatusCode)
 		}
 		var served struct {
+			LicenseID             string                             `json:"license_id"`
 			DeploymentEntitlement *license.DeploymentEntitlementInfo `json:"deployment_entitlement"`
 		}
 		if err := json.NewDecoder(response.Body).Decode(&served); err != nil {
 			t.Fatal(err)
 		}
+		servedLicenseID = served.LicenseID
 		return served.DeploymentEntitlement
 	}
 	// C0299: an unauthenticated caller does not learn the deployment binding.
-	if anon := editions(""); anon != nil {
-		t.Fatalf("unauthenticated editions disclosed the deployment binding: %+v", anon)
+	if anon := editions(""); anon != nil || servedLicenseID != "" {
+		t.Fatalf("unauthenticated editions disclosed the deployment binding: %+v, license id %q", anon, servedLicenseID)
 	}
 	token := seedScopedToken(t, st, servedTestTenant, "issuers:read")
 	if got := editions(token); got == nil || got.DeploymentID != licensetest.StageInstallID || got.ProductionUnitsConsumed != 0 {
 		t.Fatalf("assembled editions posture = %+v", got)
+	}
+	if servedLicenseID != "lic-server-aud56" {
+		t.Fatalf("a signed-in caller's editions license_id = %q, want the signed license's id", servedLicenseID)
 	}
 
 	// The same license file on an installation it does not name.
