@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
+	"strings"
 
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
@@ -46,7 +48,49 @@ func (a *API) revokeSelectedCertificates(w http.ResponseWriter, ctx context.Cont
 	if err != nil {
 		return 0, nil, err
 	}
+	a.noticeRevokedButServed(ctx, tenantID, request.Reason, result.Items)
 	return http.StatusOK, result, nil
+}
+
+// noticeRevokedButServed says which revoked certificates an endpoint still serves.
+// Revocation tells clients to refuse a certificate; it does not take it off the endpoint.
+func (a *API) noticeRevokedButServed(ctx context.Context, tenantID, reason string, items []orchestrator.BulkRevokeItem) {
+	var revoked []string
+	for _, item := range items {
+		if item.Status == "revoked" || item.Status == "queued" {
+			revoked = append(revoked, item.ID)
+		}
+	}
+	if len(revoked) == 0 {
+		return
+	}
+	serving, err := a.store.IdentitiesServing(ctx, tenantID, revoked)
+	if err != nil {
+		// The revocation is recorded; the answer must not turn into a failure.
+		slog.WarnContext(ctx, "could not tell which endpoints still serve a revoked certificate", slog.String("error", err.Error()))
+		return
+	}
+	for i := range items {
+		if names := serving[items[i].ID]; len(names) > 0 {
+			items[i].Notice = revokedButServedNotice(names, reason)
+		}
+	}
+}
+
+func revokedButServedNotice(names []string, reason string) string {
+	const most = 5
+	who := strings.Join(names[:min(len(names), most)], ", ")
+	if more := len(names) - most; more > 0 {
+		who += fmt.Sprintf(" and %d more", more)
+	}
+	verb, one := "still serves", "it"
+	if len(names) > 1 {
+		verb, one = "still serve", "them"
+	}
+	if store.ReplacedWhenRevoked(reason) {
+		return fmt.Sprintf("%s %s this certificate. The next lifecycle check starts its replacement; see GET /api/v1/lifecycle/automation-plan.", who, verb)
+	}
+	return fmt.Sprintf("%s %s this certificate, and trstctl replaces none that was revoked as %s. Take %s out of service, or authorize a new certificate.", who, verb, reason, one)
 }
 
 // revokeCertificatesAs revokes exact certificates as principal, through the

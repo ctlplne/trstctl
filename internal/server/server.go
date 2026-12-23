@@ -4904,6 +4904,7 @@ const (
 	lifecycleARIRenewalReasonPrefix         = "scheduled renewal from ARI window "
 	lifecycleUpstreamARIRenewalReasonPrefix = "scheduled renewal from upstream ARI window "
 	lifecycleFixedRenewalReasonPrefix       = "scheduled renewal before "
+	lifecycleRevokedRenewalReasonPrefix     = "scheduled replacement of a revoked certificate that is still served: "
 	lifecycleTransitionOriginScheduler      = "lifecycle_scheduler"
 )
 
@@ -4928,15 +4929,15 @@ func (s *Server) RunLifecycleScheduler(ctx context.Context) {
 	if s.orch == nil || s.store == nil {
 		return
 	}
-	_, _ = s.RunLifecycleOnce(ctx)
-	t := time.NewTicker(s.lifecycleSweepInterval())
-	defer t.Stop()
 	for {
+		started := time.Now()
+		_, _ = s.RunLifecycleOnce(ctx)
+		next := time.NewTimer(s.nextLifecycleSweep(ctx, started))
 		select {
 		case <-ctx.Done():
+			next.Stop()
 			return
-		case <-t.C:
-			_, _ = s.RunLifecycleOnce(ctx)
+		case <-next.C:
 		}
 	}
 }
@@ -4977,6 +4978,9 @@ func (s *Server) runLifecycleOnceAt(ctx context.Context, renewalAt time.Time) (i
 		if _, err := s.orch.ReconcileStoppedIdentityWork(ctx, tenant, now); err != nil {
 			sweepErrors = append(sweepErrors, fmt.Errorf("stopped identity work tenant %s: %w", tenant, err))
 		}
+	}
+	if err := s.failUnfinishedRenewals(ctx, now); err != nil {
+		sweepErrors = append(sweepErrors, err)
 	}
 	queued := 0
 	if s.lifecycleRenewBefore > 0 {
@@ -5121,6 +5125,11 @@ func (s *Server) queueTenantLifecycleRenewals(ctx context.Context, tenant string
 			continue
 		}
 		candidate.Certificate = servedCertificate
+		if waits, err := s.failedRenewalWaits(ctx, tenant, ident, servedCertificate, now); err != nil {
+			return queued, err
+		} else if waits {
+			continue
+		}
 		reason, due, decisionErr := s.lifecycleRenewalReasonForCertificate(ctx, tenant, candidate.Certificate, now, cutoff)
 		if decisionErr != nil {
 			return queued, decisionErr
@@ -5168,8 +5177,10 @@ func (s *Server) lifecycleServedRenewalCertificate(ctx context.Context, tenant s
 	if err != nil {
 		return none, "", false, err
 	}
+	// The query selects a revoked certificate only while its endpoint serves it.
+	revoked := candidate.Certificate.Status == "revoked"
 	uninstalled, found := store.UninstalledRenewal{}, false
-	if !deployed {
+	if !deployed && !revoked {
 		hasHistory, err := s.store.HasConnectorDeliveryHistoryForIdentity(ctx, tenant, identityID)
 		if err != nil {
 			return none, "", false, err
@@ -5183,6 +5194,9 @@ func (s *Server) lifecycleServedRenewalCertificate(ctx context.Context, tenant s
 	unverified, err := s.store.HasUnverifiedConnectorDeliveryAfterConfirmedServe(ctx, tenant, identityID)
 	if err != nil || unverified {
 		return none, "", false, err
+	}
+	if revoked {
+		return candidate.Certificate, candidate.Certificate.Fingerprint, true, nil
 	}
 	if found {
 		return uninstalled.Served, uninstalled.Signed.Fingerprint, true, nil

@@ -1263,7 +1263,7 @@ func componentSchemas() map[string]*Schema {
 	// issuance.server_side_keygen event every time it runs.
 	transitionReq := object(map[string]*Schema{
 		"selected_certificate_id": {Type: "string", Format: "uuid", Description: "Exact active certificate to renew through its recorded identity and destination. Preview before executing."},
-		"preview_fingerprint":     {Type: "string", Description: "Echo the request fingerprint for this operator, selected certificate, signing policy and destination revision."},
+		"preview_fingerprint":     {Type: "string", Description: "The preview's request_fingerprint. Required with selected_certificate_id, optional otherwise: when it is sent, the request is refused with 409 if the preview no longer holds."},
 		"to":                      {Type: "string", Enum: []string{"issued", "deployed", "renewing", "renewal_failed", "revoked", "retired"}},
 		"reason":                  str(),
 		"subject_csr_pem":         {Type: "string", Description: "One public PKCS#10 CSR PEM, at most 64 KiB. A malformed nonempty CSR can return a durably replayed 400 problem with code identity_csr_rejected_before_transition and an exact tenant/subject/identity/request-key/CSR-SHA256/to/reason disposition. Only that exact disposition confirms no issuance transition was performed for this attempt; arbitrary 4xx responses do not authorize replacing an uncertain request key."},
@@ -1331,6 +1331,7 @@ func componentSchemas() map[string]*Schema {
 		"id":     uuid(),
 		"status": {Type: "string", Enum: []string{"revoked", "queued", "skipped", "failed"}},
 		"error":  str(),
+		"notice": {Type: "string", Description: "What the revocation leaves to do: the names of the identities whose endpoints still serve this certificate, and whether trstctl replaces it."},
 	}, "id", "status")
 	bulkRevokeResult := object(map[string]*Schema{
 		"total_matched": {Type: "integer"},
@@ -4568,7 +4569,7 @@ func componentSchemas() map[string]*Schema {
 	lifecycleAutomationItem := object(map[string]*Schema{
 		"identity_id": uuid(), "identity_name": str(), "identity_status": str(),
 		"owner_id": uuid(), "owner_name": str(), "certificate_id": uuid(), "not_after": timestamp(),
-		"due": {Type: "boolean"}, "renewal_source": {Type: "string", Enum: []string{"ari", "fixed_deadline", "not_due", "in_flight", "target_conflict", "unverified_delivery", "paused_by_operator_rollback"}},
+		"due": {Type: "boolean"}, "renewal_source": {Type: "string", Enum: []string{"ari", "fixed_deadline", "revoked", "not_due", "in_flight", "target_conflict", "unverified_delivery", "paused_by_operator_rollback"}},
 		"reason": str(), "latest_run_id": uuid(), "latest_run_status": str(), "rollback_ref": str(),
 		"blockers": {Type: "array", Items: str()},
 	}, "identity_id", "identity_name", "identity_status", "owner_id", "owner_name", "certificate_id", "due", "renewal_source", "reason", "blockers")

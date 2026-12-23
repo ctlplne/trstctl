@@ -831,8 +831,8 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: "a managed certificate is close to expiry without a replacement"
-          description: "Under a sixth of the certificate's lifetime is left, and renewal started in its last third or earlier. Check the signer (trstctl_signer_up), the agent of the destination, and the identity's renewal failure."
+          summary: "a managed certificate is close to expiry, or revoked, without a replacement"
+          description: "Under a sixth of the certificate's lifetime is left, and renewal started in its last third or earlier; or the certificate was revoked and is still in service. Check the signer (trstctl_signer_up), the agent of the destination, and the identity's renewal failure."
 
       - alert: TrstctlRenewalsFailing
         expr: max(trstctl_lifecycle_renewals_failing) > 0

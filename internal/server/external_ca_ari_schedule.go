@@ -20,6 +20,11 @@ const upstreamARIQueuedGrace = 6 * time.Hour
 func (s *Server) lifecycleRenewalReasonForCertificate(
 	ctx context.Context, tenantID string, cert store.Certificate, now, fixedCutoff time.Time,
 ) (string, bool, error) {
+	if cert.Status == "revoked" {
+		// Only a revoked certificate that an endpoint still serves gets here, and that
+		// one cannot wait for its last third or for the CA's window.
+		return lifecycleRevokedRenewalReasonPrefix + cert.RevocationReason, true, nil
+	}
 	if cert.IssuingExternalCAID == "" {
 		reason, due := lifecycleRenewalReason(cert, now, fixedCutoff)
 		return reason, due, nil

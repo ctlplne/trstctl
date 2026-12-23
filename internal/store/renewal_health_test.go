@@ -22,7 +22,7 @@ func TestRenewalHealthCountsWhatEndpointsServe(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	hour := time.Hour
 	n := 0
-	managed := func(tenant, status string, start, life time.Duration, replaced bool) {
+	managed := func(tenant, status string, start, life time.Duration, replaced bool, revokedAs ...string) {
 		t.Helper()
 		n++
 		name := fmt.Sprintf("host-%d.example.test", n)
@@ -45,6 +45,13 @@ func TestRenewalHealthCountsWhatEndpointsServe(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if state == "superseded" {
+				if err := s.WithTenant(ctx, tenant, func(tx pgx.Tx) error {
+					return s.SetCertificateSupersededTx(ctx, tx, tenant, cert.Fingerprint, now)
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
 			return cert
 		}
 		state := "active"
@@ -61,6 +68,13 @@ func TestRenewalHealthCountsWhatEndpointsServe(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		for _, reason := range revokedAs {
+			if err := s.WithTenant(ctx, tenant, func(tx pgx.Tx) error {
+				return s.SetCertificateRevokedTx(ctx, tx, tenant, served.Fingerprint, reason, now)
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 	managed(tenantA, "deployed", -1*hour, 24*hour, false)                   // healthy
 	managed(tenantA, "deployed", -17*hour, 24*hour, false)                  // due for renewal, not overdue
@@ -68,12 +82,15 @@ func TestRenewalHealthCountsWhatEndpointsServe(t *testing.T) {
 	managed(tenantB, "renewal_failed", -5*time.Minute, 6*time.Minute, true) // overdue, hidden by a signed successor
 	managed(tenantB, "renewal_failed", -25*hour, 24*hour, true)             // expired, hidden by a signed successor
 	managed(tenantB, "revoked", -25*hour, 24*hour, false)                   // out of service
+	managed(tenantA, "deployed", -1*hour, 24*hour, false, "superseded")     // overdue: revoked, and clients refuse it
+	// The service has ended: a revoked certificate that nobody has to replace.
+	managed(tenantA, "deployed", -1*hour, 24*hour, false, "cessationOfOperation")
 
 	got, err := s.RenewalHealth(ctx, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (store.RenewalHealth{Failing: 2, Overdue: 2, Expired: 1}); got != want {
+	if want := (store.RenewalHealth{Failing: 2, Overdue: 3, Expired: 1}); got != want {
 		t.Fatalf("renewal health = %+v, want %+v", got, want)
 	}
 	if strings.Contains(fmt.Sprintf("%+v", got), "example.test") {

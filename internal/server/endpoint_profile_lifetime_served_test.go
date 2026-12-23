@@ -22,11 +22,14 @@ func TestEndpointPreviewAndEnrollmentRejectUnusablePlatformLifetime(t *testing.T
 	for _, tc := range []struct {
 		name, ttl, source, denial string
 	}{
-		{"short platform", "2m", "platform", "leaves no usable lifetime"},
-		{"exact skew platform", "5m", "platform", "leaves no usable lifetime"},
-		{"usable platform", "7m", "platform", ""},
-		{"short private", "2m", "private", "leaves no usable lifetime"},
-		{"usable private", "7m", "private", ""},
+		{"short platform", "2m", "platform", "leaves no usable lifetime after the 5m0s NotBefore backdate"},
+		{"exact skew platform", "5m", "platform", "leaves no usable lifetime after the 5m0s NotBefore backdate"},
+		// Two minutes of use, but the last third of seven minutes has begun before the
+		// certificate is signed: it would be renewed at every check, and at its end.
+		{"always due platform", "7m", "platform", "too short to renew without a gap"},
+		{"usable platform", "9m", "platform", ""},
+		{"short private", "2m", "private", "leaves no usable lifetime after the 5m0s NotBefore backdate"},
+		{"usable private", "9m", "private", ""},
 		{"external has own skew", "2m", "external", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -99,13 +102,13 @@ func TestEndpointPreviewAndEnrollmentRejectUnusablePlatformLifetime(t *testing.T
 					t.Fatalf("allowed preview: %d %s", code, body)
 				}
 			} else {
-				if code != http.StatusUnprocessableEntity || !strings.Contains(string(body), tc.denial) || !strings.Contains(string(body), "NotBefore backdate") || !strings.Contains(string(body), "nothing was queued") {
+				if code != http.StatusUnprocessableEntity || !strings.Contains(string(body), tc.denial) || !strings.Contains(string(body), "nothing was queued") {
 					t.Fatalf("preview must refuse %s before issuance: %d %s", tc.denial, code, body)
 				}
 				assertUnusableProfileRecoveryProblem(t, body)
 				request["preview_fingerprint"] = strings.Repeat("0", 64)
 				code, body = secretsReq(t, h, http.MethodPost, "/api/v1/lifecycle/endpoint-bindings", token, request)
-				if code != http.StatusUnprocessableEntity || !strings.Contains(string(body), tc.denial) || !strings.Contains(string(body), "NotBefore backdate") || !strings.Contains(string(body), "nothing was queued") {
+				if code != http.StatusUnprocessableEntity || !strings.Contains(string(body), tc.denial) || !strings.Contains(string(body), "nothing was queued") {
 					t.Fatalf("direct execution must also refuse %s: %d %s", tc.denial, code, body)
 				}
 				assertUnusableProfileRecoveryProblem(t, body)

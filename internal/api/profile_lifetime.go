@@ -32,6 +32,30 @@ func validateProfileSigningLifetime(name string, maximum time.Duration, issuerSo
 	return nil
 }
 
+// renewalHeadStart is how long a new certificate may take from its request to the
+// endpoint that serves it: the host's agent asks, the certificate authority signs, the
+// service is tested and reloaded.
+const renewalHeadStart = 30 * time.Second
+
+// validateUnattendedRenewalLifetime refuses a profile whose certificates cannot be
+// renewed without a gap. A renewal starts in the last third of the signed lifetime, and
+// the backdate is part of that lifetime: below one and a half times both together, each
+// certificate would be due before it is a moment old, or too late to be replaced in time.
+func validateUnattendedRenewalLifetime(name string, maximum time.Duration, issuerSource string) error {
+	backdate := time.Duration(0)
+	if issuerSource == endpointIssuerPlatform || issuerSource == endpointIssuerPrivate {
+		backdate = crypto.IssuanceBackdateSkew()
+	}
+	shortest := max(3*renewalHeadStart, (backdate+renewalHeadStart)*3/2)
+	if maximum <= 0 || maximum >= shortest {
+		return nil
+	}
+	refusal := errStatus(http.StatusUnprocessableEntity, fmt.Sprintf(
+		"certificate profile %q allows a lifetime of %s, too short to renew without a gap: trstctl renews in the last third of the signed lifetime, which starts %s in the past; use at least %s; nothing was queued", name, maximum, backdate, shortest))
+	refusal.ext = map[string]any{"retryable": false, "recovery_required": "new_issuance_request"}
+	return refusal
+}
+
 // validateIdentityProfileLifetime checks the parts of the eventual signing
 // request that are already known before a lifecycle event is appended. The
 // worker still validates the final CSR, but an ACME-only or name-constrained

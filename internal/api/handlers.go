@@ -246,9 +246,6 @@ func canonicalizeTransitionRequest(req *transitionRequest) error {
 	if req.SelectedCertificateID != "" && !validUUIDText(req.SelectedCertificateID) {
 		return errStatus(http.StatusBadRequest, "selected_certificate_id must be one certificate's UUID")
 	}
-	if req.PreviewFingerprint != "" && req.SelectedCertificateID == "" {
-		return errStatus(http.StatusBadRequest, "preview_fingerprint requires a selected certificate")
-	}
 	if orchestrator.State(req.To) != orchestrator.StateRevoked {
 		return nil
 	}
@@ -258,7 +255,7 @@ func canonicalizeTransitionRequest(req *transitionRequest) error {
 		return nil
 	}
 	if !crypto.IsRevocationActionReason(reason) {
-		return errStatus(http.StatusBadRequest, "invalid revocation reason: use an RFC 5280 reason such as keyCompromise or unspecified")
+		return errStatus(http.StatusBadRequest, "invalid revocation reason: use one of "+strings.Join(crypto.RevocationActionReasons(), ", "))
 	}
 	req.Reason = reason
 	return nil

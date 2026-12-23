@@ -980,10 +980,11 @@ func FormatMessage(a Alert) string {
 		b.WriteString(" [" + a.Mismatch + "]")
 	}
 	if !a.NotAfter.IsZero() {
-		layout := "2006-01-02"
-		if a.Kind == KindCertificateExpiry {
-			// UTC midnight can fall on a different local date for the responder.
-			layout = time.RFC3339
+		// A date alone can be a day off for the responder, and says nothing about a
+		// certificate that lives for hours. A CA's end is planned years ahead.
+		layout := time.RFC3339
+		if a.Kind == KindCAHorizon || a.Kind == KindCAValidityCompression {
+			layout = "2006-01-02"
 		}
 		b.WriteString(" — not after " + a.NotAfter.UTC().Format(layout))
 	}

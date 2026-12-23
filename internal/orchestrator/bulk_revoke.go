@@ -40,6 +40,8 @@ type BulkRevokeItem struct {
 	ID     string `json:"id"`
 	Status string `json:"status"`
 	Error  string `json:"error,omitempty"`
+	// Notice names what the revocation leaves to do: an endpoint still serves the certificate.
+	Notice string `json:"notice,omitempty"`
 }
 
 // BulkRevoke revokes every tenant-local identity selected by req. Each successful

@@ -137,7 +137,9 @@ three signals, tenant-isolated at the database layer:
   and again for every successor. Its warning waits until its renewal is
   overdue: the end of its renewal window, in the last sixth of its signed
   lifetime. A failed renewal, a rollback hold, or a certificate a person renews
-  warns at `alert_before` as set.
+  warns at `alert_before` as set. The warning is about the certificate in service. When
+  a new one was signed and never installed, or an operator rolled it back, the endpoint
+  still serves the old one, and that is the one you hear about.
 - **Alert when a renewal attempt fails.** A transition into `renewal_failed` queues
   one warning for the affected identity and owner. It preserves the standing
   deployment and points the operator to rotation history, retry status, and the
@@ -152,6 +154,19 @@ three signals, tenant-isolated at the database layer:
   /api/v1/identities/{id}` carries the same cause as `renewal_failure` (`cause`,
   `job_id`, `attempt`) while the identity is `renewal_failed`, and the identity view
   shows it above that action.
+  When a certificate authority refuses or does not answer for longer than the renewal
+  has attempts (about ten minutes), the identity moves to `renewal_failed` with the same
+  warning, and the scheduler starts it again later, see
+  [Failed renewals](#failed-renewals).
+- **Replace a revoked certificate that is still in service.** Revoking a certificate tells
+  clients to refuse it and changes nothing on its endpoint. The next lifecycle check
+  therefore starts its replacement, however long it was still valid, and **Lifecycle
+  automation** shows the identity as due with the reason. The answer to the revocation
+  names the identities that still serve the certificate. Two reasons start no
+  replacement: `cessationOfOperation`, because the service has ended, and
+  `certificateHold`, because the same certificate may come back. Take such an endpoint
+  out of service, or authorize a new certificate for it with an endpoint binding that
+  names the identity in `replace_identity_id`.
 - **The CA calendar.** CA authorities run on their own clock. A leaf that expires is a
   page; a root that expires is an outage across every leaf beneath it, and the fix — get
   a new anchor into every relying party — takes quarters, not an afternoon. So the same
@@ -293,6 +308,8 @@ appends the lifecycle event and the `ca.renew` outbox intent through the existin
 idempotent mutation path. Verification comes from the resulting rotation run and
 connector receipt, not from a green button state.
 
+#### Failed renewals
+
 A failed agent attempt can leave the identity in `renewal_failed` while its
 existing renewal job retries. A host job keeps the subject key it generated on the
 host, so its next attempt resumes with the same key and request once the certificate
@@ -309,6 +326,18 @@ renewal job tells its agent through which job every renewal of the target has en
 and the agent wipes a key one of those jobs left unsigned; a key an open job holds, or
 one whose certificate was signed, stays. Once that work is terminal, a still-due
 identity can be renewed again. Revocation remains available during recovery.
+
+The scheduler does that by itself: ten minutes after the first failure, and after twice
+as long for each further one, up to six hours. For a short-lived certificate the wait is
+never more than a twentieth of its lifetime. An outage of a day therefore costs a handful
+of attempts and warnings. While an external CA holds the request for a person's approval,
+the scheduler does not send a second one. **Retry renewal** starts one at any time.
+
+A renewal starts from the certificate in service, or else from an active one with the
+identity's owner and name. An identity that has neither has nothing to renew: the preview
+says so, and the transition answers 409 with the code `nothing_to_renew`. Authorize a new
+certificate for it with an endpoint binding that names the identity in
+`replace_identity_id`.
 
 The control limits are intentional and visible:
 
@@ -327,9 +356,25 @@ To watch unattended renewals in one sitting, use a short profile. Every
 certificate starts five minutes in the past for clients whose clocks run slow, and
 that time counts toward the profile's maximum, so with the default setting keep the
 profile at 30 minutes or more. For a shorter one, such as the six to eight minutes
-used in the evaluation guides, first set `lifecycle.not_before_skew` to its minimum
-of `30s` and restart. The scheduler checks once a minute and renews in the last
-third of the signed lifetime. A failed renewal is retried with backoff, and a fix applied after
+used in the evaluation guides, first set `lifecycle.not_before_skew`
+(`TRSTCTL_LIFECYCLE_NOT_BEFORE_SKEW`) to its minimum of `30s` and restart.
+
+Create the profile, then name it in the endpoint binding as `profile_name`. It needs `api`
+in `allowed_protocols` and no `managed_ca_id`, because the binding names its CA itself:
+
+```bash
+jq -n '{name: "six-minutes", spec: {max_validity: "6m", allowed_protocols: ["api"]}}' \
+  | trstctl-cli profiles create -f -
+```
+
+The scheduler checks once a minute and renews in the last third of the signed lifetime. A
+certificate that lives for 15 minutes or less is checked at the moment it is due. An
+endpoint binding refuses a profile that is too short to renew without a gap: 90 seconds is
+the least with a `not_before_skew` of 30 seconds, and 8 minutes 15 seconds with the
+default of five minutes. That leaves half a minute for the agent to ask, the CA to sign
+and the service to reload.
+
+A failed renewal is retried with backoff, and a fix applied after
 the old certificate expires still leaves a short gap: with a six-minute
 certificate, a configuration error fixed four minutes later can mean about
 half a minute of an expired certificate. Expiry warnings for certificates

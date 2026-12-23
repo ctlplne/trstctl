@@ -1165,6 +1165,15 @@ func (d *issuanceDispatcher) activeRenewalCertificates(ctx context.Context, tena
 		return nil, fmt.Errorf("server: resolve deployed certificate for identity %s: %w", ident.ID, err)
 	}
 	if !deployed {
+		// A revoked certificate that the endpoint still serves is the one to replace:
+		// it says which host, issuer and names the next one is for.
+		revoked, found, err := d.store.RevokedButServedCertificate(ctx, tenantID, ident.ID)
+		if err != nil {
+			return nil, fmt.Errorf("server: resolve revoked certificate in service for identity %s: %w", ident.ID, err)
+		}
+		if found {
+			return []store.Certificate{revoked}, nil
+		}
 		return certs, nil
 	}
 	deployedCertificate, err := d.store.GetCertificateByFingerprint(ctx, tenantID, deployedFingerprint)

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
@@ -218,6 +219,16 @@ func mcpGateIdentity(t *testing.T, h *servedHarness, name string, state orchestr
 	}[state]
 	for _, to := range path {
 		if err := h.srv.orch.Transition(t.Context(), h.tenant, identity.ID, to, "fixture"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if state == orchestrator.StateDeployed {
+		// A renewal starts from a certificate, so a deployed identity has one.
+		from, until := time.Now().UTC(), time.Now().UTC().Add(90*24*time.Hour)
+		if _, err := h.srv.orch.RecordCertificate(t.Context(), h.tenant, store.Certificate{
+			OwnerID: &owner.ID, Subject: "CN=" + identity.Name, SANs: []string{identity.Name}, Issuer: "fixture CA", Serial: "01",
+			Fingerprint: crypto.SHA256Hex([]byte(identity.ID)), KeyAlgorithm: "ECDSA-P256", NotBefore: &from, NotAfter: &until, Source: "issued",
+		}); err != nil {
 			t.Fatal(err)
 		}
 	}

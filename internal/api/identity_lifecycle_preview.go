@@ -302,6 +302,15 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 			return identityLifecyclePreviewResponse{}, err
 		}
 		plan.KeyPlan = &keyPlan
+		if req.SelectedCertificateID == "" {
+			refusal, err := a.nothingToRenew(ctx, tenantID, identity)
+			if err != nil {
+				return identityLifecyclePreviewResponse{}, err
+			}
+			if refusal != "" {
+				plan.refuse(refusal)
+			}
+		}
 	}
 	if sideEffect {
 		plan.ExecutionWrites = append(plan.ExecutionWrites,
@@ -432,6 +441,20 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 		}
 	}
 	return plan, nil
+}
+
+// nothingToRenew says why a renewal of the identity could not start. It would be accepted
+// and then fail for good, since the next certificate takes its names, issuer and
+// destination from the one it replaces.
+func (a *API) nothingToRenew(ctx context.Context, tenantID string, identity store.Identity) (string, error) {
+	if identity.Kind != store.KindX509Certificate && identity.Kind != "x509" {
+		return "", nil
+	}
+	found, err := a.store.HasRenewalPredecessor(ctx, tenantID, identity)
+	if err != nil || found {
+		return "", err
+	}
+	return "This identity has no certificate to renew: none is active, and none is known to be in service. Authorize a new one for its destination: preview an endpoint binding with replace_identity_id set to this identity, or revoke and retire it.", nil
 }
 
 func needsDeploymentCertificate(identity store.Identity, to orchestrator.State) bool {

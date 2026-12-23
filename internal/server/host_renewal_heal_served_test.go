@@ -456,7 +456,7 @@ func TestServedHostRenewalHealsAfterAnOutageA36(t *testing.T) {
 // used to keep the target refusing every renewal after it until someone deleted
 // a file on the host.
 func TestServedRenewalRetryReplacesAJobWhoseCertificateWasSigned(t *testing.T) {
-	host := newHealingHost(t, "heal-refused.test", "720h", nil)
+	host := newHealingHost(t, "heal-refused.test", "720h", nil, func(d *Deps) { d.LifecycleAlertBefore = 14 * 24 * time.Hour })
 	fingerprint := host.issueFirst()
 
 	host.reload = regularHostCommand(t, "/usr/bin/false")
@@ -468,6 +468,21 @@ func TestServedRenewalRetryReplacesAJobWhoseCertificateWasSigned(t *testing.T) {
 		t.Fatalf("after the refusal the endpoint serves %s with %d pending keys, want the current certificate and one key", host.served(), host.pendingSlots())
 	}
 	host.causeIs("service refuses it", store.RenewalCauseHostConfigTest, true)
+	// The inventory holds the new certificate, which no client sees. The warning before
+	// the end is about the one that they do.
+	serving := host.serving()
+	if warned, err := host.srv.runLifecycleAlertsAt(t.Context(), serving.NotAfter.Add(-time.Hour)); err != nil || warned != 1 {
+		t.Fatalf("an hour before the served certificate ends, %d warnings, %v; want one", warned, err)
+	}
+	var warning []byte
+	if err := host.store.WithTenant(t.Context(), host.tenant, func(tx pgx.Tx) error {
+		return tx.QueryRow(t.Context(), `SELECT payload FROM outbox WHERE tenant_id = $1 AND destination = 'notification.expiry'`, host.tenant).Scan(&warning)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(warning), serving.SerialNumber) {
+		t.Fatalf("the warning %s is not about the served certificate %s", warning, serving.SerialNumber)
+	}
 	host.logged("agent job attempt failed", `"identity_id":"`+host.identityID+`"`, `"target_id":"`+host.target.ID+`"`, `"retries":true`, "configuration test")
 
 	host.reload = regularHostCommand(t, "/usr/bin/true")

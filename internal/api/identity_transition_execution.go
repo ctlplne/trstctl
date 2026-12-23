@@ -90,6 +90,26 @@ func (a *API) executeIdentityTransition(ctx context.Context, tenantID string, pr
 			return 0, nil, errStatus(http.StatusConflict, refusal)
 		}
 	}
+	if state == orchestrator.StateRenewing && req.SelectedCertificateID == "" {
+		refusal, err := a.nothingToRenew(ctx, tenantID, identity)
+		if err != nil {
+			return 0, nil, err
+		}
+		if refusal != "" {
+			denial := errStatus(http.StatusConflict, refusal)
+			denial.ext = map[string]any{"code": "nothing_to_renew"}
+			return 0, nil, denial
+		}
+	}
+	if req.PreviewFingerprint != "" && req.SelectedCertificateID == "" && req.compromise == nil {
+		plan, err := a.identityTransitionPlan(ctx, tenantID, id, req)
+		if err != nil {
+			return 0, nil, err
+		}
+		if plan.RequestFingerprint != req.PreviewFingerprint {
+			return 0, nil, lifecyclePreviewAPIError(orchestrator.ErrStaleLifecyclePreview)
+		}
+	}
 	gate := a.gate
 	var selected *store.ReviewedCertificateRenewal
 	if req.SelectedCertificateID != "" {

@@ -101,7 +101,10 @@ func (a *API) validateEndpointProfileMetadata(ctx context.Context, tenantID stri
 			return errStatusFrom(http.StatusUnprocessableEntity, err)
 		}
 	}
-	return validateProfileSigningLifetime(record.Name, time.Duration(policy.MaxValidity), issuer.Source)
+	if err := validateProfileSigningLifetime(record.Name, time.Duration(policy.MaxValidity), issuer.Source); err != nil {
+		return err
+	}
+	return validateUnattendedRenewalLifetime(record.Name, time.Duration(policy.MaxValidity), issuer.Source)
 }
 
 func requireEndpointIssuancePermission(ctx context.Context, tenantID string) error {

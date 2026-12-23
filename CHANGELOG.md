@@ -1,5 +1,21 @@
 ## [Unreleased]
 
+- A certificate that is revoked while its site still serves it is replaced. Until now
+  nothing happened: every client that checks refused the site for the rest of the
+  certificate's life, the plan called it healthy, and a renewal failed. The next lifecycle
+  check now starts the replacement, the answer to the revocation names the sites that
+  still serve the certificate, and monitoring counts them.
+- A renewal that its certificate authority refused for longer than it had attempts no
+  longer stays in "renewing" for good. It is reported as failed and started again, after
+  ten minutes at first and at most every six hours.
+- A renewal that has nothing to renew is refused with the way to a new certificate. It
+  was accepted and then failed forever.
+- Short-lived certificates renew on time. One that lives for 15 minutes or less is
+  checked at the moment it is due and not up to a minute later, and a profile that is too
+  short to renew without a gap is refused.
+- The warning before a certificate ends is about the one in service. When a new one was
+  signed and never installed, nothing warned about the old one that clients still saw.
+  Alert emails also give the time of day.
 - `trstctl-cli` confirms a command that the server answers with nothing, such as
   `access tokens revoke`: it prints `done` on standard error.
 - An administrator can find the ID that gives a single sign-on user a role: the person
