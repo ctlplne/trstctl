@@ -57,6 +57,11 @@ func TestServedKubernetesPostureReportUsesAuthenticatedAgentEventProjection(t *t
 			State: "ready", Reason: "signed", PublicHash: strings.Repeat("d", 64),
 			ParentName: "managed", ParentUID: "certificate-uid",
 		}}},
+		NativeCertificates: &transport.KubernetesPostureSection{Complete: true, Resources: []transport.KubernetesPostureResource{{
+			Namespace: "shop", Name: "web", UID: "native-uid", ResourceVersion: "31", State: "ready", Reason: "already_ready", PublicHash: strings.Repeat("e", 64),
+		}, {
+			Namespace: "shop", Name: "api", UID: "refused-uid", ResourceVersion: "32", State: "failed", Reason: "secret_access_denied",
+		}}},
 		TrustBundles: transport.KubernetesPostureSection{Complete: true, Resources: []transport.KubernetesPostureResource{{
 			Name: "corp-roots", UID: "bundle-uid", ResourceVersion: "9", State: "ready", Reason: "distributed", PublicHash: strings.Repeat("c", 64),
 		}}},
@@ -104,6 +109,18 @@ func TestServedKubernetesPostureReportUsesAuthenticatedAgentEventProjection(t *t
 	provenance, err := h.store.ListKubernetesCertificateProvenance(ctx, h.tenant, []string{strings.Repeat("d", 64)})
 	if err != nil || len(provenance[strings.Repeat("d", 64)]) != 1 || provenance[strings.Repeat("d", 64)][0].CertificateUID != "certificate-uid" {
 		t.Fatalf("mTLS cert-manager provenance = %+v err=%v", provenance, err)
+	}
+
+	// trstctl's own Certificate objects: which are ready, why one is not, and which
+	// certificate a Secret holds.
+	native, err := h.store.ListKubernetesCertificateProvenance(ctx, h.tenant, []string{strings.Repeat("e", 64)})
+	if rows := native[strings.Repeat("e", 64)]; err != nil || len(rows) != 1 || rows[0].Namespace != "shop" || rows[0].CertificateName != "web" || rows[0].CertificateUID != "native-uid" {
+		t.Fatalf("provenance of a native certificate = %+v err=%v", native, err)
+	}
+	code, body := secretsReq(t, h, http.MethodGet, "/api/v1/kubernetes/certificates", seedScopedToken(t, h.store, h.tenant, "certs:read"), nil)
+	if code != http.StatusOK || !strings.Contains(string(body), `"reason":"secret_access_denied"`) || !strings.Contains(string(body), `"ready":1`) ||
+		!strings.Contains(string(body), `"failed":1`) || !strings.Contains(string(body), `"capability":"native-certificates"`) {
+		t.Fatalf("native certificates = %d %s", code, body)
 	}
 
 	before := servedEventCount(t, h, projections.EventKubernetesControllerPostureReported)

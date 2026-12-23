@@ -34,6 +34,9 @@ type IssuerReconcileResult struct {
 	CertificateRequestFailureCode string
 	CertificateRequestPosture     []PostureResource
 	NativeCertificatesIssued      int
+	NativeCertificateComplete     bool
+	NativeCertificateFailureCode  string
+	NativeCertificatePosture      []PostureResource
 	KubernetesCSRsSigned          int
 	TrustBundlesDistributed       int
 	KubernetesCSRComplete         bool
@@ -163,11 +166,15 @@ func (c *IssuerController) Reconcile(ctx context.Context, namespace string) (Iss
 	result.CertificateRequestComplete = true
 	result.CertificateRequestFailureCode = ""
 
-	nativeIssued, err := c.reconcileNativeCertificates(ctx, issuers, clusterIssuers)
+	result.NativeCertificateFailureCode = "reconcile_failed"
+	nativeIssued, nativePosture, err := c.reconcileNativeCertificates(ctx, issuers, clusterIssuers)
+	result.NativeCertificatePosture = nativePosture
 	if err != nil {
 		return result, err
 	}
 	result.NativeCertificatesIssued = nativeIssued
+	result.NativeCertificateComplete = true
+	result.NativeCertificateFailureCode = ""
 
 	result.KubernetesCSRFailureCode = "reconcile_failed"
 	kubernetesCSRs, csrPosture, err := c.reconcileKubernetesCSRs(ctx, issuers, clusterIssuers)
@@ -231,33 +238,27 @@ func (c *IssuerController) syncIssuerResources(ctx context.Context, items []map[
 		if reason == "" {
 			out[key] = config
 		}
-		if (reason == "" && isReady(obj)) || (reason != "" && isIssuerNotReadyFor(obj, reason)) {
+		if (reason == "" && issuerSaysReady(obj, kind, config)) || (reason != "" && isIssuerNotReadyFor(obj, reason)) {
 			continue
 		}
-		if err := c.markIssuerStatus(ctx, statusCollectionPath, kind, obj, reason); err != nil {
+		if err := c.markIssuerStatus(ctx, statusCollectionPath, kind, obj, reason, config); err != nil {
 			return out, err
 		}
 	}
 	return out, nil
 }
 
-func (c *IssuerController) markIssuerStatus(ctx context.Context, collectionPath, kind string, obj map[string]any, reason string) error {
+func (c *IssuerController) markIssuerStatus(ctx context.Context, collectionPath, kind string, obj map[string]any, reason string, config issuerConfig) error {
 	name := objectName(obj)
 	status, _ := obj["status"].(map[string]any)
 	if status == nil {
 		status = map[string]any{}
 	}
-	status["conditions"] = upsertIssuerCondition(status["conditions"], kind, reason)
+	status["conditions"] = upsertIssuerCondition(status["conditions"], kind, reason, config)
 	obj["status"] = status
 
-	st, body, err := c.client.request(ctx, http.MethodPut, collectionPath+"/"+name+"/status", obj)
-	if err != nil {
-		return err
-	}
-	if st/100 != 2 {
-		return fmt.Errorf("k8s: update trstctl %s %s status: %d: %s", kind, name, st, string(body))
-	}
-	return nil
+	_, err := c.writeStatus(ctx, "trstctl "+kind+" "+name, collectionPath+"/"+name, obj)
+	return err
 }
 
 func (c *IssuerController) issuerConfig(obj map[string]any) (issuerConfig, string) {
@@ -418,12 +419,42 @@ func isIssuerNotReadyFor(obj map[string]any, reason string) bool {
 	return false
 }
 
-func upsertIssuerCondition(existing any, kind, reason string) []any {
+// podSecretRefresh is the shortest lifetime that a pod can keep up with when it mounts the
+// Secret. The kubelet brings a changed Secret into a running pod after one to two minutes,
+// and a certificate is renewed when a third of its life is left. Kubernetes itself accepts
+// no shorter lifetime for its own certificate requests.
+const podSecretRefresh = 10 * time.Minute
+
+// issuerReadyMessage is what a usable issuer says about itself. A lifetime that is too
+// short for mounted Secrets is allowed and named: a pod would serve expired certificates
+// between two refreshes, and nothing else would tell why.
+func issuerReadyMessage(kind string, config issuerConfig) string {
+	message := "trstctl " + kind + " is ready to sign"
+	if config.ttlCap > 0 && config.ttlCap < podSecretRefresh {
+		message += fmt.Sprintf(". ttlSeconds %d is too short for a pod that mounts the certificate's Secret: the kubelet needs up to two minutes to bring in a renewed one. Use 600 or more",
+			int64(config.ttlCap/time.Second))
+	}
+	return message
+}
+
+func issuerSaysReady(obj map[string]any, kind string, config issuerConfig) bool {
+	status, _ := obj["status"].(map[string]any)
+	conds, _ := status["conditions"].([]any)
+	for _, condition := range conds {
+		item, _ := condition.(map[string]any)
+		if item["type"] == "Ready" && item["status"] == "True" && item["message"] == issuerReadyMessage(kind, config) {
+			return true
+		}
+	}
+	return false
+}
+
+func upsertIssuerCondition(existing any, kind, reason string, config issuerConfig) []any {
 	ready := map[string]any{
 		"type":    "Ready",
 		"status":  "True",
 		"reason":  "Ready",
-		"message": "trstctl " + kind + " is ready to sign cert-manager CertificateRequests",
+		"message": issuerReadyMessage(kind, config),
 	}
 	if reason != "" {
 		ready["status"] = "False"

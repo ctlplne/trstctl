@@ -23,7 +23,9 @@ spec:
     {{- $ic := .Values.networkPolicy.ingress.ingressController }}
     {{- $sameNS := .Values.networkPolicy.ingress.sameNamespace }}
     {{- $extraNS := .Values.networkPolicy.allowedIngressNamespaces }}
-    {{- if or (and $ic $ic.enabled) $sameNS $extraNS }}
+    {{- $agentNS := "" }}
+    {{- with .Values.agentChannel }}{{- if .enabled }}{{- $agentNS = .inClusterNamespace }}{{- end }}{{- end }}
+    {{- if or (and $ic $ic.enabled) $sameNS $extraNS $agentNS }}
     - from:
         {{- if and $ic $ic.enabled }}
         # The ingress controller (namespace + pod label), not every pod.
@@ -42,6 +44,12 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: {{ .name | quote }}
+        {{- end }}
+        {{- if $agentNS }}
+        # Agents in this cluster enroll and request certificates at the API port.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $agentNS | quote }}
         {{- end }}
       ports:
         - protocol: TCP
@@ -77,7 +85,7 @@ spec:
         - protocol: TCP
           port: 8080
     {{- end }}
-    {{- if and .Values.agentChannel.enabled (or (and $ic $ic.enabled) $sameNS $extraNS .Values.agentChannel.allowedCIDRs) }}
+    {{- if and .Values.agentChannel.enabled (or (and $ic $ic.enabled) $sameNS $extraNS $agentNS .Values.agentChannel.allowedCIDRs) }}
     # Served agent steady-state mTLS gRPC channel (WIRE-004 / OPS-005): admit the agent
     # port (9443). Agents authenticate by mutual TLS (the agent CA is custodied in the
     # signer), so this rule controls L3/L4 reachability while mTLS controls identity. The
@@ -102,6 +110,11 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: {{ .name | quote }}
+        {{- end }}
+        {{- if $agentNS }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $agentNS | quote }}
         {{- end }}
         {{- range .Values.agentChannel.allowedCIDRs }}
         - ipBlock:

@@ -264,6 +264,7 @@ func newServedHarnessWithOwnedStore(t *testing.T, protocols config.Protocols, ev
 		Protocols:      protocols,
 		APIOptions: []api.Option{
 			api.WithKubernetesCSRPosture(st),
+			api.WithKubernetesNativeCertificatePosture(st),
 			api.WithKubernetesTrustBundlePosture(st),
 			api.WithKubernetesTrustRollouts(st),
 		},

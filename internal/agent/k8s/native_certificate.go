@@ -20,62 +20,79 @@ import (
 	"trstctl.com/trstctl/internal/crypto/secret"
 )
 
-func (c *IssuerController) reconcileNativeCertificates(ctx context.Context, issuers, clusterIssuers map[string]issuerConfig) (int, error) {
+func (c *IssuerController) reconcileNativeCertificates(ctx context.Context, issuers, clusterIssuers map[string]issuerConfig) (int, []PostureResource, error) {
 	st, body, err := c.client.request(ctx, http.MethodGet, nativeCertificateCollectionPath(""), nil)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	if st == http.StatusNotFound {
-		return 0, nil
+		return 0, nil, nil
 	}
 	if st/100 != 2 {
-		return 0, fmt.Errorf("k8s: list trstctl Certificate resources: status %d: %s", st, string(body))
+		return 0, nil, fmt.Errorf("k8s: list trstctl Certificate resources: status %d: %s", st, string(body))
 	}
 	var list struct {
 		Items []map[string]any `json:"items"`
 	}
 	if err := json.Unmarshal(body, &list); err != nil {
-		return 0, fmt.Errorf("k8s: decode trstctl Certificate list: %w", err)
+		return 0, nil, fmt.Errorf("k8s: decode trstctl Certificate list: %w", err)
 	}
 
 	issued := 0
+	posture := make([]PostureResource, 0, len(list.Items))
 	for _, cert := range list.Items {
-		didIssue, _, err := c.syncNativeCertificate(ctx, cert, issuers, clusterIssuers, time.Now())
+		didIssue, _, resource, err := c.syncNativeCertificate(ctx, cert, issuers, clusterIssuers, time.Now())
+		if resource.Name != "" {
+			posture = append(posture, resource)
+		}
 		if err != nil {
-			return issued, err
+			return issued, posture, err
 		}
 		if didIssue {
 			issued++
 		}
 	}
-	return issued, nil
+	return issued, posture, nil
 }
 
 // syncNativeCertificate issues one trstctl Certificate into its Secret when it
 // has not been issued, its spec changed since it was, its Secret is gone, or
 // its renewal time has come (two thirds of the way through the validity it had
-// when issued). It returns whether it issued and when it next needs renewing.
-func (c *IssuerController) syncNativeCertificate(ctx context.Context, obj map[string]any, issuers, clusterIssuers map[string]issuerConfig, now time.Time) (bool, time.Time, error) {
+// when issued). It returns whether it issued, when it next needs renewing, and what the
+// control plane is told about it.
+func (c *IssuerController) syncNativeCertificate(ctx context.Context, obj map[string]any, issuers, clusterIssuers map[string]issuerConfig, now time.Time) (bool, time.Time, PostureResource, error) {
 	namespace := objectNamespace(obj)
 	if namespace == "" {
-		return false, time.Time{}, nil
+		return false, time.Time{}, PostureResource{}, nil
 	}
+	posture := postureResource(obj)
 	config, backed := c.requestIssuerConfig(obj, issuers, clusterIssuers)
 	if !backed {
-		return false, time.Time{}, nil
+		posture.State, posture.Reason = "pending", "issuer_not_found"
+		return false, time.Time{}, posture, nil
 	}
 	spec, _ := obj["spec"].(map[string]any)
 	if renewAt, current := nativeCertificateCurrent(obj, now); current {
-		present, err := c.secretPresent(ctx, namespace, nativeString(spec, "secretName"))
-		if err != nil || present {
-			return false, renewAt, err
+		leaf, present, err := c.secretLeaf(ctx, namespace, nativeString(spec, "secretName"))
+		if err != nil {
+			return false, renewAt, failedPosture(posture), err
+		}
+		if present {
+			posture.State, posture.Reason, posture.PublicHash = "ready", "already_ready", leaf
+			return false, renewAt, posture, nil
 		}
 	}
-	renewAt, err := c.issueNativeCertificate(ctx, namespace, obj, config)
+	renewAt, leaf, err := c.issueNativeCertificate(ctx, namespace, obj, config)
 	if err != nil {
 		c.reportNativeCertificateFailure(ctx, namespace, obj, err)
+		posture = failedPosture(posture)
+		if errors.Is(err, ErrSecretAccessDenied) {
+			posture.Reason = "secret_access_denied"
+		}
+		return false, renewAt, posture, err
 	}
-	return err == nil, renewAt, err
+	posture.State, posture.Reason, posture.PublicHash = "ready", "signed", leaf
+	return true, renewAt, posture, nil
 }
 
 // reportNativeCertificateFailure says why a Certificate was not issued, in its
@@ -124,14 +141,8 @@ func (c *IssuerController) markNativeCertificateNotReady(ctx context.Context, na
 	status["conditions"] = conds
 	obj["status"] = status
 	name := objectName(obj)
-	st, body, err := c.client.request(ctx, http.MethodPut, nativeCertificateCollectionPath(namespace)+"/"+name+"/status", obj)
-	if err != nil {
-		return err
-	}
-	if st/100 != 2 {
-		return fmt.Errorf("k8s: update trstctl Certificate %s/%s status: %d: %s", namespace, name, st, string(body))
-	}
-	return nil
+	_, err := c.writeStatus(ctx, "trstctl Certificate "+namespace+"/"+name, nativeCertificateCollectionPath(namespace)+"/"+name, obj)
+	return err
 }
 
 // nativeCertificateCurrent reports whether the certificate was issued for its
@@ -162,50 +173,55 @@ func nativeSpecHash(spec map[string]any) string {
 	return crypto.SHA256Hex(raw)
 }
 
-func (c *IssuerController) secretPresent(ctx context.Context, namespace, name string) (bool, error) {
+// secretLeaf says whether the Secret exists and names the certificate that it holds by its
+// SHA-256 fingerprint, or by nothing when it holds none that can be read.
+func (c *IssuerController) secretLeaf(ctx context.Context, namespace, name string) (fingerprint string, present bool, err error) {
 	if name == "" {
-		return false, nil
+		return "", false, nil
 	}
-	st, err := NewSecretDestination(c.client, namespace, name).Status(ctx)
+	st, certPEM, err := NewSecretDestination(c.client, namespace, name).Certificate(ctx)
 	if err != nil {
-		return false, err
+		return "", false, err
 	}
 	if st == http.StatusNotFound {
-		return false, nil
+		return "", false, nil
 	}
 	if st/100 != 2 {
-		return false, fmt.Errorf("k8s: read Secret %s/%s: status %d", namespace, name, st)
+		return "", false, fmt.Errorf("k8s: read Secret %s/%s: status %d", namespace, name, st)
 	}
-	return true, nil
+	if leaf, err := certinfo.Inspect(certPEM); err == nil {
+		fingerprint = leaf.SHA256Fingerprint
+	}
+	return fingerprint, true, nil
 }
 
-func (c *IssuerController) issueNativeCertificate(ctx context.Context, namespace string, obj map[string]any, config issuerConfig) (time.Time, error) {
+func (c *IssuerController) issueNativeCertificate(ctx context.Context, namespace string, obj map[string]any, config issuerConfig) (renewAt time.Time, fingerprint string, err error) {
 	name := objectName(obj)
 	if name == "" {
-		return time.Time{}, permanent(fmt.Errorf("k8s: trstctl Certificate missing metadata.name"))
+		return time.Time{}, "", permanent(fmt.Errorf("k8s: trstctl Certificate missing metadata.name"))
 	}
 	spec, _ := obj["spec"].(map[string]any)
 	if spec == nil {
-		return time.Time{}, permanent(fmt.Errorf("k8s: trstctl Certificate %s missing spec", name))
+		return time.Time{}, "", permanent(fmt.Errorf("k8s: trstctl Certificate %s missing spec", name))
 	}
 	secretName := nativeString(spec, "secretName")
 	if secretName == "" {
-		return time.Time{}, permanent(fmt.Errorf("k8s: trstctl Certificate %s missing spec.secretName", name))
+		return time.Time{}, "", permanent(fmt.Errorf("k8s: trstctl Certificate %s missing spec.secretName", name))
 	}
 	tmpl, err := nativeCertificateTemplate(spec)
 	if err != nil {
-		return time.Time{}, permanent(fmt.Errorf("k8s: trstctl Certificate %s: %w", name, err))
+		return time.Time{}, "", permanent(fmt.Errorf("k8s: trstctl Certificate %s: %w", name, err))
 	}
 	alg, err := nativeKeyAlgorithm(spec)
 	if err != nil {
-		return time.Time{}, permanent(fmt.Errorf("k8s: trstctl Certificate %s: %w", name, err))
+		return time.Time{}, "", permanent(fmt.Errorf("k8s: trstctl Certificate %s: %w", name, err))
 	}
 
 	// C0253/C0254: prove the Secret is ours and writable before any key is
 	// generated or the CA is asked to sign.
 	dest := c.nativeSecretDestination(namespace, obj, secretName)
 	if err := dest.Preflight(ctx); err != nil {
-		return time.Time{}, err
+		return time.Time{}, "", err
 	}
 
 	// C0253: a retry after a failed Secret write or status update reuses the
@@ -216,33 +232,33 @@ func (c *IssuerController) issueNativeCertificate(ctx context.Context, namespace
 	if !havePending {
 		leafSigner, err := crypto.GenerateLockedKey(alg)
 		if err != nil {
-			return time.Time{}, fmt.Errorf("k8s: generate key for trstctl Certificate %s: %w", name, err)
+			return time.Time{}, "", fmt.Errorf("k8s: generate key for trstctl Certificate %s: %w", name, err)
 		}
 		csrDER, err := crypto.CreateCertificateRequest(tmpl, leafSigner)
 		if err != nil {
 			leafSigner.Destroy()
-			return time.Time{}, fmt.Errorf("k8s: build CSR for trstctl Certificate %s: %w", name, err)
+			return time.Time{}, "", fmt.Errorf("k8s: build CSR for trstctl Certificate %s: %w", name, err)
 		}
 		chainPEM, err := c.signer.Sign(ctx, csrDER, config.limitTTL(defaultCertificateTTL))
 		if err != nil {
 			leafSigner.Destroy()
-			return time.Time{}, fmt.Errorf("k8s: sign trstctl Certificate %s: %w", name, err)
+			return time.Time{}, "", fmt.Errorf("k8s: sign trstctl Certificate %s: %w", name, err)
 		}
 		if len(bytes.TrimSpace(chainPEM)) == 0 {
 			leafSigner.Destroy()
-			return time.Time{}, fmt.Errorf("k8s: sign trstctl Certificate %s: empty certificate chain", name)
+			return time.Time{}, "", fmt.Errorf("k8s: sign trstctl Certificate %s: empty certificate chain", name)
 		}
 		leaf, err := certinfo.Inspect(chainPEM)
 		if err != nil {
 			leafSigner.Destroy()
-			return time.Time{}, fmt.Errorf("k8s: read issued trstctl Certificate %s: %w", name, err)
+			return time.Time{}, "", fmt.Errorf("k8s: read issued trstctl Certificate %s: %w", name, err)
 		}
-		issuedPending = c.pending.put(pkey, &nativePendingIssue{key: leafSigner, chain: chainPEM, notBefore: leaf.NotBefore, notAfter: leaf.NotAfter}, time.Now())
+		issuedPending = c.pending.put(pkey, &nativePendingIssue{key: leafSigner, chain: chainPEM, fingerprint: leaf.SHA256Fingerprint, notBefore: leaf.NotBefore, notAfter: leaf.NotAfter}, time.Now())
 	}
 	keyDER, err := issuedPending.key.PKCS8()
 	if err != nil {
 		c.pending.drop(pkey)
-		return time.Time{}, fmt.Errorf("k8s: export generated key for trstctl Certificate %s: %w", name, err)
+		return time.Time{}, "", fmt.Errorf("k8s: export generated key for trstctl Certificate %s: %w", name, err)
 	}
 	defer secret.Wipe(keyDER)
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
@@ -257,17 +273,17 @@ func (c *IssuerController) issueNativeCertificate(ctx context.Context, namespace
 	remaining := leaf.NotAfter.Sub(issuedAt)
 	if remaining <= 0 {
 		c.pending.drop(pkey)
-		return time.Time{}, fmt.Errorf("k8s: trstctl Certificate %s was issued already expired (notAfter %s)", name, leaf.NotAfter.UTC().Format(time.RFC3339))
+		return time.Time{}, "", fmt.Errorf("k8s: trstctl Certificate %s was issued already expired (notAfter %s)", name, leaf.NotAfter.UTC().Format(time.RFC3339))
 	}
 	if err := dest.Install(ctx, destination.Credential{CertPEM: chainPEM, KeyPEM: keyPEM}); err != nil {
-		return time.Time{}, fmt.Errorf("k8s: install trstctl Certificate %s into Secret %s/%s: %w", name, namespace, secretName, err)
+		return time.Time{}, "", fmt.Errorf("k8s: install trstctl Certificate %s into Secret %s/%s: %w", name, namespace, secretName, err)
 	}
-	renewAt := issuedAt.Add(remaining * 2 / 3)
+	renewAt = issuedAt.Add(remaining * 2 / 3)
 	if err := c.markNativeCertificateReady(ctx, namespace, obj, secretName, leaf.NotBefore, leaf.NotAfter, renewAt); err != nil {
-		return renewAt, err
+		return renewAt, "", err
 	}
 	c.pending.drop(pkey)
-	return renewAt, nil
+	return renewAt, issuedPending.fingerprint, nil
 }
 
 // nativeSecretDestination is the Secret a Certificate writes, owned by that
@@ -338,14 +354,8 @@ func (c *IssuerController) markNativeCertificateReady(ctx context.Context, names
 	status["conditions"] = upsertNativeCertificateReady(status["conditions"], secretName)
 	obj["status"] = status
 
-	st, body, err := c.client.request(ctx, http.MethodPut, nativeCertificateCollectionPath(namespace)+"/"+name+"/status", obj)
-	if err != nil {
-		return err
-	}
-	if st/100 != 2 {
-		return fmt.Errorf("k8s: update trstctl Certificate %s/%s status: %d: %s", namespace, name, st, string(body))
-	}
-	return nil
+	_, err := c.writeStatus(ctx, "trstctl Certificate "+namespace+"/"+name, nativeCertificateCollectionPath(namespace)+"/"+name, obj)
+	return err
 }
 
 func upsertNativeCertificateReady(existing any, secretName string) []any {

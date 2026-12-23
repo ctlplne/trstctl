@@ -13,6 +13,7 @@ import (
 const (
 	KubernetesPostureCertificateSigningRequests = "certificate-signing-requests"
 	KubernetesPostureCertManagerRequests        = "cert-manager-certificate-requests"
+	KubernetesPostureNativeCertificates         = "native-certificates"
 	KubernetesPostureTrustBundles               = "trust-bundles"
 )
 

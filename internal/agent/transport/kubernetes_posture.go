@@ -39,6 +39,7 @@ type KubernetesPostureRequest struct {
 	ReconcileIntervalSeconds int                       `json:"reconcile_interval_seconds"`
 	CertificateSigning       KubernetesPostureSection  `json:"certificate_signing_requests"`
 	CertificateRequests      *KubernetesPostureSection `json:"cert_manager_certificate_requests,omitempty"`
+	NativeCertificates       *KubernetesPostureSection `json:"native_certificates,omitempty"`
 	TrustBundles             KubernetesPostureSection  `json:"trust_bundles"`
 }
 

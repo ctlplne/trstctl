@@ -49,6 +49,9 @@ type ServerCert struct {
 	// the previous one ends then. RenewalError says why one near its end was kept.
 	RenewedFrom  time.Time
 	RenewalError error
+	// AddedNames are the required names the previous certificate lacked, when that is
+	// why it was renewed.
+	AddedNames []string
 }
 
 // tls12AEADSuites lists the only suites offered when an operator lowers the
@@ -132,7 +135,12 @@ func SelfSignedServerCert(hosts []string, ttl time.Duration) (*ServerCert, error
 // and hosts: a server that starts with it would lose every client soon, or not start.
 // ServerCert.RenewedFrom then says when the previous one ends, and clients that hold a
 // copy of that need the new one.
-func LoadOrCreateSelfSignedServerCert(stateFile string, hosts []string, ttl time.Duration) (*ServerCert, error) {
+//
+// A certificate that lacks one of the required names is made again in the same way, and
+// ServerCert.AddedNames says which. The other hosts come from the machine: a container's
+// host name changes with every start, and must not change the certificate.
+func LoadOrCreateSelfSignedServerCert(stateFile string, hosts []string, ttl time.Duration, required ...string) (*ServerCert, error) {
+	hosts = append(slices.Clone(hosts), required...)
 	stateFile = filepath.Clean(stateFile)
 	if stateFile == "." || stateFile == string(filepath.Separator) {
 		return nil, errors.New("mtls: persistent internal TLS state file is required")
@@ -142,10 +150,18 @@ func LoadOrCreateSelfSignedServerCert(stateFile string, hosts []string, ttl time
 	defer selfSignedServerState.Unlock()
 	if _, err := os.Stat(stateFile); err == nil {
 		current, err := loadSelfSignedServerState(stateFile)
-		if err != nil || time.Until(current.cert.Leaf.NotAfter) > ttl/12 {
+		if err != nil {
 			return current, err
 		}
-		return renewSelfSignedServerState(stateFile, current, hosts, ttl)
+		added := slices.DeleteFunc(slices.Clone(required), func(name string) bool { return namesHost(current.cert.Leaf, name) })
+		if len(added) == 0 && time.Until(current.cert.Leaf.NotAfter) > ttl/12 {
+			return current, nil
+		}
+		renewed, err := renewSelfSignedServerState(stateFile, current, hosts, ttl)
+		if err == nil && renewed.RenewalError == nil {
+			renewed.AddedNames = added
+		}
+		return renewed, err
 	} else if !os.IsNotExist(err) {
 		return nil, fmt.Errorf("mtls: stat persistent internal TLS state: %w", err)
 	}
@@ -190,6 +206,14 @@ func LoadOrCreateSelfSignedServerCert(stateFile string, hosts []string, ttl time
 }
 
 var selfSignedServerState sync.Mutex
+
+// namesHost reports whether the certificate carries the DNS name or IP address itself.
+func namesHost(cert *x509.Certificate, host string) bool {
+	if ip := net.ParseIP(host); ip != nil {
+		return slices.ContainsFunc(cert.IPAddresses, ip.Equal)
+	}
+	return slices.Contains(cert.DNSNames, host)
+}
 
 // stageSelfSignedServerState writes a certificate and its key to a new private file in
 // dir, for its caller to publish under the state file's name.
@@ -255,11 +279,12 @@ func renewSelfSignedServerState(stateFile string, current *ServerCert, hosts []s
 	next := *old
 	next.SerialNumber, next.NotBefore, next.NotAfter = serial, boundarycrypto.IssuanceNotBefore(now), now.Add(ttl)
 	for _, host := range hosts {
+		if namesHost(&next, host) {
+			continue
+		}
 		if ip := net.ParseIP(host); ip != nil {
-			if !slices.ContainsFunc(next.IPAddresses, ip.Equal) {
-				next.IPAddresses = append(slices.Clone(next.IPAddresses), ip)
-			}
-		} else if !slices.Contains(next.DNSNames, host) {
+			next.IPAddresses = append(slices.Clone(next.IPAddresses), ip)
+		} else {
 			next.DNSNames = append(slices.Clone(next.DNSNames), host)
 		}
 	}

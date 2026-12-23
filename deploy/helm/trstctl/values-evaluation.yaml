@@ -32,3 +32,7 @@ kek:
 signer:
   auth:
     allowCoResidentAuthorizer: true
+
+# The agents in deploy/kubernetes connect to this release's Service.
+agentChannel:
+  enabled: true

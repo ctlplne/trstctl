@@ -12,7 +12,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -823,10 +822,14 @@ func TestTokenCreateRefusesUnknownScopesAndListsTheValidOnes(t *testing.T) {
 	if err := runToken(t.Context(), []string{"create", "--list-scopes"}, emptyEnv, &out, &notes); err != nil {
 		t.Fatal(err)
 	}
-	listed := strings.Split(strings.TrimSpace(out.String()), "\n")
+	listed := map[string]string{}
+	for line := range strings.Lines(out.String()) {
+		name, meaning, _ := strings.Cut(line, " ")
+		listed[name] = strings.TrimSpace(meaning)
+	}
 	for _, want := range []string{"certs:issue", "connectors:write", "audit:read"} {
-		if !slices.Contains(listed, want) {
-			t.Errorf("--list-scopes lacks %q", want)
+		if listed[want] == "" {
+			t.Errorf("--list-scopes does not say what %q allows", want)
 		}
 	}
 }

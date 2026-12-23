@@ -54,6 +54,7 @@ type KubernetesControllerPostureReported struct {
 	ReconcileIntervalSeconds int                       `json:"reconcile_interval_seconds"`
 	CertificateSigning       KubernetesPostureSection  `json:"certificate_signing_requests"`
 	CertificateRequests      *KubernetesPostureSection `json:"cert_manager_certificate_requests,omitempty"`
+	NativeCertificates       *KubernetesPostureSection `json:"native_certificates,omitempty"`
 	TrustBundles             KubernetesPostureSection  `json:"trust_bundles"`
 }
 
@@ -103,6 +104,12 @@ func (p *Projector) applyKubernetesPostureTx(ctx context.Context, tx pgx.Tx, e e
 			posture    KubernetesPostureSection
 		}{store.KubernetesPostureCertManagerRequests, *payload.CertificateRequests})
 	}
+	if payload.NativeCertificates != nil {
+		sections = append(sections, struct {
+			capability string
+			posture    KubernetesPostureSection
+		}{store.KubernetesPostureNativeCertificates, *payload.NativeCertificates})
+	}
 	for _, section := range sections {
 		resources := make([]store.KubernetesPostureResource, 0, len(section.posture.Resources))
 		for _, resource := range section.posture.Resources {
@@ -128,10 +135,14 @@ func (p *Projector) applyKubernetesPostureTx(ctx context.Context, tx pgx.Tx, e e
 				return true, err
 			}
 		}
-		if section.capability == store.KubernetesPostureCertManagerRequests {
+		if section.capability == store.KubernetesPostureCertManagerRequests || section.capability == store.KubernetesPostureNativeCertificates {
 			for _, resource := range section.posture.Resources {
-				if resource.State != "ready" {
+				if resource.State != "ready" || resource.PublicHash == "" {
 					continue
+				}
+				if section.capability == store.KubernetesPostureNativeCertificates {
+					// trstctl's own Certificate asks for itself; there is no request object.
+					resource.ParentName, resource.ParentUID = resource.Name, resource.UID
 				}
 				if err := p.store.ApplyKubernetesCertificateProvenanceTx(ctx, tx, store.KubernetesCertificateProvenance{
 					TenantID: e.TenantID, ClusterID: payload.ClusterID, Namespace: resource.Namespace,
@@ -172,6 +183,11 @@ func validateKubernetesPostureReport(report KubernetesControllerPostureReported)
 			return fmt.Errorf("cert_manager_certificate_requests: %w", err)
 		}
 	}
+	if report.NativeCertificates != nil {
+		if err := validateKubernetesPostureSection(*report.NativeCertificates, store.KubernetesPostureNativeCertificates); err != nil {
+			return fmt.Errorf("native_certificates: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -204,6 +220,9 @@ func validateKubernetesPostureSection(section KubernetesPostureSection, capabili
 		}
 		if resource.PublicHash != "" && !validLowerHex(resource.PublicHash, 64) {
 			return fmt.Errorf("public_hash must be lowercase SHA-256 hex")
+		}
+		if capability == store.KubernetesPostureNativeCertificates && resource.Namespace == "" {
+			return fmt.Errorf("certificate namespace is required")
 		}
 		if capability == store.KubernetesPostureCertManagerRequests {
 			if resource.Namespace == "" {
@@ -268,6 +287,8 @@ func validKubernetesPostureReason(reason, capability string) bool {
 	switch reason {
 	case "invalid_certificate", "invalid_request", "certificate_key_mismatch", "missing_owner", "approval_missing":
 		return capability == store.KubernetesPostureCertManagerRequests
+	case "secret_access_denied":
+		return capability == store.KubernetesPostureNativeCertificates
 	case "issuer_binding_mismatch", "invalid_signer_name":
 		return capability == store.KubernetesPostureCertificateSigningRequests
 	case "signed", "already_ready", "approval_pending", "issuer_not_found", "denied", "failed", "awaiting_sign", "distributed", "controller_error", "api_response_too_large":

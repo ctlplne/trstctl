@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"trstctl.com/trstctl/internal/agent/k8s"
 )
@@ -42,7 +43,11 @@ func TestNativeCertificateSecretAccessDenialIsReported(t *testing.T) {
 	var logged []string
 	controller := testIssuerController(t, k8s.New(srv.URL, "tok", "apps", srv.Client()), signer, "trstctl.com").
 		WithLogger(func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) })
-	_, _ = controller.Reconcile(context.Background(), "apps")
+	result, _ := controller.Reconcile(context.Background(), "apps")
+	if report := result.PostureReport("sha256:"+strings.Repeat("a", 64), time.Minute).NativeCertificates; report.Complete || report.FailureCode != "reconcile_failed" ||
+		len(report.Resources) != 1 || report.Resources[0].State != "failed" || report.Resources[0].Reason != "secret_access_denied" {
+		t.Fatalf("the control plane is told %+v about the certificate", report)
+	}
 
 	status := api.certificateStatus["web"]
 	st, _ := status["status"].(map[string]any)

@@ -103,7 +103,7 @@ func TestPublishedHelmEvaluationBlocksRenderWithTheEvaluationOverlay(t *testing.
 			if strings.Contains(block, "signer.auth.tokenCommand=") {
 				t.Fatalf("%s mixes production token-command and eval co-resident authorization", tc.marker)
 			}
-			render := strings.Replace(block, "helm install trstctl-eval", "helm template trstctl-eval", 1)
+			render := strings.Replace(block, "helm install trstctl", "helm template trstctl", 1)
 			render = strings.ReplaceAll(render, "deploy/helm/trstctl", "trstctl")
 			render = strings.ReplaceAll(render, "--create-namespace", "")
 			cmd := exec.Command("/bin/sh", "-c", render) // #nosec G204 -- executes the repo's own documented helm command under test (CWE-78)

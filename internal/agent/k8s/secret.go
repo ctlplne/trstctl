@@ -315,6 +315,28 @@ func (d *SecretDestination) Status(ctx context.Context) (int, error) {
 	return status, err
 }
 
+// Certificate reads the certificate that the Secret holds, with the API server's HTTP
+// status. The private key beside it is neither decoded nor kept.
+func (d *SecretDestination) Certificate(ctx context.Context) (status int, certPEM []byte, err error) {
+	if err := d.validateCoordinates(); err != nil {
+		return 0, nil, err
+	}
+	status, body, err := d.client.request(ctx, http.MethodGet, d.itemPath(), nil)
+	defer secret.Wipe(body)
+	if err != nil || status/100 != 2 {
+		return status, nil, err
+	}
+	var object struct {
+		Data struct {
+			Certificate []byte `json:"tls.crt"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &object); err != nil {
+		return status, nil, fmt.Errorf("k8s: read Secret %s/%s: not a Secret", d.namespace, d.name)
+	}
+	return status, object.Data.Certificate, nil
+}
+
 func (d *SecretDestination) validateCoordinates() error {
 	if !kubetrust.ValidNamespace(d.namespace) || !kubetrust.ValidObjectName(d.name) {
 		return fmt.Errorf("k8s: invalid Secret namespace or name %q/%q", d.namespace, d.name)

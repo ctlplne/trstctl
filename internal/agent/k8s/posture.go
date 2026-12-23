@@ -40,6 +40,7 @@ type ControllerPostureReport struct {
 	ReconcileIntervalSeconds int
 	CertificateSigning       PostureSection
 	CertificateRequests      PostureSection
+	NativeCertificates       PostureSection
 	TrustBundles             PostureSection
 }
 
@@ -66,10 +67,15 @@ func (r IssuerReconcileResult) PostureReport(clusterID string, reconcileEvery ti
 	if !r.CertificateRequestComplete && requestFailure == "" {
 		requestFailure = "not_reconciled"
 	}
+	nativeFailure := r.NativeCertificateFailureCode
+	if !r.NativeCertificateComplete && nativeFailure == "" {
+		nativeFailure = "not_reconciled"
+	}
 	return ControllerPostureReport{
 		ReportID: uuid.NewString(), ClusterID: clusterID, ReconcileIntervalSeconds: seconds,
 		CertificateSigning:  PostureSection{Complete: r.KubernetesCSRComplete, FailureCode: csrFailure, Resources: r.KubernetesCSRPosture},
 		CertificateRequests: PostureSection{Complete: r.CertificateRequestComplete, FailureCode: requestFailure, Resources: r.CertificateRequestPosture},
+		NativeCertificates:  PostureSection{Complete: r.NativeCertificateComplete, FailureCode: nativeFailure, Resources: r.NativeCertificatePosture},
 		TrustBundles:        PostureSection{Complete: r.TrustBundleComplete, FailureCode: bundleFailure, Resources: r.TrustBundlePosture},
 	}
 }

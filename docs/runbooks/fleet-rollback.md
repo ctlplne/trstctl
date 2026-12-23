@@ -8,7 +8,7 @@ for database, event-log, or object-store recovery.
 ## Prerequisites
 
 - Capture the current failure shape: `/readyz`, `trstctl_signer_up`,
-  `trstctl-cli agents list`, agent logs, and inventory counts.
+  `trstctl-cli agents list --all`, agent logs, and inventory counts.
 - Know the last good Kubernetes DaemonSet revision or the last good Windows MSI.
 - Have permission to mint a replacement one-time token with
   `trstctl-cli agents enroll-token`.
@@ -126,7 +126,7 @@ certificate, so a new pod needs no new token. A token works once.
   first successful heartbeat logs `heartbeat ok (recovered after …)` once.
   Later healthy heartbeats are quiet. Check that the agent's last heartbeat
   keeps advancing in the console.
-- `trstctl-cli agents list` shows the expected pre-rollback host count.
+- `trstctl-cli agents list --all` shows the expected pre-rollback host count.
 - Inventory counts return to the pre-rollout baseline, plus any hosts that
   legitimately re-enrolled.
 
@@ -162,7 +162,7 @@ Set-Service trstctl-agent -StartupType Disabled
 1. `/readyz` is green.
 2. `trstctl_signer_up == 1`.
 3. Every restored host has a fresh agent heartbeat.
-4. `trstctl-cli agents list` has the expected host count and versions.
+4. `trstctl-cli agents list --all` has the expected host count and versions.
 5. Certificate and SSH inventory counts match the rollback baseline.
 6. All replaced bootstrap token files and Kubernetes Secret values have been
    rotated or deleted.

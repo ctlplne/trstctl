@@ -196,9 +196,15 @@ agentChannel:
   httpRenewalAddr: ":9444"
   httpRenewalServicePort: 9444
   # The DNS SAN the channel's server certificate carries — the name agents set as their
-  # --server-name. Typically the agent-facing service/ingress DNS. Loopback is always
-  # added so a co-located agent can verify a localhost connection.
+  # --server-name. Empty takes the in-cluster name of this release's Service,
+  # <service>.<namespace>.svc; set the ingress or load-balancer name for agents outside
+  # the cluster. Loopback is always added so a co-located agent can verify a localhost
+  # connection.
   serverName: ""
+  # The namespace of the agents that run in this cluster. The NetworkPolicy admits it to
+  # the API port, where they enroll and request certificates, and to the agent ports. The
+  # manifests in deploy/kubernetes use trstctl-agents. Empty admits no namespace.
+  inClusterNamespace: trstctl-agents
   # The next-beat hint returned to agents (a Go duration). Empty uses the server default.
   heartbeatInterval: ""
   # How far an agent's clock may be from the control plane's before it is

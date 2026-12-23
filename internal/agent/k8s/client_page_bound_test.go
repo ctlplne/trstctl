@@ -145,7 +145,7 @@ func TestControllerPostureReportsInformerFailure(t *testing.T) {
 	csrs := newInformer(nil, "/apis/example/v1/items", "", nil)
 	csrs.fail(errAPIBodyTooLarge)
 	runtime := &controllerRuntime{
-		csrs: csrs, requests: newInformer(nil, "", "", nil), bundles: newInformer(nil, "", "", nil),
+		csrs: csrs, requests: newInformer(nil, "", "", nil), certificates: newInformer(nil, "", "", nil), bundles: newInformer(nil, "", "", nil),
 		issuersSynced: true,
 		posture:       map[string]map[string]PostureResource{},
 		failing:       map[string]map[string]bool{},
@@ -161,7 +161,7 @@ func TestControllerPostureReportsIssuerInformerFailure(t *testing.T) {
 	clusterIssuers.fail(errAPIBodyTooLarge)
 	runtime := &controllerRuntime{
 		clusterIssuers: clusterIssuers, issuers: newInformer(nil, "", "", nil),
-		csrs: newInformer(nil, "", "", nil), requests: newInformer(nil, "", "", nil),
+		csrs: newInformer(nil, "", "", nil), requests: newInformer(nil, "", "", nil), certificates: newInformer(nil, "", "", nil),
 		bundles: newInformer(nil, "", "", nil),
 		posture: map[string]map[string]PostureResource{},
 		failing: map[string]map[string]bool{},
@@ -239,7 +239,7 @@ func TestListKeepsOtherResourcesWhenOneNeedsMetadataOnlyRead(t *testing.T) {
 		t.Fatalf("informer state = synced:%v installed:%v error:%v keys:%v", synced, installed, lastErr, inf.keys())
 	}
 	runtime := &controllerRuntime{
-		csrs: inf, requests: newInformer(nil, "", "", nil), bundles: newInformer(nil, "", "", nil),
+		csrs: inf, requests: newInformer(nil, "", "", nil), certificates: newInformer(nil, "", "", nil), bundles: newInformer(nil, "", "", nil),
 		issuersSynced: true,
 		posture:       map[string]map[string]PostureResource{},
 		failing:       map[string]map[string]bool{},

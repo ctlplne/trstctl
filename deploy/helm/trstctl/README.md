@@ -78,7 +78,7 @@ commands.
 
 <!-- helm-doc-render: chart-evaluation -->
 ```bash
-helm install trstctl-eval deploy/helm/trstctl --namespace trstctl \
+helm install trstctl deploy/helm/trstctl --namespace trstctl \
   -f deploy/helm/trstctl/values-evaluation.yaml \
   --set image.digest='sha256:<release-image-digest>'
 ```

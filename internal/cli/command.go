@@ -237,6 +237,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"external-cas", "held-issues", "resume"}, Method: "POST", Path: "/api/v1/external-cas/{id}/held-issues/{request_id}/resume", Summary: "Read a held request back from the CA and finish its issuance once a manager approved it"},
 	{Name: []string{"kubernetes", "csr"}, Method: "GET", Path: "/api/v1/kubernetes/certificate-signing-requests", Summary: "Show native Kubernetes CertificateSigningRequest support"},
 	{Name: []string{"kubernetes", "cert-manager-requests"}, Method: "GET", Path: "/api/v1/kubernetes/cert-manager-certificate-requests", Summary: "Show authenticated cert-manager CertificateRequest observations"},
+	{Name: []string{"kubernetes", "certificates"}, Method: "GET", Path: "/api/v1/kubernetes/certificates", Summary: "Show trstctl's own Certificate objects in your clusters and why one is not ready"},
 	{Name: []string{"kubernetes", "trust-bundles"}, Method: "GET", Path: "/api/v1/kubernetes/trust-bundles", Summary: "Show Kubernetes trust-bundle distribution support"},
 	{Name: []string{"kubernetes", "trust-rollouts", "start"}, Method: "POST", Path: "/api/v1/kubernetes/trust-rollouts", Body: bodyFile, Summary: "Roll a TrustBundle out to reported clusters, canary first"},
 	{Name: []string{"kubernetes", "trust-rollouts", "list"}, Method: "GET", Path: "/api/v1/kubernetes/trust-rollouts", Summary: "List multi-cluster TrustBundle rollouts"},

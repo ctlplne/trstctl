@@ -2009,7 +2009,16 @@ func (h *caHierarchyService) leafProfileForAuthority(tenantID string, ca store.C
 		return profile, nil
 	}
 	profile.CRLDistributionPoints, profile.OCSPServers = h.authorityStatusURLs(tenantID, ca.ID)
+	profile.IssuingCertificateURL = []string{strings.TrimRight(h.revocationBaseURL, "/") + authorityCertificatePath(tenantID, ca.ID)}
 	return profile, nil
+}
+
+// authorityCertificatePath is where a private CA's own certificate is served, so that a
+// client which got only the leaf can find its issuer. The path names the authority: a
+// rotation makes a new one, and a renewed certificate for the same key still verifies the
+// leaves that name it.
+func authorityCertificatePath(tenantID, caID string) string {
+	return "/aia/" + tenantID + "/authorities/" + caID + ".cer"
 }
 
 // narrowProfileToUsages limits the issued extended key usages to the ones a

@@ -73,6 +73,10 @@ data:
   {{- if eq .Values.tls.mode "file" }}
   TRSTCTL_SERVER_TLS_CERT_FILE: "/etc/trstctl/tls/tls.crt"
   TRSTCTL_SERVER_TLS_KEY_FILE: "/etc/trstctl/tls/tls.key"
+  {{- else if eq .Values.tls.mode "internal" }}
+  {{- $service := include "trstctl.fullname" . }}
+  # The built-in certificate carries the names other pods reach this Service by.
+  TRSTCTL_SERVER_TLS_INTERNAL_NAMES: "{{ $service }},{{ $service }}.{{ .Release.Namespace }},{{ $service }}.{{ .Release.Namespace }}.svc,{{ $service }}.{{ .Release.Namespace }}.svc.cluster.local"
   {{- end }}
   # External datastores (the tested production path).
   TRSTCTL_POSTGRES_MODE: {{ .Values.postgres.mode | quote }}
@@ -154,9 +158,7 @@ data:
   {{- end }}
   TRSTCTL_AGENT_CHANNEL_HTTP_RENEWAL_ADDR: {{ .Values.agentChannel.httpRenewalAddr | quote }}
   TRSTCTL_AGENT_CHANNEL_CA_CERT_FILE: "/data/ca/agent-ca.crt"
-  {{- with .Values.agentChannel.serverName }}
-  TRSTCTL_AGENT_CHANNEL_SERVER_NAME: {{ . | quote }}
-  {{- end }}
+  TRSTCTL_AGENT_CHANNEL_SERVER_NAME: {{ .Values.agentChannel.serverName | default (printf "%s.%s.svc" (include "trstctl.fullname" .) .Release.Namespace) | quote }}
   {{- with .Values.agentChannel.heartbeatInterval }}
   TRSTCTL_AGENT_CHANNEL_HEARTBEAT_INTERVAL: {{ . | quote }}
   {{- end }}

@@ -3,6 +3,7 @@
 package config
 
 import (
+	"os"
 	"slices"
 	"strings"
 )
@@ -40,6 +41,10 @@ func MisspelledEnv(environ []string) map[string]string {
 	}
 	return out
 }
+
+// MisspelledProcessEnv is MisspelledEnv of this process. The server package never reads its
+// whole environment itself, where a tenant's settings could reach a credential of the host.
+func MisspelledProcessEnv() map[string]string { return MisspelledEnv(os.Environ()) }
 
 // envSettings returns every variable that the configuration is read from. A few are read
 // only when another one is set, so it is read twice: from nothing, and from the values.

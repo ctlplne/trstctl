@@ -286,6 +286,7 @@ type API struct {
 	privacyRetentionSource  privacy.RetentionPolicySource
 	kubernetesCSRPosture    KubernetesPostureReader
 	kubernetesCMPosture     KubernetesPostureReader
+	kubernetesNativePosture KubernetesPostureReader
 	kubernetesTrustPosture  KubernetesPostureReader
 	kubernetesTrustRollouts KubernetesTrustRolloutStore
 	auditAnchoringRuntime   func() AuditAnchoringRuntime
@@ -485,6 +486,7 @@ type config struct {
 	privacyRetentionSource      privacy.RetentionPolicySource
 	kubernetesCSRPosture        KubernetesPostureReader
 	kubernetesCMPosture         KubernetesPostureReader
+	kubernetesNativePosture     KubernetesPostureReader
 	kubernetesTrustPosture      KubernetesPostureReader
 	kubernetesTrustRollouts     KubernetesTrustRolloutStore
 	auditAnchoringRuntime       func() AuditAnchoringRuntime
@@ -843,6 +845,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		privacyRetentionSource:      cfg.privacyRetentionSource,
 		kubernetesCSRPosture:        cfg.kubernetesCSRPosture,
 		kubernetesCMPosture:         cfg.kubernetesCMPosture,
+		kubernetesNativePosture:     cfg.kubernetesNativePosture,
 		kubernetesTrustPosture:      cfg.kubernetesTrustPosture,
 		kubernetesTrustRollouts:     cfg.kubernetesTrustRollouts,
 		auditAnchoringRuntime:       cfg.auditAnchoringRuntime,
@@ -1499,6 +1502,7 @@ func (a *API) routes() []route {
 		{method: "POST", path: "/api/v1/external-cas/{id}/issue", opID: "issueExternalCA", summary: "Issue a certificate through a configured upstream CA", handler: a.issueExternalCA, pathParams: externalCAPath, reqSchema: "ExternalCAIssueRequest", resSchema: "ExternalCAIssuedCertificate", successCode: "201", mutation: true, perm: authz.CertsIssue, scope: combineRouteScopes(scopeIssuerPath("id"), scopeProfileJSON("profile_name"))},
 		{method: "GET", path: "/api/v1/kubernetes/certificate-signing-requests", opID: "getKubernetesCSRSupport", summary: "Get native Kubernetes CertificateSigningRequest support", handler: a.getKubernetesCSRSupport, resSchema: "KubernetesCSRSupport", successCode: "200", perm: authz.CertsRead},
 		{method: "GET", path: "/api/v1/kubernetes/cert-manager-certificate-requests", opID: "getKubernetesCertManagerRequests", summary: "Get authenticated cert-manager CertificateRequest observations", handler: a.getKubernetesCertManagerRequests, resSchema: "KubernetesCertManagerRequests", successCode: "200", perm: authz.CertsRead},
+		{method: "GET", path: "/api/v1/kubernetes/certificates", opID: "getKubernetesCertificates", summary: "Get trstctl's own Certificate objects as the controllers in the clusters report them", handler: a.getKubernetesCertificates, resSchema: "KubernetesCertificates", successCode: "200", perm: authz.CertsRead},
 		{method: "GET", path: "/api/v1/kubernetes/trust-bundles", opID: "getKubernetesTrustBundleDistribution", summary: "Get Kubernetes trust-bundle distribution support", handler: a.getKubernetesTrustBundleDistribution, resSchema: "KubernetesTrustBundleDistribution", successCode: "200", perm: authz.CertsRead},
 		{method: "POST", path: "/api/v1/kubernetes/trust-rollouts", opID: "startKubernetesTrustRollout", summary: "Roll a TrustBundle out to reported clusters, canary first", handler: a.startKubernetesTrustRollout, reqSchema: "KubernetesTrustRolloutRequest", resSchema: "KubernetesTrustRollout", successCode: "201", mutation: true, perm: authz.CertsWrite},
 		{method: "GET", path: "/api/v1/kubernetes/trust-rollouts", opID: "listKubernetesTrustRollouts", summary: "List multi-cluster TrustBundle rollouts", handler: a.listKubernetesTrustRollouts, resSchema: "KubernetesTrustRolloutList", successCode: "200", perm: authz.CertsRead},

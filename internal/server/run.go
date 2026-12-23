@@ -106,7 +106,7 @@ func RunWithExtraMigrations(ctx context.Context, cfg *config.Config, extraMigrat
 	// failure log, for one) lands in the same structured stream at the configured
 	// level instead of the text handler at INFO.
 	slog.SetDefault(logger)
-	for name, meant := range config.MisspelledEnv(os.Environ()) {
+	for name, meant := range config.MisspelledProcessEnv() {
 		logger.Warn("this variable is not a setting and has no effect", slog.String("name", name), slog.String("did_you_mean", meant))
 	}
 	if threshold := memlimit.Apply(); threshold > 0 {
@@ -1105,7 +1105,7 @@ func buildRunDepsWithCustody(ctx context.Context, cfg *config.Config, st *store.
 		TelemetryReporter:               outbound.telemetryReporter,
 		PublicationBaseURL:              cfg.CA.PublicationBaseURL,
 		PublicationHTTPAddr:             cfg.CA.PublicationHTTPAddr,
-		APIOptions:                      []api.Option{kubernetesCSRPostureFromConfig(st), kubernetesCertManagerPostureFromConfig(st), kubernetesTrustBundlePostureFromConfig(st), kubernetesTrustRolloutsFromConfig(st)},
+		APIOptions:                      []api.Option{kubernetesCSRPostureFromConfig(st), kubernetesCertManagerPostureFromConfig(st), kubernetesNativeCertificatePostureFromConfig(st), kubernetesTrustBundlePostureFromConfig(st), kubernetesTrustRolloutsFromConfig(st)},
 		CACertFile:                      cfg.CA.CertFile, CAPublicCertFile: cfg.CA.PublicCertFile, LeafProfile: leafProfileFromConfig(cfg), TenantDNSNamespaces: cfg.CA.TenantDNSNamespaces, HierarchyRevocationBaseURL: cfg.CA.HierarchyRevocationBaseURL, CAHierarchyRequireRevocationPointers: cfg.CA.GovernanceModeValue() == config.GovernanceRegulated, RegulatedGovernance: cfg.CA.GovernanceModeValue() == config.GovernanceRegulated, CACeremonyMinApprovals: cfg.CA.CeremonyApprovalFloor(), CARolloverDraftBandMonths: cfg.CA.RolloverDraftBandMonths, APITokenMaxLifetime: apiTokenMaxLifetimeFromConfig(cfg), DefaultProfile: cfg.CA.DefaultProfile,
 		PolicyModule: cfg.CA.Policy.Module, EnablePolicyGate: cfg.CA.Policy.Enabled,
 		ABACModule: cfg.Auth.ABAC.Module, EnableABAC: cfg.Auth.ABAC.Enabled, ABACEnvironment: cfg.Auth.ABAC.Environment,
@@ -1455,6 +1455,10 @@ func kubernetesCSRPostureFromConfig(st *store.Store) api.Option {
 		return api.WithKubernetesCSRPosture(nil)
 	}
 	return api.WithKubernetesCSRPosture(st)
+}
+
+func kubernetesNativeCertificatePostureFromConfig(st *store.Store) api.Option {
+	return api.WithKubernetesNativeCertificatePosture(st)
 }
 
 func kubernetesCertManagerPostureFromConfig(st *store.Store) api.Option {

@@ -8417,6 +8417,8 @@ func componentSchemas() map[string]*Schema {
 		"objects":     {Type: "array", Items: ref("KubernetesPostureObject")},
 	}, "capability", "served", "generated_at", "summary", "controllers", "objects")
 	kubernetesCertManagerRequests.Description = "Latest enrolled-controller cert-manager CertificateRequest observations. A ready object includes its issued leaf hash and exact parent Certificate UID; this does not prove Secret delivery or listener state."
+	kubernetesCertificates := object(kubernetesCertManagerRequests.Properties, kubernetesCertManagerRequests.Required...)
+	kubernetesCertificates.Description = "Latest observations of trstctl's own Certificate objects by the enrolled controller of each cluster. A ready object includes the hash of the certificate that its Secret holds; this does not prove that a pod serves it."
 	// Preserve the original descriptor fields and required set so older clients
 	// remain source-compatible. The four posture fields are additive and optional
 	// in the contract; a current server always emits them from controller-reported
@@ -10480,6 +10482,7 @@ func componentSchemas() map[string]*Schema {
 		"KubernetesCSRSupportRule":          kubernetesCSRSupportRule,
 		"KubernetesCSRSupport":              kubernetesCSRSupport,
 		"KubernetesCertManagerRequests":     kubernetesCertManagerRequests,
+		"KubernetesCertificates":            kubernetesCertificates,
 		"KubernetesTrustBundleDistribution": kubernetesTrustBundleDistribution,
 		"KubernetesTrustRolloutRequest":     kubernetesTrustRolloutRequest,
 		"KubernetesTrustRolloutCluster":     kubernetesTrustRolloutCluster,

@@ -61,7 +61,9 @@ unidentified object.
 
 ## cert-manager external issuer
 
-Install the CRDs and create a trstctl `ClusterIssuer`:
+Install the CRDs and create a trstctl `ClusterIssuer`. It names the certificate authority
+that signs, by its ID (`trstctl-cli ca authorities list`), and its `signerURL` is exactly
+the `signer-url` in `Secret/trstctl-cert-manager-issuer`:
 
 ```yaml
 apiVersion: trstctl.com/v1alpha1
@@ -69,7 +71,7 @@ kind: ClusterIssuer
 metadata:
   name: trstctl
 spec:
-  signerURL: https://trstctl:8443/api/v1/ca/authorities/<ca-authority-id>/issue
+  signerURL: https://trstctl.trstctl.svc:8443/api/v1/ca/authorities/<ca-authority-id>/issue
   caAuthorityID: <ca-authority-id>
   ttlSeconds: 7200
 ```
@@ -558,10 +560,13 @@ remote execution fenced pending qualified ordered recovery. The shipped
 ## trstctl native Certificate API
 
 If you do not want cert-manager to own the workload object, create a trstctl
-`Certificate` directly. The agent verifies the referenced trstctl `Issuer` or
-`ClusterIssuer` exists, generates the workload key locally, forwards only the CSR
-to the served trstctl issuance endpoint, writes `Secret/<secretName>` as a
-`kubernetes.io/tls` Secret, and marks the `Certificate` Ready.
+`Certificate` directly. It needs an issuer first: the [`ClusterIssuer`](#cert-manager-external-issuer)
+above, with `caAuthorityID`, whether or not cert-manager is installed. The agent verifies
+the referenced trstctl `Issuer` or `ClusterIssuer` exists, generates the workload key
+locally, forwards only the CSR to the served trstctl issuance endpoint, writes
+`Secret/<secretName>` as a `kubernetes.io/tls` Secret, and marks the `Certificate` Ready.
+Until the issuer exists the `Certificate` waits, and the console says
+`issuer_not_found`.
 
 ```yaml
 apiVersion: trstctl.com/v1alpha1
@@ -595,6 +600,19 @@ algorithm or Secret) is reissued at once, and a deleted Secret is reissued at
 the next re-check. The issuer's `ttlSeconds` and the CA profile bound the
 lifetime; without either, a certificate lasts 24 hours and is renewed after
 about 16.
+
+Keep `ttlSeconds` at 600 or more. Kubernetes takes a minute or two to bring a changed
+Secret into a running pod's volume, and the pod's server has to load it after that, so
+with shorter lifetimes a pod serves expired certificates between renewals. The issuer's
+Ready condition says so when the value is lower. A certificate is also valid from a few
+minutes before it was issued (`TRSTCTL_LIFECYCLE_NOT_BEFORE_SKEW`), for clients whose
+clock is behind.
+
+**Workloads → Kubernetes controller evidence** in the console, `trstctl-cli kubernetes
+certificates` and `GET /api/v1/kubernetes/certificates` list the `Certificate` objects of
+every connected cluster, whether each is ready and why one is not, and the fingerprint of
+the certificate that its Secret holds. The certificate's own page links back to the
+object.
 
 **Secrets in other namespaces.** The shipped RBAC (`deploy/kubernetes/rbac.yaml`)
 lets the controller use Secrets only in its own namespace. A `Certificate` in a

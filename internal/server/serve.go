@@ -44,7 +44,7 @@ func serveControlPlane(srv *http.Server, ln net.Listener, tlsCfg config.TLS, war
 		if stateFile == "" {
 			stateFile = defaultInternalTLSStateFile
 		}
-		sc, err := mtls.LoadOrCreateSelfSignedServerCert(stateFile, serverHosts(), internalCertTTL)
+		sc, err := mtls.LoadOrCreateSelfSignedServerCert(stateFile, serverHosts(), internalCertTTL, tlsCfg.InternalNames...)
 		if err != nil {
 			return err
 		}
@@ -56,7 +56,11 @@ func serveControlPlane(srv *http.Server, ln net.Listener, tlsCfg config.TLS, war
 			return fmt.Errorf("server: publish internal TLS public trust: %w", err)
 		}
 		if !sc.RenewedFrom.IsZero() {
-			_, _ = fmt.Fprintf(warn, "WARNING: the built-in HTTPS certificate was renewed because the previous one ends %s; browsers, agents and command lines that trust a copy of it need the new %s\n", sc.RenewedFrom.UTC().Format(time.RFC3339), trustFile)
+			reason := "the previous one ends " + sc.RenewedFrom.UTC().Format(time.RFC3339)
+			if len(sc.AddedNames) > 0 {
+				reason = "it lacked the names " + strings.Join(sc.AddedNames, ", ")
+			}
+			_, _ = fmt.Fprintf(warn, "WARNING: the built-in HTTPS certificate was renewed because %s; browsers, agents and command lines that trust a copy of it need the new %s\n", reason, trustFile)
 		}
 		if sc.RenewalError != nil {
 			_, _ = fmt.Fprintf(warn, "WARNING: the built-in HTTPS certificate ends soon and was not renewed: %v\n", sc.RenewalError)
@@ -72,7 +76,8 @@ func serveControlPlane(srv *http.Server, ln net.Listener, tlsCfg config.TLS, war
 
 // serverHosts are the SAN hosts for the internal self-signed certificate:
 // loopback, the conventional Compose service name, and the machine hostname, so
-// the common ways an evaluator reaches the control plane verify.
+// the common ways an evaluator reaches the control plane verify. Other names come
+// from server.tls.internal_names.
 func serverHosts() []string {
 	hosts := []string{"localhost", "127.0.0.1", "::1", "trstctl"}
 	if h, err := os.Hostname(); err == nil && h != "" {
@@ -100,7 +105,7 @@ func controlPlaneServerCert(tlsCfg config.TLS) (*mtls.ServerCert, error) {
 		if stateFile == "" {
 			stateFile = defaultInternalTLSStateFile
 		}
-		sc, err := mtls.LoadOrCreateSelfSignedServerCert(stateFile, serverHosts(), internalCertTTL)
+		sc, err := mtls.LoadOrCreateSelfSignedServerCert(stateFile, serverHosts(), internalCertTTL, tlsCfg.InternalNames...)
 		if err != nil {
 			return nil, err
 		}

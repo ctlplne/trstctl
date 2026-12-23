@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -24,8 +25,11 @@ import (
 // redirect predecessor revocations to the successor: both keep their own serial
 // ledger, signing key, responder and publication URL.
 func (s *Server) managedCARevocationService(ctx context.Context, tenantID, caID string, provision bool) (*revocationService, error) {
-	if s.caHierarchy == nil || s.signer == nil || s.signer.Client() == nil {
+	if s.caHierarchy == nil || s.signer == nil {
 		return nil, api.ErrCAHierarchyUnavailable
+	}
+	if s.signer.Client() == nil {
+		return nil, errSignerAway
 	}
 	if _, err := uuid.Parse(tenantID); err != nil {
 		return nil, pgx.ErrNoRows
@@ -199,7 +203,7 @@ func (s *Server) managedCARoutes(mux *http.ServeMux) {
 					http.NotFound(w, r)
 					return
 				}
-				if errors.Is(err, api.ErrCAHierarchyUnavailable) {
+				if errors.Is(err, api.ErrCAHierarchyUnavailable) || errors.Is(err, crypto.ErrSignerUnavailable) {
 					http.Error(w, "revocation: authority is unavailable", http.StatusServiceUnavailable)
 					return
 				}
@@ -221,4 +225,35 @@ func (s *Server) managedCARoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /crl/{tenant}/authorities/{ca}/shards/{shard}", wrap((*revocationService).crlShardHandler))
 	mux.HandleFunc("GET /crl/{tenant}/authorities/{ca}/delta/{base}", wrap((*revocationService).crlDeltaHandler))
 	mux.HandleFunc("GET /crl/{tenant}/authorities/{ca}", wrap((*revocationService).crlHandler))
+	mux.HandleFunc("GET /aia/{tenant}/authorities/{file}", s.managedCACertificate)
+}
+
+// managedCACertificate serves a private CA's certificate at the address its leaves name. It
+// needs the store only, so a chain can be completed while the signer is away.
+func (s *Server) managedCACertificate(w http.ResponseWriter, r *http.Request) {
+	tenant, tenantErr := uuid.Parse(r.PathValue("tenant"))
+	caID, named := strings.CutSuffix(r.PathValue("file"), ".cer")
+	authority, caErr := uuid.Parse(caID)
+	if !named || tenantErr != nil || caErr != nil {
+		http.NotFound(w, r)
+		return
+	}
+	ca, err := s.store.GetCAAuthority(r.Context(), tenant.String(), authority.String())
+	if store.IsNotFound(err) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		http.Error(w, "publication: the authority cannot be read", http.StatusServiceUnavailable)
+		return
+	}
+	der, err := firstCertDER(ca.CertificatePEM)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "application/pkix-cert")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	_, _ = w.Write(der)
 }

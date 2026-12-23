@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"slices"
 	boundary "trstctl.com/trstctl/internal/crypto"
 )
 
@@ -104,5 +105,37 @@ func TestTheBuiltInHTTPSCertificateIsRenewed(t *testing.T) {
 				t.Error("an earlier certificate replaced the current one in the public file")
 			}
 		})
+	}
+}
+
+// A name an operator adds, such as the name of a Kubernetes Service, reaches a certificate
+// that exists already: it is made again for the same key. The machine's own names do not do
+// that, because a container's host name changes with every start.
+func TestAConfiguredNameRenewsTheServersOwnCertificate(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "tls", "server.pem")
+	const service = "trstctl.trstctl.svc"
+	first, err := LoadOrCreateSelfSignedServerCert(state, []string{"localhost", "pod-1"}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := LoadOrCreateSelfSignedServerCert(state, []string{"localhost", "pod-2"}, time.Hour)
+	if err != nil || !bytes.Equal(restarted.TrustPEM, first.TrustPEM) {
+		t.Fatalf("another host name changed the certificate: %v", err)
+	}
+	time.Sleep(time.Until(first.cert.Leaf.NotAfter.Add(-time.Hour + time.Second)))
+	named, err := LoadOrCreateSelfSignedServerCert(state, []string{"localhost", "pod-2"}, time.Hour, service, "10.0.0.7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf := named.cert.Leaf
+	if err := leaf.VerifyHostname(service); err != nil || leaf.VerifyHostname("10.0.0.7") != nil || !slices.Equal(named.AddedNames, []string{service, "10.0.0.7"}) {
+		t.Fatalf("the configured names are not in the certificate (%v %v), added %v: %v", leaf.DNSNames, leaf.IPAddresses, named.AddedNames, err)
+	}
+	if !bytes.Equal(leaf.RawSubjectPublicKeyInfo, first.cert.Leaf.RawSubjectPublicKeyInfo) {
+		t.Fatal("the certificate was made for another key")
+	}
+	again, err := LoadOrCreateSelfSignedServerCert(state, []string{"localhost", "pod-3"}, time.Hour, service, "10.0.0.7")
+	if err != nil || !bytes.Equal(again.TrustPEM, named.TrustPEM) || len(again.AddedNames) != 0 {
+		t.Fatalf("a certificate with all configured names was made again: %v", err)
 	}
 }

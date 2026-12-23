@@ -1705,13 +1705,32 @@ type TLS struct {
 	// clients that need to verify the self-signed server. It must never alias the
 	// combined private state file. Mount or distribute this file, never the state.
 	InternalTrustFile string `json:"internal_trust_file,omitempty"`
-	AllowPlaintextDev bool   `json:"allow_plaintext_dev,omitempty"`
+	// InternalNames are further DNS names and IP addresses for internal mode's
+	// certificate, beside localhost, trstctl and the host name: the names of a
+	// Kubernetes Service, for example. A certificate that lacks one is made again
+	// at the next start.
+	InternalNames     []string `json:"internal_names,omitempty"`
+	AllowPlaintextDev bool     `json:"allow_plaintext_dev,omitempty"`
 	// MinVersion is the lowest TLS version the served listener negotiates:
 	// "1.3" (the default; the credential control plane never negotiates a
 	// legacy version) or "1.2", an explicit opt-in for device-enrollment fleets
 	// whose stock EST/SCEP/CMP clients cap at TLS 1.2 (cisco libest does). At
 	// 1.2 only AEAD cipher suites are offered. Design-partner finding DP2-036.
 	MinVersion string `json:"min_version,omitempty"`
+}
+
+// validInternalServerName accepts a plain host name, with or without dots.
+func validInternalServerName(name string) bool {
+	if name == "" || len(name) > 253 {
+		return false
+	}
+	for label := range strings.SplitSeq(name, ".") {
+		if label == "" || len(label) > 63 || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") ||
+			strings.Trim(strings.ToLower(label), "abcdefghijklmnopqrstuvwxyz0123456789-") != "" {
+			return false
+		}
+	}
+	return true
 }
 
 // AllowsTLS12 reports whether the operator lowered the served floor to TLS 1.2.
@@ -4696,6 +4715,7 @@ func applyServerAndSpineEnv(getenv func(string) string, c *Config) {
 	setString(getenv, "TRSTCTL_SERVER_TLS_KEY_FILE", &c.Server.TLS.KeyFile)
 	setString(getenv, "TRSTCTL_SERVER_TLS_INTERNAL_STATE_FILE", &c.Server.TLS.InternalStateFile)
 	setString(getenv, "TRSTCTL_SERVER_TLS_INTERNAL_TRUST_FILE", &c.Server.TLS.InternalTrustFile)
+	setCSV(getenv, "TRSTCTL_SERVER_TLS_INTERNAL_NAMES", &c.Server.TLS.InternalNames)
 	setBool(getenv, "TRSTCTL_DEV_ALLOW_PLAINTEXT", &c.Server.TLS.AllowPlaintextDev)
 	setString(getenv, "TRSTCTL_SERVER_TLS_MIN_VERSION", &c.Server.TLS.MinVersion)
 	setCSV(getenv, "TRSTCTL_CORS_ALLOWED_ORIGINS", &c.Server.CORSAllowedOrigins)
@@ -5604,6 +5624,11 @@ func validateServerConfig(c *Config) []error {
 		}
 		if c.Server.TLS.InternalStateFile != "" && c.Server.TLS.InternalTrustFile != "" && filepath.Clean(c.Server.TLS.InternalStateFile) == filepath.Clean(c.Server.TLS.InternalTrustFile) {
 			errs = append(errs, errors.New("server.tls.internal_trust_file must not alias the private server.tls.internal_state_file"))
+		}
+		for _, name := range c.Server.TLS.InternalNames {
+			if net.ParseIP(name) == nil && !validInternalServerName(name) {
+				errs = append(errs, fmt.Errorf("server.tls.internal_names: %q is not a DNS name or an IP address", name))
+			}
 		}
 	case TLSDisabled:
 		if !c.Server.TLS.AllowPlaintextDev {

@@ -563,6 +563,24 @@ func TestRenderIssuerControllerRequiresImmutableDigest(t *testing.T) {
 	}
 }
 
+// A test cluster gets the image it was given by tag. It takes a word that says so.
+func TestRenderTakesALocalImageOnlyWhenAsked(t *testing.T) {
+	render := func(args ...string) (string, error) {
+		cmd := exec.Command("bash", append([]string{filepath.Join("scripts", "release", "render-kubernetes-agent-daemonset.sh")}, args...)...) // #nosec G204 -- test runs the repository's fixed renderer
+		cmd.Dir = filepath.Join("..", "..")
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	if out, err := render("--local", "trstctl:dev"); err != nil || !strings.Contains(out, "image: trstctl:dev") || strings.Contains(out, "RELEASE_DIGEST_REQUIRED") {
+		t.Fatalf("render a local image: %v\n%s", err, out)
+	}
+	for _, refused := range [][]string{{"trstctl:dev"}, {"--local"}, {"--local", "trstctl"}, {"--local", "trstctl:latest"}, {"--local", "trstctl:dev; true"}} {
+		if out, err := render(refused...); err == nil {
+			t.Errorf("render %q was accepted:\n%s", refused, out)
+		}
+	}
+}
+
 func TestAgentBootstrapDocsMintSecretAndEnableChannel(t *testing.T) {
 	body, err := os.ReadFile("README.md")
 	if err != nil {
@@ -595,6 +613,31 @@ func TestAgentBootstrapDocsMintSecretAndEnableChannel(t *testing.T) {
 	}
 	if strings.Contains(doc, "--from-literal=token=\"$TOKEN\"") {
 		t.Error("deploy/kubernetes/README.md still creates one shared single-use bootstrap token for the whole DaemonSet")
+	}
+}
+
+// The installation guide on the documentation site and this directory's README give the same
+// commands. They had drifted: one of them mounted the operator's own token.
+func TestAgentStepsAreTheSameInTheInstallationGuide(t *testing.T) {
+	steps := func(path string) string {
+		t.Helper()
+		body, err := os.ReadFile(path) // #nosec G304 -- two fixed files of this repository (CWE-22)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, after, found := strings.Cut(string(body), "<!-- agent-steps:start -->\n")
+		text, _, ended := strings.Cut(after, "<!-- agent-steps:end -->")
+		if !found || !ended {
+			t.Fatalf("%s has no marked steps", path)
+		}
+		return strings.ReplaceAll(text, "../../docs/", "")
+	}
+	here, guide := steps("README.md"), steps(filepath.Join("..", "..", "docs", "install.md"))
+	if here != guide {
+		t.Fatal("the steps in README.md and in docs/install.md differ; change both")
+	}
+	if !strings.Contains(here, `--from-literal=token="$TRSTCTL_ISSUER_TOKEN"`) || strings.Contains(here, `token="$TRSTCTL_TOKEN"`) {
+		t.Fatal("the controller must get a token of its own")
 	}
 }
 

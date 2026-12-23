@@ -103,6 +103,9 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	if len(args) > 0 && args[0] == "server-certificate" {
 		return runServerCertificate(args[1:], getenv, stdout)
 	}
+	if len(args) > 0 && args[0] == "agent-trust-bundle" {
+		return runAgentTrustBundle(args[1:], getenv, stdout, stderr)
+	}
 	if len(args) > 0 && args[0] == "setup-link" {
 		return runSetupLink(ctx, args[1:], getenv, stdout)
 	}
@@ -555,7 +558,7 @@ func serveControlPlane(ctx context.Context, cfg *config.Config, getenv func(stri
 // against. It never requires an existing HTTP credential.
 func runToken(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
 	if len(args) == 0 || args[0] != "create" {
-		return errors.New("usage: trstctl token create (--claimed | --tenant <uuid>) [--subject <name>] [--scopes a,b,c] [--tenant-name <label>] [--expires-in <duration>]")
+		return errors.New("usage: trstctl token create (--claimed | --tenant <uuid>) [--subject <name>] [--scopes a,b,c] [--tenant-name <label>] [--expires-in <duration>] [--allow-unassigned-names]")
 	}
 
 	fs := flag.NewFlagSet("trstctl token create", flag.ContinueOnError)
@@ -563,9 +566,10 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, st
 	claimed := fs.Bool("claimed", false, "use the workspace claimed by the first local administrator: through the running embedded server, or from the deployment's external PostgreSQL (Compose)")
 	tenant := fs.String("tenant", "", "explicit workspace UUID instead of --claimed. An unknown UUID creates a new workspace")
 	tenantName := fs.String("tenant-name", "default", "human label recorded for a freshly registered tenant")
+	allowUnassigned := fs.Bool("allow-unassigned-names", false, "register a second tenant although no DNS names are assigned under ca.tenant_dns_namespaces and the first tenant's certificates from the built-in issuing CA then no longer renew")
 	subject := fs.String("subject", "bootstrap-admin", "the token's principal subject (who it acts as)")
 	scopesCSV := fs.String("scopes", "", "comma-separated permission scopes (see --list-scopes); default is bounded bootstrap administration with capability discovery, EXCLUDING certs:issue and separately delegated high-risk scopes, which you can name here explicitly")
-	listScopes := fs.Bool("list-scopes", false, "print every valid scope name and exit")
+	listScopes := fs.Bool("list-scopes", false, "print every valid scope with what it allows and exit")
 	expiresIn := fs.Duration("expires-in", 0, "token lifetime, such as 24h; default and maximum is auth.api_tokens.max_lifetime (90 days unless set)")
 	if err := fs.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -578,7 +582,7 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, st
 	}
 	if *listScopes {
 		for _, scope := range authz.KnownPermissions() {
-			_, _ = fmt.Fprintln(stdout, scope)
+			_, _ = fmt.Fprintf(stdout, "%-28s %s\n", scope, authz.Describe(authz.Permission(scope)))
 		}
 		return nil
 	}
@@ -637,8 +641,10 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, st
 		Subject:    *subject,
 		Scopes:     scopes,
 		ExpiresIn:  *expiresIn,
+
+		AllowUnassignedNames: *allowUnassigned,
 	}
-	req := hostadmin.Request{Operation: hostadmin.TokenCreate, TenantID: options.TenantID, TenantName: options.TenantName, Subject: options.Subject, Scopes: options.Scopes, ExpiresIn: options.ExpiresIn, IdempotencyKey: getenv("TRSTCTL_HOST_COMMAND_ID")}
+	req := hostadmin.Request{Operation: hostadmin.TokenCreate, TenantID: options.TenantID, TenantName: options.TenantName, Subject: options.Subject, Scopes: options.Scopes, ExpiresIn: options.ExpiresIn, AllowUnassignedNames: options.AllowUnassignedNames, IdempotencyKey: getenv("TRSTCTL_HOST_COMMAND_ID")}
 	if *claimed {
 		req.Operation = hostadmin.ClaimedTokenCreate
 		req.TenantName = ""

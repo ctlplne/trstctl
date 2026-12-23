@@ -314,6 +314,7 @@ func transportKubernetesPostureReport(report k8s.ControllerPostureReport) *trans
 		ReconcileIntervalSeconds: report.ReconcileIntervalSeconds,
 		CertificateSigning:       convert(report.CertificateSigning), TrustBundles: convert(report.TrustBundles),
 		CertificateRequests: ptrKubernetesPostureSection(convert(report.CertificateRequests)),
+		NativeCertificates:  ptrKubernetesPostureSection(convert(report.NativeCertificates)),
 	}
 }
 

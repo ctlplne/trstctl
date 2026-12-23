@@ -31,6 +31,12 @@ func WithKubernetesCertManagerPosture(reader KubernetesPostureReader) Option {
 	return func(c *config) { c.kubernetesCMPosture = reader }
 }
 
+// WithKubernetesNativeCertificatePosture attaches the event-projected observations of
+// trstctl's own Certificate objects from enrolled agents.
+func WithKubernetesNativeCertificatePosture(reader KubernetesPostureReader) Option {
+	return func(c *config) { c.kubernetesNativePosture = reader }
+}
+
 // WithKubernetesTrustBundlePosture wires real TrustBundle controller projections
 // into the served CAP-K8S-07 route.
 func WithKubernetesTrustBundlePosture(reader KubernetesPostureReader) Option {
@@ -254,14 +260,22 @@ func (a *API) getKubernetesCSRSupport(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) getKubernetesCertManagerRequests(w http.ResponseWriter, r *http.Request) {
-	rows, ok := a.kubernetesPostureRows(w, r, a.kubernetesCMPosture, store.KubernetesPostureCertManagerRequests)
+	a.writeKubernetesObjects(w, r, a.kubernetesCMPosture, store.KubernetesPostureCertManagerRequests)
+}
+
+func (a *API) getKubernetesCertificates(w http.ResponseWriter, r *http.Request) {
+	a.writeKubernetesObjects(w, r, a.kubernetesNativePosture, store.KubernetesPostureNativeCertificates)
+}
+
+func (a *API) writeKubernetesObjects(w http.ResponseWriter, r *http.Request, reader KubernetesPostureReader, capability string) {
+	rows, ok := a.kubernetesPostureRows(w, r, reader, capability)
 	if !ok {
 		return
 	}
 	generatedAt := time.Now().UTC()
 	state := buildKubernetesPosture(rows, generatedAt)
 	a.writeJSON(w, http.StatusOK, KubernetesCertManagerRequests{
-		Capability: store.KubernetesPostureCertManagerRequests,
+		Capability: capability,
 		Served:     state.served, GeneratedAt: generatedAt.Format(time.RFC3339), LastSync: state.lastSync,
 		Summary: state.summary, Controllers: state.controllers, Objects: state.objects,
 	})

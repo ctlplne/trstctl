@@ -321,6 +321,13 @@ func TestRunIssuesAndRenewsNativeCertificates(t *testing.T) {
 	if err != nil || !isReady(obj) || stringField(status, "specHash") == "" || stringField(status, "notAfter") == "" {
 		t.Fatalf("issued status = %v (%v)", status, err)
 	}
+	// The control plane is told which certificate the Secret holds.
+	eventually(t, "the certificate is reported with its fingerprint", func() bool {
+		report, ok := f.lastReport()
+		return ok && report.NativeCertificates.Complete && len(report.NativeCertificates.Resources) == 1 &&
+			report.NativeCertificates.Resources[0].Namespace == "apps" && report.NativeCertificates.Resources[0].State == "ready" &&
+			len(report.NativeCertificates.Resources[0].PublicHash) == 64
+	})
 	if until := time.Until(renewAt); until > 3*time.Second {
 		t.Fatalf("renewal is %s away for a three-second certificate", until)
 	}

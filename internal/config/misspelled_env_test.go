@@ -16,13 +16,13 @@ import (
 // An operator set TRSTCTL_NOT_BEFORE_SKEW and wondered why short certificates kept their
 // five-minute backdate. The variable was ignored without a word.
 func TestMisspelledSettingsAreNamed(t *testing.T) {
-	got := MisspelledEnv([]string{
+	got := MisspelledEnv([]string{ // #nosec G101 -- names of settings with made-up values, no credential (CWE-798)
 		"TRSTCTL_NOT_BEFORE_SKEW=30s", "TRSTCTL_LIFECYLE_RENEW_BEFORE=1h", "TRSTCTL_LOGLEVEL=debug", "TRSTCTL_METRICS_TOKENFILE=/run/token",
 		// Right, empty, someone else's, or not close to anything.
 		"TRSTCTL_LIFECYCLE_NOT_BEFORE_SKEW=30s", "TRSTCTL_LOG_LEVL=", "TRSTCTL_TOKEN=x", "TRSTCTL_CA_FILE=ca.pem", "TRSTCTL_JIRA_TOKEN=x",
 		"TRSTCTL_SPLUNK_TOKEN=x", "TRSTCTL_DR_POSTGRES_DSN=x", "TRSTCTL_URL=https://localhost", "TRSTCTL_ENDPOINT=x", "HOME=/root", "malformed",
 	})
-	want := map[string]string{
+	want := map[string]string{ // #nosec G101 -- names of settings, no credential (CWE-798)
 		"TRSTCTL_NOT_BEFORE_SKEW":       "TRSTCTL_LIFECYCLE_NOT_BEFORE_SKEW",
 		"TRSTCTL_LIFECYLE_RENEW_BEFORE": "TRSTCTL_LIFECYCLE_RENEW_BEFORE",
 		"TRSTCTL_LOGLEVEL":              "TRSTCTL_LOG_LEVEL",

@@ -107,9 +107,10 @@ needs access, and gets a pass (an SVID) that expires in minutes.
    sequence: cert-manager (this step) when Kubernetes should own the TLS
    Secret, native CertificateSigningRequests (step 6) when you want the
    built-in API, SPIRE (step 7) when it is already your identity plane.
-   For cert-manager, install the trstctl cert-manager CRDs and agent
-   DaemonSet, then create a `ClusterIssuer` that points at a served trstctl
-   CA issue endpoint:
+   For cert-manager, [deploy the agent and its issuer controller](../install.md#kubernetes-agent),
+   then create a `ClusterIssuer` for the certificate authority that signs. Without
+   cert-manager, the same `ClusterIssuer` serves [trstctl's own `Certificate`
+   objects](../guides/kubernetes-agent.md#trstctl-native-certificate-api):
 
    ```yaml
    apiVersion: trstctl.com/v1alpha1
@@ -117,7 +118,9 @@ needs access, and gets a pass (an SVID) that expires in minutes.
    metadata:
      name: trstctl
    spec:
-     signerURL: https://trstctl:8443/api/v1/ca/authorities/<ca-authority-id>/issue
+     signerURL: https://trstctl.trstctl.svc:8443/api/v1/ca/authorities/<ca-authority-id>/issue
+     caAuthorityID: <ca-authority-id>
+     ttlSeconds: 86400
    ```
 
    A cert-manager `Certificate` can then use that issuer:

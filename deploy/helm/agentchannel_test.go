@@ -3,8 +3,16 @@
 package helm
 
 import (
+	"bytes"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // agentchannel_test.go is the OPS-005 rendered-chart proof for the served agent
@@ -402,5 +410,75 @@ func TestC0204LegacyAuditKeyComesFromSignerOnlySecret(t *testing.T) {
 		if body := read(t, "templates", name); strings.Contains(body, "/data/audit/audit-signing.key") {
 			t.Fatalf("%s still names the shared-volume legacy key path", name)
 		}
+	}
+}
+
+// The manifests in deploy/kubernetes reach the control plane by the name of its Service.
+// The chart's own policy kept them out, its certificate lacked that name, and an agent
+// timed out or refused the connection without a word on the server's side.
+func TestAgentsOfTheClusterReachTheControlPlane(t *testing.T) {
+	const service = "trstctl.trstctl.svc"
+	manifests, err := os.ReadFile("../kubernetes/issuer-controller.yaml")
+	if err != nil || !strings.Contains(string(manifests), "https://"+service+":8443") || !strings.Contains(string(manifests), "namespace: trstctl-agents") {
+		t.Fatalf("the manifests no longer use %s from the namespace trstctl-agents: %v", service, err)
+	}
+	render := func(extra ...string) (admitted []string, config map[string]string) {
+		t.Helper()
+		args := append([]string{"template", "trstctl", "trstctl", "--namespace", "trstctl", "-f", "trstctl/values-evaluation.yaml",
+			"--set", "image.digest=sha256:" + strings.Repeat("1", 64)}, extra...)
+		out, err := exec.Command("helm", args...).CombinedOutput() // #nosec G204 -- fixed test arguments (CWE-78)
+		if err != nil {
+			t.Fatalf("helm %v: %v\n%s", args, err, out)
+		}
+		for documents := yaml.NewDecoder(bytes.NewReader(out)); ; {
+			var object struct {
+				Kind string
+				Data map[string]string
+				Spec struct {
+					PodSelector map[string]map[string]string `yaml:"podSelector"`
+					Ingress     []struct {
+						From []struct {
+							NamespaceSelector struct {
+								MatchLabels map[string]string `yaml:"matchLabels"`
+							} `yaml:"namespaceSelector"`
+						}
+						Ports []struct{ Port int }
+					}
+				}
+			}
+			if err := documents.Decode(&object); errors.Is(err, io.EOF) {
+				return admitted, config
+			} else if err != nil {
+				continue // an object of another shape
+			}
+			if _, ok := object.Data["TRSTCTL_AGENT_CHANNEL_ENABLED"]; ok {
+				config = object.Data
+			}
+			if object.Kind != "NetworkPolicy" || object.Spec.PodSelector["matchLabels"]["app.kubernetes.io/component"] != "control-plane" {
+				continue
+			}
+			for _, rule := range object.Spec.Ingress {
+				for _, peer := range rule.From {
+					if peer.NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] == "trstctl-agents" {
+						for _, port := range rule.Ports {
+							admitted = append(admitted, strconv.Itoa(port.Port))
+						}
+					}
+				}
+			}
+		}
+	}
+	admitted, config := render()
+	if strings.Join(admitted, " ") != "8443 9443 9444" {
+		t.Errorf("the namespace of the agents may reach the ports %v; want 8443, 9443 and 9444", admitted)
+	}
+	if config["TRSTCTL_AGENT_CHANNEL_SERVER_NAME"] != service || !strings.Contains(config["TRSTCTL_SERVER_TLS_INTERNAL_NAMES"], service) {
+		t.Errorf("the certificates do not cover %s: channel %q, HTTPS %q", service, config["TRSTCTL_AGENT_CHANNEL_SERVER_NAME"], config["TRSTCTL_SERVER_TLS_INTERNAL_NAMES"])
+	}
+	if admitted, _ := render("--set", "agentChannel.inClusterNamespace="); len(admitted) != 0 {
+		t.Errorf("without a namespace for agents, theirs may still reach %v", admitted)
+	}
+	if admitted, _ := render("--set", "agentChannel.enabled=false"); len(admitted) != 0 {
+		t.Errorf("without the agent channel, the namespace may still reach %v", admitted)
 	}
 }

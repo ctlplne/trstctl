@@ -53,9 +53,10 @@ const (
 
 // Posture sections, as reported.
 const (
-	sectionCSR      = "csr"
-	sectionRequests = "requests"
-	sectionBundles  = "bundles"
+	sectionCSR          = "csr"
+	sectionRequests     = "requests"
+	sectionCertificates = "certificates"
+	sectionBundles      = "bundles"
 )
 
 // controllerRuntime is the informer/work-queue form of IssuerController: each
@@ -94,8 +95,8 @@ func (c *IssuerController) Run(ctx context.Context, opts RunOptions) error {
 	}
 	rt := &controllerRuntime{
 		c: c, opts: opts, queue: newWorkQueue(time.Second, 5*time.Minute),
-		posture: map[string]map[string]PostureResource{sectionCSR: {}, sectionRequests: {}, sectionBundles: {}},
-		failing: map[string]map[string]bool{sectionCSR: {}, sectionRequests: {}, sectionBundles: {}},
+		posture: map[string]map[string]PostureResource{sectionCSR: {}, sectionRequests: {}, sectionCertificates: {}, sectionBundles: {}},
+		failing: map[string]map[string]bool{sectionCSR: {}, sectionRequests: {}, sectionCertificates: {}, sectionBundles: {}},
 	}
 	issuersChanged := func(string, map[string]any) { rt.queue.add(keyIssuers) }
 	prefixed := func(prefix string) func(string, map[string]any) {
@@ -253,19 +254,16 @@ func (rt *controllerRuntime) process(ctx context.Context, key string) {
 		}
 		rt.record(sectionRequests, key, name, posture, err)
 	case strings.HasPrefix(key, keyCertificate):
-		obj, ok := rt.certificates.get(strings.TrimPrefix(key, keyCertificate))
+		name := strings.TrimPrefix(key, keyCertificate)
+		obj, ok := rt.certificates.get(name)
 		if !ok {
-			rt.queue.forget(key)
+			rt.forget(sectionCertificates, key, name)
 			return
 		}
 		now := time.Now()
-		_, renewAt, err := rt.c.syncNativeCertificate(ctx, obj, issuerConfigs, clusterConfigs, now)
-		if err != nil {
-			rt.retry(key, err)
-			return
-		}
-		rt.queue.forget(key)
-		if !renewAt.IsZero() {
+		_, renewAt, posture, err := rt.c.syncNativeCertificate(ctx, obj, issuerConfigs, clusterConfigs, now)
+		rt.record(sectionCertificates, key, name, posture, err)
+		if err == nil && !renewAt.IsZero() {
 			rt.queue.addAfter(key, renewAt.Sub(now))
 		}
 	}
@@ -409,6 +407,7 @@ func (rt *controllerRuntime) postureReport() ControllerPostureReport {
 		ReportID: uuid.NewString(), ClusterID: rt.opts.ClusterID, ReconcileIntervalSeconds: seconds,
 		CertificateSigning:  section(sectionCSR, rt.csrs, false),
 		CertificateRequests: section(sectionRequests, rt.requests, true),
+		NativeCertificates:  section(sectionCertificates, rt.certificates, true),
 		TrustBundles:        section(sectionBundles, rt.bundles, false),
 	}
 }

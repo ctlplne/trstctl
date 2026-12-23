@@ -1,5 +1,25 @@
 ## [Unreleased]
 
+- `trstctl token create --list-scopes` says what each scope allows. **Each line now has a
+  second column**; a script that reads the names takes the first.
+- Agents in the same Kubernetes cluster connect to a Helm installation without edits. The
+  chart's network policy kept them out, and its HTTPS certificate lacked the Service's
+  name. The chart now admits the namespace `trstctl-agents`
+  (`agentChannel.inClusterNamespace`) and sets the name of the agent channel and
+  `TRSTCTL_SERVER_TLS_INTERNAL_NAMES` itself, and `trstctl agent-trust-bundle` prints what
+  the agents must trust. **An installation that uses the built-in HTTPS certificate gets a
+  new one with these names at its first start**; replace the copies that browsers, agents
+  and command lines trust (`trstctl server-certificate`).
+- trstctl's own Kubernetes `Certificate` objects are shown under **Workloads**, at
+  `GET /api/v1/kubernetes/certificates` and with `trstctl-cli kubernetes certificates`,
+  with the reason when one is not ready. The controller no longer reports a certificate as
+  failed because another client changed the object in the same moment, and an issuer says
+  when its `ttlSeconds` is too short for a pod that mounts the Secret.
+- The [steps to connect a cluster](docs/install.md#kubernetes-agent) are one tested path,
+  from the network policy to the first certificate. They mounted the operator's own token
+  in the issuer controller and left out the issuer.
+- Certificates of a CA that you create in trstctl name the address of their issuer's
+  certificate, like those of the built-in CA, when a publication address is set.
 - **The API refuses a field it does not know** (`400`, with the field and the ones that the
   operation takes). It ignored the field, so a misspelled option had no effect and no
   warning. A `PUT` still takes back what the matching read returned. Run your automation

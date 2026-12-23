@@ -17,18 +17,23 @@ Use [fleet rollback](fleet-rollback.md) if any abort criterion trips.
   `deploy/helm/trstctl/templates/service.yaml` renders the `agent-grpc` port:
 
 ```sh
-helm upgrade --install trstctl deploy/helm/trstctl \
-  --namespace trstctl --create-namespace \
+helm upgrade trstctl deploy/helm/trstctl --namespace trstctl --reuse-values \
   --set agentChannel.enabled=true \
   --set agentChannel.publicAddress=trstctl.trstctl.svc:9443 \
   --set agentChannel.serverName=trstctl.trstctl.svc
 ```
 
-- The bootstrap CA bundle exists as `ConfigMap/trstctl-ca-bundle` and matches the
-  control-plane certificate used by `/enroll/bootstrap` and the agent channel.
+- You have the bundle that the agents trust: the CA of the agent channel and the
+  certificate that `/enroll/bootstrap` answers with. This prints it; with your own HTTPS
+  certificate, append the CA that issued it:
+
+```sh
+kubectl -n trstctl exec deploy/trstctl -c trstctl -- /usr/local/bin/trstctl agent-trust-bundle > agent-trust.pem
+```
+
 - You can mint one-time tokens with `trstctl-cli agents enroll-token`.
-- You have a pre-rollout count from `trstctl-cli agents list` and the inventory
-  pages you care about, for example `trstctl-cli certificates list`.
+- You have a pre-rollout count from `trstctl-cli agents list --all | jq '.agents | length'`
+  and the inventory pages you care about, for example `trstctl-cli certificates list`.
 
 ## Commands: Kubernetes canary
 
@@ -59,7 +64,7 @@ kubectl -n trstctl-agents create secret generic trstctl-agent-bootstrap \
   --from-file="$bootstrap_token_dir" \
   --dry-run=client -o yaml | kubectl apply -f -
 kubectl -n trstctl-agents create configmap trstctl-ca-bundle \
-  --from-file=ca-bundle.pem=/path/to/agent-channel-ca.pem \
+  --from-file=ca-bundle.pem=agent-trust.pem \
   --dry-run=client -o yaml | kubectl apply -f -
 kubectl apply -f deploy/kubernetes/rbac.yaml
 scripts/release/render-kubernetes-agent-daemonset.sh "$TRSTCTL_AGENT_IMAGE" > "$rendered_agent_daemonset"
@@ -177,7 +182,7 @@ trstctl-agent.exe --service=install --enroll-url https://cp:8443 ^
   report, and `trstctl-cli discovery findings list` shows `private_key` findings with
   `key_bytes_present=false`, `material_class=private-key`, and no PEM block text.
 - Windows service logs contain `heartbeat ok` after first enrollment.
-- `trstctl-cli agents list` grows by the number of canary hosts, and each row has
+- `trstctl-cli agents list --all` grows by the number of canary hosts, and each row has
   the expected name/version.
 - Inventory counts change only by the assets the canary hosts can see. A sudden
   drop in certificate or SSH inventory means the rollout is hiding or replacing
@@ -194,7 +199,7 @@ Abort immediately when any of these are true for more than one heartbeat interva
 - The agent channel returns `ResourceExhausted` continuously, which means the
   agent bulkhead is protecting the rest of the system and the rollout is too fast
   (`TrstctlAgentBulkheadSaturated`).
-- `trstctl-cli agents list` does not show the canary after the pod or service is
+- `trstctl-cli agents list --all` does not show the canary after the pod or service is
   running.
 - Inventory counts drop unexpectedly.
 
@@ -224,7 +229,7 @@ msiexec /x trstctl-agent.msi /qn
 
 1. Confirm `/readyz` is `200`.
 2. Confirm `trstctl_signer_up == 1`.
-3. Confirm every canary has a recent agent heartbeat in `trstctl-cli agents list`.
+3. Confirm every canary has a recent agent heartbeat in `trstctl-cli agents list --all`.
 4. Confirm inventory counts are at or above the pre-rollout baseline unless the
    change intentionally removed a destination.
 5. Delete or rotate every bootstrap token file after the agent has persisted its

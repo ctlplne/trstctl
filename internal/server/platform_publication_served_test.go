@@ -4,6 +4,7 @@ package server
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net"
@@ -104,6 +105,7 @@ func TestServedPublicationOverPlainHTTP(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
 		d.PublicationBaseURL = origin
 		d.PublicationHTTPAddr = addr
+		d.HierarchyRevocationBaseURL = origin
 	})
 	stop, _, err := startBackgroundRuntime(t.Context(), config.Default(), h.srv, h.store, slog.New(slog.DiscardHandler))
 	if err != nil {
@@ -115,13 +117,20 @@ func TestServedPublicationOverPlainHTTP(t *testing.T) {
 			stop()
 		}
 	}()
-	der, _ := issueCR069Identity(t, h, h.tenant, "http-publication.example.test")
-	leaf, err := certinfo.Inspect(der)
-	if err != nil {
+	builtIn, _ := issueCR069Identity(t, h, h.tenant, "http-publication.example.test")
+	root, operator := servedPrivateRoot(t, h, "private.example.test")
+	status, body := doBearer(t, h.ts, http.MethodPost, "/api/v1/ca/authorities/"+root.ID+"/issue", operator, "private-publication-leaf",
+		map[string]any{"csr_pem": string(subjectCSR(t, "www.private.example.test")), "ttl_seconds": 3600})
+	if status != http.StatusCreated {
+		t.Fatalf("issue from the private CA: %d %s", status, body)
+	}
+	var private servedCAIssuedLeaf
+	if err := json.Unmarshal(body, &private); err != nil {
 		t.Fatal(err)
 	}
-	if len(leaf.IssuingCertificateURL) != 1 || len(leaf.CRLDistributionPoints) != 1 || len(leaf.OCSPServers) != 1 {
-		t.Fatalf("the certificate names issuer=%v CRL=%v OCSP=%v", leaf.IssuingCertificateURL, leaf.CRLDistributionPoints, leaf.OCSPServers)
+	privateLeaf, err := firstCertDER(private.CertificatePEM)
+	if err != nil {
+		t.Fatal(err)
 	}
 
 	client := netsec.InsecureLoopbackClient(10 * time.Second)
@@ -146,29 +155,49 @@ func TestServedPublicationOverPlainHTTP(t *testing.T) {
 		return resp.StatusCode, resp.Header.Get("Content-Type"), answer
 	}
 
-	// Follow the certificate the way a relying party does: its issuer, then that
-	// issuer's list, then its answer about this certificate.
-	code, kind, issuer := fetch(http.MethodGet, leaf.IssuingCertificateURL[0], "", nil)
-	if code != http.StatusOK || kind != "application/pkix-cert" || crypto.VerifyLeafSignedByCA(der, issuer) != nil {
-		t.Fatalf("issuer at %s = %d %s", leaf.IssuingCertificateURL[0], code, kind)
+	// Follow a certificate the way a relying party does: its issuer, then that issuer's
+	// list, then its answer about this certificate. A private CA's certificates name all
+	// three as well; they lacked the issuer.
+	for name, der := range map[string][]byte{"built-in": builtIn, "private": privateLeaf} {
+		leaf, err := certinfo.Inspect(der)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(leaf.IssuingCertificateURL) != 1 || len(leaf.CRLDistributionPoints) != 1 || len(leaf.OCSPServers) != 1 {
+			t.Fatalf("the %s CA's certificate names issuer=%v CRL=%v OCSP=%v", name, leaf.IssuingCertificateURL, leaf.CRLDistributionPoints, leaf.OCSPServers)
+		}
+		code, kind, issuer := fetch(http.MethodGet, leaf.IssuingCertificateURL[0], "", nil)
+		if code != http.StatusOK || kind != "application/pkix-cert" || crypto.VerifyLeafSignedByCA(der, issuer) != nil {
+			t.Fatalf("issuer at %s = %d %s", leaf.IssuingCertificateURL[0], code, kind)
+		}
+		code, kind, crl := fetch(http.MethodGet, leaf.CRLDistributionPoints[0], "", nil)
+		// The outbox publishes a private CA's first list right after its first certificate.
+		for deadline := time.Now().Add(30 * time.Second); code == http.StatusBadGateway && time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+			code, kind, crl = fetch(http.MethodGet, leaf.CRLDistributionPoints[0], "", nil)
+		}
+		if code != http.StatusOK || kind != "application/pkix-crl" {
+			t.Fatalf("CRL at %s = %d %s", leaf.CRLDistributionPoints[0], code, kind)
+		}
+		if _, err := crypto.ParseCRL(crl, issuer); err != nil {
+			t.Fatalf("the published CRL does not verify under the published issuer: %v", err)
+		}
+		request, err := crypto.BuildOCSPRequest(der, issuer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		code, kind, answer := fetch(http.MethodPost, leaf.OCSPServers[0], "application/ocsp-request", request)
+		if code != http.StatusOK || kind != "application/ocsp-response" {
+			t.Fatalf("OCSP at %s = %d %s", leaf.OCSPServers[0], code, kind)
+		}
+		if status, err := crypto.ParseOCSPResponse(answer, issuer); err != nil || status.Status != "good" {
+			t.Fatalf("OCSP answer = %+v, %v", status, err)
+		}
 	}
-	code, kind, crl := fetch(http.MethodGet, leaf.CRLDistributionPoints[0], "", nil)
-	if code != http.StatusOK || kind != "application/pkix-crl" {
-		t.Fatalf("CRL at %s = %d %s", leaf.CRLDistributionPoints[0], code, kind)
-	}
-	if _, err := crypto.ParseCRL(crl, issuer); err != nil {
-		t.Fatalf("the published CRL does not verify under the published issuer: %v", err)
-	}
-	request, err := crypto.BuildOCSPRequest(der, issuer)
-	if err != nil {
-		t.Fatal(err)
-	}
-	code, kind, answer := fetch(http.MethodPost, leaf.OCSPServers[0], "application/ocsp-request", request)
-	if code != http.StatusOK || kind != "application/ocsp-response" {
-		t.Fatalf("OCSP at %s = %d %s", leaf.OCSPServers[0], code, kind)
-	}
-	if status, err := crypto.ParseOCSPResponse(answer, issuer); err != nil || status.Status != "good" {
-		t.Fatalf("OCSP answer = %+v, %v", status, err)
+	for _, path := range []string{"/aia/" + h.tenant + "/authorities/" + root.ID, "/aia/" + h.tenant + "/authorities/not-a-ca.cer",
+		"/aia/" + secondTenantID + "/authorities/" + root.ID + ".cer"} {
+		if code, _, _ := fetch(http.MethodGet, origin+path, "", nil); code != http.StatusNotFound {
+			t.Fatalf("GET %s = %d, want 404", path, code)
+		}
 	}
 
 	// Nothing else is reachable, whatever the main listener serves there.

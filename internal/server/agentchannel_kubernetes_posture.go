@@ -59,6 +59,11 @@ func (a *agentService) ReportKubernetesPosture(ctx context.Context, req *transpo
 		report.CertificateRequests = &section
 		sortKubernetesPostureResources(section.Resources)
 	}
+	if req.NativeCertificates != nil {
+		section := transportKubernetesPostureSection(*req.NativeCertificates)
+		report.NativeCertificates = &section
+		sortKubernetesPostureResources(section.Resources)
+	}
 	sortKubernetesPostureResources(report.CertificateSigning.Resources)
 	sortKubernetesPostureResources(report.TrustBundles.Resources)
 	payload, err := projections.MarshalKubernetesPostureReport(report)

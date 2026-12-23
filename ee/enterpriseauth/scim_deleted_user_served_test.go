@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"strconv"
 	"testing"
 
 	"trstctl.com/trstctl/ee/enterpriseauth/scim"
@@ -26,7 +27,7 @@ func TestServedSCIMDeletedUserIsGoneAndCanComeBack(t *testing.T) {
 		command++
 		key := ""
 		if method != http.MethodGet {
-			key = "deleted-user-" + string(rune('a'+command))
+			key = "deleted-user-" + strconv.Itoa(command)
 		}
 		got := doSCIM(t, d.ts, method, "/scim/v2"+path, token, key, body)
 		if got.Code != want {
