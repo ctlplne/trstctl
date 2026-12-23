@@ -549,9 +549,10 @@ func (d *issuanceDispatcher) deliver(ctx context.Context, m orchestrator.Message
 			if !slackPosted && errors.As(err, &classed) && classed.SafeDeliveryClass() == "notification_receiver_not_configured" {
 				// Nothing was sent and no receiver was contacted, so this says nothing
 				// about any receiver's health: it must not count toward opening the
-				// tenant's notification circuit. The notice stays undelivered and
-				// retries until a channel is configured, which clears it.
-				return orchestrator.DefiniteNoEffect(err)
+				// tenant's notification circuit. The notice waits without using up
+				// attempts, goes out when a channel is added, and ends after
+				// orchestrator.NoReceiverLifetime.
+				return orchestrator.WaitForReceiver(orchestrator.DefiniteNoEffect(err))
 			}
 			if notify.IsSettled(err) {
 				// Every failing channel either never sent, or its receiver

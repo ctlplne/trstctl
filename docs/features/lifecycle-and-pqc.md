@@ -143,7 +143,11 @@ three signals, tenant-isolated at the database layer:
   and again for every successor. Its warning waits until its renewal is
   overdue: the end of its renewal window, in the last sixth of its signed
   lifetime. A failed renewal, a rollback hold, or a certificate a person renews
-  warns at `alert_before` as set. The warning is about the certificate in service. When
+  warns at `alert_before` as set. This includes a certificate that a device or client
+  got over EST, SCEP, CMP or ACME and renews itself: trstctl does not renew it, so a
+  72-hour certificate with the default `alert_before` of 14 days (`336h`) warns when it
+  is issued. Set `lifecycle.alert_before` below the shortest lifetime that you expect
+  from those clients, such as `24h`. The warning is about the certificate in service. When
   a new one was signed and never installed, or an operator rolled it back, the endpoint
   still serves the old one, and that is the one you hear about.
 - **Alert when a renewal attempt fails.** A transition into `renewal_failed` queues

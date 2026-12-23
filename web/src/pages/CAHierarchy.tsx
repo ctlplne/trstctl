@@ -231,6 +231,7 @@ export function CAHierarchy() {
   const [authoritiesError, setAuthoritiesError] = useState<string | null>(null);
   const [authorityDetail, setAuthorityDetail] = useState<CAAuthority | null>(null);
   const [createAuthorityKind, setCreateAuthorityKind] = useState<"root" | "intermediate" | null>(null);
+  const [startedRootCeremonyID, setStartedRootCeremonyID] = useState("");
   const [leafTarget, setLeafTarget] = useState<CAAuthority | null>(null);
   const [signTarget, setSignTarget] = useState<CAAuthority | null>(null);
   const [standingTarget, setStandingTarget] = useState<CAAuthority | null>(null);
@@ -378,6 +379,20 @@ export function CAHierarchy() {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function startRootCeremony(spec: NonNullable<CACeremonyStartRequest["spec"]>) {
+    setCreateAuthorityKind(null);
+    await openCeremonyReview(
+      { operation: "create_root", threshold: ceremonyApprovals, spec },
+      (next) => {
+        setCeremony(next);
+        setStartedRootCeremonyID(next.id);
+        toast({ kind: "success", title: t("caHierarchy.createDialog.started"), description: next.id });
+      },
+      (message) => setCeremonyError(message || null),
+      setCeremonyBusy,
+    );
   }
 
   async function confirmCeremonyReview() {
@@ -1091,6 +1106,8 @@ export function CAHierarchy() {
       {createAuthorityKind && (
         <CreateAuthorityDialog
           kind={createAuthorityKind}
+          initialCeremonyID={createAuthorityKind === "root" ? startedRootCeremonyID : ""}
+          onStartCeremony={(spec) => void startRootCeremony(spec)}
           parents={activeAuthorityParents}
           parentsLoading={loading}
           onClose={() => setCreateAuthorityKind(null)}
@@ -1866,26 +1883,41 @@ function ServedAuthoritiesPanel({
 
 function CreateAuthorityDialog({
   kind,
+  initialCeremonyID,
   onClose,
   onCreated,
+  onStartCeremony,
   parents,
   parentsLoading,
 }: {
   kind: "root" | "intermediate";
+  /** The ceremony the person started from this dialog, so that its ID is already filled in. */
+  initialCeremonyID: string;
   parents: CAAuthority[];
   parentsLoading: boolean;
   onClose: () => void;
   onCreated: (authority: CAAuthority) => void;
+  /** Starts a root ceremony with this spec; the page shows it for approval. */
+  onStartCeremony: (spec: NonNullable<CACeremonyStartRequest["spec"]>) => void;
 }) {
   const { t } = useTranslation();
   const isRoot = kind === "root";
-  const [ceremonyID, setCeremonyID] = useState("");
+  const [ceremonyID, setCeremonyID] = useState(initialCeremonyID);
   const [parentID, setParentID] = useState("");
   const [specJSON, setSpecJSON] = useState(() => JSON.stringify(isRoot ? rootCeremonyRequest.spec : managedIntermediateDefaultSpec, null, 2));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const ceremonyInputRef = useRef<HTMLInputElement>(null);
   const titleId = "create-authority-heading";
+
+  function startCeremony() {
+    const spec = parseSpecJSON(specJSON);
+    if (typeof spec === "string") {
+      setError(spec);
+      return;
+    }
+    onStartCeremony(spec);
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -1951,6 +1983,14 @@ function CreateAuthorityDialog({
             className="min-h-9 rounded-control border border-border bg-background px-3 py-2 text-body"
           />
           <span className="text-caption font-normal text-muted-foreground">{t("parity.quorumApprovedCeremonyId_df8e12")}</span>
+          {isRoot ? (
+            <span className="text-caption font-normal text-muted-foreground">
+              {t("caHierarchy.createDialog.noCeremony")}{" "}
+              <button type="button" className="text-brand-accent underline" onClick={startCeremony}>
+                {t("caHierarchy.createDialog.startCeremony")}
+              </button>
+            </span>
+          ) : null}
         </label>
         {!isRoot && (
           <>

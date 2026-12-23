@@ -298,7 +298,8 @@ not start again. The first start of a later release renews them. Then, within th
 
 - Upgrade the agents. An agent of 0.7.5 or earlier does not learn the renewed agent CA and
   loses the control plane on the old certificate's last day; it then needs the new
-  `agent-ca.crt` in its `--ca-bundle`.
+  `agent-ca.crt` in its `--ca-bundle`. Keep the HTTPS certificate in that file too:
+  `trstctl agent-trust-bundle` prints both.
 - Give the new `issuing-ca.crt` to the systems that verify certificates of the built-in CA.
 
 ### Connection budget
@@ -513,7 +514,11 @@ On `SIGTERM` the control plane drains **without losing in-flight work**: it stop
 accepting new connections, stops the outbox dispatcher, drains the per-subsystem
 worker pools (finishing queued and running tasks), runs a final outbox sweep so no
 enqueued external effect is lost (the journaled outbox guarantees at-least-once
-delivery), then closes the event log and datastore in order.
+delivery), then closes the event log and datastore in order. The whole stop takes at
+most 15 seconds for HTTP requests. Long-lived streams do not hold it: Workload API
+streams and the agent channel get 2 seconds to finish and are then closed, a client that
+keeps a stream open and ignores the close included, and a terminal read that waits for
+output ends at once. The host agent stops its Workload API the same way.
 
 ## Fail-closed signing
 

@@ -46,6 +46,7 @@ import (
 	"strings"
 	"time"
 	"trstctl.com/trstctl/internal/accessrules"
+	"trstctl.com/trstctl/internal/grpcdrain"
 	"trstctl.com/trstctl/internal/sshtrustrollout"
 	"unicode"
 
@@ -1848,7 +1849,7 @@ func (s *Server) serveAgentChannelWithLifetime(ctx context.Context, ln net.Liste
 	srv := transport.NewServer(cert.RenewalCredentials(s.agentRenewExpiredFor), s.agentSvc, options...)
 	go func() {
 		<-ctx.Done()
-		srv.GracefulStop()
+		grpcdrain.Stop(srv, grpcdrain.Grace)
 	}()
 	if serr := srv.Serve(ln); serr != nil && ctx.Err() == nil {
 		s.logger.Warn("agent channel server stopped", "error", serr.Error())

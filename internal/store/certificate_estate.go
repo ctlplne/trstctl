@@ -37,9 +37,13 @@ type NamedCount struct {
 // CertificateRenewalCounts splits the active certificates by who replaces them. Those that
 // are meant to expire are in neither count.
 type CertificateRenewalCounts struct {
-	// Automatic ones are served for a managed identity, or their own client renews them.
+	// Automatic ones are served for a managed identity: trstctl renews them.
 	Automatic int
-	Manual    int
+	// ClientRenewed ones came through a protocol such as EST, SCEP, CMP or ACME, or from
+	// cert-manager or an attested workload. trstctl does not renew them; the device or
+	// client asks again, if it does.
+	ClientRenewed int
+	Manual        int
 	// ManualExpiring47d expire within the longest lifetime that public TLS will allow.
 	ManualExpiring47d int
 	// NeedsAction are the certificates that a person has to look at; see
@@ -117,19 +121,21 @@ func (s *Store) CertificateEstate(ctx context.Context, tenantID string, now time
 		}
 		return tx.QueryRow(ctx, `
 			WITH `+managedServedSQL+`, active AS (
-			  SELECT c.not_after, c.owner_id, c.issuance_idempotency_key LIKE ANY($2::text[]) OR served.fingerprint IS NOT NULL AS automatic,
+			  SELECT c.not_after, c.owner_id, served.fingerprint IS NOT NULL AS automatic,
+			         served.fingerprint IS NULL AND c.issuance_idempotency_key LIKE ANY($2::text[]) AS client,
 			         `+certificateNeedsActionSQL(3, 2)+` AS needs_action
 			    FROM certificates c LEFT JOIN served ON served.fingerprint = c.fingerprint
 			   WHERE c.tenant_id = $1 AND c.status = 'active' AND c.issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
 			)
-			SELECT count(*) FILTER (WHERE automatic), count(*) FILTER (WHERE NOT automatic),
-			       count(*) FILTER (WHERE NOT automatic AND not_after >= $3 AND not_after < $4),
+			SELECT count(*) FILTER (WHERE automatic), count(*) FILTER (WHERE client),
+			       count(*) FILTER (WHERE NOT automatic AND NOT client),
+			       count(*) FILTER (WHERE NOT automatic AND NOT client AND not_after >= $3 AND not_after < $4),
 			       count(*) FILTER (WHERE needs_action), count(*) FILTER (WHERE owner_id IS NULL),
 			       (SELECT array_agg((SELECT count(*) FROM active soon
 			                 WHERE soon.not_after >= $3::timestamptz + n * interval '15 days' AND soon.not_after < $3::timestamptz + (n + 1) * interval '15 days') ORDER BY n)
 			          FROM generate_series(0, 5) n)
 			  FROM active`, tenantID, clientRenewedPatterns(), now, now.Add(47*day)).
-			Scan(&estate.Renewal.Automatic, &estate.Renewal.Manual, &estate.Renewal.ManualExpiring47d, &estate.Renewal.NeedsAction,
+			Scan(&estate.Renewal.Automatic, &estate.Renewal.ClientRenewed, &estate.Renewal.Manual, &estate.Renewal.ManualExpiring47d, &estate.Renewal.NeedsAction,
 				&estate.WithoutOwner, &estate.ExpiringBy15Days)
 	})
 	return estate, err

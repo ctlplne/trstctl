@@ -1187,6 +1187,12 @@ msiexec /i trstctl-agent.msi /qn `
   BOOTSTRAPTOKENFILE=C:\ProgramData\trstctl\bootstrap-token.txt
 ```
 
+`ca-bundle.pem` holds two public certificates in one file: the HTTPS certificate of the
+control plane at `ENROLLURL` and the CA of the agent channel. Create it on the control
+plane host with `trstctl agent-trust-bundle > ca-bundle.pem` and copy it to the host. An
+agent with only the HTTPS certificate enrolls and then fails every heartbeat with
+"certificate signed by unknown authority".
+
 The MSI registers and starts the service only after the first-boot settings are
 present: enrollment base URL, bootstrap token file, CA bundle, agent-channel
 endpoint, and server name. The token is single-use; after the service enrolls and

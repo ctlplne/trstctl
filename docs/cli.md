@@ -2060,6 +2060,8 @@ trstctl-cli code-signing keys csr release-key -f csr.json
 trstctl-cli code-signing keys certificate release-key
 
 # On an enrolled host, report local public certificate files over the agent channel.
+# trstctl-ca.pem holds the HTTPS certificate and the agent channel CA in one file;
+# `trstctl agent-trust-bundle > trstctl-ca.pem` prints both on the control plane host.
 trstctl-agent --enroll-url https://localhost:8443 \
   --bootstrap-token-file ./trstctl-bootstrap-token \
   --server localhost:19443 \

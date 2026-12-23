@@ -201,6 +201,7 @@ func TestServedCountsCoverEveryRowOfALargeEstate(t *testing.T) {
 		} `json:"expiring_by_day"`
 		Renewal struct {
 			Automatic         int `json:"automatic"`
+			ClientRenewed     int `json:"client_renewed"`
 			Manual            int `json:"manual"`
 			ManualExpiring47d int `json:"manual_expiring_47d"`
 		} `json:"renewal"`
@@ -210,8 +211,8 @@ func TestServedCountsCoverEveryRowOfALargeEstate(t *testing.T) {
 		health.KeyAlgorithms[0].Name != "ECDSA-P256" || health.KeyAlgorithms[0].Count != 225 || health.KeyAlgorithms[1].Count != 25 {
 		t.Errorf("health counts %+v and %+v; want 250 active, one that expires within a week, 225 ECDSA and 25 ML-DSA", health.Summary, health.KeyAlgorithms)
 	}
-	if health.Renewal.Automatic != 220 || health.Renewal.Manual != 30 || health.Renewal.ManualExpiring47d != 10 {
-		t.Errorf("renewal counts %+v; want 220 automatic, 30 manual, 10 of them within 47 days", health.Renewal)
+	if health.Renewal.Automatic != 200 || health.Renewal.ClientRenewed != 20 || health.Renewal.Manual != 30 || health.Renewal.ManualExpiring47d != 10 {
+		t.Errorf("renewal counts %+v; want 200 renewed by trstctl, 20 by their client, 30 manual, 10 of them within 47 days", health.Renewal)
 	}
 	if len(health.RecordedByDay) != 5 || health.RecordedByDay[0].Count != 50 || len(health.ExpiringByDay) != 2 ||
 		health.ExpiringByDay[0].Count != 1 || health.ExpiringByDay[0].Day != time.Now().UTC().Add(24*time.Hour).Format(time.DateOnly) || health.ExpiringByDay[1].Count != 9 {

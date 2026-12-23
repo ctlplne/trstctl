@@ -79,6 +79,7 @@ import {
   certificateTeamID,
   certificateTeamLabel,
   effectiveOwnershipLabel,
+  certificateProtocol,
   ownerIsReachable,
   teamFacetOptions,
 } from "@/pages/certificates/certificateInventory";
@@ -593,6 +594,7 @@ function CertificateWorkspace() {
   const expiry = expiryFromSearchParam(searchParams.get("expiry"));
   const issuerFilter = searchParams.get("issuer") ?? "all";
   const profileFilter = searchParams.get("profile") ?? "all";
+  const protocolFilter = searchParams.get("protocol") ?? "all";
   const teamFilter = searchParams.get("team") ?? "all";
   const environmentFilter = searchParams.get("environment") ?? "all";
   const [limit, setLimit] = useState(20);
@@ -727,7 +729,7 @@ function CertificateWorkspace() {
     setAssignmentIDs([]);
     setRenewalSelection([]);
     setReviewedDetail(null);
-  }, [grantScope, query, expiry, limit, order, issuerFilter, profileFilter, teamFilter, environmentFilter, user?.tenant_id, user?.subject]);
+  }, [grantScope, query, expiry, limit, order, issuerFilter, profileFilter, protocolFilter, teamFilter, environmentFilter, user?.tenant_id, user?.subject]);
   const [bulkRevokeOpen, setBulkRevokeOpen] = useState(false);
   const [bulkReason, setBulkReason] = useState<BulkRevokeRequest["reason"]>("keyCompromise");
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -822,7 +824,7 @@ function CertificateWorkspace() {
     );
   }
 
-  function selectFacet(key: "environment" | "issuer" | "profile" | "team", value: FacetFilter) {
+  function selectFacet(key: "environment" | "issuer" | "profile" | "protocol" | "team", value: FacetFilter) {
     setSearchParams(
       (current) => {
         const next = new URLSearchParams(current);
@@ -842,6 +844,7 @@ function CertificateWorkspace() {
     const nextExpiry = expiryFromGridMetadata(metadata);
     const nextIssuer = stringFromGridMetadata(metadata, "issuer");
     const nextProfile = stringFromGridMetadata(metadata, "profile");
+    const nextProtocol = stringFromGridMetadata(metadata, "protocol");
     const nextTeam = stringFromGridMetadata(metadata, "team");
     const nextEnvironment = stringFromGridMetadata(metadata, "environment");
 
@@ -853,6 +856,7 @@ function CertificateWorkspace() {
         setOptionalParam(next, "expiry", nextExpiry);
         setOptionalParam(next, "issuer", nextIssuer);
         setOptionalParam(next, "profile", nextProfile);
+        setOptionalParam(next, "protocol", nextProtocol);
         setOptionalParam(next, "team", nextTeam);
         setOptionalParam(next, "environment", nextEnvironment);
         return next;
@@ -1037,6 +1041,14 @@ function CertificateWorkspace() {
       ),
     [certificates, profileFilter],
   );
+  const protocolOptions = useMemo(
+    () =>
+      uniqueOptions(
+        certificates.map((certificate) => certificateProtocol(certificate)),
+        protocolFilter,
+      ),
+    [certificates, protocolFilter],
+  );
   const environmentOptions = useMemo(
     () =>
       uniqueOptions(
@@ -1067,11 +1079,12 @@ function CertificateWorkspace() {
     return all.filter((c) => {
       if (issuerFilter !== "all" && c.issuer !== issuerFilter) return false;
       if (profileFilter !== "all" && certificateProfile(c) !== profileFilter) return false;
+      if (protocolFilter !== "all" && certificateProtocol(c) !== protocolFilter) return false;
       if (teamFilter !== "all" && certificateTeamID(c, ownerByID) !== teamFilter) return false;
       if (environmentFilter !== "all" && certificateEnvironment(c) !== environmentFilter) return false;
       return true;
     });
-  }, [certificates, environmentFilter, issuerFilter, ownerByID, profileFilter, teamFilter]);
+  }, [certificates, environmentFilter, issuerFilter, ownerByID, profileFilter, protocolFilter, teamFilter]);
 
   return (
     <section aria-labelledby="certs-heading" className="min-w-0 max-w-full">
@@ -1462,6 +1475,7 @@ function CertificateWorkspace() {
                   expiry,
                   issuer: issuerFilter,
                   profile: profileFilter,
+                  protocol: protocolFilter,
                   team: teamFilter,
                   environment: environmentFilter,
                   limit,
@@ -1474,7 +1488,7 @@ function CertificateWorkspace() {
                     searchPlaceholder="Subject, issuer, serial, fingerprint..."
                     searchValue={query}
                     onSearchChange={setQuery}
-                    filterSummary={certificateFilterSummary(issuerFilter, profileFilter, teamFilter, environmentFilter, expiry)}
+                    filterSummary={certificateFilterSummary(issuerFilter, profileFilter, protocolFilter, teamFilter, environmentFilter, expiry)}
                     resultSummary={
                       matchTotal !== undefined && matchTotal > certificates.length
                         ? t("certificates.inventory.loadedOfTotal", {
@@ -1503,18 +1517,36 @@ function CertificateWorkspace() {
                             ))}
                           </select>
                         </label>
-                        <label className="grid gap-1 text-sm font-medium" htmlFor="cert-profile-filter">
-                          {translateNow("source.profile.filter.d447429270")}
+                        {profileOptions.length > 0 && (
+                          <label className="grid gap-1 text-sm font-medium" htmlFor="cert-profile-filter">
+                            {translateNow("source.profile.filter.d447429270")}
+                            <select
+                              id="cert-profile-filter"
+                              value={profileFilter}
+                              onChange={(e) => selectFacet("profile", e.target.value)}
+                              className="min-h-9 rounded-md border border-border bg-background px-2 text-sm"
+                            >
+                              <option value="all">{translateNow("source.all.profiles.18f6aff3fe")}</option>
+                              {profileOptions.map((profile) => (
+                                <option key={profile} value={profile}>
+                                  {profile}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        )}
+                        <label className="grid gap-1 text-sm font-medium" htmlFor="cert-protocol-filter">
+                          {t("certificates.inventory.protocolFilter")}
                           <select
-                            id="cert-profile-filter"
-                            value={profileFilter}
-                            onChange={(e) => selectFacet("profile", e.target.value)}
+                            id="cert-protocol-filter"
+                            value={protocolFilter}
+                            onChange={(e) => selectFacet("protocol", e.target.value)}
                             className="min-h-9 rounded-md border border-border bg-background px-2 text-sm"
                           >
-                            <option value="all">{translateNow("source.all.profiles.18f6aff3fe")}</option>
-                            {profileOptions.map((profile) => (
-                              <option key={profile} value={profile}>
-                                {profile}
+                            <option value="all">{t("certificates.inventory.allProtocols")}</option>
+                            {protocolOptions.map((protocol) => (
+                              <option key={protocol} value={protocol}>
+                                {protocol}
                               </option>
                             ))}
                           </select>
@@ -2211,6 +2243,12 @@ function certificateColumns(
       cell: (c) => certificateProfile(c) || <span className="text-muted-foreground">-</span>,
     },
     {
+      id: "protocol",
+      header: "Enrolled by",
+      className: "whitespace-nowrap align-middle",
+      cell: (c) => certificateProtocol(c) || <span className="text-muted-foreground">-</span>,
+    },
+    {
       id: "team",
       header: "Team",
       className: "min-w-36 align-middle",
@@ -2302,11 +2340,12 @@ function certificateRowActionLabel(certificate: Certificate): string {
 function certificateFilterSummary(
   issuer: FacetFilter,
   profile: FacetFilter,
+  protocol: FacetFilter,
   team: FacetFilter,
   environment: FacetFilter,
   expiry: ExpiryFilter,
 ): string | undefined {
-  const active = [issuer, profile, team, environment, expiry].filter((value) => value !== "all").length;
+  const active = [issuer, profile, protocol, team, environment, expiry].filter((value) => value !== "all").length;
   if (active === 0) return undefined;
   return active === 1
     ? translateNow("certificates.inventory.filterOne")

@@ -635,7 +635,7 @@ func main() {
 	// Uninstalling a service needs no connection settings; everything else does.
 	if *service != "uninstall" && *taskExecutionAction == "" {
 		if o.enrollURL == "" || o.caBundle == "" || o.serverAddr == "" || o.commonName == "" {
-			fmt.Fprintln(os.Stderr, "trstctl-agent: --enroll-url, --ca-bundle, --server, and --name are required")
+			fmt.Fprintln(os.Stderr, "trstctl-agent: --enroll-url, --ca-bundle, --server, and --name are required on every start. An enrolled agent keeps --enroll-url because it renews an expired certificate there; the bootstrap token file is needed only for the first enrollment")
 			os.Exit(2)
 		}
 	}

@@ -4678,6 +4678,7 @@ Certificate = TypedDict(
         'deployment_location': str,
         'deployments': list[dict[str, Any]],
         'der_recovery': dict[str, Any],
+        'enrollment_protocol': str,
         'expected_ephemeral_expiry': bool,
         'fingerprint': str,
         'id': str,

@@ -7022,8 +7022,14 @@ export const messages = {
     description: "Below the list of alerts on Home, when it does not show all of them.",
   },
   "certificates.readiness.countedAs": {
-    defaultMessage: "Automatic means that trstctl renews the certificate for a managed identity, or that its own client renews it.",
-    description: "What the 47-day renewal panel counts as automatic.",
+    defaultMessage:
+      "Auto means that trstctl renews the certificate for a managed identity. Client means that a device or client got it over a protocol such as ACME, EST or SCEP and has to ask again; trstctl does not renew it.",
+    description: "What the 47-day renewal panel counts as auto and as client.",
+  },
+  "certificates.readiness.client": { defaultMessage: "client", description: "Meter label: certificates that their own device or client renews." },
+  "certificates.readiness.trstctlRenews": {
+    defaultMessage: "of certificates are renewed by trstctl",
+    description: "Renewal panel headline, after the percentage.",
   },
   "dashboard.kpi.agentRecords": {
     defaultMessage: "Agent records",
@@ -17705,8 +17711,16 @@ export const messages = {
   "certificates.deployments.removed": { defaultMessage: "It was removed since.", description: "What a destination of this certificate holds since." },
   "certificates.deployments.failed": { defaultMessage: "A later operation there failed.", description: "What a destination of this certificate holds since." },
   "certificateCockpit.answer.allClear": {
-    defaultMessage: "No certificate needs action. {count} renew without you.",
-    description: "Certificate summary when the whole inventory was checked and nothing needs a person.",
+    defaultMessage: "No certificate needs action. trstctl renews {count}.",
+    description: "Certificate summary when the whole inventory was checked and nothing needs a person. The count is the certificates that trstctl renews.",
+  },
+  "certificateCockpit.answer.allClearNone": {
+    defaultMessage: "No certificate needs action.",
+    description: "Certificate summary when the whole inventory was checked, nothing needs a person, and trstctl renews none of it.",
+  },
+  "certificateCockpit.answer.clientRenewed": {
+    defaultMessage: "{count} came from a device or client over a protocol such as ACME, EST or SCEP, which has to ask again itself.",
+    description: "Certificate summary: the count of certificates that their own client has to renew.",
   },
   "certificateCockpit.answer.clear": {
     defaultMessage: "No loaded certificate needs action from the evidence currently available.",
@@ -18128,6 +18142,23 @@ export const messages = {
     description: "Explains how SCTs and inclusion are verified.",
   },
   "certificateCockpit.detail.current": { defaultMessage: "Current ownership", description: "Current and attested certificate ownership state." },
+  "certificateCockpit.detail.noApplicationOrEnvironment": {
+    defaultMessage: "Owner has no application or environment yet",
+    description: "Certificate ownership state: the owner is assigned but its record lacks both fields that make it actionable.",
+  },
+  "certificateCockpit.detail.noApplication": {
+    defaultMessage: "Owner has no application yet",
+    description: "Certificate ownership state: the owner is assigned but its record has no application.",
+  },
+  "certificateCockpit.detail.noEnvironment": {
+    defaultMessage: "Owner has no environment yet",
+    description: "Certificate ownership state: the owner is assigned but its record has no environment.",
+  },
+  "certificates.inventory.protocolFilter": {
+    defaultMessage: "Enrolled by",
+    description: "Filter on the certificate list: the path that issued the certificate.",
+  },
+  "certificates.inventory.allProtocols": { defaultMessage: "All paths", description: "Filter option: every enrollment path." },
   "certificateCockpit.detail.incomplete": { defaultMessage: "Ownership is incomplete", description: "Incomplete certificate ownership state." },
   "certificateCockpit.detail.notCurrent": { defaultMessage: "Ownership needs review", description: "Stale certificate ownership state." },
   "certificateCockpit.detail.notAttested": { defaultMessage: "Ownership not attested", description: "Unattested certificate ownership state." },
@@ -30729,7 +30760,8 @@ export const messages = {
     description: "A local outbound policy stopped a notification channel request.",
   },
   "notifications.failure.blockedHelp": {
-    defaultMessage: "Outbound policy blocked a destination. Use a permitted HTTPS receiver and send a channel test. Keep network protections enabled.",
+    defaultMessage:
+      "Outbound policy blocked a destination. Use a permitted HTTPS receiver and send a channel test. A receiver on the control plane's own machine needs two settings together: plain HTTP and its exact address. Keep network protections enabled.",
     description: "Recovery guidance without disclosing the receiver address.",
   },
   "notifications.receipts.named_recipient": {
@@ -31102,6 +31134,10 @@ export const messages = {
     defaultMessage:
       "Check whether this certificate is still active. Confirm the current owner, backup, membership and email permissions. Contact the responsible person directly. Retrying this notice cannot redirect it to a new person.",
     description: "Recover safely from a stale certificate contact without implying that a retry can change recipients.",
+  },
+  "notifications.failure.noChannelExpired": {
+    defaultMessage: "No channel was added within 14 days. Add a channel, then send this notice again.",
+    description: "A notice that waited two weeks for a notification channel and ended.",
   },
   "notifications.failure.missing": {
     defaultMessage: "Receiver missing",
@@ -39054,6 +39090,18 @@ export const messages = {
     defaultMessage: "Public key (PEM)",
     description: "CLI-parity console flow copy.",
   },
+  "caHierarchy.createDialog.noCeremony": {
+    defaultMessage: "A root needs an approved ceremony first.",
+    description: "Under the ceremony ID field of the dialog that creates a root CA.",
+  },
+  "caHierarchy.createDialog.startCeremony": {
+    defaultMessage: "Start one now",
+    description: "Button in the dialog that creates a root CA: starts the ceremony, which is then approved on this page.",
+  },
+  "caHierarchy.createDialog.started": {
+    defaultMessage: "Ceremony started. Approve it on this page, then choose Create root CA again; its ID is filled in.",
+    description: "Message after a root ceremony was started from the dialog that creates a root CA.",
+  },
   "parity.quorumApprovedCeremonyId_df8e12": {
     defaultMessage: "quorum-approved ceremony id",
     description: "CLI-parity console flow copy.",
@@ -39791,10 +39839,6 @@ export const messages = {
   "source.of.28391d3bc6": {
     defaultMessage: "of",
     description: "DA-14 sweep: migrated hardcoded copy from src/components/wizard/StepShell.tsx.",
-  },
-  "source.of.certificates.auto.renew.02d35aa265": {
-    defaultMessage: "of certificates auto-renew",
-    description: "DA-14 sweep: migrated hardcoded copy from src/components/certs/index.tsx.",
   },
   "source.offboarded.1e493e6cf3": {
     defaultMessage: "offboarded",
@@ -48742,7 +48786,8 @@ export const messages = {
   "identities.automation.alertDays": { defaultMessage: "Alert {count} days before expiry.", description: "Configured alert lead time in days." },
   "identities.automation.alertConfigured": { defaultMessage: "Alert lead time: {duration}.", description: "Fallback alert lead time." },
   "identities.automation.shortLived": {
-    defaultMessage: "A certificate that lives for less than this renews in the last third of its lifetime, and warns only if that renewal is late.",
+    defaultMessage:
+      "A certificate that lives for less than this renews in the last third of its lifetime, and warns only if that renewal is late. A certificate that trstctl does not renew, such as one a device got over EST, warns as soon as it is issued when it lives for less than the alert lead time.",
     description: "How the lead times apply to certificates shorter than they are.",
   },
   "identities.automation.ariFirst": {

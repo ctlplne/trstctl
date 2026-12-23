@@ -156,7 +156,7 @@ func (c claimedOutboxEntry) waitsForOwnSystems(err error) bool {
 // could send the old command if an administrator restores that address.
 // Keep ordinary receiver failures and ambiguous effects on their usual budget.
 func (c claimedOutboxEntry) terminalFailure(limit int, err error) bool {
-	if err == nil || IsDeliveryDeferred(err) || c.waitsForOwnSystems(err) {
+	if err == nil || IsDeliveryDeferred(err) || c.waitsForOwnSystems(err) || isReceiverWait(err) {
 		return false
 	}
 	if c.budgetSpent(limit) {
@@ -174,7 +174,8 @@ func (c claimedOutboxEntry) terminalFailure(limit int, err error) bool {
 	}
 	return store.InactiveExpiryReminder(c.msg.Destination, c.msg.IdempotencyKey, reason) ||
 		(c.msg.Destination == notify.DestinationApproval && reason == notify.ApprovalInactive) ||
-		(c.msg.Destination == "notification.test" && reason == "notification_test_destination_changed")
+		(c.msg.Destination == "notification.test" && reason == "notification_test_destination_changed") ||
+		(strings.HasPrefix(c.msg.Destination, "notification.") && reason == store.NotificationNoChannelExpired)
 }
 
 // CircuitState is the worker-side circuit breaker state for one tenant/destination.
@@ -1027,6 +1028,7 @@ func (o *Outbox) dispatchClaim(ctx context.Context, h Handler, claim claimedOutb
 		// must neither contact the receiver nor finalize another worker's claim.
 		return deliverErr
 	}
+	deliverErr = expireNoReceiverWait(deliverErr, claim.msg.QueuedAt, o.clockNow())
 	if claim.terminalFailure(o.maxAttempts, deliverErr) {
 		if terminal, ok := h.(TerminalFailureHandler); ok {
 			if err := terminal.DeliverTerminalFailure(ctx, claim.msg, deliverErr); IsDeliveryDeferred(err) {
@@ -1432,6 +1434,12 @@ func (o *Outbox) finalizeClaim(ctx context.Context, claim claimedOutboxEntry, at
 		if waits {
 			delay = min(delay, ownOutageRecheck)
 		}
+		// A notice with no channel yet is not a failure: its attempt is given back,
+		// like a deferred one, and it looks again when a channel is added.
+		receiverWait := isReceiverWait(deliverErr)
+		if receiverWait {
+			delay = noReceiverRecheck
+		}
 		next := now.Add(delay)
 		if deferred && deferredResumeAt(deliverErr).After(next) {
 			next = deferredResumeAt(deliverErr)
@@ -1458,7 +1466,7 @@ func (o *Outbox) finalizeClaim(ctx context.Context, claim claimedOutboxEntry, at
 			    AND tenant_id = $2
 			    AND status = 'processing'
 			    AND worker_id = $3`,
-			[]any{claim.id, claim.msg.TenantID, o.workerID, persistedDeliveryError(deliverErr), next, status, deferred, enrollmentdiag.ExternalSigningClasses(), waits},
+			[]any{claim.id, claim.msg.TenantID, o.workerID, persistedDeliveryError(deliverErr), next, status, deferred || receiverWait, enrollmentdiag.ExternalSigningClasses(), waits},
 			func(tag pgconn.CommandTag, err error, _ store.TxStatements) error {
 				if err != nil {
 					return fmt.Errorf("orchestrator: record failure: %w", err)
@@ -1736,7 +1744,7 @@ func safePersistableDeliveryClass(err error) (string, bool) {
 		case "external_ca_account_failed", "external_ca_order_failed", "external_ca_finalize_failed", "external_ca_protocol_failed",
 			"external_ca_provider_failed", "external_ca_record_failed", "external_ca_result_encode_failed",
 			"external_ca_idempotency_failed", "external_ca_result_decode_failed", "external_ca_observation_failed",
-			"external_ca_dns01_unconfigured", "notification_receiver_not_configured", "notification_test_destination_changed", "notification_destination_blocked", "notification_expiry_contact_changed", "notification_receipt_binding_conflict", store.ExpiryReopeningInactive, notify.ApprovalInactive,
+			"external_ca_dns01_unconfigured", "notification_receiver_not_configured", store.NotificationNoChannelExpired, "notification_test_destination_changed", "notification_destination_blocked", "notification_expiry_contact_changed", "notification_receipt_binding_conflict", store.ExpiryReopeningInactive, notify.ApprovalInactive,
 			"postgres_session_termination_denied",
 			store.StaticRotationClassUnreachable, store.StaticRotationClassRefusedSignIn, store.StaticRotationClassRefusedChange,
 			"report_removal_refused", "report_removal_kept", "report_removal_unconfirmed":

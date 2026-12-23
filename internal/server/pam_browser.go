@@ -103,12 +103,19 @@ type pamBrowser struct {
 	opening   map[pamBrowserKey]int
 	consoles  map[pamBrowserKey]*pamConsole
 	dial      func(ctx context.Context, addr string, caPEM []byte, spiffeID string) (net.Conn, error)
+	// stopping ends every terminal read that is waiting for output.
+	stopping chan struct{}
+	stopOnce sync.Once
 }
 
 func newPAMBrowser() *pamBrowser {
 	return &pamBrowser{tickets: map[pamBrowserKey]*pamBrowserTicket{}, terminals: map[string]*pamTerminal{}, expired: map[string]expiredPAMTerminal{}, opening: map[pamBrowserKey]int{},
-		consoles: map[pamBrowserKey]*pamConsole{}, dial: mtls.GatewayDial}
+		consoles: map[pamBrowserKey]*pamConsole{}, dial: mtls.GatewayDial, stopping: make(chan struct{})}
 }
+
+// stop ends the terminal reads that wait for output, so a stopping server does
+// not wait for a long poll.
+func (b *pamBrowser) stop() { b.stopOnce.Do(func() { close(b.stopping) }) }
 
 // HoldBrowserTicket keeps a browser session's ticket for its opener.
 func (s *pamService) HoldBrowserTicket(tenantID, sessionID, opener string, delivery api.PAMGatewayDelivery, ticket []byte, expires time.Time) error {
@@ -361,6 +368,8 @@ func (s *pamService) ReadPAMTerminal(ctx context.Context, tenantID, sessionID, t
 		select {
 		case <-signal:
 		case <-deadline.C:
+			return api.PAMTerminalOutput{Next: from}, nil
+		case <-s.browser.stopping:
 			return api.PAMTerminalOutput{Next: from}, nil
 		case <-ctx.Done():
 			return api.PAMTerminalOutput{}, ctx.Err()

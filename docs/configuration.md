@@ -1219,6 +1219,12 @@ every request on them must carry Slack's signature. The two modes are exclusive.
 Tenants install the app themselves (see approvals in
 [policy and governance](features/policy-and-governance.md)).
 
+A notice that has no channel to go to yet is not a failure. It waits without using up
+attempts, goes out as soon as a channel is added, and ends as failed after 14 days with
+`notification_no_channel_expired`; after you add a channel, queue it again from the inbox or
+with `trstctl-cli notifications requeue`. Until then `trstctl-cli notifications list` shows it
+as pending with `notification_receiver_not_configured`.
+
 Notification channels are off until an operator configures them. When enabled, lifecycle
 expiry alerts are written to the `notification.*` outbox first, then delivered by the
 registered channel workers. Tenant-scoped routing policy authoring and channel-test
@@ -1317,13 +1323,18 @@ means the server refused a connection under local outbound policy. Check the
 receiver address, the deployment allowlist and the private network grant for
 that channel. Use a trusted HTTPS endpoint in production.
 
-An operator testing a Slack emulator at `http://127.0.0.1` on the control
-plane host needs two settings in addition to the enabled channel and webhook
-URL. `TRSTCTL_NOTIFICATIONS_SLACK_ALLOW_INSECURE_HTTP=true` permits the
-development HTTP scheme. `TRSTCTL_NOTIFICATIONS_SLACK_ALLOW_PRIVATE_CIDRS=127.0.0.1/32`
-permits that exact address. The first setting alone leaves the request blocked.
-Restart the control plane after changing these settings. Tenant-authored
-channels still require HTTPS and cannot target loopback.
+A webhook receiver on the control plane's own machine, such as a Slack emulator
+at `http://127.0.0.1`, needs two settings together, in addition to the enabled
+channel and its URL. For Slack they are
+`TRSTCTL_NOTIFICATIONS_SLACK_ALLOW_INSECURE_HTTP=true`, which permits the
+development HTTP scheme, and
+`TRSTCTL_NOTIFICATIONS_SLACK_ALLOW_PRIVATE_CIDRS=127.0.0.1/32`, which permits that
+exact address. Either one alone leaves the request blocked and the notice reads
+"Destination blocked". Teams, SMS and SIEM have the same pair under their own
+names (`TRSTCTL_NOTIFICATIONS_<CHANNEL>_ALLOW_INSECURE_HTTP` and
+`TRSTCTL_NOTIFICATIONS_<CHANNEL>_ALLOW_PRIVATE_CIDRS`). Restart the control plane after
+changing these settings. Tenant-authored channels still require HTTPS and cannot
+target loopback.
 
 Under **Channels & test**, queue a test and confirm its arrival at the receiver.
 **History** keeps every test. A queued or successful test does not count as a

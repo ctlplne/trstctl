@@ -94,6 +94,7 @@ export function deliveryFailureKey(reason: Notification["last_error"]) {
   if (reason === "notification_destination_blocked") return "notifications.failure.blocked";
   if (reason === "notification_expiry_contact_changed") return "notifications.failure.expiryContact";
   if (reason === "notification_receiver_not_configured") return "notifications.failure.missing";
+  if (reason === "notification_no_channel_expired") return "notifications.failure.noChannelExpired";
   return null;
 }
 

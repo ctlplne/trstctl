@@ -5908,6 +5908,14 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	return s.shutdown(ctx, true)
 }
 
+// endLongReads ends the requests that wait for something to happen, so that
+// stopping the HTTP server does not wait for them.
+func (s *Server) endLongReads() {
+	if s.pam != nil && s.pam.browser != nil {
+		s.pam.browser.stop()
+	}
+}
+
 // shutdownForRun leaves the datastore open until Run has settled and released
 // its lifetime restore-admission session. Run closes the store immediately
 // after that outer callback returns.

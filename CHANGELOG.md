@@ -51,6 +51,24 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   options that let the agent take deployment work. "Open CA custody" in the CA setup opens
   the page where a ceremony waits for its approval. `trstctl agent-trust-bundle` says that it
   read its settings from the shell's environment and how to give it the server's.
+- The host agent's Workload API keeps the X.509 stream open. It sends the new certificate at half
+  of the old one's life, and a client that reconnects gets the certificate that is still good, not
+  a new one: a stock client that reconnected every second used to cause an issuance each time.
+  `FetchX509Bundles` stays open on both sockets and `FetchJWTBundles` on the control plane's own
+  socket; the agent does not serve `FetchJWTBundles` yet.
+- Stopping the control plane ends open Workload API streams after 2 seconds, as the host agent
+  does. A client that held a stream open kept the control plane from stopping for minutes, and a
+  second start failed with "the embedded event store is in use". The agent channel stops the same
+  way, and an open terminal read in the console ends at once.
+- A notice that has no notification channel yet waits instead of failing. It uses no attempts,
+  goes out when a channel is added, and ends as failed after 14 days with
+  `notification_no_channel_expired`. It no longer sat in the dead letters after about three minutes.
+- Home and Certificates no longer say that certificates renew without you when a device got them
+  over EST, SCEP, CMP or ACME. The certificate health view counts `automatic` (trstctl renews) and
+  `client_renewed` (the device or client renews).
+- The certificate list shows and filters the enrollment path, and the owner line says which of
+  application and environment the owner lacks. `trstctl-cli owners assign` accepts a certificate's
+  bare ID as well as `certificate/<id>`. The Create root CA dialog starts the ceremony it needs.
 - An assistant asking about an unknown subject gets an honest answer. `get_blast_radius` and
   `explain_incident` returned unrelated records marked `sufficient: true` for a subject that
   matched nothing. They now resolve a certificate ID, an identity ID, a DNS name, a serial

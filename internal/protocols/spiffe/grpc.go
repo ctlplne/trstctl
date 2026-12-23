@@ -3,6 +3,7 @@
 package spiffe
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,7 +21,9 @@ import (
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/grpcdrain"
 	"trstctl.com/trstctl/internal/protocols/spiffe/workloadpb"
+	"trstctl.com/trstctl/internal/protocols/spiffe/workloadstream"
 )
 
 // SecurityHeaderKey/Value is the mandatory SPIFFE Workload API metadata key/value a
@@ -184,33 +187,22 @@ func (s *WorkloadAPIServer) FetchX509SVID(_ *workloadpb.X509SVIDRequest, stream 
 	if err := s.refuseX509Keygen(ctx); err != nil {
 		return err
 	}
-	for {
-		expiresAt, err := s.sendX509SVIDResponse(stream)
+	return workloadstream.Loop(ctx, func(context.Context) (time.Duration, error) {
+		notAfter, err := s.sendX509SVIDResponse(stream)
 		if err != nil {
-			return err
+			return 0, err
 		}
-		remaining := time.Until(expiresAt)
-		if remaining <= time.Second {
-			return status.Error(codes.Internal, "spiffe: issued X509-SVID lifetime is too short to rotate")
+		if time.Until(notAfter) <= time.Second {
+			return 0, status.Error(codes.Internal, "spiffe: issued X509-SVID lifetime is too short to rotate")
 		}
-		wait := remaining * 2 / 3
-		if wait < time.Second {
-			wait = time.Second
-		}
-		timer := time.NewTimer(wait)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return nil
-		case <-timer.C:
-		}
-	}
+		return workloadstream.Wait(time.Now(), workloadstream.RenewAt(time.Now(), notAfter)), nil
+	})
 }
 
 // sendX509SVIDResponse holds the tenant-service barrier only while a new SVID
 // is issued and sent. The stream can wait for most of a certificate lifetime
 // without keeping a transaction or service lease open.
-func (s *WorkloadAPIServer) sendX509SVIDResponse(stream workloadpb.SpiffeWorkloadAPI_FetchX509SVIDServer) (time.Time, error) {
+func (s *WorkloadAPIServer) sendX509SVIDResponse(stream workloadpb.SpiffeWorkloadAPI_FetchX509SVIDServer) (notAfter time.Time, err error) {
 	ctx := stream.Context()
 	ctx, release, err := s.wl.cfg.TenantServiceWork.Begin(ctx, s.wl.cfg.TenantID)
 	if err != nil {
@@ -225,14 +217,14 @@ func (s *WorkloadAPIServer) sendX509SVIDResponse(stream workloadpb.SpiffeWorkloa
 	if len(resp.Svids) == 0 {
 		return time.Time{}, status.Error(codes.Internal, "spiffe: X509-SVID response is empty")
 	}
-	_, expiresAt, err := crypto.CertValidity(resp.Svids[0].X509Svid)
+	_, notAfter, err = crypto.CertValidity(resp.Svids[0].X509Svid)
 	if err != nil {
 		return time.Time{}, status.Errorf(codes.Internal, "spiffe: inspect issued X509-SVID lifetime: %v", err)
 	}
 	if err := stream.Send(resp); err != nil {
 		return time.Time{}, err
 	}
-	return expiresAt, nil
+	return notAfter, nil
 }
 
 // buildX509SVIDResponse mints the SVID set for the caller's selectors and assembles
@@ -377,23 +369,46 @@ func destroyX509SVIDResponse(resp *workloadpb.X509SVIDResponse) {
 	}
 }
 
+// bundlePollEvery is how often an open bundle stream looks for a changed bundle.
+const bundlePollEvery = 30 * time.Second
+
+// streamBundle keeps a bundle stream open and sends the bundle when it first
+// exists and again whenever fetch returns different bytes.
+func streamBundle(ctx context.Context, fetch func(context.Context) ([]byte, error), send func([]byte) error) error {
+	var last []byte
+	return workloadstream.Loop(ctx, func(ctx context.Context) (time.Duration, error) {
+		raw, err := fetch(ctx)
+		if err != nil {
+			return 0, err
+		}
+		if last == nil || !bytes.Equal(raw, last) {
+			if err := send(raw); err != nil {
+				return 0, err
+			}
+			last = raw
+		}
+		return bundlePollEvery, nil
+	})
+}
+
 // FetchX509Bundles streams the trust-domain X.509 bundle (for clients that only
-// validate SVIDs). One snapshot is sent; a production server re-sends on bundle
-// change.
+// validate SVIDs). The stream stays open and carries the bundle again when it
+// changes.
 func (s *WorkloadAPIServer) FetchX509Bundles(_ *workloadpb.X509BundlesRequest, stream workloadpb.SpiffeWorkloadAPI_FetchX509BundlesServer) error {
 	ctx := stream.Context()
 	if err := requireSecurityHeader(ctx); err != nil {
 		return err
 	}
-	bundle, err := s.wl.FetchX509Bundle(ctx)
-	if err != nil {
-		return status.Errorf(codes.Internal, "spiffe: fetch X509 bundle: %v", err)
-	}
 	td := s.wl.cfg.TrustDomain
-	resp := &workloadpb.X509BundlesResponse{
-		Bundles: map[string][]byte{td: concatDER(bundle)},
-	}
-	return stream.Send(resp)
+	return streamBundle(ctx, func(ctx context.Context) ([]byte, error) {
+		bundle, err := s.wl.FetchX509Bundle(ctx)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "spiffe: fetch X509 bundle: %v", err)
+		}
+		return concatDER(bundle), nil
+	}, func(raw []byte) error {
+		return stream.Send(&workloadpb.X509BundlesResponse{Bundles: map[string][]byte{td: raw}})
+	})
 }
 
 // FetchJWTSVID returns JWT-SVIDs for the caller's authorized SPIFFE identities and
@@ -452,25 +467,27 @@ func (s *WorkloadAPIServer) FetchJWTSVID(ctx context.Context, req *workloadpb.JW
 
 // FetchJWTBundles streams the JWT trust bundle as JWKS bytes keyed by trust domain.
 // The value is a JWKS JSON document because stock go-spiffe parses it through
-// jwtbundle.Parse.
+// jwtbundle.Parse. The stream stays open and carries the bundle again when it
+// changes.
 func (s *WorkloadAPIServer) FetchJWTBundles(_ *workloadpb.JWTBundlesRequest, stream workloadpb.SpiffeWorkloadAPI_FetchJWTBundlesServer) error {
 	ctx := stream.Context()
 	if err := requireSecurityHeader(ctx); err != nil {
 		return err
 	}
-	bundle, err := s.wl.FetchJWTBundle(ctx)
-	if err != nil {
-		return status.Errorf(codes.Internal, "spiffe: fetch JWT bundle: %v", err)
-	}
-	raw, err := json.Marshal(bundle)
-	if err != nil {
-		return status.Errorf(codes.Internal, "spiffe: marshal JWT bundle: %v", err)
-	}
 	td := s.wl.cfg.TrustDomain
-	resp := &workloadpb.JWTBundlesResponse{
-		Bundles: map[string][]byte{td: raw},
-	}
-	return stream.Send(resp)
+	return streamBundle(ctx, func(ctx context.Context) ([]byte, error) {
+		bundle, err := s.wl.FetchJWTBundle(ctx)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "spiffe: fetch JWT bundle: %v", err)
+		}
+		raw, err := json.Marshal(bundle)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "spiffe: marshal JWT bundle: %v", err)
+		}
+		return raw, nil
+	}, func(raw []byte) error {
+		return stream.Send(&workloadpb.JWTBundlesResponse{Bundles: map[string][]byte{td: raw}})
+	})
 }
 
 // ValidateJWTSVID verifies a compact JWT-SVID against the served JWT bundle and
@@ -586,7 +603,7 @@ func ServeWorkloadAPIListener(ctx context.Context, ln net.Listener, srv *Workloa
 	workloadpb.RegisterSpiffeWorkloadAPIServer(gs, srv)
 	go func() {
 		<-ctx.Done()
-		gs.GracefulStop()
+		grpcdrain.Stop(gs, grpcdrain.Grace)
 	}()
 	if err := gs.Serve(ln); err != nil && ctx.Err() == nil {
 		return fmt.Errorf("spiffe: workload API serve: %w", err)

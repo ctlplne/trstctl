@@ -134,14 +134,16 @@ export function ReadinessPanel({
 }) {
   const { t, formatNumber } = useTranslation();
   const { automatic: auto, manual, manual_expiring_47d: manualAtRisk } = renewal ?? { automatic: 0, manual: 0, manual_expiring_47d: 0, needs_action: 0 };
-  const share = auto + manual ? Math.round((auto / (auto + manual)) * 100) : 0;
-  // 100% only when nothing is left to do by hand.
-  const pct = manual > 0 ? Math.min(share, 99) : share;
+  const client = renewal?.client_renewed ?? 0;
+  const all = auto + client + manual;
+  const share = all ? Math.round((auto / all) * 100) : 0;
+  // 100% only when nothing is left to renew by hand or by a client.
+  const pct = manual + client > 0 ? Math.min(share, 99) : share;
   return (
     <SectionCard title={translateNow("source.47.day.renewal.readiness.971543ca36")} description="short-lived certificates require automation" actions={actions}>
       <div className="flex items-baseline gap-2">
         <span className="text-[2.25rem] font-semibold leading-none tabular-nums">{renewal ? <>{pct}%</> : "—"}</span>
-        <span className="text-body text-muted-foreground">{translateNow("source.of.certificates.auto.renew.02d35aa265")}</span>
+        <span className="text-body text-muted-foreground">{t("certificates.readiness.trstctlRenews")}</span>
       </div>
       <p className="mt-1 text-caption text-status-warning">
         {renewal ? formatNumber(manualAtRisk) : "—"} {translateNow("source.manual.certs.expiring.within.47.days.e57062b5bf")}
@@ -151,6 +153,7 @@ export function ReadinessPanel({
         ariaLabel="Auto-renew vs manual"
         segments={[
           { value: auto, tone: "success", label: translateNow("source.auto.929260ad9b") },
+          { value: client, tone: "info", label: translateNow("certificates.readiness.client") },
           { value: manual, tone: "warning", label: translateNow("source.manual.36bde66f28") },
         ]}
       />

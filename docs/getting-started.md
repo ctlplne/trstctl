@@ -1042,6 +1042,9 @@ trstctl-agent --enroll-url https://localhost:8443 \
 ```
 
 The agent saves its enrollment certificate as `agent.crt` in the working directory.
+Start it with the same `--enroll-url` every time: an enrolled agent renews an expired
+certificate there. The bootstrap token file is for the first enrollment only; delete it
+afterward and leave `--bootstrap-token-file` off later starts.
 The wizard advances after the first authenticated heartbeat. If the certificate
 is present and the wizard is still waiting, keep the existing token and identity
 files, check that the agent process can reach the address after `--server`, and

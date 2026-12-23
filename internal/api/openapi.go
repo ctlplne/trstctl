@@ -2189,6 +2189,7 @@ func componentSchemas() map[string]*Schema {
 		"sans":                  {Type: "array", Items: str()}, "issuer": str(), "serial": str(),
 		"fingerprint": str(), "key_algorithm": str(), "not_before": timestamp(), "not_after": timestamp(),
 		"deployment_location": str(), "source": str(), "created_at": timestamp(),
+		"enrollment_protocol":       {Type: "string", Description: "The path that issued the certificate: api, acme, est, scep, cmp or agent. Omitted when it was not recorded"},
 		"expected_ephemeral_expiry": {Type: "boolean", Description: "True only for a JIT certificate whose immutable issuance command expects short expiry. Inventory and audit retain it, but it is not actionable renewal or owner-gap work."},
 		"status":                    inventoryStatusSchema,
 		"lifecycle_status":          lifecycleStatusSchema,
@@ -2370,10 +2371,11 @@ func componentSchemas() map[string]*Schema {
 		"without_owner_by_kind": {Type: "object", Description: "the records without_owner counts, by kind: certificates only", AdditionalProperties: &Schema{Type: "integer"}},
 		"without_owner_scope":   {Type: "string", Description: "what without_owner counts and which other views count more kinds of record"},
 		"renewal": object(map[string]*Schema{
-			"automatic":           {Type: "integer", Description: "active certificates served for a managed identity, or renewed by their own client"},
-			"manual":              {Type: "integer", Description: "the other active certificates, without those that are meant to expire"},
-			"manual_expiring_47d": {Type: "integer", Description: "those of the manual ones that expire within 47 days"},
-			"needs_action":        {Type: "integer", Description: "certificates that a person has to look at: expired, with a failed renewal, or ending within 30 days with nothing that renews them. List them with needs_action=true"},
+			"automatic":                  {Type: "integer", Description: "active certificates served for a managed identity: trstctl renews them"},
+			"client_renewed":             {Type: "integer", Description: "active certificates that a device or client got through EST, SCEP, CMP, ACME, cert-manager or an attested workload: trstctl does not renew them, the client asks again if it does"},
+			"manual":                     {Type: "integer", Description: "the other active certificates, without those that are meant to expire"},
+			"manual_expiring_47d":        {Type: "integer", Description: "those of the manual ones that expire within 47 days"},
+			"needs_action":               {Type: "integer", Description: "certificates that a person has to look at: expired, with a failed renewal, or ending within 30 days with nothing that renews them. List them with needs_action=true"},
 		}, "automatic", "manual", "manual_expiring_47d", "needs_action"),
 		"revoked_in_service": {Type: "array", Description: "the newest revoked identities whose certificate a site still serves; nothing replaces those certificates by itself", Items: object(map[string]*Schema{
 			"identity_id": uuid(), "name": str(), "target": str(), "serial": str(), "revoked_at": timestamp(),

@@ -51,12 +51,15 @@ func (a *API) assignOwnership(w http.ResponseWriter, r *http.Request) {
 		for i := range req.InventoryIDs {
 			req.InventoryIDs[i] = strings.TrimSpace(req.InventoryIDs[i])
 		}
+		if err := a.nameBareCertificateIDs(ctx, tenantID, req.InventoryIDs); err != nil {
+			return 0, nil, err
+		}
 		known, err := a.ownershipRecordsExist(ctx, tenantID, req.InventoryIDs)
 		if err != nil {
 			return 0, nil, err
 		}
 		if !known {
-			return 0, nil, errStatus(http.StatusUnprocessableEntity, "inventory_ids contains an unknown tenant inventory record")
+			return 0, nil, errStatus(http.StatusUnprocessableEntity, "inventory_ids contains a record that this tenant does not have. A certificate is named certificate/<id>, or by its bare ID as the certificate list shows it")
 		}
 		principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
 		assignment, err := a.orch.AssignOwnership(ctx, tenantID, req.OwnerID, req.InventoryIDs, req.Reason, principal.Subject)
@@ -68,6 +71,25 @@ func (a *API) assignOwnership(w http.ResponseWriter, r *http.Request) {
 			AssignedBy: assignment.AssignedBy, AssignedAt: assignment.AssignedAt,
 		}, nil
 	})
+}
+
+// nameBareCertificateIDs rewrites an ID that is the bare ID of one of the tenant's
+// certificates to the name the assignment records, certificate/<id>. Every other ID is
+// left as it is.
+func (a *API) nameBareCertificateIDs(ctx context.Context, tenantID string, ids []string) error {
+	for i, id := range ids {
+		if strings.Contains(id, "/") || !validUUIDText(id) || strings.ToLower(id) != id {
+			continue
+		}
+		found, err := a.store.AllCertificatesPresent(ctx, tenantID, []string{id})
+		if err != nil {
+			return err
+		}
+		if found {
+			ids[i] = "certificate/" + id
+		}
+	}
+	return nil
 }
 
 // The operator can select a certificate on any inventory page. Validate the

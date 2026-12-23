@@ -2237,6 +2237,7 @@ func serveRuntime(ctx context.Context, cfg *config.Config, srv *Server, logger *
 	stopBackground()
 	shutCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
+	httpSrv.RegisterOnShutdown(srv.endLongReads)
 	_ = httpSrv.Shutdown(shutCtx)
 	return errors.Join(failure, srv.shutdownForRun(shutCtx))
 }

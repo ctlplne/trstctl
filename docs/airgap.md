@@ -260,7 +260,8 @@ the target's approved credential paths and persistent agent state; the
 
 In the console, mint a one-time **host** enrollment token. Save it to a 0600 file
 on the target, pin the control-plane and agent-channel CA certificates in a local
-bundle, and run the agent with `--bootstrap-token-file`, `--ca-bundle`, persistent
+bundle, and run the agent with `--bootstrap-token-file`, `--ca-bundle` (one file with both
+certificates; `trstctl agent-trust-bundle` prints it), persistent
 `--cert` and `--key` paths, `--server-name`, `--relay-claim`, a host execution
 profile, and a persistent encrypted rollback directory. Enable only the intended
 connector and claimable job kinds (`endpoint.renew`, `connector.test`, and

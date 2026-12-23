@@ -121,6 +121,39 @@ func TestServedBulkOwnerAssignmentChangesOnlyTheSelectedCertificateRows(t *testi
 	}
 }
 
+// A certificate is named by the ID that the certificate list shows, or as
+// certificate/<id>.
+func TestServedOwnerAssignmentAcceptsTheBareCertificateID(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	const base = "/api/v1/switching/imports"
+	admin := seedScopedTokenSubject(t, h.store, h.tenant, "estate-importer", "certs:write", "certs:read", "owners:write")
+	owner := servedCreateID(t, h, admin, "bare-owner", "/api/v1/owners", map[string]any{"kind": "team", "name": "Payments"})
+	fingerprint := strings.Repeat("c3", 32)
+	input := map[string]any{"name": "Bare ID inventory", "export": "fingerprint_sha256,common_name\n" + fingerprint + ",bare.example.test\n"}
+	code, body := doBearer(t, h.ts, http.MethodPost, base+"/preview", admin, "", input)
+	var preview struct{ Digest string }
+	if code != http.StatusOK || json.Unmarshal(body, &preview) != nil || preview.Digest == "" {
+		t.Fatalf("estate preview HTTP %d", code)
+	}
+	input["preview_digest"] = preview.Digest
+	if code, _ = doBearer(t, h.ts, http.MethodPost, base, admin, "bare-import", input); code != http.StatusCreated {
+		t.Fatalf("estate import HTTP %d", code)
+	}
+	applySwitchingImportsPass(t, h, t.Context())
+	cert, err := h.store.GetCertificateByFingerprint(t.Context(), h.tenant, fingerprint)
+	if err != nil || cert.OwnerID != nil {
+		t.Fatalf("expected an observed certificate with no owner: %v", err)
+	}
+	cmd := map[string]any{"owner_id": owner, "reason": "Payments operates the listener.", "inventory_ids": []string{cert.ID}}
+	if code, body = doBearer(t, h.ts, http.MethodPost, "/api/v1/ownership/assignments", admin, "bare-id", cmd); code != http.StatusOK {
+		t.Fatalf("assignment by the bare certificate ID HTTP %d %s", code, body)
+	}
+	assigned, err := h.store.GetCertificateByFingerprint(t.Context(), h.tenant, fingerprint)
+	if err != nil || assigned.OwnerID == nil || *assigned.OwnerID != owner {
+		t.Fatalf("the certificate was not assigned: %v", err)
+	}
+}
+
 // TestServedOwnershipAssignmentIsTenantSafeReplayableAndAuthoritative proves
 // that the ownership cockpit changes real lifecycle authority. The same bulk
 // decision updates native identity rows, attribution, immutable history, and a

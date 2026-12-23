@@ -475,6 +475,19 @@ in `SPIFFE_ENDPOINT_SOCKET`, unset `SPIRE_AGENT_ADDRESS` and omit
 Use the stock helper only with classical SVIDs. For hybrid SVIDs, the console
 shows the trust bundle example and a compatible workload client is required.
 
+**Before you use a socket.** The control plane's own socket refuses an X.509-SVID until
+the tenant allows key generation in the control plane (`trstctl-cli tenant key-generation
+set`; see [custody](../custody.md)) and `protocols.spiffe.serve_local_workloads` is on.
+The host agent's socket needs neither: it makes the key on the host. The agent needs two
+outbound connections to the control plane: the HTTPS port (8443 by default, `--enroll-url`)
+for enrollment and renewal, and the agent channel (9443 by default, `agent_channel.addr`;
+19443 in the Compose example, `--server`) for SVIDs. It listens on nothing but its Unix
+socket.
+
+A stock client that keeps its stream open gets a new certificate when half of the
+current one's life has passed, and a client that reconnects gets the certificate that is
+still good. Stopping the agent or the control plane ends open streams within 2 seconds.
+
 The control plane's own socket no longer issues SVIDs to workloads by default. Run
 `trstctl-agent` on each host with `--workload-api-socket`, bind registration entries
 to that node in `protocols.spiffe.entries` (each names the workload's SPIFFE ID, the

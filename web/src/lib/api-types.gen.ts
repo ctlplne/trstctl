@@ -3330,6 +3330,7 @@ export interface Certificate {
   deployment_location?: string;
   deployments?: ({ at: string; connector: string; now: "replaced" | "removed" | "still_deployed" | "failed"; target: string; verified: boolean })[];
   der_recovery?: CertificateDERRecoveryRecord;
+  enrollment_protocol?: string;
   expected_ephemeral_expiry?: boolean;
   fingerprint: string;
   id: string;
@@ -3423,7 +3424,7 @@ export interface CertificateHealthDashboard {
   inventory_path: string;
   key_algorithms: { count: number; name: string }[];
   recorded_by_day: CertificateDayCount[];
-  renewal: { automatic: number; manual: number; manual_expiring_47d: number; needs_action: number };
+  renewal: { automatic: number; client_renewed?: number; manual: number; manual_expiring_47d: number; needs_action: number };
   revoked_in_service?: { identity_id: string; name: string; revoked_at: string; serial: string; target: string }[];
   revoked_in_service_total?: number;
   source_breakdown: CertificateSourceHealth[];

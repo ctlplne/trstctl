@@ -1881,11 +1881,24 @@ describe("Certificate Lifecycle cockpit", () => {
     );
     const quiet = renderPage();
     const cockpit = within(await screen.findByRole("region", { name: "Certificate Lifecycle cockpit" }));
-    expect(await cockpit.findByText("No certificate needs action. 1,240 renew without you.")).toBeInTheDocument();
+    expect(await cockpit.findByText("No certificate needs action. trstctl renews 1,240.")).toBeInTheDocument();
     expect(cockpit.getByText("7", { selector: "[data-metric='owner-gaps']" })).toBeInTheDocument();
     const windows = within(cockpit.getByRole("table", { name: "Certificate work arrival data" })).getAllByRole("cell");
     expect(windows.map((cell) => cell.textContent)).toEqual(["40", "0", "3", "0", "0", "0"]);
     quiet.unmount();
+
+    apiMock.certificateHealth.mockResolvedValue({
+      ...health(0),
+      renewal: { automatic: 0, client_renewed: 9, manual: 0, manual_expiring_47d: 0, needs_action: 0 },
+    });
+    const devicesView = renderPage();
+    const devices = within(await screen.findByRole("region", { name: "Certificate Lifecycle cockpit" }));
+    expect(
+      await devices.findByText(
+        "No certificate needs action. 9 came from a device or client over a protocol such as ACME, EST or SCEP, which has to ask again itself.",
+      ),
+    ).toBeInTheDocument();
+    devicesView.unmount();
 
     apiMock.certificateHealth.mockResolvedValue(health(130));
     const beyond = row("beyond-the-page", { status: "expired", lifecycle_status: "active", not_after: "2026-08-20T12:00:00Z" });

@@ -261,6 +261,18 @@ export function outcomeData(
   }));
 }
 
+/** Says who renews what: what trstctl renews, and what a device or client has to renew. */
+function renewalSentence(
+  t: (id: MessageKey, values?: Record<string, string>) => string,
+  formatNumber: (value: number) => string,
+  renewal: CertificateHealthDashboard["renewal"] | undefined,
+): string {
+  const automatic = renewal?.automatic ?? 0;
+  const client = renewal?.client_renewed ?? 0;
+  const first = automatic > 0 ? t("certificateCockpit.answer.allClear", { count: formatNumber(automatic) }) : t("certificateCockpit.answer.allClearNone");
+  return client > 0 ? `${first} ${t("certificateCockpit.answer.clientRenewed", { count: formatNumber(client) })}` : first;
+}
+
 /** This cockpit composes tenant-scoped read models. It never
  * guesses that a provider delivery reached a human, or treats a configured
  * job as proof that renewal and deployment actually succeeded. */
@@ -504,7 +516,7 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
               : attentionCount > 1
                 ? t("certificateCockpit.answer.attention", { count: formatNumber(attentionCount) })
                 : props.attention
-                  ? t("certificateCockpit.answer.allClear", { count: formatNumber(props.health.renewal?.automatic ?? 0) })
+                  ? renewalSentence(t, formatNumber, props.health.renewal)
                   : t("certificateCockpit.answer.clear")}
           </p>
           {actionRows.some(({ certificate }) => expiresWithinDays(certificate.not_after, now, 30) && !expiresWithinDays(certificate.not_after, now, 7)) && (

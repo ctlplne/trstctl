@@ -41,20 +41,22 @@ type certificateResponse struct {
 	// leaf in cert-manager status, not a claim that a Secret or listener serves it.
 	KubernetesProvenance []store.KubernetesCertificateProvenance `json:"kubernetes_provenance,omitempty"`
 
-	TenantID                string     `json:"tenant_id"`
-	OwnerID                 *string    `json:"owner_id,omitempty"`
-	Subject                 string     `json:"subject"`
-	SANs                    []string   `json:"sans"`
-	Issuer                  string     `json:"issuer"`
-	Serial                  string     `json:"serial"`
-	Fingerprint             string     `json:"fingerprint"`
-	KeyAlgorithm            string     `json:"key_algorithm"`
-	NotBefore               *time.Time `json:"not_before"`
-	NotAfter                *time.Time `json:"not_after"`
-	DeploymentLocation      string     `json:"deployment_location"`
-	Source                  string     `json:"source"`
-	ExpectedEphemeralExpiry bool       `json:"expected_ephemeral_expiry"`
-	CreatedAt               time.Time  `json:"created_at"`
+	TenantID           string     `json:"tenant_id"`
+	OwnerID            *string    `json:"owner_id,omitempty"`
+	Subject            string     `json:"subject"`
+	SANs               []string   `json:"sans"`
+	Issuer             string     `json:"issuer"`
+	Serial             string     `json:"serial"`
+	Fingerprint        string     `json:"fingerprint"`
+	KeyAlgorithm       string     `json:"key_algorithm"`
+	NotBefore          *time.Time `json:"not_before"`
+	NotAfter           *time.Time `json:"not_after"`
+	DeploymentLocation string     `json:"deployment_location"`
+	Source             string     `json:"source"`
+	// EnrollmentProtocol is the path that issued the certificate: api, acme, est, scep, cmp, agent. Empty means it was not recorded.
+	EnrollmentProtocol      string    `json:"enrollment_protocol,omitempty"`
+	ExpectedEphemeralExpiry bool      `json:"expected_ephemeral_expiry"`
+	CreatedAt               time.Time `json:"created_at"`
 	// Status describes the certificate at read time. Keep the durable
 	// lifecycle state separate so time passing cannot erase a revocation.
 	Status            string     `json:"status"`
@@ -182,10 +184,11 @@ type certificateDayResponse struct {
 }
 
 type certificateRenewalResponse struct {
-	Automatic         int `json:"automatic"`
-	Manual            int `json:"manual"`
-	ManualExpiring47d int `json:"manual_expiring_47d"`
-	NeedsAction       int `json:"needs_action"`
+	Automatic               int `json:"automatic"`
+	ClientRenewed           int `json:"client_renewed"`
+	Manual                  int `json:"manual"`
+	ManualExpiring47d       int `json:"manual_expiring_47d"`
+	NeedsAction             int `json:"needs_action"`
 }
 
 type certificateHealthSummary struct {
@@ -264,7 +267,7 @@ func toCertificateResponseAt(c store.Certificate, at time.Time) certificateRespo
 		ID: c.ID, TenantID: c.TenantID, OwnerID: c.OwnerID, Subject: c.Subject, SANs: sans,
 		Issuer: c.Issuer, Serial: store.DisplaySerial(c.Serial), Fingerprint: c.Fingerprint, KeyAlgorithm: c.KeyAlgorithm,
 		NotBefore: c.NotBefore, NotAfter: c.NotAfter, DeploymentLocation: c.DeploymentLocation,
-		Source: c.Source, CreatedAt: c.CreatedAt, CertificateBytesHeld: len(c.CertificateDER) > 0,
+		Source: c.Source, EnrollmentProtocol: c.EnrollmentProtocol, CreatedAt: c.CreatedAt, CertificateBytesHeld: len(c.CertificateDER) > 0,
 		ExpectedEphemeralExpiry: store.CertificateExpectedEphemeralExpiry(c),
 		Status:                  inventoryStatus(c, at), LifecycleStatus: c.Status, RevokedAt: c.RevokedAt, RevocationReason: certificateRevocationReason(c.RevocationReason),
 		KeyOrigin: c.KeyOrigin, KeyStorage: c.KeyStorage,

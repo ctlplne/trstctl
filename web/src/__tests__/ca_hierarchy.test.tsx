@@ -832,6 +832,38 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     expect(await screen.findByRole("table", { name: "Served CA authorities" })).toHaveTextContent("Trust Root CA");
   });
 
+  it("starts the root ceremony from the dialog and fills in its ID", async () => {
+    const user = userEvent.setup();
+    apiMock.caAuthorities.mockResolvedValue({ items: [] });
+    apiMock.previewCACeremony.mockResolvedValue({
+      ready: true,
+      operation: "create_root",
+      approval_threshold: 0,
+      request_fingerprint: "f".repeat(64),
+      required_permission: "issuers:write",
+      normalized_spec: { common_name: "Trust Root CA" },
+      changes: [],
+      risks: [],
+      verification_steps: [],
+      sensitive_inputs: [],
+      preview_writes: [],
+      preview_external_effects: [],
+    });
+    apiMock.createCACeremony.mockResolvedValue({ id: "ceremony-from-dialog", threshold: 0, approvals: 0, status: "pending" });
+    renderCAHierarchy("/ca-hierarchy?tab=authorities");
+
+    await user.click(await screen.findByRole("button", { name: "Create root CA" }));
+    const dialog = await screen.findByRole("dialog", { name: "Create root CA" });
+    await user.click(within(dialog).getByRole("button", { name: "Start one now" }));
+    await waitFor(() => expect(apiMock.previewCACeremony).toHaveBeenCalledWith(expect.objectContaining({ operation: "create_root" })));
+    await user.click(await screen.findByRole("button", { name: "Start reviewed ceremony" }));
+    await waitFor(() => expect(apiMock.createCACeremony).toHaveBeenCalledWith(expect.objectContaining({ operation: "create_root" })));
+
+    await user.click(await screen.findByRole("button", { name: "Create root CA" }));
+    const reopened = await screen.findByRole("dialog", { name: "Create root CA" });
+    expect(within(reopened).getByLabelText(/Ceremony ID/)).toHaveValue("ceremony-from-dialog");
+  });
+
   it("requires an explicit active parent choice for intermediate creation", async () => {
     const user = userEvent.setup();
     const parent = {

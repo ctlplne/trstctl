@@ -99,6 +99,14 @@ func (s *Store) ApplyNotificationChannelUpsertedTx(ctx context.Context, tx pgx.T
 		          enabled = EXCLUDED.enabled,
 		          updated_at = EXCLUDED.updated_at`,
 		ch.TenantID, ch.ID, ch.ChannelType, ch.Label, ch.EndpointURL, ch.CredentialRef, ch.ConfiguredBy, ch.ConfiguredByRef, ch.Enabled, ch.CreatedAt.UTC(), ch.UpdatedAt.UTC(), sealedOrEmpty(ch.EndpointURLSealed))
+	if err != nil || !ch.Enabled {
+		return err
+	}
+	// Notices that wait for a channel go out now, not at their next look.
+	_, err = tx.Exec(ctx,
+		`UPDATE outbox SET next_attempt_at = now()
+		  WHERE tenant_id = $1 AND status = 'pending' AND last_error = $2 AND destination LIKE 'notification.%'`,
+		ch.TenantID, "notification_receiver_not_configured")
 	return err
 }
 

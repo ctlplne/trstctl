@@ -18,6 +18,9 @@ import (
 // ExpiryReopeningInactive is a local refusal before any receiver was contacted.
 const ExpiryReopeningInactive = "notification_expiry_reopening_inactive"
 
+// NotificationNoChannelExpired is how a notice ends that waited two weeks for a notification channel.
+const NotificationNoChannelExpired = "notification_no_channel_expired"
+
 var ErrExpiryReopeningInactive = errors.New("this expiry reminder is no longer current. Review the latest certificate decision")
 
 func InactiveExpiryReminder(destination, key, reason string) bool {
@@ -40,7 +43,7 @@ type NotificationRetry struct {
 // before they enter audit or MCP evidence. Older rows can contain private text.
 func NotificationFailureClass(raw string) string {
 	switch raw {
-	case "notification_receiver_not_configured", "notification_destination_blocked",
+	case "notification_receiver_not_configured", NotificationNoChannelExpired, "notification_destination_blocked",
 		"notification_expiry_contact_changed", "notification_test_destination_changed",
 		"notification_receipt_binding_conflict", "notification_approval_inactive", "external_delivery_timeout",
 		"external_delivery_canceled", "delivery_deferred":

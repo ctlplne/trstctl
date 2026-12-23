@@ -17432,6 +17432,10 @@
           "der_recovery": {
             "$ref": "#/components/schemas/CertificateDERRecoveryRecord"
           },
+          "enrollment_protocol": {
+            "description": "The path that issued the certificate: api, acme, est, scep, cmp or agent. Omitted when it was not recorded",
+            "type": "string"
+          },
           "expected_ephemeral_expiry": {
             "description": "True only for a JIT certificate whose immutable issuance command expects short expiry. Inventory and audit retain it, but it is not actionable renewal or owner-gap work.",
             "type": "boolean"
@@ -17904,7 +17908,11 @@
           "renewal": {
             "properties": {
               "automatic": {
-                "description": "active certificates served for a managed identity, or renewed by their own client",
+                "description": "active certificates served for a managed identity: trstctl renews them",
+                "type": "integer"
+              },
+              "client_renewed": {
+                "description": "active certificates that a device or client got through EST, SCEP, CMP, ACME, cert-manager or an attested workload: trstctl does not renew them, the client asks again if it does",
                 "type": "integer"
               },
               "manual": {

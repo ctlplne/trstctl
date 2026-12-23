@@ -17867,6 +17867,8 @@ export interface components {
                 verified: boolean;
             }[];
             der_recovery?: components["schemas"]["CertificateDERRecoveryRecord"];
+            /** @description The path that issued the certificate: api, acme, est, scep, cmp or agent. Omitted when it was not recorded */
+            enrollment_protocol?: string;
             /** @description True only for a JIT certificate whose immutable issuance command expects short expiry. Inventory and audit retain it, but it is not actionable renewal or owner-gap work. */
             expected_ephemeral_expiry?: boolean;
             fingerprint: string;
@@ -18015,8 +18017,10 @@ export interface components {
             /** @description certificates recorded on each of the last 30 days, in UTC; days without one are left out */
             recorded_by_day: components["schemas"]["CertificateDayCount"][];
             renewal: {
-                /** @description active certificates served for a managed identity, or renewed by their own client */
+                /** @description active certificates served for a managed identity: trstctl renews them */
                 automatic: number;
+                /** @description active certificates that a device or client got through EST, SCEP, CMP, ACME, cert-manager or an attested workload: trstctl does not renew them, the client asks again if it does */
+                client_renewed?: number;
                 /** @description the other active certificates, without those that are meant to expire */
                 manual: number;
                 /** @description those of the manual ones that expire within 47 days */

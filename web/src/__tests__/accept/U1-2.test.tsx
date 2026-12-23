@@ -18,6 +18,11 @@ describe("U1-2 47-day renewal readiness panel", () => {
     expect(screen.getByText("100%")).toBeInTheDocument();
   });
 
+  it("counts what a device renews apart from what trstctl renews", () => {
+    render(<ReadinessPanel renewal={{ automatic: 100, client_renewed: 100, manual: 0, manual_expiring_47d: 0, needs_action: 0 }} />);
+    expect(screen.getByText("50%")).toBeInTheDocument();
+  });
+
   it("shows no number while the counts are missing", () => {
     render(<ReadinessPanel />);
     expect(screen.queryByText("0%")).not.toBeInTheDocument();
