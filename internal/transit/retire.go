@@ -127,7 +127,7 @@ func (k *Keyring) trimStaged(name string, minAvailable int) (*retirement, error)
 	defer k.mu.Unlock()
 	nk, ok := k.keys[name]
 	if !ok {
-		return nil, missf("transit: unknown key %q", name)
+		return nil, k.noKey(name)
 	}
 	if minAvailable <= nk.floor() || minAvailable > nk.current() {
 		return nil, ErrTrimRange
@@ -179,7 +179,7 @@ func (k *Keyring) deleteStaged(name string) (*retirement, error) {
 	defer k.mu.Unlock()
 	nk, ok := k.keys[name]
 	if !ok {
-		return nil, missf("transit: unknown key %q", name)
+		return nil, k.noKey(name)
 	}
 	if nk.pending != 0 {
 		return nil, errors.New("transit: the key has an unsaved version; retry")

@@ -423,7 +423,7 @@ func (o *Orchestrator) RecordSecretRotationScheduleRun(ctx context.Context, tena
 				"%w: scheduled rotation stream positions cannot be referenced", store.ErrSecretRotationScheduleCommandConflict)
 		}
 	}
-	payload, err := json.Marshal(projections.SecretRotationScheduleRan{
+	ran := projections.SecretRotationScheduleRan{
 		ScheduleID: in.ScheduleID, RunID: in.RunID, DueAt: command.DueAt,
 		TenantRegistrationEventID: command.TenantRegistrationEventID,
 		TenantRegistrationRef:     registrationValue,
@@ -431,9 +431,19 @@ func (o *Orchestrator) RecordSecretRotationScheduleRun(ctx context.Context, tena
 		IntervalSeconds: command.IntervalSeconds, ConfigRef: configValue,
 		CommandKey: command.CommandKey, RequestBinding: command.RequestBinding,
 		Status: in.Status, NewRef: in.NewRef, Error: in.Error,
-	})
+		// The command's start does not change when a stopped run is taken up again.
+		MissedEdges: store.MissedSecretRotationEdges(command.DueAt, command.CreatedAt, command.IntervalSeconds),
+	}
+	payload, err := json.Marshal(ran)
 	if err != nil {
 		return store.SecretRotationScheduleRun{}, err
+	}
+	if ran.MissedEdges > 0 && command.PreparedEventDigest != "" && command.PreparedEventDigest != cryptoboundary.SHA256Hex(payload) {
+		// An earlier release prepared this run and stopped before it recorded it.
+		ran.MissedEdges = 0
+		if payload, err = json.Marshal(ran); err != nil {
+			return store.SecretRotationScheduleRun{}, err
+		}
 	}
 	preparedRun := store.SecretRotationScheduleRun{
 		TenantID: tenantID, IdentityVersion: command.IdentityVersion,
@@ -444,7 +454,7 @@ func (o *Orchestrator) RecordSecretRotationScheduleRun(ctx context.Context, tena
 		DueAt:         command.DueAt, Provider: command.Provider, Key: command.Key, OldRef: command.OldRef,
 		IntervalSeconds: command.IntervalSeconds, ConfigEventSequence: command.ConfigEventSequence,
 		CommandKey: command.CommandKey, RequestBinding: command.RequestBinding,
-		Status: in.Status, NewRef: in.NewRef, Error: in.Error, RanAt: in.RanAt,
+		Status: in.Status, NewRef: in.NewRef, Error: in.Error, RanAt: in.RanAt, MissedEdges: ran.MissedEdges,
 		EventID: wantEventID, EventType: projections.EventSecretRotationScheduleRan,
 		EventDigest:        cryptoboundary.SHA256Hex(payload),
 		TickIdempotencyKey: in.TickIdempotencyKey, TickOrdinal: in.TickOrdinal,
@@ -759,7 +769,7 @@ func decodeSecretRotationScheduleRunEvent(
 		Key: payload.Key, OldRef: payload.OldRef, IntervalSeconds: payload.IntervalSeconds,
 		ConfigEventSequence: configSequence, CommandKey: payload.CommandKey,
 		RequestBinding: payload.RequestBinding, Status: payload.Status,
-		NewRef: payload.NewRef, Error: payload.Error,
+		NewRef: payload.NewRef, Error: payload.Error, MissedEdges: payload.MissedEdges,
 		RanAt: ev.Time, EventID: ev.ID, EventType: ev.Type, EventSequence: ev.Sequence,
 		EventDigest: cryptoboundary.SHA256Hex(ev.Data),
 	}, nil

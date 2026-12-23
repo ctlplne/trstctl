@@ -756,7 +756,7 @@ func (a *API) planSecretScopedSync(ctx context.Context, tenantID string, d store
 		return plan, errStatus(http.StatusBadRequest, "the destination scope exceeds the key or folder listing budget; narrow its prefix")
 	}
 	if err != nil {
-		return plan, errStatus(http.StatusBadGateway, "the target's keys could not be listed")
+		return plan, scopedSyncTargetError("the target's keys could not be listed", err)
 	}
 	managedRows, err := a.store.ListSecretScopedSyncKeys(ctx, tenantID, d.ID)
 	if err != nil {
@@ -1017,7 +1017,7 @@ func (a *API) scopedSyncWriteAction(ctx context.Context, tenantID string, scoped
 	}
 	_, current, err := scoped.ReadDigest(ctx, key)
 	if err != nil {
-		return "", errStatus(http.StatusBadGateway, "the target's key "+key+" could not be read back")
+		return "", scopedSyncTargetError("the target's key "+key+" could not be read back", err)
 	}
 	// C0352: the destination joins the plan digest only as a tenant- and
 	// definition-bound keyed MAC of what the target returned, so a published
@@ -1307,6 +1307,9 @@ func (a *API) reconcileScopedSync(ctx context.Context, tenantID string, d store.
 	plan, err := a.planSecretScopedSync(ctx, tenantID, d)
 	switch {
 	case err != nil:
+		if text := scopedSyncCauseText(err); text != "" {
+			return "failed", "the plan could not be made: " + text, ""
+		}
 		return "failed", "the plan could not be made; preview it to see why", ""
 	case plan.Blocked > 0:
 		return "blocked", strconv.Itoa(plan.Blocked) + " blocked items; review the plan and apply it yourself", plan.PlanDigest
@@ -1471,4 +1474,32 @@ func scopedSyncDestinationsOverlap(d store.SecretScopedSync, target, prefix stri
 		return true
 	}
 	return strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
+}
+
+// scopedSyncTargetError answers a failed destination call with the closed
+// cause when the error names one. The destination's own text is never shown.
+func scopedSyncTargetError(what string, err error) error {
+	cause := secretsync.FailureCause(err)
+	text := scopedSyncCauseTexts[cause]
+	if text == "" {
+		return errStatus(http.StatusBadGateway, what)
+	}
+	return &apiError{status: http.StatusBadGateway, detail: what + ": " + text, ext: map[string]any{"cause": cause}}
+}
+
+var scopedSyncCauseTexts = map[string]string{
+	secretsync.CauseCredentialRefused: "the target refused the credential, or none was sent; check the sync target's token or keys",
+	secretsync.CauseMountMissing:      "the target says the mount or path does not exist; check the mount name and the destination prefix",
+	secretsync.CauseUnreachable:       "the target could not be reached; check its address and the network path",
+}
+
+// scopedSyncCauseText returns the cause text an error carries, or "".
+func scopedSyncCauseText(err error) string {
+	var api *apiError
+	if errors.As(err, &api) {
+		if cause, ok := api.ext["cause"].(string); ok {
+			return scopedSyncCauseTexts[cause]
+		}
+	}
+	return ""
 }

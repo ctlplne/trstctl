@@ -52,7 +52,11 @@ export function SecretProjectsWorkflow() {
   const [slug, setSlug] = useState("");
   const [name, setName] = useState("");
   const [environments, setEnvironments] = useState("dev, stage");
-  const [restricted, setRestricted] = useState("stage");
+  // Restricted is the safe default: until the operator edits the field, every
+  // environment listed is restricted. An unrestricted environment is open to
+  // everybody in the workspace who holds secrets:read.
+  const [restrictedEdit, setRestrictedEdit] = useState<string | null>(null);
+  const restricted = restrictedEdit ?? environments;
   const [memberSubject, setMemberSubject] = useState("");
   const [memberRole, setMemberRole] = useState<Role>("developer");
   const [memberEnvironments, setMemberEnvironments] = useState("");
@@ -480,8 +484,11 @@ export function SecretProjectsWorkflow() {
           <Field label={t("secrets.projects.environments")} description={t("secrets.projects.environmentsHelp")}>
             {(control) => <Input {...control} value={environments} required onChange={(event) => setEnvironments(event.target.value)} />}
           </Field>
+          <p role="note" className="text-caption text-muted-foreground">
+            {t("secrets.projects.unrestrictedNote")}
+          </p>
           <Field label={t("secrets.projects.restricted")} description={t("secrets.projects.restrictedHelp")}>
-            {(control) => <Input {...control} value={restricted} onChange={(event) => setRestricted(event.target.value)} />}
+            {(control) => <Input {...control} value={restricted} onChange={(event) => setRestrictedEdit(event.target.value)} />}
           </Field>
           <Button type="submit" disabled={busy || !slug.trim() || slugs(environments).length === 0}>
             {t("secrets.projects.create")}

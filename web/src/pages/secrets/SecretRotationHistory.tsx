@@ -75,6 +75,42 @@ function ApplicationEvidence({ job }: { job: Job }) {
   );
 }
 
+// FailureCause says why a command did not move: a retrying command names the
+// attempt and the next try, a stopped one names the cause beside its error.
+function FailureCause({ job }: { job: Job }) {
+  const { t, formatDateTime } = useTranslation();
+  const cause = (() => {
+    switch (job.last_failure_cause) {
+      case "target_unreachable":
+        return t("secrets.rotationHistory.cause.target_unreachable");
+      case "target_refused_sign_in":
+        return t("secrets.rotationHistory.cause.target_refused_sign_in");
+      case "target_refused_change":
+        return t("secrets.rotationHistory.cause.target_refused_change");
+      default:
+        return null;
+    }
+  })();
+  if (!cause) return null;
+  if (!job.terminal) {
+    if (!job.attempts || job.attempts < 1) return null;
+    const next = job.next_attempt_at && Number.isFinite(Date.parse(job.next_attempt_at)) ? job.next_attempt_at : null;
+    if (!next) return null;
+    return (
+      <p role="status" className="text-risk-high">
+        {t("secrets.rotationHistory.attemptFailed", { attempt: job.attempts, cause, when: formatDateTime(next, undefined, { timeStyle: "long" }) })}
+      </p>
+    );
+  }
+  if (job.phase !== "failed" && job.phase !== "rollback_failed" && job.phase !== "retire_pending") return null;
+  return (
+    <p className="text-risk-critical">
+      {t("secrets.rotationHistory.failedBecause", { cause })}
+      {job.error ? <span className="ms-2 font-mono text-xs">{job.error}</span> : null}
+    </p>
+  );
+}
+
 type Prepare = { onPrepare?: (job: Job) => void };
 function Details({ selection, onPrepare }: { selection: Selected } & Prepare) {
   const { t, formatDateTime } = useTranslation();
@@ -161,6 +197,7 @@ function Details({ selection, onPrepare }: { selection: Selected } & Prepare) {
               {t("secrets.rotationHistory.updated", { when: formatDateTime(job.updated_at, undefined, { timeStyle: "long" }) })}
             </p>
             <p className="font-medium">{Object.prototype.hasOwnProperty.call(phase, job.phase) ? phase[job.phase] : t("secrets.rotationHistory.unknown")}</p>
+            <FailureCause job={job} />
             {job.restored_version > 0 && <p>{t("secrets.rotationHistory.restoredVersion", { version: job.restored_version })}</p>}
             {job.result_version > 0 && <p>{t("secrets.rotationHistory.version", { version: job.result_version })}</p>}
             <p>

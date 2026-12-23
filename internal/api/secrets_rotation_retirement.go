@@ -157,6 +157,9 @@ func (a *API) staticRotationView(ctx context.Context, cmd store.SecretStaticRota
 	}
 	view := toSecretStaticRotationView(safe)
 	view.ConsumerAdoption = consumerAdoptionNotRequested
+	if err := a.staticRotationDeliveryState(ctx, cmd, &view); err != nil {
+		return secretStaticRotationView{}, err
+	}
 	if provider, _, err := a.staticRotationProvider(cmd.TenantID, cmd.Provider, cmd.Key); err == nil {
 		view.RotationPhase = staticRotationPhase(provider, cmd.Key)
 	}

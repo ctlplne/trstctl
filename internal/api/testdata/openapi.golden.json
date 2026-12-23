@@ -39610,6 +39610,9 @@
             },
             "type": "array"
           },
+          "session_id": {
+            "type": "string"
+          },
           "status": {
             "enum": [
               "active",
@@ -63912,6 +63915,9 @@
             ],
             "type": "string"
           },
+          "current_value_form": {
+            "type": "string"
+          },
           "current_version": {
             "type": "integer"
           },
@@ -63931,6 +63937,12 @@
             "type": "array"
           },
           "key": {
+            "type": "string"
+          },
+          "new_value_description": {
+            "type": "string"
+          },
+          "new_value_form": {
             "type": "string"
           },
           "next_version": {
@@ -63985,6 +63997,9 @@
           },
           "target": {
             "type": "string"
+          },
+          "value_form_change": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -64008,6 +64023,10 @@
       },
       "SecretRotationRequest": {
         "properties": {
+          "accept_value_form_change": {
+            "description": "Static rotations: accept that the rotation writes the secret's value in another form than the current one, for example a complete connection URL where a bare password was stored. Without it such a rotation is refused with 409 (code value_form_change).",
+            "type": "boolean"
+          },
           "acknowledge_single_phase": {
             "description": "Static rotations (A240): accept a single-phase provider, which invalidates the current credential when it issues the next; such a rotation is refused without it.",
             "type": "boolean"
@@ -64207,6 +64226,10 @@
       },
       "SecretRotationScheduleRequest": {
         "properties": {
+          "accept_value_form_change": {
+            "description": "Static rotations: accept that the rotation writes the secret's value in another form than the current one, for example a complete connection URL where a bare password was stored. Without it such a rotation is refused with 409 (code value_form_change).",
+            "type": "boolean"
+          },
           "acknowledge_single_phase": {
             "description": "Static rotations (A240): accept a single-phase provider, which invalidates the current credential when it issues the next; such a rotation is refused without it.",
             "type": "boolean"
@@ -64884,6 +64907,10 @@
       },
       "SecretStaticRotation": {
         "properties": {
+          "attempts": {
+            "description": "Delivery attempts made so far, shown while the command waits or after a stop with a cause.",
+            "type": "integer"
+          },
           "consumer_adoption": {
             "description": "Whether every named consumer reported the result version verified; kept apart from credential_valid.",
             "enum": [
@@ -64942,11 +64969,24 @@
           "key": {
             "type": "string"
           },
+          "last_failure_cause": {
+            "description": "Why the last delivery attempt stopped: the target could not be reached, refused the sign-in, or refused the change. Never the target's own text.",
+            "enum": [
+              "target_unreachable",
+              "target_refused_sign_in",
+              "target_refused_change"
+            ],
+            "type": "string"
+          },
           "new_expires_at": {
             "format": "date-time",
             "type": "string"
           },
           "new_ref": {
+            "type": "string"
+          },
+          "next_attempt_at": {
+            "format": "date-time",
             "type": "string"
           },
           "old_ref": {

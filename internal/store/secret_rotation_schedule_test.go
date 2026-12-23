@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -191,6 +192,56 @@ func TestSecretRotationScheduleTerminalProjectionIsDueEdgeMonotonic(t *testing.T
 				t.Fatalf("reverse terminal projection regressed schedule: %+v err=%v", got, err)
 			}
 		})
+	}
+}
+
+// Earlier releases ran a schedule once for each due time that it had missed, and their events
+// say nothing of it. A rebuild of the read model must follow them to the same row, however
+// late each run was; an event that counts missed due times moves the schedule past them.
+func TestLateScheduleRunsReplayAsTheyWereRecorded(t *testing.T) {
+	s := newStore(t)
+	seedTwoTenants(t, s)
+	ctx := context.Background()
+	dueAt := time.Date(2026, 8, 11, 11, 0, 0, 0, time.UTC)
+	const scheduleID = "dddddddd-dddd-4ddd-8ddd-ddddddddd155"
+	seedSecretRotationSchedule(t, s, store.SecretRotationSchedule{
+		ID: scheduleID, TenantID: tenantA, Name: "late", Provider: "connector:ci",
+		Key: "service/password", OldRef: "version:1", IntervalSeconds: 60,
+		Enabled: true, NextRunAt: dueAt, CreatedAt: dueAt, UpdatedAt: dueAt,
+	})
+	next := func() time.Time {
+		t.Helper()
+		row, err := s.GetSecretRotationSchedule(ctx, tenantA, scheduleID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row.NextRunAt
+	}
+	late := dueAt.Add(10 * time.Minute)
+	var runs []store.SecretRotationScheduleRun
+	for i, missed := range []int{0, 0, 8} {
+		due, ref := next(), fmt.Sprintf("version:%d", i+1)
+		command := claimScheduleCommandForTest(t, s, tenantA, scheduleID, "connector:ci", "service/password", ref, due, fmt.Sprintf("late-%d", i))
+		run := terminalScheduleRunForTest(command, "queued", fmt.Sprintf("version:%d", i+2), late.Add(time.Duration(i)*time.Second), uint64(15510+i), strings.Repeat("d", 64))
+		run.MissedEdges = missed
+		applyScheduleRunForTest(t, s, run)
+		if want := due.Add(time.Duration(1+missed) * time.Minute); !next().Equal(want) {
+			t.Fatalf("run %d with %d missed due times: next %s, want %s", i, missed, next(), want)
+		}
+		runs = append(runs, run)
+	}
+	if want := dueAt.Add(11 * time.Minute); !next().Equal(want) {
+		t.Fatalf("the schedule goes on at %s, want its next regular time %s", next(), want)
+	}
+	for i, run := range runs {
+		if err := s.WithTenantProjection(ctx, tenantA, func(tx pgx.Tx) error {
+			return s.ApplySecretRotationScheduleRunTx(ctx, tx, run)
+		}); err != nil {
+			t.Fatalf("run %d again: %v", i, err)
+		}
+	}
+	if want := dueAt.Add(11 * time.Minute); !next().Equal(want) {
+		t.Fatalf("events that came again moved the schedule to %s", next())
 	}
 }
 

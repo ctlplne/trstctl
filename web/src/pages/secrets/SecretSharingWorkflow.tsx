@@ -13,6 +13,18 @@ function newShareIdempotencyKey(): string {
   return `share-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
+// dateStyle and timeStyle cannot be combined with timeZoneName, so the fields are spelled out.
+const shareExpiryOptions: Intl.DateTimeFormatOptions = {
+  dateStyle: undefined,
+  timeStyle: undefined,
+  year: "numeric",
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+  timeZoneName: "short",
+};
+
 export default function SecretSharingWorkflow({
   approvalItems,
   approvalBusyKey,
@@ -28,7 +40,7 @@ export default function SecretSharingWorkflow({
   onRetryApproval: (item: SecretApprovalQueueItem) => void;
   blocked: boolean;
 }) {
-  const { t } = useTranslation();
+  const { t, locale, timeZone } = useTranslation();
   const [shareValueInput, setShareValueInput] = useState("");
   const [shareTTL, setShareTTL] = useState("300");
   const [sharePreview, setSharePreview] = useState<SharePreview | null>(null);
@@ -273,7 +285,7 @@ export default function SecretSharingWorkflow({
       </div>
       {shareToken && (
         <RevealPanel title={translateNow("source.one.time.share.token.20234cd9a0")} onDismiss={() => setShareToken(null)} value={shareToken.token}>
-          {t("secrets.share.tokenGuidance", { expiresAt: formatDate(shareToken.expires_at) })}
+          {t("secrets.share.tokenGuidance", { expiresAt: formatDate(shareToken.expires_at, { locale, timeZone }, shareExpiryOptions) })}
         </RevealPanel>
       )}
       {redeemed && (

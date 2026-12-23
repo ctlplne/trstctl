@@ -1859,6 +1859,23 @@ func TestMachineLoginCommandSendsCredentialBody(t *testing.T) {
 	}
 }
 
+func TestMachineLoginWithoutATenantSaysHowToGiveOne(t *testing.T) {
+	var cap capture
+	srv := mockServer(t, 400, `{"detail":"X-Tenant-ID is required for machine login"}`, &cap)
+	body := `{"credential":"machine-token","method":"token"}`
+	code, _, stderr := run(t, []string{"secrets", "login", "-f", "-"}, cli.Env{Server: srv.URL, HTTPClient: srv.Client()}, body)
+	if code == 0 {
+		t.Fatal("a refused login exited 0")
+	}
+	if !strings.Contains(stderr, "--tenant <tenant-id>") || !strings.Contains(stderr, "TRSTCTL_TENANT") {
+		t.Errorf("stderr = %q, want a hint naming --tenant and TRSTCTL_TENANT", stderr)
+	}
+	code, _, stderr = run(t, []string{"--tenant", "t-1", "secrets", "login", "-f", "-"}, cli.Env{Server: srv.URL, HTTPClient: srv.Client()}, body)
+	if code == 0 || strings.Contains(stderr, "hint:") {
+		t.Errorf("with a tenant: exit=%d stderr=%q, want no tenant hint", code, stderr)
+	}
+}
+
 func TestMachineLoginPreviewCommandSendsNoIdempotencyKey(t *testing.T) {
 	var cap capture
 	srv := mockServer(t, 200, `{"capability":"F58","operation":"test_machine_login","ready":true,"effect_free":true}`, &cap)

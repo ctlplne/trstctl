@@ -3,6 +3,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -92,6 +93,17 @@ func (r integrationCredentialResolver) resolve(ctx context.Context, tenantID, re
 	return r.resolveBounded(ctx, tenantID, ref, 0)
 }
 
+// dropSingleValueLineBreak removes the one line break an editor or `echo`
+// leaves after a single-line token. A value with other line breaks, such as a
+// PEM block, is returned unchanged.
+func dropSingleValueLineBreak(value []byte) []byte {
+	trimmed := bytes.TrimSuffix(value, []byte("\n"))
+	if len(trimmed) == len(value) || bytes.IndexByte(trimmed, '\n') >= 0 {
+		return value
+	}
+	return bytes.TrimSuffix(trimmed, []byte("\r"))
+}
+
 func (r integrationCredentialResolver) resolveBounded(ctx context.Context, tenantID, ref string, limit int) (*secret.Buffer, error) {
 	ref = strings.TrimSpace(ref)
 	switch {
@@ -107,7 +119,7 @@ func (r integrationCredentialResolver) resolveBounded(ctx context.Context, tenan
 		if err != nil {
 			return nil, fmt.Errorf("load credential file: %w", err)
 		}
-		locked, lockErr := secret.NewFrom(value)
+		locked, lockErr := secret.NewFrom(dropSingleValueLineBreak(value))
 		secret.Wipe(value)
 		if lockErr != nil {
 			return nil, fmt.Errorf("lock credential file value: %w", lockErr)
@@ -2107,6 +2119,20 @@ func secretIntegrationHTTPClientWithTLSAndBoundary(endpoint string, allowPrivate
 // opted this provider in and the role is one it may mint for.
 func (p *configuredDynamicProvider) AllowsStaticRotation(role string) bool {
 	return p != nil && p.cfg.AllowStaticRotation && config.StaticRotationProviderTypes[strings.TrimSpace(p.cfg.Type)] && p.allowedRoles[role]
+}
+
+// StaticRotationValueForm implements dynsecret.StaticRotationValueFormer for
+// the types whose backends write a connection string or a key document.
+func (p *configuredDynamicProvider) StaticRotationValueForm(string) string {
+	switch strings.TrimSpace(p.cfg.Type) {
+	case "postgresql", "mongodb", "mssql", "azure-sql", "oracle":
+		return "connection_url"
+	case "mysql":
+		return "mysql_dsn"
+	case "aws-iam":
+		return "json"
+	}
+	return ""
 }
 
 func (p *configuredDynamicProvider) StaticRotationAuthority(role string) string {

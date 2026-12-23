@@ -2458,6 +2458,64 @@ describe("secrets surface", () => {
     expect(apiMock.previewSecretRotation).toHaveBeenLastCalledWith({ ...terms, key: "reader2" });
     expect(apiMock.runSecretRotation).not.toHaveBeenCalled();
   });
+  it("explains a change of value form once and sends the acceptance only after it is checked", async () => {
+    const { user, form, review } = await formForStatic();
+    const blocked = {
+      ...accepted,
+      ready: false,
+      value_form_change: true,
+      current_value_form: "bare_value",
+      new_value_form: "connection_url",
+      new_value_description: "a complete connection URL (postgres://user:password@host/db)",
+      blockers: ["the rotation writes another form of value; set accept_value_form_change to true in the request body to accept it"],
+    };
+    const ready = { ...blocked, ready: true, blockers: [] };
+    apiMock.previewSecretRotation.mockResolvedValueOnce(blocked).mockResolvedValueOnce(ready);
+    await review();
+    expect(await form.findByText(/The stored value is a bare password or token\. This rotation writes a complete connection URL/)).toBeVisible();
+    // The blocker that names the request field is not repeated beside the explanation.
+    expect(screen.queryByText(/set accept_value_form_change to true/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /run reviewed rotation/i })).toBeNull();
+    const check = await form.findByRole("checkbox", { name: "I accept the change of form" });
+    expect(check).not.toBeChecked();
+    await user.click(check);
+    await review();
+    expect(apiMock.previewSecretRotation).toHaveBeenLastCalledWith({ ...terms, accept_value_form_change: true });
+    await user.click(await screen.findByRole("button", { name: /run reviewed rotation/i }));
+    expect(apiMock.runSecretRotation).toHaveBeenCalledWith({ ...terms, accept_value_form_change: true }, reviewedKey);
+  });
+  it("names the cause, the attempt and the next try of a command that keeps failing", async () => {
+    const retrying = {
+      ...lastRotation,
+      phase: "queued",
+      terminal: false,
+      credential_valid: false,
+      attempts: 2,
+      last_failure_cause: "target_refused_sign_in",
+      next_attempt_at: "2026-12-18T10:40:00Z",
+    };
+    apiMock.secretRotations.mockResolvedValueOnce({ items: [retrying] });
+    apiMock.secretRotation.mockResolvedValueOnce(retrying);
+    const user = await openHistory();
+    await user.click(await screen.findByRole("button", { name: "Review rotation for reader" }));
+    expect(await screen.findByText(/Attempt 2 failed: The target refused the sign-in of the account\. Next attempt/)).toBeVisible();
+  });
+  it("shows the cause of a stopped command beside its error", async () => {
+    const stopped = {
+      ...lastRotation,
+      phase: "failed",
+      terminal: true,
+      credential_valid: false,
+      last_failure_cause: "target_unreachable",
+      error: "verify_failed",
+    };
+    apiMock.secretRotations.mockResolvedValueOnce({ items: [stopped] });
+    apiMock.secretRotation.mockResolvedValueOnce(stopped);
+    const user = await openHistory();
+    await user.click(await screen.findByRole("button", { name: "Review rotation for reader" }));
+    expect(await screen.findByText(/Failed: The target could not be reached\./)).toBeVisible();
+    expect(screen.getByText("verify_failed")).toBeVisible();
+  });
   it("drops static retirement terms when switching to a connector and rejects a preview for another secret", async () => {
     const { user, form, review } = await formForStatic();
     await user.type(form.getByLabelText("Applications to confirm (one per line)"), "api");
@@ -2713,6 +2771,47 @@ describe("secrets surface", () => {
   // A201-L1: a dynamic-lease schedule asks for the lease TTL each run issues,
   // refuses to send without it, sends ttl_seconds with it, and the schedule
   // table names that lifetime.
+  it("asks to accept a change of value form when the server refuses a schedule for it", async () => {
+    apiMock.createSecretRotationSchedule
+      .mockRejectedValueOnce(
+        new ApiError(
+          409,
+          JSON.stringify({
+            status: 409,
+            detail: "another form",
+            code: "value_form_change",
+            current_value_form: "bare_value",
+            new_value_form: "connection_url",
+          }),
+        ),
+      )
+      .mockResolvedValueOnce({ id: "s1", name: "orders-daily", next_run_at: "2026-12-19T00:00:00Z" });
+    const user = userEvent.setup();
+    renderSecrets();
+    await screen.findByText("app/db/password");
+    await user.click(screen.getByRole("button", { name: /new schedule/i }));
+    const scheduleForm = within(screen.getByRole("form", { name: "Create rotation schedule" }));
+    await user.type(scheduleForm.getByLabelText("Schedule name"), "orders-daily");
+    await user.type(scheduleForm.getByLabelText("Key"), "db/orders");
+    await user.type(scheduleForm.getByLabelText("Old reference"), "orders_app_a");
+    await user.type(scheduleForm.getByLabelText("Provider"), "orders");
+    await user.click(scheduleForm.getByRole("button", { name: /create schedule/i }));
+    expect(await scheduleForm.findByText(/The stored value is a bare password or token\./)).toBeVisible();
+    expect(scheduleForm.queryByText("another form")).toBeNull();
+    await user.click(scheduleForm.getByRole("checkbox", { name: "I accept the change of form" }));
+    await user.click(scheduleForm.getByRole("button", { name: /create schedule/i }));
+    await waitFor(() =>
+      expect(apiMock.createSecretRotationSchedule).toHaveBeenLastCalledWith({
+        name: "orders-daily",
+        key: "db/orders",
+        old_ref: "orders_app_a",
+        provider: "orders",
+        interval_seconds: 86400,
+        enabled: true,
+        accept_value_form_change: true,
+      }),
+    );
+  });
   it("schedules a dynamic-lease rotation with the lease TTL each run issues", async () => {
     apiMock.secretRotationSchedules.mockResolvedValue({
       items: [

@@ -191,7 +191,11 @@ trstctl-cli secrets projects members grant payments team-a-ci -f grant.json   # 
 trstctl-cli secrets projects show payments
 ```
 
-An unrestricted environment behaves like any tenant secret. A **restricted** environment
+An environment that is **not restricted** behaves like any tenant secret: everybody in the
+workspace who holds `secrets:read` can read it, whether or not they are a project member.
+Mark an environment `"restricted": true` when only some people should see it; the console
+form starts every new environment restricted, and `projects create` and `projects
+environments add` leave an environment open unless the request says otherwise. A **restricted** environment
 is open only to the project's members granted it: `viewer` reads, and `developer` and
 `admin` read and write; a member with no `environments` list is granted every environment.
 The rule holds on every surface that reads or writes by name. That covers the native
@@ -243,7 +247,14 @@ token still can't grant itself an environment. The member routes admit the compu
 can be granted it), and the tenant's ABAC policy is evaluated against the permission the
 caller acts under. A tenant
 administrator who needs a restricted value grants themselves membership, which is
-recorded.
+recorded. That includes writing: holding `secrets:write` is not enough for a restricted
+environment, so the administrator makes themselves a member first
+(`trstctl-cli secrets projects members grant <project> <subject> -f grant.json`).
+
+Two limits to know. `audit:read` shows the names of restricted secrets and who read
+them (see [Who read a secret](#who-read-a-secret)), so grant it with the same care as
+the environment. And a project cannot be deleted; rename it, or revoke its members and
+leave it empty.
 
 Membership is one of the grants a secret answers to. The subject's own permission
 (`secrets:read` or `secrets:write`) is another, and on the Vault-compatible KV routes the
@@ -1583,6 +1594,17 @@ active credential and the rotation record before reconciling it.
 (CLI `secrets rotations get` / `list`) follow a command to its terminal phase; no
 response carries the credential.
 
+When a static rotation command cannot reach its next phase, the command view says why.
+`last_failure_cause` is one value from a closed set: `target_unreachable` (the control
+plane could not connect to the database or service), `target_refused_sign_in` (the
+target refused the administrator login in `admin_dsn_ref`) or `target_refused_change`
+(the target refused the password change or the retirement). `attempts` counts the tries
+so far and `next_attempt_at` says when the worker tries again. The console shows all
+three on the command, and `trstctl-cli secrets rotations get <id>` and `secrets rotations
+list` print them. The cause never carries the target's own error text. Fix the named
+condition, such as the network path or the administrator's grants, and the next attempt
+continues from the saved phase.
+
 A PostgreSQL role can instead rotate between two accounts its database owner
 provisioned with the role's grants (A240): set `rotation_accounts`
 (`{"<role>": ["<account a>", "<account b>"]}`, each role in `allowed_roles`, no
@@ -1597,6 +1619,128 @@ same way, leaving the predecessor live. The served proof runs scheduled cycles
 against a real PostgreSQL target while an application keeps writing with the
 credential it last read, through a target that blocks retirement past the delivery
 deadline, a server restart mid-cycle and a successor the target refuses.
+
+#### Example: a PostgreSQL secret that rotates between two accounts
+
+This is the whole path for one database login that trstctl rotates every day.
+
+**1. Make two accounts.** The database owner creates two login roles and gives both
+the same privileges, for example through one group role. Neither is created or
+dropped by trstctl later, so both keep their grants.
+
+```sql
+CREATE ROLE orders_rw NOLOGIN;
+GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA public TO orders_rw;
+CREATE ROLE orders_app_a LOGIN PASSWORD '<password a>' IN ROLE orders_rw;
+CREATE ROLE orders_app_b LOGIN PASSWORD '<password b>' IN ROLE orders_rw;
+```
+
+**2. Add the provider.** The administrator login named by `admin_dsn_ref` must be
+able to set a password on both accounts and end their sessions. The role name is the
+secret's name in the store (`db/orders`). Each `rotation_accounts` entry names exactly
+two accounts, and no account serves two roles. `role_access` gives an access class
+(`read` or `readwrite`) to any role that issues leases; a role served by
+`rotation_accounts` takes its grants from its two accounts and needs none.
+
+```yaml
+secret_integrations:
+  dynamic_providers:
+    - tenant_id: "<tenant-id>"
+      id: orders
+      type: postgresql
+      admin_dsn_ref: "file:/run/secrets/orders-admin-dsn"
+      allowed_roles: ["db/orders", "reports"]
+      role_access:
+        reports: read
+      rotation_accounts:
+        db/orders: [orders_app_a, orders_app_b]
+      allow_static_rotation: true
+      max_ttl: 1h
+```
+
+`allow_static_rotation` is off by default because a static credential has no native
+expiry. Restart the control plane after the change, and run `trstctl --check-config`
+first.
+
+**3. Seed the secret in the form the rotation writes.** A static PostgreSQL rotation
+writes the new secret value as a **complete connection URL**, not a bare password. It
+is built from the connection in `admin_dsn_ref`, with the user name and password
+replaced; the host, database and options (such as `sslmode`) stay. The account also
+changes: the rotation sets a password on the account `old_ref` does not name, so the
+user in the URL alternates between `orders_app_a` and `orders_app_b`. Seed the secret
+with a URL for the account consumers use now, and percent-encode any special
+character in the password.
+
+```sh
+umask 077
+jq -n --arg v "postgres://orders_app_a:${ORDERS_A_PASSWORD}@db.example.internal:5432/orders?sslmode=verify-full" \
+  '{name:"db/orders",value:$v}' > orders-secret.json
+trstctl-cli secrets store put -f orders-secret.json
+rm orders-secret.json
+```
+
+A secret that starts as a bare password changes form at the first rotation, and every
+consumer that read it as a password breaks. trstctl compares the form of the current
+value with the form the rotation writes. `POST /api/v1/secrets/rotations/preview`
+(`trstctl-cli secrets rotations preview`) returns:
+
+| Field | Meaning |
+|---|---|
+| `current_value_form` | The form of the stored value now. |
+| `new_value_form` | The form the rotation will write. |
+| `new_value_description` | The new form in words, with an example of its shape. |
+| `value_form_change` | `true` when the two differ. |
+| `blockers` | Names the form change as a blocker until you accept it. |
+
+The forms are `bare_value` (a password or token alone), `connection_url`
+(`postgres://user:password@host/db?...`), `connection_keywords` (`host=... user=...
+password=...`, written when `admin_dsn_ref` holds the keyword form), `mysql_dsn`
+(`user:password@tcp(host:3306)/db`) and `json`. The preview stays blocked until the
+run or the schedule request carries `"accept_value_form_change": true`
+(put it in the body file of `secrets rotations preview`, `secrets rotations run` and `secrets rotation-schedules create`). Accept it only after
+every consumer can read the new form. The console shows the same reason with a
+checkbox. When the secret was seeded as a connection URL, current and new forms match
+and there is nothing to accept.
+
+**4. Rotate.** `old_ref` is the account consumers use now.
+
+```sh
+cat > rotate.json <<'JSON'
+{"key":"db/orders","provider":"orders","old_ref":"orders_app_a"}
+JSON
+trstctl-cli secrets rotations preview -f rotate.json
+trstctl-cli secrets rotations run -f rotate.json   # queued: true, with a command_id
+trstctl-cli secrets rotations get <command_id>
+```
+
+The preview names the account it will set (`orders_app_b`) and the one it will retire
+(`orders_app_a`). The next rotation takes `old_ref: orders_app_b`. A request whose
+`old_ref` is neither account is refused.
+
+**5. Schedule it.** A schedule keeps `old_ref` for you: it names the account
+consumers use now, and after each run the schedule's `old_ref` moves to the other
+account.
+
+```sh
+cat > schedule.json <<'JSON'
+{"name":"orders-daily","key":"db/orders","provider":"orders","old_ref":"orders_app_a",
+ "interval_seconds":86400,"consumers":["orders-api"],"retire_after_seconds":3600}
+JSON
+trstctl-cli secrets rotation-schedules create -f schedule.json
+trstctl-cli secrets rotation-schedules list
+```
+
+**What the client does.** The value changes under the application, so the application
+must not keep the password it read at start-up.
+
+- Read the secret each time it opens a database connection (or each time a connection
+  attempt fails), with `trstctl-cli secrets store get db/orders` or the SDK.
+- Parse the user name and password out of the URL. Both change, and both are
+  percent-encoded.
+- Never cache the value across rotations. Until retirement both accounts work, so
+  connections opened before the rotation keep running; the retired account's sessions
+  end when it is retired. Name the application in `consumers` and have it report the
+  version it uses, so retirement waits for it.
 
 An LDAP role rotates the same way between two existing entries under `users_dn` that
 the directory's owner placed in the role's group (A240): `rotation_accounts` names
@@ -1937,6 +2081,19 @@ longer configured to issue and verify its leases, is terminalized as
 advances `old_ref`; a connector whose local version committed before terminal
 delivery failure also advances to that committed version so later cadences cannot
 stale-loop.
+
+The leader runs due schedules by itself. Every `secrets.rotation_scheduler_interval`
+(default `1m`, from `10s` to `24h`; `TRSTCTL_SECRETS_ROTATION_SCHEDULER_INTERVAL`) it
+looks for schedules whose time has come, so a schedule needs no cron job of your own.
+Set `secrets.rotation_scheduler_enabled` to `false`
+(`TRSTCTL_SECRETS_ROTATION_SCHEDULER_ENABLED`) if you prefer to call
+`POST /api/v1/secrets/rotation-schedules/run-due` from your own scheduler. Both keys are
+in [Configuration](../configuration.md#secrets-credentials-at-rest). A schedule that
+missed several runs, for example while the control plane was down, runs once and then
+waits for its next regular time on its own grid; it does not run once for each missed
+edge. The gauge `trstctl_secret_rotation_schedules_overdue` counts schedules more than
+ten minutes past due, and the alert `TrstctlSecretRotationSchedulesOverdue` fires on
+it (see [Observability](../observability.md)).
 
 Hosted static rotation accepts `old_ref` when trstctl can tie the public
 management identifier to the role and the protected credential it replaces.
@@ -2325,6 +2482,11 @@ checks only the tenant-scoped secret metadata and configured target catalog. It 
 not open the secret value, emit an event, write an outbox row, or contact the target.
 For a ready plan it returns the exact secret version, destination, effects, recovery
 steps, verification steps, and a caller-bound request fingerprint.
+
+An operator declares each target in `secret_integrations.sync_targets`. The
+[sync target fields](../configuration.md#sync-target-fields-by-kind) list, for every
+kind, the required and optional fields, which ones are credential references, and how
+`allow_insecure_loopback` and `allow_private_endpoint` work, with one example each.
 
 `POST /api/v1/secrets/syncs` reads the stored secret only after the operator submits
 that reviewed fingerprint, writes a sealed
@@ -2933,6 +3095,13 @@ removal, and the next plan writes the new place. A mode left out stays as it is.
 definition out of `approved` this way needs `access:write`, as switching does. The replacer
 becomes the definition's author, and a replacement that changes nothing records nothing.
 
+When a scoped sync's status or preview cannot read its target, it names the cause
+instead of a general failure: the target's credential is refused or missing, the target
+is unreachable, or its mount is missing. Fix that one thing (the `token_ref` file, the
+network path, or the mount on the target) and preview again; see
+[sync target fields](../configuration.md#sync-target-fields-by-kind) for what each kind
+needs.
+
 In the console, **Secrets → Sync** lists the scoped syncs. `secrets:write` holders can
 define new ones, preview and apply plans, edit a definition, and set a sync's mode:
 manual, auto or approval-gated. An approval-gated sync names the request its plan waits
@@ -3077,6 +3246,112 @@ grants access. The session list/revoke and method enable/disable operations rema
 RBAC-protected. This preserves CA/provider agnosticism: the framework validates the
 credential against the configured authority but does not require trstctl to have
 issued it.
+
+A machine login needs the tenant, because the credential does not name one the server
+can trust on its own. Pass `--tenant <tenant-id>` or set `TRSTCTL_TENANT` for the CLI,
+or send the `X-Tenant-ID` header with `curl`. Without it the server answers `400`
+(`X-Tenant-ID is required for machine login`) and the CLI repeats how to give it.
+
+#### Example: the `jwt` method on one computer, from the key to a secret
+
+This walks through a complete `jwt` login with only `openssl`, `jq`, `xxd` and the CLI.
+The same steps work for a CI system once its signing key is the one in the JWKS.
+
+**1. Make the signing key and the JWKS.** The JWKS lists the public keys trstctl accepts.
+An ES256 key is a P-256 point, so the JWKS carries its two 32-byte coordinates in
+unpadded base64url.
+
+```sh
+umask 077
+b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+
+openssl ecparam -name prime256v1 -genkey -noout -out jwt-signer.key
+openssl ec -in jwt-signer.key -pubout -outform DER 2>/dev/null | tail -c 64 > xy.bin
+jq -n --arg x "$(head -c 32 xy.bin | b64url)" --arg y "$(tail -c 32 xy.bin | b64url)" \
+  '{keys:[{kty:"EC",crv:"P-256",alg:"ES256",use:"sig",kid:"ci-1",x:$x,y:$y}]}' > jwks.json
+rm xy.bin
+```
+
+Copy `jwks.json` to the control plane host. Keep `jwt-signer.key` private: whoever holds it
+can log in.
+
+**2. Configure the method.** The entry's `name` must be `jwt`. It needs `issuer`,
+`audience`, a JWKS (`jwks_file`, or `jwks_json` inline), one tenant source (`tenant_id`
+here; `tenant_claim` reads it from the token instead) and one permission source
+(`scopes` here). Restart the control plane after the change.
+
+```yaml
+secrets:
+  enable_api: true
+  machine_auth:
+    - name: jwt
+      tenant_id: "<tenant-id>"
+      issuer: https://ci.example.com
+      audience: trstctl
+      jwks_file: /etc/trstctl/ci-jwks.json
+      scopes: ["secrets:read"]
+```
+
+**3. Sign a short token.** It needs `iss` and `aud` equal to the configuration, a `sub`,
+an `exp` in the future and a `kid` header that names a JWKS key. Add a `jti`. Each
+token logs in once, so sign a new one for every login. openssl writes an ECDSA
+signature as DER; ES256 needs the raw `r` and `s`, 32 bytes each, so the script
+rebuilds it.
+
+```sh
+NOW=$(date +%s)
+HEADER=$(printf '{"alg":"ES256","typ":"JWT","kid":"ci-1"}' | b64url)
+CLAIMS=$(jq -cn --argjson now "$NOW" --arg jti "$(uuidgen)" \
+  '{iss:"https://ci.example.com",aud:"trstctl",sub:"orders-ci",iat:$now,exp:($now+300),jti:$jti}' | b64url)
+printf '%s.%s' "$HEADER" "$CLAIMS" > signing-input.txt
+openssl dgst -sha256 -sign jwt-signer.key -binary signing-input.txt > sig.der
+RS=$(openssl asn1parse -inform DER -in sig.der \
+  | awk -F: '/INTEGER/ {h=$NF; sub(/^00/, "", h); printf "%064s", h}' | tr ' ' 0)
+SIG=$(printf '%s' "$RS" | xxd -r -p | b64url)
+jq -n --arg c "$(cat signing-input.txt).$SIG" '{method:"jwt",credential:$c}' > login.json
+rm sig.der signing-input.txt
+```
+
+**4. Log in.** Preview shows the method's rules without sending the token.
+The login is public, so run it without an operator token. The answer holds the session
+ID and the `trst_` bearer once.
+
+```sh
+echo '{"method":"jwt"}' > login-preview.json
+trstctl-cli --tenant <tenant-id> secrets login preview -f login-preview.json
+env -u TRSTCTL_TOKEN trstctl-cli --tenant <tenant-id> secrets login -f login.json > session.json
+jq '{session_id, principal, scopes, expires_at}' session.json
+```
+
+The `principal` is `jwt:orders-ci`: the method name, a colon and the token's `sub`
+(`principal_prefix` changes the prefix). A different workload that sends the same `sub`
+through another method gets a different principal.
+
+**5. Read a secret.**
+
+```sh
+TRSTCTL_TOKEN="$(jq -r .token session.json)" trstctl-cli secrets store get payments/stage/db/password
+```
+
+A secret outside a project, or in an environment that is not restricted, answers at once.
+A secret in a **restricted** environment (here `stage` of project `payments`) answers
+`404` until an operator makes `jwt:orders-ci` a member of the project (`secrets:read`
+alone is not enough):
+
+```sh
+echo '{"role":"viewer","environments":["stage"]}' > grant.json
+trstctl-cli secrets projects members grant payments jwt:orders-ci -f grant.json
+```
+
+**6. Withdraw access.** Each step works alone; use all three to remove the workload.
+
+```sh
+trstctl-cli secrets sessions revoke "$(jq -r .session_id session.json)" --force   # the bearer stops at once
+trstctl-cli secrets projects members revoke payments jwt:orders-ci --force        # no restricted reads
+trstctl-cli secrets auth-methods disable jwt                                      # no new logins with this method
+```
+
+Delete `jwt-signer.key`, or remove its entry from the JWKS, to stop the key itself.
 
 ### Secret scanning bridge (F39) and sharing & approvals (F60)
 
@@ -3487,8 +3762,15 @@ installed scanner, and additive rules without starting Git or Gitleaks, creating
 file, appending an event, or recording idempotency. Its keyed fingerprint is bound to
 the tenant, caller, normalized target, mode, rules path, and capabilities. `POST
 /api/v1/secrets/scans` may require that fingerprint and fails with `409` before the
-scanner starts if the reviewed command changed. Execution scans a repo or workspace
-with the pinned `213`-rule default set and trstctl's own `6` rules (above the 140-rule floor;
+scanner starts if the reviewed command changed. A served scan reads only paths inside
+`<root>/<tenant ID>/`, where `<root>` is an entry of `secrets.scan_roots` and `<tenant ID>`
+is the tenant's UUID. Name the directory or file by its absolute path, for example
+`{"path":"/var/lib/trstctl/scan/<tenant ID>/payments-api"}`. A path outside that
+directory, and a bare `{"path":"."}` (the server's own working directory), is refused
+with `path is outside the configured scan roots`. Copy or check out the code to scan under
+that directory first. Execution scans a repo or workspace
+with the pinned `213`-rule default set and trstctl's own `6` rules, so a default scan
+reports `rules_active: 219` (above the 140-rule floor;
 P14-L4): the formats the pinned defaults miss in a corpus of the tokens trstctl needs to catch —
 trstctl's API (`trst_`), opaque access (`trsto_`) and response-wrapping (`trstw_`) tokens, Doppler
 service, service account, CLI, SCIM and audit tokens, Infisical service tokens and Bitwarden Secrets
@@ -3503,14 +3785,14 @@ audit output.
 
 ```bash
 cat > secret-scan.json <<'JSON'
-{"path":"/scan/repos/payments","mode":"git_history","custom_rules_path":"/scan/rules/gitleaks-custom-rules.toml"}
+{"path":"/scan/<tenant ID>/repos/payments","mode":"git_history","custom_rules_path":"/scan/<tenant ID>/rules/gitleaks-custom-rules.toml"}
 JSON
 trstctl-cli secrets scans preview -f secret-scan.json
 # Copy request_fingerprint from the review into preview_fingerprint, then run.
 trstctl-cli --idempotency-key ci-secret-scan-1 secrets scans run -f reviewed-secret-scan.json
 ```
 
-A path inside an approved root scans the working tree by default. The `mode` and
+A path inside an approved root (here `secrets.scan_roots` holds `/scan`) scans the working tree by default. The `mode` and
 `custom_rules_path` above enable full Git-history scanning (`--log-opts --all`) and an additive
 `[[rules]]` TOML fragment wrapped with `[extend] useDefault = true` — never an
 allowlist or disabled-rule override. The rules fragment must be a regular file
@@ -3884,6 +4166,20 @@ key only in memory after an ambiguous network/server error and offers **Retry sa
 redemption**. Changing the token or leaving the page discards this recovery key.
 This is authenticated token delivery, not an anonymous share URL. Individual share
 cancellation before consumption or expiry is not currently served.
+
+The create answer is a **token**, not a link. Send it to the recipient over a channel
+you trust. The recipient signs in as themselves (a person or an API token with
+`secrets:read` in the same tenant), puts the token in a file, and redeems it with a new
+`Idempotency-Key` of their own, never the key used to create the share:
+
+```sh
+echo '{"token":"<token>"}' > redeem.json
+trstctl-cli --idempotency-key redeem-orders-1 secrets shares redeem -f redeem.json
+```
+
+The answer holds the value. A second redeem of the same token answers `404`. A retry
+with the same `Idempotency-Key` and the same token returns the first answer again, so a
+lost reply costs nothing; a new key does not.
 The `/secrets/sharing` console exposes the same configure → review → create → reveal →
 redeem/verify path, keeps the value out of the preview, and preserves each recovery key
 only in memory while an ambiguous request is retried. Neither value nor token is

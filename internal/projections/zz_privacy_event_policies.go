@@ -920,6 +920,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 	secretRotationRunV3.Rules = append(append([]events.PrivacyFieldRule{}, secretRotationRunV2.Rules...),
 		privacyRule("/tenant_registration_event_id", opaque),
 		privacyRule("/tenant_registration_event_sequence", opaque),
+		privacyRule("/missed_edges", opaque),
 	)
 	notificationThreshold := privacyRules(
 		privacyRule("/subject", exact), privacyRule("/threshold_days", opaque),

@@ -536,7 +536,7 @@ func (a *API) stageStaticRotation(ctx context.Context, cmd store.SecretStaticRot
 	}
 	cred, err := provider.Generate(ctx, dynsecret.GenerateRequest{Role: cmd.Key, LeaseID: cmd.ID, Static: true, Predecessor: predecessor, TenantEpoch: cmd.TenantEpoch})
 	if err != nil {
-		return fmt.Errorf("api: static rotation stage: %w", err)
+		return fmt.Errorf("api: static rotation stage: %w", withStaticRotationCause(err))
 	}
 	defer secret.Wipe(cred.Secret)
 	if cred.BackendRef == "" || len(cred.Secret) == 0 {
@@ -685,6 +685,7 @@ func (a *API) verifyStaticRotation(ctx context.Context, cmd store.SecretStaticRo
 		mode = "authenticated"
 	} else {
 		mode, verifyErr = verifier.VerifyStaticCredential(ctx, cmd.NewRef, valueHeld.Bytes())
+		verifyErr = withStaticRotationCause(verifyErr)
 	}
 	valueHeld.Destroy()
 	if verifyErr == nil {
@@ -899,23 +900,29 @@ func (a *API) writeStaticRotationSecretVersion(ctx context.Context, cmd store.Se
 // ---- served views ---------------------------------------------------------
 
 type secretStaticRotationView struct {
-	RetirementIssue string     `json:"retirement_issue,omitempty"`
-	ID              string     `json:"id"`
-	Provider        string     `json:"provider"`
-	ProviderType    string     `json:"provider_type,omitempty"`
-	Key             string     `json:"key"`
-	OldRef          string     `json:"old_ref"`
-	NewRef          string     `json:"new_ref"`
-	Phase           string     `json:"phase"`
-	Terminal        bool       `json:"terminal"`
-	ExpectedVersion int        `json:"expected_version"`
-	ResultVersion   int        `json:"result_version"`
-	RestoredVersion int        `json:"restored_version"`
-	VerifyMode      string     `json:"verify_mode,omitempty"`
-	Error           string     `json:"error,omitempty"`
-	ScheduleID      string     `json:"schedule_id,omitempty"`
-	TTLSeconds      int        `json:"ttl_seconds,omitempty"`
-	NewExpiresAt    *time.Time `json:"new_expires_at,omitempty"`
+	RetirementIssue string `json:"retirement_issue,omitempty"`
+	// LastFailureCause is why the last delivery attempt stopped, from a closed
+	// set: target_unreachable, target_refused_sign_in or target_refused_change.
+	// Attempts counts the attempts and NextAttemptAt says when the next comes.
+	LastFailureCause string     `json:"last_failure_cause,omitempty"`
+	Attempts         int        `json:"attempts,omitempty"`
+	NextAttemptAt    *time.Time `json:"next_attempt_at,omitempty"`
+	ID               string     `json:"id"`
+	Provider         string     `json:"provider"`
+	ProviderType     string     `json:"provider_type,omitempty"`
+	Key              string     `json:"key"`
+	OldRef           string     `json:"old_ref"`
+	NewRef           string     `json:"new_ref"`
+	Phase            string     `json:"phase"`
+	Terminal         bool       `json:"terminal"`
+	ExpectedVersion  int        `json:"expected_version"`
+	ResultVersion    int        `json:"result_version"`
+	RestoredVersion  int        `json:"restored_version"`
+	VerifyMode       string     `json:"verify_mode,omitempty"`
+	Error            string     `json:"error,omitempty"`
+	ScheduleID       string     `json:"schedule_id,omitempty"`
+	TTLSeconds       int        `json:"ttl_seconds,omitempty"`
+	NewExpiresAt     *time.Time `json:"new_expires_at,omitempty"`
 	// The retirement gate (A240): credential_valid is the successor's own
 	// verification; consumer_adoption is the named consumers' evidence.
 	Consumers          []string                      `json:"consumers,omitempty"`

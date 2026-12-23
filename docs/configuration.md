@@ -3579,6 +3579,8 @@ cryptography lives behind the platform's single crypto boundary.
 | `TRSTCTL_SECRETS_TENANT_KEY_DOMAIN_TENANTS` | unset | Comma-separated tenant IDs (or `*`) whose `keys:write` principals may migrate or rotate their own tenant key domain. Those operations make every other tenant wait, so in a deployment with more than one tenant only these tenants and the KEK operator tenant may run them. |
 | `TRSTCTL_SECRETS_TENANT_KEY_DOMAIN_MIN_ROTATION_INTERVAL` | `1h` | Shortest time between two completed migrate or rotate operations of one tenant's key domain (`0s` to `720h`). |
 | `TRSTCTL_SECRETS_DELETED_RETENTION` | `720h` | How long a deleted application secret is kept, sealed with its version history, so it can be restored (`secrets.deleted_retention`, `0s` to `8760h`). `0s` keeps none: a deletion removes the value and its history at once. |
+| `TRSTCTL_SECRETS_ROTATION_SCHEDULER_ENABLED` | `true` | Whether the leader runs due secret rotation schedules by itself (`secrets.rotation_scheduler_enabled`). Set it to `false` only if you call `POST /api/v1/secrets/rotation-schedules/run-due` from your own scheduler. |
+| `TRSTCTL_SECRETS_ROTATION_SCHEDULER_INTERVAL` | `1m` | How often the leader looks for due rotation schedules (`secrets.rotation_scheduler_interval`, `10s` to `24h`). A schedule that missed several runs while the control plane was down runs once, then waits for its next regular time. Ignored when the scheduler is off. |
 | `TRSTCTL_SECRETS_KEK_ROTATION_SETTLE` | `2m` | How long a deployment KEK rotation waits after recording its next generation before it re-wraps anything, so requests and deliveries that sealed under the previous generation finish first (`0s` to `24h`). |
 | `TRSTCTL_TENANT_SEAL_LOCAL_WRAPPER_ID` | unset | Stable non-secret ID for one operator-provisioned local tenant-domain wrapper. Both this variable and the file variable below are required together. The database stores this ID, never the path or wrapper key. |
 | `TRSTCTL_TENANT_SEAL_LOCAL_WRAPPER_FILE` | unset | Existing local wrapper-key file for the ID above. trstctl does **not** create it or fall back to the deployment KEK when it is missing/wrong. Configure multiple wrappers with `secrets.tenant_seal_local_wrappers` in JSON/YAML. | Wrappers are a deployment-wide list: any tenant holding `keys:write` can place its domain under any configured wrapper ID, so do not treat a wrapper as reserved for one customer.
@@ -3879,6 +3881,9 @@ Both are copied into locked, non-dumpable memory and destroyed after the provide
 PostgreSQL, MySQL, and MongoDB admin connection files may end in shell-added
 CR/LF line endings; the provider strips only those terminal bytes before parsing
 the connection value and creating a workload credential.
+A `file:` reference to a single-line value (a token, a password) loses one
+trailing line break, so a file written with `echo` or an editor works as it is. A
+file with more than one line, such as a PEM block, is read unchanged.
 
 ### Database connection authority
 
@@ -4407,6 +4412,109 @@ paths into names. Values are text (UTF-8). Keys are variable names except where 
 {"tenant_id": "…", "id": "payments-heroku", "type": "heroku",
  "binding": "payments-api", "token_ref": "secret://integrations/heroku"}
 ```
+
+#### Sync target fields by kind
+
+Each entry of `secret_integrations.sync_targets` binds one target to one tenant.
+Every kind takes `tenant_id`, `id` (unique within the tenant), `type` and
+`endpoint`. A hosted kind (the table above) may leave `endpoint` empty to use its
+vendor's address; every other kind requires it.
+
+- **References.** A field that ends in `_ref` holds a reference, never the value.
+  Use `file:/absolute/path` (a file the control plane can read) or `secret://<name>`
+  (a secret in that tenant's store). A bare value, or a relative path, stops startup.
+- **`endpoint`** is the API origin of the target, with no path (`https://api.github.com`).
+  It must be `https://`.
+- **`allow_insecure_loopback: true`** lets `endpoint` be a plain `http://` address on
+  `localhost`, `127.0.0.0/8` or `::1`, for an emulator on the same host. Startup
+  refuses it with an `https://` or non-loopback endpoint.
+- **`allow_private_endpoint: true`** lets the target resolve to a private address. It
+  requires `private_egress_cidrs`, the list of CIDR ranges the control plane may
+  reach for this target. `private_egress_cidrs` without `allow_private_endpoint` is
+  refused too.
+
+| `type` | Required | Optional | Credential |
+|---|---|---|---|
+| `aws-secrets-manager` | `region`, `access_key_id` | `session_token_ref`, `workload_identity_endpoint` | `secret_access_key_ref` (required). Or set `aws_workload_identity: true` and leave all three static fields out. |
+| `aws-parameter-store` | `endpoint`, `region`, `access_key_id` | `path_prefix`, `kms_key_id`, `session_token_ref` | `secret_access_key_ref` |
+| `gcp-secret-manager` | `project` | `workload_identity_endpoint`, `workload_identity_impersonation_endpoint` | `token_ref`. Or set `gcp_workload_identity: true` and leave `token_ref` out. |
+| `azure-key-vault` | none | `api_version`, `workload_identity_endpoint` | `token_ref`. Or set `azure_workload_identity: true` and leave `token_ref` out. |
+| `github-actions` | `owner`, `repo` | none | `token_ref` |
+| `gitlab-ci` | `project_id` | `environment_scope` | `token_ref` |
+| `vercel` | `project_id` | `team_id`, `targets` | `token_ref` |
+| `netlify` | `account_id` | `site_id`, `deploy_context`, `scopes` | `token_ref` |
+| `generic-ci-json` | `provider` | `signing_key_ref` | `token_ref` (optional) |
+| `webhook` | `signing_key_ref` | `token_ref`, `body_template` | `signing_key_ref` signs each delivery |
+| `kubernetes-secrets` | `namespace` | none | `token_ref` (a service account token) |
+| `terraform-cloud-opentofu` | `workspace_id` | `variable_category` (`terraform` or `env`), `hcl` (terraform variables only), `description` | `token_ref` |
+| `vault-kv-v2` | `mount` | `path_prefix`, `field`, `vault_namespace` | `token_ref` |
+
+`mount` and `path_prefix` are plain path segments: no `.` or `..`, no empty segment
+and no backslash. The AWS access key ID, the region, the project and the other
+non-secret identifiers are plain values, not references. Hosted kinds take
+`binding`, `token_ref` and, where the table above says so, `username`.
+
+One entry of each kind, in YAML:
+
+```yaml
+secret_integrations:
+  sync_targets:
+    - {tenant_id: "<tenant-id>", id: aws-prod, type: aws-secrets-manager,
+       endpoint: "https://secretsmanager.us-east-1.amazonaws.com", region: us-east-1,
+       access_key_id: AKIAEXAMPLE, secret_access_key_ref: "file:/run/secrets/aws-sync-key"}
+    - {tenant_id: "<tenant-id>", id: aws-params, type: aws-parameter-store,
+       endpoint: "https://ssm.us-east-1.amazonaws.com", region: us-east-1,
+       access_key_id: AKIAEXAMPLE, secret_access_key_ref: "file:/run/secrets/aws-sync-key",
+       path_prefix: /payments}
+    - {tenant_id: "<tenant-id>", id: gcp-prod, type: gcp-secret-manager,
+       endpoint: "https://secretmanager.googleapis.com", project: payments-prod,
+       token_ref: "file:/run/secrets/gcp-token"}
+    - {tenant_id: "<tenant-id>", id: azure-prod, type: azure-key-vault,
+       endpoint: "https://payments.vault.azure.net", token_ref: "file:/run/secrets/azure-token"}
+    - {tenant_id: "<tenant-id>", id: gh-payments, type: github-actions,
+       endpoint: "https://api.github.com", owner: example-org, repo: payments,
+       token_ref: "secret://integrations/github"}
+    - {tenant_id: "<tenant-id>", id: gl-payments, type: gitlab-ci,
+       endpoint: "https://gitlab.example.com", project_id: "1234",
+       token_ref: "secret://integrations/gitlab", environment_scope: production}
+    - {tenant_id: "<tenant-id>", id: vercel-web, type: vercel,
+       endpoint: "https://api.vercel.com", project_id: prj_example,
+       token_ref: "secret://integrations/vercel", targets: [production]}
+    - {tenant_id: "<tenant-id>", id: netlify-web, type: netlify,
+       endpoint: "https://api.netlify.com/api/v1", account_id: example-team,
+       token_ref: "secret://integrations/netlify"}
+    - {tenant_id: "<tenant-id>", id: ci-json, type: generic-ci-json,
+       endpoint: "https://ci.example.com", provider: example-ci,
+       token_ref: "file:/run/secrets/ci-token"}
+    - {tenant_id: "<tenant-id>", id: receiver, type: webhook,
+       endpoint: "https://hooks.example.com/trstctl",
+       signing_key_ref: "file:/run/secrets/webhook-key"}
+    - {tenant_id: "<tenant-id>", id: k8s-payments, type: kubernetes-secrets,
+       endpoint: "https://kubernetes.example.com:6443", namespace: payments,
+       token_ref: "file:/run/secrets/k8s-token"}
+    - {tenant_id: "<tenant-id>", id: tfc-prod, type: terraform-cloud-opentofu,
+       endpoint: "https://app.terraform.io", workspace_id: ws-example,
+       token_ref: "secret://integrations/tfc", variable_category: env}
+    - {tenant_id: "<tenant-id>", id: vault-kv, type: vault-kv-v2,
+       endpoint: "https://vault.example.com:8200", mount: secret, path_prefix: trstctl,
+       token_ref: "file:/run/secrets/vault-token"}
+```
+
+A target on a private network, and one on the same host, add these fields:
+
+```yaml
+    - {tenant_id: "<tenant-id>", id: internal-vault, type: vault-kv-v2,
+       endpoint: "https://vault.corp.example:8200", mount: secret,
+       token_ref: "file:/run/secrets/vault-token",
+       allow_private_endpoint: true, private_egress_cidrs: ["10.20.0.0/16"]}
+    - {tenant_id: "<tenant-id>", id: local-vault, type: vault-kv-v2,
+       endpoint: "http://127.0.0.1:8200", mount: secret,
+       token_ref: "file:/run/secrets/vault-token", allow_insecure_loopback: true}
+```
+
+Run `trstctl --check-config` after an edit. It reports the entry by position
+(`secret_integrations.sync_targets[3]`) and names the field that is missing or
+refused. For a secret that a sync sends, see [Secret sync](features/secrets.md#secret-sync-f68).
 
 ### Privileged access broker targets
 

@@ -572,7 +572,7 @@ func (a *API) machineLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	tenantID := r.Header.Get("X-Tenant-ID")
 	if tenantID == "" {
-		a.writeProblem(w, problem.New(http.StatusBadRequest, "X-Tenant-ID is required for machine login"))
+		a.writeProblem(w, problem.New(http.StatusBadRequest, "X-Tenant-ID is required for machine login: send the X-Tenant-ID header (the CLI takes --tenant <tenant-id> or TRSTCTL_TENANT)"))
 		return
 	}
 	if a.tenantCrypto != nil {
@@ -929,7 +929,9 @@ func (a *API) listMachineAuthMethods(w http.ResponseWriter, r *http.Request) {
 // display status computed from expires_at; the projection stores only
 // active/revoked so the ledger needs no expiry worker.
 type machineSessionInfo struct {
-	ID        string     `json:"id"`
+	ID string `json:"id"`
+	// SessionID repeats ID under the name the login response uses.
+	SessionID string     `json:"session_id"`
 	Principal string     `json:"principal"`
 	Method    string     `json:"method"`
 	Scopes    []string   `json:"scopes,omitempty"`
@@ -946,7 +948,7 @@ func machineSessionDisplay(m store.MachineSession, now time.Time) machineSession
 		status = "expired"
 	}
 	return machineSessionInfo{
-		ID: m.ID, Principal: m.Principal, Method: m.Method, Scopes: m.Scopes,
+		ID: m.ID, SessionID: m.ID, Principal: m.Principal, Method: m.Method, Scopes: m.Scopes,
 		Status: status, IssuedAt: m.IssuedAt, ExpiresAt: m.ExpiresAt,
 		RevokedAt: m.RevokedAt, RevokedBy: m.RevokedBy,
 	}

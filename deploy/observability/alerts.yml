@@ -834,6 +834,15 @@ groups:
           summary: "a managed certificate is close to expiry, or revoked, without a replacement"
           description: "Under a sixth of the certificate's lifetime is left, and renewal started in its last third or earlier; or the certificate was revoked and is still in service. Check the signer (trstctl_signer_up), the agent of the destination, and the identity's renewal failure."
 
+      - alert: TrstctlSecretRotationSchedulesOverdue
+        expr: max(trstctl_secret_rotation_schedules_overdue) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "a secret rotation schedule is more than ten minutes past its due time"
+          description: "The leader runs due schedules every secrets.rotation_scheduler_interval. If you turned that off, make sure your own scheduler calls POST /api/v1/secrets/rotation-schedules/run-due. Otherwise open Secrets in the console, read the schedule's last status, and check the server log for a scheduled secret rotation tick that did not finish."
+
       - alert: TrstctlRenewalsFailing
         expr: max(trstctl_lifecycle_renewals_failing) > 0
         for: 15m

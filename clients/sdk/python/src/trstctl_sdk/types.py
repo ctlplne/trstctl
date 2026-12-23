@@ -10619,6 +10619,7 @@ MachineSession = TypedDict(
         'revoked_at': str,
         'revoked_by': str,
         'scopes': list[str],
+        'session_id': str,
         'status': str,
     },
     total=False,
@@ -18002,11 +18003,14 @@ SecretRotationPreview = TypedDict(
     {
         'blockers': list[str],
         'capability': str,
+        'current_value_form': str,
         'current_version': int,
         'effect_free': bool,
         'execute_external_effects': list[str],
         'execute_writes': list[str],
         'key': str,
+        'new_value_description': str,
+        'new_value_form': str,
         'next_version': int,
         'old_ref': str,
         'preview_external_effects': list[str],
@@ -18020,6 +18024,7 @@ SecretRotationPreview = TypedDict(
         'rotation_phase': str,
         'secret_data_handling': str,
         'target': str,
+        'value_form_change': bool,
     },
     total=False,
 )
@@ -18027,6 +18032,7 @@ SecretRotationPreview = TypedDict(
 SecretRotationRequest = TypedDict(
     'SecretRotationRequest',
     {
+        'accept_value_form_change': bool,
         'acknowledge_single_phase': bool,
         'consumers': list[str],
         'key': str,
@@ -18091,6 +18097,7 @@ SecretRotationScheduleList = TypedDict(
 SecretRotationScheduleRequest = TypedDict(
     'SecretRotationScheduleRequest',
     {
+        'accept_value_form_change': bool,
         'acknowledge_single_phase': bool,
         'consumers': list[str],
         'enabled': bool,
@@ -18285,6 +18292,7 @@ SecretScopedSyncRequest = TypedDict(
 SecretStaticRotation = TypedDict(
     'SecretStaticRotation',
     {
+        'attempts': int,
         'consumer_adoption': str,
         'consumer_states': list[dict[str, Any]],
         'consumers': list[str],
@@ -18294,8 +18302,10 @@ SecretStaticRotation = TypedDict(
         'expected_version': int,
         'id': str,
         'key': str,
+        'last_failure_cause': str,
         'new_expires_at': str,
         'new_ref': str,
+        'next_attempt_at': str,
         'old_ref': str,
         'phase': str,
         'provider': str,

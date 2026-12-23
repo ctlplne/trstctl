@@ -3,11 +3,12 @@ import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import SecretSharingWorkflow from "@/pages/secrets/SecretSharingWorkflow";
 import { ApiError } from "@/lib/api";
+import { IntlProvider } from "@/i18n/I18nProvider";
 
-const { redeem } = vi.hoisted(() => ({ redeem: vi.fn() }));
+const { redeem, previewShare, createShare } = vi.hoisted(() => ({ redeem: vi.fn(), previewShare: vi.fn(), createShare: vi.fn() }));
 vi.mock("@/lib/api", async (original) => {
   const actual = await original<typeof import("@/lib/api")>();
-  return { ...actual, api: { ...actual.api, redeemShare: redeem } };
+  return { ...actual, api: { ...actual.api, redeemShare: redeem, previewShare, createShare } };
 });
 
 function openSharing() {
@@ -72,5 +73,30 @@ describe("one-time share redemption recovery", () => {
     await user.click(screen.getByRole("button", { name: "Redeem share" }));
     expect(await screen.findByText("share not found or already consumed")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Retry same redemption" })).not.toBeInTheDocument();
+  });
+
+  it("shows the time zone beside the expiry of a new share token", async () => {
+    previewShare.mockResolvedValue({
+      effect_free: true, ready: true, blockers: [], request_fingerprint: "fp", effective_ttl_seconds: 300,
+      required_permission: "secrets:write", secret_data_handling: "Nothing is stored.",
+    });
+    createShare.mockResolvedValue({ token: "fixture-share-token", expires_at: "2026-06-19T12:00:00Z" });
+    render(
+      <IntlProvider initialLocale="en-US" initialTimeZone="Asia/Kolkata">
+        <SecretSharingWorkflow
+          approvalItems={[]}
+          approvalBusyKey={null}
+          canRetryApproval={() => false}
+          onApprove={() => {}}
+          onRetryApproval={() => {}}
+          blocked={false}
+        />
+      </IntlProvider>,
+    );
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText("Value to share"), "fixture-value");
+    await user.click(screen.getByRole("button", { name: "Review without creating" }));
+    await user.click(await screen.findByRole("button", { name: "Create reviewed share" }));
+    expect(await screen.findByText(/Expires Jun 19, 2026, 5:30 PM GMT\+5:30\./)).toBeInTheDocument();
   });
 });

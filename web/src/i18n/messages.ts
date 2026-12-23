@@ -9020,8 +9020,50 @@ export const messages = {
   },
   "secrets.projects.restricted": { defaultMessage: "Restricted environments", description: "Restricted environments field." },
   "secrets.projects.restrictedHelp": {
-    defaultMessage: "Comma-separated slugs open only to granted members.",
+    defaultMessage: "Comma-separated slugs open only to granted members. Every environment starts restricted; remove a slug to leave it open.",
     description: "Help for the restricted environments.",
+  },
+  "secrets.projects.unrestrictedNote": {
+    defaultMessage:
+      "An environment that is not restricted can be read by everybody in the workspace who holds secrets:read. A restricted environment is open only to the members you grant.",
+    description: "Note on the environment fields of the create-project form: what an unrestricted environment exposes.",
+  },
+  "secrets.valueForm.bare_value": { defaultMessage: "a bare password or token", description: "Form of a stored secret value: just the credential." },
+  "secrets.valueForm.connection_url": {
+    defaultMessage: "a complete connection URL",
+    description: "Form of a stored secret value: a URL with user and password.",
+  },
+  "secrets.valueForm.connection_keywords": {
+    defaultMessage: "a connection string of key=value words",
+    description: "Form of a stored secret value: a keyword connection string.",
+  },
+  "secrets.valueForm.mysql_dsn": { defaultMessage: "a connection string", description: "Form of a stored secret value: a MySQL data source name." },
+  "secrets.valueForm.json": { defaultMessage: "a JSON document", description: "Form of a stored secret value: a JSON document." },
+  "secrets.valueForm.unknown": { defaultMessage: "an unknown form", description: "Form of a stored secret value the console does not know." },
+  "secrets.valueForm.change": {
+    defaultMessage: "The stored value is {current}. This rotation writes {next}. Applications that read the current form fail after the first rotation.",
+    description: "Explains that a rotation changes the form of the stored secret value.",
+  },
+  "secrets.valueForm.accept": {
+    defaultMessage: "I accept the change of form",
+    description: "Checkbox that accepts a rotation changing the form of the value.",
+  },
+  "secrets.rotationHistory.attemptFailed": {
+    defaultMessage: "Attempt {attempt} failed: {cause} Next attempt {when}.",
+    description: "A rotation command that failed and will be tried again.",
+  },
+  "secrets.rotationHistory.failedBecause": { defaultMessage: "Failed: {cause}", description: "A rotation command that stopped, with the cause." },
+  "secrets.rotationHistory.cause.target_unreachable": {
+    defaultMessage: "The target could not be reached.",
+    description: "Failure cause of a rotation command.",
+  },
+  "secrets.rotationHistory.cause.target_refused_sign_in": {
+    defaultMessage: "The target refused the sign-in of the account.",
+    description: "Failure cause of a rotation command.",
+  },
+  "secrets.rotationHistory.cause.target_refused_change": {
+    defaultMessage: "The target refused the change.",
+    description: "Failure cause of a rotation command.",
   },
   "secrets.projects.create": { defaultMessage: "Create project", description: "Create a secrets project." },
   "secrets.route.sync": {

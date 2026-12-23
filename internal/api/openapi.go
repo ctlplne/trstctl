@@ -8050,11 +8050,13 @@ func componentSchemas() map[string]*Schema {
 		Description: "Static rotations (A240): the approved deadline, in seconds after verification (0 to 2592000), at which the predecessor retires even if a named consumer never reports."}
 	rotationAcknowledge := &Schema{Type: "boolean",
 		Description: "Static rotations (A240): accept a single-phase provider, which invalidates the current credential when it issues the next; such a rotation is refused without it."}
+	rotationAcceptForm := &Schema{Type: "boolean",
+		Description: "Static rotations: accept that the rotation writes the secret's value in another form than the current one, for example a complete connection URL where a bare password was stored. Without it such a rotation is refused with 409 (code value_form_change)."}
 	secretRotationReq := object(map[string]*Schema{
 		"provider": rotationProvider, "key": str(), "old_ref": str(),
 		"target": str(), "remote_key": str(), "ttl_seconds": rotationTTL,
 		"consumers": rotationConsumers, "retire_after_seconds": rotationRetireAfter,
-		"acknowledge_single_phase": rotationAcknowledge,
+		"acknowledge_single_phase": rotationAcknowledge, "accept_value_form_change": rotationAcceptForm,
 	}, "provider", "key", "old_ref")
 	secretRotation := object(map[string]*Schema{
 		"key": str(), "old_ref": str(), "new_ref": str(),
@@ -8065,9 +8067,12 @@ func componentSchemas() map[string]*Schema {
 	}, "key", "old_ref", "new_ref", "completed", "queued", "rolled_back", "rollback_attempted", "rollback_failed")
 	secretStaticRotation := object(map[string]*Schema{
 		"id": uuid(), "provider": str(), "provider_type": str(), "key": str(), "old_ref": str(), "new_ref": str(),
-		"phase":            {Type: "string", Enum: []string{"queued", "staged", "cutover", "verified", "completed", "rolled_back", "rollback_failed", "failed", "retire_pending"}},
-		"terminal":         {Type: "boolean"},
-		"expected_version": {Type: "integer"}, "result_version": {Type: "integer"}, "restored_version": {Type: "integer"},
+		"phase":              {Type: "string", Enum: []string{"queued", "staged", "cutover", "verified", "completed", "rolled_back", "rollback_failed", "failed", "retire_pending"}},
+		"terminal":           {Type: "boolean"},
+		"last_failure_cause": {Type: "string", Enum: []string{"target_unreachable", "target_refused_sign_in", "target_refused_change"}, Description: "Why the last delivery attempt stopped: the target could not be reached, refused the sign-in, or refused the change. Never the target's own text."},
+		"attempts":           {Type: "integer", Description: "Delivery attempts made so far, shown while the command waits or after a stop with a cause."},
+		"next_attempt_at":    timestamp(),
+		"expected_version":   {Type: "integer"}, "result_version": {Type: "integer"}, "restored_version": {Type: "integer"},
 		"verify_mode": str(), "error": str(), "schedule_id": uuid(),
 		"ttl_seconds": {Type: "integer"}, "new_expires_at": timestamp(),
 		"consumers": {Type: "array", Items: str()}, "retire_after_seconds": {Type: "integer"},
@@ -8090,6 +8095,7 @@ func componentSchemas() map[string]*Schema {
 		"provider": str(), "key": str(), "old_ref": str(), "target": str(), "remote_key": str(),
 		"current_version": {Type: "integer"}, "next_version": {Type: "integer"},
 		"required_permission": str(), "request_fingerprint": str(),
+		"current_value_form": str(), "new_value_form": str(), "new_value_description": str(), "value_form_change": {Type: "boolean"},
 		"blockers":                 {Type: "array", Items: str()},
 		"preview_writes":           {Type: "array", Items: str()},
 		"preview_external_effects": {Type: "array", Items: str()},
@@ -8160,8 +8166,8 @@ func componentSchemas() map[string]*Schema {
 		"interval_seconds": {Type: "integer"}, "enabled": {Type: "boolean"},
 		"next_run_at": timestamp(),
 		"consumers":   rotationConsumers, "retire_after_seconds": rotationRetireAfter,
-		"acknowledge_single_phase": rotationAcknowledge,
-		"ttl_seconds":              secretRotationScheduleTTL,
+		"acknowledge_single_phase": rotationAcknowledge, "accept_value_form_change": rotationAcceptForm,
+		"ttl_seconds": secretRotationScheduleTTL,
 	}, "name", "provider", "key", "old_ref", "interval_seconds")
 	secretRotationRunStatuses := []string{
 		"completed", "queued", "failed", "rolled_back", "rollback_failed", "retire_pending", "delivery_failed", "unsupported",
@@ -10486,7 +10492,7 @@ func componentSchemas() map[string]*Schema {
 		}, "name", "type", "source", "jwks_configured"),
 		"MachineAuthMethodList": list("MachineAuthMethod"),
 		"MachineSession": object(map[string]*Schema{
-			"id": str(), "principal": str(), "method": str(),
+			"id": str(), "session_id": str(), "principal": str(), "method": str(),
 			"scopes":     {Type: "array", Items: str()},
 			"status":     {Type: "string", Enum: []string{"active", "expired", "revoked"}},
 			"issued_at":  timestamp(),

@@ -20,6 +20,7 @@ import { ErrorState } from "@/components/StatePrimitives";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { ValueFormChangeNotice, isValueFormBlocker, type ValueFormFacts, valueFormRefusal } from "@/pages/secrets/ValueFormChange";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -370,6 +371,8 @@ function SecretsWorkspace() {
     retirementDelay,
   ]);
   const acceptedSinglePhase = staticProvider && termsKey === acceptedTerms;
+  const [acceptedFormTerms, setAcceptedFormTerms] = useState<string | null>(null);
+  const acceptedFormChange = staticProvider && termsKey === acceptedFormTerms;
   const [rotationRunBusy, setRotationRunBusy] = useState(false);
   const [rotationRunError, setRotationRunError] = useState<{ stage: "review" | "rejected" | "unknown"; message: string } | null>(null);
   const uncertainRotation = rotationRunError?.stage === "unknown";
@@ -393,6 +396,7 @@ function SecretsWorkspace() {
       ...(consumers.length ? { consumers } : {}),
       ...(staticProvider && retirementDelay ? { retire_after_seconds: Number(retirementDelay) } : {}),
       ...(acceptedSinglePhase ? { acknowledge_single_phase: true } : {}),
+      ...(acceptedFormChange ? { accept_value_form_change: true } : {}),
       key: rotationRunKey.trim(),
       old_ref: rotationRunOldRef.trim(),
       provider: rotationRunProvider.trim(),
@@ -411,11 +415,16 @@ function SecretsWorkspace() {
     applicationLabels,
     retirementDelay,
     acceptedSinglePhase,
+    acceptedFormChange,
   ]);
   const rotationRequestKey = JSON.stringify([termsKey, rotationRequest]);
   const canRotate = writeStore && !loadError && !capabilityError;
   const reviewedRotation = canRotate && rotationPreview?.requestKey === rotationRequestKey ? rotationPreview : null;
   const showConsent = canRotate && staticProvider && rotationPreview?.termsKey === termsKey && rotationPreview.plan.rotation_phase === "single_phase";
+  // The preview answers with the forms of the current and the new value; the
+  // generated type does not list them yet.
+  const formFacts: ValueFormFacts & { value_form_change?: boolean } = (rotationPreview?.plan ?? {}) as ValueFormFacts & { value_form_change?: boolean };
+  const showFormConsent = canRotate && staticProvider && rotationPreview?.termsKey === termsKey && formFacts.value_form_change === true;
 
   const [rotationSchedules, setRotationSchedules] = useState<SecretRotationSchedule[] | null>(null);
   const [scheduleDialogOpen, setScheduleDialogOpen] = useState(false);
@@ -430,6 +439,10 @@ function SecretsWorkspace() {
   const [scheduleEnabled, setScheduleEnabled] = useState(true);
   const [scheduleBusy, setScheduleBusy] = useState(false);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
+  // Set when the server refuses a static schedule because it would change the
+  // form of the stored value; the operator may then accept the change.
+  const [scheduleFormChange, setScheduleFormChange] = useState<ValueFormFacts | null>(null);
+  const [scheduleAcceptForm, setScheduleAcceptForm] = useState(false);
   const [runDueBusy, setRunDueBusy] = useState(false);
   const [runDueError, setRunDueError] = useState<string | null>(null);
   const [dueRuns, setDueRuns] = useState<SecretRotationScheduleRun[] | null>(null);
@@ -1220,6 +1233,7 @@ function SecretsWorkspace() {
     try {
       setRotationRun(await api.runSecretRotation(reviewedRotation.request, reviewedRotation.idempotencyKey));
       setAcceptedTerms(null);
+      setAcceptedFormTerms(null);
       setRotationPreview(null);
     } catch (err) {
       const rejected = err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408;
@@ -1232,6 +1246,8 @@ function SecretsWorkspace() {
   function closeScheduleDialog() {
     setScheduleDialogOpen(false);
     setScheduleError(null);
+    setScheduleFormChange(null);
+    setScheduleAcceptForm(false);
   }
 
   async function submitRotationSchedule(event: FormEvent<HTMLFormElement>) {
@@ -1279,7 +1295,10 @@ function SecretsWorkspace() {
         enabled: scheduleEnabled,
         ...(nextRunAt ? { next_run_at: nextRunAt } : {}),
         ...(dynamicLease ? { ttl_seconds: ttlSeconds } : {}),
+        ...(scheduleAcceptForm && scheduleFormChange ? { accept_value_form_change: true } : {}),
       });
+      setScheduleFormChange(null);
+      setScheduleAcceptForm(false);
       setScheduleDialogOpen(false);
       setScheduleName("");
       setScheduleKey("");
@@ -1289,6 +1308,14 @@ function SecretsWorkspace() {
       setNotice(`Rotation schedule ${created.name} created; next run ${formatDate(created.next_run_at)}.`);
       await refreshRotationSchedules();
     } catch (err) {
+      const change = valueFormRefusal(err);
+      if (change) {
+        // The notice below says it in full; do not repeat the server's sentence.
+        setScheduleFormChange(change);
+        setScheduleAcceptForm(false);
+        setScheduleError(null);
+        return;
+      }
       setScheduleError(apiProblemMessage(err, "Could not create rotation schedule"));
     } finally {
       setScheduleBusy(false);
@@ -1840,6 +1867,14 @@ function SecretsWorkspace() {
                           />
                         )}
                       </Field>
+                      {showFormConsent && (
+                        <ValueFormChangeNotice
+                          className="md:col-span-2 xl:col-span-3"
+                          facts={formFacts}
+                          checked={acceptedFormChange}
+                          onChange={(accepted) => setAcceptedFormTerms(accepted ? termsKey : null)}
+                        />
+                      )}
                       {showConsent && (
                         <label className="flex items-start gap-3 p-3 rounded-control border border-status-warning/50 text-sm font-medium md:col-span-2 xl:col-span-3">
                           <Checkbox checked={acceptedSinglePhase} onChange={(e) => setAcceptedTerms(e.target.checked ? termsKey : null)} />
@@ -1911,13 +1946,15 @@ function SecretsWorkspace() {
                     <p className="rounded-control border border-status-info/30 bg-status-info/10 px-3 py-2 text-sm text-status-info">
                       {reviewedRotation.plan.secret_data_handling}
                     </p>
-                    {reviewedRotation.plan.blockers.length > 0 && (
+                    {reviewedRotation.plan.blockers.filter((blocker) => !isValueFormBlocker(blocker)).length > 0 && (
                       <div>
                         <h5 className="text-sm font-semibold text-risk-critical">{t("secrets.rotation.blockersHeading")}</h5>
                         <ul className="mt-1 list-disc space-y-1 ps-5 text-sm text-risk-critical">
-                          {reviewedRotation.plan.blockers.map((blocker) => (
-                            <li key={blocker}>{blocker}</li>
-                          ))}
+                          {reviewedRotation.plan.blockers
+                            .filter((blocker) => !isValueFormBlocker(blocker))
+                            .map((blocker) => (
+                              <li key={blocker}>{blocker}</li>
+                            ))}
                         </ul>
                       </div>
                     )}
@@ -3311,6 +3348,7 @@ function SecretsWorkspace() {
               <input type="checkbox" checked={scheduleEnabled} onChange={(event) => setScheduleEnabled(event.target.checked)} />
               {translateNow("source.enabled.92c1cdfdf4")}
             </label>
+            {scheduleFormChange && <ValueFormChangeNotice facts={scheduleFormChange} checked={scheduleAcceptForm} onChange={setScheduleAcceptForm} />}
             {scheduleError && (
               <p role="alert" className="text-sm text-destructive">
                 {scheduleError}

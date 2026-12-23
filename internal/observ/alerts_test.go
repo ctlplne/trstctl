@@ -96,6 +96,7 @@ func TestAlertRulesReferenceRealMetrics(t *testing.T) {
 	reg.GaugeVec("trstctl_external_ca_client_certificate_expiry_timestamp_seconds", "Unix time at which the certificate that this deployment shows to an external CA ends.", []string{"external_ca"}).WithLabelValues("ejbca").Set(1)
 	// The renewal gauges and the scheduler's clock, sampled by the server's
 	// renewal-health monitor and lifecycle sweep.
+	reg.Gauge("trstctl_secret_rotation_schedules_overdue", "Enabled secret rotation schedules, across tenants, whose due time passed more than ten minutes ago without a run.").Set(1)
 	reg.Gauge("trstctl_lifecycle_renewals_failing", "Managed certificates whose last renewal failed.").Set(1)
 	reg.Gauge("trstctl_lifecycle_renewals_overdue", "Managed certificates in service with under a sixth of their lifetime left and no replacement.").Set(1)
 	reg.Gauge("trstctl_lifecycle_certificates_expired", "Managed certificates that have expired and are still in service.").Set(1)

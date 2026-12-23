@@ -7671,6 +7671,7 @@ export interface MachineSession {
   revoked_at?: string;
   revoked_by?: string;
   scopes?: string[];
+  session_id?: string;
   status: "active" | "expired" | "revoked";
 }
 
@@ -12954,11 +12955,14 @@ export interface SecretRotationDueRun {
 export interface SecretRotationPreview {
   blockers: string[];
   capability: "F37";
+  current_value_form?: string;
   current_version?: number;
   effect_free: boolean;
   execute_external_effects: string[];
   execute_writes: string[];
   key: string;
+  new_value_description?: string;
+  new_value_form?: string;
   next_version?: number;
   old_ref: string;
   preview_external_effects: string[];
@@ -12972,9 +12976,11 @@ export interface SecretRotationPreview {
   rotation_phase?: "two_phase" | "single_phase";
   secret_data_handling: string;
   target?: string;
+  value_form_change?: boolean;
 }
 
 export interface SecretRotationRequest {
+  accept_value_form_change?: boolean;
   acknowledge_single_phase?: boolean;
   consumers?: string[];
   key: string;
@@ -13023,6 +13029,7 @@ export interface SecretRotationScheduleList {
 }
 
 export interface SecretRotationScheduleRequest {
+  accept_value_form_change?: boolean;
   acknowledge_single_phase?: boolean;
   consumers?: string[];
   enabled?: boolean;
@@ -13165,6 +13172,7 @@ export interface SecretScopedSyncRequest {
 }
 
 export interface SecretStaticRotation {
+  attempts?: number;
   consumer_adoption: "not_requested" | "pending" | "adopted";
   consumer_states?: { adopted: boolean; consumer: string; verified_version: number }[];
   consumers?: string[];
@@ -13174,8 +13182,10 @@ export interface SecretStaticRotation {
   expected_version: number;
   id: string;
   key: string;
+  last_failure_cause?: "target_unreachable" | "target_refused_sign_in" | "target_refused_change";
   new_expires_at?: string;
   new_ref: string;
+  next_attempt_at?: string;
   old_ref: string;
   phase: "queued" | "staged" | "cutover" | "verified" | "completed" | "rolled_back" | "rollback_failed" | "failed" | "retire_pending";
   provider: string;

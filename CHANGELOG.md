@@ -1,5 +1,24 @@
 ## [Unreleased]
 
+- Secret rotation schedules run by themselves. They waited for somebody to call `run-due`,
+  so a schedule without a timer of its own never rotated anything. The leading replica now
+  runs what is due, once a minute (`secrets.rotation_scheduler_interval`; set
+  `secrets.rotation_scheduler_enabled` to `false` if you keep your own timer), and a
+  schedule that missed several times runs once. `trstctl_secret_rotation_schedules_overdue`
+  and its alert tell when one does not run.
+- A rotation that would change what a secret holds asks first. The first rotation of a
+  database password stored a whole connection URL, and the application that read a password
+  failed. The preview names both forms, and the run and the schedule need
+  `accept_value_form_change`.
+- A rotation and a scoped sync that cannot go on name the cause: the target could not be
+  reached, it refused the sign-in or the change, or its mount is missing. A rotation also
+  shows its attempts and when it tries again.
+- A credential file may end with a line break. A token written with `echo` failed at the
+  target with an unrelated message.
+- Encrypting, decrypting or signing with a Transit key that does not exist answers `404` and
+  says so, also after the key was deleted. It answered `400` with "is not an AEAD key".
+- The console starts every new environment of a secrets project as restricted, and says who
+  can read one that is not.
 - An assistant finds the right tool. `trstctl-cli mcp serve` listed every tool that its token
   may call: hundreds, and megabytes of text, which most clients refuse. It now lists about 40
   for everyday questions, and `search_tools` and `use_tool` reach all the others.

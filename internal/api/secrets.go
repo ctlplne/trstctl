@@ -449,22 +449,32 @@ type secretRotationRequest struct {
 	// AcknowledgeSinglePhase accepts a provider that invalidates the current
 	// credential when it issues the next (A240).
 	AcknowledgeSinglePhase bool `json:"acknowledge_single_phase,omitempty"`
+	// AcceptValueFormChange accepts that a static rotation writes the secret's
+	// value in another form than the current one (a bare password becomes a
+	// connection URL).
+	AcceptValueFormChange bool `json:"accept_value_form_change,omitempty"`
 }
 
 type secretRotationPreviewResponse struct {
-	RotationPhase          string   `json:"rotation_phase,omitempty"`
-	Capability             string   `json:"capability"`
-	Ready                  bool     `json:"ready"`
-	EffectFree             bool     `json:"effect_free"`
-	Provider               string   `json:"provider"`
-	Key                    string   `json:"key"`
-	OldRef                 string   `json:"old_ref"`
-	Target                 string   `json:"target,omitempty"`
-	RemoteKey              string   `json:"remote_key,omitempty"`
-	CurrentVersion         int      `json:"current_version,omitempty"`
-	NextVersion            int      `json:"next_version,omitempty"`
-	RequiredPermission     string   `json:"required_permission"`
-	RequestFingerprint     string   `json:"request_fingerprint"`
+	RotationPhase      string `json:"rotation_phase,omitempty"`
+	Capability         string `json:"capability"`
+	Ready              bool   `json:"ready"`
+	EffectFree         bool   `json:"effect_free"`
+	Provider           string `json:"provider"`
+	Key                string `json:"key"`
+	OldRef             string `json:"old_ref"`
+	Target             string `json:"target,omitempty"`
+	RemoteKey          string `json:"remote_key,omitempty"`
+	CurrentVersion     int    `json:"current_version,omitempty"`
+	NextVersion        int    `json:"next_version,omitempty"`
+	RequiredPermission string `json:"required_permission"`
+	RequestFingerprint string `json:"request_fingerprint"`
+	// The forms of the current value and of the value the rotation writes,
+	// and a plain description of the new one; no secret is shown.
+	CurrentValueForm       string   `json:"current_value_form,omitempty"`
+	NewValueForm           string   `json:"new_value_form,omitempty"`
+	NewValueDescription    string   `json:"new_value_description,omitempty"`
+	ValueFormChange        bool     `json:"value_form_change"`
 	Blockers               []string `json:"blockers"`
 	PreviewWrites          []string `json:"preview_writes"`
 	PreviewExternalEffects []string `json:"preview_external_effects"`
@@ -503,6 +513,7 @@ type secretRotationScheduleRequest struct {
 	Consumers              []string   `json:"consumers,omitempty"`
 	RetireAfterSeconds     int        `json:"retire_after_seconds,omitempty"`
 	AcknowledgeSinglePhase bool       `json:"acknowledge_single_phase,omitempty"`
+	AcceptValueFormChange  bool       `json:"accept_value_form_change,omitempty"`
 	// TTLSeconds is the lease lifetime each scheduled dynamic-lease rotation
 	// issues (A201-L1); required for dynamic-lease:<provider>, refused otherwise.
 	TTLSeconds *int `json:"ttl_seconds,omitempty"`
@@ -1234,6 +1245,9 @@ func (a *API) rotateStaticSecret(w http.ResponseWriter, r *http.Request) {
 			if tenantID != bindingTenantID {
 				return 0, nil, errors.New("api: static rotation binding tenant changed")
 			}
+			if err := a.refuseStaticValueFormChange(ctx, tenantID, req, req.AcceptValueFormChange); err != nil {
+				return 0, nil, err
+			}
 			if _, _, err := a.staticRotationProvider(tenantID, req.Provider, req.Key); err == nil && req.TTLSeconds != nil {
 				// A configured provider refuses the compatibility TTL field like
 				// a connector does; an unconfigured one keeps its typed 503 below.
@@ -1393,6 +1407,9 @@ func (a *API) createSecretRotationSchedule(w http.ResponseWriter, r *http.Reques
 		}
 		if staticProvider, _, err := a.staticRotationProvider(tenantID, provider, key); err == nil {
 			if err := checkStaticRotationPhase(staticProvider, key, req.AcknowledgeSinglePhase); err != nil {
+				return 0, nil, err
+			}
+			if err := a.refuseStaticValueFormChange(ctx, tenantID, rotationRequest, req.AcceptValueFormChange); err != nil {
 				return 0, nil, err
 			}
 		}

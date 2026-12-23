@@ -3856,6 +3856,10 @@ type SecretRotationScheduleRan struct {
 	Status         string `json:"status"`
 	NewRef         string `json:"new_ref,omitempty"`
 	Error          string `json:"error,omitempty"`
+	// MissedEdges is how many further due times had passed when this run began. The run
+	// stands for them, so the schedule goes on at the next one. Earlier releases recorded
+	// none and ran once for each.
+	MissedEdges int `json:"missed_edges,omitempty"`
 }
 
 // Resolve returns the raw registration and configuration stream sequences the
@@ -9594,7 +9598,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			Key: pl.Key, OldRef: pl.OldRef, IntervalSeconds: pl.IntervalSeconds,
 			ConfigEventSequence: configSequence, CommandKey: pl.CommandKey,
 			RequestBinding: pl.RequestBinding, Status: pl.Status,
-			NewRef: pl.NewRef, Error: pl.Error, RanAt: e.Time,
+			NewRef: pl.NewRef, Error: pl.Error, RanAt: e.Time, MissedEdges: pl.MissedEdges,
 			EventID: e.ID, EventType: e.Type, EventSequence: e.Sequence,
 			EventDigest: cryptoboundary.SHA256Hex(e.Data),
 		})

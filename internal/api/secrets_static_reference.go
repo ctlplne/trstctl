@@ -605,9 +605,9 @@ func (a *API) revokeStaticRotationReference(
 		return err
 	}
 	if revoker, ok := provider.(dynsecret.StaticRotationCredentialRevoker); ok {
-		return revoker.RevokeStaticRotationCredential(ctx, command.Key, reference)
+		return withStaticRotationCause(revoker.RevokeStaticRotationCredential(ctx, command.Key, reference))
 	}
-	return provider.Revoke(ctx, reference)
+	return withStaticRotationCause(provider.Revoke(ctx, reference))
 }
 
 func (a *API) authorizeStaticRotationReference(

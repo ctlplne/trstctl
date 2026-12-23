@@ -35,6 +35,25 @@ const (
 	KindSign Kind = "sign"
 )
 
+// ErrKeyNotFound means the tenant's keyring holds no key of the given name,
+// because it was never created or has been deleted.
+var ErrKeyNotFound = errors.New("transit: no such key")
+
+func absentKey(name string) error {
+	return keyMiss{msg: fmt.Sprintf("transit: key %q does not exist", name), cause: ErrKeyNotFound}
+}
+
+// noKey explains a missing key, and says so when the ring still holds the
+// record of its deletion. The caller holds k.mu.
+func (k *Keyring) noKey(name string) error {
+	for _, f := range k.retired {
+		if f.Action == FactDeleted && f.Key == name {
+			return keyMiss{msg: fmt.Sprintf("transit: key %q was deleted", name), cause: ErrKeyNotFound}
+		}
+	}
+	return keyMiss{msg: fmt.Sprintf("transit: key %q does not exist", name), cause: ErrKeyNotFound}
+}
+
 // ErrKeyringLimit means a tenant's transit keyring reached a bounded resource
 // limit. Existing versions remain readable and usable.
 var ErrKeyringLimit = errors.New("transit: keyring resource limit reached")
@@ -305,7 +324,7 @@ func (s *Service) ListKeyVersions(ctx context.Context, tenantID, name string) (K
 	if p := s.sharedState(); p != nil {
 		if err := s.readShared(ctx, p, tenantID, func(ring *Keyring) (err error) {
 			if ring == nil {
-				return fmt.Errorf("transit: unknown key %q", name)
+				return absentKey(name)
 			}
 			kind, versions, err = ring.ListKeyVersions(name)
 			return err
@@ -317,7 +336,7 @@ func (s *Service) ListKeyVersions(ctx context.Context, tenantID, name string) (K
 		k = s.rings[tenantID]
 		s.mu.Unlock()
 		if k == nil {
-			return "", nil, fmt.Errorf("transit: unknown key %q", name)
+			return "", nil, absentKey(name)
 		}
 		var err error
 		kind, versions, err = k.ListKeyVersions(name)
@@ -605,7 +624,7 @@ func (k *Keyring) Kind(name string) (Kind, error) {
 	defer k.mu.Unlock()
 	nk, ok := k.keys[name]
 	if !ok {
-		return "", missf("transit: unknown key %q", name)
+		return "", k.noKey(name)
 	}
 	return nk.kind, nil
 }
@@ -630,7 +649,7 @@ func (k *Keyring) ListKeyVersions(name string) (Kind, []KeyVersionInfo, error) {
 	defer k.mu.Unlock()
 	nk, ok := k.keys[name]
 	if !ok {
-		return "", nil, missf("transit: unknown key %q", name)
+		return "", nil, k.noKey(name)
 	}
 	versions := make([]KeyVersionInfo, 0, nk.retained())
 	for version := nk.floor(); version <= nk.latest; version++ {
@@ -668,7 +687,7 @@ func (k *Keyring) rotate(ctx context.Context, name string, stage bool) (int, err
 	defer k.mu.Unlock()
 	nk, ok := k.keys[name]
 	if !ok {
-		return 0, missf("transit: unknown key %q", name)
+		return 0, k.noKey(name)
 	}
 	if nk.retained() >= maxTransitVersionsPerKey || nk.latest >= maxTransitVersionHistory ||
 		(nk.kind == KindSign && k.signingVersionCount() >= maxTransitSigningVersions) {
@@ -716,7 +735,10 @@ func (k *Keyring) Encrypt(ctx context.Context, name string, plaintext, aad []byt
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	nk, ok := k.keys[name]
-	if !ok || nk.kind != KindAEAD {
+	if !ok {
+		return "", k.noKey(name)
+	}
+	if nk.kind != KindAEAD {
 		return "", missf("transit: %q is not an AEAD key", name)
 	}
 	ver := nk.current()
@@ -738,7 +760,10 @@ func (k *Keyring) Decrypt(ctx context.Context, name, ciphertext string, aad []by
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	nk, ok := k.keys[name]
-	if !ok || nk.kind != KindAEAD {
+	if !ok {
+		return nil, k.noKey(name)
+	}
+	if nk.kind != KindAEAD {
 		return nil, missf("transit: %q is not an AEAD key", name)
 	}
 	ver, ct, err := parseCT(ciphertext)
@@ -794,7 +819,10 @@ func (k *Keyring) HMAC(ctx context.Context, name string, data []byte) ([]byte, e
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	nk, ok := k.keys[name]
-	if !ok || nk.kind != KindHMAC {
+	if !ok {
+		return nil, k.noKey(name)
+	}
+	if nk.kind != KindHMAC {
 		return nil, missf("transit: %q is not an HMAC key", name)
 	}
 	ver := nk.current()
@@ -815,7 +843,10 @@ func (k *Keyring) Sign(ctx context.Context, name string, message []byte) (sig, p
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	nk, ok := k.keys[name]
-	if !ok || nk.kind != KindSign {
+	if !ok {
+		return nil, nil, k.noKey(name)
+	}
+	if nk.kind != KindSign {
 		return nil, nil, missf("transit: %q is not a signing key", name)
 	}
 	ver := nk.current()
@@ -851,7 +882,10 @@ func (k *Keyring) VerifyNamed(ctx context.Context, name string, message, sig, pu
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	nk, ok := k.keys[name]
-	if !ok || nk.kind != KindSign {
+	if !ok {
+		return k.noKey(name)
+	}
+	if nk.kind != KindSign {
 		return missf("transit: %q is not a signing key", name)
 	}
 	if nk.latest >= len(nk.sign) {

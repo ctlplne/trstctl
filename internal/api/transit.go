@@ -236,6 +236,9 @@ func mapTransitError(err error) error {
 	if errors.Is(err, transit.ErrTrimRange) {
 		return errStatus(http.StatusBadRequest, "min_available_version must be above the oldest retained version and at most the current version")
 	}
+	if errors.Is(err, transit.ErrKeyNotFound) {
+		return errStatus(http.StatusNotFound, err.Error())
+	}
 	msg := err.Error()
 	switch {
 	case strings.Contains(msg, "unknown key"):

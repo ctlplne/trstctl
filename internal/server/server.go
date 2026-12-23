@@ -800,6 +800,13 @@ type Deps struct {
 	// ScopedSyncReconcileInterval is how often the leader reconciles auto
 	// scoped secret syncs (A237). Zero uses the production default.
 	ScopedSyncReconcileInterval time.Duration
+	// SecretRotationSchedulerOff stops the leader from running due rotation
+	// schedules itself; an operator then calls run-due from their own
+	// scheduler. The overdue gauge is still sampled.
+	SecretRotationSchedulerOff bool
+	// SecretRotationSchedulerInterval is how often the leader looks for due
+	// rotation schedules. Zero uses the production default.
+	SecretRotationSchedulerInterval time.Duration
 
 	// EnableAISurface turns on the served AI / RCA / NL-query / MCP surface (SURFACE-003;
 	// F75/F76/F77/F78) under /api/v1/ai/* and /api/v1/mcp/*. OFF by default (fail closed):
@@ -1131,8 +1138,12 @@ type Server struct {
 	secretMoveClosureInterval time.Duration
 	// scopedSyncReconcileInterval paces RunScopedSyncReconciler (A237).
 	scopedSyncReconcileInterval time.Duration
-	scopedSyncReconcileState    api.ScopedSyncReconcileState
-	scopedSyncReconcileMu       sync.Mutex
+	// secretRotationScheduler* pace and gate RunSecretRotationScheduler.
+	secretRotationSchedulerOff      bool
+	secretRotationSchedulerInterval time.Duration
+	mRotationSchedulesOverdue       *observ.Gauge
+	scopedSyncReconcileState        api.ScopedSyncReconcileState
+	scopedSyncReconcileMu           sync.Mutex
 
 	logger    *slog.Logger
 	registry  *observ.Registry
@@ -1499,6 +1510,7 @@ func buildAdmitted(ctx context.Context, d Deps) (_ *Server, err error) {
 		kek:                       d.KEK,
 		restoreDrillSigner:        d.AuditSigningKey, deploymentKEK: d.DeploymentKEK,
 		decoyLoginWatchInterval: d.DecoyLoginWatchInterval, deletedSecretRetention: d.DeletedSecretRetention, decoyWatchGapGrace: d.DecoyLoginWatchGapGrace, dynamicSecretAccessInterval: d.DynamicSecretAccessInterval, secretMoveClosureInterval: d.SecretMoveClosureInterval, scopedSyncReconcileInterval: d.ScopedSyncReconcileInterval,
+		secretRotationSchedulerOff: d.SecretRotationSchedulerOff, secretRotationSchedulerInterval: d.SecretRotationSchedulerInterval,
 	}
 	s.tenantPrivateEgressCeiling = append([]string(nil), d.TenantPrivateEgressCIDRs...)
 	s.allowTestCTLogLoopbackHTTP = d.allowTestCTLogLoopbackHTTP
@@ -3325,6 +3337,7 @@ func (s *Server) configureObservability(ctx context.Context, d Deps, proj *proje
 			s.registry.Gauge("trstctl_license_expiry_timestamp_seconds", "Unix time at which the license ends.").Set(float64(end.Unix()))
 		}
 	}
+	s.mRotationSchedulesOverdue = s.registry.Gauge("trstctl_secret_rotation_schedules_overdue", "Enabled secret rotation schedules, across tenants, whose due time passed more than ten minutes ago without a run.")
 	s.mRenewalsOverdue = s.registry.Gauge("trstctl_lifecycle_renewals_overdue", "Managed certificates in service with under a sixth of their lifetime left and no replacement.")
 	s.mServedExpired = s.registry.Gauge("trstctl_lifecycle_certificates_expired", "Managed certificates that have expired and are still in service.")
 	s.configureAuditRetentionMetrics()

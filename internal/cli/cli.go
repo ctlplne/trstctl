@@ -443,6 +443,9 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 	}
 	if status/100 != 2 {
 		_, _ = fmt.Fprintf(stderr, "error: server returned status %d\n", status)
+		if status == http.StatusBadRequest && *tenant == "" && slices.Equal(cmd.Name, []string{"secrets", "login"}) {
+			_, _ = fmt.Fprintln(stderr, "hint: machine login needs a tenant; pass --tenant <tenant-id> or set TRSTCTL_TENANT")
+		}
 		return 1
 	}
 	return 0

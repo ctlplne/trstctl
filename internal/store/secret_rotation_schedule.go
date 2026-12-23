@@ -99,10 +99,12 @@ type SecretRotationScheduleRun struct {
 	NewRef                          string
 	Error                           string
 	RanAt                           time.Time
-	EventID                         string
-	EventType                       string
-	EventSequence                   uint64
-	EventDigest                     string
+	// MissedEdges is how many further due times this run stands for.
+	MissedEdges   int
+	EventID       string
+	EventType     string
+	EventSequence uint64
+	EventDigest   string
 	// TickIdempotencyKey, TickOrdinal, and LeaseToken are operational claim
 	// authority used before append. They are deliberately absent from the
 	// immutable domain event because a crashed row may be carried into a newer
@@ -462,7 +464,7 @@ func validateBoundSecretRotationScheduleRun(run SecretRotationScheduleRun) error
 	}
 	if !validIdentity || !secretRotationScheduleTerminalStatus(run.Status) ||
 		run.Provider == "" || run.Key == "" || run.OldRef == "" || run.IntervalSeconds <= 0 ||
-		run.ConfigEventSequence == 0 || run.RequestBinding == "" ||
+		run.ConfigEventSequence == 0 || run.RequestBinding == "" || run.MissedEdges < 0 ||
 		run.EventType != "secret.rotation_schedule.ran" || run.EventSequence == 0 ||
 		run.EventSequence > math.MaxInt64 || len(run.EventDigest) != 64 {
 		return fmt.Errorf("%w: terminal run lacks exact lifecycle-bound due-edge event authority", ErrSecretRotationScheduleCommandConflict)
@@ -472,7 +474,8 @@ func validateBoundSecretRotationScheduleRun(run SecretRotationScheduleRun) error
 
 // applyBoundSecretRotationScheduleRunTx uses the immutable v2 due edge as the
 // schedule CAS and cadence basis. Event wall time remains display/audit metadata;
-// it cannot make a clock-skewed replay skip or shift a successor edge.
+// it cannot make a clock-skewed replay skip or shift a successor edge. The due
+// times that a late run stands for are counted in its event.
 func applyBoundSecretRotationScheduleRunTx(ctx context.Context, tx pgx.Tx, run SecretRotationScheduleRun) error {
 	tag, err := tx.Exec(ctx,
 		`UPDATE secret_rotation_schedules
@@ -483,7 +486,7 @@ func applyBoundSecretRotationScheduleRunTx(ctx context.Context, tx pgx.Tx, run S
 		            ELSE old_ref
 		        END,
 		        enabled = CASE WHEN $4 = 'unsupported' THEN false ELSE enabled END,
-		        next_run_at = $8::timestamptz + (interval_seconds * interval '1 second'),
+		        next_run_at = $8::timestamptz + ((1 + $14::bigint) * interval_seconds * interval '1 second'),
 		        last_run_id = $3::uuid,
 		        last_run_at = $7::timestamptz,
 		        last_run_status = $4,
@@ -495,7 +498,7 @@ func applyBoundSecretRotationScheduleRunTx(ctx context.Context, tx pgx.Tx, run S
 		    AND provider = $9 AND secret_key = $10 AND old_ref = $11
 		    AND interval_seconds = $12 AND config_event_sequence = $13`,
 		run.TenantID, run.ScheduleID, run.RunID, run.Status, run.NewRef, run.Error, run.RanAt,
-		run.DueAt, run.Provider, run.Key, run.OldRef, run.IntervalSeconds, run.ConfigEventSequence)
+		run.DueAt, run.Provider, run.Key, run.OldRef, run.IntervalSeconds, run.ConfigEventSequence, run.MissedEdges)
 	if err != nil {
 		return err
 	}
@@ -540,19 +543,42 @@ func verifyBoundSecretRotationScheduleRunNoopTx(ctx context.Context, tx pgx.Tx, 
 	if provider != run.Provider || key != run.Key || intervalSeconds <= 0 || lastRunID == nil || lastRunAt == nil {
 		return fmt.Errorf("%w: terminal event missed its exact schedule tuple", ErrSecretRotationScheduleCommandConflict)
 	}
-	lastDueAt := nextRunAt.Add(-time.Duration(intervalSeconds) * time.Second)
-	if lastDueAt.Equal(run.DueAt) && *lastRunID == run.RunID &&
+	step := time.Duration(intervalSeconds) * time.Second
+	if nextRunAt.Equal(run.DueAt.Add(time.Duration(1+run.MissedEdges)*step)) && *lastRunID == run.RunID &&
 		lastStatus == run.Status && lastNewRef == run.NewRef && lastError == run.Error &&
 		lastRunAt.Truncate(time.Microsecond).Equal(run.RanAt.Truncate(time.Microsecond)) &&
 		oldRef == secretRotationScheduleSuccessorRef(run.Status, run.OldRef, run.NewRef) {
 		return nil
 	}
-	if lastDueAt.After(run.DueAt) &&
-		secretRotationScheduleRunIDMatchesPrevious(run, *lastRunID, lastDueAt) &&
-		secretRotationScheduleTerminalStatus(lastStatus) {
-		return nil
+	if secretRotationScheduleTerminalStatus(lastStatus) {
+		// A later run may stand for several due times, so its own is one of those
+		// between this run's and the next one.
+		for j := 1; j <= maxSecretRotationScheduleEdgeSearch; j++ {
+			edge := nextRunAt.Add(-time.Duration(j) * step)
+			if !edge.After(run.DueAt) {
+				break
+			}
+			if secretRotationScheduleRunIDMatchesPrevious(run, *lastRunID, edge) {
+				return nil
+			}
+		}
 	}
 	return fmt.Errorf("%w: terminal event missed its exact due-edge CAS", ErrSecretRotationScheduleCommandConflict)
+}
+
+// maxSecretRotationScheduleEdgeSearch bounds how many due times a replay
+// check walks back to find that of a later run.
+const maxSecretRotationScheduleEdgeSearch = 100000
+
+// MissedSecretRotationEdges counts the due times after due that had passed when its run
+// began. A schedule that missed several runs once for all of them and then goes on at its
+// next regular time.
+func MissedSecretRotationEdges(due, began time.Time, intervalSeconds int) int {
+	late := began.Sub(due)
+	if intervalSeconds <= 0 || late <= 0 {
+		return 0
+	}
+	return int(late / (time.Duration(intervalSeconds) * time.Second))
 }
 
 // secretRotationScheduleRunIDMatchesPrevious reports whether lastRunID is the
@@ -1530,4 +1556,43 @@ func scanSecretRotationSchedule(row rowScanner, sched *SecretRotationSchedule) e
 func rotationcommandMatchesAny(tenantID string, registrationSequence uint64, scheduleID, runID string, dueAt time.Time, commandKey, terminalEventID string) bool {
 	_, ok := rotationcommand.VersionOf(tenantID, registrationSequence, scheduleID, runID, dueAt, commandKey, terminalEventID)
 	return ok
+}
+
+// TenantsWithDueSecretRotationSchedules lists, in stable order and at most
+// limit, the tenants holding an enabled rotation schedule whose due edge has
+// passed, so the leader's scheduler can visit each one under its own context.
+func (s *Store) TenantsWithDueSecretRotationSchedules(ctx context.Context, now time.Time, limit int) ([]string, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	rows, err := s.pool.Query(ctx,
+		//trstctl:system-query — cross-tenant by design: enumerates which tenants hold a due rotation schedule so the leader-only scheduler can run each tenant under its own RLS context (AN-1 exemption).
+		`SELECT DISTINCT tenant_id::text FROM secret_rotation_schedules
+		  WHERE enabled AND retired_at IS NULL AND next_run_at <= $1
+		  ORDER BY 1 LIMIT $2`, now, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var tenantID string
+		if err := rows.Scan(&tenantID); err != nil {
+			return nil, err
+		}
+		out = append(out, tenantID)
+	}
+	return out, rows.Err()
+}
+
+// CountOverdueSecretRotationSchedules counts enabled schedules, across tenants,
+// whose due edge passed more than grace ago. It reads no tenant data beyond the
+// count.
+func (s *Store) CountOverdueSecretRotationSchedules(ctx context.Context, now time.Time, grace time.Duration) (int, error) {
+	var n int
+	err := s.pool.QueryRow(ctx,
+		//trstctl:system-query — cross-tenant by design: counts overdue rotation schedules for one platform-wide gauge; it returns a number, never a tenant row.
+		`SELECT count(*) FROM secret_rotation_schedules
+		  WHERE enabled AND retired_at IS NULL AND next_run_at < $1`, now.Add(-grace)).Scan(&n)
+	return n, err
 }

@@ -8789,6 +8789,11 @@
   "schema": "SecretRotationScheduleRequest",
   "fields": [
    {
+    "name": "accept_value_form_change",
+    "type": "boolean",
+    "description": "Static rotations: accept that the rotation writes the secret's value in another form than the current one, for example a complete connection URL where a bare p…"
+   },
+   {
     "name": "acknowledge_single_phase",
     "type": "boolean",
     "description": "Static rotations (A240): accept a single-phase provider, which invalidates the current credential when it issues the next; such a rotation is refused without i…"
@@ -8848,6 +8853,11 @@
   "schema": "SecretRotationRequest",
   "fields": [
    {
+    "name": "accept_value_form_change",
+    "type": "boolean",
+    "description": "Static rotations: accept that the rotation writes the secret's value in another form than the current one, for example a complete connection URL where a bare p…"
+   },
+   {
     "name": "acknowledge_single_phase",
     "type": "boolean",
     "description": "Static rotations (A240): accept a single-phase provider, which invalidates the current credential when it issues the next; such a rotation is refused without i…"
@@ -8896,6 +8906,11 @@
  "POST /api/v1/secrets/rotations/preview": {
   "schema": "SecretRotationRequest",
   "fields": [
+   {
+    "name": "accept_value_form_change",
+    "type": "boolean",
+    "description": "Static rotations: accept that the rotation writes the secret's value in another form than the current one, for example a complete connection URL where a bare p…"
+   },
    {
     "name": "acknowledge_single_phase",
     "type": "boolean",

@@ -24094,6 +24094,7 @@ export interface components {
             revoked_at?: string;
             revoked_by?: string;
             scopes?: string[];
+            session_id?: string;
             /** @enum {string} */
             status: "active" | "expired" | "revoked";
         };
@@ -30736,11 +30737,14 @@ export interface components {
             blockers: string[];
             /** @enum {string} */
             capability: "F37";
+            current_value_form?: string;
             current_version?: number;
             effect_free: boolean;
             execute_external_effects: string[];
             execute_writes: string[];
             key: string;
+            new_value_description?: string;
+            new_value_form?: string;
             next_version?: number;
             old_ref: string;
             preview_external_effects: string[];
@@ -30758,8 +30762,11 @@ export interface components {
             rotation_phase?: "two_phase" | "single_phase";
             secret_data_handling: string;
             target?: string;
+            value_form_change?: boolean;
         };
         SecretRotationRequest: {
+            /** @description Static rotations: accept that the rotation writes the secret's value in another form than the current one, for example a complete connection URL where a bare password was stored. Without it such a rotation is refused with 409 (code value_form_change). */
+            accept_value_form_change?: boolean;
             /** @description Static rotations (A240): accept a single-phase provider, which invalidates the current credential when it issues the next; such a rotation is refused without it. */
             acknowledge_single_phase?: boolean;
             /** @description Static rotations (A240): consumer labels whose delivery reports (POST /api/v1/secrets/deliveries, state verified) must reach the new version before the predecessor retires. Requires retire_after_seconds. */
@@ -30828,6 +30835,8 @@ export interface components {
             next_cursor?: string;
         };
         SecretRotationScheduleRequest: {
+            /** @description Static rotations: accept that the rotation writes the secret's value in another form than the current one, for example a complete connection URL where a bare password was stored. Without it such a rotation is refused with 409 (code value_form_change). */
+            accept_value_form_change?: boolean;
             /** @description Static rotations (A240): accept a single-phase provider, which invalidates the current credential when it issues the next; such a rotation is refused without it. */
             acknowledge_single_phase?: boolean;
             /** @description Static rotations (A240): consumer labels whose delivery reports (POST /api/v1/secrets/deliveries, state verified) must reach the new version before the predecessor retires. Requires retire_after_seconds. */
@@ -31009,6 +31018,8 @@ export interface components {
             target: string;
         };
         SecretStaticRotation: {
+            /** @description Delivery attempts made so far, shown while the command waits or after a stop with a cause. */
+            attempts?: number;
             /**
              * @description Whether every named consumer reported the result version verified; kept apart from credential_valid.
              * @enum {string}
@@ -31029,9 +31040,16 @@ export interface components {
             /** Format: uuid */
             id: string;
             key: string;
+            /**
+             * @description Why the last delivery attempt stopped: the target could not be reached, refused the sign-in, or refused the change. Never the target's own text.
+             * @enum {string}
+             */
+            last_failure_cause?: "target_unreachable" | "target_refused_sign_in" | "target_refused_change";
             /** Format: date-time */
             new_expires_at?: string;
             new_ref: string;
+            /** Format: date-time */
+            next_attempt_at?: string;
             old_ref: string;
             /** @enum {string} */
             phase: "queued" | "staged" | "cutover" | "verified" | "completed" | "rolled_back" | "rollback_failed" | "failed" | "retire_pending";

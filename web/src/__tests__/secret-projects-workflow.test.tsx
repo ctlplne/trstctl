@@ -95,6 +95,28 @@ describe("A235 secrets projects", () => {
       slug: "payments",
       name: "",
       environments: [
+        { slug: "dev", restricted: true },
+        { slug: "stage", restricted: true },
+      ],
+    });
+  });
+
+  it("warns that an unrestricted environment is open to every reader and restricts by default", async () => {
+    apiMock.createSecretProject.mockResolvedValue(payments);
+    const user = userEvent.setup();
+    render(<SecretProjectsWorkflow />);
+    expect(await screen.findByText(/can be read by everybody in the workspace who holds secrets:read/)).toBeInTheDocument();
+    const restricted = screen.getByRole("textbox", { name: "Restricted environments" });
+    expect(restricted).toHaveValue("dev, stage");
+    // Removing a slug is the deliberate way to leave one environment open.
+    await user.clear(restricted);
+    await user.type(restricted, "stage");
+    await user.type(screen.getByRole("textbox", { name: "Project slug" }), "payments");
+    await user.click(screen.getByRole("button", { name: "Create project" }));
+    expect(apiMock.createSecretProject).toHaveBeenCalledWith({
+      slug: "payments",
+      name: "",
+      environments: [
         { slug: "dev", restricted: false },
         { slug: "stage", restricted: true },
       ],

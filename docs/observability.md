@@ -351,6 +351,7 @@ Baseline operator assets ship under
 | A managed certificate expired and is still in service | `trstctl_lifecycle_certificates_expired` | `TrstctlManagedCertificateExpired` |
 | A managed certificate has under a sixth of its lifetime left, or was revoked, and has no replacement | `trstctl_lifecycle_renewals_overdue` | `TrstctlRenewalsOverdue` |
 | Renewals keep failing | `trstctl_lifecycle_renewals_failing` | `TrstctlRenewalsFailing` |
+| A secret rotation schedule is more than ten minutes past its due time | `trstctl_secret_rotation_schedules_overdue` | `TrstctlSecretRotationSchedulesOverdue` |
 | A certificate of trstctl's own ends within 60 days | `trstctl_own_certificate_expiry_timestamp_seconds` | `TrstctlOwnCertificateExpiring` |
 | An API token that somebody relies on ends soon | `trstctl_api_tokens_ending` | `TrstctlAPITokensEnding` |
 | The license ends within 30 days | `trstctl_license_expiry_timestamp_seconds` | `TrstctlLicenseEnding` |

@@ -93,11 +93,13 @@ func (a *API) previewStaticSecretRotation(w http.ResponseWriter, r *http.Request
 		Consumers              []string `json:"consumers,omitempty"`
 		RetireAfterSeconds     int      `json:"retire_after_seconds,omitempty"`
 		AcknowledgeSinglePhase bool     `json:"acknowledge_single_phase,omitempty"`
+		AcceptValueFormChange  bool     `json:"accept_value_form_change,omitempty"`
 	}{
 		Domain: "trstctl.api.secret-rotation-preview.f37.v1", TenantID: tenantID,
 		Provider: req.Provider, Key: req.Key, OldRef: req.OldRef,
 		Target: req.Target, RemoteKey: req.RemoteKey, TTLSeconds: req.TTLSeconds,
 		Consumers: req.Consumers, RetireAfterSeconds: req.RetireAfterSeconds, AcknowledgeSinglePhase: req.AcknowledgeSinglePhase,
+		AcceptValueFormChange: req.AcceptValueFormChange,
 	}
 	encoded, err := json.Marshal(canonical)
 	if err != nil {
@@ -189,6 +191,21 @@ func (a *API) previewStaticSecretRotation(w http.ResponseWriter, r *http.Request
 		default:
 			plan.CurrentVersion = current.Version
 			plan.NextVersion = current.Version + 1
+		}
+		if getErr == nil && providerErr == nil {
+			check, err := a.checkStaticValueForm(r.Context(), tenantID, provider, req.Key)
+			if err != nil {
+				a.writeError(w, err)
+				return
+			}
+			if check.New != "" {
+				plan.CurrentValueForm, plan.NewValueForm = check.Current, check.New
+				plan.NewValueDescription = staticValueFormDescription(check.New)
+				plan.ValueFormChange = check.Changed()
+				if check.Changed() && !req.AcceptValueFormChange {
+					plan.Blockers = append(plan.Blockers, check.Blocker)
+				}
+			}
 		}
 		if getErr == nil && providerErr == nil && dynsecret.HostedReferenceProviderType(provider) == "" {
 			var denial *apiError

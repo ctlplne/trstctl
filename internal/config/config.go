@@ -3422,6 +3422,30 @@ func (s Secrets) DeletedRetentionDuration() (time.Duration, error) {
 	return d, nil
 }
 
+// defaultRotationSchedulerInterval is how often the leader looks for due
+// rotation schedules by default.
+const defaultRotationSchedulerInterval = time.Minute
+
+// RotationSchedulerOn reports whether the leader runs due rotation schedules
+// by itself. It is on unless secrets.rotation_scheduler_enabled is false.
+func (s Secrets) RotationSchedulerOn() bool {
+	return s.RotationSchedulerEnabled == nil || *s.RotationSchedulerEnabled
+}
+
+// RotationSchedulerIntervalDuration parses secrets.rotation_scheduler_interval:
+// how often the leader looks for due rotation schedules (default 1m, from 10s
+// to 24h).
+func (s Secrets) RotationSchedulerIntervalDuration() (time.Duration, error) {
+	if strings.TrimSpace(s.RotationSchedulerInterval) == "" {
+		return defaultRotationSchedulerInterval, nil
+	}
+	d, err := time.ParseDuration(s.RotationSchedulerInterval)
+	if err != nil || d < 10*time.Second || d > 24*time.Hour {
+		return 0, errors.New("secrets.rotation_scheduler_interval must be a duration from 10s to 24h")
+	}
+	return d, nil
+}
+
 // Secrets configures credentials-at-rest (R3.1). KEKFile is the key-encryption
 // key that wraps every stored CA/connector credential (envelope encryption). It
 // is the root of trust for secrets at rest: back it up with the same care as the
@@ -3460,6 +3484,13 @@ type Secrets struct {
 	// sealed with its version history, so it can be restored (A236-L4;
 	// default 720h, at most 8760h). 0s keeps none.
 	DeletedRetention string `json:"deleted_retention,omitempty"`
+	// RotationSchedulerEnabled turns the leader's own run of due rotation
+	// schedules on or off (default on). Turn it off only when something else
+	// calls POST /api/v1/secrets/rotation-schedules/run-due.
+	RotationSchedulerEnabled *bool `json:"rotation_scheduler_enabled,omitempty"`
+	// RotationSchedulerInterval is how often the leader looks for due rotation
+	// schedules (default 1m, from 10s to 24h).
+	RotationSchedulerInterval string `json:"rotation_scheduler_interval,omitempty"`
 	// TenantSealLocalWrappers are operator-provisioned local custody keys that may
 	// independently wrap tenant data-domain KEKs. The database stores only the
 	// stable ID; paths stay in operator configuration. Multiple entries are
@@ -4477,6 +4508,8 @@ func (c *Config) applyEnv(getenv func(string) string) {
 	setCSV(getenv, "TRSTCTL_SECRETS_TENANT_KEY_DOMAIN_TENANTS", &c.Secrets.TenantKeyDomainTenants)
 	setString(getenv, "TRSTCTL_SECRETS_TENANT_KEY_DOMAIN_MIN_ROTATION_INTERVAL", &c.Secrets.TenantKeyDomainMinRotationInterval)
 	setString(getenv, "TRSTCTL_SECRETS_DELETED_RETENTION", &c.Secrets.DeletedRetention)
+	setBoolPtr(getenv, "TRSTCTL_SECRETS_ROTATION_SCHEDULER_ENABLED", &c.Secrets.RotationSchedulerEnabled)
+	setString(getenv, "TRSTCTL_SECRETS_ROTATION_SCHEDULER_INTERVAL", &c.Secrets.RotationSchedulerInterval)
 	setBool(getenv, "TRSTCTL_SECRETS_ENABLE_API", &c.Secrets.EnableAPI)
 	setString(getenv, "TRSTCTL_SECRETS_AUTH_SECRET_FILE", &c.Secrets.AuthSecretFile)
 	setString(getenv, "TRSTCTL_SECRETS_AUTH_TOKEN_TENANT_ID", &c.Secrets.AuthTokenTenantID)
@@ -6395,6 +6428,9 @@ func validateServedSurfaces(c *Config) []error {
 		}
 	}
 	if _, err := c.Secrets.DeletedRetentionDuration(); err != nil {
+		errs = append(errs, err)
+	}
+	if _, err := c.Secrets.RotationSchedulerIntervalDuration(); err != nil {
 		errs = append(errs, err)
 	}
 	if c.Secrets.AuthSecretFile != "" {
