@@ -1,5 +1,18 @@
 ## [Unreleased]
 
+- `trstctl-cli` confirms a command that the server answers with nothing, such as
+  `access tokens revoke`: it prints `done` on standard error.
+- An administrator can find the ID that gives a single sign-on user a role: the person
+  reads it in their account menu, and the server log names people who signed in without
+  a member record. Someone who has no role yet sees a page that says so and shows that
+  ID, on whatever page they open, instead of an almost empty Home.
+- A browser is never left on a bare error after single sign-on. A person whose access was
+  removed, whose account belongs to another sign-in method, or who took too long at a
+  SAML provider returns to the sign-in page, which says which it was.
+- Directory provisioning (SCIM): a deleted person answers 404 and can be created again,
+  also as somebody who is hired again with a new ID and the user name they had. The
+  first and last name are used when the directory sends no full one.
+- `GET /setup/status` keeps saying `claimed` after single sign-on is configured.
 - The event log no longer grows with every report of every agent. It keeps all events for
   good, and each agent wrote one every 30 seconds: 1,000 agents added about 20 GB a day,
   a Kubernetes controller its whole list of objects each time. A report that says nothing

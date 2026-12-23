@@ -404,6 +404,9 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		}
 	} else if cmd.RawResponse {
 		_, _ = stdout.Write(respBody)
+	} else if status/100 == 2 && len(bytes.TrimSpace(respBody)) == 0 {
+		// The server has nothing to add, for example after a revocation.
+		_, _ = fmt.Fprintf(stderr, "%s: done\n", strings.Join(cmd.Name, " "))
 	} else {
 		writeJSON(stdout, respBody)
 	}
@@ -1013,7 +1016,7 @@ func writeJSON(w io.Writer, body []byte) {
 
 func usage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "trstctl-cli — command-line interface for the trstctl control plane")
-	_, _ = fmt.Fprintln(w, "\nUsage: trstctl-cli [--server URL] [--token TOKEN] [--tenant ID] [--ca-file PATH] <command> [args]")
+	_, _ = fmt.Fprintln(w, "\nUsage: trstctl-cli [--server URL] [--token-file PATH | --token TOKEN] [--tenant ID] [--ca-file PATH] [--idempotency-key KEY] <command> [args]")
 	_, _ = fmt.Fprintln(w, "\nStart with 'trstctl-cli certificates --help' to browse certificate commands.")
 	_, _ = fmt.Fprintln(w, "Use 'trstctl-cli help --all' to list every command or 'trstctl-cli help --markdown' for the full reference.")
 	printGroupUsage(w, nil)

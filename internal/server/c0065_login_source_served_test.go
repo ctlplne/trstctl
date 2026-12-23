@@ -149,6 +149,15 @@ func TestServedMemberRecordIsBoundToItsLoginSourceC0065(t *testing.T) {
 	if got := bound("alice"); got != "" {
 		t.Fatalf("an offboarded record is still bound to %q", got)
 	}
+	// Her browser returns to the sign-in page, which says why; an API caller keeps the
+	// exact refusal.
+	if landed := browserLandsOn(t, baseURL, idp, "code-alice"); landed != "/login?error=access_removed" {
+		t.Fatalf("an offboarded person's browser landed on %q", landed)
+	}
+	refusedJar, _ := cookiejar.New(nil)
+	if refused := servedOIDCCallback(t, baseURL, idp, refusedJar, "code-alice"); refused.StatusCode != http.StatusConflict {
+		t.Fatalf("an offboarded person's API sign-in = %d, want 409", refused.StatusCode)
+	}
 
 	// A record bound to a method that is no longer enabled moves to the method
 	// that signs in. Only OIDC is enabled here.
@@ -284,29 +293,11 @@ func TestServedSecondLoginMethodCannotSignInAsBoundMemberC0065(t *testing.T) {
 	}
 	// The OIDC provider issuing subject "bob" is refused at the callback.
 	jar, _ := cookiejar.New(nil)
-	client := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := client.Get(baseURL + "/auth/login")
-	if err != nil {
-		t.Fatal(err)
-	}
-	drainBody(resp)
-	idpURL, err := url.Parse(resp.Header.Get("Location"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	q := idpURL.Query()
-	q.Set("login_as", "code-bob")
-	idpURL.RawQuery = q.Encode()
-	if resp, err = client.Get(idpURL.String()); err != nil {
-		t.Fatal(err)
-	}
-	drainBody(resp)
-	if resp, err = client.Get(resp.Header.Get("Location")); err != nil {
-		t.Fatal(err)
-	}
-	drainBody(resp)
-	if resp.StatusCode != http.StatusForbidden {
+	if resp := servedOIDCCallback(t, baseURL, idp, jar, "code-bob"); resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("OIDC callback for a directory-bound member = %d, want 403", resp.StatusCode)
+	}
+	if landed := browserLandsOn(t, baseURL, idp, "code-bob"); landed != "/login?error=other_sign_in_method" {
+		t.Fatalf("the browser of a directory-bound member landed on %q", landed)
 	}
 	if code, _ := directoryLogin("carol"); code != http.StatusFound {
 		t.Fatalf("directory sign-in for a subject with no member record = %d, want 302", code)

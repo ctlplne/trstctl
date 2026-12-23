@@ -17,6 +17,7 @@ import (
 	"trstctl.com/trstctl/internal/auth"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/server"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -29,9 +30,16 @@ type a207Deployment struct {
 	admin     string
 	sessions  *auth.SessionIssuer
 	st        *store.Store
+	log       *events.Log
 }
 
 func newA207Deployment(t *testing.T, scimToken string, groupRoles map[string]string, extraAdminScopes ...authz.Permission) *a207Deployment {
+	t.Helper()
+	return newSCIMDeployment(t, scimToken, config.SCIMToken{GroupRoles: groupRoles}, extraAdminScopes...)
+}
+
+// newSCIMDeployment serves one directory token with the given settings.
+func newSCIMDeployment(t *testing.T, scimToken string, directory config.SCIMToken, extraAdminScopes ...authz.Permission) *a207Deployment {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("starts an embedded PostgreSQL and embedded NATS; skipped in -short")
@@ -54,13 +62,13 @@ func newA207Deployment(t *testing.T, scimToken string, groupRoles map[string]str
 		t.Fatalf("write scim token file: %v", err)
 	}
 	d.sessions = auth.NewSessionIssuer([]byte("a207-session-secret-012345678901234"), time.Hour)
+	directory.Name, directory.TenantID, directory.TokenFile = "okta", a207Tenant, d.tokenFile
 	deps := server.Deps{TenantAuthFactory: Build, Store: st,
-		SCIM: config.SCIM{Enabled: true, Tokens: []config.SCIMToken{{
-			Name: "okta", TenantID: a207Tenant, TokenFile: d.tokenFile, GroupRoles: groupRoles,
-		}}},
+		SCIM:       config.SCIM{Enabled: true, Tokens: []config.SCIMToken{directory}},
 		APIOptions: []api.Option{api.WithAuth(api.AuthConfig{OIDCEnabled: true, Sessions: d.sessions})},
 	}
 	openAuthEventSource(t, &deps)
+	d.log = deps.Log
 	srv, err := server.Build(ctx, deps)
 	if err != nil {
 		t.Fatalf("build server: %v", err)

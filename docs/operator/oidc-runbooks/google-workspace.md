@@ -53,7 +53,8 @@ private CA also needs [its CA certificate](index.md#the-providers-certificate-an
 
 To give people a workspace and roles by their groups instead, set
 `TRSTCTL_AUTH_OIDC_GROUPS_CLAIM=groups` and
-[map the groups](index.md#map-users-to-a-workspace).
+[map the groups](index.md#map-users-to-a-workspace). The mapping exists only in the JSON
+configuration file; the variable alone gives nobody a role.
 
 This keeps trstctl's OIDC implementation simple and fail-closed: it sees a normal
 confidential client, PKCE S256, a broker issuer, a broker JWKS, and a groups claim

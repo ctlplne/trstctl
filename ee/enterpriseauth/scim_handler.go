@@ -120,7 +120,7 @@ func (a *scimHandler) scimServiceProviderConfig(w http.ResponseWriter, r *http.R
 	}
 	writeSCIM(w, http.StatusOK, map[string]any{
 		"schemas":          []string{scim.SchemaSPConfig},
-		"documentationUri": "https://docs.trstctl.local/configuration/#scim-provisioning",
+		"documentationUri": "https://trstctl.com/docs/configuration/#scim-provisioning",
 		"patch":            map[string]any{"supported": true},
 		"bulk":             map[string]any{"supported": true, "maxOperations": scimBulkMaxOperations, "maxPayloadSize": scimMaxBody},
 		"filter":           map[string]any{"supported": true, "maxResults": 200},
@@ -291,7 +291,7 @@ func (a *scimHandler) applySCIMUserLocked(ctx context.Context, tok scimToken, su
 	if currentErr != nil && !store.IsNotFound(currentErr) {
 		return store.TenantMember{}, currentErr
 	}
-	if currentErr == nil && !scimMemberVisible(tok, current) {
+	if currentErr == nil && !scimMemberInScope(tok, current) {
 		return store.TenantMember{}, scimHTTPError{status: http.StatusConflict, detail: "subject is managed outside this SCIM token"}
 	}
 	if store.IsNotFound(currentErr) && !in.Active {
@@ -332,10 +332,7 @@ func (a *scimHandler) applySCIMUserLocked(ctx context.Context, tok scimToken, su
 	if currentErr == nil && current.Status == "active" {
 		roles = append(roles, current.Roles...)
 	}
-	displayName := in.DisplayName
-	if displayName == "" && in.Name != nil {
-		displayName = in.Name.Formatted
-	}
+	displayName := in.FullName()
 	email := in.PrimaryEmail()
 	if email == "" {
 		email = in.UserName
@@ -516,8 +513,9 @@ func (a *scimHandler) removeRoleFromMemberLocked(ctx context.Context, tok scimTo
 		return err
 	}
 	// Offboarding already removes all effective permissions. A delayed group
-	// removal must remain a no-op, not emit the active-member upsert below.
-	if !scimMemberVisible(tok, member) {
+	// removal must remain a no-op, not emit the active-member upsert below, also
+	// for a person whom the directory deleted first.
+	if !scimMemberInScope(tok, member) {
 		return scimHTTPError{status: http.StatusNotFound, detail: "bound SCIM user not found"}
 	}
 	if member.Status == "offboarded" {
@@ -953,7 +951,16 @@ func scimNonLegacySubjectAttribute(tok scimToken) string {
 	return ""
 }
 
+// scimMemberVisible reports whether the directory still has this person as a resource.
+// One that it deleted answers 404 from then on and can be created again (RFC 7644
+// section 3.6); one that it only deactivated stays readable as inactive.
 func scimMemberVisible(tok scimToken, member store.TenantMember) bool {
+	deleted := member.Status == "offboarded" && member.OffboardReason == store.SCIMDeletedReason
+	return !deleted && scimMemberInScope(tok, member)
+}
+
+// scimMemberInScope reports whether a member belongs to this token's directory.
+func scimMemberInScope(tok scimToken, member store.TenantMember) bool {
 	if member.Source != "scim" {
 		return false
 	}
@@ -1098,7 +1105,7 @@ func (a *scimHandler) opDeleteUser(ctx context.Context, tok scimToken, subject s
 		if identity == nil {
 			identity = &store.SCIMIdentity{UserName: subject, SubjectAttribute: "userName"}
 		}
-		_, _, err = a.orch.OffboardSCIMTenantMember(locked, tok.TenantID, subject, "scim delete", identity)
+		_, _, err = a.orch.OffboardSCIMTenantMember(locked, tok.TenantID, subject, store.SCIMDeletedReason, identity)
 		if errors.Is(err, store.ErrSCIMMemberOutOfScope) {
 			return scimHTTPError{status: http.StatusNotFound, detail: "user not found"}
 		}

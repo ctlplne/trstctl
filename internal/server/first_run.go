@@ -263,34 +263,36 @@ func (f *firstRunner) registeredByFirstRun(ctx context.Context, tenantID string)
 	return ours, err
 }
 
-// Status answers GET /setup/status: only the install's state.
+// Status answers GET /setup/status: only the install's state. An install that was
+// claimed stays claimed when an identity provider is configured later; disabled means
+// that nobody can claim it.
 func (f *firstRunner) Status(ctx context.Context) (string, error) {
-	if !f.settings.Setup.FirstRunEnabled() || !f.settings.Eligible {
-		return SetupStatusDisabled, nil
-	}
 	tenantID, count, err := f.st.SoleTenantID(ctx)
 	if err != nil {
 		return "", err
 	}
+	claimable := f.settings.Setup.FirstRunEnabled() && f.settings.Eligible
 	switch {
-	case count == 0:
+	case count == 0 && claimable:
 		return SetupStatusUnclaimed, nil
-	case count > 1:
+	case count != 1:
 		return SetupStatusDisabled, nil
 	}
 	state, found, err := f.st.InstallStateFor(ctx, tenantID)
 	if err != nil {
 		return "", err
 	}
-	if !found {
-		ours, err := f.registeredByFirstRun(ctx, tenantID)
-		if err != nil || !ours {
-			return SetupStatusDisabled, err
-		}
+	switch {
+	case found && state.State == store.InstallClaimed:
+		return SetupStatusClaimed, nil
+	case !claimable:
+		return SetupStatusDisabled, nil
+	case found:
 		return SetupStatusUnclaimed, nil
 	}
-	if state.State == store.InstallClaimed {
-		return SetupStatusClaimed, nil
+	ours, err := f.registeredByFirstRun(ctx, tenantID)
+	if err != nil || !ours {
+		return SetupStatusDisabled, err
 	}
 	return SetupStatusUnclaimed, nil
 }

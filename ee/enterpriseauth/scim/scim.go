@@ -5,7 +5,10 @@
 // events, but the schema objects themselves have no datastore dependency.
 package scim
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 const ContentType = "application/scim+json"
 
@@ -50,6 +53,19 @@ type User struct {
 	Emails      []Email  `json:"emails,omitempty"`
 	Active      bool     `json:"active"`
 	Meta        *Meta    `json:"meta,omitempty"`
+}
+
+// FullName is the person's name to show. A directory may send it whole or in parts.
+func (u User) FullName() string {
+	switch {
+	case u.DisplayName != "":
+		return u.DisplayName
+	case u.Name == nil:
+		return ""
+	case u.Name.Formatted != "":
+		return u.Name.Formatted
+	}
+	return strings.TrimSpace(u.Name.GivenName + " " + u.Name.FamilyName)
 }
 
 func (u User) PrimaryEmail() string {

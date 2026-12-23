@@ -279,13 +279,18 @@ func (s *Store) ListTenantMembersByRole(ctx context.Context, tenantID, role stri
 	return out, err
 }
 
+// SCIMDeletedReason is the offboarding reason of a person whom the directory deleted,
+// rather than deactivated. Their user name is free for another person: someone who is
+// hired again can come back from the directory with a new login subject.
+const SCIMDeletedReason = "scim delete"
+
 // TenantMemberSCIMUserNameExists checks a provisioning alias before its event is
 // appended. SCIM writers hold the cross-replica projection lock across this check
 // and append; a database constraint independently protects the projection.
 func (s *Store) TenantMemberSCIMUserNameExists(ctx context.Context, tenantID, userName, exceptSubject string) (bool, error) {
 	var exists bool
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tenant_members WHERE tenant_id = $1 AND subject <> $3 AND scim_identity IS NOT NULL AND lower(scim_identity->>'user_name') = lower($2))`, tenantID, userName, exceptSubject).Scan(&exists)
+		return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tenant_members WHERE tenant_id = $1 AND subject <> $3 AND scim_identity IS NOT NULL AND offboard_reason <> '`+SCIMDeletedReason+`' AND lower(scim_identity->>'user_name') = lower($2))`, tenantID, userName, exceptSubject).Scan(&exists)
 	})
 	return exists, err
 }

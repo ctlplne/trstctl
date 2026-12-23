@@ -680,20 +680,25 @@ func (a *API) authSAMLACS(w http.ResponseWriter, r *http.Request) {
 	var returnTo string
 	clearCookies := []string{samlReturnCookie0, samlReturnCookie1}
 	if relayState := r.Form.Get("RelayState"); relayState != "" {
+		// The cookies stay: another site can post here with any state, and must not
+		// end a sign-in that this browser has under way.
+		refuse := func(detail string, cause error) {
+			a.refuseBrowserSignIn(w, r, "saml", http.StatusBadRequest, detail, cause, "sign_in_refused", "")
+		}
 		stateCookie, err := r.Cookie(samlStateCookieName)
 		if err != nil || stateCookie.Value == "" || stateCookie.Value != relayState {
-			a.writeError(w, errStatus(http.StatusBadRequest, "invalid SAML state"))
+			refuse("invalid SAML state", errors.New("this browser started no sign-in, took too long, or started another one since"))
 			return
 		}
 		requestIDCookie, err := r.Cookie(samlRequestIDCookieName)
 		if err != nil || requestIDCookie.Value == "" {
-			a.writeError(w, errStatus(http.StatusBadRequest, "missing SAML request ID"))
+			refuse("missing SAML request ID", nil)
 			return
 		}
 		possibleRequestIDs = []string{requestIDCookie.Value}
 		returnTo, err = a.samlReturnPath(r, relayState, requestIDCookie.Value)
 		if err != nil {
-			a.writeError(w, errStatus(http.StatusBadRequest, "invalid or expired SAML return context; restart sign-in"))
+			refuse("invalid or expired SAML return context; restart sign-in", err)
 			return
 		}
 		clearCookies = append(clearCookies, samlStateCookieName, samlRequestIDCookieName, samlReauthCookieName)
@@ -892,16 +897,18 @@ func (a *API) authKerberosLogin(w http.ResponseWriter, r *http.Request) {
 			if resolve == nil {
 				resolve = a.auth.ResolveTenant
 			}
+			returnTo := safeLoginReturnPath(r.URL.Query().Get("return_to"))
 			tenantID, roles, err := a.resolveLoginTenantWith(claims, resolve)
 			if err != nil {
-				a.writeProblem(w, problem.New(http.StatusForbidden, "no tenant for this user"))
+				a.refuseBrowserSignIn(w, r, "kerberos", http.StatusForbidden, "no tenant for this user",
+					fmt.Errorf("%w (subject %s)", err, logSafeName(claims.Subject)), "tenant_access_not_configured", returnTo)
 				return
 			}
 			if claims, err = a.directoryAccountClaims(r.Context(), tenantID, claims); err != nil {
 				a.writeError(w, err)
 				return
 			}
-			a.issueLoginSessionWithReturn(w, r, claims, tenantID, roles, safeLoginReturnPath(r.URL.Query().Get("return_to")), nil)
+			a.issueLoginSessionWithReturn(w, r, claims, tenantID, roles, returnTo, nil)
 		})
 	})
 	a.kerberosHandler.ServeHTTP(w, r)
@@ -925,16 +932,18 @@ func (a *API) authNTLMLogin(w http.ResponseWriter, r *http.Request) {
 			if resolve == nil {
 				resolve = a.auth.ResolveTenant
 			}
+			returnTo := safeLoginReturnPath(r.URL.Query().Get("return_to"))
 			tenantID, roles, err := a.resolveLoginTenantWith(claims, resolve)
 			if err != nil {
-				a.writeProblem(w, problem.New(http.StatusForbidden, "no tenant for this user"))
+				a.refuseBrowserSignIn(w, r, "ntlm", http.StatusForbidden, "no tenant for this user",
+					fmt.Errorf("%w (subject %s)", err, logSafeName(claims.Subject)), "tenant_access_not_configured", returnTo)
 				return
 			}
 			if claims, err = a.directoryAccountClaims(r.Context(), tenantID, claims); err != nil {
 				a.writeError(w, err)
 				return
 			}
-			a.issueLoginSessionWithReturn(w, r, claims, tenantID, roles, safeLoginReturnPath(r.URL.Query().Get("return_to")), nil)
+			a.issueLoginSessionWithReturn(w, r, claims, tenantID, roles, returnTo, nil)
 		})
 	})
 	a.ntlmHandler.ServeHTTP(w, r)
@@ -1001,22 +1010,27 @@ func (a *API) admitLoginSource(ctx context.Context, tenantID, subject, source st
 	// provider, and an identity provider that can produce the same subject
 	// string cannot take the record over.
 	if bound == "local" || (bound != "" && (len(a.auth.LoginSources) == 0 || slices.Contains(a.auth.LoginSources, bound))) {
-		return errStatus(http.StatusForbidden, "this account signs in with another login method")
+		return errOtherSignInMethod
 	}
 	return a.orch.BindMemberLoginSource(ctx, tenantID, subject, source, bound)
 }
 
+// errOtherSignInMethod refuses a sign-in to a member record that another login method
+// holds.
+var errOtherSignInMethod = errStatus(http.StatusForbidden, "this account signs in with another login method")
+
 func (a *API) issueLoginSessionWithBindings(w http.ResponseWriter, r *http.Request, claims auth.Claims, tenantID string, roles []string, returnTo string, binding *auth.OIDCSessionBinding, samlBinding *auth.SAMLSessionBinding, clearCookies ...string) {
 	source := auth.LoginSource(claims.Method)
+	refuse := func(err error) { a.refuseVerifiedSignIn(w, r, claims, err, returnTo, clearCookies...) }
 	// C0448: every browser sign-in ends here (OIDC, SAML, LDAP, Kerberos, NTLM).
 	// A directory or IdP that supplies a subject in the control plane's own
 	// namespace gets no session, whichever source verified it.
 	if auth.ReservedSubject(claims.Subject) {
-		a.writeError(w, errStatus(http.StatusForbidden, "sign-in subjects starting with "+auth.ReservedSubjectPrefix+" are reserved for the control plane"))
+		refuse(errStatus(http.StatusForbidden, "sign-in subjects starting with "+auth.ReservedSubjectPrefix+" are reserved for the control plane"))
 		return
 	}
 	if err := a.admitLoginSource(r.Context(), tenantID, claims.Subject, source); err != nil {
-		a.writeError(w, err)
+		refuse(err)
 		return
 	}
 	in := auth.SignIn{Subject: claims.Subject, TenantID: tenantID, Email: claims.Email, Roles: roles, OIDC: binding, Source: source}
@@ -1027,12 +1041,11 @@ func (a *API) issueLoginSessionWithBindings(w http.ResponseWriter, r *http.Reque
 		in.AuthTime = time.Unix(claims.AuthTime, 0)
 	}
 	token, err := a.auth.Sessions.IssueSignIn(r.Context(), in)
+	if errors.Is(err, auth.ErrOIDCSessionLoggedOut) {
+		err = errStatus(http.StatusUnauthorized, "identity provider session has signed out; start a new sign-in")
+	}
 	if err != nil {
-		if errors.Is(err, auth.ErrOIDCSessionLoggedOut) {
-			a.writeError(w, errStatus(http.StatusUnauthorized, "identity provider session has signed out; start a new sign-in"))
-			return
-		}
-		a.writeError(w, err)
+		refuse(err)
 		return
 	}
 	a.setSessionCookie(w, token)
@@ -1668,6 +1681,26 @@ func (a *API) refuseOIDCSignIn(w http.ResponseWriter, r *http.Request, status in
 	}
 	a.refuseBrowserSignIn(w, r, "oidc", status, detail, cause, "sign_in_refused", returnTo,
 		preLoginCookieName, stateCookieName, nonceCookieName, pkceCookieName)
+}
+
+// refuseVerifiedSignIn ends a sign-in of someone the login method did verify, but who
+// gets no session here: their access was removed, or their account signs in another way.
+// A browser returns to the sign-in page, which says so; an API caller keeps the exact
+// problem.
+func (a *API) refuseVerifiedSignIn(w http.ResponseWriter, r *http.Request, claims auth.Claims, err error, returnTo string, clear ...string) {
+	if !prefersLoginRecoveryPage(r) {
+		a.writeError(w, err)
+		return
+	}
+	code := "sign_in_refused"
+	switch {
+	case errors.Is(err, store.ErrTenantMemberOffboarded):
+		code = "access_removed"
+	case errors.Is(err, errOtherSignInMethod):
+		code = "other_sign_in_method"
+	}
+	a.refuseBrowserSignIn(w, r, claims.Method, http.StatusForbidden, "no session for this user",
+		fmt.Errorf("%w (subject %s)", err, logSafeName(claims.Subject)), code, returnTo, clear...)
 }
 
 // refuseBrowserSignIn answers a refused single sign-on return. The reason goes

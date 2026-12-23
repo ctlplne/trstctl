@@ -142,9 +142,12 @@ func servedOIDCLoginF263(t *testing.T, baseURL string, idp *mockIdP, jar http.Co
 
 // servedOIDCCallback follows the authorization redirect, code exchange and
 // signature verification. The body is closed; callers check status and cookies.
-func servedOIDCCallback(t *testing.T, baseURL string, idp *mockIdP, jar http.CookieJar, loginAs string) *http.Response {
+func servedOIDCCallback(t *testing.T, baseURL string, idp *mockIdP, jar http.CookieJar, loginAs string, as ...http.RoundTripper) *http.Response {
 	t.Helper()
 	client := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	if len(as) == 1 {
+		client.Transport = as[0]
+	}
 	resp, err := client.Get(baseURL + "/auth/login")
 	if err != nil {
 		t.Fatalf("GET /auth/login: %v", err)
@@ -198,4 +201,28 @@ func servedSessionGetF263(t *testing.T, baseURL string, jar http.CookieJar, path
 	}
 	drainBody(resp)
 	return resp.StatusCode
+}
+
+// asBrowser asks for pages, as a person's browser does.
+type asBrowser struct{}
+
+func (asBrowser) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set("Accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8")
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// browserLandsOn signs in through the identity provider and returns where the browser
+// is sent afterwards.
+func browserLandsOn(t *testing.T, baseURL string, idp *mockIdP, loginAs string) string {
+	t.Helper()
+	jar, _ := cookiejar.New(nil)
+	resp := servedOIDCCallback(t, baseURL, idp, jar, loginAs, asBrowser{})
+	if resp.StatusCode != http.StatusFound && resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("the browser of %s ended on a bare answer: %d", loginAs, resp.StatusCode)
+	}
+	if u, err := url.Parse(baseURL); err != nil || (strings.HasPrefix(resp.Header.Get("Location"), "/login") && len(jar.Cookies(u)) != 0) {
+		t.Fatalf("a refused sign-in of %s left cookies: %v, %v", loginAs, jar.Cookies(u), err)
+	}
+	return resp.Header.Get("Location")
 }

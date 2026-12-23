@@ -224,10 +224,23 @@ func ValidateSpec(spec json.RawMessage) error {
 	return p.ValidateDefinition()
 }
 
+// label names the profile at the start of an error. A profile that is being written has
+// no version yet, and often no name in its own body.
+func (p CertificateProfile) label() string {
+	switch {
+	case p.Name == "":
+		return "certificate profile"
+	case p.Version == 0:
+		return fmt.Sprintf("profile %q", p.Name)
+	default:
+		return fmt.Sprintf("profile %q v%d", p.Name, p.Version)
+	}
+}
+
 // ValidateDefinition checks profile authoring-time constraints. Validate checks a
 // concrete issuance request against an already-authored profile.
 func (p CertificateProfile) ValidateDefinition() error {
-	id := fmt.Sprintf("profile %q v%d", p.Name, p.Version)
+	id := p.label()
 	if _, err := NormalizeACMEAuthMode(p.ACMEAuthMode); err != nil {
 		return fmt.Errorf("%s: %w", id, err)
 	}
@@ -271,7 +284,7 @@ func (p CertificateProfile) ValidateDefinition() error {
 			switch protocol {
 			case "acme", "est", "scep", "cmp":
 			default:
-				return fmt.Errorf("%s: managed_ca_id supports acme, est, scep and cmp enrollment", id)
+				return fmt.Errorf("%s: managed_ca_id supports acme, est, scep and cmp enrollment; an endpoint binding or an API request names its CA itself, so give it a profile without managed_ca_id", id)
 			}
 		}
 	}
@@ -440,7 +453,7 @@ func refuse(identifier bool, format string, args ...any) error {
 // violation (so a rejection has a clear reason — S8.1 acceptance). It enforces by
 // construction, never "best effort".
 func (p CertificateProfile) Validate(r Request) error {
-	id := fmt.Sprintf("profile %q v%d", p.Name, p.Version)
+	id := p.label()
 
 	if err := p.ValidateRequestMetadata(r); err != nil {
 		return err
@@ -492,9 +505,9 @@ func (p CertificateProfile) Validate(r Request) error {
 // a key or CSR exists. It performs no I/O. Issuance must still call Validate with
 // the actual CSR to enforce key strength and requested extended key usages.
 func (p CertificateProfile) ValidateRequestMetadata(r Request) error {
-	id := fmt.Sprintf("profile %q v%d", p.Name, p.Version)
+	id := p.label()
 	if len(p.AllowedProtocols) > 0 && r.Protocol != "" && !contains(p.AllowedProtocols, r.Protocol) {
-		return refuse(false, "%s does not permit enrollment protocol %q", id, r.Protocol)
+		return refuse(false, "%s does not permit enrollment protocol %q, only %s", id, r.Protocol, strings.Join(p.AllowedProtocols, ", "))
 	}
 	if p.MaxValidity > 0 && r.TTL > time.Duration(p.MaxValidity) {
 		return refuse(false, "%s caps validity at %s, requested %s", id, time.Duration(p.MaxValidity), r.TTL)

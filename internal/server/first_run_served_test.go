@@ -232,6 +232,14 @@ func TestFirstRunClaimedInstallNeverIssuesAgain(t *testing.T) {
 	if state, err := lab.runner().Status(t.Context()); err != nil || state != SetupStatusClaimed {
 		t.Fatalf("status = %q %v", state, err)
 	}
+	// Single sign-on configured later leaves nothing to claim, and the install claimed.
+	withSSO := *lab.deps.FirstRun
+	withSSO.Eligible = false
+	later := lab.deps
+	later.FirstRun = &withSSO
+	if state, err := newFirstRunner(later).Status(t.Context()); err != nil || state != SetupStatusClaimed {
+		t.Fatalf("status with an identity provider = %q %v", state, err)
+	}
 	if err := lab.runner().Run(t.Context()); err != nil {
 		t.Fatal(err)
 	}

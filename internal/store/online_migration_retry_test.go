@@ -3,6 +3,7 @@
 package store_test
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -237,7 +238,7 @@ func TestHistoricalIndexMigrationRetryKeepsApplicationWritesAvailable(t *testing
 			if err != nil {
 				t.Fatalf("finish online migration: %v", err)
 			}
-			assertIndexReady(t, ctx, pool, tc.index)
+			assertIndexReady(t, ctx, pool, cmp.Or(replacedIndexes[tc.index], tc.index))
 			if tc.version == 635 {
 				assertHistoricalOnlineLedger(t, pool, target)
 				var valid bool

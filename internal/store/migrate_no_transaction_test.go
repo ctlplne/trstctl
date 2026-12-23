@@ -75,6 +75,9 @@ func TestNoTransactionMigration(t *testing.T) {
 			  FROM pg_class c
 			  JOIN pg_index i ON i.indexrelid = c.oid
 			 WHERE c.relname = $1`, indexName).Scan(&ready)
+		if err == pgx.ErrNoRows && replacedIndexes[indexName] != "" {
+			continue // its replacement is in this list too
+		}
 		if err == pgx.ErrNoRows && migrationAttachesConcurrentIndex(t, indexName) {
 			// PostgreSQL renames an index when a later PRIMARY KEY ... USING
 			// INDEX statement takes ownership. Successful Migrate proves that the
@@ -95,6 +98,12 @@ func TestNoTransactionMigration(t *testing.T) {
 	if err := s.Migrate(ctx); err != nil {
 		t.Fatalf("second Migrate after no-transaction ledger rows: %v", err)
 	}
+}
+
+// replacedIndexes names the indexes that a later migration builds anew under another name
+// and then drops, each with its replacement.
+var replacedIndexes = map[string]string{
+	"tenant_members_scim_user_name_idx": "tenant_members_scim_live_user_name_idx",
 }
 
 func migrationAttachesConcurrentIndex(t *testing.T, indexName string) bool {
