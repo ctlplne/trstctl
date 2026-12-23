@@ -18,6 +18,7 @@ export function StepShell({
   children,
   currentIndex,
   nextDisabled,
+  nextHint,
   nextLabel,
   onNext,
   onPrevious,
@@ -27,6 +28,8 @@ export function StepShell({
   children: ReactNode;
   currentIndex: number;
   nextDisabled?: boolean;
+  /** What is still missing, shown beside the disabled button. */
+  nextHint?: string;
   nextLabel?: string;
   onNext?: () => void;
   onPrevious?: () => void;
@@ -147,10 +150,17 @@ export function StepShell({
           {translateNow("source.previous.a57b08a480")}
         </Button>
         {onNext ? (
-          <Button type="button" onClick={onNext} disabled={nextDisabled}>
-            {nextLabel ?? translateNow("source.next.1ff57a29d7")}
-            <ArrowRight className="h-4 w-4" aria-hidden="true" />
-          </Button>
+          <div className="flex flex-wrap items-center justify-end gap-3">
+            {nextDisabled && nextHint && (
+              <p id="step-next-hint" className="text-caption text-muted-foreground">
+                {nextHint}
+              </p>
+            )}
+            <Button type="button" onClick={onNext} disabled={nextDisabled} aria-describedby={nextDisabled && nextHint ? "step-next-hint" : undefined}>
+              {nextLabel ?? translateNow("source.next.1ff57a29d7")}
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Button>
+          </div>
         ) : null}
       </div>
     </section>

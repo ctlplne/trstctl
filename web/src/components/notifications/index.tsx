@@ -1,8 +1,9 @@
+import { Link } from "react-router-dom";
 import { SectionCard, DashboardGrid, AttentionList, AttentionRow } from "@/components/dashboard";
 import { StatTile } from "@/components/charts";
 import { StatusBadge } from "@/components/StatusBadge";
 import type { CredentialRisk, Certificate } from "@/lib/api";
-import { translateNow } from "@/i18n/I18nProvider";
+import { translateNow, useTranslation } from "@/i18n/I18nProvider";
 import { expiresWithinDays } from "@/lib/expiry";
 
 export type AlertSeverity = "critical" | "high" | "warning";
@@ -14,6 +15,12 @@ export interface AlertItem {
   detail: string;
 }
 
+type AlertRisk = Pick<CredentialRisk, "credential_id" | "subject" | "score">;
+type AlertCertificate = Pick<Certificate, "id" | "subject" | "not_after">;
+
+/** The rows below the counts. A large estate has thousands of alerts, which the linked pages list. */
+const shownAlerts = 10;
+
 const severityRank: Record<AlertSeverity, number> = { critical: 0, high: 1, warning: 2 };
 
 function daysUntil(value?: string): number {
@@ -22,11 +29,8 @@ function daysUntil(value?: string): number {
 }
 
 /** deriveAlerts turns served read models (credential risk + certificate expiry)
- * into a single severity-ranked alert stream. There is no dedicated alerts
- * endpoint, so the center is a projection of events the backend already serves;
- * channel configuration and scheduled digests are intentionally NOT here because
- * the backend does not serve them yet. */
-export function deriveAlerts(risks: CredentialRisk[], certs: Certificate[]): AlertItem[] {
+ * into a single severity-ranked alert stream. */
+export function deriveAlerts(risks: AlertRisk[], certs: AlertCertificate[]): AlertItem[] {
   const alerts: AlertItem[] = [];
   for (const risk of risks) {
     if (risk.score >= 90)
@@ -49,7 +53,9 @@ export function deriveAlerts(risks: CredentialRisk[], certs: Certificate[]): Ale
   const now = Date.now();
   for (const cert of certs) {
     const days = daysUntil(cert.not_after);
-    if (days < 0 || expiresWithinDays(cert.not_after, now, 7))
+    if (days <= 0 && !expiresWithinDays(cert.not_after, now, 7))
+      alerts.push({ id: `cert-${cert.id}`, severity: "critical", title: `Expired: ${cert.subject}`, detail: `${-days} day(s) ago` });
+    else if (expiresWithinDays(cert.not_after, now, 7))
       alerts.push({ id: `cert-${cert.id}`, severity: "critical", title: `Expiring now: ${cert.subject}`, detail: `${days} day(s) to expiry` });
     else if (expiresWithinDays(cert.not_after, now, 30))
       alerts.push({ id: `cert-${cert.id}`, severity: "warning", title: `Expiring soon: ${cert.subject}`, detail: `${days} day(s) to expiry` });
@@ -57,13 +63,24 @@ export function deriveAlerts(risks: CredentialRisk[], certs: Certificate[]): Ale
   return alerts.sort((a, b) => severityRank[a.severity] - severityRank[b.severity]);
 }
 
-export function NotificationCenter({ risks = [], certs = [] }: { risks?: CredentialRisk[]; certs?: Certificate[] }) {
+/** The rows come from the first risks and the next certificates to expire. totals counts all of them. */
+export function NotificationCenter({
+  risks = [],
+  certs = [],
+  totals,
+}: {
+  risks?: AlertRisk[];
+  certs?: AlertCertificate[];
+  totals?: Record<AlertSeverity, number>;
+}) {
+  const { t, formatNumber } = useTranslation();
   const alerts = deriveAlerts(risks, certs);
-  const counts = {
+  const counts = totals ?? {
     critical: alerts.filter((a) => a.severity === "critical").length,
     high: alerts.filter((a) => a.severity === "high").length,
     warning: alerts.filter((a) => a.severity === "warning").length,
   };
+  const total = counts.critical + counts.high + counts.warning;
   return (
     <SectionCard
       title={translateNow("source.alert.center.9bbd88c00f")}
@@ -78,7 +95,7 @@ export function NotificationCenter({ risks = [], certs = [] }: { risks?: Credent
         <p className="mt-3 text-caption text-muted-foreground">{translateNow("source.no.active.alerts.c5dab5aede")}</p>
       ) : (
         <AttentionList ariaLabel="Active alerts">
-          {alerts.map((alert) => (
+          {alerts.slice(0, shownAlerts).map((alert) => (
             <AttentionRow key={alert.id}>
               <StatusBadge vocabulary="risk" value={alert.severity === "warning" ? "medium" : alert.severity} />
               <span className="flex-1 truncate text-caption">{alert.title}</span>
@@ -87,6 +104,17 @@ export function NotificationCenter({ risks = [], certs = [] }: { risks?: Credent
           ))}
         </AttentionList>
       )}
+      {total > Math.min(alerts.length, shownAlerts) ? (
+        <p className="mt-3 flex flex-wrap gap-x-3 gap-y-1 text-caption text-muted-foreground">
+          <span>{t("notifications.center.more", { shown: formatNumber(Math.min(alerts.length, shownAlerts)), total: formatNumber(total) })}</span>
+          <Link to="/risk?sort=score" className="font-medium text-brand-accent hover:underline">
+            {t("nav.item.risk")}
+          </Link>
+          <Link to="/certificates?expiry=30d" className="font-medium text-brand-accent hover:underline">
+            {t("nav.item.certificates")}
+          </Link>
+        </p>
+      ) : null}
     </SectionCard>
   );
 }

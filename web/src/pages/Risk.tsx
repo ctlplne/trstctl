@@ -39,6 +39,7 @@ import { formatDate as formatDatePolicy } from "@/i18n/format";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 
 const privilegeLabel = ["Low", "Standard", "High", "Critical"];
+const privilegeNames = ["low", "standard", "high", "critical"] as const;
 const sensitivityLabel = ["Public", "Internal", "Confidential", "Restricted"];
 const factorKeys = ["age", "rotation", "privilege", "exposure", "owner", "sensitivity"] as const;
 const riskThresholds = [
@@ -74,8 +75,8 @@ export function Risk() {
     direction: "desc",
   });
   const [minScore, setMinScore] = useState("");
-  const [privilege, setPrivilege] = useState("");
-  const [owner, setOwner] = useState(searchParams.get("owner") ?? "");
+  const [privilege, setPrivilege] = useState<RiskQuery["privilege"] | "">("");
+  const [owner, setOwner] = useState<RiskQuery["owner"] | "">("");
   const [search, setSearch] = useState(searchParams.get("q") ?? "");
   const [expanded, setExpanded] = useState<string | null>(null);
   const [nhiPosture, setNHIPosture] = useState<NHIOverPrivilegePosture | null>(null);
@@ -309,12 +310,11 @@ export function Risk() {
   function applyFilters(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const parsedMinScore = Number(minScore);
-    const parsedPrivilege = Number(privilege);
     setQuery((current) => ({
       ...current,
       minScore: minScore.trim() && Number.isFinite(parsedMinScore) ? parsedMinScore : undefined,
-      privilege: privilege !== "" && Number.isFinite(parsedPrivilege) ? parsedPrivilege : undefined,
-      owner: owner.trim() || undefined,
+      privilege: privilege || undefined,
+      owner: owner || undefined,
     }));
   }
 
@@ -1372,11 +1372,11 @@ function RiskFilterForm({
   onSubmit,
 }: {
   minScore: string;
-  privilege: string;
-  owner: string;
+  privilege: RiskQuery["privilege"] | "";
+  owner: RiskQuery["owner"] | "";
   onMinScore: (value: string) => void;
-  onPrivilege: (value: string) => void;
-  onOwner: (value: string) => void;
+  onPrivilege: (value: RiskQuery["privilege"] | "") => void;
+  onOwner: (value: RiskQuery["owner"] | "") => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 }) {
   return (
@@ -1397,11 +1397,11 @@ function RiskFilterForm({
         <select
           className="min-h-9 rounded-control border border-border bg-background px-2 text-sm"
           value={privilege}
-          onChange={(event) => onPrivilege(event.target.value)}
+          onChange={(event) => onPrivilege(event.target.value as RiskQuery["privilege"] | "")}
         >
           <option value="">{translateNow("source.any.privilege.9e7167aefa")}</option>
           {privilegeLabel.map((label, index) => (
-            <option key={label} value={index}>
+            <option key={label} value={privilegeNames[index]}>
               {label}
             </option>
           ))}
@@ -1409,12 +1409,15 @@ function RiskFilterForm({
       </label>
       <label className="grid gap-1 text-sm font-medium">
         {translateNow("source.owner.4b1b8aa360")}
-        <input
-          className="min-h-9 w-36 rounded-control border border-border bg-background px-2 text-sm"
+        <select
+          className="min-h-9 rounded-control border border-border bg-background px-2 text-sm"
           value={owner}
-          onChange={(event) => onOwner(event.target.value)}
-          placeholder={translateNow("source.owner.id.768c061c71")}
-        />
+          onChange={(event) => onOwner(event.target.value as RiskQuery["owner"] | "")}
+        >
+          <option value="">{translateNow("risk.filter.ownerAny")}</option>
+          <option value="active">{translateNow("risk.filter.ownerActive")}</option>
+          <option value="inactive">{translateNow("risk.filter.ownerInactive")}</option>
+        </select>
       </label>
       <Button type="submit" size="sm" variant="outline">
         {translateNow("source.apply.risk.filters.8d00abcce9")}

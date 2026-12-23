@@ -4571,6 +4571,23 @@ export const messages = {
   "auth.invite.newDone": { defaultMessage: "Your local account is ready. Sign in with your new passphrase.", description: "Local role invitation." },
   "auth.invite.title": { defaultMessage: "Invite a local user", description: "Administrator invitation workflow." },
   "auth.invite.fresh": { defaultMessage: "Sign in again before inviting another user.", description: "Administrator invitation workflow." },
+  "auth.login.accessRemovedTitle": {
+    defaultMessage: "Your access was removed",
+    description: "Login page: the person's membership was ended here or by their directory.",
+  },
+  "auth.login.accessRemovedBody": {
+    defaultMessage:
+      "Your sign-in provider verified your account, but an administrator or your directory ended its access to trstctl. Ask an administrator to give it access again.",
+    description: "Login page: what to do when a verified person's membership was ended.",
+  },
+  "auth.login.otherMethodTitle": {
+    defaultMessage: "This account signs in another way",
+    description: "Login page: the member record belongs to a different sign-in method.",
+  },
+  "auth.login.otherMethodBody": {
+    defaultMessage: "Your account uses a different sign-in method here. Choose that method, or ask an administrator which one to use.",
+    description: "Login page: what to do when the account belongs to another sign-in method.",
+  },
   "auth.login.refusedTitle": {
     defaultMessage: "Sign-in was refused",
     description: "Login page: a single sign-on answer could not be verified.",
@@ -4806,14 +4823,9 @@ export const messages = {
       "You can still use the ready parts. Open the details for the exact missing permission, dependency, or build attachment. The server re-checks every change before it happens.",
     description: "Plain-language route-level remedy and authority boundary.",
   },
-  "capabilities.route.usableTitle": {
-    defaultMessage: "{usable} of {total} capabilities on this page have ready actions",
-    description: "Route-level summary when limited capability rows still provide one or more authorized actions.",
-  },
-  "capabilities.route.usableBody": {
-    defaultMessage:
-      "Use the ready actions now. Open the limitation to see the exact operation that is unavailable or needs permission. The server re-checks every action.",
-    description: "Plain-language explanation that a limited capability remains useful while named actions stay blocked.",
+  "capabilities.route.usable": {
+    defaultMessage: "Some actions here need a setting or a permission ({count})",
+    description: "Quiet disclosure on a page that works although some of its features cannot do everything yet.",
   },
   "capabilities.route.details": {
     defaultMessage: "Review {count} limitation(s)",
@@ -4823,17 +4835,9 @@ export const messages = {
     defaultMessage: "Capability limitations on this page",
     description: "Accessible label for the route capability limitation list.",
   },
-  "capabilities.tool.ready": {
-    defaultMessage: "This server reports all {count} tool capabilities ready.",
-    description: "Quiet sidebar summary when every capability mapped to a tool is attached and authorized.",
-  },
-  "capabilities.tool.mixed": {
-    defaultMessage: "{ready} of {total} tool capabilities are fully ready. Limited routes explain the rest.",
-    description: "Quiet sidebar summary when a tool mixes ready and limited capabilities.",
-  },
   "capabilities.nav.hint": {
-    defaultMessage: "Some actions here need a setting or a permission. The page says which.",
-    description: "Tooltip on the Limited, Permission needed or Unavailable tag beside a navigation entry.",
+    defaultMessage: "This page needs a setting or a permission first. It says which.",
+    description: "Tooltip on the Permission needed or Unavailable tag beside a navigation entry.",
   },
   "capabilities.state.ready": { defaultMessage: "Ready", description: "Runtime capability is attached and fully authorized." },
   "capabilities.state.limited": { defaultMessage: "Limited", description: "Runtime capability has usable and unavailable or scoped actions." },
@@ -6947,6 +6951,17 @@ export const messages = {
   "dashboard.estateSummary.unavailable": {
     defaultMessage: "The inventory denominator is unavailable. Domain facts remain visible, but Home will not invent a total.",
     description: "Fail-visible Home state when the server-owned inventory record summary cannot be read.",
+  },
+  "dashboard.kpi.activeCertificates": { defaultMessage: "Active certificates", description: "Home tile with the number of active certificates." },
+  "dashboard.certificates.active": { defaultMessage: "{count} active", description: "Number of active certificates on Home for a restricted role." },
+  "dashboard.algorithmMix.others": { defaultMessage: "others", description: "Home chart: certificates with a less common key algorithm." },
+  "notifications.center.more": {
+    defaultMessage: "The first {shown} of {total}.",
+    description: "Below the list of alerts on Home, when it does not show all of them.",
+  },
+  "certificates.readiness.countedAs": {
+    defaultMessage: "Automatic means that trstctl renews the certificate for a managed identity, or that its own client renews it.",
+    description: "What the 47-day renewal panel counts as automatic.",
   },
   "dashboard.kpi.agentRecords": {
     defaultMessage: "Agent records",
@@ -11763,6 +11778,10 @@ export const messages = {
   },
   "admin.system.currentAnswer": { defaultMessage: "Current answer", description: "Eyebrow above the current System health answer." },
   "admin.system.refreshHealth": { defaultMessage: "Refresh health", description: "Read the live system probes again." },
+  "admin.system.healthCadence": {
+    defaultMessage: "This page checks again every {seconds} seconds while it is open.",
+    description: "How often System health reads itself again.",
+  },
   "admin.system.serviceReadiness": { defaultMessage: "Service readiness", description: "Heading above the four control-plane dependency probes." },
   "admin.system.serviceReady": { defaultMessage: "Ready", description: "A service passed its latest readiness probe." },
   "admin.system.serviceUnavailable": { defaultMessage: "Unavailable", description: "A service failed its latest readiness probe." },
@@ -13278,6 +13297,15 @@ export const messages = {
     defaultMessage: "Operator-configured profile",
     description: "Completion-summary value when production uses explicit protocol configuration.",
   },
+  "wizard.next.signing": {
+    defaultMessage: "First check signing health above.",
+    description: "Why the setup guide cannot go on: the signer was not checked in this visit.",
+  },
+  "wizard.next.authority": {
+    defaultMessage: "First choose a certificate authority above, or decide later.",
+    description: "Why the setup guide cannot go on: no certificate authority is chosen.",
+  },
+  "wizard.next.finish": { defaultMessage: "First finish this step above.", description: "Why the setup guide cannot go on from its current step." },
   "wizard.protocols.next": {
     defaultMessage: "Next: enable protocols",
     description: "First-run wizard button from issuer confirmation to protocol activation.",
@@ -15771,6 +15799,36 @@ export const messages = {
   "shell.tenantContext": {
     defaultMessage: "Tenant context",
     description: "Accessible label for tenant context in the global header.",
+  },
+  "access.noRole.title": {
+    defaultMessage: "You have no role yet",
+    description: "Page shown in place of every other one to a signed-in person who holds no permission.",
+  },
+  "access.noRole.description": {
+    defaultMessage: "You are signed in as {name}. What you can see and do here depends on your role, and nobody has given you one yet.",
+    description: "Explains why a signed-in person sees nothing; name is their email address or user ID.",
+  },
+  "access.noRole.technical": {
+    defaultMessage:
+      "Your session is valid and holds no permission, so the API refuses every request it makes with 403. A role takes effect with your next request; you do not have to sign in again.",
+    description: "Technical detail of the page for a signed-in person without a role.",
+  },
+  "access.noRole.askTitle": {
+    defaultMessage: "Ask an administrator for a role",
+    description: "Heading above the steps for a signed-in person without a role.",
+  },
+  "access.noRole.askBody": {
+    defaultMessage:
+      "Send them your user ID. They can give you a role on the People and roles page, or give one to a group you belong to in your identity provider.",
+    description: "What a person without a role should send, and what the administrator does with it.",
+  },
+  "access.noRole.userId": {
+    defaultMessage: "Your user ID",
+    description: "Label above the exact user ID that an administrator needs.",
+  },
+  "access.noRole.check": {
+    defaultMessage: "Check again",
+    description: "Button that reloads the page to see whether a role was given.",
   },
   "shell.userId": {
     defaultMessage: "User ID, for an administrator who gives you a role",
@@ -27503,6 +27561,9 @@ export const messages = {
     defaultMessage: "Recommendation",
     description: "NHI policy compliance table column for remediation recommendation.",
   },
+  "risk.filter.ownerAny": { defaultMessage: "With or without an owner", description: "Risk filter: do not filter by owner." },
+  "risk.filter.ownerActive": { defaultMessage: "With an active owner", description: "Risk filter: only credentials with an active owner." },
+  "risk.filter.ownerInactive": { defaultMessage: "Without an active owner", description: "Risk filter: only credentials without an active owner." },
   "risk.nhiOverprivilege.heading": {
     defaultMessage: "NHI over-privilege",
     description: "Risk page section heading for NHI over-privilege posture.",
@@ -28320,11 +28381,17 @@ export const messages = {
       "Inspect exact heartbeat and version evidence here. Revoking an exact client certificate denies its next agent request, including a request on an open connection. Offboarding denies the agent identity and leaves a tombstone.",
     description: "Safety guidance above the agent fleet table.",
   },
-  "agents.revoke.exactSelectorHelp": {
+  "agents.revoke.effect": {
     defaultMessage:
-      "Provide the exact serial or SHA-256 fingerprint from the agent client certificate. The control plane refuses it on the next agent request, including renewal on an open connection. If the certificate is unavailable, offboard the agent to deny its identity.",
-    description: "Exact certificate selection and direct agent-channel revocation effect.",
+      "The control plane refuses the certificate on the next agent request, including renewal on an open connection. Afterwards you can enroll the agent again under its name.",
+    description: "Direct agent-channel effect of an agent certificate revocation.",
   },
+  "agents.revoke.which": { defaultMessage: "What to revoke", description: "Choice between all certificates of an agent and an exact one." },
+  "agents.revoke.all": {
+    defaultMessage: "Every working certificate (the host is lost, rebuilt or compromised)",
+    description: "Revoke everything the agent can still use.",
+  },
+  "agents.revoke.one": { defaultMessage: "One exact certificate", description: "Revoke a single certificate named by serial or fingerprint." },
   "agents.revoke.inspectHelp": {
     defaultMessage: "Read the serial and fingerprint from the agent client certificate:",
     description: "Introduces a stock OpenSSL read-only command for agent certificate selection.",
@@ -28341,6 +28408,14 @@ export const messages = {
   "agents.revoke.selectorRequired": {
     defaultMessage: "Enter the exact certificate serial or SHA-256 fingerprint.",
     description: "Error when submitting agent certificate revocation without a selector.",
+  },
+  "agents.fleet.search": { defaultMessage: "Search agents", description: "Label of the search field above the list of agents." },
+  "agents.fleet.searchPlaceholder": { defaultMessage: "Name, version, role or state", description: "What the agent search looks at." },
+  "agents.fleet.count": { defaultMessage: "{shown} of {total} agents", description: "How many agents match the search." },
+  "agents.fleet.noMatch": { defaultMessage: "No agent matches", description: "The agent search found nothing." },
+  "agents.trust.first": {
+    defaultMessage: "The first {shown} of {total} agents, those without evidence before the others.",
+    description: "Below the list of trust evidence, when it does not show the whole fleet.",
   },
   "agents.design.refresh": { defaultMessage: "Refresh fleet", description: "Secondary refresh action inside the fleet disclosure." },
   "agents.design.refreshDiagnostics": {
@@ -32114,6 +32189,7 @@ export const messages = {
     defaultMessage: "ARI renewal windows",
     description: "Accessible label for the ARI certificate posture grid.",
   },
+  "protocols.ari.loadMore": { defaultMessage: "Load more certificates", description: "Reads the next page of the ARI certificate posture grid." },
   "protocols.ari.certificate": {
     defaultMessage: "Certificate",
     description: "ARI posture grid certificate column.",
@@ -41949,10 +42025,6 @@ export const messages = {
     defaultMessage: "Owner ID",
     description: "DA-14 sweep: migrated hardcoded copy from src/pages/Certificates.tsx, src/pages/Connectors.tsx.",
   },
-  "source.owner.id.768c061c71": {
-    defaultMessage: "owner id",
-    description: "DA-14 sweep: migrated hardcoded copy from src/pages/Risk.tsx.",
-  },
   "source.owner.kind.eb9923cec7": {
     defaultMessage: "Owner kind",
     description: "DA-14 sweep: migrated hardcoded copy from src/pages/Owners.tsx.",
@@ -48192,6 +48264,7 @@ export const messages = {
       "B15-L1: a Kubernetes TLS resource a discovery run found and could not deliver a certificate to; the run states the reason, such as no in-cluster agent bound to the source.",
   },
   "identities.automation.pendingHeading": { defaultMessage: "Renewals to review or unblock", description: "Heading above due or blocked renewals." },
+  "identities.automation.showAll": { defaultMessage: "Show all {count}", description: "Shows every renewal of the list instead of the first ones." },
   "identities.automation.expires": { defaultMessage: " · expires {time}", description: "Certificate expiry in lifecycle plan." },
   "identities.automation.startAction": { defaultMessage: "Review renewal now", description: "Open effect-free review for a due renewal." },
   "identities.lifecycle.accessChecking": { defaultMessage: "Checking your access to lifecycle actions…", description: "Loading lifecycle permissions." },

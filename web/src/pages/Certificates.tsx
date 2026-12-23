@@ -944,9 +944,9 @@ function CertificateWorkspace() {
       setBulkRevokeOpen(false);
       setSelectedIds(new Set());
       toast({
-        kind: result.total_failed > 0 ? "warning" : "success",
+        kind: result.total_failed > 0 || result.items.some((item) => item.notice) ? "warning" : "success",
         title: `Revoked ${result.total_revoked} of ${result.total_matched}`,
-        description: `Skipped ${result.total_skipped}, failed ${result.total_failed}.`,
+        description: [`Skipped ${result.total_skipped}, failed ${result.total_failed}.`, ...result.items.flatMap((item) => item.notice ?? [])].join(" "),
       });
       await inventory.refresh();
     } catch (err) {
@@ -1331,7 +1331,7 @@ function CertificateWorkspace() {
           )}
           {tab === "renewal" && (
             <div {...tabPanelProps("certs", "renewal")} className="grid gap-4">
-              <ReadinessPanel certificates={certificates} rotationRuns={rotationRuns} />
+              <ReadinessPanel renewal={health?.renewal} />
               <ValidityReadinessPanel />
               <DeploymentReceipts deliveries={deliveries} />
             </div>

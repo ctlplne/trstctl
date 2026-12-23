@@ -149,6 +149,8 @@ function PlatformOverview() {
   );
 }
 
+const systemHealthIntervalMs = 30_000;
+
 export function AdminSystem() {
   const { user, preview } = useAuth();
   const { locale, timeZone, t } = useTranslation();
@@ -232,6 +234,30 @@ export function AdminSystem() {
     };
   }, [systemAttempt]);
 
+  // This page stays open during an incident. Read the answer again without clearing it.
+  useEffect(() => {
+    let active = true;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "hidden") return;
+      api
+        .platformSystem()
+        .then((readout) => {
+          if (!active) return;
+          setSystemReadout(readout);
+          setProtectionError(null);
+        })
+        .catch(() => {
+          if (!active) return;
+          setSystemReadout(null);
+          setProtectionError(translateNow("admin.system.healthReadFailed"));
+        });
+    }, systemHealthIntervalMs);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
   useEffect(() => {
     if (!open.dependencies) return;
     let active = true;
@@ -255,7 +281,9 @@ export function AdminSystem() {
   const dependencies = systemReadout?.dependencies ?? [];
   const dependencyIssues = dependencies.filter((dependency) => !dependency.ready);
   const resultProtectionState = systemReadout?.idempotency_results?.state;
-  const resultProtectionNeedsWork = Boolean(systemReadout && resultProtectionState !== "complete");
+  // A new installation is healthy while the sealed-only floor is still to be set: that is
+  // a step after an upgrade of every node, not a fault.
+  const resultProtectionNeedsWork = Boolean(systemReadout && !["complete", "ready_for_ratchet", "empty"].includes(resultProtectionState ?? ""));
   const deliveryIssues = systemReadout?.deployment?.verify_failed ?? 0;
   const issueCount = dependencyIssues.length + (resultProtectionNeedsWork ? 1 : 0) + deliveryIssues;
   const healthTitle = protectionLoading
@@ -312,6 +340,7 @@ export function AdminSystem() {
             {protectionError ? t("admin.system.tryAgain") : t("admin.system.refreshHealth")}
           </Button>
         </div>
+        <p className="text-caption text-muted-foreground">{t("admin.system.healthCadence", { seconds: String(systemHealthIntervalMs / 1000) })}</p>
       </section>
 
       <div className="grid gap-3">
@@ -386,7 +415,7 @@ export function AdminSystem() {
           onToggle={(value) => setOpen((current) => ({ ...current, configuration: value }))}
         >
           <div className="grid gap-6">
-            <TenantKeyDomainPanel canWrite={Boolean(user?.permissions?.includes("keys:write"))} />
+            <TenantKeyDomainPanel canWrite={hasPermission(user, "keys:write")} />
             <DeploymentKEKPanel />
             <IdempotencyResultProtectionPanel readout={systemReadout} loading={protectionLoading} requestError={protectionError} />
             <UsageEvidencePanel />

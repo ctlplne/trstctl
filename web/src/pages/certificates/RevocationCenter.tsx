@@ -57,7 +57,7 @@ type CompromiseReview = ReviewBase & {
 
 type ReviewState = CertificateReview | IdentityReview | CompromiseReview;
 type CompletedState =
-  | { certificate: Certificate; kind: "certificate"; queued?: boolean; issuerConfirmed?: boolean }
+  | { certificate: Certificate; kind: "certificate"; notice?: string; queued?: boolean; issuerConfirmed?: boolean }
   | { identity: Identity; kind: "identity" }
   | { identity: Identity; result: KeyCompromiseResult; requestKey: string; kind: "compromise" };
 type RevocationTarget =
@@ -394,7 +394,7 @@ export function RevocationCenter({
         const result = await api.bulkRevokeCertificates({ certificate_ids: [current.id], reason });
         const item = result.items.find((candidate) => candidate.id === current.id);
         if (item?.status === "queued") {
-          setCompleted({ kind: "certificate", certificate: current, queued: true });
+          setCompleted({ kind: "certificate", certificate: current, notice: item.notice, queued: true });
           return;
         }
         if (!item || (item.status !== "revoked" && !(item.status === "skipped" && item.error === "already revoked"))) {
@@ -405,7 +405,7 @@ export function RevocationCenter({
           throw new Error(t("certificates.revocation.certificateVerifyFailed"));
         }
         setLinkedCertificate(verified);
-        setCompleted({ kind: "certificate", certificate: verified });
+        setCompleted({ kind: "certificate", certificate: verified, notice: item.notice });
         onCertificateRevoked?.(verified);
       }
     } catch (error) {
@@ -754,7 +754,7 @@ export function RevocationCenter({
                   certificate={completed.certificate}
                   onConfirmed={(certificate) => {
                     setLinkedCertificate(certificate);
-                    setCompleted({ kind: "certificate", certificate, issuerConfirmed: true });
+                    setCompleted({ kind: "certificate", certificate, notice: completed.notice, issuerConfirmed: true });
                     onCertificateRevoked?.(certificate);
                   }}
                 />
@@ -785,6 +785,7 @@ export function RevocationCenter({
                           </div>
                         )}
                       </dl>
+                      {completed.notice && <p className="mt-2 font-medium text-status-warning">{completed.notice}</p>}
                       <p className="mt-2">{t("certificates.revocation.verifyClient")}</p>
                     </>
                   ) : (

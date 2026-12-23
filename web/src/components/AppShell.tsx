@@ -53,7 +53,8 @@ import { useApiQuery, useHasAppQueryProvider } from "@/lib/query";
 import { meaningfulAttention } from "@/lib/notificationAttention";
 import { useTranslation, type I18nContextValue, translateNow } from "@/i18n/I18nProvider";
 import { localeLabelKeys, productionLocales, supportedLocales, type Locale, type MessageKey } from "@/i18n/messages";
-import { CapabilityNavStatus, CapabilityRouteNotice, CapabilityToolSummary } from "@/components/CapabilityTruth";
+import { CapabilityNavStatus, CapabilityRouteNotice } from "@/components/CapabilityTruth";
+import { NoRoleYet } from "@/components/NoRoleYet";
 import { PoweredByTrstctl } from "@/components/PoweredByTrstctl";
 import { usePublicBrand } from "@/lib/usePublicBrand";
 
@@ -358,7 +359,6 @@ function PrimaryNav({ className, id, onNavigate, user }: PrimaryNavProps) {
             <div className="border-b border-sidebar-active/55 px-3 pb-3 pt-0.5">
               <p className="text-sm font-bold text-sidebar-foreground">{t(activeSpace.labelKey)}</p>
               <p className="mt-1 text-caption leading-relaxed text-sidebar-foreground/75">{t(activeSpace.questionKey)}</p>
-              <CapabilityToolSummary featureIds={Array.from(new Set(activeSpace.groups.flatMap((group) => group.items.flatMap((item) => item.featureIds))))} />
             </div>
           </li>
         )}
@@ -517,6 +517,8 @@ export function AppShell() {
   const readable = useCan("capabilities:read");
   const localAccount =
     readable && !preview && user?.local_reauthentication && user.subject && user.tenant_id && hasPermission(user, "capabilities:read") ? user : null;
+  // Without a role every page is refused, so say what to do instead of showing one.
+  const noRole = !preview && user?.permissions?.length === 0 ? user : null;
   const [logoutPending, setLogoutPending] = useState(false);
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const mobileNavId = "mobile-primary-nav";
@@ -810,8 +812,14 @@ export function AppShell() {
               </p>
             }
           >
-            <CapabilityRouteNotice />
-            <Outlet />
+            {noRole ? (
+              <NoRoleYet user={noRole} />
+            ) : (
+              <>
+                <CapabilityRouteNotice />
+                <Outlet />
+              </>
+            )}
           </Suspense>
         </main>
       </div>

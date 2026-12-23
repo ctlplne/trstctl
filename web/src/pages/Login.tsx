@@ -36,6 +36,8 @@ export function Login() {
   const brand = usePublicBrand();
   const needsTenantAccess = searchParams.get("error") === "tenant_access_not_configured";
   const signInRefused = searchParams.get("error") === "sign_in_refused";
+  const accessRemoved = searchParams.get("error") === "access_removed";
+  const otherMethod = searchParams.get("error") === "other_sign_in_method";
   // A local session must verify the same account. Integrated methods
   // reuse an earlier authentication and cannot prove a fresh sign-in.
   const reauth = searchParams.get("reauth") === "1";
@@ -101,6 +103,16 @@ export function Login() {
             {signInRefused && (
               <div className="mb-4">
                 <ErrorState title={translateNow("auth.login.refusedTitle")}>{translateNow("auth.login.refusedBody")}</ErrorState>
+              </div>
+            )}
+            {accessRemoved && (
+              <div className="mb-4">
+                <ErrorState title={translateNow("auth.login.accessRemovedTitle")}>{translateNow("auth.login.accessRemovedBody")}</ErrorState>
+              </div>
+            )}
+            {otherMethod && (
+              <div className="mb-4">
+                <ErrorState title={translateNow("auth.login.otherMethodTitle")}>{translateNow("auth.login.otherMethodBody")}</ErrorState>
               </div>
             )}
             {reauthNotProven && (

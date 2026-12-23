@@ -15,6 +15,10 @@ type ClaimRow = {
   error?: string;
 };
 
+/** Fifty findings with ten thousand identities each would be half a million options. With a
+ * longer list than this, only the select in use holds all of them. */
+const longList = 200;
+
 export function canReviewClaim(finding: DiscoveryFinding) {
   return !finding.removed_at && !finding.managed_identity_id && ["unmanaged", "investigating"].includes(finding.triage_status ?? "unmanaged");
 }
@@ -34,6 +38,7 @@ export function ReviewedFindingClaims({
 }) {
   const { t } = useTranslation();
   const [rows, setRows] = useState<ClaimRow[]>(() => findings.map((finding) => ({ finding, identity: "", key: newIdempotencyKey(), done: false })));
+  const [inUse, setInUse] = useState("");
   const [reason, setReason] = useState("");
   const [started, setStarted] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -102,17 +107,21 @@ export function ReviewedFindingClaims({
             <Select
               value={row.identity}
               disabled={started}
+              onFocus={() => setInUse(row.key)}
+              onPointerDown={() => setInUse(row.key)}
               onChange={(event) => {
                 const id = event.target.value;
                 setRows((previous) => previous.map((item) => (item.key === row.key ? { ...item, identity: id } : item)));
               }}
             >
               <option value="">{t("discovery.findings.identityChoose")}</option>
-              {identities.map((identity) => (
-                <option key={identity.id} value={identity.id}>
-                  {identity.name} · {identity.kind} · {identity.id}
-                </option>
-              ))}
+              {(identities.length <= longList || inUse === row.key ? identities : identities.filter((identity) => identity.id === row.identity)).map(
+                (identity) => (
+                  <option key={identity.id} value={identity.id}>
+                    {identity.name} · {identity.kind} · {identity.id}
+                  </option>
+                ),
+              )}
             </Select>
           </label>
           {row.done && <span className="text-sm text-status-success">{t("discovery.claims.claimed")}</span>}

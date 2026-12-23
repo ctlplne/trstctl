@@ -202,30 +202,36 @@ describe("agent fleet surface", () => {
     expect(screen.getByRole("button", { name: "Refresh fleet" })).toBeInTheDocument();
   });
 
-  it("requires an exact certificate selector and explains immediate agent-channel refusal", async () => {
+  it("revokes everything a lost host had, or one exact certificate", async () => {
     renderAgents();
     await screen.findByRole("heading", { name: /1 of 3 active agents/i });
     fireEvent.click(screen.getByText("Fleet status and safe actions"));
     await screen.findByRole("table", { name: "Registered in-network agents" });
-    fireEvent.click(screen.getAllByRole("button", { name: "Revoke certificate" })[0]);
-    const dialog = screen.getByRole("alertdialog", { name: "Revoke certificate for edge-01" });
-    expect(dialog).toHaveTextContent(/provide the exact serial or sha-256 fingerprint/i);
-    expect(dialog).toHaveTextContent(/next agent request/i);
-    expect(dialog).not.toHaveTextContent(/once crl and ocsp propagate/i);
-    fireEvent.click(within(dialog).getByRole("checkbox", { name: /i understand this revocation cannot be undone/i }));
-    const submit = within(dialog).getByRole("button", { name: "Revoke certificate" });
-    expect(submit).toBeDisabled();
-    expect(apiMock.revokeAgentCert).not.toHaveBeenCalled();
-    fireEvent.change(within(dialog).getByLabelText(/serial/i), { target: { value: "a17e" } });
-    expect(submit).toBeEnabled();
-    fireEvent.click(submit);
-    await waitFor(() =>
-      expect(apiMock.revokeAgentCert).toHaveBeenCalledWith("ag-1", {
-        reason: "keyCompromise",
-        serial: "a17e",
-        fingerprint: undefined,
-      }),
-    );
+    const open = () => {
+      fireEvent.click(screen.getAllByRole("button", { name: "Revoke certificate" })[0]);
+      const dialog = screen.getByRole("alertdialog", { name: "Revoke certificate for edge-01" });
+      const submit = within(dialog).getByRole("button", { name: "Revoke certificate" });
+      expect(submit).toBeDisabled();
+      fireEvent.click(within(dialog).getByRole("checkbox", { name: /i understand this revocation cannot be undone/i }));
+      return { dialog, submit };
+    };
+
+    const all = open();
+    expect(all.dialog).toHaveTextContent(/next agent request/i);
+    expect(all.dialog).not.toHaveTextContent(/once crl and ocsp propagate/i);
+    expect(within(all.dialog).queryByLabelText(/serial/i)).not.toBeInTheDocument();
+    fireEvent.click(all.submit);
+    await waitFor(() => expect(apiMock.revokeAgentCert).toHaveBeenCalledWith("ag-1", { reason: "keyCompromise", all: true }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+
+    const one = open();
+    fireEvent.change(within(one.dialog).getByRole("combobox", { name: "What to revoke" }), { target: { value: "one" } });
+    expect(one.submit).toBeDisabled();
+    expect(one.dialog).toHaveTextContent("openssl x509 -in agent.crt");
+    fireEvent.change(within(one.dialog).getByLabelText(/serial/i), { target: { value: "a17e" } });
+    expect(one.submit).toBeEnabled();
+    fireEvent.click(one.submit);
+    await waitFor(() => expect(apiMock.revokeAgentCert).toHaveBeenLastCalledWith("ag-1", { reason: "keyCompromise", serial: "a17e", fingerprint: undefined }));
   });
 
   it("records a role change and shows it as what the next renewal signs, not as the agent's roles", async () => {
@@ -294,6 +300,32 @@ describe("agent fleet surface", () => {
     const row = screen.getByRole("row", { name: /edge-01/ });
     expect(row).toHaveTextContent(/next renewal: host, session observer/i);
   });
+
+  it("counts, finds and orders the agents of a fleet that is longer than one screen", async () => {
+    const [edge] = await apiMock.agents();
+    const fleet = Array.from({ length: 110 }, (_, n) => ({
+      ...edge,
+      id: `fleet-${n}`,
+      name: `host-${n}`,
+      version: n === 7 ? "0.3.1" : "0.4.0",
+      ...(n === 109 ? { role_source: "legacy_default" } : {}),
+    }));
+    apiMock.agents.mockResolvedValue(fleet);
+    renderAgents();
+    expect(await screen.findByText("110 of 110 active agents are online with a fresh heartbeat")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByText("Fleet status and safe actions"));
+    expect(await screen.findByText("110 of 110 agents")).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search agents" }), { target: { value: "0.3.1" } });
+    expect(screen.getByText("1 of 110 agents")).toBeInTheDocument();
+    expect(within(screen.getByRole("table", { name: "Registered in-network agents" })).getByText("host-7")).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search agents" }), { target: { value: "no such host" } });
+    expect(screen.getByText("No agent matches")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByText("Enrollment and trust evidence"));
+    expect(await screen.findByText("The first 100 of 110 agents, those without evidence before the others.")).toBeInTheDocument();
+    expect(screen.getByText("host-109")).toBeInTheDocument();
+  }, 20_000);
 
   it("opens the agent a link names, as the graph's host agent node does (G1-L3)", async () => {
     renderAgents("/agents?agent=ag-2");

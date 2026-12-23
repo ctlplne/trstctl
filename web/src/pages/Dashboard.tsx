@@ -1,7 +1,14 @@
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Activity, AlertTriangle, Boxes, Bot, FileSignature, KeyRound, Rocket, ScrollText, ShieldCheck, ShieldAlert, Siren } from "lucide-react";
-import { api, type AuditEvent, type Certificate, type ContextualRiskPriority, type NHIInventory as NHIInventoryResponse, type RotationRun } from "@/lib/api";
+import {
+  api,
+  type AuditEvent,
+  type CertificateHealthDashboard,
+  type ContextualRiskPriority,
+  type NHIInventory as NHIInventoryResponse,
+  type RotationRun,
+} from "@/lib/api";
 import { isAccessDenied } from "@/lib/apiTransport";
 import { hasAnyPermission, hasPermission } from "@/lib/access";
 import { permissionAnyForPath } from "@/lib/navigation";
@@ -52,9 +59,10 @@ function emptyNhiInventory(): NHIInventoryResponse {
 }
 
 function readNhiInventory(): Promise<NHIInventoryResponse> {
-  const client = api as typeof api & { nhiInventory?: () => Promise<NHIInventoryResponse> };
+  const client = api as typeof api & { nhiInventory?: (options?: { limit?: number }) => Promise<NHIInventoryResponse> };
   if (!client.nhiInventory) return Promise.resolve(emptyNhiInventory());
-  return Promise.resolve(client.nhiInventory()).then((response) => response ?? emptyNhiInventory());
+  // Home shows the counts only.
+  return Promise.resolve(client.nhiInventory({ limit: 0 })).then((response) => response ?? emptyNhiInventory());
 }
 
 function dashboardRiskKind(kind?: string | null): string {
@@ -223,54 +231,29 @@ function dashboardDeadline(expiresAt?: string): string {
 
 const pqcAlgorithmPattern = /^(ml-kem|ml-dsa|slh-dsa|hybrid)/i;
 
-function isPqcReady(certificate: Certificate): boolean {
-  return pqcAlgorithmPattern.test(certificate.key_algorithm ?? "");
+// The tiles and charts below show the server's counts of every certificate. They used to
+// count the first page of the inventory, so above twenty certificates they said twenty.
+
+function pqcReadyCount(health: CertificateHealthDashboard): number {
+  return (health.key_algorithms ?? []).filter((row) => pqcAlgorithmPattern.test(row.name)).reduce((sum, row) => sum + row.count, 0);
 }
 
-function expiresWithinDays(certificate: Certificate, days: number): boolean {
-  if (!certificate.not_after || certificate.status === "revoked") return false;
-  const expires = new Date(certificate.not_after).getTime();
-  if (!Number.isFinite(expires)) return false;
-  const now = Date.now();
-  return expires >= now && expires <= now + days * dayMs;
+/** The active certificates by key algorithm: the four most common ones and the others together. */
+function algorithmMix(health: CertificateHealthDashboard): Array<{ algo: string; n: number }> {
+  const rows = (health.key_algorithms ?? []).map((row) => ({ algo: row.name, n: row.count }));
+  if (rows.length <= 5) return rows;
+  const others = rows.slice(4).reduce((sum, row) => sum + row.n, 0);
+  return [...rows.slice(0, 4), { algo: translateNow("dashboard.algorithmMix.others"), n: others }];
 }
 
-/** Served algorithm mix: group live certificates by key algorithm so the donut
- * legend can never disagree with its own center count (DA-01's worst case). */
-function servedAlgoMix(certificates: Certificate[]): Array<{ algo: string; n: number }> {
-  const counts = new Map<string, number>();
-  for (const certificate of certificates) {
-    const algo = certificate.key_algorithm?.trim() || "unknown";
-    counts.set(algo, (counts.get(algo) ?? 0) + 1);
-  }
-  return Array.from(counts.entries())
-    .sort(([, a], [, b]) => b - a)
-    .map(([algo, n]) => ({ algo, n }));
-}
-
-/** Served expiry bands over the live inventory (excludes revoked; counts every
- * non-expired certificate exactly once). */
-function servedExpiryBands(certificates: Certificate[]): Array<{ label: string; n: number; tone: "crit" | "warn" | "ok" }> {
-  let b7 = 0;
-  let b30 = 0;
-  let b90 = 0;
-  let bLater = 0;
-  const now = Date.now();
-  for (const certificate of certificates) {
-    if (!certificate.not_after || certificate.status === "revoked") continue;
-    const expires = new Date(certificate.not_after).getTime();
-    if (!Number.isFinite(expires) || expires < now) continue;
-    const days = (expires - now) / dayMs;
-    if (days <= 7) b7 += 1;
-    else if (days <= 30) b30 += 1;
-    else if (days <= 90) b90 += 1;
-    else bLater += 1;
-  }
+/** Active certificates by the time that is left, without expired and deliberately short-lived ones. */
+function expiryBands(health: CertificateHealthDashboard): Array<{ label: string; n: number; tone: "crit" | "warn" | "ok" }> {
+  const { active, expected_ephemeral, expired, unknown_expiry_count, expiring_7d, expiring_30d, expiring_90d } = health.summary;
   return [
-    { label: translateNow("source.7d.bf8cc07ad6"), n: b7, tone: "crit" },
-    { label: translateNow("source.7.30d.59a2cd28cb"), n: b30, tone: "warn" },
-    { label: translateNow("source.30.90d.4e79b75fb1"), n: b90, tone: "ok" },
-    { label: translateNow("source.90d.3ba89ead35"), n: bLater, tone: "ok" },
+    { label: translateNow("source.7d.bf8cc07ad6"), n: expiring_7d, tone: "crit" },
+    { label: translateNow("source.7.30d.59a2cd28cb"), n: expiring_30d - expiring_7d, tone: "warn" },
+    { label: translateNow("source.30.90d.4e79b75fb1"), n: expiring_90d - expiring_30d, tone: "ok" },
+    { label: translateNow("source.90d.3ba89ead35"), n: active - expected_ephemeral - expired - unknown_expiry_count - expiring_90d, tone: "ok" },
   ];
 }
 
@@ -310,8 +293,9 @@ export function Dashboard() {
 }
 
 function CertificateAccessPanel() {
+  const { user } = useAuth();
   const { t, formatNumber } = useTranslation();
-  const certs = useApiQuery(["certificates"], api.certificates, { live: { intervalMs: 30_000 } });
+  const health = useCertificateHealth(user);
   return (
     <Card>
       <CardHeader>
@@ -322,11 +306,7 @@ function CertificateAccessPanel() {
         </CardTitle>
       </CardHeader>
       <CardContent>
-        {certs.loading || certs.error ? (
-          <DashboardEvidenceState loading={certs.loading} error={certs.error} errorValue={certs.errorValue} fetching={certs.fetching} retry={certs.refetch} />
-        ) : (
-          formatNumber(certs.data?.length ?? 0)
-        )}
+        {dashboardSourceState([health]) ?? t("dashboard.certificates.active", { count: formatNumber(health.data?.summary.active ?? 0) })}
       </CardContent>
     </Card>
   );
@@ -361,6 +341,9 @@ function RecentAuditPanel({ scoped = false }: { scoped?: boolean }) {
   );
 }
 
+/** Rows that Home reads of a list. Its counts come from the summary of the answer. */
+const topRows = 10;
+
 function DashboardOverview() {
   const { preview, user } = useAuth();
   const { formatNumber, locale, timeZone, t } = useTranslation();
@@ -369,11 +352,16 @@ function DashboardOverview() {
   // S-C5 live tiles: Home's answers poll while the tab is visible (30s for
   // KPI feeds, 60s for the audit stream), pause entirely while hidden, and
   // catch up the moment the operator returns (certctl PERF-H1 pattern).
-  const certs = useApiQuery(["certificates"], api.certificates, { live: { intervalMs: 30_000 } });
   const health = useCertificateHealth(user);
-  const risk = useApiQuery(["risk", { sort: "score" }], () => api.risk({ sort: "score" }), { live: { intervalMs: 30_000 } });
-  const urgentRisk = useApiQuery(["risk", "contextual-priorities"], () => api.contextualRiskPriorities(), { live: { intervalMs: 30_000 } });
-  const identities = useApiQuery(["identities"], api.identities, { live: { intervalMs: 30_000 } });
+  const urgentRisk = useApiQuery(["risk", "contextual-priorities", { limit: topRows }], () => api.contextualRiskPriorities({ limit: topRows }), {
+    live: { intervalMs: 30_000 },
+  });
+  // The report above also reads access records. Someone who may not read those still sees the scores.
+  const riskRanking = useApiQuery(["risk", "ranking", { limit: topRows }], () => api.riskRanking({ sort: "score", limit: topRows }), {
+    enabled: urgentRisk.error !== null,
+    live: { intervalMs: 30_000 },
+  });
+  const risk = urgentRisk.error !== null ? riskRanking : urgentRisk;
   const nhiInventory = useApiQuery(["nhi-inventory"], readNhiInventory, { live: { intervalMs: 30_000 } });
   const rotationRuns = useApiQuery(["rotation-runs", { limit: 100 }], () => api.rotationRuns({ limit: 100 }), { live: { intervalMs: 30_000 } });
   // D2: what the estate is actually SERVING, as against what was deployed. The
@@ -395,10 +383,18 @@ function DashboardOverview() {
 
   const codeSigningHealth = useApiQuery(["code-signing-health"], readCodeSigningHealth, { live: { intervalMs: 30_000 } });
   const discoveryHealth = useApiQuery(["discovery-health"], readDiscoveryHealth, { live: { intervalMs: 30_000 } });
-  const ownership = useApiQuery(["ownership-attribution"], api.ownershipAttribution, { live: { intervalMs: 60_000 } });
+  const urgentRows = (urgentRisk.data?.priorities ?? []).filter((row) => row.severity === "critical" || row.severity === "high").slice(0, 5);
+  const topRisk = urgentRisk.data
+    ? (urgentRisk.data.priorities ?? []).slice(0, 5).map((row) => ({ ...row, score: row.contextual_score }))
+    : (riskRanking.data?.credentials ?? []).slice(0, 5);
+  const credentialRisk = urgentRisk.data?.urgent_summary?.credential_risk ?? riskRanking.data ?? { critical: 0, high: 0 };
+  const listed = [...new Set((urgentRows.length ? urgentRows : topRisk).flatMap((row) => [row.credential_id, row.subject]))].filter(Boolean).sort();
+  const ownership = useApiQuery(["ownership-attribution", { match: listed }], () => api.ownershipAttribution({ match: listed }), {
+    enabled: listed.length > 0,
+    live: { intervalMs: 60_000 },
+  });
   const [dismissed, setDismissed] = useState(false);
 
-  const riskRows = risk.data ?? [];
   const urgentSummary = dashboardSourceReady(urgentRisk) ? urgentRisk.data?.urgent_summary : undefined;
   // Risk scores and expired leaves overlap. They cannot be added together.
   // The server counts only active lifecycle records outside expected ephemeral expiry.
@@ -431,10 +427,9 @@ function DashboardOverview() {
         checklist.agent_seen === false && t("wizard.organization.pendingHeartbeat"),
       ].filter((item): item is string => typeof item === "string")
     : [];
-  const servedCertificates = certs.data ?? [];
   const servedRotationRuns = rotationRuns.data?.items ?? [];
+  const estate = dashboardSourceReady(health) ? health.data : null;
 
-  const topRisk = [...riskRows].sort((a, b) => b.score - a.score).slice(0, 5);
   const urgentValue = urgentSummary?.status === "complete" ? urgentSummary.urgent : "—";
   const urgentSub =
     urgentSummary?.status === "complete"
@@ -444,33 +439,30 @@ function DashboardOverview() {
         : t("dashboard.urgentRisk.unavailable");
 
   const kpis = {
-    certificates: dashboardSourceReady(certs) ? servedCertificates.length : "—",
+    certificates: estate?.summary.active ?? "—",
     identities: dashboardSourceReady(nhiInventory) ? (recordSummary?.managed_identity_records ?? "—") : "—",
     secrets: secretsList.runnable && dashboardSourceReady(secretsCount) ? (secretsCount.data ?? "—") : "—",
     agentRecords: dashboardSourceReady(nhiInventory) ? (recordSummary?.agent_records ?? "—") : "—",
-    expiring7d: dashboardSourceReady(certs) ? servedCertificates.filter((c) => expiresWithinDays(c, 7)).length : "—",
+    expiring7d: estate?.summary.expiring_7d ?? "—",
     urgentRisk: urgentValue,
     openIncidents: incidentList.runnable && dashboardSourceReady(openIncidents) ? (openIncidents.data ?? "—") : "—",
-    pqcReady: dashboardSourceReady(certs) ? servedCertificates.filter(isPqcReady).length : "—",
+    pqcReady: estate ? pqcReadyCount(estate) : "—",
   };
 
   const sourceMessage = (source: DashboardSource) =>
     source.loading ? t("dashboard.workspaceHealth.loading") : !dashboardSourceReady(source) ? t("dashboard.workspaceHealth.unavailable") : undefined;
 
-  const contextualRotateFirst = (urgentRisk.data?.priorities ?? [])
-    .filter((row) => row.severity === "critical" || row.severity === "high")
-    .slice(0, 5)
-    .map((row) => ({
-      subject: row.subject,
-      detail: t("dashboard.attention.itemReason", { kind: dashboardRiskKind(row.kind), reason: dashboardRiskReason(row) }),
-      workspace: dashboardWorkspace(row.kind),
-      consequence: dashboardConsequence(row),
-      deadline: dashboardDeadline(row.expires_at),
-      automation: t("dashboard.attention.automationUnknown"),
-      owner: dashboardOwner(effectiveOwnerForRisk(row, ownership.data, ownership.loading || ownership.error !== null)),
-      nextAction: row.recommended_action || t("dashboard.attention.nextActionReview"),
-      score: Math.round(row.contextual_score),
-    }));
+  const contextualRotateFirst = urgentRows.map((row) => ({
+    subject: row.subject,
+    detail: t("dashboard.attention.itemReason", { kind: dashboardRiskKind(row.kind), reason: dashboardRiskReason(row) }),
+    workspace: dashboardWorkspace(row.kind),
+    consequence: dashboardConsequence(row),
+    deadline: dashboardDeadline(row.expires_at),
+    automation: t("dashboard.attention.automationUnknown"),
+    owner: dashboardOwner(effectiveOwnerForRisk(row, ownership.data, ownership.loading || ownership.error !== null)),
+    nextAction: row.recommended_action || t("dashboard.attention.nextActionReview"),
+    score: Math.round(row.contextual_score),
+  }));
   const rotateFirst = contextualRotateFirst.length
     ? contextualRotateFirst
     : topRisk.map((r) => ({
@@ -484,9 +476,8 @@ function DashboardOverview() {
         nextAction: t("dashboard.attention.nextActionReview"),
         score: Math.round(r.score),
       }));
-  const contextualPriorities = urgentRisk.data?.priorities ?? [];
-  const criticalAttention = contextualPriorities.filter((row) => row.severity === "critical").length;
-  const highAttention = contextualPriorities.filter((row) => row.severity === "high").length;
+  const criticalAttention = urgentRisk.data?.summary?.critical ?? 0;
+  const highAttention = urgentRisk.data?.summary?.high ?? 0;
   const attentionCount =
     urgentSummary?.status === "complete" && Number.isSafeInteger(urgentSummary.urgent) && urgentSummary.urgent >= 0 ? urgentSummary.urgent : null;
   const attentionRows = attentionCount && attentionCount > 0 ? rotateFirst.slice(0, 3) : [];
@@ -706,24 +697,24 @@ function DashboardOverview() {
                 ? t("dashboard.attention.expiredMetric", { count: formatNumber(expired) })
                 : expired === null
                   ? t(health.loading ? "dashboard.workspaceHealth.loading" : "dashboard.workspaceHealth.unavailable")
-                  : (sourceMessage(certs) ?? t("dashboard.workspaceHealth.certificates", { count: String(kpis.expiring7d) }))
+                  : (sourceMessage(health) ?? t("dashboard.workspaceHealth.certificates", { count: String(kpis.expiring7d) }))
             }
-            urgent={expired !== 0 || certs.error !== null || (typeof kpis.expiring7d === "number" && kpis.expiring7d > 0)}
+            urgent={expired !== 0 || health.error !== null || (typeof kpis.expiring7d === "number" && kpis.expiring7d > 0)}
           />
           <WorkspaceHealthLink
             to="/workloads"
             icon={<Bot className="h-4 w-4" aria-hidden="true" />}
             workspace={t("nav.space.workload")}
             state={
-              identities.loading || nhiInventory.loading
+              nhiInventory.loading
                 ? t("dashboard.workspaceHealth.loading")
-                : identities.error || nhiInventory.error || !recordSummary
+                : nhiInventory.error || !recordSummary
                   ? t("dashboard.workspaceHealth.unavailable")
                   : machineIdentityCount === 1
                     ? t("dashboard.workspaceHealth.machinesOne")
                     : t("dashboard.workspaceHealth.machines", { count: String(machineIdentityCount) })
             }
-            urgent={identities.error !== null || nhiInventory.error !== null || (!nhiInventory.loading && !recordSummary)}
+            urgent={nhiInventory.error !== null || (!nhiInventory.loading && !recordSummary)}
           />
           <WorkspaceHealthLink
             to="/secrets"
@@ -767,39 +758,18 @@ function DashboardOverview() {
         </ul>
       </section>
 
-      {/* 47-day renewal readiness on the global home (C-D1, 07-closeout plan):
-          derived from the same served certs + rotation runs as the trend
-          charts — the posture statement lives here, the simulator stays on
-          Certificates. The 100-day SC-081 step lands 2027-03-15. */}
-      {certs.loading || rotationRuns.loading || certs.error || rotationRuns.error ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>{t("source.47.day.renewal.readiness.971543ca36")}</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <DashboardEvidenceState
-              loading={certs.loading || rotationRuns.loading}
-              error={certs.error ?? rotationRuns.error}
-              errorValue={certs.errorValue ?? rotationRuns.errorValue}
-              fetching={certs.fetching || rotationRuns.fetching}
-              retry={() => {
-                certs.refetch();
-                rotationRuns.refetch();
-              }}
-            />
-          </CardContent>
-        </Card>
-      ) : (
+      {/* 47-day renewal readiness on the global home: the statement lives here,
+          the simulator stays on Certificates. */}
+      <DashboardSourceBoundary title={t("source.47.day.renewal.readiness.971543ca36")} sources={[health]}>
         <ReadinessPanel
-          certificates={servedCertificates}
-          rotationRuns={servedRotationRuns}
+          renewal={estate?.renewal}
           actions={
             <Link to="/certificates?tab=renewal" className="text-caption font-medium text-brand-accent hover:underline">
               {t("dashboard.readiness.viewAll")}
             </Link>
           }
         />
-      )}
+      </DashboardSourceBoundary>
 
       <details className="group border-t border-border pt-4">
         <summary className="cursor-pointer text-sm font-semibold text-foreground hover:text-brand-accent">
@@ -809,7 +779,13 @@ function DashboardOverview() {
         <div className="mt-5 grid gap-6">
           {/* KPI row: retained as exact operational depth, after the answer. */}
           <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-            <Kpi icon={<ScrollText className="h-4 w-4" />} label="Certificates" value={kpis.certificates} sub={sourceMessage(certs)} to="/certificates" />
+            <Kpi
+              icon={<ScrollText className="h-4 w-4" />}
+              label={t("dashboard.kpi.activeCertificates")}
+              value={kpis.certificates}
+              sub={sourceMessage(health)}
+              to="/certificates"
+            />
             <Kpi icon={<KeyRound className="h-4 w-4" />} label="Identities (NHI)" value={kpis.identities} sub={sourceMessage(nhiInventory)} to="/identities" />
             <Kpi
               icon={<Boxes className="h-4 w-4" />}
@@ -835,7 +811,7 @@ function DashboardOverview() {
               icon={<AlertTriangle className="h-4 w-4" />}
               label="Expiring ≤7d"
               value={kpis.expiring7d}
-              sub={sourceMessage(certs) ?? "needs action"}
+              sub={sourceMessage(health) ?? "needs action"}
               tone={typeof kpis.expiring7d === "number" ? "warn" : undefined}
               to="/certificates?expiry=7d"
             />
@@ -870,22 +846,36 @@ function DashboardOverview() {
               icon={<ShieldCheck className="h-4 w-4" />}
               label="Future-ready"
               value={kpis.pqcReady}
-              sub={sourceMessage(certs)}
+              sub={sourceMessage(health)}
               to="/posture"
               tone={typeof kpis.pqcReady === "number" ? "ok" : undefined}
             />
           </div>
 
           <DashboardSourceBoundary title={t("nhi.inventory.title")} sources={[nhiInventory, risk]}>
-            <NhiInventory identities={identities.data ?? []} inventory={nhiInventory.data ?? undefined} risks={riskRows} />
+            <NhiInventory inventory={nhiInventory.data ?? undefined} highRisk={credentialRisk.critical + credentialRisk.high} />
           </DashboardSourceBoundary>
-          <DashboardSourceBoundary title={t("source.alert.center.9bbd88c00f")} sources={[risk, certs]}>
-            <NotificationCenter risks={riskRows} certs={certs.data ?? []} />
+          <DashboardSourceBoundary title={t("source.alert.center.9bbd88c00f")} sources={[risk, health]}>
+            <NotificationCenter
+              risks={
+                urgentRisk.data ? (urgentRisk.data.priorities ?? []).map((row) => ({ ...row, score: row.base_score })) : (riskRanking.data?.credentials ?? [])
+              }
+              certs={estate?.expiring ?? []}
+              totals={
+                estate
+                  ? {
+                      critical: credentialRisk.critical + estate.summary.expired + estate.summary.expiring_7d,
+                      high: credentialRisk.high,
+                      warning: estate.summary.expiring_30d - estate.summary.expiring_7d,
+                    }
+                  : undefined
+              }
+            />
           </DashboardSourceBoundary>
           <DashboardTrendCharts
-            certificates={servedCertificates}
+            health={estate}
             rotationRuns={servedRotationRuns}
-            certificateState={dashboardSourceState([certs])}
+            certificateState={dashboardSourceState([health])}
             rotationState={dashboardSourceState([rotationRuns])}
           />
 
@@ -899,11 +889,13 @@ function DashboardOverview() {
                 </CardTitle>
               </CardHeader>
               <CardContent>
-                {dashboardSourceState([certs]) ?? (
+                {!estate ? (
+                  dashboardSourceState([health])
+                ) : (
                   <Donut
-                    segments={algoSegments(servedAlgoMix(servedCertificates))}
+                    segments={algoSegments(algorithmMix(estate))}
                     ariaLabel="Algorithm mix by key type"
-                    centerLabel={formatNumber(servedCertificates.length)}
+                    centerLabel={formatNumber(estate.summary.active)}
                     centerSub="certificates"
                     withLegend
                   />
@@ -917,7 +909,7 @@ function DashboardOverview() {
                   <span className="ml-1 text-caption font-normal text-muted-foreground">{translateNow("source.time.to.expiry.b1bf11183a")}</span>
                 </CardTitle>
               </CardHeader>
-              <CardContent>{dashboardSourceState([certs]) ?? <Bands bands={servedExpiryBands(servedCertificates)} />}</CardContent>
+              <CardContent>{estate ? <Bands bands={expiryBands(estate)} /> : dashboardSourceState([health])}</CardContent>
             </Card>
           </div>
 
@@ -934,7 +926,7 @@ function DashboardOverview() {
                 </Link>
               </CardHeader>
               <CardContent>
-                {dashboardSourceState([urgentRisk, risk]) ?? (
+                {dashboardSourceState([risk]) ?? (
                   <ul className="-mt-1 divide-y divide-border">
                     {rotateFirst.map((r) => (
                       <li key={r.subject} className="flex items-center justify-between gap-3 py-2">
@@ -1032,28 +1024,28 @@ function DashboardEvidenceState({
 }
 
 function DashboardTrendCharts({
-  certificates,
+  health,
   rotationRuns,
   certificateState,
   rotationState,
 }: {
-  certificates: Certificate[];
+  health: CertificateHealthDashboard | null;
   rotationRuns: RotationRun[];
   certificateState: ReactNode;
   rotationState: ReactNode;
 }) {
   const { locale, timeZone } = useTranslation();
   const formatPolicy = { locale, timeZone };
-  const issuanceData = issuanceRateData(certificates, formatPolicy);
+  const issuanceData = dayCounts(health?.recorded_by_day, "brand", formatPolicy);
   const renewalData = renewalTrendData(rotationRuns, formatPolicy);
-  const expirationData = expirationTimelineData(certificates, formatPolicy);
+  const expirationData = dayCounts(health?.expiring_by_day, "warning", formatPolicy);
 
   return (
     <div className="grid gap-4 xl:grid-cols-3">
-      <TrendCard title={translateNow("source.issuance.rate.91f4b7ff0d")} description="certificates recorded by day">
+      <TrendCard title={translateNow("source.issuance.rate.91f4b7ff0d")} description="certificates recorded by day, last 30 days">
         {certificateState ?? <TimeBarChart ariaLabel="Certificate issuance rate by day" data={issuanceData} tone="brand" />}
       </TrendCard>
-      <TrendCard title={translateNow("source.renewal.jobs.ef0c816533")} description="success vs failure by day">
+      <TrendCard title={translateNow("source.renewal.jobs.ef0c816533")} description="success vs failure by day, latest 100 jobs">
         {rotationState ?? <StackedTimeBarChart ariaLabel="Renewal job success and failure trend" data={renewalData} />}
       </TrendCard>
       <TrendCard title={translateNow("source.expiration.timeline.d4a2b2aa1e")} description="next 90 days">
@@ -1201,16 +1193,6 @@ function RiskPip({ score }: { score: number }) {
 
 const dayMs = 24 * 60 * 60 * 1000;
 
-function issuanceRateData(certificates: Certificate[], policy: FormatPolicy): TimeBarDatum[] {
-  const counts = new Map<string, number>();
-  for (const certificate of certificates) {
-    const key = dayKey(certificate.created_at ?? certificate.not_before);
-    if (!key) continue;
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  return sortedCountData(counts, "brand", policy);
-}
-
 function renewalTrendData(rotationRuns: RotationRun[], policy: FormatPolicy): StackedTimeBarDatum[] {
   const counts = new Map<string, { failed: number; succeeded: number }>();
   for (const run of rotationRuns) {
@@ -1232,25 +1214,8 @@ function renewalTrendData(rotationRuns: RotationRun[], policy: FormatPolicy): St
     }));
 }
 
-function expirationTimelineData(certificates: Certificate[], policy: FormatPolicy): TimeBarDatum[] {
-  const now = Date.now();
-  const horizon = now + 90 * dayMs;
-  const counts = new Map<string, number>();
-  for (const certificate of certificates) {
-    if (!certificate.not_after) continue;
-    const expires = new Date(certificate.not_after).getTime();
-    if (!Number.isFinite(expires) || expires < now || expires > horizon) continue;
-    const key = dayKey(certificate.not_after);
-    if (!key) continue;
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  return sortedCountData(counts, "warning", policy);
-}
-
-function sortedCountData(counts: Map<string, number>, tone: TimeBarDatum["tone"], policy: FormatPolicy): TimeBarDatum[] {
-  return Array.from(counts.entries())
-    .sort(([left], [right]) => left.localeCompare(right))
-    .map(([key, value]) => ({ label: shortDateLabel(key, policy), value, tone }));
+function dayCounts(days: CertificateHealthDashboard["recorded_by_day"] | undefined, tone: TimeBarDatum["tone"], policy: FormatPolicy): TimeBarDatum[] {
+  return (days ?? []).map((row) => ({ label: shortDateLabel(row.day, policy), value: row.count, tone }));
 }
 
 function dayKey(value?: string): string {

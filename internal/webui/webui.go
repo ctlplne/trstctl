@@ -79,6 +79,13 @@ func serveFile(w http.ResponseWriter, r *http.Request, assets fs.FS, name string
 		http.Error(w, "read asset", http.StatusInternalServerError)
 		return true
 	}
+	// The build puts a digest of the content into each name under assets/. Everything else
+	// keeps its name across versions, so a browser asks for it again.
+	if strings.HasPrefix(name, "assets/") {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	} else {
+		w.Header().Set("Cache-Control", "no-cache")
+	}
 	var mt time.Time
 	if stat != nil {
 		mt = stat.ModTime()

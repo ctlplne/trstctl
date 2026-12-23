@@ -1319,10 +1319,12 @@ export interface AgentCertRevocation {
   reason?: string;
   revoked_at: string;
   serial?: string;
+  serials?: string[];
 }
 
 export interface AgentCertRevocationRequest {
   agent?: string;
+  all?: boolean;
   fingerprint?: string;
   reason?: string;
   serial?: string;
@@ -2417,6 +2419,7 @@ export interface BrokerIssuanceFacts {
 export interface BulkRevokeItem {
   error?: string;
   id: string;
+  notice?: string;
   status: "revoked" | "queued" | "skipped" | "failed";
 }
 
@@ -3375,6 +3378,11 @@ export interface CertificateDERRecoveryRequest {
   private_egress_cidrs?: string[];
 }
 
+export interface CertificateDayCount {
+  count: number;
+  day: string;
+}
+
 export interface CertificateExpiryBucket {
   count: number;
   name: "expired" | "expiring_7d" | "expiring_30d" | "expiring_90d" | "expiring_180d" | "expiring_1y" | "expiring_2y" | "expiring_3y" | "later" | "unknown" | "expected_ephemeral";
@@ -3382,10 +3390,14 @@ export interface CertificateExpiryBucket {
 
 export interface CertificateHealthDashboard {
   expiring: CertificateHealthItem[];
+  expiring_by_day: CertificateDayCount[];
   expiring_path: string;
   expiry_buckets: CertificateExpiryBucket[];
   generated_at: string;
   inventory_path: string;
+  key_algorithms: { count: number; name: string }[];
+  recorded_by_day: CertificateDayCount[];
+  renewal: { automatic: number; manual: number; manual_expiring_47d: number };
   source_breakdown: CertificateSourceHealth[];
   summary: CertificateHealthSummary;
 }
@@ -4178,6 +4190,9 @@ export interface CredentialRisk {
 
 export interface CredentialRiskList {
   credentials: CredentialRisk[];
+  critical: number;
+  high: number;
+  total: number;
 }
 
 export interface CryptoDependent {
@@ -7151,7 +7166,7 @@ export interface LifecycleAutomationItem {
   owner_id: string;
   owner_name: string;
   reason: string;
-  renewal_source: "ari" | "fixed_deadline" | "not_due" | "in_flight" | "target_conflict" | "unverified_delivery" | "paused_by_operator_rollback";
+  renewal_source: "ari" | "fixed_deadline" | "revoked" | "not_due" | "in_flight" | "target_conflict" | "unverified_delivery" | "paused_by_operator_rollback";
   rollback_ref?: string;
 }
 

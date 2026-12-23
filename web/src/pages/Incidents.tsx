@@ -242,7 +242,8 @@ export function Incidents() {
     void readRoster(() => api.connectorCatalog()).then((catalog) => {
       if (active && catalog?.items) setConnectorRoster(catalog.items);
     });
-    void readRoster(() => api.nhiInventory()).then((inventory) => {
+    // Suggestions only. The field takes any ID.
+    void readRoster(() => api.nhiInventory({ limit: 1000 })).then((inventory) => {
       if (active && inventory?.items) setInventoryRoster(inventory.items);
     });
     return () => {

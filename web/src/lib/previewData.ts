@@ -295,7 +295,6 @@ function previewBrand(launchSearch: string): unknown {
 
 const previewReaders: Record<string, (launchSearch: string) => unknown> = {
   getPublicBrand: previewBrand,
-  certificates: () => certificates,
   certificatePage: () => ({ items: certificates }),
   certificateHealth: () => ({
     generated_at: generatedAt,
@@ -325,6 +324,13 @@ const previewReaders: Record<string, (launchSearch: string) => unknown> = {
       { source: "network-discovery", count: 1, expired: 0, expiring_30d: 0, external: true },
     ],
     expiring: [],
+    key_algorithms: [
+      { name: "RSA-2048", count: 2 },
+      { name: "ML-DSA-65", count: 1 },
+    ],
+    recorded_by_day: [],
+    expiring_by_day: [],
+    renewal: { automatic: 2, manual: 1, manual_expiring_47d: 0 },
   }),
   crlDistributions: () => ({ items: [] }),
   rogueCertificates: () => ({
@@ -363,9 +369,20 @@ const previewReaders: Record<string, (launchSearch: string) => unknown> = {
     generated_at: generatedAt,
     items: inventoryItems,
     summary: { x509_certificate: 1, secret: 1, ssh_key: 1, agent: 2 },
+    record_summary: {
+      counting_mode: "durable_source_records_not_unique_credentials",
+      total_records: 5,
+      managed_identity_records: 3,
+      certificate_records: 0,
+      api_token_records: 0,
+      agent_records: 2,
+      discovery_finding_records: 0,
+      privileged_account_records: 0,
+    },
     coverage: ["certificate_inventory", "native_secret_store", "ssh_discovery"],
   }),
   risk: () => risks,
+  riskRanking: () => ({ credentials: risks, total: 3, critical: 1, high: 2 }),
   contextualRiskPriorities: () => ({
     capability: "contextual_risk_priorities",
     generated_at: generatedAt,

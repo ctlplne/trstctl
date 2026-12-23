@@ -189,12 +189,12 @@ describe("api error handling (SURFACE-007)", () => {
 
   it("maps 401 to UnauthorizedError", async () => {
     mockFetch(401, "no");
-    await expect(api.certificates()).rejects.toBeInstanceOf(UnauthorizedError);
+    await expect(api.certificatePage()).rejects.toBeInstanceOf(UnauthorizedError);
   });
 
   it("surfaces a 429 as a rate-limited ApiError with Retry-After seconds", async () => {
     mockFetch(429, "slow down", { "Retry-After": "30" });
-    const err = await api.certificates().catch((e) => e);
+    const err = await api.certificatePage().catch((e) => e);
     expect(err).toBeInstanceOf(ApiError);
     expect((err as ApiError).status).toBe(429);
     expect((err as ApiError).isRateLimited).toBe(true);
@@ -205,7 +205,7 @@ describe("api error handling (SURFACE-007)", () => {
   it("parses a 429 Retry-After HTTP-date into seconds", async () => {
     const tenSecondsOut = new Date(Date.now() + 10_000).toUTCString();
     mockFetch(429, "slow down", { "Retry-After": tenSecondsOut });
-    const err = (await api.certificates().catch((e) => e)) as ApiError;
+    const err = (await api.certificatePage().catch((e) => e)) as ApiError;
     expect(err.status).toBe(429);
     // Allow a little clock slack around the 10s target.
     expect(err.retryAfterSeconds).toBeGreaterThanOrEqual(8);
@@ -214,14 +214,14 @@ describe("api error handling (SURFACE-007)", () => {
 
   it("a 429 without Retry-After is still rate-limited (no seconds)", async () => {
     mockFetch(429, "slow down");
-    const err = (await api.certificates().catch((e) => e)) as ApiError;
+    const err = (await api.certificatePage().catch((e) => e)) as ApiError;
     expect(err.isRateLimited).toBe(true);
     expect(err.retryAfterSeconds).toBeUndefined();
   });
 
   it("maps other non-2xx to a generic ApiError", async () => {
     mockFetch(500, "boom");
-    const err = (await api.certificates().catch((e) => e)) as ApiError;
+    const err = (await api.certificatePage().catch((e) => e)) as ApiError;
     expect(err).toBeInstanceOf(ApiError);
     expect(err.status).toBe(500);
     expect(err.isRateLimited).toBe(false);
@@ -1748,13 +1748,13 @@ describe("agent contract", () => {
             last_seen_at: "2026-06-19T12:00:00Z",
           },
         ],
-        next_cursor: "cursor-2",
+        next_cursor: "",
       }),
     );
 
     const agents = await api.agents();
 
-    expect(vi.mocked(fetch).mock.calls[0][0]).toBe("/api/v1/agents");
+    expect(vi.mocked(fetch).mock.calls[0][0]).toBe("/api/v1/agents?limit=1000");
     expect(agents).toEqual([
       {
         id: "ag-1",
@@ -2918,9 +2918,41 @@ describe("risk query contract", () => {
 
     mockFetch(200, JSON.stringify({ credentials: [] }));
 
-    await api.risk({ sort: "expiry", minScore: 70, privilege: 3, owner: "platform" });
+    await api.risk({ sort: "expiry", minScore: 70, privilege: "critical", owner: "inactive", limit: 10 });
 
-    expect(vi.mocked(fetch).mock.calls[0][0]).toBe("/api/v1/risk/credentials?sort=expiry&min_score=70&privilege=3&owner=platform");
+    expect(vi.mocked(fetch).mock.calls[0][0]).toBe("/api/v1/risk/credentials?sort=expiry&min_score=70&privilege=critical&owner=inactive&limit=10");
+  });
+
+  it("asks for the first rows, or for named records, of the reports that cover a whole tenant", async () => {
+    mockFetch(200, "{}");
+    await api.contextualRiskPriorities({ limit: 10 });
+    await api.nhiInventory({ limit: 0 });
+    await api.ownershipAttribution({ match: ["cert-1", "CN=a b"] });
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual([
+      "/api/v1/risk/contextual-priorities?limit=10",
+      "/api/v1/nhi/inventory?limit=0",
+      "/api/v1/ownership/attribution?match=cert-1&match=CN%3Da+b",
+    ]);
+  });
+
+  it("reads every page of the lists that counts, pickers and lookups need whole", async () => {
+    for (const [read, path, field] of [
+      [() => api.agents(), "/api/v1/agents", "agents"],
+      [() => api.identities(), "/api/v1/identities", "items"],
+      [() => api.owners(), "/api/v1/owners", "items"],
+      [() => api.issuers(), "/api/v1/issuers", "items"],
+    ] as const) {
+      const pages = [
+        { [field]: [{ id: "1" }, { id: "2" }], next_cursor: "page two" },
+        { [field]: [{ id: "3" }], next_cursor: "" },
+      ];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response(JSON.stringify(pages.shift()), { status: 200, headers: { "Content-Type": "application/json" } })),
+      );
+      expect((await read()).map((row) => row.id)).toEqual(["1", "2", "3"]);
+      expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual([`${path}?limit=1000`, `${path}?limit=1000&cursor=page+two`]);
+    }
   });
 });
 

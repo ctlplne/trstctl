@@ -154,7 +154,7 @@ describe("the fresh sign-in notice", () => {
 describe("the login page's fresh sign-in mode", () => {
   function renderLogin(entry: string) {
     Object.defineProperty(window, "location", { configurable: true, value: { ...originalLocation, assign } });
-    render(
+    return render(
       <AuthProvider>
         <MemoryRouter initialEntries={[entry]}>
           <Login />
@@ -236,6 +236,16 @@ describe("the login page's fresh sign-in mode", () => {
     renderLogin("/login?error=sign_in_refused");
     expect(await screen.findByText("Sign-in was refused")).toBeInTheDocument();
     expect(screen.getByText(/an administrator can find the reason in the trstctl server log/)).toBeInTheDocument();
+  });
+
+  it("explains why a person whom the provider did verify gets no session", async () => {
+    bootstrapMock.authMethods.mockResolvedValue({ oidc: true, saml: false, ldap: true });
+    const removed = renderLogin("/login?error=access_removed");
+    expect(await screen.findByText("Your access was removed")).toBeInTheDocument();
+    expect(screen.getByText(/Ask an administrator to give it access again/)).toBeInTheDocument();
+    removed.unmount();
+    renderLogin("/login?error=other_sign_in_method");
+    expect(await screen.findByText("This account signs in another way")).toBeInTheDocument();
   });
 
   it("says when the provider reused an earlier sign-in", async () => {

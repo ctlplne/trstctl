@@ -1,9 +1,10 @@
+import { useInfiniteQuery } from "@tanstack/react-query";
 import { DataGrid, type DataGridColumn, type DataGridState } from "@/components/DataGrid";
 import { useCan } from "@/components/rbac";
 import { StatusBadge } from "@/components/StatusBadge";
+import { Button } from "@/components/ui/button";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { api, ApiError, type ACMEARIPosture } from "@/lib/api";
-import { useApiQuery } from "@/lib/query";
 
 type ARIPostureItem = ACMEARIPosture["items"][number];
 type ARIPostureRead = { kind: "ready"; posture: ACMEARIPosture } | { kind: "permission-denied" } | { kind: "unavailable" };
@@ -45,20 +46,12 @@ const schedulerSourceKeys = {
   unknown_scheduler: "protocols.ari.sourceUnknown",
 } as const;
 
-async function readARIPosture(): Promise<ARIPostureRead> {
+async function readARIPosture(cursor: string): Promise<ARIPostureRead> {
   try {
-    const posture = await api.acmeARIPosture({ limit: 100, cursor: undefined });
-    let cursor = posture.next_cursor;
-    const seenCursors = new Set<string>();
-    while (cursor) {
-      if (seenCursors.has(cursor)) throw new Error("ARI cursor repeated");
-      seenCursors.add(cursor);
-      const page = await api.acmeARIPosture({ limit: 100, cursor });
-      posture.items.push(...page.items);
-      cursor = page.next_cursor;
-    }
-    return { kind: "ready", posture };
+    return { kind: "ready", posture: await api.acmeARIPosture({ limit: 100, cursor: cursor || undefined }) };
   } catch (error) {
+    // What the first page says is about the whole list. A later page that fails is only not read yet.
+    if (cursor) throw error;
     if (error instanceof ApiError && error.status === 403) return { kind: "permission-denied" };
     if (error instanceof ApiError && [0, 404, 501, 503].includes(error.status)) return { kind: "unavailable" };
     throw error;
@@ -68,9 +61,20 @@ async function readARIPosture(): Promise<ARIPostureRead> {
 export function ARIPosturePanel() {
   const { formatDateTime, t } = useTranslation();
   const canRead = useCan("lifecycle:read");
-  const query = useApiQuery(["acme", "ari", "posture"], readARIPosture, { enabled: canRead });
-  const posture = query.data?.kind === "ready" ? query.data.posture : null;
-  const rows = posture?.items ?? [];
+  // One page at a time: an estate has tens of thousands of these certificates.
+  const query = useInfiniteQuery({
+    queryKey: ["acme", "ari", "posture"],
+    queryFn: ({ pageParam }) => readARIPosture(pageParam),
+    initialPageParam: "",
+    getNextPageParam: (page, _pages, _lastPageParam, pageParams) => {
+      const next = page.kind === "ready" ? page.posture.next_cursor : undefined;
+      return next && !pageParams.includes(next) ? next : undefined;
+    },
+    enabled: canRead,
+  });
+  const first = query.data?.pages[0];
+  const posture = first?.kind === "ready" ? first.posture : null;
+  const rows = query.data?.pages.flatMap((page) => (page.kind === "ready" ? page.posture.items : [])) ?? [];
 
   const columns: Array<DataGridColumn<ARIPostureItem>> = [
     {
@@ -144,17 +148,17 @@ export function ARIPosturePanel() {
   let state: DataGridState = "ready";
   let stateTitle: string | undefined;
   let stateMessage: string | undefined;
-  if (!canRead || query.data?.kind === "permission-denied") {
+  if (!canRead || first?.kind === "permission-denied") {
     state = "permission-denied";
     stateMessage = t("protocols.ari.permissionDenied");
-  } else if (query.data?.kind === "unavailable" || posture?.served === false) {
+  } else if (first?.kind === "unavailable" || posture?.served === false) {
     state = "unavailable";
     stateTitle = t("protocols.ari.unavailableTitle");
     stateMessage = t("protocols.ari.unavailableBody");
-  } else if (query.loading) {
+  } else if (query.isPending) {
     state = "loading";
     stateMessage = t("protocols.ari.loading");
-  } else if (query.error || !posture) {
+  } else if (!posture) {
     state = "error";
     stateTitle = t("protocols.ari.loadFailed");
     stateMessage = t("protocols.ari.loadFailedBody");
@@ -193,6 +197,18 @@ export function ARIPosturePanel() {
         stateMessage={stateMessage}
         virtualization={false}
       />
+      {query.hasNextPage || query.isFetchNextPageError ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <Button type="button" variant="outline" size="sm" loading={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
+            {t("protocols.ari.loadMore")}
+          </Button>
+          {query.isFetchNextPageError ? (
+            <p role="alert" className="text-sm text-risk-critical">
+              {t("protocols.ari.loadFailedBody")}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
     </section>
   );
 }

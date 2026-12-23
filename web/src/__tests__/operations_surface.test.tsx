@@ -1748,15 +1748,16 @@ describe("operational console surface", () => {
     await user.click(screen.getByRole("button", { name: "Filters" }));
     await user.clear(screen.getByLabelText("Minimum score"));
     await user.type(screen.getByLabelText("Minimum score"), "80");
-    await user.selectOptions(screen.getByLabelText("Privilege"), "3");
-    await user.type(screen.getByLabelText("Owner"), "platform");
+    // The words that the API takes. It refused the numbers and owner names that this form used to send.
+    await user.selectOptions(screen.getByLabelText("Privilege"), "Critical");
+    await user.selectOptions(screen.getByLabelText("Owner"), "Without an active owner");
     await user.click(screen.getByRole("button", { name: "Apply risk filters" }));
     await waitFor(() =>
       expect(apiMock.risk).toHaveBeenLastCalledWith({
         sort: "expiry",
         minScore: 80,
-        privilege: 3,
-        owner: "platform",
+        privilege: "critical",
+        owner: "inactive",
       }),
     );
   });

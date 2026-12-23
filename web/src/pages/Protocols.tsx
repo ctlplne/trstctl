@@ -354,20 +354,8 @@ function ProtocolOverview() {
 
   useEffect(() => {
     let active = true;
-    void (async () => {
-      const rows: Agent[] = [];
-      const seen = new Set<string>();
-      let cursor = "";
-      do {
-        const page = await api.agentPage({ limit: 100, ...(cursor ? { cursor } : {}) });
-        rows.push(...(page.agents ?? []));
-        const next = page.next_cursor ?? "";
-        if (next && seen.has(next)) throw new Error("agent topology returned a repeated cursor");
-        if (next) seen.add(next);
-        cursor = next;
-      } while (cursor);
-      return rows;
-    })()
+    void api
+      .agents()
       .then((rows) => {
         if (!active) return;
         setRelayAgents(rows);

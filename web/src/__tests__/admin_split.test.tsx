@@ -93,10 +93,11 @@ describe("C-A1 /admin split + permanent /platform redirects", () => {
       fips_module_active: false,
       dependencies: [],
       idempotency_results: {
-        state: "empty",
+        // Work left in the configuration section, for the tests that open it from here.
+        state: "partial",
         fleet_ready: false,
         sealed_only_floor: false,
-        raw_v0_remaining: 0,
+        raw_v0_remaining: 1,
         legacy_dynamic_remaining: 0,
         sealed_results: 0,
         pending_results: 0,
@@ -404,6 +405,43 @@ describe("C-A1 /admin split + permanent /platform redirects", () => {
     expect(screen.queryByRole("region", { name: "Service readiness" })).not.toBeInTheDocument();
     expect(screen.queryByText("private transport detail")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Try again" })).toBeVisible();
+  });
+
+  it.each([
+    ["empty", "Core services are ready"],
+    ["ready_for_ratchet", "Core services are ready"],
+    ["complete", "Core services are ready"],
+    ["partial", "1 issue needs attention"],
+    ["failed", "1 issue needs attention"],
+    ["recovery_required", "1 issue needs attention"],
+    ["unavailable", "1 issue needs attention"],
+  ])("answers for result protection in state %s: %s", async (state, answer) => {
+    apiMock.platformSystem.mockResolvedValue({ signer_mode: "external", idempotency_results: { state }, dependencies: [{ name: "signer", ready: true }] });
+    renderAt("/admin/system");
+    expect(await screen.findByRole("heading", { name: answer })).toBeInTheDocument();
+  });
+
+  it("notices an outage and its end while the page stays open", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const readout = { signer_mode: "external", idempotency_results: { state: "complete" } };
+      apiMock.platformSystem
+        .mockReset()
+        .mockResolvedValueOnce({ ...readout, dependencies: [{ name: "signer", ready: true }] })
+        .mockResolvedValueOnce({ ...readout, dependencies: [{ name: "signer", ready: false }] })
+        .mockRejectedValueOnce(new Error("private transport detail"))
+        .mockResolvedValue({ ...readout, dependencies: [{ name: "signer", ready: true }] });
+      renderAt("/admin/system");
+      await screen.findByRole("heading", { name: "Core services are ready" });
+      expect(screen.getByText("This page checks again every 30 seconds while it is open.")).toBeInTheDocument();
+      for (const answer of ["1 issue needs attention", "System health is unknown", "Core services are ready"]) {
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(await screen.findByRole("heading", { name: answer })).toBeInTheDocument();
+      }
+      expect(document.body.textContent).not.toContain("private transport detail");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("says which replica answered and which one runs the scheduled work", async () => {

@@ -14,9 +14,11 @@ import { EmptyState } from "@/components/EmptyState";
 import { ErrorState, LoadingState } from "@/components/StatePrimitives";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 import { PageHeader } from "@/components/PageHeader";
 import { DataGrid, type DataGridColumn } from "@/components/DataGrid";
+import { DataGridToolbar } from "@/components/DataGridToolbar";
 import { api, type Agent, type AgentJobPosture, type AgentUpgradeCampaign, type EnrollmentPlanPreview, type EnrollmentToken } from "@/lib/api";
 import { optionalApiCall } from "@/lib/optionalApi";
 import { buildAgentInstallPlan } from "@/lib/agentInstall";
@@ -119,8 +121,9 @@ export function Agents() {
 
 function ScopedAgents() {
   const { user } = useAuth();
-  const { t, formatDateTime: formatAgentTime, formatDate: formatAgentDate } = useTranslation();
+  const { t, formatDateTime: formatAgentTime, formatDate: formatAgentDate, formatNumber } = useTranslation();
   const [agents, setAgents] = useState<Agent[]>([]);
+  const [fleetQuery, setFleetQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   // A link may name the agent to open (?agent=, from the graph: G1-L3).
@@ -152,6 +155,7 @@ function ScopedAgents() {
   const [roleRecorded, setRoleRecorded] = useState<string | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<Agent | null>(null);
   const [revokeReason, setRevokeReason] = useState("keyCompromise");
+  const [revokeOne, setRevokeOne] = useState(false);
   const [revokeSerial, setRevokeSerial] = useState("");
   const [revokeFingerprint, setRevokeFingerprint] = useState("");
   const [revokeConfirmed, setRevokeConfirmed] = useState(false);
@@ -251,6 +255,22 @@ function ScopedAgents() {
   }
 
   const selected = useMemo(() => agents.find((agent) => agent.id === selectedID) ?? agents[0] ?? null, [agents, selectedID]);
+  const foundAgents = useMemo(() => {
+    const needle = fleetQuery.trim().toLowerCase();
+    if (!needle) return agents;
+    return agents.filter((agent) =>
+      [agent.name, agent.id, agent.status, agent.version, agent.presence?.state, ...(agent.roles ?? [])].join(" ").toLowerCase().includes(needle),
+    );
+  }, [agents, fleetQuery]);
+  // The agents without evidence come first, and a large fleet is not listed twice.
+  const trustRows = useMemo(
+    () =>
+      agents
+        .map((agent) => ({ agent, trusted: !isOffboarded(agent) && agent.role_source === "certificate" && (agent.roles ?? []).length > 0 }))
+        .sort((a, b) => Number(a.trusted) - Number(b.trusted))
+        .slice(0, 100),
+    [agents],
+  );
   const installPlan = token
     ? buildAgentInstallPlan({
         origin: typeof window !== "undefined" ? window.location.origin : "https://trstctl.example.test",
@@ -344,6 +364,7 @@ function ScopedAgents() {
   function openRevokeCert(agent: Agent) {
     setRevokeTarget(agent);
     setRevokeReason("keyCompromise");
+    setRevokeOne(false);
     setRevokeSerial("");
     setRevokeFingerprint("");
     setRevokeConfirmed(false);
@@ -352,18 +373,19 @@ function ScopedAgents() {
 
   async function revokeCert() {
     if (!revokeTarget || !revokeConfirmed) return;
-    if (!revokeSerial.trim() && !revokeFingerprint.trim()) {
+    if (revokeOne && !revokeSerial.trim() && !revokeFingerprint.trim()) {
       setRevokeError(t("agents.revoke.selectorRequired"));
       return;
     }
     setRevokeBusy(true);
     setRevokeError(null);
     try {
-      const revocation = await api.revokeAgentCert(revokeTarget.id, {
-        reason: revokeReason,
-        serial: revokeSerial.trim() || undefined,
-        fingerprint: revokeFingerprint.trim() || undefined,
-      });
+      const revocation = await api.revokeAgentCert(
+        revokeTarget.id,
+        revokeOne
+          ? { reason: revokeReason, serial: revokeSerial.trim() || undefined, fingerprint: revokeFingerprint.trim() || undefined }
+          : { reason: revokeReason, all: true },
+      );
       toast({
         kind: "success",
         title: `Certificate revoked for ${revokeTarget.name}`,
@@ -545,7 +567,25 @@ function ScopedAgents() {
                     {roleRecorded}
                   </p>
                 )}
-                <DataGrid ariaLabel="Registered in-network agents" rows={agents} columns={agentColumns} getRowId={(agent) => agent.id} state="ready" />
+                <DataGrid
+                  ariaLabel="Registered in-network agents"
+                  rows={foundAgents}
+                  columns={agentColumns}
+                  getRowId={(agent) => agent.id}
+                  state={foundAgents.length > 0 ? "ready" : "empty"}
+                  stateTitle={t("agents.fleet.noMatch")}
+                  toolbar={
+                    agents.length > 10 ? (
+                      <DataGridToolbar
+                        searchLabel={t("agents.fleet.search")}
+                        searchPlaceholder={t("agents.fleet.searchPlaceholder")}
+                        searchValue={fleetQuery}
+                        onSearchChange={setFleetQuery}
+                        resultSummary={t("agents.fleet.count", { shown: formatNumber(foundAgents.length), total: formatNumber(agents.length) })}
+                      />
+                    ) : undefined
+                  }
+                />
               </div>
               {selected && <AgentDetail agent={selected} />}
             </section>
@@ -560,8 +600,7 @@ function ScopedAgents() {
             <p className="text-sm text-muted-foreground">{t("agents.design.noTrustEvidence")}</p>
           ) : (
             <ul className="grid gap-2 sm:grid-cols-2">
-              {agents.map((agent) => {
-                const trusted = !isOffboarded(agent) && agent.role_source === "certificate" && (agent.roles ?? []).length > 0;
+              {trustRows.map(({ agent, trusted }) => {
                 return (
                   <li key={agent.id} className="rounded-control border border-border p-3 text-sm">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -582,6 +621,11 @@ function ScopedAgents() {
               })}
             </ul>
           )}
+          {trustRows.length < agents.length ? (
+            <p className="text-sm text-muted-foreground">
+              {t("agents.trust.first", { shown: formatNumber(trustRows.length), total: formatNumber(agents.length) })}
+            </p>
+          ) : null}
         </div>
       </AgentDetails>
 
@@ -950,12 +994,16 @@ function ScopedAgents() {
                 {translateNow("source.revoke.certificate.for.a0ed3562dc")} {revokeTarget.name}
               </h2>
               <p id="agent-revoke-cert-description" className="mt-1 text-sm text-muted-foreground">
-                {t("agents.revoke.exactSelectorHelp")}
-              </p>
-              <p className="mt-2 text-xs text-muted-foreground">
-                {t("agents.revoke.inspectHelp")} <code>{t("agents.revoke.inspectCommand")}</code>
+                {t("agents.revoke.effect")}
               </p>
             </div>
+            <label className="grid gap-1 text-body font-medium" htmlFor="agent-revoke-which">
+              {t("agents.revoke.which")}
+              <Select id="agent-revoke-which" value={revokeOne ? "one" : "all"} onChange={(event) => setRevokeOne(event.target.value === "one")}>
+                <option value="all">{t("agents.revoke.all")}</option>
+                <option value="one">{t("agents.revoke.one")}</option>
+              </Select>
+            </label>
             <label className="grid gap-1 text-body font-medium" htmlFor="agent-revoke-reason">
               {translateNow("source.reason.f81ab834de")}
               <select
@@ -971,28 +1019,35 @@ function ScopedAgents() {
                 ))}
               </select>
             </label>
-            <label className="grid gap-1 text-body font-medium" htmlFor="agent-revoke-serial">
-              {t("agents.revoke.serialLabel")}
-              <input
-                id="agent-revoke-serial"
-                className="min-h-9 rounded-control border border-border bg-background px-3 py-2 font-mono text-xs font-normal"
-                value={revokeSerial}
-                onChange={(event) => setRevokeSerial(event.target.value)}
-                autoComplete="off"
-                spellCheck={false}
-              />
-            </label>
-            <label className="grid gap-1 text-body font-medium" htmlFor="agent-revoke-fingerprint">
-              {t("agents.revoke.fingerprintLabel")}
-              <input
-                id="agent-revoke-fingerprint"
-                className="min-h-9 rounded-control border border-border bg-background px-3 py-2 font-mono text-xs font-normal"
-                value={revokeFingerprint}
-                onChange={(event) => setRevokeFingerprint(event.target.value)}
-                autoComplete="off"
-                spellCheck={false}
-              />
-            </label>
+            {revokeOne && (
+              <>
+                <p className="text-xs text-muted-foreground">
+                  {t("agents.revoke.inspectHelp")} <code>{t("agents.revoke.inspectCommand")}</code>
+                </p>
+                <label className="grid gap-1 text-body font-medium" htmlFor="agent-revoke-serial">
+                  {t("agents.revoke.serialLabel")}
+                  <input
+                    id="agent-revoke-serial"
+                    className="min-h-9 rounded-control border border-border bg-background px-3 py-2 font-mono text-xs font-normal"
+                    value={revokeSerial}
+                    onChange={(event) => setRevokeSerial(event.target.value)}
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
+                </label>
+                <label className="grid gap-1 text-body font-medium" htmlFor="agent-revoke-fingerprint">
+                  {t("agents.revoke.fingerprintLabel")}
+                  <input
+                    id="agent-revoke-fingerprint"
+                    className="min-h-9 rounded-control border border-border bg-background px-3 py-2 font-mono text-xs font-normal"
+                    value={revokeFingerprint}
+                    onChange={(event) => setRevokeFingerprint(event.target.value)}
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
+                </label>
+              </>
+            )}
             <label className="flex items-start gap-2 text-body font-medium" htmlFor="agent-revoke-confirm">
               <input
                 id="agent-revoke-confirm"
@@ -1008,7 +1063,7 @@ function ScopedAgents() {
               <Button type="button" variant="ghost" onClick={() => setRevokeTarget(null)} disabled={revokeBusy}>
                 {translateNow("source.cancel.19766ed6cc")}
               </Button>
-              <Button type="submit" disabled={revokeBusy || !revokeConfirmed || (!revokeSerial.trim() && !revokeFingerprint.trim())}>
+              <Button type="submit" disabled={revokeBusy || !revokeConfirmed || (revokeOne && !revokeSerial.trim() && !revokeFingerprint.trim())}>
                 {revokeBusy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
                 {t("parity.revokeCertificate_338ad7")}
               </Button>

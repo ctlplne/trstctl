@@ -9,9 +9,7 @@ const { apiMock } = vi.hoisted(() => ({
   apiMock: {
     me: vi.fn(),
     authMethods: vi.fn().mockResolvedValue({ oidc: true, saml: false, ldap: false }),
-    certificates: vi.fn(),
-    identities: vi.fn(),
-    risk: vi.fn(),
+    certificateHealth: vi.fn(),
     rotationRuns: vi.fn(),
   },
 }));
@@ -46,40 +44,23 @@ describe("C10-5 dashboard trend charts", () => {
     for (const mock of Object.values(apiMock)) mock.mockReset();
     apiMock.authMethods.mockResolvedValue({ oidc: true, saml: false, ldap: false });
     apiMock.me.mockResolvedValue({ permissions: ["*"], subject: "operator", tenant_id: "t1", email: "ops@example.test" });
-    apiMock.certificates.mockResolvedValue([
-      {
-        id: "c1",
-        tenant_id: "t1",
-        subject: "CN=api-1",
-        status: "active",
-        fingerprint: "sha256:1",
-        created_at: "2026-06-01T00:00:00Z",
-        not_after: "2026-07-08T00:00:00Z",
-        key_algorithm: "ECDSA-P256",
-      },
-      {
-        id: "c2",
-        tenant_id: "t1",
-        subject: "CN=api-2",
-        status: "active",
-        fingerprint: "sha256:2",
-        created_at: "2026-06-08T00:00:00Z",
-        not_after: "2026-08-20T00:00:00Z",
-        key_algorithm: "RSA-2048",
-      },
-      {
-        id: "c3",
-        tenant_id: "t1",
-        subject: "CN=api-3",
-        status: "active",
-        fingerprint: "sha256:3",
-        created_at: "2026-06-08T01:00:00Z",
-        not_after: "2026-10-20T00:00:00Z",
-        key_algorithm: "ECDSA-P256",
-      },
-    ]);
-    apiMock.identities.mockResolvedValue([{ id: "id-1", name: "api", kind: "x509_certificate", owner_id: "owner-1", status: "issued" }]);
-    apiMock.risk.mockResolvedValue([]);
+    apiMock.certificateHealth.mockResolvedValue({
+      summary: { active: 3, expected_ephemeral: 0, expired: 0, unknown_expiry_count: 0, expiring_7d: 0, expiring_30d: 0, expiring_90d: 2 },
+      expiring: [],
+      key_algorithms: [
+        { name: "ECDSA-P256", count: 2 },
+        { name: "RSA-2048", count: 1 },
+      ],
+      recorded_by_day: [
+        { day: "2026-06-01", count: 1 },
+        { day: "2026-06-08", count: 2 },
+      ],
+      expiring_by_day: [
+        { day: "2026-07-08", count: 1 },
+        { day: "2026-08-20", count: 1 },
+      ],
+      renewal: { automatic: 0, manual: 3, manual_expiring_47d: 0 },
+    });
     apiMock.rotationRuns.mockResolvedValue({
       items: [
         {

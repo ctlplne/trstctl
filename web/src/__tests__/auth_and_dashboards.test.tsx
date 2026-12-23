@@ -18,7 +18,6 @@ const { apiMock } = vi.hoisted(() => ({
     tenantSetupChecklist: vi.fn(),
     authMethods: vi.fn(),
     logout: vi.fn(),
-    certificates: vi.fn(),
     certificateHealth: vi.fn(),
     certificatePage: vi.fn(),
     getCertificate: vi.fn(),
@@ -28,7 +27,7 @@ const { apiMock } = vi.hoisted(() => ({
     nhiInventory: vi.fn(),
     auditEvents: vi.fn(),
     auditWindow: vi.fn(),
-    risk: vi.fn(),
+    riskRanking: vi.fn(),
     contextualRiskPriorities: vi.fn(),
     rotationRuns: vi.fn(),
     connectorDeliveries: vi.fn(),
@@ -222,6 +221,26 @@ function contextualRiskFixture(critical: number, high: number) {
   };
 }
 
+function dayFromNow(days: number): string {
+  return new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
+}
+
+/** The server's counts of every certificate, as Home shows them. */
+function certificateHealthFixture(summary: Record<string, unknown>, rest: Record<string, unknown> = {}) {
+  return {
+    generated_at: dayFromNow(0),
+    summary: { active: 0, expected_ephemeral: 0, expired: 0, unknown_expiry_count: 0, expiring_7d: 0, expiring_30d: 0, expiring_90d: 0, ...summary },
+    expiry_buckets: [],
+    source_breakdown: [],
+    expiring: [],
+    key_algorithms: [],
+    recorded_by_day: [],
+    expiring_by_day: [],
+    renewal: { automatic: 0, manual: 0, manual_expiring_47d: 0 },
+    ...rest,
+  };
+}
+
 describe("auth + dashboards", () => {
   beforeEach(() => {
     apiMock.me.mockReset();
@@ -229,7 +248,6 @@ describe("auth + dashboards", () => {
     apiMock.authMethods.mockReset();
     apiMock.authMethods.mockResolvedValue({ oidc: true, saml: false, ldap: false });
     apiMock.logout.mockReset();
-    apiMock.certificates.mockReset();
     apiMock.certificateHealth.mockReset();
     apiMock.certificatePage.mockReset();
     apiMock.getCertificate.mockReset();
@@ -238,9 +256,9 @@ describe("auth + dashboards", () => {
     apiMock.nhiInventory.mockReset();
     apiMock.auditEvents.mockReset();
     apiMock.auditWindow.mockReset();
-    apiMock.risk.mockReset();
+    apiMock.riskRanking.mockReset();
     apiMock.contextualRiskPriorities.mockReset();
-    apiMock.certificates.mockResolvedValue([]);
+    apiMock.certificateHealth.mockResolvedValue(certificateHealthFixture({}));
     apiMock.logout.mockResolvedValue(undefined);
     apiMock.certificatePage.mockResolvedValue({ items: [] });
     apiMock.identities.mockResolvedValue([]);
@@ -261,7 +279,7 @@ describe("auth + dashboards", () => {
     });
     apiMock.auditEvents.mockResolvedValue([]);
     apiMock.auditWindow.mockResolvedValue({ events: [] });
-    apiMock.risk.mockResolvedValue([]);
+    apiMock.riskRanking.mockResolvedValue({ credentials: [], total: 0, critical: 0, high: 0 });
     apiMock.contextualRiskPriorities.mockResolvedValue(contextualRiskFixture(0, 0));
     apiMock.rotationRuns.mockResolvedValue({ items: [] });
     // D2: nothing observed by default, so the verified tile stays absent.
@@ -303,8 +321,8 @@ describe("auth + dashboards", () => {
     if (narrow) expect(sources[0]).toHaveAccessibleName("AWS IAM decoy keys");
     else expect(screen.queryByRole("link", { name: "AWS IAM decoy keys" })).not.toBeInTheDocument();
     expect(container.querySelector('a[href="/secrets"]')).toBeNull();
-    expect(apiMock.certificates).not.toHaveBeenCalled();
-    expect(apiMock.risk).not.toHaveBeenCalled();
+    expect(apiMock.certificateHealth).not.toHaveBeenCalled();
+    expect(apiMock.riskRanking).not.toHaveBeenCalled();
   });
 
   it("redirects an unauthenticated visitor to the login page", async () => {
@@ -471,8 +489,7 @@ describe("auth + dashboards", () => {
   it("keeps read-only Home actions in scope and shows an expired leaf outside the first page", async () => {
     apiMock.me.mockResolvedValue(sessionForRole("viewer"));
     apiMock.tenantSetupChecklist.mockResolvedValue({ guide_complete: false, key_backup_confirmed: false });
-    apiMock.certificates.mockResolvedValue([{ id: "other", subject: "healthy.example.test", status: "active", not_after: dayFromNow(60) }]);
-    apiMock.certificateHealth.mockResolvedValue({ summary: { active: 2, expected_ephemeral: 0, expired: 1 } });
+    apiMock.certificateHealth.mockResolvedValue(certificateHealthFixture({ active: 2, expected_ephemeral: 0, expired: 1 }));
     renderAt("/");
     const dash = within(await screen.findByRole("region", { name: "Home" }));
     await waitFor(() => expect(apiMock.tenantSetupChecklist).toHaveBeenCalled());
@@ -488,7 +505,7 @@ describe("auth + dashboards", () => {
 
   it("keeps known expirations separate from the contextual risk count", async () => {
     seededTenant();
-    apiMock.certificateHealth.mockResolvedValue({ summary: { active: 7, expected_ephemeral: 2, expired: 3 } });
+    apiMock.certificateHealth.mockResolvedValue(certificateHealthFixture({ active: 7, expected_ephemeral: 2, expired: 3 }));
     renderAt("/");
     const dash = within(await screen.findByRole("region", { name: "Home" }));
     expect(await dash.findByRole("heading", { name: "1 credential needs attention." })).toBeVisible();
@@ -500,7 +517,7 @@ describe("auth + dashboards", () => {
   it("still offers the expired inventory if the risk projection cannot be read", async () => {
     apiMock.me.mockResolvedValue(sessionForRole("viewer"));
     apiMock.contextualRiskPriorities.mockRejectedValue(new ApiError(403, "restricted"));
-    apiMock.certificateHealth.mockResolvedValue({ summary: { active: 4, expected_ephemeral: 1, expired: 2 } });
+    apiMock.certificateHealth.mockResolvedValue(certificateHealthFixture({ active: 4, expected_ephemeral: 1, expired: 2 }));
     renderAt("/");
     const dash = within(await screen.findByRole("region", { name: "Home" }));
     expect(await dash.findByRole("link", { name: "Review expired certificates" })).toHaveAttribute("href", "/certificates?expiry=expired");
@@ -511,7 +528,7 @@ describe("auth + dashboards", () => {
 
   it.each([undefined, -1, 0.5, "1", 5])("treats invalid tenant expiry count %j as unknown", async (expired) => {
     apiMock.me.mockResolvedValue(sessionForRole("viewer"));
-    apiMock.certificateHealth.mockResolvedValue({ summary: { active: 5, expected_ephemeral: 1, expired } });
+    apiMock.certificateHealth.mockResolvedValue(certificateHealthFixture({ active: 5, expected_ephemeral: 1, expired }));
     renderAt("/");
     const dash = within(await screen.findByRole("region", { name: "Home" }));
     expect(await dash.findByText("Certificate expiry could not be checked. Open the inventory to review it.")).toBeVisible();
@@ -531,15 +548,7 @@ describe("auth + dashboards", () => {
 
   it("keeps scheduled short-lived expiry and replaced or revoked records out of the expired action count", async () => {
     apiMock.me.mockResolvedValue(sessionForRole("viewer"));
-    apiMock.certificateHealth.mockResolvedValue({ summary: { active: 1, expected_ephemeral: 1, expired: 0, revoked: 1, superseded: 1 } });
-    apiMock.certificates.mockResolvedValue(
-      [{ status: "expired", expected_ephemeral_expiry: true }, { status: "superseded" }, { status: "revoked" }].map((c, i) => ({
-        ...c,
-        id: String(i),
-        subject: "example.test",
-        not_after: dayFromNow(-1),
-      })),
-    );
+    apiMock.certificateHealth.mockResolvedValue(certificateHealthFixture({ active: 1, expected_ephemeral: 1, expired: 0, revoked: 1, superseded: 1 }));
     renderAt("/");
     const dash = within(await screen.findByRole("region", { name: "Home" }));
     expect(await dash.findByText("No urgent credential risk is reported.")).toBeVisible();
@@ -555,17 +564,20 @@ describe("auth + dashboards", () => {
     expect(screen.queryByText(/certificate has expired/i)).toBeNull();
   });
   it("shows the dashboard once authenticated", async () => {
-    apiMock.certificateHealth.mockResolvedValue({ summary: { active: 1, expired: 0, expected_ephemeral: 0 } });
+    apiMock.certificateHealth.mockResolvedValue(certificateHealthFixture({ active: 1, expired: 0, expected_ephemeral: 0 }));
     apiMock.me.mockResolvedValue({ permissions: ["*"], subject: "user-1", tenant_id: "t1", email: "u@example.test" });
-    apiMock.certificates.mockResolvedValue([{ id: "c1", tenant_id: "t1", subject: "CN=svc", status: "active", fingerprint: "fp1" }]);
     apiMock.identities.mockResolvedValue([
       { id: "req-1", name: "svc-approval", kind: "x509_certificate", status: "requested" },
       { id: "ret-1", name: "svc-retired", kind: "x509_certificate", status: "retired" },
     ]);
-    apiMock.risk.mockResolvedValue([
-      { credential_id: "c1", subject: "CN=svc", kind: "certificate", score: 92, exposure: 2, owner_active: false },
-      { credential_id: "c2", subject: "CN=worker", kind: "certificate", score: 74, exposure: 1, owner_active: true },
-    ]);
+    // Nothing is urgent. The list below still names what scores highest.
+    apiMock.contextualRiskPriorities.mockResolvedValue({
+      ...contextualRiskFixture(0, 0),
+      priorities: [
+        { credential_id: "c1", subject: "CN=svc", kind: "certificate", severity: "medium", contextual_score: 52, owner_active: false },
+        { credential_id: "c2", subject: "CN=worker", kind: "certificate", severity: "low", contextual_score: 14, owner_active: true },
+      ],
+    });
 
     renderAt("/");
 
@@ -587,7 +599,10 @@ describe("auth + dashboards", () => {
     expect(within(dash).getByText(/Rotate first/)).toBeInTheDocument();
     // Rotate-first uses served risk data (highest score first).
     expect(await within(dash).findByText("CN=svc")).toBeInTheDocument();
-    expect(apiMock.risk).toHaveBeenCalledWith({ sort: "score" });
+    // Home reads the first rows and the counts, never a whole list. It repeats this every half minute.
+    expect(apiMock.contextualRiskPriorities).toHaveBeenCalledWith({ limit: 10 });
+    expect(apiMock.nhiInventory).toHaveBeenCalledWith({ limit: 0 });
+    for (const read of [apiMock.identities, apiMock.certificatePage, apiMock.riskRanking]) expect(read).not.toHaveBeenCalled();
   });
 
   it("signs out through the served logout endpoint and returns to login", async () => {
@@ -648,6 +663,19 @@ describe("auth + dashboards", () => {
     expect(screen.getByRole("button", { name: "Sign out" })).toBeEnabled();
   });
 
+  it("tells a signed-in person without a role what to ask for, on every page", async () => {
+    apiMock.me.mockResolvedValue({ permissions: [], roles: [], subject: "f1c0-carol", tenant_id: "t1", email: "carol@example.test" });
+    for (const path of ["/", "/admin/editions", "/certificates"]) {
+      const page = renderAt(path);
+      expect(await screen.findByRole("heading", { level: 1, name: "You have no role yet" })).toBeInTheDocument();
+      expect(screen.getByText(/You are signed in as carol@example.test/)).toBeInTheDocument();
+      expect(screen.getByText("Your user ID")).toHaveTextContent("f1c0-carol");
+      expect(screen.getByRole("button", { name: "Check again" })).toBeEnabled();
+      expect(screen.queryByRole("heading", { name: "Plan and license" })).not.toBeInTheDocument();
+      page.unmount();
+    }
+  });
+
   it("sends a fresh, empty tenant to first-run setup instead of demo data", async () => {
     apiMock.me.mockResolvedValue({ permissions: ["*"], subject: "user-1", tenant_id: "t1", email: "u@example.test" });
     apiMock.tenantSetupChecklist.mockResolvedValue({
@@ -660,7 +688,6 @@ describe("auth + dashboards", () => {
       identity_provider_configured: true,
     });
     // System-issued certificates can exist before the first workload is set up.
-    apiMock.certificates.mockResolvedValue([{ id: "bootstrap", subject: "CN=setup", status: "active" }]);
 
     renderAt("/");
 
@@ -693,7 +720,7 @@ describe("auth + dashboards", () => {
 
     await waitFor(() => expect(screen.getByText("CN=payments.example.com")).toBeInTheDocument());
     expect(screen.getByText("CN=web.example.com")).toBeInTheDocument();
-    expect(screen.getByRole("table")).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "Inventoried certificates" })).toBeInTheDocument();
     expect(apiMock.certificatePage).toHaveBeenCalledWith({
       limit: 20,
       cursor: undefined,
@@ -775,22 +802,25 @@ describe("auth + dashboards", () => {
   // Dashboard integrity: no fabricated demo values in real mode; the four
   // action KPIs are wired to served data (02-findings DA-01 / DA-12 / DA-28).
 
-  function dayFromNow(days: number): string {
-    return new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
-  }
-
   function seededTenant() {
     apiMock.me.mockResolvedValue({ permissions: ["*"], subject: "user-1", tenant_id: "t1", email: "u@example.test" });
-    apiMock.certificates.mockResolvedValue([
-      { id: "c1", tenant_id: "t1", subject: "CN=soon", status: "active", fingerprint: "f1", key_algorithm: "RSA-2048", not_after: dayFromNow(3) },
-      { id: "c2", tenant_id: "t1", subject: "CN=later", status: "active", fingerprint: "f2", key_algorithm: "ECDSA P-256", not_after: dayFromNow(20) },
-      { id: "c3", tenant_id: "t1", subject: "CN=pqc", status: "active", fingerprint: "f3", key_algorithm: "ML-DSA-65", not_after: dayFromNow(120) },
-    ]);
-    apiMock.identities.mockResolvedValue([{ id: "i1", name: "svc", kind: "x509_certificate", status: "issued" }]);
-    apiMock.risk.mockResolvedValue([
-      { credential_id: "c1", subject: "CN=soon", kind: "certificate", score: 92, exposure: 2, owner_active: false },
-      { credential_id: "c2", subject: "CN=later", kind: "certificate", score: 20, exposure: 1, owner_active: true },
-    ]);
+    // An estate of 40,000. One page of the inventory would show 20 of them.
+    apiMock.certificateHealth.mockResolvedValue(
+      certificateHealthFixture(
+        { active: 40_000, expiring_7d: 1204, expiring_30d: 5000, expiring_90d: 21_000 },
+        {
+          expiring: [{ id: "c1", subject: "CN=soon", not_after: dayFromNow(3) }],
+          key_algorithms: [
+            { name: "RSA-2048", count: 30_000 },
+            { name: "ECDSA P-256", count: 9988 },
+            { name: "ML-DSA-65", count: 12 },
+          ],
+          recorded_by_day: [{ day: dayFromNow(-1).slice(0, 10), count: 411 }],
+          expiring_by_day: [{ day: dayFromNow(3).slice(0, 10), count: 1204 }],
+          renewal: { automatic: 13_200, manual: 26_800, manual_expiring_47d: 317 },
+        },
+      ),
+    );
     apiMock.contextualRiskPriorities.mockResolvedValue(contextualRiskFixture(1, 0));
     apiMock.secretPage.mockResolvedValue({ items: [{ name: "demo/a" }, { name: "demo/b" }] });
     apiMock.incidentExecutions.mockResolvedValue({
@@ -810,9 +840,9 @@ describe("auth + dashboards", () => {
     expect(await within(home).findByRole("link", { name: "Change history" })).toHaveAttribute("href", "/audit");
     await waitFor(() => expect(apiMock.auditEvents).toHaveBeenCalled());
     for (const read of [
-      apiMock.certificates,
+      apiMock.certificateHealth,
       apiMock.identities,
-      apiMock.risk,
+      apiMock.riskRanking,
       apiMock.contextualRiskPriorities,
       apiMock.rotationRuns,
       apiMock.endpointVerifications,
@@ -830,8 +860,8 @@ describe("auth + dashboards", () => {
     renderAt("/");
     const home = await screen.findByRole("region", { name: "Home" });
     expect(await within(home).findByRole("link", { name: "Request a certificate" })).toHaveAttribute("href", "/request");
-    await waitFor(() => expect(apiMock.certificates).toHaveBeenCalled());
-    for (const read of [apiMock.auditEvents, apiMock.identities, apiMock.risk, apiMock.ownershipAttribution, apiMock.tenantSetupChecklist])
+    expect(await within(home).findByText("40,000 active")).toBeInTheDocument();
+    for (const read of [apiMock.auditEvents, apiMock.identities, apiMock.contextualRiskPriorities, apiMock.ownershipAttribution, apiMock.tenantSetupChecklist])
       expect(read).not.toHaveBeenCalled();
   });
 
@@ -840,7 +870,7 @@ describe("auth + dashboards", () => {
     apiMock.me.mockResolvedValue(sessionForRole("viewer"));
     renderAt("/");
     const home = await screen.findByRole("region", { name: "Home" });
-    await waitFor(() => expect(apiMock.risk).toHaveBeenCalled());
+    await waitFor(() => expect(apiMock.contextualRiskPriorities).toHaveBeenCalled());
     expect(apiMock.auditEvents).not.toHaveBeenCalled();
     expect(home.querySelector('a[href="/audit"]')).toBeNull();
   });
@@ -851,9 +881,8 @@ describe("auth + dashboards", () => {
 
     expect(await screen.findByRole("region", { name: "Home" })).toBeInTheDocument();
     await waitFor(() => {
-      expect(apiMock.certificates).toHaveBeenCalled();
-      expect(apiMock.identities).toHaveBeenCalled();
-      expect(apiMock.risk).toHaveBeenCalled();
+      expect(apiMock.certificateHealth).toHaveBeenCalled();
+      expect(apiMock.nhiInventory).toHaveBeenCalled();
       expect(apiMock.contextualRiskPriorities).toHaveBeenCalled();
       expect(apiMock.rotationRuns).toHaveBeenCalled();
       expect(apiMock.endpointVerifications).toHaveBeenCalled();
@@ -946,9 +975,10 @@ describe("auth + dashboards", () => {
     expect(within(dash).getByRole("link", { name: "Review top issue" })).toHaveAttribute("href", "/risk?sort=score");
     expect(within(within(dash).getByRole("group", { name: "Do next" })).getAllByRole("link")).toHaveLength(1);
 
-    // Expiring ≤7d: exactly one fixture cert expires within 7 days.
+    // The counts are the server's, of every certificate.
+    await waitFor(() => expect(within(kpiTile(dash, /Active certificates/)).getByText("40,000")).toBeInTheDocument());
     const expiring = kpiTile(dash, /Expiring ≤7d/);
-    await waitFor(() => expect(within(expiring).getByText("1")).toBeInTheDocument());
+    await waitFor(() => expect(within(expiring).getByText("1,204")).toBeInTheDocument());
     expect(expiring).toHaveAttribute("href", "/certificates?expiry=7d");
 
     // Canonical urgent risk: one deduplicated row across all projections.
@@ -960,9 +990,11 @@ describe("auth + dashboards", () => {
     await waitFor(() => expect(within(incidents).getByText("1")).toBeInTheDocument());
     expect(incidents).toHaveAttribute("href", "/incidents");
 
-    // Future-ready: one PQC-family key algorithm among served certs.
+    // Future-ready: the certificates with a PQC-family key algorithm.
     const pqc = kpiTile(dash, /Future-ready/);
-    await waitFor(() => expect(within(pqc).getByText("1")).toBeInTheDocument());
+    await waitFor(() => expect(within(pqc).getByText("12")).toBeInTheDocument());
+    // Expiry bands: what is left of all active ones after each limit.
+    expect(within(dash).getByText("19,000 certs")).toBeInTheDocument();
 
     // Secrets KPI comes from the served secret store, not a stub.
     const secrets = kpiTile(dash, /^Secrets$/);
@@ -1026,7 +1058,8 @@ describe("auth + dashboards", () => {
     expect(within(queue).getByText("Certificates")).toBeInTheDocument();
     expect(within(queue).getByText("Machines may lose trust after this credential expires.")).toBeInTheDocument();
     expect(within(queue).getByText("Automation not proven on Home")).toBeInTheDocument();
-    expect(within(queue).getByText("Owned by Payments team")).toBeInTheDocument();
+    expect(await within(queue).findByText("Owned by Payments team")).toBeInTheDocument();
+    expect(apiMock.ownershipAttribution).toHaveBeenCalledWith({ match: ["cert-payments", "payments.example.test"] });
     expect(within(queue).queryByText("No accountable owner")).not.toBeInTheDocument();
     expect(within(queue).getByText("Assign the Payments team, verify the alert route, then renew.")).toBeInTheDocument();
 
@@ -1065,7 +1098,6 @@ describe("auth + dashboards", () => {
 
   it("AUD-67 reports contextual critical work when certificate risk is empty", async () => {
     apiMock.me.mockResolvedValue(sessionForRole("viewer"));
-    apiMock.risk.mockResolvedValue([]);
     apiMock.contextualRiskPriorities.mockResolvedValue(contextualRiskFixture(3, 0));
 
     renderAt("/");
@@ -1113,10 +1145,11 @@ describe("auth + dashboards", () => {
     const dash = await screen.findByRole("region", { name: "Home" });
     await within(dash).findByText(/Algorithm mix/);
 
-    // Legend entries come from served certs; center count equals their total (3).
+    // Legend entries and the center count come from the server's counts of all certificates.
     expect(await within(dash).findByText("RSA-2048")).toBeInTheDocument();
     expect(within(dash).getByText("ECDSA P-256")).toBeInTheDocument();
     expect(within(dash).getByText("ML-DSA-65")).toBeInTheDocument();
+    expect(within(within(dash).getByRole("img", { name: "Algorithm mix by key type" })).getByText("40,000")).toBeInTheDocument();
     // The demo legend's fabricated totals must be gone.
     expect(within(dash).queryByText("742")).not.toBeInTheDocument();
     expect(within(dash).queryByText("368")).not.toBeInTheDocument();
@@ -1145,7 +1178,7 @@ describe("auth + dashboards", () => {
   it("keeps authorization failures visible and stops optional Home polling", async () => {
     seededTenant();
     const denied = [
-      apiMock.certificates,
+      apiMock.certificateHealth,
       apiMock.rotationRuns,
       apiMock.auditEvents,
       apiMock.codeSigningIdentities,
@@ -1182,10 +1215,9 @@ describe("auth + dashboards", () => {
   it("does not present denied expanded dashboard reads as healthy zeros", async () => {
     seededTenant();
     const denied = [
-      apiMock.certificates,
-      apiMock.risk,
+      apiMock.certificateHealth,
+      apiMock.riskRanking,
       apiMock.contextualRiskPriorities,
-      apiMock.identities,
       apiMock.nhiInventory,
       apiMock.rotationRuns,
       apiMock.secretPage,
@@ -1195,7 +1227,7 @@ describe("auth + dashboards", () => {
     renderDashboardWithRuntime(homeRuntime(true));
     await screen.findAllByText(/This account no longer has access/);
     const metrics = screen.getByText("Explore all metrics").closest("details")!;
-    for (const label of ["Certificates", "Identities (NHI)", "Secrets", "Expiring ≤7d", "Open incidents", "Future-ready"]) {
+    for (const label of ["Active certificates", "Identities (NHI)", "Secrets", "Expiring ≤7d", "Open incidents", "Future-ready"]) {
       expect(within(metrics).getByText(label).closest("a")).toHaveTextContent("—");
     }
     expect(within(metrics).queryByText(/No active alerts/)).not.toBeInTheDocument();
@@ -1207,11 +1239,11 @@ describe("auth + dashboards", () => {
 
   it("shows loading instead of zero and preserves independent expanded metrics", async () => {
     seededTenant();
-    apiMock.certificates.mockImplementation(() => new Promise(() => {}));
+    apiMock.certificateHealth.mockImplementation(() => new Promise(() => {}));
     renderDashboardWithRuntime(homeRuntime(true));
     await screen.findByText("identity.transition");
     const metrics = screen.getByText("Explore all metrics").closest("details")!;
-    const certTile = within(metrics).getByText("Certificates").closest("a")!;
+    const certTile = within(metrics).getByText("Active certificates").closest("a")!;
     expect(certTile).toHaveTextContent("—");
     expect(certTile).toHaveTextContent("Checking current evidence…");
     expect(within(metrics).getByText("Secrets").closest("a")).toHaveTextContent("2");
@@ -1221,55 +1253,38 @@ describe("auth + dashboards", () => {
 
   it("recovers expanded certificate evidence on an explicit refresh", async () => {
     seededTenant();
-    const certificates = [
-      {
-        id: "recovered",
-        tenant_id: "t1",
-        subject: "CN=recovered",
-        status: "active",
-        fingerprint: "recovered",
-        key_algorithm: "RSA-2048",
-        not_after: dayFromNow(3),
-      },
-    ];
-    apiMock.certificates.mockRejectedValue(new ApiError(403, JSON.stringify({ detail: "Certificate feed denied." })));
+    apiMock.certificateHealth.mockRejectedValue(new ApiError(403, JSON.stringify({ detail: "Certificate feed denied." })));
     const user = userEvent.setup();
     renderDashboardWithRuntime(homeRuntime(true));
     await screen.findAllByText("Certificate feed denied. (HTTP 403)");
     await user.click(screen.getByText("Explore all metrics"));
     const card = screen.getByRole("heading", { name: /^Algorithm mix/ }).parentElement!.parentElement!;
     expect(within(card).queryByRole("img", { name: "Algorithm mix by key type" })).not.toBeInTheDocument();
-    apiMock.certificates.mockResolvedValue(certificates);
+    apiMock.certificateHealth.mockResolvedValue(certificateHealthFixture({ active: 1 }, { key_algorithms: [{ name: "RSA-2048", count: 1 }] }));
     await user.click(within(card).getByRole("button", { name: "Check again" }));
     expect(await within(card).findByRole("img", { name: "Algorithm mix by key type" })).toBeInTheDocument();
     expect(within(card).queryByText("Certificate feed denied. (HTTP 403)")).not.toBeInTheDocument();
     const metrics = screen.getByText("Explore all metrics").closest("details")!;
-    expect(within(metrics).getByText("Certificates").closest("a")).toHaveTextContent("1");
+    expect(within(metrics).getByText("Active certificates").closest("a")).toHaveTextContent("1");
   });
 
-  it("does not calculate renewal readiness while either source is still loading", async () => {
+  it("does not show renewal readiness while its counts are still loading", async () => {
     seededTenant();
-    apiMock.rotationRuns.mockImplementation(() => new Promise(() => {}));
+    apiMock.certificateHealth.mockImplementation(() => new Promise(() => {}));
     renderDashboardWithRuntime(homeRuntime(true));
-    await waitFor(() => expect(apiMock.rotationRuns).toHaveBeenCalled());
+    await waitFor(() => expect(apiMock.certificateHealth).toHaveBeenCalled());
     expect(screen.queryByText(/of certificates auto-renew/i)).not.toBeInTheDocument();
     expect(screen.getByText("47-day renewal readiness")).toBeInTheDocument();
   });
 
   it("renders the 47-day readiness panel from served data on the global home (C-D1)", async () => {
     seededTenant();
-    // c2 (f2) is rotation-managed; c1 (f1, expires in 3d) and c3 (f3, 120d)
-    // are manual → auto 1/3 = 33%, manual-at-risk (≤47d) = c1 only.
-    apiMock.rotationRuns.mockResolvedValue({
-      items: [{ id: "r1", status: "succeeded", successor_fingerprint: "f2" }],
-    });
-
     renderAt("/");
     const dash = await screen.findByRole("region", { name: "Home" });
 
     await waitFor(() => expect(within(dash).getByText("33%")).toBeInTheDocument());
     expect(within(dash).getByText("47-day renewal readiness")).toBeInTheDocument();
-    expect(within(dash).getByText(/1 manual certs expiring within 47 days/)).toBeInTheDocument();
+    expect(within(dash).getByText(/317 manual certs expiring within 47 days/)).toBeInTheDocument();
     for (const label of ["Current state", "200-day model", "100-day model", "47-day target"]) {
       expect(within(dash).getByText(label)).toBeInTheDocument();
     }
@@ -1408,9 +1423,6 @@ describe("auth + dashboards", () => {
   // year's certificate.
   it("hides the verified tile until endpoints have actually been observed", async () => {
     apiMock.me.mockResolvedValue({ permissions: ["*"], subject: "user-1", tenant_id: "t1" });
-    apiMock.certificates.mockResolvedValue([
-      { id: "c1", tenant_id: "t1", subject: "CN=api.example.test", issuer: "CN=CA", status: "active", fingerprint: "fp1" },
-    ]);
     renderAt("/");
     const dash = await screen.findByRole("region", { name: "Home" });
     await waitFor(() => expect(apiMock.endpointVerifications).toHaveBeenCalled());
@@ -1421,9 +1433,6 @@ describe("auth + dashboards", () => {
     apiMock.me.mockResolvedValue({ permissions: ["*"], subject: "user-1", tenant_id: "t1" });
     // A non-empty tenant, so the dashboard renders its KPI row rather than the
     // first-run wizard.
-    apiMock.certificates.mockResolvedValue([
-      { id: "c1", tenant_id: "t1", subject: "CN=api.example.test", issuer: "CN=CA", status: "active", fingerprint: "fp1" },
-    ]);
     apiMock.endpointVerifications.mockResolvedValue({
       items: [],
       summary: { endpoints: 4, verified: 3, diverged: 1, unreachable: 0, not_checked: 0, verified_percent: 75 },
@@ -1441,9 +1450,6 @@ describe("auth + dashboards", () => {
 
   it("names a predecessor relay check as awaiting recheck", async () => {
     apiMock.me.mockResolvedValue({ permissions: ["*"], subject: "user-1", tenant_id: "t1" });
-    apiMock.certificates.mockResolvedValue([
-      { id: "c1", tenant_id: "t1", subject: "CN=api.example.test", issuer: "CN=CA", status: "active", fingerprint: "fp1" },
-    ]);
     apiMock.endpointVerifications.mockResolvedValue({
       items: [],
       summary: { endpoints: 2, verified: 1, diverged: 0, unreachable: 0, not_checked: 1, verified_percent: 50 },

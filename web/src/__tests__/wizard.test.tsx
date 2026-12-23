@@ -231,6 +231,25 @@ describe("first-run wizard", () => {
     expect(apiMock.putSingleOperator).toHaveBeenCalledWith({ enabled: true }, expect.any(String));
   });
 
+  it("says what is missing while it cannot go on", async () => {
+    const user = userEvent.setup();
+    apiMock.platformSystem.mockResolvedValue({ signer_mode: "child", deployment_key_loaded: true, dependencies: [{ name: "signer", ready: true }] });
+    apiMock.selectSetupIssuer.mockResolvedValue({ setup_issuer_source: "deferred" });
+    renderWizard();
+    await user.click(screen.getByRole("button", { name: "Skip for now" }));
+    const next = () => screen.getByRole("button", { name: "Next: enable protocols" });
+    expect(next()).toBeDisabled();
+    expect(next()).toHaveAccessibleDescription("First check signing health above.");
+    await user.click(screen.getByRole("button", { name: "Check signing health" }));
+    await waitFor(() => expect(next()).toHaveAccessibleDescription("First choose a certificate authority above, or decide later."));
+    await user.click(screen.getByRole("button", { name: /Decide later/ }));
+    await waitFor(() => expect(next()).toBeEnabled());
+    expect(next()).not.toHaveAccessibleDescription();
+    await user.click(next());
+    const following = screen.getByRole("button", { name: "Next: issue certificate" });
+    if (following.hasAttribute("disabled")) expect(following).toHaveAccessibleDescription("First finish this step above.");
+  });
+
   it("offers the host-only kit and retries only the administrator's attestation", async () => {
     const user = userEvent.setup();
     apiMock.confirmSetupKeyBackup.mockRejectedValueOnce(new Error("Receipt unavailable")).mockResolvedValue({ key_backup_confirmed: true });

@@ -51,7 +51,7 @@ const { apiMock, tenant } = vi.hoisted(() => ({
     acmeUpstreamAuthorizations: vi.fn(),
     enrollmentDiagnostics: vi.fn(),
     proveEnrollmentDiagnosticFixed: vi.fn(),
-    agentPage: vi.fn(),
+    agents: vi.fn(),
     revocationCaches: vi.fn(),
   },
 }));
@@ -195,7 +195,7 @@ describe("protocol surface", () => {
     apiMock.acmeUpstreamAuthorizations.mockReset();
     apiMock.enrollmentDiagnostics.mockReset();
     apiMock.proveEnrollmentDiagnosticFixed.mockReset();
-    apiMock.agentPage.mockReset();
+    apiMock.agents.mockReset();
     apiMock.revocationCaches.mockReset();
     apiMock.acmeOperatorPlan.mockResolvedValue(readyACMEOperatorPlan());
     apiMock.estQualification.mockResolvedValue({
@@ -409,61 +409,59 @@ describe("protocol surface", () => {
         },
       ],
     });
-    apiMock.agentPage.mockResolvedValue({
-      agents: [
-        {
-          id: "relay-primary",
-          name: "plant-7-relay-a",
-          status: "active",
-          roles: ["network"],
-          role_source: "certificate",
-          inventory_report_path: "agent.mtls.ReportInventory",
-          discovery_capabilities: [],
-          relay_capabilities: [],
-          workload_api: { state: "unreported", svids_issued: 0, detail: "Not reported." },
-          enrollment_proxy: {
-            state: "degraded",
-            segment: "plant-7",
-            public_url: "https://enrol.plant-7.example",
-            healthy_upstreams: 1,
-            unhealthy_upstreams: 1,
-            unknown_upstreams: 0,
-            upstream_failures: 2,
-            forwarded_requests: 41,
-            refused_requests: 3,
-            last_forwarded_at: "2026-08-12T13:58:00Z",
-            last_failover_at: "2026-08-12T13:57:00Z",
-            reported_at: "2026-08-12T14:00:00Z",
-            detail: "One configured control-plane endpoint is in cooldown.",
-          },
+    apiMock.agents.mockResolvedValue([
+      {
+        id: "relay-primary",
+        name: "plant-7-relay-a",
+        status: "active",
+        roles: ["network"],
+        role_source: "certificate",
+        inventory_report_path: "agent.mtls.ReportInventory",
+        discovery_capabilities: [],
+        relay_capabilities: [],
+        workload_api: { state: "unreported", svids_issued: 0, detail: "Not reported." },
+        enrollment_proxy: {
+          state: "degraded",
+          segment: "plant-7",
+          public_url: "https://enrol.plant-7.example",
+          healthy_upstreams: 1,
+          unhealthy_upstreams: 1,
+          unknown_upstreams: 0,
+          upstream_failures: 2,
+          forwarded_requests: 41,
+          refused_requests: 3,
+          last_forwarded_at: "2026-08-12T13:58:00Z",
+          last_failover_at: "2026-08-12T13:57:00Z",
+          reported_at: "2026-08-12T14:00:00Z",
+          detail: "One configured control-plane endpoint is in cooldown.",
         },
-        {
-          id: "relay-secondary",
-          name: "plant-7-relay-b",
-          status: "active",
-          roles: ["network"],
-          role_source: "certificate",
-          inventory_report_path: "agent.mtls.ReportInventory",
-          discovery_capabilities: [],
-          relay_capabilities: [],
-          workload_api: { state: "unreported", svids_issued: 0, detail: "Not reported." },
-          enrollment_proxy: {
-            state: "serving",
-            segment: "plant-7",
-            public_url: "https://enrol.plant-7.example",
-            healthy_upstreams: 2,
-            unhealthy_upstreams: 0,
-            unknown_upstreams: 0,
-            upstream_failures: 0,
-            forwarded_requests: 9,
-            refused_requests: 0,
-            last_forwarded_at: "2026-08-12T13:59:00Z",
-            reported_at: "2026-08-12T14:00:00Z",
-            detail: "All configured control-plane endpoints are reachable.",
-          },
+      },
+      {
+        id: "relay-secondary",
+        name: "plant-7-relay-b",
+        status: "active",
+        roles: ["network"],
+        role_source: "certificate",
+        inventory_report_path: "agent.mtls.ReportInventory",
+        discovery_capabilities: [],
+        relay_capabilities: [],
+        workload_api: { state: "unreported", svids_issued: 0, detail: "Not reported." },
+        enrollment_proxy: {
+          state: "serving",
+          segment: "plant-7",
+          public_url: "https://enrol.plant-7.example",
+          healthy_upstreams: 2,
+          unhealthy_upstreams: 0,
+          unknown_upstreams: 0,
+          upstream_failures: 0,
+          forwarded_requests: 9,
+          refused_requests: 0,
+          last_forwarded_at: "2026-08-12T13:59:00Z",
+          reported_at: "2026-08-12T14:00:00Z",
+          detail: "All configured control-plane endpoints are reachable.",
         },
-      ],
-    });
+      },
+    ]);
     apiMock.acmeARIPosture.mockResolvedValue(ariPosture());
     apiMock.protocolStatuses.mockResolvedValue({
       source: "public_responder_probe",
@@ -926,13 +924,12 @@ describe("protocol surface", () => {
   });
 
   it("does not call relays redundant when their stock-client authorities differ", async () => {
-    const page = await apiMock.agentPage();
-    apiMock.agentPage.mockResolvedValue({
-      ...page,
-      agents: page.agents.map((agent: { id: string; enrollment_proxy: { public_url: string } }) =>
+    const fleet = await apiMock.agents();
+    apiMock.agents.mockResolvedValue(
+      fleet.map((agent: { id: string; enrollment_proxy: { public_url: string } }) =>
         agent.id === "relay-secondary" ? { ...agent, enrollment_proxy: { ...agent.enrollment_proxy, public_url: "https://other.plant-7.example" } } : agent,
       ),
-    });
+    );
     await renderProtocols();
     fireEvent.click(screen.getByText("Network-segment evidence"));
 
@@ -1161,7 +1158,10 @@ describe("protocol surface", () => {
     mountProtocols();
 
     const panel = screen.getByRole("region", { name: "ACME Renewal Information (ARI)" });
+    // The next page is read when the operator asks for it. A large estate has hundreds.
+    fireEvent.click(await within(panel).findByRole("button", { name: "Load more certificates" }));
     expect(await within(panel).findByText("second-page-cert")).toBeInTheDocument();
+    expect(within(panel).queryByRole("button", { name: "Load more certificates" })).not.toBeInTheDocument();
     expect(apiMock.acmeARIPosture).toHaveBeenNthCalledWith(1, { limit: 100, cursor: undefined });
     expect(apiMock.acmeARIPosture).toHaveBeenNthCalledWith(2, { limit: 100, cursor: "page-two" });
   });

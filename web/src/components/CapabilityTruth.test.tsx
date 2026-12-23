@@ -139,15 +139,15 @@ describe("capability truth UI", () => {
     expect(nav.container.querySelector("[data-capability-nav-state]")).toBeNull();
     nav.unmount();
     renderNotice(federation, { path: "/admin/system" });
-    await userEvent.setup().click(screen.getByText(/Review .* limitation/));
+    await userEvent.setup().click(screen.getByText(/need a setting or a permission/));
     expect(screen.getByText("Cross-cluster / multi-region federation · Unavailable")).toBeInTheDocument();
   });
 
   it("shows exact runtime limits without blocking the ready part of a route", async () => {
     const user = userEvent.setup();
     renderNotice(runtime);
-    expect(screen.getByRole("heading", { name: "2 of 3 capabilities on this page have ready actions" })).toBeInTheDocument();
-    await user.click(screen.getByText("Review 2 limitation(s)"));
+    expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+    await user.click(screen.getByText("Some actions here need a setting or a permission (2)"));
     expect(screen.getByText("No response connector is configured.")).toBeInTheDocument();
     expect(screen.getByText("Fleet orchestration is not configured.")).toBeInTheDocument();
   });
@@ -175,11 +175,35 @@ describe("capability truth UI", () => {
     };
 
     renderNotice(developerAccess, { path: "/secrets/developer" });
-    expect(screen.getByRole("heading", { name: "1 of 1 capabilities on this page have ready actions" })).toBeInTheDocument();
-    expect(screen.getByText(/Use the ready actions now/i)).toBeInTheDocument();
     expect(screen.queryByText(/0 of 1 capabilities/i)).not.toBeInTheDocument();
-    await user.click(screen.getByText("Review 1 limitation(s)"));
+    await user.click(screen.getByText("Some actions here need a setting or a permission (1)"));
     expect(screen.getByText("Atomic bulk import is not implemented.")).toBeInTheDocument();
+  });
+
+  it("marks a menu entry only when nothing behind it can be used", () => {
+    const mark = (view: CapabilityView, path: string) => {
+      const nav = render(
+        <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
+          <CapabilityFixtureProvider view={view}>
+            <CapabilityNavStatus featureIds={featureIdsForPath(path)} />
+          </CapabilityFixtureProvider>
+        </IntlProvider>,
+      );
+      const text = nav.container.textContent;
+      nav.unmount();
+      return text;
+    };
+    // Two of its three features have something that is not set up, and the page works.
+    expect(mark(runtime, "/incidents")).toBe("");
+    const nothing = { allowed: [], scoped: [], denied: ["listIncidents"], unavailable: [] };
+    const blocked = runtime.items.map((row) => ({ ...row, runtime_state: "available" as const, authorization_state: "none" as const, actions: nothing }));
+    expect(mark({ ...runtime, items: blocked }, "/incidents")).toBe("Permission needed");
+    expect(
+      mark(
+        { ...runtime, items: runtime.items.map((row) => ({ ...row, runtime_state: "unavailable" as const, actions: { ...nothing, denied: [] } })) },
+        "/incidents",
+      ),
+    ).toBe("Unavailable");
   });
 
   it("does not expose a raw read error while explaining the fail-closed boundary", () => {

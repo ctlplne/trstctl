@@ -1,5 +1,19 @@
 ## [Unreleased]
 
+- The console counts the whole inventory. Home, the Agents page and several pickers took
+  the first 20 rows for all of them: a fleet of 2,000 agents was shown as 20, "Expiring
+  within 7 days" looked at 20 certificates, and most certificates had no **Renew** button
+  once there were more than 20 identities. The numbers of Home now come from the server.
+- Large answers are compressed, the browser keeps the console's files between visits, and
+  Home reads kilobytes where it read 50 MB for an estate of 50,000 certificates every
+  half minute. The lists of identities, agents, owners and issuers allow 1,000 rows a
+  page, and four reports take a `limit`.
+- The filters for privilege and owner on the Risk page work. Both always ended in an
+  error.
+- **System health** checks itself again every 30 seconds, no longer reports a fresh
+  installation as having an issue, and lets an administrator manage the tenant's keys.
+- The menu marks a page only when nothing on it can be used. Nearly every page said
+  "Limited", also for the first administrator.
 - trstctl works for tenants with tens of thousands of endpoints. The search for
   certificates to renew compared every certificate with every endpoint: it took seconds
   for 2,000 endpoints, and with about 10,000 it ran into the time limit and nothing was

@@ -41,7 +41,9 @@ describe("IA ratchets (S-R1)", () => {
     const dashboard = readFileSync(path.join(SRC, "pages", "Dashboard.tsx"), "utf8");
     expect(dashboard).not.toMatch(/demoDashboard|useDemo|demoData/);
     expect(dashboard).toMatch(/readOpenIncidents|openIncidents\.data/);
-    expect(dashboard).toMatch(/expiresWithinDays|servedAlgoMix/);
+    // Its counts are the server's. A list has pages, and a page has 20 rows.
+    expect(dashboard).toMatch(/useCertificateHealth/);
+    expect(dashboard).not.toMatch(/api\.(certificatePage|identities|identityPage|agents|agentPage)\b/);
   });
 
   it("keeps the behavioral IA guards present in the test suite", () => {

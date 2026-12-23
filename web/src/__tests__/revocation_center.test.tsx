@@ -609,7 +609,7 @@ describe("RevocationCenter", () => {
       paths: [],
     });
     apiMock.bulkRevokeCertificates.mockReset().mockResolvedValue({
-      items: [{ id: brokerCertificate.id, status: "revoked" }],
+      items: [{ id: brokerCertificate.id, status: "revoked", notice: "payments still serves this certificate." }],
       total_matched: 1,
       total_revoked: 1,
       total_skipped: 0,
@@ -657,6 +657,7 @@ describe("RevocationCenter", () => {
     await waitFor(() =>
       expect(apiMock.bulkRevokeCertificates).toHaveBeenCalledWith({ certificate_ids: [brokerCertificate.id], reason: "cessationOfOperation" }),
     );
+    expect(await screen.findByText("payments still serves this certificate.")).toBeInTheDocument();
     expect(apiMock.getCertificate).toHaveBeenCalledTimes(4);
     expect(apiMock.transitionIdentity).not.toHaveBeenCalled();
     expect(onCertificateRevoked).toHaveBeenCalledWith(revoked);

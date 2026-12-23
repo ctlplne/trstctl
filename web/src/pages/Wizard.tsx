@@ -269,6 +269,9 @@ function WizardBody({ pollMs }: { pollMs: number }) {
         }}
         onNext={currentStep === "complete" ? undefined : () => setStepIndex((current) => Math.min(steps.length - 1, current + 1))}
         nextDisabled={!nextEnabled || savingOrganization}
+        nextHint={
+          nextEnabled ? undefined : currentStep !== "issuer" ? t("wizard.next.finish") : t(issuerReady ? "wizard.next.authority" : "wizard.next.signing")
+        }
         nextLabel={nextLabel(currentStep, t)}
       >
         {currentStep === "organization" && (

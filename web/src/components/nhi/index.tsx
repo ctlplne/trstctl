@@ -2,7 +2,7 @@ import { SectionCard, DashboardGrid, AttentionList, AttentionRow } from "@/compo
 import { StatTile } from "@/components/charts";
 import { RiskScore, useRisk } from "@/components/risk";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
-import type { Identity, CredentialRisk, NHIInventory as NHIInventoryResponse, Owner } from "@/lib/api";
+import type { NHIInventory as NHIInventoryResponse, Owner } from "@/lib/api";
 
 function humanize(value: string): string {
   const words = value.replace(/_/g, " ").split(" ");
@@ -15,12 +15,6 @@ function humanize(value: string): string {
       return word;
     })
     .join(" ");
-}
-
-function kindCounts(identities: Identity[]): Array<[string, number]> {
-  const map = new Map<string, number>();
-  for (const identity of identities) map.set(identity.kind, (map.get(identity.kind) ?? 0) + 1);
-  return [...map.entries()].sort((a, b) => b[1] - a[1]);
 }
 
 function inventoryKindCounts(inventory?: NHIInventoryResponse): Array<[string, number]> {
@@ -36,11 +30,11 @@ function inventoryKindCounts(inventory?: NHIInventoryResponse): Array<[string, n
   return [...map.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 }
 
-export function NhiInventory({ identities, inventory, risks = [] }: { identities: Identity[]; inventory?: NHIInventoryResponse; risks?: CredentialRisk[] }) {
+/** Both the inventory's summaries and highRisk count every credential of the tenant. */
+export function NhiInventory({ inventory, highRisk }: { inventory?: NHIInventoryResponse; highRisk: number }) {
   const { t } = useTranslation();
-  const kinds = inventory ? inventoryKindCounts(inventory) : kindCounts(identities);
-  const highRisk = risks.filter((risk) => risk.score >= 70).length;
-  const total = inventory?.items?.length ?? identities.length;
+  const kinds = inventoryKindCounts(inventory);
+  const total = inventory?.record_summary?.total_records ?? inventory?.items?.length ?? 0;
   return (
     <SectionCard title={t("nhi.inventory.title")} description={t("nhi.inventory.description")}>
       <DashboardGrid>

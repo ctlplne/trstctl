@@ -70,7 +70,13 @@ export function TrustOperations() {
   };
   const limited = !Object.values(can).every(Boolean);
   const incidentList = useCapabilityExecution("F31", "listIncidentExecutions");
-  const risks = useApiQuery(["risk", "contextual-priorities"], api.contextualRiskPriorities, { enabled: can.risk, live: { intervalMs: 30_000 } });
+  // The first rows, highest score first. An estate has tens of thousands.
+  const risks = useApiQuery(["risk", "contextual-priorities", { limit: 10 }], () => api.contextualRiskPriorities({ limit: 10 }), {
+    enabled: can.risk,
+    live: { intervalMs: 30_000 },
+  });
+  const urgent = (can.risk ? (risks.data?.priorities ?? []) : []).filter((row) => row.severity === "critical" || row.severity === "high").slice(0, 5);
+  const listed = urgent.flatMap((row) => [row.credential_id, row.subject]).sort();
   const incidents = useApiQuery(["incident-executions", { limit: 100 }], () => api.incidentExecutions({ limit: 100 }), {
     enabled: can.incidents && !incidentList.checking && incidentList.runnable,
     live: { intervalMs: 30_000 },
@@ -84,7 +90,12 @@ export function TrustOperations() {
     enabled: can.notifications,
     live: { intervalMs: 60_000 },
   });
-  const ownership = useApiQuery(["ownership-attribution"], api.ownershipAttribution, { enabled: can.nhi, live: { intervalMs: 60_000 } });
+  // The owners of those rows, and the counts of all records.
+  const ownership = useApiQuery(
+    ["ownership-attribution", { match: listed }],
+    () => api.ownershipAttribution(listed.length > 0 ? { match: listed } : { limit: 0 }),
+    { enabled: can.nhi, live: { intervalMs: 60_000 } },
+  );
   const workers = useApiQuery(["operations", "bulkheads"], api.bulkheadStats, { enabled: can.access, live: { intervalMs: 30_000 } });
   const audit = useApiQuery(["audit-events", { limit: 1 }], () => api.auditEvents({ limit: 1 }), { enabled: can.audit, live: { intervalMs: 60_000 } });
   const connectors = useApiQuery(["connector-deliveries", { limit: 100 }], () => api.connectorDeliveries({ limit: 100 }), {
@@ -110,7 +121,6 @@ export function TrustOperations() {
   const loading = accountLoading || (can.incidents && incidentList.checking) || sources.some((source) => source?.loading);
   const incidentsUnavailable = can.incidents && (!incidentList.runnable || incidents.error !== null);
   const sourceUnavailable = incidentsUnavailable || sources.some((source) => source?.error);
-  const urgent = (can.risk ? (risks.data?.priorities ?? []) : []).filter((row) => row.severity === "critical" || row.severity === "high").slice(0, 5);
   const openIncidents = (incidents.data?.items ?? []).filter((row) => row.status !== "completed" && row.status !== "rolled_back").length;
   const deadDeliveries = (notifications.data?.items ?? []).filter((row) => row.status === "dead").length;
   const ownerGaps = summaryCount(ownership.data?.summary, "orphaned");

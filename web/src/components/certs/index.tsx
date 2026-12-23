@@ -3,9 +3,9 @@ import { StatTile, Meter, BucketBar, type BucketDatum } from "@/components/chart
 import { DashboardGrid, SectionCard, AttentionList, AttentionRow } from "@/components/dashboard";
 import { StatusBadge } from "@/components/StatusBadge";
 import { connectorReceiptStatus, validityBandForDates, type StatusTone } from "@/lib/statusVocab";
-import type { Certificate, ConnectorDelivery, RotationRun } from "@/lib/api";
+import type { Certificate, CertificateHealthDashboard, ConnectorDelivery, RotationRun } from "@/lib/api";
 import type { RiskItem } from "@/components/risk";
-import { translateNow } from "@/i18n/I18nProvider";
+import { translateNow, useTranslation } from "@/i18n/I18nProvider";
 import { daysUntil as libDaysUntil, expiresWithinDays, remainingMs } from "@/lib/expiry";
 export { ValidityReadinessPanel } from "./ValidityReadinessPanel";
 export { AssuranceRecordPanel } from "./AssuranceRecordPanel";
@@ -73,15 +73,6 @@ function expiryBuckets(certificates: Certificate[]): BucketDatum[] {
   ];
 }
 
-function rotationFingerprints(runs: RotationRun[]): Set<string> {
-  const fingerprints = new Set<string>();
-  for (const run of runs) {
-    if (run.successor_fingerprint) fingerprints.add(run.successor_fingerprint);
-    if (run.predecessor_fingerprint) fingerprints.add(run.predecessor_fingerprint);
-  }
-  return fingerprints;
-}
-
 export function CertKpis({ certificates, risks }: { certificates: Certificate[]; risks: RiskItem[] }) {
   const active = certificates.filter((certificate) => isLive(certificate));
   const { within7: expiring7, within30: expiring30 } = expiringCounts(active);
@@ -132,30 +123,28 @@ export function CertificatesDashboard({ certificates, risks }: { certificates: C
 }
 
 export function ReadinessPanel({
-  certificates,
-  rotationRuns,
+  renewal,
   actions,
 }: {
-  certificates: Certificate[];
-  rotationRuns: RotationRun[];
+  /** The server's counts of all active certificates. */
+  renewal?: CertificateHealthDashboard["renewal"];
   /** Optional header action — the global home passes a link into the
    * Certificates renewal-readiness tab (C-D1: numbers are doors). */
   actions?: ReactNode;
 }) {
-  const fingerprints = rotationFingerprints(rotationRuns);
-  const active = certificates.filter((certificate) => isLive(certificate));
-  const auto = active.filter((certificate) => fingerprints.has(certificate.fingerprint)).length;
-  const manual = Math.max(active.length - auto, 0);
-  const pct = active.length ? Math.round((auto / active.length) * 100) : 0;
-  const manualAtRisk = active.filter((certificate) => !fingerprints.has(certificate.fingerprint) && daysUntil(certificate.not_after) <= 47).length;
+  const { t, formatNumber } = useTranslation();
+  const { automatic: auto, manual, manual_expiring_47d: manualAtRisk } = renewal ?? { automatic: 0, manual: 0, manual_expiring_47d: 0 };
+  const share = auto + manual ? Math.round((auto / (auto + manual)) * 100) : 0;
+  // 100% only when nothing is left to do by hand.
+  const pct = manual > 0 ? Math.min(share, 99) : share;
   return (
     <SectionCard title={translateNow("source.47.day.renewal.readiness.971543ca36")} description="short-lived certificates require automation" actions={actions}>
       <div className="flex items-baseline gap-2">
-        <span className="text-[2.25rem] font-semibold leading-none tabular-nums">{pct}%</span>
+        <span className="text-[2.25rem] font-semibold leading-none tabular-nums">{renewal ? <>{pct}%</> : "—"}</span>
         <span className="text-body text-muted-foreground">{translateNow("source.of.certificates.auto.renew.02d35aa265")}</span>
       </div>
       <p className="mt-1 text-caption text-status-warning">
-        {manualAtRisk} {translateNow("source.manual.certs.expiring.within.47.days.e57062b5bf")}
+        {renewal ? formatNumber(manualAtRisk) : "—"} {translateNow("source.manual.certs.expiring.within.47.days.e57062b5bf")}
       </p>
       <Meter
         className="mt-3"
@@ -165,6 +154,7 @@ export function ReadinessPanel({
           { value: manual, tone: "warning", label: translateNow("source.manual.36bde66f28") },
         ]}
       />
+      <p className="mt-2 text-caption text-muted-foreground">{t("certificates.readiness.countedAs")}</p>
       <div className="mt-2 flex justify-between text-caption text-muted-foreground">
         <span>{translateNow("certificates.readiness.current")}</span>
         <span>{translateNow("certificates.readiness.200DayModel")}</span>

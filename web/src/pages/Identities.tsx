@@ -393,7 +393,6 @@ export function Identities() {
   );
   // Acceptance and outbox completion are different moments. Keep the inventory,
   // open drawer and projected receipts live, using the shared visible-tab gate.
-  const inventory = useApiQuery(["identities"], api.identities, { live: { intervalMs: 10_000 } });
   const statusSummary = useApiQuery(
     ["identity-status-summary", user?.tenant_id, user?.subject, (user?.permissions ?? []).join("|")],
     api.identityStatusSummary,
@@ -402,6 +401,11 @@ export function Identities() {
       live: { intervalMs: 30_000 },
     },
   );
+  // The whole list, for names and for what needs attention. The grid below reads its own
+  // page every ten seconds, so more than one page of these can wait a minute.
+  const inventory = useApiQuery(["identities"], () => api.identities(), {
+    live: { intervalMs: (statusSummary.data?.total ?? 0) > 1000 ? 60_000 : 10_000 },
+  });
   const canReadOwners = useCan("owners:read");
   const canReadDeliveries = useCan("connectors:read");
   const canReadRotations = useCan("lifecycle:read");

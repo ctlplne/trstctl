@@ -2032,8 +2032,11 @@ export interface AuditQuery {
 export interface RiskQuery {
   sort?: "score" | "expiry";
   minScore?: number;
-  privilege?: number;
-  owner?: string;
+  /** The least privilege to list. */
+  privilege?: "low" | "standard" | "high" | "critical";
+  owner?: "active" | "inactive";
+  /** Rows to return. The counts of the answer cover all rows. */
+  limit?: number;
 }
 
 export interface ProtocolRuntimeStatus {
@@ -2442,7 +2445,6 @@ export interface Api {
     idempotencyKey?: string,
     expectedPrincipal?: Pick<Me, "tenant_id" | "subject">,
   ): Promise<ManagedTenant>;
-  certificates(): Promise<Certificate[]>;
   certificatePage(options?: {
     order?: CertificateOrder;
     limit?: number;
@@ -2653,7 +2655,8 @@ export interface Api {
   approveApprovalRequest(id: string, intentDigest: string, options?: SingleOperatorApprovalOptions): Promise<ApprovalRequestDecision>;
   /** AUD-77: deny the immutable request itself; never mutate its target resource. */
   denyApprovalRequest(id: string, intentDigest: string, reason: string): Promise<ApprovalRequestDecision>;
-  nhiInventory(): Promise<NHIInventory>;
+  /** With a limit, that many rows. The summaries always count all of them. */
+  nhiInventory(options?: { limit?: number }): Promise<NHIInventory>;
   nhiShadowPosture(): Promise<NHIShadowPosture>;
   nhiPolicyCompliance(): Promise<NHIPolicyCompliance>;
   nhiOverPrivilegePosture(): Promise<NHIOverPrivilegePosture>;
@@ -2665,7 +2668,8 @@ export interface Api {
   validateNHIAttackPaths(input: NHIAttackPathRequest, idempotencyKey?: string): Promise<NHIAttackPathResult>;
   nhiPostureAutomation(): Promise<NHIPostureAutomation>;
   decommissionNHI(input: NHIDecommissionRequest): Promise<NHIDecommissionResponse>;
-  ownershipAttribution(): Promise<OwnershipAttribution>;
+  /** With match, only the records with one of these IDs, references or names. The summary counts all. */
+  ownershipAttribution(options?: { limit?: number; match?: string[] }): Promise<OwnershipAttribution>;
   getIdentity(id: string): Promise<Identity>;
   identityDeploymentEvidence(id: string): Promise<IdentityDeploymentEvidence>;
   identityApplication(id: string, signal?: AbortSignal): Promise<IdentityApplicationView>;
@@ -2831,7 +2835,10 @@ export interface Api {
   codeSigningKeyCertificate(keyID: string): Promise<CodeSigningKeyCertificate>;
   attachCodeSigningKeyCertificate(keyID: string, chainPEM: string, idempotencyKey?: string): Promise<CodeSigningKeyCertificate>;
   risk(options?: RiskQuery): Promise<CredentialRisk[]>;
-  contextualRiskPriorities(): Promise<ContextualRiskPriorities>;
+  /** The list together with the counts of all credentials that the filters let through. */
+  riskRanking(options?: RiskQuery): Promise<CredentialRiskList>;
+  /** With a limit, the first rows. Both summaries always count all of them. */
+  contextualRiskPriorities(options?: { limit?: number }): Promise<ContextualRiskPriorities>;
   profiles(init?: Pick<RequestInit, "headers" | "signal">): Promise<Profile[]>;
   profileEditApprovals(): Promise<ProfileEditApprovalList>;
   getProfileEditApproval(id: string): Promise<ProfileEditApprovalRecord>;
@@ -3463,24 +3470,24 @@ async function allPendingApprovalRequests(): Promise<PendingApprovalRequest[]> {
   return items;
 }
 
-// Owner pickers and the Ownership directory need a complete tenant directory.
-// A single GET silently hid every owner after the API's first 20 UUIDs, so an
-// operator could not edit or remove a newly created record in a populated tenant.
-async function allOwners(init?: RequestInit): Promise<Owner[]> {
-  const owners: Owner[] = [];
+// Pickers, counts and lookups by ID need the whole list. One GET returns 20 rows, and
+// what came after them was missing without a word: an owner that nobody could edit, an
+// agent fleet of 20, a certificate without its Renew button.
+async function wholeList<T>(path: string, init?: RequestInit): Promise<T[]> {
+  const rows: T[] = [];
   const seen = new Set<string>();
   let cursor = "";
   do {
-    const query = new URLSearchParams({ limit: "100" });
+    const query = new URLSearchParams({ limit: "1000" });
     if (cursor) query.set("cursor", cursor);
-    const page = await req<{ items: Owner[]; next_cursor?: string }>(`/api/v1/owners?${query.toString()}`, init);
-    owners.push(...(page.items ?? []));
+    const page = await req<{ items?: T[]; agents?: T[]; next_cursor?: string }>(`${path}?${query.toString()}`, init);
+    rows.push(...(page.items ?? page.agents ?? []));
     const next = page.next_cursor ?? "";
-    if (next && seen.has(next)) throw new Error("owner directory returned a repeated cursor");
+    if (next && seen.has(next)) throw new Error("the server returned the same page twice");
     if (next) seen.add(next);
     cursor = next;
   } while (cursor);
-  return owners;
+  return rows;
 }
 
 // A199: the key's provider rides along so a handle that exists under two
@@ -3665,7 +3672,6 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
       signal: options?.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000),
     });
   },
-  certificates: () => api.certificatePage().then((r) => r.items ?? []),
   certificateHealth: (signal) =>
     req<CertificateHealthDashboard>("/api/v1/certificates/health", {
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000),
@@ -3718,7 +3724,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   certificateKeyAttestation: (id) => req<CertificateKeyAttestation>(`/api/v1/certificates/${encodeURIComponent(id)}/key-attestation`),
   certificateAssuranceRecord: (id) => req<CertificateAssuranceRecord>(`/api/v1/certificates/${encodeURIComponent(id)}/assurance-record`),
   ingestCertificate: (input) => mutate<Certificate>("POST", "/api/v1/certificates", input),
-  owners: allOwners,
+  owners: (init) => wholeList<Owner>("/api/v1/owners", init),
   createOwner: (input, idempotencyKey, expectedPrincipal) => mutate<Owner>("POST", "/api/v1/owners", input, idempotencyKey, expectedPrincipal),
   expiryCoverage: (init) => req<ExpiryCoverage>("/api/v1/ownership/expiry-coverage", init),
   changeExpiryCoverage: (input, key, expected) => mutate<ExpiryCoverage>("PUT", "/api/v1/ownership/expiry-coverage", input, key, expected),
@@ -3736,7 +3742,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
       `/api/v1/identities/${encodeURIComponent(identityId)}/ownership-exceptions/${encodeURIComponent(exceptionId)}/revoke`,
       input,
     ),
-  issuers: () => req<{ items: Issuer[] }>("/api/v1/issuers").then((r) => r.items ?? []),
+  issuers: () => wholeList<Issuer>("/api/v1/issuers"),
   issuerCapabilities: () => req<IssuerCapabilityMatrix>("/api/v1/issuers/capabilities"),
   createIssuer: (input) => mutate<Issuer>("POST", "/api/v1/issuers", input),
   protocolProfileStatus: () => req<ProtocolProfileStatus>("/api/v1/setup/protocols"),
@@ -3748,7 +3754,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   resumeExternalCAHeldIssue: (id, requestID) =>
     mutate<ExternalCAHeldIssueResume>("POST", `/api/v1/external-cas/${encodeURIComponent(id)}/held-issues/${encodeURIComponent(String(requestID))}/resume`),
   caDiscoveryInventory: () => req<CADiscovery>("/api/v1/ca/discovery"),
-  identities: () => req<{ items: Identity[] }>("/api/v1/identities").then((r) => r.items ?? []),
+  identities: () => wholeList<Identity>("/api/v1/identities"),
   identityStatusSummary: async () => {
     const page = await req<IdentityList>("/api/v1/identities?limit=1&include_summary=true", { signal: AbortSignal.timeout(15_000) });
     const summary = page.summary;
@@ -3785,7 +3791,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
       intent_digest: intentDigest,
       reason,
     }),
-  nhiInventory: () => req<NHIInventory>("/api/v1/nhi/inventory"),
+  nhiInventory: (options) => req<NHIInventory>(`/api/v1/nhi/inventory${topRowsQueryString(options)}`),
   nhiShadowPosture: () => req<NHIShadowPosture>("/api/v1/nhi/posture/shadow"),
   nhiPolicyCompliance: () => req<NHIPolicyCompliance>("/api/v1/nhi/policy/compliance"),
   nhiOverPrivilegePosture: () => req<NHIOverPrivilegePosture>("/api/v1/nhi/posture/overprivilege"),
@@ -3796,7 +3802,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   validateNHIAttackPaths: (input, idempotencyKey) => mutate<NHIAttackPathResult>("POST", "/api/v1/nhi/posture/exposure/attack-paths", input, idempotencyKey),
   nhiPostureAutomation: () => req<NHIPostureAutomation>("/api/v1/nhi/posture/automation"),
   decommissionNHI: (input) => mutate<NHIDecommissionResponse>("POST", "/api/v1/nhi/decommission", input),
-  ownershipAttribution: () => req<OwnershipAttribution>("/api/v1/ownership/attribution"),
+  ownershipAttribution: (options) => req<OwnershipAttribution>(`/api/v1/ownership/attribution${topRowsQueryString(options)}`),
   getIdentity: (id) => req<Identity>(`/api/v1/identities/${encodeURIComponent(id)}`),
   identityDeploymentEvidence: (id) => req<IdentityDeploymentEvidence>(`/api/v1/identities/${encodeURIComponent(id)}/deployment-evidence`),
   identityApplication: (id, signal) => req<IdentityApplicationView>(`/api/v1/identities/${encodeURIComponent(id)}/application`, { signal }),
@@ -3875,7 +3881,8 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
       input.subjectCSRPEM,
     );
   },
-  agents: (name) => req<{ agents: Agent[] }>(name ? `/api/v1/agents?name=${encodeURIComponent(name)}` : "/api/v1/agents").then((r) => r.agents ?? []),
+  agents: (name) =>
+    name ? req<{ agents: Agent[] }>(`/api/v1/agents?name=${encodeURIComponent(name)}`).then((r) => r.agents ?? []) : wholeList<Agent>("/api/v1/agents"),
   agentPage: (options) => req<AgentList>(`/api/v1/agents${pageQueryString(options)}`),
   previewEnrollmentPlan: (input) =>
     req<EnrollmentPlanPreview>("/api/v1/agents/enrollment-tokens/preview", {
@@ -4033,8 +4040,9 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
       { chain_pem: chainPEM },
       idempotencyKey,
     ),
-  risk: (options) => req<CredentialRiskList>(`/api/v1/risk/credentials${riskQueryString(options)}`).then((r) => r.credentials ?? []),
-  contextualRiskPriorities: () => req<ContextualRiskPriorities>("/api/v1/risk/contextual-priorities"),
+  risk: (options) => api.riskRanking(options).then((r) => r.credentials ?? []),
+  riskRanking: (options) => req<CredentialRiskList>(`/api/v1/risk/credentials${riskQueryString(options)}`),
+  contextualRiskPriorities: (options) => req<ContextualRiskPriorities>(`/api/v1/risk/contextual-priorities${topRowsQueryString(options)}`),
   profiles: (init) => req<{ items: Profile[] }>("/api/v1/profiles", init).then((r) => r.items ?? []),
   profileEditApprovals: () => req<ProfileEditApprovalList>("/api/v1/profiles/approvals"),
   getProfileEditApproval: (id) => req<ProfileEditApprovalRecord>(`/api/v1/profiles/approvals/${encodeURIComponent(id)}`),
@@ -4873,12 +4881,21 @@ function auditQueryString(options?: AuditQuery): string {
   return `?${auditQueryParams(options).toString()}`;
 }
 
+function topRowsQueryString(options?: { limit?: number; match?: string[] }): string {
+  const qs = new URLSearchParams();
+  if (options?.limit != null) qs.set("limit", String(options.limit));
+  for (const name of options?.match ?? []) qs.append("match", name);
+  const suffix = qs.toString();
+  return suffix ? `?${suffix}` : "";
+}
+
 function riskQueryString(options?: RiskQuery): string {
   const qs = new URLSearchParams();
   if (options?.sort) qs.set("sort", options.sort);
   if (options?.minScore != null) qs.set("min_score", String(options.minScore));
-  if (options?.privilege != null) qs.set("privilege", String(options.privilege));
+  if (options?.privilege) qs.set("privilege", options.privilege);
   if (options?.owner) qs.set("owner", options.owner);
+  if (options?.limit != null) qs.set("limit", String(options.limit));
   const suffix = qs.toString();
   return suffix ? `?${suffix}` : "";
 }

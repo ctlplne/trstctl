@@ -88,6 +88,8 @@ async function protocolProbe(spec: ProtocolProbeSpec): Promise<ProtocolRuntimeSt
     });
     const methodMismatchServed = spec.methodMismatchMeansServed === true && res.status === 405;
     const candidateStatus = res.ok || methodMismatchServed;
+    // An answer that nobody reads holds its connection.
+    if (!candidateStatus) void res.body?.cancel().catch(() => undefined);
     const contentMatches = candidateStatus && (await protocolProbeContentMatches(spec, res));
     const ok = candidateStatus && contentMatches;
     return {

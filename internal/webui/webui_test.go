@@ -57,6 +57,21 @@ func TestServesAssetWithContentType(t *testing.T) {
 	}
 }
 
+// A browser that kept nothing loaded the whole console again on every visit. A file under
+// assets/ never changes under its name. The page that names those files does.
+func TestBrowserKeepsAssetsAndAsksForThePageAgain(t *testing.T) {
+	for path, want := range map[string]string{
+		"/assets/app.js": "public, max-age=31536000, immutable",
+		"/":              "no-cache",
+		"/certificates":  "no-cache",
+		"/favicon.svg":   "no-cache",
+	} {
+		if res, _ := get(t, webui.Handler(fixtureFS()), path); res.Header.Get("Cache-Control") != want {
+			t.Errorf("Cache-Control of %s is %q; want %q", path, res.Header.Get("Cache-Control"), want)
+		}
+	}
+}
+
 // An unknown client-side route falls back to index.html so the SPA router can
 // handle it — this is what makes deep links work.
 func TestSPAFallback(t *testing.T) {
