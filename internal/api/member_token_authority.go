@@ -16,16 +16,24 @@ import (
 // token's explicitly granted scopes.
 func (a *API) currentMemberTokenPrincipal(ctx context.Context, rec store.APITokenRecord) (authz.Principal, error) {
 	token := auth.APIToken{TenantID: rec.TenantID, Subject: rec.Subject, Scopes: rec.Scopes, Delegated: rec.Delegated}.Principal()
-	roles, status, found, pending, err := a.store.MemberSessionAuthority(ctx, rec.TenantID, rec.Subject)
-	if err != nil {
-		return authz.Principal{}, err
+	member := rec.Member
+	if member == nil {
+		roles, status, found, pending, err := a.store.MemberSessionAuthority(ctx, rec.TenantID, rec.Subject)
+		if err != nil {
+			return authz.Principal{}, err
+		}
+		member = &store.TokenMember{Roles: roles, Status: status, Found: found, Pending: pending}
 	}
-	if pending || (found && status != "active") {
+	if member.Pending || (member.Found && member.Status != "active") {
 		return authz.Principal{}, errors.New("api: member authority unavailable")
 	}
-	if !found {
+	if !member.Found {
 		return token, nil
 	}
+	return a.memberTokenPrincipal(ctx, rec, token, member.Roles)
+}
+
+func (a *API) memberTokenPrincipal(ctx context.Context, rec store.APITokenRecord, token authz.Principal, roles []string) (authz.Principal, error) {
 	resolved, err := a.resolveRoles(ctx, rec.TenantID, roles)
 	if err != nil {
 		return authz.Principal{}, err

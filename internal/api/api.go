@@ -921,7 +921,8 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		}) {
 			handler = a.guardTenantIssuance(handler)
 		}
-		if a.tenantCrypto != nil && r.perm != "" && !tenantCryptoExemptOperation(r.opID) {
+		holdsKeyDomain := a.tenantCrypto != nil && r.perm != "" && !tenantCryptoExemptOperation(r.opID)
+		if holdsKeyDomain {
 			handler = a.guardTenantCrypto(handler)
 		}
 		if !r.handlerOwnsPathIDs {
@@ -934,6 +935,9 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 			handler = a.refuseDelegatedMutation(r.perm, handler)
 		}
 		guarded := a.guard(r.perm, r.scope, handler)
+		if holdsKeyDomain {
+			guarded = keyDomainAhead(guarded)
+		}
 		if r.sensitiveResponse {
 			guarded = noStoreResponse(guarded)
 		}

@@ -306,25 +306,7 @@ func (p *Projector) applyCertificateOrderedEventTx(ctx context.Context, tx pgx.T
 	if !recording {
 		return p.applyCoreEventTx(ctx, tx, e)
 	}
-	head, err := p.store.LockCertificateRecordingHeadTx(ctx, tx, e.TenantID, material.Fingerprint)
-	if err != nil {
-		return err
-	}
-	if e.Sequence > 0 && head.Exists && head.Sequence == 0 {
-		return store.ErrCertificateRecordingRebuildRequired
-	}
-	if e.Sequence > 0 && head.Sequence >= e.Sequence {
-		if head.Sequence == e.Sequence && head.EventID != e.ID {
-			return fmt.Errorf("%w: certificate recording sequence has different event identity", store.ErrIdempotencyConflict)
-		}
-		// Exact receipts already returned at the outer event boundary. Reaching
-		// this legacy cursor without a receipt cannot prove which full envelope
-		// executed. Rebuild it, rather than manufacture a digest from this call.
-		return store.ErrCertificateRecordingRebuildRequired
-	}
-	// A genuine completed retry was inert at the outer receipt boundary; an
-	// unapplied old recording is unsafe over later metadata.
-	if err := p.store.GuardCertificateRecordingMetadataTx(ctx, tx, e.TenantID, material.Fingerprint, material.ReplacesID, e.Sequence); err != nil {
+	if err := p.store.CheckCertificateRecordingTx(ctx, tx, e.TenantID, material.Fingerprint, material.ReplacesID, e.ID, e.Sequence); err != nil {
 		return err
 	}
 	// certificate.recorded carries the whole certificate, which the store checks

@@ -64,6 +64,13 @@ func (a *API) writeError(w http.ResponseWriter, err error) {
 		a.writeProblem(w, problem.New(http.StatusServiceUnavailable,
 			"the signer is unreachable; check that trstctl-signer is running, then retry the request").
 			WithExtension("code", "signer_unavailable"))
+	case errors.Is(err, store.ErrRestoreInProgress):
+		// No event is taken while a restore writes the history. The request gave
+		// up at once instead of waiting for the end of the restore.
+		w.Header().Set("Retry-After", "5")
+		a.writeProblem(w, problem.New(http.StatusServiceUnavailable,
+			"a full restore is in progress on this deployment; nothing was changed, repeat the request after it has ended").
+			WithExtension("code", "restore_in_progress"))
 	case errors.Is(err, store.ErrPrivacyHistoryOperationActive):
 		// A history rewrite (a subject erasure, in any tenant) holds the
 		// event log. The request gave up its worker instead of waiting it out.

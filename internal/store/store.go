@@ -12,6 +12,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -89,7 +90,9 @@ type Store struct {
 	// that can itself need the lock and request pools; sharing either pool
 	// would let a burst consume all connections before its nested work starts.
 	restorePool *pgxpool.Pool
-	sizes       PoolSizes
+	// trailing counts the bookkeeping that such a session finishes beside its caller.
+	trailing sync.WaitGroup
+	sizes    PoolSizes
 	// historyRewriteOperationGate admits only one local contender to the
 	// deployment-wide PostgreSQL operation lock. Without it, maxConns local
 	// waiters can each pin a session and starve the elected callback's cutover.
@@ -411,6 +414,7 @@ func (s *Store) begin(ctx context.Context) (pgx.Tx, error) {
 // scheduler work snapshot) must choose the isolation level at BEGIN; PostgreSQL
 // rejects SET TRANSACTION after the backup-fence statement has already run.
 func (s *Store) beginTx(ctx context.Context, options pgx.TxOptions) (pgx.Tx, error) {
+	forgetUpcomingAnswers(ctx)
 	pool := s.poolFor(ctx)
 	if s.acquireTimeout <= 0 {
 		return pool.BeginTx(ctx, options)

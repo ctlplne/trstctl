@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"sync/atomic"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -397,6 +398,9 @@ func (s *Store) beginDeploymentApplicationSecretRewrapAdmitted(ctx context.Conte
 	return tx.Commit(ctx)
 }
 
+// settlingStartsWait is how long the coordinator waits for appends that are over to record it.
+const settlingStartsWait = 2 * time.Second
+
 // A lost broker/database session can leave an event publish or projection
 // outcome unknown. The coordinator must not rewrap history until that exact
 // tenant's durable starts are independently reconciled.
@@ -416,14 +420,29 @@ func (s *Store) requireNoUnresolvedRewrapActivityTx(ctx context.Context, tx pgx.
 	}
 	// A change of this tenant's keys that died part way is continued by repeating it:
 	// its state is in the gate and the domain, not in its abandoned start.
-	var unresolved bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM trstctl_recovery.restore_activity_tokens
-		WHERE tenant_id=$1 AND phase='started' AND operation_id<>$2
-		AND CASE WHEN activity_kind='maintenance' AND lane LIKE 'tenant-domain-%' THEN NOT `+activityAbandoned+` ELSE true END)`, tenantID, excluded).Scan(&unresolved); err != nil {
-		return err
-	}
-	if unresolved {
-		return ErrRestoreActivityUnresolved
+	//
+	// An append settles its start after its caller has gone on, so one that is over can read
+	// started for a moment longer, as long as its session lives. The admission of the
+	// coordinator keeps new ones out.
+	unresolved, settling := false, false
+	for deadline := time.Now().Add(settlingStartsWait); ; {
+		if err := tx.QueryRow(ctx, `SELECT count(*) > 0, count(*) FILTER (WHERE activity_kind='ingress' AND NOT `+activityAbandoned+`) = count(*)
+			FROM trstctl_recovery.restore_activity_tokens
+			WHERE tenant_id=$1 AND phase='started' AND operation_id<>$2
+			AND CASE WHEN activity_kind='maintenance' AND lane LIKE 'tenant-domain-%' THEN NOT `+activityAbandoned+` ELSE true END`, tenantID, excluded).Scan(&unresolved, &settling); err != nil {
+			return err
+		}
+		if !unresolved {
+			break
+		}
+		if !settling || !time.Now().Before(deadline) {
+			return ErrRestoreActivityUnresolved
+		}
+		select {
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		case <-time.After(10 * time.Millisecond):
+		}
 	}
 	// The activity token can be terminal while a broker ACK remains ambiguous.
 	// The target-local producer journal carries that uncertainty independently

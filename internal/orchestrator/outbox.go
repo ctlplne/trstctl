@@ -1005,7 +1005,11 @@ func (o *Outbox) dispatchClaim(ctx context.Context, h Handler, claim claimedOutb
 			o.releaseUnclaimedHalfOpenProbes(map[circuitKey]*circuitProbe{probe.key: probe}, circuitKey{}, o.clockNow(), 0)
 		}()
 	}
-	workCtx, release, admissionErr := o.store.BeginTenantService(ctx, claim.msg.TenantID)
+	admitting := ctx
+	if o.callBoundedDestinations[claim.msg.Destination] {
+		admitting = store.WithKeyDomainAhead(ctx) // signing holds it from start to end
+	}
+	workCtx, release, admissionErr := o.store.BeginTenantService(admitting, claim.msg.TenantID)
 	var deliverErr error
 	attemptID := "" // set when this attempt's hold is released with its delivery
 	admission := ""

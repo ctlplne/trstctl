@@ -47,6 +47,8 @@ func WaitForOwnSystems(err error) error {
 		class = SignerUnavailableClass
 	case errors.Is(err, events.ErrPublish) && !errors.Is(err, events.ErrAppendPositionChanged):
 		class = EventLogUnavailableClass
+	case errors.Is(err, store.ErrRestoreInProgress):
+		class = EventLogUnavailableClass // no event is taken until the restore has ended
 	default:
 		return err
 	}
@@ -92,6 +94,8 @@ func ownDeliveryCause(err error) string {
 		return "the event log is full"
 	case errors.Is(err, events.ErrPublish):
 		return "the event log did not confirm an event"
+	case errors.Is(err, store.ErrRestoreInProgress):
+		return "a restore is running, and no event is taken until it has ended"
 	}
 	return ""
 }

@@ -292,6 +292,7 @@ func TestSettleCommandProjectionIsOneBatchAndRestoresRole(t *testing.T) {
 			if err := s.WithRestoreEventIngress(owned, tenant, eventID, "tenant.registered", func(context.Context) error { return nil }); err != nil {
 				return err
 			}
+			s.WaitTrailing()
 			tracer.take()
 			tracer.takeBatched()
 			if err := s.SettleCommandProjectionTx(owned, tx, tenant, eventID); err != nil {

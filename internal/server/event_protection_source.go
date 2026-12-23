@@ -441,7 +441,11 @@ func admitStagedTenantEvent(ctx context.Context, st *store.Store, projector *pro
 			// also queues this writer behind the tenant's others, so it comes before
 			// the event's identity and the log's position are read.
 			quarantine := &store.TenantQuarantineCheck{}
-			return st.WithRestoreEventIngress(store.WithTenantQuarantineCheck(owned, quarantine), event.TenantID, event.ID, event.Type,
+			//
+			// The start of the append commits while the event is staged; every publication
+			// below waits for it first.
+			prepared := store.WithIngressStartBeside(store.WithTenantQuarantineCheck(owned, quarantine))
+			return st.WithRestoreEventIngress(prepared, event.TenantID, event.ID, event.Type,
 				func(ingress context.Context) error {
 					if !quarantine.Done {
 						quarantined, err := st.ProjectionTenantQuarantinedTx(ingress, tx, event.TenantID)
@@ -466,6 +470,9 @@ func admitStagedTenantEvent(ctx context.Context, st *store.Store, projector *pro
 					if _, found, err := events.IngressEventByID(ingress, event.ID); err != nil {
 						return store.RestoreActivityNoEffect(err)
 					} else if found {
+						if err := st.IngressStarted(ingress); err != nil {
+							return err
+						}
 						var publishErr error
 						published, publishErr = publish(ingress)
 						if publishErr != nil {
@@ -498,6 +505,9 @@ func admitStagedTenantEvent(ctx context.Context, st *store.Store, projector *pro
 					}
 					if stageErr != nil {
 						return store.RestoreActivityNoEffect(stageErr)
+					}
+					if err := st.IngressStarted(ingress); err != nil {
+						return err
 					}
 					published, err = events.IngressAtStreamPosition(ingress, event.TenantID, position, publish)
 					if errors.Is(err, events.ErrAppendPositionChanged) {

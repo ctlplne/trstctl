@@ -139,6 +139,10 @@ type restoreActivityLease struct {
 	// A lease opened for one activity starts without it: the activity's start takes it
 	// and its settlement gives it back, each in the round trip it makes anyway.
 	admission restoreSessionAdmission
+	// single says that the session serves one activity and nothing after it. trailing is
+	// then that activity's settlement, which runs beside its caller (settleLater).
+	single   bool
+	trailing func()
 }
 
 type restoreSessionAdmission uint8
@@ -998,7 +1002,7 @@ func (s *Store) withRestoreActivitySession(ctx context.Context, startTakesAdmiss
 	if err != nil {
 		return err
 	}
-	lease := &restoreActivityLease{origin: s, conn: conn}
+	lease := &restoreActivityLease{origin: s, conn: conn, single: startTakesAdmission}
 	if !startTakesAdmission {
 		if err := lease.admit(ctx); err != nil {
 			_ = discardHistoryRewriteSession(conn)
@@ -1008,21 +1012,37 @@ func (s *Store) withRestoreActivitySession(ctx context.Context, startTakesAdmiss
 	lease.active.Store(true)
 	defer func() {
 		lease.mu.Lock()
-		defer lease.mu.Unlock()
 		lease.active.Store(false)
-		if lease.admission == restoreAdmissionHeld {
-			if err := releaseHistoryRewriteLock(conn, restoreAdmissionSessionKey, true); err != nil {
-				lease.admission = restoreAdmissionUnknown
-				retErr = errors.Join(retErr, fmt.Errorf("store: release restore activity admission: %w", err))
-			}
-		}
-		if lease.admission == restoreAdmissionUnknown {
-			retErr = errors.Join(retErr, discardHistoryRewriteSession(conn))
+		if lease.trailing != nil {
+			s.trailing.Add(1)
+			go func() {
+				defer s.trailing.Done()
+				defer lease.mu.Unlock()
+				lease.trailing()
+				_ = lease.giveBack()
+			}()
 			return
 		}
-		conn.Release()
+		defer lease.mu.Unlock()
+		retErr = errors.Join(retErr, lease.giveBack())
 	}()
 	return fn(context.WithValue(ctx, restoreActivityContextKey{}, lease), lease)
+}
+
+// giveBack ends what the session holds and returns it to its pool. Called with mu held.
+func (lease *restoreActivityLease) giveBack() error {
+	var released error
+	if lease.admission == restoreAdmissionHeld {
+		if err := releaseHistoryRewriteLock(lease.conn, restoreAdmissionSessionKey, true); err != nil {
+			lease.admission = restoreAdmissionUnknown
+			released = fmt.Errorf("store: release restore activity admission: %w", err)
+		}
+	}
+	if lease.admission == restoreAdmissionUnknown {
+		return errors.Join(released, discardHistoryRewriteSession(lease.conn))
+	}
+	lease.conn.Release()
+	return nil
 }
 
 // disown ends this session's ownership of an operation it could not settle. If that
@@ -1146,10 +1166,21 @@ func (s *Store) withRestoreActivityOnLease(ctx context.Context, lease *restoreAc
 	starting := write
 	starting.companions = companions
 	tookAdmission := lease.admission != restoreAdmissionHeld
-	err := lease.start(ctx, starting)
-	lease.mu.Unlock()
-	if err != nil {
-		return err
+	var pending *ingressStart
+	if lease.single && kind == "ingress" && ctx.Value(ingressStartBesideKey{}) != nil {
+		pending = &ingressStart{done: make(chan struct{})}
+		go func() {
+			defer close(pending.done)
+			defer lease.mu.Unlock()
+			pending.err = lease.startAtOnce(ctx, starting)
+		}()
+		ctx = context.WithValue(ctx, ingressStartContextKey{}, pending)
+	} else {
+		err := lease.start(ctx, starting)
+		lease.mu.Unlock()
+		if err != nil {
+			return err
+		}
 	}
 	if len(companions) > 0 {
 		pre.started = true
@@ -1159,6 +1190,15 @@ func (s *Store) withRestoreActivityOnLease(ctx context.Context, lease *restoreAc
 	token.active.Store(true)
 	defer token.active.Store(false)
 	callbackErr := fn(context.WithValue(ctx, restoreActivityTokenContextKey{}, token))
+	if pending != nil {
+		<-pending.done
+		if pending.err != nil {
+			return pending.err // the callback learned it before it could publish
+		}
+		if callbackErr == nil && !pending.awaited.Load() {
+			callbackErr = errIngressStartNotAwaited
+		}
+	}
 	var noEffect *restoreActivityNoEffectError
 	var terminal *restoreActivityTerminalError
 	if callbackErr != nil && !errors.As(callbackErr, &noEffect) && !errors.As(callbackErr, &terminal) {
@@ -1171,18 +1211,31 @@ func (s *Store) withRestoreActivityOnLease(ctx context.Context, lease *restoreAc
 	// commit and token settlement cannot undo it, so finish the exact token
 	// under a short independent deadline. Errors without terminal/no-effect
 	// proof returned above still leave the durable start unresolved.
-	settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
+	settle := func() error {
+		settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		err := lease.settle(settleCtx, write, tookAdmission)
+		if err != nil {
+			// The outcome is proven; only recording it failed. Retry the exact
+			// settle so the start cannot block a restore or key rotation forever.
+			s.retryTokenSettle(tenantID, operationID, kind, lane, eventID)
+			lease.disownLocked(settleCtx, operationID)
+		}
+		return err
+	}
 	lease.mu.Lock()
 	defer lease.mu.Unlock()
 	if !lease.active.Load() {
 		return ErrRestoreAdmissionLost
 	}
-	if err := lease.settle(settleCtx, write, tookAdmission); err != nil {
-		// The outcome is proven; only recording it failed. Retry the exact
-		// settle so the start cannot block a restore or key rotation forever.
-		s.retryTokenSettle(tenantID, operationID, kind, lane, eventID)
-		lease.disownLocked(settleCtx, operationID)
+	if lease.single && kind == "ingress" && callbackErr == nil {
+		// The event is in the log. That its start is over is bookkeeping, which the session
+		// finishes on its own while the caller goes on; until then a restore sees the
+		// start, and the session holds the admission that a restore waits for.
+		lease.trailing = func() { _ = settle() }
+		return nil
+	}
+	if err := settle(); err != nil {
 		return errors.Join(callbackErr, err)
 	}
 	if noEffect != nil {
@@ -1192,6 +1245,61 @@ func (s *Store) withRestoreActivityOnLease(ctx context.Context, lease *restoreAc
 		return terminal.cause
 	}
 	return nil
+}
+
+// ingressStart is the durable start of an event append that commits while the append is
+// being staged. A flush of PostgreSQL's log to the disk is most of what a start takes.
+type ingressStart struct {
+	done    chan struct{}
+	err     error // set before done closes
+	awaited atomic.Bool
+}
+
+type ingressStartContextKey struct{}
+type ingressStartBesideKey struct{}
+
+var errIngressStartNotAwaited = errors.New("store: an event append published without waiting for its durable start")
+
+// WithIngressStartBeside lets WithRestoreEventIngress run its callback while the start of the
+// append is still on its way to the disk. The callback may then prepare in PostgreSQL what a
+// rollback undoes, and has to call IngressStarted before it publishes.
+func WithIngressStartBeside(ctx context.Context) context.Context {
+	return context.WithValue(ctx, ingressStartBesideKey{}, true)
+}
+
+// IngressStarted waits until the start of the append that ctx belongs to is durable. After an
+// error nothing may be published.
+func (s *Store) IngressStarted(ctx context.Context) error {
+	start, _ := ctx.Value(ingressStartContextKey{}).(*ingressStart)
+	if start == nil {
+		return nil
+	}
+	<-start.done
+	if start.err == nil {
+		start.awaited.Store(true)
+	}
+	return start.err
+}
+
+// startAtOnce is start for an append whose transaction goes on meanwhile. That transaction
+// shares the commit lock which a restore takes exclusively for its marker, so waiting for the
+// restore here would leave the two waiting for each other. Called with mu held.
+func (lease *restoreActivityLease) startAtOnce(ctx context.Context, write restoreTokenWrite) error {
+	write.owned, write.admit, write.noWait = true, true, true
+	lease.admission = restoreAdmissionUnknown
+	admitted, err := write.run(ctx, lease.conn)
+	if admitted != nil && *admitted {
+		lease.admission = restoreAdmissionHeld
+		if err != nil {
+			lease.disownLocked(ctx, write.operationID)
+		}
+		return err
+	}
+	if err != nil {
+		return err // the session is closed when the lease ends
+	}
+	lease.admission = restoreAdmissionNone
+	return ErrRestoreInProgress
 }
 
 // settleRetrySlots bounds the background settle retries a process runs at once.
@@ -1261,6 +1369,7 @@ type restoreTokenWrite struct {
 	terminal                                   bool // a settlement, not a start
 	owned                                      bool // the session owns the operation from its start to its settlement
 	admit                                      bool // a start that first takes the session's shared admission
+	noWait                                     bool // a start that gives up while a restore writes its marker
 	release                                    bool // a settlement that then gives it back
 }
 
@@ -1296,6 +1405,9 @@ func (w restoreTokenWrite) run(ctx context.Context, conn *pgxpool.Conn) (admissi
 	admission, err = w.send(ctx, conn, false)
 	if !errors.Is(err, errRestoreCommitLockBusy) {
 		return admission, err
+	}
+	if w.noWait {
+		return admission, ErrRestoreInProgress
 	}
 	// A restore is writing its marker. Wait for it before the start itself is sent:
 	// PostgreSQL carries out every statement it has received, so a start behind the

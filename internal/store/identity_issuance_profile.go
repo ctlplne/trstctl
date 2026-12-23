@@ -9,6 +9,11 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// IdentityInitialIssuanceRead is the question that IdentityInitialIssuance asks (WithUpcomingReads).
+func IdentityInitialIssuanceRead(tenantID, identityID string) TenantRead {
+	return TenantRead{sql: initialIssuanceSQL, args: []any{tenantID, identityID}}
+}
+
 // IdentityInitialIssuance locates the accepted issuance event in bounded,
 // tenant-scoped history. The caller must verify the original event envelope;
 // the projection is an index, not authority to choose a certificate policy.

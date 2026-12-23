@@ -160,6 +160,17 @@ type APITokenRecord struct {
 	// EventSequence orders this bearer against a durable subject offboard fence.
 	// It is populated by the projector and is not secret material.
 	EventSequence uint64
+	// Member is the current authority of the member the token was made for. Only
+	// LookupAPITokenByHash reads it, and leaves it nil for a row whose subject reference is not
+	// the one this release writes; MemberSessionAuthority then answers.
+	Member *TokenMember
+}
+
+// TokenMember is what MemberSessionAuthority reads, without the source of browser logins.
+type TokenMember struct {
+	Roles          []string
+	Status         string
+	Found, Pending bool
 }
 
 // Whatever uses an API token stops when the token ends. Its users hear of that in the last
@@ -468,14 +479,23 @@ func (s *Store) ListExpiredAPITokens(ctx context.Context, now time.Time, limit i
 // LookupAPITokenByHash finds a token by its hash. Authentication runs before any
 // tenant context is known, so this is a system operation (the token's hash is a
 // globally unique, high-entropy secret); it returns the token's tenant. It
-// returns pgx.ErrNoRows (see IsNotFound) when no such token exists.
+// returns pgx.ErrNoRows (see IsNotFound) when no such token exists. Every request
+// then needs the authority of the member the token was made for, so it comes along.
 func (s *Store) LookupAPITokenByHash(ctx context.Context, hash string) (APITokenRecord, error) {
 	var r APITokenRecord
+	var member TokenMember
+	var subjectRef string
+	var status *string
 	err := s.pool.QueryRow(ctx,
 		//trstctl:system-query — auth runs before any tenant is known; the lookup is keyed by the globally-unique, high-entropy token hash and returns the owning tenant. Cross-tenant by design; runs on the pool, not under RLS (AN-1 exemption).
-		`SELECT id::text, tenant_id::text, token_hash, subject, scopes, expires_at, created_at,
-		        revoked_at, revoked_by, revocation_reason, COALESCE(delegated, false), minted_by, origin
+		`SELECT t.id::text, t.tenant_id::text, token_hash, t.subject, scopes, expires_at, created_at,
+		        revoked_at, revoked_by, revocation_reason, COALESCE(delegated, false), minted_by, origin,
+		        COALESCE(t.subject_ref, ''), member.roles, member.status, EXISTS (
+		          SELECT 1 FROM tenant_member_upsert_commands AS c
+		           WHERE c.tenant_id = t.tenant_id AND c.subject_ref = t.subject_ref AND c.status = 'pending')
 		   FROM api_tokens AS t
+		   LEFT JOIN LATERAL (SELECT m.roles, m.status FROM tenant_members AS m
+		                       WHERE m.tenant_id = t.tenant_id AND m.subject = t.subject) AS member ON true
 		  WHERE t.token_hash = $1 AND t.revoked_at IS NULL
 		    AND NOT (COALESCE(t.delegated, false) AND btrim(t.minted_by_ref) = '')
 		    AND NOT EXISTS (
@@ -497,6 +517,13 @@ func (s *Store) LookupAPITokenByHash(ctx context.Context, hash string) (APIToken
 		      SELECT 1 FROM privacy_subject_erasure_preparations AS p
 		       WHERE p.tenant_id = t.tenant_id AND p.subject_ref IN (t.subject_ref, t.minted_by_ref)
 		    )`, hash).
-		Scan(&r.ID, &r.TenantID, &r.TokenHash, &r.Subject, &r.Scopes, &r.ExpiresAt, &r.CreatedAt, &r.RevokedAt, &r.RevokedBy, &r.RevocationReason, &r.Delegated, &r.MintedBy, &r.Origin)
+		Scan(&r.ID, &r.TenantID, &r.TokenHash, &r.Subject, &r.Scopes, &r.ExpiresAt, &r.CreatedAt, &r.RevokedAt, &r.RevokedBy, &r.RevocationReason, &r.Delegated, &r.MintedBy, &r.Origin,
+			&subjectRef, &member.Roles, &status, &member.Pending)
+	if err == nil && subjectRef == privacy.SubjectRef(r.TenantID, r.Subject) {
+		if status != nil {
+			member.Status, member.Found = *status, true
+		}
+		r.Member = &member
+	}
 	return r, err
 }

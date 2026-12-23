@@ -102,6 +102,14 @@ func (s *Store) tenantQuery(ctx context.Context, tenantID, sql string, args []an
 	if err != nil {
 		return err
 	}
+	var upcoming *upcomingReads
+	if admitted == nil {
+		upcoming = s.upcomingReads(ctx, tenantID)
+	}
+	answer, along := upcoming.answer(sql, args)
+	if answer != nil {
+		return consume(answer)
+	}
 	conn, err := s.acquireTenantConn(ctx)
 	if err != nil {
 		return err
@@ -110,8 +118,12 @@ func (s *Store) tenantQuery(ctx context.Context, tenantID, sql string, args []an
 	batch := &pgx.Batch{}
 	queueTenantSetup(batch, "begin read only", tenantID)
 	batch.Queue(sql, args...)
+	for _, other := range along {
+		batch.Queue(other.sql, other.args...)
+	}
 	queueCommit(batch, admitted)
 	results := conn.SendBatch(ctx, batch)
+	var alongErr error
 	err = func() error {
 		for i := 0; i < tenantSetupStatements; i++ {
 			if _, err := results.Exec(); err != nil {
@@ -125,12 +137,20 @@ func (s *Store) tenantQuery(ctx context.Context, tenantID, sql string, args []an
 		if err := consume(rows); err != nil {
 			return err
 		}
+		if len(along) > 0 {
+			if alongErr = upcoming.readAlong(results, along); alongErr != nil {
+				return nil // this read has its rows; the one that failed is made again
+			}
+		}
 		return readCommit(results, admitted)
 	}()
-	if closeErr := results.Close(); err == nil {
+	if closeErr := results.Close(); err == nil && alongErr == nil {
 		err = closeErr
 	}
-	if err != nil {
+	if alongErr != nil {
+		upcoming.giveUp()
+	}
+	if err != nil || alongErr != nil {
 		rollbackSession(conn)
 	}
 	return err

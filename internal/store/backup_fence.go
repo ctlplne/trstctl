@@ -36,6 +36,8 @@ type pooledConnTx struct {
 	conn *pgxpool.Conn
 	// proven says that COMMIT carries an admission's proof (Store.admittedCommit).
 	proven bool
+	// opened is what the transaction of an event took in its BEGIN (event_tx_opening.go).
+	opened eventTxOpening
 }
 
 func (tx *pooledConnTx) Commit(ctx context.Context) error {

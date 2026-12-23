@@ -624,10 +624,15 @@ func crlDeltaEntries(entries []crypto.RevokedSerial, previous store.CRL, issuerD
 }
 
 func (s *revocationService) ensureCRL(ctx context.Context, tenantID string) error {
+	now := s.now()
+	if st, ok := s.store.(*store.Store); ok {
+		ctx = st.WithUpcomingReads(ctx, tenantID, store.ActiveOCSPResponderRead(tenantID, s.caID),
+			store.CRLDueForRegenerationRead(tenantID, s.caID, now, crlRefreshLead), store.LatestCRLRead(tenantID, s.caID))
+	}
 	if err := s.ensureOCSPResponder(ctx, tenantID); err != nil {
 		return err
 	}
-	return s.publishDueCRL(ctx, tenantID)
+	return s.publishDueCRLAt(ctx, tenantID, now)
 }
 
 // ensureOCSPResponder makes sure that a usable delegated responder exists. Every issued
@@ -655,7 +660,11 @@ func (s *revocationService) ensureOCSPResponder(ctx context.Context, tenantID st
 // more in shards, and the event log keeps all of it for good, so an issuance must not
 // cost one, nor each of many revocations that a single list already carries.
 func (s *revocationService) publishDueCRL(ctx context.Context, tenantID string) error {
-	due, err := s.crlDue(ctx, tenantID)
+	return s.publishDueCRLAt(ctx, tenantID, s.now())
+}
+
+func (s *revocationService) publishDueCRLAt(ctx context.Context, tenantID string, now time.Time) error {
+	due, err := s.crlDue(ctx, tenantID, now)
 	if err != nil || !due {
 		return err
 	}
@@ -663,8 +672,8 @@ func (s *revocationService) publishDueCRL(ctx context.Context, tenantID string) 
 	return err
 }
 
-func (s *revocationService) crlDue(ctx context.Context, tenantID string) (bool, error) {
-	due, err := s.store.CRLDueForRegeneration(ctx, tenantID, s.caID, s.now(), crlRefreshLead)
+func (s *revocationService) crlDue(ctx context.Context, tenantID string, now time.Time) (bool, error) {
+	due, err := s.store.CRLDueForRegeneration(ctx, tenantID, s.caID, now, crlRefreshLead)
 	if err != nil || due {
 		return due, err
 	}

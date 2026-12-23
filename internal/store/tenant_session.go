@@ -4,7 +4,6 @@ package store
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -66,30 +65,27 @@ func tenantProjectionTxSetup(tenantID, schema string) (string, bool) {
 // statement in setup that fails leaves that session in an aborted block, which
 // the pool destroys on release, rolling it back; no tenant statement runs.
 func (s *Store) beginTenantTx(ctx context.Context, setup string) (pgx.Tx, error) {
-	pool := s.poolFor(ctx)
-	acquireCtx := ctx
-	if s.acquireTimeout > 0 {
-		bounded, cancel := context.WithTimeoutCause(ctx, s.acquireTimeout, ErrDatastoreBusy)
-		defer cancel()
-		acquireCtx = bounded
-	}
-	conn, err := pool.Acquire(acquireCtx)
-	if err != nil {
-		if cause := context.Cause(acquireCtx); errors.Is(cause, ErrDatastoreBusy) && ctx.Err() == nil {
-			return nil, fmt.Errorf("%w (acquire window %v)", ErrDatastoreBusy, s.acquireTimeout)
-		}
-		return nil, err
-	}
+	forgetUpcomingAnswers(ctx)
 	if leavesTxFlush(ctx) {
 		setup += "; " + leaveFlushSQL
 	}
 	commit := s.admittedCommit(ctx)
-	tx, err := conn.BeginTx(ctx, pgx.TxOptions{BeginQuery: setup, CommitQuery: commit})
-	if err != nil {
-		conn.Release()
-		return nil, fmt.Errorf("store: begin tenant transaction (fence, role, tenant): %w", err)
+	opening, opened := s.eventTxOpeningSQL(ctx)
+	for {
+		conn, err := s.acquireTenantConn(ctx)
+		if err != nil {
+			return nil, err
+		}
+		tx, err := conn.BeginTx(ctx, pgx.TxOptions{BeginQuery: setup + opening, CommitQuery: commit})
+		if err == nil {
+			return &pooledConnTx{Tx: tx, conn: conn, proven: commit != "", opened: opened}, nil
+		}
+		conn.Release() // a session whose BEGIN failed is closed, not pooled
+		if opening == "" || !eventTxNotOpened(err) {
+			return nil, fmt.Errorf("store: begin tenant transaction (fence, role, tenant): %w", err)
+		}
+		opening, opened = "", eventTxOpening{}
 	}
-	return &pooledConnTx{Tx: tx, conn: conn, proven: commit != ""}, nil
 }
 
 // prepareTenantRoleTx is the parameterized setup for a tenant ID outside

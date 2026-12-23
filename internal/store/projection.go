@@ -841,6 +841,11 @@ func (s *Store) ListIdentityTransitions(ctx context.Context, tx pgx.Tx, tenantID
 	return scanIdentityTransitions(rows, identityID)
 }
 
+// IdentityTransitionsRead is the question that IdentityTransitions asks (WithUpcomingReads).
+func IdentityTransitionsRead(tenantID, identityID string) TenantRead {
+	return TenantRead{sql: identityTransitionsSQL, args: []any{tenantID, identityID}}
+}
+
 // IdentityTransitions is ListIdentityTransitions in a read-only tenant
 // transaction of its own, sent as one round trip.
 func (s *Store) IdentityTransitions(ctx context.Context, tenantID, identityID string) ([]IdentityTransition, error) {

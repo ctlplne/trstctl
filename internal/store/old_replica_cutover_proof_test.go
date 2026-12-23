@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	googleuuid "github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -131,7 +132,12 @@ func TestRewrapFleetCutoverRequiresOldRoleShutdownAndOnlyCurrentBuildSessions(t 
 	if err := spoof.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RequireRewrapFleetCutover(ctx, cutover); err != nil {
+	// PostgreSQL lists a session for a moment after its client has closed it.
+	err = s.RequireRewrapFleetCutover(ctx, cutover)
+	for deadline := time.Now().Add(10 * time.Second); err != nil && time.Now().Before(deadline); err = s.RequireRewrapFleetCutover(ctx, cutover) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err != nil {
 		t.Fatalf("verified disposable-role cutover refused: %v", err)
 	}
 	midRole := "r2_mid_" + strings.ReplaceAll(googleuuid.NewString(), "-", "")[:20]

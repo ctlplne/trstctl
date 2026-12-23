@@ -3,6 +3,7 @@
 package store_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -15,6 +16,12 @@ func TestFailedArchiveHoldReleaseHasStableRetryCommandsAcrossReadModelRebuild(t 
 	s := newStore(t)
 	seedTwoTenants(t, s)
 	const id = "a2080000-0000-4000-8000-0000000007f1"
+	t.Cleanup(func() { // the next test of this table lists every hold of the tenant
+		_ = s.WithTenant(context.Background(), tenantA, func(tx pgx.Tx) error {
+			_, err := tx.Exec(context.Background(), `DELETE FROM archive_legal_holds WHERE tenant_id=$1 AND id=$2`, tenantA, id)
+			return err
+		})
+	})
 	object := "tenant/" + tenantA + "/audit/recovery.jws"
 	at := time.Now().UTC()
 	apply := func(fn func(pgx.Tx) error) {

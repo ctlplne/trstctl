@@ -370,6 +370,11 @@ func scanOwnerRecord(row pgx.Row, o *Owner) error {
 	return err
 }
 
+// OwnerRead is the question that GetOwner asks (WithUpcomingReads).
+func OwnerRead(tenantID, id string) TenantRead {
+	return TenantRead{sql: ownerByIDQuery, args: []any{tenantID, id}}
+}
+
 // GetOwner loads an owner in its tenant context.
 func (s *Store) GetOwner(ctx context.Context, tenantID, id string) (Owner, error) {
 	var o Owner

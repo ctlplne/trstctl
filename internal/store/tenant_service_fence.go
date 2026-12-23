@@ -83,6 +83,37 @@ type tenantServiceFence struct {
 	// stacked counts session locks other fences hold on this session for the
 	// request (holdOnTenantServiceSession). Guarded by use.
 	stacked int
+	// domain is the tenant's key domain when the fence took its shared lock along
+	// (WithKeyDomainAhead); the lock is then the fence's own until its release.
+	domain *fencedKeyDomain
+}
+
+// fencedKeyDomain is what WithTenantKeyDomainSharedDeployment reads under the tenant's
+// shared key-domain lock. The first call of the operation takes it.
+type fencedKeyDomain struct {
+	taken      atomic.Bool
+	domain     *TenantKeyDomain
+	deployment *DeploymentKEKDomain
+}
+
+type keyDomainAheadKey struct{}
+
+// WithKeyDomainAhead says that the operation about to begin (BeginTenantService) holds its
+// tenant's shared key domain from its first step to its last. The fence then takes that lock
+// and reads the domain in the round trip that it makes anyway, and gives the lock back with
+// its own. An operation that changes the key domain must not say so: it would wait for itself.
+func WithKeyDomainAhead(ctx context.Context) context.Context {
+	return context.WithValue(ctx, keyDomainAheadKey{}, true)
+}
+
+// keyDomainAhead gives the domain that the operation's fence holds, once.
+func (s *Store) keyDomainAhead(ctx context.Context, tenantID string) *fencedKeyDomain {
+	fence, _ := ctx.Value(tenantServiceFenceKey{}).(*tenantServiceFence)
+	if fence == nil || fence.store != s || fence.domain == nil || fence.tenantID != tenantID ||
+		!fence.active.Load() || !fence.domain.taken.CompareAndSwap(false, true) {
+		return nil
+	}
+	return fence.domain
 }
 
 // liveTenantServiceReuse bounds how long one answer serves an operation. Nothing can
@@ -155,10 +186,11 @@ func (s *Store) beginTenantServiceFence(ctx context.Context, tenantID string, ex
 	commitName := "tenant-service-commit\x1f" + tenantID
 	var serviceHeld, commitHeld bool
 	var live *tenantServiceState
+	var domain *fencedKeyDomain
 	if exclusive {
 		err = conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(hashtextextended($1,0))`, name).Scan(&serviceHeld)
 	} else {
-		serviceHeld, commitHeld, live, err = s.shareTenantService(ctx, conn, tenantID, name, commitName)
+		serviceHeld, commitHeld, live, domain, err = s.shareTenantService(ctx, conn, tenantID, name, commitName)
 	}
 	if err != nil || serviceHeld && !exclusive && !commitHeld {
 		// A failed or partially answered acquire can leave a lock behind.
@@ -176,7 +208,7 @@ func (s *Store) beginTenantServiceFence(ctx context.Context, tenantID string, ex
 		conn.Release()
 		return ctx, nil, ErrTenantServiceBusy
 	}
-	fence := &tenantServiceFence{store: s, tenantID: tenantID, exclusive: exclusive, conn: conn, live: live, liveAt: time.Now()}
+	fence := &tenantServiceFence{store: s, tenantID: tenantID, exclusive: exclusive, conn: conn, live: live, liveAt: time.Now(), domain: domain}
 	fence.active.Store(true)
 	var once sync.Once
 	release := func() {
@@ -197,6 +229,11 @@ func (s *Store) beginTenantServiceFence(ctx context.Context, tenantID string, ex
 			var row pgx.Row
 			if exclusive {
 				row = conn.QueryRow(cleanup, `SELECT pg_advisory_unlock(hashtextextended($1,0))`, name)
+			} else if domain != nil {
+				row = conn.QueryRow(cleanup, `SELECT CASE WHEN pg_advisory_unlock_shared(hashtextextended($1,0))
+					THEN CASE WHEN pg_advisory_unlock_shared(hashtextextended($2,0))
+					THEN pg_advisory_unlock_shared(hashtextextended($3,0)) ELSE false END ELSE false END`,
+					tenantKeyDomainLockNamespace+tenantID, commitName, name)
 			} else {
 				// Release in reverse order, on the same physical session.
 				row = conn.QueryRow(cleanup, `SELECT CASE WHEN pg_advisory_unlock_shared(hashtextextended($1,0))
@@ -214,26 +251,38 @@ func (s *Store) beginTenantServiceFence(ctx context.Context, tenantID string, ex
 // shareTenantService tries the shared side of the service fence on conn and, in the
 // same round trip, reads the tenant's service state behind it: the check every admitted
 // operation starts with. live is nil when that read has to be a transaction of its own.
-func (s *Store) shareTenantService(ctx context.Context, conn *pgxpool.Conn, tenantID, name, commitName string) (service, commit bool, live *tenantServiceState, err error) {
+//
+// domain is set when the operation asked for its key domain (WithKeyDomainAhead) and the
+// lock could be had at once. It is only tried: somebody who changes the domain holds it for
+// a while, and the operation then waits for it where it needs it.
+func (s *Store) shareTenantService(ctx context.Context, conn *pgxpool.Conn, tenantID, name, commitName string) (
+	service, commit bool, live *tenantServiceState, domain *fencedKeyDomain, err error,
+) {
 	reads, err := s.pipelinesTenant(ctx, tenantID)
 	if err != nil {
-		return false, false, nil, err
+		return false, false, nil, nil, err
 	}
+	ahead := reads && ctx.Value(keyDomainAheadKey{}) != nil
 	batch := &pgx.Batch{}
 	// Only try the commit lock after acquiring the service lock. A
 	// materialized row evaluates the session lock exactly once.
 	batch.Queue(`WITH first_lock AS MATERIALIZED (
 			SELECT pg_try_advisory_lock_shared(hashtextextended($1,0)) AS held)
 			SELECT held, CASE WHEN held THEN pg_try_advisory_lock_shared(hashtextextended($2,0))
-				ELSE false END FROM first_lock`, name, commitName)
+				ELSE false END, CASE WHEN held AND $4 THEN pg_try_advisory_lock_shared(hashtextextended($3,0))
+				ELSE false END FROM first_lock`, name, commitName, tenantKeyDomainLockNamespace+tenantID, ahead)
 	if reads {
 		queueTenantSetup(batch, "begin read only", tenantID)
 		batch.Queue(liveTenantServiceSQL, tenantID)
+		if ahead {
+			queueFencedKeyDomains(batch, tenantID)
+		}
 		batch.Queue("commit")
 	}
 	results := conn.SendBatch(ctx, batch)
 	err = func() error {
-		if err := results.QueryRow().Scan(&service, &commit); err != nil || !reads {
+		var domainHeld bool
+		if err := results.QueryRow().Scan(&service, &commit, &domainHeld); err != nil || !reads {
 			return err
 		}
 		for range tenantSetupStatements {
@@ -245,13 +294,22 @@ func (s *Store) shareTenantService(ctx context.Context, conn *pgxpool.Conn, tena
 		if err := live.scan(results.QueryRow()); err != nil {
 			return err
 		}
+		if ahead {
+			tenant, deployment, err := scanFencedKeyDomains(results)
+			if err != nil {
+				return err
+			}
+			if domainHeld {
+				domain = &fencedKeyDomain{domain: tenant, deployment: deployment}
+			}
+		}
 		_, err := results.Exec()
 		return err
 	}()
 	if closeErr := results.Close(); err == nil {
 		err = closeErr
 	}
-	return service, commit, live, err
+	return service, commit, live, domain, err
 }
 
 // borrowTenantServiceSession lets sequential identity/projection operations reuse

@@ -5,7 +5,7 @@ package docs
 import (
 	"io/fs"
 	"os"
-	"path/filepath"
+	"path"
 	"reflect"
 	"regexp"
 	"strconv"
@@ -28,11 +28,12 @@ func TestSettingsExamplesParse(t *testing.T) {
 		sections[name] = name != "-"
 	}
 	examples := 0
-	err := filepath.WalkDir(".", func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.IsDir() || filepath.Ext(path) != ".md" {
+	pages := os.DirFS(".")
+	err := fs.WalkDir(pages, ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || path.Ext(name) != ".md" {
 			return err
 		}
-		page, err := os.ReadFile(path) // #nosec G304 -- a page of this documentation (CWE-22)
+		page, err := fs.ReadFile(pages, name)
 		if err != nil {
 			return err
 		}
@@ -55,7 +56,7 @@ func TestSettingsExamplesParse(t *testing.T) {
 				continue
 			}
 			examples++
-			at := path + ":" + lineOf(page, found[0])
+			at := name + ":" + lineOf(page, found[0])
 			cfg, err := config.Parse([]byte(example))
 			if err != nil {
 				t.Errorf("%s: %v", at, err)

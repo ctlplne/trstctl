@@ -135,14 +135,18 @@ func (l *Log) ReplayTenantMetadataTypes(ctx context.Context, tenantID string, ty
 	}
 	tenantID = normalizedTenantScope(tenantID)
 	return l.withHistoryRead(ctx, func(readCtx context.Context) error {
-		name, source, head, err := l.resolveReplayStream(readCtx)
-		if err != nil {
-			return err
-		}
-		// The head and the retention state are one broker reply.
-		state, err := schedulerSafetyForResolvedStream(name, source)
-		if err != nil {
-			return err
+		position, fenced := l.fencedPosition(readCtx)
+		source, state, head := position.source, position.state, position.sequence
+		if !fenced {
+			name, active, last, err := l.resolveReplayStream(readCtx)
+			if err != nil {
+				return err
+			}
+			// The head and the retention state are one broker reply.
+			if state, err = schedulerSafetyForResolvedStream(name, active); err != nil {
+				return err
+			}
+			source, head = active, last
 		}
 		found, err := l.tenantMetadata(readCtx, source, state, tenantID, selected)
 		if err != nil {
@@ -160,6 +164,9 @@ func (l *Log) ReplayTenantMetadataTypes(ctx context.Context, tenantID string, ty
 			if err := visit(readCtx, meta); err != nil {
 				return err
 			}
+		}
+		if fenced {
+			return nil // the broker compares the position with the head when it takes the event
 		}
 		after, err := l.schedulerSafetySnapshot(readCtx)
 		if err != nil {

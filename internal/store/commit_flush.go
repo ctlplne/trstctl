@@ -92,7 +92,7 @@ func leavesTxFlush(ctx context.Context) bool {
 // WithTenantEventProjection is WithTenantProjection for the transaction that stages and
 // publishes one event outside any producer's transaction.
 func (s *Store) WithTenantEventProjection(ctx context.Context, tenantID string, fn func(pgx.Tx) error) error {
-	return s.WithTenantProjection(context.WithValue(ctx, eventProjectionTxContextKey{}, true), tenantID, fn)
+	return s.WithTenantProjection(context.WithValue(ctx, eventProjectionTxContextKey{}, eventTxOfPublication), tenantID, fn)
 }
 
 // lossySettings names what is turned off in PostgreSQL although "a commit that waits"

@@ -136,7 +136,7 @@ func (s *Store) WithTenantEvent(ctx context.Context, tenantID string,
 		return ErrTenantEventTxUnavailable
 	}
 	return s.WithGlobalKeyStateAdmission(ctx, KeyStateShared, func(admitted context.Context) error {
-		return s.WithTenant(context.WithValue(admitted, eventProjectionTxContextKey{}, true), tenantID, func(tx pgx.Tx) (err error) {
+		return s.WithTenant(context.WithValue(admitted, eventProjectionTxContextKey{}, eventTxOfProducer), tenantID, func(tx pgx.Tx) (err error) {
 			scope := &tenantEventTxScope{store: s, tenantID: tenantID, tx: tx, active: true}
 			defer func() {
 				scope.mu.Lock()

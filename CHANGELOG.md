@@ -3,6 +3,11 @@
 Coming from 0.7.5 or earlier? Read [what behaves
 differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-075) first.
 
+- Issuing a certificate asks PostgreSQL and the event log about a quarter less often than
+  before and takes about a fifth less time. Reads that a request will need travel together,
+  an event's locks and proofs travel with the start of its transaction, and the durable start
+  of an event is written while the event is prepared. An event that meets a running restore is
+  refused at once (`503`, repeat it) and no longer waits.
 - A refused issuer token no longer fails silently on Kubernetes. When the control plane answers
   the controller's token with 401 or 403, the `ClusterIssuer` or `Issuer` is `Ready=False` with
   reason `TokenRefused` and a message that names the Secret and the command that makes a new

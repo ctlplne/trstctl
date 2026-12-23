@@ -126,12 +126,13 @@ func TestIssuanceDeliveryLookupRejectsAmbiguousReceiverKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	trace.take()
+	trace.takeBatched()
 	result, err := s.GetIdentityIssuanceResult(ctx, tenantA, id, key)
 	if err != nil || result.Delivery == nil || result.Delivery.Status != "delivered" {
 		t.Fatalf("sole tenant receipt = %+v, err = %v", result.Delivery, err)
 	}
 	var deliveryQueries int
-	for _, statement := range trace.take() {
+	for _, statement := range trace.takeBatched() { // with the transitions, in one trip
 		if !strings.Contains(statement, "FROM outbox") {
 			continue
 		}

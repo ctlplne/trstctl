@@ -2301,10 +2301,11 @@ func (o *Orchestrator) projectApprovedCertificateFenceUnbarriered(
 	err := o.store.WithTenantEvent(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		// Match the inline/tail projector lock order: certificate first, then
 		// approval. The public caller already owns the privacy-history barrier.
-		if err := o.store.LockCertificateRecordingTx(ctx, tx, tenantID, proposed.Fingerprint); err != nil {
+		start, err := o.store.StartCertificateRecordingTx(ctx, tx, tenantID, proposed.Fingerprint)
+		if err != nil {
 			return err
 		}
-		if err := o.catchUpCertificateRecordingTx(ctx, tx, tenantID, proposed.Fingerprint); err != nil {
+		if _, _, _, err := o.catchUpCertificateRecordingTx(ctx, tx, tenantID, start, ""); err != nil {
 			return err
 		}
 		locked, use, privacyRewritten, err := o.store.LockApprovedTargetFenceTx(ctx, tx, tenantID,

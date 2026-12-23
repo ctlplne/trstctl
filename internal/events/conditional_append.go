@@ -34,6 +34,9 @@ type AppendStreamPosition struct {
 	stream   string
 	tenantID string
 	sequence uint64
+	// source and state are the broker answer that the sequence is from.
+	source jetstream.Stream
+	state  schedulerSafetyState
 }
 
 // Sequence is the broker head observed for this active generation.
@@ -50,14 +53,26 @@ func (l *Log) ObserveAppendStream(ctx context.Context, tenantID string) (AppendS
 		// during this call. A second stream-info request straight after would
 		// only read a later head, and any head observed here is fenced by the
 		// publication's expected-last-sequence, so one answer is enough.
-		name, _, head, err := l.resolveReplayStream(readCtx)
+		name, source, head, err := l.resolveReplayStream(readCtx)
 		if err != nil {
 			return err
 		}
-		position = AppendStreamPosition{log: l, stream: name, tenantID: tenantID, sequence: head}
+		state, err := schedulerSafetyForResolvedStream(name, source)
+		if err != nil {
+			return err
+		}
+		position = AppendStreamPosition{log: l, stream: name, tenantID: tenantID, sequence: head, source: source, state: state}
 		return nil
 	})
 	return position, err
+}
+
+// fencedPosition is the position that the append ctx belongs to is bound to. The broker
+// refuses the event if anything was appended after it, so what that append needs to know of
+// the history is what the history says there, and asking for a later state adds nothing.
+func (l *Log) fencedPosition(ctx context.Context) (AppendStreamPosition, bool) {
+	position, fenced := ctx.Value(appendStreamPositionKey{}).(AppendStreamPosition)
+	return position, fenced && position.log == l && position.source != nil && position.state.LastSequence == position.sequence
 }
 
 // AppendAtStreamPosition publishes only if the stream head is unchanged.

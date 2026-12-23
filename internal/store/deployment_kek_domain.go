@@ -247,6 +247,9 @@ func (s *Store) WithTenantKeyDomainSharedDeployment(
 	if err != nil {
 		return err
 	}
+	if ahead := s.keyDomainAhead(ctx, tenantID); ahead != nil && admitted == nil {
+		return fn(ahead.domain, ahead.deployment)
+	}
 	var domain *TenantKeyDomain
 	var deployment *DeploymentKEKDomain
 	var queue func(*pgx.Batch)

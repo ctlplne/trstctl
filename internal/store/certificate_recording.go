@@ -36,6 +36,43 @@ func (s *Store) LockCertificateRecordingHeadTx(ctx context.Context, tx pgx.Tx, t
 	return head, err
 }
 
+// CertificateRecordingStart is what a command reads before it records a certificate: the
+// leaf's head, the tenant's registration, and how far the tenant's history was verified.
+type CertificateRecordingStart struct {
+	Head CertificateRecordingHead
+	// Registration is the sequence of the tenant's row, and TenantName its name. Registered
+	// is false when the tenant has no row.
+	Registration int64
+	TenantName   string
+	Registered   bool
+	Recovery     CertificateRecordingRecoveryState
+}
+
+// StartCertificateRecordingTx takes the locks of LockCertificateRecordingTx and reads the
+// start of a recording under them, in one round trip.
+func (s *Store) StartCertificateRecordingTx(ctx context.Context, tx pgx.Tx, tenantID, fingerprint string) (start CertificateRecordingStart, err error) {
+	err = s.lockCertificateRecordingThenTx(ctx, tx, tenantID, fingerprint,
+		func(batch *pgx.Batch) {
+			batch.Queue(certificateRecordingHeadSQL, tenantID, fingerprint)
+			batch.Queue(`SELECT event_seq,name FROM tenants WHERE tenant_id=$1`, tenantID)
+			batch.Queue(certificateRecordingRecoverySQL, tenantID)
+		},
+		func(r pgx.BatchResults) (err error) {
+			if start.Head, err = scanCertificateRecordingHead(r.QueryRow()); err != nil {
+				return err
+			}
+			switch err := r.QueryRow().Scan(&start.Registration, &start.TenantName); {
+			case err == nil:
+				start.Registered = true
+			case !errors.Is(err, pgx.ErrNoRows):
+				return err
+			}
+			start.Recovery, err = scanCertificateRecordingRecovery(r.QueryRow())
+			return err
+		})
+	return start, err
+}
+
 func (s *Store) lockCertificateRecordingThenTx(ctx context.Context, tx pgx.Tx, tenantID, fingerprint string,
 	queue func(*pgx.Batch), read func(pgx.BatchResults) error,
 ) error {
@@ -140,10 +177,15 @@ type CertificateRecordingRecoveryState struct {
 // tenant with no watermark row has recorded no certificate metadata: its
 // state is zero and its next scan starts at the lifetime floor.
 func (s *Store) CertificateRecordingRecoveryStateTx(ctx context.Context, tx pgx.Tx, tenantID string) (CertificateRecordingRecoveryState, error) {
+	return scanCertificateRecordingRecovery(tx.QueryRow(ctx, certificateRecordingRecoverySQL, tenantID))
+}
+
+const certificateRecordingRecoverySQL = `SELECT recovered_through,reverify_cursor,recheck_from FROM certificate_metadata_watermarks WHERE tenant_id=$1`
+
+func scanCertificateRecordingRecovery(row pgx.Row) (CertificateRecordingRecoveryState, error) {
 	var through, cursor int64
 	var recheck *int64
-	err := tx.QueryRow(ctx, `SELECT recovered_through,reverify_cursor,recheck_from FROM certificate_metadata_watermarks WHERE tenant_id=$1`,
-		tenantID).Scan(&through, &cursor, &recheck)
+	err := row.Scan(&through, &cursor, &recheck)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return CertificateRecordingRecoveryState{}, nil
 	}
@@ -208,6 +250,63 @@ func (s *Store) ApplyCertificateRecordingHeadTx(ctx context.Context, tx pgx.Tx, 
 // been recovered, under the same fingerprint transaction lock as the append.
 // Empty ordinary import fields update metadata without replacing public output.
 func (s *Store) ValidateCertificateIssuanceBindingTx(ctx context.Context, tx pgx.Tx, tenantID string, in Certificate) error {
+	if err := validateCertificateMaterial(in); err != nil {
+		return err
+	}
+	if s.recordsNewCertificate(ctx, tx, tenantID, in.Fingerprint) {
+		return nil // nothing is retained that it could differ from
+	}
+	return validateRetainedCertificateBinding(ctx, tx, tenantID, in)
+}
+
+type newCertificateRecordingKey struct{}
+type newCertificateRecording struct {
+	store                 *Store
+	tx                    pgx.Tx
+	tenantID, fingerprint string
+}
+
+// WithNewCertificateRecording says that this transaction holds the locks of
+// LockCertificateRecordingTx for the leaf, has passed GuardCertificateRecordingTx, and has
+// found no row of it. Until the transaction records it nobody else can: every writer of the
+// tenant's certificates waits for the same lock. What projects the recording in the same
+// transaction then asks none of that again.
+func (s *Store) WithNewCertificateRecording(ctx context.Context, tx pgx.Tx, tenantID, fingerprint string) context.Context {
+	return context.WithValue(ctx, newCertificateRecordingKey{}, newCertificateRecording{store: s, tx: tx, tenantID: tenantID, fingerprint: fingerprint})
+}
+
+func (s *Store) recordsNewCertificate(ctx context.Context, tx pgx.Tx, tenantID, fingerprint string) bool {
+	return tx != nil && ctx.Value(newCertificateRecordingKey{}) == newCertificateRecording{store: s, tx: tx, tenantID: tenantID, fingerprint: fingerprint}
+}
+
+// CheckCertificateRecordingTx locks the leaf, reads its head and checks that this event may
+// still be recorded in order (LockCertificateRecordingHeadTx, GuardCertificateRecordingMetadataTx).
+func (s *Store) CheckCertificateRecordingTx(ctx context.Context, tx pgx.Tx, tenantID, fingerprint string, replacesID *string, eventID string, sequence uint64) error {
+	if s.recordsNewCertificate(ctx, tx, tenantID, fingerprint) {
+		return nil
+	}
+	head, err := s.LockCertificateRecordingHeadTx(ctx, tx, tenantID, fingerprint)
+	if err != nil {
+		return err
+	}
+	if sequence > 0 && head.Exists && head.Sequence == 0 {
+		return ErrCertificateRecordingRebuildRequired
+	}
+	if sequence > 0 && head.Sequence >= sequence {
+		if head.Sequence == sequence && head.EventID != eventID {
+			return fmt.Errorf("%w: certificate recording sequence has different event identity", ErrIdempotencyConflict)
+		}
+		// Exact receipts already returned at the outer event boundary. Reaching
+		// this legacy cursor without a receipt cannot prove which full envelope
+		// executed. Rebuild it, rather than manufacture a digest from this call.
+		return ErrCertificateRecordingRebuildRequired
+	}
+	// A genuine completed retry was inert at the outer receipt boundary; an
+	// unapplied old recording is unsafe over later metadata.
+	return s.GuardCertificateRecordingMetadataTx(ctx, tx, tenantID, fingerprint, replacesID, sequence)
+}
+
+func validateCertificateMaterial(in Certificate) error {
 	if len(in.CertificateDER) != 0 {
 		info, err := certinfo.InspectDER(in.CertificateDER)
 		if err != nil || info.SHA256Fingerprint != in.Fingerprint ||
@@ -219,10 +318,12 @@ func (s *Store) ValidateCertificateIssuanceBindingTx(ctx context.Context, tx pgx
 		if in.NotBefore == nil || in.NotAfter == nil {
 			return fmt.Errorf("%w: validity anchor requires both signed bounds", ErrIdempotencyConflict)
 		}
-		if err := validateCertificateValidityAnchor(in, in.CertificateDER); err != nil {
-			return err
-		}
+		return validateCertificateValidityAnchor(in, in.CertificateDER)
 	}
+	return nil
+}
+
+func validateRetainedCertificateBinding(ctx context.Context, tx pgx.Tx, tenantID string, in Certificate) error {
 	var retainedKey, binding string
 	var der, public []byte
 	var anchor *time.Time

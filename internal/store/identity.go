@@ -286,6 +286,15 @@ func (s *Store) BindIdentityDeploymentTargetTx(ctx context.Context, tx pgx.Tx, t
 	return err
 }
 
+const identityByIDSQL = `SELECT id::text, tenant_id::text, kind, name, owner_id::text, issuer_id::text,
+		        status, not_before, not_after, attributes, created_at
+		   FROM identities WHERE tenant_id = $1 AND id = $2`
+
+// IdentityRead is the question that GetIdentity asks (WithUpcomingReads).
+func IdentityRead(tenantID, id string) TenantRead {
+	return TenantRead{sql: identityByIDSQL, args: []any{tenantID, id}}
+}
+
 // GetIdentity loads an identity in its tenant context.
 func (s *Store) GetIdentity(ctx context.Context, tenantID, id string) (Identity, error) {
 	var (
@@ -294,9 +303,7 @@ func (s *Store) GetIdentity(ctx context.Context, tenantID, id string) (Identity,
 		attrs []byte
 	)
 	err := s.tenantQueryRow(ctx, tenantID,
-		`SELECT id::text, tenant_id::text, kind, name, owner_id::text, issuer_id::text,
-		        status, not_before, not_after, attributes, created_at
-		   FROM identities WHERE tenant_id = $1 AND id = $2`, []any{tenantID, id},
+		identityByIDSQL, []any{tenantID, id},
 		func(row pgx.Row) error {
 			return row.Scan(&it.ID, &it.TenantID, &kind, &it.Name, &it.OwnerID, &it.IssuerID,
 				&it.Status, &it.NotBefore, &it.NotAfter, &attrs, &it.CreatedAt)

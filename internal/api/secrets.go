@@ -263,6 +263,14 @@ func (a *API) guardTenantCrypto(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// keyDomainAhead says that the request holds the key domain as guardTenantCrypto does, so that
+// admitting it takes the lock along.
+func keyDomainAhead(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		next(w, r.WithContext(store.WithKeyDomainAhead(r.Context())))
+	}
+}
+
 func (s *secretsService) seal(ctx context.Context, tenantID string, plaintext, aad []byte) ([]byte, error) {
 	var sealed []byte
 	err := s.withTenantCipher(ctx, tenantID, func(cipher tenantseal.Cipher) (err error) {

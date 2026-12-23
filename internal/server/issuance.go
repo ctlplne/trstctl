@@ -764,6 +764,11 @@ func (d *issuanceDispatcher) handleIssue(ctx context.Context, m orchestrator.Mes
 			return d.handleIssue(fenced, m)
 		})
 	}
+	// The fence keeps the identity's authority as it is while the checks below read it.
+	ctx = d.store.WithUpcomingReads(ctx, m.TenantID,
+		store.IdentityTerminalStateRead(m.TenantID, p.IdentityID).Times(2), store.IdentityRead(m.TenantID, p.IdentityID).Times(2),
+		store.LiveSwitchingIssuanceSubjectRead(m.TenantID, p.IdentityID), store.ControlPlaneKeygenRead(m.TenantID),
+		store.IdentityTransitionsRead(m.TenantID, p.IdentityID))
 	if err := d.identityStillPermitsIssuance(ctx, m.TenantID, p.IdentityID); err != nil {
 		// A terminal identity cannot authorize another signature or deployment.
 		// It can still have a completed signature whose request receipt was lost

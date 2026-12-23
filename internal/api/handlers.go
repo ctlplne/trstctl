@@ -559,6 +559,9 @@ func (a *API) createIdentity(w http.ResponseWriter, r *http.Request) {
 				return 0, nil, errStatus(http.StatusForbidden, "identity routing requires connectors:write authority")
 			}
 		}
+		if req.IssuerID != "" {
+			ctx = a.store.WithUpcomingReads(ctx, tenantID, store.OwnerRead(tenantID, req.OwnerID), store.IssuerRead(tenantID, req.IssuerID))
+		}
 		if _, err := a.store.GetOwner(ctx, tenantID, req.OwnerID); err != nil {
 			if store.IsNotFound(err) {
 				return 0, nil, errStatus(http.StatusUnprocessableEntity, "owner_id does not reference an existing owner")

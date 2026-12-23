@@ -145,11 +145,18 @@ func (s *Store) ClaimIdentityTerminalCommand(ctx context.Context, candidate Iden
 	return canonical, err
 }
 
+const identityTerminalStateSQL = `SELECT target_state,status FROM identity_terminal_commands
+			WHERE tenant_id=$1 AND identity_id=$2`
+
+// IdentityTerminalStateRead is the question that IdentityTerminalState asks (WithUpcomingReads).
+func IdentityTerminalStateRead(tenantID, identityID string) TenantRead {
+	return TenantRead{sql: identityTerminalStateSQL, args: []any{tenantID, identityID}}
+}
+
 // IdentityTerminalState is a bounded, tenant-scoped admission read. A pending
 // command is already authoritative even if the projected identity is stale.
 func (s *Store) IdentityTerminalState(ctx context.Context, tenantID, identityID string) (state string, pending bool, found bool, err error) {
-	err = s.tenantQueryRow(ctx, tenantID, `SELECT target_state,status FROM identity_terminal_commands
-			WHERE tenant_id=$1 AND identity_id=$2`, []any{tenantID, identityID}, func(row pgx.Row) error {
+	err = s.tenantQueryRow(ctx, tenantID, identityTerminalStateSQL, []any{tenantID, identityID}, func(row pgx.Row) error {
 		var status string
 		readErr := row.Scan(&state, &status)
 		if errors.Is(readErr, pgx.ErrNoRows) {

@@ -67,7 +67,7 @@ func TestRenewalFailureUsesCompletedDeploymentAndRetainsOwnerSnapshot(t *testing
 	if alert.CertificateID != installed.ID || alert.Serial != "1234" || !alert.NotAfter.Equal(deadline) || alert.OwnerName != "Platform SRE" || alert.OwnerEmail != "sre@example.test" {
 		t.Fatalf("failure warning lacks exact deployment and owner context: %+v", alert)
 	}
-	if !strings.Contains(alert.Detail, "Last completed deployment") || !strings.Contains(alert.Detail, deadline.Format(time.RFC3339)) || strings.Contains(alert.Detail, "private failure") {
+	if !strings.Contains(alert.Detail, "Last completed deployment") || !strings.Contains(alert.Detail, notify.TimeText(deadline)) || strings.Contains(alert.Detail, "private failure") {
 		t.Fatalf("warning must explain the historical deadline without raw diagnostics: %s", alert.Detail)
 	}
 	if err := log.Replay(ctx, 0, func(event events.Event) error {

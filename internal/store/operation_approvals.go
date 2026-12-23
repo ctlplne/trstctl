@@ -1171,6 +1171,11 @@ func (s *Store) ActiveOperationApprovalsForScopeTx(ctx context.Context, tx pgx.T
 	return out, rows.Err()
 }
 
+// IdentityApprovalTargetRead is the question that IdentityApprovalTarget asks (WithUpcomingReads).
+func IdentityApprovalTargetRead(tenantID, identityID string) TenantRead {
+	return TenantRead{sql: identityApprovalTargetSQL, args: []any{tenantID, identityID}}
+}
+
 // IdentityApprovalTarget returns the lifecycle state and immutable projection
 // sequence an identity approval must bind. Sequence 0 is the created-but-never-
 // transitioned state. The transaction form locks the identity row so a target

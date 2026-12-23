@@ -48,6 +48,7 @@ func TestAnOutageOfItsOwnSystemsDoesNotEndTheWaitingWork(t *testing.T) {
 	}{
 		{"signer", "signer_unavailable", fmt.Errorf("server: sign: %w", crypto.ErrSignerUnavailable)},
 		{"event log", "event_log_unavailable", fmt.Errorf("server: record: %w: nats: timeout", events.ErrPublish)},
+		{"restore", "event_log_unavailable", fmt.Errorf("server: record: %w", store.ErrRestoreInProgress)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newStore(t)

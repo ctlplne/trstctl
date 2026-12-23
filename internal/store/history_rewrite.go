@@ -493,6 +493,10 @@ func (c *PostgresHistoryRewriteCoordinator) withReadInTenantEventTx(
 			scope.mu.Unlock()
 			return true, ErrTenantEventTxUnavailable
 		}
+		if pooled, ok := scope.tx.(*pooledConnTx); ok && pooled.opened.history {
+			scope.mu.Unlock()
+			break // since the transaction's BEGIN
+		}
 		var locked bool
 		queryErr := scope.tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock_shared($1)",
 			HistoryRewriteBarrierAdvisoryLockKey).Scan(&locked)

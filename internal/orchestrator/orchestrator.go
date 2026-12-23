@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -145,6 +146,9 @@ type Orchestrator struct {
 	// again: at most one receipt page per recording.
 	certificateRecoveryVisited   atomic.Uint64
 	certificateHistoryReverified atomic.Uint64
+	certificateReverifyEvery     time.Duration
+	certificateReverifyMu        sync.Mutex
+	certificateReverifiedAt      map[string]time.Time
 }
 
 // OrchestratorOption configures served command-side behavior while keeping the
@@ -265,7 +269,7 @@ func WithTenantDataRewriteOptions(options ...events.TenantDataRewriteOption) Orc
 func NewOrchestrator(log *events.Log, st *store.Store, ob *Outbox, options ...OrchestratorOption) *Orchestrator {
 	orch := &Orchestrator{
 		log: log, store: st, outbox: ob, proj: projections.New(st, projections.WithCanonicalEventSource(log)),
-		durableIdem: NewIdempotency(st),
+		durableIdem: NewIdempotency(st), certificateReverifyEvery: certificateHistoryReverifyEvery,
 	}
 	for _, option := range options {
 		if option != nil {

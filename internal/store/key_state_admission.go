@@ -87,8 +87,11 @@ const admissionLostSQL = `pg_try_advisory_xact_lock_shared($1)`
 // admittedCommitSQL is the COMMIT of a transaction that depends on the admission
 // with this witness. Once the admission is lost the first statement fails with
 // division_by_zero (22012), and PostgreSQL never reaches COMMIT.
-func admittedCommitSQL(witness int64) string {
-	return strings.Replace(requireAdmissionSQL, "$1", strconv.FormatInt(witness, 10), 1) + "; COMMIT"
+func admittedCommitSQL(witness int64) string { return admissionProofSQL(witness) + "; COMMIT" }
+
+// admissionProofSQL is requireAdmissionSQL with the witness written into it.
+func admissionProofSQL(witness int64) string {
+	return strings.Replace(requireAdmissionSQL, "$1", strconv.FormatInt(witness, 10), 1)
 }
 
 // requireAdmissionSQL is that first statement on its own.
@@ -519,6 +522,18 @@ func (s *Store) BindKeyStateOwnerTx(
 ) (context.Context, error) {
 	if s == nil || tx == nil || tenantID == "" {
 		return nil, ErrKeyStateOwnerUnavailable
+	}
+	if pooled, ok := tx.(*pooledConnTx); ok && mode == KeyStateShared && pooled.opened.marker != "" {
+		// The BEGIN took the commit lock, proved the admission behind it and set the marker.
+		// One owner is bound to it; the next one sets a marker of its own.
+		if grant, err := s.admissionFor(ctx); err == nil && grant != nil && grant == pooled.opened.admission {
+			if err := ctx.Err(); err != nil {
+				return nil, context.Cause(ctx)
+			}
+			owner := &keyStateOwner{store: s, tx: tx, tenantID: tenantID, mode: mode, marker: pooled.opened.marker, provenAtCommit: pooled.proven}
+			pooled.opened.marker = ""
+			return context.WithValue(ctx, keyStateOwnerContextKey{}, owner), nil
+		}
 	}
 	marker := uuid.NewString()
 	if err := s.lockKeyStateCommitThenTx(ctx, tx, mode, func(batch *pgx.Batch) func(pgx.BatchResults) error {

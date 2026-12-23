@@ -24,6 +24,11 @@ import (
 // these policy, approval, profile, version and replay checks.
 func (a *API) executeIdentityTransition(ctx context.Context, tenantID string, principal authz.Principal, id string, req transitionRequest, idempotencyKey string, reviewed ...endpointBindingPreviewResponse) (int, any, error) {
 	state := orchestrator.State(req.To)
+	if a.store != nil && (state == orchestrator.StateIssued || state == orchestrator.StateRenewing) {
+		ctx = a.store.WithUpcomingReads(ctx, tenantID,
+			store.IdentityApprovalTargetRead(tenantID, id), store.IdentityRead(tenantID, id).Times(2),
+			store.IdentityInitialIssuanceRead(tenantID, id), store.ControlPlaneKeygenRead(tenantID))
+	}
 	identity, targetVersion, err := a.store.IdentityApprovalTarget(ctx, tenantID, id)
 	if err != nil {
 		return 0, nil, err

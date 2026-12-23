@@ -21,16 +21,23 @@ type SwitchingIssuanceSubject struct {
 	DER         []byte
 }
 
-// LiveSwitchingIssuanceSubject returns nil when no active handoff owns this identity.
-func (s *Store) LiveSwitchingIssuanceSubject(ctx context.Context, tenantID, identityID string) (*SwitchingIssuanceSubject, error) {
-	var subject *SwitchingIssuanceSubject
-	err := s.tenantQuery(ctx, tenantID, `SELECT i.common_name, r.imported_fingerprint, i.owner_id::text, r.target_id::text,
+const liveSwitchingSubjectSQL = `SELECT i.common_name, r.imported_fingerprint, i.owner_id::text, r.target_id::text,
 		    w.authority_source, w.authority_id, i.sans, i.certificate_der
 		    FROM switching_wave_rows r
 		    JOIN switching_waves w ON w.tenant_id = r.tenant_id AND w.id = r.wave_id
 		    LEFT JOIN switching_import_rows i ON i.tenant_id = r.tenant_id AND i.import_id = r.import_id
 		        AND i.row_number = r.row_number AND i.fingerprint = r.imported_fingerprint
-		    WHERE r.tenant_id = $1 AND r.identity_id = $2 AND r.live AND w.status = 'cut_over'`, []any{tenantID, identityID}, func(rows pgx.Rows) error {
+		    WHERE r.tenant_id = $1 AND r.identity_id = $2 AND r.live AND w.status = 'cut_over'`
+
+// LiveSwitchingIssuanceSubjectRead is the question that LiveSwitchingIssuanceSubject asks (WithUpcomingReads).
+func LiveSwitchingIssuanceSubjectRead(tenantID, identityID string) TenantRead {
+	return TenantRead{sql: liveSwitchingSubjectSQL, args: []any{tenantID, identityID}}
+}
+
+// LiveSwitchingIssuanceSubject returns nil when no active handoff owns this identity.
+func (s *Store) LiveSwitchingIssuanceSubject(ctx context.Context, tenantID, identityID string) (*SwitchingIssuanceSubject, error) {
+	var subject *SwitchingIssuanceSubject
+	err := s.tenantQuery(ctx, tenantID, liveSwitchingSubjectSQL, []any{tenantID, identityID}, func(rows pgx.Rows) error {
 		result, err := pgx.CollectExactlyOneRow(rows, func(row pgx.CollectableRow) (*SwitchingIssuanceSubject, error) {
 			var v SwitchingIssuanceSubject
 			err := row.Scan(&v.CommonName, &v.Fingerprint, &v.OwnerID, &v.TargetID, &v.Authority.Source, &v.Authority.ID, &v.SANs, &v.DER)
