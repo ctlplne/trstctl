@@ -610,7 +610,7 @@ func (a *API) vaultKVWrite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req vaultKVWriteRequest
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeVendorJSON(r, &req, defaultRESTJSONBodyLimit); err != nil {
 		a.writeError(w, errWithStatus(http.StatusBadRequest, err))
 		return
 	}
@@ -979,7 +979,7 @@ func (a *API) vaultPKIIssue(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mutateWithRecorder(vaultErrorShape{w}, r, idempotencyKey, binding, func(ctx context.Context, tenantID string) (int, any, error) {
 		var req vaultPKIIssueRequest
-		if err := decodeJSON(r, &req); err != nil {
+		if err := decodeVendorJSON(r, &req, defaultRESTJSONBodyLimit); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
 		req.CommonName = strings.TrimSpace(req.CommonName)
@@ -1059,7 +1059,7 @@ func (a *API) vaultPKISign(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mutateWithRecorder(vaultErrorShape{w}, r, idempotencyKey, binding, func(ctx context.Context, tenantID string) (int, any, error) {
 		var req vaultPKISignRequest
-		if err := decodeJSON(r, &req); err != nil {
+		if err := decodeVendorJSON(r, &req, defaultRESTJSONBodyLimit); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
 		if strings.TrimSpace(req.CSR) == "" {

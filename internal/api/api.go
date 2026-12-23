@@ -895,6 +895,9 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 			a.guardedPatterns[r.method+" "+r.path] = true
 		}
 		handler := r.handler
+		if r.method == http.MethodPut && r.resSchema != "" {
+			handler = a.acceptReadOnlyFields(r.resSchema, handler)
+		}
 		if r.mutation || r.method == http.MethodDelete {
 			handler = a.guardMCPReview(r.opID, handler)
 		}

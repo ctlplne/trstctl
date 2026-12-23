@@ -619,7 +619,7 @@ func (h *handler) grantOperatorAccess(w http.ResponseWriter, r *http.Request) {
 	}
 	operatorID := providerOperatorPathID(r.URL.Path, "/delegations")
 	var body providerDelegationRequest
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := decodeProviderBody(r, &body); err != nil {
 		writeProviderError(w, operatorInput(err))
 		return
 	}
@@ -652,7 +652,7 @@ func (h *handler) revokeOperatorAccess(w http.ResponseWriter, r *http.Request) {
 	}
 	operatorID := providerOperatorPathID(r.URL.Path, "/revocations")
 	var body providerDelegationRequest
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := decodeProviderBody(r, &body); err != nil {
 		writeProviderError(w, operatorInput(err))
 		return
 	}
@@ -681,7 +681,7 @@ func (h *handler) setOperatorRole(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Role OperatorRole `json:"role"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := decodeProviderBody(r, &body); err != nil {
 		writeProviderError(w, operatorInput(err))
 		return
 	}
@@ -732,7 +732,7 @@ func (h *handler) createTenant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req ProvisionRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := decodeProviderBody(r, &req); err != nil {
 		writeProviderError(w, operatorInput(err))
 		return
 	}
@@ -1269,7 +1269,7 @@ func (h *handler) requestBreakGlass(w http.ResponseWriter, r *http.Request) {
 		Reason   string `json:"reason"`
 		TTL      string `json:"ttl"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := decodeProviderBody(r, &body); err != nil {
 		writeProviderError(w, operatorInput(err))
 		return
 	}
@@ -1342,7 +1342,7 @@ func (h *handler) consentBreakGlass(w http.ResponseWriter, r *http.Request) {
 		Subject  string `json:"subject"`
 		Approve  *bool  `json:"approve"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := decodeProviderBody(r, &body); err != nil {
 		writeProviderError(w, operatorInput(err))
 		return
 	}
@@ -1563,6 +1563,14 @@ func (e operatorInputError) Error() string { return e.err.Error() }
 func (e operatorInputError) Unwrap() error { return e.err }
 
 // operatorInput marks err as operator input (C0228).
+// decodeProviderBody reads one request and refuses a field that v does not have, so a
+// misspelled or invented one never passes without a word.
+func decodeProviderBody(r *http.Request, v any) error {
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	return decoder.Decode(v)
+}
+
 func operatorInput(err error) error {
 	if err == nil {
 		return nil
@@ -1651,7 +1659,7 @@ func (h *handler) putRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body RoleDefinition
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := decodeProviderBody(r, &body); err != nil {
 		writeProviderError(w, operatorInput(err))
 		return
 	}

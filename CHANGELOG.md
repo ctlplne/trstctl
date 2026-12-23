@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+- **The API refuses a field it does not know** (`400`, with the field and the ones that the
+  operation takes). It ignored the field, so a misspelled option had no effect and no
+  warning. A `PUT` still takes back what the matching read returned. Run your automation
+  against a test installation before you upgrade production.
 - An outage of the signer or of the event log is waited out, and requests say so. After
   about eight minutes without the signer, every waiting request, renewal and revocation
   ended as failed, and until then nothing told why. They now wait for as long as the
@@ -148,8 +152,8 @@
 - A Compose evaluation has a tested path to back up, upgrade and roll back. The
   installer names it when it finds another release's stack, and the upgrade preflight
   says which directory is the backup when it was given the parent.
-- The CLI names a field in your request file that the operation does not document. The
-  server ignores most of them, so a misspelled field had no effect and no warning.
+- The CLI names a field in your request file that the operation does not document, before
+  it sends the request.
 - A refused lifecycle step says which steps are possible from the current state.
 - A discovery run on the control plane may take as long as it needs, up to 16 minutes.
   Every run was cut off after 25 seconds and started over, so a CA or cloud account with

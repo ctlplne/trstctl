@@ -418,7 +418,7 @@ func (a *API) processKubernetesAuditEvents(r *http.Request, tenantID string) (in
 		return 0, nil, errStatus(http.StatusBadRequest, "cluster must name the cluster as its decoys were registered")
 	}
 	var batch kubernetesAuditEventList
-	if err := decodeJSONWithLimit(r, &batch, kubernetesAuditBodyLimit); err != nil {
+	if err := decodeVendorJSON(r, &batch, kubernetesAuditBodyLimit); err != nil {
 		return 0, nil, errWithStatus(http.StatusBadRequest, err)
 	}
 	if len(batch.Items) > maxKubernetesAuditEvents {

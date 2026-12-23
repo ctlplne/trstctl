@@ -16,12 +16,13 @@ import (
 	"trstctl.com/trstctl/internal/inputtext"
 )
 
+// decodeJSON reads a request of trstctl's own API. It refuses a field v does not have.
 func decodeJSON(r *http.Request, v any) error {
 	return decodeJSONWithLimit(r, v, defaultRESTJSONBodyLimit)
 }
 
 func decodeJSONWithLimit(r *http.Request, v any, limit int64) error {
-	return decodeJSONWithLimitOptions(r, v, limit, false)
+	return decodeJSONWithLimitOptions(r, v, limit, true)
 }
 
 func decodeJSONWithLimitOptions(r *http.Request, v any, limit int64, strict bool) error {
@@ -31,7 +32,7 @@ func decodeJSONWithLimitOptions(r *http.Request, v any, limit int64, strict bool
 // decodeOptionalJSON keeps the same size limit and malformed-body checks as
 // decodeJSON, but accepts a truly empty wire body for optional request bodies.
 func decodeOptionalJSON(r *http.Request, v any) error {
-	return decodeJSONWithLimitOptionsEmpty(r, v, defaultRESTJSONBodyLimit, false, true)
+	return decodeJSONWithLimitOptionsEmpty(r, v, defaultRESTJSONBodyLimit, true, true)
 }
 
 func decodeJSONWithLimitOptionsEmpty(r *http.Request, v any, limit int64, strict, allowEmpty bool) error {
@@ -65,7 +66,11 @@ func decodeJSONWithLimitOptionsEmpty(r *http.Request, v any, limit int64, strict
 	if strict {
 		dec.DisallowUnknownFields()
 	}
-	if err := dec.Decode(v); err != nil {
+	err = dec.Decode(v)
+	if name, unknown := unknownJSONField(err); unknown {
+		err = refuseUnknownField(r.Context(), body, v, name)
+	}
+	if err != nil {
 		return errStatus(http.StatusBadRequest, fmt.Sprintf("invalid JSON body: %v", err))
 	}
 	var extra json.RawMessage

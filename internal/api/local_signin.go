@@ -523,7 +523,7 @@ func (a *API) setupClaim(w http.ResponseWriter, r *http.Request) {
 	if err := decodeLDAPAuthBody(w, r, &req); err != nil {
 		req.Code.wipe()
 		req.Passphrase.wipe()
-		a.writeError(w, errStatus(http.StatusBadRequest, "invalid setup request"))
+		a.writeError(w, errStatus(http.StatusBadRequest, "invalid setup request: it takes code, username and passphrase, and nothing else"))
 		return
 	}
 	defer req.Code.wipe()
