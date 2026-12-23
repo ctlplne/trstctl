@@ -27,7 +27,9 @@ Idempotency-Key: register-probectl
 without receiving events. `credential_ref` names a tenant secret
 (`POST /api/v1/secrets/store`) whose value signs every event; leave it out to
 receive unsigned events. `PUT /api/v1/observers/{id}` replaces the configuration
-and `GET /api/v1/observers` lists it. CLI: `trstctl-cli observers register|update|list`.
+and `GET /api/v1/observers` lists it. CLI: `trstctl-cli observers register|update|list`. The console does the same under
+Connect other tools → External observers, choosing the signing secret from a list,
+and shows the latest observations with their verdict in plain words.
 The configuring operator needs `secrets:read` on that exact secret, including
 membership in its restricted project if applicable. Before each signed delivery,
 trstctl checks that operator's current read authority again. If it was revoked,

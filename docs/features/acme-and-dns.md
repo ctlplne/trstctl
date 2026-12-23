@@ -404,7 +404,7 @@ certificates read the `issue` or `issuewild` property; S/MIME orders read
 when the records name another CA or cannot be read. A name with no CAA record
 anywhere up its tree is not restricted. An empty `issuer_domain` turns the
 tenant-wide check off, which is also the state of a tenant that never set one.
-The console has no page for this setting yet; use the API or the CLI.
+The console shows and sets it on Protocols, beside the other ACME settings.
 
 When the
 provider config sets `delegation_target`, the outbox worker verifies the live

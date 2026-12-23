@@ -41,6 +41,7 @@ import { useTranslation, type I18nContextValue, translateNow } from "@/i18n/I18n
 import { IncidentExecutionProof, IncidentSeverityBadge, IncidentSituationSummary } from "./incidents/IncidentsPageParts";
 import { FleetReissuanceConfiguration, FleetReissuanceTable } from "./incidents/FleetReissuanceParts";
 import { OutboxRecoveryPanel } from "./incidents/OutboxRecoveryPanel";
+import { RehearsalsPanel } from "./incidents/RehearsalsPanel";
 import { formatDateTime } from "@/i18n/format";
 import { describeStatus, humanizeStatus, type StatusTone } from "@/lib/statusVocab";
 import { useCapabilityExecution } from "@/lib/capabilities";
@@ -99,9 +100,9 @@ type ResponseIntegrationForm = {
   servicenow_instance_url: string;
   servicenow_token_ref: string;
 };
-type IncidentWorkspaceTab = "overview" | "execute" | "remediation" | "integrations" | "fleet";
+type IncidentWorkspaceTab = "overview" | "execute" | "remediation" | "integrations" | "fleet" | "rehearsals";
 
-const incidentWorkspaceTabIDs: readonly IncidentWorkspaceTab[] = ["overview", "execute", "remediation", "integrations", "fleet"];
+const incidentWorkspaceTabIDs: readonly IncidentWorkspaceTab[] = ["overview", "execute", "remediation", "integrations", "fleet", "rehearsals"];
 
 function incidentWorkspaceTabFromSearchParam(value: string | null, hasIdentityDeepLink: boolean): IncidentWorkspaceTab {
   if (incidentWorkspaceTabIDs.includes(value as IncidentWorkspaceTab)) return value as IncidentWorkspaceTab;
@@ -708,12 +709,19 @@ export function Incidents() {
           { id: "remediation", label: t("incidents.workspace.tabs.remediation") },
           { id: "integrations", label: t("incidents.workspace.tabs.integrations") },
           { id: "fleet", label: t("incidents.workspace.tabs.fleet") },
+          { id: "rehearsals", label: t("incidents.workspace.tabs.rehearsals") },
         ]}
         active={tab}
         onChange={selectTab}
         ariaLabel={t("incidents.workspace.label")}
         idPrefix="incidents"
       />
+
+      {tab === "rehearsals" && (
+        <section {...tabPanelProps("incidents", "rehearsals")} className="border-y border-border py-4">
+          <RehearsalsPanel />
+        </section>
+      )}
 
       <section {...tabPanelProps("incidents", "execute")} className={tab === "execute" ? "grid gap-4 border-y border-border py-4" : "hidden"}>
         <div>

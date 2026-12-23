@@ -4,6 +4,7 @@ import { Building2, ChevronDown, Gauge, Headphones, Network, Plus } from "lucide
 import { useAuth } from "@/auth/AuthProvider";
 import { hasPermission } from "@/lib/access";
 import { AdminHeaderActions } from "@/components/AdminHeaderActions";
+import { SupportAddendumAction } from "@/components/SupportAddendumAction";
 import { PageHeader } from "@/components/PageHeader";
 import { DRPosturePanel } from "@/components/DRPosturePanel";
 import { UpgradePreflightPanel } from "@/components/UpgradePreflightPanel";
@@ -843,6 +844,7 @@ export function AdminSystem() {
                   </SystemTableRegion>
                 </div>
               </div>
+              <SupportAddendumAction />
             </section>
 
             <section className="ui-panel p-comfortable" aria-labelledby="managed-offering-heading">

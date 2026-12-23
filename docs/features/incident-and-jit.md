@@ -1326,6 +1326,11 @@ unclassified one included), and a data set that names stored secrets. Starting
 a run needs `incidents:game-day`, like a fleet re-issuance game day; saving a
 scenario needs `incidents:write`.
 
+The console does the same on Incidents → Failure rehearsals: a five-step form saves
+or revises a scenario (leave "Write my own steps" off to take the steps the server
+proposes), and a run is read as expected against observed with each observation's
+source and the run's label.
+
 ```sh
 trstctl-cli rehearsals scenarios save -f scenario.json
 trstctl-cli rehearsals run <scenario-id> -f run.json      # {"mode":"mocked_rehearsal"}

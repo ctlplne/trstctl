@@ -2140,7 +2140,7 @@ retained versions. `POST /api/v1/transit/keys/delete` / `transit keys delete` wi
 `{"name":"payments","confirm_name":"payments"}` destroys the key and every version.
 Both are irreversible crypto-shredding, so they require the `keys:approve`
 authority rather than `keys:write`; rewrap data to the current version before a
-trim. A keyring saved before the limits existed still opens (up to 256 retained
+trim. The console offers both on the Transit page, after the key's name is typed. A keyring saved before the limits existed still opens (up to 256 retained
 signing versions) and can be trimmed back under them; until it is, creating and
 rotating its keys return HTTP 429.
 

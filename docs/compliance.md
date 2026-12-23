@@ -400,6 +400,9 @@ trstctl-cli archives legal-holds list
 trstctl-cli --idempotency-key release-segment-1 archives legal-holds release HOLD_ID --force
 ```
 
+The console lists these holds under **Audit** > **Signatures and export** > **Archive
+legal holds**, reviews a hold before placing it, and asks again before a release.
+
 A hold reads failed, with the reason, when the bucket does not have Object Lock or
 the object is gone; a bucket that acknowledges a hold without applying it leaves the
 hold pending while the outbox retries.
@@ -480,6 +483,10 @@ now (1 to 366, default 30), compared with the newest completed scheduled one:
 trstctl-cli reports assurance --days 30
 ```
 
+The console offers the same report under **Audit** > **Reports on demand**: choose the
+report, read it in the page, and save it as JSON or as the self-contained HTML (the
+console never renders that HTML itself).
+
 Scheduled, each run covers the interval before its due edge and is compared
 with the schedule's previous completed run, which is read back from the
 archive and verified first. Add `dispatch` to announce each completed run on
@@ -505,6 +512,10 @@ trstctl-cli compliance report-runs download RUN_ID > signed-report.json
 trstctl-cli compliance report-runs verify --report signed-report.json \
   --public-key report-signing-key.pem --html assurance-report.html
 ```
+
+The console's **Policy** page has the same two steps beside each schedule's signed
+runs: **Download signing key** saves the PEM and shows its `sha256`, and **Run now**
+(`audit:write`) makes an enabled schedule due immediately after a confirmation.
 
 The verifier checks the signature over the run's manifest with the pinned key
 (the key inside the file is never trusted) and that the manifest binds a
@@ -557,6 +568,10 @@ before scheduling it, render it unsigned over any window of up to 92 days:
 ```sh
 trstctl-cli reports evidence access_evidence --from 2026-10-01T00:00:00Z --through 2026-11-01T00:00:00Z
 ```
+
+**Audit** > **Reports on demand** renders the same unsigned report for a first and last
+day (UTC, at most 92 days) and saves it as JSON. The cryptographic risk report is there
+too, with a CSV download.
 
 ## What the operator must still do
 

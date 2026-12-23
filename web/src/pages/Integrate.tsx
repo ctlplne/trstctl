@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, BookOpen, Clipboard, Download, ShieldCheck } from "lucide-react";
 import { CMDBCertificateExportPanel } from "@/pages/integrate/CMDBCertificateExportPanel";
+import { ExternalObserversPanel } from "@/pages/integrate/ExternalObserversPanel";
 import { Dialog } from "@/components/Dialog";
 import { PageHeader } from "@/components/PageHeader";
 import { SectionCard } from "@/components/dashboard";
@@ -50,12 +51,13 @@ interface DriftRow {
   status: DriftStatus;
 }
 
-type IntegrateDisclosure = "developer" | "gitops" | "delivery";
+type IntegrateDisclosure = "developer" | "gitops" | "delivery" | "observers";
 
 const closedDisclosures: Record<IntegrateDisclosure, boolean> = {
   developer: false,
   gitops: false,
   delivery: false,
+  observers: false,
 };
 
 const manifestTypes: Array<{ value: ManifestType; labelKey: MessageKey }> = [
@@ -498,6 +500,14 @@ export function Integrate() {
           </div>
         </SectionCard>
         <CMDBCertificateExportPanel />
+      </IntegrationDisclosurePanel>
+
+      <IntegrationDisclosurePanel
+        title={t("integrate.design.disclosure.observers")}
+        open={open.observers}
+        onToggle={(value) => setOpen((current) => ({ ...current, observers: value }))}
+      >
+        <ExternalObserversPanel />
       </IntegrationDisclosurePanel>
 
       <Dialog

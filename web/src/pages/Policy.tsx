@@ -1016,6 +1016,7 @@ function PolicyContent() {
                 schedules={reportSchedules}
                 scheduleAction={scheduleAction}
                 onToggleSchedule={(schedule) => void toggleReportSchedule(schedule)}
+                onScheduleRunRequested={() => void refreshComplianceReporting()}
               />
             )}
             {nhiComplianceReport && <NHIComplianceReportPanel report={nhiComplianceReport} />}

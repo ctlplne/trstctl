@@ -7,6 +7,7 @@ import { useAuth } from "@/auth/AuthProvider";
 import { hasPermission } from "@/lib/access";
 import { AssistantTools } from "./AssistantTools";
 import { PageHeader } from "@/components/PageHeader";
+import { SupportAddendumAction } from "@/components/SupportAddendumAction";
 import { UnavailableState } from "@/components/StatePrimitives";
 import { cn } from "@/lib/utils";
 import { apiProblemMessage } from "@/lib/apiProblem";
@@ -153,6 +154,7 @@ function ProductHelpHandoff({ reason, support, onRetry }: { reason: Availability
           <p className="font-semibold">{t("assistant.availability.bundleTitle")}</p>
           <p className="mt-1 text-muted-foreground">{t("assistant.availability.bundleWarning")}</p>
           <p className="mt-2 text-muted-foreground">{t("assistant.availability.designPartner")}</p>
+          <SupportAddendumAction />
         </div>
 
         {licensedSupport && (

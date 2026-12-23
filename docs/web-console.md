@@ -582,7 +582,10 @@ an explicit deprecated key-returning mode linked to its Audit receipts, and the
 Transit console for safe key-metadata readback, typed key creation/selection/rotation,
 and encrypt/decrypt/rewrap/HMAC/sign operations (`/api/v1/transit/*`). Key material
 never enters the browser; a decrypted value appears only in the dismissible reveal
-panel.
+panel. A separate **Destroy old versions or a key** card (`keys:approve`) destroys the
+versions below a chosen version, or the whole key. Both end the ability to decrypt or
+verify what was made under the destroyed versions, so each asks for the key's name
+to be typed and shows the server's refusal and its reason when it declines.
 **One-time secret sharing** (`/secrets/sharing`) covers authenticated token delivery and
 separate ephemeral API keys. A share is configured, reviewed without sending its
 value, created from the server-keyed plan, revealed once, and then redeemed/verified.
@@ -692,14 +695,33 @@ Selecting or removing a channel requires a fresh review. A schedule can also ope
 a ServiceNow ticket for each completed run. The review lists those
 announcements under **After each completed run**, the schedule list shows
 **Announced on**, and each signed run says where it was announced or why its ticket
-was skipped.
+was skipped. **Run now** (`audit:write`, enabled schedules only) asks for confirmation,
+then makes the schedule due immediately; the report worker makes the signed run on its
+next pass, so the run appears under **Signed runs** a little later. **Download signing
+key** (`audit:read`), beside the signed runs, saves the public key every scheduled report
+is signed with as a PEM file and shows its SHA-256 for comparison over another channel.
 
 **Change history** opens with the newest 50 matching tenant events and answers who
 changed what, when, and whether the last event shown records a result. It does not
 call that window the complete history. **Search activity** opens the filters, event rows, and
-exact event detail. Signatures and export, plus collector delivery, remain in two
+exact event detail. Signatures and export, reports on demand, and collector delivery remain in three
 separate closed sections until requested. This keeps the default page calm without
 removing tenant-scoped evidence or operational controls.
+
+**Reports on demand** reads one report in the page and saves it as a file. The customer
+assurance report takes a number of days (1 to 366, default 30) and the five evidence
+reports take a first and last day in UTC (default the last 7 days, at most 92). The
+cryptographic risk report needs `risk:read`; the others need `audit:read`. The page
+shows counts, tables, what the report could not observe, and says when a list or the
+risk table was cut short. **Download JSON** saves the report as served; the risk report
+also offers **Download CSV**, and the assurance report **Download HTML**. The server's
+HTML is only ever saved, never shown in the console. A feature that is switched off
+reads as not available on this installation, not as an error.
+
+Under **Signatures and export**, **Archive legal holds** lists every hold with the state
+the bucket read back (`audit:read`). With `audit:write`, **Review hold** shows the exact
+object and reason before **Place hold**, and each row's **Release** asks again before it
+sends the request. A hold that belongs to a report run is released from that run.
 
 The tool chip is a server-side filter, not a word search. Workloads & Machines
 includes trust configuration, attestation, issuance, SPIFFE, SSH, agents, and
@@ -787,6 +809,18 @@ remain UTC.
   bulkheads. Its route-safety statement is derived from the served channel and
   routing-policy APIs; it never claims that a human received an alert.
 
+- **Failure rehearsals** (Incidents → Failure rehearsals) — save a failure to
+  rehearse (approval resumption, target outage, renewal failure, revoked credential,
+  stale policy, restore or retry), choose its candidate and data set from what the
+  console already lists, and replay it in one of four modes. A new scenario starts
+  from the steps the server proposes for its kind; a revision keeps earlier runs on
+  the revision they replayed. A run is read as expected against observed, step by
+  step, with the source of each observation and the server's own label, so a
+  mocked success reads `mocked: matched` and never looks live. Starting a run asks
+  for a confirmation and needs `incidents:game-day` (a sandbox run also needs
+  `connectors:write`); saving needs `incidents:write`. Backed by
+  `/api/v1/rehearsals/scenarios` and `/api/v1/rehearsals/runs/{id}`.
+
 - **Incidents** — the response console: compromise → blast radius →
   replacement-before-revoke → automated revoke/rotate/right-size playbooks →
   Splunk/Jira/Slack/ServiceNow dispatch → evidence, plus break-glass online m-of-n
@@ -851,6 +885,13 @@ catalog and provider-config table (preflight, edit, delete; configs are provisio
 outside the console) support ACME's DNS-01 challenge; an MDM/SCEP panel does the same
 for Intune-style SCEP, plus challenge rotation and allow/deny telemetry.
 
+The **CAA issuer for ACME orders** panel shows and sets the one issuer name the
+tenant's ACME server checks live CAA records against before it finalizes any order
+(`GET` and `PUT /api/v1/acme/caa-policy`, `issuers:read` and `issuers:write`). It says
+that an order whose names carry CAA records for another CA, or whose records cannot
+be read, is refused with the ACME `caa` error. A change is reviewed before it is
+sent; an empty name turns the tenant-wide check off.
+
 The read-only **ARI posture** panel calls `GET /api/v1/acme/ari/posture` with
 `lifecycle:read`. It separates trstctl's own ACME publication from external CA
 fetching and local estimates. Each row labels its window source, external CA,
@@ -894,7 +935,15 @@ repeatable. Its single **Add integration** action is a chooser, not a fake form.
 links to the real destination, alert/webhook, secret-sync, CA, or runnable-API
 configuration screen.
 
-The detailed enrollment and developer surfaces remain available in three closed
+The **External observers** section registers the monitors outside trstctl that
+report what an endpoint serves (`notifications:write`; name, events address, the
+signing secret chosen from the tenant's secrets, enabled), and lists the latest
+observations (`discovery:read`) with the verdict in plain words, filtered by observer
+or endpoint. A mismatch links to the certificate trstctl deployed at that endpoint.
+It sits here because an observer is a connection to an outside system that sends
+reports in and receives events out, like the other things this page connects.
+
+The detailed enrollment and developer surfaces remain available in closed
 sections. They preserve copyable ACME/EST/SCEP URLs, the Go, TypeScript, Python,
 and Java SDKs, Terraform provider, cert-manager issuer, SPIRE upstream authority,
 live GitOps manifest generation, policy dry-run, and drift comparison. The GitOps
@@ -1111,6 +1160,11 @@ runtime or load the Model Context Protocol (MCP) tool catalog until the operator
 the corresponding workspace or detail. A server with Product help disabled therefore
 shows a calm overview instead of an unrelated availability error before the user asks
 for help.
+
+In **System health**, with the support terms, **Download support addendum** (`certs:read`) saves
+the aggregate, redacted enrollment diagnostics (failure counts by protocol and cause)
+to add to a support bundle. The console does not build the bundle itself; that stays
+`trstctl support-bundle` on the command line.
 
 After **Ask a question**, the default form accepts plain language and reads only
 certificates, owners, dependency links, cryptography inventory, and change-history

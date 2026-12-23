@@ -10,6 +10,11 @@
   custodian, the setup wizard among them, showed a one-person installation an **Approve**
   button that stayed disabled. They now offer single-operator mode where it is off and
   the approval where it is on. The wizard asks whether you work alone.
+- The console has pages for what only the API and the CLI offered: reports on demand
+  (customer assurance, cryptographic risk and five kinds of evidence) with their downloads,
+  **Run now** and the signing key for scheduled reports, legal holds in the audit archive,
+  failure rehearsals, external observers and what they saw, the CAA policy of the ACME
+  server, and the destruction of Transit keys and of their old versions.
 - CA ceremonies that wait for an approval are listed: under **Certificate authorities →
   Lifecycle**, at `GET /api/v1/ca/ceremonies` and with `trstctl-cli ca ceremonies list`.
   Finding one took its ID.

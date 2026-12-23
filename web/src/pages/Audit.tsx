@@ -23,11 +23,13 @@ import type { MessageKey } from "@/i18n/messages";
 import { AuditEvidenceBundle } from "@/pages/audit/AuditEvidenceBundle";
 import { AuditAnchoringPanel } from "@/pages/audit/AuditAnchoringPanel";
 import { AuditArchivePanel } from "@/pages/audit/AuditArchivePanel";
+import { AuditLegalHoldsPanel } from "@/pages/audit/AuditLegalHoldsPanel";
+import { AuditReportsPanel } from "@/pages/audit/AuditReportsPanel";
 import { AuditFeedPanel } from "@/pages/audit/AuditFeedPanel";
 import { auditPresentation, type AuditPresentation } from "@/pages/audit/presentation";
 
 type Notice = { kind: "permission" | "error"; message: string };
-type Disclosure = "search" | "evidence" | "collectors";
+type Disclosure = "search" | "evidence" | "reports" | "collectors";
 const noReadableEvents: readonly AuditReadableEvent[] = [];
 
 interface FilterState {
@@ -101,7 +103,7 @@ function AuditWorkspace() {
   // rather than it being exported once for an audit and never read.
   const [exportFormat, setExportFormat] = useState<string>("jws");
   const [busy, setBusy] = useState(false);
-  const [open, setOpen] = useState<Record<Disclosure, boolean>>({ search: explicitlyScoped, evidence: false, collectors: false });
+  const [open, setOpen] = useState<Record<Disclosure, boolean>>({ search: explicitlyScoped, evidence: false, reports: false, collectors: false });
   const searchInputRef = useRef<HTMLInputElement>(null);
   const exportController = useRef<AbortController | null>(null);
 
@@ -515,7 +517,16 @@ function AuditWorkspace() {
           {events && <HashChainPanel events={events} />}
           <AuditAnchoringPanel />
           <AuditArchivePanel />
+          <AuditLegalHoldsPanel />
         </div>
+      </AuditDisclosure>
+
+      <AuditDisclosure
+        title={t("audit.design.disclosure.reports")}
+        open={open.reports}
+        onToggle={(value) => setOpen((current) => ({ ...current, reports: value }))}
+      >
+        <AuditReportsPanel />
       </AuditDisclosure>
 
       <AuditDisclosure

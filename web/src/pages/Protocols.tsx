@@ -24,6 +24,7 @@ import { ARIPosturePanel } from "@/pages/protocols/ARIPosturePanel";
 import { EABCredentialsPanel } from "@/pages/protocols/EABCredentialsPanel";
 import { ACMEOperatorPanel } from "@/pages/protocols/ACMEOperatorPanel";
 import { ACMEAdminPanel } from "@/pages/protocols/ACMEAdminPanel";
+import { ACMECAAPolicyPanel } from "@/pages/protocols/ACMECAAPolicyPanel";
 import { ESTOperatorPanel } from "@/pages/protocols/ESTOperatorPanel";
 import { EnrollmentReceipt } from "@/pages/protocols/EnrollmentReceipt";
 import estCommands from "@/pages/protocols/estClientSetup.json";
@@ -916,6 +917,7 @@ function ProtocolOverview() {
           </details>
 
           <ACMEOperatorPanel />
+          <ACMECAAPolicyPanel />
           <ACMEAdminPanel />
           <ESTOperatorPanel />
           <SCEPOperatorPanel />

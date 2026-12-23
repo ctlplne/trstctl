@@ -5,6 +5,7 @@ import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import type { MessageKey } from "@/i18n/messages";
 import { api, type ComplianceInventoryReport, type ComplianceReportSchedule, type NHIComplianceReport } from "@/lib/api";
 import { useApiQuery, useQueryClient } from "@/lib/query";
+import { ReportSigningKeyDownload, ScheduleRunNow } from "./ScheduleReportActions";
 
 // A208: the state of the legal hold a report hold sets in the archive bucket.
 const storageHoldMessageKeys: Record<string, MessageKey> = {
@@ -30,6 +31,8 @@ const reportTypeMessageKeys: Record<string, MessageKey> = {
   cbom_posture: "policy.reportType.cbomPosture",
   audit_summary: "policy.reportType.auditSummary",
   nhi_compliance_mapping: "policy.reportType.nhiComplianceMapping",
+  crypto_risk: "policy.reportType.cryptoRisk",
+  customer_assurance: "policy.reportType.customerAssurance",
   lifecycle_evidence: "policy.reportType.lifecycleEvidence",
   access_evidence: "policy.reportType.accessEvidence",
   rotation_evidence: "policy.reportType.rotationEvidence",
@@ -42,11 +45,13 @@ export function ComplianceInventoryReportPanel({
   schedules,
   scheduleAction,
   onToggleSchedule,
+  onScheduleRunRequested,
 }: {
   report: ComplianceInventoryReport;
   schedules: ComplianceReportSchedule[];
   scheduleAction: string | null;
   onToggleSchedule: (schedule: ComplianceReportSchedule) => void;
+  onScheduleRunRequested?: (schedule: ComplianceReportSchedule) => void;
 }) {
   const { formatDate, formatDateTime, t } = useTranslation();
   const rows = schedules.length > 0 ? schedules : report.schedules;
@@ -137,6 +142,7 @@ export function ComplianceInventoryReportPanel({
                         >
                           {t("policy.reporting.runs")}
                         </Button>
+                        <ScheduleRunNow schedule={schedule} onRequested={onScheduleRunRequested} />
                       </td>
                     </tr>
                     {expandedSchedule === schedule.id && (
@@ -224,6 +230,7 @@ function ScheduledReportRuns({ schedule }: { schedule: ComplianceReportSchedule 
           {t("policy.reporting.refreshRuns")}
         </Button>
       </div>
+      <ReportSigningKeyDownload />
       {runs.loading && <p role="status">{t("policy.reporting.loadingRuns")}</p>}
       {runs.error && (
         <p role="alert" className="text-destructive">
