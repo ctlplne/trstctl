@@ -100,8 +100,7 @@ func TestSecretRotationScheduleReferenceIdentityAcrossTheUpgrade(t *testing.T) {
 			err = errors.New("not acquired: " + string(got.ClaimState))
 		}
 		if err == nil {
-			// The run begins when it is due, so it stands for no later due time.
-			_, err = st.ExecSystem(ctx, `UPDATE secret_rotation_schedule_commands SET created_at = due_at WHERE tenant_id = $1 AND run_id = $2::uuid`, tenantA, got.RunID)
+			beginScheduleRunWhenDue(t, st, got.RunID)
 		}
 		return claimed{command: got, tick: tick}, err
 	}
@@ -275,4 +274,13 @@ func TestSecretRotationScheduleReferenceIdentityAcrossTheUpgrade(t *testing.T) {
 		t.Fatalf("mixed-shape rebuild: %+v err=%v, want the state before it %+v", after, err, before)
 	}
 	_ = schedule
+}
+
+// beginScheduleRunWhenDue moves the start of a claimed run to its due time, so that it stands
+// for no later one.
+func beginScheduleRunWhenDue(t *testing.T, st *store.Store, runID string) {
+	t.Helper()
+	if _, err := st.ExecSystem(t.Context(), `UPDATE secret_rotation_schedule_commands SET created_at = due_at WHERE tenant_id = $1 AND run_id = $2::uuid`, tenantA, runID); err != nil {
+		t.Fatalf("begin run %s when it is due: %v", runID, err)
+	}
 }
