@@ -194,7 +194,7 @@ func (f *firstRunner) Run(ctx context.Context) error {
 				return fmt.Errorf("first run: read install state: %w", err)
 			}
 			if !found {
-				ours, err := f.registeredByFirstRun(ctx, tenantID)
+				ours, err := registeredByFirstRun(ctx, f.log, f.st, tenantID)
 				if err != nil {
 					return err
 				}
@@ -242,8 +242,8 @@ func (f *firstRunner) registerDefaultTenant(ctx context.Context) (string, error)
 // registeredByFirstRun reports whether the tenant's registration event names
 // the first-run actor: the way a restart after a crash between registration
 // and the first secret adopts its own tenant and no one else's.
-func (f *firstRunner) registeredByFirstRun(ctx context.Context, tenantID string) (bool, error) {
-	tenant, err := f.st.GetTenant(ctx, tenantID)
+func registeredByFirstRun(ctx context.Context, log *events.Log, st *store.Store, tenantID string) (bool, error) {
+	tenant, err := st.GetTenant(ctx, tenantID)
 	if err != nil {
 		return false, fmt.Errorf("first run: read tenant: %w", err)
 	}
@@ -251,8 +251,8 @@ func (f *firstRunner) registeredByFirstRun(ctx context.Context, tenantID string)
 		return false, nil
 	}
 	var ours bool
-	err = f.log.WithHistoryRead(ctx, func(readCtx context.Context) error {
-		ev, found, err := f.log.EventAtSequence(readCtx, tenant.EventSeq)
+	err = log.WithHistoryRead(ctx, func(readCtx context.Context) error {
+		ev, found, err := log.EventAtSequence(readCtx, tenant.EventSeq)
 		if err != nil {
 			return err
 		}
@@ -290,7 +290,7 @@ func (f *firstRunner) Status(ctx context.Context) (string, error) {
 	case found:
 		return SetupStatusUnclaimed, nil
 	}
-	ours, err := f.registeredByFirstRun(ctx, tenantID)
+	ours, err := registeredByFirstRun(ctx, f.log, f.st, tenantID)
 	if err != nil || !ours {
 		return SetupStatusDisabled, err
 	}

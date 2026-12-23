@@ -54,8 +54,8 @@ type TokenCreateOptions struct {
 	// longer one is refused. Where the operator set that limit to 0 (unlimited)
 	// and names no lifetime, the token does not expire (C0193).
 	ExpiresIn time.Duration
-	// Claimed selects the workspace claimed by the installation's first local
-	// administrator instead of TenantID. It never registers a workspace.
+	// Claimed selects the installation's own workspace instead of TenantID (see
+	// installationWorkspace). It never registers a workspace.
 	Claimed bool
 }
 
@@ -63,19 +63,40 @@ type TokenCreateOptions struct {
 // options are validated, before the store that names it is open.
 const claimedPlaceholderTenant = "00000000-0000-4000-8000-000000000000"
 
-var errNoClaimedWorkspace = errors.New("no unique claimed workspace. Open the link that 'trstctl setup-link' prints and create the first administrator, " +
-	"or work without a browser in a new workspace: trstctl token create --tenant <a new UUID>")
+var errNoClaimedWorkspace = errors.New("no unique workspace of this installation: no first administrator claimed one, and it has none or several. " +
+	"Name one with --tenant <UUID>; an unknown UUID registers a new one")
 
-// resolveClaimedWorkspace names the unique workspace the first local
-// administrator claimed and proves its retained registration. A missing,
-// ambiguous or vanished claim is an error, never a new registration.
-func resolveClaimedWorkspace(ctx context.Context, log *events.Log, st *store.Store) (string, error) {
+// installationWorkspace names this installation's own workspace: the one that its first
+// administrator claimed or, before that, the one that its first start registered. So a first
+// token needs no browser, and no second workspace beside the first: with two, the built-in CA
+// signs only names assigned to each. Whoever runs the command can read the setup link too.
+func installationWorkspace(ctx context.Context, log *events.Log, st *store.Store) (string, error) {
 	tenantID, found, err := st.LocalSignInTenant(ctx)
+	if err != nil || found {
+		return tenantID, err
+	}
+	tenantID, count, err := st.SoleTenantID(ctx)
 	if err != nil {
 		return "", err
 	}
-	if !found {
-		return "", errNoClaimedWorkspace
+	if count == 1 {
+		ours, err := registeredByFirstRun(ctx, log, st, tenantID)
+		if err != nil {
+			return "", err
+		}
+		if ours {
+			return tenantID, nil
+		}
+	}
+	return "", errNoClaimedWorkspace
+}
+
+// resolveClaimedWorkspace is installationWorkspace with its retained registration proved. A
+// missing, ambiguous or vanished workspace is an error, never a new registration.
+func resolveClaimedWorkspace(ctx context.Context, log *events.Log, st *store.Store) (string, error) {
+	tenantID, err := installationWorkspace(ctx, log, st)
+	if err != nil {
+		return "", err
 	}
 	if _, err := orchestrator.ResolveLiveTenantRegistrationAuthority(ctx, log, st, tenantID); err != nil {
 		return "", err
@@ -252,7 +273,7 @@ func runTokenCreate(ctx context.Context, cfg *config.Config, opts TokenCreateOpt
 		}
 	} else if newTenant, err = registerOrVerifyBootstrapTenant(ctx, log, st, svc.RegisterTenant, command.TenantID, command.TenantName,
 		func(ctx context.Context) error {
-			return admitSecondTenant(ctx, st, cfg.CA.TenantDNSNamespaces, command.AllowUnassignedNames)
+			return admitHostTenant(ctx, st, cfg.CA.TenantDNSNamespaces, command.AllowUnassignedNames)
 		}); err != nil {
 		return "", nil, err
 	}

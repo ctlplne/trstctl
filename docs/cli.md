@@ -940,12 +940,13 @@ Use the **server** executable on the control-plane host to create a token
 for `trstctl-cli`. The command returns a secret on standard output only once.
 Capture it in a private shell with tracing off.
 
-If you claimed the first local administrator in the browser, use
-`trstctl token create --claimed` from the running embedded server's working
-directory as its operating-system user on Linux or macOS. The command checks
-the registration for the workspace that owns the installation claim. It
-refuses an absent or ambiguous claim, a missing service socket and any
-explicit `--tenant` or `--tenant-name` argument. See the
+`trstctl token create --claimed` makes a token for the installation's own workspace: the
+one that the first administrator claimed in the browser or, before that, the one that the
+first start registered. So a first token needs no browser, and the setup link still
+creates the first administrator later. Run it from the running embedded server's working
+directory as its operating-system user on Linux or macOS. It registers nothing, and
+refuses an installation with several workspaces that nobody claimed, a missing service
+socket and any explicit `--tenant` or `--tenant-name` argument. See the
 [read-only inventory example](getting-started.md#optional-cli-token-for-the-bare-binary).
 
 Use `--tenant` only when you intend to select a particular UUID or register
@@ -964,13 +965,10 @@ trstctl token create --tenant <uuid> [--subject <name>] [--scopes a,b,c] [--tena
 
 `trstctl token create --list-scopes` prints every scope with what it allows.
 
-A new UUID is also the way to a first token without a browser: `--tenant "$(uuidgen)"`
-makes a workspace of its own, before or after somebody claims the installation in the
-console.
-
-The second workspace of an installation is refused while the first one has live
-certificates from the built-in CA and no DNS names are assigned, because those
-certificates could then no longer renew. [Assign the
+With two or more workspaces, the built-in CA signs only the DNS names that are assigned to
+each. While none are assigned, a second workspace is therefore refused if the first one has
+live certificates from that CA, which could then no longer renew, or if nobody has claimed
+the first one, because `--claimed` is then what you want. [Assign the
 names](configuration.md#tenant-names-under-the-platform-ca), or add
 `--allow-unassigned-names` when that is intended.
 

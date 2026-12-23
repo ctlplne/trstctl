@@ -154,7 +154,7 @@ func TestFirstRunRegistersOneDefaultOrganizationAndOneLiveSecret(t *testing.T) {
 		t.Fatalf("keygen decision = %+v found=%v err=%v", keygen, found, err)
 	}
 	// The registration names the first-run actor.
-	if ours, err := a.registeredByFirstRun(t.Context(), tenant); err != nil || !ours {
+	if ours, err := registeredByFirstRun(t.Context(), a.log, a.st, tenant); err != nil || !ours {
 		t.Fatalf("registration actor not first-run: %v %v", ours, err)
 	}
 }

@@ -566,7 +566,7 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, st
 
 	fs := flag.NewFlagSet("trstctl token create", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	claimed := fs.Bool("claimed", false, "use the workspace claimed by the first local administrator: through the running embedded server, or from the deployment's external PostgreSQL (Compose)")
+	claimed := fs.Bool("claimed", false, "use this installation's own workspace: the one its first administrator claimed or, before that, the one its first start registered. Through the running embedded server, or from the deployment's external PostgreSQL (Compose)")
 	tenant := fs.String("tenant", "", "explicit workspace UUID instead of --claimed. An unknown UUID creates a new workspace")
 	tenantName := fs.String("tenant-name", "default", "human label recorded for a freshly registered tenant")
 	allowUnassigned := fs.Bool("allow-unassigned-names", false, "register a second tenant although no DNS names are assigned under ca.tenant_dns_namespaces and the first tenant's certificates from the built-in issuing CA then no longer renew")

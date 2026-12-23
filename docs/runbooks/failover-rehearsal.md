@@ -100,17 +100,16 @@ start_replica b 8444; b=$!
 wait_ready b 8444 "$b"
 ```
 
-Print the one-time link, open it, and create the first administrator; the token in the
-next step belongs to the workspace that this creates. The console warns about each
-replica's own certificate, which only this rehearsal has.
+To use the console as well, print the one-time link, open it, and create the first
+administrator. It warns about each replica's own certificate, which only this rehearsal has.
+The rest works without it.
 
 ```bash
 (cd a && TRSTCTL_SERVER_ADDR=127.0.0.1:8443 "$BIN/trstctl" setup-link)
 ```
 
-Then make an API token, and one CA file with both replicas' certificates. Without a
-browser, skip the link and use `--tenant "$(uuidgen)"` instead of `--claimed`: that
-creates a workspace of its own.
+Then make an API token for the installation's workspace, and one CA file with both
+replicas' certificates.
 
 ```bash
 "$BIN/trstctl" token create --claimed --subject rehearsal --scopes "*" > shared/token

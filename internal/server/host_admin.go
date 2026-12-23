@@ -70,13 +70,8 @@ func (s *Server) runHostCommand(ctx context.Context, cfg *config.Config, req hos
 			if tenantID != "" || req.TenantName != "" {
 				return zero, nil, errors.New("a claimed workspace command cannot specify a tenant")
 			}
-			var found bool
-			tenantID, found, err = s.store.LocalSignInTenant(ctx)
-			if err != nil {
+			if tenantID, err = installationWorkspace(ctx, s.log, s.store); err != nil {
 				return zero, nil, err
-			}
-			if !found {
-				return zero, nil, errNoClaimedWorkspace
 			}
 			// Include the resolved workspace in the one-time delivery binding.
 			req.TenantID = tenantID
@@ -96,7 +91,7 @@ func (s *Server) runHostCommand(ctx context.Context, cfg *config.Config, req hos
 		} else {
 			newTenant, err = registerOrVerifyBootstrapTenant(ctx, s.log, s.store, s.orch.RegisterTenant, tenantID, command.TenantName,
 				func(ctx context.Context) error {
-					return admitSecondTenant(ctx, s.store, s.tenantDNSNamespaces, req.AllowUnassignedNames)
+					return admitHostTenant(ctx, s.store, s.tenantDNSNamespaces, req.AllowUnassignedNames)
 				})
 		}
 		if err != nil {

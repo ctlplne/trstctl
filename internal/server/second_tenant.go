@@ -35,3 +35,23 @@ func admitSecondTenant(ctx context.Context, st *store.Store, assigned tenantname
 		"Assign the names of every tenant that uses this CA and restart the control plane, then register the tenant",
 		api.ErrUnassignedTenantNames, first, live)
 }
+
+// admitHostTenant is admitSecondTenant for a new workspace named on the host. The first start
+// registered one already, and until somebody claims it, whoever names another most likely wants
+// a first token without a browser. That would end with a CA that signs for neither.
+func admitHostTenant(ctx context.Context, st *store.Store, assigned tenantnames.Grants, allow bool) error {
+	if err := admitSecondTenant(ctx, st, assigned, allow); err != nil || allow || len(assigned) != 0 {
+		return err
+	}
+	first, count, err := st.SoleTenantID(ctx)
+	if err != nil || count != 1 {
+		return err
+	}
+	state, found, err := st.InstallStateFor(ctx, first)
+	if err != nil || !found || state.State == store.InstallClaimed {
+		return err
+	}
+	return fmt.Errorf("%w: this installation already has a workspace, which nobody has claimed yet. For a token of that one, use --claimed instead of --tenant. "+
+		"With a second one the built-in issuing CA signs only DNS names assigned to each under ca.tenant_dns_namespaces, and none are assigned; "+
+		"to add another one all the same, use --allow-unassigned-names", api.ErrUnassignedTenantNames)
+}

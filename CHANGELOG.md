@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+- The first API token needs no browser: `trstctl token create --claimed` works before
+  anyone has claimed the installation. The documented way was a second workspace, beside
+  which the built-in CA then refused every name; such a workspace is now refused unless
+  you add `--allow-unassigned-names`.
 - A change goes on for up to a minute after its client stopped waiting, and its result is
   kept for a repeated request with the same `Idempotency-Key`. A browser that was closed or
   a script with a short timeout left a site half set up. `trstctl-cli` waits two minutes
