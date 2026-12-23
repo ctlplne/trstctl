@@ -174,7 +174,7 @@ func (a *API) cryptoRiskInputs(ctx context.Context, tenantID string, now time.Ti
 			v := rogueCertificateVerdict(c, discovered)
 			algorithm, bits := certificateKeySize(c)
 			cert := cryptorisk.Certificate{
-				ID: c.ID, Subject: c.Subject, Issuer: c.Issuer, Serial: c.Serial, Fingerprint: c.Fingerprint,
+				ID: c.ID, Subject: c.Subject, Issuer: c.Issuer, Serial: store.DisplaySerial(c.Serial), Fingerprint: c.Fingerprint,
 				Algorithm: algorithm, KeyBits: bits, WeakReasons: v.WeakReasons, Dependents: certificateDependents(g, c.ID),
 			}
 			if v.Distrusted() {

@@ -6,6 +6,7 @@ import { useAuth } from "@/auth/AuthProvider";
 import { AgentRollout } from "./AgentRollout";
 import { CredentialChip } from "@/components/CredentialChip";
 import { AgentInstallInstructions } from "@/components/AgentInstallInstructions";
+import { HostDeployChoice } from "@/components/HostDeployChoice";
 import { AgentChannelSetup } from "@/components/AgentChannelSetup";
 import { HostRenewalGuide } from "@/components/HostRenewalGuide";
 import { Dialog } from "@/components/Dialog";
@@ -142,6 +143,8 @@ function ScopedAgents() {
   // (epic A2). Host is the default because it is what an agent with no grant
   // already is — offering "none" would offer something that does not exist.
   const [tokenRoles, setTokenRoles] = useState<AgentRole[]>(["host"]);
+  // Asked before the token exists: it decides which command the person copies.
+  const [deployHere, setDeployHere] = useState(true);
   const [enrollmentPlan, setEnrollmentPlan] = useState<{ requestKey: string; preview: EnrollmentPlanPreview } | null>(null);
   const [tokenIdentity, setTokenIdentity] = useState("");
   const [tokenBusy, setTokenBusy] = useState(false);
@@ -725,6 +728,7 @@ function ScopedAgents() {
             {tokenRoles.includes("network") && <p className="text-sm text-status-warning">{translateNow("source.agent.role.relay.warning.a2r0le0007")}</p>}
             {tokenRoles.length === 0 && <p className="text-sm text-muted-foreground">{translateNow("source.agent.role.empty.a2r0le0008")}</p>}
           </fieldset>
+          {tokenRoles.includes("host") && !token && <HostDeployChoice deploy={deployHere} onChange={setDeployHere} disabled={tokenBusy} />}
           {tokenError && <ErrorState title={translateNow("source.could.not.mint.enrollment.token.7b0b6374e9")}>{tokenError}</ErrorState>}
           {currentEnrollmentPlan && (
             <section
@@ -827,7 +831,7 @@ function ScopedAgents() {
                         {installPlan.blockedReason}
                       </p>
                     ) : (
-                      <AgentInstallInstructions plan={installPlan} />
+                      <AgentInstallInstructions plan={installPlan} deploy={deployHere} />
                     )}
                   </dd>
                 </div>

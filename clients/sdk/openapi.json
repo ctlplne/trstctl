@@ -17928,6 +17928,43 @@
             ],
             "type": "object"
           },
+          "revoked_in_service": {
+            "description": "the newest revoked identities whose certificate a site still serves; nothing replaces those certificates by itself",
+            "items": {
+              "properties": {
+                "identity_id": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "revoked_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "serial": {
+                  "type": "string"
+                },
+                "target": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "identity_id",
+                "name",
+                "target",
+                "serial",
+                "revoked_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "revoked_in_service_total": {
+            "description": "how many such identities there are in all",
+            "type": "integer"
+          },
           "source_breakdown": {
             "items": {
               "$ref": "#/components/schemas/CertificateSourceHealth"
@@ -18248,6 +18285,10 @@
           },
           "next_cursor": {
             "type": "string"
+          },
+          "total": {
+            "description": "How many certificates match the search, status and expiry window in all. The first page carries it; later pages leave it out.",
+            "type": "integer"
           }
         },
         "required": [
@@ -34533,6 +34574,10 @@
             "description": "The issuance needs a requester key: this tenant has control-plane key generation off and neither a CSR nor an agent-executed target would supply one.",
             "type": "boolean"
           },
+          "no_notification_channel": {
+            "description": "A revocation review only: this installation has no notification channel, so no one is told outside the console.",
+            "type": "boolean"
+          },
           "observed_status": {
             "description": "For an accepted X.509 issuance, the observed signing result at preview time. Use this for display. The from field remains the internal lifecycle edge used for approval and execution.",
             "type": "string"
@@ -44361,6 +44406,7 @@
             "type": "object"
           },
           "attempts": {
+            "description": "Delivery attempts. A notice that waits for a channel shows 0: nothing was tried.",
             "type": "integer"
           },
           "certificate_fingerprint": {
@@ -44498,6 +44544,10 @@
           },
           "threshold_days": {
             "type": "integer"
+          },
+          "waiting_for_channel": {
+            "description": "The notice is pending because this installation has no notification channel. It goes out once a channel is set up under Notifications.",
+            "type": "boolean"
           }
         },
         "required": [

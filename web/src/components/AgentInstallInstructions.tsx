@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { CopyAgentInstallCommand } from "@/components/CopyAgentInstallCommand";
 import { HostRenewalGuide } from "@/components/HostRenewalGuide";
 import { useTranslation } from "@/i18n/I18nProvider";
@@ -15,23 +14,13 @@ const nginxProfile = JSON.stringify(
   2,
 );
 
-export function AgentInstallInstructions({ plan }: { plan: AgentInstallPlan }) {
+export function AgentInstallInstructions({ plan, deploy = true }: { plan: AgentInstallPlan; deploy?: boolean }) {
   const { t } = useTranslation();
-  const [deploy, setDeploy] = useState(false);
   const hostCommand = deploy && plan.hostCommand;
   const command = hostCommand || plan.command;
   return (
     <div className="grid min-w-0 gap-3 text-caption">
-      {plan.hostCommand && (
-        <div className="grid gap-1">
-          <label className="flex items-center gap-2 font-medium">
-            <input type="checkbox" checked={deploy} onChange={(event) => setDeploy(event.currentTarget.checked)} />
-            {t("agents.install.deploy")}
-          </label>
-          <p className="text-muted-foreground">{t("agents.install.scope")}</p>
-          <HostRenewalGuide />
-        </div>
-      )}
+      {hostCommand && <HostRenewalGuide />}
       <div className="grid gap-1 break-words">
         <p className="font-medium">{t("agents.install.files")}</p>
         {plan.enrollmentTLS && <p>{t("agents.install.https")}</p>}

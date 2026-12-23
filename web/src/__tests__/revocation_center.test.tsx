@@ -12,6 +12,7 @@ const { apiMock } = vi.hoisted(() => ({
   apiMock: {
     bulkRevokeCertificates: vi.fn(),
     getCertificate: vi.fn(),
+    getIdentity: vi.fn(),
     graphBlastRadius: vi.fn(),
     connectorTargets: vi.fn(),
     connectorDelivery: vi.fn(),
@@ -115,6 +116,32 @@ function renderCenter() {
 }
 
 describe("RevocationCenter", () => {
+  it("says how many certificates match when the list shows only a page", () => {
+    renderWithApp(
+      <MemoryRouter>
+        <RevocationCenter
+          identities={[]}
+          distributions={[]}
+          health={null}
+          certificates={[]}
+          recordSearch={{
+            query: "",
+            onChange: () => undefined,
+            loading: false,
+            failed: false,
+            loadingMore: false,
+            loadMore: () => undefined,
+            loaded: 20,
+            total: 24,
+            includeInactive: false,
+            onIncludeInactiveChange: () => undefined,
+          }}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Showing 20 of 24 matching certificates");
+    expect(screen.getByRole("button", { name: "Load next page" })).toBeInTheDocument();
+  });
   it("reopens a cold incident without submitting another revocation", async () => {
     const result = {
       identity: { ...identities[0], status: "revoked" },
@@ -596,6 +623,39 @@ describe("RevocationCenter", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("preview service unavailable");
     expect(apiMock.transitionIdentity).not.toHaveBeenCalled();
     expect(screen.getByRole("heading", { name: "Choose credential and reason" })).toBeInTheDocument();
+  });
+
+  it.each([
+    { name: "a deployed identity renews it", identity: { status: "deployed" }, says: "A new certificate starts by itself" },
+    { name: "its identity was revoked", identity: { status: "revoked" }, says: "nothing renews this one" },
+    { name: "the service has ended", reason: "cessationOfOperation", identity: { status: "deployed" }, says: "trstctl starts no new certificate" },
+    { name: "the reader may not see the identity", says: "Your role does not show whether it does" },
+    { name: "a newer certificate has replaced it", status: "superseded", identity: { status: "deployed" }, says: "nothing renews this one" },
+  ])("says before and at confirmation what happens to the sites when $name", async ({ identity, reason, says, status }) => {
+    const certificate = { ...brokerCertificate, status: (status ?? "active") as "active", identity_ids: ["identity-outside-the-loaded-page"] };
+    apiMock.getIdentity.mockReset();
+    if (identity) apiMock.getIdentity.mockResolvedValue({ ...identities[0], ...identity });
+    else apiMock.getIdentity.mockRejectedValue(new Error("forbidden"));
+    apiMock.getCertificate.mockReset().mockResolvedValue(certificate);
+    apiMock.graphBlastRadius.mockReset().mockResolvedValue({
+      node: { id: `cert:${certificate.id}`, kind: "certificate", name: certificate.subject },
+      affected: [{ id: "res-1", kind: "resource", name: "shop-1.example.test" }],
+      by_kind: {},
+      paths: [],
+    });
+    const user = userEvent.setup();
+    renderWithApp(
+      <MemoryRouter>
+        <RevocationCenter certificates={[]} targetCertificateID={certificate.id} identities={identities} health={null} distributions={[]} />
+      </MemoryRouter>,
+    );
+    await screen.findByRole("option", { name: new RegExp(certificate.subject) });
+    if (reason) await user.selectOptions(screen.getByLabelText("RFC 5280 reason"), reason);
+    await user.click(screen.getByRole("button", { name: "Review exact plan" }));
+    expect(await screen.findByText(/keep serving the revoked certificate until .*: shop-1\.example\.test/)).toHaveTextContent(says);
+    await user.click(screen.getByRole("button", { name: "Continue to confirmation" }));
+    const confirmation = screen.getByRole("region", { name: "Confirm irreversible revocation" });
+    expect(within(confirmation).getByText(/keep serving the revoked certificate/)).toHaveTextContent(says);
   });
 
   it("recovers an exact broker certificate from a durable deep link without inventing a lifecycle identity", async () => {

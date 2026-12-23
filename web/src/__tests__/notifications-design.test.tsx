@@ -634,6 +634,30 @@ describe("Global Alert Center", () => {
     expect(apiMock.requeueNotification).toHaveBeenCalledTimes(1);
   });
 
+  it("shows a notice that has no channel as waiting for a channel, not as failed attempts", async () => {
+    const alert = {
+      id: "10777",
+      tenant_id: "t1",
+      destination: "notification.renewal_failure",
+      kind: "identity.renewal_failed",
+      subject: "shop.example.test",
+      status: "pending",
+      severity: "critical",
+      attempts: 0,
+      waiting_for_channel: true,
+      last_error: "notification_receiver_not_configured",
+      created_at: "2026-09-15T01:11:31Z",
+    };
+    apiMock.notifications.mockResolvedValue({ items: [alert] });
+    apiMock.notification.mockResolvedValue({ ...alert, deliveries: [] });
+    const user = userEvent.setup();
+    renderNotifications();
+    await user.click(await screen.findByRole("tab", { name: "Delivery failures (1)" }));
+    expect(await screen.findByText("Waiting for a channel")).toBeInTheDocument();
+    expect(screen.queryByText("0 / 10")).not.toBeInTheDocument();
+    expect(screen.queryByText("Automatic retry pending")).not.toBeInTheDocument();
+  });
+
   it("opens delivery evidence at its heading and keeps keyboard focus inside the dialog", async () => {
     const alert = {
       id: "10466",

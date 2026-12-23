@@ -139,21 +139,58 @@ func crlListsSerial(der []byte, serial string) bool {
 	return false
 }
 
+type issuedSerialRecord struct {
+	caID      string
+	recorded  bool
+	revokedAt *time.Time
+}
+
+// issuingAuthorityRecord finds the authority that recorded the serial. It asks
+// the CA the caller expects first; a certificate from a private CA of the
+// installation sits under that CA's own id, so it falls back to the tenant's
+// other authorities. A leading zero in the serial does not hide it.
+func issuingAuthorityRecord(ctx context.Context, tx pgx.Tx, tenantID, caID, serial string) (issuedSerialRecord, error) {
+	canonical := strings.TrimLeft(strings.ToLower(strings.TrimPrefix(serial, "0x")), "0")
+	if isUUIDText(caID) {
+		var revokedAt *time.Time
+		err := tx.QueryRow(ctx, `SELECT revoked_at FROM ca_issued_certs WHERE tenant_id = $1 AND ca_id = $2::uuid AND serial IN ($3, $4)`,
+			tenantID, caID, serial, canonical).Scan(&revokedAt)
+		switch {
+		case err == nil:
+			return issuedSerialRecord{caID: caID, recorded: true, revokedAt: revokedAt}, nil
+		case err != pgx.ErrNoRows:
+			return issuedSerialRecord{}, err
+		}
+	}
+	var found issuedSerialRecord
+	err := tx.QueryRow(ctx, `SELECT ca_id::text, revoked_at FROM ca_issued_certs
+		WHERE tenant_id = $1 AND serial IN ($2, $3)
+		ORDER BY revoked_at IS NULL, issued_at DESC LIMIT 1`,
+		tenantID, serial, canonical).Scan(&found.caID, &found.revokedAt)
+	switch {
+	case err == nil:
+		found.recorded = true
+		return found, nil
+	case err == pgx.ErrNoRows:
+		return issuedSerialRecord{caID: caID}, nil
+	}
+	return issuedSerialRecord{}, err
+}
+
 // CertificateRevocationEvidence reads the evidence for one certificate of an
-// identity. caID and serial name the built-in CA's record; caID is empty for
-// a certificate another CA issued.
+// identity. caID and serial name the CA's record; caID is the platform CA or
+// empty when the certificate row does not say which authority issued it.
 func (s *Store) CertificateRevocationEvidence(ctx context.Context, tenantID, identityID, caID, serial, fingerprint string, revokedAt time.Time) (RevocationEvidence, error) {
 	var out RevocationEvidence
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		if isUUIDText(caID) && serial != "" {
-			err := tx.QueryRow(ctx, `SELECT revoked_at FROM ca_issued_certs WHERE tenant_id = $1 AND ca_id = $2::uuid AND serial = $3`,
-				tenantID, caID, serial).Scan(&out.CA.RevokedAt)
-			switch {
-			case err == nil:
-				out.CA.Recorded = true
-			case err != pgx.ErrNoRows:
+		if serial != "" {
+			found, err := issuingAuthorityRecord(ctx, tx, tenantID, caID, serial)
+			if err != nil {
 				return err
 			}
+			out.CA.Recorded, out.CA.RevokedAt, caID = found.recorded, found.revokedAt, found.caID
+		}
+		if out.CA.Recorded {
 			if out.CA.RevokedAt != nil {
 				// Name the first full or shard CRL generated since the
 				// revocation that actually lists the serial. A delta CRL, or a

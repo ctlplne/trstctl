@@ -873,6 +873,9 @@ describe("agent fleet surface", () => {
     expect(screen.getByText("Agent certificate renewal")).toBeVisible();
     expect(screen.getByText("Host-generated keys need endpoint.renew")).toBeVisible();
     expect(apiMock.agentJobPosture).not.toHaveBeenCalled();
+    // The question comes before the token, and "yes" is its first choice.
+    expect(screen.getByRole("radio", { name: /Yes, install and renew certificates here/ })).toBeChecked();
+    fireEvent.click(screen.getByRole("radio", { name: /No, only list what is on this host/ }));
     fireEvent.click(screen.getByRole("button", { name: /mint one-time token/i }));
 
     await waitFor(() => expect(apiMock.createEnrollmentToken).toHaveBeenCalledTimes(1));
@@ -905,30 +908,37 @@ describe("agent fleet surface", () => {
     expect(clipboard).toHaveBeenLastCalledWith(command);
     expect(command).not.toContain("BOOT-TOKEN-XYZ");
     expect(command).not.toContain("--host-exec-profile");
-    const deploy = screen.getByRole("checkbox", { name: "Deploy certificates on this host" });
-    expect(deploy).not.toBeChecked();
-    const guide = screen.getByText("Host-generated keys need endpoint.renew");
-    await user.click(guide);
-    expect(screen.getByText(/TRSTCTL_AGENT_CHANNEL_CLAIMABLE_JOB_KINDS/)).toBeVisible();
-    expect(screen.getByLabelText("Runnable Linux agent command").textContent).toBe(command);
-    expect(deploy).not.toBeChecked();
-    await user.click(deploy);
-    expect(screen.queryByText(/copied once/i)).not.toBeInTheDocument();
-    const deployCommand = screen.getByLabelText("Runnable Linux agent command").textContent;
-    expect(deployCommand).toBe(command + " --relay-claim --host-exec-profile ./trstctl-host.json");
-    expect(screen.getByText(/connector.deploy/)).toHaveTextContent("endpoint.renew");
-    const profile = JSON.parse(screen.getByLabelText("NGINX host profile").textContent ?? "");
-    expect(profile.allowed_roots).toEqual(["/etc/nginx/tls"]);
-    expect(profile.actions).toEqual([{ logical_name: "nginx", command: "/usr/sbin/nginx", pass_args: true, timeout_seconds: 15 }]);
-    await user.click(screen.getByRole("button", { name: "Copy command" }));
-    expect(clipboard).toHaveBeenLastCalledWith(deployCommand);
-    await user.click(deploy);
-    expect(screen.getByLabelText("Runnable Linux agent command")).toHaveTextContent(command);
+    expect(screen.queryByRole("checkbox", { name: "Deploy certificates on this host" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("NGINX host profile")).not.toBeInTheDocument();
     expect(apiMock.createEnrollmentToken).toHaveBeenCalledTimes(1);
     expect(storageSpy).not.toHaveBeenCalled();
     expect(localStorage.length).toBe(0);
     expect(sessionStorage.length).toBe(0);
+  });
+
+  it("gives a host that deploys certificates the command that takes deployment work", async () => {
+    const user = userEvent.setup();
+    apiMock.createEnrollmentToken.mockResolvedValueOnce({
+      token: "BOOT-TOKEN-XYZ",
+      enroll_path: "/enroll/bootstrap",
+      agent_server: "localhost:19443",
+      agent_server_name: "localhost",
+      roles: ["host"],
+    });
+    renderAgents();
+    await screen.findByRole("heading", { name: /1 of 3 active agents/i });
+    fireEvent.click(screen.getByRole("button", { name: "Add agent" }));
+    fireEvent.change(screen.getByLabelText(/agent identity/i), { target: { value: "edge-01" } });
+    fireEvent.click(screen.getByRole("button", { name: /review exact enrollment plan/i }));
+    await screen.findByRole("region", { name: "Agent enrollment plan" });
+    fireEvent.click(screen.getByRole("button", { name: /mint one-time token/i }));
+    await waitFor(() => expect(apiMock.createEnrollmentToken).toHaveBeenCalledTimes(1));
+    const deployCommand = (await screen.findByLabelText("Runnable Linux agent command")).textContent ?? "";
+    expect(deployCommand).toContain("--relay-claim --host-exec-profile ./trstctl-host.json");
+    const profile = JSON.parse(screen.getByLabelText("NGINX host profile").textContent ?? "");
+    expect(profile.allowed_roots).toEqual(["/etc/nginx/tls"]);
+    await user.click(screen.getByRole("button", { name: "Copy command" }));
+    expect(await navigator.clipboard.readText()).toBe(deployCommand);
   });
 
   it("turns a network-role token into a relay-capable command", async () => {

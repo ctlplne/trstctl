@@ -5781,6 +5781,18 @@ export const messages = {
     defaultMessage: "1 certificate loaded",
     description: "Certificate inventory result count when one row is loaded.",
   },
+  "certificates.inventory.loadedOfTotal": {
+    defaultMessage: "{count} of {total} certificates loaded",
+    description: "Certificate inventory result count when the server has more matches than are loaded.",
+  },
+  "certificates.revocation.matchesOfTotal": {
+    defaultMessage: "Showing {loaded} of {total} matching certificates. Load the next page or search to find another.",
+    description: "How many certificates the revocation list shows of all that match.",
+  },
+  "certificates.revocation.matchesAll": {
+    defaultMessage: "{count} matching certificates.",
+    description: "How many certificates match the revocation search when all are shown.",
+  },
   "certificates.inventory.loadedMany": {
     defaultMessage: "{count} certificates loaded",
     description: "Certificate inventory result count when zero or multiple rows are loaded.",
@@ -13713,7 +13725,7 @@ export const messages = {
     description: "Certificate authority selection and approval during tenant setup.",
   },
   "wizard.authority.custody": {
-    defaultMessage: "Open CA custody for independent approvals",
+    defaultMessage: "Open Certificate authorities to approve with other people",
     description: "Certificate authority selection and approval during tenant setup.",
   },
   "wizard.authority.heading": {
@@ -14062,9 +14074,22 @@ export const messages = {
       "An agent lets trstctl discover and deploy credentials inside a network. Certificate operations work without one, so you can finish setup now and connect an agent later. Its one-time enrollment token can register that agent only; it cannot issue certificates.",
     description: "Explains the value and optional nature of an agent in plain language.",
   },
-  "agents.install.deploy": { defaultMessage: "Deploy certificates on this host", description: "Linux agent setup in the wizard and agent enrollment dialog." },
-  "agents.install.scope": {
-    defaultMessage: "Leave this off for host inventory only. Network relay work follows the roles you selected.",
+  "agents.install.question": {
+    defaultMessage: "Does a web server on this host get its certificates from trstctl?",
+    description: "Linux agent setup in the wizard and agent enrollment dialog.",
+  },
+  "agents.install.yes": {
+    defaultMessage: "Yes, install and renew certificates here",
+    description: "Linux agent setup in the wizard and agent enrollment dialog.",
+  },
+  "agents.install.yesHelp": {
+    defaultMessage:
+      "The agent makes the keys on this host, installs each new certificate and reloads the web server. Choose this for NGINX, Apache and similar.",
+    description: "Linux agent setup in the wizard and agent enrollment dialog.",
+  },
+  "agents.install.no": { defaultMessage: "No, only list what is on this host", description: "Linux agent setup in the wizard and agent enrollment dialog." },
+  "agents.install.noHelp": {
+    defaultMessage: "The agent reports the certificates and keys it finds and takes no deployment work. Choose this to inventory a host first.",
     description: "Linux agent setup in the wizard and agent enrollment dialog.",
   },
   "agents.install.files": {
@@ -16740,6 +16765,68 @@ export const messages = {
   "certificates.revocation.recordState": {
     defaultMessage: "Current certificate status",
     description: "Certificate status label in an exact revocation review.",
+  },
+  "certificates.revocation.outlookRenews": {
+    defaultMessage:
+      "These sites keep serving the revoked certificate until a new one is installed: {sites}. A new certificate starts by itself with the next lifecycle check, usually within a minute, and goes to the same sites.",
+    description: "What happens to the sites when a certificate that is renewed automatically is revoked.",
+  },
+  "certificates.revocation.outlookNoRenewal": {
+    defaultMessage:
+      "These sites keep serving the revoked certificate until a new one is installed: {sites}. No new certificate follows, because nothing renews this one. Issue and install another yourself.",
+    description: "What happens to the sites when a certificate that nothing renews is revoked.",
+  },
+  "certificates.revocation.outlookNoSiteRenews": {
+    defaultMessage: "No site that trstctl deploys to serves this certificate. A new certificate starts by itself with the next lifecycle check.",
+    description: "What happens when a renewed certificate with no known site is revoked.",
+  },
+  "certificates.revocation.outlookNoSiteNoRenewal": {
+    defaultMessage:
+      "No site that trstctl deploys to serves this certificate, and nothing renews it. Copies placed by other means keep working until you remove them.",
+    description: "What happens when a certificate with no known site and no renewal is revoked.",
+  },
+  "dashboard.revokedServed.listLabel": {
+    defaultMessage: "Sites that still serve a revoked certificate",
+    description: "Home list of revoked certificates that a site still serves.",
+  },
+  "dashboard.revokedServed.title": {
+    defaultMessage: "{name} was revoked, and a site still serves it",
+    description: "Home notice that a site still serves a revoked certificate.",
+  },
+  "dashboard.revokedServed.body": {
+    defaultMessage: "{site} still serves the revoked certificate. A revoked identity gets no new certificate by itself.",
+    description: "Home notice naming the site that still serves a revoked certificate.",
+  },
+  "dashboard.revokedServed.action": {
+    defaultMessage: "Replace the certificate",
+    description: "Home link to the page of the revoked identity, which offers a new certificate for its site.",
+  },
+  "dashboard.revokedServed.more": {
+    defaultMessage: "{count} more sites serve a revoked certificate.",
+    description: "How many revoked certificates in service Home does not name.",
+  },
+  "certificates.revocation.outlookEnded": {
+    defaultMessage:
+      "These sites keep serving the revoked certificate until you stop them or install another one: {sites}. With this reason trstctl starts no new certificate.",
+    description: "What happens to the sites when the reason says that the service has ended or is on hold.",
+  },
+  "certificates.revocation.outlookNoSiteEnded": {
+    defaultMessage: "No site that trstctl deploys to serves this certificate. With this reason trstctl starts no new one.",
+    description: "What happens when no site is known and the reason says that the service has ended or is on hold.",
+  },
+  "certificates.revocation.outlookSites": {
+    defaultMessage:
+      "These sites keep serving the revoked certificate until a new one is installed: {sites}. If trstctl renews this certificate, a new one follows by itself with the next lifecycle check. Your role does not show whether it does.",
+    description: "What happens to the sites when the reader may not see the identity of the certificate.",
+  },
+  "certificates.revocation.outlookNoSite": {
+    defaultMessage:
+      "No site that trstctl deploys to serves this certificate. If trstctl renews it, a new one follows by itself with the next lifecycle check. Your role does not show whether it does.",
+    description: "What happens when no site is known and the reader may not see the identity of the certificate.",
+  },
+  "certificates.revocation.setUpNotifications": {
+    defaultMessage: "Set up a notification channel",
+    description: "Link from a revocation review to the page where a channel is set up.",
   },
   "certificates.revocation.certificateEffect": { defaultMessage: "One exact certificate", description: "Effect summary for certificate-ID revocation." },
   "certificates.revocation.owner": { defaultMessage: "Credential owner", description: "Owner field label in a revocation preview." },
@@ -30970,6 +31057,14 @@ export const messages = {
     defaultMessage:
       "Review Delivery failures and correct the cause. Wait for automatic retries. For stopped deliveries, verify the destination before trying again.",
     description: "Distinguish a scheduled retry from a delivery stopped after repeated failures.",
+  },
+  "notifications.failure.waitingChannel": {
+    defaultMessage: "Waiting for a channel",
+    description: "A notice that no notification channel can carry yet.",
+  },
+  "notifications.failure.waitingHelp": {
+    defaultMessage: "Nothing was sent. This installation has no notification channel yet. Set one up under Notifications, and this notice goes out by itself.",
+    description: "What to do when a notice waits because no notification channel exists.",
   },
   "notifications.failure.retryAutomation": {
     defaultMessage: "Automatic retry pending",

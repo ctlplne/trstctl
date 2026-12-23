@@ -1015,6 +1015,11 @@ prints what an agent needs before it can enroll and stay connected: the CA of th
 channel and, with the built-in HTTPS certificate, that one as well. With your own HTTPS
 certificate, append the CA that issued it; the command reminds you on stderr.
 
+Both commands read their settings from this shell's environment and `TRSTCTL_CONFIG_FILE`,
+not from the running server. On the control plane host, give them what the server runs
+with (export its environment file or set `TRSTCTL_CONFIG_FILE`), or `agent-trust-bundle`
+stops with "the agent channel is off".
+
 ### Back up and verify the deployment encryption key
 
 Run `trstctl admin key-backup` as the control-plane service account from the

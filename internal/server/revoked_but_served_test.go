@@ -160,6 +160,29 @@ func TestServedRevokedIdentityInServiceIsAnnounced(t *testing.T) {
 	if got := holds(); got != "still_deployed" {
 		t.Fatalf("after the revocation the destination reads %q", got)
 	}
+	// inService is what Home says at once, long before the notice.
+	inService := func() (named []string, total int) {
+		t.Helper()
+		code, body := secretsReq(t, host.servedHarness, http.MethodGet, "/api/v1/certificates/health", seedScopedToken(t, host.store, host.tenant, "certs:read"), nil)
+		var health struct {
+			RevokedInService []struct {
+				IdentityID string `json:"identity_id"`
+				Name       string
+				Target     string
+			} `json:"revoked_in_service"`
+			Total int `json:"revoked_in_service_total"`
+		}
+		if err := json.Unmarshal(body, &health); err != nil || code != http.StatusOK {
+			t.Fatalf("certificate health = %d %s, %v", code, body, err)
+		}
+		for _, row := range health.RevokedInService {
+			named = append(named, row.IdentityID+" "+row.Name+" "+row.Target)
+		}
+		return named, health.Total
+	}
+	if named, total := inService(); total != 1 || len(named) != 1 || named[0] != old+" "+host.dnsName+" "+host.target.Name {
+		t.Fatalf("after the revocation Home names %q, %d in all", named, total)
+	}
 	// deployed is what the certificate's own page says about the destination.
 	deployed := func(permissions ...string) (now string, verified bool) {
 		t.Helper()
@@ -232,6 +255,9 @@ func TestServedRevokedIdentityInServiceIsAnnounced(t *testing.T) {
 	}
 	if now, _ := deployed("certs:read", "connectors:read"); now != "replaced" {
 		t.Fatalf("after another identity took over the certificate's page says %q", now)
+	}
+	if named, total := inService(); total != 0 || len(named) != 0 {
+		t.Fatalf("after another identity took over Home still names %q, %d in all", named, total)
 	}
 	now := time.Now().UTC()
 	if rows, err := host.store.ListRevokedInService(ctx, host.tenant, now.Add(-time.Hour), now, 10); err != nil || len(rows) != 0 {

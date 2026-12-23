@@ -29,8 +29,11 @@ export function useCertificateInventory(
     retry: false,
   });
   const certificates = useMemo(() => (waiting ? [] : (result.data?.pages.flatMap((page) => page.items ?? []) ?? [])), [result.data, waiting]);
+  // Only the first page carries the count of all matches.
+  const total = waiting ? undefined : result.data?.pages[0]?.total;
   return {
     certificates,
+    total,
     loading: waiting || result.isPending,
     loadingMore: result.isFetchingNextPage,
     fetching: result.isFetching,

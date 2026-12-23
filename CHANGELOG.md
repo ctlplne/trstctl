@@ -28,6 +28,29 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   certificates, and names the checks that it could not read. The setup step for the
   deployment key backup shows the commands for a Helm install.
 
+- A revoked certificate of a private CA made in the console shows the CA's own record in the
+  identity's revocation report: OCSP answers revoked and the CRL lists the serial, instead of
+  "no record of this serial".
+- The review and the confirmation of a revocation say what happens to the sites: which ones keep
+  serving the certificate until a new one is installed, and whether a new one follows by itself
+  or none follows because nothing renews it. The review of an identity revocation also says who
+  is told and how, or that no one is told outside the console because no notification channel
+  is set up, with a link to set one up. Home shows at once that a site still serves a revoked
+  certificate (`revoked_in_service` in the certificate health view) and links to the identity,
+  which offers a new one. A notice that waits for a channel
+  reads "Waiting for a channel" with no attempts, in the console and as `waiting_for_channel`
+  in the API.
+- The Revocation center and the Certificates page say how many certificates match in all
+  (`total` on the first page of `GET /api/v1/certificates`), and the Team column shows the
+  owner's name, never an ID. The week labels of the outcome chart no longer overlap.
+- Serial numbers are written in whole bytes in lower case, as `openssl x509 -serial` prints
+  them, in the certificate API, the revocation report and the exports built from them. Every
+  lookup by serial still accepts the form with or without the leading zero.
+- "Add agent" asks, before the token is made, whether a web server on the host gets
+  certificates from trstctl, with yes as the choice; the command it gives then carries the
+  options that let the agent take deployment work. "Open CA custody" in the CA setup opens
+  the page where a ceremony waits for its approval. `trstctl agent-trust-bundle` says that it
+  read its settings from the shell's environment and how to give it the server's.
 - An assistant asking about an unknown subject gets an honest answer. `get_blast_radius` and
   `explain_incident` returned unrelated records marked `sufficient: true` for a subject that
   matched nothing. They now resolve a certificate ID, an identity ID, a DNS name, a serial

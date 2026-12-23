@@ -77,7 +77,7 @@ func buildRevocationCertificateReport(cert store.Certificate, ev store.Revocatio
 	if cert.RevokedAt != nil {
 		revokedAt = *cert.RevokedAt
 	}
-	out := revocationCertificateReport{CertificateID: cert.ID, Serial: cert.Serial, Fingerprint: cert.Fingerprint,
+	out := revocationCertificateReport{CertificateID: cert.ID, Serial: store.DisplaySerial(cert.Serial), Fingerprint: cert.Fingerprint,
 		RevokedAt: cert.RevokedAt, NotAfter: cert.NotAfter, Reason: cert.RevocationReason, Destinations: []revocationDestination{}, Endpoints: []revocationEndpoint{}}
 
 	switch {

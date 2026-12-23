@@ -58,7 +58,7 @@ func TestAgentTrustBundleHoldsWhatAnAgentMustTrust(t *testing.T) {
 		t.Fatal("a file that also holds a key was printed")
 	}
 	settings["TRSTCTL_AGENT_CHANNEL_ENABLED"] = "false"
-	if _, _, err := bundle(); err == nil || !strings.Contains(err.Error(), "agent channel is off") {
+	if _, _, err := bundle(); err == nil || !strings.Contains(err.Error(), "agent channel is off") || !strings.Contains(err.Error(), "this shell's environment") || !strings.Contains(err.Error(), "TRSTCTL_CONFIG_FILE") {
 		t.Fatalf("without the agent channel: %v", err)
 	}
 }

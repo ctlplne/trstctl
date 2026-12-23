@@ -84,6 +84,35 @@ func (s *Store) ListRevokedInService(ctx context.Context, tenantID string, since
 	return out, err
 }
 
+// revokedInServiceReach is how far back a revocation can lie whose certificate a site is
+// still looked for: longer than any certificate lives that a browser accepts.
+const revokedInServiceReach = 400 * 24 * time.Hour
+
+// NewestRevokedInService returns the newest identities that ListRevokedInService finds at a
+// time, and how many there are in all.
+func (s *Store) NewestRevokedInService(ctx context.Context, tenantID string, at time.Time, limit int) ([]RevokedInService, int, error) {
+	var out []RevokedInService
+	total := 0
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT i.id::text, i.name, i.owner_id::text, c.serial, held.target, t.occurred_at, count(*) OVER ()
+			  FROM identity_transitions t
+			  JOIN identities i ON i.tenant_id = t.tenant_id AND i.id = t.identity_id AND i.status = 'revoked'`+revokedHeldJoinSQL+`
+			 WHERE t.tenant_id = $3 AND`+revokedIdentitySQL+revokedStillHeldSQL("t.occurred_at")+`
+			 ORDER BY t.occurred_at DESC, i.id LIMIT $4`, at.Add(-revokedInServiceReach), at, tenantID, limit)
+		if err != nil {
+			return err
+		}
+		out, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (RevokedInService, error) {
+			var r RevokedInService
+			err := row.Scan(&r.IdentityID, &r.Name, &r.OwnerID, &r.Serial, &r.Target, &r.RevokedAt, &total)
+			return r, err
+		})
+		return err
+	})
+	return out, total, err
+}
+
 // TenantsWithRevokedCertificatesExpiring lists the tenants that hold a revoked
 // certificate whose validity ended in (since, until].
 func (s *Store) TenantsWithRevokedCertificatesExpiring(ctx context.Context, since, until time.Time) ([]string, error) {

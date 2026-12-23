@@ -108,6 +108,9 @@ Limits to know:
 - Records are matched as text, ignoring case. A name that is part of a longer name
   (`app.test` inside `myapp.test`) also matches. A serial shorter than eight characters
   is not used as text; the certificate's ID and fingerprint select its records.
+- Serial numbers are written in whole bytes in lower case, as `openssl x509 -serial` prints
+  them (with its leading `0` when the first byte needs one). Every serial that you give,
+  with or without the leading zero and in either case, finds the same certificate.
 - Nothing known by that text selects nothing: the answer is empty and says so. Another
   tenant's ID is unknown to you.
 - Credentials that hold secrets (identities of kind `secret` or `api_key`) are not

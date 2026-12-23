@@ -18,6 +18,18 @@ installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githu
 
 Keep the terminal open and [follow the private administrator setup link](#claim-the-install). If the link is hidden, use `"$HOME/.local/share/trstctl/bin/trstctl-eval" setup-link` in a second private terminal. The evaluation uses `$HOME/.local/share/trstctl/evaluation`. Press Ctrl-C to stop.
 
+**Without a network.** The installer downloads the release, the signature checker and the
+verification script from GitHub, so it needs the network. On a host without it, download the
+release archive (`trstctl_<version>_<platform>.tar.gz`, its checksum file and its provenance
+file) on a connected machine, verify them there with the steps in
+[Supply chain](supply-chain.md), copy the archive over, extract it into a new private
+directory and start the control plane from the extracted programs as described in
+[bare-binary first boot](#bare-binary-first-boot). The archive holds the four programs
+only. **The first start downloads PostgreSQL** for the evaluation database unless the host
+already has the pinned archive: place it first as described in
+[offline bundled PostgreSQL](configuration.md#offline-bundled-postgresql). The same
+download happens on a connected host, once; later starts reuse it.
+
 To reopen the installed version, run `"$HOME/.local/share/trstctl/bin/trstctl-eval"` with your original environment. The [local restart command](install.md#restart-the-installed-evaluation) reuses the verified PostgreSQL download. For manual extraction, see [bare binary instructions](#bare-binary-first-boot).
 
 **Docker Compose.** With Docker running, install the signed stack and start its
@@ -287,6 +299,25 @@ blank stack also enables the agent mTLS gRPC channel for the wizard at
     always external, exactly as the Compose stack and Helm chart wire up.
     See [Configuration](configuration.md#datastores) and
     [Supply chain](supply-chain.md).
+
+### Ports the standalone build opens
+
+These are all the network listeners of a standalone start, and the setting that changes
+each. The database and the signer use private Unix sockets, and the embedded message
+stream runs inside the control plane, so none of them opens a port.
+
+| Port | Opened | Setting |
+| --- | --- | --- |
+| `127.0.0.1:8443` | Always. The console and the API, with the protocol and revocation endpoints that you turn on, and `/metrics` when a token is set. | `TRSTCTL_SERVER_ADDR` |
+| `127.0.0.1:9443` | Only when the agent channel is on (`TRSTCTL_AGENT_CHANNEL_ENABLED`). The agents' mutual-TLS channel. `trstctl-eval` sets this loopback address; the built-in default is `:9443`, on every interface. | `TRSTCTL_AGENT_CHANNEL_ADDR` |
+| `:9444` | Only when the agent channel is on. The agents' renewal listener, on every interface unless you set it. | `TRSTCTL_AGENT_CHANNEL_HTTP_RENEWAL_ADDR` |
+| none | Optional, off by default: plain HTTP for the CRL, OCSP and CA certificates, for example `:8080`. | `TRSTCTL_CA_PUBLICATION_HTTP_ADDR` |
+| none | Optional, off by default: a second EST listener that requires a client certificate. | `TRSTCTL_PROTOCOLS_EST_MTLS_ADDR` |
+| `:5696` | Only with KMIP on. | `TRSTCTL_PROTOCOLS_KMIP_ADDR` |
+| none | Optional, off by default: the reply receiver for ACME email challenges. | `protocols.acme_email.smtp_listen` |
+
+Bind a listener to one interface (`10.0.0.5:9444`) when agents on other hosts need it, and
+keep the others on loopback. [Configuration](configuration.md) lists each setting.
 
 ### Bare-binary first boot
 

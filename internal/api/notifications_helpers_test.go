@@ -225,3 +225,17 @@ func TestNotificationRoutesFailClosedWithoutEventedStores(t *testing.T) {
 		})
 	}
 }
+
+func TestNotificationWaitingForAChannelIsNotCountedAsFailedAttempts(t *testing.T) {
+	body := []byte(`{"kind":"identity.revoked"}`)
+	waiting := toNotificationResponse(store.NotificationOutboxRecord{ID: 7, TenantID: "tenant-a", Payload: body,
+		Status: "pending", Attempts: 9, LastError: "notification_receiver_not_configured"})
+	if !waiting.WaitingForChannel || waiting.Attempts != 0 {
+		t.Fatalf("a notice without a channel reads as %+v, want waiting with no attempts", waiting)
+	}
+	failed := toNotificationResponse(store.NotificationOutboxRecord{ID: 8, TenantID: "tenant-a", Payload: body,
+		Status: "pending", Attempts: 3, LastError: "external_delivery_failed"})
+	if failed.WaitingForChannel || failed.Attempts != 3 {
+		t.Fatalf("a failed delivery reads as %+v, want its attempts kept", failed)
+	}
+}

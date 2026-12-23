@@ -1041,12 +1041,20 @@ export function Notifications() {
                 <NotificationDetailRow term="Status">
                   <StatusBadge
                     value={detail.status}
-                    label={stoppedDetail ? t("notifications.failure.stopped") : detail.status}
+                    label={
+                      stoppedDetail
+                        ? t("notifications.failure.stopped")
+                        : detail.waiting_for_channel
+                          ? t("notifications.failure.waitingChannel")
+                          : detail.status
+                    }
                     tone={stoppedDetail ? "neutral" : statusTone(detail.status)}
                   />
                 </NotificationDetailRow>
                 <NotificationDetailRow term="Attempts">
-                  {translateNow("source.value1.value2.9539417d74", { value1: detail.attempts, value2: maxNotificationAttempts })}
+                  {detail.waiting_for_channel
+                    ? "-"
+                    : translateNow("source.value1.value2.9539417d74", { value1: detail.attempts, value2: maxNotificationAttempts })}
                 </NotificationDetailRow>
                 <NotificationDetailRow term="Delivered at">{detail.delivered_at ? formatDateTime(detail.delivered_at) : "-"}</NotificationDetailRow>
                 <NotificationDetailRow term="Read at">{detail.read_at ? formatDateTime(detail.read_at) : "-"}</NotificationDetailRow>
@@ -2010,13 +2018,19 @@ function NotificationsTable({
       cell: (notification) =>
         stoppedNotice(notification) ? (
           <StatusBadge value="stopped" label={t("notifications.failure.stopped")} tone="neutral" />
+        ) : notification.waiting_for_channel ? (
+          <StatusBadge value="pending" label={t("notifications.failure.waitingChannel")} tone="warning" />
         ) : retryingDelivery(notification) ? (
           <StatusBadge value="pending" label={t("notifications.failure.retryAutomation")} tone="warning" />
         ) : (
           <StatusBadge value={notification.status} label={notification.status} tone={statusTone(notification.status)} />
         ),
     },
-    { id: "attempts", header: "Attempts", cell: (notification) => `${notification.attempts} / ${maxNotificationAttempts}` },
+    {
+      id: "attempts",
+      header: "Attempts",
+      cell: (notification) => (notification.waiting_for_channel ? "-" : `${notification.attempts} / ${maxNotificationAttempts}`),
+    },
     {
       id: "lastError",
       header: "Last error",
@@ -2099,7 +2113,7 @@ function NotificationFailureHelp({ alert }: { alert: Notification }) {
     <>
       <p>{reason === "notification_destination_blocked" ? t("notifications.failure.blockedHelp") : t("notifications.failure.missingHelp")}</p>
       {alert.status === "dead" && <p>{t(canWrite ? "notifications.failure.requeue" : "notifications.center.readOnly")}</p>}
-      {retryingDelivery(alert) && <p>{t("notifications.failure.pending")}</p>}
+      {alert.waiting_for_channel ? <p>{t("notifications.failure.waitingHelp")}</p> : retryingDelivery(alert) && <p>{t("notifications.failure.pending")}</p>}
     </>
   );
 }

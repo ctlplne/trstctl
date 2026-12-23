@@ -188,7 +188,7 @@ func (a *API) nhiInventory(ctx context.Context, tenantID string) (nhiInventoryRe
 			Metadata: marshalNHIInventoryMetadata(map[string]any{
 				"sans":                cert.SANs,
 				"issuer":              cert.Issuer,
-				"serial":              cert.Serial,
+				"serial":              store.DisplaySerial(cert.Serial),
 				"key_algorithm":       cert.KeyAlgorithm,
 				"deployment_location": cert.DeploymentLocation,
 				"inventory_source":    cert.Source,

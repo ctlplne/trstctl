@@ -105,6 +105,12 @@ describe("certificate inventory server search", () => {
     expect(await screen.findByRole("checkbox", { name: "Select CN=one" })).not.toBeChecked();
     expect(apiMock.assignOwnership).not.toHaveBeenCalled();
   });
+  it("says how many certificates the server holds when only a page is loaded", async () => {
+    apiMock.certificatePage.mockResolvedValue({ ...page("first-page-only", "next-page"), total: 24 });
+    mount();
+    await screen.findByText("CN=first-page-only");
+    expect(screen.getByText("1 of 24 certificates loaded")).toBeInTheDocument();
+  });
   it("finds a certificate outside the loaded page and keeps search usable for no matches", async () => {
     apiMock.certificatePage.mockImplementation(({ query }: { query?: string }) =>
       Promise.resolve(query === "known-serial" ? page("known-serial") : query ? { items: [] } : page("first-page-only", "unrelated-next")),

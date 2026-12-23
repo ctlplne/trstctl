@@ -210,7 +210,7 @@ export function SetupRootCeremony({
           )}
         </>
       )}
-      <Link className="text-link underline" to="/ca-hierarchy?tab=custody">
+      <Link className="text-link underline" to="/ca-hierarchy?tab=lifecycle">
         {t("wizard.authority.custody")}
       </Link>
       {error && !preview && <p role="alert">{error}</p>}

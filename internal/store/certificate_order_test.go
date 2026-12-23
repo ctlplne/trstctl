@@ -171,3 +171,37 @@ func TestSearchCertificatesFiltersByStatus(t *testing.T) {
 		t.Error("an unknown status was accepted")
 	}
 }
+
+func TestCountMatchingCertificatesFollowsSearchAndStatus(t *testing.T) {
+	s := newStore(t)
+	seedTwoTenants(t, s)
+	ctx := t.Context()
+	add := func(tenant, serial, subject, status string) {
+		t.Helper()
+		if _, err := s.UpsertCertificate(ctx, store.Certificate{TenantID: tenant, Subject: subject, Issuer: "CN=local", Serial: serial,
+			Fingerprint: crypto.SHA256Hex([]byte("count-" + serial)), Source: "discovery:network", Status: status}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(tenantA, "a1", "shop-1.example.test", "active")
+	add(tenantA, "a2", "shop-2.example.test", "active")
+	add(tenantA, "a3", "blog.example.test", "active")
+	add(tenantB, "b1", "shop-3.example.test", "active")
+	count := func(query, status string) int {
+		t.Helper()
+		n, err := s.CountMatchingCertificates(ctx, tenantA, nil, nil, query, nil, status)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if got := count("", ""); got != 3 {
+		t.Fatalf("all: %d, want 3", got)
+	}
+	if got := count("shop", "active"); got != 2 {
+		t.Fatalf("search: %d, want 2 (another tenant's certificate must not count)", got)
+	}
+	if got := count("shop", "revoked"); got != 0 {
+		t.Fatalf("status: %d, want 0", got)
+	}
+}

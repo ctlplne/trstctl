@@ -719,6 +719,44 @@ func certificateSearchClause(position int) string {
                            OR strpos(lower(ev.agent_common_name), lower($%[1]d)) > 0)))`, position)
 }
 
+// CountMatchingCertificates counts the certificates that the same search, status and
+// expiry window select, whatever the page size, so a page can say how many
+// more exist.
+func (s *Store) CountMatchingCertificates(ctx context.Context, tenantID string, expiringFrom, expiringBefore *time.Time, query string, needsActionAt *time.Time, status string) (int, error) {
+	query = NormalizeCertificateQuery(query)
+	if !validCertificateStatusFilter(status) {
+		return 0, fmt.Errorf("certificate status filter %q is not supported", status)
+	}
+	clauses := ""
+	args := []any{tenantID}
+	if status != "" {
+		clauses += " AND status = '" + status + "'"
+	}
+	if expiringBefore != nil {
+		clauses += fmt.Sprintf(` AND status = 'active' AND not_after < $%d
+		 AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%%'
+		 AND not_after >= COALESCE($%d::timestamptz, '-infinity'::timestamptz)`, len(args)+1, len(args)+2)
+		args = append(args, *expiringBefore, expiringFrom)
+	}
+	if needsActionAt != nil {
+		now := len(args) + 1
+		clauses += ` AND id IN (WITH ` + managedServedSQL + `
+		  SELECT c.id FROM certificates c LEFT JOIN served ON served.fingerprint = c.fingerprint
+		   WHERE c.tenant_id = $1 AND c.status = 'active' AND c.issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
+		     AND ` + certificateNeedsActionSQL(now, now+1) + `)`
+		args = append(args, *needsActionAt, clientRenewedPatterns())
+	}
+	if query != "" {
+		args = append(args, query)
+		clauses += certificateSearchClause(len(args))
+	}
+	var total int
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM certificates WHERE tenant_id = $1`+clauses, args...).Scan(&total)
+	})
+	return total, err
+}
+
 // SearchOrderedCertificatesPage applies the same literal search and expiry
 // bounds to each order. Only the legacy expiry cursor carries a timestamp. needsActionAt
 // keeps, in an ordered page, the certificates that a person has to look at at that time.

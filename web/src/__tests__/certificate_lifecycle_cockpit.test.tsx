@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import * as auth from "@/auth/AuthProvider";
 import userEvent from "@testing-library/user-event";
-import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { axe } from "vitest-axe";
 import { ToastProvider } from "@/components/ToastProvider";
@@ -422,6 +422,35 @@ describe("Certificate Lifecycle cockpit", () => {
       expect(drawer.getByRole("button", { name: /Renew jobs.example.test/ })).toBeInTheDocument();
       expect(drawer.getByRole("button", { name: /Renew jobs.example.test/ })).toBeDisabled();
       expect(drawer.getByRole("button", { name: /Renew jobs.example.test/ })).toHaveAccessibleDescription(/identities:write/);
+    } finally {
+      session.mockRestore();
+    }
+  });
+
+  it("names the owner in the Team column and never prints the owner's ID", async () => {
+    const ownerID = "6f1c2b7e-3a44-4c0e-9d51-0a1b2c3d4e5f";
+    const certificate = {
+      id: "named-owner",
+      tenant_id: "tenant-1",
+      subject: "CN=jobs.example.test",
+      owner_id: ownerID,
+      fingerprint: "jobs-leaf",
+      status: "active",
+      not_after: "2027-08-30T12:00:00Z",
+      identity_ids: ["jobs"],
+    };
+    apiMock.certificatePage.mockResolvedValue({ items: [certificate] });
+    apiMock.owners.mockResolvedValue([]);
+    const state = renderHook(auth.useAuth).result.current;
+    const session = vi
+      .spyOn(auth, "useAuth")
+      .mockReturnValue({ ...state, user: { tenant_id: "tenant-1", subject: "operator", permissions: ["certs:read", "owners:read"] } });
+    try {
+      renderPage();
+      await screen.findByText("jobs.example.test");
+      await waitFor(() => expect(apiMock.owners).toHaveBeenCalled());
+      expect(screen.queryByText(ownerID)).not.toBeInTheDocument();
+      expect(await screen.findByText("Owner record unavailable")).toBeInTheDocument();
     } finally {
       session.mockRestore();
     }

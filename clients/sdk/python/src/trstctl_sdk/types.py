@@ -4804,6 +4804,8 @@ CertificateHealthDashboard = TypedDict(
         'key_algorithms': list[dict[str, Any]],
         'recorded_by_day': list[dict[str, Any]],
         'renewal': dict[str, Any],
+        'revoked_in_service': list[dict[str, Any]],
+        'revoked_in_service_total': int,
         'source_breakdown': list[dict[str, Any]],
         'summary': dict[str, Any],
         'without_owner': int,
@@ -4904,6 +4906,7 @@ CertificateList = TypedDict(
     {
         'items': list[dict[str, Any]],
         'next_cursor': str,
+        'total': int,
     },
     total=False,
 )
@@ -9018,6 +9021,7 @@ IdentityTransitionPreview = TypedDict(
         'identity_name': str,
         'key_plan': dict[str, Any],
         'keygen_refused': bool,
+        'no_notification_channel': bool,
         'observed_status': str,
         'owner_id': str,
         'owner_name': str,
@@ -12168,6 +12172,7 @@ Notification = TypedDict(
         'subject': str,
         'tenant_id': str,
         'threshold_days': int,
+        'waiting_for_channel': bool,
     },
     total=False,
 )

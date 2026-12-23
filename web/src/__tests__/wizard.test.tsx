@@ -514,6 +514,7 @@ describe("first-run wizard", () => {
     expect(screen.queryByText(/did not publish its agent endpoint/i)).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Runnable Linux agent command")).not.toBeInTheDocument();
     await user.type(await screen.findByLabelText(/agent identity/i), "edge-01");
+    await user.click(screen.getByRole("radio", { name: /No, only list what is on this host/ }));
     await user.click(screen.getByRole("button", { name: /mint enrollment token/i }));
     await waitFor(() => expect(apiMock.createEnrollmentToken).toHaveBeenCalledWith({ allowed_identity: "edge-01", require_unused_identity: true }));
     expect(await screen.findByText(/BOOT-TOKEN-XYZ/)).toBeInTheDocument();
@@ -532,8 +533,6 @@ describe("first-run wizard", () => {
     await user.click(screen.getByRole("button", { name: "Copy command" }));
     expect(await navigator.clipboard.readText()).toBe(command);
     expect(command).not.toContain("--relay-claim");
-    await user.click(screen.getByRole("checkbox", { name: "Deploy certificates on this host" }));
-    expect(screen.getByLabelText("Runnable Linux agent command")).toHaveTextContent("--relay-claim --host-exec-profile ./trstctl-host.json");
     expect(screen.getByText(/data\/ca\/agent-ca\.crt/)).toHaveTextContent("trstctl-agent-ca.pem");
     expect(screen.queryByText(/trstctl-https-ca\.pem/)).not.toBeInTheDocument();
     apiMock.agents.mockResolvedValue([

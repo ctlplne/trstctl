@@ -36,6 +36,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { ReadinessPanel } from "@/components/certs";
 import { NhiInventory } from "@/components/nhi";
 import { NotificationCenter } from "@/components/notifications";
+import { RevokedStillServedPanel } from "@/components/RevokedStillServedPanel";
 import { OutcomeWorkflows } from "@/components/OutcomeWorkflows";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import { formatDateTime, formatShortDate, type FormatPolicy } from "@/i18n/format";
@@ -606,6 +607,7 @@ function DashboardOverview() {
           </details>
         </div>
 
+        <RevokedStillServedPanel health={health.data} />
         {attentionRows.length > 0 ? (
           <ul className="mt-4 divide-y divide-border" aria-label={t("dashboard.attention.listLabel")}>
             {attentionRows.map((row) => (

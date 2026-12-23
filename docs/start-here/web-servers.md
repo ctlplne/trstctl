@@ -165,7 +165,7 @@ actions**, or enable it later from the endpoint form.
 for its certificate with a fresh connection:
 
 ```bash
-openssl s_client -connect 127.0.0.1:443 -servername shop.example.test \
+openssl s_client -connect 127.0.0.1:443 -servername shop.example.test -showcerts \
   -CAfile ca-root.pem -verify_hostname shop.example.test </dev/null | openssl x509 -noout -serial -dates
 ```
 
@@ -263,7 +263,8 @@ trstctl-cli identities application "$identity" | jq '{certificate, destination}'
 ```
 
 For another CA, name it in `issuer`: `private` with the ID of a CA created in trstctl
-(`trstctl-cli ca authorities list`), or `external` with a registered CA's ID.
+(`trstctl-cli ca authorities list`), or `external` with a registered CA's ID. To apply an
+issuance profile, add `profile_name` next to `owner_id`.
 
 ### Many sites
 
@@ -271,6 +272,21 @@ Each site gets a destination and an identity of its own, so that one site's prob
 holds back another's renewal. `endpoint.json` from above becomes the template, and a file
 lists what differs: the name, the address it is served at, and its certificate files
 without their extension.
+
+The template carries what all sites share, so set it once: the CA and the profile. For a
+private CA made in the console, take its ID from `trstctl-cli ca authorities list` and
+name it in `issuer`; add a `profile_name` when a profile applies:
+
+```bash
+jq --arg ca "$private_ca_id" '.issuer = {source: "private", id: $ca} | .profile_name = "web-90-days"' \
+  endpoint.json > endpoint.new && mv endpoint.new endpoint.json
+```
+
+The name of a site must equal the name that the check presents (`verify_server_name`). With
+two hosts that serve different sites, give each host its own list and its own template: change
+`required_agent_id`, and change the prefix `web-1-` so that two destinations never share a
+name. When several hosts serve the same name, set up the first one here and add the others as
+[further servers of one application](../features/deployment-connectors.md#an-application-served-by-several-hosts):
 
 ```text
 shop.example.test  127.0.0.1:443  /etc/nginx/tls/shop
@@ -298,8 +314,7 @@ done < sites.txt
 
 A site that is refused changes nothing. Run the loop again after the fix, or when the
 connection was lost: it skips the sites that have their answer, and repeats an unanswered
-request under the same key, so nothing is set up twice. For a second host, change
-`required_agent_id` and the prefix `web-1-` in the template. The certificates arrive within
+request under the same key, so nothing is set up twice. The certificates arrive within
 a minute or two. `trstctl-cli identities list --q example.test --all` shows the state of
 each, and **Certificates** counts those that need you.
 
@@ -323,8 +338,27 @@ There are two revocations, and only one of them keeps the site running:
   while the site goes on. trstctl replaces it at the next lifecycle check.
 - **Revoking the identity** ends the site's place in trstctl. Nothing replaces the
   certificate, and a web server that is still running goes on serving a revoked one. The
-  preview names the destination, the owner is told within twenty minutes if it still serves
-  the certificate, and the identity's page offers to authorize a new one.
+  preview names the sites that serve it and says who is told. The owner is told within
+  twenty minutes if a site still serves the certificate, but only when a notification
+  channel is set up: a new installation has none, and the notice then waits as "Waiting
+  for a channel". Set one up under **Notifications** in the console before you rely on it.
+  Home shows at once that a site still serves the revoked certificate, and links to the
+  identity.
+
+The review of either revocation says before you confirm which sites keep serving the
+certificate until a new one is installed, and whether a new one follows by itself. It does
+not follow when nothing renews the certificate, and not with the reasons
+`cessationOfOperation` and `certificateHold`, which say that the service has ended or is
+on hold.
+
+**After you revoked an identity, the way back is in the console:** follow the link on Home
+or open the identity (it is listed as revoked), and choose **Authorize a new
+certificate**. It opens the endpoint form for the same destination and name with the
+replacement set; preview, consent and creation take the normal path. From the command
+line, preview and create an endpoint binding as in
+[the command line](#the-same-from-the-command-line), with `replace_identity_id` set to
+the revoked identity and the existing destination named as `target_id` in place of a new
+`target`.
 
 `certificates bulk-revoke` takes the certificate's ID and one of the reasons
 `unspecified`, `keyCompromise`, `caCompromise`, `affiliationChanged`, `superseded`,

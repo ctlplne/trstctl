@@ -154,7 +154,22 @@ type certificateHealthDashboard struct {
 	WithoutOwnerByKind map[string]int             `json:"without_owner_by_kind"`
 	WithoutOwnerScope  string                     `json:"without_owner_scope"`
 	Renewal            certificateRenewalResponse `json:"renewal"`
+	// RevokedInService are the newest of the RevokedInServiceTotal revoked identities whose
+	// certificate a site still serves. Nothing replaces those certificates by itself.
+	RevokedInService      []revokedInServiceResponse `json:"revoked_in_service"`
+	RevokedInServiceTotal int                        `json:"revoked_in_service_total"`
 }
+
+type revokedInServiceResponse struct {
+	IdentityID string    `json:"identity_id"`
+	Name       string    `json:"name"`
+	Target     string    `json:"target"`
+	Serial     string    `json:"serial"`
+	RevokedAt  time.Time `json:"revoked_at"`
+}
+
+// revokedInServiceListed is how many revoked certificates in service the health view names.
+const revokedInServiceListed = 5
 
 type certificateCountResponse struct {
 	Name  string `json:"name"`
@@ -247,7 +262,7 @@ func toCertificateResponseAt(c store.Certificate, at time.Time) certificateRespo
 	}
 	return certificateResponse{
 		ID: c.ID, TenantID: c.TenantID, OwnerID: c.OwnerID, Subject: c.Subject, SANs: sans,
-		Issuer: c.Issuer, Serial: c.Serial, Fingerprint: c.Fingerprint, KeyAlgorithm: c.KeyAlgorithm,
+		Issuer: c.Issuer, Serial: store.DisplaySerial(c.Serial), Fingerprint: c.Fingerprint, KeyAlgorithm: c.KeyAlgorithm,
 		NotBefore: c.NotBefore, NotAfter: c.NotAfter, DeploymentLocation: c.DeploymentLocation,
 		Source: c.Source, CreatedAt: c.CreatedAt, CertificateBytesHeld: len(c.CertificateDER) > 0,
 		ExpectedEphemeralExpiry: store.CertificateExpectedEphemeralExpiry(c),
@@ -771,7 +786,28 @@ func (a *API) listCertificates(w http.ResponseWriter, r *http.Request) {
 			next = encodeCertCursor(last, expiringBefore != nil)
 		}
 	}
-	a.writeJSON(w, http.StatusOK, listResponse{Items: items, NextCursor: next})
+	// The first page says how many certificates match in all; later pages
+	// leave it out so a long walk does not count again.
+	var total *int
+	if params.Get("cursor") == "" {
+		count := len(certs) // all of them, when they leave room on the page
+		if len(certs) == limit {
+			if count, err = a.store.CountMatchingCertificates(r.Context(), tenantID, expiringFrom, expiringBefore, query, needsActionAt, status); err != nil {
+				a.writeError(w, err)
+				return
+			}
+		}
+		total = &count
+	}
+	a.writeJSON(w, http.StatusOK, certificateListResponse{Items: items, NextCursor: next, Total: total})
+}
+
+// certificateListResponse is a page of the inventory. Total is set on the first
+// page only.
+type certificateListResponse struct {
+	Items      any    `json:"items"`
+	NextCursor string `json:"next_cursor"`
+	Total      *int   `json:"total,omitempty"`
 }
 
 func (a *API) getCertificateHealth(w http.ResponseWriter, r *http.Request) {
@@ -807,6 +843,17 @@ func (a *API) getCertificateHealth(w http.ResponseWriter, r *http.Request) {
 	out.ExpiringBy15Days, out.WithoutOwner = estate.ExpiringBy15Days, estate.WithoutOwner
 	out.WithoutOwnerByKind = map[string]int{"certificate": estate.WithoutOwner}
 	out.WithoutOwnerScope = certificateWithoutOwnerScope
+	revoked, total, err := a.store.NewestRevokedInService(r.Context(), tenantID, snapshot.GeneratedAt, revokedInServiceListed)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	out.RevokedInService, out.RevokedInServiceTotal = make([]revokedInServiceResponse, 0, len(revoked)), total
+	for _, row := range revoked {
+		out.RevokedInService = append(out.RevokedInService, revokedInServiceResponse{
+			IdentityID: row.IdentityID, Name: row.Name, Target: row.Target, Serial: store.DisplaySerial(row.Serial), RevokedAt: row.RevokedAt,
+		})
+	}
 	a.writeJSON(w, http.StatusOK, out)
 }
 

@@ -61,3 +61,39 @@ func TestM0089RevocationReportNamesOnlyACRLThatListsTheSerial(t *testing.T) {
 		t.Fatalf("report named CRL #%d, want #3 (the first full list that includes the serial)", ev.CA.CRLNumber)
 	}
 }
+
+// The report finds the private CA that recorded a serial even when the caller
+// names the platform CA, which is all a certificate row can say.
+func TestRevocationEvidenceFindsAPrivateCAOfTheInstallation(t *testing.T) {
+	s := newStore(t)
+	seedTwoTenants(t, s)
+	ctx := context.Background()
+	const (
+		platformCA = "49200000-0000-4000-8000-0000000000b0"
+		privateCA  = "49200000-0000-4000-8000-0000000000b1"
+	)
+	at := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	revokedAt := at.Add(time.Minute)
+	if err := s.RecordIssuedCert(ctx, tenantA, privateCA, "cd4f43", at); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RevokeIssuedCert(ctx, tenantA, privateCA, "cd4f43", 1, revokedAt); err != nil {
+		t.Fatal(err)
+	}
+	for _, serial := range []string{"cd4f43", "0cd4f43"} {
+		ev, err := s.CertificateRevocationEvidence(ctx, tenantA, "49200000-0000-4000-8000-0000000000ab", platformCA, serial, "fp", revokedAt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ev.CA.Recorded || ev.CA.RevokedAt == nil {
+			t.Fatalf("serial %q: private CA record not found: %+v", serial, ev.CA)
+		}
+	}
+	other, err := s.CertificateRevocationEvidence(ctx, tenantB, "49200000-0000-4000-8000-0000000000ab", platformCA, "cd4f43", "fp", revokedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if other.CA.Recorded {
+		t.Fatal("another tenant's CA record was found")
+	}
+}

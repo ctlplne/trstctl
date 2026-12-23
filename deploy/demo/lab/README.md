@@ -399,7 +399,7 @@ Then:
 4. Prove the result yourself, exactly as the automated runner does:
 
    ```sh
-   openssl s_client -connect 127.0.0.1:10443 -servername apache.partner-lab.example.com </dev/null 2>/dev/null \
+   openssl s_client -connect 127.0.0.1:10443 -servername apache.partner-lab.example.com -showcerts </dev/null 2>/dev/null \
      | openssl x509 -noout -fingerprint -sha256 -issuer -dates
    ```
 

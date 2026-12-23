@@ -18,6 +18,7 @@ import { FirstCertificateStep } from "@/pages/wizard/FirstCertificateStep";
 import type { WizardRecordedCertificate } from "@/lib/wizardFirstCertificate";
 import { PageHeader } from "@/components/PageHeader";
 import { AgentInstallInstructions } from "@/components/AgentInstallInstructions";
+import { HostDeployChoice } from "@/components/HostDeployChoice";
 import { AgentChannelSetup } from "@/components/AgentChannelSetup";
 import { Button } from "@/components/ui/button";
 import { StepShell, type CarouselStep } from "@/components/wizard/StepShell";
@@ -912,6 +913,7 @@ function AgentStep({
   const [agentIdentity, setAgentIdentity] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [minting, setMinting] = useState(false);
+  const [deployHere, setDeployHere] = useState(true);
   const lookup = useApiQuery(["first-run-agent", enrollment?.lookupKey, enrollment?.name], () => api.agents(enrollment?.name), {
     enabled: Boolean(enrollment) && !agent && !deferred,
     live: { intervalMs: pollMs },
@@ -972,6 +974,7 @@ function AgentStep({
             spellCheck={false}
           />
         </label>
+        {!token && <HostDeployChoice deploy={deployHere} onChange={setDeployHere} disabled={minting} />}
         <Button type="button" className="justify-self-start" onClick={() => void mintToken()} disabled={minting}>
           {minting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
           {translateNow("source.mint.enrollment.token.b50d28fa1d")}
@@ -994,7 +997,7 @@ function AgentStep({
           {installPlan.blockedReason}
         </p>
       ) : (
-        <AgentInstallInstructions key={enrollment?.lookupKey} plan={installPlan} />
+        <AgentInstallInstructions key={enrollment?.lookupKey} plan={installPlan} deploy={deployHere} />
       )}
       {agent ? (
         <p className="flex items-center gap-2 text-sm font-medium text-status-success">

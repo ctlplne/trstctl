@@ -27,7 +27,9 @@ func runAgentTrustBundle(args []string, getenv func(string) string, stdout, stde
 		return err
 	}
 	if !cfg.AgentChannel.Enabled {
-		return errors.New("agent-trust-bundle: the agent channel is off (agent_channel.enabled)")
+		return errors.New("agent-trust-bundle: the agent channel is off in the settings this command read from this shell's environment " +
+			"(agent_channel.enabled). Give it the settings the server runs with: export the server's environment file, or set " +
+			"TRSTCTL_CONFIG_FILE to the server's configuration file, then run it again; inside the container the settings are already there")
 	}
 	bundle, err := publicCertificateFile(server.AgentCACertFile(cfg))
 	if err != nil {

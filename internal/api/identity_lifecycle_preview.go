@@ -43,6 +43,7 @@ type identityLifecyclePreviewResponse struct {
 	ExecutionEffects       []string                          `json:"execution_external_effects"`
 	VerificationSteps      []string                          `json:"verification_steps"`
 	Warnings               []string                          `json:"warnings"`
+	NoNotificationChannel  bool                              `json:"no_notification_channel,omitempty"`
 	Guidance               string                            `json:"guidance"`
 	// KeygenRefused says the issuance needs a requester key: the tenant has
 	// control-plane key generation off and nothing else would supply one.
@@ -396,6 +397,12 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 			plan.VerificationSteps = append(plan.VerificationSteps,
 				"Follow both CA publication and host containment receipts, then verify signed CA revocation evidence and the fresh served leaf with stock clients.")
 		}
+		outlook, noChannel, err := a.revocationOutlook(ctx, tenantID, id)
+		if err != nil {
+			return identityLifecyclePreviewResponse{}, err
+		}
+		plan.ExecutionEffects = append(plan.ExecutionEffects, outlook...)
+		plan.NoNotificationChannel = noChannel
 		certs, err := a.store.IdentityRevocationCertificates(ctx, tenantID, id, 101)
 		if err != nil {
 			return identityLifecyclePreviewResponse{}, err

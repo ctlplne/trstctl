@@ -185,7 +185,7 @@ func brokerHistoryResponse(row store.BrokerCertificate, now time.Time, projectio
 	}
 	return brokerHistoryItem{CertificateID: row.CertificateID, Fingerprint: row.Fingerprint, CertificateSubject: row.CertificateSubject,
 		SPIFFEID: row.SPIFFEID,
-		Serial:   row.Serial, CurrentOwnerID: row.CurrentOwnerID, NotBefore: row.NotBefore, NotAfter: row.NotAfter, RecordedAt: row.RecordedAt,
+		Serial:   store.DisplaySerial(row.Serial), CurrentOwnerID: row.CurrentOwnerID, NotBefore: row.NotBefore, NotAfter: row.NotAfter, RecordedAt: row.RecordedAt,
 		LifecycleStatus: row.Status, State: row.State, StateReason: reason, MetadataState: metadataState, Issuance: row.Issuance, GeneratedAt: now, ProjectionState: projectionState}
 }
 

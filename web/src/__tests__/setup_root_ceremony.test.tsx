@@ -165,7 +165,7 @@ it("leaves approvals to independent custodians when single-operator mode is unav
   expect(api.createCACeremony).toHaveBeenCalledWith(expect.objectContaining({ threshold: 1 }), expect.any(String));
   await waitFor(() => expect(api.singleOperator).toHaveBeenCalled());
   expect(screen.queryByRole("button", { name: /approve as the only operator/i })).not.toBeInTheDocument();
-  expect(screen.getByRole("link", { name: /independent approvals/i })).toHaveAttribute("href", "/ca-hierarchy?tab=custody");
+  expect(screen.getByRole("link", { name: /approve with other people/i })).toHaveAttribute("href", "/ca-hierarchy?tab=lifecycle");
   expect(screen.getByRole("button", { name: "Create approved root CA" })).toBeDisabled();
   expect(api.approveCACeremony).not.toHaveBeenCalled();
 });

@@ -61,6 +61,7 @@ type notificationResponse struct {
 	EscalationRecipients   []notify.AlertRecipient        `json:"escalation_recipients,omitempty"`
 	Status                 string                         `json:"status"`
 	Attempts               int                            `json:"attempts"`
+	WaitingForChannel      bool                           `json:"waiting_for_channel,omitempty"`
 	LastError              string                         `json:"last_error,omitempty"`
 	HasRetryHistory        bool                           `json:"has_retry_history,omitempty"`
 	IdempotencyKey         string                         `json:"idempotency_key,omitempty"`
@@ -1732,6 +1733,14 @@ func toNotificationResponse(row store.NotificationOutboxRecord) notificationResp
 		t := alert.NotAfter
 		notAfter = &t
 	}
+	// A notice that has no channel to go to has not failed: the dispatcher looks
+	// at it again and finds nothing to send it with. Say that, and do not count
+	// those looks as attempts.
+	waiting := row.Status == "pending" && row.LastError == "notification_receiver_not_configured"
+	attempts := row.Attempts
+	if waiting {
+		attempts = 0
+	}
 	return notificationResponse{
 		Response:               responseForExpiry(row, alert),
 		ID:                     strconv.FormatInt(tenantview.MaskID(row.TenantID, tenantview.OutboxID, row.ID), 10),
@@ -1759,7 +1768,8 @@ func toNotificationResponse(row store.NotificationOutboxRecord) notificationResp
 		OwnerEmail:             alert.OwnerEmail,
 		EscalationRecipients:   append([]notify.AlertRecipient(nil), alert.EscalationRecipients...),
 		Status:                 row.Status,
-		Attempts:               row.Attempts,
+		Attempts:               attempts,
+		WaitingForChannel:      waiting,
 		LastError:              row.LastError,
 		HasRetryHistory:        row.HasRetryHistory,
 		IdempotencyKey:         row.IdempotencyKey,

@@ -3424,6 +3424,8 @@ export interface CertificateHealthDashboard {
   key_algorithms: { count: number; name: string }[];
   recorded_by_day: CertificateDayCount[];
   renewal: { automatic: number; manual: number; manual_expiring_47d: number; needs_action: number };
+  revoked_in_service?: { identity_id: string; name: string; revoked_at: string; serial: string; target: string }[];
+  revoked_in_service_total?: number;
   source_breakdown: CertificateSourceHealth[];
   summary: CertificateHealthSummary;
   without_owner: number;
@@ -3500,6 +3502,7 @@ export interface CertificateKeyObservation {
 export interface CertificateList {
   items: Certificate[];
   next_cursor?: string;
+  total?: number;
 }
 
 export interface CertificateProfileSpec {
@@ -6502,6 +6505,7 @@ export interface IdentityTransitionPreview {
   identity_name: string;
   key_plan?: { consent_by?: string; consent_check_id?: string; explanation: string; next_key: "host_generated" | "requester_retained" | "appliance" | "control_plane" | "unknown"; replaces_requester_key: boolean; target_id?: string };
   keygen_refused?: boolean;
+  no_notification_channel?: boolean;
   observed_status?: string;
   owner_id: string;
   owner_name?: string;
@@ -8816,6 +8820,7 @@ export interface Notification {
   subject?: string;
   tenant_id: string;
   threshold_days?: number;
+  waiting_for_channel?: boolean;
 }
 
 export interface NotificationChannel {

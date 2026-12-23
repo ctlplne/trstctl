@@ -283,16 +283,7 @@ verify the intended CA with your administrator before continuing.
 Endpoint enrollment preview checks the DNS name, API enrollment protocol, and
 effective validity against the exact certificate-profile revision shown in the
 review. A mismatch is refused before an identity is created or issuance is queued.
-For an application served by several hosts, enroll the first host in
-**Destinations and safe actions**, then choose **Add another server**. Select a
-different enabled destination and the **First server** identity. Each additional
-server must have its own enrolled host agent, certificate and private key.
-The preview pins the first identity, DNS name, owner, CA, certificate profile,
-key algorithm and both destination revisions. It refuses a changed or occupied
-destination. After approval, watch each host's delivery receipt and read the
-certificate from each live listener. A failed host can be retried from its own
-receipt without rotating a healthy sibling. Start another server from the
-completed enrollment review, which opens a fresh plan and authorization.
+
 For a new or replacement identity, choose a matching **Certificate profile** in
 the CA step. Open profiles in another tab to create or review one, then refresh
 the choices without losing the endpoint inputs. A reused identity keeps its
@@ -318,6 +309,22 @@ requested identity cannot be repurposed from one configured algorithm to another
 use the replacement flow for that change. The existing CA selection and approval
 checks still apply. This endpoint flow is separate from binding a CBOM asset into
 a migration campaign; issuance alone is not evidence that an asset was migrated.
+
+#### An application served by several hosts
+
+When several hosts serve the same DNS name, enroll the first host in **Destinations and
+safe actions**, then choose **Add another server**. Select a different enabled destination
+and the **First server** identity. On the command line, `pool_identity_id` names that first
+identity and `target_id` the other destination. Each additional
+server must have its own enrolled host agent, certificate and private key.
+The preview pins the first identity, DNS name, owner, CA, certificate profile,
+key algorithm and both destination revisions. It refuses a changed or occupied
+destination. After approval, watch each host's delivery receipt and read the
+certificate from each live listener. A failed host can be retried from its own
+receipt without rotating a healthy sibling. Start another server from the
+completed enrollment review, which opens a fresh plan and authorization.
+
+#### The other sections of the page
 
 Three closed sections keep implementation machinery available without making it the
 default reading path:

@@ -18024,6 +18024,18 @@ export interface components {
                 /** @description certificates that a person has to look at: expired, with a failed renewal, or ending within 30 days with nothing that renews them. List them with needs_action=true */
                 needs_action: number;
             };
+            /** @description the newest revoked identities whose certificate a site still serves; nothing replaces those certificates by itself */
+            revoked_in_service?: {
+                /** Format: uuid */
+                identity_id: string;
+                name: string;
+                /** Format: date-time */
+                revoked_at: string;
+                serial: string;
+                target: string;
+            }[];
+            /** @description how many such identities there are in all */
+            revoked_in_service_total?: number;
             source_breakdown: components["schemas"]["CertificateSourceHealth"][];
             summary: components["schemas"]["CertificateHealthSummary"];
             /** @description active certificates without an owner */
@@ -18131,6 +18143,8 @@ export interface components {
         CertificateList: {
             items: components["schemas"]["Certificate"][];
             next_cursor?: string;
+            /** @description How many certificates match the search, status and expiry window in all. The first page carries it; later pages leave it out. */
+            total?: number;
         };
         CertificateProfileSpec: {
             /** @enum {string} */
@@ -22619,6 +22633,8 @@ export interface components {
             };
             /** @description The issuance needs a requester key: this tenant has control-plane key generation off and neither a CSR nor an agent-executed target would supply one. */
             keygen_refused?: boolean;
+            /** @description A revocation review only: this installation has no notification channel, so no one is told outside the console. */
+            no_notification_channel?: boolean;
             /** @description For an accepted X.509 issuance, the observed signing result at preview time. Use this for display. The from field remains the internal lifecycle edge used for approval and execution. */
             observed_status?: string;
             /** Format: uuid */
@@ -25395,6 +25411,7 @@ export interface components {
                 /** @enum {string} */
                 status: "pending" | "approved" | "denied" | "expired" | "superseded" | "consumed";
             };
+            /** @description Delivery attempts. A notice that waits for a channel shows 0: nothing was tried. */
             attempts: number;
             certificate_fingerprint?: string;
             certificate_id?: string;
@@ -25450,6 +25467,8 @@ export interface components {
             /** Format: uuid */
             tenant_id: string;
             threshold_days?: number;
+            /** @description The notice is pending because this installation has no notification channel. It goes out once a channel is set up under Notifications. */
+            waiting_for_channel?: boolean;
         };
         NotificationChannel: {
             category: string;

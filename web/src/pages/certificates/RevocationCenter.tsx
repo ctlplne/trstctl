@@ -47,9 +47,14 @@ type IdentityReview = ReviewBase & {
   plan: IdentityTransitionPreview;
 };
 
+// Whether trstctl puts a new certificate in the place of a revoked one: it follows, nothing
+// renews this one, the reason ends the service, or the reader may not see it.
+type Replacement = "follows" | "none" | "ended" | "unknown";
+
 type CertificateReview = ReviewBase & {
   certificate: Certificate;
   kind: "certificate";
+  replacement: Replacement;
 };
 
 type CompromiseReview = ReviewBase & {
@@ -75,6 +80,9 @@ export interface RevocationCenterProps {
     failed: boolean;
     loadingMore: boolean;
     loadMore?: () => void;
+    /** How many certificates the list shows now, and how many match in all (when the server said). */
+    loaded: number;
+    total?: number;
     /** Whether superseded and revoked records are offered too; by default only active ones are. */
     includeInactive: boolean;
     onIncludeInactiveChange: (value: boolean) => void;
@@ -123,6 +131,47 @@ function affectedCopy(impact: GraphImpact | null, error: string | null, t: (key:
   if (!impact) return t("certificates.revocation.impactLoading");
   const count = impact.affected.filter((node) => node.kind === "resource").length;
   return t(count === 1 ? "certificates.revocation.impactOne" : "certificates.revocation.impactMany", { count });
+}
+
+const outlookWithSites: Record<Replacement, MessageKey> = {
+  follows: "certificates.revocation.outlookRenews",
+  none: "certificates.revocation.outlookNoRenewal",
+  ended: "certificates.revocation.outlookEnded",
+  unknown: "certificates.revocation.outlookSites",
+};
+const outlookWithoutSites: Record<Replacement, MessageKey> = {
+  follows: "certificates.revocation.outlookNoSiteRenews",
+  none: "certificates.revocation.outlookNoSiteNoRenewal",
+  ended: "certificates.revocation.outlookNoSiteEnded",
+  unknown: "certificates.revocation.outlookNoSite",
+};
+
+// What the sites do after a certificate is revoked: they serve it until a new one is
+// installed, and a new one starts by itself only when something renews this certificate.
+function certificateOutlookCopy(
+  replacement: Replacement,
+  impact: GraphImpact | null,
+  t: (key: MessageKey, values?: Record<string, number | string>) => string,
+): string {
+  const sites = (impact?.affected ?? []).filter((node) => node.kind === "resource").map((node) => node.name || node.id);
+  if (sites.length === 0) return t(outlookWithoutSites[replacement]);
+  return t(outlookWithSites[replacement], { sites: sites.slice(0, 10).join(", ") + (sites.length > 10 ? "…" : "") });
+}
+
+// The server replaces a certificate that was revoked while a site serves it for a deployed
+// identity, unless the reason says that the service has ended or is on hold.
+async function readReplacement(certificate: Certificate, reason: BulkRevokeRequest["reason"]): Promise<Replacement> {
+  if (reason === "cessationOfOperation" || reason === "certificateHold") return "ended";
+  if (certificate.status !== "active") return "none";
+  let found: Replacement = "none";
+  for (const id of certificate.identity_ids ?? []) {
+    try {
+      if (["deployed", "renewing", "renewal_failed"].includes((await api.getIdentity(id)).status)) return "follows";
+    } catch {
+      found = "unknown";
+    }
+  }
+  return found;
 }
 
 async function readImpact(nodeID: string, t: (key: MessageKey, values?: Record<string, number | string>) => string) {
@@ -321,9 +370,9 @@ export function RevocationCenter({
         const certificate = await api.getCertificate(selected.certificate.id);
         if (certificate.id !== selected.certificate.id) throw new Error(t("certificates.revocation.linkedMismatch"));
         if (!revocableCertificate(certificate)) throw new Error(t("certificates.revocation.alreadyRevoked"));
-        const graph = await readImpact(`cert:${certificate.id}`, t);
+        const [graph, replacement] = await Promise.all([readImpact(`cert:${certificate.id}`, t), readReplacement(certificate, reason)]);
         setLinkedCertificate(certificate);
-        setReview({ kind: "certificate", key: currentKey, certificate, ...graph });
+        setReview({ kind: "certificate", key: currentKey, certificate, replacement, ...graph });
       }
       setStep(1);
     } catch (error) {
@@ -544,6 +593,13 @@ export function RevocationCenter({
                 </Select>
               )}
             </Field>
+            {recordSearch && recordSearch.total !== undefined && !recordSearch.loading && (
+              <p role="status" className="text-sm text-muted-foreground">
+                {recordSearch.total > recordSearch.loaded
+                  ? t("certificates.revocation.matchesOfTotal", { loaded: String(recordSearch.loaded), total: String(recordSearch.total) })
+                  : t("certificates.revocation.matchesAll", { count: String(recordSearch.total) })}
+              </p>
+            )}
             {recordSearch?.loadMore && (
               <Button type="button" variant="outline" loading={recordSearch.loadingMore} disabled={reviewLoading} onClick={recordSearch.loadMore}>
                 {t("source.load.next.page.d31b4bf690")}
@@ -711,6 +767,18 @@ export function RevocationCenter({
                 </ul>
               ) : null}
             </div>
+            {review.kind === "certificate" ? (
+              <p className="rounded-control border border-status-warning/30 bg-status-warning/5 p-3 text-status-warning">
+                {certificateOutlookCopy(review.replacement, review.impact, t)}
+              </p>
+            ) : null}
+            {review.kind === "identity" && review.plan.no_notification_channel ? (
+              <p>
+                <Link className="text-link underline" to="/notifications">
+                  {t("certificates.revocation.setUpNotifications")}
+                </Link>
+              </p>
+            ) : null}
             <div className="grid gap-4 lg:grid-cols-3">
               {review.kind === "compromise" ? (
                 <>
@@ -883,6 +951,14 @@ export function RevocationCenter({
                   ? t("certificates.revocation.compromiseIrreversibleBody", { identity: selected.name, target: review.plan.target.target_name })
                   : t("certificates.revocation.irreversibleBody", { identity: selected.name, reason })}
               </p>
+              {review.kind === "certificate" ? <p className="mt-2">{certificateOutlookCopy(review.replacement, review.impact, t)}</p> : null}
+              {review.kind === "identity" ? (
+                <ul className="mt-2 list-disc space-y-1 ps-5">
+                  {review.plan.execution_external_effects.map((effect) => (
+                    <li key={effect}>{effect}</li>
+                  ))}
+                </ul>
+              ) : null}
             </div>
             <Field label={t("certificates.revocation.confirmName")} controlId="revocation-center-confirm-name">
               {(control) => <Input {...control} value={confirmName} onChange={(event) => setConfirmName(event.target.value)} placeholder={selected.name} />}

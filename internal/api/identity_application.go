@@ -424,7 +424,7 @@ func (a *API) identityApplicationCore(ctx context.Context, tenantID, id string) 
 		return identityApplicationView{}, store.Identity{}, err
 	}
 	if hasActive {
-		view.Certificate = &applicationCertificate{ID: c.ID, Fingerprint: c.Fingerprint, Serial: c.Serial, Status: c.Status, NotAfter: c.NotAfter}
+		view.Certificate = &applicationCertificate{ID: c.ID, Fingerprint: c.Fingerprint, Serial: store.DisplaySerial(c.Serial), Status: c.Status, NotAfter: c.NotAfter}
 		view.Issuer.CertificateIssuer = c.Issuer
 		view.Enrollment = &applicationEnrollment{CurrentMethod: c.EnrollmentProtocol}
 	}

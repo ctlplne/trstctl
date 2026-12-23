@@ -617,7 +617,7 @@ function CertificateWorkspace() {
     limit,
     tab === "crlct" ? { order: "subject_asc", status: includeInactive ? undefined : "active" } : { ...expiryBounds, order },
   );
-  const { loading, loadingMore, hasNextPage, loadNextPage } = inventory;
+  const { loading, loadingMore, hasNextPage, loadNextPage, total: matchTotal } = inventory;
   const error = inventory.error ? noticeForError(inventory.error, "read certificate inventory") : null;
   const [detailID, setDetailID] = useState<string | null>(null);
   const inspectFingerprint = searchParams.get("fingerprint");
@@ -740,12 +740,11 @@ function CertificateWorkspace() {
       settleOptional(() => api.rogueCertificates()),
       canReadRuns ? settleOptional(() => api.rotationRuns({ limit: 100 })) : undefined,
       canReadDeliveries ? settleOptional(() => api.connectorDeliveries({ limit: 50 })) : undefined,
-      canReadOwners ? settleOptional(() => api.owners()) : undefined,
       canReadIdentities ? settleOptional(() => api.identities()) : undefined,
       canReadAlerts ? settleOptional(() => api.notifications({ limit: 100 })) : undefined,
       canReadAlerts ? settleOptional(() => api.notificationChannels()) : undefined,
       canReadAlerts ? settleOptional(() => api.notificationRoutingPolicies()) : undefined,
-    ]).then(([rogueResult, rotationResult, deliveryResult, ownerResult, identityResult, notificationResult, channelResult, policyResult]) => {
+    ]).then(([rogueResult, rotationResult, deliveryResult, identityResult, notificationResult, channelResult, policyResult]) => {
       if (cancelled) return;
       if (rogueResult) setRoguePosture(rogueResult);
       if (rotationResult) {
@@ -755,10 +754,6 @@ function CertificateWorkspace() {
       if (deliveryResult) {
         setDeliveries(deliveryResult.items ?? []);
         setDeliveriesObserved(true);
-      }
-      if (ownerResult) {
-        setOwners(ownerResult);
-        setOwnersObserved(true);
       }
       if (identityResult) {
         setIdentities(identityResult);
@@ -771,7 +766,22 @@ function CertificateWorkspace() {
     return () => {
       cancelled = true;
     };
-  }, [canReadOwners, canReadIdentities, canReadRuns, canReadDeliveries, canReadAlerts]);
+  }, [canReadIdentities, canReadRuns, canReadDeliveries, canReadAlerts]);
+
+  // Owner names load on their own, so the Team column does not wait for the
+  // slowest of the other lists.
+  useEffect(() => {
+    if (!canReadOwners) return;
+    let cancelled = false;
+    void settleOptional(() => api.owners()).then((ownerResult) => {
+      if (cancelled || !ownerResult) return;
+      setOwners(ownerResult);
+      setOwnersObserved(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [canReadOwners]);
 
   // Reload identities after an installation check or binding changes one.
   const refreshIdentities = useCallback(() => {
@@ -1290,6 +1300,8 @@ function CertificateWorkspace() {
                         failed: Boolean(error),
                         loadingMore,
                         loadMore: hasNextPage ? loadNextPage : undefined,
+                        loaded: certificates.length,
+                        total: matchTotal,
                         includeInactive,
                         onIncludeInactiveChange: setIncludeInactive,
                       }
@@ -1464,9 +1476,14 @@ function CertificateWorkspace() {
                     onSearchChange={setQuery}
                     filterSummary={certificateFilterSummary(issuerFilter, profileFilter, teamFilter, environmentFilter, expiry)}
                     resultSummary={
-                      filtered.length === 1
-                        ? t("certificates.inventory.loadedOne")
-                        : t("certificates.inventory.loadedMany", { count: formatNumberPolicy(filtered.length) })
+                      matchTotal !== undefined && matchTotal > certificates.length
+                        ? t("certificates.inventory.loadedOfTotal", {
+                            count: formatNumberPolicy(filtered.length),
+                            total: formatNumberPolicy(matchTotal),
+                          })
+                        : filtered.length === 1
+                          ? t("certificates.inventory.loadedOne")
+                          : t("certificates.inventory.loadedMany", { count: formatNumberPolicy(filtered.length) })
                     }
                     filters={
                       <>
@@ -2150,6 +2167,11 @@ function lifecycleColumn(context: LifecycleColumnContext): DataGridColumn<Certif
   };
 }
 
+const uuidText = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function isUUID(value: string): boolean {
+  return uuidText.test(value);
+}
+
 function certificateColumns(
   ownerByID: Map<string, Owner>,
   formatDate: (value?: string) => string,
@@ -2194,11 +2216,19 @@ function certificateColumns(
       className: "min-w-36 align-middle",
       cell: (c) => {
         const owner = c.owner_id ? ownerByID.get(c.owner_id) : undefined;
-        const label = certificateTeamLabel(c, ownerByID) || owner?.name || c.owner_id;
+        const named = certificateTeamLabel(c, ownerByID) || owner?.name || "";
+        // An owner ID is not a name: show it only as the fallback of a missing record.
+        const label = named && named !== c.owner_id && !isUUID(named) ? named : "";
         if (!label)
           return (
             <span className="text-muted-foreground">
-              {translateNow(c.expected_ephemeral_expiry ? "certificates.jit.noStandingOwner" : "certificateCockpit.owner.missing")}
+              {translateNow(
+                c.owner_id
+                  ? "identities.owner.unavailable"
+                  : c.expected_ephemeral_expiry
+                    ? "certificates.jit.noStandingOwner"
+                    : "certificateCockpit.owner.missing",
+              )}
             </span>
           );
         return (
