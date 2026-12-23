@@ -24,6 +24,12 @@ type AgentCertificateBinding struct {
 
 var ErrAgentNameAlreadyEnrolled = errors.New("agent name already has a live enrollment")
 
+// AgentCertificateRef names one certificate of an agent.
+type AgentCertificateRef struct {
+	Serial      string
+	Fingerprint string
+}
+
 // AgentCertificatesEnded reports whether an agent that was enrolled before has no working
 // certificate left: each one has ended or is revoked. Its latest certificate names the
 // state it can be enrolled again from. An offboarded agent stays offboarded.
@@ -32,40 +38,53 @@ func (s *Store) AgentCertificatesEnded(ctx context.Context, tenantID, agentID st
 	if err != nil || offboarded {
 		return "", false, err
 	}
-	type certificate struct {
-		serial, fingerprint string
-		live                bool
+	latest, working, err := s.agentCertificates(ctx, tenantID, agentID)
+	if err != nil || latest.Serial == "" || len(working) > 0 {
+		return "", false, err
 	}
-	var certificates []certificate
+	return latest.Serial, true, nil
+}
+
+// WorkingAgentCertificates returns the certificates of an agent that have neither ended
+// nor been revoked, newest first. Two work at a time after each renewal.
+func (s *Store) WorkingAgentCertificates(ctx context.Context, tenantID, agentID string) ([]AgentCertificateRef, error) {
+	_, working, err := s.agentCertificates(ctx, tenantID, agentID)
+	return working, err
+}
+
+func (s *Store) agentCertificates(ctx context.Context, tenantID, agentID string) (latest AgentCertificateRef, working []AgentCertificateRef, err error) {
+	var live []AgentCertificateRef
 	if err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT serial, fingerprint, not_after > now() FROM agent_certificate_bindings
 			 WHERE tenant_id=$1 AND agent_id=$2 ORDER BY event_seq DESC`, tenantID, agentID)
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var c certificate
-			if err := rows.Scan(&c.serial, &c.fingerprint, &c.live); err != nil {
-				return err
+		var c AgentCertificateRef
+		var valid bool
+		_, err = pgx.ForEachRow(rows, []any{&c.Serial, &c.Fingerprint, &valid}, func() error {
+			if latest.Serial == "" {
+				latest = c
 			}
-			if c.live || len(certificates) == 0 {
-				certificates = append(certificates, c)
+			if valid {
+				live = append(live, c)
 			}
-		}
-		return rows.Err()
-	}); err != nil || len(certificates) == 0 {
-		return "", false, err
+			return nil
+		})
+		return err
+	}); err != nil {
+		return AgentCertificateRef{}, nil, err
 	}
-	for _, c := range certificates {
-		if !c.live {
-			continue
+	for _, c := range live {
+		revoked, err := s.AgentCertRevoked(ctx, tenantID, agentID, c.Serial, c.Fingerprint)
+		if err != nil {
+			return AgentCertificateRef{}, nil, err
 		}
-		if revoked, err := s.AgentCertRevoked(ctx, tenantID, agentID, c.serial, c.fingerprint); err != nil || !revoked {
-			return "", false, err
+		if !revoked {
+			working = append(working, c)
 		}
 	}
-	return certificates[0].serial, true, nil
+	return latest, working, nil
 }
 
 func (s *Store) AgentNameAvailableForEnrollment(ctx context.Context, tenantID, agentID string) (bool, error) {

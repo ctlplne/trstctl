@@ -15,7 +15,9 @@ import (
 	"trstctl.com/trstctl/internal/server"
 )
 
-const adminLocalSigninUsage = "usage: trstctl admin local-signin enable | reset <username>"
+const adminUsage = `usage: trstctl admin local-signin enable
+       trstctl admin local-signin reset <username>
+       trstctl admin key-backup create|verify|restore --kit <file>`
 
 // runAdmin serves `trstctl admin ...`, the host-side administration commands.
 func runAdmin(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
@@ -41,7 +43,7 @@ func runAdmin(ctx context.Context, args []string, getenv func(string) string, st
 		return err
 	}
 	if len(args) < 2 || args[0] != "local-signin" || args[1] != "reset" || len(args) != 3 {
-		return errors.New(adminLocalSigninUsage)
+		return errors.New(adminUsage)
 	}
 	cfg, err := config.Load(getenv)
 	if err != nil {

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -222,12 +223,6 @@ func TestAnAgentsNameIsEnrolledAgainOnlyByItsOwnToken(t *testing.T) {
 			t.Errorf("%s: %v, want a refusal", what, err)
 		}
 	}
-	revoke := func(a *agent.Agent) {
-		t.Helper()
-		if _, err := h.srv.orch.RevokeAgentCertificate(ctx, h.tenant, agentRowID(h.tenant, name), name, a.CertificateSerial(), "", "host rebuilt", time.Now().UTC()); err != nil {
-			t.Fatal(err)
-		}
-	}
 	// The review of a token for this name says the same before the token is made.
 	writer := seedScopedToken(t, h.store, h.tenant, "agents:write")
 	reviewed := func(when, reason string) {
@@ -248,6 +243,14 @@ func TestAnAgentsNameIsEnrolledAgainOnlyByItsOwnToken(t *testing.T) {
 		if reason == "" && len(named) > 0 || reason != "" && (len(named) != 1 || !strings.Contains(named[0], reason)) {
 			t.Errorf("review %s gives the reasons %q, want %q", when, named, reason)
 		}
+		if reason == "" {
+			return
+		}
+		// Making the token anyway only moved the refusal to the host.
+		code, body = secretsReqKey(t, h, http.MethodPost, "/api/v1/agents/enrollment-tokens", writer, "make-"+when, map[string]any{"allowed_identity": name})
+		if code != http.StatusConflict || !strings.Contains(string(body), reason) {
+			t.Errorf("a token made %s = %d %s, want the refusal of its review", when, code, body)
+		}
 	}
 	reviewed("of a new name", "")
 	first, err := enrollOn(shortLivedAgentAuthority(t, h, 3*time.Second), name)
@@ -267,7 +270,23 @@ func TestAnAgentsNameIsEnrolledAgainOnlyByItsOwnToken(t *testing.T) {
 	_, err = enrollOn(h.srv.agentEnroll, name)
 	refused("while the second certificate is valid", err)
 	reviewed("while the certificate is valid", "still has a valid certificate")
-	revoke(second)
+	// The host is gone and with it the serial. One request ends what the agent has.
+	revokeAll := func(key string) (int, string, []string) {
+		t.Helper()
+		code, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/agents/"+agentRowID(h.tenant, name)+"/cert-revocations", writer, key,
+			map[string]any{"all": true, "reason": "host rebuilt"})
+		var receipt struct {
+			Serials []string `json:"serials"`
+		}
+		_ = json.Unmarshal(body, &receipt)
+		return code, string(body), receipt.Serials
+	}
+	if code, body, serials := revokeAll("lost-host"); code != http.StatusCreated || !slices.Equal(serials, []string{second.CertificateSerial()}) {
+		t.Fatalf("revoke what a lost host had = %d %s, want %s", code, body, second.CertificateSerial())
+	}
+	if code, body, _ := revokeAll("lost-host-again"); code != http.StatusConflict || !strings.Contains(body, "no working certificate") {
+		t.Fatalf("revoke it again = %d %s", code, body)
+	}
 	reviewed("after the certificate was revoked", "")
 	third, err := enrollOn(h.srv.agentEnroll, name)
 	if err != nil {

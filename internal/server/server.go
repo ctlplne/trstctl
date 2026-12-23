@@ -3881,19 +3881,10 @@ func (s *Server) RegenerateDueCRLs(ctx context.Context) (int, error) {
 	return s.revoc.regenerateDue(ctx)
 }
 
-// health reports readiness: the API is up; if a signer is configured it must be
-// reachable.
-func (s *Server) health(w http.ResponseWriter, r *http.Request) {
-	if s.signer != nil {
-		c := s.signer.Client()
-		hctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		ok := c != nil && c.Healthy(hctx)
-		cancel()
-		if !ok {
-			http.Error(w, `{"status":"degraded","signer":"unavailable"}`, http.StatusServiceUnavailable)
-			return
-		}
-	}
+// health is the liveness answer: the process serves requests. It says nothing about the
+// signer, PostgreSQL or NATS. Those are readiness: an orchestrator that restarts the
+// control plane because one of them is down adds a second outage and heals nothing.
+func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write([]byte(`{"status":"ok"}`))
 }

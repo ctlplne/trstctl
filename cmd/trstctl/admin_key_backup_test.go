@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"trstctl.com/trstctl/internal/crypto"
@@ -104,5 +105,68 @@ func TestAdminKeyBackupVerifiesRecoveryWithoutOpeningTheDatabase(t *testing.T) {
 	}
 	if _, err := os.Lstat(missing); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("failed decryption touched the destination")
+	}
+}
+
+// In a container the operator's passphrase file belongs to another user, and a pipeline has
+// no terminal. Both can hand the passphrase over on standard input.
+func TestAdminKeyBackupReadsThePassphraseFromStandardInput(t *testing.T) {
+	dir := t.TempDir()
+	source, kit := filepath.Join(dir, "active-kek"), filepath.Join(dir, "backup.jwe")
+	key, err := crypto.NewKEK()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer secret.Wipe(key)
+	if err := secretfile.Create(source, key); err != nil {
+		t.Fatal(err)
+	}
+	getenv := func(name string) string {
+		if name == "TRSTCTL_SECRETS_KEK_FILE" {
+			return source
+		}
+		return ""
+	}
+	command := func(input, action string, args ...string) error {
+		t.Helper()
+		path := filepath.Join(dir, "standard-input")
+		if err := os.WriteFile(path, []byte(input), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		in, err := os.Open(path) // #nosec G304 -- a file of this test (CWE-22)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = in.Close() }()
+		terminal := os.Stdin
+		os.Stdin = in
+		defer func() { os.Stdin = terminal }()
+		var output bytes.Buffer
+		err = run(t.Context(), append([]string{"admin", "key-backup", action, "--kit", kit}, args...), getenv, &output, &output)
+		if pass := strings.TrimSpace(input); pass != "" && bytes.Contains(output.Bytes(), []byte(pass)) {
+			t.Fatal("command printed the passphrase")
+		}
+		return err
+	}
+	const pass = "local test recovery phrase only"
+	for name, input := range map[string]string{"empty": "", "short": "short\n", "two lines": pass + "\nand more\n", "endless": strings.Repeat("a", 4096)} {
+		if err := command(input, "create", "--passphrase-file", "-"); err == nil {
+			t.Fatalf("created a kit from %s input", name)
+		}
+	}
+	if err := command(pass+"\n", "create"); err == nil || !strings.Contains(err.Error(), "--passphrase-file -") {
+		t.Fatalf("without a terminal or a file: %v, want both ways out", err)
+	}
+	if _, err := os.Lstat(kit); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("a refused passphrase left a kit")
+	}
+	if err := command(pass+"\n", "create", "--passphrase-file", "-"); err != nil {
+		t.Fatal(err)
+	}
+	if err := command(pass, "verify", "--passphrase-file", "-"); err != nil {
+		t.Fatalf("the same passphrase without its line ending: %v", err)
+	}
+	if err := command("another recovery phrase\n", "verify", "--passphrase-file", "-"); err == nil {
+		t.Fatal("another passphrase opened the kit")
 	}
 }

@@ -106,6 +106,9 @@ func RunWithExtraMigrations(ctx context.Context, cfg *config.Config, extraMigrat
 	// failure log, for one) lands in the same structured stream at the configured
 	// level instead of the text handler at INFO.
 	slog.SetDefault(logger)
+	for name, meant := range config.MisspelledEnv(os.Environ()) {
+		logger.Warn("this variable is not a setting and has no effect", slog.String("name", name), slog.String("did_you_mean", meant))
+	}
 	if threshold := memlimit.Apply(); threshold > 0 {
 		logger.Info("the heap stays inside this container's memory limit", slog.Int64("bytes", threshold))
 	}
@@ -132,6 +135,9 @@ func RunWithExtraMigrations(ctx context.Context, cfg *config.Config, extraMigrat
 	}
 
 	if err := checkStartupDestinations(cfg); err != nil {
+		return err
+	}
+	if err := CheckMetricsTokenFile(cfg.Server); err != nil {
 		return err
 	}
 	st, stopPG, err := openMigratedStore(ctx, cfg, logger, extraMigrations)

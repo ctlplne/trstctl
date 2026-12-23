@@ -20,12 +20,14 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -149,6 +151,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 
 	cfg, err := config.Load(getenv)
 	if err != nil {
+		nameMisspelledSettings(stderr, os.Environ())
 		return fmt.Errorf("configuration: %w", err)
 	}
 	// TRSTCTL_FIPS asserts the same requirement as --fips, for --check-config
@@ -291,6 +294,14 @@ func parseRootFlags(args []string, stderr io.Writer) (rootFlags, bool, error) {
 	return flags, false, nil
 }
 
+// nameMisspelledSettings says which variables were meant to be settings. They have no effect.
+func nameMisspelledSettings(w io.Writer, environ []string) {
+	misspelled := config.MisspelledEnv(environ)
+	for _, name := range slices.Sorted(maps.Keys(misspelled)) {
+		_, _ = fmt.Fprintf(w, "warning: %s is not a setting and has no effect. Did you mean %s?\n", name, misspelled[name])
+	}
+}
+
 func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags, stdout io.Writer) (bool, error) {
 	if flags.backupKeyFile != "" {
 		cfg.Backup.EncryptionKeyFile = flags.backupKeyFile
@@ -307,6 +318,9 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 		if err := checkExternalCASetup(cfg.ExternalCAs, flags.expectExternalCA); err != nil {
 			return true, err
 		}
+		if err := server.CheckMetricsTokenFile(cfg.Server); err != nil {
+			return true, err
+		}
 		if err := server.CheckCMPClientFiles(cfg.Protocols); err != nil {
 			return true, err
 		}
@@ -321,6 +335,7 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 		}
 		_, _ = fmt.Fprintf(stdout, "external_cas: %d (offline configuration and file checks only. No provider contact or authorization test.)\n", len(cfg.ExternalCAs))
 		_, _ = io.WriteString(stdout, configSummary(cfg))
+		nameMisspelledSettings(stdout, os.Environ())
 		return true, nil
 	}
 	if flags.healthCheck {

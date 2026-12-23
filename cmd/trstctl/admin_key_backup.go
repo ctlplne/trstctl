@@ -19,7 +19,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/secretfile"
 )
 
-const keyBackupUsage = "usage: trstctl admin key-backup create|verify|restore --kit FILE [--passphrase-file PRIVATE_FILE] [--out NEW_KEY_FILE (restore only)]"
+const keyBackupUsage = "usage: trstctl admin key-backup create|verify|restore --kit FILE [--passphrase-file PRIVATE_FILE, or - for standard input] [--out NEW_KEY_FILE (restore only)]"
 
 func runKeyBackup(args []string, getenv func(string) string, stdout, stderr io.Writer) error {
 	if len(args) == 0 || (args[0] != "create" && args[0] != "verify" && args[0] != "restore") {
@@ -29,7 +29,7 @@ func runKeyBackup(args []string, getenv func(string) string, stdout, stderr io.W
 	fs.SetOutput(io.Discard)
 	kit := fs.String("kit", "", "passphrase-wrapped deployment key file")
 	out := fs.String("out", "", "new private destination for a restored key")
-	passFile := fs.String("passphrase-file", "", "private file containing the backup passphrase")
+	passFile := fs.String("passphrase-file", "", "private file containing the backup passphrase; - reads it from standard input")
 	action := args[0]
 	if fs.Parse(args[1:]) != nil || fs.NArg() != 0 || *kit == "" || (action == "restore") != (*out != "") {
 		return errors.New(keyBackupUsage)
@@ -75,18 +75,34 @@ func runKeyBackup(args []string, getenv func(string) string, stdout, stderr io.W
 }
 
 func readKeyBackupPassphrase(path string, creating bool, prompt io.Writer) (*secret.Buffer, error) {
+	const most = 1026 // the longest passphrase and its line ending
 	var raw []byte
+	fd := int(os.Stdin.Fd()) // #nosec G115 -- descriptor owned by the process and consumed by the terminal API (CWE-190)
 	if path != "" {
-		value, err := secretfile.LoadBounded(path, 1026)
+		value, err := func() ([]byte, error) {
+			if path != "-" {
+				return secretfile.LoadBounded(path, most)
+			}
+			// A container cannot open a private file of the host: it belongs to another user.
+			if term.IsTerminal(fd) {
+				return nil, errors.New("standard input is a terminal; leave --passphrase-file out to be asked for the passphrase")
+			}
+			value := make([]byte, most+1)
+			n, err := io.ReadFull(os.Stdin, value)
+			if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+				secret.Wipe(value)
+				return nil, fmt.Errorf("read the passphrase from standard input: %w", err)
+			}
+			return value[:n], nil
+		}()
 		if err != nil {
 			return nil, err
 		}
 		defer secret.Wipe(value)
 		raw = bytes.TrimSuffix(bytes.TrimSuffix(value, []byte("\n")), []byte("\r"))
 	} else {
-		fd := int(os.Stdin.Fd()) // #nosec G115 -- descriptor owned by the process and consumed by the terminal API (CWE-190)
 		if !term.IsTerminal(fd) {
-			return nil, errors.New("open an interactive terminal or provide an owner-only --passphrase-file")
+			return nil, errors.New("open an interactive terminal, provide an owner-only --passphrase-file, or pass the passphrase on standard input with --passphrase-file -")
 		}
 		read := func(message string) ([]byte, error) {
 			if _, err := fmt.Fprint(prompt, message); err != nil {

@@ -830,3 +830,33 @@ func TestTokenCreateRefusesUnknownScopesAndListsTheValidOnes(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckConfigNamesAMisspelledSetting(t *testing.T) {
+	t.Setenv("TRSTCTL_NOT_BEFORE_SKEW", "30s")
+	const want = "warning: TRSTCTL_NOT_BEFORE_SKEW is not a setting and has no effect. Did you mean TRSTCTL_LIFECYCLE_NOT_BEFORE_SKEW?"
+	var stdout, stderr bytes.Buffer
+	if err := run(t.Context(), []string{"--check-config"}, os.Getenv, &stdout, &stderr); err != nil || !strings.Contains(stdout.String(), want) {
+		t.Fatalf("--check-config = %v\n%s\nwant %q", err, stdout.String(), want)
+	}
+	// A configuration that is refused says it too: the misspelled one may be the missing one.
+	t.Setenv("TRSTCTL_LOG_LEVEL", "loud")
+	stderr.Reset()
+	if err := run(t.Context(), []string{"--check-config"}, os.Getenv, &stdout, &stderr); err == nil || !strings.Contains(stderr.String(), want) {
+		t.Fatalf("a refused configuration = %v\n%s\nwant %q", err, stderr.String(), want)
+	}
+}
+
+// The start used to find this only after the database had been created and migrated.
+func TestCheckConfigReadsTheMetricsToken(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "metrics-token")
+	for token, ok := range map[string]bool{"not a token\n": false, strings.Repeat("0a", 32) + "\n": true} {
+		if err := os.WriteFile(path, []byte(token), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		err := run(t.Context(), []string{"--check-config"}, envFunc(map[string]string{"TRSTCTL_METRICS_TOKEN_FILE": path}), &out, &out)
+		if ok != (err == nil) || !ok && !strings.Contains(err.Error(), "TRSTCTL_METRICS_TOKEN_FILE") {
+			t.Fatalf("--check-config with the token %q = %v", token, err)
+		}
+	}
+}

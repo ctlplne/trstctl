@@ -7508,10 +7508,12 @@ func componentSchemas() map[string]*Schema {
 	}, "ready", "side_effects", "roles", "required_permissions", "enroll_path", "agent_server", "agent_server_name", "renewal_ready", "renewal_path", "renewal_authentication", "data_handling", "blocked_reasons")
 	agentCertRevocationReq := object(map[string]*Schema{
 		"agent": str(), "serial": str(), "fingerprint": str(), "reason": str(),
+		"all": {Type: "boolean", Description: "Revoke every working certificate of this agent instead of one, for a host that is lost or was rebuilt. Do not send serial or fingerprint with it."},
 	})
 	agentCertRevocation := object(map[string]*Schema{
 		"agent_id": uuid(), "agent": str(), "serial": str(), "fingerprint": str(),
 		"reason": str(), "revoked_at": timestamp(),
+		"serials": {Type: "array", Items: str(), Description: "The certificates that a request for all of them revoked, newest first."},
 	}, "agent_id", "revoked_at")
 	agentOffboardReq := object(map[string]*Schema{
 		"reason": str(),

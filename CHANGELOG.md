@@ -1,5 +1,16 @@
 ## [Unreleased]
 
+- An agent whose host was rebuilt is easier to bring back. The refusal of its enrollment
+  says why instead of "status 409", a token that would be refused is not made, and one
+  request revokes every certificate that the lost host had
+  (`trstctl-cli agents revoke-cert` with `"all": true`, or the same choice in the console).
+- `trstctl --check-config` reads the metrics token as the start does, and names a
+  misspelled setting with the one it was meant to be. A token file may end with a line
+  break.
+- `GET /healthz` answers for the control plane alone. It failed while the signer was
+  away, so Kubernetes restarted the control plane as well. `/readyz` reports the signer.
+- `trstctl admin key-backup` reads its passphrase from standard input with
+  `--passphrase-file -`, which a container needs.
 - A certificate that is revoked while its site still serves it is replaced. Until now
   nothing happened: every client that checks refused the site for the rest of the
   certificate's life, the plan called it healthy, and a renewal failed. The next lifecycle

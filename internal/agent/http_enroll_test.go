@@ -44,6 +44,30 @@ func TestAgentBootstrapAllowsExplicitLoopbackDevHTTP(t *testing.T) {
 	}
 }
 
+// A refused enrollment printed "enrollment failed (status 409):" and nothing more, so the
+// operator could not see that the agent's old certificate had to be revoked first.
+func TestRefusedEnrollmentSaysWhy(t *testing.T) {
+	for _, tc := range []struct{ name, contentType, body, want string }{
+		{"problem", "application/problem+json", `{"type":"about:blank","title":"Conflict","status":409,"detail":"revoke its certificate first"}`, "(status 409): revoke its certificate first"},
+		{"plain error", "application/json", `{"error":"token already used"}`, "(status 409): token already used"},
+		{"proxy", "text/html", `<html>busy</html>`, "(status 409): Conflict"},
+		{"empty problem", "application/problem+json", `{}`, "(status 409): Conflict"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", tc.contentType)
+				w.WriteHeader(http.StatusConflict)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			t.Cleanup(server.Close)
+			_, err := agent.NewHTTPEnroller(server.URL, nil, agent.WithLoopbackDevHTTP()).EnrollBootstrap(t.Context(), []byte("fixture-token"), []byte("fixture-csr"))
+			if err == nil || !strings.HasSuffix(err.Error(), tc.want) {
+				t.Fatalf("refused enrollment = %v, want it to end with %q", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestLoopbackEnrollmentWaitsForBoundedCertificateCommit(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		time.Sleep(5250 * time.Millisecond)

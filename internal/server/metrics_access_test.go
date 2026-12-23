@@ -45,20 +45,33 @@ func TestMetricsRequiresConfiguredScrapeCredential(t *testing.T) {
 
 func TestMetricsCredentialFileRequiresFixedHexToken(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "metrics-token")
-	for _, value := range []string{"short", strings.Repeat("g", 64), strings.Repeat("a", 65), strings.Repeat("a", 64) + "\n"} {
+	token := strings.Repeat("a", 64)
+	for _, value := range []string{"", "\n", "short", strings.Repeat("g", 64), strings.Repeat("A", 64), token + "a", token[:63] + "\n", token + "\n\n", " " + token, token + " \n"} {
 		if err := os.WriteFile(path, []byte(value), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := readMetricsTokenDigest(path); err == nil {
-			t.Fatalf("invalid metrics credential of length %d was accepted", len(value))
+			t.Fatalf("invalid metrics credential %q was accepted", value)
+		}
+		if err := CheckMetricsTokenFile(config.Server{MetricsTokenFile: path}); err == nil || !strings.Contains(err.Error(), "TRSTCTL_METRICS_TOKEN_FILE") || !strings.Contains(err.Error(), "openssl rand -hex 32") {
+			t.Fatalf("the early check of %q = %v, want the setting and how to make a token", value, err)
 		}
 	}
-	if err := os.WriteFile(path, []byte(strings.Repeat("a", 64)), 0o600); err != nil {
-		t.Fatal(err)
+	// One line ending is not part of the token: openssl and every editor write one.
+	for _, end := range []string{"", "\n", "\r\n"} {
+		if err := os.WriteFile(path, []byte(token+end), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		digest, err := readMetricsTokenDigest(path)
+		if err != nil || !crypto.ConstantTimeEqual(digest, crypto.SHA256Sum([]byte(token))) {
+			t.Fatalf("a token that ends with %q = %x, %v", end, digest, err)
+		}
 	}
-	digest, err := readMetricsTokenDigest(path)
-	if err != nil || !crypto.ConstantTimeEqual(digest, crypto.SHA256Sum([]byte(strings.Repeat("a", 64)))) {
-		t.Fatalf("valid metrics credential digest was not loaded: %v", err)
+	if err := CheckMetricsTokenFile(config.Server{}); err != nil {
+		t.Fatalf("metrics are off, but the check says %v", err)
+	}
+	if err := CheckMetricsTokenFile(config.Server{MetricsTokenFile: filepath.Join(t.TempDir(), "missing")}); err == nil {
+		t.Fatal("a missing token file passed the check")
 	}
 }
 

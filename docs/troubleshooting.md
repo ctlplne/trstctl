@@ -146,11 +146,18 @@ renew it any more. When you restart such an agent, its log says
 3. Restart the agent, or delete its pod. It makes a new key, enrolls under its own name,
    and keeps its destinations and history. Remove the token file once it is online.
 
-The control plane refuses the token (`409`) while the agent still has a valid certificate.
-If the agent lost its key, or somebody else may have it, revoke the certificate first
-(**Agents → Revoke certificate**) and remove the agent's key and certificate files from
-the host. The name of an agent you offboarded stays retired; enroll that host under
-another name.
+The control plane makes no token (`409`) while the agent still has a valid certificate.
+If the host was rebuilt, the agent lost its key, or somebody else may have it, revoke
+what the agent has first: **Agents → Revoke certificate → Every working certificate**.
+From the command line:
+
+```bash
+agent="$(trstctl-cli agents list | jq -er '.agents[] | select(.name == "edge-agent-1") | .id')"
+printf '{"all":true,"reason":"host rebuilt"}' | trstctl-cli agents revoke-cert "$agent" -f - --force
+```
+
+Then remove the agent's key and certificate files from the host, if they are still there.
+The name of an agent you offboarded stays retired; enroll that host under another name.
 
 **A whole fleet was cut off.** After an outage of more than a day, set
 `TRSTCTL_AGENT_CHANNEL_RENEW_EXPIRED_FOR` to a little more than the outage lasted, for

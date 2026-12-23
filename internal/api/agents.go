@@ -809,9 +809,10 @@ func (a *API) agentEnrollmentBlockers() []string {
 }
 
 // agentCertRevocationRequest identifies one public certificate selector to deny
-// for an agent. Serial and fingerprint are public certificate identifiers; no key
-// material or certificate bytes are accepted on this API.
+// for an agent, or all of its working certificates. Serial and fingerprint are public
+// certificate identifiers; no key material or certificate bytes are accepted on this API.
 type agentCertRevocationRequest struct {
+	All         bool   `json:"all,omitempty"`
 	Agent       string `json:"agent,omitempty"`
 	Serial      string `json:"serial,omitempty"`
 	Fingerprint string `json:"fingerprint,omitempty"`
@@ -825,6 +826,8 @@ type agentCertRevocationResponse struct {
 	Fingerprint string    `json:"fingerprint,omitempty"`
 	Reason      string    `json:"reason,omitempty"`
 	RevokedAt   time.Time `json:"revoked_at"`
+	// Serials are the certificates that a request for all of them revoked, newest first.
+	Serials []string `json:"serials,omitempty"`
 }
 
 type agentOffboardRequest struct {
@@ -933,13 +936,13 @@ func (a *API) createEnrollmentToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
-		if req.RequireUnusedIdentity {
-			available, err := a.store.AgentNameAvailableForEnrollment(ctx, tenantID, sshtrustrollout.EnrolledAgentID(tenantID, req.AllowedIdentity))
+		if req.AllowedIdentity != "" {
+			reason, err := a.agentNameBlocker(ctx, tenantID, req)
 			if err != nil {
 				return 0, nil, err
 			}
-			if !available {
-				return 0, nil, errStatus(http.StatusConflict, agentNameInUse)
+			if reason != "" {
+				return 0, nil, errStatus(http.StatusConflict, reason)
 			}
 		}
 		token, err := a.agentTokens.IssueBootstrapTokenWithRoles(ctx, tenantID, req.AllowedIdentity, roles)
@@ -1016,8 +1019,14 @@ func (a *API) revokeAgentCertificate(w http.ResponseWriter, r *http.Request) {
 		req.Serial = serial
 		req.Fingerprint = normalizeAgentCertFingerprint(req.Fingerprint)
 		req.Reason = strings.TrimSpace(req.Reason)
+		if req.All {
+			if req.Serial != "" || req.Fingerprint != "" {
+				return 0, nil, errStatus(http.StatusBadRequest, "all revokes every working certificate of the agent; do not name one as well")
+			}
+			return a.revokeWorkingAgentCertificates(ctx, tenantID, agentID, req)
+		}
 		if req.Serial == "" && req.Fingerprint == "" {
-			return 0, nil, errStatus(http.StatusBadRequest, "serial or fingerprint is required")
+			return 0, nil, errStatus(http.StatusBadRequest, `serial or fingerprint is required; when the host is gone, "all": true revokes every working certificate of this agent`)
 		}
 		known, err := a.store.AgentCertificateSelectorKnown(ctx, tenantID, agentID, req.Serial, req.Fingerprint)
 		if err != nil {
@@ -1037,6 +1046,32 @@ func (a *API) revokeAgentCertificate(w http.ResponseWriter, r *http.Request) {
 			Reason: result.Reason, RevokedAt: result.RevokedAt,
 		}, nil
 	})
+}
+
+// revokeWorkingAgentCertificates ends an agent whose host was lost or rebuilt. Nobody can
+// read the serial from it any more, and until its last certificate has ended the agent
+// cannot be enrolled again.
+func (a *API) revokeWorkingAgentCertificates(ctx context.Context, tenantID, agentID string, req agentCertRevocationRequest) (int, any, error) {
+	working, err := a.store.WorkingAgentCertificates(ctx, tenantID, agentID)
+	if err != nil {
+		return 0, nil, err
+	}
+	if len(working) == 0 {
+		return 0, nil, errStatus(http.StatusConflict, "this agent has no working certificate: each has ended or is revoked, so it can be enrolled again")
+	}
+	var out agentCertRevocationResponse
+	for _, certificate := range working {
+		result, err := a.orch.RevokeAgentCertificate(ctx, tenantID, agentID, req.Agent, certificate.Serial, certificate.Fingerprint, req.Reason, time.Now().UTC())
+		if err != nil {
+			return 0, nil, err
+		}
+		if len(out.Serials) == 0 {
+			out = agentCertRevocationResponse{AgentID: agentID, Agent: result.Agent, Serial: result.Serial, Fingerprint: result.Fingerprint,
+				Reason: result.Reason, RevokedAt: result.RevokedAt}
+		}
+		out.Serials = append(out.Serials, result.Serial)
+	}
+	return http.StatusCreated, out, nil
 }
 
 // offboardAgent records a terminal agent tombstone and makes the served mTLS

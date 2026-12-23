@@ -694,6 +694,24 @@ Approve and deny bind to the request's exact kind, action, resource, and intent
 digest. A denial is an immutable terminal decision on the request; it never revokes,
 retires, deletes, or otherwise mutates the target resource.
 
+### Which queue holds which approval
+
+| What waits | See it with | Decide it with |
+| --- | --- | --- |
+| Somebody asked for a certificate | `issuance-requests list` | `issuance-requests approve` or `deny` |
+| Issuing, renewing or revoking a certificate; short-lived credentials; secrets; managed keys; device, Windows CA, SSH trust and cloud changes | `approval-requests list --status pending` | `approval-requests approve` or `deny` |
+| A new or changed certificate rule | `profiles approvals list` | `profiles approvals approve` |
+| A CA key ceremony | `ca ceremonies list` | `ca ceremonies approve` |
+| A change of a machine's access | `access requests list` | `access requests decide` |
+
+In the console all but the last two are under **Requests waiting for approval**.
+
+One reviewer's approval of a certificate request also covers its signature. Where two
+approvals are required, as in regulated governance, it does not: when the requester asks
+for the certificate, the answer is `403` with the code `identity_approval_required` and
+the ID of a second request in `approval-requests`, which two different people approve. The
+requester then sends the same command again.
+
 ## Access-change approvals
 
 `trstctl-cli access requests` opens and decides NHI entitlement changes against PR,
@@ -962,7 +980,8 @@ Save that digest. Copy the kit to separate recovery storage, read it back,
 and compare its SHA-256 digest with the one the command printed. Keep the
 passphrase in separate recovery storage. For automation, the command also
 accepts `--passphrase-file` pointing to an owner-only file containing one
-line of 16 to 1,024 bytes. Creating or restoring a kit requires a new output
+line of 16 to 1,024 bytes, or `--passphrase-file -` to read that line from
+standard input. Creating or restoring a kit requires a new output
 filename so a retry preserves the previous file.
 
 For the evaluation Compose installation, run from the checkout and use the
@@ -974,6 +993,15 @@ uses the default project. Inside the container the key is at
 docker compose -f deploy/docker/docker-compose.yml exec trstctl /usr/local/bin/trstctl admin key-backup create --kit /data/trstctl-deployment-key.jwe
 docker compose -f deploy/docker/docker-compose.yml exec trstctl /usr/local/bin/trstctl admin key-backup verify --kit /data/trstctl-deployment-key.jwe
 docker compose -f deploy/docker/docker-compose.yml cp trstctl:/data/trstctl-deployment-key.jwe ./trstctl-deployment-key.jwe
+```
+
+The first two ask for the passphrase, so they need a terminal. A script passes it on
+standard input. A passphrase file of the host cannot be used inside the container,
+because it belongs to another user there:
+
+```sh
+docker compose -f deploy/docker/docker-compose.yml exec -T trstctl /usr/local/bin/trstctl admin key-backup create --kit /data/trstctl-deployment-key.jwe --passphrase-file - < ./kit-passphrase
+docker compose -f deploy/docker/docker-compose.yml exec -T trstctl /usr/local/bin/trstctl admin key-backup verify --kit /data/trstctl-deployment-key.jwe --passphrase-file - < ./kit-passphrase
 ```
 
 After copying the kit to recovery storage, use `sha256sum` on Linux or
