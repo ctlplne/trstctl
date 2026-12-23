@@ -223,11 +223,11 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 			return false
 		}
 		defer wipeHostRenewPending(ordinaryPending)
-		if ordinaryPending == nil && job.Attempt > 1 {
-			report(ctx, ch, job, OutcomeFailed, transport.HostRenewNoRetainedKeyDetail)
-			return false
-		}
 	}
+	// Without a kept key this claim makes a new one, also when the job was claimed before:
+	// that claim may have ended before it had a key. Whether it got as far as a signature is
+	// recorded at the control plane, which then refuses this request.
+	reclaimedWithoutKey := hostRollback != nil && intent.PQCRunID == "" && ordinaryPending == nil && job.Attempt > 1
 	if pending != nil {
 		csrDER, certPEM, chainPEM, fingerprint = pending.CSRDER, pending.CertPEM, pending.ChainPEM, pending.Fingerprint
 		keyBuf, err = secret.NewFrom(pending.KeyPEM)
@@ -306,6 +306,15 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 	if err != nil {
 		if transport.IsCSRValidityRefusal(err) {
 			report(ctx, ch, job, OutcomeFailed, transport.CSRValidityRefusalDetail)
+			return false
+		}
+		if reclaimedWithoutKey && transport.IsJobSignedOtherRequest(err) {
+			// The key of the signed request is gone, with this host's folder or its disk.
+			// The new key has no use either, so the next job finds the target's slot free.
+			if _, releaseErr := hostRollback.ReleaseEndedHostRenewPending(intent.Connector, intent.TargetID, []int64{job.JobID}, 0); releaseErr != nil {
+				log.Printf("trstctl-agent: job %d attempt %d: the unused key could not be removed: %v", job.JobID, job.Attempt, releaseErr)
+			}
+			report(ctx, ch, job, OutcomeFailed, transport.HostRenewNoRetainedKeyDetail)
 			return false
 		}
 		// The control plane holds the reason — a name outside the binding, a

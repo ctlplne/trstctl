@@ -969,6 +969,31 @@ func (s *Store) AgentJobSignedOtherCSR(ctx context.Context, tenantID string, job
 	return signed, err
 }
 
+// AgentJobBeganOtherCSR reports whether the signing of another request than the one of
+// idempotencyKey was begun for this job. A signing leaves its idempotency claim or its leaf
+// template before the certificate exists, and an external authority's request stays in the
+// queue until it answers; none of them has a certificate row yet.
+func (s *Store) AgentJobBeganOtherCSR(ctx context.Context, tenantID string, jobID int64, idempotencyKey string) (bool, error) {
+	legacy, ref := agentCSRJobSegments(tenantID, jobID)
+	jobs := []string{agentCSRKeyPrefix + legacy + ":"}
+	if ref != "" {
+		jobs = append(jobs, agentCSRKeyPrefix+agentCSRV2Tag+":"+ref+":")
+	}
+	begun := false
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx,
+			`SELECT EXISTS (
+			    SELECT 1 FROM idempotency_keys k, unnest($2::text[]) AS job(prefix)
+			     WHERE k.tenant_id = $1 AND strpos(k.key, job.prefix) > 0 AND strpos(k.key, $3) = 0
+			 ) OR EXISTS (
+			    SELECT 1 FROM outbox o, unnest($2::text[]) AS job(prefix)
+			     WHERE o.tenant_id = $1 AND o.destination = 'external-ca.issue'
+			       AND strpos(o.idempotency_key, job.prefix) > 0 AND strpos(o.idempotency_key, $3) = 0
+			 )`, tenantID, jobs, idempotencyKey).Scan(&begun)
+	})
+	return begun, err
+}
+
 // AgentJobSignedRequestKey returns the idempotency key under which the control
 // plane signed this durable job's one request (PANOS-O1), so a reclaim whose
 // appliance already installed that certificate can be handed back the signed

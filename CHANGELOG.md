@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- An agent that lost the key of a renewal in the middle, for example because its host was
+  rebuilt, makes a new key and finishes the renewal. The renewal ended as failed.
 - Renewals go on when the server is busy. Three slow ones stopped all others for half a
   minute, again and again, so on a loaded host sites whose certificates live for minutes
   served an expired one. A command that ends inside the installation now has 75 seconds

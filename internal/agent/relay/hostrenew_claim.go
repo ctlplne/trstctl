@@ -43,8 +43,14 @@ func maintainHostRenewClaim(ctx context.Context, ch JobLeaseMaintainer, job Job)
 	ctx, cancel := context.WithTimeout(ctx, hostRenewMaxDuration)
 	g := &hostRenewClaim{ctx: ctx, cancel: cancel, done: make(chan struct{}), ch: ch, job: job}
 	if err := g.confirm(); err != nil {
-		cancel()
-		return nil, err
+		// The claim came with a lease of its own. A control plane that is slow to answer
+		// has not taken it back, so the work starts under that lease while it is asked again.
+		until := job.LeaseUntil()
+		if !retryableClaimTransport(err) || !until.After(time.Now()) {
+			cancel()
+			return nil, err
+		}
+		g.until = until
 	}
 	go g.maintain()
 	return g, nil

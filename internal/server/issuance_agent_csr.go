@@ -276,10 +276,11 @@ func (d *issuanceDispatcher) signAgentSubjectCSRUnderFence(
 		return nil, err
 	}
 
-	if err := d.checkAgentCSRRequestBinding(ctx, tenantID, jobID, idemKey, intent); err != nil {
+	if err := d.checkAgentCSRRequestBinding(ctx, tenantID, jobID, attempt, idemKey, intent); err != nil {
 		return nil, err
 	}
-	out, err := d.idem.Do(ctx, tenantID, idemKey, func(ctx context.Context) ([]byte, error) {
+	claimCtx := orchestrator.WithExclusiveClaim(ctx, idemKey) // the identity's fence is held
+	out, err := d.idem.Do(claimCtx, tenantID, idemKey, func(ctx context.Context) ([]byte, error) {
 		if err := d.authorizeAgentCSRMigrationBinding(ctx, tenantID, job.RequiredAgentID, intent); err != nil {
 			return nil, err
 		}
@@ -528,8 +529,12 @@ func agentCSRSigningError(err error) error {
 // the selected external authority's durable result, and refuses another key on
 // the same durable job, including a pre-slot-0 historical claim. The caller
 // holds the identity issuance fence.
+//
+// A later claim may bring a new key when the earlier one got no further than its start.
+// So it is refused as well when the signing of another request has begun without a recorded
+// end: a certificate may exist for it, or an external authority may still answer.
 func (d *issuanceDispatcher) checkAgentCSRRequestBinding(
-	ctx context.Context, tenantID string, jobID int64,
+	ctx context.Context, tenantID string, jobID int64, attempt int,
 	idemKey string, intent RelayDeployIntent,
 ) error {
 	externalCAID := ""
@@ -540,9 +545,14 @@ func (d *issuanceDispatcher) checkAgentCSRRequestBinding(
 	if err != nil {
 		return status.Errorf(codes.Internal, "check prior signature: %v", err)
 	}
+	if !other && attempt > 1 {
+		other, err = d.store.AgentJobBeganOtherCSR(ctx, tenantID, jobID, idemKey)
+		if err != nil {
+			return status.Errorf(codes.Internal, "check a signature that was begun: %v", err)
+		}
+	}
 	if other {
-		return status.Error(codes.PermissionDenied,
-			"this durable host job has already had a different CSR signed; recover its retained key and result or start a new reviewed job")
+		return transport.JobSignedOtherRequestError()
 	}
 	return nil
 }
