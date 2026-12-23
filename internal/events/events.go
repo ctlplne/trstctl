@@ -902,6 +902,9 @@ func (l *Log) publishPreparedEvent(ctx context.Context, e Event) (Event, error) 
 		return Event{}, errPublishPositionChanged
 	}
 	if err != nil {
+		if storageFull(err) {
+			err = fmt.Errorf("%w: %w", ErrStorageFull, err)
+		}
 		return Event{}, fmt.Errorf("events: append: %w: %w", ErrPublish, err)
 	}
 	if ack.Duplicate {

@@ -27,7 +27,9 @@ real migrations, inserts representative tenant rows, reads
 `SyncAlways`, and reads the committed served live-load resource counters. The live
 artifact is valid only when it carries component counters for the control plane,
 signer, PostgreSQL, and JetStream. The capacity rows above use these measured units
-with 30 days of event retention and a 1.35x headroom multiplier.
+with 30 days of events and a 1.35x headroom multiplier. The event log keeps every event
+for good, so the JetStream column is also about how much each further 30 days add
+([Room for the event log](operations.md#room-for-the-event-log)).
 
 | Artifact ID | Unit | Measured value | Measurement source | Why it matters |
 | --- | --- | ---: | --- | --- |

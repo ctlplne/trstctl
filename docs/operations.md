@@ -534,6 +534,30 @@ processes on that host. Several replicas and signers on one small host can reach
 the default cap together. The error is about the host's limit, not about the
 data being read when it happened.
 
+## Room for the event log
+
+The event log is the source of truth, so trstctl keeps every event for good. Its storage
+only grows, and when it is full every change is refused with `event_log_full`,
+certificate renewals among them. Reading still works.
+
+What fills it is work: each certificate renewed on a host leaves about 50 KB of events,
+their indexes included, and each agent about 7 KB a day. Agents and Kubernetes
+controllers report every 30 seconds, but a report that says nothing new only updates the
+row it is shown from. It is written to the log when something changed, and otherwise once
+a day. After a rebuild or a restore an agent can therefore show a last-seen time of up to
+a day before the true one, until its next report.
+
+`trstctl_event_log_storage_bytes` says how much is used and
+`trstctl_event_log_storage_limit_bytes` how much there is; the dashboard plots both, and
+two alerts fire when the present growth would fill it within 30 days and when it is 85%
+full. The embedded NATS server may use three quarters of the disk that was free when it
+started. An external server often tells trstctl no limit, so watch the disk under it as
+well.
+
+To give it more room, enlarge the disk or the volume and restart what reads its size: the
+control plane with the embedded server, the NATS server otherwise. Events cannot be
+deleted to make room; a backup holds them all, and a restore needs them all.
+
 ## What an operator should watch
 
 Pair this with [Observability](observability.md): the `trstctl_http_requests_total`

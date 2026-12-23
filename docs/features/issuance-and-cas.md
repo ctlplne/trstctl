@@ -1095,7 +1095,9 @@ cryptography path, and emits a v3 `ca.crl.published` event (CRL DER, artifact ki
 shard metadata, delta base, validity window) so CRL state rebuilds from the log.
 A list larger than 192 KiB is carried by several such events in order, each naming
 its part number and the SHA-256 of the whole list; it is served once the last part
-lands and the digest matches.
+lands and the digest matches. A CA publishes a new list when its revocations change and
+before the published one expires, not for each certificate it issues; revocations that
+arrive together share one list.
 Small estates use the plain `/crl/{tenant}` full CRL; at scale the same publication
 also serves `/crl/{tenant}/manifest.json`, `/crl/{tenant}/shards/{index}`, and
 `/crl/{tenant}/delta/{base}`, so relying parties fetch bounded or RFC 5280 delta CRLs

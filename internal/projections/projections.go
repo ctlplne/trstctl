@@ -8457,82 +8457,14 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if err := ValidateAgentHeartbeat(schemaVersionOf(e), e.TenantID, pl); err != nil {
 			return err
 		}
-		lastSeen := e.Time
-		row := store.Agent{
-			ID: pl.ID, TenantID: e.TenantID, Name: pl.Agent, Status: pl.Status,
-			Version: pl.Version, Roles: pl.Roles, LastSeenAt: &lastSeen, CreatedAt: e.Time,
+		row, err := AgentHeartbeatRow(e.TenantID, pl, e.Time)
+		if err != nil {
+			return err
 		}
-		// A194: the agent's clock against the time this heartbeat was
-		// recorded. Both come off the event, so a replay records the same
-		// skew.
-		if pl.AgentTimeUnixMilli > 0 {
-			skew := pl.AgentTimeUnixMilli - e.Time.UnixMilli()
-			observed := e.Time
-			row.ClockSkewMillis, row.ClockSkewObservedAt = &skew, &observed
+		if row.HeartbeatDigest, err = AgentHeartbeatDigest(e.Data); err != nil {
+			return err
 		}
-		// B3: posture is written only when the beat carried it. A nil pointer
-		// leaves ReportedAt nil, and the upsert reads that as "this beat says
-		// nothing" rather than "this host is not serving".
-		if pl.WorkloadAPIServed != nil {
-			row.WorkloadAPIServed = *pl.WorkloadAPIServed
-			if pl.WorkloadAPISVIDs != nil {
-				row.WorkloadAPISVIDs = *pl.WorkloadAPISVIDs
-			}
-			reported := e.Time
-			row.WorkloadAPIReportedAt = &reported
-		}
-		if report := pl.EnrollmentProxy; report != nil {
-			row.EnrollmentProxyServing = report.Serving
-			row.EnrollmentProxySegment = report.Segment
-			row.EnrollmentProxyPublicURL = report.PublicURL
-			row.EnrollmentProxyHealthyUpstreams = report.HealthyUpstreams
-			row.EnrollmentProxyUnhealthyUpstreams = report.UnhealthyUpstreams
-			row.EnrollmentProxyUnknownUpstreams = report.UnknownUpstreams
-			row.EnrollmentProxyUpstreamFailures = report.UpstreamFailures
-			row.EnrollmentProxyForwarded = report.ForwardedRequests
-			row.EnrollmentProxyRefused = report.RefusedRequests
-			row.EnrollmentProxyLastForwardedAt = report.LastForwardedAt
-			row.EnrollmentProxyLastFailoverAt = report.LastFailoverAt
-			reported := e.Time
-			row.EnrollmentProxyReportedAt = &reported
-		}
-		if report := pl.RelayPlugins; report != nil {
-			row.RelayPlugins = report.Plugins
-			row.RelayPluginsStatement = report.Statement
-			row.RelayPluginsSignature = append([]byte(nil), report.Signature...)
-			row.RelayPluginsSignerFingerprint = report.SignerFingerprint
-			reported := time.Unix(report.IssuedAtUnix, 0).UTC()
-			row.RelayPluginsReportedAt = &reported
-		}
-		if report := pl.Executors; report != nil {
-			encoded, err := json.Marshal(report)
-			if err != nil {
-				return err
-			}
-			row.Executors = encoded
-			reported := e.Time
-			row.ExecutorsReportedAt = &reported
-		}
-		if report := pl.SSHKRL; report != nil {
-			encoded, err := json.Marshal(report.Receipt)
-			if err != nil {
-				return err
-			}
-			row.SSHKRL = encoded
-			row.SSHKRLStatement = report.Statement
-			row.SSHKRLSignature = append([]byte(nil), report.Signature...)
-			row.SSHKRLSignerFingerprint = report.SignerFingerprint
-			reported := time.Unix(report.IssuedAtUnix, 0).UTC()
-			row.SSHKRLReportedAt = &reported
-		}
-		if report := pl.RevocationCaches; report != nil {
-			row.RevocationCaches = report.Entries
-			row.RevocationCachesStatement = report.Statement
-			row.RevocationCachesSignature = append([]byte(nil), report.Signature...)
-			row.RevocationCachesSignerFingerprint = report.SignerFingerprint
-			reported := time.Unix(report.IssuedAtUnix, 0).UTC()
-			row.RevocationCachesReportedAt = &reported
-		}
+		row.HeartbeatRecordedAt = &e.Time
 		return p.store.ApplyAgentHeartbeatTx(ctx, tx, row)
 	case EventAgentCertEnrolled, EventAgentCertLegacyBound:
 		var pl AgentCertEnrolled

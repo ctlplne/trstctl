@@ -1,5 +1,16 @@
 ## [Unreleased]
 
+- The event log no longer grows with every report of every agent. It keeps all events for
+  good, and each agent wrote one every 30 seconds: 1,000 agents added about 20 GB a day,
+  a Kubernetes controller its whole list of objects each time. A report that says nothing
+  new now only refreshes the row it is shown from and is recorded once a day.
+- A CA that you create in trstctl publishes its revocation list when it changes. Until
+  now each certificate it issued signed the whole list again, with its shards, and stored
+  every copy for good. Revocations that arrive together share one list.
+- You can see how full the event log is and are warned before it is full:
+  `trstctl_event_log_storage_bytes`, its limit, two alerts and a dashboard panel. A full
+  log is reported as `event_log_full` instead of an internal error
+  ([what to do](docs/operations.md#room-for-the-event-log)).
 - trstctl renews the certificates it signs for itself. The built-in issuing CA, the agent
   CA and each SPIFFE CA ended 90 days after the first start, and nothing renewed them:
   the deployment stopped issuing, lost its agents and did not start again. They now last

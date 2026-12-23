@@ -547,6 +547,36 @@
           "legendFormat": "end soon"
         }
       ]
+    },
+    {
+      "id": 20,
+      "title": "Room left for the event log",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 80
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        }
+      },
+      "targets": [
+        {
+          "expr": "max(trstctl_event_log_storage_bytes)",
+          "legendFormat": "used"
+        },
+        {
+          "expr": "min(trstctl_event_log_storage_limit_bytes)",
+          "legendFormat": "limit"
+        }
+      ]
     }
   ]
 }

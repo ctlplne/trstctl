@@ -1211,6 +1211,8 @@ type Server struct {
 	// visible in /readyz and /metrics.
 	mEventLogReplicasDesired *observ.Gauge
 	mEventLogReplicasActual  *observ.Gauge
+	mEventLogStorage         *observ.GaugeVec
+	mEventLogStorageLimit    *observ.GaugeVec
 
 	// proj is the projector the snapshot worker writes read-model snapshots through
 	// (SPINE-007 / EXC-SCALE-01), retained from Build so RunSnapshotWorker can capture
@@ -2723,8 +2725,7 @@ func (s *Server) configureRevocationSurface(ctx context.Context, d Deps) (func(c
 		// These trusted writers commit certificate.revoked and its CA ledger
 		// before publication. Rebuilding unrelated projections here can consume
 		// every outbox attempt while the public CRL still omits that revocation.
-		_, err := s.revoc.generateCRLFromCurrentProjection(ctx, tenantID)
-		return err
+		return s.revoc.publishDueCRL(ctx, tenantID)
 	}
 	return ensureCRL, publishCRL, nil
 }
@@ -3239,6 +3240,9 @@ func (s *Server) configureObservability(ctx context.Context, d Deps, proj *proje
 	s.outboxDeadLetterSeen = map[string][2]string{}
 	s.mEventLogReplicasDesired = s.registry.Gauge("trstctl_event_log_replicas_desired", "Configured JetStream replica count required for the source-of-truth event stream.")
 	s.mEventLogReplicasActual = s.registry.Gauge("trstctl_event_log_replicas_actual", "Observed JetStream replica count on the source-of-truth event stream.")
+	// Absent until NATS has answered: a limit of zero would read as a full log.
+	s.mEventLogStorage = s.registry.GaugeVec("trstctl_event_log_storage_bytes", "Disk that the event log and the indexes beside it take on the NATS server.", nil)
+	s.mEventLogStorageLimit = s.registry.GaugeVec("trstctl_event_log_storage_limit_bytes", "Disk that the event log may take. Absent when the NATS server names no limit for trstctl's account.", nil)
 	s.mAgentsTotal = s.registry.Gauge("trstctl_agents_total", "Total agents currently known to the control plane.")
 	s.mAgentsStale = s.registry.Gauge("trstctl_agents_stale_total", "Agents whose last heartbeat is older than two heartbeat intervals.")
 	s.mAgentsSkewed = s.registry.Gauge("trstctl_agents_clock_skewed_total", "Agents whose newest heartbeat carried a clock reading further from the control plane's than agent_channel.clock_skew_warning.")
@@ -3256,6 +3260,9 @@ func (s *Server) configureObservability(ctx context.Context, d Deps, proj *proje
 	}
 	if err := s.sampleEventLogReplicas(ctx); err != nil {
 		s.logger.Warn("event-log replica metrics sample failed", slog.String("error", err.Error()))
+	}
+	if err := s.sampleEventLogStorage(ctx); err != nil {
+		s.logger.Info("this NATS account may not read its own storage use, so trstctl_event_log_storage_bytes is not published", slog.String("error", err.Error()))
 	}
 	if err := s.sampleOutboxReconciliationLag(ctx); err != nil {
 		s.logger.Warn("outbox reconciliation lag metrics sample failed", slog.String("error", err.Error()))
@@ -4540,6 +4547,10 @@ func (s *Server) probeEventLog(ctx context.Context) error {
 	if sampleErr := s.sampleEventLogReplicas(ctx); sampleErr != nil && err == nil {
 		err = sampleErr
 	}
+	if err == nil {
+		// Reading the account is a separate NATS permission that serving does not need.
+		_ = s.sampleEventLogStorage(ctx)
+	}
 	if sampleErr := s.sampleOutboxReconciliationLag(ctx); sampleErr != nil && err == nil {
 		err = sampleErr
 	}
@@ -4593,6 +4604,23 @@ func (s *Server) sampleEventLogReplicas(ctx context.Context) error {
 	}
 	if s.mEventLogReplicasActual != nil {
 		s.mEventLogReplicasActual.Set(float64(status.Actual))
+	}
+	return nil
+}
+
+// sampleEventLogStorage publishes how full the event log's storage is. The log keeps
+// every event for good and trstctl changes nothing once it is full.
+func (s *Server) sampleEventLogStorage(ctx context.Context) error {
+	if s.log == nil || s.mEventLogStorage == nil {
+		return nil
+	}
+	use, err := s.log.StorageUse(ctx)
+	if err != nil {
+		return err
+	}
+	s.mEventLogStorage.WithLabelValues().Set(float64(use.Bytes))
+	if use.LimitBytes > 0 {
+		s.mEventLogStorageLimit.WithLabelValues().Set(float64(use.LimitBytes))
 	}
 	return nil
 }

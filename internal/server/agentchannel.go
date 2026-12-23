@@ -822,10 +822,10 @@ func (a *agentService) heartbeat(ctx context.Context, req *transport.HeartbeatRe
 		return nil, status.Errorf(codes.ResourceExhausted, "agent heartbeat rate limit reached; retry after %s", retry.Round(time.Second))
 	}
 	agentID := agentRowID(info.TenantID, info.CommonName)
-	if _, err := a.store.GetAgent(ctx, info.TenantID, agentID); err == nil {
+	if known, err := a.store.GetAgent(ctx, info.TenantID, agentID); err == nil {
 		// A lowered quota must never strand an already enrolled host. This is a
 		// heartbeat, not a new fleet slot.
-		return a.recordHeartbeat(ctx, req, info)
+		return a.recordHeartbeat(ctx, req, info, known)
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return nil, status.Error(codes.Unavailable, "agent registration state is unavailable; retry later")
 	}
@@ -833,8 +833,8 @@ func (a *agentService) heartbeat(ctx context.Context, req *transport.HeartbeatRe
 	err = usage.WithCreationFence(ctx, info.TenantID, usage.MeterAgents, func(fenced context.Context) error {
 		// Another replica may have committed this same stable agent ID while we
 		// waited for admission. Re-read under the cross-replica fence.
-		if _, readErr := a.store.GetAgent(fenced, info.TenantID, agentID); readErr == nil {
-			response, readErr = a.recordHeartbeat(fenced, req, info)
+		if known, readErr := a.store.GetAgent(fenced, info.TenantID, agentID); readErr == nil {
+			response, readErr = a.recordHeartbeat(fenced, req, info, known)
 			return readErr
 		} else if !errors.Is(readErr, pgx.ErrNoRows) {
 			return status.Error(codes.Unavailable, "agent registration state is unavailable; retry later")
@@ -846,7 +846,7 @@ func (a *agentService) heartbeat(ctx context.Context, req *transport.HeartbeatRe
 			return status.Error(codes.Unavailable, "agent quota authority is unavailable; retry later")
 		}
 		var recordErr error
-		response, recordErr = a.recordHeartbeat(fenced, req, info)
+		response, recordErr = a.recordHeartbeat(fenced, req, info, store.Agent{})
 		return recordErr
 	})
 	if errors.Is(err, store.ErrResourceAdmissionBusy) {
@@ -855,7 +855,10 @@ func (a *agentService) heartbeat(ctx context.Context, req *transport.HeartbeatRe
 	return response, err
 }
 
-func (a *agentService) recordHeartbeat(ctx context.Context, req *transport.HeartbeatRequest, info mtls.PeerCertInfo) (*transport.HeartbeatResponse, error) {
+// recordHeartbeat validates a heartbeat and records it, or, when it says nothing that
+// the agent's recorded one did not, only moves the agent's row to it. known is that row,
+// empty for an agent whose first heartbeat this is.
+func (a *agentService) recordHeartbeat(ctx context.Context, req *transport.HeartbeatRequest, info mtls.PeerCertInfo, known store.Agent) (*transport.HeartbeatResponse, error) {
 	if req == nil || !validAgentHeartbeatText(req.Version, 128) || !validAgentHeartbeatText(req.Status, 64) {
 		return nil, status.Error(codes.InvalidArgument, "heartbeat version and status must be bounded printable UTF-8")
 	}
@@ -1016,6 +1019,20 @@ func (a *agentService) recordHeartbeat(ctx context.Context, req *transport.Heart
 	if err := projections.ValidateAgentHeartbeat(eventSchemaVersion, info.TenantID, beatPayload); err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "invalid heartbeat report: %v", err)
 	}
+	digest, err := projections.AgentHeartbeatDigest(payload)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "digest agent heartbeat: %v", err)
+	}
+	if now := time.Now().UTC(); a.heartbeatSaysNothingNew(known, digest, beatPayload.AgentTimeUnixMilli, now) {
+		row, err := projections.AgentHeartbeatRow(info.TenantID, beatPayload, now)
+		if err == nil {
+			err = a.store.RefreshAgentHeartbeat(ctx, row)
+		}
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "refresh agent heartbeat: %v", err)
+		}
+		return a.heartbeatResponse(ctx, info, req, now), nil
+	}
 	allowed, retry, err := a.store.RateLimitTakeCost(ctx, info.TenantID,
 		"agent:heartbeat-bytes:"+agentRowID(info.TenantID, info.CommonName),
 		agentHeartbeatDailyBytes, float64(agentHeartbeatDailyBytes)/float64((24*time.Hour).Seconds()), float64(len(payload)))
@@ -1035,7 +1052,29 @@ func (a *agentService) recordHeartbeat(ctx context.Context, req *transport.Heart
 	if err := projections.New(a.store).Apply(ctx, ev); err != nil {
 		return nil, status.Errorf(codes.Internal, "project agent heartbeat: %v", err)
 	}
-	return a.heartbeatResponse(ctx, info, req, ev), nil
+	return a.heartbeatResponse(ctx, info, req, ev.Time), nil
+}
+
+// heartbeatSaysNothingNew reports whether the event log already holds what a heartbeat
+// says: the agent's recorded one said the same within the last day, and the agent's clock
+// has not crossed the warning threshold since the one before this.
+func (a *agentService) heartbeatSaysNothingNew(known store.Agent, digest string, agentTimeUnixMilli int64, now time.Time) bool {
+	if known.HeartbeatRecordedAt == nil || known.FirstHeartbeatAt == nil || known.HeartbeatDigest != digest {
+		return false
+	}
+	if age := now.Sub(*known.HeartbeatRecordedAt); age < 0 || age >= projections.ReportRecordedAgainAfter {
+		return false
+	}
+	wasPast := known.ClockSkewMillis != nil && a.clockPastWarning(*known.ClockSkewMillis)
+	isPast := agentTimeUnixMilli > 0 && a.clockPastWarning(agentTimeUnixMilli-now.UnixMilli())
+	return wasPast == isPast
+}
+
+// clockPastWarning reports whether an agent's clock is further from the control plane's
+// than the warning threshold (A194).
+func (a *agentService) clockPastWarning(skewMillis int64) bool {
+	skew := time.Duration(skewMillis) * time.Millisecond
+	return a.clockSkewWarning > 0 && (skew > a.clockSkewWarning || skew < -a.clockSkewWarning)
 }
 
 func validAgentHeartbeatText(value string, maxBytes int) bool {
@@ -1050,10 +1089,10 @@ func validAgentHeartbeatText(value string, maxBytes int) bool {
 	return true
 }
 
-// heartbeatResponse answers a recorded heartbeat: the next-beat hint, the
-// control plane's clock and whether the agent's is past the warning threshold
-// (A194), and whether an operator's role grant awaits a renewal (A191).
-func (a *agentService) heartbeatResponse(ctx context.Context, info mtls.PeerCertInfo, req *transport.HeartbeatRequest, ev events.Event) *transport.HeartbeatResponse {
+// heartbeatResponse answers an accepted heartbeat: the next-beat hint, the control
+// plane's clock when it accepted the heartbeat and whether the agent's is past the
+// warning threshold (A194), and whether an operator's role grant awaits a renewal (A191).
+func (a *agentService) heartbeatResponse(ctx context.Context, info mtls.PeerCertInfo, req *transport.HeartbeatRequest, at time.Time) *transport.HeartbeatResponse {
 	beat := a.beatInterval
 	if beat <= 0 {
 		beat = 30 * time.Second
@@ -1061,11 +1100,10 @@ func (a *agentService) heartbeatResponse(ctx context.Context, info mtls.PeerCert
 	resp := &transport.HeartbeatResponse{
 		TenantID:             info.TenantID,
 		NextHeartbeatSeconds: int64(beat / time.Second),
-		ServerTimeUnixMilli:  ev.Time.UnixMilli(),
+		ServerTimeUnixMilli:  at.UnixMilli(),
 	}
-	if req.AgentTimeUnixMilli > 0 && a.clockSkewWarning > 0 {
-		skew := time.Duration(req.AgentTimeUnixMilli-ev.Time.UnixMilli()) * time.Millisecond
-		resp.ClockSkewWarning = skew > a.clockSkewWarning || skew < -a.clockSkewWarning
+	if req.AgentTimeUnixMilli > 0 {
+		resp.ClockSkewWarning = a.clockPastWarning(req.AgentTimeUnixMilli - at.UnixMilli())
 	}
 	// An operator changed the roles this agent's next certificate carries. Ask
 	// it to renew now rather than at its scheduled rotation; a failed lookup

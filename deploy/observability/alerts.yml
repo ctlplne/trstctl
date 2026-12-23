@@ -40,6 +40,26 @@ groups:
           summary: "trstctl p99 request latency above 1s"
           description: "The 99th percentile HTTP request latency has exceeded 1 second over the last 5 minutes."
 
+      - alert: TrstctlEventLogStorageFilling
+        expr: |
+          predict_linear(trstctl_event_log_storage_bytes[1d], 30 * 86400)
+            > (trstctl_event_log_storage_limit_bytes > 0)
+        for: 6h
+        labels:
+          severity: warning
+        annotations:
+          summary: "at its present growth the event log fills its storage within 30 days"
+          description: "The event log keeps every event for good, and trstctl changes nothing once its storage is full. Give the data directory or the NATS volume more room; see docs/operations.md, section \"Room for the event log\"."
+
+      - alert: TrstctlEventLogStorageNearlyFull
+        expr: trstctl_event_log_storage_bytes > 0.85 * (trstctl_event_log_storage_limit_bytes > 0)
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "the event log's storage is more than 85% full"
+          description: "When it is full, every change is refused with event_log_full, certificate renewals among them. Give the data directory or the NATS volume more room now; see docs/operations.md, section \"Room for the event log\"."
+
       - alert: TrstctlEventLogUnderReplicated
         expr: trstctl_event_log_replicas_actual < trstctl_event_log_replicas_desired
         for: 1m

@@ -6,12 +6,14 @@ import (
 	"context"
 	"encoding/json"
 	"sort"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
@@ -72,6 +74,44 @@ func (a *agentService) ReportKubernetesPosture(ctx context.Context, req *transpo
 	if !allowed {
 		return nil, errKubernetesClusterNotControlled
 	}
+	response, err := a.recordKubernetesPosture(ctx, info, idem, report, payload)
+	if err != nil {
+		return nil, err
+	}
+	// A138: what the cluster should hold now. Read after the receipt, never
+	// cached with it, so a replayed report still learns the current rollouts.
+	desired, err := a.store.DesiredKubernetesTrustBundles(ctx, info.TenantID, report.ClusterID)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "read Kubernetes trust rollouts: %v", err)
+	}
+	for _, bundle := range desired {
+		response.DesiredTrustBundles = append(response.DesiredTrustBundles, transport.KubernetesDesiredTrustBundle{
+			RolloutID: bundle.RolloutID, Name: bundle.Name, CABundlePEM: bundle.CABundlePEM, BundleSHA256: bundle.BundleSHA256,
+			ConfigMapName: bundle.ConfigMapName, Key: bundle.BundleKey, Namespaces: bundle.Namespaces,
+		})
+	}
+	return response, nil
+}
+
+// recordKubernetesPosture records a report and returns its receipt. A report that says
+// what the cluster's recorded one did is not recorded again: it only marks the posture as
+// reported now, and its receipt names when that one was recorded.
+func (a *agentService) recordKubernetesPosture(ctx context.Context, info mtls.PeerCertInfo, idem boundIdempotentRunner,
+	report projections.KubernetesControllerPostureReported, payload []byte) (*transport.KubernetesPostureResponse, error) {
+	digest, err := projections.KubernetesPostureDigest(report)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "digest Kubernetes posture report: %v", err)
+	}
+	recordedAt, unchanged, err := a.store.RefreshKubernetesControllerPosture(ctx, info.TenantID, report.ClusterID, report.AgentID,
+		digest, time.Now().UTC(), projections.ReportRecordedAgainAfter)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "refresh Kubernetes posture: %v", err)
+	}
+	if unchanged {
+		return &transport.KubernetesPostureResponse{
+			TenantID: info.TenantID, ReportID: report.ReportID, RecordedAtUnix: recordedAt.Unix(),
+		}, nil
+	}
 	binding := "sha256:" + crypto.SHA256Hex(payload)
 	key := "agent-kubernetes-posture:" + report.AgentID + ":" + report.ReportID
 	eventID := "k8s-posture-" + crypto.SHA256Hex([]byte(info.TenantID+"\x00"+report.AgentID+"\x00"+report.ReportID))
@@ -114,18 +154,6 @@ func (a *agentService) ReportKubernetesPosture(ctx context.Context, req *transpo
 	var response transport.KubernetesPostureResponse
 	if err := json.Unmarshal(encoded, &response); err != nil {
 		return nil, status.Error(codes.Internal, "decode Kubernetes posture report receipt")
-	}
-	// A138: what the cluster should hold now. Read after the receipt, never
-	// cached with it, so a replayed report still learns the current rollouts.
-	desired, err := a.store.DesiredKubernetesTrustBundles(ctx, info.TenantID, report.ClusterID)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "read Kubernetes trust rollouts: %v", err)
-	}
-	for _, bundle := range desired {
-		response.DesiredTrustBundles = append(response.DesiredTrustBundles, transport.KubernetesDesiredTrustBundle{
-			RolloutID: bundle.RolloutID, Name: bundle.Name, CABundlePEM: bundle.CABundlePEM, BundleSHA256: bundle.BundleSHA256,
-			ConfigMapName: bundle.ConfigMapName, Key: bundle.BundleKey, Namespaces: bundle.Namespaces,
-		})
 	}
 	return &response, nil
 }

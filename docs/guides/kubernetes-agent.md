@@ -143,7 +143,9 @@ the operator endpoint; the issued CertificateRequest and Secret prove that the
 network, token, and CA can actually complete issuance.
 
 After each burst of changes, and on its heartbeat, the enrolled agent sends a metadata-only report over its
-authenticated agent connection. `GET /api/v1/kubernetes/cert-manager-certificate-requests`
+authenticated agent connection. A report that says what the last recorded one did only
+refreshes the time shown; it is recorded again when an object changes, when a trust
+rollout reaches the cluster, or after a day. `GET /api/v1/kubernetes/cert-manager-certificate-requests`
 shows the current `CertificateRequest` UID, parent `Certificate` UID, state, and
 SHA-256 fingerprint of the issued leaf. The agent verifies the request signature
 and that the leaf contains the request's exact public key before reporting a

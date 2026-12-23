@@ -639,21 +639,28 @@ func (s *revocationService) ensureCRL(ctx context.Context, tenantID string) erro
 			}
 		}
 	}
-	due, err := s.store.CRLDueForRegeneration(ctx, tenantID, s.caID, s.now(), crlRefreshLead)
-	if err != nil {
+	return s.publishDueCRL(ctx, tenantID)
+}
+
+// publishDueCRL signs and publishes the tenant's list when the published one is missing,
+// is about to expire, or lacks a revocation. Each publication signs the whole list, once
+// more in shards, and the event log keeps all of it for good, so an issuance must not
+// cost one, nor each of many revocations that a single list already carries.
+func (s *revocationService) publishDueCRL(ctx context.Context, tenantID string) error {
+	due, err := s.crlDue(ctx, tenantID)
+	if err != nil || !due {
 		return err
-	}
-	if !due {
-		due, err = s.scopeRefreshDue(ctx, tenantID)
-		if err != nil {
-			return err
-		}
-	}
-	if !due {
-		return nil
 	}
 	_, err = s.generateCRLFromCurrentProjection(ctx, tenantID)
 	return err
+}
+
+func (s *revocationService) crlDue(ctx context.Context, tenantID string) (bool, error) {
+	due, err := s.store.CRLDueForRegeneration(ctx, tenantID, s.caID, s.now(), crlRefreshLead)
+	if err != nil || due {
+		return due, err
+	}
+	return s.scopeRefreshDue(ctx, tenantID)
 }
 
 // servedCRL returns the latest published CRL for the tenant (DER). It is a public

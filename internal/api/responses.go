@@ -128,6 +128,13 @@ func (a *API) writeError(w http.ResponseWriter, err error) {
 	case errors.Is(err, store.ErrResourceAdmissionBusy):
 		w.Header().Set("Retry-After", "1")
 		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "resource creation is in progress; retry the same request"))
+	case errors.Is(err, events.ErrStorageFull):
+		// Retrying cannot help, so there is no Retry-After. The operator's log keeps the
+		// NATS server's own words.
+		a.logInternalError(w, err)
+		a.writeProblem(w, problem.New(http.StatusServiceUnavailable,
+			"the event log's storage is full, so nothing can be changed; an operator must give it more room").
+			WithExtension("code", "event_log_full"))
 	case errors.Is(err, events.ErrAppendPositionChanged):
 		// The event log kept advancing past the change's fence through every
 		// bounded retry. Nothing was recorded; the caller retries.

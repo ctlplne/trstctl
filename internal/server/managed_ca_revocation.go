@@ -109,7 +109,9 @@ func (s *Server) publishManagedAuthorityCRL(ctx context.Context, tenantID, caID 
 	// of that row is the responder provisioned below, so the status endpoints
 	// answer honestly (CRL not published yet) instead of 502 until the first
 	// leaf's publication lands.
-	if _, err := service.generateCRLFromCurrentProjection(ctx, tenantID); err != nil && !errors.Is(err, errNoCRLSurface) {
+	// Every certificate that this authority issues queues one too, so publish only what
+	// the published list lacks.
+	if err := service.publishDueCRL(ctx, tenantID); err != nil && !errors.Is(err, errNoCRLSurface) {
 		return err
 	}
 	if _, err = service.activeOCSPResponder(ctx, tenantID); err != nil {
