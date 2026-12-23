@@ -99,6 +99,10 @@ func TestSecretRotationScheduleReferenceIdentityAcrossTheUpgrade(t *testing.T) {
 		if err == nil && !acquired {
 			err = errors.New("not acquired: " + string(got.ClaimState))
 		}
+		if err == nil {
+			// The run begins when it is due, so it stands for no later due time.
+			_, err = st.ExecSystem(ctx, `UPDATE secret_rotation_schedule_commands SET created_at = due_at WHERE tenant_id = $1 AND run_id = $2::uuid`, tenantA, got.RunID)
+		}
 		return claimed{command: got, tick: tick}, err
 	}
 	finish := func(c claimed, newRef string, at time.Time) store.SecretRotationScheduleRun {
