@@ -198,6 +198,17 @@ Use the original installation root. For removal, follow the
 
 #### Manual verification and extraction
 
+Did somebody hand you the archive, for a host without internet access or as a build of
+your own? Then its checksum has to come from that person, and nothing else here applies:
+
+```bash
+mkdir trstctl-release && tar -xzf trstctl_*.tar.gz -C trstctl-release
+cd trstctl-release && ./trstctl --version
+```
+
+The directory now holds the four programs. Go on with
+[Bare-binary first boot](getting-started.md#bare-binary-first-boot) in that directory.
+
 The four direct download links in the README keep the same filenames across releases. The tagged release signs both filenames for the same archive. If you already downloaded it, set `TRSTCTL_DOWNLOADED_ARCHIVE` to its absolute path before running these commands, for example `export TRSTCTL_DOWNLOADED_ARCHIVE="$HOME/Downloads/trstctl_linux_amd64.tar.gz"`. The commands verify your copy against the release.
 
 Use Bash, `awk`, `curl`, `jq`, `tar`, either `sha256sum` or `shasum`, and the [SLSA verifier](supply-chain.md#signed-reproducible-releases) on your installation host. The public downloads work without a GitHub account. These commands find the latest published version, check that the archive and verification files are available, and verify them before extraction.

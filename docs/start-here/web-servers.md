@@ -87,13 +87,13 @@ export TRSTCTL_NOTIFICATIONS_EMAIL_ENABLED=true
 export TRSTCTL_NOTIFICATIONS_EMAIL_SMTP_ADDR=smtp.example.test:587
 export TRSTCTL_NOTIFICATIONS_EMAIL_FROM=trstctl@example.test
 export TRSTCTL_NOTIFICATIONS_EMAIL_TO=web-ops@example.test
-export TRSTCTL_METRICS_TOKEN_FILE=/path/to/a/0600/file/with/a/random/token
+export TRSTCTL_METRICS_TOKEN_FILE="$PWD/metrics-token"   # (umask 077; openssl rand -hex 32 > metrics-token)
 ```
 
 **2. Write the host profile.** Save it as `trstctl-host.json` in a private directory
 for the agent. The agent writes only under `allowed_roots` and runs only the commands
-named here. `command` is the program itself, not a symbolic link; if your NGINX runs
-with its own `-p` or `-c`, put those in `args`.
+named here. `command` is the program itself, not a symbolic link (on macOS, use the path
+that `realpath "$(command -v nginx)"` prints).
 
 ```json
 {
@@ -101,6 +101,22 @@ with its own `-p` or `-c`, put those in `args`.
   "actions": [{
     "logical_name": "nginx",
     "command": "/usr/sbin/nginx",
+    "pass_args": true,
+    "timeout_seconds": 15
+  }]
+}
+```
+
+If your NGINX runs with its own `-p` or `-c`, put those in `args`. The agent adds the
+connector's own `-t` or `-s reload` after them:
+
+```json
+{
+  "allowed_roots": ["/srv/shop/tls"],
+  "actions": [{
+    "logical_name": "nginx",
+    "command": "/opt/homebrew/Cellar/nginx/1.29.3/bin/nginx",
+    "args": ["-p", "/srv/shop/", "-c", "/srv/shop/nginx.conf"],
     "pass_args": true,
     "timeout_seconds": 15
   }]
@@ -158,7 +174,8 @@ openssl ocsp -issuer issuing-ca.pem -cert leaf.pem -CAfile ca-root.pem -no_nonce
   -url "$(openssl x509 -in leaf.pem -noout -ocsp_uri)"
 ```
 
-It answers `good`, and `revoked` after a revocation.
+It answers `good`. For the built-in CA, the certificate itself also says where its
+issuer is: `openssl x509 -in leaf.pem -noout -text | grep 'CA Issuers'`.
 
 **6. See it renew, fail and recover.** With a
 [short profile](../features/lifecycle-and-pqc.md#short-lifetimes-for-an-evaluation) the
@@ -166,6 +183,13 @@ serial changes on its own in the last third of each lifetime. Break the NGINX
 configuration before a renewal: NGINX keeps serving its current certificate, the alert
 says its configuration test refused the new one, and `nginx -t` on the host shows why.
 Fix it and the same renewal completes by itself.
+
+**7. Revoke it and see it replaced.** Choose **Certificates → Revoke**, or use the
+[command](#revoke-replace-and-retire). NGINX still serves the revoked certificate, so the
+answer names your site, and the next lifecycle check, within a minute, starts its
+replacement. The OCSP request from step 5 now answers `revoked` for the old certificate
+and `good` for the new one. The reason `cessationOfOperation` means that the service has
+ended, and replaces nothing.
 
 ### With the Compose evaluation
 
@@ -247,6 +271,49 @@ jq --slurpfile preview preview.json '. + {preview_fingerprint: $preview[0].reque
     expected_version: $preview[0].expected_version}' renew.json \
   | trstctl-cli identities transition "$identity" -f -
 ```
+
+### Revoke, replace and retire
+
+`certificates bulk-revoke` takes the certificate's ID and one of the reasons
+`unspecified`, `keyCompromise`, `caCompromise`, `affiliationChanged`, `superseded`,
+`cessationOfOperation`, `certificateHold`, `privilegeWithdrawn` and `aaCompromise`. It
+needs `certs:revoke` and `identities:write`:
+
+```bash
+certificate="$(trstctl-cli identities application "$identity" | jq -er .certificate.id)"
+jq -n --arg id "$certificate" '{certificate_ids: [$id], reason: "superseded"}' \
+  | trstctl-cli certificates bulk-revoke -f - --force
+```
+
+When a private key may be in other hands, do not stop at the revocation: the
+[key-compromise response](../features/deployment-connectors.md#one-reviewed-key-compromise-response)
+also stops the listener.
+
+To move a site to another CA or profile, authorize a second identity for the same
+destination and name the first one in `replace_identity_id`. Then revoke and retire the
+first. `retired` is final:
+
+```bash
+destination="$(jq -er .target.id binding.json)"
+jq --arg old "$identity" --arg destination "$destination" \
+  'del(.target) + {target_id: $destination, replace_identity_id: $old}' endpoint.json > replacement.json
+trstctl-cli lifecycle endpoint-bindings preview -f replacement.json > preview.json
+jq --slurpfile preview preview.json '. + {preview_fingerprint: $preview[0].request_fingerprint}' replacement.json \
+  | trstctl-cli lifecycle endpoint-bindings create -f -
+
+printf '{"to":"revoked","reason":"superseded"}' | trstctl-cli identities transition "$identity" -f - --force
+printf '{"to":"retired"}' | trstctl-cli identities transition "$identity" -f - --force
+```
+
+### When the host is rebuilt
+
+The destination, its identity and its history stay in trstctl. What the host lost is the
+agent's own key and the host profile, so keep a copy of the profile. Revoke what the old
+agent had, make a token for exactly the same name, and start the agent with it as in
+step 3 ([commands](../troubleshooting.md#an-agent-stays-offline-after-its-machine-was-off)).
+NGINX needs some certificate at the two paths to start; a temporary self-signed one is
+fine. Then choose **Renew** on the identity, or wait for its renewal: the new certificate
+and its key arrive on the new host.
 
 ## IIS
 

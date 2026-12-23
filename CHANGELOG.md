@@ -4,16 +4,6 @@
   the first 20 rows for all of them: a fleet of 2,000 agents was shown as 20, "Expiring
   within 7 days" looked at 20 certificates, and most certificates had no **Renew** button
   once there were more than 20 identities. The numbers of Home now come from the server.
-- Large answers are compressed, the browser keeps the console's files between visits, and
-  Home reads kilobytes where it read 50 MB for an estate of 50,000 certificates every
-  half minute. The lists of identities, agents, owners and issuers allow 1,000 rows a
-  page, and four reports take a `limit`.
-- The filters for privilege and owner on the Risk page work. Both always ended in an
-  error.
-- **System health** checks itself again every 30 seconds, no longer reports a fresh
-  installation as having an issue, and lets an administrator manage the tenant's keys.
-- The menu marks a page only when nothing on it can be used. Nearly every page said
-  "Limited", also for the first administrator.
 - trstctl works for tenants with tens of thousands of endpoints. The search for
   certificates to renew compared every certificate with every endpoint: it took seconds
   for 2,000 endpoints, and with about 10,000 it ran into the time limit and nothing was
@@ -21,61 +11,16 @@
   have the same cure, and a posture rule reaches every identity and not only the 500 that
   expire first
   ([how a large tenant behaves](docs/performance-capacity.md#one-tenant-with-many-endpoints)).
+- Large answers are compressed, the browser keeps the console's files between visits, and
+  Home reads kilobytes where it read 50 MB for an estate of 50,000 certificates every
+  half minute. The lists of identities, agents, owners and issuers allow 1,000 rows a
+  page, and four reports take a `limit`.
 - An installation whose read model is too large for a snapshot says so and goes on. It
   tried again every five minutes, held back other updates each time and raised an alert
   that nobody could clear
   ([details](docs/performance-capacity.md#read-model-snapshots)).
-- An agent whose host was rebuilt is easier to bring back. The refusal of its enrollment
-  says why instead of "status 409", a token that would be refused is not made, and one
-  request revokes every certificate that the lost host had
-  (`trstctl-cli agents revoke-cert` with `"all": true`, or the same choice in the console).
-- `trstctl --check-config` reads the metrics token as the start does, and names a
-  misspelled setting with the one it was meant to be. A token file may end with a line
-  break.
-- `GET /healthz` answers for the control plane alone. It failed while the signer was
-  away, so Kubernetes restarted the control plane as well. `/readyz` reports the signer.
-- `trstctl admin key-backup` reads its passphrase from standard input with
-  `--passphrase-file -`, which a container needs.
-- A certificate that is revoked while its site still serves it is replaced. Until now
-  nothing happened: every client that checks refused the site for the rest of the
-  certificate's life, the plan called it healthy, and a renewal failed. The next lifecycle
-  check now starts the replacement, the answer to the revocation names the sites that
-  still serve the certificate, and monitoring counts them.
-- A renewal that its certificate authority refused for longer than it had attempts no
-  longer stays in "renewing" for good. It is reported as failed and started again, after
-  ten minutes at first and at most every six hours.
-- A renewal that has nothing to renew is refused with the way to a new certificate. It
-  was accepted and then failed forever.
-- Short-lived certificates renew on time. One that lives for 15 minutes or less is
-  checked at the moment it is due and not up to a minute later, and a profile that is too
-  short to renew without a gap is refused.
-- The warning before a certificate ends is about the one in service. When a new one was
-  signed and never installed, nothing warned about the old one that clients still saw.
-  Alert emails also give the time of day.
-- `trstctl-cli` confirms a command that the server answers with nothing, such as
-  `access tokens revoke`: it prints `done` on standard error.
-- An administrator can find the ID that gives a single sign-on user a role: the person
-  reads it in their account menu, and the server log names people who signed in without
-  a member record. Someone who has no role yet sees a page that says so and shows that
-  ID, on whatever page they open, instead of an almost empty Home.
-- A browser is never left on a bare error after single sign-on. A person whose access was
-  removed, whose account belongs to another sign-in method, or who took too long at a
-  SAML provider returns to the sign-in page, which says which it was.
-- Directory provisioning (SCIM): a deleted person answers 404 and can be created again,
-  also as somebody who is hired again with a new ID and the user name they had. The
-  first and last name are used when the directory sends no full one.
-- `GET /setup/status` keeps saying `claimed` after single sign-on is configured.
-- The event log no longer grows with every report of every agent. It keeps all events for
-  good, and each agent wrote one every 30 seconds: 1,000 agents added about 20 GB a day,
-  a Kubernetes controller its whole list of objects each time. A report that says nothing
-  new now only refreshes the row it is shown from and is recorded once a day.
-- A CA that you create in trstctl publishes its revocation list when it changes. Until
-  now each certificate it issued signed the whole list again, with its shards, and stored
-  every copy for good. Revocations that arrive together share one list.
-- You can see how full the event log is and are warned before it is full:
-  `trstctl_event_log_storage_bytes`, its limit, two alerts and a dashboard panel. A full
-  log is reported as `event_log_full` instead of an internal error
-  ([what to do](docs/operations.md#room-for-the-event-log)).
+- The filters for privilege and owner on the Risk page work. Both always ended in an
+  error.
 - trstctl renews the certificates it signs for itself. The built-in issuing CA, the agent
   CA and each SPIFFE CA ended 90 days after the first start, and nothing renewed them:
   the deployment stopped issuing, lost its agents and did not start again. They now last
@@ -96,6 +41,8 @@
   them, and a few did not exist at all. Another 25 examples had a wrong option, lacked
   `--force` or sent an incomplete request. Tests now run every documented command line
   through the CLI's own parser and compare every documented `curl` call with the API.
+- `trstctl-cli` confirms a command that the server answers with nothing, such as
+  `access tokens revoke`: it prints `done` on standard error.
 - `trstctl-cli discovery findings revoke-oauth-grant`, `block-oauth-app`,
   `unblock-oauth-app` and `annotate` work without a request file; the reason is optional.
 - API tokens say when they end. A token lasts 90 days by default, and nothing warned the
@@ -104,6 +51,48 @@
   and alerts for it, for the end of the license and for the client certificates that
   trstctl shows to external CAs. The controller also takes a new token from its Secret
   without a restart.
+- The event log no longer grows with every report of every agent. It keeps all events for
+  good, and each agent wrote one every 30 seconds: 1,000 agents added about 20 GB a day,
+  a Kubernetes controller its whole list of objects each time. A report that says nothing
+  new now only refreshes the row it is shown from and is recorded once a day.
+- A CA that you create in trstctl publishes its revocation list when it changes. Until
+  now each certificate it issued signed the whole list again, with its shards, and stored
+  every copy for good. Revocations that arrive together share one list.
+- A certificate that is revoked while its site still serves it is replaced. Until now
+  nothing happened: every client that checks refused the site for the rest of the
+  certificate's life, the plan called it healthy, and a renewal failed. The next lifecycle
+  check now starts the replacement, the answer to the revocation names the sites that
+  still serve the certificate, and monitoring counts them.
+- A renewal that its certificate authority refused for longer than it had attempts no
+  longer stays in "renewing" for good. It is reported as failed and started again, after
+  ten minutes at first and at most every six hours.
+- A renewal that has nothing to renew is refused with the way to a new certificate. It
+  was accepted and then failed forever.
+- Short-lived certificates renew on time. One that lives for 15 minutes or less is
+  checked at the moment it is due and not up to a minute later, and a profile that is too
+  short to renew without a gap is refused.
+- The warning before a certificate ends is about the one in service. When a new one was
+  signed and never installed, nothing warned about the old one that clients still saw.
+  Alert emails also give the time of day.
+- An agent whose host was rebuilt is easier to bring back. The refusal of its enrollment
+  says why instead of "status 409", a token that would be refused is not made, and one
+  request revokes every certificate that the lost host had
+  (`trstctl-cli agents revoke-cert` with `"all": true`, or the same choice in the console).
+- `trstctl --check-config` reads the metrics token as the start does, and names a
+  misspelled setting with the one it was meant to be. A token file may end with a line
+  break.
+- `GET /healthz` answers for the control plane alone. It failed while the signer was
+  away, so Kubernetes restarted the control plane as well. `/readyz` reports the signer.
+- **System health** checks itself again every 30 seconds, no longer reports a fresh
+  installation as having an issue, and lets an administrator manage the tenant's keys.
+- The menu marks a page only when nothing on it can be used. Nearly every page said
+  "Limited", also for the first administrator.
+- `trstctl admin key-backup` reads its passphrase from standard input with
+  `--passphrase-file -`, which a container needs.
+- You can see how full the event log is and are warned before it is full:
+  `trstctl_event_log_storage_bytes`, its limit, two alerts and a dashboard panel. A full
+  log is reported as `event_log_full` instead of an internal error
+  ([what to do](docs/operations.md#room-for-the-event-log)).
 - An agent that restarts in the middle of a certificate renewal finishes it. If the
   answer was lost, the restarted agent was refused until its certificate ended, and a
   crash between writing the key and the certificate left an agent that did not start.
@@ -132,7 +121,15 @@
   (`fsync`, `full_page_writes` or `synchronous_commit` off).
 - An administrator can find the ID that gives a single sign-on user a role: the person
   reads it in their account menu, and the server log names people who signed in without
-  a member record.
+  a member record. Someone who has no role yet sees a page that says so and shows that
+  ID, on whatever page they open, instead of an almost empty Home.
+- A browser is never left on a bare error after single sign-on. A person whose access was
+  removed, whose account belongs to another sign-in method, or who took too long at a
+  SAML provider returns to the sign-in page, which says which it was.
+- Directory provisioning (SCIM): a deleted person answers 404 and can be created again,
+  also as somebody who is hired again with a new ID and the user name they had. The
+  first and last name are used when the directory sends no full one.
+- `GET /setup/status` keeps saying `claimed` after single sign-on is configured.
 - Replacing a certificate that trstctl found starts from that certificate. The link led
   to an empty form; it now brings the name, the owner and a command that asks for every
   name and address the old one covers, and offers to let an agent install and renew the

@@ -17,8 +17,8 @@ has stopped.
 
 Use Bash as the installing user. For a custom installation, set
 `TRSTCTL_INSTALL_DIR` to the original absolute path. Check it before proceeding.
-The default is `$HOME/.local/share/trstctl`. Leave the sibling `compose`
-directory alone. The Docker commands below describe a different installation.
+The default is `$HOME/.local/share/trstctl`. Leave the `compose` directory in it
+alone: it belongs to the stack that `--compose` starts, see [Docker](#docker).
 
 ### Remove the programs and keep the data
 
@@ -109,8 +109,24 @@ Check each service from an independent client and confirm who now renews it.
 
 ## Docker
 
-If you used the blank evaluation stack, tear it down. To keep the data, omit
-`--volumes`:
+The stack that the installer's `--compose` option started keeps its files in
+`$HOME/.local/share/trstctl/compose`, or in `compose` under your
+`TRSTCTL_INSTALL_DIR`. Stop it there. A file of your own that you started it with, such
+as `host-jobs.yaml`, adds nothing that this leaves behind:
+
+```bash
+cd "$HOME/.local/share/trstctl/compose"
+docker compose down            # stop, keep data
+docker compose down --volumes  # also delete the database, the event history and the keys
+```
+
+**The second command destroys the signing keys.** Keep a
+[backup](runbooks/compose-upgrade.md#back-up) if you may need the installation again.
+Afterwards remove the directory, which holds `.env`, `backup.key` and your backups, and
+the image with `docker image rm`.
+
+If you used the blank evaluation stack from a checkout, tear it down. To keep the data,
+omit `--volumes`:
 
 ```bash
 docker compose -f deploy/docker/docker-compose.yml down            # stop, keep data

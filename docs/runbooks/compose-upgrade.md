@@ -45,7 +45,9 @@ the steps.
 
 ## Ask the new release what it would change
 
-This reads the database and the backup, and changes neither:
+This reads the database and the backup, and changes neither. To rehearse it before the
+new release exists, put the image that you run now in the last line
+(`docker compose images trstctl` names it); it answers that no migration is pending.
 
 ```bash
 export TRSTCTL_POSTGRES_DSN="postgres://trstctl:$(sed -n 's/^TRSTCTL_EVAL_DB_PASSWORD=//p' .env)@postgres:5432/trstctl?sslmode=disable"

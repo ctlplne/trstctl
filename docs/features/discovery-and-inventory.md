@@ -520,14 +520,18 @@ agent identity also has a 128 MiB event-byte bucket that refills over 24 hours.
 The channel returns `ResourceExhausted` with a `retry-after` (seconds) when
 either bucket is empty, and the agent waits at least that long before its next
 heartbeat instead of its own shorter backoff. It rejects an oversized or malformed heartbeat before appending an
-event. An agent that keeps asking for the same work outside its role (a relay
+event. A heartbeat that reports what the last recorded one did is not appended either: it
+moves the agent's last-seen time, its clock and its counters, and the agent is recorded
+again when something changes or after a day. `agent.heartbeat` events in the audit log
+are therefore changes and daily proofs, not every beat. An agent that keeps asking for the same work outside its role (a relay
 offered host jobs on every poll, for example) produces one audit event per hour
 for each role set and refused set; repeated identical rejected job receipts
 produce one per minute, while a separate 16-event burst, refilling one event
 every 15 seconds, limits distinct refusals from one certificate. The event log rejects any producer payload over
 1 MiB before publication; exact historical imports retain their original size.
 `POST /api/v1/agents/{id}/cert-revocations` takes the exact client-certificate
-serial, SHA-256 fingerprint, or both. The control plane commits an independent
+serial, SHA-256 fingerprint, or both, or `"all": true` for every working certificate of
+the agent. The control plane commits an independent
 tenant-scoped denial before publishing either removal event, so an already-open
 mTLS connection is refused on its next RPC even if the event projection fails.
 The pending command retains the exact event for restart recovery; the projected
@@ -535,20 +539,21 @@ tombstone and revocation row remain rebuildable from the event log. This agent
 channel checks its own denial on every RPC and renewal; it does not wait for
 CRL or OCSP propagation to terminate agent access.
 
-In **Agents → Fleet status and safe actions → Revoke certificate**, identify the
-exact client certificate with its serial or SHA-256 fingerprint. On the agent host,
-`openssl x509 -in agent.crt -noout -serial -fingerprint -sha256` reads those values
+In **Agents → Fleet status and safe actions → Revoke certificate**, choose **Every
+working certificate** for a host that is lost, rebuilt or compromised: its
+certificate file is gone, and the agent can be enrolled again under its name once none
+works. Or identify one exact client certificate with its serial or SHA-256 fingerprint.
+On the agent host, `openssl x509 -in agent.crt -noout -serial -fingerprint -sha256` reads those values
 without exposing the private key. Hex serials are accepted with the leading zero,
 uppercase letters, or colon separators that certificate tools may display; the
 revocation receipt returns the canonical serial. A malformed or zero serial is
 rejected. The selector must identify a certificate recorded for that agent;
 an unmatched selector returns HTTP 400 without recording a revocation. If an
 older certificate has no recorded binding, offboard the agent identity. The
-console requires at least one selector and
-explains that the next agent request is refused, including a request on a connection
-opened before revocation. If the certificate cannot be inspected, **Offboard agent**
-denies the whole agent identity. Operators can use the same selector with the API or
-CLI; an empty selector does not mean “current certificate.”
+next agent request is refused, including a request on a connection
+opened before revocation. **Offboard agent** retires the whole agent identity and its
+name. Operators can use the same choices with the API or
+CLI; an empty request does not mean “current certificate” and is refused.
 
 Enrollment is deliberately two steps in **Agents → Add agent**:
 

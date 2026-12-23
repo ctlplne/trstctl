@@ -891,6 +891,17 @@ never means the listener stopped.
 
 ### Replace a certificate after host containment
 
+The whole response has five steps, in this order:
+
+1. Preview and confirm the compromise
+   ([One reviewed key-compromise response](#one-reviewed-key-compromise-response)). It
+   revokes the certificate and stops the listener. The preview names a certificate and a
+   version; with a short-lived certificate, confirm it before the next renewal changes both.
+2. Wait until both the revocation and the stop are done (`identities compromise-status`).
+3. Run a recovery check. It has to be newer than the stop.
+4. Preview and create the replacement, with `replace_identity_id` set to the original.
+5. Connect with a fresh client, then retire the original.
+
 Keep the stopped listener closed while creating a **replacement** identity in
 **Where credentials are installed**. Select the exact revoked original, the
 same destination, an explicit issuing CA and a profile that permits the name.
@@ -917,6 +928,7 @@ profile's actions and must not be the stop action:
 
 ```json
 {
+  "allowed_roots": ["/etc/nginx/tls"],
   "actions": [
     {"logical_name": "stop-incident-nginx", "logical_args": [], "command": "/usr/local/sbin/nginx-contain",
      "args": ["disable", "payments"], "pass_args": false},
@@ -931,6 +943,12 @@ profile's actions and must not be the stop action:
   }]
 }
 ```
+
+This is the whole host profile of that machine. Its `nginx` action is the recovery
+script from now on, also for ordinary renewals. The names have to agree: here the site is
+`payments`, so its server block is `/etc/nginx/conf.d/payments.conf`, and the
+destination's `cert_path` and `key_path` are `/etc/nginx/tls/payments.crt` and
+`/etc/nginx/tls/payments.key`.
 
 The following pair implements those two actions for NGINX sites kept as one
 server block per file in `/etc/nginx/conf.d`. `nginx-contain` parks the

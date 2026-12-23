@@ -112,7 +112,10 @@ Each page has every command and needs nothing but Docker:
   approvers, so it needs three people: the requester and two others. A
   requester never approves their own request, and a token a host
   administrator minted for a name is a different principal from the person who
-  signs in with that name. Use people's own sign-ins for both sides.
+  signs in with that name. Use people's own sign-ins for both sides. The
+  [table of queues](../cli.md#which-queue-holds-which-approval) says where each
+  approval waits, and why a certificate request in regulated governance is
+  approved once more before it is signed.
 - **One person**: a workspace's only operator turns on single-operator mode
   ("Just me" in setup) and approves their own marked requests at every gate; it
   stops applying once a second operator joins, and regulated governance refuses
