@@ -27,9 +27,9 @@ func TestProductionIdempotencyConstructorsAttachTenantResultProtector(t *testing
 	assertSourceContains(t, filepath.Join(serverDir, "server.go"),
 		"orchestrator.WithResultProtector(d.IdempotencyResultProtector)")
 	assertSourceContains(t, filepath.Join(serverDir, "run.go"),
-		"IdempotencyResultProtector:  resultProtector")
+		"IdempotencyResultProtector: resultProtector")
 	assertSourceContains(t, filepath.Join(serverDir, "run.go"),
-		"IdempotencyResultMigrator:   resultMigrator")
+		"IdempotencyResultMigrator: resultMigrator")
 	assertSourceContains(t, filepath.Join(serverDir, "run.go"),
 		"IdempotencyResultFleetReady: cfg.Secrets.IdempotencyResultFleetReady")
 	assertSourceContains(t, filepath.Join(serverDir, "run.go"),
@@ -37,13 +37,13 @@ func TestProductionIdempotencyConstructorsAttachTenantResultProtector(t *testing
 	assertSourceContains(t, filepath.Join(serverDir, "run.go"),
 		"historyRewriteProofOptions(st, auditKey)...")
 	assertSourceContains(t, filepath.Join(serverDir, "run.go"),
-		"TenantKeyDomains:            tenantKeyDomains")
+		"TenantKeyDomains: tenantKeyDomains")
 	assertSourceContains(t, filepath.Join(serverDir, "run.go"),
-		"TenantCrypto:                tenantCrypto")
+		"TenantCrypto: tenantCrypto")
 	assertSourceContains(t, filepath.Join(serverDir, "server.go"),
 		"api.WithTenantKeyDomainLifecycle(d.TenantKeyDomains)")
 	assertSourceContains(t, filepath.Join(serverDir, "secrets.go"),
-		"TenantCrypto:       d.TenantCrypto")
+		"TenantCrypto: d.TenantCrypto")
 	assertSourceContains(t, filepath.Join(serverDir, "..", "api", "secrets.go"),
 		"TenantCrypto tenantseal.Access")
 	assertSourceContains(t, filepath.Join(serverDir, "bootstrap.go"),
@@ -62,7 +62,8 @@ func assertSourceContains(t *testing.T, path, anchor string) {
 	if err != nil {
 		t.Fatalf("read %s: %v", path, err)
 	}
-	if !strings.Contains(string(source), anchor) {
+	// gofmt aligns the fields of a literal, so a new one with a longer name moves them all.
+	if !strings.Contains(strings.Join(strings.Fields(string(source)), " "), anchor) {
 		t.Fatalf("%s no longer contains production result-protector anchor %q", path, anchor)
 	}
 }

@@ -184,6 +184,7 @@ func (a *API) holdBrowserTicket(tenantID, opener string, session *PAMSession) er
 
 //trstctl:mutation
 func (a *API) openPAMTerminal(w http.ResponseWriter, r *http.Request) {
+	r = endsWithItsClient(r)
 	a.mutate(w, r, r.Header.Get("Idempotency-Key"), func(ctx context.Context, tenantID string) (int, any, error) {
 		bridge, err := a.browserBridge()
 		if err != nil {
@@ -326,6 +327,7 @@ func (a *API) closePAMTerminal(w http.ResponseWriter, r *http.Request) {
 
 //trstctl:mutation
 func (a *API) runPAMQuery(w http.ResponseWriter, r *http.Request) {
+	r = endsWithItsClient(r)
 	a.mutate(w, r, r.Header.Get("Idempotency-Key"), func(ctx context.Context, tenantID string) (int, any, error) {
 		bridge, err := a.browserBridge()
 		if err != nil {

@@ -57,3 +57,20 @@ func TestAChangeOutlivesItsClient(t *testing.T) {
 		t.Fatal("a server that stops waits for a change whose client has gone")
 	}
 }
+
+// A command that waits for a reviewer is given up with the browser that sent it.
+func TestARequestThatNeedsItsClientEndsWithIt(t *testing.T) {
+	client, leave := context.WithCancel(t.Context())
+	req, err := http.NewRequestWithContext(client, http.MethodPost, "/api/v1/access/sessions/x/terminals", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	change, done := New(nil, nil, nil).changeContext(endsWithItsClient(req))
+	defer done()
+	leave()
+	select {
+	case <-change.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("the command went on without the person who sent it")
+	}
+}

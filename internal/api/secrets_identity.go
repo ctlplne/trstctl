@@ -1044,6 +1044,15 @@ func (a *API) revokeMachineSession(w http.ResponseWriter, r *http.Request) {
 		if id == "" {
 			return 0, nil, errStatus(http.StatusBadRequest, "session id is required")
 		}
+		token, err := a.secrets.be.Store.GetAPIToken(ctx, tenantID, id)
+		if err != nil && !store.IsNotFound(err) {
+			return 0, nil, err
+		}
+		if err == nil && token.RevokedAt == nil {
+			if err := a.requireTokenRevocationAuthority(ctx, tenantID, token); err != nil {
+				return 0, nil, err
+			}
+		}
 		return a.endMachineSession(ctx, tenantID, id, "machine session revoked", "machine session not found")
 	})
 }
@@ -1097,7 +1106,9 @@ func (a *API) presentedAPITokenID(r *http.Request) (string, bool) {
 }
 
 // endMachineSession revokes machine session id and its bearer, and returns
-// the session as it now reads. A session already ended reads as it is.
+// the session as it now reads. A session already ended reads as it is. Whether the caller
+// may end this session is the caller's to check: a login that replaces its own earlier
+// session has no signed-in principal to check.
 func (a *API) endMachineSession(ctx context.Context, tenantID, id, reason, notFound string) (int, any, error) {
 	session, err := a.secrets.be.Store.GetMachineSession(ctx, tenantID, id)
 	if store.IsNotFound(err) {
@@ -1111,9 +1122,6 @@ func (a *API) endMachineSession(ctx context.Context, tenantID, id, reason, notFo
 		return 0, nil, tokenErr
 	}
 	if tokenErr == nil && token.RevokedAt == nil {
-		if err := a.requireTokenRevocationAuthority(ctx, tenantID, token); err != nil {
-			return 0, nil, err
-		}
 		// One shared first-writer command denies the bearer before NATS
 		// publication. Its projection also closes the machine-session ledger.
 		if err := a.orch.RevokeAPIToken(ctx, tenantID, id, reason); err != nil {

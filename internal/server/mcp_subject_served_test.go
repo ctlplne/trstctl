@@ -118,7 +118,7 @@ func TestServedMCPSubjectToolsResolveOrSayNothingIsKnown(t *testing.T) {
 			" " + injectedName + " ":         "wl:" + owner.ID,
 			strings.ToUpper(injectedName):    "wl:" + owner.ID,
 			"CN=pay.subject.example.test":    "cert:" + pay.ID,
-			"cert:" + pay.ID + "‮":           "",
+			"cert:" + pay.ID + "\u202e":      "",
 			"cert:" + pay.ID[:len(pay.ID)-1]: "",
 		} {
 			got, body := callMCPTool(t, h, token, tool, map[string]any{"subject": subject})

@@ -21,7 +21,8 @@ type changeContextKey struct{}
 // recorded, so the client can ask for it again with the same Idempotency-Key.
 func (a *API) changeContext(r *http.Request) (context.Context, context.CancelFunc) {
 	if r.Context().Value(changeContextKey{}) != nil {
-		// Part of a larger change, such as a reviewed request of an assistant: one grace for all.
+		// Part of a larger change, such as a reviewed request of an assistant: one grace for
+		// all. Or endsWithItsClient.
 		return context.WithCancel(r.Context())
 	}
 	ctx, cancel := context.WithCancel(context.WithValue(context.WithoutCancel(r.Context()), changeContextKey{}, true))
@@ -39,6 +40,13 @@ func (a *API) changeContext(r *http.Request) (context.Context, context.CancelFun
 		stop()
 		cancel()
 	}
+}
+
+// endsWithItsClient marks a request that is worth nothing once the person who sent it has
+// gone, and must not go on without them: a command that waits for a reviewer would otherwise
+// run on the target after they gave it up.
+func endsWithItsClient(r *http.Request) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), changeContextKey{}, true))
 }
 
 // Stop ends the changes whose clients have gone, when the server stops.

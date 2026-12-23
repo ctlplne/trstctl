@@ -32,7 +32,7 @@ func TestSettingsExamplesParse(t *testing.T) {
 		if err != nil || entry.IsDir() || filepath.Ext(path) != ".md" {
 			return err
 		}
-		page, err := os.ReadFile(path)
+		page, err := os.ReadFile(path) // #nosec G304 -- a page of this documentation (CWE-22)
 		if err != nil {
 			return err
 		}
