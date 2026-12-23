@@ -27,7 +27,6 @@ import type {
 } from "@/lib/api";
 import { useTranslation } from "@/i18n/I18nProvider";
 import type { Locale, MessageKey } from "@/i18n/messages";
-import { formatShortDate } from "@/i18n/format";
 import {
   certificateDeadline,
   certificateDisplayName,
@@ -39,7 +38,6 @@ import {
 } from "@/lib/certificatePresentation";
 
 const DAY = 86_400_000;
-const WEEK = 7 * DAY;
 const initialActionLimit = 10;
 
 type Evidence<T> = T[] | null;
@@ -210,7 +208,19 @@ function workArrivalData(certificates: Certificate[], now: number, labelForRange
   return data;
 }
 
-function outcomeData(
+/** Numbers the calendar days of the reader's time zone. */
+function dayNumbers(timeZone: string): (time: number) => number {
+  const format = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
+  return (time) => {
+    const parts = format.formatToParts(time);
+    const part = (type: string) => Number(parts.find((p) => p.type === type)?.value);
+    return Math.round(Date.UTC(part("year"), part("month") - 1, part("day")) / DAY);
+  };
+}
+
+/** Six bars of seven calendar days each. The last bar ends with today, so that
+ * today's results stand in it; each label names the days it covers. */
+export function outcomeData(
   runs: RotationRun[],
   deliveries: ConnectorDelivery[],
   locale: Locale,
@@ -219,19 +229,24 @@ function outcomeData(
   failedLabel: string,
   now: number,
 ): StackedTimeBarDatum[] {
+  const dayNumber = dayNumbers(timeZone);
+  const today = dayNumber(now);
+  const range = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", timeZone: "UTC" });
   const buckets = Array.from({ length: 6 }, (_, index) => {
-    const start = now - (5 - index) * WEEK;
+    const lastDay = today - (5 - index) * 7;
     return {
-      start,
-      label: formatShortDate(start, { locale, timeZone }),
+      label: range.formatRange(new Date((lastDay - 6) * DAY), new Date(lastDay * DAY)),
       success: 0,
       failure: 0,
     };
   });
   const add = (when: string | undefined, succeeded: boolean) => {
     const time = new Date(when ?? 0).getTime();
-    const index = Math.floor((time - buckets[0]!.start) / WEEK);
-    if (index < 0 || index >= buckets.length) return;
+    // A moment a little ahead of this browser's clock still belongs to today.
+    if (!Number.isFinite(time)) return;
+    const daysAgo = Math.max(0, today - dayNumber(time));
+    const index = buckets.length - 1 - Math.floor(daysAgo / 7);
+    if (index < 0) return;
     if (succeeded) buckets[index]!.success += 1;
     else buckets[index]!.failure += 1;
   };

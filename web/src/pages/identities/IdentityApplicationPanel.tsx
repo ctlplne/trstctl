@@ -13,7 +13,7 @@ import { unresolvedIssuance } from "@/lib/issuanceRequestRecovery";
 import { externalSigningGuidance } from "@/lib/vaultSigning";
 import { certificateSerial } from "@/lib/certificatePresentation";
 import { api, type IdentityApplicationView } from "@/lib/api";
-import { endpointBindingDefaultsHref } from "@/lib/endpointBindingDefaults";
+import { continueBindingHref, endpointBindingDefaultsHref } from "@/lib/endpointBindingDefaults";
 import { useApiQuery } from "@/lib/query";
 import { isAccessDenied } from "@/lib/apiTransport";
 import { ApplicationBackends } from "./ApplicationBackends";
@@ -256,6 +256,14 @@ function ApplicationDetails({ view, formatDateTime }: { view: IdentityApplicatio
   const canReadConnectors = useCan("connectors:read");
   const canReadIssuers = useCan("issuers:read");
   const canReadCertificates = useCan("certs:read");
+  const canReadApprovals = useCan("certs:issue");
+  // An identity whose setup stopped before issuing: it is only requested, has a destination,
+  // nothing waits for an approval and no issuance was ever accepted (that would make it
+  // issuing, failed or unconfirmed). Nothing would ever move it, so say so and offer the way on.
+  const stalledHref =
+    view.inventory_state === "requested" && canReadApprovals && !view.approvals.some((approval) => approval.status === "pending")
+      ? continueBindingHref(view.identity)
+      : null;
   const ca = applicationCA(view);
   const leafIssuer = certificate?.status === "active" && certificate.id?.trim() && issuer.certificate_issuer?.trim();
   const reuse =
@@ -376,7 +384,16 @@ function ApplicationDetails({ view, formatDateTime }: { view: IdentityApplicatio
         </Fact>
         <Fact label={t("identities.application.next")}>
           <Can permission="lifecycle:read" fallback={t("identities.automation.restricted")}>
-            {t(nextCopy[renewal.next_action as keyof typeof nextCopy] ?? "identities.application.next.noneScheduled")}
+            {stalledHref ? (
+              <>
+                <span className="block">{t("identities.application.stalled")}</span>
+                <Link className="text-primary underline" to={stalledHref}>
+                  {t("identities.application.stalledAction", { name: view.identity.name })}
+                </Link>
+              </>
+            ) : (
+              t(nextCopy[renewal.next_action as keyof typeof nextCopy] ?? "identities.application.next.noneScheduled")
+            )}
             {renewal.latest_run_status && (
               <span className="block text-xs text-muted-foreground">{t("identities.application.latestRun", { status: renewal.latest_run_status })}</span>
             )}

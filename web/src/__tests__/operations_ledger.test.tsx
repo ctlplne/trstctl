@@ -170,6 +170,52 @@ describe("operations ledger (A245)", () => {
     expect(screen.queryByRole("link", { name: "Authorize a new certificate" })).not.toBeInTheDocument();
   });
 
+  describe("a revoked identity with a destination", () => {
+    const revoked = {
+      id: "identity-1",
+      kind: "x509_certificate" as const,
+      name: "shop.example.test",
+      owner_id: "owner-1",
+      status: "revoked",
+      attributes: { deployment_target_id: "target-1" },
+    };
+    const successor = (status: string) => ({
+      id: "identity-2",
+      kind: "x509_certificate" as const,
+      name: "shop.example.test",
+      owner_id: "owner-1",
+      status,
+      attributes: { deployment_target_id: "target-1", endpoint_replaces_identity_id: "identity-1" },
+    });
+    beforeEach(() => report.mockResolvedValue({ identity_id: "identity-1", certificates: [] }));
+
+    it("offers a new certificate for the same destination while nothing has replaced it", async () => {
+      show(<IdentityRevocationReport identity={revoked} identities={[revoked, { ...successor("requested") }]} />);
+      expect(await screen.findByText("Nothing replaces the certificate of shop.example.test")).toBeInTheDocument();
+      const link = screen.getByRole("link", { name: "Authorize a new certificate" });
+      const url = new URL(link.getAttribute("href")!, "https://console.test");
+      expect(url.pathname).toBe("/connectors");
+      expect(endpointBindingDefaultsFromSearch(url.searchParams)).toEqual({ replace_identity_id: "identity-1", owner_id: "owner-1" });
+    });
+
+    it.each(["issued", "deployed", "renewing", "renewal_failed"])("offers nothing once a %s identity replaced it", async (status) => {
+      show(<IdentityRevocationReport identity={revoked} identities={[revoked, successor(status)]} />);
+      await screen.findByText("No revoked certificate for this identity.");
+      expect(screen.queryByRole("link", { name: "Authorize a new certificate" })).not.toBeInTheDocument();
+    });
+
+    it("offers nothing for an identity that had no destination, or when the list is not known", async () => {
+      const unbound = { ...revoked, attributes: {} };
+      show(<IdentityRevocationReport identity={unbound} identities={[unbound]} />);
+      await screen.findByText("No revoked certificate for this identity.");
+      expect(screen.queryByRole("link", { name: "Authorize a new certificate" })).not.toBeInTheDocument();
+      cleanup();
+      show(<IdentityRevocationReport identity={revoked} />);
+      await screen.findByText("No revoked certificate for this identity.");
+      expect(screen.queryByRole("link", { name: "Authorize a new certificate" })).not.toBeInTheDocument();
+    });
+  });
+
   it("shows deployment health with the numbers behind each state (A246)", async () => {
     dashboard.mockResolvedValue({
       generated_at: "2030-01-01T12:00:00Z",

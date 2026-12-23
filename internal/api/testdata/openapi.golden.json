@@ -44211,6 +44211,10 @@
           "certificate_id": {
             "type": "string"
           },
+          "certificate_renewed": {
+            "description": "An expiry notice whose certificate a newer certificate has replaced. It no longer needs attention.",
+            "type": "boolean"
+          },
           "created_at": {
             "format": "date-time",
             "type": "string"
@@ -68205,6 +68209,7 @@
             "type": "boolean"
           },
           "second_administrator": {
+            "description": "Independent approvals are arranged: the tenant chose single-operator mode, or at least two active members can administer or approve.",
             "type": "boolean"
           },
           "setup_issuer_id": {
@@ -88498,6 +88503,14 @@
             "name": "needs_action",
             "schema": {
               "type": "boolean"
+            }
+          },
+          {
+            "description": "Optional active, superseded or revoked: only certificates in that state. Keep it unchanged with a cursor.",
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "type": "string"
             }
           },
           {

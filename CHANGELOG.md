@@ -30,6 +30,18 @@
   give these approvals. A request made with a token that you created counts as yours at
   every gate.
 - An approval may carry a reason (`reason`, `approval-requests approve --reason`).
+- **Certificates → Revocation & CT** finds any certificate to revoke. It offered the first
+  20 of the inventory, replaced ones among them. It now lists the active certificates by
+  name, with serial number and end date, and searches all of them; replaced and revoked ones
+  are shown on request. The certificate search takes a line as `openssl` prints it
+  (`serial=...`, `sha256 Fingerprint=...`), and `GET /api/v1/certificates` takes
+  `status=active|superseded|revoked`.
+- An identity whose setup stopped before a certificate was requested says so and offers to
+  finish it, and a revoked identity offers to authorize a new certificate for its
+  destination. The first said "Issue when requested", and nothing ever happened.
+- Home stops asking for a second administrator after **Just me** and once two members can
+  administer or approve. The weekly chart of results ends with today, and **Need attention**
+  no longer counts alerts about certificates that were renewed since.
 - An outage of the signer or of the event log is waited out, and requests say so. After
   about eight minutes without the signer, every waiting request, renewal and revocation
   ended as failed, and until then nothing told why. They now wait for as long as the

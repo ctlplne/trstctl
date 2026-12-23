@@ -12,6 +12,8 @@ export type EndpointBindingDefaults = {
   certificate_id?: string;
   /** The identity whose place on its destination the new certificate takes. */
   replace_identity_id?: string;
+  /** The destination the new certificate is for. */
+  target_id?: string;
 };
 
 const searchKeys = {
@@ -21,6 +23,7 @@ const searchKeys = {
   identity_name: "bind_name",
   certificate_id: "bind_certificate",
   replace_identity_id: "bind_replace",
+  target_id: "bind_target",
 } as const;
 
 export function endpointBindingDefaultsHref(defaults: {
@@ -31,6 +34,7 @@ export function endpointBindingDefaultsHref(defaults: {
   identity_name?: string;
   certificate_id?: string;
   replace_identity_id?: string;
+  target_id?: string;
 }): string | null {
   const search = new URLSearchParams();
   if (defaults.owner_id) search.set(searchKeys.owner_id, defaults.owner_id);
@@ -39,6 +43,7 @@ export function endpointBindingDefaultsHref(defaults: {
   if (defaults.identity_name) search.set(searchKeys.identity_name, defaults.identity_name);
   if (defaults.certificate_id) search.set(searchKeys.certificate_id, defaults.certificate_id);
   if (defaults.replace_identity_id) search.set(searchKeys.replace_identity_id, defaults.replace_identity_id);
+  if (defaults.target_id) search.set(searchKeys.target_id, defaults.target_id);
   const query = search.toString();
   return query ? `/connectors?${query}` : null;
 }
@@ -64,4 +69,27 @@ export function endpointBindingDefaultsFromSearch(search: URLSearchParams): Endp
     if (value) defaults[field] = value;
   }
   return Object.keys(defaults).length > 0 ? defaults : undefined;
+}
+
+const activeStatuses = new Set(["issued", "deployed", "renewing", "renewal_failed"]);
+
+/** Whether an identity of the list already takes this one's place on its destination. */
+export function hasActiveReplacement(identity: Pick<Identity, "id">, all: readonly Pick<Identity, "status" | "attributes">[]): boolean {
+  return all.some((other) => other.attributes?.endpoint_replaces_identity_id === identity.id && activeStatuses.has(other.status));
+}
+
+/** The destination form for an identity that was set up but never issued: same name, owner,
+ * authority and destination, so that its review continues with the identity that exists. */
+export function continueBindingHref(identity: Pick<Identity, "name" | "owner_id" | "attributes">): string | null {
+  const attribute = (name: string) => (typeof identity.attributes?.[name] === "string" ? (identity.attributes[name] as string) : undefined);
+  const target = attribute("deployment_target_id");
+  if (!target) return null;
+  return endpointBindingDefaultsHref({
+    identity_name: identity.name,
+    owner_id: identity.owner_id,
+    target_id: target,
+    profile_name: attribute("profile_name"),
+    issuer_source: attribute("issuing_authority_source"),
+    issuer_id: attribute("issuing_authority_id"),
+  });
 }

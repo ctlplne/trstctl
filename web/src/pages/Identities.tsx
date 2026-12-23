@@ -1286,6 +1286,7 @@ export function Identities() {
       >
         <IdentityDetailPanel
           identity={detail}
+          identities={items ?? null}
           owner={detail ? ownerByID.get(detail.owner_id) : undefined}
           loading={detailLoading}
           error={detailError}
@@ -1781,6 +1782,7 @@ function BlastRadiusImpactPanel({ state }: { state: BlastRadiusState }) {
 
 function IdentityDetailPanel({
   identity,
+  identities,
   owner,
   loading,
   error,
@@ -1792,6 +1794,8 @@ function IdentityDetailPanel({
   onTransition,
 }: {
   identity: Identity | null;
+  /** The whole list, to tell whether anything has taken a revoked identity's place. */
+  identities: Identity[] | null;
   owner?: Owner;
   loading: boolean;
   error: string | null;
@@ -1895,7 +1899,7 @@ function IdentityDetailPanel({
           {["x509_certificate", "x509"].includes(identity.kind) && <IdentityCertificateEvidence key={`certificate-${identity.id}`} identityId={identity.id} />}
           {["x509_certificate", "x509"].includes(identity.kind) && <IdentityApplicationPanel key={`application-${identity.id}`} identityId={identity.id} />}
           {["x509_certificate", "x509"].includes(identity.kind) && ["revoked", "retired"].includes(identity.status) && (
-            <IdentityRevocationReport key={`revocation-${identity.id}`} identity={identity} />
+            <IdentityRevocationReport key={`revocation-${identity.id}`} identity={identity} identities={identities} />
           )}
 
           <section aria-labelledby="identity-attributes-heading" className="mt-4">

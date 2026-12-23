@@ -264,7 +264,7 @@ func TestServedCountsCoverEveryRowOfALargeEstate(t *testing.T) {
 	if len(owned.Items) != 1 || owned.Items[0].Owner.Name != "team-249" || owned.Summary["total"] < 3*size {
 		t.Errorf("attribution of one record: %+v, summary %v", owned.Items, owned.Summary)
 	}
-	for _, path := range []string{"/api/v1/risk/credentials?limit=-1", "/api/v1/nhi/inventory?limit=x", "/api/v1/certificates?needs_action=yes"} {
+	for _, path := range []string{"/api/v1/risk/credentials?limit=-1", "/api/v1/nhi/inventory?limit=x", "/api/v1/certificates?needs_action=yes", "/api/v1/certificates?status=bogus"} {
 		if status, body := secretsReq(t, h, http.MethodGet, path, tok, nil); status != http.StatusBadRequest {
 			t.Errorf("GET %s = %d %s; want 400", path, status, body)
 		}

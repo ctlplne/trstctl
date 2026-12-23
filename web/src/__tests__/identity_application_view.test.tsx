@@ -1098,3 +1098,86 @@ describe("certificate application view (A244)", () => {
     expect(screen.queryByText("Seen in use")).not.toBeInTheDocument();
   });
 });
+
+describe("an identity whose setup stopped before issuing", () => {
+  const attributes = {
+    deployment_target_id: "target-1",
+    profile_name: "orders-tls",
+    issuing_authority_source: "external",
+    issuing_authority_id: "corp-digicert",
+  };
+  const requested = (over: Partial<IdentityApplicationView> = {}): IdentityApplicationView => ({
+    ...fixture(),
+    identity: { ...fixture().identity, status: "requested", attributes } as IdentityApplicationView["identity"],
+    inventory_state: "requested",
+    certificate: undefined,
+    served: undefined,
+    renewal: { due: false, next_action: "issue on request", blockers: [] },
+    ...over,
+  });
+  const stalled = "Nothing is queued and nothing waits for an approval. The setup stopped before issuing, so nothing will happen by itself.";
+  beforeEach(() => {
+    cleanup();
+    read.mockReset();
+    auth.user.permissions = ["certs:read", "certs:issue", "lifecycle:read", "connectors:read"];
+  });
+  afterEach(cleanup);
+
+  it("says that nothing will happen and offers the destination form with the same name and destination", async () => {
+    read.mockResolvedValue(requested());
+    show();
+    expect(await screen.findByText(stalled)).toBeInTheDocument();
+    const link = screen.getByRole("link", { name: "Finish setting up orders.example.test" });
+    const url = new URL(link.getAttribute("href")!, "https://console.test");
+    expect(url.pathname).toBe("/connectors");
+    expect(endpointBindingDefaultsFromSearch(url.searchParams)).toEqual({
+      identity_name: "orders.example.test",
+      owner_id: "owner-1",
+      target_id: "target-1",
+      profile_name: "orders-tls",
+      issuer_key: "external:corp-digicert",
+    });
+  });
+
+  it.each([
+    [
+      "waits for an approval",
+      requested({
+        approvals: [{ id: "a1", action: "issue", status: "pending", changed: [], created_at: "2030-01-01T00:00:00Z", expires_at: "2030-01-02T00:00:00Z" }],
+      }),
+    ],
+    [
+      "has work queued",
+      requested({
+        inventory_state: "issuing",
+        identity: { ...fixture().identity, status: "issuing", attributes } as IdentityApplicationView["identity"],
+        renewal: { due: false, next_action: "none scheduled", blockers: [] },
+      }),
+    ],
+    ["has no destination", requested({ identity: { ...fixture().identity, status: "requested", attributes: {} } as IdentityApplicationView["identity"] })],
+    ["is already deployed", fixture()],
+  ])("says nothing of the kind for an identity that %s", async (_name, view) => {
+    read.mockResolvedValue(view);
+    show();
+    await screen.findByText("Next automated action");
+    expect(screen.queryByText(stalled)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Finish setting up/ })).not.toBeInTheDocument();
+  });
+
+  it("does not guess when the approvals cannot be read", async () => {
+    read.mockResolvedValue(requested());
+    render(
+      <MemoryRouter>
+        <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
+          <AppQueryProvider>
+            <RbacProvider permissions={["certs:read", "lifecycle:read"]}>
+              <IdentityApplicationPanel identityId="app-1" />
+            </RbacProvider>
+          </AppQueryProvider>
+        </IntlProvider>
+      </MemoryRouter>,
+    );
+    await screen.findByText("Issue when requested");
+    expect(screen.queryByText(stalled)).not.toBeInTheDocument();
+  });
+});

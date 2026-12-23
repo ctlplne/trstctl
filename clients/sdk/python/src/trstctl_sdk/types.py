@@ -12094,6 +12094,7 @@ Notification = TypedDict(
         'attempts': int,
         'certificate_fingerprint': str,
         'certificate_id': str,
+        'certificate_renewed': bool,
         'created_at': str,
         'delivered_at': str,
         'deliveries': list[dict[str, Any]],

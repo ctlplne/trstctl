@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -45,7 +47,7 @@ func TestCertificateOrderTiesMissingValuesAndTenantAnchor(t *testing.T) {
 		t.Run(string(order), func(t *testing.T) {
 			read := func(after string, limit int) []store.Certificate {
 				t.Helper()
-				rows, err := s.SearchOrderedCertificatesPage(ctx, tenantA, after, nil, limit, nil, nil, "", order, nil)
+				rows, err := s.SearchOrderedCertificatesPage(ctx, tenantA, after, nil, limit, nil, nil, "", order, nil, "")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -78,7 +80,7 @@ func TestCertificateOrderTiesMissingValuesAndTenantAnchor(t *testing.T) {
 			}
 		})
 	}
-	if _, err := s.SearchOrderedCertificatesPage(ctx, tenantA, store.ZeroUUID, nil, 1, nil, nil, "", "invalid", nil); err == nil {
+	if _, err := s.SearchOrderedCertificatesPage(ctx, tenantA, store.ZeroUUID, nil, 1, nil, nil, "", "invalid", nil, ""); err == nil {
 		t.Fatal("invalid order accepted")
 	}
 }
@@ -104,10 +106,68 @@ func TestSearchCertificatesTakesNumbersAsOpensslPrintsThem(t *testing.T) {
 		":":                       0,
 		"0000":                    0,
 		"0CF472700BFBB22A05E0F01": 0,
+		"serial=0CF472700BFBB22A05E0F00834872060":                                  1,
+		"  SERIAL = 0c:f4:72:70:0b:fb:b2:2a:05:e0:f0:08:34:87:20:60\n":             1,
+		"sha256 Fingerprint=" + strings.TrimSuffix(strings.Repeat("AB:", 32), ":"): 1,
+		"SHA1 Fingerprint=" + strings.TrimSuffix(strings.Repeat("CD:", 32), ":"):   1,
+		"serial=": 2,
 	} {
 		rows, err := s.SearchCertificatesPage(ctx, tenantA, store.ZeroUUID, nil, 10, nil, nil, query)
 		if err != nil || len(rows) != want {
 			t.Errorf("search %q finds %d certificates, %v; want %d", query, len(rows), err, want)
 		}
+	}
+}
+
+func TestNormalizeCertificateQuery(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                            "",
+		"  site01  ":                  "site01",
+		"serial=06AED2":               "06AED2",
+		"Serial = 06:AE:D2\n":         "06:AE:D2",
+		"sha256 Fingerprint=AA:BB":    "AA:BB",
+		"SHA-256 fingerprint = AA:BB": "AA:BB",
+		"SHA1 Fingerprint=AA":         "AA",
+		"MD5 Fingerprint=AA":          "AA",
+		"serial-number-host.example":  "serial-number-host.example",
+		"my serial=1 host":            "my serial=1 host",
+		"sha256 Fingerprint host":     "sha256 Fingerprint host",
+	} {
+		if got := store.NormalizeCertificateQuery(in); got != want {
+			t.Errorf("NormalizeCertificateQuery(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestSearchCertificatesFiltersByStatus(t *testing.T) {
+	s := newStore(t)
+	seedTwoTenants(t, s)
+	ctx := t.Context()
+	for i, status := range []string{"active", "superseded", "revoked", "active"} {
+		row, err := s.UpsertCertificate(ctx, store.Certificate{TenantID: tenantA, Subject: fmt.Sprintf("CN=s%d", i), Issuer: "CN=local", Serial: fmt.Sprintf("0%d", i+1),
+			Fingerprint: crypto.SHA256Hex([]byte(fmt.Sprint("status-", i))), Source: "discovery:network", Status: "active"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status == "active" {
+			continue
+		}
+		if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `UPDATE certificates SET status = $3 WHERE tenant_id = $1 AND id = $2`, tenantA, row.ID, status)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for status, want := range map[string]int{"": 4, "active": 2, "superseded": 1, "revoked": 1} {
+		for _, order := range []store.CertificateOrder{"", "subject_asc"} {
+			rows, err := s.SearchOrderedCertificatesPage(ctx, tenantA, store.ZeroUUID, nil, 10, nil, nil, "", order, nil, status)
+			if err != nil || len(rows) != want {
+				t.Errorf("status %q order %q finds %d certificates, %v; want %d", status, order, len(rows), err, want)
+			}
+		}
+	}
+	if _, err := s.SearchOrderedCertificatesPage(ctx, tenantA, store.ZeroUUID, nil, 10, nil, nil, "", "", nil, "x' OR '1'='1"); err == nil {
+		t.Error("an unknown status was accepted")
 	}
 }

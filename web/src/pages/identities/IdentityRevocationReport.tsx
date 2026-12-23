@@ -6,7 +6,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { certificateSerial } from "@/lib/certificatePresentation";
 import { api, type Identity, type IdentityRevocationReport as Report } from "@/lib/api";
-import { replacementBindingHref } from "@/lib/endpointBindingDefaults";
+import { hasActiveReplacement, replacementBindingHref } from "@/lib/endpointBindingDefaults";
 import { useApiQuery } from "@/lib/query";
 
 const nowCopy = {
@@ -21,7 +21,7 @@ type Facet = Report["certificates"][number]["ca_status"];
 /** The revocation report (A245): where a revocation has taken hold, kept
  * apart — the CA, the destinations that held the certificate, new connections
  * and the sessions already open. */
-export function IdentityRevocationReport({ identity }: { identity: Identity }) {
+export function IdentityRevocationReport({ identity, identities }: { identity: Identity; identities?: Identity[] | null }) {
   const { t, formatDateTime } = useTranslation();
   const result = useApiQuery(["identity-revocation-report", identity.id], () => api.identityRevocationReport(identity.id), {
     retry: false,
@@ -32,6 +32,11 @@ export function IdentityRevocationReport({ identity }: { identity: Identity }) {
     identity.status === "revoked"
       ? (result.data?.certificates ?? []).flatMap((cert) => (cert.destinations ?? []).filter((d) => d.now === "still_deployed").map((d) => d.target))
       : [];
+  // The way to a new certificate is offered when the identity had a destination and
+  // nothing has taken its place; the list says what has, so without it only a destination that still holds the certificate is known.
+  const bound = typeof identity.attributes?.deployment_target_id === "string" && identity.attributes.deployment_target_id !== "";
+  const replaced = identities ? hasActiveReplacement(identity, identities) : false;
+  const offerReplacement = identity.status === "revoked" && !replaced && (holding.length > 0 || (bound && Boolean(identities)));
   const facet = (label: string, value: Facet) => (
     <div>
       <dt className="font-medium text-muted-foreground">{label}</dt>
@@ -46,10 +51,14 @@ export function IdentityRevocationReport({ identity }: { identity: Identity }) {
         {t("identities.revocation.title")}
       </h3>
       <p className="mt-1 text-xs text-muted-foreground">{t("identities.revocation.help")}</p>
-      {holding.length > 0 && (
+      {offerReplacement && (
         <div role="status" className="mt-3 grid gap-2 rounded-control border border-status-warning/30 bg-status-warning/5 p-3">
-          <p className="font-semibold text-status-warning">{t("identities.revocation.inService.title", { target: holding.join(", ") })}</p>
-          <p>{t("identities.revocation.inService.body")}</p>
+          <p className="font-semibold text-status-warning">
+            {holding.length > 0
+              ? t("identities.revocation.inService.title", { target: holding.join(", ") })
+              : t("identities.revocation.noReplacement.title", { name: identity.name })}
+          </p>
+          <p>{t(holding.length > 0 ? "identities.revocation.inService.body" : "identities.revocation.noReplacement.body")}</p>
           <Link to={replacementBindingHref(identity)} className={`${buttonVariants({ variant: "outline", size: "sm" })} justify-self-start`}>
             {t("identities.revocation.inService.action")}
           </Link>

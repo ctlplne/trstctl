@@ -245,13 +245,21 @@ func (s *Store) listLifecycleAutomationInventory(ctx context.Context, tenantID, 
 func (s *Store) GetLifecycleAutomationOutboxSummary(ctx context.Context, tenantID string) (LifecycleAutomationOutboxSummary, error) {
 	var summary LifecycleAutomationOutboxSummary
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		// A failed command counts only while it still needs a person: an expiry notice
+		// whose certificate has been replaced, and a renewal of an identity that is no
+		// longer in renewal_failed, are resolved.
 		return tx.QueryRow(ctx, `
-			SELECT count(*) FILTER (WHERE status = 'pending'),
-			       count(*) FILTER (WHERE status = 'processing'),
-			       count(*) FILTER (WHERE status = 'failed')
-			  FROM outbox
-			 WHERE tenant_id = $1
-			   AND destination = ANY($2::text[])`, tenantID,
+			SELECT count(*) FILTER (WHERE o.status = 'pending'),
+			       count(*) FILTER (WHERE o.status = 'processing'),
+			       count(*) FILTER (WHERE o.status = 'failed' AND NOT CASE
+			           WHEN o.destination IN ('notification.expiry', 'notification.expiry_owner') THEN `+certificateSupersededSQL+`
+			           WHEN o.destination IN ('ca.renew', 'endpoint.renew') THEN EXISTS (SELECT 1 FROM identities i
+			                WHERE i.tenant_id = o.tenant_id AND i.status <> 'renewal_failed'
+			                  AND i.id::text = convert_from(o.payload, 'UTF8')::jsonb->>'identity_id')
+			           ELSE false END)
+			  FROM outbox o
+			 WHERE o.tenant_id = $1
+			   AND o.destination = ANY($2::text[])`, tenantID,
 			[]string{"ca.renew", "endpoint.renew", "connector.deploy", "notification.expiry", "notification.expiry_owner"}).Scan(
 			&summary.Pending, &summary.Processing, &summary.Failed)
 	})

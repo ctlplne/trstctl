@@ -5,6 +5,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -660,14 +661,46 @@ func (s *Store) ListCertificatesPage(ctx context.Context, tenantID, afterID stri
 // preserves the existing unfiltered and expiry-index query plans. Public
 // certificate material, custody receipts and issuance responses are not searched.
 func (s *Store) SearchCertificatesPage(ctx context.Context, tenantID, afterID string, afterNotAfter *time.Time, limit int, expiringFrom, expiringBefore *time.Time, query string) ([]Certificate, error) {
-	return s.SearchOrderedCertificatesPage(ctx, tenantID, afterID, afterNotAfter, limit, expiringFrom, expiringBefore, query, "", nil)
+	return s.SearchOrderedCertificatesPage(ctx, tenantID, afterID, afterNotAfter, limit, expiringFrom, expiringBefore, query, "", nil, "")
+}
+
+// opensslLabel matches the words that openssl prints before a serial number or
+// a fingerprint, such as "serial=" and "sha256 Fingerprint=".
+var opensslLabel = regexp.MustCompile(`(?i)^\s*(serial|(sha-?(1|224|256|384|512)|md5)\s+fingerprint)\s*=\s*`)
+
+// NormalizeCertificateQuery trims a certificate search and drops the label that
+// openssl prints in front of a serial number or a fingerprint, so that a pasted
+// line finds the certificate. Colons and case are handled by the search itself.
+func NormalizeCertificateQuery(query string) string {
+	query = strings.TrimSpace(query)
+	if stripped := opensslLabel.ReplaceAllString(query, ""); stripped != query {
+		return strings.TrimSpace(stripped)
+	}
+	return query
+}
+
+// validCertificateStatusFilter accepts no filter or one stored certificate status.
+func validCertificateStatusFilter(status string) bool {
+	switch status {
+	case "", "active", "superseded", "revoked":
+		return true
+	}
+	return false
 }
 
 // SearchOrderedCertificatesPage applies the same literal search and expiry
 // bounds to each order. Only the legacy expiry cursor carries a timestamp. needsActionAt
 // keeps, in an ordered page, the certificates that a person has to look at at that time.
-func (s *Store) SearchOrderedCertificatesPage(ctx context.Context, tenantID, afterID string, afterNotAfter *time.Time, limit int, expiringFrom, expiringBefore *time.Time, query string, order CertificateOrder, needsActionAt *time.Time) ([]Certificate, error) {
-	query = strings.TrimSpace(query)
+func (s *Store) SearchOrderedCertificatesPage(ctx context.Context, tenantID, afterID string, afterNotAfter *time.Time, limit int, expiringFrom, expiringBefore *time.Time, query string, order CertificateOrder, needsActionAt *time.Time, status string) ([]Certificate, error) {
+	query = NormalizeCertificateQuery(query)
+	if !validCertificateStatusFilter(status) {
+		return nil, fmt.Errorf("certificate status filter %q is not supported", status)
+	}
+	// The status is one of a fixed set checked above, never operator text.
+	statusClause := ""
+	if status != "" {
+		statusClause = " AND status = '" + status + "'"
+	}
 	searchClause := func(position int) string {
 		if query == "" {
 			return ""
@@ -720,7 +753,7 @@ func (s *Store) SearchOrderedCertificatesPage(ctx context.Context, tenantID, aft
 				args = append(args, *needsActionAt, clientRenewedPatterns())
 			}
 			rows, qerr = tx.Query(ctx, `SELECT `+certificateColumns+`
-     FROM certificates WHERE tenant_id = $1 AND `+seek+bounds+searchClause(len(args)+1)+`
+     FROM certificates WHERE tenant_id = $1 AND `+seek+bounds+statusClause+searchClause(len(args)+1)+`
      ORDER BY `+by+` LIMIT $3`, searchArgs(args...)...)
 		case expiringBefore != nil && afterNotAfter != nil:
 			// Expiry-ordered keyset (subsequent pages): walk (not_after, id) in order so
@@ -735,7 +768,7 @@ func (s *Store) SearchOrderedCertificatesPage(ctx context.Context, tenantID, aft
 				  WHERE tenant_id = $1 AND status = 'active' AND not_after < $2
 				    AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
 				    AND not_after >= COALESCE($6::timestamptz, '-infinity'::timestamptz)
-				    AND (not_after, id) > ($3, $4)`+searchClause(7)+`
+				    AND (not_after, id) > ($3, $4)`+statusClause+searchClause(7)+`
 				  ORDER BY not_after, certificates.id LIMIT $5`,
 				searchArgs(tenantID, *expiringBefore, *afterNotAfter, afterID, limit, expiringFrom)...)
 		case expiringBefore != nil:
@@ -746,7 +779,7 @@ func (s *Store) SearchOrderedCertificatesPage(ctx context.Context, tenantID, aft
 				   FROM certificates
 				  WHERE tenant_id = $1 AND status = 'active' AND not_after < $2
 				    AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
-				    AND not_after >= COALESCE($4::timestamptz, '-infinity'::timestamptz)`+searchClause(5)+`
+				    AND not_after >= COALESCE($4::timestamptz, '-infinity'::timestamptz)`+statusClause+searchClause(5)+`
 				  ORDER BY not_after, certificates.id LIMIT $3`,
 				searchArgs(tenantID, *expiringBefore, limit, expiringFrom)...)
 		default:
@@ -754,7 +787,7 @@ func (s *Store) SearchOrderedCertificatesPage(ctx context.Context, tenantID, aft
 			rows, qerr = tx.Query(ctx,
 				`SELECT `+certificateColumns+`
 				   FROM certificates
-				  WHERE tenant_id = $1 AND id > $2`+searchClause(4)+`
+				  WHERE tenant_id = $1 AND id > $2`+statusClause+searchClause(4)+`
 				  ORDER BY certificates.id LIMIT $3`,
 				searchArgs(tenantID, afterID, limit)...)
 		}

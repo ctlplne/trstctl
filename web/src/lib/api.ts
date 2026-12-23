@@ -2452,6 +2452,8 @@ export interface Api {
     expiringFrom?: string;
     expiringBefore?: string;
     query?: string;
+    /** Only certificates in this state. */
+    status?: "active" | "superseded" | "revoked";
     /** Only those that a person has to look at, by expiry. */
     needsAction?: boolean;
     signal?: AbortSignal;
@@ -3673,6 +3675,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     if (options?.expiringFrom) qs.set("expiring_from", options.expiringFrom);
     if (options?.order) qs.set("order", options.order);
     if (options?.query) qs.set("q", options.query);
+    if (options?.status) qs.set("status", options.status);
     if (options?.needsAction) qs.set("needs_action", "true");
     const suffix = qs.toString();
     return req<CertificatePage>(`/api/v1/certificates${suffix ? `?${suffix}` : ""}`, {

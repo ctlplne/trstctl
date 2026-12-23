@@ -138,6 +138,8 @@ export function withExpiryOwner(notice: Notification, page: Notification[]): Not
 function needsAttention(notification: Notification): boolean {
   // Keep canceled mail in History. It must never outrank the current warning.
   if (stoppedNotice(notification)) return false;
+  // A warning about a certificate that a newer one has replaced is settled.
+  if (notification.certificate_renewed) return false;
   if (notification.response || deliveryProblem(notification)) return true;
   // A test borrows a severity to exercise routing. Only delivery problems
   // are actionable. Untried and successful tests remain in History.

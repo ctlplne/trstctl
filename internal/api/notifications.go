@@ -67,6 +67,7 @@ type notificationResponse struct {
 	CreatedAt              time.Time                      `json:"created_at"`
 	DeliveredAt            *time.Time                     `json:"delivered_at,omitempty"`
 	ReadAt                 *time.Time                     `json:"read_at,omitempty"`
+	CertificateRenewed     bool                           `json:"certificate_renewed,omitempty"`
 	Deliveries             []notificationDeliveryResponse `json:"deliveries,omitempty"`
 }
 
@@ -1765,6 +1766,7 @@ func toNotificationResponse(row store.NotificationOutboxRecord) notificationResp
 		CreatedAt:              row.CreatedAt,
 		DeliveredAt:            row.DeliveredAt,
 		ReadAt:                 row.ReadAt,
+		CertificateRenewed:     row.CertificateRenewed,
 	}
 }
 

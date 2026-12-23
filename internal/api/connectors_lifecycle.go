@@ -1324,7 +1324,7 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 			return endpointBindingPreviewResponse{}, err
 		}
 		existingResp = &resp
-		identityChange = "Enroll existing X.509 identity " + existing.ID + " for " + req.IdentityName + " owned by " + strings.TrimSpace(owner.Name) + " (" + req.OwnerID + ")."
+		identityChange = "Continue with the existing X.509 identity " + existing.ID + " for " + req.IdentityName + " owned by " + strings.TrimSpace(owner.Name) + " (" + req.OwnerID + ")."
 	}
 	subjectAlgorithm, err := endpointSubjectChoice(req.SubjectKeyAlgorithm, existingResp, replacedResp)
 	if err != nil {

@@ -47,6 +47,8 @@ type NotificationOutboxRecord struct {
 	ExpiryTransferred bool
 	ExpiryAcceptedAt  *time.Time
 	ExpiryRecovery    *ExpiryRecovery
+	// CertificateRenewed is true for an expiry notice whose certificate a newer one has replaced.
+	CertificateRenewed bool
 }
 
 // NotificationReadReceipt is the payload projected from notification.read.
@@ -154,9 +156,15 @@ type notificationOutboxScanner interface {
 func scanNotificationOutbox(row notificationOutboxScanner) (NotificationOutboxRecord, error) {
 	var r NotificationOutboxRecord
 	err := row.Scan(&r.ID, &r.TenantID, &r.Destination, &r.Payload, &r.IdempotencyKey,
-		&r.Status, &r.OutboxStatus, &r.Attempts, &r.LastError, &r.HasRetryHistory, &r.CreatedAt, &r.DeliveredAt, &r.ReadAt, &r.ExpiryDue, &r.ResponderRef, &r.Responder, &r.Decision, &r.DecidedAt, &r.DecidedBy, &r.NextNoticeID, &r.AwaitingTransfer, &r.ExpiryTransferred, &r.ExpiryAcceptedAt, &r.ExpiryRecovery)
+		&r.Status, &r.OutboxStatus, &r.Attempts, &r.LastError, &r.HasRetryHistory, &r.CreatedAt, &r.DeliveredAt, &r.ReadAt, &r.ExpiryDue, &r.ResponderRef, &r.Responder, &r.Decision, &r.DecidedAt, &r.DecidedBy, &r.NextNoticeID, &r.AwaitingTransfer, &r.ExpiryTransferred, &r.ExpiryAcceptedAt, &r.ExpiryRecovery, &r.CertificateRenewed)
 	return r, err
 }
+
+// certificateSupersededSQL is true when the certificate that an expiry notice in o names has
+// been replaced by a newer one. Use it only where o is an expiry notice, whose payload is JSON.
+const certificateSupersededSQL = `EXISTS (SELECT 1 FROM certificates c
+	 WHERE c.tenant_id = o.tenant_id AND c.status = 'superseded'
+	   AND c.id::text = convert_from(o.payload, 'UTF8')::jsonb->>'certificate_id')`
 
 func notificationOutboxSelectSQL(where string) string {
 	return `SELECT o.id,
@@ -175,7 +183,8 @@ func notificationOutboxSelectSQL(where string) string {
                   CASE WHEN responder.display_name LIKE '%@%' THEN '' ELSE coalesce(responder.display_name,'') END, coalesce(decision.state,''),decision.decided_at,CASE WHEN actor.display_name LIKE '%@%' THEN '' ELSE coalesce(actor.display_name,'') END,following.id,
                   coalesce(decision.state='changed' AND decision.next_key='',false),
                   ` + expiryTransferredSQL + `,
-                  coalesce(decision.accepted_at,CASE WHEN decision.state='accepted' THEN decision.decided_at END),decision.recovery
+                  coalesce(decision.accepted_at,CASE WHEN decision.state='accepted' THEN decision.decided_at END),decision.recovery,
+                  coalesce(CASE WHEN o.destination IN ('notification.expiry','notification.expiry_owner') THEN ` + certificateSupersededSQL + ` END,false)
              FROM outbox o
         LEFT JOIN notification_responses decision
                ON decision.tenant_id=o.tenant_id AND decision.notice_key=o.idempotency_key

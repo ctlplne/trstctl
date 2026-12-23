@@ -96,7 +96,7 @@ func TestEndpointBindingReusesTheIdentityClaimedForTheSameName(t *testing.T) {
 	if preview.ExistingIdentity == nil || preview.ExistingIdentity.ID != claimed.ID {
 		t.Fatalf("preview did not name the identity already claimed for this DNS name: %s", body)
 	}
-	if len(preview.Changes) == 0 || !strings.HasPrefix(preview.Changes[0], "Enroll existing X.509 identity "+claimed.ID) {
+	if len(preview.Changes) == 0 || !strings.HasPrefix(preview.Changes[0], "Continue with the existing X.509 identity "+claimed.ID) {
 		t.Fatalf("preview promised creation instead of reuse: %s", body)
 	}
 

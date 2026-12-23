@@ -20,6 +20,7 @@ import { certificateLifecycleActive, certificateSerial } from "@/lib/certificate
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Field } from "@/components/ui/field";
 import { QueuedCertificateRevocation } from "./QueuedCertificateRevocation";
 import { StepShell, type CarouselStep } from "@/components/wizard/StepShell";
@@ -74,6 +75,9 @@ export interface RevocationCenterProps {
     failed: boolean;
     loadingMore: boolean;
     loadMore?: () => void;
+    /** Whether superseded and revoked records are offered too; by default only active ones are. */
+    includeInactive: boolean;
+    onIncludeInactiveChange: (value: boolean) => void;
   };
   distributions: CRLDistribution[];
   health: RevocationHealth | null;
@@ -140,7 +144,7 @@ export function RevocationCenter({
   targetCertificateID,
   targetIdentityID,
 }: RevocationCenterProps) {
-  const { t } = useTranslation();
+  const { t, formatDate } = useTranslation();
   const linkedFailedCopy = t("certificates.revocation.linkedFailed");
   const linkedMismatchCopy = t("certificates.revocation.linkedMismatch");
   const [linkedCertificate, setLinkedCertificate] = useState<Certificate | null>(null);
@@ -482,6 +486,22 @@ export function RevocationCenter({
                 )}
               </Field>
             )}
+            {recordSearch && (
+              <label className="flex items-start gap-2 text-sm">
+                <Checkbox
+                  className="mt-0.5"
+                  checked={recordSearch.includeInactive}
+                  disabled={reviewLoading}
+                  onChange={(event) => {
+                    setTargetKey("");
+                    setHostTargetID("");
+                    invalidateReview();
+                    recordSearch.onIncludeInactiveChange(event.target.checked);
+                  }}
+                />
+                <span>{t("certificates.revocation.includeInactive")}</span>
+              </label>
+            )}
             <Field label={t("certificates.revocation.identityLabel")} controlId="revocation-center-identity">
               {(control) => (
                 <Select
@@ -501,7 +521,12 @@ export function RevocationCenter({
                     <optgroup label={t("certificates.revocation.recordsGroup")}>
                       {certificateRecords.map((certificate) => (
                         <option key={certificate.id} value={certificateTargetKey(certificate.id)}>
-                          {certificateTargetName(certificate)} · {certificate.status} · {t("certificates.revocation.recordOption")}
+                          {t(certificate.status === "active" ? "certificates.revocation.recordChoice" : "certificates.revocation.recordChoiceInactive", {
+                            name: certificateTargetName(certificate),
+                            serial: certificateSerial(certificate.serial || "-"),
+                            date: certificate.not_after ? formatDate(certificate.not_after) : "-",
+                            status: certificate.status,
+                          })}
                         </option>
                       ))}
                     </optgroup>

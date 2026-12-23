@@ -637,6 +637,11 @@ func (a *API) listCertificates(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errStatus(http.StatusBadRequest, "supply one order: subject_asc, subject_desc, expires_asc or expires_desc"))
 		return
 	}
+	status := params.Get("status")
+	if len(params["status"]) > 1 || (status != "active" && status != "superseded" && status != "revoked" && status != "") {
+		a.writeError(w, errStatus(http.StatusBadRequest, "status must be active, superseded or revoked"))
+		return
+	}
 	var needsActionAt *time.Time
 	switch params.Get("needs_action") {
 	case "", "false":
@@ -655,7 +660,7 @@ func (a *API) listCertificates(w http.ResponseWriter, r *http.Request) {
 	// over matches in a new order, search, date window or tenant.
 	prefix := ""
 	if order != "" {
-		prefix = certificateOrderPrefix(tenantID, order, query, expiringFrom, expiringBefore, needsActionAt != nil)
+		prefix = certificateOrderPrefix(tenantID, order, query, status, expiringFrom, expiringBefore, needsActionAt != nil)
 	}
 	afterID := store.ZeroUUID
 	var afterNotAfter *time.Time
@@ -671,7 +676,7 @@ func (a *API) listCertificates(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	certs, err := a.store.SearchOrderedCertificatesPage(r.Context(), tenantID, afterID, afterNotAfter, limit, expiringFrom, expiringBefore, query, order, needsActionAt)
+	certs, err := a.store.SearchOrderedCertificatesPage(r.Context(), tenantID, afterID, afterNotAfter, limit, expiringFrom, expiringBefore, query, order, needsActionAt, status)
 	if err != nil {
 		a.writeError(w, err)
 		return
@@ -765,14 +770,14 @@ func (a *API) getCertificateHealth(w http.ResponseWriter, r *http.Request) {
 
 // The prefix distinguishes queries. It is not an authorization token. The
 // store still scopes both the anchor and the page to the caller's tenant.
-func certificateOrderPrefix(tenantID string, order store.CertificateOrder, q string, from, before *time.Time, needsAction bool) string {
+func certificateOrderPrefix(tenantID string, order store.CertificateOrder, q, status string, from, before *time.Time, needsAction bool) string {
 	stamp := func(t *time.Time) string {
 		if t == nil {
 			return ""
 		}
 		return t.UTC().Format(time.RFC3339Nano)
 	}
-	scope := strings.Join([]string{tenantID, string(order), stamp(from), stamp(before), q}, "\x00")
+	scope := strings.Join([]string{tenantID, string(order), stamp(from), stamp(before), q, status}, "\x00")
 	if needsAction {
 		scope += "\x00needs-action"
 	}

@@ -4186,7 +4186,8 @@ func componentSchemas() map[string]*Schema {
 		"status":                {Type: "string", Enum: []string{"pending", "sent", "dead", "read"}},
 		"attempts":              {Type: "integer"}, "last_error": str(), "idempotency_key": str(),
 		"created_at": timestamp(), "delivered_at": timestamp(), "read_at": timestamp(),
-		"deliveries": {Type: "array", Items: ref("NotificationDelivery"), Description: "Successful channel receipts for this exact command, included on notification detail reads. Current policy changes do not rewrite historical receipts."},
+		"certificate_renewed": {Type: "boolean", Description: "An expiry notice whose certificate a newer certificate has replaced. It no longer needs attention."},
+		"deliveries":          {Type: "array", Items: ref("NotificationDelivery"), Description: "Successful channel receipts for this exact command, included on notification detail reads. Current policy changes do not rewrite historical receipts."},
 	}, "id", "tenant_id", "destination", "status", "attempts", "created_at")
 	notificationChannel := object(map[string]*Schema{
 		"id":                         str(),
@@ -7213,7 +7214,7 @@ func componentSchemas() map[string]*Schema {
 		"setup_issuer_id":     {Type: "string", Description: "Exact tenant authority ID selected for setup; empty when deferred."},
 		"guide_complete":      {Type: "boolean"}, "key_backup_confirmed": {Type: "boolean"},
 		"first_workload_certificate": {Type: "boolean"}, "agent_seen": {Type: "boolean"},
-		"ca_configured": {Type: "boolean"}, "second_administrator": {Type: "boolean"}, "identity_provider_configured": {Type: "boolean", Description: "An external browser login method is configured on the control plane."},
+		"ca_configured": {Type: "boolean"}, "second_administrator": {Type: "boolean", Description: "Independent approvals are arranged: the tenant chose single-operator mode, or at least two active members can administer or approve."}, "identity_provider_configured": {Type: "boolean", Description: "An external browser login method is configured on the control plane."},
 	}, "organization_name", "organization_named", "guide_complete", "key_backup_confirmed", "first_workload_certificate", "agent_seen", "ca_configured", "second_administrator", "identity_provider_configured")
 	singleOperatorInput := object(map[string]*Schema{
 		"enabled": {Type: "boolean", Description: "True to let the only operator of this tenant approve their own requests; false to require another approver."},

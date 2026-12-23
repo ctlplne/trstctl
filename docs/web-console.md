@@ -78,6 +78,11 @@ Alert channel and routing-policy authoring, test delivery, failures, and history
 live on `/notifications` in Trust Operations. A summary on Home is not proof that a
 notification was delivered.
 
+The setup list on Home asks for a second administrator only while independent
+approvals are not arranged. It stops asking once you chose **Just me** in the setup, and
+once two active members can administer or approve (an administrator or an operator,
+or a custom role). Members who only view, audit or act as registration officers do not count.
+
 ### Journeys (`/journeys`)
 
 Journeys is the guided-onboarding hub: pick a journey (first certificate, respond to
@@ -111,6 +116,16 @@ superseded rows remain in inventory without creating new expiry warnings. The
 **Expiring** inventory filter also selects active certificates only. The expiry
 metric links apply that filter when the workspace is already open, including
 after back/forward navigation.
+
+The weekly outcomes chart on the inventory tab shows six bars of seven calendar days
+each. The last bar ends today, so today's results stand in it, and each bar is labeled
+with the days it covers, such as "Dec 17 – 23".
+
+The revocation center's certificate list searches the server, so any certificate can be
+found by name, serial number or fingerprint, and a line copied from `openssl x509`
+(`serial=06AE...` or `sha256 Fingerprint=AA:BB:...`) works as typed. The list offers active
+certificates, sorted by name, with name, serial number and end date. A superseded or revoked
+certificate appears only after you tick **Also show superseded and revoked certificates**.
 
 The revocation center makes an operator choose a managed X.509 identity and RFC
 5280 reason, then reads an effect-free, version-bound server plan before typed
@@ -207,6 +222,18 @@ Its `summary.total` and `summary.by_status` count the complete authenticated
 tenant, independent of the returned page and any search filter. If the summary
 read fails, the console shows an unavailable state and a retry control rather
 than presenting the first page as the complete estate.
+A revoked identity that had a destination and that nothing has replaced offers
+**Authorize a new certificate**. It opens the endpoint lifecycle form for the same
+destination and name with the replacement set, so preview, consent and creation take
+the normal path. An identity whose setup stopped before a certificate was requested
+(status requested, destination bound, nothing waiting for an approval, nothing
+queued) says that nothing will happen by itself and offers **Finish setting up**: the
+same form, filled in, whose preview continues with the existing identity.
+An identity that only waits for an approval or for queued work gets neither message.
+The lifecycle automation panel's **Need attention** count and the alert page count only
+what still needs a person: a failed renewal of an identity that has since recovered, and an
+expiry warning about a certificate that a newer one has replaced, no longer count. Those
+warnings stay in History.
 The lifecycle automation panel may list a due identity outside the inventory's
 current cursor page. Its review button reads that exact identity by ID before
 opening the effect-free transition preview; a failed or mismatched read is

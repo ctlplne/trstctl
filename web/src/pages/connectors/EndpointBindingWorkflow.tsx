@@ -175,10 +175,16 @@ export function EndpointBindingWorkflow({
     if (!defaults || loading || external.state === "loading" || appliedRosterDefaults.current) return;
     appliedRosterDefaults.current = true;
     if (defaults.owner_id && owners?.some((owner) => owner.id === defaults.owner_id)) setValue("owner_id", defaults.owner_id, { shouldDirty: true });
+    if (defaults.target_id && !defaults.replace_identity_id && targets.some((target) => target.id === defaults.target_id)) {
+      setValue("target_id", defaults.target_id, { shouldDirty: true });
+      if (defaults.identity_name && !defaults.certificate_id) {
+        setValue("reason", t("connectors.binding.continuePurpose", { name: defaults.identity_name }), { shouldDirty: true });
+      }
+    }
     if (defaults.issuer_key && issuerOptions.some((issuer) => issuer.available && encodeIssuer(issuer) === defaults.issuer_key)) {
       setValue("issuer_key", defaults.issuer_key, { shouldDirty: true });
     }
-  }, [defaults, loading, owners, issuerOptions, setValue, external.state]);
+  }, [defaults, loading, owners, issuerOptions, setValue, external.state, targets, t]);
   // A certificate that trstctl found: show what is replaced, and start from its name.
   const foundID = defaults?.certificate_id ?? "";
   const found = useApiQuery(["endpoint-binding-found", foundID], ({ signal }) => api.getCertificate(foundID, { signal }), {

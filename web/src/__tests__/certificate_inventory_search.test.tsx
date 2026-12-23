@@ -155,7 +155,8 @@ describe("certificate inventory server search", () => {
     }
     fireEvent.click(screen.getByRole("tab", { name: "Revocation & CT" }));
     const picker = await screen.findByRole("combobox", { name: "Managed certificate" });
-    expect(await within(picker).findByRole("option", { name: /CN=initial/ })).toHaveValue("certificate:initial");
+    // The picker reads active certificates by name, so the server answers in that order.
+    expect(await within(picker).findByRole("option", { name: /CN=subject_asc/ })).toHaveValue("certificate:subject_asc");
     fireEvent.click(screen.getByRole("tab", { name: "Inventory" }));
     expect(await screen.findByText("CN=subject_desc")).toBeVisible();
     expect(screen.getByRole("columnheader", { name: "Subject" })).toHaveAttribute("aria-sort", "descending");
@@ -209,6 +210,33 @@ describe("certificate inventory server search", () => {
     expect(screen.queryByText("CN=issued")).not.toBeInTheDocument();
   });
 
+  it("offers active certificates by name, serial and end date, and the others only when asked", async () => {
+    const record = (name: string, serial: string, status: string) => ({
+      id: name,
+      subject: `CN=${name}`,
+      fingerprint: name,
+      serial,
+      status,
+      not_after: "2031-03-04T12:00:00Z",
+    });
+    apiMock.certificatePage.mockImplementation(({ status }: { status?: string }) =>
+      Promise.resolve({
+        items: [record("site01.example.test", "0a1b2c", "active"), ...(status ? [] : [record("site02.example.test", "0d0e0f", "superseded")])],
+      }),
+    );
+    mount();
+    fireEvent.click(await screen.findByRole("tab", { name: "Revocation & CT" }));
+    const center = within(await screen.findByRole("region", { name: "Revocation center" }));
+    const select = center.getByRole("combobox", { name: "Managed certificate" });
+    const active = await within(select).findByRole("option", { name: "CN=site01.example.test · serial 0a1b2c · ends Mar 4, 2031" });
+    expect(active).toHaveValue("certificate:site01.example.test");
+    expect(within(select).queryByRole("option", { name: /site02/ })).not.toBeInTheDocument();
+    expect(apiMock.certificatePage).toHaveBeenLastCalledWith(expect.objectContaining({ status: "active", order: "subject_asc" }));
+    fireEvent.click(center.getByRole("checkbox", { name: "Also show superseded and revoked certificates" }));
+    expect(await within(select).findByRole("option", { name: /CN=site02.example.test · superseded · serial 0d0e0f · ends/ })).toBeVisible();
+    expect(apiMock.certificatePage).toHaveBeenLastCalledWith(expect.objectContaining({ status: undefined }));
+  });
+
   it("searches exact certificate records across pages and clears the prior selection before the new read", async () => {
     apiMock.certificatePage.mockImplementation(({ query, cursor }: { query?: string; cursor?: string }) =>
       Promise.resolve(cursor ? page("later") : query ? page("first", "more") : page("issued")),
@@ -218,6 +246,7 @@ describe("certificate inventory server search", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Revocation & CT" }));
     const center = within(await screen.findByRole("region", { name: "Revocation center" }));
     const select = center.getByRole("combobox", { name: "Managed certificate" });
+    await within(select).findByRole("option", { name: /CN=issued/ });
     fireEvent.change(select, { target: { value: "certificate:issued" } });
     expect(select).toHaveValue("certificate:issued");
     fireEvent.change(center.getByRole("searchbox", { name: "Search certificates" }), { target: { value: "payments" } });

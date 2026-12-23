@@ -604,13 +604,16 @@ function CertificateWorkspace() {
   // The revocation picker must not silently inherit an inventory search or date
   // range. A detail link always starts with its explicitly addressed record.
   const [recordQuery, setRecordQuery] = useState("");
+  // Only active certificates are offered by default. A superseded or revoked record is a
+  // deliberate choice, and the server's search reaches every one of them by page.
+  const [includeInactive, setIncludeInactive] = useState(false);
   const pickingRecord = tab === "crlct" && !searchParams.get("certificate_id") && !searchParams.get("identity_id");
   const activeQuery = tab === "crlct" ? (pickingRecord ? recordQuery : "") : query;
   const inventory = useCertificateInventory(
     [user?.tenant_id ?? null, user?.subject ?? null, (user?.permissions ?? []).join("|")],
     activeQuery,
     limit,
-    tab === "crlct" ? {} : { ...expiryBounds, order },
+    tab === "crlct" ? { order: "subject_asc", status: includeInactive ? undefined : "active" } : { ...expiryBounds, order },
   );
   const { loading, loadingMore, hasNextPage, loadNextPage } = inventory;
   const error = inventory.error ? noticeForError(inventory.error, "read certificate inventory") : null;
@@ -1285,6 +1288,8 @@ function CertificateWorkspace() {
                         failed: Boolean(error),
                         loadingMore,
                         loadMore: hasNextPage ? loadNextPage : undefined,
+                        includeInactive,
+                        onIncludeInactiveChange: setIncludeInactive,
                       }
                     : undefined
                 }

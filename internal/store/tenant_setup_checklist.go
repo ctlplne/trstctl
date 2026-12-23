@@ -26,6 +26,13 @@ type TenantSetupChecklist struct {
 	SecondAdministrator      bool   `json:"second_administrator"`
 }
 
+// setupNonApproverRoles are the roles that neither administer nor approve: a member who holds
+// only these is not the second person that independent approvals need.
+var setupNonApproverRoles = append([]string{"ra-officer"}, singleOperatorObserverRoles...)
+
+// TenantSetupChecklistFor reads the setup facts. SecondAdministrator is true when independent
+// approvals are arranged: the tenant chose single-operator mode, or at least two active members
+// can administer or approve.
 func (s *Store) TenantSetupChecklistFor(ctx context.Context, tenantID string) (TenantSetupChecklist, error) {
 	var c TenantSetupChecklist
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
@@ -48,8 +55,10 @@ func (s *Store) TenantSetupChecklistFor(ctx context.Context, tenantID string) (T
                      OR enrollment_proxy_reported_at IS NOT NULL OR clock_skew_observed_at IS NOT NULL)),
 			EXISTS (SELECT 1 FROM ca_authorities WHERE tenant_id=$1 AND status='active')
 				OR EXISTS (SELECT 1 FROM issuers WHERE tenant_id=$1 AND kind='x509_ca' AND NOT internal),
-			EXISTS (SELECT 1 FROM tenant_members WHERE tenant_id=$1 AND status='active' AND 'admin'=ANY(roles) OFFSET 1)
-			FROM tenants t LEFT JOIN tenant_setup_preferences p ON p.tenant_id=t.tenant_id WHERE t.tenant_id=$1`, tenantID).
+			EXISTS (SELECT 1 FROM tenant_single_operator WHERE tenant_id=$1 AND enabled)
+				OR EXISTS (SELECT 1 FROM tenant_members WHERE tenant_id=$1 AND status='active'
+				AND EXISTS (SELECT 1 FROM unnest(roles) AS r WHERE r <> ALL($2::text[])) OFFSET 1)
+			FROM tenants t LEFT JOIN tenant_setup_preferences p ON p.tenant_id=t.tenant_id WHERE t.tenant_id=$1`, tenantID, setupNonApproverRoles).
 			Scan(&c.OrganizationName, &c.OrganizationNamed, &c.GuideComplete, &c.KeyBackupConfirmed, &c.SetupIssuerSource, &c.SetupIssuerID, &c.FirstWorkloadCertificate, &c.AgentSeen, &c.CAConfigured, &c.SecondAdministrator)
 	})
 	return c, err

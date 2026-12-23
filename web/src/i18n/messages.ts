@@ -16275,7 +16275,8 @@ export const messages = {
     description: "Third revocation-center step description.",
   },
   "certificates.revocation.searchHelp": {
-    defaultMessage: "Search by subject, issuer, serial number or fingerprint to choose one certificate. Clear the search to include lifecycle identities.",
+    defaultMessage:
+      "Search by name, issuer, serial number or fingerprint to choose one active certificate. A line copied from openssl works. Clear the search to include lifecycle identities.",
     description: "How to find one certificate for revocation and return to the identity list.",
   },
   "certificates.revocation.noMatches": {
@@ -16446,9 +16447,17 @@ export const messages = {
     defaultMessage: "Certificates: trstctl replaces one that is in service",
     description: "Selector group for shared certificate inventory records.",
   },
-  "certificates.revocation.recordOption": {
-    defaultMessage: "exact certificate record",
-    description: "Suffix that distinguishes a certificate record from a lifecycle identity.",
+  "certificates.revocation.recordChoice": {
+    defaultMessage: "{name} · serial {serial} · ends {date}",
+    description: "Revocation picker entry for an active certificate: name, serial number and end date.",
+  },
+  "certificates.revocation.recordChoiceInactive": {
+    defaultMessage: "{name} · {status} · serial {serial} · ends {date}",
+    description: "Revocation picker entry for a certificate that is not active: name, state, serial number and end date.",
+  },
+  "certificates.revocation.includeInactive": {
+    defaultMessage: "Also show superseded and revoked certificates",
+    description: "Revocation picker option that adds certificates that are no longer in service.",
   },
   "certificates.revocation.linkedLoading": {
     defaultMessage: "Loading the exact linked certificate…",
@@ -17434,7 +17443,7 @@ export const messages = {
   },
   "certificateCockpit.outcomes.title": { defaultMessage: "Renewal and deployment outcomes", description: "Certificate outcome chart title." },
   "certificateCockpit.outcomes.help": {
-    defaultMessage: "Completed jobs and deployment checks by week. Running and queued work is not counted as success.",
+    defaultMessage: "Completed jobs and deployment checks in groups of seven days; the last bar ends today. Running and queued work is not counted as success.",
     description: "Certificate outcome chart explanation.",
   },
   "certificateCockpit.outcomes.aria": { defaultMessage: "Renewal and deployment outcomes by week", description: "Accessible certificate outcome chart label." },
@@ -46902,9 +46911,22 @@ export const messages = {
       "Clients that check revocation refuse it, and trstctl renews a revoked identity no more. Authorize a new certificate for this destination. If the service has ended, stop it and retire the identity.",
     description: "What to do about a revoked certificate that is still in service.",
   },
+  "identities.revocation.noReplacement.title": {
+    defaultMessage: "Nothing replaces the certificate of {name}",
+    description: "Heading of the offer to authorize a new certificate for a revoked identity that nothing replaced.",
+  },
+  "identities.revocation.noReplacement.body": {
+    defaultMessage:
+      "trstctl renews a revoked identity no more. Authorize a new certificate for this destination. If the service has ended, retire the identity.",
+    description: "What to do about a revoked identity whose destination has no replacement.",
+  },
   "identities.revocation.inService.action": {
     defaultMessage: "Authorize a new certificate",
     description: "Opens the destination form with this identity as the one to replace.",
+  },
+  "connectors.binding.continuePurpose": {
+    defaultMessage: "Finish setting up {name}",
+    description: "Prefilled reason of a certificate whose earlier setup was left unfinished.",
   },
   "connectors.binding.replacePurpose": {
     defaultMessage: "Replace the certificate of {name}",
@@ -47664,6 +47686,14 @@ export const messages = {
     description: "Application view of one certificate in identity detail.",
   },
   "identities.application.next": { defaultMessage: "Next automated action", description: "Application view of one certificate in identity detail." },
+  "identities.application.stalled": {
+    defaultMessage: "Nothing is queued and nothing waits for an approval. The setup stopped before issuing, so nothing will happen by itself.",
+    description: "What an identity says whose setup was interrupted before its certificate was requested.",
+  },
+  "identities.application.stalledAction": {
+    defaultMessage: "Finish setting up {name}",
+    description: "Opens the destination form for an identity whose setup was interrupted; its review continues with the identity.",
+  },
   "identities.application.next.issue": { defaultMessage: "Issue when requested", description: "Application view of one certificate in identity detail." },
   "identities.application.next.none": {
     defaultMessage: "None: the certificate is no longer active",

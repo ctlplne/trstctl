@@ -1382,6 +1382,7 @@ func (a *API) routes() []route {
 	}
 	certQuery := []param{
 		{name: "needs_action", typ: "boolean", desc: "When true, only certificates that a person has to look at: expired, with a failed renewal, or ending within 30 days with nothing that renews them. Ordered by expiry unless order says otherwise."},
+		{name: "status", typ: "string", desc: "Optional active, superseded or revoked: only certificates in that state. Keep it unchanged with a cursor."},
 		{name: "order", typ: "string", desc: "Optional subject_asc, subject_desc, expires_asc or expires_desc. Order the matching inventory before paging. Unknown deadlines sort last. Keep order, search and expiry bounds unchanged with a cursor."},
 		{name: "q", typ: "string", desc: "Case-insensitive literal substring of subject, SAN, issuer, serial, fingerprint, status or deployment location; also matches an exact certificate UUID. At most 256 characters, valid UTF-8 without NUL. Applied within the authenticated tenant before pagination; keep the same search and expiry filter on subsequent pages."},
 		{name: "limit", typ: "integer", desc: "maximum items per page (1-100, default 20)"},

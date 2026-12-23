@@ -25291,6 +25291,8 @@ export interface components {
             attempts: number;
             certificate_fingerprint?: string;
             certificate_id?: string;
+            /** @description An expiry notice whose certificate a newer certificate has replaced. It no longer needs attention. */
+            certificate_renewed?: boolean;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -31891,6 +31893,7 @@ export interface components {
             key_backup_confirmed: boolean;
             organization_name: string;
             organization_named: boolean;
+            /** @description Independent approvals are arranged: the tenant chose single-operator mode, or at least two active members can administer or approve. */
             second_administrator: boolean;
             /** @description Exact tenant authority ID selected for setup; empty when deferred. */
             setup_issuer_id?: string;
@@ -43935,6 +43938,8 @@ export interface operations {
             query?: {
                 /** @description When true, only certificates that a person has to look at: expired, with a failed renewal, or ending within 30 days with nothing that renews them. Ordered by expiry unless order says otherwise. */
                 needs_action?: boolean;
+                /** @description Optional active, superseded or revoked: only certificates in that state. Keep it unchanged with a cursor. */
+                status?: string;
                 /** @description Optional subject_asc, subject_desc, expires_asc or expires_desc. Order the matching inventory before paging. Unknown deadlines sort last. Keep order, search and expiry bounds unchanged with a cursor. */
                 order?: string;
                 /** @description Case-insensitive literal substring of subject, SAN, issuer, serial, fingerprint, status or deployment location; also matches an exact certificate UUID. At most 256 characters, valid UTF-8 without NUL. Applied within the authenticated tenant before pagination; keep the same search and expiry filter on subsequent pages. */

@@ -8,7 +8,7 @@ export function useCertificateInventory(
   scope: readonly unknown[],
   query: string,
   limit: number,
-  filters: { expiringFrom?: string; expiringBefore?: string; order?: CertificateOrder } = {},
+  filters: { expiringFrom?: string; expiringBefore?: string; order?: CertificateOrder; status?: "active" | "superseded" | "revoked" } = {},
 ) {
   const client = useQueryClient();
   const normalized = query.trim();

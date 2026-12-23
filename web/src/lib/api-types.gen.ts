@@ -8750,6 +8750,7 @@ export interface Notification {
   attempts: number;
   certificate_fingerprint?: string;
   certificate_id?: string;
+  certificate_renewed?: boolean;
   created_at: string;
   delivered_at?: string;
   deliveries?: NotificationDelivery[];
