@@ -44,8 +44,6 @@ class ProfileResource extends pulumi.dynamic.Resource {
   constructor(name: string, args: { profileName: string }, opts?: pulumi.CustomResourceOptions) {
     super(new TrstctlProvider("/api/v1/profiles", (bearer) => ({
       name: args.profileName,
-      version: 1,
-      created_by: "pulumi",
       spec: { allowed_key_algorithms: ["ECDSA-P256"], max_validity: "1h" },
       bearer,
     })), name, args, { ...secretOutputs, ...opts });
@@ -66,7 +64,7 @@ class SecretResource extends pulumi.dynamic.Resource {
   constructor(name: string, args: { secretName: string }, opts?: pulumi.CustomResourceOptions) {
     super(new TrstctlProvider("/api/v1/secrets/store", (bearer) => ({
       name: args.secretName,
-      plaintext: "replace-me-from-ci-secret",
+      value: "replace-me-from-ci-secret",
       bearer,
     })), name, args, { ...secretOutputs, ...opts });
   }

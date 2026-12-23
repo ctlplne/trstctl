@@ -3,15 +3,12 @@
 package iac
 
 import (
-	"bytes"
 	"encoding/json"
 	"io"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/hashicorp/hcl/v2"
@@ -25,20 +22,86 @@ type resourcePlan struct {
 	SecretName            string `json:"secretName"`
 }
 
-func TestGitOpsAndPulumiExamplesProvisionTrstctlResources(t *testing.T) {
+func TestGitOpsAndPulumiExamplesDescribeTheSameResources(t *testing.T) {
 	root := repoRoot(t)
 	gitopsPlan := parseGitOpsTerraformPlan(t, filepath.Join(root, "deploy/iac/gitops/base/trstctl-terraform-config.yaml"))
 	pulumiPlan := parsePulumiPlan(t, filepath.Join(root, "deploy/iac/pulumi/trstctl-resources/trstctl.resources.json"))
 	if gitopsPlan != pulumiPlan {
 		t.Fatalf("GitOps and Pulumi examples should provision the same resources:\nGitOps: %+v\nPulumi: %+v", gitopsPlan, pulumiPlan)
 	}
+}
 
-	api := newFakeTrstctlAPI()
-	srv := httptest.NewServer(api.handler())
-	defer srv.Close()
-	applyPlan(t, srv.URL, "gitops", gitopsPlan)
-	applyPlan(t, srv.URL, "pulumi", pulumiPlan)
-	api.assertProvisioned(t)
+// Both examples sent the secret's value under a name that neither the Terraform provider nor
+// the API has. Every field they set is one that its receiver takes.
+func TestTheExamplesSetFieldsThatExist(t *testing.T) {
+	root := repoRoot(t)
+	providerSource := map[string]string{
+		"trstctl_profile": "resource_profile.go", "trstctl_pki_certificate": "resource_pki_certificate.go", "trstctl_secret": "resource_secret.go",
+	}
+	schemaName := regexp.MustCompile(`"([a-z_]+)": rschema\.`)
+	blocks := gitOpsResources(t, filepath.Join(root, "deploy/iac/gitops/base/trstctl-terraform-config.yaml"))
+	if len(blocks) != len(providerSource) {
+		t.Fatalf("main.tf has %d resources, want %d", len(blocks), len(providerSource))
+	}
+	for _, block := range blocks {
+		source := read(t, filepath.Join(root, "clients/terraform/internal/terraformprovider", providerSource[block.Labels[0]]))
+		known := map[string]bool{}
+		for _, match := range schemaName.FindAllStringSubmatch(source, -1) {
+			known[match[1]] = true
+		}
+		attrs, diags := block.Body.JustAttributes()
+		if diags.HasErrors() {
+			t.Fatal(diags.Error())
+		}
+		for name := range attrs {
+			if !known[name] {
+				t.Errorf("main.tf sets %s.%s, which the provider does not have", block.Labels[0], name)
+			}
+		}
+	}
+
+	var spec struct {
+		Paths map[string]map[string]struct {
+			RequestBody struct {
+				Content map[string]struct {
+					Schema struct {
+						Ref string `json:"$ref"`
+					} `json:"schema"`
+				} `json:"content"`
+			} `json:"requestBody"`
+		} `json:"paths"`
+		Components struct {
+			Schemas map[string]struct {
+				Properties map[string]json.RawMessage `json:"properties"`
+				Required   []string                   `json:"required"`
+			} `json:"schemas"`
+		} `json:"components"`
+	}
+	if err := json.Unmarshal([]byte(read(t, filepath.Join(root, "internal/api/testdata/openapi.golden.json"))), &spec); err != nil {
+		t.Fatal(err)
+	}
+	example := read(t, filepath.Join(root, "deploy/iac/pulumi/trstctl-resources/index.ts"))
+	requests := regexp.MustCompile(`(?s)new TrstctlProvider\("([^"]+)", \(bearer\) => \(\{\n(.*?)\n    \}\)\)`).FindAllStringSubmatch(example, -1)
+	if len(requests) != 3 {
+		t.Fatalf("found %d requests in the Pulumi example, want 3", len(requests))
+	}
+	field := regexp.MustCompile(`(?m)^      ([a-z_]+)[:,]`)
+	for _, request := range requests {
+		path := request[1]
+		ref := spec.Paths[path]["post"].RequestBody.Content["application/json"].Schema.Ref
+		schema := spec.Components.Schemas[strings.TrimPrefix(ref, "#/components/schemas/")]
+		sent := map[string]bool{}
+		for _, match := range field.FindAllStringSubmatch(request[2], -1) {
+			if sent[match[1]] = true; match[1] != "bearer" && schema.Properties[match[1]] == nil {
+				t.Errorf("the Pulumi example sends %q to %s, which takes no such field", match[1], path)
+			}
+		}
+		for _, name := range schema.Required {
+			if !sent[name] {
+				t.Errorf("the Pulumi example does not send %q to %s, which needs it", name, path)
+			}
+		}
+	}
 }
 
 func TestGitOpsControllersAndGitLabTemplateAreWired(t *testing.T) {
@@ -69,7 +132,7 @@ func TestGitOpsControllersAndGitLabTemplateAreWired(t *testing.T) {
 	}
 }
 
-func parseGitOpsTerraformPlan(t *testing.T, configMapPath string) resourcePlan {
+func gitOpsResources(t *testing.T, configMapPath string) hcl.Blocks {
 	t.Helper()
 	var cm struct {
 		Kind string            `yaml:"kind"`
@@ -96,8 +159,13 @@ func parseGitOpsTerraformPlan(t *testing.T, configMapPath string) resourcePlan {
 	if diags.HasErrors() {
 		t.Fatalf("read main.tf resources: %s", diags.Error())
 	}
+	return content.Blocks
+}
+
+func parseGitOpsTerraformPlan(t *testing.T, configMapPath string) resourcePlan {
+	t.Helper()
 	var plan resourcePlan
-	for _, block := range content.Blocks {
+	for _, block := range gitOpsResources(t, configMapPath) {
 		attrs, diags := block.Body.JustAttributes()
 		if diags.HasErrors() {
 			t.Fatalf("read %s.%s attributes: %s", block.Labels[0], block.Labels[1], diags.Error())
@@ -140,87 +208,6 @@ func hclString(t *testing.T, attrs hcl.Attributes, name string) string {
 		t.Fatalf("evaluate %s: %s", name, diags.Error())
 	}
 	return value.AsString()
-}
-
-func applyPlan(t *testing.T, endpoint, source string, plan resourcePlan) {
-	t.Helper()
-	postJSON(t, endpoint+"/api/v1/profiles", source, map[string]any{
-		"name":       plan.ProfileName,
-		"version":    1,
-		"created_by": source,
-		"spec":       map[string]any{"allowed_key_algorithms": []string{"ECDSA-P256"}, "max_validity": "1h"},
-	})
-	postJSON(t, endpoint+"/api/v1/secrets/pki", source, map[string]any{
-		"common_name": plan.CertificateCommonName,
-		"ttl_seconds": 900,
-	})
-	postJSON(t, endpoint+"/api/v1/secrets/store", source, map[string]any{
-		"name":      plan.SecretName,
-		"plaintext": "example-value",
-	})
-}
-
-func postJSON(t *testing.T, url, source string, body map[string]any) {
-	t.Helper()
-	data, _ := json.Marshal(body)
-	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(data))
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Authorization", "Bearer test-token")
-	req.Header.Set("Idempotency-Key", source+"-"+strings.TrimPrefix(strings.ReplaceAll(req.URL.Path, "/", "-"), "-"))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-IaC-Source", source)
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = res.Body.Close() }()
-	if res.StatusCode/100 != 2 {
-		b, _ := io.ReadAll(res.Body)
-		t.Fatalf("POST %s status %d: %s", req.URL.Path, res.StatusCode, string(b))
-	}
-}
-
-type fakeTrstctlAPI struct {
-	mu    sync.Mutex
-	paths map[string]int
-}
-
-func newFakeTrstctlAPI() *fakeTrstctlAPI {
-	return &fakeTrstctlAPI{paths: map[string]int{}}
-}
-
-func (f *fakeTrstctlAPI) handler() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		if r.Header.Get("Authorization") != "Bearer test-token" || r.Header.Get("Idempotency-Key") == "" {
-			http.Error(w, "missing auth or idempotency", http.StatusBadRequest)
-			return
-		}
-		switch r.URL.Path {
-		case "/api/v1/profiles", "/api/v1/secrets/pki", "/api/v1/secrets/store":
-			f.mu.Lock()
-			f.paths[r.URL.Path]++
-			f.mu.Unlock()
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"ok":true}`))
-		default:
-			http.Error(w, "unexpected path "+r.URL.Path, http.StatusNotFound)
-		}
-	})
-}
-
-func (f *fakeTrstctlAPI) assertProvisioned(t *testing.T) {
-	t.Helper()
-	for _, path := range []string{"/api/v1/profiles", "/api/v1/secrets/pki", "/api/v1/secrets/store"} {
-		if got := f.paths[path]; got != 2 {
-			t.Fatalf("%s called %d times, want twice (GitOps + Pulumi)", path, got)
-		}
-	}
 }
 
 func assertYAMLContains(t *testing.T, path, key, value string) {

@@ -47,6 +47,6 @@ data:
     }
 
     resource "trstctl_secret" "database_password" {
-      name      = "apps/deploy-hook/database-password"
-      plaintext = "replace-me-from-ci-secret"
+      name  = "apps/deploy-hook/database-password"
+      value = "replace-me-from-ci-secret"
     }

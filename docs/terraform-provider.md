@@ -181,13 +181,11 @@ The distribution includes ready-to-copy IaC examples under `deploy/iac/`:
   jobs for the Terraform base.
 
 All examples read `TRSTCTL_ENDPOINT` and `TRSTCTL_TOKEN` from the cluster or CI
-environment. The IaC acceptance test parses those assets and replays both the
-GitOps Terraform declaration and the Pulumi resource plan against a fake trstctl
-API, proving they hit `/api/v1/profiles`, `/api/v1/secrets/pki`, and
-`/api/v1/secrets/store` with auth and idempotency headers:
+environment. A test compares every field that they set with the provider's schema and the
+API contract:
 
 ```bash
-go test ./deploy/iac -run TestGitOpsAndPulumiExamplesProvisionTrstctlResources -count=1 -v
+go test ./deploy/iac -count=1 -v
 ```
 
 ## Acceptance test
