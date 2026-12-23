@@ -119,7 +119,11 @@ func (r integrationCredentialResolver) resolveBounded(ctx context.Context, tenan
 		if err != nil {
 			return nil, fmt.Errorf("load credential file: %w", err)
 		}
-		locked, lockErr := secret.NewFrom(dropSingleValueLineBreak(value))
+		content := dropSingleValueLineBreak(value)
+		if len(content) == 0 {
+			return nil, errors.New("the credential file holds an empty secret")
+		}
+		locked, lockErr := secret.NewFrom(content)
 		secret.Wipe(value)
 		if lockErr != nil {
 			return nil, fmt.Errorf("lock credential file value: %w", lockErr)
