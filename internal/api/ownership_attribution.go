@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -62,11 +63,33 @@ func (a *API) listOwnershipAttribution(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, problemUnauthorized())
 		return
 	}
+	limit, err := topRows(r)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	match := r.URL.Query()["match"]
+	if len(match) > 100 {
+		a.writeError(w, errStatus(http.StatusBadRequest, "match may be repeated up to 100 times"))
+		return
+	}
 	out, err := a.ownershipAttribution(r.Context(), tenantID)
 	if err != nil {
 		a.writeError(w, err)
 		return
 	}
+	if len(match) > 0 {
+		wanted := make(map[string]bool, len(match))
+		for _, name := range match {
+			wanted[strings.ToLower(strings.TrimSpace(name))] = true
+		}
+		out.Items = slices.DeleteFunc(out.Items, func(item ownershipAttributionItem) bool {
+			return !slices.ContainsFunc([]string{item.ID, item.Ref, item.DisplayName}, func(name string) bool {
+				return name != "" && wanted[strings.ToLower(strings.TrimSpace(name))]
+			})
+		})
+	}
+	out.Items = firstRows(out.Items, limit)
 	a.writeJSON(w, http.StatusOK, out)
 }
 

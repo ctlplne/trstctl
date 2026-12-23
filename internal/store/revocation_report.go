@@ -273,8 +273,8 @@ func (s *Store) IdentityRevokedCertificates(ctx context.Context, tenantID, ident
 		if err := agentCSRRefsForIdentityTx(ctx, tx, tenantID, identityID); err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT `+certificateColumns+` FROM certificates
-   WHERE tenant_id=$1 AND status = 'revoked' AND `+identityRevocationBinding+`
+		rows, err := tx.Query(ctx, identityCertificatesSQL+` SELECT `+certificateColumns+` FROM certificates
+   WHERE tenant_id=$1 AND status = 'revoked' AND id IN (SELECT bound.id FROM bound)
    ORDER BY revoked_at DESC NULLS LAST, id LIMIT $3`, tenantID, identityID, limit)
 		if err != nil {
 			return err

@@ -237,6 +237,12 @@ func Open(ctx context.Context, dsn string, opts ...OpenOption) (*Store, error) {
 	// caller forgot a context deadline. Long system operations (read-model
 	// rebuild/restore) explicitly widen it inside their own transactions.
 	cfg.ConnConfig.RuntimeParams["statement_timeout"] = strconv.FormatInt(options.statementTimeout.Milliseconds(), 10)
+	// PostgreSQL compiles a query whose estimated cost is high. The estimates of the reads
+	// over a whole estate are high and the reads are short: with ten thousand endpoints a
+	// check of 70 ms spent half a second, and several on a busy server, on compiling.
+	if _, set := cfg.ConnConfig.RuntimeParams["jit"]; !set {
+		cfg.ConnConfig.RuntimeParams["jit"] = "off"
+	}
 	// Every pool below copies this config. The rewrap cutover can then identify
 	// upgraded sessions by build while the old login role stays NOLOGIN.
 	cfg.ConnConfig.RuntimeParams["application_name"] = storeBuildApplicationName(buildinfo.Version(), buildinfo.Commit())

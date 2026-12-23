@@ -35,9 +35,13 @@ func (a *API) requireRiskInventoryReads(w http.ResponseWriter, r *http.Request, 
 	return true
 }
 
-// riskListResponse is the scored, sorted, filtered credential list.
+// riskListResponse is the scored, sorted, filtered credential list. Total, Critical and
+// High count every credential that the filters let through, not only those listed.
 type riskListResponse struct {
 	Credentials []risk.CredentialRisk `json:"credentials"`
+	Total       int                   `json:"total"`
+	Critical    int                   `json:"critical"`
+	High        int                   `json:"high"`
 }
 
 type contextualRiskResponse struct {
@@ -125,6 +129,12 @@ func (a *API) listRiskScores(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	limit, err := topRows(r)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+
 	r, done, admitted := a.admitCostlyRead(w, r, "risk-scores", tenantID)
 	if !admitted {
 		return
@@ -145,7 +155,10 @@ func (a *API) listRiskScores(w http.ResponseWriter, r *http.Request) {
 	if scores == nil {
 		scores = []risk.CredentialRisk{}
 	}
-	a.writeJSON(w, http.StatusOK, riskListResponse{Credentials: scores})
+	urgent := risk.SummarizeUrgentRisk(scores, nil).CredentialRisk
+	a.writeJSON(w, http.StatusOK, riskListResponse{
+		Credentials: firstRows(scores, limit), Total: len(scores), Critical: urgent.Critical, High: urgent.High,
+	})
 }
 
 // listContextualRiskPriorities serves CAP-POST-05: blast-radius-aware
@@ -160,6 +173,11 @@ func (a *API) listContextualRiskPriorities(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	limit, err := topRows(r)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
 	r, done, admitted := a.admitCostlyRead(w, r, "risk-contextual", tenantID)
 	if !admitted {
 		return
@@ -190,7 +208,7 @@ func (a *API) listContextualRiskPriorities(w http.ResponseWriter, r *http.Reques
 		},
 		Summary:    summarizeContextualRisk(priorities),
 		Urgent:     risk.SummarizeUrgentRisk(base, priorities),
-		Priorities: priorities,
+		Priorities: firstRows(priorities, limit),
 	})
 }
 

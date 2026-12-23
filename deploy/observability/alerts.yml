@@ -648,7 +648,7 @@ groups:
           description: "The snapshot worker has failed recently; boot still replays from the log, but cold-start/DR time can grow until snapshots resume."
 
       - alert: TrstctlReadModelSnapshotStale
-        expr: trstctl_read_model_snapshots_written_total > 0 and (time() - trstctl_read_model_snapshot_last_success_timestamp_seconds) > 7200
+        expr: trstctl_read_model_snapshots_written_total > 0 and (time() - trstctl_read_model_snapshot_last_success_timestamp_seconds) > 7200 unless trstctl_read_model_snapshot_too_large == 1
         for: 10m
         labels:
           severity: warning

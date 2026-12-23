@@ -14980,9 +14980,13 @@ export interface components {
             /** Format: date-time */
             revoked_at: string;
             serial?: string;
+            /** @description The certificates that a request for all of them revoked, newest first. */
+            serials?: string[];
         };
         AgentCertRevocationRequest: {
             agent?: string;
+            /** @description Revoke every working certificate of this agent instead of one, for a host that is lost or was rebuilt. Do not send serial or fingerprint with it. */
+            all?: boolean;
             fingerprint?: string;
             reason?: string;
             serial?: string;
@@ -16696,6 +16700,8 @@ export interface components {
             error?: string;
             /** Format: uuid */
             id: string;
+            /** @description What the revocation leaves to do: the names of the identities whose endpoints still serve this certificate, and whether trstctl replaces it. */
+            notice?: string;
             /** @enum {string} */
             status: "revoked" | "queued" | "skipped" | "failed";
         };
@@ -17877,6 +17883,11 @@ export interface components {
             method: "ca_ledger" | "endpoint";
             private_egress_cidrs?: string[];
         };
+        CertificateDayCount: {
+            count: number;
+            /** @description date in UTC, such as 2026-12-31 */
+            day: string;
+        };
         CertificateExpiryBucket: {
             count: number;
             /** @enum {string} */
@@ -17884,11 +17895,28 @@ export interface components {
         };
         CertificateHealthDashboard: {
             expiring: components["schemas"]["CertificateHealthItem"][];
+            /** @description active certificates that expire on each of the next 90 days, in UTC; days without one are left out */
+            expiring_by_day: components["schemas"]["CertificateDayCount"][];
             expiring_path: string;
             expiry_buckets: components["schemas"]["CertificateExpiryBucket"][];
             /** Format: date-time */
             generated_at: string;
             inventory_path: string;
+            /** @description active certificates by key algorithm, the most common first */
+            key_algorithms: {
+                count: number;
+                name: string;
+            }[];
+            /** @description certificates recorded on each of the last 30 days, in UTC; days without one are left out */
+            recorded_by_day: components["schemas"]["CertificateDayCount"][];
+            renewal: {
+                /** @description active certificates served for a managed identity, or renewed by their own client */
+                automatic: number;
+                /** @description the other active certificates, without those that are meant to expire */
+                manual: number;
+                /** @description those of the manual ones that expire within 47 days */
+                manual_expiring_47d: number;
+            };
             source_breakdown: components["schemas"]["CertificateSourceHealth"][];
             summary: components["schemas"]["CertificateHealthSummary"];
         };
@@ -19255,6 +19283,12 @@ export interface components {
         };
         CredentialRiskList: {
             credentials: components["schemas"]["CredentialRisk"][];
+            /** @description those of them with a critical score */
+            critical: number;
+            /** @description those of them with a high score */
+            high: number;
+            /** @description every credential that the filters let through, listed here or not */
+            total: number;
         };
         CryptoDependent: {
             edge: string;
@@ -23337,7 +23371,7 @@ export interface components {
             owner_name: string;
             reason: string;
             /** @enum {string} */
-            renewal_source: "ari" | "fixed_deadline" | "not_due" | "in_flight" | "target_conflict" | "unverified_delivery" | "paused_by_operator_rollback";
+            renewal_source: "ari" | "fixed_deadline" | "revoked" | "not_due" | "in_flight" | "target_conflict" | "unverified_delivery" | "paused_by_operator_rollback";
             rollback_ref?: string;
         };
         LifecycleAutomationPlan: {
@@ -32100,7 +32134,7 @@ export interface components {
         };
         TransitionRequest: {
             expected_version?: number;
-            /** @description Echo the request fingerprint for this operator, selected certificate, signing policy and destination revision. */
+            /** @description The preview's request_fingerprint. Required with selected_certificate_id, optional otherwise: when it is sent, the request is refused with 409 if the preview no longer holds. */
             preview_fingerprint?: string;
             reason?: string;
             /**
@@ -39605,7 +39639,7 @@ export interface operations {
             query?: {
                 /** @description Exact certificate-bound agent identity. Returns at most one agent and cannot be combined with a cursor. */
                 name?: string;
-                /** @description maximum items per page (1-100, default 20) */
+                /** @description maximum items per page (1-1000, default 20) */
                 limit?: number;
                 /** @description opaque pagination cursor from a prior page */
                 cursor?: string;
@@ -50228,7 +50262,7 @@ export interface operations {
                 kind?: string;
                 /** @description When true, include complete authenticated-tenant lifecycle status counts and total, independent of q, kind, cursor and page limit. Omitted by default. */
                 include_summary?: boolean;
-                /** @description maximum items per page (1-100, default 20) */
+                /** @description maximum items per page (1-1000, default 20) */
                 limit?: number;
                 /** @description opaque pagination cursor from a prior page */
                 cursor?: string;
@@ -53221,7 +53255,7 @@ export interface operations {
     listIssuers: {
         parameters: {
             query?: {
-                /** @description maximum items per page (1-100, default 20) */
+                /** @description maximum items per page (1-1000, default 20) */
                 limit?: number;
                 /** @description opaque pagination cursor from a prior page */
                 cursor?: string;
@@ -56112,7 +56146,10 @@ export interface operations {
     };
     listNHIInventory: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description return at most this many rows, 0 for the counts alone; every count still covers all rows. All rows when omitted */
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -57898,7 +57935,7 @@ export interface operations {
     listOwners: {
         parameters: {
             query?: {
-                /** @description maximum items per page (1-100, default 20) */
+                /** @description maximum items per page (1-1000, default 20) */
                 limit?: number;
                 /** @description opaque pagination cursor from a prior page */
                 cursor?: string;
@@ -58517,7 +58554,12 @@ export interface operations {
     };
     listOwnershipAttribution: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description return at most this many rows, 0 for the counts alone; every count still covers all rows. All rows when omitted */
+                limit?: number;
+                /** @description return only the records whose id, reference or name is this, in upper or lower case; repeat the parameter for up to 100 of them */
+                match?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -62463,7 +62505,10 @@ export interface operations {
     };
     listContextualRiskPriorities: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description return at most this many rows, 0 for the counts alone; every count still covers all rows. All rows when omitted */
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -62501,7 +62546,18 @@ export interface operations {
     };
     listRiskScores: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description score (default) or expiry */
+                sort?: string;
+                /** @description only credentials with at least this score */
+                min_score?: number;
+                /** @description only credentials of at least this privilege: low, standard, high or critical */
+                privilege?: string;
+                /** @description active, or inactive for credentials without an active owner */
+                owner?: string;
+                /** @description return at most this many rows, 0 for the counts alone; every count still covers all rows. All rows when omitted */
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;

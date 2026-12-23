@@ -124,6 +124,26 @@ type certificateHealthDashboard struct {
 	ExpiryBuckets   []certificateExpiryBucketResponse `json:"expiry_buckets"`
 	SourceBreakdown []certificateSourceHealthResponse `json:"source_breakdown"`
 	Expiring        []certificateHealthItem           `json:"expiring"`
+	KeyAlgorithms   []certificateCountResponse        `json:"key_algorithms"`
+	RecordedByDay   []certificateDayResponse          `json:"recorded_by_day"`
+	ExpiringByDay   []certificateDayResponse          `json:"expiring_by_day"`
+	Renewal         certificateRenewalResponse        `json:"renewal"`
+}
+
+type certificateCountResponse struct {
+	Name  string `json:"name"`
+	Count int    `json:"count"`
+}
+
+type certificateDayResponse struct {
+	Day   string `json:"day"`
+	Count int    `json:"count"`
+}
+
+type certificateRenewalResponse struct {
+	Automatic         int `json:"automatic"`
+	Manual            int `json:"manual"`
+	ManualExpiring47d int `json:"manual_expiring_47d"`
 }
 
 type certificateHealthSummary struct {
@@ -681,7 +701,26 @@ func (a *API) getCertificateHealth(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	a.writeJSON(w, http.StatusOK, toCertificateHealthDashboard(snapshot))
+	estate, err := a.store.CertificateEstate(r.Context(), tenantID, snapshot.GeneratedAt)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	out := toCertificateHealthDashboard(snapshot)
+	out.KeyAlgorithms = make([]certificateCountResponse, 0, len(estate.KeyAlgorithms))
+	for _, row := range estate.KeyAlgorithms {
+		out.KeyAlgorithms = append(out.KeyAlgorithms, certificateCountResponse(row))
+	}
+	days := func(rows []store.NamedCount) []certificateDayResponse {
+		days := make([]certificateDayResponse, 0, len(rows))
+		for _, row := range rows {
+			days = append(days, certificateDayResponse{Day: row.Name, Count: row.Count})
+		}
+		return days
+	}
+	out.RecordedByDay, out.ExpiringByDay = days(estate.RecordedByDay), days(estate.ExpiringByDay)
+	out.Renewal = certificateRenewalResponse(estate.Renewal)
+	a.writeJSON(w, http.StatusOK, out)
 }
 
 // The prefix distinguishes queries. It is not an authorization token. The

@@ -4,6 +4,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -79,79 +80,149 @@ func (s *Server) LifecycleAutomationPlan(ctx context.Context, tenantID string, a
 	if err != nil {
 		return api.LifecycleAutomationPlan{}, err
 	}
-	plan.Summary.Monitored = len(rows)
+	shared, err := s.store.SharedTargets(ctx, tenantID)
+	if err != nil {
+		return api.LifecycleAutomationPlan{}, err
+	}
+	if len(rows) > 0 {
+		plan.Summary.Monitored, plan.Summary.RenewalFailed = rows[0].Monitored, rows[0].RenewalFailed
+	}
 	plan.Summary.OutboxPending = outbox.Pending
 	plan.Summary.OutboxProcessing = outbox.Processing
 	plan.Summary.OutboxFailed = outbox.Failed
 	cutoff := at.Add(s.lifecycleRenewBefore)
 	for _, row := range rows {
-		reason, due, err := s.lifecycleRenewalReasonForCertificate(ctx, tenantID, store.Certificate{
-			ID: row.CertificateID, Fingerprint: row.CertificateFingerprint,
-			IssuingExternalCAID: row.CertificateExternalCAID,
-			NotBefore:           row.CertificateStart, NotAfter: row.CertificateEnd, ValidityAnchor: row.CertificateValidityAnchor,
-			CreatedAt: row.CertificateCreatedAt, Source: "issued", IssuanceIdempotencyKey: row.CertificateIssuanceKey,
-		}, at, cutoff)
+		item, err := s.lifecycleAutomationItem(ctx, tenantID, row, at, shared)
 		if err != nil {
 			return api.LifecycleAutomationPlan{}, err
 		}
-		source, explanation := lifecycleRenewalSourceFor(reason)
-		blockers := []string{}
-		if row.DeliveryUnverified {
-			due = false
-			source = "unverified_delivery"
-			explanation = "Delivery or verification failed. The certificate the endpoint serves is still unconfirmed."
-			blockers = append(blockers, "Repair the destination or its verifier. In identity details, check the target and fingerprint. Use Retry delivery when available to reuse the issued certificate. Otherwise review the failed delivery in connector health. Confirm the certificate served before resuming automatic renewal.")
-		}
-		if row.IdentityStatus == "renewing" || row.PendingRenewal {
-			due = false
-			source = "in_flight"
-			explanation = "Renewal is already queued or running."
-			blockers = append(blockers, "The existing renewal is still queued or running; follow its retry evidence before starting another renewal.")
-		}
-		if ident, err := s.store.GetIdentity(ctx, tenantID, row.IdentityID); err == nil {
-			if pausedTarget, paused := orchestrator.RenewalPausedTarget(ident); paused {
-				due = false
-				source = "paused_by_operator_rollback"
-				explanation = "An operator rolled this target back; automatic renewal is paused there until an operator resumes it."
-				blockers = append(blockers, "Resume renewal on target "+pausedTarget+" (POST /api/v1/identities/{id}/renewal/resume) once the rollback is understood; expiry alerts keep firing meanwhile.")
-			}
-		}
-		if row.TargetID != "" {
-			conflicts, err := s.store.ConflictingTargetBindings(ctx, tenantID, row.TargetID, row.IdentityID, row.PredecessorID, false)
-			if err != nil {
-				return api.LifecycleAutomationPlan{}, err
-			}
-			if len(conflicts) != 0 {
-				due = false
-				source = "target_conflict"
-				explanation = "Renewal is held because another active identity can write this destination."
-				blockers = append(blockers, "Destination "+row.TargetID+" also has active identity "+strings.Join(conflicts, ", ")+". Retire or move the competing identity, then verify the served certificate before resuming renewal.")
-			}
-		}
-		if deferral != "" && due {
-			blockers = append(blockers, deferral)
-		}
-		if row.IdentityStatus == "renewal_failed" {
-			plan.Summary.RenewalFailed++
-		}
-		if due {
+		if item.Due {
 			plan.Summary.DueNow++
 		}
-		plan.Items = append(plan.Items, api.LifecycleAutomationItem{
-			IdentityID: row.IdentityID, IdentityName: row.IdentityName, IdentityStatus: row.IdentityStatus,
-			OwnerID: row.OwnerID, OwnerName: row.OwnerName, CertificateID: row.CertificateID,
-			NotAfter: row.CertificateEnd, Due: due, RenewalSource: source, Reason: explanation,
-			LatestRunID: row.LatestRunID, LatestRunStatus: row.LatestRunStatus,
-			RollbackRef: row.RollbackRef, Blockers: blockers,
-		})
+		plan.Items = append(plan.Items, item)
 	}
-	return plan, nil
+	if plan.Summary.Monitored > len(rows) {
+		// The page ends before the inventory does, so its own count of due ones may too.
+		plan.Summary.DueNow, err = s.dueRenewals(ctx, tenantID, at, cutoff, shared)
+	}
+	return plan, err
+}
+
+// LifecycleAutomationItem is the plan's entry for one identity, or nil when the identity is
+// not one that the scheduler renews.
+func (s *Server) LifecycleAutomationItem(ctx context.Context, tenantID, identityID string, at time.Time) (*api.LifecycleAutomationItem, error) {
+	if s.store == nil {
+		return nil, nil
+	}
+	rows, err := s.store.LifecycleAutomationInventoryForIdentity(ctx, tenantID, identityID)
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	item, err := s.lifecycleAutomationItem(ctx, tenantID, rows[0], at.UTC(), map[string]bool{rows[0].TargetID: rows[0].TargetID != ""})
+	return &item, err
+}
+
+// lifecycleAutomationItem says what the scheduler does next with one identity, and what
+// holds it. shared names the destinations that more than one identity may write to.
+func (s *Server) lifecycleAutomationItem(ctx context.Context, tenantID string, row store.LifecycleAutomationInventory, at time.Time, shared map[string]bool) (api.LifecycleAutomationItem, error) {
+	reason, due, err := s.lifecycleRenewalReasonForCertificate(ctx, tenantID, store.Certificate{
+		ID: row.CertificateID, Fingerprint: row.CertificateFingerprint,
+		IssuingExternalCAID: row.CertificateExternalCAID,
+		NotBefore:           row.CertificateStart, NotAfter: row.CertificateEnd, ValidityAnchor: row.CertificateValidityAnchor,
+		CreatedAt: row.CertificateCreatedAt, Source: "issued", IssuanceIdempotencyKey: row.CertificateIssuanceKey,
+		Status: row.CertificateStatus, RevocationReason: row.RevocationReason,
+	}, at, at.Add(s.lifecycleRenewBefore))
+	if err != nil {
+		return api.LifecycleAutomationItem{}, err
+	}
+	source, explanation := lifecycleRenewalSourceFor(reason)
+	blockers := []string{}
+	if row.DeliveryUnverified {
+		due = false
+		source = "unverified_delivery"
+		explanation = "Delivery or verification failed. The certificate the endpoint serves is still unconfirmed."
+		blockers = append(blockers, "Repair the destination or its verifier. In identity details, check the target and fingerprint. Use Retry delivery when available to reuse the issued certificate. Otherwise review the failed delivery in connector health. Confirm the certificate served before resuming automatic renewal.")
+	}
+	if row.IdentityStatus == "renewing" || row.PendingRenewal {
+		due = false
+		source = "in_flight"
+		explanation = "Renewal is already queued or running."
+		blockers = append(blockers, "The existing renewal is still queued or running; follow its retry evidence before starting another renewal.")
+	}
+	if pausedTarget, paused := orchestrator.RenewalPausedTarget(store.Identity{Attributes: row.Attributes}); paused {
+		due = false
+		source = "paused_by_operator_rollback"
+		explanation = "An operator rolled this target back; automatic renewal is paused there until an operator resumes it."
+		blockers = append(blockers, "Resume renewal on target "+pausedTarget+" (POST /api/v1/identities/{id}/renewal/resume) once the rollback is understood; expiry alerts keep firing meanwhile.")
+	}
+	if shared[row.TargetID] {
+		conflicts, err := s.store.ConflictingTargetBindings(ctx, tenantID, row.TargetID, row.IdentityID, row.PredecessorID, false)
+		if err != nil {
+			return api.LifecycleAutomationItem{}, err
+		}
+		if len(conflicts) != 0 {
+			due = false
+			source = "target_conflict"
+			explanation = "Renewal is held because another active identity can write this destination."
+			blockers = append(blockers, "Destination "+row.TargetID+" also has active identity "+strings.Join(conflicts, ", ")+". Retire or move the competing identity, then verify the served certificate before resuming renewal.")
+		}
+	}
+	if deferral := s.maintenanceWindows.DeferralReason(at); deferral != "" && due {
+		blockers = append(blockers, deferral)
+	}
+	return api.LifecycleAutomationItem{
+		IdentityID: row.IdentityID, IdentityName: row.IdentityName, IdentityStatus: row.IdentityStatus,
+		OwnerID: row.OwnerID, OwnerName: row.OwnerName, CertificateID: row.CertificateID,
+		NotAfter: row.CertificateEnd, Due: due, RenewalSource: source, Reason: explanation,
+		LatestRunID: row.LatestRunID, LatestRunStatus: row.LatestRunStatus,
+		RollbackRef: row.RollbackRef, Blockers: blockers,
+	}, nil
+}
+
+// dueRenewals counts the identities of a tenant that the next check would renew.
+func (s *Server) dueRenewals(ctx context.Context, tenantID string, at, cutoff time.Time, shared map[string]bool) (int, error) {
+	candidates, err := s.store.ListRenewalIdentityCandidates(ctx, tenantID, cutoff, at)
+	if err != nil {
+		return 0, err
+	}
+	open, err := s.store.OpenRenewals(ctx, tenantID)
+	if err != nil {
+		return 0, err
+	}
+	due := 0
+	for _, candidate := range candidates {
+		identity := candidate.Identity
+		if _, paused := orchestrator.RenewalPausedTarget(identity); paused || open[identity.ID] {
+			continue
+		}
+		var binding struct {
+			Target   string `json:"deployment_target_id"`
+			Replaces string `json:"endpoint_replaces_identity_id"`
+		}
+		if err := json.Unmarshal(identity.Attributes, &binding); err == nil && shared[binding.Target] {
+			conflicts, err := s.store.ConflictingTargetBindings(ctx, tenantID, binding.Target, identity.ID, binding.Replaces, false)
+			if err != nil {
+				return 0, err
+			}
+			if len(conflicts) > 0 {
+				continue
+			}
+		}
+		if _, now, err := s.lifecycleRenewalReasonForCertificate(ctx, tenantID, candidate.Certificate, at, cutoff); err != nil {
+			return 0, err
+		} else if now {
+			due++
+		}
+	}
+	return due, nil
 }
 
 // lifecycleRenewalSourceFor names the renewal source and its operator-facing
 // explanation for a sweep reason; an empty reason is not due.
 func lifecycleRenewalSourceFor(reason string) (source, explanation string) {
 	switch {
+	case strings.HasPrefix(reason, lifecycleRevokedRenewalReasonPrefix):
+		return "revoked", "The endpoint still serves a certificate that was revoked. The next check replaces it."
 	case strings.HasPrefix(reason, lifecycleUpstreamARIRenewalReasonPrefix):
 		return "ari", "The upstream CA renewal window is open."
 	case strings.HasPrefix(reason, lifecycleARIRenewalReasonPrefix):

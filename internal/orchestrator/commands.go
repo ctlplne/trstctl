@@ -688,20 +688,21 @@ func (o *Orchestrator) ProfileApprovalRequirement(ctx context.Context, tenantID,
 	if err != nil {
 		return ProfileApprovalRequirement{}, err
 	}
-	profileName, err := profileNameFromIdentityAttributes(identity.Attributes)
+	profileName, err := o.IdentityProfileName(ctx, tenantID, identity)
 	if err != nil {
 		return ProfileApprovalRequirement{}, err
 	}
-	if profileName == "" {
-		profileName, err = o.retainedIdentityProfile(ctx, tenantID, identityID)
-		if err != nil {
-			return ProfileApprovalRequirement{}, err
-		}
-	}
-	if profileName == "" {
-		return defaultProfileApprovalRequirement(""), nil
-	}
 	return o.ProfileApprovalRequirementByName(ctx, tenantID, profileName)
+}
+
+// IdentityProfileName returns the profile a renewal of the identity uses: the one its
+// attributes name, else the one its first issuance recorded. Empty means none.
+func (o *Orchestrator) IdentityProfileName(ctx context.Context, tenantID string, identity store.Identity) (string, error) {
+	name, err := profileNameFromIdentityAttributes(identity.Attributes)
+	if err != nil || name != "" {
+		return name, err
+	}
+	return o.retainedIdentityProfile(ctx, tenantID, identity.ID)
 }
 
 // ProfileApprovalRequirementByName resolves a configured/default profile when

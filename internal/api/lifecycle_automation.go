@@ -15,6 +15,9 @@ import (
 // several unrelated endpoints.
 type LifecycleAutomationPlanProvider interface {
 	LifecycleAutomationPlan(context.Context, string, time.Time) (LifecycleAutomationPlan, error)
+	// LifecycleAutomationItem is the plan's entry for one identity. The plan itself ends
+	// with the first 500 that expire.
+	LifecycleAutomationItem(ctx context.Context, tenantID, identityID string, at time.Time) (*LifecycleAutomationItem, error)
 }
 
 type LifecycleAutomationPlan struct {

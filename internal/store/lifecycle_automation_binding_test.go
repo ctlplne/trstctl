@@ -4,6 +4,8 @@ package store_test
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -457,12 +459,57 @@ func TestLifecycleAutomationDoesNotBorrowCertificateAfterServedLeafRevoked(t *te
 	}); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := s.ListLifecycleAutomationInventory(ctx, tenantA, 100)
-	if err != nil {
-		t.Fatal(err)
+	// The plan shows each identity with the certificate its own endpoint serves. The
+	// revoked one stays in service until it is replaced, so it is due and not hidden.
+	check := func(reason string, want map[string]string) {
+		t.Helper()
+		rows, err := s.ListLifecycleAutomationInventory(ctx, tenantA, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		shown := map[string]string{}
+		for _, row := range rows {
+			shown[row.IdentityID] = row.CertificateID
+			if revoked := row.CertificateID == certs[1].ID; revoked != (row.CertificateStatus == "revoked") || revoked && row.RevocationReason != reason {
+				t.Fatalf("certificate %s reads %q for %q", row.CertificateID, row.CertificateStatus, row.RevocationReason)
+			}
+		}
+		if !maps.Equal(shown, want) {
+			t.Fatalf("revoked for %s, the plan shows %v, want %v", reason, shown, want)
+		}
+		// Neither is near its end: only a revocation makes one due.
+		candidates, err := s.ListRenewalIdentityCandidates(ctx, tenantA, now.Add(-time.Hour), now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		due := map[string]string{}
+		for _, candidate := range candidates {
+			due[candidate.Identity.ID] = candidate.Certificate.ID
+		}
+		delete(want, identities[0].ID)
+		if !maps.Equal(due, want) {
+			t.Fatalf("revoked for %s, the scheduler would renew %v, want %v", reason, due, want)
+		}
 	}
-	if len(rows) != 1 || rows[0].IdentityID != identities[0].ID || rows[0].CertificateID != certs[0].ID {
-		t.Fatalf("revoked identity borrowed another identity's certificate: rows=%+v", rows)
+	first, second := identities[0].ID, identities[1].ID
+	check("keyCompromise", map[string]string{first: certs[0].ID, second: certs[1].ID})
+	// The service has ended, or the certificate may come back: nothing replaces it, and
+	// the other identity's certificate is still not this one's.
+	for _, reason := range []string{"cessationOfOperation", "certificateHold"} {
+		if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `UPDATE certificates SET revocation_reason = $2 WHERE tenant_id = $1 AND status = 'revoked'`, tenantA, reason)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		check(reason, map[string]string{first: certs[0].ID})
+		if store.ReplacedWhenRevoked(reason) {
+			t.Fatalf("the operator is told that a certificate revoked for %s is replaced", reason)
+		}
+	}
+	serving, err := s.IdentitiesServing(ctx, tenantA, []string{certs[0].ID, certs[1].ID})
+	if err != nil || !slices.Equal(serving[certs[0].ID], []string{"revoked-shared.example.test"}) || !slices.Equal(serving[certs[1].ID], []string{"revoked-shared.example.test"}) {
+		t.Fatalf("identities serving the certificates = %v, %v", serving, err)
 	}
 }
 

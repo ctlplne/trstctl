@@ -1,5 +1,16 @@
 ## [Unreleased]
 
+- trstctl works for tenants with tens of thousands of endpoints. The search for
+  certificates to renew compared every certificate with every endpoint: it took seconds
+  for 2,000 endpoints, and with about 10,000 it ran into the time limit and nothing was
+  renewed any more. The renewal plan, the readiness report and the page of an identity
+  have the same cure, and a posture rule reaches every identity and not only the 500 that
+  expire first
+  ([how a large tenant behaves](docs/performance-capacity.md#one-tenant-with-many-endpoints)).
+- An installation whose read model is too large for a snapshot says so and goes on. It
+  tried again every five minutes, held back other updates each time and raised an alert
+  that nobody could clear
+  ([details](docs/performance-capacity.md#read-model-snapshots)).
 - An agent whose host was rebuilt is easier to bring back. The refusal of its enrollment
   says why instead of "status 409", a token that would be refused is not made, and one
   request revokes every certificate that the lost host had

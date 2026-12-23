@@ -81,8 +81,8 @@ func (s *Store) IdentityRevocationSubjectKeysTx(ctx context.Context, tx pgx.Tx, 
 		return nil, err
 	}
 	for {
-		rows, err := tx.Query(ctx, `SELECT fingerprint, certificate_der FROM certificates
-   WHERE tenant_id=$1 AND status <> 'revoked' AND fingerprint > $3 AND `+identityRevocationBinding+`
+		rows, err := tx.Query(ctx, identityCertificatesSQL+` SELECT fingerprint, certificate_der FROM certificates
+   WHERE tenant_id=$1 AND status <> 'revoked' AND fingerprint > $3 AND id IN (SELECT bound.id FROM bound)
    ORDER BY fingerprint LIMIT $4`, tenantID, identityID, after, identityRevocationKeyPage)
 		if err != nil {
 			return nil, err

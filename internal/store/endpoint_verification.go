@@ -432,21 +432,25 @@ func (s *Store) DestinationsAwaitingVerification(ctx context.Context, tenantID s
 	var out []DestinationToVerify
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
-			SELECT DISTINCT ON (t.id) t.id::text, t.config->>'verify_address', r.fingerprint
-			  FROM identities i
-			  JOIN deployment_targets t ON t.tenant_id = i.tenant_id AND t.id::text = i.attributes->>'deployment_target_id'
+			-- By itself, so that the limit below cannot make this join compare every pair.
+			WITH bound AS MATERIALIZED (
+			  SELECT i.id AS identity_id, i.tenant_id, t.id, t.config->>'verify_address' AS address
+			    FROM identities i JOIN deployment_targets t ON t.tenant_id = i.tenant_id AND t.id::text = i.attributes->>'deployment_target_id'
+			   WHERE i.tenant_id = $1 AND t.enabled AND coalesce(t.config->>'verify_address', '') <> ''
+			)
+			SELECT DISTINCT ON (t.id) t.id::text, t.address, r.fingerprint
+			  FROM bound t
 			  JOIN LATERAL (
 			        SELECT r.fingerprint, r.updated_at, r.id FROM connector_delivery_receipts r
 			          LEFT JOIN outbox job ON job.tenant_id = r.tenant_id AND job.id = r.outbox_id
-			         WHERE r.tenant_id = i.tenant_id AND r.identity_id = i.id AND r.fingerprint <> ''
+			         WHERE r.tenant_id = t.tenant_id AND r.identity_id = t.identity_id AND r.fingerprint <> ''
 			           AND `+deliveryReceiptTargetID+` = t.id::text
 			           AND ((r.destination IN ('connector.deploy', 'endpoint.renew') AND r.status IN ('delivered', 'verified'))
 			             OR (r.destination = 'connector.rollback' AND r.status = 'rolled_back'))
 			         ORDER BY r.updated_at DESC, r.id DESC LIMIT 1) r ON true
-			  JOIN certificates c ON c.tenant_id = i.tenant_id AND c.fingerprint = r.fingerprint AND c.status = 'active'
-			 WHERE i.tenant_id = $1 AND t.enabled AND coalesce(t.config->>'verify_address', '') <> ''
-			   AND NOT EXISTS (SELECT 1 FROM endpoint_verifications ev
-			                    WHERE ev.tenant_id = i.tenant_id AND ev.endpoint_id = t.id::text
+			  JOIN certificates c ON c.tenant_id = t.tenant_id AND c.fingerprint = r.fingerprint AND c.status = 'active'
+			 WHERE NOT EXISTS (SELECT 1 FROM endpoint_verifications ev
+			                    WHERE ev.tenant_id = t.tenant_id AND ev.endpoint_id = t.id::text
 			                      AND ev.expected_fingerprint = r.fingerprint)
 			 ORDER BY t.id, r.updated_at DESC, r.id DESC
 			 LIMIT $2`, tenantID, limit)

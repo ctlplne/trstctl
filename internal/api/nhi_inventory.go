@@ -85,11 +85,17 @@ func (a *API) listNHIInventory(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, problemUnauthorized())
 		return
 	}
+	limit, err := topRows(r)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
 	out, err := a.nhiInventory(r.Context(), tenantID)
 	if err != nil {
 		a.writeError(w, err)
 		return
 	}
+	out.Items = firstRows(out.Items, limit)
 	a.writeJSON(w, http.StatusOK, out)
 }
 

@@ -9,7 +9,7 @@ readiness-probed.
 
 | Path | Purpose | Auth |
 | --- | --- | --- |
-| `/healthz` | **Liveness** — the process is up and the signer (if configured) is reachable. | none |
+| `/healthz` | **Liveness** — the process is up and answers. It says nothing about the signer, PostgreSQL or NATS: restarting the control plane heals none of them. Use `/readyz` for those. | none |
 | `/readyz` | **Readiness** — probes PostgreSQL, NATS JetStream, the durable projection tail, the signer, whether the SSH revocation list can be served current (`ssh_krl`, when the SSH CA is served), and whether audit history can be read (`audit_read`); returns `200` when all are trustworthy, `503` with a per-dependency verdict otherwise. | none |
 | `/metrics` | **Prometheus** metrics in the text exposition format. | Operator scrape bearer token; disabled until configured. |
 
@@ -79,14 +79,20 @@ The control plane emits, at minimum:
   restart.
 - `trstctl_lifecycle_certificates_expired`, `trstctl_lifecycle_renewals_overdue`
   and `trstctl_lifecycle_renewals_failing` — managed certificates that expired in
-  service, that have under a sixth of their lifetime left without a replacement,
-  and whose last renewal failed. They count the certificate each endpoint serves,
-  so a renewal that was signed and never installed still shows. The counts cover
+  service, that have under a sixth of their lifetime left (or were revoked) without a
+  replacement, and whose last renewal failed. They count the certificate each endpoint
+  serves, so a renewal that was signed and never installed still shows. They are counted
+  once a minute, so a change can take that long to show. The counts cover
   every tenant and carry no names: `GET /api/v1/lifecycle/automation-plan` and the
   Certificates page list the certificates of one tenant with their expiry.
 - `trstctl_event_log_replicas_desired` and `trstctl_event_log_replicas_actual` —
   configured vs. observed JetStream replicas; actual below desired is a
   durability incident with a shipped alert.
+- `trstctl_event_log_storage_bytes` and `trstctl_event_log_storage_limit_bytes` — how much
+  disk the event log takes with its indexes, and how much it may take. The log keeps every
+  event, and trstctl changes nothing once it is full; two shipped alerts warn long before
+  ([what to do](operations.md#room-for-the-event-log)). The limit is absent when an external
+  NATS server names none.
 - `trstctl_projection_lag_events` — how many events the read model is behind (the
   "API/UI might be old" gauge).
 - `trstctl_outbox_reconciliation_lag_events` — how far boot reconciliation is
@@ -96,9 +102,11 @@ The control plane emits, at minimum:
   closed destination family. Inspect authenticated outbox status for the exact
   tenant and receiver.
 - `trstctl_read_model_snapshots_written_total`,
-  `trstctl_read_model_snapshot_last_success_timestamp_seconds`, and
-  `trstctl_read_model_snapshot_failures_total` — snapshot worker throughput, last
-  successful write time, and failures.
+  `trstctl_read_model_snapshot_last_success_timestamp_seconds`,
+  `trstctl_read_model_snapshot_failures_total`, and
+  `trstctl_read_model_snapshot_too_large` — snapshot worker throughput, last
+  successful write time, failures, and whether the read model is
+  [too large for a snapshot](performance-capacity.md#read-model-snapshots).
 - `trstctl_crl_regenerated_total`, `trstctl_crl_last_regenerated_timestamp_seconds`,
   and `trstctl_crl_regeneration_failures_total` — served CRL freshness work.
 - `trstctl_audit_retention_runs_total`, `trstctl_audit_retention_failures_total`,
@@ -341,7 +349,7 @@ Baseline operator assets ship under
 | Failure mode | Primary metric | Alert |
 | --- | --- | --- |
 | A managed certificate expired and is still in service | `trstctl_lifecycle_certificates_expired` | `TrstctlManagedCertificateExpired` |
-| A managed certificate has under a sixth of its lifetime left and no replacement | `trstctl_lifecycle_renewals_overdue` | `TrstctlRenewalsOverdue` |
+| A managed certificate has under a sixth of its lifetime left, or was revoked, and has no replacement | `trstctl_lifecycle_renewals_overdue` | `TrstctlRenewalsOverdue` |
 | Renewals keep failing | `trstctl_lifecycle_renewals_failing` | `TrstctlRenewalsFailing` |
 | A certificate of trstctl's own ends within 60 days | `trstctl_own_certificate_expiry_timestamp_seconds` | `TrstctlOwnCertificateExpiring` |
 | An API token that somebody relies on ends soon | `trstctl_api_tokens_ending` | `TrstctlAPITokensEnding` |
@@ -389,9 +397,9 @@ histograms would make those SLO alerts more exact without weakening AN-4.
 | --- | --- | --- |
 | `TRSTCTL_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. |
 | `TRSTCTL_LOG_FORMAT` | `json` | `json` or `text`. |
-| `TRSTCTL_METRICS_TOKEN_FILE` | empty | Path to a file containing exactly 64 lowercase hexadecimal characters with no newline. Empty disables `/metrics`. |
+| `TRSTCTL_METRICS_TOKEN_FILE` | empty | Path to a file with the scrape token: 64 lowercase hexadecimal characters. `--check-config` and the start refuse anything else. Empty disables `/metrics`. |
 
-Generate the scrape token with `openssl rand -hex 32 | tr -d '\n' > metrics-token`,
+Generate the scrape token with `openssl rand -hex 32 > metrics-token`,
 protect the file with mode `0600`, and point `TRSTCTL_METRICS_TOKEN_FILE` at it.
 For a manual scrape, set `TRSTCTL_METRICS_CURL_CONFIG` to a mode-`0600` curl
 config file containing `header = "Authorization: Bearer <token>"`, using the

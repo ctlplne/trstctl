@@ -656,7 +656,7 @@ func (a *API) listAgents(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, problemUnauthorized())
 		return
 	}
-	limit, err := pageLimit(r)
+	limit, err := pageLimitUpTo(r, wholeListPage)
 	if err != nil {
 		a.writeError(w, errStatusFrom(http.StatusBadRequest, err))
 		return

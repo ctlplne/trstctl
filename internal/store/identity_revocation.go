@@ -35,6 +35,41 @@ var identityRevocationBinding = `(
        OR (j.destination='ca.renew' AND certificates.issuance_idempotency_key='renew:' || j.idempotency_key)))
    )`
 
+// identityCertificatesSQL is a WITH clause that ends in bound (id): every certificate that
+// identityRevocationBinding ties to the identity $2 of the tenant $1. That condition suits
+// one certificate. Put to each certificate of a tenant it also reads the tenant's jobs each
+// time, and with ten thousand endpoints one identity's page ran into the statement timeout.
+// Here the few jobs, transitions and receipts of the identity look up their certificates.
+var identityCertificatesSQL = `WITH job AS MATERIALIZED (
+    SELECT j.id::text AS id, j.destination, j.idempotency_key, ` + agentCSRRefsSQL("j.id::text") + ` AS ref FROM outbox j
+     WHERE j.tenant_id=$1 AND j.destination IN ('ca.issue','ca.renew','endpoint.renew')
+      AND convert_from(j.payload,'UTF8')::jsonb->>'identity_id'=$2::uuid::text
+      AND (j.destination<>'endpoint.renew' OR j.required_agent_role IN ('host','network'))
+  ), bound AS (
+    SELECT c.id FROM connector_delivery_receipts r
+      JOIN certificates c ON c.tenant_id=$1 AND c.fingerprint=r.fingerprint
+     WHERE r.tenant_id=$1 AND r.identity_id=$2::uuid
+      AND COALESCE(c.issuance_idempotency_key,'') NOT LIKE 'host-adopted:%'
+      AND COALESCE(c.source,'') NOT LIKE 'host-adopted:%'
+      AND ((r.destination='connector.deploy' AND r.status IN ('delivered','verified'))
+       OR (r.destination='connector.rollback' AND r.status='rolled_back'))
+    UNION
+    SELECT c.id FROM (
+       SELECT CASE t.event_type WHEN 'identity.issued' THEN 'issue:transition:' ELSE 'renew:transition:' END || t.idempotency_key AS key
+         FROM identity_transitions t
+        WHERE t.tenant_id=$1 AND t.identity_id=$2::uuid AND t.event_type IN ('identity.issued','identity.renewing')
+       UNION ALL
+       SELECT CASE job.destination WHEN 'ca.issue' THEN 'issue:' ELSE 'renew:' END || job.idempotency_key
+         FROM job WHERE job.destination IN ('ca.issue','ca.renew')) issued
+      JOIN certificates c ON c.tenant_id=$1 AND c.issuance_idempotency_key=issued.key AND c.issuance_idempotency_key<>''
+    UNION
+    SELECT c.id FROM job JOIN certificates c ON c.tenant_id=$1 AND split_part(c.issuance_idempotency_key,':',2)=job.id
+     WHERE job.destination='endpoint.renew' AND split_part(c.issuance_idempotency_key,':',1)='agentcsr'
+    UNION
+    SELECT c.id FROM job JOIN certificates c ON c.tenant_id=$1 AND split_part(c.issuance_idempotency_key,':',3)=job.ref
+     WHERE job.destination='endpoint.renew' AND c.issuance_idempotency_key LIKE 'agentcsr:v2:%'
+  )`
+
 // CertificateBoundToAnotherIdentity checks exact issuance and delivery facts
 // before an existing certificate is named as a predecessor for a new identity.
 func (s *Store) CertificateBoundToAnotherIdentity(ctx context.Context, tenantID, identityID, fingerprint string) (bool, error) {
@@ -86,8 +121,8 @@ func activeIdentityCertificateTx(ctx context.Context, tx pgx.Tx, tenantID, ident
 	if err := agentCSRRefsForIdentityTx(ctx, tx, tenantID, identityID); err != nil {
 		return err
 	}
-	return scanCertificate(tx.QueryRow(ctx, `SELECT `+certificateColumns+` FROM certificates
-            WHERE tenant_id=$1 AND status='active' AND `+identityRevocationBinding+`
+	return scanCertificate(tx.QueryRow(ctx, identityCertificatesSQL+` SELECT `+certificateColumns+` FROM certificates
+            WHERE tenant_id=$1 AND status='active' AND id IN (SELECT bound.id FROM bound)
             ORDER BY created_at DESC,id DESC LIMIT 1`, tenantID, identityID), c)
 }
 
@@ -104,8 +139,8 @@ func (s *Store) IdentityRevocationCertificates(ctx context.Context, tenantID, id
 		if err := agentCSRRefsForIdentityTx(ctx, tx, tenantID, identityID); err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT `+certificateColumns+` FROM certificates
-   WHERE tenant_id=$1 AND status <> 'revoked' AND `+identityRevocationBinding+`
+		rows, err := tx.Query(ctx, identityCertificatesSQL+` SELECT `+certificateColumns+` FROM certificates
+   WHERE tenant_id=$1 AND status <> 'revoked' AND id IN (SELECT bound.id FROM bound)
    ORDER BY created_at,id LIMIT $3`, tenantID, identityID, limit)
 		if err != nil {
 			return err
@@ -144,8 +179,8 @@ func (s *Store) IdentityRevocationCertificatesPage(ctx context.Context, tenantID
 		if err := agentCSRRefsForIdentityTx(ctx, tx, tenantID, identityID); err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT `+certificateColumns+` FROM certificates
-   WHERE tenant_id=$1 AND status <> 'revoked' AND `+identityRevocationBinding+`
+		rows, err := tx.Query(ctx, identityCertificatesSQL+` SELECT `+certificateColumns+` FROM certificates
+   WHERE tenant_id=$1 AND status <> 'revoked' AND id IN (SELECT bound.id FROM bound)
      AND ($3::timestamptz IS NULL OR (created_at,id) < ($3::timestamptz,$4::uuid))
    ORDER BY created_at DESC,id DESC LIMIT $5`, tenantID, identityID, afterTime, afterID, limit)
 		if err != nil {
@@ -172,8 +207,7 @@ func (s *Store) IdentityHasRevocationEvidence(ctx context.Context, tenantID, ide
 		if err := agentCSRRefsForIdentityTx(ctx, tx, tenantID, identityID); err != nil {
 			return err
 		}
-		return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM certificates
-   WHERE tenant_id=$1 AND `+identityRevocationBinding+`)`, tenantID, identityID).Scan(&found)
+		return tx.QueryRow(ctx, identityCertificatesSQL+` SELECT EXISTS (SELECT 1 FROM bound)`, tenantID, identityID).Scan(&found)
 	})
 	return found, err
 }

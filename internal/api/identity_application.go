@@ -601,17 +601,13 @@ func (a *API) identityApplicationRest(r *http.Request, tenantID string, view ide
 	ctx := r.Context()
 	id := identity.ID
 	if a.lifecycleAutomationPlan != nil && applicationSectionAllowed(ctx, tenantID, authz.LifecycleRead) {
-		plan, err := a.lifecycleAutomationPlan.LifecycleAutomationPlan(ctx, tenantID, time.Now().UTC())
+		item, err := a.lifecycleAutomationPlan.LifecycleAutomationItem(ctx, tenantID, id, time.Now().UTC())
 		if err != nil {
 			return identityApplicationView{}, err
 		}
-		for _, item := range plan.Items {
-			if item.IdentityID != id {
-				continue
-			}
+		if item != nil {
 			view.Renewal = applicationRenewal{Due: item.Due, NotAfter: item.NotAfter, Source: item.RenewalSource,
 				LatestRunStatus: item.LatestRunStatus, Blockers: append([]string{}, item.Blockers...)}
-			break
 		}
 	}
 	view.Renewal.NextAction = nextAutomatedAction(view.Identity.Status, view.Renewal)

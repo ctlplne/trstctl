@@ -5,6 +5,7 @@ package api
 import (
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 
@@ -14,7 +15,16 @@ import (
 // pageParams parses cursor-pagination query parameters, returning the page size
 // and the keyset start id.
 func (a *API) pageParams(r *http.Request) (limit int, after string, err error) {
-	limit, err = pageLimit(r)
+	return a.pageParamsUpTo(r, 100)
+}
+
+// wholeListPage is the largest page of the lists that the console, a picker or a script
+// reads to the end: identities, agents, owners and issuers. With 100 a page, a few readers
+// of an estate of 10,000 used up the tenant's requests of a minute.
+const wholeListPage = 1000
+
+func (a *API) pageParamsUpTo(r *http.Request, most int) (limit int, after string, err error) {
+	limit, err = pageLimitUpTo(r, most)
 	if err != nil {
 		return 0, "", err
 	}
@@ -32,16 +42,40 @@ func (a *API) pageParams(r *http.Request) (limit int, after string, err error) {
 // pageLimit parses just the page-size query parameter (1-100, default 20). It is
 // shared by handlers that decode their own keyset cursor, such as the certificate
 // inventory's composite expiry cursor (SPINE-006).
-func pageLimit(r *http.Request) (int, error) {
+func pageLimit(r *http.Request) (int, error) { return pageLimitUpTo(r, 100) }
+
+func pageLimitUpTo(r *http.Request, most int) (int, error) {
 	limit := 20
 	if s := r.URL.Query().Get("limit"); s != "" {
 		n, err := strconv.Atoi(s)
-		if err != nil || n < 1 || n > 100 {
-			return 0, errors.New("limit must be an integer between 1 and 100")
+		if err != nil || n < 1 || n > most {
+			return 0, fmt.Errorf("limit must be an integer between 1 and %d", most)
 		}
 		limit = n
 	}
 	return limit, nil
+}
+
+// topRows reads the limit of a report that is not paged: how many rows to return, or -1
+// for all of them.
+func topRows(r *http.Request) (int, error) {
+	s := r.URL.Query().Get("limit")
+	if s == "" {
+		return -1, nil
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 0 {
+		return 0, errStatus(http.StatusBadRequest, "limit must be an integer of 0 or more")
+	}
+	return n, nil
+}
+
+// firstRows returns the first limit rows, or all of them for a limit below 0.
+func firstRows[T any](rows []T, limit int) []T {
+	if limit >= 0 && limit < len(rows) {
+		return rows[:limit]
+	}
+	return rows
 }
 
 func encodeCursor(id string) string {

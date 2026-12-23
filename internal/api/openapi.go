@@ -2339,7 +2339,17 @@ func componentSchemas() map[string]*Schema {
 		"expiry_buckets":   {Type: "array", Items: ref("CertificateExpiryBucket")},
 		"source_breakdown": {Type: "array", Items: ref("CertificateSourceHealth")},
 		"expiring":         {Type: "array", Items: ref("CertificateHealthItem")},
-	}, "generated_at", "inventory_path", "expiring_path", "summary", "expiry_buckets", "source_breakdown", "expiring")
+		"key_algorithms": {Type: "array", Description: "active certificates by key algorithm, the most common first", Items: object(map[string]*Schema{
+			"name": str(), "count": {Type: "integer"},
+		}, "name", "count")},
+		"recorded_by_day": {Type: "array", Description: "certificates recorded on each of the last 30 days, in UTC; days without one are left out", Items: ref("CertificateDayCount")},
+		"expiring_by_day": {Type: "array", Description: "active certificates that expire on each of the next 90 days, in UTC; days without one are left out", Items: ref("CertificateDayCount")},
+		"renewal": object(map[string]*Schema{
+			"automatic":           {Type: "integer", Description: "active certificates served for a managed identity, or renewed by their own client"},
+			"manual":              {Type: "integer", Description: "the other active certificates, without those that are meant to expire"},
+			"manual_expiring_47d": {Type: "integer", Description: "those of the manual ones that expire within 47 days"},
+		}, "automatic", "manual", "manual_expiring_47d"),
+	}, "generated_at", "inventory_path", "expiring_path", "summary", "expiry_buckets", "source_breakdown", "expiring", "key_algorithms", "recorded_by_day", "expiring_by_day", "renewal")
 	rogueCertificateSummary := object(map[string]*Schema{
 		"total_analyzed":      {Type: "integer"},
 		"findings":            {Type: "integer"},
@@ -7558,7 +7568,10 @@ func componentSchemas() map[string]*Schema {
 	}, "credential_id", "subject", "kind", "privilege", "sensitivity", "exposure", "owner_active", "expires_at", "score", "components")
 	credentialRiskList := object(map[string]*Schema{
 		"credentials": {Type: "array", Items: ref("CredentialRisk")},
-	}, "credentials")
+		"total":       {Type: "integer", Description: "every credential that the filters let through, listed here or not"},
+		"critical":    {Type: "integer", Description: "those of them with a critical score"},
+		"high":        {Type: "integer", Description: "those of them with a high score"},
+	}, "credentials", "total", "critical", "high")
 	contextualRiskSummary := object(map[string]*Schema{
 		"total_analyzed":      {Type: "integer"},
 		"priorities":          {Type: "integer"},
@@ -9196,6 +9209,7 @@ func componentSchemas() map[string]*Schema {
 		"CertificateSourceHealth":               certificateSourceHealth,
 		"CertificateHealthItem":                 certificateHealthItem,
 		"CertificateHealthDashboard":            certificateHealthDashboard,
+		"CertificateDayCount":                   object(map[string]*Schema{"day": {Type: "string", Description: "date in UTC, such as 2026-12-31"}, "count": {Type: "integer"}}, "day", "count"),
 		"RogueCertificateSummary":               rogueCertificateSummary,
 		"RogueCertificateFinding":               rogueCertificateFinding,
 		"RogueCertificateRevokeRequest": object(map[string]*Schema{

@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
@@ -638,6 +639,19 @@ func joinReadModel() string { return strings.Join(ReadModelTables, ", ") }
 // (or a full rebuild) rather than treating the absence as an error.
 var ErrNoSnapshot = errors.New("store: no read-model snapshot")
 
+// ErrSnapshotTooLarge says that a tenant's rows do not fit into one JSON document of
+// PostgreSQL, which ends at 256 MB: about 30,000 to 50,000 certificate records.
+var ErrSnapshotTooLarge = errors.New("store: the read model is too large for a snapshot")
+
+// snapshotLimit reports PostgreSQL's size limits (SQLSTATE 54000) as ErrSnapshotTooLarge.
+func snapshotLimit(err error) error {
+	var limit *pgconn.PgError
+	if errors.As(err, &limit) && limit.Code == "54000" {
+		return fmt.Errorf("%w: %s", ErrSnapshotTooLarge, limit.Message)
+	}
+	return err
+}
+
 // WriteTenantSnapshot captures one tenant's current read-model rows. It is the
 // compatibility entry point for narrow callers; the periodic worker uses
 // WriteReadModelSnapshots so every tenant row belongs to one complete generation.
@@ -1046,7 +1060,7 @@ SELECT jsonb_build_object(
 			metadata.ID, int64(metadata.CoveredSequence), // #nosec G115 -- the projection sequence is stored in a PostgreSQL bigint throughout this file (CWE-190)
 			metadata.TenantCount, metadata.TenantSetSHA256, metadata.CapturedAt,
 		).Scan(&payload); err != nil {
-			return fmt.Errorf("store: capture snapshot payload: %w", err)
+			return fmt.Errorf("store: capture snapshot payload: %w", snapshotLimit(err))
 		}
 		defer secret.Wipe(payload)
 		encoded, err := protectSnapshotPayload(ctx, tenantID, metadata, payload, provider)
@@ -1065,7 +1079,7 @@ SELECT jsonb_build_object(
 			          created_at = now()`,
 			tenantID, int64(coveredSeq), SnapshotFormatVersion, encoded) // #nosec G115 -- event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190)
 		if err != nil {
-			return fmt.Errorf("store: write snapshot: %w", err)
+			return fmt.Errorf("store: write snapshot: %w", snapshotLimit(err))
 		}
 		return nil
 	})

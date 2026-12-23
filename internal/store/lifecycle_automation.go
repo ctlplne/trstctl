@@ -4,6 +4,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -27,10 +28,20 @@ type LifecycleAutomationInventory struct {
 	CertificateIssuanceKey    string
 	CertificateFingerprint    string
 	CertificateExternalCAID   string
-	LatestRunID               string
-	LatestRunStatus           string
-	RollbackRef               string
-	PendingRenewal            bool
+	// CertificateStatus is "revoked" when the endpoint still serves a certificate that
+	// was revoked, for RevocationReason; its replacement is due at once.
+	CertificateStatus string
+	RevocationReason  string
+	LatestRunID       string
+	LatestRunStatus   string
+	RollbackRef       string
+	PendingRenewal    bool
+	// Attributes are the identity's own; an operator's rollback hold is one of them.
+	Attributes json.RawMessage
+	// Monitored and RenewalFailed count the tenant's whole inventory, of which a page
+	// holds the first rows. They are the same in each row.
+	Monitored     int
+	RenewalFailed int
 	// DeliveryUnverified means an identity has an issued certificate and a
 	// failed connector delivery for it, but no successful served-certificate
 	// receipt. The plan may show this row; the scheduler must not renew it.
@@ -62,7 +73,26 @@ func (s *Store) ListLifecycleAutomationInventory(ctx context.Context, tenantID s
 	if limit <= 0 || limit > 500 {
 		limit = 500
 	}
-	return s.listLifecycleAutomationInventory(ctx, tenantID, limit)
+	return s.listLifecycleAutomationInventory(ctx, tenantID, "", automationInventoryByExpirySQL, limit)
+}
+
+const automationInventoryByExpirySQL = ` ORDER BY cert.not_after ASC NULLS LAST, i.id LIMIT $2`
+
+// LifecycleAutomationInventoryForIdentity returns the inventory's row of one identity,
+// wherever it stands in the order. It is empty for an identity that is not renewable.
+func (s *Store) LifecycleAutomationInventoryForIdentity(ctx context.Context, tenantID, identityID string) ([]LifecycleAutomationInventory, error) {
+	return s.listLifecycleAutomationInventory(ctx, tenantID,
+		` AND c.owner_id = (SELECT owner_id FROM identities WHERE tenant_id = $1 AND id = $2::uuid)`, ` AND i.id = $2::uuid`, identityID)
+}
+
+// LifecycleAutomationInventoryAfter returns the inventory in the order of the identities'
+// IDs, at most limit rows, from the first identity behind afterID. An empty afterID starts
+// at the beginning.
+func (s *Store) LifecycleAutomationInventoryAfter(ctx context.Context, tenantID, afterID string, limit int) ([]LifecycleAutomationInventory, error) {
+	if afterID == "" {
+		afterID = "00000000-0000-0000-0000-000000000000"
+	}
+	return s.listLifecycleAutomationInventory(ctx, tenantID, "", ` AND i.id > $2::uuid ORDER BY i.id LIMIT $3`, afterID, limit)
 }
 
 // LifecycleAutomationReportLimit bounds the inventory a report reads in one
@@ -73,108 +103,118 @@ const LifecycleAutomationReportLimit = 5000
 // ListLifecycleAutomationInventoryForReport is ListLifecycleAutomationInventory
 // for reports, bounded by LifecycleAutomationReportLimit instead of a page.
 func (s *Store) ListLifecycleAutomationInventoryForReport(ctx context.Context, tenantID string) ([]LifecycleAutomationInventory, error) {
-	return s.listLifecycleAutomationInventory(ctx, tenantID, LifecycleAutomationReportLimit)
+	return s.listLifecycleAutomationInventory(ctx, tenantID, "", automationInventoryByExpirySQL, LifecycleAutomationReportLimit)
 }
 
-func (s *Store) listLifecycleAutomationInventory(ctx context.Context, tenantID string, limit int) ([]LifecycleAutomationInventory, error) {
+// automationInventoryNamedSQL and automationInventorySQL are the inventory's statement. A
+// condition on c fits between them. A condition on i, the order and the limit fit after
+// the second. $1 is the tenant.
+const automationInventoryNamedSQL = `WITH named AS MATERIALIZED (
+  SELECT DISTINCT ON (c.owner_id, san) c.owner_id, san, c.fingerprint
+    FROM certificates AS c CROSS JOIN LATERAL unnest(c.sans) AS san
+   WHERE c.tenant_id = $1 AND c.status = 'active' AND (c.source = 'issued' OR c.issuance_idempotency_key <> '')
+     AND c.issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'`
+
+const automationInventorySQL = `
+   ORDER BY c.owner_id, san, c.not_after DESC NULLS LAST, c.created_at DESC, c.id
+), renewing AS MATERIALIZED (
+  SELECT CASE WHEN job.destination IN ('ca.renew', 'endpoint.renew')
+         THEN convert_from(job.payload, 'UTF8')::jsonb->>'identity_id' END AS identity_id
+    FROM outbox AS job
+   WHERE job.tenant_id = $1 AND job.status IN ('pending', 'processing') AND job.destination IN ('ca.renew', 'endpoint.renew')
+)
+SELECT i.id::text, i.name, i.status, i.owner_id::text, o.name,
+       cert.id::text, cert.not_before, cert.not_after, cert.validity_anchor,
+       cert.created_at, cert.issuance_idempotency_key,
+       cert.fingerprint, cert.issuing_external_ca_id, cert.status, coalesce(cert.revocation_reason, ''),
+       coalesce(run.id::text, ''), coalesce(run.status, ''), coalesce(run.rollback_ref, ''),
+       coalesce(i.attributes->>'deployment_target_id', ''),
+       coalesce(i.attributes->>'endpoint_replaces_identity_id', ''),
+       unverified.fingerprint IS NOT NULL,
+       i.id::text IN (SELECT renewing.identity_id FROM renewing WHERE renewing.identity_id IS NOT NULL),
+       coalesce(deployed.status, ''), i.attributes,
+       count(*) OVER (), count(*) FILTER (WHERE i.status = 'renewal_failed') OVER ()
+  FROM identities AS i
+  JOIN owners AS o
+    ON o.tenant_id = $1 AND o.tenant_id = i.tenant_id AND o.id = i.owner_id
+  LEFT JOIN LATERAL (
+       SELECT receipt.fingerprint, receipt.updated_at, receipt.status,
+              coalesce(receipt.latest_event_sequence, 0) AS sequence
+         FROM connector_delivery_receipts receipt
+         JOIN certificates served
+           ON served.tenant_id = $1 AND served.tenant_id = receipt.tenant_id
+          AND served.fingerprint = receipt.fingerprint
+          AND (served.source = 'issued' OR served.issuance_idempotency_key <> '')
+        WHERE receipt.tenant_id = $1 AND receipt.tenant_id = i.tenant_id
+          AND receipt.identity_id = i.id
+          AND ((receipt.destination = 'connector.deploy' AND receipt.status IN ('delivered', 'verified')
+            -- A revoked certificate stays the one to replace; see replacedWhenRevokedSQL.
+            AND (served.status = 'active' OR (served.status = 'revoked'
+              AND coalesce(served.revocation_reason, '') NOT IN ('cessationOfOperation', 'certificateHold')))
+            AND receipt.reason <> 'agent_delivered_verification_failed'
+            AND NOT EXISTS (SELECT 1 FROM connector_delivery_receipts failed
+              WHERE failed.tenant_id = $1 AND failed.tenant_id = receipt.tenant_id
+                AND failed.identity_id = receipt.identity_id
+                AND failed.destination = 'connector.deploy' AND failed.status = 'verify_failed'
+                AND failed.idempotency_key = receipt.idempotency_key || ':verified'))
+            OR (receipt.destination = 'connector.rollback' AND receipt.status = 'rolled_back' AND served.status IN ('active', 'superseded')))
+        ORDER BY coalesce(receipt.latest_event_sequence, 0) DESC, receipt.updated_at DESC, receipt.id DESC LIMIT 1
+  ) AS deployed ON true
+  LEFT JOIN LATERAL (
+       SELECT receipt.fingerprint
+         FROM connector_delivery_receipts receipt
+         JOIN certificates candidate
+           ON candidate.tenant_id = $1 AND candidate.tenant_id = receipt.tenant_id
+          AND candidate.fingerprint = receipt.fingerprint
+          AND (candidate.source = 'issued' OR candidate.issuance_idempotency_key <> '') AND candidate.status = 'active'
+          -- The receipt already identifies the exact identity and leaf.
+          -- Reassigning the responder cannot clear the verification hold.
+        WHERE receipt.tenant_id = $1 AND receipt.tenant_id = i.tenant_id
+          AND receipt.identity_id = i.id
+          AND receipt.destination = 'connector.deploy'
+          AND receipt.status IN ('failed', 'verify_failed')
+          AND (deployed.updated_at IS NULL
+            OR (coalesce(receipt.latest_event_sequence, 0) > 0 AND deployed.sequence > 0
+              AND receipt.latest_event_sequence > deployed.sequence)
+            OR (coalesce(receipt.latest_event_sequence, 0) > 0 AND deployed.sequence = 0)
+            OR (coalesce(receipt.latest_event_sequence, 0) = 0 AND deployed.sequence = 0
+              AND receipt.updated_at >= deployed.updated_at))
+        ORDER BY coalesce(receipt.latest_event_sequence, 0) DESC, receipt.updated_at DESC, receipt.id DESC LIMIT 1
+  ) AS unverified ON true
+  -- The certificate that the receipts name, or for an identity without any receipt the
+  -- newest one with its owner and name. Two joins by equality: one condition with an OR
+  -- would read every certificate of the tenant for every identity.
+  LEFT JOIN named ON deployed.fingerprint IS NULL AND unverified.fingerprint IS NULL
+       AND named.owner_id = i.owner_id AND named.san = i.name
+       AND NOT EXISTS (SELECT 1 FROM connector_delivery_receipts prior
+         WHERE prior.tenant_id = $1 AND prior.tenant_id = i.tenant_id AND prior.identity_id = i.id)
+  JOIN certificates AS cert
+    ON cert.tenant_id = $1 AND cert.tenant_id = i.tenant_id
+   AND cert.fingerprint = coalesce(deployed.fingerprint, unverified.fingerprint, named.fingerprint)
+   AND (cert.source = 'issued' OR cert.issuance_idempotency_key <> '')
+   AND cert.issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
+   AND (cert.status IN ('active', 'superseded') OR (cert.status = 'revoked' AND cert.fingerprint = deployed.fingerprint))
+  LEFT JOIN LATERAL (
+       SELECT r.id, r.status, r.rollback_ref
+         FROM lifecycle_rotation_runs AS r
+        WHERE r.tenant_id = $1
+          AND r.tenant_id = i.tenant_id
+          AND r.identity_id = i.id
+        ORDER BY r.updated_at DESC, r.id DESC
+        LIMIT 1
+  ) AS run ON true
+ WHERE i.tenant_id = $1
+   AND i.kind = 'x509_certificate'
+   AND i.status IN ('deployed', 'renewing', 'renewal_failed')
+   AND NOT EXISTS (SELECT 1 FROM identities replacement
+     WHERE replacement.tenant_id = $1 AND replacement.tenant_id = i.tenant_id
+       AND replacement.attributes->>'endpoint_replaces_identity_id' = i.id::text
+       AND replacement.status IN ('issued', 'deployed', 'renewing', 'renewal_failed'))`
+
+func (s *Store) listLifecycleAutomationInventory(ctx context.Context, tenantID, namedIf, tail string, args ...any) ([]LifecycleAutomationInventory, error) {
 	var out []LifecycleAutomationInventory
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `
-			SELECT i.id::text, i.name, i.status, i.owner_id::text, o.name,
-			       cert.id::text, cert.not_before, cert.not_after, cert.validity_anchor,
-			       cert.created_at, cert.issuance_idempotency_key,
-			       cert.fingerprint, cert.issuing_external_ca_id,
-			       coalesce(run.id::text, ''), coalesce(run.status, ''), coalesce(run.rollback_ref, ''),
-			       coalesce(i.attributes->>'deployment_target_id', ''),
-			       coalesce(i.attributes->>'endpoint_replaces_identity_id', ''),
-			       unverified.fingerprint IS NOT NULL,
-			       EXISTS (SELECT 1 FROM outbox job WHERE job.tenant_id = $1 AND job.tenant_id = i.tenant_id
-			         AND job.status IN ('pending', 'processing')
-			         AND CASE WHEN job.destination IN ('ca.renew', 'endpoint.renew')
-			         THEN convert_from(job.payload, 'UTF8')::jsonb->>'identity_id' = i.id::text ELSE false END),
-			       coalesce(deployed.status, '')
-			  FROM identities AS i
-			  JOIN owners AS o
-			    ON o.tenant_id = $1 AND o.tenant_id = i.tenant_id AND o.id = i.owner_id
-			  LEFT JOIN LATERAL (
-			       SELECT receipt.fingerprint, receipt.updated_at, receipt.status,
-			              coalesce(receipt.latest_event_sequence, 0) AS sequence
-			         FROM connector_delivery_receipts receipt
-			         JOIN certificates served
-			           ON served.tenant_id = $1 AND served.tenant_id = receipt.tenant_id
-			          AND served.fingerprint = receipt.fingerprint
-			          AND (served.source = 'issued' OR served.issuance_idempotency_key <> '')
-			        WHERE receipt.tenant_id = $1 AND receipt.tenant_id = i.tenant_id
-			          AND receipt.identity_id = i.id
-			          AND ((receipt.destination = 'connector.deploy' AND receipt.status IN ('delivered', 'verified') AND served.status = 'active'
-			            AND receipt.reason <> 'agent_delivered_verification_failed'
-			            AND NOT EXISTS (SELECT 1 FROM connector_delivery_receipts failed
-			              WHERE failed.tenant_id = $1 AND failed.tenant_id = receipt.tenant_id
-			                AND failed.identity_id = receipt.identity_id
-			                AND failed.destination = 'connector.deploy' AND failed.status = 'verify_failed'
-			                AND failed.idempotency_key = receipt.idempotency_key || ':verified'))
-			            OR (receipt.destination = 'connector.rollback' AND receipt.status = 'rolled_back' AND served.status IN ('active', 'superseded')))
-			        ORDER BY coalesce(receipt.latest_event_sequence, 0) DESC, receipt.updated_at DESC, receipt.id DESC LIMIT 1
-		  ) AS deployed ON true
-		  LEFT JOIN LATERAL (
-		       SELECT receipt.fingerprint
-		         FROM connector_delivery_receipts receipt
-		         JOIN certificates candidate
-		           ON candidate.tenant_id = $1 AND candidate.tenant_id = receipt.tenant_id
-		          AND candidate.fingerprint = receipt.fingerprint
-		          AND (candidate.source = 'issued' OR candidate.issuance_idempotency_key <> '') AND candidate.status = 'active'
-		          -- The receipt already identifies the exact identity and leaf.
-		          -- Reassigning the responder cannot clear the verification hold.
-		        WHERE receipt.tenant_id = $1 AND receipt.tenant_id = i.tenant_id
-		          AND receipt.identity_id = i.id
-		          AND receipt.destination = 'connector.deploy'
-		          AND receipt.status IN ('failed', 'verify_failed')
-		          AND (deployed.updated_at IS NULL
-		            OR (coalesce(receipt.latest_event_sequence, 0) > 0 AND deployed.sequence > 0
-		              AND receipt.latest_event_sequence > deployed.sequence)
-		            OR (coalesce(receipt.latest_event_sequence, 0) > 0 AND deployed.sequence = 0)
-		            OR (coalesce(receipt.latest_event_sequence, 0) = 0 AND deployed.sequence = 0
-		              AND receipt.updated_at >= deployed.updated_at))
-		        ORDER BY coalesce(receipt.latest_event_sequence, 0) DESC, receipt.updated_at DESC, receipt.id DESC LIMIT 1
-		  ) AS unverified ON true
-		  JOIN LATERAL (
-			       SELECT c.id, c.not_before, c.not_after, c.validity_anchor,
-			              c.created_at, c.issuance_idempotency_key, c.fingerprint, c.issuing_external_ca_id
-			         FROM certificates AS c
-			        WHERE c.tenant_id = $1
-			          AND c.tenant_id = i.tenant_id
-		          AND ((deployed.fingerprint IS NOT NULL AND c.fingerprint = deployed.fingerprint)
-		            OR (deployed.fingerprint IS NULL AND unverified.fingerprint IS NOT NULL
-		                AND c.fingerprint = unverified.fingerprint)
-		            OR (deployed.fingerprint IS NULL AND NOT EXISTS (
-			                  SELECT 1 FROM connector_delivery_receipts prior
-			                   WHERE prior.tenant_id = $1 AND prior.tenant_id = i.tenant_id
-			                     AND prior.identity_id = i.id)
-			                AND c.status = 'active' AND c.owner_id = i.owner_id AND i.name = ANY(c.sans)))
-			          AND (c.source = 'issued' OR c.issuance_idempotency_key <> '')
-		          AND c.issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
-			          AND c.status IN ('active', 'superseded')
-			        ORDER BY c.not_after DESC NULLS LAST, c.created_at DESC, c.id
-			        LIMIT 1
-			  ) AS cert ON true
-			  LEFT JOIN LATERAL (
-			       SELECT r.id, r.status, r.rollback_ref
-			         FROM lifecycle_rotation_runs AS r
-			        WHERE r.tenant_id = $1
-			          AND r.tenant_id = i.tenant_id
-			          AND r.identity_id = i.id
-			        ORDER BY r.updated_at DESC, r.id DESC
-			        LIMIT 1
-			  ) AS run ON true
-			 WHERE i.tenant_id = $1
-			   AND i.kind = 'x509_certificate'
-			   AND i.status IN ('deployed', 'renewing', 'renewal_failed')
-			   AND NOT EXISTS (SELECT 1 FROM identities replacement
-			     WHERE replacement.tenant_id = $1 AND replacement.tenant_id = i.tenant_id
-			       AND replacement.attributes->>'endpoint_replaces_identity_id' = i.id::text
-			       AND replacement.status IN ('issued', 'deployed', 'renewing', 'renewal_failed'))
-			 ORDER BY cert.not_after ASC NULLS LAST, i.id
-			 LIMIT $2`, tenantID, limit)
+		rows, err := tx.Query(ctx, automationInventoryNamedSQL+namedIf+automationInventorySQL+tail, append([]any{tenantID}, args...)...)
 		if err != nil {
 			return err
 		}
@@ -186,10 +226,10 @@ func (s *Store) listLifecycleAutomationInventory(ctx context.Context, tenantID s
 				&item.OwnerID, &item.OwnerName, &item.CertificateID,
 				&item.CertificateStart, &item.CertificateEnd, &item.CertificateValidityAnchor,
 				&item.CertificateCreatedAt, &item.CertificateIssuanceKey,
-				&item.CertificateFingerprint, &item.CertificateExternalCAID,
+				&item.CertificateFingerprint, &item.CertificateExternalCAID, &item.CertificateStatus, &item.RevocationReason,
 				&item.LatestRunID, &item.LatestRunStatus, &item.RollbackRef,
 				&item.TargetID, &item.PredecessorID, &item.DeliveryUnverified,
-				&item.PendingRenewal, &item.DeployedStatus,
+				&item.PendingRenewal, &item.DeployedStatus, &item.Attributes, &item.Monitored, &item.RenewalFailed,
 			); err != nil {
 				return err
 			}
@@ -216,4 +256,39 @@ func (s *Store) GetLifecycleAutomationOutboxSummary(ctx context.Context, tenantI
 			&summary.Pending, &summary.Processing, &summary.Failed)
 	})
 	return summary, err
+}
+
+// OpenRenewals returns the identities of a tenant that have a renewal queued or running.
+func (s *Store) OpenRenewals(ctx context.Context, tenantID string) (map[string]bool, error) {
+	return s.textSet(ctx, tenantID, `SELECT DISTINCT convert_from(payload, 'UTF8')::jsonb->>'identity_id' FROM outbox
+		 WHERE tenant_id = $1 AND status IN ('pending', 'processing') AND destination IN ('ca.renew', 'endpoint.renew')`)
+}
+
+// SharedTargets returns the destinations of a tenant that more than one active identity
+// may write to. Only for these is ConflictingTargetBindings worth asking.
+func (s *Store) SharedTargets(ctx context.Context, tenantID string) (map[string]bool, error) {
+	return s.textSet(ctx, tenantID, `SELECT attributes->>'deployment_target_id' FROM identities
+		 WHERE tenant_id = $1 AND kind IN ('x509_certificate', 'x509') AND status IN ('issued', 'deployed', 'renewing', 'renewal_failed')
+		   AND attributes->>'deployment_target_id' <> ''
+		 GROUP BY 1 HAVING count(*) > 1`)
+}
+
+// textSet collects a query's only column. It leaves NULL out.
+func (s *Store) textSet(ctx context.Context, tenantID, query string) (map[string]bool, error) {
+	out := map[string]bool{}
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, query, tenantID)
+		if err != nil {
+			return err
+		}
+		var value *string
+		_, err = pgx.ForEachRow(rows, []any{&value}, func() error {
+			if value != nil {
+				out[*value] = true
+			}
+			return nil
+		})
+		return err
+	})
+	return out, err
 }

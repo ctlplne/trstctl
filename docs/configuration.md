@@ -255,7 +255,7 @@ beyond pointing them at the same datastores.
 | --- | --- | --- |
 | `TRSTCTL_HA_LEADER_ELECTION` | `true` (unset defaults on) | Gates the continuous background workers — the projector tailer, outbox dispatcher, GC sweeps, CRL scheduler, audit-retention worker, and snapshot worker — behind a PostgreSQL session-scoped advisory lock so exactly one replica runs them; every replica still serves reads. Leave it on for any multi-replica deployment: turning it off with more than one replica reintroduces double-projection. The leader frees the lock automatically on crash, so a follower fails over with no lease tuning. |
 | `TRSTCTL_HA_LEADER_CAMPAIGN_INTERVAL` | `3s` | How often a follower retries to acquire leadership, and how often the leader re-checks it still holds the lock. Shorter gives faster failover at the cost of more try-lock probes. |
-| `TRSTCTL_HA_SNAPSHOT_INTERVAL` | `5m` | How often the leader persists a read-model snapshot at the current projection checkpoint (SPINE-007), so a later cold boot / DR restore replays only the tail instead of the full event log. Set `0` to disable periodic snapshots (boot then does a full checkpoint catch-up; the log stays the source of truth). |
+| `TRSTCTL_HA_SNAPSHOT_INTERVAL` | `5m` | How often the leader persists a read-model snapshot at the current projection checkpoint (SPINE-007), so a later cold boot / DR restore replays only the tail instead of the full event log. A large installation takes them less often or not at all ([details](performance-capacity.md#read-model-snapshots)). Set `0` to disable periodic snapshots (boot then does a full checkpoint catch-up; the log stays the source of truth). |
 
 ### Cross-cluster federation
 
@@ -6233,8 +6233,9 @@ actionable error naming the field to set:
 
 In `regulated` mode, CA key ceremonies also need at least two custodian approvals
 besides the opener, whatever the request asks for (see `ca.ceremony_min_approvals`).
-Managed CA leaves require the separate `ca.hierarchy_revocation_base_url` before
-issuance in this mode. It must be the externally reachable HTTP(S) origin of this
+A CA created in trstctl issues nothing in this mode until the separate
+`ca.hierarchy_revocation_base_url` is set; the start does not ask for it, because it does
+not know whether you will have such a CA. It must be the externally reachable HTTP(S) origin of this
 control plane. Set it before creating an online intermediate so its signed
 certificate carries the parent's CRL and OCSP addresses. Each subsequent leaf
 carries its own issuer's addresses. Existing and imported certificates keep

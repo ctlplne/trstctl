@@ -1820,6 +1820,11 @@
     "type": "string"
    },
    {
+    "name": "all",
+    "type": "boolean",
+    "description": "Revoke every working certificate of this agent instead of one, for a host that is lost or was rebuilt"
+   },
+   {
     "name": "fingerprint",
     "type": "string"
    },
@@ -5413,7 +5418,7 @@
    {
     "name": "preview_fingerprint",
     "type": "string",
-    "description": "Echo the request fingerprint for this operator, selected certificate, signing policy and destination revision"
+    "description": "The preview's request_fingerprint"
    },
    {
     "name": "reason",
@@ -5454,7 +5459,7 @@
    {
     "name": "preview_fingerprint",
     "type": "string",
-    "description": "Echo the request fingerprint for this operator, selected certificate, signing policy and destination revision"
+    "description": "The preview's request_fingerprint"
    },
    {
     "name": "reason",

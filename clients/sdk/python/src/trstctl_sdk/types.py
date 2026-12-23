@@ -1815,6 +1815,7 @@ AgentCertRevocation = TypedDict(
         'reason': str,
         'revoked_at': str,
         'serial': str,
+        'serials': list[str],
     },
     total=False,
 )
@@ -1823,6 +1824,7 @@ AgentCertRevocationRequest = TypedDict(
     'AgentCertRevocationRequest',
     {
         'agent': str,
+        'all': bool,
         'fingerprint': str,
         'reason': str,
         'serial': str,
@@ -3385,6 +3387,7 @@ BulkRevokeItem = TypedDict(
     {
         'error': str,
         'id': str,
+        'notice': str,
         'status': str,
     },
     total=False,
@@ -4737,6 +4740,15 @@ CertificateDERRecoveryRequest = TypedDict(
     total=False,
 )
 
+CertificateDayCount = TypedDict(
+    'CertificateDayCount',
+    {
+        'count': int,
+        'day': str,
+    },
+    total=False,
+)
+
 CertificateExpiryBucket = TypedDict(
     'CertificateExpiryBucket',
     {
@@ -4750,10 +4762,14 @@ CertificateHealthDashboard = TypedDict(
     'CertificateHealthDashboard',
     {
         'expiring': list[dict[str, Any]],
+        'expiring_by_day': list[dict[str, Any]],
         'expiring_path': str,
         'expiry_buckets': list[dict[str, Any]],
         'generated_at': str,
         'inventory_path': str,
+        'key_algorithms': list[dict[str, Any]],
+        'recorded_by_day': list[dict[str, Any]],
+        'renewal': dict[str, Any],
         'source_breakdown': list[dict[str, Any]],
         'summary': dict[str, Any],
     },
@@ -5830,6 +5846,9 @@ CredentialRiskList = TypedDict(
     'CredentialRiskList',
     {
         'credentials': list[dict[str, Any]],
+        'critical': int,
+        'high': int,
+        'total': int,
     },
     total=False,
 )

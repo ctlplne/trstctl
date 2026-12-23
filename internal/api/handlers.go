@@ -378,7 +378,7 @@ func (a *API) listOwners(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, problemUnauthorized())
 		return
 	}
-	limit, after, err := a.pageParams(r)
+	limit, after, err := a.pageParamsUpTo(r, wholeListPage)
 	if err != nil {
 		a.writeError(w, errStatusFrom(http.StatusBadRequest, err))
 		return
@@ -503,7 +503,7 @@ func (a *API) listIssuers(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, problemUnauthorized())
 		return
 	}
-	limit, after, err := a.pageParams(r)
+	limit, after, err := a.pageParamsUpTo(r, wholeListPage)
 	if err != nil {
 		a.writeError(w, errStatusFrom(http.StatusBadRequest, err))
 		return
@@ -720,7 +720,7 @@ func (a *API) listIdentities(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errStatus(http.StatusBadRequest, "include_summary must be true or false"))
 		return
 	}
-	limit, after, err := a.pageParams(r)
+	limit, after, err := a.pageParamsUpTo(r, wholeListPage)
 	if err != nil {
 		a.writeError(w, errStatusFrom(http.StatusBadRequest, err))
 		return

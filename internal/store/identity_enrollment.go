@@ -17,8 +17,8 @@ func (s *Store) IdentityFirstEnrollment(ctx context.Context, tenantID, identityI
 		if err := agentCSRRefsForIdentityTx(ctx, tx, tenantID, identityID); err != nil {
 			return err
 		}
-		scanErr := tx.QueryRow(ctx, `SELECT id::text, enrollment_protocol FROM certificates
-   WHERE tenant_id=$1 AND `+identityRevocationBinding+`
+		scanErr := tx.QueryRow(ctx, identityCertificatesSQL+` SELECT id::text, enrollment_protocol FROM certificates
+   WHERE tenant_id=$1 AND id IN (SELECT bound.id FROM bound)
    ORDER BY created_at,id LIMIT 1`, tenantID, identityID).Scan(&certificateID, &protocol)
 		if errors.Is(scanErr, pgx.ErrNoRows) {
 			return nil

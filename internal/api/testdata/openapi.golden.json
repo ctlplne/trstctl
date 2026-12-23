@@ -7323,6 +7323,13 @@
           },
           "serial": {
             "type": "string"
+          },
+          "serials": {
+            "description": "The certificates that a request for all of them revoked, newest first.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -7335,6 +7342,10 @@
         "properties": {
           "agent": {
             "type": "string"
+          },
+          "all": {
+            "description": "Revoke every working certificate of this agent instead of one, for a host that is lost or was rebuilt. Do not send serial or fingerprint with it.",
+            "type": "boolean"
           },
           "fingerprint": {
             "type": "string"
@@ -13611,6 +13622,10 @@
             "format": "uuid",
             "type": "string"
           },
+          "notice": {
+            "description": "What the revocation leaves to do: the names of the identities whose endpoints still serve this certificate, and whether trstctl replaces it.",
+            "type": "string"
+          },
           "status": {
             "enum": [
               "revoked",
@@ -17638,6 +17653,22 @@
         ],
         "type": "object"
       },
+      "CertificateDayCount": {
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "day": {
+            "description": "date in UTC, such as 2026-12-31",
+            "type": "string"
+          }
+        },
+        "required": [
+          "day",
+          "count"
+        ],
+        "type": "object"
+      },
       "CertificateExpiryBucket": {
         "properties": {
           "count": {
@@ -17674,6 +17705,13 @@
             },
             "type": "array"
           },
+          "expiring_by_day": {
+            "description": "active certificates that expire on each of the next 90 days, in UTC; days without one are left out",
+            "items": {
+              "$ref": "#/components/schemas/CertificateDayCount"
+            },
+            "type": "array"
+          },
           "expiring_path": {
             "type": "string"
           },
@@ -17689,6 +17727,54 @@
           },
           "inventory_path": {
             "type": "string"
+          },
+          "key_algorithms": {
+            "description": "active certificates by key algorithm, the most common first",
+            "items": {
+              "properties": {
+                "count": {
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "count"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "recorded_by_day": {
+            "description": "certificates recorded on each of the last 30 days, in UTC; days without one are left out",
+            "items": {
+              "$ref": "#/components/schemas/CertificateDayCount"
+            },
+            "type": "array"
+          },
+          "renewal": {
+            "properties": {
+              "automatic": {
+                "description": "active certificates served for a managed identity, or renewed by their own client",
+                "type": "integer"
+              },
+              "manual": {
+                "description": "the other active certificates, without those that are meant to expire",
+                "type": "integer"
+              },
+              "manual_expiring_47d": {
+                "description": "those of the manual ones that expire within 47 days",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "automatic",
+              "manual",
+              "manual_expiring_47d"
+            ],
+            "type": "object"
           },
           "source_breakdown": {
             "items": {
@@ -17707,7 +17793,11 @@
           "summary",
           "expiry_buckets",
           "source_breakdown",
-          "expiring"
+          "expiring",
+          "key_algorithms",
+          "recorded_by_day",
+          "expiring_by_day",
+          "renewal"
         ],
         "type": "object"
       },
@@ -22745,10 +22835,25 @@
               "$ref": "#/components/schemas/CredentialRisk"
             },
             "type": "array"
+          },
+          "critical": {
+            "description": "those of them with a critical score",
+            "type": "integer"
+          },
+          "high": {
+            "description": "those of them with a high score",
+            "type": "integer"
+          },
+          "total": {
+            "description": "every credential that the filters let through, listed here or not",
+            "type": "integer"
           }
         },
         "required": [
-          "credentials"
+          "credentials",
+          "total",
+          "critical",
+          "high"
         ],
         "type": "object"
       },
@@ -37244,6 +37349,7 @@
             "enum": [
               "ari",
               "fixed_deadline",
+              "revoked",
               "not_due",
               "in_flight",
               "target_conflict",
@@ -69005,7 +69111,7 @@
             "type": "integer"
           },
           "preview_fingerprint": {
-            "description": "Echo the request fingerprint for this operator, selected certificate, signing policy and destination revision.",
+            "description": "The preview's request_fingerprint. Required with selected_certificate_id, optional otherwise: when it is sent, the request is refused with 409 if the preview no longer holds.",
             "type": "string"
           },
           "reason": {
@@ -81578,7 +81684,7 @@
             }
           },
           {
-            "description": "maximum items per page (1-100, default 20)",
+            "description": "maximum items per page (1-1000, default 20)",
             "in": "query",
             "name": "limit",
             "schema": {
@@ -97837,7 +97943,7 @@
             }
           },
           {
-            "description": "maximum items per page (1-100, default 20)",
+            "description": "maximum items per page (1-1000, default 20)",
             "in": "query",
             "name": "limit",
             "schema": {
@@ -102434,7 +102540,7 @@
         "operationId": "listIssuers",
         "parameters": [
           {
-            "description": "maximum items per page (1-100, default 20)",
+            "description": "maximum items per page (1-1000, default 20)",
             "in": "query",
             "name": "limit",
             "schema": {
@@ -106668,6 +106774,16 @@
     "/api/v1/nhi/inventory": {
       "get": {
         "operationId": "listNHIInventory",
+        "parameters": [
+          {
+            "description": "return at most this many rows, 0 for the counts alone; every count still covers all rows. All rows when omitted",
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -109256,7 +109372,7 @@
         "operationId": "listOwners",
         "parameters": [
           {
-            "description": "maximum items per page (1-100, default 20)",
+            "description": "maximum items per page (1-1000, default 20)",
             "in": "query",
             "name": "limit",
             "schema": {
@@ -110218,6 +110334,24 @@
     "/api/v1/ownership/attribution": {
       "get": {
         "operationId": "listOwnershipAttribution",
+        "parameters": [
+          {
+            "description": "return at most this many rows, 0 for the counts alone; every count still covers all rows. All rows when omitted",
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "return only the records whose id, reference or name is this, in upper or lower case; repeat the parameter for up to 100 of them",
+            "in": "query",
+            "name": "match",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -115912,6 +116046,16 @@
     "/api/v1/risk/contextual-priorities": {
       "get": {
         "operationId": "listContextualRiskPriorities",
+        "parameters": [
+          {
+            "description": "return at most this many rows, 0 for the counts alone; every count still covers all rows. All rows when omitted",
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -115977,6 +116121,48 @@
     "/api/v1/risk/credentials": {
       "get": {
         "operationId": "listRiskScores",
+        "parameters": [
+          {
+            "description": "score (default) or expiry",
+            "in": "query",
+            "name": "sort",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "only credentials with at least this score",
+            "in": "query",
+            "name": "min_score",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "description": "only credentials of at least this privilege: low, standard, high or critical",
+            "in": "query",
+            "name": "privilege",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "active, or inactive for credentials without an active owner",
+            "in": "query",
+            "name": "owner",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "return at most this many rows, 0 for the counts alone; every count still covers all rows. All rows when omitted",
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {

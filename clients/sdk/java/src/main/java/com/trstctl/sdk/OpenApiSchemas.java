@@ -353,6 +353,7 @@ public final class OpenApiSchemas {
       "CertificateDERRecovery",
       "CertificateDERRecoveryRecord",
       "CertificateDERRecoveryRequest",
+      "CertificateDayCount",
       "CertificateExpiryBucket",
       "CertificateHealthDashboard",
       "CertificateHealthItem",
