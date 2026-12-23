@@ -207,7 +207,8 @@ func (s *Store) IdentityHasRevocationEvidence(ctx context.Context, tenantID, ide
 		if err := agentCSRRefsForIdentityTx(ctx, tx, tenantID, identityID); err != nil {
 			return err
 		}
-		return tx.QueryRow(ctx, identityCertificatesSQL+` SELECT EXISTS (SELECT 1 FROM bound)`, tenantID, identityID).Scan(&found)
+		return tx.QueryRow(ctx, identityCertificatesSQL+` SELECT EXISTS (SELECT 1 FROM certificates
+   WHERE tenant_id=$1 AND id IN (SELECT bound.id FROM bound))`, tenantID, identityID).Scan(&found)
 	})
 	return found, err
 }
