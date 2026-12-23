@@ -178,6 +178,13 @@ func (s *Store) ApplyPAMEmergencyRespondersSetSoleTx(ctx context.Context, tx pgx
 	return nil
 }
 
+// ApplyPAMEmergencyResponderRemovedTx projects pam.emergency.responder_removed:
+// one responder leaves the list and every other entry keeps its author.
+func (s *Store) ApplyPAMEmergencyResponderRemovedTx(ctx context.Context, tx pgx.Tx, tenantID, subject string) error {
+	_, err := tx.Exec(ctx, `DELETE FROM pam_emergency_responders WHERE tenant_id = $1 AND subject = $2`, tenantID, subject)
+	return err
+}
+
 // ListPAMEmergencyResponders returns a tenant's named responders.
 func (s *Store) ListPAMEmergencyResponders(ctx context.Context, tenantID string) ([]string, error) {
 	out := []string{}
@@ -242,6 +249,17 @@ func (s *Store) ApplyPAMEmergencyOpenedTx(ctx context.Context, tx pgx.Tx, tenant
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending', $10)
 		ON CONFLICT (tenant_id, session_id) DO NOTHING`,
 		tenantID, g.SessionID, g.Responder, g.Reason, g.TargetType, g.TargetID, g.Role, g.OpenedAt.UTC(), g.ExpiresAt.UTC(), notified)
+	return err
+}
+
+// ApplyPAMEmergencyFailedTx projects pam.emergency.failed: a grant whose
+// opening did not complete is closed as not opened, with the reason as its
+// note. A grant already reviewed stays as it is.
+func (s *Store) ApplyPAMEmergencyFailedTx(ctx context.Context, tx pgx.Tx, tenantID, sessionID, failure string) error {
+	_, err := tx.Exec(ctx, `UPDATE pam_emergency_grants
+		SET review_status = 'not_opened', review_notes = $3
+		WHERE tenant_id = $1 AND session_id = $2 AND review_status = 'pending'`,
+		tenantID, sessionID, failure)
 	return err
 }
 

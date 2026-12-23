@@ -168,6 +168,8 @@ var projectionEventConstants = map[string]string{
 	projections.EventPAMFolderDeleted:                         "EventPAMFolderDeleted",
 	projections.EventPAMTargetFolderSet:                       "EventPAMTargetFolderSet",
 	projections.EventPAMEmergencyRespondersSet:                "EventPAMEmergencyRespondersSet",
+	projections.EventPAMEmergencyResponderRemoved:             "EventPAMEmergencyResponderRemoved",
+	projections.EventPAMEmergencyFailed:                       "EventPAMEmergencyFailed",
 	projections.EventPAMEmergencyOpened:                       "EventPAMEmergencyOpened",
 	projections.EventPAMEmergencyReviewed:                     "EventPAMEmergencyReviewed",
 	projections.EventPAMDiscoverySourceSaved:                  "EventPAMDiscoverySourceSaved",

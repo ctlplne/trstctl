@@ -11744,6 +11744,7 @@ NHIReviewCampaign = TypedDict(
         'reviewer_subject': str,
         'revoked_count': int,
         'scope': str,
+        'sole_operator': bool,
         'status': str,
         'tenant_id': str,
         'updated_at': str,
@@ -11768,6 +11769,7 @@ NHIReviewCampaignStartRequest = TypedDict(
         'name': str,
         'reviewer_subject': str,
         'scope': str,
+        'single_operator': bool,
     },
     total=False,
 )
@@ -11791,6 +11793,7 @@ NHIReviewGenerateRequest = TypedDict(
         'name': str,
         'older_than_days': int,
         'reviewer_subject': str,
+        'single_operator': bool,
         'source': str,
         'target': str,
     },
@@ -12511,6 +12514,7 @@ OffboardMemberRequest = TypedDict(
 OffboardMemberResponse = TypedDict(
     'OffboardMemberResponse',
     {
+        'ended': dict[str, Any],
         'member': dict[str, Any],
         'revoked_token_count': int,
         'rotation_evidence': str,

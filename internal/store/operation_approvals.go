@@ -1028,6 +1028,31 @@ func (s *Store) ListOperationApprovalsPage(ctx context.Context, tenantID string,
 	return out, err
 }
 
+// ListOpenOperationApprovalsRequestedBy returns the requests a person opened
+// that still wait or still carry an unused approval, oldest first. Offboarding
+// withdraws them.
+func (s *Store) ListOpenOperationApprovalsRequestedBy(ctx context.Context, tenantID, requester string, limit int) ([]OperationApprovalRequest, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 500
+	}
+	var out []OperationApprovalRequest
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT `+operationApprovalColumns+` FROM operation_approval_requests r
+			 WHERE r.tenant_id = $1 AND r.requester = $2
+			   AND r.status IN ('pending', 'approved') AND r.expires_at > now()
+			 ORDER BY r.created_at, r.id LIMIT $3`, tenantID, requester, limit)
+		if err != nil {
+			return err
+		}
+		out, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (OperationApprovalRequest, error) {
+			return scanOperationApproval(row)
+		})
+		return err
+	})
+	return out, err
+}
+
 // ConsumedOperationApprovalForAttempt finds the one already-spent authority for
 // an exact requester attempt. It intentionally excludes every pending/approved
 // request: callers may use the result only to reconstruct an operation that has

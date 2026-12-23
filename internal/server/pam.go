@@ -31,6 +31,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/jose"
 	"trstctl.com/trstctl/internal/crypto/seal"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/dbaccess"
 	"trstctl.com/trstctl/internal/dynsecret"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/graph"
@@ -293,6 +294,8 @@ type pamService struct {
 	// is flagged (A276); lastFlagScan is when the worker last scanned.
 	unusedAfter  time.Duration
 	lastFlagScan time.Time
+	// lastOffboardSweep is when the offboarding sweep last ran.
+	lastOffboardSweep time.Time
 	// certificationInterval starts a certification campaign of brokered
 	// accounts and approver lists this often (A276; zero never), assigned to
 	// certificationReviewer when it is set; auditSigner signs completed
@@ -542,9 +545,6 @@ func buildPAMDatabaseTargets(d pamDeps) (map[pamDatabaseID]*pamDatabaseTarget, e
 		}
 		roles := make(map[string]struct{}, len(target.AllowedRoles))
 		for _, role := range target.AllowedRoles {
-			if target.TargetType == pamTargetPostgres && target.AccountSecret == "" && !config.ValidPAMPostgresRole(role) {
-				return nil, fmt.Errorf("server: PAM postgres target %q has unsupported role %q", target.ID, role)
-			}
 			if strings.TrimSpace(role) == "" {
 				return nil, fmt.Errorf("server: PAM %s target %q has an empty role", kind, target.ID)
 			}
@@ -669,6 +669,20 @@ func buildPAMDatabaseTargets(d pamDeps) (map[pamDatabaseID]*pamDatabaseTarget, e
 			for role := range roles {
 				if !providerRoles[role] {
 					return nil, fmt.Errorf("server: PAM target %q role %q is not enabled on its provider", target.ID, role)
+				}
+				if target.TargetType == pamTargetPostgres && target.AccountSecret == "" {
+					// The provider classifies a role by its name or its role_access
+					// binding; a role with neither has no access to grant.
+					classify := func(role string) (dbaccess.Access, bool) { return dbaccess.OfRole(role, "") }
+					if classifier, ok := provider.(interface {
+						databaseRoleClass(string) (dbaccess.Access, bool)
+					}); ok {
+						classify = classifier.databaseRoleClass
+					}
+					if _, classified := classify(role); !classified {
+						return nil, fmt.Errorf("server: PAM postgres target %q role %q has no access class: name it readonly, reader, read, writer or readwrite, or bind it with role_access on provider %q",
+							target.ID, role, target.ProviderID)
+					}
 				}
 				if target.TargetType == pamTargetPostgres && target.AccountSecret == "" && (role == "reader" || role == "readonly") {
 					// An explicit role_access binding takes precedence over the name.
@@ -1473,6 +1487,7 @@ func (s *pamService) runMaintenance(ctx context.Context) {
 	s.scanAccountFlags(ctx)
 	s.certifyPeriodically(ctx)
 	s.expireCheckouts(ctx, s.clock().UTC())
+	s.sweepOffboardedMembers(ctx)
 }
 
 func (s *pamService) processRevocations(ctx context.Context) error {
@@ -1860,10 +1875,32 @@ func (s *pamService) openSSH(ctx context.Context, tenantID, idempotencyKey, requ
 	activation, err := s.store.GetPAMSSHActivation(ctx, tenantID, id)
 	if err != nil || activation.Status != "completed" {
 		secret.Wipe(issued.Certificate)
-		return api.PAMSession{}, fmt.Errorf("%w: SSH activation was not durably completed", api.ErrPAMRejected)
+		return api.PAMSession{}, s.endUnservedSession(ctx, tenantID, id, requester,
+			fmt.Errorf("%w: SSH activation was not durably completed", api.ErrPAMRejected))
 	}
 	session.SSH = api.NewPAMSSHCredential(issued.Certificate, principal, keyID, issued.Serial, issued.ValidBefore)
 	return session, nil
+}
+
+// endUnservedSession ends a session whose open recorded it as started but then
+// failed, so no caller holds a credential for it. It returns the open's error,
+// extended when the session could not be ended here; the revocation worker
+// finishes one that was requested.
+func (s *pamService) endUnservedSession(ctx context.Context, tenantID, id, actor string, cause error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	rec, err := s.store.GetPAMSession(ctx, tenantID, id)
+	if store.IsNotFound(err) || (err == nil && rec.Status != api.PAMSessionStatusActive) {
+		return cause
+	}
+	if err == nil {
+		key := crypto.SHA256Hex([]byte("pam-open-failed\x00" + tenantID + "\x00" + id))
+		_, err = s.RevokePAMSession(ctx, tenantID, id, actor, "the open did not complete", key)
+	}
+	if err != nil && !errors.Is(err, api.ErrPAMTerminal) {
+		return fmt.Errorf("%w; the session could not be ended: %v", cause, err)
+	}
+	return cause
 }
 
 func (s *pamService) startedPayload(tenantID, idempotencyKey, requester, id string, now, expiresAt time.Time, att attest.Attestation, req api.PAMSessionRequest, backendRef, sshKeyID string, sshSerial uint64) (api.PAMSession, projections.PAMSessionStarted) {

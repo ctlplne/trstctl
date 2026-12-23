@@ -853,13 +853,14 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		privacyRule("/id", opaque), privacyRule("/name", opaque),
 		privacyRule("/scope", opaque), privacyRule("/reviewer_subject", exact),
 		privacyRule("/requested_by", exact), privacyRule("/due_at", opaque),
-		privacyRule("/items", opaque),
+		privacyRule("/items", opaque), privacyRule("/sole_operator", opaque),
 	)
 	accessReviewDecision := privacyRules(
 		privacyRule("/campaign_id", opaque), privacyRule("/item_id", opaque),
 		privacyRule("/decision", opaque), privacyRule("/reviewer_subject", exact),
 		privacyRule("/reason", clear), privacyRule("/decision_evidence_refs/*", clear),
 		privacyRule("/decided_at", opaque), privacyRule("/next_review_at", opaque),
+		privacyRule("/sole_operator", opaque),
 	)
 	accessChangeRequest := privacyRules(
 		privacyRule("/id", opaque), privacyRule("/requested_action", opaque),
@@ -1224,6 +1225,12 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		),
 		{EventPAMEmergencyRespondersSet, 1}: privacyRules(
 			privacyRule("/subjects/*", exact), privacyRule("/actor", exact), privacyRule("/at", opaque),
+		),
+		{EventPAMEmergencyResponderRemoved, 1}: privacyRules(
+			privacyRule("/subject", exact), privacyRule("/actor", exact), privacyRule("/reason", clear), privacyRule("/at", opaque),
+		),
+		{EventPAMEmergencyFailed, 1}: privacyRules(
+			privacyRule("/session_id", opaque), privacyRule("/failure", clear), privacyRule("/at", opaque),
 		),
 		{EventPAMEmergencyOpened, 1}: privacyRules(
 			privacyRule("/session_id", opaque), privacyRule("/responder", exact), privacyRule("/reason", clear),
@@ -1986,6 +1993,8 @@ func exactProjectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.Priva
 		{EventPAMFolderDeleted, 1}:                                                           privacyPayloadShape[PAMFolderDeleted](),
 		{EventPAMTargetFolderSet, 1}:                                                         privacyPayloadShape[PAMTargetFolderSet](),
 		{EventPAMEmergencyRespondersSet, 1}:                                                  privacyPayloadShape[PAMEmergencyRespondersSet](),
+		{EventPAMEmergencyResponderRemoved, 1}:                                               privacyPayloadShape[PAMEmergencyResponderRemoved](),
+		{EventPAMEmergencyFailed, 1}:                                                         privacyPayloadShape[PAMEmergencyFailed](),
 		{EventPAMEmergencyOpened, 1}:                                                         privacyPayloadShape[PAMEmergencyOpened](),
 		{EventPAMEmergencyReviewed, 1}:                                                       privacyPayloadShape[PAMEmergencyReviewed](),
 		{EventPAMDiscoverySourceSaved, 1}:                                                    privacyPayloadShape[PAMDiscoverySourceSaved](),

@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/attest"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/notify"
@@ -413,27 +415,31 @@ func (s *pamService) OpenPAMEmergencySession(ctx context.Context, tenantID, idem
 	if err := s.validateAttestedTarget(ctx, tenantID, req, att); err != nil {
 		return api.PAMSession{}, err
 	}
-	now := s.clock().UTC()
-	expiresAt := now.Add(s.ttl(req.TTLSeconds))
-	if err := s.recordEmergency(ctx, tenantID, projections.PAMEmergencyOpened{SessionID: id, Responder: responder,
-		Reason: strings.TrimSpace(req.Reason), TargetType: req.TargetType, TargetID: req.TargetID, Role: req.Role,
-		OpenedAt: now, ExpiresAt: expiresAt}); err != nil {
+	if _, err := s.store.GetPAMEmergencyGrant(ctx, tenantID, id); err == nil {
+		return api.PAMSession{}, fmt.Errorf("%w: an emergency opening already exists for this key; use a new one", orchestrator.ErrIdempotencyConflict)
+	} else if !errors.Is(err, store.ErrPAMEmergencyGrantNotFound) {
 		return api.PAMSession{}, err
-	}
-	if err := verifier.Bind(ctx, att, "pam:"+id); err != nil {
-		return api.PAMSession{}, fmt.Errorf("server: bind PAM attestation: %w", err)
 	}
 	var session api.PAMSession
-	switch {
-	case isPAMDatabaseType(req.TargetType):
-		session, err = s.openDatabase(ctx, tenantID, idempotencyKey, responder, id, now, expiresAt, att, req)
-	case req.TargetType == pamTargetSSH:
-		session, err = s.openSSH(ctx, tenantID, idempotencyKey, responder, id, now, expiresAt, att, req)
-	default:
-		err = fmt.Errorf("%w: unsupported target_type %q", api.ErrPAMInvalid, req.TargetType)
+	open := func() error {
+		var err error
+		session, err = s.openEmergencyTarget(ctx, tenantID, idempotencyKey, responder, id, verifier, att, req)
+		return err
 	}
-	if err != nil {
-		return api.PAMSession{}, err
+	if req.TargetType != pamTargetSSH {
+		if err := open(); err != nil {
+			return api.PAMSession{}, err
+		}
+	} else {
+		// The signing attempt is fenced as an approved SSH open's is, so the
+		// recovery worker does not revoke a certificate still being signed.
+		acquired, err := s.store.WithPAMSSHActivationFence(ctx, tenantID, id, open)
+		if err != nil {
+			return api.PAMSession{}, err
+		}
+		if !acquired {
+			return api.PAMSession{}, fmt.Errorf("%w: SSH activation or recovery is in progress; retry the same HTTP request", api.ErrPAMRejected)
+		}
 	}
 	grant, err := s.store.GetPAMEmergencyGrant(ctx, tenantID, id)
 	if err != nil {
@@ -473,6 +479,53 @@ func (s *pamService) requireIndependentEmergencyResponder(ctx context.Context, t
 		}
 	}
 	return nil
+}
+
+// openEmergencyTarget records the grant, then opens the session at the target.
+// An opening that fails after the grant is recorded ends any session it
+// started and closes the grant as not opened, so neither claims access that
+// nobody holds.
+func (s *pamService) openEmergencyTarget(ctx context.Context, tenantID, idempotencyKey, responder, id string,
+	verifier *attest.Verifier, att attest.Attestation, req api.PAMSessionRequest) (api.PAMSession, error) {
+	now := s.clock().UTC()
+	expiresAt := now.Add(s.ttl(req.TTLSeconds))
+	if err := s.recordEmergency(ctx, tenantID, projections.PAMEmergencyOpened{SessionID: id, Responder: responder,
+		Reason: strings.TrimSpace(req.Reason), TargetType: req.TargetType, TargetID: req.TargetID, Role: req.Role,
+		OpenedAt: now, ExpiresAt: expiresAt}); err != nil {
+		return api.PAMSession{}, err
+	}
+	session, err := s.startEmergencyTarget(ctx, tenantID, idempotencyKey, responder, id, now, expiresAt, verifier, att, req)
+	if err != nil {
+		err = s.endUnservedSession(ctx, tenantID, id, responder, err)
+		// A target's own words can carry a credential, so the record keeps only what
+		// trstctl says; the caller and the log have the rest.
+		failure := "the opening failed and no access was given"
+		if errors.Is(err, api.ErrPAMRejected) || errors.Is(err, api.ErrPAMInvalid) {
+			failure += ": " + err.Error()
+		}
+		failed := s.appendProject(context.WithoutCancel(ctx), tenantID, projections.EventPAMEmergencyFailed,
+			projections.PAMEmergencyFailed{SessionID: id, Failure: failure, At: s.clock().UTC()})
+		if failed != nil {
+			err = fmt.Errorf("%w; the grant could not be closed: %v", err, failed)
+		}
+		return api.PAMSession{}, err
+	}
+	return session, nil
+}
+
+func (s *pamService) startEmergencyTarget(ctx context.Context, tenantID, idempotencyKey, responder, id string, now, expiresAt time.Time,
+	verifier *attest.Verifier, att attest.Attestation, req api.PAMSessionRequest) (api.PAMSession, error) {
+	if err := verifier.Bind(ctx, att, "pam:"+id); err != nil {
+		return api.PAMSession{}, fmt.Errorf("server: bind PAM attestation: %w", err)
+	}
+	switch {
+	case isPAMDatabaseType(req.TargetType):
+		return s.openDatabase(ctx, tenantID, idempotencyKey, responder, id, now, expiresAt, att, req)
+	case req.TargetType == pamTargetSSH:
+		return s.openSSH(ctx, tenantID, idempotencyKey, responder, id, now, expiresAt, att, req)
+	default:
+		return api.PAMSession{}, fmt.Errorf("%w: unsupported target_type %q", api.ErrPAMInvalid, req.TargetType)
+	}
 }
 
 // recordEmergency appends the grant, then projects it and queues its notice

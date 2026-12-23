@@ -1109,6 +1109,9 @@ func (a *API) endMachineSession(ctx context.Context, tenantID, id, reason, notFo
 		return 0, nil, tokenErr
 	}
 	if tokenErr == nil && token.RevokedAt == nil {
+		if err := a.requireTokenRevocationAuthority(ctx, tenantID, token); err != nil {
+			return 0, nil, err
+		}
 		// One shared first-writer command denies the bearer before NATS
 		// publication. Its projection also closes the machine-session ledger.
 		if err := a.orch.RevokeAPIToken(ctx, tenantID, id, reason); err != nil {

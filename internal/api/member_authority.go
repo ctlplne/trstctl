@@ -154,3 +154,39 @@ func (a *API) requireErasureLeavesAnAdministrator(ctx context.Context, tenantID,
 		return a.requireAnotherWildcardMemberTx(ctx, tx, tenantID)
 	})
 }
+
+// requireTokenRevocationAuthority applies the rule for members to access keys:
+// a caller revokes their own keys and the keys of subjects whose authority,
+// and the key's own scopes, do not exceed theirs; an administrator revokes any.
+// An operator therefore cannot cut an administrator's automation, as an
+// operator cannot change an administrator's membership.
+func (a *API) requireTokenRevocationAuthority(ctx context.Context, tenantID string, token store.APITokenRecord) error {
+	principal, err := requestAuthzPrincipal(ctx)
+	if err != nil {
+		return err
+	}
+	scope := authz.Scope{TenantID: tenantID}
+	if principal.Subject == token.Subject || principal.Can(authz.Wildcard, scope) {
+		return nil
+	}
+	refused := errStatus(http.StatusForbidden, "this access key belongs to "+token.Subject+
+		", whose authority is broader than yours; only a person with that authority, or an administrator, can revoke it")
+	for _, granted := range token.Scopes {
+		if !principal.Can(authz.Permission(granted), scope) {
+			return refused
+		}
+	}
+	err = a.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		roles, _, exists, err := a.store.MemberAuthorityTx(ctx, tx, tenantID, token.Subject)
+		if err != nil || !exists {
+			return err
+		}
+		_, err = a.holdsMemberRolesTx(ctx, tx, tenantID, principal, roles)
+		return err
+	})
+	var problem *apiError
+	if errors.As(err, &problem) && problem.status == http.StatusForbidden {
+		return refused
+	}
+	return err
+}

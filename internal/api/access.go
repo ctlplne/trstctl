@@ -82,9 +82,27 @@ type offboardMemberRequest struct {
 }
 
 type offboardMemberResponse struct {
-	Member            memberResponse `json:"member"`
-	RevokedTokenCount int            `json:"revoked_token_count"`
-	RotationEvidence  string         `json:"rotation_evidence"`
+	Member            memberResponse    `json:"member"`
+	RevokedTokenCount int               `json:"revoked_token_count"`
+	RotationEvidence  string            `json:"rotation_evidence"`
+	Ended             MemberAccessEnded `json:"ended"`
+}
+
+// MemberAccessEnded counts what an offboarding call ended beyond the person's
+// sign-ins and API tokens. A repeated call counts only what was still open.
+type MemberAccessEnded struct {
+	PAMSessions         int `json:"pam_sessions"`
+	SSHCertificates     int `json:"ssh_certificates"`
+	ApprovalRequests    int `json:"approval_requests"`
+	EmergencyResponders int `json:"emergency_responders"`
+}
+
+// MemberAccessEnder ends the access an offboarded person holds outside the
+// console and API tokens: open privileged sessions, unexpired SSH
+// certificates, waiting requests and the emergency responder entry. Each step
+// is repeatable. The server implements it beside PAMService.
+type MemberAccessEnder interface {
+	EndMemberAccess(ctx context.Context, tenantID, subject, actor, reason, idempotencyKey string) (MemberAccessEnded, error)
 }
 
 type apiTokenCreateRequest struct {
@@ -449,10 +467,18 @@ func (a *API) offboardMember(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
+		var ended MemberAccessEnded
+		if ender, ok := a.pam.(MemberAccessEnder); ok {
+			if ended, err = ender.EndMemberAccess(ctx, tenantID, subject, principal.Subject,
+				req.Reason, idempotencyKey); err != nil {
+				return 0, nil, err
+			}
+		}
 		return http.StatusOK, offboardMemberResponse{
 			Member:            toMemberResponse(member),
 			RevokedTokenCount: revoked,
 			RotationEvidence:  "active API tokens for the offboarded subject were revoked; replacement tokens must be minted explicitly through this served admin surface",
+			Ended:             ended,
 		}, nil
 	})
 }
@@ -559,6 +585,13 @@ func (a *API) revokeAPIToken(w http.ResponseWriter, r *http.Request) {
 			if err := decodeJSON(r, &req); err != nil {
 				return 0, nil, errWithStatus(http.StatusBadRequest, err)
 			}
+		}
+		if token, err := a.store.GetAPIToken(ctx, tenantID, id); err == nil {
+			if err := a.requireTokenRevocationAuthority(ctx, tenantID, token); err != nil {
+				return 0, nil, err
+			}
+		} else if !store.IsNotFound(err) {
+			return 0, nil, err
 		}
 		if err := a.orch.RevokeAPIToken(ctx, tenantID, id, req.Reason); err != nil {
 			return 0, nil, err

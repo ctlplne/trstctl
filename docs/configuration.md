@@ -4002,6 +4002,10 @@ nothing more. Any other role takes its class from `role_access`, for example
 `{"analytics": "read", "etl": "readwrite"}`, and startup refuses a role with neither: a class
 is never read from part of a name, so `reporting`, `viewer` or `support-read` must say which
 they are. PostgreSQL's `decoy` role and a role with `rotation_accounts` carry their own grants.
+A privileged access target of type `postgres` takes the same rule: its `allowed_roles` are roles
+its provider enables and classifies, by the name (`readwrite` and `read` as well as `readonly`,
+`reader` and `writer`) or by `role_access`. Registering one with any other role is refused with
+`has no access class` and the fix.
 
 MySQL lease revocation drops the generated user, enumerates its existing
 connections, ends each one, and rereads the process list before reporting
@@ -4506,7 +4510,10 @@ sign-ins bypass detection reads for a provider's managed accounts are kept (A274
 ones are purged, and the compromised-credential findings they raised stay. Sessions to such a target are delivered through that gateway: the
 requester receives a one-time ticket, never the credential. Run the gateway as
 `trstctl-agent --access-gateway-listen ADDR` and add `access.gateway.session` to
-`agent_channel.claimable_job_kinds`. See the
+`agent_channel.claimable_job_kinds`. The agent needs the gateway role and that flag, and
+nothing else (no `host` role, no `--relay-claim`); it logs `access gateway listening on ADDR
+for hosts ...` when it serves, and a session opened while the gateway agent does not serve
+is refused with the reason. See the
 [access gateway design](design/access-gateway.md).
 
 Redis, MySQL, MongoDB and ClickHouse targets (A256) are `pam.database_targets` entries with

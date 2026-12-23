@@ -1973,6 +1973,7 @@ func componentSchemas() map[string]*Schema {
 	nhiReviewCampaignStartReq := object(map[string]*Schema{
 		"name": str(), "scope": str(), "reviewer_subject": str(),
 		"due_at": timestamp(), "items": {Type: "array", Items: ref("NHIReviewItemRequest")},
+		"single_operator": {Type: "boolean", Description: "the tenant's only operator names themself the reviewer, while single-operator mode holds (refused under regulated governance)"},
 	}, "name", "items")
 	nhiReviewDecisionReq := object(map[string]*Schema{
 		"decision":         {Type: "string", Enum: []string{"certified", "revoked", "exception"}},
@@ -2006,6 +2007,7 @@ func componentSchemas() map[string]*Schema {
 		"target":           {Type: "string", Description: "graph_reachers: the graph node whose reachers to review"},
 		"older_than_days":  {Type: "integer", Description: "stale_owner_attestation: attested longer ago than this (default: the attestation cadence). Owners with no application or environment, which cannot be attested, are always listed."},
 		"reviewer_subject": str(), "due_at": timestamp(),
+		"single_operator": {Type: "boolean", Description: "the tenant's only operator names themself the reviewer, while single-operator mode holds (refused under regulated governance)"},
 	}, "name", "source")
 	nhiReviewGenerateResp := object(map[string]*Schema{
 		"campaign": ref("NHIReviewCampaign"),
@@ -2016,6 +2018,7 @@ func componentSchemas() map[string]*Schema {
 	nhiReviewCampaign := object(map[string]*Schema{
 		"id": uuid(), "tenant_id": uuid(), "name": str(), "scope": str(),
 		"reviewer_subject": str(), "requested_by": str(),
+		"sole_operator":   {Type: "boolean", Description: "the requester is also the reviewer, as the tenant's only operator"},
 		"status":          {Type: "string", Enum: []string{"open", "completed"}},
 		"due_at":          timestamp(),
 		"item_count":      {Type: "integer"},
@@ -5057,7 +5060,13 @@ func componentSchemas() map[string]*Schema {
 	offboardMemberReq := object(map[string]*Schema{"reason": str()})
 	offboardMemberResp := object(map[string]*Schema{
 		"member": ref("Member"), "revoked_token_count": {Type: "integer"}, "rotation_evidence": str(),
-	}, "member", "revoked_token_count", "rotation_evidence")
+		"ended": object(map[string]*Schema{
+			"pam_sessions":         {Type: "integer", Description: "Open privileged sessions this call ended."},
+			"ssh_certificates":     {Type: "integer", Description: "Unexpired SSH user certificates this call added to the key revocation list."},
+			"approval_requests":    {Type: "integer", Description: "Waiting or approved-but-unused requests this call withdrew."},
+			"emergency_responders": {Type: "integer", Description: "Emergency responder entries this call removed."},
+		}, "pam_sessions", "ssh_certificates", "approval_requests", "emergency_responders"),
+	}, "member", "revoked_token_count", "rotation_evidence", "ended")
 	apiTokenEndsSoon := &Schema{Type: "boolean", Description: "Replace the token now: it ends within 14 days, or a quarter of its life if that is shorter. False for a token that was made for less than a week. The answer to a request that uses such a token carries its end in the Trstctl-Token-Expires header."}
 	apiToken := object(map[string]*Schema{
 		"id": uuid(), "tenant_id": uuid(), "subject": str(), "minted_by": str(), "origin": {Type: "string", Enum: []string{"api", "host_cli"}, Description: "Where the token was minted: api (the served API) or host_cli (trstctl token create on the deployment host, or a token minted by one)."}, "scopes": {Type: "array", Items: str()},
@@ -6482,7 +6491,7 @@ func componentSchemas() map[string]*Schema {
 		"session_id": uuid(), "responder": str(), "reason": str(), "target_type": str(), "target_id": str(), "role": str(),
 		"opened_at": timestamp(), "expires_at": timestamp(),
 		"review": object(map[string]*Schema{
-			"status": {Type: "string", Enum: []string{"pending", "reviewed"}}, "reviewer": str(),
+			"status": {Type: "string", Enum: []string{"pending", "reviewed", "not_opened"}, Description: "not_opened: the opening failed and no access was given."}, "reviewer": str(),
 			"outcome": {Type: "string", Enum: []string{"justified", "unjustified"}}, "notes": str(), "reviewed_at": timestamp(),
 			"sole_operator": {Type: "boolean", Description: "the responder reviewed their own emergency access as the tenant's only operator (single-operator mode)"},
 		}, "status"),

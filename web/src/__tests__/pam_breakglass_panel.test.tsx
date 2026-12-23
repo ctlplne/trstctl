@@ -328,3 +328,12 @@ it("keeps self-review behind the single-operator action and resets its confirmat
     expect.any(String),
   );
 });
+
+it("says that a failed opening gave no access and asks for no review", async () => {
+  const failed = { ...grant("failed-1", "bob", "not_opened"), review: { status: "not_opened", notes: "the opening failed and no access was given" } };
+  apiMock.pamEmergencyGrants.mockResolvedValue({ items: [failed] });
+  mount("alice", false, true);
+  expect(await screen.findByText("Not opened: no access was given.")).toBeVisible();
+  expect(screen.getByText("the opening failed and no access was given")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /^Review okta-bg/ })).toBeNull();
+});

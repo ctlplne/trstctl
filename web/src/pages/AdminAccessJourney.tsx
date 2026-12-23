@@ -651,7 +651,16 @@ function AccessWorkspace() {
       offboardKey.finish();
       await loadOverview();
       if (sessionDetailsLoaded) await loadSessionDetails(true);
-      setNotice(t("admin.access.offboardedNotice", { subject: result.member.subject, count: result.revoked_token_count }));
+      setNotice(
+        t("admin.access.offboardedNotice", {
+          subject: result.member.subject,
+          count: result.revoked_token_count,
+          sessions: result.ended.pam_sessions,
+          certificates: result.ended.ssh_certificates,
+          requests: result.ended.approval_requests,
+          responders: result.ended.emergency_responders,
+        }),
+      );
       setOffboardSubject("");
       setOffboardReason("");
       setOffboardConfirmed(false);

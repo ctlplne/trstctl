@@ -2125,7 +2125,10 @@ any other file is refused. The agent's own scans skip its decoys.
 `--access-gateway-listen ADDR` (gateway role) serves brokered access sessions (A254):
 it claims `access.gateway.session` jobs, holds each session's upstream credential in
 locked memory (a PostgreSQL login, or the certificate for an SSH key it generated) and
-admits only connections carrying the session's ticket.
+admits only connections carrying the session's ticket. It needs the gateway role and
+no other role or flag; an address that is not `host:port`, or that cannot be listened
+on, ends the start with the reason, and the log line `access gateway listening on ADDR for
+hosts ...` shows it serves.
 `--access-gateway-hosts` names the hosts clients reach it by (default: the listen
 address's host); the agent CA signs its serving certificate only for hosts of target
 bindings that name this agent.

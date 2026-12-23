@@ -79,6 +79,29 @@
   certificate and the start of its renewals, which `--q` missed because they name only an
   ID. The signed export states what was asked and the identifiers it resolved to. New
   events are recorded with times in UTC.
+- Offboarding a person ends every way in that trstctl controls. Besides the sign-ins and API
+  tokens, it revokes their open privileged sessions and their unexpired SSH user
+  certificates (the key revocation list carries them), withdraws the requests they opened and
+  removes them from the emergency responders. The answer has an `ended` object with the
+  counts, and a sweep finishes an offboarding that stopped part way.
+- Emergency access straight to an SSH server (no gateway) works: it answered 403 and left an
+  active session and a grant. An emergency opening that fails now ends its session and closes
+  the grant as `not_opened`.
+- A gateway-role agent started with `--access-gateway-listen` listens and serves without the
+  `host` role or `--relay-claim`. An address that cannot be listened on ends the start with the
+  reason, the log says where it listens and for which hosts, and opening a session for a gateway
+  that does not serve is refused with the reason instead of handing out an unserved ticket.
+- The access gateway reaches an SSH target whose pinned host key is not the first type the server
+  offers, accepts only a pinned key, and says why it refused one.
+- An operator can no longer revoke an administrator's access keys: a caller revokes their own
+  keys and those of subjects whose authority does not exceed theirs.
+- An access review is refused when its reviewer cannot decide it (the reviewer's roles lack
+  `access:write`), and the tenant's only operator may review their own request with
+  `single_operator`.
+- A PostgreSQL target accepts the role names the provider classifies (`readwrite` and `read`
+  among them) and the roles it binds with `role_access`; a role with neither is refused with a
+  message that says so.
+
 - An outage of the signer or of the event log is waited out, and requests say so. After
   about eight minutes without the signer, every waiting request, renewal and revocation
   ended as failed, and until then nothing told why. They now wait for as long as the

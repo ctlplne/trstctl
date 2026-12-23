@@ -140,7 +140,11 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
       expires_at: "2026-10-08T10:05:00Z",
     });
     apiMock.upsertMember.mockResolvedValue(member);
-    apiMock.offboardMember.mockResolvedValue({ member: { ...member, status: "offboarded" }, revoked_token_count: 1 });
+    apiMock.offboardMember.mockResolvedValue({
+      member: { ...member, status: "offboarded" },
+      revoked_token_count: 1,
+      ended: { pam_sessions: 2, ssh_certificates: 1, approval_requests: 0, emergency_responders: 0 },
+    });
     apiMock.createAPIToken.mockResolvedValue({
       id: "token-2",
       tenant_id: "tenant-a",
@@ -1281,7 +1285,7 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     const dialog = screen.getByRole("alertdialog", { name: "Offboard a person?" });
     await user.selectOptions(within(dialog).getByRole("combobox", { name: "Person" }), member.subject);
     await user.type(within(dialog).getByRole("textbox", { name: "Reason" }), "Role ended");
-    const confirm = within(dialog).getByRole("checkbox", { name: /I understand this revokes active access keys/i });
+    const confirm = within(dialog).getByRole("checkbox", { name: /ends the person's access at once/i });
     const offboard = within(dialog).getByRole("button", { name: "Offboard person" });
     expect(offboard).toBeDisabled();
     expect(apiMock.offboardMember).not.toHaveBeenCalled();
@@ -1291,6 +1295,7 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     await waitFor(() => expect(apiMock.offboardMember).toHaveBeenCalledWith(member.subject, { reason: "Role ended" }, expect.any(String)));
     await waitFor(() => expect(apiMock.members).toHaveBeenCalledTimes(2));
     expect(screen.queryByRole("alertdialog", { name: "Offboard a person?" })).not.toBeInTheDocument();
+    expect(screen.getByText(/Ended: 1 access key, 2 privileged sessions, 1 SSH certificate, 0 requests, 0 emergency responder entries/)).toBeVisible();
   });
 
   it("reviews one exact access key even when two have the same subject and scopes", async () => {

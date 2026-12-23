@@ -64,7 +64,9 @@ an access bundle run cannot mint another token. The short-lived API-key route
 uses the same subject rule: authenticate as the service identity before minting
 its key, or use the custody-bound local `trstctl token create` command for
 bootstrap. The token inventory shows its
-authenticated minter. Offboarding that minter revokes both their own tokens and
+authenticated minter. A caller revokes their own keys and the keys of subjects whose
+authority, and the key's scopes, do not exceed theirs; an operator cannot revoke an
+administrator's key, and an administrator revokes any. Offboarding that minter revokes both their own tokens and
 tokens they minted for another subject; a pending offboard fence denies either
 bearer before projection catches up. Historical cross-subject tokens are read-only:
 every native mutation route refuses them with 403. This prevents an old token
@@ -273,10 +275,13 @@ cannot be offboarded; add a second one first.
 - Their open privileged sessions. A gateway session is recalled, a direct
   database session drops its temporary role, and the SSH certificate behind a
   direct SSH session is revoked.
-- Their requests that still wait for approval. A reviewer no longer sees them
-  and nobody can approve them later.
-- Their entry on the emergency responder list. The responders-changed notice
-  goes out as for any change.
+- Their requests that still wait for approval, or that were approved and not used
+  yet. They end as `superseded`, and nobody can approve them later.
+- Their entry on the emergency responder list. The other entries stay.
+
+The answer counts each of these in its `ended` object. A call that stopped part way,
+and a person removed through the directory feed, are finished by a check that runs
+every five minutes for 24 hours. Repeating the call does the same at once.
 
 **What offboarding does not end:**
 
@@ -294,7 +299,8 @@ cannot be offboarded; add a second one first.
 - What they decided before. Their approvals, denials and reasons stay in the
   audit log and in every evidence export.
 - The record of the person. It stays, marked offboarded, so the history reads
-  correctly. Their subject can be invited again later.
+  correctly. Their subject can be invited again later; that brings back no key,
+  session or request.
 
 To check what is left, list the person's access keys, their sessions and the
 responders:
@@ -1362,6 +1368,7 @@ approvals; approvals already recorded stay valid.
 | Access changes | `POST /api/v1/access/requests/{id}/decisions` |
 | Emergency responders (naming yourself) | `PUT /api/v1/access/emergency/responders` |
 | Emergency access review (your own) | `POST /api/v1/access/emergency-sessions/{id}/review` |
+| Access review you start (you are its reviewer) | `POST /api/v1/access/reviews` and `POST /api/v1/access/reviews/generate`, with `"single_operator": true` and no `reviewer_subject`; the review records `sole_operator` |
 | Automatic access review rules | `PUT /api/v1/access/auto-approval-rules/{id}` |
 | Standing approvals on an access bundle | `POST /api/v1/access/bundles/{id}/standing-approvals` |
 
@@ -2222,7 +2229,9 @@ trstctl-cli --idempotency-key hold-run-1 compliance report-runs legal-hold RUN_I
 trstctl-cli --idempotency-key release-run-1 compliance report-runs release-hold RUN_ID --force
 
 # start and decide an NHI access certification campaign
-# The start request assigns a reviewer distinct from this authenticated creator.
+# The start request assigns a reviewer distinct from this authenticated creator, who must
+# be an active member whose roles hold access:write (the start is refused otherwise).
+# The tenant's only operator may be both: see single-operator mode.
 trstctl-cli access reviews start -f nhi-review.json
 # Sign in as that assigned reviewer before making the decision.
 trstctl-cli access reviews decide <campaign-id> <item-id> -f nhi-review-decision.json

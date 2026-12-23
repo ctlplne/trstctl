@@ -2233,8 +2233,14 @@ func (p *configuredDynamicProvider) RotationPhase(role string) string {
 // A provider can explicitly override the access implied by a role name.
 // Use the same classification as the lease backend before admitting a reader.
 func (p *configuredDynamicProvider) readOnlyDatabaseRole(role string) bool {
-	class, ok := dbaccess.OfRole(role, p.cfg.RoleAccess[role])
+	class, ok := p.databaseRoleClass(role)
 	return ok && class == dbaccess.Read
+}
+
+// databaseRoleClass is the access class the provider grants a role: its
+// role_access binding, else the class its name states.
+func (p *configuredDynamicProvider) databaseRoleClass(role string) (dbaccess.Access, bool) {
+	return dbaccess.OfRole(role, p.cfg.RoleAccess[role])
 }
 
 // databaseRoleAccess is the access class role_access gives each role of a

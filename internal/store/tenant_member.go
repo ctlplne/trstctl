@@ -324,3 +324,39 @@ func (s *Store) TenantMemberDirectoryOwnedTx(ctx context.Context, tx pgx.Tx, ten
 	}
 	return owned, err
 }
+
+// RecentlyOffboardedMember names one offboarded member of one tenant.
+type RecentlyOffboardedMember struct {
+	TenantID     string
+	Subject      string
+	OffboardedBy string
+}
+
+// ListRecentlyOffboardedMembers returns members offboarded since the cut,
+// newest first. The offboarding sweep reads it before any request tenant
+// exists and finishes ending what a stopped offboarding left open.
+func (s *Store) ListRecentlyOffboardedMembers(ctx context.Context, since time.Time, limit int) ([]RecentlyOffboardedMember, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 500
+	}
+	rows, err := s.pool.Query(ctx,
+		//trstctl:system-query — cross-tenant by design: the offboarding sweep has no request tenant; it returns only tenant and subject, and every follow-up read and event is tenant-scoped.
+		`SELECT tenant_id::text, subject, offboarded_by
+		   FROM tenant_members
+		  WHERE status = 'offboarded' AND offboarded_at >= $1
+		  ORDER BY offboarded_at DESC, tenant_id, subject
+		  LIMIT $2`, since, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []RecentlyOffboardedMember
+	for rows.Next() {
+		var m RecentlyOffboardedMember
+		if err := rows.Scan(&m.TenantID, &m.Subject, &m.OffboardedBy); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}

@@ -565,6 +565,9 @@ func (s *pamService) startGatewaySession(ctx context.Context, tenantID, idempote
 	}
 	if err != nil {
 		start.undo()
+		if req.TargetType == pamTargetSSH {
+			err = s.endUnservedSession(ctx, tenantID, id, requester, err)
+		}
 		return api.PAMSession{}, err
 	}
 	rec := store.PAMSession{TenantID: tenantID, ID: id, TargetType: req.TargetType, TargetID: req.TargetID, Role: req.Role, ExpiresAt: expiresAt,

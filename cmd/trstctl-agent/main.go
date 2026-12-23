@@ -889,6 +889,9 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 	if err != nil {
 		return fmt.Errorf("build enrollment TLS trust: %w", err)
 	}
+	if err := validateGatewayListen(*accessGatewayListen); err != nil {
+		return err
+	}
 	if o.relayCABundle != "" && !o.relayClaim {
 		return errors.New("--relay-ca-bundle requires --relay-claim")
 	}
@@ -1103,7 +1106,9 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 	// instead of a misconfiguration.
 	relayTimer, relayCh, hostProfile := relayLoopFor(o, a, conn)
 	claimsEnabled := relayCh != nil
-	pendingReports, err := openAgentReportState(o, a.Identity(), caPEM, serverName, claimsEnabled)
+	// The gateway claims its own session jobs through the report store, with no
+	// relay claiming and no other role.
+	pendingReports, err := openAgentReportState(o, a.Identity(), caPEM, serverName, claimsEnabled || gatewayWanted(a))
 	if err != nil {
 		if relayTimer != nil {
 			relayTimer.Stop()
@@ -1128,7 +1133,10 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 		if relayTimer == nil {
 			relayTimer = time.NewTimer(0)
 		}
-		stopGateway := startGateway(ctx, a, reporter, caPEM, databaseEgress) // A254: brokered access sessions, gateway role only
+		stopGateway, err := startGateway(ctx, a, reporter, caPEM, databaseEgress) // A254: brokered access sessions, gateway role only
+		if err != nil {
+			return err
+		}
 		defer stopGateway()
 	}
 	var hostRollback *relay.HostRollbackStore
@@ -1923,7 +1931,7 @@ const hostProfileErrorLimit = 512
 // (A86); nil means no relay bundle is configured.
 func executorCensus(o agentOptions, relayCAStatus func() *transport.RelayCABundleReport) *transport.ExecutorReport {
 	set := map[string]bool{
-		"--access-gateway-listen":         strings.TrimSpace(*accessGatewayListen) != "",
+		"--access-gateway-listen":         gatewayServing.Load(),
 		"--access-gateway-desktop-helper": desktopHelperReady(),
 		"--relay-claim":                   o.relayClaim,
 		"--adcs-certutil":                 o.adcsCertutil != "",

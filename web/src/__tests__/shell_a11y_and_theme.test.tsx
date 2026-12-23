@@ -422,6 +422,7 @@ describe("app shell accessibility and theme", () => {
         updated_at: "2026-01-02T00:00:00Z",
       },
       revoked_token_count: 1,
+      ended: { pam_sessions: 0, ssh_certificates: 0, approval_requests: 0, emergency_responders: 0 },
       rotation_evidence: "active API tokens for the offboarded subject were revoked",
     });
     apiMock.createAPIToken.mockResolvedValue({

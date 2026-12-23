@@ -286,6 +286,11 @@ export function PAMBreakGlassPanel({ subject, canRelease, canReview }: { subject
                       ) : (
                         t("admin.access.breakglass.reviewPending")
                       )
+                    ) : grant.review.status === "not_opened" ? (
+                      <>
+                        {t("admin.access.breakglass.notOpened")}
+                        {grant.review.notes ? <span className="block text-xs text-muted-foreground">{grant.review.notes}</span> : null}
+                      </>
                     ) : (
                       <>
                         {t("admin.access.breakglass.reviewed", { outcome: grant.review.outcome ?? "", reviewer: grant.review.reviewer ?? "" })}

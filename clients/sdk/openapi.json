@@ -43105,6 +43105,10 @@
           "scope": {
             "type": "string"
           },
+          "sole_operator": {
+            "description": "the requester is also the reviewer, as the tenant's only operator",
+            "type": "boolean"
+          },
           "status": {
             "enum": [
               "open",
@@ -43176,6 +43180,10 @@
           },
           "scope": {
             "type": "string"
+          },
+          "single_operator": {
+            "description": "the tenant's only operator names themself the reviewer, while single-operator mode holds (refused under regulated governance)",
+            "type": "boolean"
           }
         },
         "required": [
@@ -43231,6 +43239,10 @@
           },
           "reviewer_subject": {
             "type": "string"
+          },
+          "single_operator": {
+            "description": "the tenant's only operator names themself the reviewer, while single-operator mode holds (refused under regulated governance)",
+            "type": "boolean"
           },
           "source": {
             "enum": [
@@ -45439,6 +45451,33 @@
       },
       "OffboardMemberResponse": {
         "properties": {
+          "ended": {
+            "properties": {
+              "approval_requests": {
+                "description": "Waiting or approved-but-unused requests this call withdrew.",
+                "type": "integer"
+              },
+              "emergency_responders": {
+                "description": "Emergency responder entries this call removed.",
+                "type": "integer"
+              },
+              "pam_sessions": {
+                "description": "Open privileged sessions this call ended.",
+                "type": "integer"
+              },
+              "ssh_certificates": {
+                "description": "Unexpired SSH user certificates this call added to the key revocation list.",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "pam_sessions",
+              "ssh_certificates",
+              "approval_requests",
+              "emergency_responders"
+            ],
+            "type": "object"
+          },
           "member": {
             "$ref": "#/components/schemas/Member"
           },
@@ -45452,7 +45491,8 @@
         "required": [
           "member",
           "revoked_token_count",
-          "rotation_evidence"
+          "rotation_evidence",
+          "ended"
         ],
         "type": "object"
       },
@@ -49785,9 +49825,11 @@
                 "type": "boolean"
               },
               "status": {
+                "description": "not_opened: the opening failed and no access was given.",
                 "enum": [
                   "pending",
-                  "reviewed"
+                  "reviewed",
+                  "not_opened"
                 ],
                 "type": "string"
               }

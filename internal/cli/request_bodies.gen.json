@@ -874,6 +874,11 @@
    {
     "name": "scope",
     "type": "string"
+   },
+   {
+    "name": "single_operator",
+    "type": "boolean",
+    "description": "the tenant's only operator names themself the reviewer, while single-operator mode holds (refused under regulated governance)"
    }
   ]
  },
@@ -897,6 +902,11 @@
    {
     "name": "reviewer_subject",
     "type": "string"
+   },
+   {
+    "name": "single_operator",
+    "type": "boolean",
+    "description": "the tenant's only operator names themself the reviewer, while single-operator mode holds (refused under regulated governance)"
    },
    {
     "name": "source",

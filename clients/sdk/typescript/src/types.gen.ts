@@ -25027,6 +25027,8 @@ export interface components {
             reviewer_subject: string;
             revoked_count: number;
             scope: string;
+            /** @description the requester is also the reviewer, as the tenant's only operator */
+            sole_operator?: boolean;
             /** @enum {string} */
             status: "open" | "completed";
             /** Format: uuid */
@@ -25045,6 +25047,8 @@ export interface components {
             name: string;
             reviewer_subject?: string;
             scope?: string;
+            /** @description the tenant's only operator names themself the reviewer, while single-operator mode holds (refused under regulated governance) */
+            single_operator?: boolean;
         };
         NHIReviewDecisionRequest: {
             /** @enum {string} */
@@ -25062,6 +25066,8 @@ export interface components {
             /** @description stale_owner_attestation: attested longer ago than this (default: the attestation cadence). Owners with no application or environment, which cannot be attested, are always listed. */
             older_than_days?: number;
             reviewer_subject?: string;
+            /** @description the tenant's only operator names themself the reviewer, while single-operator mode holds (refused under regulated governance) */
+            single_operator?: boolean;
             /** @enum {string} */
             source: "graph_reachers" | "stale_owner_attestation" | "pam_accounts";
             /** @description graph_reachers: the graph node whose reachers to review */
@@ -25696,6 +25702,16 @@ export interface components {
             reason?: string;
         };
         OffboardMemberResponse: {
+            ended: {
+                /** @description Waiting or approved-but-unused requests this call withdrew. */
+                approval_requests: number;
+                /** @description Emergency responder entries this call removed. */
+                emergency_responders: number;
+                /** @description Open privileged sessions this call ended. */
+                pam_sessions: number;
+                /** @description Unexpired SSH user certificates this call added to the key revocation list. */
+                ssh_certificates: number;
+            };
             member: components["schemas"]["Member"];
             revoked_token_count: number;
             rotation_evidence: string;
@@ -26834,8 +26850,11 @@ export interface components {
                 reviewer?: string;
                 /** @description the responder reviewed their own emergency access as the tenant's only operator (single-operator mode) */
                 sole_operator?: boolean;
-                /** @enum {string} */
-                status: "pending" | "reviewed";
+                /**
+                 * @description not_opened: the opening failed and no access was given.
+                 * @enum {string}
+                 */
+                status: "pending" | "reviewed" | "not_opened";
             };
             role: string;
             /** Format: uuid */

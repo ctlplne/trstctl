@@ -426,7 +426,13 @@ const (
 	EventPAMFolderDeleted          = "pam.folder.deleted"
 	EventPAMTargetFolderSet        = "pam.target.folder_set"
 	EventPAMEmergencyRespondersSet = "pam.emergency.responders_set"
-	EventPAMEmergencyOpened        = "pam.emergency.opened"
+	// A responder leaves the list on their own, leaving every other entry and
+	// its author as they were: the member who named them was offboarded.
+	EventPAMEmergencyResponderRemoved = "pam.emergency.responder_removed"
+	EventPAMEmergencyOpened           = "pam.emergency.opened"
+	// An emergency opening that could not complete: the grant says no access
+	// was given.
+	EventPAMEmergencyFailed        = "pam.emergency.failed"
 	EventPAMEmergencyReviewed      = "pam.emergency.reviewed"
 	EventPAMDiscoverySourceSaved   = "pam.discovery.source_saved"
 	EventPAMDiscoverySourceDeleted = "pam.discovery.source_deleted"
@@ -1928,6 +1934,9 @@ type NHIAccessReviewCampaignStarted struct {
 	RequestedBy     string                `json:"requested_by"`
 	DueAt           *time.Time            `json:"due_at,omitempty"`
 	Items           []NHIAccessReviewItem `json:"items"`
+	// SoleOperator is true when the tenant's only operator named themself
+	// the reviewer (single-operator mode, checked live when started).
+	SoleOperator bool `json:"sole_operator,omitempty"`
 }
 
 // NHIAccessReviewItem is one campaign item in
@@ -1956,6 +1965,9 @@ type NHIAccessReviewItemDecided struct {
 	DecidedAt            time.Time `json:"decided_at,omitempty"`
 	// NextReviewAt is a keep decision's next review date (Q1).
 	NextReviewAt *time.Time `json:"next_review_at,omitempty"`
+	// SoleOperator is true when the requester decided their own campaign as
+	// the tenant's only operator.
+	SoleOperator bool `json:"sole_operator,omitempty"`
 }
 
 // PQCPilotStarted is the full rebuildable plan of a staged post-quantum
@@ -5603,6 +5615,15 @@ type PAMEmergencyRespondersSet struct {
 	SoleOperator bool `json:"sole_operator,omitempty"`
 }
 
+// PAMEmergencyResponderRemoved records that one named responder left the
+// tenant's list; no other entry changes.
+type PAMEmergencyResponderRemoved struct {
+	Subject string    `json:"subject"`
+	Actor   string    `json:"actor"`
+	Reason  string    `json:"reason,omitempty"`
+	At      time.Time `json:"at"`
+}
+
 // PAMEmergencyOpened records a session a named responder opened without
 // waiting for approval; its post-incident review is pending (A258).
 type PAMEmergencyOpened struct {
@@ -5618,6 +5639,14 @@ type PAMEmergencyOpened struct {
 	// addressed to by name; absent before A258-L2 and when no channel
 	// addresses named recipients.
 	NotifiedApprovers []string `json:"notified_approvers,omitempty"`
+}
+
+// PAMEmergencyFailed records that an emergency opening did not complete: the
+// session, if one started, was ended, and no access was given.
+type PAMEmergencyFailed struct {
+	SessionID string    `json:"session_id"`
+	Failure   string    `json:"failure"`
+	At        time.Time `json:"at"`
 }
 
 // MaxPAMEmergencyNamedApprovers bounds the approvers one emergency grant's
@@ -6647,6 +6676,8 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventPAMFolderDeleted:                         {1: true},
 	EventPAMTargetFolderSet:                       {1: true},
 	EventPAMEmergencyRespondersSet:                {1: true},
+	EventPAMEmergencyResponderRemoved:             {1: true},
+	EventPAMEmergencyFailed:                       {1: true},
 	EventPAMEmergencyOpened:                       {1: true},
 	EventPAMEmergencyReviewed:                     {1: true},
 	EventServiceReconciliationReviewProposed:      {1: true, ServiceDependentManifestReviewSchemaVersion: true},
@@ -10856,6 +10887,15 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return fmt.Errorf("projections: incomplete %s", e.Type)
 		}
 		return p.store.ApplyPAMEmergencyRespondersSetSoleTx(ctx, tx, e.TenantID, pl.Subjects, pl.Actor, pl.At, pl.SoleOperator)
+	case EventPAMEmergencyResponderRemoved:
+		var pl PAMEmergencyResponderRemoved
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		if pl.Subject == "" || pl.At.IsZero() {
+			return fmt.Errorf("projections: incomplete %s", e.Type)
+		}
+		return p.store.ApplyPAMEmergencyResponderRemovedTx(ctx, tx, e.TenantID, pl.Subject)
 	case EventPAMEmergencyOpened:
 		var pl PAMEmergencyOpened
 		if err := decode(e, &pl); err != nil {
@@ -10865,9 +10905,27 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			len(pl.NotifiedApprovers) > MaxPAMEmergencyNamedApprovers || slices.Contains(pl.NotifiedApprovers, "") {
 			return fmt.Errorf("projections: incomplete %s", e.Type)
 		}
-		return p.store.ApplyPAMEmergencyOpenedTx(ctx, tx, e.TenantID, store.PAMEmergencyGrant{SessionID: pl.SessionID, Responder: pl.Responder,
+		if err := p.store.ApplyPAMEmergencyOpenedTx(ctx, tx, e.TenantID, store.PAMEmergencyGrant{SessionID: pl.SessionID, Responder: pl.Responder,
 			Reason: pl.Reason, TargetType: pl.TargetType, TargetID: pl.TargetID, Role: pl.Role, OpenedAt: pl.OpenedAt, ExpiresAt: pl.ExpiresAt,
-			NotifiedApprovers: pl.NotifiedApprovers})
+			NotifiedApprovers: pl.NotifiedApprovers}); err != nil {
+			return err
+		}
+		if pl.TargetType == "ssh" {
+			// The opening signs a certificate next. Recording the signing
+			// before it starts lets the recovery worker revoke a certificate
+			// whose session never became durable, as for an approved open.
+			return p.store.ApplyPAMSSHActivationRequestedTx(ctx, tx, e.TenantID, pl.SessionID, pl.SessionID, e.Time)
+		}
+		return nil
+	case EventPAMEmergencyFailed:
+		var pl PAMEmergencyFailed
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		if pl.SessionID == "" || pl.At.IsZero() {
+			return fmt.Errorf("projections: incomplete %s", e.Type)
+		}
+		return p.store.ApplyPAMEmergencyFailedTx(ctx, tx, e.TenantID, pl.SessionID, pl.Failure)
 	case EventPAMEmergencyReviewed:
 		var pl PAMEmergencyReviewed
 		if err := decode(e, &pl); err != nil {

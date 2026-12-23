@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -21,6 +22,7 @@ type nhiReviewCampaignResponse struct {
 	Scope           string                  `json:"scope"`
 	ReviewerSubject string                  `json:"reviewer_subject"`
 	RequestedBy     string                  `json:"requested_by"`
+	SoleOperator    bool                    `json:"sole_operator,omitempty"`
 	Status          string                  `json:"status"`
 	DueAt           *time.Time              `json:"due_at,omitempty"`
 	ItemCount       int                     `json:"item_count"`
@@ -89,12 +91,62 @@ func (a *API) startNHIReviewCampaign(w http.ResponseWriter, r *http.Request) {
 		if err := json.Unmarshal(raw, &req); err != nil {
 			return 0, nil, errStatus(http.StatusBadRequest, "invalid NHI access review campaign request")
 		}
-		campaign, err := a.orch.StartNHIReviewCampaign(ctx, tenantID, req)
+		campaign, err := a.beginNHIReviewCampaign(ctx, tenantID, req)
 		if err != nil {
-			return 0, nil, errStatusFrom(http.StatusBadRequest, err)
+			return 0, nil, err
 		}
 		return http.StatusCreated, toNHIReviewCampaignResponse(campaign, true), nil
 	})
+}
+
+// beginNHIReviewCampaign refuses a reviewer who could not decide the review
+// (a member whose roles lack access:write) and a single-operator mark that
+// regulated governance forbids, then starts the campaign.
+func (a *API) beginNHIReviewCampaign(ctx context.Context, tenantID string, req orchestrator.NHIReviewCampaignStartRequest) (store.NHIReviewCampaign, error) {
+	if req.SingleOperator && a.regulatedGovernance {
+		return store.NHIReviewCampaign{}, errStatus(http.StatusForbidden, "single-operator review is not available under regulated governance")
+	}
+	if err := a.requireReviewerCanDecide(ctx, tenantID, strings.TrimSpace(req.ReviewerSubject)); err != nil {
+		return store.NHIReviewCampaign{}, err
+	}
+	campaign, err := a.orch.StartNHIReviewCampaign(ctx, tenantID, req)
+	switch {
+	case errors.Is(err, store.ErrApprovalSoleOperatorUnavailable):
+		return store.NHIReviewCampaign{}, errStatus(http.StatusForbidden, "single-operator review is not available: the tenant has not turned single-operator mode on, or another member can operate this tenant and must review")
+	case err != nil:
+		return store.NHIReviewCampaign{}, errStatusFrom(http.StatusBadRequest, err)
+	}
+	return campaign, nil
+}
+
+// requireReviewerCanDecide refuses an assigned reviewer who is a tenant member
+// whose roles do not hold access:write, the permission a decision needs. A
+// subject with no member record signs in with authority this check cannot
+// see, so it is left to the decision.
+func (a *API) requireReviewerCanDecide(ctx context.Context, tenantID, reviewer string) error {
+	if reviewer == "" || reviewer == store.NHIReviewAnyDistinctReviewer || a.store == nil {
+		return nil
+	}
+	member, err := a.store.GetTenantMember(ctx, tenantID, reviewer)
+	if store.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if member.Status != "active" {
+		return errStatus(http.StatusUnprocessableEntity, "reviewer "+reviewer+" has left this tenant; assign an active member who holds access:write")
+	}
+	roles, err := a.resolveRoles(ctx, tenantID, member.Roles)
+	if err != nil {
+		return err
+	}
+	for _, role := range roles {
+		if role.Allows(authz.AccessWrite) {
+			return nil
+		}
+	}
+	return errStatus(http.StatusUnprocessableEntity, "reviewer "+reviewer+" cannot decide a review: their roles lack access:write. Assign a member who holds it, or grant it to this reviewer")
 }
 
 func (a *API) listNHIReviewCampaigns(w http.ResponseWriter, r *http.Request) {
@@ -171,6 +223,9 @@ func (a *API) decideNHIReviewItem(w http.ResponseWriter, r *http.Request) {
 		// decision is recorded until what it did is recorded, so the reconcile
 		// never acts on the decision while this request does, and acts on the
 		// next pass if this request dies.
+		if err := a.refuseRegulatedSoleReview(ctx, tenantID, campaignID); err != nil {
+			return 0, nil, err
+		}
 		var campaign store.NHIReviewCampaign
 		var decideErr error
 		acquired, err := a.store.WithNHIReviewActClaim(ctx, tenantID, campaignID, itemID, func(ctx context.Context) error {
@@ -193,6 +248,9 @@ func (a *API) decideNHIReviewItem(w http.ResponseWriter, r *http.Request) {
 			if errors.Is(err, store.ErrNHIReviewReviewerUnauthorized) {
 				return 0, nil, errStatusFrom(http.StatusForbidden, err)
 			}
+			if errors.Is(err, store.ErrApprovalSoleOperatorUnavailable) {
+				return 0, nil, errStatus(http.StatusForbidden, "single-operator review is not available: the tenant has not turned single-operator mode on, or another member can operate this tenant and must review")
+			}
 			if errors.Is(err, store.ErrNHIReviewItemAlreadyDecided) {
 				return 0, nil, errStatusFrom(http.StatusConflict, err)
 			}
@@ -208,7 +266,7 @@ func (a *API) decideNHIReviewItem(w http.ResponseWriter, r *http.Request) {
 func toNHIReviewCampaignResponse(c store.NHIReviewCampaign, includeItems bool) nhiReviewCampaignResponse {
 	resp := nhiReviewCampaignResponse{
 		ID: c.ID, TenantID: c.TenantID, Name: c.Name, Scope: c.Scope,
-		ReviewerSubject: c.ReviewerSubject, RequestedBy: c.RequestedBy, Status: c.Status,
+		ReviewerSubject: c.ReviewerSubject, RequestedBy: c.RequestedBy, SoleOperator: c.ReviewerSubject == c.RequestedBy, Status: c.Status,
 		DueAt: c.DueAt, ItemCount: c.ItemCount, PendingCount: c.PendingCount,
 		CertifiedCount: c.CertifiedCount, RevokedCount: c.RevokedCount,
 		ExceptionCount: c.ExceptionCount, CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt,
@@ -242,4 +300,21 @@ func toNHIReviewItemResponse(item store.NHIReviewItem) nhiReviewItemResponse {
 		RevocationRequestedAt: item.RevocationRequestedAt, ClosedAt: item.ClosedAt,
 		ClosingEvidence: item.ClosingEvidence, ClosedAs: nhiReviewClosedAs(item), NextReviewAt: item.NextReviewAt,
 	}
+}
+
+// refuseRegulatedSoleReview refuses a requester's decision on their own
+// campaign when regulated governance forbids single-operator marks.
+func (a *API) refuseRegulatedSoleReview(ctx context.Context, tenantID, campaignID string) error {
+	if !a.regulatedGovernance {
+		return nil
+	}
+	principal, ok := ctx.Value(principalCtxKey).(authz.Principal)
+	if !ok {
+		return nil
+	}
+	campaign, err := a.store.GetNHIReviewCampaign(ctx, tenantID, campaignID)
+	if err != nil || campaign.RequestedBy != principal.Subject {
+		return nil
+	}
+	return errStatus(http.StatusForbidden, "single-operator review is not available under regulated governance")
 }

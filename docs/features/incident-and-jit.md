@@ -615,11 +615,16 @@ public key.
 
 A PostgreSQL or SSH target may be bound to an access gateway: a `trstctl-agent` in its own
 process with the **gateway** role (granted with `agents:relay.grant`) started with
-`--access-gateway-listen ADDR`. Register the target with `gateway_agent_id` (the agent)
+`--access-gateway-listen ADDR`; it needs no other role and no other flag, and an address
+that cannot be listened on ends its start. The control plane refuses to open a session
+for a gateway agent that does not serve or has not been heard from, and says why. Register the target with `gateway_agent_id` (the agent)
 and `gateway_address` (`host:port` where clients reach it), or set the same fields on a
 `pam.postgres_targets` or `pam.ssh_targets` entry; an SSH target also pins the host keys the
 gateway accepts from it (`host_key_fingerprints`, one to eight `SHA256:...` values as
-`ssh-keygen -lf` prints them). A session to a bound target never returns the credential:
+`ssh-keygen -lf` prints them). The gateway asks the server for one host key type at a
+time and accepts only a pinned key, so pin the key of every type you want it to use; one
+pin is enough when the server has that key. When no offered key is pinned, the client and
+the session's record say so and name the fingerprints the server offers. A session to a bound target never returns the credential:
 the open's response carries `delivery: "gateway"` and a `gateway` block — the agent, its
 address, its SPIFFE ID, the agent CA to verify it against, and a one-time `ticket`
 (returned once; only its SHA-256 is stored). The gateway claims the session as an agent
@@ -1298,7 +1303,10 @@ approver records it. In the console, the **Emergency responders** panel names th
 responders (one per line), the session dialog's **Open now in an emergency** opens a session
 after a confirmation that every approver is notified (a reason is required), and the
 **Break-glass accounts** panel's emergency grants table records the post-incident review.
-Match the **Grant ID** to the session in the incident record. Two openings of the
+An opening that fails after the grant is recorded ends any session it started and closes
+the grant as `not_opened`, so the list never shows access nobody holds; open again with a new
+`Idempotency-Key`. Emergency access to an SSH server without a gateway signs its certificate as
+an approved open does. Match the **Grant ID** to the session in the incident record. Two openings of the
 same account have different IDs. Use **Refresh emergency grants** before you
 review the responder, reason and time window. After saving, match the ID in the
 confirmation to the selected grant. If a response is lost, refresh and inspect

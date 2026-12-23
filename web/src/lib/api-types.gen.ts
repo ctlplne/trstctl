@@ -8492,6 +8492,7 @@ export interface NHIReviewCampaign {
   reviewer_subject: string;
   revoked_count: number;
   scope: string;
+  sole_operator?: boolean;
   status: "open" | "completed";
   tenant_id: string;
   updated_at: string;
@@ -8508,6 +8509,7 @@ export interface NHIReviewCampaignStartRequest {
   name: string;
   reviewer_subject?: string;
   scope?: string;
+  single_operator?: boolean;
 }
 
 export interface NHIReviewDecisionRequest {
@@ -8523,6 +8525,7 @@ export interface NHIReviewGenerateRequest {
   name: string;
   older_than_days?: number;
   reviewer_subject?: string;
+  single_operator?: boolean;
   source: "graph_reachers" | "stale_owner_attestation" | "pam_accounts";
   target?: string;
 }
@@ -9055,6 +9058,7 @@ export interface OffboardMemberRequest {
 }
 
 export interface OffboardMemberResponse {
+  ended: { approval_requests: number; emergency_responders: number; pam_sessions: number; ssh_certificates: number };
   member: Member;
   revoked_token_count: number;
   rotation_evidence: string;
@@ -9906,7 +9910,7 @@ export interface PAMEmergencyGrant {
   opened_at: string;
   reason: string;
   responder: string;
-  review: { notes?: string; outcome?: "justified" | "unjustified"; reviewed_at?: string; reviewer?: string; sole_operator?: boolean; status: "pending" | "reviewed" };
+  review: { notes?: string; outcome?: "justified" | "unjustified"; reviewed_at?: string; reviewer?: string; sole_operator?: boolean; status: "pending" | "reviewed" | "not_opened" };
   role: string;
   session_id: string;
   target_id: string;

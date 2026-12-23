@@ -10,7 +10,9 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"trstctl.com/trstctl/internal/agent"
@@ -35,23 +37,54 @@ var (
 			"gateway_address bound to this agent. Empty uses the host of --access-gateway-listen")
 )
 
-// startGateway serves brokered access sessions when it is configured and the
-// agent holds the gateway role; the returned function stops it. Its serving
-// certificate is signed by the agent CA for the bound host names and renewed
-// before it ends; caPEM (the agent channel's CA) verifies what comes back.
-func startGateway(ctx context.Context, a *agent.Agent, ch relayChannel, caPEM []byte, databaseEgress *netsec.RelayEgress) func() {
+// gatewayServing is true while this agent's gateway listens. The heartbeat
+// reports it, so the control plane never hands out a ticket for a gateway that
+// is configured but not serving.
+var gatewayServing atomic.Bool
+
+// gatewayWanted reports whether this agent was asked to serve brokered access
+// sessions and may: the flag is set and its certificate carries the gateway
+// role. Serving needs no other role and no other flag.
+func gatewayWanted(a *agent.Agent) bool {
+	return strings.TrimSpace(*accessGatewayListen) != "" && agentCarriesRole(a.Roles(), mtls.AgentRoleGateway)
+}
+
+// validateGatewayListen refuses a listen address that is not host:port with a
+// port from 1 to 65535, so a typo ends the start instead of a gateway that
+// never listens.
+func validateGatewayListen(addr string) error {
+	addr = strings.TrimSpace(addr)
+	if addr == "" {
+		return nil
+	}
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("--access-gateway-listen %q is not a host:port address: %v", addr, err)
+	}
+	if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+		return fmt.Errorf("--access-gateway-listen %q needs a port from 1 to 65535", addr)
+	}
+	return nil
+}
+
+// startGateway serves brokered access sessions when they are configured; the
+// returned function stops it. A gateway that was asked for and cannot serve
+// ends the start with the reason, because a gateway that is silently absent
+// leaves every session opened for it unserved. Its serving certificate is
+// signed by the agent CA for the bound host names and renewed before it ends;
+// caPEM (the agent channel's CA) verifies what comes back.
+func startGateway(ctx context.Context, a *agent.Agent, ch relayChannel, caPEM []byte, databaseEgress *netsec.RelayEgress) (func(), error) {
 	addr := strings.TrimSpace(*accessGatewayListen)
 	if addr == "" {
-		return func() {}
+		return func() {}, nil
 	}
 	if !agentCarriesRole(a.Roles(), mtls.AgentRoleGateway) {
-		fmt.Fprintln(os.Stderr, "trstctl-agent: --access-gateway-listen needs the gateway role; this agent was not granted it, so no session is served")
-		return func() {}
+		return nil, errors.New("--access-gateway-listen needs the gateway role, which this agent was not granted; " +
+			"grant it with trstctl-cli agents roles grant, then restart the agent")
 	}
 	hosts := gatewayHosts(addr, *accessGatewayHosts)
 	if len(hosts) == 0 {
-		fmt.Fprintln(os.Stderr, "trstctl-agent: access gateway: name the host clients reach it by with --access-gateway-hosts")
-		return func() {}
+		return nil, errors.New("access gateway: name the host clients reach it by with --access-gateway-hosts")
 	}
 	cert, err := mtls.NewRenewingServerCertificate(mtls.WithRenewedCAs(caPEM, a.CertificatePEM()), hosts, func(csr []byte) ([]byte, error) {
 		signCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -67,8 +100,7 @@ func startGateway(ctx context.Context, a *agent.Agent, ch relayChannel, caPEM []
 		return block.Bytes, nil
 	})
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "trstctl-agent: access gateway serving certificate:", err)
-		return func() {}
+		return nil, fmt.Errorf("access gateway serving certificate: %w", err)
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	go cert.Run(ctx, func(_ time.Time, err error) {
@@ -80,8 +112,7 @@ func startGateway(ctx context.Context, a *agent.Agent, ch relayChannel, caPEM []
 	if err != nil {
 		cancel()
 		cert.Close()
-		fmt.Fprintln(os.Stderr, "trstctl-agent: access gateway:", err)
-		return func() {}
+		return nil, fmt.Errorf("access gateway cannot listen on %s: %w", addr, err)
 	}
 	gw, err := accessgateway.New(accessgateway.Config{Channel: ch, Listener: ln, DatabaseEgress: databaseEgress,
 		DesktopHelper: strings.TrimSpace(*accessGatewayDesktopHelper), MaxDesktopConnections: *accessGatewayDesktopLimit,
@@ -90,16 +121,19 @@ func startGateway(ctx context.Context, a *agent.Agent, ch relayChannel, caPEM []
 		cancel()
 		_ = ln.Close()
 		cert.Close()
-		fmt.Fprintln(os.Stderr, "trstctl-agent: access gateway:", err)
-		return func() {}
+		return nil, fmt.Errorf("access gateway: %w", err)
 	}
+	gatewayServing.Store(true)
+	fmt.Printf("trstctl-agent: access gateway listening on %s for hosts %s\n", ln.Addr(), strings.Join(hosts, ", "))
 	go func() {
-		if err := gw.Run(ctx); err != nil {
+		err := gw.Run(ctx)
+		gatewayServing.Store(false)
+		if err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent: access gateway stopped:", err)
 		}
 		cert.Close()
 	}()
-	return cancel
+	return cancel, nil
 }
 
 // gatewayHosts is the host names the gateway's certificate names: the flag's

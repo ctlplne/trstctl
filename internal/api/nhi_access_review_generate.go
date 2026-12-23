@@ -38,6 +38,7 @@ type nhiReviewGenerateRequest struct {
 	OlderThanDays   int        `json:"older_than_days,omitempty"`
 	ReviewerSubject string     `json:"reviewer_subject,omitempty"`
 	DueAt           *time.Time `json:"due_at,omitempty"`
+	SingleOperator  bool       `json:"single_operator,omitempty"`
 }
 
 type nhiReviewGenerateResponse struct {
@@ -92,10 +93,10 @@ func (a *API) generateNHIReviewCampaign(w http.ResponseWriter, r *http.Request) 
 		if err != nil {
 			return 0, nil, err
 		}
-		start.Name, start.ReviewerSubject, start.DueAt = req.Name, req.ReviewerSubject, req.DueAt
-		campaign, err := a.orch.StartNHIReviewCampaign(ctx, tenantID, start)
+		start.Name, start.ReviewerSubject, start.DueAt, start.SingleOperator = req.Name, req.ReviewerSubject, req.DueAt, req.SingleOperator
+		campaign, err := a.beginNHIReviewCampaign(ctx, tenantID, start)
 		if err != nil {
-			return 0, nil, errStatusFrom(http.StatusBadRequest, err)
+			return 0, nil, err
 		}
 		return http.StatusCreated, nhiReviewGenerateResponse{Campaign: toNHIReviewCampaignResponse(campaign, true), Coverage: coverage}, nil
 	})

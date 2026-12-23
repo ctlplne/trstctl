@@ -2185,6 +2185,10 @@ export const messages = {
   },
   "admin.access.breakglass.review": { defaultMessage: "Post-incident review", description: "Break-glass release (A272)." },
   "admin.access.breakglass.recordReview": { defaultMessage: "Review {target}", description: "Break-glass release (A272)." },
+  "admin.access.breakglass.notOpened": {
+    defaultMessage: "Not opened: no access was given.",
+    description: "State of an emergency grant whose opening failed.",
+  },
   "admin.access.breakglass.reviewPending": { defaultMessage: "Review pending", description: "Break-glass release (A272)." },
   "admin.access.breakglass.reviewed": { defaultMessage: "{outcome}, by {reviewer}", description: "Break-glass release (A272)." },
   "admin.access.breakglass.reviewFor": { defaultMessage: "Post-incident review of {target}", description: "Break-glass release (A272)." },
@@ -11443,17 +11447,19 @@ export const messages = {
   },
   "admin.access.offboardTitle": { defaultMessage: "Offboard a person?", description: "Destructive offboarding alert-dialog title." },
   "admin.access.offboardDescription": {
-    defaultMessage: "This removes the person's active tenant access and revokes their active access keys. The event remains in change history.",
+    defaultMessage:
+      "This ends every way in that trstctl controls: sign-ins and access keys, open privileged sessions, valid SSH certificates, waiting requests and their place among the emergency responders. Accounts on other systems stay. Change history keeps the record.",
     description: "Destructive offboarding explanation.",
   },
   "admin.access.person": { defaultMessage: "Person", description: "Person selector label in the offboarding dialog." },
   "admin.access.offboardConfirm": {
-    defaultMessage: "I understand this revokes active access keys and records a durable offboarding event.",
+    defaultMessage: "I understand that this ends the person's access at once and cannot be undone.",
     description: "Explicit destructive offboarding confirmation checkbox.",
   },
   "admin.access.noEligiblePeople": { defaultMessage: "No active people are available to offboard.", description: "Empty offboarding selector state." },
   "admin.access.offboardedNotice": {
-    defaultMessage: "Offboarded {subject}; revoked {count} active access key(s). The current roster confirms the change.",
+    defaultMessage:
+      "Offboarded {subject}. Ended: {count, plural, one {# access key} other {# access keys}}, {sessions, plural, one {# privileged session} other {# privileged sessions}}, {certificates, plural, one {# SSH certificate} other {# SSH certificates}}, {requests, plural, one {# request} other {# requests}}, {responders, plural, one {# emergency responder entry} other {# emergency responder entries}}.",
     description: "Durable-readback confirmation after destructive person offboarding.",
   },
   "admin.access.privilegedSessions": { defaultMessage: "Privileged sessions", description: "Privileged access session section heading." },

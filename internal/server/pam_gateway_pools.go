@@ -268,6 +268,9 @@ func (s *pamService) chooseGateway(ctx context.Context, tenantID, agentID, addre
 		return "", "", err
 	}
 	if !found {
+		if err := s.requireGatewayServing(ctx, tenantID, agentID, needKind); err != nil {
+			return "", "", err
+		}
 		return agentID, address, nil
 	}
 	now := s.clock().UTC()
@@ -299,6 +302,38 @@ func (s *pamService) chooseGateway(ctx context.Context, tenantID, agentID, addre
 		return "", "", fmt.Errorf("%w: no gateway of pool %s is reachable and taking sessions", api.ErrPAMRejected, pool.Name)
 	}
 	return pool.Members[best].AgentID, pool.Members[best].Address, nil
+}
+
+// requireGatewayServing refuses a session whose gateway agent has reported
+// that it does not serve sessions, or has not been heard from: nobody would
+// serve the ticket. An agent that never reported its executors is given the
+// benefit of the doubt, as before.
+func (s *pamService) requireGatewayServing(ctx context.Context, tenantID, agentID, needKind string) error {
+	agent, err := s.store.GetAgent(ctx, tenantID, agentID)
+	if err != nil {
+		return nil // the caller's own lookups name a missing agent
+	}
+	if agent.LastSeenAt != nil && s.clock().UTC().Sub(*agent.LastSeenAt) > gatewayLostAfterOrDefault(s.gatewayLostAfter) {
+		return fmt.Errorf("%w: the gateway agent %s has not been heard from since %s; start it, then open the session again",
+			api.ErrPAMRejected, agent.Name, agent.LastSeenAt.UTC().Format(time.RFC3339))
+	}
+	if agent.ExecutorsReportedAt == nil {
+		return nil
+	}
+	var report transport.ExecutorReport
+	if json.Unmarshal(agent.Executors, &report) != nil {
+		return nil
+	}
+	if needKind == "" {
+		needKind = accessgateway.KindSession
+	}
+	for _, k := range report.Kinds {
+		if k.Kind == needKind && len(k.MissingFlags) > 0 {
+			return fmt.Errorf("%w: the gateway agent %s is not serving sessions (it reports %s as not set or not started); start it with the gateway role and --access-gateway-listen, then open the session again",
+				api.ErrPAMRejected, agent.Name, strings.Join(k.MissingFlags, ", "))
+		}
+	}
+	return nil
 }
 
 // gatewayMemberAddress is the address a pooled gateway is reached at, for a
