@@ -434,8 +434,11 @@ func TestServedMDMSCEPPolicyAndIntuneTelemetryTRACE004(t *testing.T) {
 	if mdmStatus.Policies[0].ID != created.ID || mdmStatus.Policies[0].RotationVersion != 2 {
 		t.Fatalf("status did not report rotated policy: %+v", mdmStatus.Policies)
 	}
-	if mdmStatus.Telemetry.Allowed < 1 || mdmStatus.Telemetry.Denied != 0 || mdmStatus.Telemetry.LastTxn == "" {
-		t.Fatalf("status did not isolate authorized Intune challenge telemetry: %+v", mdmStatus.Telemetry)
+	// The request with no challenge was refused first and counts as one denial;
+	// the valid one is the only allowed decision and the last transaction.
+	if mdmStatus.Telemetry.Allowed != 1 || mdmStatus.Telemetry.Denied != 1 || mdmStatus.Telemetry.ReplayRejected != 0 ||
+		mdmStatus.Telemetry.LastTxn != "trace-004-valid" {
+		t.Fatalf("status did not count the refused and the authorized Intune challenge: %+v", mdmStatus.Telemetry)
 	}
 	if !h.hasEvent(t, projections.EventMDMSCEPPolicyUpserted) || !h.hasEvent(t, projections.EventMDMSCEPChallengeRotated) || !h.hasEvent(t, "mdm.intune_scep_challenge") {
 		t.Fatal("MDM SCEP policy or Intune challenge events were not recorded")

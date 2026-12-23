@@ -30,6 +30,27 @@ When neither supplies a name, the shared X.509 signer uses these rules.
 | One platform profile | Its current version governs the permitted protocol, names, key, usage and lifetime. A new version replaces the previous one for new requests. |
 | Several | The signer refuses to guess. Set `ca.default_profile` to the intended name and restart, or configure the protocol's supported profile binding. |
 
+### One default profile serves EST, SCEP and CMP
+
+`ca.default_profile` names one profile for the whole control plane, and EST, SCEP
+and CMP all use it. There is no setting that binds a different profile to EST or
+to CMP. A second active profile does three things:
+
+- With `ca.default_profile` unset, two active profiles make every EST, SCEP and
+  CMP enrollment fail until you name one. Set it and restart.
+- With it set, the second profile is not used by EST, SCEP or CMP. A profile only
+  serves the protocols in its `allowed_protocols`, so one profile that lists
+  `est`, `scep` and `cmp` is the way to serve all three. A protocol the default
+  profile does not list is refused.
+- Two protocols do have their own binding. A SCEP challenge policy names the
+  profile its devices get (`scep_profile`), and an ACME account or its External
+  Account Binding credential can be pinned to a profile. Use these when SCEP or
+  ACME needs rules that differ from the default.
+
+If EST and CMP need different rules today, bind them to different organizations
+(`tenant_id`). The name in `ca.default_profile` is looked up in the organization of the
+protocol, and each organization defines its own profile of that name.
+
 A profile selecting a private CA with `managed_ca_id` or a registered upstream
 with `upstream_external_ca` needs an explicit binding. See the
 [private issuer example](issuance-and-cas.md#choose-the-private-ca-that-signs-device-certificates).
@@ -124,10 +145,15 @@ prompted). The listener reuses the main listener's server identity and TLS floor
 so cisco libest `estclient -r -c <cert> -k <key>` renews against it with
 `TRSTCTL_SERVER_TLS_MIN_VERSION=1.2`. Closes DP2-037.
 
-For a device rekey, copy the complete DER-encoded subject from the current
-certificate and retain every subject alternative name, including internationalized
-mailboxes. The new key may differ, and the SANs may appear in a different order.
-Adding, dropping or changing an identity requires a new enrollment.
+For a device rekey, keep the subject of the current certificate and retain every
+subject alternative name, including internationalized mailboxes. The new key may
+differ, and the SANs may appear in a different order. The subject must have the same
+characters, letter case and spaces included; whether a tool writes them as
+PrintableString or UTF8String does not matter, so an ordinary
+`openssl req -subj "/CN=name"` for the same name renews. The SANs must match exactly. Adding, dropping or changing an
+identity requires a new enrollment. When a renewal is refused for its identity,
+the row in Enrollment failures names the subject or the SANs of the request
+and of the certificate.
 
 By default the listener trusts the platform CA shared by tenants. With an
 explicit private CA binding, it trusts that direct issuer. Restart the listener
@@ -310,6 +336,60 @@ profile, same issuance path), a per-device rate limiter capping repeated attempt
 a challenge hook that can require an MDM-issued challenge before any CSR is signed.
 Routes `/scep`, `/scep/pkiclient.exe`.
 
+#### SCEP over plain HTTP
+
+`sscep` and many network devices speak SCEP only over `http`. SCEP protects its
+own messages: the request is signed and encrypted to the RA certificate, and the
+reply is signed (RFC 8894), so a plain connection does not expose the challenge or
+the key. To serve it, turn on the plain-HTTP listener that already publishes CRLs,
+OCSP answers and CA certificates, and then SCEP on it:
+
+```yaml
+ca:
+  publication_http_addr: ":8080"
+protocols:
+  scep:
+    enabled: true
+    tenant_id: "11111111-1111-1111-1111-111111111111"
+  scep_plain_http: true
+```
+
+The same settings are `TRSTCTL_CA_PUBLICATION_HTTP_ADDR` and
+`TRSTCTL_PROTOCOLS_SCEP_PLAIN_HTTP`. The setting is off by default, and the
+control plane refuses to start with it on when the listener or SCEP is off.
+`/scep` and `/scep/pkiclient.exe` on that listener are the same handler as on
+the TLS listener: same tenant, same rate limits, same refusals and the same
+diagnostics. Nothing else of the API is there, and neither is the per-device
+challenge page, because it takes a password. Then point the client at
+`http://HOST:8080/scep`:
+
+```sh
+sscep getca -u http://trstctl.example.test:8080/scep -c ca.pem
+```
+
+`GetCACert` returns public certificates. Compare the fingerprint of the issuing
+CA with a value you trust before you rely on it, as you would on any first
+download over a network you do not control.
+
+#### Where a device without an MDM gets its challenge
+
+SCEP here always needs a challenge, and a challenge is one-time. A device with no
+MDM gets one the way an MDM does: create an `hmac-dynamic` policy (provider
+`jamf`; the name only selects this challenge mode), store `username:password` in
+the secret store, and let whoever provisions devices fetch one challenge per
+device from the policy's page:
+
+```sh
+curl --fail --user "$USER:$PASSWORD" "https://trstctl.example.test/scep/mscep_admin/$POLICY_ID"
+```
+
+The page shows the challenge between `<B>` and `</B>`. The device puts it in the
+`challengePassword` attribute of its request (`challengePassword = CHALLENGE` in
+the request config of `openssl req`, or the challenge option of the SCEP client's
+request command). A challenge works once and expires after an hour. Fetch it over
+HTTPS, because the page takes the password. An Intune connector is the other
+source of challenges.
+
 #### Check SCEP safely from the console
 
 Open **Certificates → Enrollment methods**, expand **Set up and operate
@@ -379,6 +459,33 @@ organizational units. The request may select a subset of the protection
 certificate's SANs. A DNS name may also match its subject common name.
 Mailbox comparisons preserve the local part and the SAN type.
 
+#### What CMP serves, and what comes next
+
+Only `p10cr` is served: a PKCS#10 request wrapped in a PKIMessage that is
+protected with a certificate. `kur` (key update), `ir` (initialization) and `cr`
+(certification) are not served yet and come next. A client that sends one gets a
+CMP error message, not a bare HTTP error. The message says that only `p10cr` is
+served, and `openssl cmp` prints it.
+
+- **Renewal.** A renewal is a `p10cr` protected with the certificate being renewed
+  (the current device certificate and key), with the same subject and names and a
+  new key.
+- **Which certificate verifies the replies.** The control plane signs each reply
+  with a certificate of its own, issued by the issuing CA. Trust the issuing CA
+  certificate (`-trusted`). Do not pin the SCEP registration certificate with
+  `-srvcert`: it is another certificate, and the client stops with `unexpected
+  sender`.
+- **The first protection certificate.** CMP never enrolls a device that has no
+  certificate. The first one comes from outside CMP: a certificate your own PKI
+  put on the device (a factory or manufacturer certificate whose CA you list as a
+  trust anchor), or one trstctl issued over EST or SCEP, which needs `est` or
+  `scep` in `protocols.cmp_renewal_enrollment_protocols` and its issuing CA in the
+  anchor file. In a lab, pin one self-signed certificate as its own anchor.
+- **The trust anchor file comes first.** With
+  `protocols.cmp_client_trust_anchor_file` unset, CMP refuses every request, and
+  the row in Enrollment failures says so. Set it to a PEM bundle and restart
+  before the first request.
+
 #### Check CMP safely before connecting a client
 
 For host setup choose **Review CMP setup** and identify the protection
@@ -416,12 +523,14 @@ A profile limited to EST cannot accept a CMP request. A profile requiring
 human approval needs the approval workflow. A protected CMP message proves
 device identity and cannot substitute for approval. Keep that rule enabled.
 
-If the client is refused, open **Enrollment diagnostics**. Check the original
+If the client is refused, open **Enrollment failures**. Check the original
 enrollment method against `protocols.cmp_renewal_enrollment_protocols`. If
-the names look identical, compare the DER subject, including the encoding of
-each field and every organizational unit. For example, PrintableString and
-UTF8String can display the same letters. Also compare the requested SANs.
-Correct the request or use the approved enrollment method for that device.
+the request is refused for its identity, the row names the subject of the
+request and of the protection certificate, or the SANs. If the names look
+identical, compare the DER subject, including the encoding of each field and
+every organizational unit: PrintableString and UTF8String can display the same
+letters, and CMP compares the encoding. Correct the request or use the approved
+enrollment method for that device.
 
 Automation can run the same check.
 
@@ -437,12 +546,13 @@ openssl cmp -config "" -cmd p10cr \
   -server https://trstctl.example.test -path /cmp \
   -csr device.csr \
   -cert cmp-client.pem -key cmp-client.key -extracerts cmp-client.pem \
-  -srvcert cmp-ra.pem -ignore_keyusage -disable_confirm \
+  -trusted trstctl-ca.pem -disable_confirm \
   -certout device.pem -reqout request.der -rspout response.der \
   -batch -verbosity 7
 ```
 
-The client and RA files stay on the operator's machine; they are never pasted into
+`trstctl-ca.pem` is the issuing CA certificate, which also verifies the reply. The
+client files stay on the operator's machine; they are never pasted into
 the browser. A refused request creates only a bounded, tenant-scoped diagnostic
 receipt. When the server knows the exact branch, it distinguishes a rejected
 protection certificate, a CSR/name binding violation, and a full local worker pool.
@@ -546,10 +656,18 @@ budgets across control-plane replicas; a limit returns HTTP 429 with
 contain 1–64 printable ASCII characters, and device CSR common names are limited
 to 128 bytes. A request refused before challenge authorization leaves no device
 attempt in retained history; `/metrics` counts those refusals by fixed validation
-stage without exposing transaction or device identifiers. The tenant MDM SCEP
-status endpoint's `denied` and `replay_rejected` telemetry fields count retained
-decisions from older releases; new preauthorization refusals appear only in
-the process metric.
+stage without exposing transaction or device identifiers.
+
+A challenge that is refused leaves three records. The audit log gets a
+`protocol.scep.enroll` decision of `deny` with the reason (`challenge reused`,
+`challenge expired` or `challenge unknown`) and the transaction ID. The tenant MDM
+SCEP status endpoint counts it: `denied` rises for every refusal and
+`replay_rejected` for a challenge that was used before. **Enrollment failures**
+gets a row that says which of the three it was. A reused or expired challenge
+verified before it was refused, so its row names the transaction and the device.
+A challenge nobody issued comes from anyone who can reach the endpoint, so those
+share one row. However many senders there are, at most 20 refusals of either kind a
+minute leave records; the others only raise the `challenge_unrecorded` refusal metric.
 
 For Jamf Pro and other MDMs that fetch a one-time challenge per device, use the
 `hmac-dynamic` challenge mode. Store `username:password` in the secret store,

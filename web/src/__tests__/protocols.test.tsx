@@ -120,6 +120,7 @@ function readyACMEOperatorPlan() {
     tenant_bound: true,
     directory_path: "/directory",
     challenge_methods: ["http-01", "dns-01", "tls-alpn-01"],
+    private_network_validation: false,
     eab_required: true,
     eab_configured: 2,
     eab_active: 1,
@@ -782,6 +783,8 @@ describe("protocol surface", () => {
 
     const panel = screen.getByRole("region", { name: "ACME readiness and next step" });
     expect(within(panel).getByText("Ready for ACME clients")).toBeInTheDocument();
+    // The readiness badge names its limit: names on a private network are not validated.
+    expect(within(panel).getByText(/HTTP-01 and TLS-ALPN-01 check public addresses only/)).toBeInTheDocument();
     expect(within(panel).getByText("Connect an ACME client")).toBeInTheDocument();
     expect(within(panel).getByText("/directory")).toBeInTheDocument();
     expect(within(panel).getByText("1 active of 2 configured")).toBeInTheDocument();
@@ -1712,13 +1715,17 @@ describe("protocol surface", () => {
       "-cert cmp-client.pem",
       "-key cmp-client.key",
       "-extracerts cmp-client.pem",
-      "-srvcert cmp-ra.pem",
+      "-trusted trstctl-ca.pem",
       "-reqout request.der",
       "-rspout response.der",
     ]) {
       expect(command).toContain(required);
     }
     expect(command).not.toMatch(/BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY|password=|secret=/i);
+    // Replies are protected by a certificate the issuing CA issued, so the client
+    // trusts the CA; pinning the SCEP registration certificate fails with an
+    // unexpected sender.
+    expect(command).not.toContain("-srvcert");
   });
 
   it("uses the checked SPIFFE validator socket in the register and both client examples, even when public probes arrive later", async () => {

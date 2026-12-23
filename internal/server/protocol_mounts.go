@@ -117,6 +117,8 @@ type servedProtocols struct {
 
 	estTenant                 string
 	acmeTenant                string
+	acmePrivateValidation     bool
+	scepPlainHTTP             bool
 	scepTenant                string
 	cmpTenant                 string
 	tsaTenant                 string
@@ -167,6 +169,7 @@ func (s *Server) buildServedProtocols(ctx context.Context, cfg config.Protocols,
 		}
 		sp.acme = acmeSrv
 		sp.acmeTenant = firstNonEmpty(cfg.ACME.TenantID, tenantFallback)
+		sp.acmePrivateValidation = len(cfg.ACMEValidation.PrivateCIDRs) > 0
 		sp.names = append(sp.names, "acme")
 	}
 
@@ -229,6 +232,7 @@ func (s *Server) buildServedProtocols(ctx context.Context, cfg config.Protocols,
 				return nil, err
 			}
 			sp.scepTenant = scepTenant
+			sp.scepPlainHTTP = cfg.SCEPPlainHTTP
 			sp.scep = scepHandler
 			sp.scepChallenge = s.mdmSCEPChallengePage(scepTenant, keyWrapper)
 			sp.names = append(sp.names, "scep")
@@ -328,7 +332,11 @@ func (s *Server) buildServedACME(ctx context.Context, cfg config.Protocols, tena
 	// (the acceptance test points a loopback-capable validator at a test challenge
 	// server; production never sets the override).
 	acmeTenant := firstNonEmpty(cfg.ACME.TenantID, tenantFallback)
-	validators := acme.DefaultValidators()
+	network, err := acmeValidationNetwork(cfg.ACMEValidation)
+	if err != nil {
+		return nil, err
+	}
+	validators := acme.ValidatorsFor(network)
 	if acmeValidators != nil {
 		validators = *acmeValidators
 	}
@@ -514,6 +522,7 @@ func (s *Server) buildServedSCEP(cfg config.Protocols, tenantFallback string, is
 		Log:                       s.log,
 		ChallengeProfileValidator: challengeValidator,
 		RefusalCount:              countRefusal,
+		RefusalCause:              protocolRefusalCause,
 		FailureDiagnosis: func(requestCtx context.Context, diagnosis enrollmentdiag.Diagnosis) {
 			if s.api == nil {
 				return
@@ -551,9 +560,8 @@ func (sp *servedProtocols) routes(mux *http.ServeMux, bulk *bulkhead.Set) {
 		}
 	}
 	if sp.scep != nil {
-		h := tenantCtxHandler(sp.scepSourceAdmission(sp.scep), func(ctx context.Context) context.Context { return scep.WithTenant(ctx, sp.scepTenant) })
 		for _, pattern := range protocolHTTPMountPatterns("scep") {
-			mux.Handle(pattern, wrap(h))
+			mux.Handle(pattern, wrap(sp.scepMount()))
 		}
 		if sp.scepChallenge != nil {
 			// A154: the per-device challenge page an MDM fetches with an
@@ -578,6 +586,27 @@ func (sp *servedProtocols) routes(mux *http.ServeMux, bulk *bulkhead.Set) {
 		for _, pattern := range protocolHTTPMountPatterns("ssh") {
 			mux.Handle(pattern, wrap(sp.ssh))
 		}
+	}
+}
+
+// scepMount is the SCEP handler with its tenant binding and source admission.
+// The TLS mount and the plain-HTTP publication mount share it, so both carry
+// the same limits, tenant and diagnostics.
+func (sp *servedProtocols) scepMount() http.Handler {
+	return tenantCtxHandler(sp.scepSourceAdmission(sp.scep), func(ctx context.Context) context.Context { return scep.WithTenant(ctx, sp.scepTenant) })
+}
+
+// routesSCEPPlainHTTP mounts SCEP on the plain-HTTP publication mux. A SCEP
+// message is signed and encrypted (RFC 8894), so the transport adds nothing the
+// protocol lacks. The per-device challenge page is not mounted: it takes the
+// policy's password, which must not cross a plain connection.
+func (sp *servedProtocols) routesSCEPPlainHTTP(mux *http.ServeMux, bulk *bulkhead.Set) {
+	if sp == nil || sp.scep == nil || !sp.scepPlainHTTP {
+		return
+	}
+	handler := bulkheadHandler(bulk, bulkhead.SubsystemProtocolHTTP, protocolActivationHandler(sp.activation, sp.scepMount()))
+	for _, pattern := range protocolHTTPMountPatterns("scep") {
+		mux.Handle(pattern, handler)
 	}
 }
 
@@ -711,10 +740,21 @@ func (s *Server) buildSCEPChallengeProfileValidator(cfg config.SCEPIntuneChallen
 			CSRDER:        req.CSRDER,
 			TransactionID: req.TransactionID,
 		}
+		var profile string
+		var err error
 		if mdmchallenge.IsDynamic(req.Challenge) {
-			return dynamic.ValidateProfile(ctx, decision)
+			profile, err = dynamic.ValidateProfile(ctx, decision)
+		} else {
+			profile, err = validator.ValidateProfile(ctx, decision)
 		}
-		return validator.ValidateProfile(ctx, decision)
+		if err != nil {
+			refused := err
+			err = &scep.ChallengeError{
+				Kind: scep.ChallengeRefusal(mdmchallenge.RefusalKind(refused)), Err: refused,
+				Record: func(ctx context.Context) { mdmchallenge.RecordRefusal(ctx, s.log, req.TenantID, decision, refused) },
+			}
+		}
+		return profile, err
 	}, nil
 }
 
@@ -1475,4 +1515,18 @@ func (a auditTimestamper) Timestamp(ctx context.Context, hashedMessage []byte) (
 				"enable protocols.tsa to countersign audit chain heads")
 	}
 	return a.srv.protocols.tsa.Timestamp(ctx, hashedMessage)
+}
+
+// acmeValidationNetwork turns the operator's validation settings into the
+// network the validators may use.
+func acmeValidationNetwork(cfg config.ACMEValidation) (acme.ValidationNetwork, error) {
+	prefixes, err := cfg.PrivatePrefixes()
+	if err != nil {
+		return acme.ValidationNetwork{}, fmt.Errorf("protocols.acme_validation.private_cidrs: %w", err)
+	}
+	network := acme.ValidationNetwork{PrivateCIDRs: prefixes}
+	if resolver := strings.TrimSpace(cfg.Resolver); resolver != "" {
+		network.Resolver, network.ResolverAddr = acme.NewValidationResolver(resolver), resolver
+	}
+	return network, nil
 }

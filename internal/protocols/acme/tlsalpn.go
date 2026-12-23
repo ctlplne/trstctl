@@ -57,13 +57,18 @@ func (v TLSALPN01Validator) Validate(ctx context.Context, challengeType, domain,
 	// whose only SAN is the identifier, and one critical acmeIdentifier.
 	digest, err := res.CheckACMETLSALPN01(domain)
 	if err != nil {
-		return fmt.Errorf("acme: tls-alpn-01: %w", err)
+		return tlsALPNResponseError{fmt.Errorf("acme: tls-alpn-01: %w", err)}
 	}
 	if !bytes.Equal(digest, crypto.SHA256Sum([]byte(keyAuth))) {
-		return fmt.Errorf("acme: tls-alpn-01: acmeIdentifier mismatch")
+		return tlsALPNResponseError{errors.New("acme: tls-alpn-01: acmeIdentifier mismatch")}
 	}
 	return nil
 }
+
+// tlsALPNResponseError marks a handshake that completed with the wrong content.
+type tlsALPNResponseError struct{ error }
+
+func (e tlsALPNResponseError) Unwrap() error { return e.error }
 
 // The ACME problem detail must not turn a challenge into a port-state oracle.
 // Keep the cause for errors.Is/log classification while exposing one stable

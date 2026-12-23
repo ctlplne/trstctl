@@ -14,8 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/enrollmentdiag"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/profile"
 )
@@ -174,16 +176,48 @@ func TestServedJamfDynamicChallengeEnrollsOnceA154(t *testing.T) {
 	if code := scepEnrollWithChallenge(t, h, "jamf-mac-02", challenge, "a154-replay"); code != http.StatusForbidden {
 		t.Fatalf("consumed challenge status = %d, want 403", code)
 	}
-	if decision, _ := scepEnrollDecision(t, h, "a154-replay"); decision != "" {
-		t.Fatalf("unverified enrollment wrote decision %q", decision)
+	if decision, _ := scepEnrollDecision(t, h, "a154-replay"); decision != "deny" {
+		t.Fatalf("reused challenge wrote decision %q, want deny", decision)
 	}
 	tampered := challenge[:len(challenge)-4] + "AAAA"
 	if tampered == challenge {
 		tampered = challenge[:len(challenge)-4] + "BBBB"
 	}
 	_ = scepEnrollWithChallenge(t, h, "jamf-mac-03", tampered, "a154-tampered")
-	if decision, _ := scepEnrollDecision(t, h, "a154-tampered"); decision == "allow" {
-		t.Fatal("a tampered dynamic challenge enrolled a device")
+	if decision, _ := scepEnrollDecision(t, h, "a154-tampered"); decision != "deny" {
+		t.Fatalf("tampered dynamic challenge wrote decision %q, want deny", decision)
+	}
+
+	// The reused and the unknown challenge each leave an audit decision, a
+	// count on the status endpoint, and a row under enrollment failures.
+	status, body = secretsReq(t, h, http.MethodGet, "/api/v1/mdm/scep/status", tok, nil)
+	var scepStatus struct {
+		Telemetry struct {
+			Allowed        int `json:"allowed"`
+			Denied         int `json:"denied"`
+			ReplayRejected int `json:"replay_rejected"`
+		} `json:"telemetry"`
+	}
+	if status != http.StatusOK || json.Unmarshal(body, &scepStatus) != nil {
+		t.Fatalf("MDM SCEP status = %d %s", status, body)
+	}
+	if scepStatus.Telemetry.Allowed != 1 || scepStatus.Telemetry.ReplayRejected != 1 || scepStatus.Telemetry.Denied != 2 {
+		t.Fatalf("status telemetry = %+v, want allowed 1, replay_rejected 1, denied 2", scepStatus.Telemetry)
+	}
+	diagTok := seedScopedToken(t, h.store, h.tenant, "certs:read")
+	status, body = secretsReq(t, h, http.MethodGet, "/api/v1/enrollment/diagnostics", diagTok, nil)
+	var rows api.EnrollmentDiagnosticList
+	if status != http.StatusOK || json.Unmarshal(body, &rows) != nil {
+		t.Fatalf("enrollment diagnostics = %d %s", status, body)
+	}
+	summaries := map[string]bool{}
+	for _, row := range rows.Items {
+		if row.Cause == string(enrollmentdiag.CauseChallengeRejected) {
+			summaries[row.Summary] = true
+		}
+	}
+	if !summaries["The SCEP challenge was already used."] || len(summaries) != 2 {
+		t.Fatalf("challenge rows = %v, want one for the reused challenge and one for the unknown one", summaries)
 	}
 }
 
@@ -259,7 +293,7 @@ func TestServedJamfDynamicChallengeStockSSCEPA155(t *testing.T) {
 	if err == nil {
 		t.Fatalf("stock sscep reused a consumed dynamic challenge:\n%s", out)
 	}
-	if h.hasEvent(t, "mdm.intune_scep_challenge.replay_rejected") {
-		t.Fatalf("refused stock enrollment wrote a per-request challenge event:\n%s", out)
+	if !h.hasEvent(t, "mdm.intune_scep_challenge.replay_rejected") {
+		t.Fatalf("refused stock enrollment left no replay event:\n%s", out)
 	}
 }

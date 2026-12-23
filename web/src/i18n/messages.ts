@@ -21548,6 +21548,11 @@ export const messages = {
     description: "Fail-closed ACME plan read guidance.",
   },
   "protocols.acmePlan.ready": { defaultMessage: "Ready for ACME clients", description: "ACME plan ready badge." },
+  "protocols.acmePlan.publicOnlyLimit": {
+    defaultMessage:
+      "Limit: HTTP-01 and TLS-ALPN-01 check public addresses only. Names on a private network need the private networks to be listed in the startup configuration.",
+    description: "ACME plan note when private-network validation is off.",
+  },
   "protocols.acmePlan.blocked": { defaultMessage: "ACME needs attention", description: "ACME plan blocked badge." },
   "protocols.acmePlan.directory": { defaultMessage: "Directory", description: "ACME directory path label." },
   "protocols.acmePlan.challenges": { defaultMessage: "Challenge methods", description: "ACME validation methods label." },

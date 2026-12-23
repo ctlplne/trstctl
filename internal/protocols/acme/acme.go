@@ -1754,15 +1754,22 @@ func (s *Server) acceptChallenge(w http.ResponseWriter, r *http.Request, msg *jo
 			// C0450: the cause (resolver or SSRF-guard text) stays server-side.
 			// A dns-01 record that was read and did not match is the client's
 			// own record, so that one message is passed on.
+			validators, _ := s.validator.(Validators)
+			if failure := challengeFailure(ch.typ, az.domain, validateErr, validators.Network); failure != nil {
+				s.problemWithError(w, r, http.StatusBadRequest, failure.Problem(), failure.ClientDetail(), failure)
+				return
+			}
 			detail := "challenge validation failed"
 			if (ch.typ != ChallengeHTTP01 && ch.typ != ChallengeDNS01) || errors.Is(validateErr, errDNS01Mismatch) {
 				detail += ": " + validateErr.Error()
 			}
-			cause := validateErr
+			cause, problemType := validateErr, "unauthorized"
 			if ch.typ == ChallengeDNS01 && !errors.Is(validateErr, errDNS01Mismatch) {
 				cause = fmt.Errorf("%w: %w", enrollmentdiag.ErrChallengeNotVisible, validateErr)
+				problemType = "dns"
+				detail = "The server could not read the TXT record at " + DNS01RecordName(az.domain) + "."
 			}
-			s.problemWithError(w, r, http.StatusBadRequest, "unauthorized", detail, cause)
+			s.problemWithError(w, r, http.StatusBadRequest, problemType, detail, cause)
 			return
 		}
 	}

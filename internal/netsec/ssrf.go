@@ -35,6 +35,23 @@ import (
 // private/RFC-1918, unique-local, carrier-grade NAT, unspecified, or multicast).
 var ErrSSRFBlocked = errors.New("netsec: refusing to connect to a non-public address (SSRF guard)")
 
+// BlockedAddressError is the refusal of one concrete address, so a caller can
+// tell the operator which address was refused and whether an allowance could
+// cover it (see HardBlockedIP). It matches ErrSSRFBlocked with errors.Is.
+type BlockedAddressError struct {
+	Host     string
+	Redirect bool
+}
+
+func (e *BlockedAddressError) Error() string {
+	if e.Redirect {
+		return fmt.Sprintf("%v: redirect to %s", ErrSSRFBlocked, e.Host)
+	}
+	return fmt.Sprintf("%v: %s", ErrSSRFBlocked, e.Host)
+}
+
+func (e *BlockedAddressError) Is(target error) bool { return target == ErrSSRFBlocked }
+
 // BlockedIP reports whether ip is in a range an outbound request must never reach.
 // It evaluates the RESOLVED address, so DNS that points a public name at an
 // internal IP is still caught. The denylist: loopback (127/8, ::1), link-local
@@ -60,6 +77,9 @@ type BlockedIPOptions struct {
 // unspecified, and CGNAT ranges stay blocked.
 type SafeClientOptions struct {
 	AllowPrivateCIDRs []netip.Prefix
+	// Resolver, when set, answers the client's name lookups instead of the
+	// system resolver. The resolved address is still checked at dial time.
+	Resolver *net.Resolver
 }
 
 // BlockedIPWithOptions is BlockedIP with an explicit RFC1918 toggle for scanners
@@ -146,7 +166,7 @@ func safeDialControl(opts SafeClientOptions, address string) error {
 		return fmt.Errorf("%w: %v", ErrSSRFBlocked, err)
 	}
 	if blockedIPForClient(net.ParseIP(host), opts) {
-		return fmt.Errorf("%w: %s", ErrSSRFBlocked, host)
+		return &BlockedAddressError{Host: host}
 	}
 	return nil
 }
@@ -235,7 +255,7 @@ func SafeClientWithOptions(timeout time.Duration, opts SafeClientOptions) *http.
 				}
 			}
 			if ip := net.ParseIP(req.URL.Hostname()); ip != nil && blockedIPForClient(ip, opts) {
-				return fmt.Errorf("%w: redirect to %s", ErrSSRFBlocked, req.URL.Hostname())
+				return &BlockedAddressError{Host: req.URL.Hostname(), Redirect: true}
 			}
 			return nil
 		},

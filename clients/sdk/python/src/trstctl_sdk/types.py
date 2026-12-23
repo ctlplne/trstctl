@@ -474,6 +474,7 @@ ACMEOperatorPlan = TypedDict(
         'next_action': dict[str, Any],
         'preview_external_effects': list[str],
         'preview_writes': list[str],
+        'private_network_validation': bool,
         'ready': bool,
         'recovery_steps': list[str],
         'served': bool,

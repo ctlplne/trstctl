@@ -72,6 +72,29 @@ type ChallengeRequest struct {
 	TransactionID string
 }
 
+// ChallengeRefusal says why a challenge validator refused a challenge.
+type ChallengeRefusal string
+
+const (
+	ChallengeReused      ChallengeRefusal = "reused"
+	ChallengeUnknown     ChallengeRefusal = "unknown"
+	ChallengeExpired     ChallengeRefusal = "expired"
+	ChallengeUnavailable ChallengeRefusal = "unavailable"
+)
+
+// ChallengeError is a challenge refusal with its kind. A validator that returns
+// any other error is recorded as ChallengeUnknown.
+type ChallengeError struct {
+	Kind ChallengeRefusal
+	Err  error
+	// Record writes the refusal's decision event. The server calls it only
+	// for a refusal it is willing to retain.
+	Record func(context.Context)
+}
+
+func (e *ChallengeError) Error() string { return e.Err.Error() }
+func (e *ChallengeError) Unwrap() error { return e.Err }
+
 // ChallengeValidator validates a SCEP challengePassword before issuance.
 type ChallengeValidator func(context.Context, ChallengeRequest) error
 
@@ -95,8 +118,10 @@ type Server struct {
 	deviceWindow     time.Duration
 	deviceLimiter    *deviceWindowCounter
 	messageFailures  *failureWindow
+	challengeRecords *failureWindow
 	onFailure        func(context.Context, enrollmentdiag.Diagnosis)
 	onRefusal        func(string)
+	refusalCause     func(error) enrollmentdiag.Cause
 	verifyCSR        func([]byte) error
 	inspectCSR       func([]byte) (crypto.CSRInfo, error)
 	identity         func() *Identity
@@ -169,6 +194,9 @@ type Config struct {
 	// FailureDiagnosis receives typed refusal evidence for tenant-scoped durable
 	// projection by the served assembly.
 	FailureDiagnosis func(context.Context, enrollmentdiag.Diagnosis)
+	// RefusalCause lets the issuer name a typed profile or name refusal behind
+	// the coarse HTTP answer.
+	RefusalCause func(error) enrollmentdiag.Cause
 	// RefusalCount observes fixed preauthorization stages without retaining
 	// caller-supplied transaction or device identifiers.
 	RefusalCount func(string)
@@ -195,8 +223,8 @@ func New(cfg Config) *Server {
 		raKeyPKCS8: cfg.RAKeyPKCS8, profile: cfg.ProfileName, pool: cfg.Pool, log: cfg.Log,
 		challenge: cfg.ChallengeValidator, challengeProfile: cfg.ChallengeProfileValidator,
 		deviceLimit:  cfg.MaxEnrollmentsPerDevice,
-		deviceWindow: cfg.DeviceRateLimitWindow, deviceLimiter: newDeviceWindowCounter(nil), messageFailures: newFailureWindow(nil), onFailure: cfg.FailureDiagnosis,
-		onRefusal: cfg.RefusalCount,
+		deviceWindow: cfg.DeviceRateLimitWindow, deviceLimiter: newDeviceWindowCounter(nil), messageFailures: newFailureWindow(nil), challengeRecords: newFailureWindow(nil), onFailure: cfg.FailureDiagnosis,
+		onRefusal: cfg.RefusalCount, refusalCause: cfg.RefusalCause,
 		verifyCSR: cfg.CSRVerifier, inspectCSR: cfg.CSRInspector, identity: cfg.Identity,
 		enrollmentChain: cfg.EnrollmentChain,
 		admitRenewal:    cfg.AdmitRenewal,
@@ -331,6 +359,7 @@ func (s *Server) pkiOperation(w http.ResponseWriter, r *http.Request) {
 		}
 		if cerr != nil {
 			s.countRefusal("challenge")
+			s.recordChallengeRefusal(r, req.TransactionID, identityRef, cerr)
 			http.Error(w, "scep: challenge rejected", http.StatusForbidden)
 			return
 		}
@@ -352,7 +381,7 @@ func (s *Server) pkiOperation(w http.ResponseWriter, r *http.Request) {
 		failed.Outcome = "failed"
 		failed.Detail = "The certificate request did not satisfy the device enrollment checks."
 		s.emitAttempt(r.Context(), EventIssuanceObserved, failed)
-		s.emitFailure(r, enrollmentdiag.ClassifySCEP(enrollmentdiag.StepAuthorize, "badRequest", err),
+		s.emitFailure(r, enrollmentdiag.Diagnose(enrollmentdiag.ProtocolSCEP, enrollmentdiag.StepOrder, enrollmentdiag.CauseRequestMalformed),
 			"scep:"+req.TransactionID, identityRef)
 		http.Error(w, "scep: bad request", http.StatusBadRequest)
 		return
@@ -442,8 +471,13 @@ func (s *Server) pkiOperation(w http.ResponseWriter, r *http.Request) {
 			failed.Detail = "The subject key was refused: " + detail + "."
 		}
 		s.emitAttempt(r.Context(), EventIssuanceObserved, failed)
-		s.emitFailure(r, enrollmentdiag.ClassifySCEP(enrollmentdiag.StepIssue, "badRequest", rerr),
-			"scep:"+req.TransactionID, identityRef)
+		diagnosis := enrollmentdiag.ClassifySCEP(enrollmentdiag.StepIssue, "badRequest", rerr)
+		if s.refusalCause != nil && diagnosis.Cause == enrollmentdiag.CauseUnknown {
+			if cause := s.refusalCause(rerr); cause != enrollmentdiag.CauseUnknown {
+				diagnosis = enrollmentdiag.Diagnose(enrollmentdiag.ProtocolSCEP, enrollmentdiag.StepAuthorize, cause)
+			}
+		}
+		s.emitFailure(r, diagnosis, "scep:"+req.TransactionID, identityRef)
 		http.Error(w, "scep: enrollment refused", http.StatusForbidden)
 	default:
 		// M0085: like EST, withhold the reply when the allow decision cannot be
@@ -456,6 +490,38 @@ func (s *Server) pkiOperation(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/x-pki-message")
 		_, _ = w.Write(reply)
 	}
+}
+
+// recordChallengeRefusal leaves the audit event and the enrollment failure row
+// for a challenge that was not accepted. The row says whether the challenge
+// was used before, has expired, or is not one this tenant issued.
+func (s *Server) recordChallengeRefusal(r *http.Request, txid, identityRef string, err error) {
+	kind := ChallengeUnknown
+	var refusal *ChallengeError
+	if errors.As(err, &refusal) {
+		kind = refusal.Kind
+	}
+	// A challenge that verified, then was reused or had expired, came from a
+	// sender that holds a real one, so its record names the transaction and
+	// device. Any other refusal comes from anyone who can reach the endpoint,
+	// and those share one row. Neither may fill the tenant's history: whatever
+	// the number of senders, a few refusals of each kind a minute leave a
+	// record, and the metric counts the others.
+	operationRef, sender := "scep:"+txid, "holder"
+	if kind != ChallengeReused && kind != ChallengeExpired {
+		operationRef, identityRef, sender = "scep:challenge", "", "anyone"
+	}
+	window := tenantFromCtx(r.Context()) + "|" + sender
+	if s.challengeRecords.blocked(window) {
+		s.countRefusal("challenge_unrecorded")
+		return
+	}
+	s.challengeRecords.record(window)
+	if refusal != nil && refusal.Record != nil {
+		refusal.Record(r.Context())
+	}
+	_ = s.auditProfile(r.Context(), "deny", "challenge "+string(kind), txid, s.profile)
+	s.emitFailure(r, enrollmentdiag.ChallengeRefused(string(kind)), operationRef, identityRef)
 }
 
 func (s *Server) countRefusal(stage string) {

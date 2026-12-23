@@ -94,6 +94,11 @@ type Cause string
 const (
 	CauseChallengeNotVisible  Cause = "challenge_not_visible"
 	CauseChallengeWrongValue  Cause = "challenge_wrong_value"
+	CauseChallengeRejected    Cause = "challenge_rejected"
+	CauseRequestMalformed     Cause = "request_malformed"
+	CauseTrustAnchorsMissing  Cause = "trust_anchors_missing"
+	CauseTimedOut             Cause = "enrollment_timed_out"
+	CauseKeyRefused           Cause = "subject_key_refused"
 	CauseTemplateACLDenied    Cause = "template_acl_denied"
 	CauseEABUnauthorized      Cause = "eab_unauthorized"
 	CauseClientCertRejected   Cause = "client_cert_rejected"
@@ -159,6 +164,26 @@ var catalog = map[Cause]struct{ summary, remediation string }{
 		"The authority saw a challenge value that did not match the one expected.",
 		"A stale record from a previous attempt is usually still present. Remove the old value " +
 			"rather than adding the new one alongside it.",
+	},
+	CauseChallengeRejected: {
+		"The SCEP challenge password was refused.",
+		"Fetch a fresh challenge for this device from the MDM or the policy's challenge page and enroll again. A challenge works once and expires.",
+	},
+	CauseRequestMalformed: {
+		"The request is not a message this enrollment protocol accepts.",
+		"Check that the client speaks this protocol with a request type this server answers, and that the body arrives whole and unmodified. The Protocols page names what each protocol serves.",
+	},
+	CauseTrustAnchorsMissing: {
+		"The server has no certificates that a client's protection certificate must chain to, so it refuses every request.",
+		"Set protocols.cmp_client_trust_anchor_file to a PEM bundle of the CA certificates your devices' protection certificates chain to, then restart the control plane.",
+	},
+	CauseTimedOut: {
+		"Enrollment did not finish before its deadline, so nothing was decided about this request.",
+		"The client may send the same request again. If this repeats, check System health for a slow signer or database.",
+	},
+	CauseKeyRefused: {
+		"The key in the request was refused.",
+		"Generate a new key for the device and enroll again. The audit log names the failed check.",
 	},
 	CauseTemplateACLDenied: {
 		"The authority refused the request under its certificate template's access control.",
@@ -255,6 +280,28 @@ var catalog = map[Cause]struct{ summary, remediation string }{
 		// Deliberately empty. See CauseUnknown.
 		"",
 	},
+}
+
+// ChallengeRefused diagnoses a SCEP challenge that was refused. kind is
+// "reused", "expired", "unavailable" or anything else for a challenge this
+// tenant did not issue.
+func ChallengeRefused(kind string) Diagnosis {
+	d := Diagnose(ProtocolSCEP, StepAuthorize, CauseChallengeRejected)
+	switch kind {
+	case "reused":
+		d.Summary = "The SCEP challenge was already used."
+		d.Remediation = "A challenge works for one enrollment. Fetch a new one from the MDM or the policy's challenge page for this device. If the device never enrolled before, check who else received its challenge."
+	case "expired":
+		d.Summary = "The SCEP challenge has expired."
+		d.Remediation = "Fetch a new challenge and enroll again; a challenge lasts one hour. If challenges expire at once, check the device clock."
+	case "unavailable":
+		d.Summary = "The SCEP challenge could not be checked, so nothing was decided."
+		d.Remediation = "The store that makes a challenge single-use did not answer. Check System health, then enroll again with the same challenge."
+	default:
+		d.Summary = "The SCEP challenge is not one this tenant issued, or it failed its checks."
+		d.Remediation = "Check that the device points at this tenant's SCEP address and that the challenge comes from this tenant's MDM policy: its challenge page, or the connector whose trust anchor is configured here."
+	}
+	return d
 }
 
 // Diagnose builds a diagnosis for a known protocol, step and cause.

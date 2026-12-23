@@ -282,7 +282,9 @@ func TestSCEPEmitsCorrelatableImmutableAttemptEvidence(t *testing.T) {
 	}
 }
 
-func TestSCEPChallengeRefusalLeavesEventHistoryUnchanged(t *testing.T) {
+// A refused challenge leaves its audit decision, and no device attempt: the
+// sender proved nothing about the device it names.
+func TestSCEPChallengeRefusalRecordsTheDecisionButNoDeviceAttempt(t *testing.T) {
 	log := scepDatabases.TenantLog(t, scepAuditTenant)
 	ca := newRSACA(t)
 	srv := scep.New(scep.Config{
@@ -303,20 +305,34 @@ func TestSCEPChallengeRefusalLeavesEventHistoryUnchanged(t *testing.T) {
 	}
 
 	var attempts int
+	var decisions []string
 	if err := log.Replay(t.Context(), 0, func(ev events.Event) error {
 		if ev.TenantID != scepAuditTenant {
 			return nil
 		}
 		switch ev.Type {
-		case scep.EventRequestObserved, scep.EventIssuanceObserved, "protocol.scep.enroll":
+		case scep.EventRequestObserved, scep.EventIssuanceObserved:
 			attempts++
+		case "protocol.scep.enroll":
+			var audit struct {
+				Decision      string `json:"decision"`
+				Reason        string `json:"reason"`
+				TransactionID string `json:"transaction_id"`
+			}
+			if err := json.Unmarshal(ev.Data, &audit); err != nil {
+				return err
+			}
+			decisions = append(decisions, audit.Decision+"/"+audit.Reason+"/"+audit.TransactionID)
 		}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if attempts != 0 {
-		t.Fatalf("unverified request wrote %d retained events", attempts)
+		t.Fatalf("unverified request wrote %d device attempt events", attempts)
+	}
+	if len(decisions) != 1 || decisions[0] != "deny/challenge unknown/txn-failed-before-issue" {
+		t.Fatalf("audit decisions = %v, want one denial for the unknown challenge", decisions)
 	}
 }
 

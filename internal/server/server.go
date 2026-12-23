@@ -3529,6 +3529,9 @@ func (s *Server) configureRootMux(d Deps, a *api.API) {
 	if s.protocols != nil {
 		s.protocols.routes(mux, s.bulk)
 	}
+	if s.publication != nil {
+		s.protocols.routesSCEPPlainHTTP(s.publication, s.bulk)
+	}
 	registerProtocolNamespaceFallbacks(mux, s.protocols)
 	if d.ProviderHandler != nil {
 		mux.Handle("/provider/", apiLimit.wrap(bulkheadHandler(s.bulk, bulkhead.SubsystemAPI, d.ProviderHandler)))

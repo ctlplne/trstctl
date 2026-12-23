@@ -160,14 +160,14 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	body, err := bodylimit.ReadAll(r.Body, maxCMPBody)
 	if errors.Is(err, bodylimit.ErrTooLarge) {
 		s.audit(r.Context(), "deny", "request body too large", "")
-		s.emitFailure(r, enrollmentdiag.ClassifyCMP(enrollmentdiag.StepOrder, enrollmentdiag.CMPReasonUnknown, err),
+		s.emitFailure(r, enrollmentdiag.ClassifyCMP(enrollmentdiag.StepOrder, enrollmentdiag.CMPReasonBadRequest, err),
 			r.Method+" "+r.URL.Path, "")
 		http.Error(w, "cmp: request body too large", http.StatusRequestEntityTooLarge)
 		return
 	}
 	if err != nil || len(body) == 0 {
 		s.audit(r.Context(), "deny", "empty body", "")
-		s.emitFailure(r, enrollmentdiag.ClassifyCMP(enrollmentdiag.StepOrder, enrollmentdiag.CMPReasonUnknown, err),
+		s.emitFailure(r, enrollmentdiag.ClassifyCMP(enrollmentdiag.StepOrder, enrollmentdiag.CMPReasonBadRequest, err),
 			r.Method+" "+r.URL.Path, "")
 		http.Error(w, "cmp: empty PKIMessage", http.StatusBadRequest)
 		return
@@ -176,7 +176,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		// The configured anchors did not parse at construction; guessing per
 		// message would be worse than refusing.
 		s.audit(r.Context(), "deny", "invalid client trust anchors", "")
-		s.emitFailure(r, enrollmentdiag.ClassifyCMP(enrollmentdiag.StepAccount, enrollmentdiag.CMPReasonUnknown, s.anchorsErr),
+		s.emitFailure(r, enrollmentdiag.ClassifyCMP(enrollmentdiag.StepAccount, enrollmentdiag.CMPReasonTrustInvalid, s.anchorsErr),
 			r.Method+" "+r.URL.Path, "")
 		http.Error(w, "cmp: enrollment unavailable", http.StatusServiceUnavailable)
 		return
@@ -184,7 +184,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	if s.clientAnchors.Empty() && !s.allowAnonymous {
 		// Fail closed rather than enroll anyone who can compose a PKIMessage.
 		s.audit(r.Context(), "deny", "no client trust anchors configured", "")
-		s.emitFailure(r, enrollmentdiag.ClassifyCMP(enrollmentdiag.StepAccount, enrollmentdiag.CMPReasonUnknown, nil),
+		s.emitFailure(r, enrollmentdiag.ClassifyCMP(enrollmentdiag.StepAccount, enrollmentdiag.CMPReasonTrustMissing, nil),
 			r.Method+" "+r.URL.Path, "")
 		http.Error(w, "cmp: enrollment unavailable", http.StatusServiceUnavailable)
 		return
@@ -200,9 +200,14 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "cmp: csr not authorized for protection identity", http.StatusForbidden)
 		return
 	}
+	var unsupported *crypto.CMPUnsupportedBodyError
+	if errors.As(err, &unsupported) {
+		s.refuseBodyType(w, r, body, unsupported)
+		return
+	}
 	if err != nil {
 		s.audit(r.Context(), "deny", "malformed pkiMessage", "")
-		reason := enrollmentdiag.CMPReasonUnknown
+		reason := enrollmentdiag.CMPReasonBadRequest
 		step := enrollmentdiag.StepOrder
 		if errors.Is(err, crypto.ErrCMPProtectionRejected) {
 			reason = enrollmentdiag.CMPReasonProtectionRejected
@@ -217,7 +222,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	// tiny one is refused rather than letting requests collapse onto it.
 	if len(req.TransactionID) < minTransactionIDBytes {
 		s.audit(r.Context(), "deny", "transactionID missing or too short", "")
-		s.emitFailure(r, enrollmentdiag.ClassifyCMP(enrollmentdiag.StepOrder, enrollmentdiag.CMPReasonUnknown, errors.New("cmp: transactionID missing or too short")),
+		s.emitFailure(r, enrollmentdiag.ClassifyCMP(enrollmentdiag.StepOrder, enrollmentdiag.CMPReasonBadRequest, errors.New("cmp: transactionID missing or too short")),
 			cmpMessageRef(body), "")
 		http.Error(w, "cmp: bad request", http.StatusBadRequest)
 		return
@@ -293,6 +298,35 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/pkixcmp")
 		_, _ = w.Write(reply)
 	}
+}
+
+// refuseBodyType answers a PKIMessage of a type this server does not serve
+// with a CMP error message that names the type it serves, so the client
+// prints the reason instead of a bare HTTP failure.
+func (s *Server) refuseBodyType(w http.ResponseWriter, r *http.Request, body []byte, unsupported *crypto.CMPUnsupportedBodyError) {
+	s.audit(r.Context(), "deny", "unsupported body type "+unsupported.Name, "")
+	s.emitFailure(r, enrollmentdiag.ClassifyCMP(enrollmentdiag.StepOrder, enrollmentdiag.CMPReasonBadRequest, unsupported),
+		cmpMessageRef(body), "")
+	text := "this server answers p10cr requests only (a PKCS#10 certificate request protected with a certificate); " +
+		unsupported.Name + " is not served yet. To renew, send a p10cr protected with the certificate being renewed."
+	var reply []byte
+	var err error
+	if s.responseIdentity != nil {
+		certDER, signer := s.responseIdentity()
+		if signer == nil {
+			http.Error(w, "cmp: bad request", http.StatusBadRequest)
+			return
+		}
+		reply, err = crypto.BuildCMPErrorResponse(text, certDER, signer, unsupported)
+	} else {
+		reply, err = crypto.BuildCMPErrorResponseWithKey(text, s.caCertDER, s.caKeyPKCS8, unsupported)
+	}
+	if err != nil {
+		http.Error(w, "cmp: bad request", http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/pkixcmp")
+	_, _ = w.Write(reply)
 }
 
 // cmpMessageRef correlates a refusal with the exact bounded PKIMessage without

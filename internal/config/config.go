@@ -1180,9 +1180,14 @@ type Protocols struct {
 	// never requests a client certificate. Empty keeps the listener off.
 	ESTMTLSAddr string         `json:"est_mtls_addr,omitempty"`
 	SCEP        ProtocolToggle `json:"scep"`
-	CMP         ProtocolToggle `json:"cmp"`
-	TSA         ProtocolToggle `json:"tsa"`
-	KMIP        KMIPProtocol   `json:"kmip"`
+	// SCEPPlainHTTP also serves SCEP on the plain-HTTP publication listener
+	// (ca.publication_http_addr), for clients such as sscep and network devices
+	// that speak SCEP only over http. SCEP messages are signed and encrypted
+	// themselves (RFC 8894). Off by default; the TLS mount is unchanged.
+	SCEPPlainHTTP bool           `json:"scep_plain_http,omitempty"`
+	CMP           ProtocolToggle `json:"cmp"`
+	TSA           ProtocolToggle `json:"tsa"`
+	KMIP          KMIPProtocol   `json:"kmip"`
 	// ACMEQuota caps public ACME state retained by the in-process protocol view.
 	// It complements the protocol bulkhead: the bulkhead limits concurrent work,
 	// while these caps bound total nonce/account/order/authz/challenge state.
@@ -1197,6 +1202,9 @@ type Protocols struct {
 	// ACMEDNS01PrivateEgressCIDRs is the operator ceiling for tenant DNS-01
 	// provider endpoints. An empty list refuses all private destinations.
 	ACMEDNS01PrivateEgressCIDRs []string `json:"acme_dns01_private_egress_cidrs,omitempty"`
+	// ACMEValidation lets http-01 and tls-alpn-01 validation connect to the
+	// operator's own private networks and use a DNS server of their own.
+	ACMEValidation ACMEValidation `json:"acme_validation,omitempty"`
 	// ACMEEmail offers S/MIME certificates over ACME (RFC 8823, P15); an empty
 	// from keeps it off.
 	ACMEEmail ACMEEmail `json:"acme_email,omitempty"`
@@ -5001,6 +5009,9 @@ func applyProtocolsEnv(getenv func(string) string, p *Protocols) {
 	}
 	setCSV(getenv, "TRSTCTL_PROTOCOLS_ACME_DNS_PERSIST_ISSUER_DOMAINS", &p.ACMEDNSPersist.IssuerDomainNames)
 	setCSV(getenv, "TRSTCTL_PROTOCOLS_ACME_DNS01_PRIVATE_EGRESS_CIDRS", &p.ACMEDNS01PrivateEgressCIDRs)
+	setBool(getenv, "TRSTCTL_PROTOCOLS_SCEP_PLAIN_HTTP", &p.SCEPPlainHTTP)
+	setCSV(getenv, "TRSTCTL_PROTOCOLS_ACME_VALIDATION_PRIVATE_CIDRS", &p.ACMEValidation.PrivateCIDRs)
+	setString(getenv, "TRSTCTL_PROTOCOLS_ACME_VALIDATION_RESOLVER", &p.ACMEValidation.Resolver)
 	setString(getenv, "TRSTCTL_PROTOCOLS_ACME_DNS_PERSIST_ACCOUNTURI_FORM", &p.ACMEDNSPersist.AccountURIForm)
 	setInt(getenv, "TRSTCTL_PROTOCOLS_ACME_MAX_NONCES", &p.ACMEQuota.MaxNonces)
 	setInt(getenv, "TRSTCTL_PROTOCOLS_ACME_MAX_ACCOUNTS", &p.ACMEQuota.MaxAccounts)
@@ -5559,7 +5570,13 @@ func validatePlatformPublication(c *Config) []error {
 func validatePublicationHTTPAddr(c *Config) []error {
 	addr := c.CA.PublicationHTTPAddr
 	if addr == "" {
+		if c.Protocols.SCEPPlainHTTP {
+			return []error{errors.New("protocols.scep_plain_http needs ca.publication_http_addr: SCEP over plain HTTP is served on that listener")}
+		}
 		return nil
+	}
+	if c.Protocols.SCEPPlainHTTP && !c.Protocols.SCEP.Enabled && c.Protocols.Profile == "" {
+		return []error{errors.New("protocols.scep_plain_http needs protocols.scep.enabled: there is no SCEP to serve over plain HTTP")}
 	}
 	_, port, err := net.SplitHostPort(addr)
 	if number, parseErr := strconv.ParseUint(port, 10, 16); err != nil || parseErr != nil || number == 0 || addr != strings.TrimSpace(addr) {
@@ -6509,6 +6526,7 @@ func validateServedSurfaces(c *Config) []error {
 	errs = append(errs, c.Protocols.ACMEQuota.validate()...)
 	errs = append(errs, validateACMEEAB(c.Protocols.ACMEEAB)...)
 	errs = append(errs, validateACMEDNSPersist(c.Protocols.ACMEDNSPersist)...)
+	errs = append(errs, validateACMEValidation(c.Protocols.ACMEValidation)...)
 	for _, raw := range c.Protocols.ACMEDNS01PrivateEgressCIDRs {
 		if _, err := netsec.ParsePrivateEgressPrefix(raw); err != nil {
 			errs = append(errs, fmt.Errorf("protocols.acme_dns01_private_egress_cidrs: %w", err))

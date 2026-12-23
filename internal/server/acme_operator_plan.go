@@ -45,6 +45,10 @@ func (s *Server) acmeOperatorPlan(ctx context.Context, tenantID string) (api.ACM
 	}
 	plan.TenantBound = true
 	plan.IssuingProfile = s.defaultProfile
+	plan.PrivateNetworkValidation = sp.acmePrivateValidation
+	if !sp.acmePrivateValidation {
+		plan.Warnings = append(plan.Warnings, "HTTP-01 and TLS-ALPN-01 connect to public addresses only, so names on a private network fail those checks. For a private network, list its ranges in protocols.acme_validation.private_cidrs and restart the control plane.")
+	}
 	plan.Served = sp.activation == nil || sp.activation.Active()
 	activities, err := sp.acme.DomainValidationActivitiesContext(ctx, 12)
 	if err != nil {

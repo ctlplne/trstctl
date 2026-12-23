@@ -350,6 +350,7 @@ export interface ACMEOperatorPlan {
   next_action: ACMEOperatorAction;
   preview_external_effects: string[];
   preview_writes: string[];
+  private_network_validation: boolean;
   ready: boolean;
   recovery_steps: string[];
   served: boolean;

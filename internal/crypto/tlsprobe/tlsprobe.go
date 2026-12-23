@@ -78,6 +78,16 @@ func WithDialControl(control func(network, address string, c syscall.RawConn) er
 	return func(cfg *config) { cfg.dialControl = control }
 }
 
+// WithResolver makes the probe look names up with r instead of the system
+// resolver.
+func WithResolver(r *net.Resolver) Option {
+	return func(cfg *config) {
+		dialer := *cfg.dialer
+		dialer.Resolver = r
+		cfg.dialer = &dialer
+	}
+}
+
 // WithRequiredHybridGroup offers only X25519MLKEM768. A successful handshake
 // then proves the peer accepts that group rather than merely advertising it in
 // a management API. It is intended for direct TLS 1.3 posture verification.

@@ -76,7 +76,7 @@ func checkProcessEgressAddr(address string) error {
 // against the process egress policy, and every resolved address against the
 // SSRF denylist with the given private-range allowances.
 func SafeDialContext(timeout time.Duration, opts SafeClientOptions) func(ctx context.Context, network, address string) (net.Conn, error) {
-	d := &net.Dialer{Timeout: timeout, Control: func(_ string, address string, _ syscall.RawConn) error {
+	d := &net.Dialer{Timeout: timeout, Resolver: opts.Resolver, Control: func(_ string, address string, _ syscall.RawConn) error {
 		return safeDialControl(opts, address)
 	}}
 	return func(ctx context.Context, network, address string) (net.Conn, error) {

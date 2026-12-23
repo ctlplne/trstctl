@@ -69,6 +69,26 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - The certificate list shows and filters the enrollment path, and the owner line says which of
   application and environment the owner lacks. `trstctl-cli owners assign` accepts a certificate's
   bare ID as well as `certificate/<id>`. The Create root CA dialog starts the ceremony it needs.
+- ACME can validate names on your own network. `protocols.acme_validation.private_cidrs` lists
+  the private or loopback networks that HTTP-01 and TLS-ALPN-01 may connect to, and
+  `protocols.acme_validation.resolver` names a DNS server for those lookups. Both are off by
+  default; link-local and cloud metadata addresses stay refused. A failed validation tells the
+  operator the full cause, including the refused address and the setting that allows it; the
+  client hears what a public address answered. The readiness plan names the limit, and the
+  [page](docs/features/acme-and-dns.md#acme-for-a-private-network) has a lab with certbot for one
+  machine.
+- EST renewals over mutual TLS compare the characters of the subject and not their encoding, so an
+  `openssl req` that writes the common name as UTF8String renews a certificate that has it as
+  PrintableString. The row for a real mismatch names what differs.
+- A refused SCEP challenge leaves an audit decision, a count on `mdm scep status` (`denied`,
+  `replay_rejected`) and a row under **Protocols → Enrollment failures** that says whether it was reused, expired or
+  unknown. Name-outside-the-profile (SCEP) and plain bad request or missing trust anchors (CMP) now
+  have rows that say so instead of "could not be placed".
+- `protocols.scep_plain_http` serves SCEP on the plain-HTTP publication listener for clients that
+  speak SCEP only over http. Off by default; nothing else of the API is on that listener.
+- CMP answers a message of another type (`kur`, `ir`, `cr`) with a CMP error message that says only
+  `p10cr` is served. The console and the docs verify CMP replies with `-trusted` and the issuing CA
+  certificate instead of `-srvcert` with the SCEP certificate.
 - An assistant asking about an unknown subject gets an honest answer. `get_blast_radius` and
   `explain_incident` returned unrelated records marked `sufficient: true` for a subject that
   matched nothing. They now resolve a certificate ID, an identity ID, a DNS name, a serial

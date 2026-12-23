@@ -216,7 +216,7 @@ const protocolSurfaces: ProtocolSurface[] = [
       {
         label: translateNow("source.openssl.p10cr.ac3c5c9967"),
         command:
-          'openssl cmp -config "" -cmd p10cr -server https://trstctl.example.test -path /cmp -csr device.csr -cert cmp-client.pem -key cmp-client.key -extracerts cmp-client.pem -srvcert cmp-ra.pem -ignore_keyusage -disable_confirm -certout device.pem -reqout request.der -rspout response.der -batch -verbosity 7',
+          'openssl cmp -config "" -cmd p10cr -server https://trstctl.example.test -path /cmp -csr device.csr -cert cmp-client.pem -key cmp-client.key -extracerts cmp-client.pem -trusted trstctl-ca.pem -disable_confirm -certout device.pem -reqout request.der -rspout response.der -batch -verbosity 7',
       },
     ],
   },

@@ -183,10 +183,11 @@ func NewDynamicChallengeValidator(tenantID string, resolve DynamicPolicyResolver
 func (v *DynamicChallengeValidator) ValidateProfile(ctx context.Context, req IntuneChallengeRequest) (string, error) {
 	recorder := &IntuneChallengeValidator{tenantID: v.tenantID, log: v.log}
 	profile, nonce, err := v.validate(ctx, req)
-	if err == nil {
-		recorder.emit(ctx, req, "allow", "", nonce)
+	if err != nil {
+		return "", &RefusalError{Err: err, Nonce: nonce}
 	}
-	return profile, err
+	recorder.emit(ctx, req, "allow", "", nonce)
+	return profile, nil
 }
 
 func (v *DynamicChallengeValidator) validate(ctx context.Context, req IntuneChallengeRequest) (string, string, error) {

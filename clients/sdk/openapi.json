@@ -1472,6 +1472,9 @@
             },
             "type": "array"
           },
+          "private_network_validation": {
+            "type": "boolean"
+          },
           "ready": {
             "type": "boolean"
           },
@@ -1506,6 +1509,7 @@
           "tenant_bound",
           "directory_path",
           "challenge_methods",
+          "private_network_validation",
           "eab_required",
           "eab_configured",
           "eab_active",

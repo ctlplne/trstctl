@@ -184,11 +184,11 @@ type certificateDayResponse struct {
 }
 
 type certificateRenewalResponse struct {
-	Automatic               int `json:"automatic"`
-	ClientRenewed           int `json:"client_renewed"`
-	Manual                  int `json:"manual"`
-	ManualExpiring47d       int `json:"manual_expiring_47d"`
-	NeedsAction             int `json:"needs_action"`
+	Automatic         int `json:"automatic"`
+	ClientRenewed     int `json:"client_renewed"`
+	Manual            int `json:"manual"`
+	ManualExpiring47d int `json:"manual_expiring_47d"`
+	NeedsAction       int `json:"needs_action"`
 }
 
 type certificateHealthSummary struct {

@@ -147,7 +147,7 @@ accepted that method. The same rows rebuild after restart from `acme.order.creat
 `acme.challenge.validated`, and `acme.certificate.issued` events.
 
 If setup is blocked, repair each named prerequisite and reload the effect-free plan.
-If a client begins an order but fails, open **Enrollment diagnostics** on the same
+If a client begins an order but fails, open **Enrollment failures** on the same
 page; it shows the refused step and safe retry guidance. Retrying must not mean
 weakening domain validation, tenant binding, EAB scope, or the issuing profile.
 
@@ -541,9 +541,10 @@ human-readable *rationale* string that is recorded in the tamper-evident audit t
 it **never silently degrades**. The dispatcher that runs the chosen validator fails closed
 on any unknown or unconfigured method — there is no accept-everything path.
 
-HTTP-01 and TLS-ALPN-01 probe only public resolved addresses. A private or
-loopback identifier needs DNS-01 validation; a TLS-ALPN-01 failure returned to
-an ACME account has one generic detail so internal port state is not exposed.
+By default HTTP-01 and TLS-ALPN-01 connect only to public addresses, so a
+private or loopback name needs DNS-01. A company's own network is the common
+case for a private ACME server, so two settings, both off by default, change
+that. See [ACME for a private network](#acme-for-a-private-network).
 
 Tenant DNS-01 provider configs also carry an `allowed_methods` policy for each managed
 zone. Operators manage that policy through the served provider-config API, CLI, and
@@ -555,6 +556,144 @@ allowed. The policy may name `http-01`, `dns-01`, `tls-alpn-01` and, where
 `protocols.acme_dns_persist` names this CA, `dns-persist-01` (P1); a wildcard under a
 policy validates over DNS only, with `dns-01` or with `dns-persist-01` whose standing
 record carries `policy=wildcard`.
+
+### ACME for a private network
+
+Most installations of a private ACME server validate internal names on private
+addresses. Two operator settings allow it. They apply to HTTP-01 and TLS-ALPN-01
+(the resolver also to the DNS-01 lookup) and change nothing else.
+
+| Setting | Environment variable | Meaning |
+| --- | --- | --- |
+| `protocols.acme_validation.private_cidrs` | `TRSTCTL_PROTOCOLS_ACME_VALIDATION_PRIVATE_CIDRS` | Comma-separated private or loopback networks that validation may connect to, for example `172.28.0.0/24`. A range must lie inside `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `127.0.0.0/8`, `fc00::/7` or `::1/128`, and must be a network address (`10.1.2.3/8` is refused). Empty (the default) keeps public addresses only. |
+| `protocols.acme_validation.resolver` | `TRSTCTL_PROTOCOLS_ACME_VALIDATION_RESOLVER` | A DNS server (`host:port`, for example `172.28.0.53:53`) that answers the name lookups of validation, for a network whose names the control plane's own resolver does not know. Empty uses the system resolver. |
+
+Everything outside the listed networks stays refused: other private ranges,
+loopback, link-local (which includes the cloud metadata address `169.254.169.254`),
+carrier-grade NAT and multicast. The check is on the address the connection
+actually uses, so a public name that points at a private address is refused unless
+you listed that network. A redirect is checked by the same rule, and validation
+follows only a redirect to the same host. The control plane must be able to reach
+**port 80** of the name's address for HTTP-01 (port 443 for TLS-ALPN-01); the
+client's web server, or `certbot --standalone`, listens there.
+
+When validation fails, **Protocols → Enrollment failures** and
+`trstctl-cli enrollment diagnostics` have the full cause: the challenge type, the name,
+the address that was refused and the setting that allows it, the connection error, or the
+answer that was wrong. The ACME client hears what a public address answered. For a name
+without a public address, and always while validation may reach your own network, it hears
+one sentence that points to you: whoever may order certificates must not learn through
+them which internal names exist and which of their ports answer.
+
+The **Protocols** page and `trstctl-cli acme readiness` report the limit next to
+**Ready for ACME clients**: while `private_cidrs` is empty, HTTP-01 and TLS-ALPN-01
+for names on a private network are off.
+
+#### Lab: certbot, HTTP-01 and an EAB account on one machine
+
+This lab orders, renews and revokes a certificate for `app.lab.test` on one workstation.
+The control plane is the [bare binary](../getting-started.md#bare-binary-first-boot); a
+small DNS server and certbot run in containers whose ports are published on the
+workstation's loopback address. So the control plane asks that DNS server, gets
+`127.0.0.1`, and finds certbot on port 80. It needs a free port 80. The commands are for a
+disposable installation.
+
+1. In a new directory, a DNS server that knows one name:
+
+   ```sh
+   mkdir -p acme-lab/dns acme-lab/certbot && cd acme-lab
+   cat > dns/Corefile <<'EOF'
+   .:53 {
+     hosts {
+       127.0.0.1 app.lab.test
+     }
+   }
+   EOF
+   docker run -d --name lab-dns -p 127.0.0.1:55353:53/udp -p 127.0.0.1:55353:53/tcp \
+     -v "$PWD/dns:/etc/coredns:ro" coredns/coredns:1.12.0 -conf /etc/coredns/Corefile
+   dig +short @127.0.0.1 -p 55353 app.lab.test
+   ```
+
+   The last line prints `127.0.0.1`.
+
+2. A key for the client's External Account Binding, 32 random bytes, and the form of it
+   that certbot takes:
+
+   ```sh
+   (umask 077 && head -c 32 /dev/urandom > acme-eab-lab.key)
+   EAB_HMAC=$(openssl base64 -A -in acme-eab-lab.key | tr '+/' '-_' | tr -d '=')
+   ```
+
+3. Stop the control plane, add these settings to its environment, and start it again in
+   its own directory. `ORGANIZATION_ID` is the ID under your name in the console's
+   account menu; `trstctl token create` prints it too. The first line gives the server's
+   certificate the name by which a container reaches the workstation. The server renews its
+   certificate for that name when it starts, so replace a copy that you made before:
+
+   ```sh
+   export TRSTCTL_SERVER_TLS_INTERNAL_NAMES=host.docker.internal
+   export TRSTCTL_PROTOCOLS_ACME_ENABLED=true
+   export TRSTCTL_PROTOCOLS_ACME_TENANT_ID=ORGANIZATION_ID
+   export TRSTCTL_PROTOCOLS_ACME_VALIDATION_PRIVATE_CIDRS=127.0.0.1/32
+   export TRSTCTL_PROTOCOLS_ACME_VALIDATION_RESOLVER=127.0.0.1:55353
+   export TRSTCTL_PROTOCOLS_ACME_EAB_REQUIRED=true
+   export TRSTCTL_PROTOCOLS_ACME_EAB_KEY_ID=lab-key
+   export TRSTCTL_PROTOCOLS_ACME_EAB_HMAC_KEY_FILE=/path/to/acme-lab/acme-eab-lab.key
+   ```
+
+   `trstctl-cli acme readiness` now answers `"ready": true` and
+   `"private_network_validation": true`.
+
+4. Order a certificate, back in `acme-lab`. `ca.pem` is a copy of the server's public
+   certificate, `data/tls/internal-server.crt` in the control plane's directory:
+
+   ```sh
+   cp /path/to/trstctl-eval/data/tls/internal-server.crt ca.pem
+   certbot_lab() {
+     docker run --rm -p 127.0.0.1:80:80 -v "$PWD/certbot:/etc/letsencrypt" \
+       -v "$PWD/ca.pem:/ca.pem:ro" -e REQUESTS_CA_BUNDLE=/ca.pem \
+       certbot/certbot:v3.0.1 "$@"
+   }
+   certbot_lab certonly --standalone --preferred-challenges http -n \
+     --server https://host.docker.internal:8443/directory \
+     --eab-kid lab-key --eab-hmac-key "$EAB_HMAC" \
+     -d app.lab.test -m you@example.test --agree-tos --no-eff-email
+   openssl x509 -in certbot/live/app.lab.test/cert.pem -noout -issuer -serial -ext subjectAltName
+   ```
+
+   On Linux, add `--add-host host.docker.internal:host-gateway` to `docker run`, and let
+   the control plane listen on an address that the container reaches
+   (`TRSTCTL_SERVER_ADDR=0.0.0.0:8443` on a workstation that nobody else can reach).
+
+5. Renew it. A forced renewal repeats the challenge, so it proves validation again:
+
+   ```sh
+   certbot_lab renew --force-renewal -n
+   ```
+
+6. Revoke it with the account's key:
+
+   ```sh
+   certbot_lab revoke --cert-name app.lab.test --reason keycompromise --no-delete-after-revoke -n
+   ```
+
+   **Certificates** shows it as revoked, and the CRL and OCSP answers carry it.
+
+7. Remove the lab: `docker rm -f lab-dns`, delete `acme-lab`, and take the settings of step 3
+   away again.
+
+With the control plane in a container, put it, the DNS server and certbot on one Docker
+network with fixed addresses, and list that network in `private_cidrs`.
+
+If an order fails, read **Protocols → Enrollment failures**. A refused address means that
+the network is not in `private_cidrs`; a failed lookup means that the resolver does not
+know the name; a connection that could not be made means that port 80 of that address is
+not reachable from the control plane.
+
+The EAB key file holds the key bytes themselves, not base64: the control plane
+trims surrounding whitespace and uses the rest as the HS256 key. The client takes
+the **base64url encoding of the same bytes, without padding** (`--eab-hmac-key` in
+certbot), which is what the `openssl base64` line above makes.
 
 ### Wildcards (F74)
 

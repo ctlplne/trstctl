@@ -5,6 +5,12 @@ package acme
 import (
 	"context"
 	"fmt"
+	"net"
+	"net/netip"
+	"time"
+
+	"trstctl.com/trstctl/internal/crypto/tlsprobe"
+	"trstctl.com/trstctl/internal/netsec"
 )
 
 // Validators routes a challenge to the validator for its type. It is the
@@ -18,6 +24,8 @@ type Validators struct {
 	// DNSPersist01 checks dns-persist-01 records (P1). It needs the requesting
 	// account, so the server calls it directly rather than through Validate.
 	DNSPersist01 DNSPersistValidator
+	// Network is what the validators may reach and ask.
+	Network ValidationNetwork
 }
 
 // DefaultValidators wires the real validators for all three DV methods (HTTP-01,
@@ -28,6 +36,59 @@ func DefaultValidators() Validators {
 		DNS01:     DNS01Validator{},
 		TLSALPN01: TLSALPN01Validator{},
 	}
+}
+
+// ValidationNetwork is the operator's allowance for validation on their own
+// network. The zero value is the default: public addresses only, system resolver.
+type ValidationNetwork struct {
+	// PrivateCIDRs are private or loopback networks that http-01 and
+	// tls-alpn-01 may connect to. Nothing else that is not public is reachable.
+	PrivateCIDRs []netip.Prefix
+	// Resolver answers the lookups of validation when it is set, and
+	// ResolverAddr is where it asks.
+	Resolver     *net.Resolver
+	ResolverAddr string
+}
+
+// own says that validation may reach the operator's own network or asks their
+// own resolver, so that an answer need not have come from the internet.
+func (n ValidationNetwork) own() bool { return len(n.PrivateCIDRs) > 0 || n.Resolver != nil }
+
+// NewValidationResolver returns a resolver that asks the DNS server at addr
+// (host:port) over UDP, falling back to TCP for large answers.
+func NewValidationResolver(addr string) *net.Resolver {
+	return &net.Resolver{
+		PreferGo: true,
+		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, network, addr)
+		},
+	}
+}
+
+// ValidatorsFor wires the real validators like DefaultValidators, with the
+// operator's allowance for private networks and their own resolver applied to
+// http-01, tls-alpn-01 and the dns-01 lookup.
+func ValidatorsFor(n ValidationNetwork) Validators {
+	opts := netsec.SafeClientOptions{AllowPrivateCIDRs: n.PrivateCIDRs, Resolver: n.Resolver}
+	v := Validators{
+		Network: n,
+		HTTP01:  HTTP01Validator{Client: netsec.SafeClientWithOptions(5*time.Second, opts)},
+		DNS01:   DNS01Validator{},
+		TLSALPN01: TLSALPN01Validator{Prober: func(ctx context.Context, addr string) (tlsprobe.Result, error) {
+			probe := []tlsprobe.Option{
+				tlsprobe.WithALPN(tlsprobe.ACMETLSALPNProto),
+				tlsprobe.WithDialControl(netsec.SafeDialControlWithOptions(opts)),
+			}
+			if n.Resolver != nil {
+				probe = append(probe, tlsprobe.WithResolver(n.Resolver))
+			}
+			return tlsprobe.Probe(ctx, addr, probe...)
+		}},
+	}
+	if n.Resolver != nil {
+		v.DNS01 = DNS01Validator{Resolver: n.Resolver}
+	}
+	return v
 }
 
 // Validate dispatches to the per-type validator. An unknown type, or a type

@@ -53,6 +53,9 @@ func TestCMPIdentityMismatchEmitsTypedSecretFreeDiagnostic(t *testing.T) {
 	if !strings.Contains(diagnosis.Remediation, "DER") || !strings.Contains(diagnosis.Remediation, "SAN") {
 		t.Fatalf("identity mismatch needs subject and name guidance: %s", diagnosis.Remediation)
 	}
+	if !strings.Contains(diagnosis.Summary, "differs") {
+		t.Fatalf("identity mismatch summary %q does not say what differs", diagnosis.Summary)
+	}
 	if !strings.HasPrefix(diagnosis.OperationRef, "cmp-message:sha256:") ||
 		diagnosis.OperationRef == "cmp-message:sha256:" || diagnosis.EndpointRef != "cmp.example.test:9443" {
 		t.Fatalf("diagnostic references = %+v, want exact operation and endpoint", diagnosis)
@@ -173,5 +176,40 @@ func TestCMPTellsADeviceToRetryWhileTheSignerIsAway(t *testing.T) {
 	}
 	if len(got) != 1 || got[0].Cause != enrollmentdiag.CauseSignerUnavailable || !got[0].Actionable() {
 		t.Fatalf("diagnoses = %+v, want one that names the signer", got)
+	}
+}
+
+// A body that is not a PKIMessage, and a mount with no client trust anchors,
+// are each placed at their cause. The audit log holds the exact reason; the
+// row must not say that the failure could not be placed.
+func TestCMPPlainBadRequestAndMissingTrustAnchorsArePlaced(t *testing.T) {
+	ca := newRSACA(t)
+	cases := []struct {
+		label   string
+		anchors [][]byte
+		body    []byte
+		status  int
+		want    enrollmentdiag.Cause
+	}{
+		{"not a PKIMessage", [][]byte{ca.certDER}, []byte("not a pkimessage"), http.StatusBadRequest, enrollmentdiag.CauseRequestMalformed},
+		{"empty body", [][]byte{ca.certDER}, nil, http.StatusBadRequest, enrollmentdiag.CauseRequestMalformed},
+		{"no trust anchors", nil, []byte("anything"), http.StatusServiceUnavailable, enrollmentdiag.CauseTrustAnchorsMissing},
+		{"unreadable trust anchors", [][]byte{[]byte("not a certificate")}, []byte("anything"), http.StatusServiceUnavailable, enrollmentdiag.CauseTrustAnchorsMissing},
+	}
+	for _, c := range cases {
+		var got []enrollmentdiag.Diagnosis
+		srv := cmpsrv.New(cmpsrv.Config{
+			Enroller: realEnroller{ca: ca}, CACertDER: ca.certDER, CAKeyPKCS8: ca.keyPKCS8,
+			ProfileName: "device", ClientTrustAnchorsDER: c.anchors,
+			FailureDiagnosis: func(_ context.Context, diagnosis enrollmentdiag.Diagnosis) { got = append(got, diagnosis) },
+		})
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "https://cmp.example.test/cmp", bytes.NewReader(c.body)))
+		if rec.Code != c.status {
+			t.Fatalf("%s: status = %d, want %d", c.label, rec.Code, c.status)
+		}
+		if len(got) != 1 || got[0].Cause != c.want || !got[0].Actionable() {
+			t.Fatalf("%s: diagnoses = %+v, want one actionable %s row", c.label, got, c.want)
+		}
 	}
 }

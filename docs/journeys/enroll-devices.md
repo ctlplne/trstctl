@@ -44,14 +44,18 @@ against its rules, and hands back a signed certificate.
    You should see the control plane mount EST under `/.well-known/est/...` (and,
    similarly, SCEP at `/scep` and CMP at `/cmp` when enabled) on startup. The three
    protocols and what each industry uses are covered in
-   [Enrollment protocols](../features/enrollment-protocols.md).
+   [Enrollment protocols](../features/enrollment-protocols.md). CMP serves
+   `p10cr` only; `kur`, `ir` and `cr` come next, and CMP needs
+   `protocols.cmp_client_trust_anchor_file` set first.
 
    Replace the sample tenant ID with the ID of the organization that owns
-   the issuer. Restart after changing the configuration. If you have several
+   the issuer (the ID under your name in the console's account menu). Restart after changing the configuration. If you have several
    active rules, select the intended rule with `ca.default_profile` or
    `TRSTCTL_CA_DEFAULT_PROFILE` before restarting. Review its effect on other
-   protocols that use the default. A successful connection check alone cannot
-   confirm that a rule permits issuance.
+   protocols that use the default. EST, SCEP and CMP all use that one profile;
+   [a second profile](../features/enrollment-protocols.md#one-default-profile-serves-est-scep-and-cmp)
+   does not give one of them its own rules. A successful connection check alone
+   cannot confirm that a rule permits issuance.
 
 2. Verify the issuer before sending a request. Use Bash, curl, uuidgen and
    OpenSSL 3 or later in a new private directory. Set `EST_ORIGIN` to the trusted
@@ -156,9 +160,11 @@ against its rules, and hands back a signed certificate.
    key alone cannot establish that this device owns the existing certificate.
 
    This example covers the built-in issuing CA with a single ASCII DNS name
-   as its only common name and only SAN. It preserves the PrintableString
-   encoding used for that name. For other certificates use your device's EST
-   client to preserve the [complete subject and identifiers](../features/enrollment-protocols.md#est-f22-the-modern-enrollment-protocol).
+   as its only common name and only SAN. The server compares the subject by value,
+   so the string type your OpenSSL writes does not matter. For other certificates
+   use your device's EST client to preserve the [complete subject and identifiers](../features/enrollment-protocols.md#est-f22-the-modern-enrollment-protocol).
+   If the renewal is refused with 403, the row in Enrollment failures names
+   what differs between the request and the certificate.
    Keep the previous files. Stop if any command fails. The first block refuses
    to overwrite an existing renewal directory.
 
@@ -233,11 +239,24 @@ against its rules, and hands back a signed certificate.
    > enrollment path is served and uses enabled policy `secret://` public trust
    > anchors at validation time; `protocols.scep.intune_challenge` remains a
    > bootstrap fallback. A local SCEP client and JWS signer do not prove Microsoft
-   > Intune installation or Jamf integration. Enabled `hmac-dynamic` and Jamf
-   > policies are blocked by policy preview and create/update because the served
-   > SCEP gate cannot validate them. They may be staged disabled, but they cannot
-   > authorize live enrollment until a tenant-bound validator and durable replay
-   > fence are implemented.
+   > Intune installation or Jamf integration. `hmac-dynamic` policies are served:
+   > an MDM, or a script, fetches one challenge per device from the policy's
+   > challenge page, and the SCEP gate consumes it once in the same durable
+   > fence. A live Jamf Pro tenant is not yet proven. A shared, static challenge
+   > is not offered, because it cannot be single-use.
+
+   A refused challenge leaves an audit decision, a count on the MDM SCEP status
+   (`denied`, and `replay_rejected` for a challenge that was used before) and a
+   row in Enrollment failures that says whether it was reused, expired or
+   unknown.
+
+   A device without an MDM gets its challenge the same way: create an
+   `hmac-dynamic` policy, and have whoever provisions the device fetch one
+   challenge from `/scep/mscep_admin/{policy id}` with the policy's username and
+   password, then put it in the request's `challengePassword`. The steps are in
+   [Where a device without an MDM gets its challenge](../features/enrollment-protocols.md#where-a-device-without-an-mdm-gets-its-challenge).
+   A device that speaks SCEP only over `http` can use the plain-HTTP listener,
+   see [SCEP over plain HTTP](../features/enrollment-protocols.md#scep-over-plain-http).
 
 ## Where next
 

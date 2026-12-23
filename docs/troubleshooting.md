@@ -346,6 +346,34 @@ says why, and `kubectl get clusterissuer,issuer -A` shows the issuer's.
 The controller reads as `online` in **Agents** through all of these: its issuer token and
 its own identity are separate credentials.
 
+## An ACME client says the challenge could not be validated
+
+The client reads what a public address answered. For your own network it only reads that
+the check could not be completed, and the cause is for you: open **Protocols → Enrollment
+failures**, or run `trstctl-cli enrollment diagnostics`.
+
+- The address is private: HTTP-01 and TLS-ALPN-01 connect to public addresses only. List
+  the network in `protocols.acme_validation.private_cidrs` and restart. A link-local,
+  cloud metadata or shared-address-space address cannot be allowed.
+- The lookup returned no address: if only your own DNS server knows the name, set
+  `protocols.acme_validation.resolver`.
+- The connection could not be made: the control plane must reach port 80 (HTTP-01) or
+  port 443 (TLS-ALPN-01) of the name's address. Check the firewall and that the client's
+  web server listens.
+- The answer was another status or content: check that the name points at the machine
+  that runs the client.
+
+The settings are in [ACME for a private network](features/acme-and-dns.md#acme-for-a-private-network).
+
+## A CMP, SCEP or EST request is refused
+
+Open **Enrollment failures**. A row for a CMP request says whether the message
+was not a `p10cr`, whether `protocols.cmp_client_trust_anchor_file` is missing, or
+which protection or identity check failed. An EST renewal that is refused for its
+identity says what differs between the request and the certificate. A SCEP
+challenge row says whether the challenge was reused, expired or unknown. Each protocol's
+steps are in [Enrollment protocols](features/enrollment-protocols.md).
+
 ## A renewal is waiting for DNS validation
 
 Check the exact DNS name on the CA order, including a wildcard if one was

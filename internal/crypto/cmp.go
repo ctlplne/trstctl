@@ -129,6 +129,120 @@ type CMPRequest struct {
 	ProtectionCommonName string
 }
 
+// CMPUnsupportedBodyError is a well-formed PKIMessage whose body is not a
+// p10cr. It carries the request header so the server can answer with a CMP
+// error message that names the body types it serves.
+type CMPUnsupportedBodyError struct {
+	Tag           int
+	Name          string
+	Pvno          int
+	TransactionID []byte
+	SenderNonce   []byte
+}
+
+func (e *CMPUnsupportedBodyError) Error() string {
+	return fmt.Sprintf("cmp: not a p10cr body (%s, tag %d)", e.Name, e.Tag)
+}
+
+// cmpBodyNames are the PKIBody choices of RFC 4210 section 5.1.2 by tag.
+var cmpBodyNames = [...]string{
+	0: "ir", 1: "ip", 2: "cr", 3: "cp", 4: "p10cr", 5: "popdecc", 6: "popdecr", 7: "kur", 8: "kup",
+	9: "krr", 10: "krp", 11: "rr", 12: "rp", 13: "ccr", 14: "ccp", 15: "ckuann", 16: "cann", 17: "rann",
+	18: "crlann", 19: "pkiconf", 20: "nested", 21: "genm", 22: "genp", 23: "error", 24: "certConf",
+	25: "pollReq", 26: "pollRep",
+}
+
+func cmpBodyName(body asn1.RawValue) string {
+	if body.Class == asn1.ClassContextSpecific && body.Tag >= 0 && body.Tag < len(cmpBodyNames) {
+		return cmpBodyNames[body.Tag]
+	}
+	return "an unknown body type"
+}
+
+// cmpBodyTagError is PKIBody error [23] ErrorMsgContent.
+const cmpBodyTagError = 23
+
+// cmpFailInfoBadRequest is the PKIFailureInfo bit badRequest(2).
+const cmpFailInfoBadRequest = 2
+
+type cmpErrorMsgContent struct {
+	Status       cmpStatusInfo
+	ErrorDetails []asn1.RawValue `asn1:"optional"`
+}
+
+// BuildCMPErrorResponse builds a signature-protected CMP error message for a
+// request the server cannot serve, echoing the request's transaction id and
+// nonce. The text goes in the status string and the error details, where
+// `openssl cmp` prints it.
+func BuildCMPErrorResponse(text string, signerCertDER []byte, signer DigestSigner, req *CMPUnsupportedBodyError) ([]byte, error) {
+	adapter, err := newX509Signer(signer)
+	if err != nil {
+		return nil, fmt.Errorf("cmp: response signer: %w", err)
+	}
+	return buildCMPErrorResponse(text, signerCertDER, adapter, req)
+}
+
+// BuildCMPErrorResponseWithKey is BuildCMPErrorResponse for a protection key
+// held in this process as PKCS#8.
+func BuildCMPErrorResponseWithKey(text string, caCertDER, caKeyPKCS8 []byte, req *CMPUnsupportedBodyError) ([]byte, error) {
+	key, err := x509.ParsePKCS8PrivateKey(caKeyPKCS8)
+	if err != nil {
+		return nil, fmt.Errorf("cmp: parse key: %w", err)
+	}
+	signer, ok := key.(stdcrypto.Signer)
+	if !ok {
+		return nil, errors.New("cmp: key is not a signer")
+	}
+	return buildCMPErrorResponse(text, caCertDER, signer, req)
+}
+
+func buildCMPErrorResponse(text string, caCertDER []byte, key stdcrypto.Signer, req *CMPUnsupportedBodyError) ([]byte, error) {
+	caCert, err := x509.ParseCertificate(caCertDER)
+	if err != nil {
+		return nil, fmt.Errorf("cmp: parse CA cert: %w", err)
+	}
+	sender, err := generalNameDirectory(caCert.Subject)
+	if err != nil {
+		return nil, err
+	}
+	free := func() ([]asn1.RawValue, error) {
+		der, err := asn1.MarshalWithParams(text, "utf8")
+		return []asn1.RawValue{{FullBytes: der}}, err
+	}
+	statusString, err := free()
+	if err != nil {
+		return nil, err
+	}
+	failInfo := asn1.BitString{Bytes: []byte{0x20}, BitLength: 3} // bit 2 is badRequest
+	content := cmpErrorMsgContent{
+		Status:       cmpStatusInfo{Status: cmpStatusRejection, StatusString: statusString, FailInfo: failInfo},
+		ErrorDetails: statusString,
+	}
+	contentDER, err := asn1.Marshal(content)
+	if err != nil {
+		return nil, fmt.Errorf("cmp: marshal ErrorMsgContent: %w", err)
+	}
+	body := asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: cmpBodyTagError, IsCompound: true, Bytes: contentDER}
+	alg, err := protectionAlgFor(key)
+	if err != nil {
+		return nil, err
+	}
+	pvno := req.Pvno
+	if pvno == 0 {
+		pvno = cmpPvno2021
+	}
+	header := cmpHeader{
+		Pvno: pvno, Sender: sender, Recipient: sender, MessageTime: time.Now().UTC(),
+		ProtectionAlg: alg, SenderKID: skiOf(caCert),
+		TransactionID: req.TransactionID, SenderNonce: req.SenderNonce, RecipNonce: req.SenderNonce,
+	}
+	prot, err := signProtectedPart(header, body, key)
+	if err != nil {
+		return nil, err
+	}
+	return asn1.Marshal(cmpMessage{Header: header, Body: body, Protection: prot, ExtraCerts: []asn1.RawValue{rawCert(caCertDER)}})
+}
+
 var (
 	// ErrCMPCSRNotBound is returned when the fail-closed binding policy refuses a
 	// CSR whose identifiers the protection identity does not authorize.
@@ -296,7 +410,10 @@ func ParseCMPRequestWithTrustInspector(der []byte, verifyCSR func([]byte) error,
 		return nil, errors.New("cmp: trailing data after PKIMessage")
 	}
 	if msg.Body.Class != asn1.ClassContextSpecific || msg.Body.Tag != cmpBodyTagP10cr {
-		return nil, fmt.Errorf("cmp: not a p10cr body (tag %d)", msg.Body.Tag)
+		return nil, &CMPUnsupportedBodyError{
+			Tag: msg.Body.Tag, Name: cmpBodyName(msg.Body),
+			Pvno: msg.Header.Pvno, TransactionID: msg.Header.TransactionID, SenderNonce: msg.Header.SenderNonce,
+		}
 	}
 	if len(msg.ExtraCerts) == 0 {
 		return nil, fmt.Errorf("%w: no extraCerts to verify protection", ErrCMPProtectionRejected)

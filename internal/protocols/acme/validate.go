@@ -87,14 +87,21 @@ func (v HTTP01Validator) Validate(ctx context.Context, challengeType, domain, to
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("acme: http-01 returned %d", resp.StatusCode)
+		return &httpStatusError{status: resp.StatusCode}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	if err != nil {
 		return err
 	}
 	if strings.TrimSpace(string(body)) != keyAuth {
-		return fmt.Errorf("acme: http-01 key authorization mismatch")
+		return errKeyAuthMismatch
 	}
 	return nil
 }
+
+var errKeyAuthMismatch = errors.New("acme: http-01 key authorization mismatch")
+
+// httpStatusError is an http-01 answer with a status other than 200.
+type httpStatusError struct{ status int }
+
+func (e *httpStatusError) Error() string { return fmt.Sprintf("acme: http-01 returned %d", e.status) }

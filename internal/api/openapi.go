@@ -1062,9 +1062,10 @@ func componentSchemas() map[string]*Schema {
 	}, "order_id", "domain", "order_status", "authorization_status", "challenge_methods", "validation_skipped", "created_at")
 	acmeOperatorPlan := object(map[string]*Schema{
 		"ready": {Type: "boolean"}, "served": {Type: "boolean"}, "tenant_bound": {Type: "boolean"},
-		"directory_path":    {Type: "string", Enum: []string{"/directory"}},
-		"challenge_methods": {Type: "array", Items: &Schema{Type: "string", Enum: []string{"http-01", "dns-01", "tls-alpn-01"}}},
-		"eab_required":      {Type: "boolean"}, "eab_configured": {Type: "integer"}, "eab_active": {Type: "integer"},
+		"directory_path":             {Type: "string", Enum: []string{"/directory"}},
+		"challenge_methods":          {Type: "array", Items: &Schema{Type: "string", Enum: []string{"http-01", "dns-01", "tls-alpn-01"}}},
+		"private_network_validation": {Type: "boolean"},
+		"eab_required":               {Type: "boolean"}, "eab_configured": {Type: "integer"}, "eab_active": {Type: "integer"},
 		"dns01_provider_configs": {Type: "integer"}, "issuing_profile": str(),
 		"issuing_profile_auth_mode": {Type: "string", Enum: []string{"public_trust", "trust_authenticated"}},
 		"issuing_profile_ready":     {Type: "boolean"},
@@ -1076,7 +1077,7 @@ func componentSchemas() map[string]*Schema {
 		"preview_writes": {Type: "array", Items: str()}, "preview_external_effects": {Type: "array", Items: str()},
 		"validation_activity": {Type: "array", Items: ref("ACMEDomainValidationActivity")},
 		"generated_at":        timestamp(),
-	}, "ready", "served", "tenant_bound", "directory_path", "challenge_methods", "eab_required", "eab_configured", "eab_active",
+	}, "ready", "served", "tenant_bound", "directory_path", "challenge_methods", "private_network_validation", "eab_required", "eab_configured", "eab_active",
 		"dns01_provider_configs", "issuing_profile", "issuing_profile_auth_mode", "issuing_profile_ready", "activation_mode", "activation_required", "activation_available",
 		"next_action", "blockers", "warnings", "recovery_steps", "preview_writes", "preview_external_effects", "validation_activity", "generated_at")
 	caAuthorityHorizon := object(map[string]*Schema{
@@ -2371,11 +2372,11 @@ func componentSchemas() map[string]*Schema {
 		"without_owner_by_kind": {Type: "object", Description: "the records without_owner counts, by kind: certificates only", AdditionalProperties: &Schema{Type: "integer"}},
 		"without_owner_scope":   {Type: "string", Description: "what without_owner counts and which other views count more kinds of record"},
 		"renewal": object(map[string]*Schema{
-			"automatic":                  {Type: "integer", Description: "active certificates served for a managed identity: trstctl renews them"},
-			"client_renewed":             {Type: "integer", Description: "active certificates that a device or client got through EST, SCEP, CMP, ACME, cert-manager or an attested workload: trstctl does not renew them, the client asks again if it does"},
-			"manual":                     {Type: "integer", Description: "the other active certificates, without those that are meant to expire"},
-			"manual_expiring_47d":        {Type: "integer", Description: "those of the manual ones that expire within 47 days"},
-			"needs_action":               {Type: "integer", Description: "certificates that a person has to look at: expired, with a failed renewal, or ending within 30 days with nothing that renews them. List them with needs_action=true"},
+			"automatic":           {Type: "integer", Description: "active certificates served for a managed identity: trstctl renews them"},
+			"client_renewed":      {Type: "integer", Description: "active certificates that a device or client got through EST, SCEP, CMP, ACME, cert-manager or an attested workload: trstctl does not renew them, the client asks again if it does"},
+			"manual":              {Type: "integer", Description: "the other active certificates, without those that are meant to expire"},
+			"manual_expiring_47d": {Type: "integer", Description: "those of the manual ones that expire within 47 days"},
+			"needs_action":        {Type: "integer", Description: "certificates that a person has to look at: expired, with a failed renewal, or ending within 30 days with nothing that renews them. List them with needs_action=true"},
 		}, "automatic", "manual", "manual_expiring_47d", "needs_action"),
 		"revoked_in_service": {Type: "array", Description: "the newest revoked identities whose certificate a site still serves; nothing replaces those certificates by itself", Items: object(map[string]*Schema{
 			"identity_id": uuid(), "name": str(), "target": str(), "serial": str(), "revoked_at": timestamp(),
