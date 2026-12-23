@@ -443,6 +443,12 @@ func (r *Refusal) Error() string { return r.reason }
 // Unwrap is the error that kept a name from being evaluated, if any.
 func (r *Refusal) Unwrap() error { return r.cause }
 
+// RefusedNames is a refusal of the requested names by the issuing CA instead of a profile.
+// An enrollment protocol answers both alike.
+func RefusedNames(cause error) error {
+	return &Refusal{Identifier: true, reason: cause.Error(), cause: cause}
+}
+
 // refuse builds a Refusal from a format, keeping a wrapped cause.
 func refuse(identifier bool, format string, args ...any) error {
 	err := fmt.Errorf(format, args...)

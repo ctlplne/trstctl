@@ -483,10 +483,13 @@ func (s *Server) protocolRA(ctx context.Context, keyFile string, wrapper sealKey
 }
 
 func (s *Server) protocolRAReplySigner(ctx context.Context, handle string, algorithm crypto.Algorithm, create bool) (crypto.DigestSigner, error) {
-	if s.signer == nil || s.signer.Client() == nil {
+	if s.signer == nil {
 		return nil, errors.New("signer is required")
 	}
 	c := s.signer.Client()
+	if c == nil {
+		return nil, errSignerAway
+	}
 	bound, err := c.SignerForHandleWithPurpose(ctx, handle, signing.PurposeGeneric)
 	if err == nil {
 		return bound, nil

@@ -1,5 +1,16 @@
 ## [Unreleased]
 
+- An outage of the signer or of the event log is waited out, and requests say so. After
+  about eight minutes without the signer, every waiting request, renewal and revocation
+  ended as failed, and until then nothing told why. They now wait for as long as the
+  outage lasts, go on within seconds of its end, and name the cause on the request, on
+  the identity and in **System health**. EST, SCEP, CMP and ACME clients are asked to
+  come back (`503` with `Retry-After`), and `/readyz` still reports the signer.
+- Registering a second tenant cannot stop the first one's renewals. From two tenants on,
+  the built-in CA signs only the DNS names assigned to each, and none were. The
+  registration is now refused with `tenant_names_unassigned` until they are, and a refused
+  certificate says `builtin_ca_names_refused` instead of an internal error
+  ([names per tenant](docs/configuration.md#tenant-names-under-the-platform-ca)).
 - The console counts the whole inventory. Home, the Agents page and several pickers took
   the first 20 rows for all of them: a fleet of 2,000 agents was shown as 20, "Expiring
   within 7 days" looked at 20 certificates, and most certificates had no **Renew** button

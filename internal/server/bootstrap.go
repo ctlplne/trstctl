@@ -32,6 +32,10 @@ type TokenCreateOptions struct {
 	// before minting (so the read model and audit trail stay projections of the log,
 	// AN-2). A single-tenant deployment uses one well-known tenant id here.
 	TenantID string
+	// AllowUnassignedNames registers a second tenant although the first one's
+	// certificates from the built-in issuing CA then no longer renew (see
+	// admitSecondTenant).
+	AllowUnassignedNames bool
 	// TenantName is the human label recorded for a freshly registered tenant. It is
 	// ignored when the tenant already exists.
 	TenantName string
@@ -59,6 +63,9 @@ type TokenCreateOptions struct {
 // options are validated, before the store that names it is open.
 const claimedPlaceholderTenant = "00000000-0000-4000-8000-000000000000"
 
+var errNoClaimedWorkspace = errors.New("no unique claimed workspace. Open the link that 'trstctl setup-link' prints and create the first administrator, " +
+	"or work without a browser in a new workspace: trstctl token create --tenant <a new UUID>")
+
 // resolveClaimedWorkspace names the unique workspace the first local
 // administrator claimed and proves its retained registration. A missing,
 // ambiguous or vanished claim is an error, never a new registration.
@@ -68,7 +75,7 @@ func resolveClaimedWorkspace(ctx context.Context, log *events.Log, st *store.Sto
 		return "", err
 	}
 	if !found {
-		return "", errors.New("no unique claimed workspace. Finish first administrator setup on this installation")
+		return "", errNoClaimedWorkspace
 	}
 	if _, err := orchestrator.ResolveLiveTenantRegistrationAuthority(ctx, log, st, tenantID); err != nil {
 		return "", err
@@ -243,7 +250,10 @@ func runTokenCreate(ctx context.Context, cfg *config.Config, opts TokenCreateOpt
 		if command.TenantID, err = resolveClaimedWorkspace(ctx, log, st); err != nil {
 			return "", nil, fmt.Errorf("bootstrap: %w", err)
 		}
-	} else if newTenant, err = registerOrVerifyBootstrapTenant(ctx, log, st, svc.RegisterTenant, command.TenantID, command.TenantName); err != nil {
+	} else if newTenant, err = registerOrVerifyBootstrapTenant(ctx, log, st, svc.RegisterTenant, command.TenantID, command.TenantName,
+		func(ctx context.Context) error {
+			return admitSecondTenant(ctx, st, cfg.CA.TenantDNSNamespaces, command.AllowUnassignedNames)
+		}); err != nil {
 		return "", nil, err
 	}
 	// The local command has no served startup worker. Catch the read model up
@@ -291,6 +301,7 @@ func prepareBootstrapToken(cfg *config.Config, opts TokenCreateOptions) (bootstr
 
 func registerOrVerifyBootstrapTenant(ctx context.Context, log *events.Log, st *store.Store,
 	register func(context.Context, string, string, string) error, tenantID, tenantName string,
+	admit func(context.Context) error,
 ) (bool, error) {
 	// A new tenant still goes through the event-sourced registration command. An
 	// existing tenant instead has its read-model pointer verified against the
@@ -307,6 +318,9 @@ func registerOrVerifyBootstrapTenant(ctx context.Context, log *events.Log, st *s
 			return false, fmt.Errorf("bootstrap: verify existing tenant registration: %w", err)
 		}
 	case errors.Is(tenantErr, pgx.ErrNoRows):
+		if err := admit(ctx); err != nil {
+			return false, fmt.Errorf("bootstrap: %w. To go on without them, add --allow-unassigned-names", err)
+		}
 		if err := register(ctx, tenantID, tenantName, "bootstrap-tenant:"+tenantID); err != nil {
 			return false, fmt.Errorf("bootstrap: register tenant: %w", err)
 		}

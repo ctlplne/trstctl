@@ -2155,6 +2155,9 @@ func (s *Server) configureAPI(ctx context.Context, d Deps, orch *orchestrator.Or
 		defaults = append(defaults, api.WithSetupStatus(s.firstRun.Status))
 	}
 	defaults = append(defaults, api.WithManagedOfferingProviderTenantID(d.ManagedOfferingProviderTenantID))
+	defaults = append(defaults, api.WithTenantAdmission(func(ctx context.Context, allowUnassignedNames bool) error {
+		return admitSecondTenant(ctx, d.Store, d.TenantDNSNamespaces, allowUnassignedNames)
+	}))
 	defaults = append(defaults, api.WithComplianceReportArchive(d.AuditArchiveDir), api.WithComplianceReportObjectStore(d.ArchiveObjectStore))
 	defaults = append(defaults, api.WithFirstIssuanceRetry(s), eventProtectionAPIOption(d, orch), s.auditArchiveAPIOption(d, orch), secretScanHooksAPIOption(d), secretScanHookCloneCredentialsAPIOption(d), api.WithSecretRepoPrivateEgressCeiling(d.SecretRepoPrivateEgressCIDRs), api.WithTenantPrivateEgressCeiling(d.TenantPrivateEgressCIDRs))
 	if d.allowTestLoopbackTenantEgress {
@@ -3735,12 +3738,8 @@ func (s *Server) issueLeafWithValidity(ctx context.Context, csrDER []byte, ttl t
 	leafProfile.RefuseTimeStamping = true
 	// The signer must be reachable and serving before we attempt to sign.
 	if s.signer != nil {
-		c := s.signer.Client()
-		hctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		healthy := c != nil && c.Healthy(hctx)
-		cancel()
-		if !healthy {
-			return crypto.IssuedLeaf{}, errors.New("server: signer unavailable (fail closed)")
+		if err := s.signerAnswers(ctx); err != nil {
+			return crypto.IssuedLeaf{}, err
 		}
 	}
 	// Bound the signing operation so a slow signer fails closed instead of
@@ -3759,7 +3758,7 @@ func (s *Server) issueLeafWithValidity(ctx context.Context, csrDER []byte, ttl t
 	}()
 	select {
 	case <-time.After(s.signTO):
-		return crypto.IssuedLeaf{}, errors.New("server: signer timed out (fail closed)")
+		return crypto.IssuedLeaf{}, errSignTimeout
 	case <-ctx.Done():
 		return crypto.IssuedLeaf{}, ctx.Err()
 	case r := <-ch:
@@ -3796,12 +3795,8 @@ func (s *Server) IssueLicensedLeafWithProfile(ctx context.Context, csrDER []byte
 		return nil, errors.New("server: licensed issuance unavailable — no licensed signer extension (fail closed)")
 	}
 	if s.signer != nil {
-		c := s.signer.Client()
-		hctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		healthy := c != nil && c.Healthy(hctx)
-		cancel()
-		if !healthy {
-			return nil, errors.New("server: signer unavailable (fail closed)")
+		if err := s.signerAnswers(ctx); err != nil {
+			return nil, err
 		}
 	}
 	type result struct {
@@ -3815,7 +3810,7 @@ func (s *Server) IssueLicensedLeafWithProfile(ctx context.Context, csrDER []byte
 	}()
 	select {
 	case <-time.After(s.signTO):
-		return nil, errors.New("server: signer timed out (fail closed)")
+		return nil, errSignTimeout
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case r := <-ch:

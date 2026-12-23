@@ -202,8 +202,11 @@ func (s *Server) RotateTSACertificate(ctx context.Context, tenantID, revokeReaso
 	if reason != "" && !crypto.IsRevocationActionReason(string(reason)) {
 		return api.TSARotation{}, fmt.Errorf("%w: unknown revocation reason %q", api.ErrInvalidTSARequest, reason)
 	}
-	if s.signer == nil || s.signer.Client() == nil {
+	if s.signer == nil {
 		return api.TSARotation{}, errors.New("rotating the TSA requires the signer")
+	}
+	if s.signer.Client() == nil {
+		return api.TSARotation{}, errSignerAway
 	}
 	sp.tsaState.mu.Lock()
 	defer sp.tsaState.mu.Unlock()

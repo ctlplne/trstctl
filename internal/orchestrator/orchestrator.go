@@ -537,7 +537,7 @@ func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID stri
 		if approval != nil {
 			binding = approval.Issuance
 		}
-		if err := o.issuanceAdmissionGuard(ctx, tenantID, ident, binding); err != nil {
+		if err := o.issuanceAdmissionGuard(ctx, tenantID, ident, subjectCSRPEM, binding); err != nil {
 			return err
 		}
 	}

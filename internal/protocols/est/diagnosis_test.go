@@ -5,6 +5,7 @@ package est_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -121,5 +122,27 @@ func TestESTDeadlineIsRetryableNotRefused(t *testing.T) {
 	srv.ServeHTTP(rec, req)
 	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" {
 		t.Fatalf("deadline status=%d retry-after=%q, want 503 with Retry-After", rec.Code, rec.Header().Get("Retry-After"))
+	}
+}
+
+type signerlessEnroller struct{}
+
+func (signerlessEnroller) Enroll(context.Context, []byte, string, string, string) ([]byte, error) {
+	return nil, fmt.Errorf("enroll: %w", crypto.ErrSignerUnavailable)
+}
+
+// While the signer is away nothing is decided about an enrollment. The device used to be
+// told that it was refused (403), and the audit log named a denial.
+func TestESTTellsADeviceToRetryWhileTheSignerIsAway(t *testing.T) {
+	var got []enrollmentdiag.Diagnosis
+	srv := est.New(est.Config{Enroller: signerlessEnroller{}, Auth: allowAuth{}, ProfileName: "iot",
+		FailureDiagnosis: func(_ context.Context, diagnosis enrollmentdiag.Diagnosis) { got = append(got, diagnosis) }})
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "https://est.example.test/.well-known/est/simpleenroll", b64Body(deviceCSR(t))))
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "5" {
+		t.Fatalf("status=%d retry-after=%q, want 503 and 5", rec.Code, rec.Header().Get("Retry-After"))
+	}
+	if len(got) != 1 || got[0].Cause != enrollmentdiag.CauseSignerUnavailable || !got[0].Actionable() {
+		t.Fatalf("diagnoses = %+v, want one that names the signer", got)
 	}
 }

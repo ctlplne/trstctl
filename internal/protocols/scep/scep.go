@@ -399,6 +399,7 @@ func (s *Server) pkiOperation(w http.ResponseWriter, r *http.Request) {
 		issuedEvidence.CertificateNotAfter = info.NotAfter.UTC()
 		return identity.signReply(leaf, req)
 	})
+	reason, retryAfter, undecided := enrollmentdiag.Undecided(rerr)
 	switch {
 	case errors.Is(rerr, bulkhead.ErrRejected):
 		_ = s.auditProfile(r.Context(), "shed", "bulkhead full", req.TransactionID, profile)
@@ -409,6 +410,16 @@ func (s *Server) pkiOperation(w http.ResponseWriter, r *http.Request) {
 		s.emitFailure(r, enrollmentdiag.ClassifySCEP(enrollmentdiag.StepIssue, "badRequest", rerr),
 			"scep:"+req.TransactionID, identityRef)
 		http.Error(w, "busy", http.StatusServiceUnavailable)
+	case undecided:
+		_ = s.auditProfile(r.Context(), "shed", reason, req.TransactionID, profile)
+		failed := baseEvidence
+		failed.Outcome = "failed"
+		failed.Detail = "Nothing was decided: " + reason + ". Retry this same transaction."
+		s.emitAttempt(r.Context(), EventIssuanceObserved, failed)
+		s.emitFailure(r, enrollmentdiag.ClassifySCEP(enrollmentdiag.StepIssue, "", rerr),
+			"scep:"+req.TransactionID, identityRef)
+		w.Header().Set("Retry-After", retryAfter)
+		http.Error(w, "scep: "+reason+"; retry", http.StatusServiceUnavailable)
 	case errors.Is(rerr, ErrRenewalSignerRejected), errors.Is(rerr, errRenewalAdmission):
 		_ = s.auditProfile(r.Context(), "deny", rerr.Error(), req.TransactionID, profile)
 		failed := baseEvidence

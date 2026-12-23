@@ -1247,7 +1247,7 @@ func componentSchemas() map[string]*Schema {
 				"job_id":  {Type: "integer", Format: "int64"},
 				"attempt": {Type: "integer"},
 			}, "cause", "job_id", "attempt")
-			s.Description = "On a single identity read while status is renewal_failed: the newest host renewal job that did not complete, and why. Retry renewal (a transition to renewing) starts a new attempt."
+			s.Description = "On a single identity read. While status is renewal_failed: the newest renewal that did not complete, and why; retry renewal (a transition to renewing) starts a new attempt. While status is renewing: present only when the renewal waits for the signer or the event log, and goes on by itself."
 			return s
 		}(),
 	}, "id", "kind", "name", "owner_id", "status")
@@ -1934,13 +1934,14 @@ func componentSchemas() map[string]*Schema {
 		"architecture_invariants": {Type: "array", Items: str()},
 	}, "capability", "served", "evidence_scope", "generated_at", "topology", "write_model", "regions", "tenant_write_fences", "issuance_lanes", "failover_runbook", "release_gates", "rpo_seconds", "rto_seconds", "operator_actions", "residuals", "evidence_refs", "architecture_invariants")
 	managedTenantReq := object(map[string]*Schema{
-		"tenant_id":      uuid(),
-		"name":           str(),
-		"region":         str(),
-		"data_residency": str(),
-		"plan":           str(),
-		"support_tier":   str(),
-		"slo_tier":       str(),
+		"tenant_id":              uuid(),
+		"name":                   str(),
+		"region":                 str(),
+		"data_residency":         str(),
+		"plan":                   str(),
+		"support_tier":           str(),
+		"slo_tier":               str(),
+		"allow_unassigned_names": {Type: "boolean", Description: "Registers a second tenant although no DNS names are assigned to the tenants that would share the built-in issuing CA, and the first tenant's certificates from it then no longer renew. Without it such a request answers 409 tenant_names_unassigned."},
 	}, "tenant_id", "name")
 	managedTenant := object(map[string]*Schema{
 		"tenant_id":          uuid(),

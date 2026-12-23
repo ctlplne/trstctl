@@ -4,6 +4,7 @@ package store
 
 import (
 	"context"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
@@ -18,6 +19,22 @@ const (
 	IdentityIssuanceFailed      = "issuance_failed"
 	IdentityIssuanceUnconfirmed = "issuance_unconfirmed"
 )
+
+// What a command keeps as its last error while it waits for a system of this
+// installation. Such a wait has no attempt limit, so the reason is the only sign of it.
+const (
+	SignerUnavailableClass   = "signer_unavailable"
+	EventLogUnavailableClass = "event_log_unavailable"
+)
+
+// BuiltInCANamesRefusedClass ends a command whose names the built-in issuing CA must not
+// sign for the tenant.
+const BuiltInCANamesRefusedClass = "builtin_ca_names_refused"
+
+// OwnOutageClasses returns a fresh copy of the reasons to wait.
+func OwnOutageClasses() []string {
+	return []string{SignerUnavailableClass, EventLogUnavailableClass}
+}
 
 // IdentityIssuanceState reports the signed result separately from the
 // lifecycle event. FailureCode is a closed local category, never provider text.
@@ -36,6 +53,9 @@ func signingAttemptCode(status, reason string, agent bool) string {
 		return issuanceFailureCode(reason, agent)
 	}
 	if !agent && (status == "pending" || status == "processing") {
+		if slices.Contains(OwnOutageClasses(), reason) {
+			return reason
+		}
 		return enrollmentdiag.ExternalSigningClass(reason)
 	}
 	return ""
@@ -48,7 +68,7 @@ func issuanceFailureCode(reason string, agent bool) string {
 		}
 	}
 	switch reason {
-	case "certificate_profile_validity_refused", "certificate_profile_refused", "external_ca_dns01_unconfigured",
+	case "certificate_profile_validity_refused", "certificate_profile_refused", BuiltInCANamesRefusedClass, "external_ca_dns01_unconfigured",
 		"external_ca_account_failed", "external_ca_order_failed", "external_ca_finalize_failed",
 		"external_ca_protocol_failed", "external_ca_provider_failed", "external_ca_record_failed",
 		"external_ca_result_encode_failed", "external_ca_idempotency_failed", "external_ca_result_decode_failed",

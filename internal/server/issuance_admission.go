@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/profile"
 	"trstctl.com/trstctl/internal/store"
@@ -66,12 +67,47 @@ func servedIssuanceProfile(ctx context.Context, st *store.Store, defaultProfile,
 // the CSR or the generated key exists. It reads the served mint's own store and
 // default profile when it runs, so the two cannot disagree; without a served
 // mint there is nothing to check.
-func (s *Server) issuanceAdmissionGuard(ctx context.Context, tenantID string, _ store.Identity, binding *store.OperationApprovalIssuanceBinding) error {
+//
+// It also refuses a name the built-in issuing CA must not sign for this tenant, which the
+// mint would find only after the request had been accepted.
+func (s *Server) issuanceAdmissionGuard(ctx context.Context, tenantID string, identity store.Identity, subjectCSRPEM string, binding *store.OperationApprovalIssuanceBinding) error {
 	d, ok := s.obHandler.(*issuanceDispatcher)
 	if !ok || d == nil {
 		return nil
 	}
+	if err := s.builtInCANameAdmission(ctx, tenantID, identity, subjectCSRPEM); err != nil {
+		return err
+	}
 	return issuanceAdmission(ctx, d.store, d.defaultProfile, tenantID, binding)
+}
+
+func (s *Server) builtInCANameAdmission(ctx context.Context, tenantID string, identity store.Identity, csrPEM string) error {
+	if s.store == nil || (identity.Kind != store.KindX509Certificate && identity.Kind != "x509") {
+		return nil
+	}
+	selection, err := endpointIssuingAuthority(identity.Attributes)
+	if err != nil || selection.Source != "platform" {
+		return err
+	}
+	shared, err := s.builtInCAShared(ctx)
+	if err != nil || !shared {
+		return err
+	}
+	names := []string{identity.Name}
+	if csrPEM = strings.TrimSpace(csrPEM); csrPEM == "" {
+		csrPEM = subjectCSRFromIdentity(identity)
+	}
+	if csrPEM != "" {
+		// The certificate carries the names of the request, whatever the identity is called.
+		_, names, err = decodeSubjectCSRWithInspector([]byte(csrPEM), func(der []byte) (crypto.CSRInfo, error) {
+			info, _, err := inspectSubjectCSR(der, s.licensedCSRParser, s.licensedCSRInspector)
+			return info, err
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return s.builtInCANames(tenantID, names)
 }
 
 func issuanceAdmission(ctx context.Context, st *store.Store, defaultProfile, tenantID string, binding *store.OperationApprovalIssuanceBinding) error {

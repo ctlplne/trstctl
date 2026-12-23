@@ -32,6 +32,10 @@ type ManagedTenantProvisionRequest struct {
 	Plan          string `json:"plan,omitempty"`
 	SupportTier   string `json:"support_tier,omitempty"`
 	SLOTier       string `json:"slo_tier,omitempty"`
+	// AllowUnassignedNames is the operator's word that the first tenant's certificates from
+	// the built-in issuing CA may stop renewing. The API reads it before it registers a
+	// second tenant.
+	AllowUnassignedNames bool `json:"allow_unassigned_names,omitempty"`
 }
 
 type ManagedTenant struct {

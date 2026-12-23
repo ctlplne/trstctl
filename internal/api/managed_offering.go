@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -98,6 +99,11 @@ func (a *API) provisionManagedTenant(w http.ResponseWriter, r *http.Request) {
 		if a.orch == nil {
 			return 0, nil, errStatus(http.StatusServiceUnavailable, "managed offering provisioning is not configured")
 		}
+		if a.admitTenant != nil {
+			if err := a.admitTenant(ctx, req.AllowUnassignedNames); err != nil {
+				return 0, nil, fmt.Errorf("%w. To go on without them, set allow_unassigned_names to true", err)
+			}
+		}
 		tenant, err := a.orch.ProvisionManagedTenantWithinBand(ctx, providerTenantID, idempotencyKey, req, a.licenseManager().TenantBand())
 		if errors.Is(err, usage.ErrQuotaExhausted) || errors.Is(err, usage.ErrQuotaUnavailable) {
 			// A92: the band refusal keeps its structured 429 / retryable 503.
@@ -151,6 +157,15 @@ func (a *API) checkReviewedAccount(r *http.Request) error {
 		return errStatus(http.StatusConflict, "The signed-in account changed after this request was reviewed. Reload and sign in with the original account before retrying.")
 	}
 	return nil
+}
+
+// ErrUnassignedTenantNames refuses a second tenant while no DNS names are assigned to the
+// tenants that share the built-in issuing CA.
+var ErrUnassignedTenantNames = errors.New("no DNS names are assigned to the tenants that would share the built-in issuing CA")
+
+// WithTenantAdmission installs the check that runs before a tenant is registered.
+func WithTenantAdmission(admit func(ctx context.Context, allowUnassignedNames bool) error) Option {
+	return func(c *config) { c.admitTenant = admit }
 }
 
 func managedTenantProvisionRequestBinding(

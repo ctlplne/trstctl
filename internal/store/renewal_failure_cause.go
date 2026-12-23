@@ -33,7 +33,10 @@ const (
 	RenewalCauseHostSlotBusy     = "The host still holds the key of an earlier renewal for this destination, so this renewal stopped before creating its own key. Retry the renewal: trstctl ends the stuck job and tells the host which earlier keys it may release."
 	RenewalCauseHostKeyLost      = "The host no longer holds the key this renewal job started with, and it will not create a second key for the same job. Retry the renewal to start a new job."
 	RenewalCauseHostCertExpired  = "The certificate signed for this renewal expired before the host could install it, so the host kept its current certificate. The renewal starts again on its own; Retry renewal starts it now. If this repeats, compare the host's clock with the control plane's."
-	RenewalCauseNotSigned        = "The host's request for the new certificate was not signed. Check that the signer is running and ready (/readyz names it); the renewal retries on its own once it answers."
+	RenewalCauseNotSigned        = "The host's request for the new certificate was not signed. Check that the signer is running and ready (/readyz names it); the renewal retries on its own once it answers. If the signer is ready, the control plane's log says why, in its line \"host certificate request was not signed\"."
+	RenewalCauseNamesRefused     = "Tenants share the built-in issuing CA, and the deployment operator has not assigned this name to the tenant (ca.tenant_dns_namespaces). Ask for the name, or issue the certificate from a private or an external CA; the renewal then retries on its own."
+	RenewalCauseSignerAway       = "The signer does not answer, so the new certificate waits for it. Check trstctl-signer (System health and /readyz name it); the renewal goes on by itself once the signer answers."
+	RenewalCauseEventLogAway     = "The event log does not answer, so the new certificate waits for it. Check NATS (System health and /readyz name it); the renewal goes on by itself once the log answers."
 )
 
 // renewalCauseForCAClass maps a certificate authority request's closed
@@ -52,6 +55,12 @@ func renewalCauseForCAClass(class string) string {
 		return RenewalCauseCAUnconfirmed
 	case "certificate_profile_refused":
 		return RenewalCauseProfileRefused
+	case BuiltInCANamesRefusedClass:
+		return RenewalCauseNamesRefused
+	case SignerUnavailableClass:
+		return RenewalCauseSignerAway
+	case EventLogUnavailableClass:
+		return RenewalCauseEventLogAway
 	case OutboxLastErrorSupersededByRetry, OutboxLastErrorOperatorCancelled, OutboxLastErrorHeldForAcknowledgment:
 		return RenewalCauseEnded
 	}
@@ -154,6 +163,36 @@ type HostRenewalFailure struct {
 	JobID   int64
 	Attempt int
 	Cause   string
+}
+
+// LatestRenewalFailure is why the identity's renewal did not end with a certificate: the
+// newest host job that did not complete, or else the newest renewal the control plane signs
+// itself. With waiting it is only the latter and only while it waits for the signer or the
+// event log. found is false when nothing of that kind is recorded.
+func (s *Store) LatestRenewalFailure(ctx context.Context, tenantID, identityID string, waiting bool) (HostRenewalFailure, bool, error) {
+	if !waiting {
+		if host, found, err := s.LatestHostRenewalFailure(ctx, tenantID, identityID); err != nil || found {
+			return host, found, err
+		}
+	}
+	var out HostRenewalFailure
+	var class string
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx,
+			`SELECT id, attempts, COALESCE(last_error, '') FROM outbox
+			  WHERE tenant_id = $1 AND destination = 'ca.renew' AND delivered_at IS NULL AND attempts >= 1
+			    AND convert_from(payload, 'UTF8')::jsonb ->> 'identity_id' = $2
+			    AND (NOT $3 OR last_error = ANY($4))
+			  ORDER BY id DESC LIMIT 1`, tenantID, identityID, waiting, OwnOutageClasses()).Scan(&out.JobID, &out.Attempt, &class)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return HostRenewalFailure{}, false, nil
+	}
+	if err != nil {
+		return HostRenewalFailure{}, false, err
+	}
+	out.Cause = renewalCauseForCAClass(class)
+	return out, true, nil
 }
 
 // LatestHostRenewalFailure reads the identity's newest host renewal job that

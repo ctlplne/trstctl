@@ -195,6 +195,20 @@ func (s *Store) HasIssuedCerts(ctx context.Context, tenantID, caID string) (bool
 	return ok, err
 }
 
+// LiveCertificatesOfCA counts the tenant's certificates from caID that are active and not
+// expired.
+func (s *Store) LiveCertificatesOfCA(ctx context.Context, tenantID, caID string) (int, error) {
+	var live int
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx,
+			`SELECT count(*) FROM ca_issued_certs AS issued
+			   JOIN certificates AS c ON c.tenant_id = issued.tenant_id AND c.serial = issued.serial
+			  WHERE issued.tenant_id = $1 AND issued.ca_id = $2 AND issued.revoked_at IS NULL
+			    AND c.status = 'active' AND c.not_after > now()`, tenantID, caID).Scan(&live)
+	})
+	return live, err
+}
+
 // ListRevokedCerts returns a CA's revoked certificates (for CRL generation).
 // ListIssuedCerts returns every certificate the internal CA issuance ledger
 // records for the tenant, across all of its CAs, revoked or not. This is the

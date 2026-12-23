@@ -3,6 +3,7 @@
 package enrollmentdiag
 
 import (
+	"context"
 	"errors"
 	"net"
 	"strings"
@@ -37,7 +38,24 @@ import (
 // not read the challenge at all, as opposed to reading a wrong value.
 var ErrChallengeNotVisible = errors.New("enrollmentdiag: challenge not visible")
 
+// Undecided reports whether an enrollment ended without a verdict, because the signer did
+// not answer or time ran out, with the reason for the audit log and how many seconds the
+// client should wait. Such a client must hear that it may ask again: a refusal tells a
+// device to stop, and stands in the audit log as a denial nobody made.
+func Undecided(err error) (reason, retryAfter string, undecided bool) {
+	switch {
+	case errors.Is(err, crypto.ErrSignerUnavailable):
+		return "the signer did not answer", "5", true
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return "enrollment did not finish before its deadline", "1", true
+	}
+	return "", "", false
+}
+
 func ClassifyACME(step Step, problemType string, err error) Diagnosis {
+	if errors.Is(err, crypto.ErrSignerUnavailable) {
+		return Diagnose(ProtocolACME, StepIssue, CauseSignerUnavailable)
+	}
 	if errors.Is(err, profile.ErrApprovalRequired) {
 		return Diagnose(ProtocolACME, StepAuthorize, CauseApprovalRequired)
 	}
@@ -84,6 +102,8 @@ func ClassifyACME(step Step, problemType string, err error) Diagnosis {
 // produce fewer confident diagnoses, not the same number with worse evidence.
 func ClassifyEST(step Step, status int, err error) Diagnosis {
 	switch {
+	case errors.Is(err, crypto.ErrSignerUnavailable):
+		return Diagnose(ProtocolEST, StepIssue, CauseSignerUnavailable)
 	case isUnreachable(err):
 		return Diagnose(ProtocolEST, orDefault(step, StepAccount), CauseResponderUnreachable)
 	case status == 401:
@@ -107,6 +127,9 @@ func ClassifyEST(step Step, status int, err error) Diagnosis {
 // one: badRequest covers most of what can go wrong. So only the values that map
 // to exactly one remediation are classified.
 func ClassifySCEP(step Step, failInfo string, err error) Diagnosis {
+	if errors.Is(err, crypto.ErrSignerUnavailable) {
+		return Diagnose(ProtocolSCEP, StepIssue, CauseSignerUnavailable)
+	}
 	if errors.Is(err, profile.ErrApprovalRequired) {
 		return Diagnose(ProtocolSCEP, StepAuthorize, CauseApprovalRequired)
 	}
@@ -146,6 +169,9 @@ const (
 // strings are not reliable evidence for sending an operator to a credential,
 // policy, or capacity control.
 func ClassifyCMP(step Step, reason CMPReason, err error) Diagnosis {
+	if errors.Is(err, crypto.ErrSignerUnavailable) {
+		return Diagnose(ProtocolCMP, StepIssue, CauseSignerUnavailable)
+	}
 	if errors.Is(err, profile.ErrApprovalRequired) {
 		return Diagnose(ProtocolCMP, StepAuthorize, CauseCMPApprovalRequired)
 	}

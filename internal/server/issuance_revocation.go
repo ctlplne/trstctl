@@ -61,6 +61,7 @@ func (d *issuanceDispatcher) handleRevoke(ctx context.Context, m orchestrator.Me
 	if err != nil {
 		return err
 	}
+	askedExternal := false // whether this pass asked another authority to revoke
 	_, err = d.idem.Do(ctx, m.TenantID, "revoke:"+m.IdempotencyKey, func(ctx context.Context) ([]byte, error) {
 		page, err := d.identityRevocationPage(ctx, m.TenantID, trigger.IdentityID, 100)
 		if err != nil {
@@ -79,6 +80,7 @@ func (d *issuanceDispatcher) handleRevoke(ctx context.Context, m orchestrator.Me
 		for _, member := range page.members {
 			cert, origin := member.certificate, member.origin
 			if origin.ExternalID != "" {
+				askedExternal = true
 				if err := d.revokeExternalCertificate(ctx, m.TenantID, origin.ExternalID, cert, reason,
 					externalRevocationID(m.TenantID, m.IdempotencyKey, cert.Fingerprint)); err != nil {
 					// A refused predecessor must not prevent the live successor
@@ -114,6 +116,11 @@ func (d *issuanceDispatcher) handleRevoke(ctx context.Context, m orchestrator.Me
 	}
 	if localSurface {
 		err = errors.Join(err, d.publishTenantCRL(ctx, m.TenantID))
+	}
+	if err != nil && !askedExternal {
+		// This pass used only the signer, the database and the event log: nothing outside
+		// can still be at work, and an outage of these is waited for.
+		return orchestrator.NoRequestSent(orchestrator.WaitForOwnSystems(err))
 	}
 	if err != nil {
 		return err

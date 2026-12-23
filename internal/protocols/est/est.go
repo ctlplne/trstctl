@@ -446,18 +446,18 @@ func (s *Server) enroll(opType string) http.HandlerFunc {
 			http.Error(w, "est: enrollment refused: "+detail, http.StatusBadRequest)
 			return
 		}
-		if errors.Is(rerr, context.DeadlineExceeded) || errors.Is(rerr, context.Canceled) {
-			// The request ran out of time (a busy datastore, a slow signer, a
-			// restart in progress): that is no verdict on the enrollment. A
-			// 403 here reads as a refusal, is recorded as a denial, and hides the
-			// real cause from the client; 503 tells it to retry.
+		if reason, retryAfter, undecided := enrollmentdiag.Undecided(rerr); undecided {
+			// A busy datastore, a signer that is slow or away, a restart in
+			// progress: that is no verdict on the enrollment. A 403 here reads
+			// as a refusal, is recorded as a denial, and hides the real cause
+			// from the client; 503 tells it to retry.
 			s.emitFailure(r, enrollmentdiag.ClassifyEST(enrollmentdiag.StepIssue, http.StatusServiceUnavailable, rerr),
 				estOperationRef(r, opType, csrDER), s.diagnosticIdentityRef(csrDER))
-			if !s.recordDecision(w, r, opType, "shed", "enrollment did not finish before its deadline") {
+			if !s.recordDecision(w, r, opType, "shed", reason) {
 				return
 			}
-			w.Header().Set("Retry-After", "1")
-			http.Error(w, "est: enrollment did not finish before its deadline; retry", http.StatusServiceUnavailable)
+			w.Header().Set("Retry-After", retryAfter)
+			http.Error(w, "est: "+reason+"; retry", http.StatusServiceUnavailable)
 			return
 		}
 		if rerr != nil {
@@ -598,6 +598,14 @@ func (s *Server) serverKeygenHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		http.Error(w, "busy", http.StatusServiceUnavailable)
+		return
+	}
+	if reason, retryAfter, undecided := enrollmentdiag.Undecided(rerr); undecided {
+		if !s.recordDecision(w, r, opType, "shed", reason) {
+			return
+		}
+		w.Header().Set("Retry-After", retryAfter)
+		http.Error(w, "est: "+reason+"; retry", http.StatusServiceUnavailable)
 		return
 	}
 	if rerr != nil {

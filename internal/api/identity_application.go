@@ -769,6 +769,7 @@ func applicationPreviewRefusal(err error) (string, bool) {
 		return "A record this transition reads (the identity or its owner) is not found; execution refuses it the same way.", true
 	case errors.Is(err, orchestrator.ErrRenewalWorkPending), errors.Is(err, orchestrator.ErrInvalidTransition),
 		errors.Is(err, orchestrator.ErrControlPlaneKeygenOff), errors.Is(err, orchestrator.ErrIssuanceProfileRefused),
+		errors.Is(err, orchestrator.ErrBuiltInCANamesRefused),
 		errors.Is(err, usage.ErrQuotaExhausted):
 		return err.Error(), true
 	case crypto.RefusedSubjectKey(err):

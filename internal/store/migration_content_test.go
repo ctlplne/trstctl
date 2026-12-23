@@ -1179,6 +1179,7 @@ func TestMigration0197KeepsExistingRoutesManualAndConstrainsAutomaticScopes(t *t
 const contentPrefixVersion = 31
 
 var valueChangingMigrationContentHarnesses = map[int]bool{
+	643: true, // TestMigrationDataContentBackfills/0643_outbox_outage_attempts
 	636: true, // TestMigrationDataContentBackfills/0636_expiry_interim
 	624: true, // TestMigrationDataContentBackfills/0624_pam_personal_sessions_require_opt_in
 	617: true, // TestMigrationDataContentBackfills/0617_application_backends_start_unreviewed
@@ -2651,6 +2652,7 @@ func testMigration0527MemberRecoveryStateStartsClear(t *testing.T) {
 
 // TestMigrationDataContentBackfills checks each SCHEMA-002 value change on populated tenants at the exact N-1 -> N boundary.
 func TestMigrationDataContentBackfills(t *testing.T) {
+	t.Run("0643_outbox_outage_attempts", testMigration0643CountsNoEarlierOutage)
 	t.Run("0636_expiry_interim", testMigration0636RetainsExpiryRouting)
 	t.Run("0624_pam_personal_sessions_require_opt_in", testMigration0624PAMPersonalSessionsRequireOptIn)
 	t.Run("0617_application_backends_start_unreviewed", testMigration0617ApplicationBackendsStartUnreviewed)
@@ -7764,6 +7766,28 @@ func testMigration0636RetainsExpiryRouting(t *testing.T) {
 			if err := pool.QueryRow(ctx, `INSERT INTO outbox (tenant_id,destination,payload,idempotency_key,status)
               VALUES ($1,'notification.expiry_owner',$2,'new-owner','pending') RETURNING expiry_interim`, tenantB, []byte("{}")).Scan(&interim); err != nil || interim {
 				t.Fatalf("0636 ordinary new owner message interim=%t: %v", interim, err)
+			}
+		})
+}
+
+// Commands that are under way when the column arrives keep their attempts, and none of
+// those counts as spent on an outage.
+func testMigration0643CountsNoEarlierOutage(t *testing.T) {
+	stable := fmt.Sprintf(`SELECT (to_jsonb(o) - 'outage_attempts')::text
+        FROM outbox o WHERE tenant_id IN ('%s','%s') ORDER BY id`, tenantA, tenantB)
+	runPopulatedDefaultMigrationHarness(t, 643, stable,
+		func(ctx context.Context, pool *pgxpool.Pool) {
+			for _, tenant := range []string{tenantA, tenantB} {
+				if _, err := pool.Exec(ctx, `INSERT INTO outbox (tenant_id, destination, payload, idempotency_key, status, attempts)
+                    VALUES ($1, 'ca.issue', '{}', 'waiting', 'pending', 3), ($1, 'ca.renew', '{}', 'ended', 'failed', 10)`, tenant); err != nil {
+					t.Fatalf("seed pre-0643 commands: %v", err)
+				}
+			}
+		},
+		func(ctx context.Context, pool *pgxpool.Pool, want int) {
+			var none int
+			if err := pool.QueryRow(ctx, `SELECT count(*) FROM outbox WHERE tenant_id IN ($1,$2) AND outage_attempts = 0`, tenantA, tenantB).Scan(&none); err != nil || none != want {
+				t.Fatalf("0643 left %d of %d commands without an outage: %v", none, want, err)
 			}
 		})
 }

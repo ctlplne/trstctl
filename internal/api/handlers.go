@@ -696,8 +696,8 @@ func (a *API) getIdentity(w http.ResponseWriter, r *http.Request) {
 	}
 	response.TerminalTargetState = pending[it.ID]
 	response.TerminalPending = response.TerminalTargetState != ""
-	if it.Status == "renewal_failed" {
-		failure, found, err := a.store.LatestHostRenewalFailure(r.Context(), tenantID, it.ID)
+	if it.Status == "renewal_failed" || it.Status == "renewing" {
+		failure, found, err := a.store.LatestRenewalFailure(r.Context(), tenantID, it.ID, it.Status == "renewing")
 		if err != nil {
 			a.writeError(w, errStatusFrom(http.StatusInternalServerError, err))
 			return

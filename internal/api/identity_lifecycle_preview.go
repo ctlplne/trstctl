@@ -340,13 +340,15 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 		}
 		admission := profileRefusal
 		if admission == nil {
-			admission = a.orch.IssuanceAdmissionRefusal(ctx, tenantID, identity, nil)
+			admission = a.orch.IssuanceAdmissionRefusal(ctx, tenantID, identity, csrPEM, nil)
 		}
 		if errors.Is(admission, orchestrator.ErrIssuanceProfileRefused) {
 			// The profile the mint would apply refuses it; execution would
 			// refuse this issuance before recording anything.
 			plan.ProfileRefused = true
 			plan.ProfileRefusal = admission.Error()
+			plan.refuse(admission.Error())
+		} else if errors.Is(admission, orchestrator.ErrBuiltInCANamesRefused) {
 			plan.refuse(admission.Error())
 		} else if admission != nil {
 			return identityLifecyclePreviewResponse{}, admission

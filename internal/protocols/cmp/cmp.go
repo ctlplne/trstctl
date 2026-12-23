@@ -247,12 +247,19 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		return crypto.BuildCMPResponse(leaf, s.caCertDER, s.caKeyPKCS8, req)
 	})
+	reason, retryAfter, undecided := enrollmentdiag.Undecided(rerr)
 	switch {
 	case errors.Is(rerr, bulkhead.ErrRejected):
 		s.audit(r.Context(), "shed", "bulkhead full", txid)
 		s.emitFailure(r, enrollmentdiag.ClassifyCMP(enrollmentdiag.StepIssue, enrollmentdiag.CMPReasonCapacityRejected, rerr),
 			"cmp:"+txid, cmpIdentityRef(req))
 		http.Error(w, "busy", http.StatusServiceUnavailable)
+	case undecided:
+		s.audit(r.Context(), "shed", reason, txid)
+		s.emitFailure(r, enrollmentdiag.ClassifyCMP(enrollmentdiag.StepIssue, enrollmentdiag.CMPReasonUnknown, rerr),
+			"cmp:"+txid, cmpIdentityRef(req))
+		w.Header().Set("Retry-After", retryAfter)
+		http.Error(w, "cmp: "+reason+"; retry", http.StatusServiceUnavailable)
 	case errors.Is(rerr, errCMPProtectionNotStanding):
 		reason := "protection certificate not in good standing"
 		diagnosis := enrollmentdiag.ClassifyCMP(enrollmentdiag.StepAuthorize, enrollmentdiag.CMPReasonProtectionRejected, rerr)

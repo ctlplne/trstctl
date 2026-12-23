@@ -112,6 +112,7 @@ const (
 	CauseValidityNotPermitted Cause = "validity_not_permitted"
 	CauseRateLimited          Cause = "rate_limited"
 	CauseCapacityFull         Cause = "capacity_full"
+	CauseSignerUnavailable    Cause = "signer_unavailable"
 	// CauseUnknown is a first-class value, not a fallback nobody meant. A
 	// diagnostic that guesses costs an operator an hour in the wrong place
 	// before they think to doubt it, so "we could not place this" is a better
@@ -225,7 +226,8 @@ var catalog = map[Cause]struct{ summary, remediation string }{
 	CauseNameNotPermitted: {
 		"The requested name is outside what this authority or profile permits.",
 		"Check the profile's permitted DNS suffixes and the issuing CA's name constraints. A name " +
-			"that used to work may have been narrowed by a constraint added upstream.",
+			"that used to work may have been narrowed by a constraint added upstream. When several tenants " +
+			"share the built-in CA, it signs only names the deployment operator assigned to the tenant.",
 	},
 	CauseRateLimited: {
 		"The authority rate-limited this request.",
@@ -242,6 +244,11 @@ var catalog = map[Cause]struct{ summary, remediation string }{
 		"The bounded enrollment worker pool was full, so this attempt was refused before signing.",
 		"Wait for the current enrollment work to drain, then retry the same transaction. If this " +
 			"repeats, inspect protocol queue depth and worker capacity before increasing either limit.",
+	},
+	CauseSignerUnavailable: {
+		"The signer did not answer, so nothing was decided about this request and no certificate was issued.",
+		"Check that trstctl-signer runs and that it can open its key store or reach its KMS key; System health " +
+			"shows it, and its log names the reason. The client may send the same request again.",
 	},
 	CauseUnknown: {
 		"This failure could not be placed at a specific step.",

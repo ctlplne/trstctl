@@ -5,12 +5,14 @@ package cmp_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"trstctl.com/trstctl/internal/bulkhead"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/enrollmentdiag"
 	cmpsrv "trstctl.com/trstctl/internal/protocols/cmp"
 )
@@ -147,5 +149,29 @@ func TestCMPFullWorkerPoolEmitsRetryableCapacityDiagnosis(t *testing.T) {
 	}
 	if got.OperationRef == "" || got.IdentityRef != "protection-cn:device-alpha" {
 		t.Fatalf("saturated CMP references = %+v, want transaction and authenticated identity", got)
+	}
+}
+
+// While the signer is away nothing is decided about an enrollment. The device used to be
+// told that it was refused (403), and the audit log named a denial.
+func TestCMPTellsADeviceToRetryWhileTheSignerIsAway(t *testing.T) {
+	ca := newRSACA(t)
+	var got []enrollmentdiag.Diagnosis
+	srv := cmpsrv.New(cmpsrv.Config{
+		Enroller: enrollerFunc(func(context.Context, []byte, string, string, string) ([]byte, error) {
+			return nil, fmt.Errorf("enroll: %w", crypto.ErrSignerUnavailable)
+		}),
+		CACertDER: ca.certDER, CAKeyPKCS8: ca.keyPKCS8, ProfileName: "device",
+		FailureDiagnosis: func(_ context.Context, diagnosis enrollmentdiag.Diagnosis) { got = append(got, diagnosis) },
+	})
+	srv.AllowUnauthenticatedClientsForTest()
+	clientCert, clientKey, csrDER := newClient(t)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "https://cmp.example.test/cmp", bytes.NewReader(buildRequest(t, clientCert, clientKey, csrDER))))
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "5" {
+		t.Fatalf("status=%d retry-after=%q body=%s, want 503 and 5", rec.Code, rec.Header().Get("Retry-After"), rec.Body)
+	}
+	if len(got) != 1 || got[0].Cause != enrollmentdiag.CauseSignerUnavailable || !got[0].Actionable() {
+		t.Fatalf("diagnoses = %+v, want one that names the signer", got)
 	}
 }

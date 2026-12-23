@@ -670,7 +670,7 @@ func (h *caHierarchyService) ImportExisting(ctx context.Context, tenantID string
 	}
 	client := h.signer.Client()
 	if client == nil {
-		return api.CAAuthority{}, api.ErrCAHierarchyUnavailable
+		return api.CAAuthority{}, errSignerAway
 	}
 	signer, err := client.SignerForOwnedDualControlCAHandle(ctx, tenantID, req.SignerHandle, h.signAuthz)
 	if err != nil {
@@ -928,7 +928,7 @@ func (h *caHierarchyService) ImportOfflineIntermediate(ctx context.Context, tena
 	handle := hierarchySignerHandle(req.CeremonyID)
 	client := h.signer.Client()
 	if client == nil {
-		return api.CAAuthority{}, api.ErrCAHierarchyUnavailable
+		return api.CAAuthority{}, errSignerAway
 	}
 	childSigner, err := client.SignerForDualControlHandle(ctx, handle, signing.PurposeCASign, h.signAuthz)
 	if err != nil {
@@ -1886,7 +1886,7 @@ func hierarchySignerHandle(ceremonyID string) string {
 func (h *caHierarchyService) createOrBindSigner(ctx context.Context, tenantID, handle string, algorithm crypto.Algorithm) (*signing.RemoteSigner, bool, error) {
 	client := h.signer.Client()
 	if client == nil {
-		return nil, false, api.ErrCAHierarchyUnavailable
+		return nil, false, errSignerAway
 	}
 	if algorithm == "" {
 		algorithm = crypto.ECDSAP256
@@ -1920,7 +1920,7 @@ func (h *caHierarchyService) signerForAuthority(ctx context.Context, ca store.CA
 	h.mu.Unlock()
 	client := h.signer.Client()
 	if client == nil {
-		return nil, api.ErrCAHierarchyUnavailable
+		return nil, errSignerAway
 	}
 	signer, err := client.SignerForDualControlHandle(ctx, ca.SignerHandle, signing.PurposeCASign, h.signAuthz)
 	if err != nil {

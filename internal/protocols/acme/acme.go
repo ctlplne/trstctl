@@ -2093,6 +2093,12 @@ func (s *Server) finalize(w http.ResponseWriter, r *http.Request, msg *jose.ACME
 			s.problemWithError(w, r, http.StatusBadRequest, problem, refusal.Error(), err)
 			return
 		}
+		if reason, retryAfter, undecided := enrollmentdiag.Undecided(err); undecided {
+			// The order stays ready, so the client may finalize it again.
+			w.Header().Set("Retry-After", retryAfter)
+			s.problemWithError(w, r, http.StatusServiceUnavailable, "serverInternal", reason+"; finalize this order again", err)
+			return
+		}
 		// N0226: only a typed issuing-profile refusal is named to the client,
 		// because the operator needs it to fix the profile and it describes
 		// configuration, not internals. Store and signer errors stay closed.

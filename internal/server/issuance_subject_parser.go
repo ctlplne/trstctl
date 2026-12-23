@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/orchestrator"
 )
 
 type platformIssuanceTenantKey struct{}
@@ -51,31 +52,51 @@ func (s *Server) admitPlatformCSR(ctx context.Context, der []byte) error {
 	for _, raw := range info.URIs {
 		scheme, _, _ := strings.Cut(raw, ":")
 		if strings.EqualFold(scheme, "spiffe") {
-			return errors.New("server: shared platform CA refuses SPIFFE workload identities; use the tenant SPIFFE issuer")
+			return orchestrator.BuiltInCANamesRefused("tenants share it, so it signs no SPIFFE workload identity; use the tenant's SPIFFE issuer")
 		}
 	}
 	tenantID := platformIssuanceTenant(ctx)
 	if tenantID == "" {
 		return errors.New("server: shared platform CA issuance requires a tenant-bound command")
 	}
-	if len(s.tenantDNSNamespaces[tenantID]) == 0 {
-		return fmt.Errorf("server: tenant %s has no operator-owned platform CA DNS namespace", tenantID)
+	names := info.DNSNames
+	if info.CommonName != "" {
+		names = append([]string{info.CommonName}, names...)
 	}
-	if info.CommonName == "" && len(info.DNSNames) == 0 {
-		return errors.New("server: shared platform CA requires an operator-owned DNS identity")
-	}
-	if info.CommonName != "" && !s.tenantDNSNamespaces.Allows(tenantID, info.CommonName) {
-		return fmt.Errorf("server: platform CA common name %q is outside tenant %s's DNS namespace", info.CommonName, tenantID)
-	}
-	for _, name := range info.DNSNames {
-		if !s.tenantDNSNamespaces.Allows(tenantID, name) {
-			return fmt.Errorf("server: platform CA DNS name %q is outside tenant %s's DNS namespace", name, tenantID)
-		}
+	if err := s.builtInCANames(tenantID, names); err != nil {
+		return err
 	}
 	if len(info.IPAddresses)+len(info.EmailAddresses)+len(info.SmtpUTF8Mailboxes)+len(info.URIs) > 0 {
-		return errors.New("server: shared platform CA has no operator-owned IP, email, or URI namespace for this tenant")
+		return orchestrator.BuiltInCANamesRefused("tenants share it, so it signs DNS names only, no IP address, email address or URI; use a private or an external CA for them")
 	}
 	return nil
+}
+
+// builtInCANames refuses the names the operator has not assigned to the tenant.
+func (s *Server) builtInCANames(tenantID string, names []string) error {
+	if len(s.tenantDNSNamespaces[tenantID]) == 0 {
+		return orchestrator.BuiltInCANamesRefused("more than one tenant shares it, and the deployment operator has assigned no DNS names to this tenant " +
+			"(ca.tenant_dns_namespaces). Ask for them, or issue from a private or an external CA")
+	}
+	if len(names) == 0 {
+		return orchestrator.BuiltInCANamesRefused("tenants share it, so the request needs a DNS name")
+	}
+	for _, name := range names {
+		if !s.tenantDNSNamespaces.Allows(tenantID, name) {
+			return orchestrator.BuiltInCANamesRefused(fmt.Sprintf("%q is outside the DNS names the deployment operator assigned to this tenant (ca.tenant_dns_namespaces)", name))
+		}
+	}
+	return nil
+}
+
+// builtInCAShared reports whether the built-in issuing CA signs only assigned names: with
+// more than one tenant, or as soon as any name is assigned.
+func (s *Server) builtInCAShared(ctx context.Context) (bool, error) {
+	if len(s.tenantDNSNamespaces) != 0 {
+		return true, nil
+	}
+	count, err := s.store.TenantCountUpToTwo(ctx)
+	return count > 1, err
 }
 
 // inspectSubjectCSR verifies possession before returning any attributes used by

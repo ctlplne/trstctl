@@ -76,7 +76,7 @@ func (s *Server) runHostCommand(ctx context.Context, cfg *config.Config, req hos
 				return zero, nil, err
 			}
 			if !found {
-				return zero, nil, errors.New("no unique claimed workspace. Finish first administrator setup on this installation")
+				return zero, nil, errNoClaimedWorkspace
 			}
 			// Include the resolved workspace in the one-time delivery binding.
 			req.TenantID = tenantID
@@ -94,7 +94,10 @@ func (s *Server) runHostCommand(ctx context.Context, cfg *config.Config, req hos
 			// A vanished or stale claim must never create a new registration.
 			_, err = orchestrator.ResolveLiveTenantRegistrationAuthority(ctx, s.log, s.store, tenantID)
 		} else {
-			newTenant, err = registerOrVerifyBootstrapTenant(ctx, s.log, s.store, s.orch.RegisterTenant, tenantID, command.TenantName)
+			newTenant, err = registerOrVerifyBootstrapTenant(ctx, s.log, s.store, s.orch.RegisterTenant, tenantID, command.TenantName,
+				func(ctx context.Context) error {
+					return admitSecondTenant(ctx, s.store, s.tenantDNSNamespaces, req.AllowUnassignedNames)
+				})
 		}
 		if err != nil {
 			return zero, nil, err

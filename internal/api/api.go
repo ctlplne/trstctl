@@ -124,6 +124,7 @@ type API struct {
 	localSignIn            *localSignIn
 
 	managedOfferingProviderTenantID string
+	admitTenant                     func(ctx context.Context, allowUnassignedNames bool) error
 	// deploymentTenantCount overrides the store's bounded tenant count in tests.
 	deploymentTenantCount func(context.Context) (int, error)
 
@@ -351,6 +352,7 @@ type config struct {
 	localSignIn            *LocalSignInConfig
 
 	managedOfferingProviderTenantID string
+	admitTenant                     func(ctx context.Context, allowUnassignedNames bool) error
 
 	scim                       *SCIMConfig
 	agentTokens                BootstrapTokenIssuer
@@ -851,6 +853,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 	a.ctLogLoopbackHTTPForTests = cfg.ctLogLoopbackHTTPForTests
 	a.allowTestLoopbackTenantEgress = cfg.allowTestLoopbackTenantEgress
 	a.managedOfferingProviderTenantID = cfg.managedOfferingProviderTenantID
+	a.admitTenant = cfg.admitTenant
 	a.bindLifecyclePolicy()
 	if a.auth != nil {
 		a.oidcPreLogin = newOIDCPreLoginStore(a.auth.PreLoginTTL, specialAbuseLimits.preLoginLimits())

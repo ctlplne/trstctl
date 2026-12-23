@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
@@ -190,11 +191,20 @@ func newClient() *Client {
 	return client
 }
 
+// signerReconnect is how soon a connection asks for a signer that went away. gRPC's own
+// schedule doubles the wait up to two minutes, which suits a crowded service on another
+// network: after an outage of some minutes, requests and readiness then stayed down for
+// about a minute although the signer had come back.
+var signerReconnect = grpc.ConnectParams{
+	Backoff:           backoff.Config{BaseDelay: 200 * time.Millisecond, Multiplier: 1.6, Jitter: 0.2, MaxDelay: 2 * time.Second},
+	MinConnectTimeout: 5 * time.Second,
+}
+
 // newConn builds a connection whose calls pass through this client's deadline,
 // admission and timing. gRPC connects on the first call. The caller attaches
 // or closes it.
 func (c *Client) newConn(target string, creds credentials.TransportCredentials) (*grpc.ClientConn, error) {
-	return grpc.NewClient(target, grpc.WithTransportCredentials(creds),
+	return grpc.NewClient(target, grpc.WithTransportCredentials(creds), grpc.WithConnectParams(signerReconnect),
 		grpc.WithChainUnaryInterceptor(perCallDeadline, c.admissionGate, c.rpcTimer))
 }
 

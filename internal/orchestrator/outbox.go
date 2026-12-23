@@ -129,35 +129,47 @@ type claimedOutboxEntry struct {
 	msg               Message
 	attempts          int
 	retryAttemptLimit int
+	// outageAttempts are the earlier attempts that ended at an outage of this
+	// installation's own systems. They are part of attempts and not of the budget.
+	outageAttempts int
 	// claimedAt is when this worker took the row; holdClaim never keeps its
 	// lease past claimedAt + the delivery deadline + one lease (A98-L1).
 	claimedAt time.Time
 }
 
-func (c claimedOutboxEntry) attemptLimit(automaticLimit int) int {
+// budgetSpent reports whether this attempt was the last. An operator's explicit retry is a
+// grant of exactly one attempt, whatever ends it.
+func (c claimedOutboxEntry) budgetSpent(automaticLimit int) bool {
 	if c.retryAttemptLimit > 0 {
-		return c.retryAttemptLimit
+		return c.attempts >= c.retryAttemptLimit
 	}
-	return automaticLimit
+	return c.attempts-c.outageAttempts >= automaticLimit
+}
+
+// waitsForOwnSystems reports whether the attempt ended at an outage of the signer or the
+// event log, so the work waits for the end of it instead of using up its budget.
+func (c claimedOutboxEntry) waitsForOwnSystems(err error) bool {
+	return c.retryAttemptLimit == 0 && isOwnOutage(err)
 }
 
 // A changed destination invalidates the operator's test. Retrying it
 // could send the old command if an administrator restores that address.
 // Keep ordinary receiver failures and ambiguous effects on their usual budget.
 func (c claimedOutboxEntry) terminalFailure(limit int, err error) bool {
-	if err == nil || IsDeliveryDeferred(err) {
+	if err == nil || IsDeliveryDeferred(err) || c.waitsForOwnSystems(err) {
 		return false
 	}
-	if c.attempts >= c.attemptLimit(limit) {
+	if c.budgetSpent(limit) {
 		return true
 	}
 	if !IsDefiniteNoEffect(err) {
 		return false
 	}
 	reason := persistedDeliveryError(err)
-	// A profile refusal proven before any signature repeats on every retry of
-	// the same command: end the job at once with its reason (B4-03).
-	if reason == "certificate_profile_refused" {
+	// A refusal of the profile or of the names, proven before any signature,
+	// repeats on every retry of the same command: end the job at once with its
+	// reason (B4-03).
+	if reason == "certificate_profile_refused" || reason == store.BuiltInCANamesRefusedClass {
 		return true
 	}
 	return store.InactiveExpiryReminder(c.msg.Destination, c.msg.IdempotencyKey, reason) ||
@@ -425,6 +437,28 @@ type Outbox struct {
 	circuitFailureThreshold int
 	circuitOpenDuration     time.Duration
 	circuitObserver         func(CircuitTransition)
+
+	noReceiverMu     sync.Mutex
+	noReceiverLogged map[string]time.Time // tenant: when the log last said that it has no channel
+}
+
+// noReceiverLogInterval is how often the log says that a tenant's notifications have no
+// channel. Every waiting notice asks again every few minutes, and a tenant that never
+// adds a channel filled the log with thousands of lines an hour.
+const noReceiverLogInterval = time.Hour
+
+func (o *Outbox) saysNoReceiver(tenantID string) bool {
+	o.noReceiverMu.Lock()
+	defer o.noReceiverMu.Unlock()
+	now := o.clockNow()
+	if last, said := o.noReceiverLogged[tenantID]; said && now.Sub(last) < noReceiverLogInterval {
+		return false
+	}
+	if o.noReceiverLogged == nil {
+		o.noReceiverLogged = map[string]time.Time{}
+	}
+	o.noReceiverLogged[tenantID] = now
+	return true
 }
 
 // Option configures an Outbox.
@@ -978,6 +1012,9 @@ func (o *Outbox) dispatchClaim(ctx context.Context, h Handler, claim claimedOutb
 		if errors.Is(deliverErr, errPublicationCancelled) {
 			return nil
 		}
+		if o.callBoundedDestinations[claim.msg.Destination] {
+			deliverErr = WaitForOwnSystems(deliverErr)
+		}
 	}
 	if errors.Is(deliverErr, errOutboxClaimLost) {
 		// The row was erased or belongs to a newer attempt. This old attempt
@@ -1008,11 +1045,22 @@ func (o *Outbox) dispatchClaim(ctx context.Context, h Handler, claim claimedOutb
 		if admission != "" {
 			attrs = append(attrs, "admission", admission)
 		}
-		if class == "notification_receiver_not_configured" {
+		if cause := ownDeliveryCause(deliverErr); cause != "" {
+			attrs = append(attrs, "cause", cause)
+		}
+		switch {
+		case class == "notification_receiver_not_configured":
 			// Nothing is broken: the tenant simply has no notification channel yet.
 			// The notice stays pending and delivers once one is configured.
-			logger.Info("outbox delivery waiting: no notification channel is configured", attrs...)
-		} else {
+			if o.saysNoReceiver(claim.msg.TenantID) {
+				logger.Info("notifications wait: this tenant has no channel for them; add one under Notifications", append(attrs, "tenant_id", claim.msg.TenantID)...)
+			}
+		case claim.waitsForOwnSystems(deliverErr) && claim.halfOpenProbe != nil:
+			// The lane's first attempts said so, and it asks every few seconds.
+			logger.Debug("outbox delivery still waits for a system of this installation", attrs...)
+		case claim.waitsForOwnSystems(deliverErr):
+			logger.Warn("outbox delivery waits for a system of this installation and goes on when it answers", attrs...)
+		default:
 			logger.Warn("outbox delivery failed", attrs...)
 		}
 		logger.Debug("outbox delivery error", "destination", claim.msg.Destination, "attempt", claim.attempts, "class", class)
@@ -1286,16 +1334,17 @@ func (o *Outbox) claimOne(ctx context.Context, cutoff time.Time, seenTenants, se
 		       attempts = o.attempts + 1,
 		       worker_id = $5,
 		       lease_until = $6,
-		       last_error = CASE WHEN o.destination IN ('external-ca.issue','ca.issue')
-		                               AND o.last_error = ANY($14::text[]) THEN o.last_error END
+		       last_error = CASE WHEN o.last_error = ANY($16::text[])
+		                               OR (o.destination IN ('external-ca.issue','ca.issue')
+		                                   AND o.last_error = ANY($14::text[])) THEN o.last_error END
 		  FROM candidate
 		 WHERE o.id = candidate.id
 		 RETURNING o.id, o.tenant_id::text, o.destination, o.payload, o.idempotency_key, o.attempts,
 		           COALESCE(NULLIF(o.effect_lane, ''), o.destination),
-		           COALESCE(o.required_agent_role, ''),o.retry_attempt_limit,o.created_at,COALESCE(o.vault_recovery_sha256,'')`,
+		           COALESCE(o.required_agent_role, ''),o.retry_attempt_limit,o.created_at,COALESCE(o.vault_recovery_sha256,''),o.outage_attempts`,
 		cutoff, now, o.maxInFlightPerDestination, o.maxInFlightPerTenant,
 		o.workerID, leaseUntil, mapKeys(seenTenants), mapKeys(seenTenantLanes), blockedCircuitKeys,
-		scope.IncludePrefixes, scope.ExcludePrefixes, scope.IncludeDestinations, scope.ExcludeDestinations, enrollmentdiag.ExternalSigningClasses(), o.agentOnlyDestinations)
+		scope.IncludePrefixes, scope.ExcludePrefixes, scope.IncludeDestinations, scope.ExcludeDestinations, enrollmentdiag.ExternalSigningClasses(), o.agentOnlyDestinations, store.OwnOutageClasses())
 	// Nothing the worker learns from the claim would stop its commit, so the recovery,
 	// the claim and COMMIT are one round trip.
 	var claim claimedOutboxEntry
@@ -1307,7 +1356,7 @@ func (o *Outbox) claimOne(ctx context.Context, cutoff time.Time, seenTenants, se
 		if _, err := results.Exec(); err != nil {
 			return fmt.Errorf("orchestrator: recover expired outbox leases: %w", err)
 		}
-		err := results.QueryRow().Scan(&claim.id, &claim.msg.TenantID, &claim.msg.Destination, &claim.msg.Payload, &claim.msg.IdempotencyKey, &claim.attempts, &claim.msg.EffectLane, &claim.msg.RequiredAgentRole, &claim.retryAttemptLimit, &claim.msg.QueuedAt, &claim.msg.VaultRecoverySHA256)
+		err := results.QueryRow().Scan(&claim.id, &claim.msg.TenantID, &claim.msg.Destination, &claim.msg.Payload, &claim.msg.IdempotencyKey, &claim.attempts, &claim.msg.EffectLane, &claim.msg.RequiredAgentRole, &claim.retryAttemptLimit, &claim.msg.QueuedAt, &claim.msg.VaultRecoverySHA256, &claim.outageAttempts)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -1352,17 +1401,23 @@ func (o *Outbox) finalizeClaim(ctx context.Context, claim claimedOutboxEntry, at
 		if claim.terminalFailure(o.maxAttempts, deliverErr) {
 			status = "failed"
 		}
+		waits := claim.waitsForOwnSystems(deliverErr)
 		now := o.clockNow()
-		next := now.Add(o.retryDelay(claim.attempts))
+		delay := o.retryDelay(claim.attempts - claim.outageAttempts)
+		if waits {
+			delay = min(delay, ownOutageRecheck)
+		}
+		next := now.Add(delay)
 		if deferred && deferredResumeAt(deliverErr).After(next) {
 			next = deferredResumeAt(deliverErr)
 		}
 		err := o.store.WithSystemFirst(ctx,
 			`UPDATE outbox
 			    SET attempts = CASE WHEN $7 THEN GREATEST(attempts - 1, 0) ELSE attempts END,
+			        outage_attempts = outage_attempts + CASE WHEN $9 THEN 1 ELSE 0 END,
 			        last_error = CASE
 			          WHEN destination IN ('external-ca.issue','ca.issue') AND last_error = ANY($8::text[])
-			           AND $4 IN ('external_delivery_failed','external_delivery_timeout','external_delivery_canceled','delivery_deferred')
+			           AND ($9 OR $4 IN ('external_delivery_failed','external_delivery_timeout','external_delivery_canceled','delivery_deferred'))
 			          THEN last_error
 			          WHEN last_error LIKE 'external_ca_%'
 			           AND last_error <> 'external_ca_idempotency_failed'
@@ -1378,7 +1433,7 @@ func (o *Outbox) finalizeClaim(ctx context.Context, claim claimedOutboxEntry, at
 			    AND tenant_id = $2
 			    AND status = 'processing'
 			    AND worker_id = $3`,
-			[]any{claim.id, claim.msg.TenantID, o.workerID, persistedDeliveryError(deliverErr), next, status, deferred, enrollmentdiag.ExternalSigningClasses()},
+			[]any{claim.id, claim.msg.TenantID, o.workerID, persistedDeliveryError(deliverErr), next, status, deferred, enrollmentdiag.ExternalSigningClasses(), waits},
 			func(tag pgconn.CommandTag, err error, _ store.TxStatements) error {
 				if err != nil {
 					return fmt.Errorf("orchestrator: record failure: %w", err)
@@ -1634,6 +1689,9 @@ func safePersistableDeliveryClass(err error) (string, bool) {
 	if errors.Is(err, ErrIssuanceProfileRefused) {
 		return "certificate_profile_refused", true
 	}
+	if errors.Is(err, ErrBuiltInCANamesRefused) {
+		return store.BuiltInCANamesRefusedClass, true
+	}
 	// A subsystem may attach one of these closed, credential-free classes while
 	// retaining its raw cause only in short-lived memory. Accept only this local
 	// allowlist: an untrusted connector can implement the same method, but it
@@ -1675,6 +1733,9 @@ func tenantAdmissionRefusalClass(err error) string {
 }
 
 func persistedDeliveryError(err error) string {
+	if class := ownOutageClass(err); class != "" {
+		return class
+	}
 	if class, ok := safePersistableDeliveryClass(err); ok {
 		return class
 	}
@@ -1800,13 +1861,21 @@ func (o *Outbox) recordCircuitFailure(m Message, err error, now time.Time) {
 	circuit.lastError = persistedDeliveryError(err)
 	circuit.updatedAt = now
 	circuit.failedAt = now
-	circuit.quietProbe = false
+	// A lane that waits for a system of this installation asks again every few seconds.
+	// Only its first opening is reported, not each of these probes.
+	waits := isOwnOutage(err)
+	reported := waits && circuit.quietProbe
+	circuit.quietProbe = waits
 	if circuit.state == CircuitHalfOpen || circuit.failures >= o.circuitFailureThreshold {
 		circuit.probe = nil
 		circuit.state = CircuitOpen
-		circuit.openUntil = now.Add(o.circuitOpenDuration)
+		openFor := o.circuitOpenDuration
+		if waits {
+			openFor = min(openFor, ownOutageRecheck)
+		}
+		circuit.openUntil = now.Add(openFor)
 	}
-	if from != circuit.state {
+	if from != circuit.state && !reported {
 		transition = &CircuitTransition{
 			TenantID: key.tenantID, Destination: circuit.family, Lane: key.destination,
 			From: from, To: circuit.state, Failures: circuit.failures, OpenUntil: circuit.openUntil,
