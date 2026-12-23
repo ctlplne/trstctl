@@ -19,10 +19,10 @@ const fullyPermittedOperator = {
 
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
-    agents: vi.fn(),
+    agentPage: vi.fn(),
     certificatePage: vi.fn(),
     discoverySources: vi.fn(),
-    identities: vi.fn(),
+    identityPage: vi.fn(),
     issuers: vi.fn(),
     secretPage: vi.fn(),
     startDiscoveryRun: vi.fn(),
@@ -98,9 +98,12 @@ describe("C10-8 command palette search and actions", () => {
       items: [{ id: "cert-1", tenant_id: "t1", subject: "payments-api", fingerprint: "SHA256:pay", status: "active" }],
     });
     apiMock.issuers.mockResolvedValue([{ id: "iss-1", tenant_id: "t1", name: "Payments CA", kind: "x509_ca", internal: true }]);
-    apiMock.identities.mockResolvedValue([{ id: "id-1", tenant_id: "t1", name: "payments-worker", kind: "workload_identity", status: "issued" }]);
+    apiMock.identityPage.mockResolvedValue({
+      items: [{ id: "id-1", tenant_id: "t1", name: "payments-worker", kind: "workload_identity", status: "issued" }],
+      next_cursor: "more",
+    });
     apiMock.secretPage.mockResolvedValue({ items: [] });
-    apiMock.agents.mockResolvedValue([]);
+    apiMock.agentPage.mockResolvedValue({ agents: [] });
     apiMock.discoverySources.mockResolvedValue({ items: [{ id: "source-1", tenant_id: "t1", name: "edge network", kind: "network" }] });
     apiMock.startDiscoveryRun.mockResolvedValue({ id: "run-1", tenant_id: "t1", source_id: "source-1", status: "queued" });
   });
@@ -128,8 +131,8 @@ describe("C10-8 command palette search and actions", () => {
     expect(await screen.findByRole("button", { name: /payments-db.*Secret metadata/i })).toBeInTheDocument();
     expect(apiMock.certificatePage).not.toHaveBeenCalled();
     expect(apiMock.issuers).not.toHaveBeenCalled();
-    expect(apiMock.identities).not.toHaveBeenCalled();
-    expect(apiMock.agents).not.toHaveBeenCalled();
+    expect(apiMock.identityPage).not.toHaveBeenCalled();
+    expect(apiMock.agentPage).not.toHaveBeenCalled();
   });
 
   it("keeps real outages visible alongside allowed results for a restricted reader", async () => {
@@ -137,11 +140,11 @@ describe("C10-8 command palette search and actions", () => {
     apiMock.issuers.mockRejectedValue(new Error("issuers offline"));
     renderPalette(vi.fn(), { ...fullyPermittedOperator, roles: [], permissions: ["issuers:read", "identities:read"] });
     await user.type(screen.getByRole("searchbox"), "payments");
-    expect(await screen.findByText("Some inventory sources are temporarily unavailable.")).toBeInTheDocument();
+    expect(await screen.findByText("Not searched, because their lists did not answer: Issuers. Try again in a moment.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /payments-worker.*Identity/i })).toBeInTheDocument();
     expect(apiMock.certificatePage).not.toHaveBeenCalled();
     expect(apiMock.secretPage).not.toHaveBeenCalled();
-    expect(apiMock.agents).not.toHaveBeenCalled();
+    expect(apiMock.agentPage).not.toHaveBeenCalled();
   });
 
   it("debounces served record search and invokes a served quick action", async () => {
@@ -154,12 +157,14 @@ describe("C10-8 command palette search and actions", () => {
     await user.type(search, "payments");
     expect(apiMock.certificatePage).not.toHaveBeenCalled();
 
-    await waitFor(() => expect(apiMock.certificatePage).toHaveBeenCalledWith({ limit: 25 }));
+    await waitFor(() => expect(apiMock.certificatePage).toHaveBeenCalledWith({ limit: 5, query: "payments" }));
     expect(apiMock.issuers).toHaveBeenCalledTimes(1);
-    expect(apiMock.identities).toHaveBeenCalledTimes(1);
+    expect(apiMock.identityPage).toHaveBeenCalledTimes(1);
     expect(within(palette).getByRole("button", { name: /payments-api.*Certificate/i })).toBeInTheDocument();
     expect(within(palette).getByRole("button", { name: /Payments CA.*Issuer/i })).toBeInTheDocument();
     expect(within(palette).getByRole("button", { name: /payments-worker.*Identity/i })).toBeInTheDocument();
+    expect(within(palette).getByRole("button", { name: /More matches in Identities/ })).toBeInTheDocument();
+    expect(within(palette).queryByRole("button", { name: /More matches in Certificates/ })).not.toBeInTheDocument();
 
     await user.clear(search);
     await user.type(search, "run");

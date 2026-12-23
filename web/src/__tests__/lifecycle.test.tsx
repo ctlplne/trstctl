@@ -1244,9 +1244,8 @@ describe("lifecycle actions from the UI", () => {
     await user.type(within(dialog).getByLabelText(/type credential name/i), "to-revoke");
     const reason = within(dialog).getByLabelText(/revocation reason/i);
     await user.selectOptions(reason, "cessationOfOperation");
-    expect(within(dialog).getByRole("button", { name: /yes, revoke/i })).toBeDisabled();
-    expect(within(dialog).getByText(/You changed the reason or note after the review/)).toBeInTheDocument();
-    await user.click(within(dialog).getByRole("button", { name: "Review updated action" }));
+    // The review follows the chosen reason, so the button is not left disabled for a click
+    // that nothing on the screen points to.
     await waitFor(() => expect(apiMock.previewIdentityTransition).toHaveBeenLastCalledWith("dep-9", "revoked", "cessationOfOperation"));
     await user.click(within(dialog).getByRole("button", { name: /yes, revoke/i }));
     await waitFor(() => expect(apiMock.transitionIdentity).toHaveBeenCalledWith("dep-9", "revoked", "cessationOfOperation", undefined, expect.any(String), 2));
@@ -1267,7 +1266,6 @@ describe("lifecycle actions from the UI", () => {
     await user.click(within(detail).getByRole("button", { name: /^revoke$/i }));
     const dialog = await screen.findByRole("alertdialog");
     await user.selectOptions(within(dialog).getByLabelText(/revocation reason/i), "keyCompromise");
-    await user.click(within(dialog).getByRole("button", { name: "Review updated action" }));
     const link = await within(dialog).findByRole("link", { name: "Review CA revocation and host containment together" });
     expect(link).toHaveAttribute("href", "/certificates?tab=crlct&identity_id=serving-compromise");
     expect(within(dialog).getByRole("button", { name: /yes, revoke/i })).toBeDisabled();
@@ -1370,9 +1368,18 @@ describe("lifecycle actions from the UI", () => {
     await waitFor(() => expect(apiMock.transitionIdentity).toHaveBeenCalledTimes(2));
     expect(apiMock.transitionIdentity.mock.calls[0]?.[4]).toEqual(expect.any(String));
     expect(apiMock.transitionIdentity.mock.calls[0]).toEqual(apiMock.transitionIdentity.mock.calls[1]);
+    // Nothing runs before the plan of the new reason has arrived.
+    let reviewed = () => {};
+    apiMock.previewIdentityTransition.mockImplementation(async (id: string, to: string, reason: string) => {
+      await new Promise<void>((resolve) => {
+        reviewed = resolve;
+      });
+      return { ...transitionPlanFor(id, to), request_fingerprint: `sha256:${id}:${to}:${reason}` };
+    });
     await user.selectOptions(within(dialog).getByLabelText(/revocation reason/i), "keyCompromise");
     expect(within(dialog).getByRole("button", { name: /yes, revoke/i })).toBeDisabled();
-    await user.click(within(dialog).getByRole("button", { name: "Review updated action" }));
+    reviewed();
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: /yes, revoke/i })).toBeEnabled());
     await user.click(within(dialog).getByRole("button", { name: /yes, revoke/i }));
     await waitFor(() => expect(apiMock.transitionIdentity).toHaveBeenCalledTimes(3));
     expect(apiMock.transitionIdentity.mock.calls[2]?.[2]).toBe("keyCompromise");

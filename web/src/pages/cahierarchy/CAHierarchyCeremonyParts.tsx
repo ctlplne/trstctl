@@ -12,9 +12,17 @@ import { Dialog } from "@/components/Dialog";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
-import { SingleOperatorApproveAction } from "@/components/SingleOperatorApproval";
+import { OnlyOperatorOffer, SingleOperatorApproveAction } from "@/components/SingleOperatorApproval";
 import { translateNow, useTranslation } from "@/i18n/I18nProvider";
-import type { CAAuthority, CAAuthorityRotationPlanPreview, CACeremonyPlanPreview, CACeremonyStartRequest, CAKeyCeremony } from "@/lib/api";
+import {
+  api,
+  type CAAuthority,
+  type CAAuthorityRotationPlanPreview,
+  type CACeremonyPlanPreview,
+  type CACeremonyStartRequest,
+  type CAKeyCeremony,
+} from "@/lib/api";
+import { useApiQuery } from "@/lib/query";
 
 const managedIntermediateSpec = z
   .object({
@@ -434,6 +442,7 @@ export function CeremonySection({
           <ManagedIntermediateCeremonyForm key={parents.map((authority) => authority.id).join(",")} busy={busy} parents={parents} onReview={onReview} />
         ) : null}
       </fieldset>
+      <WaitingCeremonies active={active} busy={busy} shown={ceremony} onOpen={onLookup} />
       <CeremonyLookupForm busy={busy} id={ceremonyLookupID} onChange={setCeremonyLookupID} onLoad={() => onLookup(ceremonyLookupID.trim())} />
       {error && <ErrorState title={translateNow("source.ceremony.action.failed.974d5f2180")}>{error}</ErrorState>}
       {ceremony ? (
@@ -535,6 +544,7 @@ function CeremonyPanel({
           {reason}
         </p>
       )}
+      <OnlyOperatorOffer wanted={canWrite && owned && !complete} />
       <dl className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <CeremonyValue label="Purpose" value={ceremony.purpose} mono />
         <CeremonyValue label="Approvals" value={`${ceremony.approvals} / ${ceremony.threshold} approvals`} />
@@ -623,6 +633,50 @@ export function CancelCeremonyDialog({
         </form>
       </div>
     </Dialog>
+  );
+}
+
+/** The ceremonies that wait for an approval, so that a custodian need not be sent an ID. */
+function WaitingCeremonies({ active, busy, shown, onOpen }: { active: boolean; busy: boolean; shown: CAKeyCeremony | null; onOpen: (id: string) => void }) {
+  const { t, formatDateTime } = useTranslation();
+  // The shown one is part of the key: approving or canceling it changes the list.
+  const waiting = useApiQuery(["ca-ceremonies-pending", shown?.id, shown?.status, shown?.approvals], () => api.caCeremonies("pending"), {
+    enabled: active,
+    retry: false,
+  });
+  const others = (waiting.data ?? []).filter((ceremony) => ceremony.id !== shown?.id);
+  if (others.length === 0) return null;
+  return (
+    <section aria-labelledby="waiting-ceremonies-heading" className="ui-panel p-comfortable text-sm">
+      <h3 id="waiting-ceremonies-heading" className="font-semibold">
+        {t("caHierarchy.ceremonyWaiting.title")}
+      </h3>
+      <ul className="mt-2 grid gap-2">
+        {others.map((ceremony) => (
+          <li key={ceremony.id} className="flex flex-wrap items-center justify-between gap-2">
+            <span className="min-w-0 wrap-anywhere">
+              <span className="font-mono">{ceremony.purpose}</span>{" "}
+              {t("caHierarchy.ceremonyWaiting.row", {
+                opener: ceremony.opener || "-",
+                at: formatDateTime(ceremony.created_at),
+                approvals: String(ceremony.approvals),
+                threshold: String(ceremony.threshold),
+              })}
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => onOpen(ceremony.id)}
+              aria-label={t("caHierarchy.ceremonyWaiting.openNamed", { purpose: ceremony.purpose })}
+            >
+              {t("caHierarchy.ceremonyWaiting.open")}
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

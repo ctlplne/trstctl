@@ -388,6 +388,10 @@ describe("C-A1 /admin split + permanent /platform redirects", () => {
 
     renderAt("/admin/system");
     await screen.findByRole("heading", { name: "1 issue needs attention" });
+    // The answer itself names the service and the next step.
+    const notReady = screen.getByRole("list", { name: "Services that are not ready" });
+    expect(notReady).toHaveTextContent(/Signing service is not ready\. Check that the signer process is running/);
+    expect(notReady).not.toHaveTextContent("private transport detail");
     await user.click(screen.getByRole("button", { name: "Fix first issue" }));
     const checks = await screen.findByRole("region", { name: "Service readiness" });
     expect(within(checks).getByText("Signing service")).toBeVisible();

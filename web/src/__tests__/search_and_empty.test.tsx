@@ -367,15 +367,12 @@ describe("certificate inventory gap closure", () => {
   });
 
   it("loads server-side pages, applies expiring_before, and reaches the no-more-pages state", async () => {
-    apiMock.certificatePage
-      .mockResolvedValueOnce({
-        items: [{ id: "c1", subject: "CN=page-one", issuer: "CN=CA", status: "active", fingerprint: "fp1" }],
-        next_cursor: "cursor-two",
-      })
-      .mockResolvedValueOnce({
-        items: [{ id: "c2", subject: "CN=page-two", issuer: "CN=CA", status: "active", fingerprint: "fp2" }],
-      })
-      .mockResolvedValueOnce({ items: [] });
+    apiMock.certificatePage.mockImplementation(async (options) => {
+      if (options.needsAction || options.expiringBefore) return { items: [] };
+      return options.cursor
+        ? { items: [{ id: "c2", subject: "CN=page-two", issuer: "CN=CA", status: "active", fingerprint: "fp2" }] }
+        : { items: [{ id: "c1", subject: "CN=page-one", issuer: "CN=CA", status: "active", fingerprint: "fp1" }], next_cursor: "cursor-two" };
+    });
     const user = userEvent.setup();
     renderCerts();
 

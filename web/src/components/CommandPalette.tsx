@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { hasAnyPermission } from "@/lib/access";
 import { api, type Me } from "@/lib/api";
 import { appRoutePaths, contextualRouteItems, navGroups, navSpaces, permissionAnyForPath, primaryNavItems, spaceForRoute } from "@/lib/navigation";
-import { useGlobalSearch, type GlobalSearchResult } from "@/lib/search";
+import { useGlobalSearch, type GlobalSearchResult, type SearchSource } from "@/lib/search";
 import { Eyebrow } from "@/components/typography";
 import { cn } from "@/lib/utils";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
@@ -364,7 +364,11 @@ export function CommandPalette({ open, onClose, returnFocusRef, user }: CommandP
             commands so a result cannot move between pointer down and up. */}
         <div role="status">
           {search.loading && <p className="px-3 py-2 text-sm text-muted-foreground">{t("command.searchingInventory")}</p>}
-          {search.unavailableSources.length > 0 && <p className="px-3 py-2 text-xs text-muted-foreground">{t("command.sourcesUnavailable")}</p>}
+          {search.unavailableSources.length > 0 && (
+            <p className="px-3 py-2 text-xs text-muted-foreground">
+              {t("command.sourcesUnavailable", { sources: search.unavailableSources.map((source) => t(sourceLabels[source])).join(", ") })}
+            </p>
+          )}
         </div>
         {search.results.length > 0 && (
           <PaletteSection title={t("command.inventory")}>
@@ -374,6 +378,17 @@ export function CommandPalette({ open, onClose, returnFocusRef, user }: CommandP
                 label={result.label}
                 description={`${kindLabel(result.kind, t)} · ${result.description}`}
                 onClick={() => activate(result)}
+              />
+            ))}
+            {search.more.map((more) => (
+              <PaletteButton
+                key={`more:${more.source}`}
+                label={t("command.moreResults", { source: t(sourceLabels[more.source]) })}
+                description={t("command.moreResultsDescription")}
+                onClick={() => {
+                  navigate(more.to);
+                  onClose();
+                }}
               />
             ))}
           </PaletteSection>
@@ -414,6 +429,14 @@ function PaletteButton({ description, label, onClick }: { description: string; l
     </button>
   );
 }
+
+const sourceLabels: Record<SearchSource, MessageKey> = {
+  agents: "command.source.agents",
+  certificates: "command.source.certificates",
+  identities: "command.source.identities",
+  issuers: "command.source.issuers",
+  secrets: "command.source.secrets",
+};
 
 function kindLabel(kind: GlobalSearchResult["kind"], t: (key: MessageKey) => string): string {
   switch (kind) {

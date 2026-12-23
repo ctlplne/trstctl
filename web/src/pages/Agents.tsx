@@ -19,6 +19,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { PageHeader } from "@/components/PageHeader";
 import { DataGrid, type DataGridColumn } from "@/components/DataGrid";
 import { DataGridToolbar } from "@/components/DataGridToolbar";
+import { useLinkedSearch } from "@/lib/linkedSearch";
 import { api, type Agent, type AgentJobPosture, type AgentUpgradeCampaign, type EnrollmentPlanPreview, type EnrollmentToken } from "@/lib/api";
 import { optionalApiCall } from "@/lib/optionalApi";
 import { buildAgentInstallPlan } from "@/lib/agentInstall";
@@ -128,7 +129,12 @@ function ScopedAgents() {
   const [error, setError] = useState<string | null>(null);
   // A link may name the agent to open (?agent=, from the graph: G1-L3).
   const [searchParams] = useSearchParams();
-  const [selectedID, setSelectedID] = useState<string | null>(() => searchParams.get("agent"));
+  const linkedAgent = searchParams.get("agent");
+  const [selectedID, setSelectedID] = useState<string | null>(linkedAgent);
+  useEffect(() => {
+    if (linkedAgent) setSelectedID(linkedAgent);
+  }, [linkedAgent]);
+  useLinkedSearch(searchParams, setFleetQuery);
   const [token, setToken] = useState<EnrollmentToken | null>(null);
   const [tokenAllowedIdentity, setTokenAllowedIdentity] = useState("");
   const [enrollAgain, setEnrollAgain] = useState<string | null>(null);

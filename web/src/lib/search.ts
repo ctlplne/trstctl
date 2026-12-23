@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { hasPermission } from "@/lib/access";
-import { api, type Me, type Agent, type Api, type Certificate, type Identity, type Issuer, type SecretMeta } from "@/lib/api";
+import { ApiError, api, type Me, type Agent, type Api, type Certificate, type Identity, type Issuer, type SecretMeta } from "@/lib/api";
 
-export type SearchClient = Pick<Api, "certificatePage" | "identities"> & Partial<Pick<Api, "agents" | "issuers" | "secretPage">>;
+export type SearchClient = Pick<Api, "certificatePage" | "identityPage"> & Partial<Pick<Api, "agentPage" | "issuers" | "secretPage">>;
 export type GlobalSearchKind = "agent" | "certificate" | "identity" | "issuer" | "secret";
 export type SearchSource = "agents" | "certificates" | "identities" | "issuers" | "secrets";
 
@@ -15,16 +15,26 @@ export interface GlobalSearchResult {
   source: SearchSource;
 }
 
+/** A source with more matches than are shown, and the page that lists them. */
+export interface MoreResults {
+  source: SearchSource;
+  to: string;
+}
+
 export interface GlobalSearchResponse {
   results: GlobalSearchResult[];
+  more: MoreResults[];
   unavailableSources: SearchSource[];
 }
+
+/** Matches shown of each source. */
+const shownPerSource = 5;
 
 export interface GlobalSearchState extends GlobalSearchResponse {
   loading: boolean;
 }
 
-const emptyResponse: GlobalSearchResponse = { results: [], unavailableSources: [] };
+const emptyResponse: GlobalSearchResponse = { results: [], more: [], unavailableSources: [] };
 
 function norm(value: unknown): string {
   return String(value ?? "").toLowerCase();
@@ -43,7 +53,7 @@ function certificateResult(certificate: Certificate): GlobalSearchResult {
     kind: "certificate",
     label: certificate.subject,
     description: `Certificate · ${certificate.status}${fingerprint}`,
-    to: "/certificates",
+    to: certificate.fingerprint ? `/certificates?fingerprint=${encodeURIComponent(certificate.fingerprint)}` : "/certificates",
     source: "certificates",
   };
 }
@@ -54,7 +64,7 @@ function identityResult(identity: Identity): GlobalSearchResult {
     kind: "identity",
     label: identity.name,
     description: `Identity · ${identity.kind} · ${identity.status}`,
-    to: "/identities",
+    to: `/identities?identity=${encodeURIComponent(identity.id)}`,
     source: "identities",
   };
 }
@@ -87,7 +97,7 @@ function agentResult(agent: Agent): GlobalSearchResult {
     kind: "agent",
     label: agent.name ?? agent.id,
     description: `Agent · ${agent.status}`,
-    to: "/agents",
+    to: `/agents?agent=${encodeURIComponent(agent.id)}`,
     source: "agents",
   };
 }
@@ -96,6 +106,15 @@ function canSearch(user: Me | null | undefined, source: SearchSource): boolean {
   return hasPermission(user, source === "certificates" ? "certs:read" : `${source}:read`);
 }
 
+interface SearchTask {
+  source: SearchSource;
+  /** Where all matches are listed. */
+  page: string;
+  load: () => Promise<{ items: GlobalSearchResult[]; more: boolean }>;
+}
+
+/** The server searches the whole inventory of a source. Reading a list and filtering it here
+ * missed every match beyond the page that was read. */
 export async function searchInventory(
   query: string,
   client: SearchClient = api,
@@ -103,85 +122,77 @@ export async function searchInventory(
 ): Promise<GlobalSearchResponse> {
   const trimmed = query.trim();
   if (!trimmed) return emptyResponse;
+  const search = { limit: shownPerSource, query: trimmed };
+  const listed = (path: string) => `${path}?q=${encodeURIComponent(trimmed)}`;
 
-  const tasks: Array<{ source: SearchSource; load: () => Promise<GlobalSearchResult[]> }> = [
+  const tasks: SearchTask[] = [
     {
       source: "certificates",
+      page: listed("/certificates"),
       load: async () => {
-        const page = await client.certificatePage({ limit: 25 });
-        return (page.items ?? [])
-          .filter((certificate) =>
-            matches(trimmed, [
-              certificate.subject,
-              certificate.fingerprint,
-              certificate.serial,
-              certificate.issuer,
-              certificate.status,
-              ...(certificate.sans ?? []),
-            ]),
-          )
-          .map(certificateResult);
+        const page = await client.certificatePage(search);
+        return { items: (page.items ?? []).map(certificateResult), more: Boolean(page.next_cursor) };
       },
     },
-    ...(client.issuers
-      ? [
-          {
-            source: "issuers" as const,
-            load: async () =>
-              (await client.issuers!())
-                .filter((issuer) => matches(trimmed, [issuer.name, issuer.id, issuer.kind, issuer.internal ? "internal" : "external"]))
-                .map(issuerResult),
-          },
-        ]
-      : []),
-    {
-      source: "identities",
-      load: async () =>
-        (await client.identities())
-          .filter((identity) => matches(trimmed, [identity.name, identity.id, identity.kind, identity.status, identity.owner_id, identity.issuer_id]))
-          .map(identityResult),
-    },
-    ...(client.secretPage
-      ? [
-          {
-            source: "secrets" as const,
-            load: async () => {
-              const page = await client.secretPage!({ limit: 25 });
-              return (page.items ?? [])
-                .filter((secret) => matches(trimmed, [secret.name, secret.version, secret.created_at, secret.updated_at]))
-                .map(secretResult);
-            },
-          },
-        ]
-      : []),
-    ...(client.agents
-      ? [
-          {
-            source: "agents" as const,
-            load: async () =>
-              (await client.agents!()).filter((agent) => matches(trimmed, [agent.name, agent.id, agent.status, agent.version])).map(agentResult),
-          },
-        ]
-      : []),
   ];
+  if (client.issuers) {
+    // A tenant has a handful of issuers, and their list has no search of its own.
+    const read = client.issuers;
+    tasks.push({
+      source: "issuers",
+      page: "/ca-hierarchy",
+      load: async () => {
+        const found = (await read()).filter((issuer) => matches(trimmed, [issuer.name, issuer.id, issuer.kind, issuer.internal ? "internal" : "external"]));
+        return { items: found.slice(0, shownPerSource).map(issuerResult), more: found.length > shownPerSource };
+      },
+    });
+  }
+  tasks.push({
+    source: "identities",
+    page: listed("/identities"),
+    load: async () => {
+      const page = await client.identityPage(search);
+      return { items: (page.items ?? []).map(identityResult), more: Boolean(page.next_cursor) };
+    },
+  });
+  if (client.secretPage) {
+    const read = client.secretPage;
+    tasks.push({
+      source: "secrets",
+      page: "/secrets",
+      load: async () => {
+        const page = await read(search);
+        return { items: (page.items ?? []).map(secretResult), more: Boolean(page.next_cursor) };
+      },
+    });
+  }
+  if (client.agentPage) {
+    const read = client.agentPage;
+    tasks.push({
+      source: "agents",
+      page: listed("/agents"),
+      load: async () => {
+        const page = await read(search);
+        return { items: (page.agents ?? []).map(agentResult), more: Boolean(page.next_cursor) };
+      },
+    });
+  }
 
   const permitted = tasks.filter((task) => allowed(task.source));
   const settled = await Promise.allSettled(permitted.map((task) => task.load()));
-  const results: GlobalSearchResult[] = [];
-  const unavailableSources: SearchSource[] = [];
-
+  const response: GlobalSearchResponse = { results: [], more: [], unavailableSources: [] };
   settled.forEach((entry, index) => {
+    const { source, page } = permitted[index];
     if (entry.status === "fulfilled") {
-      results.push(...entry.value);
-    } else {
-      unavailableSources.push(permitted[index].source);
+      response.results.push(...entry.value.items);
+      if (entry.value.more) response.more.push({ source, to: page });
+    } else if (!(entry.reason instanceof ApiError && entry.reason.status === 404)) {
+      // A service that is switched off answers 404. It holds nothing to search, so nothing
+      // is missing from the results.
+      response.unavailableSources.push(source);
     }
   });
-
-  return {
-    results: results.slice(0, 12),
-    unavailableSources,
-  };
+  return response;
 }
 
 export function useGlobalSearch(query: string, options: { user: Me | null | undefined; client?: SearchClient; enabled?: boolean }): GlobalSearchState {
@@ -203,7 +214,7 @@ export function useGlobalSearch(query: string, options: { user: Me | null | unde
       })
       .catch(() => {
         const sources: SearchSource[] = ["certificates", "issuers", "identities", "secrets", "agents"];
-        if (active) setState({ results: [], unavailableSources: sources.filter(allowed), user, loading: false });
+        if (active) setState({ ...emptyResponse, unavailableSources: sources.filter(allowed), user, loading: false });
       });
     return () => {
       active = false;

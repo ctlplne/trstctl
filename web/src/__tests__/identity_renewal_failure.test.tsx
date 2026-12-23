@@ -32,6 +32,12 @@ describe("renewal failure cause in identity detail", () => {
     );
   });
 
+  it("says what a running renewal waits for", () => {
+    cleanup();
+    show(identity("renewing", "The signer does not answer, so the new certificate waits for it."));
+    expect(screen.getByRole("status").textContent).toBe("The signer does not answer, so the new certificate waits for it.");
+  });
+
   it("says nothing for an identity that is not renewal_failed or has no recorded cause", () => {
     cleanup();
     show(identity("deployed", "stale cause"));

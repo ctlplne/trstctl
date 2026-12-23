@@ -57,7 +57,7 @@ function bindingPlan(values: FormValues, issuer: EndpointBindingPlanRequest["iss
 
 export function EndpointBindingWorkflow({
   targets,
-  identities,
+  identities: loadedIdentities,
   defaults,
   onComplete,
   onTargetEnabled,
@@ -70,6 +70,14 @@ export function EndpointBindingWorkflow({
   onTargetEnabled?: () => Promise<void> | void;
 }) {
   const { t } = useTranslation();
+  // The identity that a link asks to replace need not be on the page that is loaded.
+  const replacedID = defaults?.replace_identity_id ?? "";
+  const replaced = useApiQuery(["endpoint-binding-replaced", replacedID], () => api.getIdentity(replacedID), { retry: false, enabled: replacedID !== "" }).data;
+  const replacedTargetID = typeof replaced?.attributes?.deployment_target_id === "string" ? replaced.attributes.deployment_target_id : "";
+  const identities = useMemo(
+    () => (replaced && !loadedIdentities.some((identity) => identity.id === replaced.id) ? [...loadedIdentities, replaced] : loadedIdentities),
+    [loadedIdentities, replaced],
+  );
   const profiles = useApiQuery(["endpoint-binding-profiles"], () => api.profiles(), { retry: false });
   const [step, setStep] = useState(0);
   const ownerQuery = useApiQuery(["endpoint-binding-owners"], ({ signal }) => api.owners({ signal }), { retry: false, gcTime: 0 });
@@ -216,9 +224,17 @@ export function EndpointBindingWorkflow({
     );
   const renewingIdentities = destinationIdentities.filter((identity) => identity.status === "renewing");
 
+  const appliedReplacement = useRef(false);
   useEffect(() => {
-    setValue("source_id", "");
-  }, [targetID, mode, setValue]);
+    if (!replaced || appliedReplacement.current || !targets.some((target) => target.id === replacedTargetID)) return;
+    appliedReplacement.current = true;
+    setValue("target_id", replacedTargetID, { shouldDirty: true });
+    setValue("mode", "replace", { shouldDirty: true });
+    setValue("reason", t("connectors.binding.replacePurpose", { name: replaced.name }), { shouldDirty: true });
+  }, [replaced, replacedTargetID, setValue, t, targets]);
+  useEffect(() => {
+    setValue("source_id", mode === "replace" && targetID !== "" && targetID === replacedTargetID ? replacedID : "");
+  }, [targetID, mode, replacedID, replacedTargetID, setValue]);
 
   useEffect(() => {
     if (mode === "enroll" || !originalID) return;

@@ -2452,6 +2452,8 @@ export interface Api {
     expiringFrom?: string;
     expiringBefore?: string;
     query?: string;
+    /** Only those that a person has to look at, by expiry. */
+    needsAction?: boolean;
     signal?: AbortSignal;
   }): Promise<CertificatePage>;
   certificateHealth(signal?: AbortSignal): Promise<CertificateHealthDashboard>;
@@ -2712,7 +2714,7 @@ export interface Api {
    * action use: it ensures an owner, creates the identity, and issues it. */
   issueCertificate(input: IssueCertificateInput): Promise<Identity>;
   agents(name?: string): Promise<Agent[]>;
-  agentPage(options?: { limit?: number; cursor?: string }): Promise<AgentList>;
+  agentPage(options?: { limit?: number; cursor?: string; query?: string }): Promise<AgentList>;
   previewEnrollmentPlan(input?: EnrollmentTokenRequest): Promise<EnrollmentPlanPreview>;
   createEnrollmentToken(input?: EnrollmentTokenRequest): Promise<EnrollmentToken>;
   offboardAgent(id: string, input: AgentOffboardRequest): Promise<AgentOffboardResponse>;
@@ -3114,6 +3116,7 @@ export interface Api {
   retryACMEDNS01QualificationCleanup(id: string): Promise<ACMEDNS01QualificationRun>;
   revokeAgentCert(id: string, input: AgentCertRevocationRequest): Promise<AgentCertRevocation>;
   caCeremony(id: string): Promise<CAKeyCeremony>;
+  caCeremonies(status?: "pending" | "completed" | "cancelled"): Promise<CAKeyCeremony[]>;
   caAuthorities(init?: Pick<RequestInit, "headers" | "signal">): Promise<CAAuthorityList>;
   edgeSegmentPolicies(): Promise<EdgeSegmentPolicyList>;
   setEdgeSegmentPolicy(id: string, input: EdgeSegmentPolicyInput, idempotencyKey?: string): Promise<EdgeSegmentPolicy>;
@@ -3270,7 +3273,7 @@ export interface Api {
   spiffeQualification(): Promise<SPIFFEQualification>;
   mdmSCEPStatus(): Promise<MDMSCEPStatus>;
   mdmSCEPPolicies(): Promise<MDMSCEPPolicyList>;
-  secretPage(options?: { limit?: number; cursor?: string }): Promise<SecretMetaList>;
+  secretPage(options?: { limit?: number; cursor?: string; query?: string }): Promise<SecretMetaList>;
   secretDeliveries(name: string, signal?: AbortSignal): Promise<SecretDeliveries>;
   previewSecretAccess(input: SecretAccessPreviewRequest): Promise<SecretAccessPreview>;
   previewSecretCreate(input: SecretCreateRequest): Promise<SecretStoreCreatePreview>;
@@ -3309,6 +3312,7 @@ export interface Api {
   deleteSecretSyncWorkloadIdentitySource(id: string): Promise<void>;
   kubernetesCSRSupport(): Promise<KubernetesCSRSupport>;
   kubernetesCertManagerRequests(): Promise<KubernetesCertManagerRequests>;
+  kubernetesCertificates(): Promise<KubernetesCertManagerRequests>;
   kubernetesTrustBundles(): Promise<KubernetesTrustBundleDistribution>;
   kubernetesTrustRollouts(): Promise<KubernetesTrustRolloutList>;
   startKubernetesTrustRollout(input: KubernetesTrustRolloutRequest): Promise<KubernetesTrustRollout>;
@@ -3667,6 +3671,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     if (options?.expiringFrom) qs.set("expiring_from", options.expiringFrom);
     if (options?.order) qs.set("order", options.order);
     if (options?.query) qs.set("q", options.query);
+    if (options?.needsAction) qs.set("needs_action", "true");
     const suffix = qs.toString();
     return req<CertificatePage>(`/api/v1/certificates${suffix ? `?${suffix}` : ""}`, {
       signal: options?.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000),
@@ -4473,6 +4478,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   retryACMEDNS01QualificationCleanup: (id) =>
     mutate<ACMEDNS01QualificationRun>("POST", `/api/v1/acme/dns-01/qualification-runs/${encodeURIComponent(id)}/retry-cleanup`),
   revokeAgentCert: (id, input) => mutate<AgentCertRevocation>("POST", `/api/v1/agents/${encodeURIComponent(id)}/cert-revocations`, input),
+  caCeremonies: (status) => req<{ items: CAKeyCeremony[] }>(`/api/v1/ca/ceremonies${status ? `?status=${status}` : ""}`).then((answer) => answer.items ?? []),
   caCeremony: (id) => req<CAKeyCeremony>(`/api/v1/ca/ceremonies/${encodeURIComponent(id)}`),
   caAuthorities: (init) => req<CAAuthorityList>("/api/v1/ca/authorities", init),
   edgeSegmentPolicies: () => req<EdgeSegmentPolicyList>("/api/v1/edge/segments"),
@@ -4683,6 +4689,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     const qs = new URLSearchParams();
     if (options?.limit != null) qs.set("limit", String(options.limit));
     if (options?.cursor) qs.set("cursor", options.cursor);
+    if (options?.query) qs.set("q", options.query);
     const suffix = qs.toString();
     return req<SecretMetaList>(`/api/v1/secrets/store${suffix ? `?${suffix}` : ""}`);
   },
@@ -4733,6 +4740,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   deleteSecretSyncWorkloadIdentitySource: (id) => mutate<void>("DELETE", `/api/v1/secrets/syncs/workload-identity-sources/${encodeURIComponent(id)}`),
   kubernetesCSRSupport: () => req<KubernetesCSRSupport>("/api/v1/kubernetes/certificate-signing-requests"),
   kubernetesCertManagerRequests: () => req<KubernetesCertManagerRequests>("/api/v1/kubernetes/cert-manager-certificate-requests"),
+  kubernetesCertificates: () => req<KubernetesCertManagerRequests>("/api/v1/kubernetes/certificates"),
   kubernetesTrustBundles: () => req<KubernetesTrustBundleDistribution>("/api/v1/kubernetes/trust-bundles"),
   kubernetesTrustRollouts: () => req<KubernetesTrustRolloutList>("/api/v1/kubernetes/trust-rollouts"),
   startKubernetesTrustRollout: (input) => mutate<KubernetesTrustRollout>("POST", "/api/v1/kubernetes/trust-rollouts", input),

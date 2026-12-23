@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { AppQueryProvider } from "@/lib/query";
 import { IntlProvider } from "@/i18n/I18nProvider";
+import { endpointBindingDefaultsFromSearch } from "@/lib/endpointBindingDefaults";
 import { OperationsLedgerPanel } from "@/pages/operations/OperationsLedgerPanel";
 import { IdentityRevocationReport } from "@/pages/identities/IdentityRevocationReport";
 import { OperationsDashboardPanel } from "@/pages/operations/OperationsDashboardPanel";
@@ -137,7 +138,15 @@ describe("operations ledger (A245)", () => {
         },
       ],
     });
-    show(<IdentityRevocationReport identityId="identity-1" />);
+    const identity = {
+      id: "identity-1",
+      kind: "x509_certificate" as const,
+      name: "shop.example.test",
+      owner_id: "owner-1",
+      status: "revoked",
+      attributes: { deployment_target_id: "target-1", profile_name: "sites", issuing_authority_source: "private", issuing_authority_id: "ca-1" },
+    };
+    const shown = show(<IdentityRevocationReport identity={identity} />);
     const region = within(await screen.findByRole("region", { name: "Revocation report" }));
     await region.findByText("OCSP answers revoked, and CRL #7 lists it");
     expect(region.getByText("Confirmed")).toBeInTheDocument();
@@ -146,6 +155,19 @@ describe("operations ledger (A245)", () => {
     expect(region.getByText("Not observed")).toBeInTheDocument();
     expect(region.getByText("lb: still holds it")).toBeInTheDocument();
     expect(region.getByText("edge (relay): still presents the revoked certificate")).toBeInTheDocument();
+    // Nothing renews a revoked identity, so the way to a new certificate has to be here.
+    expect(region.getByText("lb still holds the revoked certificate")).toBeInTheDocument();
+    const replace = new URL(region.getByRole("link", { name: "Authorize a new certificate" }).getAttribute("href")!, "https://console.test");
+    expect(endpointBindingDefaultsFromSearch(replace.searchParams)).toEqual({
+      replace_identity_id: "identity-1",
+      owner_id: "owner-1",
+      profile_name: "sites",
+      issuer_key: "private:ca-1",
+    });
+    shown.unmount();
+    show(<IdentityRevocationReport identity={{ ...identity, status: "retired" }} />);
+    await screen.findByText("lb: still holds it");
+    expect(screen.queryByRole("link", { name: "Authorize a new certificate" })).not.toBeInTheDocument();
   });
 
   it("shows deployment health with the numbers behind each state (A246)", async () => {

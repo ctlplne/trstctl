@@ -51,6 +51,9 @@ export function OrganizationStep({ checklist, readError, canConfigure, preview, 
   async function save(event: FormEvent) {
     event.preventDefault();
     if (!checklist || !policy || !canConfigure || busy) return;
+    // An unanswered question left approvals waiting for a second person, whom a one-person
+    // installation does not have.
+    if (policy.available && selection === null) return;
     setBusy(true);
     onSaving(true);
     setError("");
@@ -106,6 +109,7 @@ export function OrganizationStep({ checklist, readError, canConfigure, preview, 
           {t("wizard.organization.approvers")}
           <Select
             aria-describedby="setup-approval-help"
+            required
             disabled={!canConfigure || busy || !policy.available}
             value={!policy.available || selection === false ? "others" : selection === true ? "self" : ""}
             onChange={(event) => setChoice(event.target.value === "self")}
@@ -136,7 +140,7 @@ export function OrganizationStep({ checklist, readError, canConfigure, preview, 
       </div>
       <RenewalPolicy setup />
       {canConfigure ? (
-        <Button type="submit" className="justify-self-start" disabled={busy || !name.trim()}>
+        <Button type="submit" className="justify-self-start" disabled={busy || !name.trim() || (policy.available && selection === null)}>
           {t("wizard.organization.save")}
         </Button>
       ) : (

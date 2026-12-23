@@ -330,7 +330,7 @@ const previewReaders: Record<string, (launchSearch: string) => unknown> = {
     ],
     recorded_by_day: [],
     expiring_by_day: [],
-    renewal: { automatic: 2, manual: 1, manual_expiring_47d: 0 },
+    renewal: { automatic: 2, manual: 1, manual_expiring_47d: 0, needs_action: 0 },
   }),
   crlDistributions: () => ({ items: [] }),
   rogueCertificates: () => ({

@@ -1,3 +1,4 @@
+import { RevokeCertificateInstead } from "@/pages/identities/RevokeCertificateInstead";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { ShieldAlert } from "lucide-react";
@@ -15,7 +16,7 @@ import {
   type RevocationHealth,
 } from "@/lib/api";
 import { apiProblemContext } from "@/lib/apiProblem";
-import { certificateLifecycleActive } from "@/lib/certificatePresentation";
+import { certificateLifecycleActive, certificateSerial } from "@/lib/certificatePresentation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -496,21 +497,21 @@ export function RevocationCenter({
                   {linkedLoading && targetCertificateID ? (
                     <option value={certificateTargetKey(targetCertificateID)}>{t("certificates.revocation.linkedLoading")}</option>
                   ) : null}
+                  {certificateRecords.length > 0 ? (
+                    <optgroup label={t("certificates.revocation.recordsGroup")}>
+                      {certificateRecords.map((certificate) => (
+                        <option key={certificate.id} value={certificateTargetKey(certificate.id)}>
+                          {certificateTargetName(certificate)} · {certificate.status} · {t("certificates.revocation.recordOption")}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ) : null}
                   {eligibleIdentities.length > 0 ? (
                     <optgroup label={t("certificates.revocation.lifecycleGroup")}>
                       {eligibleIdentities.map((identity) => (
                         <option key={identity.id} value={identity.id}>
                           {identity.name} · {identity.status}
                           {t("certificates.revocation.duplicateIdentitySuffix", { id: identity.id })}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ) : null}
-                  {certificateRecords.length > 0 ? (
-                    <optgroup label={t("certificates.revocation.recordsGroup")}>
-                      {certificateRecords.map((certificate) => (
-                        <option key={certificate.id} value={certificateTargetKey(certificate.id)}>
-                          {certificateTargetName(certificate)} · {certificate.status} · {t("certificates.revocation.recordOption")}
                         </option>
                       ))}
                     </optgroup>
@@ -630,18 +631,28 @@ export function RevocationCenter({
                 ) : null}
               </dl>
             ) : review.kind === "identity" ? (
-              <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <Fact label={t("certificates.revocation.owner")}>{review.plan.owner_name || review.plan.owner_id}</Fact>
-                <Fact label={t("certificates.revocation.reasonLabel")} mono>
-                  {reason}
-                </Fact>
-                <Fact label={t("certificates.revocation.version")} mono>
-                  {String(review.plan.expected_version)}
-                </Fact>
-                <Fact label={t("certificates.revocation.effect")} mono>
-                  {review.plan.side_effect_destination || t("certificates.revocation.noExternalEffect")}
-                </Fact>
-              </dl>
+              <>
+                <RevokeCertificateInstead certificateId={review.plan.ready ? review.plan.served_certificate_id : undefined} />
+                {(review.plan.warnings ?? []).length > 0 ? (
+                  <ul className="list-disc space-y-1 rounded-control border border-status-warning/30 bg-status-warning/5 p-3 ps-8 text-status-warning">
+                    {(review.plan.warnings ?? []).map((warning) => (
+                      <li key={warning}>{warning}</li>
+                    ))}
+                  </ul>
+                ) : null}
+                <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <Fact label={t("certificates.revocation.owner")}>{review.plan.owner_name || review.plan.owner_id}</Fact>
+                  <Fact label={t("certificates.revocation.reasonLabel")} mono>
+                    {reason}
+                  </Fact>
+                  <Fact label={t("certificates.revocation.version")} mono>
+                    {String(review.plan.expected_version)}
+                  </Fact>
+                  <Fact label={t("certificates.revocation.effect")} mono>
+                    {review.plan.side_effect_destination || t("certificates.revocation.noExternalEffect")}
+                  </Fact>
+                </dl>
+              </>
             ) : (
               <>
                 <p className="font-semibold">{t("certificates.revocation.recordTitle")}</p>
@@ -781,7 +792,7 @@ export function RevocationCenter({
                         {completed.certificate.serial && (
                           <div>
                             <dt className="font-medium">{t("source.serial.8ea0949377")}</dt>
-                            <dd className="break-all font-mono">{completed.certificate.serial}</dd>
+                            <dd className="break-all font-mono">{certificateSerial(completed.certificate.serial)}</dd>
                           </div>
                         )}
                       </dl>

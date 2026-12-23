@@ -200,6 +200,11 @@ export function Workloads() {
     retry: false,
     live: { intervalMs: 30_000 },
   });
+  const nativeQuery = useApiQuery(["kubernetes", "native-certificate-posture"], () => api.kubernetesCertificates(), {
+    enabled: kubernetesOpened,
+    retry: false,
+    live: { intervalMs: 30_000 },
+  });
   const csrSupport = csrQuery.data;
   const trustBundleSupport = trustBundleQuery.data;
   const csrSupportError = csrQuery.errorValue ? apiProblemMessage(csrQuery.errorValue, t("workloads.kubernetesCSR.errorFallback")) : null;
@@ -513,10 +518,12 @@ export function Workloads() {
     const expires = new Date(identity.not_after ?? "").getTime();
     return Number.isFinite(expires) && expires <= overviewNow + 30 * 86_400_000;
   });
+  // Serving a Workload API socket is a host's own choice: most hosts have an agent for
+  // their certificates only, so its absence is nothing to attend to.
   const agentsNeedingAttention = workloadAPIHosts.filter((agent) => {
     const lastSeen = new Date(agent.last_seen_at ?? "").getTime();
     const stale = Number.isFinite(lastSeen) && lastSeen < overviewNow - 15 * 60_000;
-    return agent.status !== "active" || stale || agent.workload_api.state === "not_serving";
+    return agent.status !== "active" || stale;
   });
   const failedDeliveries = (overview.deliveries ?? []).filter(
     (delivery) =>
@@ -571,7 +578,7 @@ export function Workloads() {
       id: `agent:${agent.id}`,
       name: agent.name,
       detail: t("workloads.overview.agentDetail", { status: agent.status }),
-      owner: agent.workload_api.state === "not_serving" ? t("workloads.overview.socketOff") : agent.workload_api.detail,
+      owner: agent.presence?.detail ?? "",
       to: "/agents",
       action: t("workloads.overview.reviewAgent"),
     });
@@ -763,7 +770,7 @@ export function Workloads() {
                            setting when the fix is an upgrade. */
                         <span className="text-muted-foreground">{translateNow("source.workload.api.unreported.b3wla0009")}</span>
                       ) : (
-                        <span className="text-status-warning">{translateNow("source.workload.api.not.serving.b3wla0010")}</span>
+                        <span className="text-muted-foreground">{translateNow("source.workload.api.not.serving.b3wla0010")}</span>
                       )}
                       <span className="mt-1 block text-xs text-muted-foreground">{host.workload_api.detail}</span>
                     </td>
@@ -788,6 +795,24 @@ export function Workloads() {
       <details className="group border-y border-border py-3" open={kubernetesOpened} onToggle={(event) => setKubernetesOpened(event.currentTarget.open)}>
         <summary className="cursor-pointer font-semibold text-foreground marker:text-muted-foreground">{t("workloads.advanced.kubernetesSummary")}</summary>
         <div className="mt-3 grid gap-4">
+          <section aria-labelledby="native-certificates-heading" className="grid gap-3 border-y border-border py-4">
+            <h2 id="native-certificates-heading" className="text-title font-semibold">
+              {t("workloads.nativeCertificates.heading")}
+            </h2>
+            <p className="text-sm text-muted-foreground">{t("workloads.nativeCertificates.description")}</p>
+            {nativeQuery.errorValue ? (
+              <ErrorState title={t("workloads.nativeCertificates.errorTitle")}>
+                {apiProblemMessage(nativeQuery.errorValue, t("workloads.certManager.errorFallback"))}
+              </ErrorState>
+            ) : null}
+            <KubernetesControllerState
+              kind="native"
+              report={nativeQuery.data}
+              loading={nativeQuery.loading}
+              onRefresh={nativeQuery.refetch}
+              requestUID={requestUID || undefined}
+            />
+          </section>
           <section id="cert-manager" aria-labelledby="cert-manager-heading" className="grid gap-3 border-y border-border py-4">
             <h2 id="cert-manager-heading" className="text-title font-semibold">
               {t("workloads.certManager.heading")}

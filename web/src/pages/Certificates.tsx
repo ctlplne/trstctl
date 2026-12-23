@@ -1,3 +1,4 @@
+import { useLinkedSearch } from "@/lib/linkedSearch";
 import { FormEvent, useCallback, useEffect, useId, useMemo, useState } from "react";
 import { useCertificateHealth } from "@/lib/useCertificateHealth";
 import { useLifecycleAccess } from "@/lib/useLifecycleAccess";
@@ -32,6 +33,7 @@ import { DetailDrawer } from "@/components/DetailDrawer";
 import { Dialog } from "@/components/Dialog";
 import { CertificateRenewalReview } from "./certificates/CertificateRenewalReview";
 import { Button } from "@/components/ui/button";
+import { CertificateDeployments } from "@/pages/certificates/CertificateDeployments";
 import { InstallationCheckPanel } from "@/components/certs/InstallationCheckPanel";
 import { OwnerExpiryCheck } from "@/components/ownership/OwnerExpiryCheck";
 import { OwnershipAssignmentDialog } from "@/components/ownership/OwnershipAssignmentDialog";
@@ -57,6 +59,7 @@ import {
   certificateAtSnapshot,
   certificateLifecycleActive,
   certificateIdentityPath,
+  certificateSerial,
 } from "@/lib/certificatePresentation";
 import type { MessageKey } from "@/i18n/messages";
 import { ReadinessPanel, ValidityReadinessPanel, DeploymentReceipts, RenewalHistory, AssuranceRecordPanel } from "@/components/certs";
@@ -582,6 +585,7 @@ function CertificateWorkspace() {
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = tabFromSearchParam(searchParams.get("tab"));
   const [query, setQuery] = useState("");
+  useLinkedSearch(searchParams, setQuery);
   // URL state is the source of truth. Metric links, saved views, and browser
   // history can change these parameters while this workspace stays mounted.
   const expiry = expiryFromSearchParam(searchParams.get("expiry"));
@@ -649,6 +653,19 @@ function CertificateWorkspace() {
   const health = healthQuery.data;
   const asOf = health?.generated_at;
   const certificates = useMemo(() => inventory.certificates.map((row) => certificateAtSnapshot(row, asOf)), [inventory.certificates, asOf]);
+  const attentionQuery = useApiQuery(
+    ["certificates-needing-action", user?.tenant_id ?? null, user?.subject ?? null, (user?.permissions ?? []).join("|")],
+    () => api.certificatePage({ needsAction: true, limit: 100 }),
+    { live: { intervalMs: 30_000 }, enabled: tab === "inventory", retry: false },
+  );
+  function refreshCounts() {
+    healthQuery.refetch();
+    attentionQuery.refetch();
+  }
+  const attention = useMemo(
+    () => (attentionQuery.error ? null : (attentionQuery.data?.items?.map((row) => certificateAtSnapshot(row, asOf)) ?? null)),
+    [attentionQuery.data, attentionQuery.error, asOf],
+  );
   const detail = useMemo(() => inspection.data && certificateAtSnapshot(inspection.data, asOf), [inspection.data, asOf]);
   const detailBackendPath = detail && backendReviewPath(user, detail);
   const revocationScope = [user?.tenant_id ?? null, user?.subject ?? null, (user?.permissions ?? []).join("|")];
@@ -890,7 +907,7 @@ function CertificateWorkspace() {
       });
       setIngestStep(0);
       setShowIngest(false);
-      healthQuery.refetch();
+      refreshCounts();
     } catch (err) {
       setIngestError(noticeForError(err, "ingest a certificate"));
     } finally {
@@ -940,7 +957,7 @@ function CertificateWorkspace() {
     setBulkError(null);
     try {
       const result = await api.bulkRevokeCertificates({ certificate_ids: ids, reason: bulkReason });
-      healthQuery.refetch();
+      refreshCounts();
       setBulkRevokeOpen(false);
       setSelectedIds(new Set());
       toast({
@@ -963,7 +980,7 @@ function CertificateWorkspace() {
       title: t("certificates.revocation.accepted"),
       description: t("certificates.revocation.checkLinkedCertificates"),
     });
-    healthQuery.refetch();
+    refreshCounts();
     void inventory.refresh();
     refreshRevocationEvidence();
   }
@@ -974,7 +991,7 @@ function CertificateWorkspace() {
       title: t("certificates.revocation.certificateAccepted"),
       description: t("certificates.crl.countScope"),
     });
-    healthQuery.refetch();
+    refreshCounts();
     void inventory.refresh(updated);
     refreshRevocationEvidence();
   }
@@ -1342,10 +1359,11 @@ function CertificateWorkspace() {
               {health && (
                 <LifecycleCockpit
                   certificates={certificates}
+                  attention={attention}
                   health={health}
                   healthRefreshing={healthQuery.fetching}
                   healthUnavailable={healthQuery.error !== null}
-                  onExpiryBoundary={healthQuery.refetch}
+                  onExpiryBoundary={refreshCounts}
                   owners={ownersObserved ? owners : null}
                   identities={identitiesObserved ? identities : null}
                   rotationRuns={rotationRunsObserved ? rotationRuns : null}
@@ -1737,7 +1755,7 @@ function CertificateWorkspace() {
               </div>
               <div>
                 <dt className="font-medium text-muted-foreground">{translateNow("source.serial.8ea0949377")}</dt>
-                <dd className="mt-0.5">{detail.serial ? <CredentialChip value={detail.serial} label="serial number" fullValue /> : "-"}</dd>
+                <dd className="mt-0.5">{detail.serial ? <CredentialChip value={certificateSerial(detail.serial)} label="serial number" fullValue /> : "-"}</dd>
               </div>
               <div>
                 <dt className="font-medium text-muted-foreground">{translateNow("source.fingerprint.ba7af0b704")}</dt>
@@ -1839,7 +1857,8 @@ function CertificateWorkspace() {
               </div>
               <div>
                 <dt className="font-medium text-muted-foreground">{translateNow("source.deployment.location.5a9f62f9fc")}</dt>
-                <dd>{detail.deployment_location || "-"}</dd>
+                {detail.deployment_location || !detail.deployments?.length ? <dd>{detail.deployment_location || "-"}</dd> : null}
+                <CertificateDeployments deployments={detail.deployments} />
               </div>
               <div>
                 <dt className="font-medium text-muted-foreground">{t("certificateCockpit.detail.effectiveOwnership")}</dt>
@@ -1958,6 +1977,9 @@ function CertificateWorkspace() {
                 const identity = certificateIdentity(detail, identities);
                 if (!identity || identity.kind !== "x509_certificate" || !canReadDeliveries || !canReadIdentities) return null;
                 if (identity.status !== "issued" && identity.status !== "deployed") return null;
+                // Who installs by hand asks whether it worked. What trstctl put there itself
+                // is shown with its own evidence above.
+                if (detail.deployments?.length) return null;
                 const bound = identity.attributes?.deployment_target_id;
                 return (
                   <div className="md:col-span-2">

@@ -35,7 +35,9 @@ import { IdentityCertificateEvidence } from "@/pages/identities/IdentityCertific
 import { connectorReceiptStatus, lifecycleStatus } from "@/lib/statusVocab";
 import { unresolvedIssuance } from "@/lib/issuanceRequestRecovery";
 import { IdentityApplicationPanel } from "@/pages/identities/IdentityApplicationPanel";
+import { useLinkedSearch } from "@/lib/linkedSearch";
 import { IdentityRevocationReport } from "@/pages/identities/IdentityRevocationReport";
+import { RevokeCertificateInstead } from "@/pages/identities/RevokeCertificateInstead";
 import { IdentityIssuerEvidence } from "@/pages/identities/IdentityIssuerEvidence";
 import { IdentityRenewalHold } from "@/pages/identities/IdentityRenewalHold";
 import { IdentityRenewalFailure } from "@/pages/identities/IdentityRenewalFailure";
@@ -454,6 +456,7 @@ export function Identities() {
   const [approvalNotice, setApprovalNotice] = useState<LifecycleApproval | null>(null);
   const [approvalRestart, setApprovalRestart] = useState<{ fingerprint: string; requestId: string } | null>(null);
   const [query, setQuery] = useState("");
+  useLinkedSearch(searchParams, setQuery);
   const [settledQuery, setSettledQuery] = useState("");
   const [kindFilter, setKindFilter] = useState<KindFilter>("all");
   const [pageCursors, setPageCursors] = useState<string[]>([""]);
@@ -982,6 +985,7 @@ export function Identities() {
             {translateNow("source.this.submits.a.single.bulk.revocation.requ.ab3df219e2")} {selectedRows.length} selected identities; the server reports
             revoked, skipped, and failed per item. Connector and downstream delivery still complete asynchronously through the outbox.
           </p>
+          <p className="mt-2">{translateNow("identities.revocation.ends.bulk")}</p>
           <label className="mt-3 grid gap-1 text-sm font-medium text-destructive" htmlFor="identity-bulk-revoke-reason">
             {translateNow("source.revocation.reason.b11670420f")}
             <select
@@ -1343,6 +1347,7 @@ export function Identities() {
                 aria-labelledby="lifecycle-preview-heading"
                 className="mt-4 grid min-w-0 gap-4 wrap-anywhere rounded-panel border border-border bg-muted/20 p-4 text-sm"
               >
+                <RevokeCertificateInstead certificateId={transitionPreview.plan.ready ? transitionPreview.plan.served_certificate_id : undefined} />
                 <div>
                   <p className="text-caption font-semibold text-status-success">{translateNow("identities.lifecycle.reviewNoChanges")}</p>
                   <h3 id="lifecycle-preview-heading" className="mt-1 font-semibold">
@@ -1472,7 +1477,11 @@ export function Identities() {
                     <select
                       id="destructive-reason"
                       value={pendingReason}
-                      onChange={(event) => setPendingReason(event.target.value)}
+                      onChange={(event) => {
+                        // The review follows the reason; it writes nothing.
+                        setPendingReason(event.target.value);
+                        void reviewTransition(pending, event.target.value, pendingCSR);
+                      }}
                       className="rounded-control border border-destructive/40 bg-background px-3 py-2 text-sm text-foreground"
                     >
                       {revocationReasons.map((reason) => (
@@ -1886,7 +1895,7 @@ function IdentityDetailPanel({
           {["x509_certificate", "x509"].includes(identity.kind) && <IdentityCertificateEvidence key={`certificate-${identity.id}`} identityId={identity.id} />}
           {["x509_certificate", "x509"].includes(identity.kind) && <IdentityApplicationPanel key={`application-${identity.id}`} identityId={identity.id} />}
           {["x509_certificate", "x509"].includes(identity.kind) && ["revoked", "retired"].includes(identity.status) && (
-            <IdentityRevocationReport key={`revocation-${identity.id}`} identityId={identity.id} />
+            <IdentityRevocationReport key={`revocation-${identity.id}`} identity={identity} />
           )}
 
           <section aria-labelledby="identity-attributes-heading" className="mt-4">

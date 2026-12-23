@@ -445,7 +445,11 @@ describe("RevocationCenter", () => {
   });
 
   it("requires an effect-free, version-bound review before one exact revoke", async () => {
-    apiMock.previewIdentityTransition.mockReset().mockResolvedValue(plan);
+    apiMock.previewIdentityTransition.mockReset().mockResolvedValue({
+      ...plan,
+      served_certificate_id: "certificate-payments",
+      warnings: ["Nothing replaces the certificate of payments.example.test after this."],
+    });
     apiMock.graphBlastRadius.mockReset().mockResolvedValue({
       node: { id: "cert:certificate-payments", kind: "certificate", name: "payments.example.test" },
       affected: [
@@ -476,6 +480,11 @@ describe("RevocationCenter", () => {
     await user.click(screen.getByRole("button", { name: "Review exact plan" }));
 
     await waitFor(() => expect(apiMock.previewIdentityTransition).toHaveBeenCalledWith("identity-payments", "revoked", "cessationOfOperation"));
+    expect(await screen.findByText("Nothing replaces the certificate of payments.example.test after this.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Revoke only the certificate" })).toHaveAttribute(
+      "href",
+      "/certificates?tab=crlct&certificate_id=certificate-payments",
+    );
     // N0296: the node comes from the server-assigned identity id, never from
     // the identity's client-writable certificate_id attribute.
     expect(apiMock.graphBlastRadius).toHaveBeenCalledWith("id:identity-payments");

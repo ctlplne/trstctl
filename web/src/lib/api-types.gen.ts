@@ -2761,6 +2761,11 @@ export interface CAKeyCeremony {
   threshold: number;
 }
 
+export interface CAKeyCeremonyList {
+  items: CAKeyCeremony[];
+  next_cursor?: string;
+}
+
 export interface CAKeyImportOffer {
   allowed_hashes?: number[];
   allowed_purposes?: number[];
@@ -3306,6 +3311,7 @@ export interface Certificate {
   created_at?: string;
   custody_summary?: string;
   deployment_location?: string;
+  deployments?: ({ at: string; connector: string; now: "replaced" | "removed" | "still_deployed" | "failed"; target: string; verified: boolean })[];
   der_recovery?: CertificateDERRecoveryRecord;
   expected_ephemeral_expiry?: boolean;
   fingerprint: string;
@@ -3390,6 +3396,7 @@ export interface CertificateExpiryBucket {
 
 export interface CertificateHealthDashboard {
   expiring: CertificateHealthItem[];
+  expiring_by_15_days: number[];
   expiring_by_day: CertificateDayCount[];
   expiring_path: string;
   expiry_buckets: CertificateExpiryBucket[];
@@ -3397,9 +3404,10 @@ export interface CertificateHealthDashboard {
   inventory_path: string;
   key_algorithms: { count: number; name: string }[];
   recorded_by_day: CertificateDayCount[];
-  renewal: { automatic: number; manual: number; manual_expiring_47d: number };
+  renewal: { automatic: number; manual: number; manual_expiring_47d: number; needs_action: number };
   source_breakdown: CertificateSourceHealth[];
   summary: CertificateHealthSummary;
+  without_owner: number;
 }
 
 export interface CertificateHealthItem {
@@ -6485,6 +6493,7 @@ export interface IdentityTransitionPreview {
   request_fingerprint: string;
   required_permission: string;
   selected_renewal?: { approval_required: boolean; certificate_id: string; certificate_owner_id?: string; fingerprint: string; identity_digest: string; issuer_id: string; issuer_source: string; owner_id: string; profile: { effective_ttl_seconds: number; profile_id?: string; profile_name?: string; profile_spec_digest?: string; profile_version?: number; requested_ttl_seconds: number }; target_id?: string; target_revision?: string };
+  served_certificate_id?: string;
   side_effect: boolean;
   side_effect_destination?: string;
   to: string;
@@ -6964,6 +6973,16 @@ export interface KubernetesCertificateProvenance {
   report_id: string;
   request_name: string;
   request_uid: string;
+}
+
+export interface KubernetesCertificates {
+  capability: string;
+  controllers: KubernetesPostureController[];
+  generated_at: string;
+  last_sync?: string;
+  objects: KubernetesPostureObject[];
+  served: boolean;
+  summary: KubernetesPostureSummary;
 }
 
 export interface KubernetesDecoy {
@@ -7810,6 +7829,7 @@ export interface ManagedTenant {
 }
 
 export interface ManagedTenantProvisionRequest {
+  allow_unassigned_names?: boolean;
   data_residency?: string;
   name: string;
   plan?: string;
@@ -13415,6 +13435,7 @@ export interface SingleOperator {
   configured: boolean;
   enabled: boolean;
   guidance: string;
+  only_operator?: boolean;
   secret_change_approval_required?: boolean;
   set_at: string;
   set_by: string;

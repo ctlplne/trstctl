@@ -31,11 +31,6 @@ const defaults: ManagedTenantProvisionRequest = {
   support_tier: "24x7",
   slo_tier: "99.95",
 };
-const stepsFields: Array<Array<keyof ManagedTenantProvisionRequest>> = [
-  ["tenant_id", "name"],
-  ["region", "data_residency"],
-  ["plan", "support_tier", "slo_tier"],
-];
 const fieldKeys = {
   tenant_id: "source.hosted.id.16f3dc88ea",
   name: "source.hosted.name.af1e0d31be",
@@ -45,6 +40,12 @@ const fieldKeys = {
   support_tier: "source.support.tier.2dfba0f890",
   slo_tier: "source.slo.tier.9d31a12006",
 } as const;
+type FormField = keyof typeof fieldKeys;
+const stepsFields: FormField[][] = [
+  ["tenant_id", "name"],
+  ["region", "data_residency"],
+  ["plan", "support_tier", "slo_tier"],
+];
 
 export function ManagedTenantProvisioning({ enabled }: { enabled: boolean }) {
   const { user, preview } = useAuth();
@@ -309,7 +310,7 @@ function ProvisioningWorkspace({ principal, enabled }: { principal: ManagedTenan
         ) : (
           <div className="grid gap-4">
             <dl className="grid gap-2 text-sm">
-              {(Object.keys(fieldKeys) as Array<keyof ManagedTenantProvisionRequest>).map((field) => (
+              {(Object.keys(fieldKeys) as FormField[]).map((field) => (
                 <div key={field}>
                   <dt className="font-medium">{t(fieldKeys[field])}</dt>
                   <dd className="wrap-break-word">{review?.[field] || "—"}</dd>

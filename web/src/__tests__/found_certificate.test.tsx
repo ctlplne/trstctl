@@ -19,6 +19,7 @@ const { mock } = vi.hoisted(() => ({
     profiles: vi.fn(),
     externalCAs: vi.fn(),
     getCertificate: vi.fn(),
+    getIdentity: vi.fn(),
     issuanceRequests: vi.fn(),
     issuanceRequestIssuers: vi.fn(),
   },
@@ -120,5 +121,32 @@ describe("replacing a certificate trstctl only found", () => {
     expect(await screen.findByText(/A certificate that an agent installs covers one, shop\.example\.test\./)).toBeInTheDocument();
     expect(screen.getByDisplayValue("shop.example.test")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Request one and install it yourself" })).toHaveAttribute("href", "/request?replaces=cert-1");
+  });
+
+  it("opens the form with a revoked identity as the one to replace, although its page is not loaded", async () => {
+    mock.getIdentity.mockResolvedValue({
+      id: "revoked-1",
+      kind: "x509_certificate",
+      name: "shop.example.test",
+      owner_id: owner.id,
+      status: "revoked",
+      attributes: { deployment_target_id: "target-2" },
+    });
+    const target = (id: string, name: string) => ({ id, name, connector: "nginx", enabled: true, config: {} });
+    render(
+      <MemoryRouter>
+        <AppQueryProvider>
+          <EndpointBindingWorkflow
+            targets={[target("target-1", "Other site"), target("target-2", "Shop")] as never}
+            identities={[]}
+            defaults={{ replace_identity_id: "revoked-1", owner_id: owner.id }}
+            onComplete={() => {}}
+          />
+        </AppQueryProvider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByDisplayValue("Replace the certificate of shop.example.test")).toBeInTheDocument();
+    expect(screen.getByDisplayValue(/^Shop/)).toBeInTheDocument();
+    expect(await screen.findByDisplayValue(/^shop\.example\.test — /)).toHaveValue("revoked-1");
   });
 });

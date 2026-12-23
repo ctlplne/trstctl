@@ -26,7 +26,7 @@ describe("FE↔BE contract (SURFACE-005)", () => {
     // The generated Certificate interface must declare `status` (the field that used to
     // exist on the FE while the backend response lacked it).
     const certBlock = fresh.slice(fresh.indexOf("export interface Certificate"));
-    const body = certBlock.slice(0, certBlock.indexOf("}"));
+    const body = certBlock.slice(0, certBlock.indexOf("\n}"));
     expect(body).toMatch(/\n\s*status\??:/);
   });
 

@@ -18,6 +18,7 @@ const { apiMock } = vi.hoisted(() => ({
     brokerAgentIdentities: vi.fn(),
     kubernetesCSRSupport: vi.fn(),
     kubernetesCertManagerRequests: vi.fn(),
+    kubernetesCertificates: vi.fn(),
     kubernetesTrustBundles: vi.fn(),
     kubernetesTrustRollouts: vi.fn(),
     rotationRuns: vi.fn(),
@@ -82,6 +83,26 @@ describe("workload identity disclosure surface", () => {
         },
       ],
     });
+    apiMock.kubernetesCertificates.mockReset().mockResolvedValue({
+      capability: "native-certificates",
+      served: true,
+      generated_at: "2026-10-06T23:45:30Z",
+      last_sync: "2026-10-06T23:45:30Z",
+      summary: { controllers: 1, complete_controllers: 1, stale_controllers: 0, observed: 1, ready: 0, pending: 0, failed: 1 },
+      controllers: [],
+      objects: [
+        {
+          cluster_id: "sha256:cluster",
+          controller_id: "controller-1",
+          namespace: "shop",
+          name: "web",
+          uid: "native-uid",
+          resource_version: "9",
+          state: "failed",
+          reason: "secret_access_denied",
+        },
+      ],
+    });
     apiMock.kubernetesTrustBundles.mockReset().mockResolvedValue(kubernetesTrustBundleFixture());
     apiMock.kubernetesTrustRollouts.mockReset().mockResolvedValue({ items: [] });
     apiMock.workloadAttesterTrustSources.mockReset().mockResolvedValue({ items: [] });
@@ -93,6 +114,15 @@ describe("workload identity disclosure surface", () => {
         name: "build-host-7",
         status: "offline",
         last_seen_at: new Date(Date.now() - 3_600_000).toISOString(),
+        workload_api: { state: "not_serving", svids_issued: 0, detail: "The host socket is off." },
+      },
+      {
+        // Healthy, and without a Workload API socket, which a host serves only when it is
+        // asked to. It used to count as needing attention.
+        id: "agent-2",
+        name: "certificates-only-host",
+        status: "active",
+        last_seen_at: new Date().toISOString(),
         workload_api: { state: "not_serving", svids_issued: 0, detail: "The host socket is off." },
       },
     ]);
@@ -213,6 +243,9 @@ describe("workload identity disclosure surface", () => {
     expect(apiMock.kubernetesCSRSupport).toHaveBeenCalledTimes(1);
     expect(apiMock.kubernetesTrustBundles).toHaveBeenCalledTimes(1);
     expect(apiMock.kubernetesCertManagerRequests).toHaveBeenCalledTimes(1);
+    const native = await screen.findByRole("table", { name: "Observed objects for trstctl Certificates" });
+    expect(within(native).getByText("shop/web")).toBeInTheDocument();
+    expect(within(native).getByText(/The agent may not write this Secret/)).toBeInTheDocument();
   });
 
   it("bases SSH urgency on observed standing grants, not an unobserved CA posture", async () => {
@@ -240,8 +273,8 @@ describe("workload identity disclosure surface", () => {
     expect(within(trustObjects).getByText("qa-j5-agent-ca")).toBeInTheDocument();
     expect(within(trustObjects).getByText("distributed")).toBeInTheDocument();
     expect(within(trustObjects).getByText("324c0a9b75…82608f")).toBeInTheDocument();
-    expect(screen.getAllByText("1 of 1 controllers completed their last reported pass.")).toHaveLength(3);
-    expect(screen.getAllByText("Stale controllers:")).toHaveLength(3);
+    expect(screen.getAllByText("1 of 1 controllers completed their last reported pass.")).toHaveLength(4);
+    expect(screen.getAllByText("Stale controllers:")).toHaveLength(4);
   });
 
   it("opens the exact cert-manager request from a certificate link", async () => {

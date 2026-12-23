@@ -4,7 +4,7 @@ import { ReadinessPanel } from "@/components/certs";
 
 describe("U1-2 47-day renewal readiness panel", () => {
   it("shows the server's counts of automatic and manual renewal and flags manual certs at risk", () => {
-    render(<ReadinessPanel renewal={{ automatic: 2000, manual: 1000, manual_expiring_47d: 1 }} />);
+    render(<ReadinessPanel renewal={{ automatic: 2000, manual: 1000, manual_expiring_47d: 1, needs_action: 0 }} />);
 
     expect(screen.getByText("67%")).toBeInTheDocument();
     expect(screen.getByText(/1 manual certs expiring within 47 days/)).toHaveClass("text-status-warning");
@@ -12,9 +12,9 @@ describe("U1-2 47-day renewal readiness panel", () => {
   });
 
   it("says 100% only when no certificate is left to renew by hand", () => {
-    const { rerender } = render(<ReadinessPanel renewal={{ automatic: 9999, manual: 1, manual_expiring_47d: 0 }} />);
+    const { rerender } = render(<ReadinessPanel renewal={{ automatic: 9999, manual: 1, manual_expiring_47d: 0, needs_action: 0 }} />);
     expect(screen.getByText("99%")).toBeInTheDocument();
-    rerender(<ReadinessPanel renewal={{ automatic: 9999, manual: 0, manual_expiring_47d: 0 }} />);
+    rerender(<ReadinessPanel renewal={{ automatic: 9999, manual: 0, manual_expiring_47d: 0, needs_action: 0 }} />);
     expect(screen.getByText("100%")).toBeInTheDocument();
   });
 

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
-import { isSignedInPerson, SingleOperatorApproveAction, useSingleOperatorMode } from "@/components/SingleOperatorApproval";
+import { isSignedInPerson, OnlyOperatorOffer, SingleOperatorApproveAction, useSingleOperatorMode } from "@/components/SingleOperatorApproval";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type CAAuthority, type CACeremonyPlanPreview, type CAKeyCeremony } from "@/lib/api";
 import { useApiQuery } from "@/lib/query";
@@ -187,6 +187,7 @@ export function SetupRootCeremony({
             {t("wizard.authority.refresh")}
           </Button>
           {sole && !quorum && <SingleOperatorApproveAction busy={busy} onConfirm={() => action(approve)} />}
+          <OnlyOperatorOffer wanted={isOpener && row?.status === "pending" && !quorum} />
           <Button type="button" disabled={busy || !row || (!quorum && !creating && !resultID)} onClick={() => void action(create)}>
             {t(recordedRoot ? "wizard.authority.selectCreated" : creating || resultID ? "wizard.authority.recover" : "wizard.authority.create")}
           </Button>

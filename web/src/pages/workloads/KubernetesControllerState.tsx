@@ -27,7 +27,7 @@ export function KubernetesControllerState({
   onRefresh,
   requestUID,
 }: {
-  kind: "csr" | "cert-manager" | "trust-bundle";
+  kind: "csr" | "cert-manager" | "native" | "trust-bundle";
   report: Report | null;
   loading: boolean;
   onRefresh: () => void;
@@ -45,10 +45,20 @@ export function KubernetesControllerState({
   const reasonLabel = (reason: string) => {
     if (reason === "issuer_binding_mismatch") return t("workloads.kubernetesLive.issuerBindingMismatch");
     if (reason === "invalid_signer_name") return t("workloads.kubernetesLive.invalidSignerName");
+    if (reason === "secret_access_denied") return t("workloads.kubernetesLive.secretAccessDenied");
+    if (reason === "issuer_not_found") return t("workloads.kubernetesLive.issuerNotFound");
     return reason;
   };
-  const label =
-    kind === "csr" ? t("workloads.kubernetesCSR.heading") : kind === "cert-manager" ? t("workloads.certManager.heading") : t("workloads.trustBundles.heading");
+  const label = t(
+    (
+      {
+        csr: "workloads.kubernetesCSR.heading",
+        "cert-manager": "workloads.certManager.heading",
+        native: "workloads.nativeCertificates.heading",
+        "trust-bundle": "workloads.trustBundles.heading",
+      } as const
+    )[kind],
+  );
   const columns: Array<DataGridColumn<KubernetesPostureObject>> = [
     {
       id: "object",

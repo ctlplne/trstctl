@@ -224,6 +224,8 @@ describe("first-run wizard", () => {
     await user.clear(field);
     await user.type(field, "Platform Engineering");
     expect(apiMock.putSingleOperator).not.toHaveBeenCalled();
+    // Without an answer the approvals would wait for a second person who may not exist.
+    expect(screen.getByRole("button", { name: "Save and continue" })).toBeDisabled();
     await user.selectOptions(screen.getByRole("combobox", { name: "Who approves requests?" }), "self");
     await user.click(screen.getByRole("button", { name: "Save and continue" }));
     expect(await screen.findByRole("heading", { name: "Confirm certificate signing" })).toBeInTheDocument();

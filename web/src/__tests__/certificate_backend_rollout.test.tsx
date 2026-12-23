@@ -118,7 +118,9 @@ function setup(): LifecycleCockpitProps {
       key_algorithms: [],
       recorded_by_day: [],
       expiring_by_day: [],
-      renewal: { automatic: 0, manual: 0, manual_expiring_47d: 0 },
+      expiring_by_15_days: [],
+      without_owner: 0,
+      renewal: { automatic: 0, manual: 0, manual_expiring_47d: 0, needs_action: 0 },
       expiring_path: "/certificates",
       inventory_path: "/certificates",
       summary: {

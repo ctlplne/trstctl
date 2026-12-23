@@ -5,7 +5,7 @@ import { ComplianceEvidencePackPanel } from "@/components/ComplianceEvidencePack
 import { PolicyRuleEditor } from "@/pages/policy/PolicyRuleEditor";
 import { AccessReviewGenerate, AccessReviewItemEvidence, AccessReviewOutcome, AccessReviewSignedResult } from "@/pages/policy/AccessReviewActs";
 import { useAuth } from "@/auth/AuthProvider";
-import { SingleOperatorApproveAction, isSignedInPerson, useSingleOperatorMode } from "@/components/SingleOperatorApproval";
+import { OnlyOperatorOffer, SingleOperatorApproveAction, isSignedInPerson, useSingleOperatorMode } from "@/components/SingleOperatorApproval";
 import { hasPermission } from "@/lib/access";
 import { AppQueryProvider, useApiQuery, useHasAppQueryProvider, useQueryClient } from "@/lib/query";
 import { useRuntimeOperationExecution } from "@/lib/capabilities";
@@ -1914,6 +1914,7 @@ function AccessChangeRequestPanel({
               {t("policy.accessChange.approve")}
             </Button>
             {singleOperatorOn && ownRequest ? <SingleOperatorApproveAction busy={busy} onConfirm={() => onDecision(request, "approved", true)} /> : null}
+            <OnlyOperatorOffer wanted={ownRequest} />
             <Button type="button" variant="outline" disabled={busy || !reason.trim()} onClick={deny}>
               {t("policy.accessChange.deny")}
             </Button>

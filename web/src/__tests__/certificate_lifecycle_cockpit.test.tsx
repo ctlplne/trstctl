@@ -118,6 +118,9 @@ async function openCertificateEvidence() {
   return screen.findByRole("dialog", { name: "Certificate details" });
 }
 
+/** The reads of the inventory table; the action queue has its own. */
+const inventoryReads = () => apiMock.certificatePage.mock.calls.filter(([options]) => !(options as { needsAction?: boolean } | undefined)?.needsAction);
+
 describe("Certificate Lifecycle cockpit", () => {
   it("shows the full SHA-256 fingerprint and serial in Review without hover or clipboard access", async () => {
     const fingerprint = "0123456789abcdef".repeat(4);
@@ -1076,7 +1079,7 @@ describe("Certificate Lifecycle cockpit", () => {
     });
     renderPage();
     const cockpit = await screen.findByRole("region", { name: "Certificate Lifecycle cockpit" });
-    expect(within(cockpit).getByText(/No loaded certificate needs action/)).toBeInTheDocument();
+    expect(await within(cockpit).findByText(/^No certificate needs action/)).toBeInTheDocument();
     expect(within(cockpit).getByText("0", { selector: "[data-metric='owner-gaps']" })).toBeInTheDocument();
     expect(within(cockpit).queryByText("Manual renewal")).not.toBeInTheDocument();
     const inventory = await screen.findByRole("table", { name: "Inventoried certificates" });
@@ -1736,7 +1739,8 @@ describe("Certificate Lifecycle cockpit", () => {
       { id: "lifecycle-revoked", lifecycle_status: "revoked" },
       { id: "future", status: "active", not_after: "2027-08-24T11:00:00Z" },
     ].map((item) => ({ ...leaf, ...item, fingerprint: "fp-" + item.id }));
-    apiMock.certificatePage.mockResolvedValue({ items });
+    // The server lists what needs a person; the inventory has all of them.
+    apiMock.certificatePage.mockImplementation(async (options?: { needsAction?: boolean }) => ({ items: options?.needsAction ? items.slice(0, 2) : items }));
     renderPage();
     const queue = within(await screen.findByRole("table", { name: "Certificate action queue" }));
     expect(queue.getByText("certificate/outstanding")).toBeInTheDocument();
@@ -1776,7 +1780,52 @@ describe("Certificate Lifecycle cockpit", () => {
     expect(screen.getByText("36", { selector: "[data-metric='expired']" })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Show the first 10 actions" }));
     expect(queue.getAllByText("Certificate is expired")).toHaveLength(10);
-    expect(apiMock.certificatePage).toHaveBeenCalledTimes(1);
+    expect(inventoryReads()).toHaveLength(1);
+  });
+
+  it("reads the queue and the counts from the whole inventory, not from the rows on the page", async () => {
+    const [owner] = await apiMock.owners();
+    const row = (id: string, extra = {}) => ({
+      id,
+      tenant_id: "tenant-1",
+      owner_id: owner.id,
+      subject: `CN=${id}.example.test`,
+      status: "active",
+      fingerprint: "fp-" + id,
+      // An hour of life: due soon, and renewed without anybody.
+      not_after: "2026-08-24T13:00:00Z",
+      ...extra,
+    });
+    const page = Array.from({ length: 20 }, (_, i) => row("site-" + i));
+    const initial = await apiMock.certificateHealth();
+    const health = (needs_action: number) => ({
+      ...initial,
+      without_owner: 7,
+      expiring_by_15_days: [40, 0, 3, 0, 0, 0],
+      renewal: { automatic: 1240, manual: 3, manual_expiring_47d: 0, needs_action },
+    });
+    apiMock.certificateHealth.mockResolvedValue(health(0));
+    apiMock.certificatePage.mockImplementation(async (options?: { needsAction?: boolean }) =>
+      options?.needsAction ? { items: [] } : { items: page, next_cursor: "more" },
+    );
+    const quiet = renderPage();
+    const cockpit = within(await screen.findByRole("region", { name: "Certificate Lifecycle cockpit" }));
+    expect(await cockpit.findByText("No certificate needs action. 1,240 renew without you.")).toBeInTheDocument();
+    expect(cockpit.getByText("7", { selector: "[data-metric='owner-gaps']" })).toBeInTheDocument();
+    const windows = within(cockpit.getByRole("table", { name: "Certificate work arrival data" })).getAllByRole("cell");
+    expect(windows.map((cell) => cell.textContent)).toEqual(["40", "0", "3", "0", "0", "0"]);
+    quiet.unmount();
+
+    apiMock.certificateHealth.mockResolvedValue(health(130));
+    const beyond = row("beyond-the-page", { status: "expired", lifecycle_status: "active", not_after: "2026-08-20T12:00:00Z" });
+    apiMock.certificatePage.mockImplementation(async (options?: { needsAction?: boolean }) =>
+      options?.needsAction ? { items: [beyond], next_cursor: "more" } : { items: page, next_cursor: "more" },
+    );
+    renderPage();
+    expect(await screen.findByText(/^130 certificates need action/)).toBeInTheDocument();
+    const queue = within(screen.getByRole("table", { name: "Certificate action queue" }));
+    expect(queue.getAllByRole("row")).toHaveLength(2);
+    expect(queue.getByText("beyond-the-page.example.test")).toBeInTheDocument();
   });
 
   it("updates a short-lived deadline when expiry passes while the page stays open", async () => {
@@ -1844,7 +1893,7 @@ describe("Certificate Lifecycle cockpit", () => {
       await vi.advanceTimersByTimeAsync(31_000);
     });
     expect(apiMock.certificateHealth).toHaveBeenCalledTimes(3);
-    expect(apiMock.certificatePage).toHaveBeenCalledTimes(1);
+    expect(inventoryReads()).toHaveLength(1);
   });
 
   it("makes failed expiry refresh unavailable instead of presenting a stale safe zero", async () => {

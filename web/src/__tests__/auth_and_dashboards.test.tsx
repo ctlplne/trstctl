@@ -236,7 +236,7 @@ function certificateHealthFixture(summary: Record<string, unknown>, rest: Record
     key_algorithms: [],
     recorded_by_day: [],
     expiring_by_day: [],
-    renewal: { automatic: 0, manual: 0, manual_expiring_47d: 0 },
+    renewal: { automatic: 0, manual: 0, manual_expiring_47d: 0, needs_action: 0 },
     ...rest,
   };
 }
@@ -817,7 +817,7 @@ describe("auth + dashboards", () => {
           ],
           recorded_by_day: [{ day: dayFromNow(-1).slice(0, 10), count: 411 }],
           expiring_by_day: [{ day: dayFromNow(3).slice(0, 10), count: 1204 }],
-          renewal: { automatic: 13_200, manual: 26_800, manual_expiring_47d: 317 },
+          renewal: { automatic: 13_200, manual: 26_800, manual_expiring_47d: 317, needs_action: 0 },
         },
       ),
     );

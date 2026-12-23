@@ -11,6 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { unresolvedIssuance } from "@/lib/issuanceRequestRecovery";
 import { externalSigningGuidance } from "@/lib/vaultSigning";
+import { certificateSerial } from "@/lib/certificatePresentation";
 import { api, type IdentityApplicationView } from "@/lib/api";
 import { endpointBindingDefaultsHref } from "@/lib/endpointBindingDefaults";
 import { useApiQuery } from "@/lib/query";
@@ -321,7 +322,7 @@ function ApplicationDetails({ view, formatDateTime }: { view: IdentityApplicatio
         <Fact label={t("identities.application.certificate")}>
           {certificate ? (
             <>
-              <CredentialChip value={certificate.serial || "-"} label={t("source.serial.8ea0949377")} />
+              <CredentialChip value={certificateSerial(certificate.serial || "-")} label={t("source.serial.8ea0949377")} />
               {certificate.fingerprint && <Fingerprint label={t("identities.application.inventoryFingerprint")} value={certificate.fingerprint} />}
               <span className="block text-xs text-muted-foreground">
                 {t("identities.certificate.expires")}: {formatDateTime(certificate.not_after)}

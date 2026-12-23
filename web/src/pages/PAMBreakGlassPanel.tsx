@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog } from "@/components/Dialog";
-import { SingleOperatorApproveAction, useSingleOperatorMode } from "@/components/SingleOperatorApproval";
+import { OnlyOperatorOffer, SingleOperatorApproveAction, useSingleOperatorMode } from "@/components/SingleOperatorApproval";
 import { CredentialChip } from "@/components/CredentialChip";
 import { ErrorState, LoadingState, UnavailableState } from "@/components/StatePrimitives";
 
@@ -71,9 +71,8 @@ export function PAMBreakGlassPanel({ subject, canRelease, canReview }: { subject
   const reviewForm = useRef<HTMLFormElement | null>(null);
   const [draft, setReviewing] = useState<ReviewDraft | null>(null);
   const [busy, setBusy] = useState(false);
-  const singleOperatorOn = useSingleOperatorMode(
-    canReview && (grants.data?.items ?? []).some((grant) => grant.responder === subject && grant.review.status === "pending"),
-  );
+  const ownReviewPending = canReview && (grants.data?.items ?? []).some((grant) => grant.responder === subject && grant.review.status === "pending");
+  const singleOperatorOn = useSingleOperatorMode(ownReviewPending);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const keys = useRef({ release: crypto.randomUUID(), checkin: crypto.randomUUID() });
@@ -239,6 +238,7 @@ export function PAMBreakGlassPanel({ subject, canRelease, canReview }: { subject
       {grants.error ? <ErrorState title={t("admin.access.breakglass.grantsError")} /> : null}
       {grants.loading ? <LoadingState>{t("admin.access.breakglass.loading")}</LoadingState> : null}
       {!grants.error && grants.data && items.length === 0 ? <UnavailableState title={t("admin.access.breakglass.noGrants")} /> : null}
+      <OnlyOperatorOffer wanted={ownReviewPending} />
       {items.length > 0 ? (
         <div className="overflow-auto" tabIndex={0} role="region" aria-label={t("admin.access.breakglass.grants")}>
           <table className="ui-table">

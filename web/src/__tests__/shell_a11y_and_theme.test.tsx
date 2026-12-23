@@ -17,6 +17,7 @@ const { apiMock } = vi.hoisted(() => ({
     certificates: vi.fn(),
     certificatePage: vi.fn(),
     identities: vi.fn(),
+    identityPage: vi.fn(),
     owners: vi.fn(),
     risk: vi.fn(),
     secretPage: vi.fn(),
@@ -141,16 +142,9 @@ describe("app shell accessibility and theme", () => {
         },
       ],
     });
-    apiMock.identities.mockResolvedValue([
-      {
-        id: "id-1",
-        kind: "workload_identity",
-        name: "payments-worker",
-        owner_id: "owner-1",
-        status: "issued",
-        tenant_id: "t1",
-      },
-    ]);
+    const worker = { id: "id-1", kind: "workload_identity", name: "payments-worker", owner_id: "owner-1", status: "issued", tenant_id: "t1" };
+    apiMock.identities.mockResolvedValue([worker]);
+    apiMock.identityPage.mockResolvedValue({ items: [worker] });
     apiMock.secretPage.mockResolvedValue({ items: [{ name: "payments/db/password", version: 3 }] });
     apiMock.accessRoles.mockResolvedValue({
       items: [

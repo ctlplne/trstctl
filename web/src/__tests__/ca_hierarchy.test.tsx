@@ -33,6 +33,7 @@ const { apiMock } = vi.hoisted(() => ({
     previewCACeremony: vi.fn(),
     createCACeremony: vi.fn(),
     caCeremony: vi.fn(),
+    caCeremonies: vi.fn(),
     approveCACeremony: vi.fn(),
     cancelCACeremony: vi.fn(),
     importOfflineRootCA: vi.fn(),
@@ -145,6 +146,7 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
       preview_external_effects: [],
     });
     apiMock.createCACeremony.mockResolvedValue({ id: ceremonyID, purpose, threshold: 2, approvals: 0, status: "pending" });
+    apiMock.caCeremonies.mockReset().mockResolvedValue([]);
     apiMock.caCeremony
       .mockResolvedValueOnce({ id: ceremonyID, purpose, threshold: 2, approvals: 2, status: "pending" })
       .mockResolvedValueOnce({ id: ceremonyID, purpose, threshold: 2, approvals: 2, status: "completed" });
@@ -1515,6 +1517,32 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     await waitFor(() => expect(apiMock.caCeremony).toHaveBeenCalledWith(id));
     expect(await screen.findByRole("button", { name: `Approve ceremony ${id}` })).toBeEnabled();
     expect(screen.getByText("eval-admin")).toBeInTheDocument();
+  });
+
+  it("shows a custodian the ceremonies that wait, without anybody sending an ID", async () => {
+    session.subject = "second-custodian";
+    const user = userEvent.setup();
+    const id = "a6e2d916-0d8a-4e3d-8a06-222fe0f60b80";
+    const pending = {
+      id,
+      tenant_id: "11111111-1111-4111-8111-111111111111",
+      purpose: "root:reviewed-spec",
+      threshold: 2,
+      approvals: 1,
+      status: "pending",
+      opener: "eval-admin",
+      created_at: "2026-10-06T16:42:00Z",
+    };
+    apiMock.caCeremonies.mockResolvedValue([pending]);
+    apiMock.caCeremony.mockResolvedValue(pending);
+    renderCAHierarchy("/ca-hierarchy?tab=lifecycle");
+
+    expect(await screen.findByText(/opened by eval-admin on .*, 1 of 2 approvals/)).toBeInTheDocument();
+    expect(apiMock.caCeremonies).toHaveBeenCalledWith("pending");
+    await user.click(screen.getByRole("button", { name: "Open root:reviewed-spec" }));
+    await waitFor(() => expect(apiMock.caCeremony).toHaveBeenCalledWith(id));
+    expect(await screen.findByRole("button", { name: `Approve ceremony ${id}` })).toBeEnabled();
+    expect(screen.queryByRole("heading", { name: "Waiting for approval" })).not.toBeInTheDocument();
   });
 
   it.each([

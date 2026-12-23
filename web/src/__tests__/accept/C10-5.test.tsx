@@ -59,7 +59,7 @@ describe("C10-5 dashboard trend charts", () => {
         { day: "2026-07-08", count: 1 },
         { day: "2026-08-20", count: 1 },
       ],
-      renewal: { automatic: 0, manual: 3, manual_expiring_47d: 0 },
+      renewal: { automatic: 0, manual: 3, manual_expiring_47d: 0, needs_action: 0 },
     });
     apiMock.rotationRuns.mockResolvedValue({
       items: [

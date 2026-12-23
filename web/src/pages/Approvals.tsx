@@ -44,7 +44,7 @@ import { SlackApprovalsPanel } from "./SlackApprovalsPanel";
 import { CloudChangeIntent } from "./discovery/CloudChangeIntent";
 import { getCloudMachineChange } from "@/lib/cloudMachineApi";
 import { useApiQuery, useQueryClient } from "@/lib/query";
-import { SingleOperatorApproveAction, useSingleOperatorMode } from "@/components/SingleOperatorApproval";
+import { OnlyOperatorOffer, SingleOperatorApproveAction, useSingleOperatorMode } from "@/components/SingleOperatorApproval";
 
 type Notice = { kind: "permission" | "error"; message: string };
 type OpenSections = { queue: boolean; history: boolean; specialized: boolean; slack: boolean };
@@ -604,6 +604,7 @@ function ScopedApprovals({ scope }: { scope: string }) {
           </Button>
         }
       />
+      <OnlyOperatorOffer wanted={hasOwnRequest && hasPermission(user, "access:read")} />
 
       <section aria-labelledby="approval-summary-heading" className="ui-panel grid gap-4 p-comfortable">
         <div className="grid gap-1">

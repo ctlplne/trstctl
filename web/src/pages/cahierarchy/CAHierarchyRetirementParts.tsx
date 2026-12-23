@@ -3,7 +3,7 @@ import { CEREMONY_SERVER_FLOOR } from "@/lib/rootCeremony";
 import { useRuntimeOperationExecution } from "@/lib/capabilities";
 import { newIdempotencyKey } from "@/lib/apiTransport";
 import { useAuth } from "@/auth/AuthProvider";
-import { SingleOperatorApproveAction, isSignedInPerson, useSingleOperatorMode } from "@/components/SingleOperatorApproval";
+import { OnlyOperatorOffer, SingleOperatorApproveAction, isSignedInPerson, useSingleOperatorMode } from "@/components/SingleOperatorApproval";
 import { useEffect, useMemo, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
@@ -470,6 +470,7 @@ function RetirementChecklistPanel({ keyId }: { keyId: string }) {
                 </dl>
               )}
               <p>{translateNow("caHierarchy.release.distinctApprovers")}</p>
+              <OnlyOperatorOffer wanted={isSignedInPerson(releaseCeremony.opener, user) && releaseCeremony.status === "pending"} />
               <div className="flex flex-wrap gap-2">
                 <Button
                   type="button"

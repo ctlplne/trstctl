@@ -45,7 +45,11 @@ const initialActionLimit = 10;
 type Evidence<T> = T[] | null;
 
 export interface LifecycleCockpitProps {
+  /** The rows that the inventory table has loaded. */
   certificates: Certificate[];
+  /** Those of the whole inventory that a person has to look at, as the server lists them;
+   * null or absent while that is not known. */
+  attention?: Evidence<Certificate>;
   health: CertificateHealthDashboard;
   healthRefreshing?: boolean;
   healthUnavailable?: boolean;
@@ -258,7 +262,7 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
   const { transitionReason } = useLifecycleAccess();
   const { user } = useAuth();
   const canVisit = (path: string) => hasAnyPermission(user, permissionAnyForPath(path));
-  const { t, locale, timeZone, formatDateTime } = useTranslation();
+  const { t, locale, timeZone, formatDateTime, formatNumber } = useTranslation();
   const { certificates, onExpiryBoundary } = props;
   const [now, setNow] = useState(Date.now);
   const [showAllActions, setShowAllActions] = useState(false);
@@ -292,13 +296,15 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
   const ownerByID = new Map(owners.map((owner) => [owner.id, owner]));
   const evidenceObserved = props.identities !== null && props.rotationRuns !== null;
   const deliveriesObserved = props.identities !== null && props.deliveries !== null;
-  const liveCertificates = props.certificates.filter(isLiveCertificate);
-  const certificateFingerprints = new Set(props.certificates.map((certificate) => certificate.fingerprint));
+  const attentionIDs = new Set((props.attention ?? []).map((certificate) => certificate.id));
+  const candidates = [...(props.attention ?? []), ...props.certificates.filter((certificate) => !attentionIDs.has(certificate.id))];
+  const liveCertificates = candidates.filter(isLiveCertificate);
+  const certificateFingerprints = new Set(candidates.map((certificate) => certificate.fingerprint));
   const certificateIdentityIDs = new Set(
-    props.certificates.map((certificate) => certificateIdentity(certificate, identities)?.id).filter((identityID): identityID is string => Boolean(identityID)),
+    candidates.map((certificate) => certificateIdentity(certificate, identities)?.id).filter((identityID): identityID is string => Boolean(identityID)),
   );
   const certificateDestinations = new Set(
-    props.certificates.map((certificate) => certificate.deployment_location).filter((destination): destination is string => Boolean(destination)),
+    candidates.map((certificate) => certificate.deployment_location).filter((destination): destination is string => Boolean(destination)),
   );
   const scopedRuns = runs.filter(
     (run) =>
@@ -313,7 +319,7 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
       Boolean(delivery.destination && certificateDestinations.has(delivery.destination)),
   );
 
-  const allActionRows = props.certificates
+  const allActionRows = candidates
     .map((certificate): ActionRow | null => {
       if (!isLiveCertificate(certificate) || certificate.expected_ephemeral_expiry) return null;
       const days = daysUntil(certificate.not_after, now);
@@ -332,7 +338,11 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
       // does not retire the leaf or prove that a replacement was deployed.
       const expired = certificate.status === "expired" || (days !== null && days < 0);
       const urgentExpiry = expired || expiresWithinDays(certificate.not_after, now, 30);
-      if (!urgentExpiry && !renewalFailure && !deploymentFailure && hasOwner && (!ownerObserved || reachable)) return null;
+      // The server knows which certificates renew by themselves. Of the others on this page,
+      // only one with a failure that the list of recent runs shows needs a person.
+      if (props.attention) {
+        if (!attentionIDs.has(certificate.id) && !renewalFailure && !deploymentFailure) return null;
+      } else if (!urgentExpiry && !renewalFailure && !deploymentFailure && hasOwner && (!ownerObserved || reachable)) return null;
 
       const deadline = certificateDeadline(certificate.not_after, now, t);
 
@@ -419,7 +429,10 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
     .sort((left, right) => right.priority - left.priority);
 
   const actionRows = showAllActions ? allActionRows : allActionRows.slice(0, initialActionLimit);
-  const ownerGaps = allActionRows.filter((row) => row.ownerGap).length;
+  const ownerGaps = props.health.without_owner ?? allActionRows.filter((row) => row.ownerGap).length;
+  // The queue holds at most one page; the count covers the inventory.
+  const queued = allActionRows.filter((row) => attentionIDs.has(row.certificate.id)).length;
+  const attentionCount = Math.max(props.attention ? (props.health.renewal?.needs_action ?? 0) : 0, queued) + allActionRows.length - queued;
   const renewalFailures = scopedRuns.filter((run) => run.status === "failed").length;
   // The chart keeps historical attempts, but the alert is a current repair
   // queue. A verified retry or successor must clear a prior failed/delivered
@@ -452,7 +465,10 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
     .filter((issue): issue is NonNullable<ReturnType<typeof deliveryIssue>> => issue !== null);
   const deploymentFailures = deploymentIssues.length;
   const onlyExplicitDeploymentFailures = deploymentIssues.length > 0 && deploymentIssues.every((issue) => issue === "failed");
-  const arrival = workArrivalData(props.certificates, now, (start, end) => t("certificateCockpit.arrival.range", { start: String(start), end: String(end) }));
+  const arrivalRange = (start: number, end: number) => t("certificateCockpit.arrival.range", { start: String(start), end: String(end) });
+  const arrival = props.health.expiring_by_15_days
+    ? props.health.expiring_by_15_days.map((value, index) => ({ label: arrivalRange(index * 15, index * 15 + 14), value, tone: "warning" as const }))
+    : workArrivalData(props.certificates, now, arrivalRange);
   const outcomes = outcomeData(scopedRuns, scopedDeliveries, locale, timeZone, t("audit.design.result.succeeded"), t("audit.design.result.failed"), now);
   const deadUrgent = (props.notifications ?? []).filter(
     (notification) =>
@@ -473,11 +489,13 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
             {t("certificateCockpit.title")}
           </h2>
           <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
-            {allActionRows.length === 1
+            {attentionCount === 1
               ? t("certificateCockpit.answer.single")
-              : allActionRows.length > 1
-                ? t("certificateCockpit.answer.attention", { count: String(allActionRows.length) })
-                : t("certificateCockpit.answer.clear")}
+              : attentionCount > 1
+                ? t("certificateCockpit.answer.attention", { count: formatNumber(attentionCount) })
+                : props.attention
+                  ? t("certificateCockpit.answer.allClear", { count: formatNumber(props.health.renewal?.automatic ?? 0) })
+                  : t("certificateCockpit.answer.clear")}
           </p>
           {actionRows.some(({ certificate }) => expiresWithinDays(certificate.not_after, now, 30) && !expiresWithinDays(certificate.not_after, now, 7)) && (
             <p className="mt-1 max-w-3xl text-caption text-muted-foreground">{t("certificateCockpit.answer.renewalWindow")}</p>
@@ -523,7 +541,7 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
           <MetricLink
             to="/owners?status=orphaned"
             label={t("certificateCockpit.metric.ownerGaps")}
-            value={props.owners === null ? t("source.not.checked.d3tri00006") : ownerGaps}
+            value={props.health.without_owner === undefined && props.owners === null ? t("source.not.checked.d3tri00006") : ownerGaps}
             metric="owner-gaps"
             urgent={ownerGaps > 0}
           />

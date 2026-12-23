@@ -2,8 +2,10 @@
 
 import { useState } from "react";
 import { api } from "@/lib/api";
-import { useApiQuery } from "@/lib/query";
+import { newIdempotencyKey } from "@/lib/apiTransport";
+import { useApiQuery, useQueryClient } from "@/lib/query";
 import { useTranslation } from "@/i18n/I18nProvider";
+import { useCan } from "@/components/rbac";
 import { Button } from "@/components/ui/button";
 
 /** True when `owner` (a requester, opener or responder) is the signed-in person. */
@@ -79,6 +81,53 @@ export function SingleOperatorApproveAction({
           {t("singleOperator.approve.confirm")}
         </Button>
       </div>
+    </div>
+  );
+}
+
+/** Shown beside a person's own waiting request while nobody else can operate the tenant
+ * and single-operator mode is off. Such a request asks for an approver who does not exist,
+ * and nothing else on these screens says how to go on. */
+export function OnlyOperatorOffer({ wanted }: { wanted: boolean }) {
+  const { t } = useTranslation();
+  const isAdministrator = useCan("*");
+  const queryClient = useQueryClient();
+  const available = typeof api.singleOperator === "function";
+  const setting = useApiQuery(singleOperatorQueryKey, () => api.singleOperator(), { enabled: wanted && available, retry: false });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const policy = setting.data;
+  if (!wanted || !policy || policy.enabled || policy.available === false || !policy.only_operator) return null;
+  return (
+    <div role="group" aria-label={t("singleOperator.offer.label")} className="grid gap-2 rounded-control border border-border bg-muted p-3 text-sm">
+      <p>{t("singleOperator.offer.body")}</p>
+      {isAdministrator ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="justify-self-start"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            setError("");
+            api
+              .putSingleOperator({ enabled: true }, newIdempotencyKey())
+              .then((saved) => queryClient.setQueryData(singleOperatorQueryKey, saved))
+              .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)))
+              .finally(() => setBusy(false));
+          }}
+        >
+          {t("singleOperator.turnOn")}
+        </Button>
+      ) : (
+        <p className="text-muted-foreground">{t("singleOperator.adminOnly")}</p>
+      )}
+      {error ? (
+        <p role="alert" className="text-destructive">
+          {error}
+        </p>
+      ) : null}
     </div>
   );
 }

@@ -14,6 +14,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
 });
 vi.mock("@/components/rbac", () => ({ useCan: () => rbac.admin }));
 
+import { OnlyOperatorOffer } from "@/components/SingleOperatorApproval";
 import { SingleOperatorPanel } from "@/components/SingleOperatorPanel";
 
 function renderPanel() {
@@ -103,5 +104,55 @@ describe("SingleOperatorPanel", () => {
     renderPanel();
     await user.click(await screen.findByRole("button", { name: "Turn on single-operator mode" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("single-operator mode is not available under regulated governance");
+  });
+});
+
+// A one-person installation whose own request waits for an approver who does not exist.
+describe("OnlyOperatorOffer", () => {
+  const off = { available: true, configured: false, enabled: false, only_operator: true, guidance: "", set_by: "", set_at: "" };
+  const offer = (wanted = true) =>
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <OnlyOperatorOffer wanted={wanted} />
+      </QueryClientProvider>,
+    );
+
+  beforeEach(() => {
+    rbac.admin = true;
+    apiMock.singleOperator.mockReset().mockResolvedValue(off);
+    apiMock.putSingleOperator.mockReset().mockResolvedValue({ ...off, configured: true, enabled: true });
+  });
+
+  it("offers the mode to the only operator and disappears once it is on", async () => {
+    const user = userEvent.setup();
+    offer();
+    expect(await screen.findByText(/nobody else can approve this/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Turn on single-operator mode" }));
+    expect(apiMock.putSingleOperator).toHaveBeenCalledWith({ enabled: true }, expect.any(String));
+    await waitFor(() => expect(screen.queryByRole("group", { name: "Approve on your own" })).not.toBeInTheDocument());
+  });
+
+  it("tells someone without the administrator permission who can turn it on", async () => {
+    rbac.admin = false;
+    offer();
+    expect(await screen.findByText(/nobody else can approve this/)).toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["a second operator exists", { only_operator: false }],
+    ["the mode is on", { enabled: true }],
+    ["the deployment does not allow it", { available: false }],
+    ["an older server does not say", { only_operator: undefined }],
+  ])("says nothing when %s", async (_, change) => {
+    apiMock.singleOperator.mockResolvedValue({ ...off, ...change });
+    offer();
+    await waitFor(() => expect(apiMock.singleOperator).toHaveBeenCalled());
+    expect(screen.queryByRole("group")).not.toBeInTheDocument();
+  });
+
+  it("does not read the setting for somebody else's request", () => {
+    offer(false);
+    expect(apiMock.singleOperator).not.toHaveBeenCalled();
   });
 });

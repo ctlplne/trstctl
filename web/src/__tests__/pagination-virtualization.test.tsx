@@ -40,9 +40,10 @@ describe("pagination virtualization", () => {
   });
 
   it("consumes next_cursor, accumulates the next page, and windows the large table", async () => {
-    apiMock.certificatePage
-      .mockResolvedValueOnce({ items: certificates(0, 70), next_cursor: "cursor-2" })
-      .mockResolvedValueOnce({ items: certificates(70, 70), next_cursor: "" });
+    apiMock.certificatePage.mockImplementation(async (options) => {
+      if (options.needsAction) return { items: [] };
+      return options.cursor ? { items: certificates(70, 70), next_cursor: "" } : { items: certificates(0, 70), next_cursor: "cursor-2" };
+    });
 
     const user = userEvent.setup();
     render(
@@ -57,7 +58,7 @@ describe("pagination virtualization", () => {
     await user.click(screen.getByRole("button", { name: /load next page/i }));
 
     await waitFor(() =>
-      expect(apiMock.certificatePage).toHaveBeenNthCalledWith(2, {
+      expect(apiMock.certificatePage).toHaveBeenCalledWith({
         query: undefined,
         signal: expect.any(AbortSignal),
         limit: 20,

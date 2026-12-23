@@ -11823,6 +11823,11 @@ export const messages = {
   },
   "admin.system.healthIssueOne": { defaultMessage: "1 issue needs attention", description: "Health answer for one served issue." },
   "admin.system.healthIssues": { defaultMessage: "{count} issues need attention", description: "Health answer for multiple served issues." },
+  "admin.system.servicesNotReady": {
+    defaultMessage: "Services that are not ready",
+    description: "Label of the list of failed dependency probes in the health answer.",
+  },
+  "admin.system.serviceNotReady": { defaultMessage: "{service} is not ready.", description: "One failed dependency probe in the health answer." },
   "admin.system.healthIssuesBody": {
     defaultMessage: "The checks found work to do. Fix the first issue, then return here until the answer is clear.",
     description: "Plain recovery sequence for a non-green health answer.",
@@ -16430,11 +16435,11 @@ export const messages = {
     description: "Empty state when the revocation center has no eligible identity or exact certificate record.",
   },
   "certificates.revocation.lifecycleGroup": {
-    defaultMessage: "Managed lifecycle identities",
+    defaultMessage: "Managed identities: also ends the renewals, nothing is replaced",
     description: "Selector group for event-sourced managed identities.",
   },
   "certificates.revocation.recordsGroup": {
-    defaultMessage: "Exact certificate records",
+    defaultMessage: "Certificates: trstctl replaces one that is in service",
     description: "Selector group for shared certificate inventory records.",
   },
   "certificates.revocation.recordOption": {
@@ -17330,6 +17335,24 @@ export const messages = {
   "certificateCockpit.answer.attention": {
     defaultMessage: "{count} certificates need action. Start with the first row; the evidence below explains why.",
     description: "Answer-first certificate attention summary.",
+  },
+  "certificates.deployments.verified": {
+    defaultMessage: "Installed and seen in use there on {at}.",
+    description: "A destination that was verified to present the certificate, after its name.",
+  },
+  "certificates.deployments.delivered": {
+    defaultMessage: "Delivered there on {at}. Nothing has checked that the service presents it.",
+    description: "A destination that received the certificate without a check, after its name.",
+  },
+  "certificates.deployments.replaced": {
+    defaultMessage: "It holds another certificate now.",
+    description: "What a destination of this certificate holds since.",
+  },
+  "certificates.deployments.removed": { defaultMessage: "It was removed since.", description: "What a destination of this certificate holds since." },
+  "certificates.deployments.failed": { defaultMessage: "A later operation there failed.", description: "What a destination of this certificate holds since." },
+  "certificateCockpit.answer.allClear": {
+    defaultMessage: "No certificate needs action. {count} renew without you.",
+    description: "Certificate summary when the whole inventory was checked and nothing needs a person.",
   },
   "certificateCockpit.answer.clear": {
     defaultMessage: "No loaded certificate needs action from the evidence currently available.",
@@ -18512,6 +18535,13 @@ export const messages = {
     defaultMessage: "Find ceremony by ID",
     description: "Exact lookup label for a separately signed-in CA custodian.",
   },
+  "caHierarchy.ceremonyWaiting.title": { defaultMessage: "Waiting for approval", description: "Heading of the CA key ceremonies that wait for a custodian." },
+  "caHierarchy.ceremonyWaiting.row": {
+    defaultMessage: "opened by {opener} on {at}, {approvals} of {threshold} approvals",
+    description: "One waiting CA key ceremony, after its purpose.",
+  },
+  "caHierarchy.ceremonyWaiting.open": { defaultMessage: "Open", description: "Opens a waiting CA key ceremony." },
+  "caHierarchy.ceremonyWaiting.openNamed": { defaultMessage: "Open {purpose}", description: "Accessible name of the button that opens one ceremony." },
   "caHierarchy.ceremonyLookup.load": {
     defaultMessage: "Load ceremony",
     description: "Read a tenant-scoped CA ceremony by its exact ID without changing it.",
@@ -20695,7 +20725,7 @@ export const messages = {
     description: "Select for the key family the signer mints for a new root CA ceremony.",
   },
   "caHierarchy.rootCeremony.defaultRequest": {
-    defaultMessage: "Default request: Trust Root CA, 2 approvals, {algorithm}.",
+    defaultMessage: "Default request: Trust Root CA, {algorithm}. The review shows how many approvals this installation needs.",
     description: "Summary of the root ceremony request the console sends; {algorithm} is the selected key family.",
   },
   "caHierarchy.rootCeremony.keyAlgorithmHelp": {
@@ -26984,8 +27014,15 @@ export const messages = {
     defaultMessage: "Try “issue a certificate” or search by name",
     description: "Example-led placeholder for global task and object search.",
   },
+  "command.source.agents": { defaultMessage: "Agents", description: "Kind of record that the command palette searches." },
+  "command.source.certificates": { defaultMessage: "Certificates", description: "Kind of record that the command palette searches." },
+  "command.source.identities": { defaultMessage: "Identities", description: "Kind of record that the command palette searches." },
+  "command.source.issuers": { defaultMessage: "Issuers", description: "Kind of record that the command palette searches." },
+  "command.source.secrets": { defaultMessage: "Secrets", description: "Kind of record that the command palette searches." },
+  "command.moreResults": { defaultMessage: "More matches in {source}", description: "Opens the page that lists every match of a search." },
+  "command.moreResultsDescription": { defaultMessage: "Only the first matches are shown here", description: "Why the command palette offers the full list." },
   "command.sourcesUnavailable": {
-    defaultMessage: "Some inventory sources are temporarily unavailable.",
+    defaultMessage: "Not searched, because their lists did not answer: {sources}. Try again in a moment.",
     description: "Command palette unavailable source warning.",
   },
   "command.searchingInventory": {
@@ -35936,6 +35973,27 @@ export const messages = {
     defaultMessage: "Live controller result",
     description: "Heading for a Kubernetes controller's authenticated report and observed objects.",
   },
+  "workloads.nativeCertificates.heading": {
+    defaultMessage: "trstctl Certificates",
+    description: "Heading of trstctl's own Certificate objects in the clusters.",
+  },
+  "workloads.nativeCertificates.description": {
+    defaultMessage:
+      "Certificate objects of the trstctl.com API group in your clusters, as the enrolled agent reports them, with the certificate that each Secret holds. kubectl describe shows the same reason on the object.",
+    description: "What the list of trstctl's own Certificate objects shows.",
+  },
+  "workloads.nativeCertificates.errorTitle": {
+    defaultMessage: "Certificate objects unavailable",
+    description: "Title when the report of trstctl's own Certificate objects cannot be read.",
+  },
+  "workloads.kubernetesLive.secretAccessDenied": {
+    defaultMessage: "The agent may not write this Secret. The object's Ready condition names the grant that is missing.",
+    description: "Why a Certificate object in a cluster is not ready.",
+  },
+  "workloads.kubernetesLive.issuerNotFound": {
+    defaultMessage: "No ready trstctl issuer has the name that it asks for.",
+    description: "Why an object in a cluster waits.",
+  },
   "workloads.certManager.heading": {
     defaultMessage: "cert-manager CertificateRequests",
     description: "Authenticated cert-manager request observations from the enrolled Kubernetes controller.",
@@ -36536,10 +36594,6 @@ export const messages = {
   "workloads.overview.ownerMissing": { defaultMessage: "No accountable owner", description: "Workload identity lacks an accountable owner." },
   "workloads.overview.reviewIdentity": { defaultMessage: "Review workload identity", description: "Action opening workload identity inventory." },
   "workloads.overview.agentDetail": { defaultMessage: "Agent state: {status}", description: "Machine agent state in the action queue." },
-  "workloads.overview.socketOff": {
-    defaultMessage: "The host is not serving its local Workload API socket.",
-    description: "Agent local Workload API unavailable detail.",
-  },
   "workloads.overview.reviewAgent": { defaultMessage: "Review agent", description: "Action opening agent health." },
   "workloads.overview.deliveryFailed": { defaultMessage: "The last workload delivery failed.", description: "Fallback failed workload delivery detail." },
   "workloads.overview.deliveryConsequence": {
@@ -42531,6 +42585,12 @@ export const messages = {
     defaultMessage: "Never changed. It has been off since this tenant was created.",
     description: "Shown when the single-operator setting has never been changed.",
   },
+  "singleOperator.offer.label": { defaultMessage: "Approve on your own", description: "Label of the offer to turn on single-operator mode." },
+  "singleOperator.offer.body": {
+    defaultMessage:
+      "Nobody else can operate this tenant, so nobody else can approve this. In single-operator mode you approve your own requests, and the history marks each such approval. The mode stops applying as soon as another operator joins.",
+    description: "Offer shown to the only operator beside their own waiting request.",
+  },
   "singleOperator.turnOn": { defaultMessage: "Turn on single-operator mode", description: "Action that turns on the single-operator setting." },
   "singleOperator.turnOff": { defaultMessage: "Turn off single-operator mode", description: "Action that turns off the single-operator setting." },
   "singleOperator.changed.on": {
@@ -46836,6 +46896,41 @@ export const messages = {
   "identities.revocation.state.failed": { defaultMessage: "Failed", description: "Revocation report in identity detail (A245)." },
   "identities.revocation.state.notObserved": { defaultMessage: "Not observed", description: "Revocation report in identity detail (A245)." },
   "identities.revocation.title": { defaultMessage: "Revocation report", description: "Revocation report in identity detail (A245)." },
+  "identities.revocation.ends.title": {
+    defaultMessage: "Nothing replaces this certificate",
+    description: "Heading of the choice between revoking an identity and revoking only its certificate.",
+  },
+  "identities.revocation.ends.body": {
+    defaultMessage:
+      "Revoking the identity withdraws its certificate and also ends its renewals. The service keeps presenting the revoked certificate until you replace it or stop the service. To have trstctl put a new certificate in its place, revoke only the certificate.",
+    description: "What revoking an identity in service does, and the other choice.",
+  },
+  "identities.revocation.ends.action": {
+    defaultMessage: "Revoke only the certificate",
+    description: "Opens the revocation of the certificate that the identity's service presents.",
+  },
+  "identities.revocation.ends.bulk": {
+    defaultMessage:
+      "Revoking an identity also ends its renewals. A service that presents one of these certificates keeps it until you replace it or stop the service. To have trstctl replace a certificate, revoke the certificate on the Certificates page instead.",
+    description: "What a bulk revocation of identities does to the services.",
+  },
+  "identities.revocation.inService.title": {
+    defaultMessage: "{target} still holds the revoked certificate",
+    description: "Heading of the warning that a revoked identity's destination was not replaced.",
+  },
+  "identities.revocation.inService.body": {
+    defaultMessage:
+      "Clients that check revocation refuse it, and trstctl renews a revoked identity no more. Authorize a new certificate for this destination. If the service has ended, stop it and retire the identity.",
+    description: "What to do about a revoked certificate that is still in service.",
+  },
+  "identities.revocation.inService.action": {
+    defaultMessage: "Authorize a new certificate",
+    description: "Opens the destination form with this identity as the one to replace.",
+  },
+  "connectors.binding.replacePurpose": {
+    defaultMessage: "Replace the certificate of {name}",
+    description: "Prefilled reason of a certificate that takes another one's place on its destination.",
+  },
   "identities.revocation.help": {
     defaultMessage:
       "Where the revocation has taken hold, kept apart: the CA, the destinations that held the certificate, new connections and sessions already open.",
@@ -47371,6 +47466,21 @@ export const messages = {
   "request.vault.refused": {
     defaultMessage: "Vault rejected the request. Compare the key type, key size, names and lifetime with the signing role.",
     description: "Vault refused the submitted signing parameters.",
+  },
+  "request.signerUnavailable": {
+    defaultMessage:
+      "The signer does not answer, so this request waits and goes on by itself when it does. Do not send it again. System health shows whether the signer is back.",
+    description: "A request waits because the isolated signer does not answer.",
+  },
+  "request.eventLogUnavailable": {
+    defaultMessage:
+      "The event log does not answer, so this request waits and goes on by itself when it does. Do not send it again. System health shows whether the log is back.",
+    description: "A request waits because the event log does not answer.",
+  },
+  "request.builtInCANamesRefused": {
+    defaultMessage:
+      "Tenants share the built-in issuing CA, and the deployment operator has not assigned this name to your tenant. Ask for the name (ca.tenant_dns_namespaces), or issue from a private or an external CA.",
+    description: "The built-in CA refused a name that is not assigned to the tenant.",
   },
   "request.signedProfileRefused": {
     defaultMessage:

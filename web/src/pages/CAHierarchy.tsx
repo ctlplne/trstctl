@@ -79,6 +79,7 @@ import {
 import type { CAExistingImportCSR } from "@/lib/api-types.gen";
 import { getExistingImportCSR, prepareExistingImportCSR as prepareExistingImportCSRRequest } from "@/lib/caHierarchyImportClient";
 import { issuerTypes, type IssuerTypeConfig } from "@/lib/issuerCatalog";
+import { certificateSerial } from "@/lib/certificatePresentation";
 import { apiProblemMessage } from "@/lib/apiProblem";
 import { isAccessDenied } from "@/lib/apiTransport";
 import { useCapabilityExecution } from "@/lib/capabilities";
@@ -2356,7 +2357,7 @@ function AuthorityDetailDialog({
         <dl className="grid gap-3 sm:grid-cols-2">
           <KeyValue label="Kind" value={authority.kind} />
           <KeyValue label="Status" value={authority.status} />
-          <KeyValue label="Serial" value={authority.serial} mono />
+          <KeyValue label="Serial" value={certificateSerial(authority.serial)} mono />
           <KeyValue label="Not after" value={authority.not_after || "-"} />
           <KeyValue label={translateNow("source.expiry.horizon.191bec0761")} value={<CAHorizonBadge authority={authority} />} />
           <KeyValue label={translateNow("source.renew.or.re.key.by.00be37d4f2")} value={<CAHorizonRenewBy authority={authority} />} />
@@ -2397,7 +2398,7 @@ function IssuedCertificateResult({ certificatePEM, notAfter, serial }: { certifi
   return (
     <div role="status" className="grid gap-3 rounded-control border border-border p-3 text-sm">
       <dl className="grid gap-3 sm:grid-cols-2">
-        <KeyValue label="Serial" value={serial} mono />
+        <KeyValue label="Serial" value={certificateSerial(serial)} mono />
         <KeyValue label="Not after" value={notAfter} />
       </dl>
       <CertificatePEMBlock label="Certificate PEM" pem={certificatePEM} />

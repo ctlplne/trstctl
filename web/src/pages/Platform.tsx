@@ -329,6 +329,21 @@ export function AdminSystem() {
             {healthTitle}
           </h2>
           <p className="max-w-3xl text-sm text-muted-foreground">{healthBody}</p>
+          {dependencyIssues.length > 0 && !protectionLoading && !protectionError ? (
+            <ul className="mt-1 grid max-w-3xl gap-1 text-sm" aria-label={t("admin.system.servicesNotReady")}>
+              {dependencyIssues.map((dependency) => {
+                const copy = dependencyMessages.get(dependency.name);
+                return (
+                  <li key={dependency.name}>
+                    <span className="font-medium text-status-warning">
+                      {t("admin.system.serviceNotReady", { service: copy ? t(copy.labelKey) : dependency.name })}
+                    </span>{" "}
+                    {copy ? t(copy.recoveryKey) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
         </div>
         <div className="flex flex-wrap gap-2">
           {issueCount > 0 && !protectionLoading && !protectionError ? (

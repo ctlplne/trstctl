@@ -47,6 +47,12 @@ export function certificateIdentityPath(certificate: Certificate): string {
   return certificate.identity_ids?.length === 1 ? `/identities?identity=${encodeURIComponent(certificate.identity_ids[0]!)}` : "/identities";
 }
 
+/** A serial number in whole bytes, as openssl and a CRL print it. The API leaves out a
+ * leading zero, so one in sixteen did not look like the one on the server. */
+export function certificateSerial(serial: string): string {
+  return serial.length % 2 === 1 && /^[0-9a-f]+$/i.test(serial) ? `0${serial}` : serial;
+}
+
 /** Date boundaries change inventory labels without retiring the lifecycle.
  * An expired managed leaf can still need replacement. Never restore an
  * action on a revoked or superseded row, even with conflicting metadata. */
