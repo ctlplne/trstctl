@@ -260,7 +260,13 @@ func signerErrorContext(data []byte, apiError string) string {
 	if strings.TrimSpace(apiError) != "" {
 		return apiError
 	}
+	var problem struct {
+		Detail string `json:"detail"`
+	}
 	msg := strings.TrimSpace(string(data))
+	if json.Unmarshal(data, &problem) == nil && strings.TrimSpace(problem.Detail) != "" {
+		msg = strings.TrimSpace(problem.Detail) // the sentence for people in an API error
+	}
 	if msg == "" {
 		return "empty response body"
 	}

@@ -80,6 +80,7 @@ spec:
             - "--k8s-trust-namespaces="
             - "--bridge-signer-url=$(TRSTCTL_BRIDGE_SIGNER_URL)"
             - "--bridge-signer-token-file=/var/run/trstctl/cert-manager/token"
+            - "--bridge-signer-token-secret=trstctl-agents/trstctl-cert-manager-issuer/token"
           env:
             - name: POD_NAME
               valueFrom:

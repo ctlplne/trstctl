@@ -31,6 +31,10 @@ func TestKubernetesControllerPostureEventProjectsTenantReadModels(t *testing.T) 
 			State: "ready", Reason: "signed", PublicHash: strings.Repeat("d", 64),
 			ParentName: "web", ParentUID: "certificate-uid",
 		}}},
+		NativeCertificates: &projections.KubernetesPostureSection{Complete: true, Resources: []projections.KubernetesPostureResource{{
+			Namespace: "payments", Name: "api", UID: "native-uid", ResourceVersion: "19",
+			State: "ready", Reason: "signed", PublicHash: strings.Repeat("e", 64),
+		}}},
 		TrustBundles: projections.KubernetesPostureSection{Complete: true, Resources: []projections.KubernetesPostureResource{{
 			Name: "corp-roots", UID: "bundle-uid", ResourceVersion: "9", State: "ready", Reason: "distributed", PublicHash: strings.Repeat("c", 64),
 		}}},
@@ -63,6 +67,13 @@ func TestKubernetesControllerPostureEventProjectsTenantReadModels(t *testing.T) 
 	provenance, err := st.ListKubernetesCertificateProvenance(ctx, tenantA, []string{strings.Repeat("d", 64)})
 	if err != nil || len(provenance[strings.Repeat("d", 64)]) != 1 || provenance[strings.Repeat("d", 64)][0].CertificateUID != "certificate-uid" {
 		t.Fatalf("exact cert-manager provenance = %+v err=%v", provenance, err)
+	}
+	if provenance[strings.Repeat("d", 64)][0].Source != store.KubernetesProvenanceCertManager {
+		t.Fatalf("a cert-manager request is labeled %q", provenance[strings.Repeat("d", 64)][0].Source)
+	}
+	native, err := st.ListKubernetesCertificateProvenance(ctx, tenantA, []string{strings.Repeat("e", 64)})
+	if err != nil || len(native[strings.Repeat("e", 64)]) != 1 || native[strings.Repeat("e", 64)][0].Source != store.KubernetesProvenanceNative {
+		t.Fatalf("a trstctl Certificate is not labeled native: %+v err=%v", native, err)
 	}
 	other, err := st.ListKubernetesCertificateProvenance(ctx, tenantB, []string{strings.Repeat("d", 64)})
 	if err != nil || len(other) != 0 {
@@ -204,5 +215,24 @@ func TestKubernetesControllerPostureContractAcceptsBoundedListFailure(t *testing
 	}
 	if _, err := projections.MarshalKubernetesPostureReport(report); err != nil {
 		t.Fatalf("bounded list failure was refused: %v", err)
+	}
+}
+
+// The controller reports a refused issuer token in each section that signs through it, so
+// the console and the command line show the reason instead of a bare controller error.
+func TestKubernetesControllerPostureContractAcceptsARefusedIssuerToken(t *testing.T) {
+	resource := []projections.KubernetesPostureResource{{Name: "web", UID: "uid", ResourceVersion: "2", State: "failed", Reason: "token_refused"}}
+	namespaced := []projections.KubernetesPostureResource{{Namespace: "apps", Name: "web", UID: "uid", ResourceVersion: "2", State: "failed", Reason: "token_refused"}}
+	report := projections.KubernetesControllerPostureReported{
+		ReportID:  "33333333-3333-3333-3333-333333333333",
+		AgentID:   "44444444-4444-4444-4444-444444444444",
+		ClusterID: "sha256:" + strings.Repeat("a", 64), ReconcileIntervalSeconds: 30,
+		CertificateSigning:  projections.KubernetesPostureSection{FailureCode: "reconcile_failed", Resources: resource},
+		CertificateRequests: &projections.KubernetesPostureSection{FailureCode: "reconcile_failed", Resources: namespaced},
+		NativeCertificates:  &projections.KubernetesPostureSection{FailureCode: "reconcile_failed", Resources: namespaced},
+		TrustBundles:        projections.KubernetesPostureSection{Complete: true},
+	}
+	if _, err := projections.MarshalKubernetesPostureReport(report); err != nil {
+		t.Fatalf("a refused token was not accepted as a reason: %v", err)
 	}
 }

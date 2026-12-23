@@ -533,7 +533,9 @@ export function Workloads() {
   const failedRotations = (overview.rotations ?? []).filter((rotation) => identityIDs.has(rotation.identity_id) && rotation.status === "failed");
   const identityHealthAvailable = overview.identities !== null && overview.risks !== null;
   const agentHealthAvailable = overview.agents !== null;
-  const sshHealthAvailable = overview.ssh !== null && overview.sshFleet !== null;
+  // A deployment without SSH certificates has no SSH workflow to read, which is no failure.
+  const sshNotApplicable = sshAccess.unavailable?.code === "dependency_not_configured";
+  const sshHealthAvailable = (sshNotApplicable || overview.ssh !== null) && overview.sshFleet !== null;
   const sshSummary = overview.sshFleet
     ? t(overview.sshFleet.standing_key_count === 1 ? "workloads.overview.sshOne" : "workloads.overview.sshMany", {
         count: String(overview.sshFleet.standing_key_count),
@@ -542,6 +544,17 @@ export function Workloads() {
   const sshSupplement = sshAccess.unavailable?.code === "dependency_not_configured" ? t("workloads.overview.sshOff") : t("workloads.overview.sshUnavailable");
   const deliveryHealthAvailable = overview.identities !== null && overview.deliveries !== null && overview.rotations !== null;
   const overviewComplete = identityHealthAvailable && agentHealthAvailable && sshHealthAvailable && deliveryHealthAvailable;
+  const unreadChecks = [
+    overview.identities === null && t("workloads.overview.checkIdentities"),
+    overview.risks === null && t("workloads.overview.checkRisks"),
+    overview.agents === null && t("workloads.overview.checkAgents"),
+    !sshNotApplicable && overview.ssh === null && t("workloads.overview.checkSSH"),
+    overview.sshFleet === null && t("workloads.overview.checkSSHFleet"),
+    overview.deliveries === null && t("workloads.overview.checkDeliveries"),
+    overview.rotations === null && t("workloads.overview.checkRotations"),
+  ]
+    .filter(Boolean)
+    .join(", ");
   const attentionRows: Array<{
     id: string;
     name: string;
@@ -640,8 +653,8 @@ export function Workloads() {
               </h2>
               <p className="mt-1 text-sm text-muted-foreground">
                 {attentionRows.length > 0
-                  ? t(overviewComplete ? "workloads.overview.attentionHelp" : "workloads.overview.attentionPartialHelp")
-                  : t(overviewComplete ? "workloads.overview.attentionHealthyHelp" : "workloads.overview.attentionUnknownHelp")}
+                  ? t(overviewComplete ? "workloads.overview.attentionHelp" : "workloads.overview.attentionPartialHelp", { checks: unreadChecks })
+                  : t(overviewComplete ? "workloads.overview.attentionHealthyHelp" : "workloads.overview.attentionUnknownHelp", { checks: unreadChecks })}
               </p>
             </div>
             {attentionRows.length > 0 ? (
@@ -699,7 +712,7 @@ export function Workloads() {
               <WorkloadHealthLink
                 to="/ssh"
                 icon={<Network className="h-4 w-4" aria-hidden="true" />}
-                label={[sshSummary, sshHealthAvailable ? null : sshSupplement].filter(Boolean).join(" · ")}
+                label={[sshSummary, sshHealthAvailable && !sshNotApplicable ? null : sshSupplement].filter(Boolean).join(" · ")}
                 urgent={(overview.sshFleet?.standing_key_count ?? 0) > 0 || overview.ssh?.served === false}
               />
               <WorkloadHealthLink

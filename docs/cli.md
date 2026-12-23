@@ -1049,6 +1049,21 @@ docker compose -f deploy/docker/docker-compose.yml exec trstctl /usr/local/bin/t
 docker compose -f deploy/docker/docker-compose.yml cp trstctl:/data/trstctl-deployment-key.jwe ./trstctl-deployment-key.jwe
 ```
 
+For a Helm installation, run the same commands in the control-plane pod. The image has
+neither `tar` nor `cat`, so `kubectl cp` does not work; `print` writes the encrypted kit
+to standard output instead. It needs no passphrase and no configuration, and it refuses a
+file that is not a kit. Run it without `-t`, because a terminal changes the bytes:
+
+```sh
+kubectl -n trstctl exec -it deploy/trstctl -c trstctl -- /usr/local/bin/trstctl admin key-backup create --kit /data/trstctl-deployment-key.jwe
+kubectl -n trstctl exec -it deploy/trstctl -c trstctl -- /usr/local/bin/trstctl admin key-backup verify --kit /data/trstctl-deployment-key.jwe
+kubectl -n trstctl exec deploy/trstctl -c trstctl -- /usr/local/bin/trstctl admin key-backup print --kit /data/trstctl-deployment-key.jwe > ./trstctl-deployment-key.jwe
+```
+
+The copy under `/data` stays there, encrypted under the passphrase. No command deletes it,
+and `create` never overwrites it, so a later backup needs another file name. With
+`persistence.enabled=false` it ends with the pod.
+
 The first two ask for the passphrase, so they need a terminal. A script passes it on
 standard input. A passphrase file of the host cannot be used inside the container,
 because it belongs to another user there:

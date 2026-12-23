@@ -36,6 +36,9 @@ type runFixture struct {
 	ca      *mtls.CA
 	mu      sync.Mutex
 	reports []ControllerPostureReport
+	// lifetime, when set, replaces the lifetime that the controller asks for, so that a
+	// test can see renewals without waiting for the shortest lifetime an issuer allows.
+	lifetime atomic.Int64
 }
 
 func startRunFixture(t *testing.T) *runFixture {
@@ -68,6 +71,9 @@ func startRunFixture(t *testing.T) *runFixture {
 	f.api.configMapReadNamespaces = map[string]bool{"apps": true, "payments": true, "billing": true}
 	srv := httptest.NewServer(f.api.handler())
 	controller, err := NewIssuerController(New(srv.URL, "tok", "apps", srv.Client()), SignerFunc(func(_ context.Context, csrDER []byte, ttl time.Duration) ([]byte, error) {
+		if lifetime := time.Duration(f.lifetime.Load()); lifetime > 0 {
+			ttl = lifetime
+		}
 		return ca.SignClientCSR(csrDER, ttl)
 	}), DefaultIssuerGroup, runSignerURL, fixtureTrustPolicy(t, true, "apps,payments,billing"))
 	if err != nil {
@@ -291,8 +297,9 @@ func TestRunSignsApprovedCSRsAsTheyAreApproved(t *testing.T) {
 // reissued when its Secret is deleted or its spec changes.
 func TestRunIssuesAndRenewsNativeCertificates(t *testing.T) {
 	f := startRunFixture(t)
+	f.lifetime.Store(int64(3 * time.Second))
 	f.api.seed(resClusterIssuers, map[string]any{
-		"metadata": map[string]any{"name": "short"}, "spec": map[string]any{"signerURL": runSignerURL, "ttlSeconds": 3},
+		"metadata": map[string]any{"name": "short"}, "spec": map[string]any{"signerURL": runSignerURL},
 	})
 	f.api.seed(resCertificates, map[string]any{
 		"metadata": map[string]any{"name": "web", "namespace": "apps"},

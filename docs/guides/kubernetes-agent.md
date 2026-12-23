@@ -34,6 +34,23 @@ controller did not renew its certificate: from the second day on, a restart of t
 control plane ended its posture reports and trust rollouts. Give it a new token when you
 upgrade it from one of these releases.
 
+The controller uses two credentials, and a fault in one does not show in the other. Its
+own identity, bootstrapped from `Secret/trstctl-issuer-controller-bootstrap`, carries the
+agent channel: the heartbeat that makes **Agents** read `online`, the posture reports and
+the trust rollouts. The API token in `Secret/trstctl-cert-manager-issuer` is used only
+when the controller asks the control plane's issuance endpoint to sign: cert-manager
+requests, trstctl `Certificate` objects and native `CertificateSigningRequest`s. So the
+controller can read `online` while a refused or expired issuer token stops all signing.
+
+When the control plane refuses the issuer token (status 401 or 403), the issuer is
+`Ready=False` with reason `TokenRefused` and a message that names the Secret and the
+command that makes a new token. Each waiting `CertificateRequest` and `Certificate`
+carries the same message, the controller logs it once, and Workloads shows
+`token_refused` for the objects. Nothing is marked failed: put a new token in the Secret
+and the controller finds it within half a minute after the kubelet has delivered it,
+signs what waits, and the issuer is Ready again. The steps are under
+"Replace the issuer token" in `deploy/kubernetes/README.md`.
+
 The API token that the controller issues with, `token` in
 `Secret/trstctl-cert-manager-issuer`, ends as every API token does, by default 90 days
 after it was made. The controller says so in its log once a day during the last 14 days.
@@ -61,7 +78,19 @@ unidentified object.
 
 ## cert-manager external issuer
 
-Install the CRDs and create a trstctl `ClusterIssuer`. It names the certificate authority
+This section and the [approval runbook](../runbooks/kubernetes-cert-manager-approval.md)
+need cert-manager itself. trstctl's own `Certificate` objects, native
+`CertificateSigningRequest`s and `TrustBundle`s do not, so skip the install for those.
+Install cert-manager before you create the cert-manager `Certificate` below, following
+[its installation guide](https://cert-manager.io/docs/installation/). The CI job that
+tests this path runs release v1.16.2:
+
+```sh
+kubectl apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.16.2/cert-manager.yaml
+kubectl -n cert-manager rollout status deploy/cert-manager deploy/cert-manager-webhook deploy/cert-manager-cainjector --timeout=3m
+```
+
+Create a trstctl `ClusterIssuer`. It names the certificate authority
 that signs, by its ID (`trstctl-cli ca authorities list`), and its `signerURL` is exactly
 the `signer-url` in `Secret/trstctl-cert-manager-issuer`:
 
@@ -76,16 +105,28 @@ spec:
   ttlSeconds: 7200
 ```
 
-Then point a cert-manager `Certificate` at it:
+If you followed the steps in `deploy/kubernetes/README.md`, this replaces the
+`ClusterIssuer` of the same name that they created with one that caps lifetimes at two
+hours, which the approval policy in the runbook requires.
+
+Then point a cert-manager `Certificate` at it. Its name and Secret differ from those of
+trstctl's own `web` / `web-tls` example in the same README, so both can exist in `apps`.
+The two-hour lifetime and the ECDSA P-256 key are what the approval policy in the
+[runbook](../runbooks/kubernetes-cert-manager-approval.md) accepts; without them
+cert-manager asks for 90 days and an RSA key, and the policy denies the request:
 
 ```yaml
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
-  name: web
+  name: web-cm
   namespace: apps
 spec:
-  secretName: web-tls
+  secretName: web-cm-tls
+  duration: 2h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
   dnsNames:
     - web.apps.svc.cluster.local
   issuerRef:
@@ -139,7 +180,7 @@ namespace. It forwards the CSR and requested
 `CertificateRequest.spec.duration` to the configured issuance endpoint, and sets
 the request `Ready=True` with the issued certificate. When duration is absent,
 the agent requests 24 hours; the CA profile may cap the issued lifetime. cert-manager
-then writes `Secret/web-tls`. Only a CSR crosses the wire to the control plane —
+then writes `Secret/web-cm-tls`. Only a CSR crosses the wire to the control plane —
 never a private key. A `Ready=True` Issuer proves that its configuration matches
 the operator endpoint; the issued CertificateRequest and Secret prove that the
 network, token, and CA can actually complete issuance.
@@ -156,12 +197,15 @@ certificate inventory return `kubernetes_provenance` only when that fingerprint
 matches a certificate issued by trstctl. The event projection retains this
 exact binding after cert-manager removes the request. The Certificates console
 labels the leaf **cert-manager renewal observed**, links to the exact request
-under Workloads & Machines, and shows both UIDs. A name, SAN, or idempotency-key
+under Workloads & Machines, and shows both UIDs. A leaf that one of trstctl's own
+`Certificate` objects asked for carries `source: native` in `kubernetes_provenance`
+(and `cert-manager` otherwise), and the console labels it **Kubernetes Certificate
+renewal observed** with the `Certificate` alone, as it has no request. A name, SAN, or idempotency-key
 prefix never creates the link. Earlier leaves for which no authenticated report
 exists remain unlinked.
 
 This observation proves that the agent saw the issued leaf in the approved
-request's status. Check `Secret/web-tls` with `kubectl`, then read the actual
+request's status. Check `Secret/web-cm-tls` with `kubectl`, then read the actual
 listener with a stock TLS client to prove delivery and serving. The provenance
 field and console never claim those later effects on their own. A stale report
 also does not prove the controller is currently healthy; the Workloads view
@@ -246,6 +290,18 @@ cert-manager documents the [exact signer
 RBAC syntax](https://cert-manager.io/docs/usage/certificaterequest/) and
 [`cmctl approve`](https://cert-manager.io/docs/reference/cmctl/).
 
+**After a refused request.** When a request is denied, or fails, cert-manager does not
+create the next one for an hour. Once the cause is repaired, ask for a new request at
+once with [`cmctl renew`](https://cert-manager.io/docs/reference/cmctl/#renew):
+
+```sh
+cmctl renew web-cm -n apps
+```
+
+Without `cmctl`, delete the `Certificate` and create it again from its manifest:
+`kubectl -n apps delete certificate web-cm`. The Secret stays, and the new `Certificate`
+asks for a request without waiting.
+
 ## Native Kubernetes CertificateSigningRequest
 
 Kubernetes clients can use the built-in `certificates.k8s.io/v1`
@@ -303,7 +359,12 @@ CAP-K8S-04 posture, supported signer names, required RBAC, and residuals.
 To distribute a public CA bundle into multiple namespaces, first set the
 controller's Deployment arg to `--k8s-trust-namespaces=apps,payments`, using the
 exact namespace names that should receive trust. The shipped value is empty and
-permits no namespaces. The list applies to locally created TrustBundles and
+permits no namespaces. Change it in `deploy/kubernetes/issuer-controller.yaml`, on the
+line `- "--k8s-trust-namespaces="`, then render and apply the file again as in step 4 of
+`deploy/kubernetes/README.md`; the Deployment restarts its pod with the new list. On a
+running installation, `kubectl -n trstctl-agents edit deploy/trstctl-issuer-controller`
+changes the same argument. A later render from the unchanged file puts the empty value
+back. The list applies to locally created TrustBundles and
 control-plane rollouts. Names beginning `kube-` are always refused. Keep the
 Kubernetes RBAC grants for the intended targets.
 
@@ -565,8 +626,12 @@ above, with `caAuthorityID`, whether or not cert-manager is installed. The agent
 the referenced trstctl `Issuer` or `ClusterIssuer` exists, generates the workload key
 locally, forwards only the CSR to the served trstctl issuance endpoint, writes
 `Secret/<secretName>` as a `kubernetes.io/tls` Secret, and marks the `Certificate` Ready.
-Until the issuer exists the `Certificate` waits, and the console says
-`issuer_not_found`.
+Until the issuer exists the `Certificate` waits. Its `Ready` condition is `False` with
+reason `IssuerNotFound` and a message that names the issuer it asks for (`IssuerNotReady`
+when the issuer exists but cannot sign, with its reason), the console says
+`issuer_not_found`, and one event on the `Certificate` says the same, so that
+`kubectl describe` shows it. The controller needs the `create` grant on `events` that
+`deploy/kubernetes/rbac.yaml` carries; without it the condition still holds the message.
 
 ```yaml
 apiVersion: trstctl.com/v1alpha1
@@ -592,6 +657,11 @@ after the Kubernetes Secret write, and never sent to the control plane. The
 served controller test proves the path: `Certificate` -> local CSR -> trstctl
 signer -> `Secret` -> `Certificate.status.conditions[Ready=True]`.
 
+A pod that mounts `Secret/web-tls` sees a replaced Secret only after the kubelet syncs
+it, which takes one to two minutes. A pod that reads the certificate once at start,
+or that was started with the Secret as `subPath` or an environment variable, never sees
+it: restart that pod, or have it reload the file.
+
 The agent renews the certificate with a new key two thirds of the way through
 the validity it had when issued. `status.notBefore` and `status.notAfter` record
 the issued validity, `status.renewalTime` when the replacement is due, and
@@ -601,10 +671,14 @@ the next re-check. The issuer's `ttlSeconds` and the CA profile bound the
 lifetime; without either, a certificate lasts 24 hours and is renewed after
 about 16.
 
-Keep `ttlSeconds` at 600 or more. Kubernetes takes a minute or two to bring a changed
-Secret into a running pod's volume, and the pod's server has to load it after that, so
-with shorter lifetimes a pod serves expired certificates between renewals. The issuer's
-Ready condition says so when the value is lower. A certificate is also valid from a few
+`ttlSeconds` must be 600 or more. A certificate is renewed when a third of its life is
+left, so 600 seconds leaves 200 for Kubernetes to bring the changed Secret into a running
+pod's volume, which takes up to two minutes, and for the pod's server to load it. With a
+shorter lifetime a pod serves expired certificates between renewals, so the issuer is
+`Ready=False` with reason `TTLTooShort`, its message names the value to use, and nothing
+is issued through it. The CRD schema keeps `minimum: 1`: a stricter minimum would make
+Kubernetes before 1.30 refuse every update of an issuer that already has a shorter value,
+the status update that reports the problem as well. A certificate is also valid from a few
 minutes before it was issued (`TRSTCTL_LIFECYCLE_NOT_BEFORE_SKEW`), for clients whose
 clock is behind.
 
@@ -638,8 +712,11 @@ subjects:
 ```
 
 or apply `deploy/kubernetes/rbac-trust-secrets.yaml` to allow every namespace.
-Any other failure reports `Ready=False` with reason `IssueFailed` and the error;
-`kubectl describe certificate <name>` shows it.
+The controller tries a refused Secret again every 15 seconds, so the `Certificate` is
+Ready within that time after the Role exists, and its message says so. Any other failure
+reports `Ready=False` with reason `IssueFailed`, the error, and when the controller tries
+again (a refused token reports `TokenRefused`); `kubectl describe certificate <name>`
+shows the condition and its event.
 
 ## End-to-end test
 

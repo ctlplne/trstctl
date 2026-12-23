@@ -98,6 +98,9 @@ func (c *IssuerController) Run(ctx context.Context, opts RunOptions) error {
 		posture: map[string]map[string]PostureResource{sectionCSR: {}, sectionRequests: {}, sectionCertificates: {}, sectionBundles: {}},
 		failing: map[string]map[string]bool{sectionCSR: {}, sectionRequests: {}, sectionCertificates: {}, sectionBundles: {}},
 	}
+	c.token.mu.Lock()
+	c.token.changed = func() { rt.queue.add(keyIssuers) }
+	c.token.mu.Unlock()
 	issuersChanged := func(string, map[string]any) { rt.queue.add(keyIssuers) }
 	prefixed := func(prefix string) func(string, map[string]any) {
 		return func(key string, _ map[string]any) { rt.queue.add(prefix + key) }
@@ -289,6 +292,14 @@ func (rt *controllerRuntime) processIssuers(ctx context.Context) {
 		return
 	}
 	rt.queue.forget(keyIssuers)
+	if _, refused := rt.c.token.state(); refused {
+		// A repaired Secret is found by comparing it with the refused one, so objects
+		// that wait try again at once instead of after their back-off.
+		rt.queue.addAfter(keyIssuers, tokenPoll)
+		if rt.c.token.credentialChanged(rt.c.signer) {
+			rt.enqueueDependents()
+		}
+	}
 	rt.mu.Lock()
 	changed := !rt.issuersSynced || !maps.Equal(rt.clusterConfigs, clusterConfigs) || !maps.Equal(rt.issuerConfigs, issuerConfigs)
 	rt.clusterConfigs, rt.issuerConfigs, rt.issuersSynced = clusterConfigs, issuerConfigs, true
@@ -331,6 +342,11 @@ func (rt *controllerRuntime) retry(key string, err error) {
 	var invalid permanentError
 	if errors.As(err, &invalid) {
 		rt.queue.forget(key)
+		return
+	}
+	if errors.Is(err, ErrSecretAccessDenied) {
+		rt.queue.forget(key)
+		rt.queue.addAfter(key, accessRetry)
 		return
 	}
 	rt.queue.retry(key)

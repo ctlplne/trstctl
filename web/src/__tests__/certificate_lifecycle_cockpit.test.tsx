@@ -1108,6 +1108,7 @@ describe("Certificate Lifecycle cockpit", () => {
           controller_id: "agent-1",
           report_id: "report-1",
           observed_at: "2026-08-24T11:00:00Z",
+          source: "cert-manager",
         },
       ],
     };
@@ -1127,6 +1128,47 @@ describe("Certificate Lifecycle cockpit", () => {
     expect(within(detail).queryByText("No renewal history for this certificate yet.")).not.toBeInTheDocument();
     expect(within(detail).getByText(/Check the Kubernetes Secret and workload endpoint separately/)).toBeInTheDocument();
     expect(within(detail).queryByText(/Found, not managed/)).not.toBeInTheDocument();
+  });
+
+  it("names trstctl's own Certificate objects as such, not as cert-manager", async () => {
+    const certificate = {
+      id: "native-leaf",
+      tenant_id: "tenant-1",
+      subject: "CN=web.example.test",
+      issuer: "CN=Managed CA",
+      status: "active",
+      fingerprint: "e".repeat(64),
+      not_after: "2026-08-25T12:00:00Z",
+      owner_id: "team-platform",
+      kubernetes_provenance: [
+        {
+          cluster_id: "sha256:" + "a".repeat(64),
+          namespace: "apps",
+          request_name: "web",
+          request_uid: "native-uid",
+          certificate_name: "web",
+          certificate_uid: "native-uid",
+          fingerprint: "e".repeat(64),
+          controller_id: "agent-1",
+          report_id: "report-1",
+          observed_at: "2026-08-24T11:00:00Z",
+          source: "native",
+        },
+      ],
+    };
+    apiMock.certificatePage.mockResolvedValue({ items: [certificate] });
+    apiMock.getCertificate.mockResolvedValue(certificate);
+    renderPage();
+    const queue = await screen.findByRole("table", { name: "Certificate action queue" });
+    const row = within(queue).getByRole("row", { name: /web.example.test/ });
+    expect(within(row).getByText("Kubernetes Certificate renewal observed")).toBeInTheDocument();
+    expect(within(row).queryByText("cert-manager renewal observed")).not.toBeInTheDocument();
+    expect(within(row).getByRole("link", { name: "Review Kubernetes Certificate →" })).toHaveAttribute("href", "/workloads?kubernetes_request=native-uid");
+    fireEvent.click(within(screen.getByRole("table", { name: "Inventoried certificates" })).getByRole("button", { name: "Review" }));
+    const detail = await screen.findByRole("dialog", { name: "Certificate details" });
+    expect(within(detail).getByText("Kubernetes Certificate renewal observed")).toBeInTheDocument();
+    expect(within(detail).queryByText(/CertificateRequest:/)).not.toBeInTheDocument();
+    expect(within(detail).queryByText(/cert-manager/)).not.toBeInTheDocument();
   });
 
   it("keeps inventory and certificate details on the selected local calendar day", async () => {

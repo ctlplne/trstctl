@@ -218,6 +218,67 @@ also mint agent enrollment tokens. It ends after 90 days unless
 `auth.api_tokens.max_lifetime` says otherwise; the controller's log says so for two weeks
 before. Replace the Secret then, without a restart.
 
+### Replace the issuer token
+
+The controller uses this token only to ask the control plane to sign. Its own identity
+carries the agent channel, so a refused token leaves the controller `online`. When the
+control plane refuses the token (status 401 or 403: wrong, expired or revoked), the
+`ClusterIssuer` or `Issuer` is `Ready=False` with reason `TokenRefused`, and every waiting
+`CertificateRequest` and `Certificate` says the same in its message. Nothing is failed:
+
+```sh
+kubectl get clusterissuer,issuer -A
+kubectl -n apps describe certificates.trstctl.com web
+```
+
+Make a new token with the same scope, put it in the Secret and revoke the old one. The
+kubelet takes one to two minutes to deliver the new value to the pod; the controller
+finds it within half a minute after that, signs what waits, and the issuer is Ready again
+without a restart:
+
+```sh
+in_trstctl() { kubectl -n trstctl exec deploy/trstctl -c trstctl -- /usr/local/bin/trstctl "$@"; }
+new_token="$(in_trstctl token create --claimed --subject cluster-issuer --scopes certs:issue)"
+kubectl -n trstctl-agents patch secret trstctl-cert-manager-issuer --type=merge \
+  -p "{\"stringData\":{\"token\":\"$new_token\"}}"
+```
+
+The controller names this Secret from `--bridge-signer-token-secret` in
+`issuer-controller.yaml`; change both when you rename it.
+
+### Control-plane nodes
+
+The DaemonSet tolerates the `node-role.kubernetes.io/control-plane:NoSchedule` taint, so
+control-plane nodes run an agent too, and every node reads `online` in step 4. The
+certificates of the cluster itself live on those nodes. To
+leave the control-plane nodes out, delete the `tolerations` list from `daemonset.yaml`
+before you render it, or from a running DaemonSet:
+
+```sh
+kubectl -n trstctl-agents patch daemonset trstctl-agent --type=json \
+  -p '[{"op":"remove","path":"/spec/template/spec/tolerations"}]'
+```
+
+Remove the control-plane nodes' keys from `Secret/trstctl-agent-bootstrap` as well, or
+leave them: an unused token does no harm, but it stays valid until it is used or expires.
+
+### Trust namespaces
+
+The controller distributes `TrustBundle`s only into the namespaces in its
+`--k8s-trust-namespaces` argument, which is empty as shipped. To change it, edit the line
+`- "--k8s-trust-namespaces="` in `issuer-controller.yaml` (for example
+`- "--k8s-trust-namespaces=apps,payments"`), render the file again and apply it as in step 4;
+the Deployment starts a new pod with the list. A running installation can use
+`kubectl -n trstctl-agents edit deploy/trstctl-issuer-controller` for the same line. Each
+listed namespace also needs the Role and RoleBinding from `rbac-trust-configmaps.yaml`.
+A later render from the unchanged file puts the empty list back.
+
+### Secrets reach pods late
+
+The kubelet brings a replaced Secret into a running pod one to two minutes after the
+controller wrote it. That is why an issuer needs `ttlSeconds` of 600 or more: it is
+`Ready=False` with reason `TTLTooShort` with less, and nothing is issued through it.
+
 Keep the Helm release and its KEK, database, signer-authorization, and serving-key
 Secrets in `trstctl`. The node service account has no Kubernetes API grants or
 mounted service account token. The issuer controller has a namespaced Secret grant

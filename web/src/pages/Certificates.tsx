@@ -1,3 +1,4 @@
+import { onlyTrstctlCertificates } from "@/lib/kubernetesProvenance";
 import { useLinkedSearch } from "@/lib/linkedSearch";
 import { FormEvent, useCallback, useEffect, useId, useMemo, useState } from "react";
 import { useCertificateHealth } from "@/lib/useCertificateHealth";
@@ -1930,7 +1931,11 @@ function CertificateWorkspace() {
                           to={`/workloads?kubernetes_request=${encodeURIComponent(detail.kubernetes_provenance[0]!.request_uid)}`}
                           className="text-caption font-medium text-brand-accent hover:underline"
                         >
-                          {t("certificates.lifecycle.reviewKubernetes")}
+                          {t(
+                            onlyTrstctlCertificates(detail.kubernetes_provenance)
+                              ? "certificates.lifecycle.reviewKubernetesNative"
+                              : "certificates.lifecycle.reviewKubernetes",
+                          )}
                         </CertificateLink>
                       );
                     }
@@ -1960,15 +1965,20 @@ function CertificateWorkspace() {
                   <RenewalHistory
                     runs={rotationRuns.filter((r) => r.predecessor_fingerprint === detail.fingerprint || r.successor_fingerprint === detail.fingerprint)}
                     externalController={Boolean(detail.kubernetes_provenance?.length)}
+                    nativeController={onlyTrstctlCertificates(detail.kubernetes_provenance)}
                   />
                   {detail.kubernetes_provenance?.map((item) => (
                     <div key={`${item.cluster_id}:${item.request_uid}`} className="mt-2 rounded-md border border-border p-3 text-sm">
-                      <p className="font-semibold">{t("certificates.kubernetes.observed")}</p>
+                      <p className="font-semibold">
+                        {t(item.source === "native" ? "certificates.kubernetes.observedNative" : "certificates.kubernetes.observed")}
+                      </p>
                       <p>{t("certificates.kubernetes.certificate", { namespace: item.namespace, name: item.certificate_name })}</p>
                       <p className="font-mono text-xs text-muted-foreground">{t("certificates.kubernetes.certificateUID", { uid: item.certificate_uid })}</p>
-                      <p className="font-mono text-xs text-muted-foreground">
-                        {t("certificates.kubernetes.request", { name: item.request_name, uid: item.request_uid })}
-                      </p>
+                      {item.source !== "native" && (
+                        <p className="font-mono text-xs text-muted-foreground">
+                          {t("certificates.kubernetes.request", { name: item.request_name, uid: item.request_uid })}
+                        </p>
+                      )}
                       <p className="font-mono text-xs text-muted-foreground">{t("certificates.kubernetes.cluster", { cluster: item.cluster_id })}</p>
                       <p className="font-mono text-xs text-muted-foreground">
                         {t("certificates.kubernetes.report", { agent: item.controller_id, report: item.report_id })}
@@ -2115,7 +2125,9 @@ function lifecycleColumn(context: LifecycleColumnContext): DataGridColumn<Certif
             to={`/workloads?kubernetes_request=${encodeURIComponent(c.kubernetes_provenance[0]!.request_uid)}`}
             className="text-caption font-medium text-brand-accent hover:underline"
           >
-            {translateNow("certificates.lifecycle.reviewKubernetes")}
+            {translateNow(
+              onlyTrstctlCertificates(c.kubernetes_provenance) ? "certificates.lifecycle.reviewKubernetesNative" : "certificates.lifecycle.reviewKubernetes",
+            )}
           </CertificateLink>
         );
       }

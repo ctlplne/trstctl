@@ -3,6 +3,31 @@
 Coming from 0.7.5 or earlier? Read [what behaves
 differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-075) first.
 
+- A refused issuer token no longer fails silently on Kubernetes. When the control plane answers
+  the controller's token with 401 or 403, the `ClusterIssuer` or `Issuer` is `Ready=False` with
+  reason `TokenRefused` and a message that names the Secret and the command that makes a new
+  token. Each waiting `CertificateRequest` and `Certificate` carries the message (nothing is
+  marked failed), the controller logs one line when this starts and one when it ends, and
+  Workloads and the command line show `token_refused` instead of `controller_error`. A new
+  token in the Secret is found within half a minute after the kubelet delivers it. The
+  controller manifest passes `--bridge-signer-token-secret` to name the Secret.
+- A `Certificate` whose issuer is missing or cannot sign says so. Its `Ready` condition names
+  the issuer it asks for (`IssuerNotFound`, `IssuerNotReady`), and one event on the object says
+  the same, so `kubectl describe` shows it. Apply the updated `rbac.yaml`: the controller needs
+  `create` on `events`. A Secret that the controller may not use is tried again every 15
+  seconds, not after a back-off of minutes, and the message says so.
+- An issuer with `ttlSeconds` under 600 is `Ready=False` with reason `TTLTooShort` and issues
+  nothing. It was accepted before, and the certificates it issued were nearly over when the
+  pod received them.
+- The node agent DaemonSet tolerates the control-plane taint, so control-plane nodes run an
+  agent. The README says how to leave them out.
+- The Certificates page tells trstctl's own `Certificate` objects from cert-manager requests:
+  `kubernetes_provenance` has `source` (`cert-manager` or `native`), and the console says
+  **Kubernetes Certificate renewal observed** for the second.
+- The Workloads page no longer calls urgency unknown on an installation without SSH
+  certificates, and names the checks that it could not read. The setup step for the
+  deployment key backup shows the commands for a Helm install.
+
 - An assistant asking about an unknown subject gets an honest answer. `get_blast_radius` and
   `explain_incident` returned unrelated records marked `sufficient: true` for a subject that
   matched nothing. They now resolve a certificate ID, an identity ID, a DNS name, a serial

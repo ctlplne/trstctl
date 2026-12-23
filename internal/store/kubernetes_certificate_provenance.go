@@ -24,7 +24,26 @@ type KubernetesCertificateProvenance struct {
 	ControllerID    string    `json:"controller_id"`
 	ReportID        string    `json:"report_id"`
 	ObservedAt      time.Time `json:"observed_at"`
-	EventSequence   uint64    `json:"-"`
+	// Source says which kind of object asked for the certificate: a cert-manager
+	// CertificateRequest, or trstctl's own Certificate.
+	Source        string `json:"source"`
+	EventSequence uint64 `json:"-"`
+}
+
+// Provenance sources.
+const (
+	KubernetesProvenanceCertManager = "cert-manager"
+	KubernetesProvenanceNative      = "native"
+)
+
+// kubernetesProvenanceSource tells the two kinds of object apart. The controller reports
+// trstctl's own Certificate as its own request, so one UID names both; a cert-manager
+// request always has a parent Certificate with another UID.
+func kubernetesProvenanceSource(requestUID, certificateUID string) string {
+	if requestUID == certificateUID {
+		return KubernetesProvenanceNative
+	}
+	return KubernetesProvenanceCertManager
 }
 
 // ApplyKubernetesCertificateProvenanceTx only runs while projecting the
@@ -72,6 +91,7 @@ func (s *Store) ListKubernetesCertificateProvenance(ctx context.Context, tenantI
 				&row.ControllerID, &row.ReportID, &row.ObservedAt, &row.EventSequence); err != nil {
 				return err
 			}
+			row.Source = kubernetesProvenanceSource(row.RequestUID, row.CertificateUID)
 			out[row.Fingerprint] = append(out[row.Fingerprint], row)
 		}
 		return rows.Err()

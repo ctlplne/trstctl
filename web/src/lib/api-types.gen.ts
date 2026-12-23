@@ -6994,6 +6994,7 @@ export interface KubernetesCertificateProvenance {
   report_id: string;
   request_name: string;
   request_uid: string;
+  source: "cert-manager" | "native";
 }
 
 export interface KubernetesCertificates {

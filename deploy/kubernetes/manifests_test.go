@@ -1297,3 +1297,42 @@ func TestC0205IssuerSecretNeverCarriesOperatorToken(t *testing.T) {
 		t.Fatal("README must use the dedicated issuer token and say never to reuse the operator token")
 	}
 }
+
+// Control-plane nodes carry the cluster's own certificates, so the node agent has to run on
+// them, and the page that says every node reads online has to say how to leave them out.
+func TestDaemonSetRunsOnControlPlaneNodesAndTheReadmeSaysHowToLeaveThemOut(t *testing.T) {
+	podSpec := daemonSet(t)["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
+	tolerated := false
+	for _, raw := range podSpec["tolerations"].([]any) {
+		toleration := raw.(map[string]any)
+		if toleration["key"] == "node-role.kubernetes.io/control-plane" && toleration["effect"] == "NoSchedule" && toleration["operator"] == "Exists" {
+			tolerated = true
+		}
+	}
+	if !tolerated {
+		t.Fatal("the DaemonSet does not tolerate the control-plane NoSchedule taint, so those nodes have no agent")
+	}
+	readme, err := os.ReadFile("README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(readme), "leave the control-plane nodes out") {
+		t.Fatal("README does not say how to leave the control-plane nodes out")
+	}
+}
+
+// The controller names the Secret that holds its token in what it tells the operator. The
+// name it is given has to be the one that the manifest mounts, and it may create events.
+func TestControllerNamesTheSecretThatItMountsForItsToken(t *testing.T) {
+	body, err := os.ReadFile("issuer-controller.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), `--bridge-signer-token-secret=trstctl-agents/trstctl-cert-manager-issuer/token`) ||
+		!strings.Contains(string(body), "secretName: trstctl-cert-manager-issuer") {
+		t.Fatal("the controller is not told which Secret holds its token")
+	}
+	if !hasClusterRoleRule(clusterRole(t), "", "events", "create") {
+		t.Fatal("the controller may not create the events that say why a Certificate is not ready")
+	}
+}

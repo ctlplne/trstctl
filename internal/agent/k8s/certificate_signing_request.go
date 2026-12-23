@@ -68,7 +68,7 @@ func (c *IssuerController) syncKubernetesCSR(ctx context.Context, csr map[string
 	if c.approver != nil && backed && !csrNamesNamespacedIssuer(csr) && !isKubernetesCSRFinished(csr) && !isKubernetesCSRApproved(csr) {
 		decided, err := c.decideKubernetesCSR(ctx, csr, config)
 		if err != nil {
-			return false, failedPosture(current), err
+			return false, failedPostureBy(current, err), err
 		}
 		csr = decided
 		current = kubernetesCSRPosture(csr, backed, bindingReason)
@@ -78,7 +78,7 @@ func (c *IssuerController) syncKubernetesCSR(ctx context.Context, csr map[string
 	}
 	updated, err := c.signKubernetesCSR(ctx, csr, config)
 	if err != nil {
-		return false, failedPosture(current), err
+		return false, failedPostureBy(current, err), err
 	}
 	// Use the API server's update response, not the pre-reconcile list
 	// object. In particular, resourceVersion must describe the exact object

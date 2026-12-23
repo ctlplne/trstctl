@@ -2176,8 +2176,9 @@ func componentSchemas() map[string]*Schema {
 		"certificate_name": str(), "certificate_uid": str(),
 		"fingerprint": str(), "controller_id": uuid(), "report_id": uuid(),
 		"observed_at": timestamp(),
-	}, "cluster_id", "namespace", "request_name", "request_uid", "certificate_name", "certificate_uid", "fingerprint", "controller_id", "report_id", "observed_at")
-	kubernetesCertificateProvenance.Description = "Authenticated enrolled-agent observation linking an exact issued leaf fingerprint to a cert-manager CertificateRequest and its controller-owned Certificate UID. Retained across request garbage collection. Does not prove Secret delivery or a served workload endpoint."
+		"source":      {Type: "string", Enum: []string{"cert-manager", "native"}, Description: "Which kind of object asked for the certificate: a cert-manager CertificateRequest, or trstctl's own Certificate (which is then its own request: both names and UIDs are the Certificate's)."},
+	}, "cluster_id", "namespace", "request_name", "request_uid", "certificate_name", "certificate_uid", "fingerprint", "controller_id", "report_id", "observed_at", "source")
+	kubernetesCertificateProvenance.Description = "Authenticated enrolled-agent observation linking an exact issued leaf fingerprint to a cert-manager CertificateRequest and its controller-owned Certificate UID, or to a trstctl Certificate. Retained across request garbage collection. Does not prove Secret delivery or a served workload endpoint."
 	inventoryStatusSchema := &Schema{Type: "string", Enum: []string{"active", "superseded", "revoked", "expired", "not_yet_valid"}, Description: "Inventory state at read time. Revoked and superseded take precedence. Active means no known date boundary excludes the leaf. It does not prove trust, complete dates or a live deployment."}
 	lifecycleStatusSchema := &Schema{Type: "string", Enum: []string{"active", "superseded", "revoked"}, Description: "Recorded lifecycle state independent of the clock. Check status for expiry or a future validity start."}
 	certificate := object(map[string]*Schema{

@@ -137,6 +137,17 @@ func (f *fakeAPI) putLocked(resource, kind string, obj map[string]any) map[strin
 	return deepCopyObject(stored)
 }
 
+// listObjects returns copies of every stored object of resource.
+func (f *fakeAPI) listObjects(resource string) []map[string]any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := []map[string]any{}
+	for _, obj := range f.objects[resource] {
+		out = append(out, deepCopyObject(obj))
+	}
+	return out
+}
+
 // seed creates an object as an outside actor would.
 func (f *fakeAPI) seed(resource string, obj map[string]any) map[string]any {
 	f.mu.Lock()
@@ -269,6 +280,10 @@ func (f *fakeAPI) handler() http.Handler {
 				meta["namespace"] = namespace
 			}
 			objName, _ := meta["name"].(string)
+			if generate, _ := meta["generateName"].(string); objName == "" && generate != "" {
+				objName = fmt.Sprintf("%s%d", generate, f.rv+1)
+				meta["name"] = objName
+			}
 			if _, exists := f.objects[resource][fakeKey(namespace, objName)]; exists {
 				http.Error(w, `{"kind":"Status","code":409}`, http.StatusConflict)
 				return

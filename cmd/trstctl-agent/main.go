@@ -145,6 +145,7 @@ func main() {
 	k8sCSRApprover := flag.Bool("k8s-csr-approver", false, "with --cert-manager-controller, approve or deny pending native Kubernetes CertificateSigningRequests for trstctl signer names by asking the issuing CA whether its profile allows them, writing Denied with the CA's reason. Off by default: a Kubernetes approver decides. Needs deploy/kubernetes/rbac-csr-approver.yaml")
 	bridgeSignerURL := flag.String("bridge-signer-url", "", "control-plane issuance URL the cert-manager bridge forwards CSRs to")
 	bridgeSignerTokenFile := flag.String("bridge-signer-token-file", "", "file containing the API token used by the cert-manager bridge signer")
+	bridgeSignerTokenSecret := flag.String("bridge-signer-token-secret", "", "namespace/name/key of the Secret that holds the token file, named in messages when the control plane refuses the token")
 	reconcileEvery := flag.Duration("reconcile-every", 30*time.Second, "how often the cert-manager bridge reconciles, and the Kubernetes controller's posture heartbeat")
 	k8sResync := flag.Duration("k8s-resync", 10*time.Minute, "how often the Kubernetes controller re-checks every object, beyond what its watches report")
 	k8sTrustRollouts := flag.Bool("k8s-trust-rollouts", false, "opt this Kubernetes controller or CSI trust process into remote TrustBundles (public CA certificates only)")
@@ -685,7 +686,7 @@ func main() {
 	if *k8sMode {
 		kopts := k8sOptions{
 			issuer: *cmIssuer, group: *cmGroup,
-			controller: *cmController, signerURL: *bridgeSignerURL, signerTokenFile: *bridgeSignerTokenFile,
+			controller: *cmController, signerURL: *bridgeSignerURL, signerTokenFile: *bridgeSignerTokenFile, signerTokenSecret: *bridgeSignerTokenSecret,
 			reconcileEvery: *reconcileEvery, resync: *k8sResync, trustRollouts: *k8sTrustRollouts, trustNamespaces: *k8sTrustNamespaces,
 			csrApprover:           *k8sCSRApprover,
 			csrApproverRequesters: splitList(*k8sCSRApproverRequesters),

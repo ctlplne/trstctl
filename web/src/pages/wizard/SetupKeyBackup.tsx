@@ -20,6 +20,11 @@ const composeSteps = [
   `${compose} cp trstctl:${containerKit} ${kit}`,
 ].join("\n");
 
+const helm = "kubectl -n trstctl exec -it deploy/trstctl -c trstctl -- /usr/local/bin/trstctl";
+// Without a terminal, because a terminal changes the bytes that it carries.
+const helmCopy = `kubectl -n trstctl exec deploy/trstctl -c trstctl -- /usr/local/bin/trstctl admin key-backup print --kit ${containerKit} > ${kit}`;
+const helmSteps = [`${helm} admin key-backup create --kit ${containerKit}`, `${helm} admin key-backup verify --kit ${containerKit}`, helmCopy].join("\n");
+
 export function SetupKeyBackup({
   keyLoaded,
   confirmed,
@@ -72,6 +77,13 @@ export function SetupKeyBackup({
             <p>{t("wizard.backup.composeHelp")}</p>
             <pre className="overflow-x-auto rounded-control bg-muted p-3">
               <code>{composeSteps}</code>
+            </pre>
+          </details>
+          <details>
+            <summary>{t("wizard.backup.helm")}</summary>
+            <p>{t("wizard.backup.helmHelp")}</p>
+            <pre className="overflow-x-auto rounded-control bg-muted p-3">
+              <code>{helmSteps}</code>
             </pre>
           </details>
           <p className="text-sm text-muted-foreground">{t("wizard.backup.storage")}</p>

@@ -46,6 +46,7 @@ export function KubernetesControllerState({
     if (reason === "issuer_binding_mismatch") return t("workloads.kubernetesLive.issuerBindingMismatch");
     if (reason === "invalid_signer_name") return t("workloads.kubernetesLive.invalidSignerName");
     if (reason === "secret_access_denied") return t("workloads.kubernetesLive.secretAccessDenied");
+    if (reason === "token_refused") return t("workloads.kubernetesLive.tokenRefused");
     if (reason === "issuer_not_found") return t("workloads.kubernetesLive.issuerNotFound");
     return reason;
   };

@@ -101,6 +101,16 @@ describe("workload identity disclosure surface", () => {
           state: "failed",
           reason: "secret_access_denied",
         },
+        {
+          cluster_id: "sha256:cluster",
+          controller_id: "controller-1",
+          namespace: "shop",
+          name: "api",
+          uid: "native-uid-2",
+          resource_version: "10",
+          state: "failed",
+          reason: "token_refused",
+        },
       ],
     });
     apiMock.kubernetesTrustBundles.mockReset().mockResolvedValue(kubernetesTrustBundleFixture());
@@ -215,6 +225,9 @@ describe("workload identity disclosure surface", () => {
     expect(await within(health).findByRole("link", { name: /4 standing SSH grants.*SSH certificates off/i })).toHaveAttribute("href", "/ssh");
     expect(apiMock.sshStatus).not.toHaveBeenCalled();
     expect(apiMock.sshFleet).toHaveBeenCalledTimes(1);
+    // A check that does not apply is not a failed check.
+    expect(screen.queryByText(/checks could not be read/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Machine and workload urgency is not fully known" })).not.toBeInTheDocument();
   });
 
   it("opens as a served Machine and Workload cockpit and keeps unopened Kubernetes diagnostics quiet", async () => {
@@ -246,6 +259,7 @@ describe("workload identity disclosure surface", () => {
     const native = await screen.findByRole("table", { name: "Observed objects for trstctl Certificates" });
     expect(within(native).getByText("shop/web")).toBeInTheDocument();
     expect(within(native).getByText(/The agent may not write this Secret/)).toBeInTheDocument();
+    expect(within(native).getByText(/The control plane refused the controller's issuer token/)).toBeInTheDocument();
   });
 
   it("bases SSH urgency on observed standing grants, not an unobserved CA posture", async () => {
@@ -326,6 +340,7 @@ describe("workload identity disclosure surface", () => {
     renderWorkloads();
 
     expect(await screen.findByRole("heading", { name: "Machine and workload urgency is not fully known" })).toBeInTheDocument();
+    expect(screen.getByText("These checks could not be read: identities. Retry before treating this workspace as healthy.")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "No urgent machine or workload work" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Identity health unavailable" })).toHaveAttribute("href", "/identities");
     expect(screen.getByRole("link", { name: "0 agents need attention" })).toBeInTheDocument();

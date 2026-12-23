@@ -123,16 +123,25 @@ needs access, and gets a pass (an SVID) that expires in minutes.
      ttlSeconds: 86400
    ```
 
-   A cert-manager `Certificate` can then use that issuer:
+   A cert-manager `Certificate` can then use that issuer. It needs
+   [cert-manager installed](https://cert-manager.io/docs/installation/) first; the
+   [guide](../guides/kubernetes-agent.md#cert-manager-external-issuer) names the version
+   that trstctl tests. Its name differs from the `web` of trstctl's own example, so both
+   can exist, and its lifetime and key are the ones that the
+   [approval runbook](../runbooks/kubernetes-cert-manager-approval.md) allows:
 
    ```yaml
    apiVersion: cert-manager.io/v1
    kind: Certificate
    metadata:
-     name: web
+     name: web-cm
      namespace: apps
    spec:
-     secretName: web-tls
+     secretName: web-cm-tls
+     duration: 2h
+     privateKey:
+       algorithm: ECDSA
+       size: 256
      dnsNames:
        - web.apps.svc.cluster.local
      issuerRef:
@@ -143,7 +152,7 @@ needs access, and gets a pass (an SVID) that expires in minutes.
 
    You should see the trstctl `ClusterIssuer` become Ready, cert-manager create a
    `CertificateRequest`, the trstctl agent sign the CSR through the served issue
-   endpoint with an idempotency key, and cert-manager write `Secret/web-tls`.
+   endpoint with an idempotency key, and cert-manager write `Secret/web-cm-tls`.
    The token used by the agent lives in a mounted Kubernetes Secret file, not in
    command-line arguments.
 

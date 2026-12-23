@@ -19,10 +19,10 @@ import (
 	"trstctl.com/trstctl/internal/crypto/secretfile"
 )
 
-const keyBackupUsage = "usage: trstctl admin key-backup create|verify|restore --kit FILE [--passphrase-file PRIVATE_FILE, or - for standard input] [--out NEW_KEY_FILE (restore only)]"
+const keyBackupUsage = "usage: trstctl admin key-backup create|verify|restore|print --kit FILE [--passphrase-file PRIVATE_FILE, or - for standard input (not for print)] [--out NEW_KEY_FILE (restore only)]"
 
 func runKeyBackup(args []string, getenv func(string) string, stdout, stderr io.Writer) error {
-	if len(args) == 0 || (args[0] != "create" && args[0] != "verify" && args[0] != "restore") {
+	if len(args) == 0 || (args[0] != "create" && args[0] != "verify" && args[0] != "restore" && args[0] != "print") {
 		return errors.New(keyBackupUsage)
 	}
 	fs := flag.NewFlagSet("key-backup", flag.ContinueOnError)
@@ -33,6 +33,19 @@ func runKeyBackup(args []string, getenv func(string) string, stdout, stderr io.W
 	action := args[0]
 	if fs.Parse(args[1:]) != nil || fs.NArg() != 0 || *kit == "" || (action == "restore") != (*out != "") {
 		return errors.New(keyBackupUsage)
+	}
+	if action == "print" {
+		if *passFile != "" {
+			return errors.New(keyBackupUsage)
+		}
+		// The kit is encrypted: it is copied out as it is, with nothing else on standard output.
+		raw, err := keybackup.Read(*kit)
+		if err != nil {
+			return err
+		}
+		defer secret.Wipe(raw)
+		_, err = stdout.Write(raw)
+		return err
 	}
 	var source string
 	if action != "restore" {

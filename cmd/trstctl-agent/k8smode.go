@@ -26,10 +26,13 @@ type k8sOptions struct {
 	controller      bool   // run the trstctl Issuer/ClusterIssuer CRD controller
 	signerURL       string // control-plane issuance URL the bridge forwards CSRs to
 	signerTokenFile string // file containing the API token for the signer URL
-	reconcileEvery  time.Duration
-	resync          time.Duration // the controller's full re-check beyond its watches
-	trustRollouts   bool          // apply TrustBundles the control plane rolls out here
-	trustNamespaces string        // exact local list for namespaced TrustBundle targets
+	// signerTokenSecret is namespace/name/key of the Secret behind that file, named in
+	// messages so that an operator knows what to replace.
+	signerTokenSecret string
+	reconcileEvery    time.Duration
+	resync            time.Duration // the controller's full re-check beyond its watches
+	trustRollouts     bool          // apply TrustBundles the control plane rolls out here
+	trustNamespaces   string        // exact local list for namespaced TrustBundle targets
 	// csrApprover lets the issuing CA approve or deny native CSRs for trstctl
 	// signer names (A195); off leaves approval to a Kubernetes approver.
 	csrApprover bool
@@ -136,6 +139,7 @@ func runKubernetes(ctx context.Context, o agentOptions, k k8sOptions) error {
 			if err != nil {
 				return err
 			}
+			issuerController.WithTokenSecret(k.signerTokenSecret)
 			issuerController.WithLogger(func(format string, args ...any) {
 				fmt.Fprintf(os.Stderr, "trstctl-agent: "+format+"\n", args...)
 			})

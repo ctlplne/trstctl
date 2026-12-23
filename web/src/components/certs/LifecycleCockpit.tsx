@@ -1,3 +1,4 @@
+import { onlyTrstctlCertificates } from "@/lib/kubernetesProvenance";
 import { useAuth } from "@/auth/AuthProvider";
 import { hasAnyPermission, hasPermission } from "@/lib/access";
 import { permissionAnyForPath } from "@/lib/navigation";
@@ -61,7 +62,7 @@ export interface LifecycleCockpitProps {
   routingPolicies: Evidence<NotificationRoutingPolicy>;
 }
 
-type AutomationState = "failed" | "delayed" | "running" | "rotated" | "managed-unverified" | "external-controller" | "manual" | "unknown";
+type AutomationState = "failed" | "delayed" | "running" | "rotated" | "managed-unverified" | "external-controller" | "native-controller" | "manual" | "unknown";
 
 type ActionRow = {
   certificate: Certificate;
@@ -184,7 +185,8 @@ function automationState(
     return "rotated";
   if (identity) return "managed-unverified";
   if (certificate.identity_ids?.length) return "unknown";
-  if (certificate.kubernetes_provenance?.length) return "external-controller";
+  if (certificate.kubernetes_provenance?.length)
+    return onlyTrstctlCertificates(certificate.kubernetes_provenance) ? "native-controller" : "external-controller";
   return "manual";
 }
 
@@ -393,7 +395,11 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
         actionLabel = t("certificates.lifecycle.reviewIdentity");
         actionTo = certificateIdentityPath(certificate);
       } else if (certificate.kubernetes_provenance?.length) {
-        actionLabel = t("certificates.lifecycle.reviewKubernetes");
+        actionLabel = t(
+          onlyTrstctlCertificates(certificate.kubernetes_provenance)
+            ? "certificates.lifecycle.reviewKubernetesNative"
+            : "certificates.lifecycle.reviewKubernetes",
+        );
         actionTo = `/workloads?kubernetes_request=${encodeURIComponent(certificate.kubernetes_provenance[0]!.request_uid)}`;
       } else {
         actionLabel = t(certificate.source?.startsWith("attested:") ? "certificates.lifecycle.replaceAttested" : "certificateCockpit.action.replace");

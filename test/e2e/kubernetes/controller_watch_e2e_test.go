@@ -42,8 +42,9 @@ func TestIssuerControllerRunsFromWatchEvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	controller, err := k8s.NewIssuerController(client, k8s.SignerFunc(func(_ context.Context, csrDER []byte, ttl time.Duration) ([]byte, error) {
-		return ca.SignClientCSR(csrDER, ttl)
+	controller, err := k8s.NewIssuerController(client, k8s.SignerFunc(func(_ context.Context, csrDER []byte, _ time.Duration) ([]byte, error) {
+		// An issuer allows no lifetime under 600 seconds, so the signer shortens it to see a renewal.
+		return ca.SignClientCSR(csrDER, 8*time.Second)
 	}), "trstctl.com", signerURL, policy)
 	if err != nil {
 		t.Fatal(err)
@@ -62,7 +63,7 @@ func TestIssuerControllerRunsFromWatchEvents(t *testing.T) {
 	short := "trstctl-watch-" + suffix
 	k.must(http.MethodPost, "/apis/trstctl.com/v1alpha1/clusterissuers", "", map[string]any{
 		"apiVersion": "trstctl.com/v1alpha1", "kind": "ClusterIssuer",
-		"metadata": map[string]any{"name": short}, "spec": map[string]any{"signerURL": signerURL, "ttlSeconds": 8},
+		"metadata": map[string]any{"name": short}, "spec": map[string]any{"signerURL": signerURL},
 	})
 	t.Cleanup(func() { k.do(http.MethodDelete, clusterIssuers+short, "", nil) })
 

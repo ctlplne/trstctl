@@ -23221,7 +23221,7 @@ export interface components {
             served: boolean;
             summary: components["schemas"]["KubernetesPostureSummary"];
         };
-        /** @description Authenticated enrolled-agent observation linking an exact issued leaf fingerprint to a cert-manager CertificateRequest and its controller-owned Certificate UID. Retained across request garbage collection. Does not prove Secret delivery or a served workload endpoint. */
+        /** @description Authenticated enrolled-agent observation linking an exact issued leaf fingerprint to a cert-manager CertificateRequest and its controller-owned Certificate UID, or to a trstctl Certificate. Retained across request garbage collection. Does not prove Secret delivery or a served workload endpoint. */
         KubernetesCertificateProvenance: {
             certificate_name: string;
             certificate_uid: string;
@@ -23236,6 +23236,11 @@ export interface components {
             report_id: string;
             request_name: string;
             request_uid: string;
+            /**
+             * @description Which kind of object asked for the certificate: a cert-manager CertificateRequest, or trstctl's own Certificate (which is then its own request: both names and UIDs are the Certificate's).
+             * @enum {string}
+             */
+            source: "cert-manager" | "native";
         };
         /** @description Latest observations of trstctl's own Certificate objects by the enrolled controller of each cluster. A ready object includes the hash of the certificate that its Secret holds; this does not prove that a pod serves it. */
         KubernetesCertificates: {

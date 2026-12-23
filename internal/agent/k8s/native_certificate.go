@@ -69,13 +69,17 @@ func (c *IssuerController) syncNativeCertificate(ctx context.Context, obj map[st
 	config, backed := c.requestIssuerConfig(obj, issuers, clusterIssuers)
 	if !backed {
 		posture.State, posture.Reason = "pending", "issuer_not_found"
+		if _, current := nativeCertificateCurrent(obj, now); !current {
+			c.reportIssuerUnavailable(ctx, namespace, obj)
+		}
 		return false, time.Time{}, posture, nil
 	}
 	spec, _ := obj["spec"].(map[string]any)
 	if renewAt, current := nativeCertificateCurrent(obj, now); current {
 		leaf, present, err := c.secretLeaf(ctx, namespace, nativeString(spec, "secretName"))
 		if err != nil {
-			return false, renewAt, failedPosture(posture), err
+			c.reportNativeCertificateFailure(ctx, namespace, obj, err)
+			return false, renewAt, failedPostureBy(posture, err), err
 		}
 		if present {
 			posture.State, posture.Reason, posture.PublicHash = "ready", "already_ready", leaf
@@ -85,7 +89,7 @@ func (c *IssuerController) syncNativeCertificate(ctx context.Context, obj map[st
 	renewAt, leaf, err := c.issueNativeCertificate(ctx, namespace, obj, config)
 	if err != nil {
 		c.reportNativeCertificateFailure(ctx, namespace, obj, err)
-		posture = failedPosture(posture)
+		posture = failedPostureBy(posture, err)
 		if errors.Is(err, ErrSecretAccessDenied) {
 			posture.Reason = "secret_access_denied"
 		}
@@ -95,29 +99,87 @@ func (c *IssuerController) syncNativeCertificate(ctx context.Context, obj map[st
 	return true, renewAt, posture, nil
 }
 
-// reportNativeCertificateFailure says why a Certificate was not issued, in its
-// Ready condition (what kubectl describe shows) and the controller's log, so a
-// failure is never silent (C-05). A Secret the controller's RBAC does not
-// allow names the grant that fixes it.
-func (c *IssuerController) reportNativeCertificateFailure(ctx context.Context, namespace string, obj map[string]any, cause error) {
-	reason, message := "IssueFailed", cause.Error()
-	if errors.Is(cause, ErrSecretAccessDenied) {
-		reason = "SecretAccessDenied"
-		message += ". Bind a Role in namespace " + namespace + " that lets the trstctl controller's service account get, create, update and patch secrets, " +
-			"or apply deploy/kubernetes/rbac-trust-secrets.yaml to allow every namespace."
-	}
-	if c.logf != nil {
-		c.logf("trstctl Certificate %s/%s not issued (%s): %s", namespace, objectName(obj), reason, message)
-	}
-	if err := c.markNativeCertificateNotReady(ctx, namespace, obj, reason, message); err != nil && c.logf != nil {
-		c.logf("trstctl Certificate %s/%s: could not record its Ready condition: %v", namespace, objectName(obj), err)
+// accessRetry is how soon a Certificate whose Secret the controller may not use is tried
+// again. A grant takes effect at once, and one read of the Secret is the whole cost of a try.
+var accessRetry = 15 * time.Second
+
+// retryNote tells an operator whether the controller tries again, and when.
+func retryNote(cause error) string {
+	var invalid permanentError
+	switch {
+	case errors.Is(cause, ErrSecretAccessDenied):
+		return "The controller tries again every 15 seconds."
+	case errors.As(cause, &invalid):
+		return "The controller tries again when you change this Certificate."
+	default:
+		return "The controller tries again with a growing delay of up to 5 minutes."
 	}
 }
 
-// markNativeCertificateNotReady writes Ready=False with reason and message,
-// and writes nothing when the condition already says exactly that, so a
-// failure that repeats does not trigger another update event.
-func (c *IssuerController) markNativeCertificateNotReady(ctx context.Context, namespace string, obj map[string]any, reason, message string) error {
+// reportNativeCertificateFailure says why a Certificate was not issued, in its
+// Ready condition (what kubectl describe shows), a Kubernetes event and the
+// controller's log, so a failure is never silent (C-05). A Secret the controller's
+// RBAC does not allow names the grant that fixes it, and a refused token names
+// the Secret to replace.
+func (c *IssuerController) reportNativeCertificateFailure(ctx context.Context, namespace string, obj map[string]any, cause error) {
+	reason, message := "IssueFailed", cause.Error()
+	switch {
+	case errors.Is(cause, ErrSecretAccessDenied):
+		reason = "SecretAccessDenied"
+		message += ". Bind a Role in namespace " + namespace + " that lets the trstctl controller's service account get, create, update and patch secrets, " +
+			"or apply deploy/kubernetes/rbac-trust-secrets.yaml to allow every namespace."
+	case c.tokenRefusedFor(cause) != "":
+		// The token state is logged once when it changes, not for each attempt.
+		c.markNativeCertificateNotReady(ctx, namespace, obj, tokenRefusedReason, c.tokenRefusedFor(cause)+".")
+		return
+	}
+	message += " " + retryNote(cause)
+	if c.logf != nil {
+		c.logf("trstctl Certificate %s/%s not issued (%s): %s", namespace, objectName(obj), reason, message)
+	}
+	c.markNativeCertificateNotReady(ctx, namespace, obj, reason, message)
+}
+
+// reportIssuerUnavailable says in the Ready condition that the Certificate's issuer does
+// not exist or cannot sign.
+func (c *IssuerController) reportIssuerUnavailable(ctx context.Context, namespace string, obj map[string]any) {
+	reason, message := c.issuerUnavailability(obj)
+	if c.markNativeCertificateNotReady(ctx, namespace, obj, reason, message) && c.logf != nil {
+		c.logf("trstctl Certificate %s/%s waits (%s): %s", namespace, objectName(obj), reason, message)
+	}
+}
+
+// issuerUnavailability names the issuer that a Certificate asks for and why it cannot be used.
+func (c *IssuerController) issuerUnavailability(obj map[string]any) (reason, message string) {
+	spec, _ := obj["spec"].(map[string]any)
+	ref, _ := spec["issuerRef"].(map[string]any)
+	name, group, kind := stringField(ref, "name"), stringField(ref, "group"), stringField(ref, "kind")
+	if kind == "" {
+		kind = "Issuer"
+	}
+	switch {
+	case name == "":
+		return "IssuerNotFound", "spec.issuerRef names no issuer. Set issuerRef to a trstctl Issuer or ClusterIssuer."
+	case group != c.group:
+		return "IssuerNotFound", fmt.Sprintf("spec.issuerRef asks for group %q, but this controller serves group %q. Set issuerRef.group to %q.", group, c.group, c.group)
+	case kind != "Issuer" && kind != "ClusterIssuer":
+		return "IssuerNotFound", fmt.Sprintf("spec.issuerRef.kind %q is not Issuer or ClusterIssuer.", kind)
+	}
+	where := kind + " " + name
+	if kind == "Issuer" {
+		where += " in namespace " + objectNamespace(obj)
+	}
+	if refusal := c.issuerRefusalFor(obj); refusal != "" {
+		return "IssuerNotReady", fmt.Sprintf("%s cannot sign (%s).", where, refusal)
+	}
+	return "IssuerNotFound", fmt.Sprintf("%s, which spec.issuerRef asks for, does not exist. Create it, or correct spec.issuerRef.", where)
+}
+
+// markNativeCertificateNotReady writes Ready=False with reason and message, and
+// a Kubernetes event, and writes nothing when the condition already says exactly
+// that, so a failure that repeats triggers neither another update event nor another
+// Kubernetes event. It reports whether it changed the condition.
+func (c *IssuerController) markNativeCertificateNotReady(ctx context.Context, namespace string, obj map[string]any, reason, message string) bool {
 	status, _ := obj["status"].(map[string]any)
 	if status == nil {
 		status = map[string]any{}
@@ -131,7 +193,7 @@ func (c *IssuerController) markNativeCertificateNotReady(ctx context.Context, na
 			continue
 		}
 		if m["status"] == "False" && m["reason"] == reason && m["message"] == message {
-			return nil
+			return false
 		}
 		conds[i], replaced = notReady, true
 	}
@@ -141,8 +203,17 @@ func (c *IssuerController) markNativeCertificateNotReady(ctx context.Context, na
 	status["conditions"] = conds
 	obj["status"] = status
 	name := objectName(obj)
-	_, err := c.writeStatus(ctx, "trstctl Certificate "+namespace+"/"+name, nativeCertificateCollectionPath(namespace)+"/"+name, obj)
-	return err
+	stored, err := c.writeStatus(ctx, "trstctl Certificate "+namespace+"/"+name, nativeCertificateCollectionPath(namespace)+"/"+name, obj)
+	if err != nil {
+		if c.logf != nil {
+			c.logf("trstctl Certificate %s/%s: could not record its Ready condition: %v", namespace, name, err)
+		}
+		return false
+	}
+	if stored != nil {
+		c.recordEvent(ctx, namespace, obj, "Warning", reason, message)
+	}
+	return true
 }
 
 // nativeCertificateCurrent reports whether the certificate was issued for its

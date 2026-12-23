@@ -9694,6 +9694,7 @@ KubernetesCertificateProvenance = TypedDict(
         'report_id': str,
         'request_name': str,
         'request_uid': str,
+        'source': str,
     },
     total=False,
 )

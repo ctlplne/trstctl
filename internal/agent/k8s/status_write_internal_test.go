@@ -69,28 +69,26 @@ func TestAnIssuedCertificateSurvivesAConflictingWrite(t *testing.T) {
 	}
 }
 
-// A lifetime that a pod cannot keep up with is allowed, and the issuer says so where an
-// operator looks when certificates expire in use.
-func TestAnIssuerNamesALifetimeTooShortForMountedSecrets(t *testing.T) {
-	message := func(seconds int) string {
-		conds := upsertIssuerCondition(nil, "ClusterIssuer", "", issuerConfig{ttlCap: time.Duration(seconds) * time.Second})
-		condition := conds[0].(map[string]any)
-		if condition["status"] != "True" {
-			t.Fatalf("ttlSeconds %d: %v", seconds, condition)
-		}
-		return condition["message"].(string)
+// A lifetime that a pod cannot keep up with stops the issuer, and its Ready condition names
+// the smallest lifetime that works.
+func TestAnIssuerRefusesALifetimeTooShortForMountedSecrets(t *testing.T) {
+	c := &IssuerController{signerURL: "https://trstctl.test/api/v1/issue"}
+	issuer := func(seconds float64) map[string]any {
+		return map[string]any{"spec": map[string]any{"signerURL": c.signerURL, "ttlSeconds": seconds}}
 	}
-	if got := message(60); !strings.Contains(got, "ttlSeconds 60 is too short") {
-		t.Fatalf("message for 60 seconds = %q", got)
-	}
-	for _, seconds := range []int{0, 600, 7200} {
-		if got := message(seconds); strings.Contains(got, "too short") {
-			t.Fatalf("message for %d seconds = %q", seconds, got)
+	for _, seconds := range []float64{1, 30, 599} {
+		if _, reason := c.issuerConfig(issuer(seconds)); reason != "TTLTooShort" {
+			t.Fatalf("ttlSeconds %v: reason %q, want TTLTooShort", seconds, reason)
 		}
 	}
-	// A changed lifetime changes the message, so an old Ready condition is not enough.
-	obj := map[string]any{"status": map[string]any{"conditions": upsertIssuerCondition(nil, "Issuer", "", issuerConfig{})}}
-	if !issuerSaysReady(obj, "Issuer", issuerConfig{}) || issuerSaysReady(obj, "Issuer", issuerConfig{ttlCap: time.Minute}) {
-		t.Fatal("the Ready condition is not compared with the present lifetime")
+	for _, seconds := range []float64{600, 7200} {
+		if _, reason := c.issuerConfig(issuer(seconds)); reason != "" {
+			t.Fatalf("ttlSeconds %v: reason %q, want a usable issuer", seconds, reason)
+		}
+	}
+	condition := upsertIssuerCondition(nil, "ClusterIssuer", "TTLTooShort", ttlTooShortDetail(30), issuerConfig{})[0].(map[string]any)
+	if condition["status"] != "False" || condition["reason"] != "TTLTooShort" ||
+		!strings.Contains(condition["message"].(string), "ttlSeconds 30 is too short") || !strings.Contains(condition["message"].(string), "Use 600 or more") {
+		t.Fatalf("condition = %v", condition)
 	}
 }

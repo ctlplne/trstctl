@@ -3998,6 +3998,12 @@ export const messages = {
     defaultMessage: "Run these commands from the checkout using the Compose project and files that started this installation.",
     description: "Host-side deployment key backup in first-run setup.",
   },
+  "wizard.backup.helm": { defaultMessage: "Helm install commands", description: "Host-side deployment key backup in first-run setup." },
+  "wizard.backup.helmHelp": {
+    defaultMessage:
+      "Run these commands with the kubectl context of this installation. The first two ask for the passphrase, so they need a terminal. The last one has none, so that the kit arrives unchanged. The encrypted kit also stays in the pod's data volume; a later backup needs a new file name.",
+    description: "Host-side deployment key backup in first-run setup for a Helm install.",
+  },
   "wizard.backup.storage": {
     defaultMessage:
       "Copy the kit outside this host. Compare the saved copy’s SHA-256 digest with the digest printed by verify. Store its passphrase separately. The kit covers the file-backed deployment key. Keep your database, event log, signer keystore and any separate signer or tenant wrapping keys in your recovery plan.",
@@ -6722,6 +6728,18 @@ export const messages = {
     defaultMessage: "Review cert-manager request →",
     description: "Open the exact cert-manager CertificateRequest observed by the enrolled Kubernetes controller.",
   },
+  "certificates.lifecycle.reviewKubernetesNative": {
+    defaultMessage: "Review Kubernetes Certificate →",
+    description: "Open the trstctl Certificate object observed by the enrolled Kubernetes controller.",
+  },
+  "certificates.kubernetes.observedNative": {
+    defaultMessage: "Kubernetes Certificate renewal observed",
+    description: "Exact issued leaf observed by an enrolled Kubernetes controller for a trstctl Certificate object.",
+  },
+  "certificates.kubernetes.noTrstctlRotationNative": {
+    defaultMessage: "No trstctl-managed rotation run is recorded for this leaf. The Kubernetes Certificate that asked for it is shown below.",
+    description: "Certificate detail empty state when a trstctl Certificate object asked for the leaf and no rotation run exists.",
+  },
   "certificates.kubernetes.observed": {
     defaultMessage: "cert-manager renewal observed",
     description: "Exact CertificateRequest and leaf observed by an enrolled Kubernetes controller.",
@@ -9137,7 +9155,7 @@ export const messages = {
     description: "Known-dependency Secrets explanation that preserves independent posture truth and recommends configuration instead of retry.",
   },
   "secrets.overview.attentionPartialHelp": {
-    defaultMessage: "These items need action, but one or more checks could not be read, so this may not be the full list.",
+    defaultMessage: "These items need action, but these checks could not be read, so this may not be the full list: {checks}.",
     description: "Secrets and Access explanation when action rows exist but the evidence set is incomplete.",
   },
   "secrets.overview.attentionDependencyPartialHelp": {
@@ -17727,6 +17745,10 @@ export const messages = {
     description: "Managed certificate without successful automation evidence.",
   },
   "certificateCockpit.automation.manual": { defaultMessage: "Manual renewal", description: "Certificate without managed identity automation." },
+  "certificateCockpit.automation.native-controller": {
+    defaultMessage: "Kubernetes Certificate renewal observed",
+    description: "An enrolled Kubernetes controller observed the exact issued leaf for a trstctl Certificate object.",
+  },
   "certificateCockpit.automation.external-controller": {
     defaultMessage: "cert-manager renewal observed",
     description: "An enrolled Kubernetes controller observed the exact issued leaf in a cert-manager request.",
@@ -36214,6 +36236,11 @@ export const messages = {
     defaultMessage: "The agent may not write this Secret. The object's Ready condition names the grant that is missing.",
     description: "Why a Certificate object in a cluster is not ready.",
   },
+  "workloads.kubernetesLive.tokenRefused": {
+    defaultMessage:
+      "The control plane refused the controller's issuer token. Make a new token and put it in the Secret that the issuer's Ready condition names. The controller tries again by itself.",
+    description: "Why an object in a cluster waits for a certificate.",
+  },
   "workloads.kubernetesLive.issuerNotFound": {
     defaultMessage: "No ready trstctl issuer has the name that it asks for.",
     description: "Why an object in a cluster waits.",
@@ -36738,13 +36765,35 @@ export const messages = {
     description: "Honest healthy-state explanation for Machine and Workload Trust.",
   },
   "workloads.overview.attentionUnknownHelp": {
-    defaultMessage: "One or more identity, agent, SSH, rotation, or delivery checks could not be read. Retry before treating this workspace as healthy.",
+    defaultMessage: "These checks could not be read: {checks}. Retry before treating this workspace as healthy.",
     description: "Machine and Workload Trust explanation when no complete health decision can be made.",
   },
   "workloads.overview.attentionPartialHelp": {
     defaultMessage: "These items need action, but one or more checks could not be read, so this may not be the full list.",
     description: "Machine and Workload Trust explanation when action rows exist but the evidence set is incomplete.",
   },
+  "workloads.overview.checkIdentities": {
+    defaultMessage: "identities",
+    description: "Name of the identity read in the list of checks that could not be read.",
+  },
+  "workloads.overview.checkRisks": {
+    defaultMessage: "risk priorities",
+    description: "Name of the risk priority read in the list of checks that could not be read.",
+  },
+  "workloads.overview.checkAgents": { defaultMessage: "agents", description: "Name of the agent read in the list of checks that could not be read." },
+  "workloads.overview.checkSSH": {
+    defaultMessage: "SSH certificates",
+    description: "Name of the SSH status read in the list of checks that could not be read.",
+  },
+  "workloads.overview.checkSSHFleet": {
+    defaultMessage: "SSH keys",
+    description: "Name of the SSH key inventory read in the list of checks that could not be read.",
+  },
+  "workloads.overview.checkDeliveries": {
+    defaultMessage: "deliveries",
+    description: "Name of the delivery read in the list of checks that could not be read.",
+  },
+  "workloads.overview.checkRotations": { defaultMessage: "rotations", description: "Name of the rotation read in the list of checks that could not be read." },
   "workloads.overview.attentionLabel": {
     defaultMessage: "Machine and workload attention",
     description: "Accessible label for the Machine and Workload Trust action queue.",
@@ -43458,6 +43507,11 @@ export const messages = {
   "certificates.evidence.missingIdentity": {
     defaultMessage: "No managed identity is linked to this certificate, so its lifecycle evidence cannot be correlated.",
     description: "Avoid guessing a lifecycle identity from a duplicate common name.",
+  },
+  "certificates.evidence.kubernetesNativeObserved": {
+    defaultMessage:
+      "A trstctl Certificate in Kubernetes asked for this exact leaf. Identity rotation, connector delivery, and rollback history do not apply; verify the Kubernetes Secret and workload endpoint separately.",
+    description: "Activity timeline limit for a certificate that a trstctl Certificate object in Kubernetes asked for, without trstctl identity binding.",
   },
   "certificates.evidence.kubernetesObserved": {
     defaultMessage:

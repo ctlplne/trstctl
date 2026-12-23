@@ -262,6 +262,18 @@ describe("first-run wizard", () => {
     expect(await screen.findByText("Deployment encryption key loaded")).toBeInTheDocument();
     expect(screen.getByText("trstctl admin key-backup create --kit ./trstctl-deployment-key.jwe")).toBeInTheDocument();
     expect(screen.queryByLabelText(/passphrase/i)).not.toBeInTheDocument();
+    // A Helm install has its own form of the same commands, against the control-plane pod.
+    expect(screen.getByText("Helm install commands")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /kubectl -n trstctl exec -it deploy\/trstctl -c trstctl -- \/usr\/local\/bin\/trstctl admin key-backup create --kit \/data\/trstctl-deployment-key.jwe/,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /exec deploy\/trstctl -c trstctl -- \/usr\/local\/bin\/trstctl admin key-backup print --kit \/data\/trstctl-deployment-key.jwe > \.\/trstctl-deployment-key.jwe/,
+      ),
+    ).toBeInTheDocument();
     expect(apiMock.confirmSetupKeyBackup).not.toHaveBeenCalled();
     const confirm = screen.getByRole("button", { name: "I stored and verified the backup" });
     await user.click(confirm);

@@ -36618,7 +36618,7 @@
         "type": "object"
       },
       "KubernetesCertificateProvenance": {
-        "description": "Authenticated enrolled-agent observation linking an exact issued leaf fingerprint to a cert-manager CertificateRequest and its controller-owned Certificate UID. Retained across request garbage collection. Does not prove Secret delivery or a served workload endpoint.",
+        "description": "Authenticated enrolled-agent observation linking an exact issued leaf fingerprint to a cert-manager CertificateRequest and its controller-owned Certificate UID, or to a trstctl Certificate. Retained across request garbage collection. Does not prove Secret delivery or a served workload endpoint.",
         "properties": {
           "certificate_name": {
             "type": "string"
@@ -36652,6 +36652,14 @@
           },
           "request_uid": {
             "type": "string"
+          },
+          "source": {
+            "description": "Which kind of object asked for the certificate: a cert-manager CertificateRequest, or trstctl's own Certificate (which is then its own request: both names and UIDs are the Certificate's).",
+            "enum": [
+              "cert-manager",
+              "native"
+            ],
+            "type": "string"
           }
         },
         "required": [
@@ -36664,7 +36672,8 @@
           "fingerprint",
           "controller_id",
           "report_id",
-          "observed_at"
+          "observed_at",
+          "source"
         ],
         "type": "object"
       },

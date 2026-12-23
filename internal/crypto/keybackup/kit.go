@@ -78,6 +78,20 @@ func Verify(source, kit string, passphrase []byte) (string, error) {
 	return crypto.SHA256Hex(raw), nil
 }
 
+// Read returns the bytes of a kit after the check that Verify makes before it asks for the
+// passphrase. The kit is encrypted, so reading it needs no passphrase. The caller wipes it.
+func Read(kit string) ([]byte, error) {
+	raw, err := secretfile.LoadBounded(kit, maxKitBytes)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateKit(raw); err != nil {
+		secret.Wipe(raw)
+		return nil, err
+	}
+	return raw, nil
+}
+
 // Restore writes the decrypted key only to a new owner-only destination.
 func Restore(kit, destination string, passphrase []byte) error {
 	raw, err := secretfile.LoadBounded(kit, maxKitBytes)

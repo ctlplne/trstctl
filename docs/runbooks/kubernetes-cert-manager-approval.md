@@ -12,6 +12,16 @@ issuer name, DNS name, CertificateRequest name prefix, and duration with the
 reviewed values for your deployment. A broad signer list or a wildcard DNS rule
 would approve requests outside that intent.
 
+## Before you start
+
+cert-manager must be installed: see [its installation guide](https://cert-manager.io/docs/installation/)
+and the version that trstctl tests against in
+[the Kubernetes guide](../guides/kubernetes-agent.md#cert-manager-external-issuer). The
+policy below accepts the example `Certificate` `web-cm` in that guide, which asks for
+two hours and an ECDSA P-256 key, and whose requests are named `web-cm-1`, `web-cm-2`
+and so on. A `Certificate` without `duration` and `privateKey` asks for 90 days and an RSA
+key, and the policy denies its request.
+
 ## Install the independent approver
 
 The cert-manager project publishes `cert-manager-approver-policy`. Pin a reviewed
@@ -108,8 +118,11 @@ policy while unrelated ServiceAccounts cannot. Create disposable negative
 must gain `Denied=True` without a signed certificate. Delete only those exact
 canaries after recording the denial.
 
-Then use stock `cmctl renew <certificate-name> --namespace <namespace>` to
-exercise a new request. Read its `Approved` condition: the reason should be
+Then use stock [`cmctl renew`](https://cert-manager.io/docs/reference/cmctl/#renew)
+`web-cm --namespace apps` to exercise a new request. A request that the policy denied
+is not repeated for an hour; correct the `Certificate`, then run `cmctl renew` to ask at
+once. Without `cmctl`, delete the `Certificate` (`kubectl -n apps delete certificate web-cm`)
+and create it again; its Secret stays. Read its `Approved` condition: the reason should be
 `policy.cert-manager.io` and the message should name the exact policy. Wait for
 `Ready=True`, then compare the issued leaf to the Secret key and check the
 **served** TLS endpoint with a stock client that verifies the hostname and CA.

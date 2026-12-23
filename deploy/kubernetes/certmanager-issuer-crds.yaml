@@ -44,7 +44,7 @@ spec:
                 ttlSeconds:
                   type: integer
                   minimum: 1
-                  description: Maximum requested leaf lifetime in seconds; shorter CertificateRequest or CSR durations are preserved.
+                  description: Maximum requested leaf lifetime in seconds, 600 or more (an issuer with less is not Ready); shorter CertificateRequest or CSR durations are preserved.
             status:
               type: object
               properties:
@@ -348,7 +348,7 @@ spec:
                 ttlSeconds:
                   type: integer
                   minimum: 1
-                  description: Maximum requested leaf lifetime in seconds; shorter CertificateRequest or CSR durations are preserved.
+                  description: Maximum requested leaf lifetime in seconds, 600 or more (an issuer with less is not Ready); shorter CertificateRequest or CSR durations are preserved.
             status:
               type: object
               properties:

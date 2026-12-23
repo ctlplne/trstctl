@@ -170,3 +170,62 @@ func TestAdminKeyBackupReadsThePassphraseFromStandardInput(t *testing.T) {
 		t.Fatal("another passphrase opened the kit")
 	}
 }
+
+// print copies the encrypted kit out of a container that has neither tar nor cat. It writes
+// the kit byte for byte and nothing else, asks for no passphrase, needs no configuration,
+// and refuses a file that is not a kit.
+func TestAdminKeyBackupPrintWritesTheKitAndNothingElse(t *testing.T) {
+	dir := t.TempDir()
+	source := filepath.Join(dir, "active-kek")
+	kit := filepath.Join(dir, "backup.jwe")
+	passFile := filepath.Join(dir, "kit-passphrase")
+	if err := secretfile.Create(passFile, []byte("local test recovery phrase only")); err != nil {
+		t.Fatal(err)
+	}
+	key, err := crypto.NewKEK()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer secret.Wipe(key)
+	if err := secretfile.Create(source, key); err != nil {
+		t.Fatal(err)
+	}
+	withKey := func(name string) string {
+		if name == "TRSTCTL_SECRETS_KEK_FILE" {
+			return source
+		}
+		return ""
+	}
+	var created bytes.Buffer
+	if err := run(t.Context(), []string{"admin", "key-backup", "create", "--kit", kit, "--passphrase-file", passFile}, withKey, &created, &created); err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile(kit)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// No configuration at all, and a closed standard input: nothing may be asked.
+	var stdout, stderr bytes.Buffer
+	if err := run(t.Context(), []string{"admin", "key-backup", "print", "--kit", kit}, func(string) string { return "" }, &stdout, &stderr); err != nil {
+		t.Fatalf("print: %v", err)
+	}
+	if !bytes.Equal(stdout.Bytes(), want) {
+		t.Fatalf("print wrote %d bytes that differ from the %d bytes of the kit", stdout.Len(), len(want))
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("print wrote %q to standard error, which would be a prompt", stderr.String())
+	}
+
+	other := filepath.Join(dir, "not-a-kit")
+	if err := os.WriteFile(other, []byte("some other file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	if err := run(t.Context(), []string{"admin", "key-backup", "print", "--kit", other}, withKey, &stdout, &stderr); err == nil || stdout.Len() != 0 {
+		t.Fatalf("print accepted a file that is not a kit: err=%v wrote %q", err, stdout.String())
+	}
+	if err := run(t.Context(), []string{"admin", "key-backup", "print", "--kit", kit, "--passphrase-file", passFile}, withKey, &stdout, &stderr); err == nil {
+		t.Fatal("print took a passphrase it never uses")
+	}
+}

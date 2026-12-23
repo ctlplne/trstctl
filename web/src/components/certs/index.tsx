@@ -198,11 +198,25 @@ export function DeploymentReceipts({ deliveries }: { deliveries: ConnectorDelive
   );
 }
 
-export function RenewalHistory({ runs, externalController = false }: { runs: RotationRun[]; externalController?: boolean }) {
+export function RenewalHistory({
+  runs,
+  externalController = false,
+  nativeController = false,
+}: {
+  runs: RotationRun[];
+  externalController?: boolean;
+  nativeController?: boolean;
+}) {
   if (runs.length === 0) {
     return (
       <p className="text-caption text-muted-foreground">
-        {translateNow(externalController ? "certificates.kubernetes.noTrstctlRotation" : "source.no.renewal.history.for.this.certificate.ye.d731b9489d")}
+        {translateNow(
+          nativeController
+            ? "certificates.kubernetes.noTrstctlRotationNative"
+            : externalController
+              ? "certificates.kubernetes.noTrstctlRotation"
+              : "source.no.renewal.history.for.this.certificate.ye.d731b9489d",
+        )}
       </p>
     );
   }

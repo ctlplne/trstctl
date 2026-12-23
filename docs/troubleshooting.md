@@ -330,6 +330,22 @@ by itself within seconds after it answers. Nothing needs to be repeated. A line 
 in **Jobs and queues** has the answer that it gave, and trstctl tries ten times over about
 eight minutes before it gives up and says so.
 
+## A Kubernetes certificate stays pending
+
+Describe the object: `kubectl -n apps describe certificates.trstctl.com <name>` for a
+trstctl `Certificate`, or the `CertificateRequest` for cert-manager. Its `Ready` message
+says why, and `kubectl get clusterissuer,issuer -A` shows the issuer's.
+
+| Reason | What to do |
+| --- | --- |
+| `TokenRefused` | The control plane refuses the controller's issuer token. Replace it (see "Replace the issuer token" in `deploy/kubernetes/README.md`); the controller needs no restart. |
+| `IssuerNotFound`, `IssuerNotReady` | The `issuerRef` names an issuer that does not exist or cannot sign; the message says which and why. |
+| `TTLTooShort` | The issuer's `ttlSeconds` is under 600. Raise it. |
+| `SecretAccessDenied` | Bind the Role that the message names. The controller tries again every 15 seconds. |
+
+The controller reads as `online` in **Agents** through all of these: its issuer token and
+its own identity are separate credentials.
+
 ## A renewal is waiting for DNS validation
 
 Check the exact DNS name on the CA order, including a wildcard if one was
