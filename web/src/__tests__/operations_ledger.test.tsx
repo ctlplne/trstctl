@@ -170,6 +170,31 @@ describe("operations ledger (A245)", () => {
     expect(screen.queryByRole("link", { name: "Authorize a new certificate" })).not.toBeInTheDocument();
   });
 
+  it("says that the revoked certificate has expired while its destination still holds it", async () => {
+    const facet = (state: string, detail: string) => ({ state, detail });
+    report.mockResolvedValue({
+      identity_id: "identity-1",
+      certificates: [
+        {
+          certificate_id: "c1",
+          serial: "0a0b",
+          fingerprint: "f",
+          revoked_at: "2020-01-01T12:00:00Z",
+          not_after: "2020-02-01T12:00:00Z",
+          ca_status: facet("confirmed", "OCSP answers revoked"),
+          deployed_material: facet("pending", "1 of 1 destinations still hold it"),
+          new_connections: facet("not_observed", "not checked"),
+          existing_sessions: facet("not_observed", "not observed"),
+          destinations: [{ target: "lb", state: "pending", now: "still_deployed", at: "2020-01-01T12:00:00Z" }],
+          endpoints: [],
+        },
+      ],
+    });
+    const identity = { id: "identity-1", kind: "x509_certificate" as const, name: "shop.example.test", owner_id: "owner-1", status: "revoked", attributes: {} };
+    show(<IdentityRevocationReport identity={identity} />);
+    expect(await screen.findByText("lb still presents the revoked certificate, and it has expired")).toBeInTheDocument();
+  });
+
   describe("a revoked identity with a destination", () => {
     const revoked = {
       id: "identity-1",

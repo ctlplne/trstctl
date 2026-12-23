@@ -99,16 +99,18 @@ const (
 type Config struct {
 	// RuntimeFIPSRequired is the resolved startup assertion from the CLI, environment,
 	// and regulated CA configuration. It is process state, never a config-file key.
-	RuntimeFIPSRequired bool                     `json:"-"`
-	CBOM                CBOM                     `json:"cbom"`
-	Server              Server                   `json:"server"`
-	Postgres            Postgres                 `json:"postgres"`
-	NATS                NATS                     `json:"nats"`
-	Log                 Log                      `json:"log"`
-	Lifecycle           Lifecycle                `json:"lifecycle"`
-	Connectors          Connectors               `json:"connectors"`
-	ExternalCAs         []ExternalCAConfig       `json:"external_cas,omitempty"`
-	SecretIntegrations  SecretIntegrationsConfig `json:"secret_integrations,omitempty"`
+	RuntimeFIPSRequired bool `json:"-"`
+	// UnknownSettings are the names in the settings file that no setting has.
+	UnknownSettings    []UnknownSetting         `json:"-"`
+	CBOM               CBOM                     `json:"cbom"`
+	Server             Server                   `json:"server"`
+	Postgres           Postgres                 `json:"postgres"`
+	NATS               NATS                     `json:"nats"`
+	Log                Log                      `json:"log"`
+	Lifecycle          Lifecycle                `json:"lifecycle"`
+	Connectors         Connectors               `json:"connectors"`
+	ExternalCAs        []ExternalCAConfig       `json:"external_cas,omitempty"`
+	SecretIntegrations SecretIntegrationsConfig `json:"secret_integrations,omitempty"`
 	// SlackApp (N8) is trstctl's Slack app: installs, the approval channel,
 	// and Approve and Deny buttons. Empty disables it.
 	SlackApp                  SlackAppConfig    `json:"slack_app,omitempty"`
@@ -603,6 +605,9 @@ type OIDC struct {
 	// GroupsClaim names the id_token claim carrying the user's group memberships, for
 	// an IdP-group → tenant/role mapping. Optional.
 	GroupsClaim string `json:"groups_claim,omitempty"`
+	// Scopes are asked for at sign-in besides openid, email and profile. Some providers put
+	// the groups into the token only for a scope of its own, usually "groups".
+	Scopes []string `json:"scopes,omitempty"`
 	// ClaimIsTenant, when true, uses the TenantClaim value directly as the trstctl
 	// tenant id (the IdP stamps the real tenant id into the token). Otherwise the
 	// claim is matched against TenantMappings.
@@ -4359,9 +4364,13 @@ func Default() *Config {
 	}
 }
 
-// Parse overlays a JSON document onto the defaults. Keys absent from the
+// Parse overlays a JSON or YAML document onto the defaults. Keys absent from the
 // document keep their default values.
 func Parse(data []byte) (*Config, error) {
+	data, fromYAML, err := settingsJSON(data)
+	if err != nil {
+		return nil, fmt.Errorf("parse config: %w", err)
+	}
 	var root map[string]json.RawMessage
 	if err := json.Unmarshal(data, &root); err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
@@ -4379,7 +4388,7 @@ func Parse(data []byte) (*Config, error) {
 	if err := json.Unmarshal(data, cfg); err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
 	}
-	if err := checkConfigFields(data); err != nil {
+	if cfg.UnknownSettings, err = checkConfigFields(data, fromYAML); err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
 	}
 	cfg.normalizeExternalCATypes()
@@ -4912,6 +4921,7 @@ func applyAuthEnv(getenv func(string) string, a *Auth) {
 	setString(getenv, "TRSTCTL_AUTH_OIDC_LOGIN_REDIRECT", &a.OIDC.LoginRedirect)
 	setString(getenv, "TRSTCTL_AUTH_OIDC_TENANT_CLAIM", &a.OIDC.TenantClaim)
 	setString(getenv, "TRSTCTL_AUTH_OIDC_GROUPS_CLAIM", &a.OIDC.GroupsClaim)
+	setCSV(getenv, "TRSTCTL_AUTH_OIDC_SCOPES", &a.OIDC.Scopes)
 	setBool(getenv, "TRSTCTL_AUTH_OIDC_CLAIM_IS_TENANT", &a.OIDC.ClaimIsTenant)
 	setString(getenv, "TRSTCTL_AUTH_OIDC_DEFAULT_TENANT", &a.OIDC.DefaultTenant)
 	setBool(getenv, "TRSTCTL_AUTH_OIDC_ALLOW_DEFAULT_TENANT", &a.OIDC.AllowDefaultTenant)
@@ -7479,6 +7489,12 @@ func (o OIDC) validate() []error {
 		errs = append(errs, fmt.Errorf("auth.oidc.session_ttl %q is invalid: %w", o.SessionTTL, err))
 	} else if d <= 0 {
 		errs = append(errs, errors.New("auth.oidc.session_ttl must be positive"))
+	}
+	for _, scope := range o.Scopes {
+		// RFC 6749 section 3.3: printable ASCII without a space, a quote or a backslash.
+		if scope == "" || strings.ContainsFunc(scope, func(r rune) bool { return r <= ' ' || r > '~' || r == '"' || r == '\\' }) {
+			errs = append(errs, fmt.Errorf("auth.oidc.scopes: %q is not one scope; give each scope as an item of its own", scope))
+		}
 	}
 	errs = append(errs, validateTenantMappings("auth.oidc", o.TenantMappings, o.TenantClaim, o.AllowDefaultTenant, o.DefaultTenant)...)
 	return errs

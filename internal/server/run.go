@@ -109,6 +109,9 @@ func RunWithExtraMigrations(ctx context.Context, cfg *config.Config, extraMigrat
 	for name, meant := range config.MisspelledProcessEnv() {
 		logger.Warn("this variable is not a setting and has no effect", slog.String("name", name), slog.String("did_you_mean", meant))
 	}
+	for _, unknown := range cfg.UnknownSettings {
+		logger.Warn("this name in the settings file is not a setting of this release and has no effect", slog.String("name", unknown.Name), slog.String("did_you_mean", unknown.Meant))
+	}
 	if threshold := memlimit.Apply(); threshold > 0 {
 		logger.Info("the heap stays inside this container's memory limit", slog.Int64("bytes", threshold))
 	}

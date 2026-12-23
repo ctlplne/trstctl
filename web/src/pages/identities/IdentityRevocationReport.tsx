@@ -32,6 +32,10 @@ export function IdentityRevocationReport({ identity, identities }: { identity: I
     identity.status === "revoked"
       ? (result.data?.certificates ?? []).flatMap((cert) => (cert.destinations ?? []).filter((d) => d.now === "still_deployed").map((d) => d.target))
       : [];
+  // Once the revoked certificate has also run out, the destination presents an expired one.
+  const expired = (result.data?.certificates ?? []).some(
+    (cert) => cert.not_after && new Date(cert.not_after).getTime() < Date.now() && (cert.destinations ?? []).some((d) => d.now === "still_deployed"),
+  );
   // The way to a new certificate is offered when the identity had a destination and
   // nothing has taken its place; the list says what has, so without it only a destination that still holds the certificate is known.
   const bound = typeof identity.attributes?.deployment_target_id === "string" && identity.attributes.deployment_target_id !== "";
@@ -55,10 +59,18 @@ export function IdentityRevocationReport({ identity, identities }: { identity: I
         <div role="status" className="mt-3 grid gap-2 rounded-control border border-status-warning/30 bg-status-warning/5 p-3">
           <p className="font-semibold text-status-warning">
             {holding.length > 0
-              ? t("identities.revocation.inService.title", { target: holding.join(", ") })
+              ? t(expired ? "identities.revocation.expiredInService.title" : "identities.revocation.inService.title", { target: holding.join(", ") })
               : t("identities.revocation.noReplacement.title", { name: identity.name })}
           </p>
-          <p>{t(holding.length > 0 ? "identities.revocation.inService.body" : "identities.revocation.noReplacement.body")}</p>
+          <p>
+            {t(
+              holding.length > 0
+                ? expired
+                  ? "identities.revocation.expiredInService.body"
+                  : "identities.revocation.inService.body"
+                : "identities.revocation.noReplacement.body",
+            )}
+          </p>
           <Link to={replacementBindingHref(identity)} className={`${buttonVariants({ variant: "outline", size: "sm" })} justify-self-start`}>
             {t("identities.revocation.inService.action")}
           </Link>

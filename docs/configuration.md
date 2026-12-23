@@ -1,9 +1,9 @@
 # Configuration
 
 trstctl resolves its configuration from, in increasing precedence: built-in
-defaults, an optional JSON config file (`TRSTCTL_CONFIG_FILE`), and environment
-variables. The configuration is validated on boot — a bad combination **fails
-fast** rather than starting half-configured.
+defaults, an optional settings file in YAML or JSON (`TRSTCTL_CONFIG_FILE`), and
+environment variables. The configuration is validated on boot — a bad combination
+**fails fast** rather than starting half-configured.
 
 Inspect the effective configuration at any time (credentials are redacted):
 
@@ -11,10 +11,18 @@ Inspect the effective configuration at any time (credentials are redacted):
 trstctl -check-config
 ```
 
-Use one JSON member per setting. On startup and during `--check-config`, a
-repeated setting stops configuration loading. The error gives the location
-and byte offset. Capitalization or a JSON escape can still name the same
-setting. Operator-defined map keys such as role names keep their case.
+A name in the settings file that is not a setting of this release has no effect.
+The check, the server's log at its start and the error of a refused configuration
+list each one, with the setting that was probably meant. It does not stop the start,
+because the file may be written for a newer release than the one that runs after a
+[rollback](runbooks/upgrade-rollback.md).
+
+Give each setting once. On startup and during `--check-config`, a repeated setting
+stops configuration loading, and the error gives its location. Capitalization or a
+JSON escape can still name the same setting. Operator-defined map keys such as role
+names keep their case. A YAML file may hold comments; anchors and aliases are refused,
+and so is a credential itself, such as `client_secret`: name the file or the stored
+secret that holds it.
 Use [guided source setup](features/secrets.md#dynamic-secrets-f65-and-pki-as-a-secrets-engine-f67)
 to prepare a private configuration. Run `trstctl prepare-source --help` for
 command options. The program leaves the current file and service unchanged.
@@ -595,7 +603,7 @@ policy folder's certificate objects. `revoke_by` (`thumbprint`, the default, or
 ### Vault PKI: keep the existing signing authority
 
 Start with [the complete Vault configuration example](examples/vault-external-ca.json).
-Merge its `external_cas` row into the server JSON selected by `TRSTCTL_CONFIG_FILE`;
+Merge its `external_cas` row into the settings file (`TRSTCTL_CONFIG_FILE`);
 keep your other configured authorities and settings. Replace these example values:
 
 - `tenant_id` must be the UUID of the workspace that will use this issuer.
@@ -2763,6 +2771,7 @@ dropping a user into the wrong tenant.
 | `TRSTCTL_AUTH_OIDC_DEFAULT_TENANT` / `TRSTCTL_AUTH_OIDC_ALLOW_DEFAULT_TENANT` | unset / `false` | The workspace of everyone no other mapping matches, and the switch that allows it. See [Map users to a workspace](operator/oidc-runbooks/index.md#map-users-to-a-workspace). |
 | `TRSTCTL_AUTH_OIDC_TENANT_CLAIM` / `TRSTCTL_AUTH_OIDC_CLAIM_IS_TENANT` | unset / `false` | The token claim that names a workspace, and whether its value is the workspace ID itself. Otherwise `tenant_mappings` must have a `claim` row for each value. |
 | `TRSTCTL_AUTH_OIDC_GROUPS_CLAIM` | unset | The token claim with the person's groups, for the `group` rows of `tenant_mappings`. |
+| `TRSTCTL_AUTH_OIDC_SCOPES` | unset | Comma-separated scopes to ask for besides `openid`, `email` and `profile`, usually `groups` for a provider that sends the groups only on request (`auth.oidc.scopes`). |
 | `TRSTCTL_AUTH_OIDC_DEFAULT_ROLES` | unset | Comma-separated roles for an OIDC session whose tenant mapping names none. A tenant member record that names roles replaces them (see [session roles](#session-roles)). |
 | `TRSTCTL_AUTH_SAML_ENABLED` | `false` | Enables the served SAML 2.0 SP. |
 | `TRSTCTL_AUTH_SAML_ENTITY_ID` | unset | Stable SP entity ID, often the metadata URL. |
@@ -4520,7 +4529,7 @@ refused. For a secret that a sync sends, see [Secret sync](features/secrets.md#s
 
 An enabled broker normally requires at least one operator target. To let a
 tenant register its first target after startup, merge this block into the
-JSON file selected by `TRSTCTL_CONFIG_FILE` and restart the control plane.
+settings file (`TRSTCTL_CONFIG_FILE`) and restart the control plane.
 
 ```json
 {
@@ -6060,6 +6069,13 @@ startup. The shared platform CA has no multi-tenant grant for IP, email, or URI 
 use an explicitly selected tenant authority for those names and the tenant SPIFFE
 issuer for workload identities. A private or external CA needs no grant.
 
+`trstctl --check-config` lists the names of each organization, so a mistake shows before
+a certificate is refused. It reads only the settings, not the database, so it cannot warn
+about an organization that is listed and not registered, or registered and not listed:
+compare its list with the organization IDs that `trstctl token create` printed.
+[A worked example](journeys/onboard-a-team.md#a-second-organization-from-its-first-token-to-its-first-administrator-in-the-console)
+takes a second organization from its names to its first administrator.
+
 A deployment with one tenant needs none either. As soon as there are two, the platform
 CA signs only assigned names, so:
 
@@ -7176,16 +7192,23 @@ an operator. JSON config may override a family with `outbox_external_ca`,
 
 ## Config file
 
-Any of the above can also be set in a JSON file named by `TRSTCTL_CONFIG_FILE`;
-environment variables override file values, which override defaults.
+Any of the above can also be set in the settings file named by `TRSTCTL_CONFIG_FILE`,
+in YAML or in JSON; environment variables override file values, which override defaults.
 
-```json
-{
-  "server": { "addr": ":8443" },
-  "postgres": { "mode": "external", "dsn": "postgres://..." },
-  "nats": { "mode": "external", "url": "tls://nats.internal:4222", "nkey_seed_file": "/etc/trstctl/nats/nkey.seed", "event_auth_key_file": "/etc/trstctl/nats/event-auth.key" },
-  "telemetry": { "enabled": false, "instance_id_file": "data/telemetry/instance-id" }
-}
+```yaml
+server:
+  addr: ":8443"
+postgres:
+  mode: external
+  dsn: postgres://...
+nats:
+  mode: external
+  url: tls://nats.internal:4222
+  nkey_seed_file: /etc/trstctl/nats/nkey.seed
+  event_auth_key_file: /etc/trstctl/nats/event-auth.key
+telemetry:
+  enabled: false
+  instance_id_file: data/telemetry/instance-id
 ```
 
 ## Native TLS discovery for cryptographic inventory

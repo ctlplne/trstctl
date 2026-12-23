@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -230,14 +231,21 @@ func audienceMatches(aud any, clientID string) bool {
 
 // AuthCodeURL builds an OIDC authorization-code request URL for redirecting the
 // user agent to the provider. PKCE-S256 is mandatory: callers must provide the
-// S256 challenge derived from a verifier stored in the pre-login state.
-func AuthCodeURL(authEndpoint, clientID, redirectURI, state, nonce, pkceChallenge string) (string, error) {
+// S256 challenge derived from a verifier stored in the pre-login state. Some providers put
+// a claim into the token only for a scope of its own, which moreScopes asks for.
+func AuthCodeURL(authEndpoint, clientID, redirectURI, state, nonce, pkceChallenge string, moreScopes ...string) (string, error) {
 	if pkceChallenge == "" {
 		return "", fmt.Errorf("auth: PKCE S256 code_challenge is required")
 	}
+	scopes := []string{"openid", "email", "profile"}
+	for _, scope := range moreScopes {
+		if !slices.Contains(scopes, scope) {
+			scopes = append(scopes, scope)
+		}
+	}
 	q := url.Values{}
 	q.Set("response_type", "code")
-	q.Set("scope", "openid email profile")
+	q.Set("scope", strings.Join(scopes, " "))
 	q.Set("client_id", clientID)
 	q.Set("redirect_uri", redirectURI)
 	q.Set("state", state)
@@ -251,8 +259,8 @@ func AuthCodeURL(authEndpoint, clientID, redirectURI, state, nonce, pkceChalleng
 // prompt=login and max_age=0 ask the provider to authenticate the person
 // again rather than reuse its session, and a provider asked for max_age MUST
 // return auth_time, which the callback then checks.
-func ReauthenticationCodeURL(authEndpoint, clientID, redirectURI, state, nonce, pkceChallenge string) (string, error) {
-	u, err := AuthCodeURL(authEndpoint, clientID, redirectURI, state, nonce, pkceChallenge)
+func ReauthenticationCodeURL(authEndpoint, clientID, redirectURI, state, nonce, pkceChallenge string, moreScopes ...string) (string, error) {
+	u, err := AuthCodeURL(authEndpoint, clientID, redirectURI, state, nonce, pkceChallenge, moreScopes...)
 	if err != nil {
 		return "", err
 	}

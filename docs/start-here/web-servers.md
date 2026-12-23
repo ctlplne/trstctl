@@ -136,7 +136,12 @@ exec docker exec shop-nginx nginx "$@"
 review the plan and mint the token. Turn on **Deploy certificates on this host**, save
 the token to the file the command names, and copy the two public certificates it asks
 for from the control plane's data directory (`data/tls/internal-server.crt` and
-`data/ca/agent-ca.crt`). Then run the copied command in the agent's directory. It ends
+`data/ca/agent-ca.crt`). Do not copy only the HTTPS certificate: the agent then
+enrolls, and every heartbeat fails with "certificate signed by unknown authority"
+because it does not trust the agent channel's own CA. On the control plane host,
+`trstctl agent-trust-bundle > agent-trust.pem` prints both certificates as one file
+for the agent's `--ca-bundle`; the [command line reference](../cli.md#certificates-that-clients-and-agents-must-trust)
+says more. Then run the copied command in the agent's directory. It ends
 in `--relay-claim --host-exec-profile ./trstctl-host.json`. Wait until **Agents**
 shows it online.
 

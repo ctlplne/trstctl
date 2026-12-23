@@ -42,7 +42,7 @@ func TestExpiryMailNamesTheExactDeliveredWarning(t *testing.T) {
 			r.Destination = notify.DestinationExpiryOwner
 		}
 		got := send(t, a, r)
-		if !strings.HasSuffix(strings.TrimSpace(got), path) || !strings.Contains(got, "2027-01-19T19:36:06Z") || !strings.Contains(got, "Certificate ID "+cert) {
+		if !strings.HasSuffix(strings.TrimSpace(got), path) || !strings.Contains(got, "2027-01-19 19:36:06 UTC") || !strings.Contains(got, "Certificate ID "+cert) {
 			t.Errorf("named=%v: missing exact reference or UTC expiry in %q", named, got)
 		}
 		if strings.Contains(got, "https://") || strings.Contains(got, "http://") || strings.Contains(got, "expiry=516787491721&") || strings.Contains(got, r.PayloadDigest) {

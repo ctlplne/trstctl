@@ -392,6 +392,8 @@ describe("C-A1 /admin split + permanent /platform redirects", () => {
     const notReady = screen.getByRole("list", { name: "Services that are not ready" });
     expect(notReady).toHaveTextContent(/Signing service is not ready\. Check that the signer process is running/);
     expect(notReady).not.toHaveTextContent("private transport detail");
+    // The signer isolation card says the signer does not answer, not only how it runs.
+    expect(screen.getByText("external, not answering")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Fix first issue" }));
     const checks = await screen.findByRole("region", { name: "Service readiness" });
     expect(within(checks).getByText("Signing service")).toBeVisible();
@@ -403,6 +405,7 @@ describe("C-A1 /admin split + permanent /platform redirects", () => {
     await screen.findByRole("heading", { name: "Core services are ready" });
     expect(within(screen.getByRole("region", { name: "Service readiness" })).getByText("Ready")).toBeVisible();
     expect(screen.queryByText(/check that the signer process is running/i)).not.toBeInTheDocument();
+    expect(screen.queryByText("external, not answering")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Fix first issue" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Refresh health" }));
     await screen.findByRole("heading", { name: "System health is unknown" });

@@ -9,6 +9,10 @@ You need Docker, `openssl`, `jq` and the four standalone programs
 ([install them](../install.md#download-the-standalone-bundle)). It takes about 20
 minutes and uses ports 8443, 8444, 55432 and 54222 on this computer only.
 
+Only the last section, "Put the signing keys under a KMS key", needs an Enterprise
+license, and only the signer takes it, with `--license`. Everything before it runs
+without one: leave `TRSTCTL_LICENSE_FILE` out of the shared settings.
+
 This is a rehearsal, not a production layout: both replicas, the signer and the
 datastores share one machine, and the datastore connections are not encrypted.
 

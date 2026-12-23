@@ -35,6 +35,40 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - Documented: the built-in role `mcp` holds `discovery:write` and `certs:request`, so it is not
   read-only. [Connect an AI assistant](docs/guides/connect-an-assistant.md) lists the scopes of
   a read-only token.
+- People of a second organization: `trstctl token create --tenant` now says on standard error
+  that they sign in through an identity provider, and so do the invitation route and
+  `trstctl admin local-signin reset` for a name that is not a local account of the first
+  organization. [Onboard a team](docs/journeys/onboard-a-team.md) has a worked example from the
+  organization's first token to its first administrator in the console.
+- The settings file (`TRSTCTL_CONFIG_FILE`) may be YAML, the form that most examples in the
+  documentation use; until now only JSON was read. A name in the file that no setting has is
+  reported by `--check-config`, at the start and with the error of a refused configuration,
+  together with the setting that was probably meant. A credential itself is refused in a YAML
+  file; name the file or the stored secret that holds it.
+- `auth.oidc.scopes` (`TRSTCTL_AUTH_OIDC_SCOPES`) asks the identity provider for further
+  scopes. Some providers put the groups into the token only when `groups` is asked for, and
+  group mappings never matched there. The server log now says when groups are mapped and the
+  provider sent none.
+- A completed key ceremony reads `quorum_met: true`. It read `false` once the root existed. The
+  refusal for the person who opened a ceremony says where another custodian finds it:
+  Certificate authorities, Lifecycle, or `trstctl-cli ca ceremonies list --status pending`.
+- While the signer does not answer, the Signer isolation card on System health says so, and the
+  identity's revocation report says that the revocation list and OCSP answers follow when the
+  signer is back. The failover runbook names which credential may release an uncertain delivery.
+- `trstctl --check-config` lists the DNS names assigned to each organization.
+- A revoked certificate that a site still serves and that then expires gets one more notice to
+  its owner (kind `certificate.revoked_in_service`, "expired while still in service"), and the
+  identity's page says so. Times in expiry notices are in UTC and say so, as in
+  "not after 2027-01-19 19:36:06 UTC".
+- Certificate search finds a certificate by the machine: the name of a deployment target or
+  connector it was delivered to, or the name, address or agent of a listener that was seen
+  serving it.
+- The auditor's list of certificates in use includes a revoked certificate that a site still
+  serves, marked as revoked.
+- The agent's heartbeat error "certificate signed by unknown authority" names
+  `trstctl agent-trust-bundle`, as do the web server and getting started pages. A signed audit
+  export is documented as confidential because it carries sealed secret values, with the way to
+  leave them out.
 - Secret rotation schedules run by themselves. They waited for somebody to call `run-due`,
   so a schedule without a timer of its own never rotated anything. The leading replica now
   runs what is due, once a minute (`secrets.rotation_scheduler_interval`; set

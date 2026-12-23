@@ -17167,7 +17167,7 @@ export interface components {
             id: string;
             opener?: string;
             purpose: string;
-            /** @description The pending ceremony has every approval it needs. It waits for someone to run the operation it authorizes, such as creating the root. */
+            /** @description The ceremony has every approval it needs. A pending one waits for someone to run the operation it authorizes, such as creating the root; a completed one records that its quorum was met. A cancelled one is never met. */
             quorum_met: boolean;
             release_review?: components["schemas"]["CAReleaseCeremonyReview"];
             /** @description pending until the operation the ceremony authorizes has run, also once enough custodians approved it (quorum_met). */
@@ -22573,6 +22573,8 @@ export interface components {
                     /** @enum {string} */
                     state: "confirmed" | "pending" | "failed" | "not_observed";
                 };
+                /** Format: date-time */
+                not_after?: string;
                 reason?: string;
                 /** Format: date-time */
                 revoked_at?: string;
@@ -44248,7 +44250,7 @@ export interface operations {
                 status?: string;
                 /** @description Optional subject_asc, subject_desc, expires_asc or expires_desc. Order the matching inventory before paging. Unknown deadlines sort last. Keep order, search and expiry bounds unchanged with a cursor. */
                 order?: string;
-                /** @description Case-insensitive literal substring of subject, SAN, issuer, serial, fingerprint, status or deployment location; also matches an exact certificate UUID. At most 256 characters, valid UTF-8 without NUL. Applied within the authenticated tenant before pagination; keep the same search and expiry filter on subsequent pages. */
+                /** @description Case-insensitive literal substring of subject, SAN, issuer, serial, fingerprint, status or deployment location, or of the name of a deployment target or connector that the certificate was delivered to, or the name, address or agent of a listener where a check saw it; also matches an exact certificate UUID. At most 256 characters, valid UTF-8 without NUL. Applied within the authenticated tenant before pagination; keep the same search and expiry filter on subsequent pages. */
                 q?: string;
                 /** @description maximum items per page (1-100, default 20) */
                 limit?: number;

@@ -239,6 +239,58 @@ func TestServedRevokedIdentityInServiceIsAnnounced(t *testing.T) {
 	}
 }
 
+// The first notice says the revocation left the service as it was. When that certificate
+// then ends while the destination still presents it, nothing renews the identity, so its
+// owner hears once more, with the time in UTC; and not again for the same expiry.
+func TestServedRevokedCertificateThatExpiresInServiceIsAnnouncedAgain(t *testing.T) {
+	host := newHealingHost(t, "expired-in-service.test", "720h", nil)
+	ctx := t.Context()
+	cert, err := host.store.GetCertificateByFingerprint(ctx, host.tenant, host.issueFirst())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, body := host.transition("/transitions", map[string]any{"to": "revoked", "reason": "superseded"}); code != http.StatusOK {
+		t.Fatalf("revoke the identity = %d %s", code, body)
+	}
+	if _, err := host.srv.outbox.DispatchOneScoped(ctx, host.srv.obHandler, orchestrator.DestinationScope{IncludePrefixes: []string{"revocation.publish"}}); err != nil {
+		t.Fatal(err)
+	}
+	expiredAt := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	if err := host.store.WithTenant(ctx, host.tenant, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE certificates SET validity_anchor = NULL, not_before = $3::timestamptz - interval '1 day', not_after = $3::timestamptz WHERE tenant_id = $1 AND id = $2`, host.tenant, cert.ID, expiredAt)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if n, err := host.srv.runExpiredInServiceNoticesAt(ctx, now.Add(-3*time.Hour)); err != nil || n != 0 {
+		t.Fatalf("a sweep before the certificate ended announced %d, %v", n, err)
+	}
+	host.srv.expiredInServiceUntil.Store(0)
+	if n, err := host.srv.runExpiredInServiceNoticesAt(ctx, now); err != nil || n != 1 {
+		t.Fatalf("a sweep after the certificate ended announced %d, %v; want one notice", n, err)
+	}
+	host.srv.expiredInServiceUntil.Store(0) // a restarted control plane looks at the same day again
+	if n, err := host.srv.runExpiredInServiceNoticesAt(ctx, now.Add(time.Minute)); err != nil || n != 0 {
+		t.Fatalf("%d more notices went out for the same expiry, %v", n, err)
+	}
+	var payload []byte
+	if err := host.store.WithTenant(ctx, host.tenant, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT payload FROM outbox WHERE tenant_id = $1 AND destination = $2 AND idempotency_key LIKE 'expired-in-service:%'`,
+			host.tenant, notify.DestinationRevocation).Scan(&payload)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var alert notify.Alert
+	if err := json.Unmarshal(payload, &alert); err != nil || alert.Kind != notify.KindRevokedInService || alert.IdentityID != host.identityID ||
+		!alert.NotAfter.Equal(expiredAt) || !strings.Contains(alert.Detail, "expired at "+notify.TimeText(expiredAt)) || !strings.Contains(alert.Detail, host.target.Name) {
+		t.Fatalf("the notice reads %+v, %v", alert, err)
+	}
+	if text := notify.FormatMessage(alert); !strings.Contains(text, "expired while still in service") || !strings.Contains(text, "not after "+notify.TimeText(expiredAt)) {
+		t.Fatalf("the message reads %q", text)
+	}
+}
+
 func TestRevokedInServiceNoticeNamesAFewOfMany(t *testing.T) {
 	at := time.Date(2026, 12, 23, 6, 7, 0, 0, time.UTC)
 	var group []store.RevokedInService

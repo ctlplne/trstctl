@@ -69,12 +69,16 @@ collects approvals the same way**: each custodian calls
 cannot approve their own ceremony); every approval is auditable and emits
 `ca.ceremony.approved`. The ceremony stays `pending` until the operation it
 authorizes has run. `quorum_met: true` in the answer says that no further approval
-is needed.
+is needed, and it stays `true` once the ceremony is `completed`: it records that the
+quorum was met. A cancelled ceremony reads `false`.
 
-In the console, the opener copies the exact ceremony ID into the change request.
+Another custodian does not need the ID to find the ceremony. In the console, it is
+listed under **Certificate authorities → Lifecycle**, **Waiting for approval**; with
+the CLI, `trstctl-cli ca ceremonies list --status pending` lists it. The opener
+still can copy the exact ceremony ID into the change request.
 Each custodian signs in with their own identity, opens **Certificate authorities →
-Lifecycle**, enters that ID under **Find ceremony by ID**, and selects **Load
-ceremony**. They check the purpose, opener, and remaining quorum before selecting
+Lifecycle**, picks the ceremony from that list or enters its ID under **Find ceremony
+by ID**, and selects **Load ceremony**. They check the purpose, opener, and remaining quorum before selecting
 **Approve**. Loading is a tenant-scoped read; knowing an ID never grants approval
 permission. A fresh browser session does not inherit another operator's local
 ceremony panel.

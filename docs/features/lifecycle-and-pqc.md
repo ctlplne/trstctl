@@ -235,8 +235,18 @@ certificate. When a destination still serves one ten minutes after the revocatio
 gets one notice at the next check, within ten to twenty minutes of the revocation:
 `notification.revocation`, kind `certificate.revoked_in_service`. It names
 the identities and where they are served. Several identities of one owner that were revoked
-together share a notice. It does not repeat; the revocation report on the identity's page
-goes on listing the destination until it has another certificate or is removed.
+together share a notice. The revocation report on the identity's page goes on listing the
+destination until it has another certificate or is removed.
+
+Nothing renews the revoked identity, so the certificate then runs out. When it expires
+while a destination still serves it, the owner gets one more notice, with the same kind
+`certificate.revoked_in_service` and the heading "A revoked certificate expired while
+still in service". It names the identities, where they are served and the time the
+certificate ended, in UTC. It is sent at the next check after the end, once for each
+owner and ten minutes, and not again. The identity's page shows the destination's
+warning as expired, and the revocation report carries the certificate's `not_after`.
+A destination that took another certificate, or that was taken down, gets no second
+notice. The time in every notice about expiry is in UTC, and the notice says so.
 
 `POST /api/v1/lifecycle/endpoint-bindings/preview` is the effect-free review path.
 The operator must choose one exact built-in, private, or external CA; the response

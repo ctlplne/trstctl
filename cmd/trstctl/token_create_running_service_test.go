@@ -50,3 +50,26 @@ func TestTokenCreateRefusesBesideARunningServiceItCannotReach(t *testing.T) {
 		t.Fatal("the refusal started a new local installation")
 	}
 }
+
+// A token for an explicit organization says, on standard error only, that its
+// people sign in through an identity provider and where that is explained.
+func TestTokenCreatePointsOtherOrganizationsToAnIdentityProvider(t *testing.T) {
+	var out, notes bytes.Buffer
+	if err := printCreatedToken(&out, &notes, "22222222-2222-4222-8222-222222222222", "payments", false, []byte("trst_x")); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(notes.String(), "identity provider") || !strings.Contains(notes.String(), "docs/journeys/onboard-a-team.md") {
+		t.Fatalf("notes = %q; want the identity provider and the page", notes.String())
+	}
+	if out.String() != "trst_x\n" {
+		t.Fatalf("stdout = %q; want the bare token", out.String())
+	}
+	out.Reset()
+	notes.Reset()
+	if err := printCreatedToken(&out, &notes, "11111111-1111-4111-8111-111111111111", "admin", true, []byte("trst_y")); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(notes.String(), "identity provider") {
+		t.Fatalf("the claimed organization's token mentioned an identity provider: %q", notes.String())
+	}
+}

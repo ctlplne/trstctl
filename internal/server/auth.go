@@ -303,6 +303,7 @@ func buildOIDCAuthConfig(o config.OIDC, secure bool, httpClient *http.Client, st
 		DefaultRoles:          o.DefaultRoles,
 		TenantClaim:           o.TenantClaim,
 		GroupsClaim:           o.GroupsClaim,
+		Scopes:                o.Scopes,
 		ClaimIsTenant:         o.ClaimIsTenant,
 		TenantMappings:        authMappingsForAPI(o),
 		AllowDefaultTenant:    o.AllowDefaultTenant,

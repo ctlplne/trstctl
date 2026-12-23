@@ -48,6 +48,10 @@ func (a *API) issueAdministratorInvitation(w http.ResponseWriter, r *http.Reques
 	}
 	sess, ok := a.sessionFrom(r)
 	now := a.localSignIn.now()
+	if ok && sess.Source != "local" && a.sessionIsOfAnotherOrganization(r, sess.TenantID) {
+		a.writeProblem(w, problem.New(http.StatusForbidden, OtherOrganizationSignInAdvice))
+		return
+	}
 	if !ok || sess.Source != "local" || sess.AuthTime <= 0 || time.Unix(sess.AuthTime, 0).After(now.Add(time.Minute)) || !now.Before(time.Unix(sess.AuthTime, 0).Add(localStepUpWindow)) {
 		a.writeProblem(w, problem.New(http.StatusUnauthorized, "sign in again as a local administrator before inviting someone"))
 		return
@@ -113,6 +117,14 @@ func (a *API) issueAdministratorInvitation(w http.ResponseWriter, r *http.Reques
 		Code      json.RawMessage `json:"code"`
 		ExpiresAt time.Time       `json:"expires_at"`
 	}{grant.ID, subject, role, req.Email, code, grant.ExpiresAt})
+}
+
+// sessionIsOfAnotherOrganization reports whether the session belongs to an
+// organization other than the one that holds the local sign-in. A failed read
+// answers false, so the caller keeps its ordinary refusal.
+func (a *API) sessionIsOfAnotherOrganization(r *http.Request, tenantID string) bool {
+	owner, found, err := a.store.LocalSignInTenant(r.Context())
+	return err == nil && found && owner != tenantID
 }
 
 // invitationEmailOK accepts no address, or exactly one plain address.

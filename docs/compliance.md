@@ -46,18 +46,31 @@ Non-audit privacy retention is independent and stays in the core.
 ## A list of the certificates in use
 
 Auditors often ask first for a table: every certificate that is in use, who answers for it,
-when it ends and when it was last renewed. This writes it as a file for a spreadsheet, with
-a token that has `certs:read` and `owners:read`:
+when it ends and when it was last renewed. A revoked certificate that a site still serves is
+in use, and it belongs in that table, marked as revoked: it is the line an auditor reads first.
+This writes the table as a file for a spreadsheet, with a token that has `certs:read`,
+`owners:read` and `connectors:read`:
 
 ```bash
 trstctl-cli owners list --all > owners.json
-trstctl-cli certificates list --all | jq -r --slurpfile owners owners.json '
+trstctl-cli endpoints verifications > endpoints.json
+trstctl-cli certificates list --all | jq -r --slurpfile owners owners.json --slurpfile endpoints endpoints.json '
   ($owners[0].items | map({(.id): .name}) | add // {}) as $owner
-  | ["name", "owner", "issuer", "serial", "ends", "last issued"],
-    (.items[] | select(.status == "active")
-      | [(.sans[0] // .subject), ($owner[.owner_id // ""] // "nobody"), .issuer, .serial, .not_after, .created_at])
+  | [$endpoints[0].items[] | .observed_fingerprint // empty] as $served
+  | ["name", "owner", "state", "issuer", "serial", "ends", "last issued"],
+    (.items[]
+      | select(.status == "active" or (.status == "revoked" and ([.fingerprint] | inside($served))))
+      | [(.sans[0] // .subject), ($owner[.owner_id // ""] // "nobody"),
+         (if .status == "revoked" then "revoked, still served" else "active" end),
+         .issuer, .serial, .not_after, .created_at])
   | @csv' > certificates.csv
 ```
+
+A listener counts as serving a certificate when a check of it, from the serving host or
+from the network, saw that certificate. A revoked certificate that was delivered to a
+destination and is not checked there does not appear in `endpoints.json`; read
+`trstctl-cli identities revocation-report <identity ID>` for the identity, which says which
+destinations still hold it.
 
 `last issued` is when trstctl recorded the certificate: the last renewal for one that it
 manages, and the first sighting for one that it found. What happened to a certificate in
@@ -107,6 +120,29 @@ Limits to know:
 a record that spells the name and misses one that names the same thing by ID, such as the
 revocation of the site's certificate. Use it for a phrase, such as an actor or a reason;
 use `--about` for a thing.
+
+### Secrets in an export
+
+A signed export carries the events of the secrets store as they were recorded. The
+events of a secret version (`secret.created`, `secret.rotated`, `secret.batch_imported`,
+`secret.batch_versioned`) hold that version's value in its sealed, encrypted form. It
+opens only with the key of the installation that wrote it, but it is still the secret in
+a form that can be attacked later. Handle an export as confidential: store it where you
+store backups, and do not hand it to a reader who does not need the secrets store.
+
+`--type` is a list of the event types to include; it has no way to exclude one. To leave
+the secret events out, name every type that you do want, for example:
+
+```bash
+trstctl-cli audit export --format jws \
+  --type certificate.recorded,identity.issued,identity.deployed,identity.revoked > export.jws.json
+```
+
+Each type is spelled as in the `type` of a record that `trstctl-cli audit events` prints.
+An export chosen by type is a chain of its own: it verifies, but it cannot carry the
+anchor series that an export of a whole period does (see
+[Verify audit exports offline](cli.md#verify-audit-exports-offline)). An export of a whole
+period always contains the secret events.
 
 ## The tamper-evidence trust model (read this)
 

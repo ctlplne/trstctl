@@ -261,7 +261,7 @@ func TestDocumentedCLILinesAreAccepted(t *testing.T) {
 			code := cli.Run(t.Context(), args, cli.Env{Server: server.URL, HTTPClient: server.Client(), Token: "t"}, strings.NewReader(body), &stdout, &stderr)
 			checked++
 			complaint := strings.TrimSpace(stderr.String())
-			if !shown && strings.Contains(complaint, "request body requires") {
+			if !shown && (strings.Contains(complaint, "request body requires") || strings.Contains(complaint, "--csr needs one signed")) {
 				continue // the page describes the file instead of showing it
 			}
 			mistakes := []string{}

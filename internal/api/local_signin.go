@@ -29,6 +29,12 @@ import (
 	"trstctl.com/trstctl/internal/store"
 )
 
+// OtherOrganizationSignInAdvice says how the people of a further organization
+// get a console sign-in: local sign-in belongs to the installation's first
+// organization, and the others use an identity provider that maps people to them.
+const OtherOrganizationSignInAdvice = "People of an organization other than the installation's first one sign in through an identity provider (OIDC, SAML or LDAP), not with a local user name and passphrase. " +
+	"How to map the provider's group to that organization and its administrator role: docs/journeys/onboard-a-team.md, \"A second organization, from its first token to its first administrator in the console\"."
+
 // This file serves the first-administrator claim (POST /setup/claim) and the
 // local sign-in (POST /auth/local/login). Both are public, pre-session routes
 // registered outside the route registry, like /auth/*. They are the only way a

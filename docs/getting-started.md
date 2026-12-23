@@ -760,7 +760,7 @@ the control-plane host with `trstctl --check-config`, using the same environment
 and working directory as the service. For an existing installer-managed
 evaluation, run [the launcher's offline check](install.md#restart-the-installed-evaluation)
 with `"$HOME/.local/share/trstctl/bin/trstctl-eval" check-config`.
-If the service uses a JSON file, set
+If the service uses a settings file, set
 `TRSTCTL_CONFIG_FILE` to its absolute path before running the check. Set it
 for the service as well. Restart with the validated settings, then refresh
 the guide and check the responder before enrolling a client. The original
@@ -969,6 +969,13 @@ copy commands below. Transfer only public certificates from a trusted source.
 If a proxy terminates HTTPS, use its trusted issuer for the first file.
 Make sure both addresses are reachable from the agent. A loopback address
 works only when the agent can reach that service on its own machine.
+
+An agent that trusts only the HTTPS certificate enrolls, and then every heartbeat
+fails with "certificate signed by unknown authority": the agent channel has its own
+CA. On the control plane host, `trstctl agent-trust-bundle > agent-trust.pem` prints
+both public certificates as one file for `--ca-bundle`
+([details](cli.md#certificates-that-clients-and-agents-must-trust)). The agent's
+error names this command too.
 
 The following example runs inventory on the Compose host. It combines the same
 two public certificates for the single `--ca-bundle` option. When using **Copy

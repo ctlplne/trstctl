@@ -586,3 +586,16 @@ func TestContainmentAlertReferencesInText(t *testing.T) {
 		}
 	}
 }
+
+// Times in notices about expiry are in UTC, and the text says so.
+func TestExpiryNoticeNamesUTC(t *testing.T) {
+	at := time.Date(2026, 12, 23, 6, 7, 8, 0, time.FixedZone("CET", 3600))
+	got := notify.FormatMessage(notify.Alert{Kind: notify.KindCertificateExpiry, Subject: "site.example", NotAfter: at})
+	if !strings.Contains(got, "not after 2026-12-23 05:07:08 UTC") {
+		t.Fatalf("expiry message = %q; want the time in UTC and the word UTC", got)
+	}
+	got = notify.FormatMessage(notify.Alert{Kind: notify.KindCAHorizon, Subject: "root", NotAfter: at})
+	if !strings.Contains(got, "not after 2026-12-23 UTC") {
+		t.Fatalf("CA message = %q", got)
+	}
+}

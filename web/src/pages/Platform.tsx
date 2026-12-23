@@ -281,6 +281,7 @@ export function AdminSystem() {
 
   const dependencies = systemReadout?.dependencies ?? [];
   const dependencyIssues = dependencies.filter((dependency) => !dependency.ready);
+  const signerNotAnswering = dependencyIssues.some((dependency) => dependency.name === "signer");
   const resultProtectionState = systemReadout?.idempotency_results?.state;
   // A new installation is healthy while the sealed-only floor is still to be set: that is
   // a step after an upgrade of every node, not a fault.
@@ -405,7 +406,11 @@ export function AdminSystem() {
                     })}
                     issue={dependencyIssues.length > 0}
                   />
-                  <SystemCheck label={t("admin.system.signerCheck")} value={systemReadout.signer_mode} issue={systemReadout.signer_mode === "none"} />
+                  <SystemCheck
+                    label={t("admin.system.signerCheck")}
+                    value={signerNotAnswering ? t("admin.system.signerNotAnswering", { mode: systemReadout.signer_mode }) : systemReadout.signer_mode}
+                    issue={signerNotAnswering || systemReadout.signer_mode === "none"}
+                  />
                   <SystemCheck
                     label={t("admin.system.retryProtectionCheck")}
                     value={resultProtectionState ? resultProtectionState.replaceAll("_", " ") : t("platform.idempotency.stateUnavailable")}

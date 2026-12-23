@@ -902,7 +902,10 @@ remain UTC.
   the CA** sends exactly that decision, and the CA acts only while it still holds the
   request as pending. **Decisions sent to this CA** lists each one with the CA's answer
   (disposition and serial) or the reason it failed.
-- **CA hierarchy** — the m-of-n key ceremony flow, existing-CA-chain import,
+- **CA hierarchy** — the m-of-n key ceremony flow (a custodian who did not open a
+  ceremony finds it under **Lifecycle**, **Waiting for approval**, without being
+  given its ID; a completed ceremony keeps showing that its quorum was met),
+  existing-CA-chain import,
   offline-root import/intermediate-CSR workflow, and HSM/KMS managed-key custody
   (generate, list, inspect, rotate, revoke, zeroize), guarded by RBAC. The
   Imports workspace also re-keys an active offline root from one public

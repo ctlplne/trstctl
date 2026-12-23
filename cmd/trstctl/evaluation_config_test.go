@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/tenantnames"
 )
 
 func TestEvaluationConfigSummaryShowsRequestedServicesWithoutPrivateSettings(t *testing.T) {
@@ -42,5 +43,24 @@ func TestEvaluationConfigSummaryShowsRequestedServicesWithoutPrivateSettings(t *
 				t.Error("configuration summary exposed a mail setting")
 			}
 		}
+	}
+}
+
+// A mistake in the names assigned to an organization otherwise shows only when
+// a certificate is refused, so --check-config lists them.
+func TestConfigSummaryListsTheDNSNamesOfEachOrganization(t *testing.T) {
+	cfg := config.Default()
+	if got := configSummary(cfg); !strings.Contains(got, "ca.tenant_dns_namespaces: none assigned") {
+		t.Fatalf("summary without assignments:\n%s", got)
+	}
+	cfg.CA.TenantDNSNamespaces = tenantnames.Grants{
+		"22222222-2222-2222-2222-222222222222": {"payments.example.test", "pay.example.test"},
+		"11111111-1111-1111-1111-111111111111": {"apps.example.test"},
+	}
+	got := configSummary(cfg)
+	first := strings.Index(got, "  11111111-1111-1111-1111-111111111111: apps.example.test\n")
+	second := strings.Index(got, "  22222222-2222-2222-2222-222222222222: payments.example.test, pay.example.test\n")
+	if first < 0 || second < first {
+		t.Fatalf("summary does not list each organization's names in order:\n%s", got)
 	}
 }

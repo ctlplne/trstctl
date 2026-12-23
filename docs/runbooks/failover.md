@@ -30,7 +30,9 @@ when its lease runs out (30 s). Confirm:
    marker stays even after a later success. `GET /api/v1/uncertain-deliveries` (or
    `trstctl-cli uncertain-deliveries list`) lists them. Check each receiver (for
    a `ca.issue`, whether the identity is `issued`), then release it with
-   `POST /api/v1/uncertain-deliveries/{ref}/release`; the release follows the
+   `POST /api/v1/uncertain-deliveries/{ref}/release`. Make the request with a console
+   sign-in, or a token that an administrator made in the console. Once the organization
+   has members, a token made on the host with `trstctl token create` is refused. The release follows the
    tenant's approval rule (one approver besides the requester by default, or the
    only operator alone in single-operator mode). Until released they block
    offboarding, suspension, erasure and an in-place restore.
@@ -75,6 +77,13 @@ Nothing signs without the signer, and nothing is lost by waiting for it:
   takes, and go on within about five seconds after it answers. Meanwhile an identity
   stays `issuing` or `renewing` with the reason `signer_unavailable`, and the log says
   `outbox delivery waits for a system of this installation`.
+- A revocation made meanwhile shows `revoked` at once, on the identity and in the
+  inventory. What the signer has to sign does not change until it answers: the
+  revocation list and the OCSP answers carry the revocation within about five seconds
+  after it is back. Until then a relying party that checks them still sees the
+  certificate as good. The identity's page says so under **Revocation report**, where the
+  CA's status does not read confirmed until then. Where that matters, take the certificate out of
+  service at its destination as well.
 - ACME, EST, SCEP and CMP clients get an answer that tells them to come back: `503` with
   `Retry-After`.
 - `/readyz` answers `503` with the signer as the failed check. `/healthz` stays `200`,

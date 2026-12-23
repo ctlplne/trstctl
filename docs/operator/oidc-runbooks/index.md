@@ -167,7 +167,9 @@ server log names the refused subject and issuer. Choose one:
   rows in the mapping table below.
 - **Per subject or group** (the usual production shape): the
   `auth.oidc.tenant_mappings` table in the configuration file
-  (`TRSTCTL_CONFIG_FILE`); it has no environment form.
+  (`TRSTCTL_CONFIG_FILE`); it has no environment form. For a second
+  organization from its first token to its first administrator, see
+  [the worked example](../../journeys/onboard-a-team.md#a-second-organization-from-its-first-token-to-its-first-administrator-in-the-console).
 
 ```yaml
 auth:
@@ -186,6 +188,12 @@ auth:
 ```
 
 A subject row wins over a claim row, which wins over group rows.
+
+trstctl asks the provider for the scopes `openid`, `email` and `profile`. Some providers
+put the groups into the token only when a scope of its own is asked for, usually `groups`
+(Dex, and Okta's org authorization server). Name it in `auth.oidc.scopes`, or in
+`TRSTCTL_AUTH_OIDC_SCOPES`. While the token has no groups and group rows exist, the server
+log says for each refused sign-in that the provider sent none.
 
 To give one person a role, open **Operations → People and roles** and add a member
 whose subject is that person's exact user ID at the provider, often an opaque string.

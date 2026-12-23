@@ -4296,6 +4296,10 @@ curl -fsS -H "Authorization: Bearer $TRSTCTL_TOKEN" \
 
 ## Pitfalls & limits
 
+A signed audit export carries the sealed (encrypted) value of every secret version it
+includes, so treat an export as confidential. [Secrets in an export](../compliance.md#secrets-in-an-export)
+says how to leave those events out.
+
 A scanned repository's own `.gitleaks.toml` keeps its rules and their own allowlists but cannot drop the default rules, add a global allowlist or disable rules, a `.gitleaksignore` in it is not read, a process runs at most four repository clones at once, a clone that grows past 2 GiB is stopped, a service account key larger than 16 KiB is not checked for validity, and an artifact whose signature was verified can be re-checked after the scan with `ArtifactSignatureEvidence.ConfirmUnchanged`.
 
 - **Scope and bounds (C0347, C0349, C0355, C0356, C0359, C0384):** restricted environments also hide rotation commands, secret-sync jobs and scoped-sync definitions from non-members, applying a promotion or scoped sync needs secrets:read as well as secrets:write, served scans run at most four at a time, and Vault-compatible stock-client writes key off the secret's head version.

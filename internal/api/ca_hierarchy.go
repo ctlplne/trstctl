@@ -386,8 +386,10 @@ type CAKeyCeremony struct {
 	Threshold int    `json:"threshold"`
 	Status    string `json:"status"`
 	Approvals int    `json:"approvals"`
-	// QuorumMet says a pending ceremony has every approval it needs and waits
-	// only for someone to create the authority it authorizes.
+	// QuorumMet says the ceremony has every approval it needs. While it is
+	// pending it waits only for someone to create the authority it authorizes;
+	// once completed, it records that the quorum was met. A cancelled ceremony
+	// is never met.
 	QuorumMet     bool                     `json:"quorum_met"`
 	Opener        string                   `json:"opener,omitempty"`
 	CreatedAt     time.Time                `json:"created_at"`
@@ -671,7 +673,7 @@ func (a *API) approveCACeremony(w http.ResponseWriter, r *http.Request) {
 			case errors.Is(err, store.ErrCeremonySoleOperatorNotOpener):
 				return 0, nil, errStatus(http.StatusForbidden, "single_operator is for the ceremony opener approving their own ceremony; approve without it")
 			case errors.Is(err, store.ErrSelfApproval):
-				return 0, nil, errStatus(http.StatusConflict, "You opened this ceremony. Share its ID with another custodian for independent approval"+a.singleOperatorHint(ctx, tenantID))
+				return 0, nil, errStatus(http.StatusConflict, "You opened this ceremony, so another custodian must approve it. They find it in the console under Certificate authorities, Lifecycle, or with trstctl-cli ca ceremonies list --status pending, and sign in with their own identity"+a.singleOperatorHint(ctx, tenantID))
 			}
 			return 0, nil, err
 		}

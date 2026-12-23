@@ -688,6 +688,37 @@ func validCertificateStatusFilter(status string) bool {
 	return false
 }
 
+// certificateSearchClause is the search condition on the query at the parameter
+// position. The only formatted value is that position, never operator input. strpos
+// treats percent, underscore, quotes and backslashes literally. openssl prints a
+// serial number in whole bytes, which can begin with a zero that is not stored, and
+// both it and a fingerprint with colons.
+//
+// The last two terms find a certificate by the machine: the name of a deployment target
+// that it was delivered to, and the name, agent or address of a listener where a check
+// saw it. They read the evidence that the certificate's page shows, within the tenant
+// of the statement (its parameter $1), and each runs once for the whole statement.
+func certificateSearchClause(position int) string {
+	return fmt.Sprintf(` AND (
+   strpos(lower(subject), lower($%[1]d)) > 0 OR
+   EXISTS (SELECT 1 FROM unnest(sans) AS name WHERE strpos(lower(name), lower($%[1]d)) > 0) OR
+   strpos(lower(issuer), lower($%[1]d)) > 0 OR
+   strpos(lower(serial), lower($%[1]d)) > 0 OR
+   strpos(lower(serial), nullif(ltrim(replace(lower($%[1]d), ':', ''), '0'), '')) > 0 OR
+   strpos(lower(fingerprint), nullif(replace(lower($%[1]d), ':', ''), '')) > 0 OR
+   strpos(lower(status), lower($%[1]d)) > 0 OR
+   strpos(lower(deployment_location), lower($%[1]d)) > 0 OR
+   id::text = lower($%[1]d) OR
+   fingerprint IN (SELECT r.fingerprint FROM connector_delivery_receipts r
+                    WHERE r.tenant_id = $1 AND r.fingerprint <> ''
+                      AND r.destination IN ('connector.deploy', 'endpoint.renew') AND r.status IN ('delivered', 'verified')
+                      AND (strpos(lower(r.target), lower($%[1]d)) > 0 OR strpos(lower(r.connector), lower($%[1]d)) > 0)) OR
+   fingerprint IN (SELECT ev.observed_fingerprint FROM endpoint_verifications ev
+                    WHERE ev.tenant_id = $1 AND ev.reached AND ev.observed_fingerprint <> ''
+                      AND (strpos(lower(ev.address), lower($%[1]d)) > 0 OR strpos(lower(ev.endpoint_id), lower($%[1]d)) > 0
+                           OR strpos(lower(ev.agent_common_name), lower($%[1]d)) > 0)))`, position)
+}
+
 // SearchOrderedCertificatesPage applies the same literal search and expiry
 // bounds to each order. Only the legacy expiry cursor carries a timestamp. needsActionAt
 // keeps, in an ordered page, the certificates that a person has to look at at that time.
@@ -705,20 +736,7 @@ func (s *Store) SearchOrderedCertificatesPage(ctx context.Context, tenantID, aft
 		if query == "" {
 			return ""
 		}
-		// The only formatted value is a parameter position, never operator input.
-		// strpos treats percent, underscore, quotes and backslashes literally. openssl
-		// prints a serial number in whole bytes, which can begin with a zero that is
-		// not stored, and both it and a fingerprint with colons.
-		return fmt.Sprintf(` AND (
-   strpos(lower(subject), lower($%[1]d)) > 0 OR
-   EXISTS (SELECT 1 FROM unnest(sans) AS name WHERE strpos(lower(name), lower($%[1]d)) > 0) OR
-   strpos(lower(issuer), lower($%[1]d)) > 0 OR
-   strpos(lower(serial), lower($%[1]d)) > 0 OR
-   strpos(lower(serial), nullif(ltrim(replace(lower($%[1]d), ':', ''), '0'), '')) > 0 OR
-   strpos(lower(fingerprint), nullif(replace(lower($%[1]d), ':', ''), '')) > 0 OR
-   strpos(lower(status), lower($%[1]d)) > 0 OR
-   strpos(lower(deployment_location), lower($%[1]d)) > 0 OR
-   id::text = lower($%[1]d))`, position)
+		return certificateSearchClause(position)
 	}
 	searchArgs := func(args ...any) []any {
 		if query != "" {

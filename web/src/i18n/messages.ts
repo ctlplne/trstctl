@@ -12102,6 +12102,10 @@ export const messages = {
     description: "No control-plane replica runs the background work at this moment.",
   },
   "admin.system.signerCheck": { defaultMessage: "Signer isolation", description: "Health check label for signer process mode." },
+  "admin.system.signerNotAnswering": {
+    defaultMessage: "{mode}, not answering",
+    description: "Signer isolation card value when the signer process does not answer the control plane; mode is how it runs.",
+  },
   "admin.system.retryProtectionCheck": { defaultMessage: "Retry-result protection", description: "Health check label for encrypted idempotency results." },
   "admin.system.deliveryCheck": {
     defaultMessage: "Live endpoint probe failures",
@@ -47143,6 +47147,15 @@ export const messages = {
       "Clients that check revocation refuse it, and trstctl renews a revoked identity no more. Authorize a new certificate for this destination. If the service has ended, stop it and retire the identity.",
     description: "What to do about a revoked certificate that is still in service.",
   },
+  "identities.revocation.expiredInService.title": {
+    defaultMessage: "{target} still presents the revoked certificate, and it has expired",
+    description: "Heading of the warning that a revoked identity's destination presents a certificate that is revoked and has run out.",
+  },
+  "identities.revocation.expiredInService.body": {
+    defaultMessage:
+      "Clients now refuse it as expired, and trstctl renews a revoked identity no more. Authorize a new certificate for this destination. If the service has ended, stop it and retire the identity.",
+    description: "What to do about a revoked certificate that expired in service.",
+  },
   "identities.revocation.noReplacement.title": {
     defaultMessage: "Nothing replaces the certificate of {name}",
     description: "Heading of the offer to authorize a new certificate for a revoked identity that nothing replaced.",
@@ -47166,7 +47179,7 @@ export const messages = {
   },
   "identities.revocation.help": {
     defaultMessage:
-      "Where the revocation has taken hold, kept apart: the CA, the destinations that held the certificate, new connections and sessions already open.",
+      "Where the revocation has taken hold, kept apart: the CA, the destinations that held the certificate, new connections and sessions already open. The identity shows revoked at once. If the signing service is away, the revocation list and the OCSP answers follow when it answers again.",
     description: "Revocation report in identity detail (A245).",
   },
   "identities.revocation.failed": { defaultMessage: "Couldn't load the revocation report.", description: "Revocation report in identity detail (A245)." },

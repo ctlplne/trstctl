@@ -1277,6 +1277,8 @@ type Server struct {
 	mLifecycleAlerts   *observ.Counter
 	// revokedInServiceUntil is the Unix time up to which revocations have been announced.
 	revokedInServiceUntil atomic.Int64
+	// expiredInServiceUntil is the same for certificates that expired in service.
+	expiredInServiceUntil atomic.Int64
 	mLifecycleFailures    *observ.Counter
 	mLifecycleLastOK      *observ.Gauge
 	mRenewalsFailing      *observ.Gauge
@@ -5085,6 +5087,11 @@ func (s *Server) runLifecycleOnceAt(ctx context.Context, renewalAt time.Time) (i
 		sweepErrors = append(sweepErrors, fmt.Errorf("revoked certificates in service: %w", err))
 	}
 	alerted += served
+	expired, err := s.runExpiredInServiceNoticesAt(ctx, time.Now().UTC())
+	if err != nil {
+		sweepErrors = append(sweepErrors, fmt.Errorf("expired certificates in service: %w", err))
+	}
+	alerted += expired
 	// The CA calendar runs on the same sweep but its own clock: leaf expiry is
 	// measured in days, a trust anchor's in months (H5). Its alerts count toward
 	// the same metric so a stalled horizon sweep is as visible as a stalled leaf

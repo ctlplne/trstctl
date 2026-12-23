@@ -168,7 +168,7 @@ online and can switch versions.
 
 Before restarting with a changed configuration, run the offline check as
 the installing user. Supply the same environment you will use at startup.
-For a JSON file, set `TRSTCTL_CONFIG_FILE` to its absolute path in both
+For a settings file, set `TRSTCTL_CONFIG_FILE` to its absolute path in both
 shells. The launcher resolves relative paths from the existing evaluation.
 
 ```bash

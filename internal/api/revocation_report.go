@@ -56,6 +56,7 @@ type revocationCertificateReport struct {
 	Serial           string                  `json:"serial"`
 	Fingerprint      string                  `json:"fingerprint"`
 	RevokedAt        *time.Time              `json:"revoked_at,omitempty"`
+	NotAfter         *time.Time              `json:"not_after,omitempty"`
 	Reason           string                  `json:"reason,omitempty"`
 	CAStatus         revocationFacet         `json:"ca_status"`
 	DeployedMaterial revocationFacet         `json:"deployed_material"`
@@ -77,7 +78,7 @@ func buildRevocationCertificateReport(cert store.Certificate, ev store.Revocatio
 		revokedAt = *cert.RevokedAt
 	}
 	out := revocationCertificateReport{CertificateID: cert.ID, Serial: cert.Serial, Fingerprint: cert.Fingerprint,
-		RevokedAt: cert.RevokedAt, Reason: cert.RevocationReason, Destinations: []revocationDestination{}, Endpoints: []revocationEndpoint{}}
+		RevokedAt: cert.RevokedAt, NotAfter: cert.NotAfter, Reason: cert.RevocationReason, Destinations: []revocationDestination{}, Endpoints: []revocationEndpoint{}}
 
 	switch {
 	case cert.IssuingExternalCAID != "":
@@ -294,7 +295,7 @@ func revocationReportSchemas() map[string]*Schema {
 		"IdentityRevocationReport": object(map[string]*Schema{
 			"identity_id": str(),
 			"certificates": {Type: "array", Items: object(map[string]*Schema{
-				"certificate_id": str(), "serial": str(), "fingerprint": str(), "revoked_at": timestamp(), "reason": str(),
+				"certificate_id": str(), "serial": str(), "fingerprint": str(), "revoked_at": timestamp(), "not_after": timestamp(), "reason": str(),
 				"ca_status": facet(), "deployed_material": facet(), "new_connections": facet(), "existing_sessions": facet(),
 				"destinations": {Type: "array", Items: object(map[string]*Schema{
 					"target": str(), "state": {Type: "string", Enum: revocationFacetStates},

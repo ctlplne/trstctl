@@ -10,8 +10,11 @@ exists today, what is edition-gated, and how to evaluate it honestly.
 - **Tenant isolation is the datastore's job, not the operator's discipline.** Every
   table is row-level-secured by tenant; a token is minted for one tenant and carries
   its scopes. A customer-B token asking for a customer-A identity, owner, target or
-  transition gets `404`/`403` with no A data in the body — the cold design-partner run
-  of 2026-09-06 exercised exactly that.
+  transition gets `404`/`403` with no A data in the body.
+- **People of a customer sign in through that customer's identity provider.** Local
+  sign-in belongs to the installation's first organization. For every other customer,
+  map the provider's group or claim to the customer and its administrator role:
+  [A second organization, from its first token to its first administrator in the console](../journeys/onboard-a-team.md#a-second-organization-from-its-first-token-to-its-first-administrator-in-the-console).
 - **Provider operations** (`/api/v1/managed-offering/tenants`, provider usage
   evidence, per-customer entitlement) are part of the Enterprise Provider plan; see
   [Plan and license](../editions.md) for what the Free and Enterprise editions include

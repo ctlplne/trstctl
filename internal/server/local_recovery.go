@@ -146,6 +146,13 @@ func issueHostReset(ctx context.Context, cfg *config.Config, st *store.Store, or
 	if _, have, err := st.LocalCredentialFor(ctx, tenantID, username); err != nil {
 		return nil, fmt.Errorf("local-signin reset: %w", err)
 	} else if !have {
+		count, err := st.TenantCountUpToTwo(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("local-signin reset: %w", err)
+		}
+		if count > 1 {
+			return nil, fmt.Errorf("local-signin reset: %q has no local passphrase on this install. If this person belongs to an organization other than the installation's first one: %s", username, api.OtherOrganizationSignInAdvice)
+		}
 		return nil, fmt.Errorf("local-signin reset: %q has no local passphrase on this install", username)
 	}
 	// A reset link only helps an account that can sign in locally. A former

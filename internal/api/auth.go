@@ -99,6 +99,7 @@ type AuthConfig struct {
 	DefaultRoles       []string // default RBAC roles when a mapping names none
 	TenantClaim        string
 	GroupsClaim        string
+	Scopes             []string // asked for besides openid, email and profile
 	ClaimIsTenant      bool
 	TenantMappings     []AuthTenantMapping
 	AllowDefaultTenant bool
@@ -419,7 +420,7 @@ func (a *API) authLogin(w http.ResponseWriter, r *http.Request) {
 	if reauth {
 		codeURL = auth.ReauthenticationCodeURL
 	}
-	redirectURL, err := codeURL(authorizationEndpoint, a.auth.ClientID, a.auth.RedirectURI, state, nonce, pkceChallenge)
+	redirectURL, err := codeURL(authorizationEndpoint, a.auth.ClientID, a.auth.RedirectURI, state, nonce, pkceChallenge, a.auth.Scopes...)
 	if err != nil {
 		a.writeError(w, err)
 		return

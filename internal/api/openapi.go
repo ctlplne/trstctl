@@ -668,7 +668,7 @@ func componentSchemas() map[string]*Schema {
 	caCeremony := object(map[string]*Schema{
 		"id": uuid(), "tenant_id": uuid(), "purpose": str(), "threshold": {Type: "integer"},
 		"status":     {Type: "string", Description: "pending until the operation the ceremony authorizes has run, also once enough custodians approved it (quorum_met)."},
-		"quorum_met": {Type: "boolean", Description: "The pending ceremony has every approval it needs. It waits for someone to run the operation it authorizes, such as creating the root."},
+		"quorum_met": {Type: "boolean", Description: "The ceremony has every approval it needs. A pending one waits for someone to run the operation it authorizes, such as creating the root; a completed one records that its quorum was met. A cancelled one is never met."},
 		"approvals":  {Type: "integer"}, "opener": str(), "created_at": timestamp(),
 		"closed_at": timestamp(), "closed_by": str(), "close_reason": str(),
 		"release_review": ref("CAReleaseCeremonyReview"),

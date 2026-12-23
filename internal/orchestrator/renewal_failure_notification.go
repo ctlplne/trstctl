@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -66,10 +65,10 @@ func renewalFailureNotification(identity store.Identity, eventID string, evidenc
 		alert.Detail += " Open the exact run at /operations?run=" + evidence.RotationRunID + "."
 	}
 	if evidence.RecordedAt != nil {
-		alert.Detail += " Last completed deployment or rollback recorded at " + evidence.RecordedAt.UTC().Format(time.RFC3339) + ", fingerprint " + evidence.Fingerprint + "."
+		alert.Detail += " Last completed deployment or rollback recorded at " + notify.TimeText(*evidence.RecordedAt) + ", fingerprint " + evidence.Fingerprint + "."
 		if evidence.NotAfter != nil {
 			alert.NotAfter = *evidence.NotAfter
-			alert.Detail += " That certificate expires at " + evidence.NotAfter.UTC().Format(time.RFC3339) + "."
+			alert.Detail += " That certificate expires at " + notify.TimeText(*evidence.NotAfter) + "."
 		}
 		alert.Detail += " This is historical evidence, not a current listener check."
 	}

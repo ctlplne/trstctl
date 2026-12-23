@@ -29,11 +29,13 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
 
 	agentorch "trstctl.com/trstctl/internal/agentid/orchestrator"
+	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/backup"
 	"trstctl.com/trstctl/internal/buildinfo"
@@ -49,6 +51,7 @@ import (
 	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/privacyref"
 	"trstctl.com/trstctl/internal/server"
+	"trstctl.com/trstctl/internal/tenantnames"
 )
 
 func main() {
@@ -157,7 +160,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 
 	cfg, err := config.Load(getenv)
 	if err != nil {
-		nameMisspelledSettings(stderr, os.Environ())
+		nameMisspelledSettings(stderr, os.Environ(), config.UnknownFileSettings(getenv))
 		return fmt.Errorf("configuration: %w", err)
 	}
 	// TRSTCTL_FIPS asserts the same requirement as --fips, for --check-config
@@ -300,11 +303,19 @@ func parseRootFlags(args []string, stderr io.Writer) (rootFlags, bool, error) {
 	return flags, false, nil
 }
 
-// nameMisspelledSettings says which variables were meant to be settings. They have no effect.
-func nameMisspelledSettings(w io.Writer, environ []string) {
+// nameMisspelledSettings says which variables were meant to be settings, and which names in the
+// settings file no setting has. They have no effect.
+func nameMisspelledSettings(w io.Writer, environ []string, inFile []config.UnknownSetting) {
 	misspelled := config.MisspelledEnv(environ)
 	for _, name := range slices.Sorted(maps.Keys(misspelled)) {
 		_, _ = fmt.Fprintf(w, "warning: %s is not a setting and has no effect. Did you mean %s?\n", name, misspelled[name])
+	}
+	for _, unknown := range inFile {
+		_, _ = fmt.Fprintf(w, "warning: the settings file has %q, which is not a setting of this release and has no effect.", unknown.Name)
+		if unknown.Meant != "" {
+			_, _ = fmt.Fprintf(w, " Did you mean %s?", unknown.Meant)
+		}
+		_, _ = fmt.Fprintln(w)
 	}
 }
 
@@ -341,7 +352,7 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 		}
 		_, _ = fmt.Fprintf(stdout, "external_cas: %d (offline configuration and file checks only. No provider contact or authorization test.)\n", len(cfg.ExternalCAs))
 		_, _ = io.WriteString(stdout, configSummary(cfg))
-		nameMisspelledSettings(stdout, os.Environ())
+		nameMisspelledSettings(stdout, os.Environ(), cfg.UnknownSettings)
 		return true, nil
 	}
 	if flags.healthCheck {
@@ -621,22 +632,11 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, st
 	}
 
 	writeToken := func(meta hostadmin.Metadata, raw []byte) error {
-		// The raw token is printed ONCE, to stdout only, so it can be captured by a
-		// pipe; it is never logged or stored (only its hash is persisted). Operator
-		// guidance goes to stderr so `... | read TOKEN` gets the bare secret.
 		target := *tenant
 		if *claimed {
 			target = meta.TenantID
 		}
-		_, _ = fmt.Fprintf(stderr, "Created a tenant-scoped API token for tenant %s (subject %q).\n", target, *subject)
-		_, _ = fmt.Fprintln(stderr, "Store it now — it is shown only once and cannot be recovered. Use it as: Authorization: Bearer <token>")
-		if _, err := stdout.Write(raw); err != nil {
-			return fmt.Errorf("token create: write token: %w", err)
-		}
-		if _, err := stdout.Write([]byte("\n")); err != nil {
-			return fmt.Errorf("token create: write token newline: %w", err)
-		}
-		return nil
+		return printCreatedToken(stdout, stderr, target, *subject, *claimed, raw)
 	}
 	options := server.TokenCreateOptions{
 		TenantID:   *tenant,
@@ -687,6 +687,24 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, st
 	defer secret.Wipe(raw)
 
 	return writeToken(hostadmin.Metadata{}, raw)
+}
+
+// printCreatedToken prints the raw token ONCE, to stdout only, so it can be
+// captured by a pipe; it is never logged or stored (only its hash is persisted).
+// Operator guidance goes to stderr so `... | read TOKEN` gets the bare secret.
+func printCreatedToken(stdout, stderr io.Writer, tenantID, subject string, claimed bool, raw []byte) error {
+	_, _ = fmt.Fprintf(stderr, "Created a tenant-scoped API token for tenant %s (subject %q).\n", tenantID, subject)
+	_, _ = fmt.Fprintln(stderr, "Store it now — it is shown only once and cannot be recovered. Use it as: Authorization: Bearer <token>")
+	if !claimed {
+		_, _ = fmt.Fprintln(stderr, api.OtherOrganizationSignInAdvice)
+	}
+	if _, err := stdout.Write(raw); err != nil {
+		return fmt.Errorf("token create: write token: %w", err)
+	}
+	if _, err := stdout.Write([]byte("\n")); err != nil {
+		return fmt.Errorf("token create: write token newline: %w", err)
+	}
+	return nil
 }
 
 // serviceAnswering reports whether something accepts connections on the
@@ -762,6 +780,27 @@ func probeURL(client *http.Client, url, label string) error {
 	return nil
 }
 
+// tenantDNSNamespacesSummary lists the DNS names the built-in CA signs for each
+// organization. Whether each listed organization is registered needs the
+// database, so this check cannot say; the list gives each one to compare with
+// the organizations that were registered.
+func tenantDNSNamespacesSummary(grants tenantnames.Grants) string {
+	if len(grants) == 0 {
+		return "ca.tenant_dns_namespaces: none assigned. The built-in CA signs any name for a single organization; with a second one it signs only assigned names\n"
+	}
+	ids := make([]string, 0, len(grants))
+	for id := range grants {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	var b strings.Builder
+	b.WriteString("ca.tenant_dns_namespaces: names the built-in CA signs for each organization (registration of the organizations is not checked here)\n")
+	for _, id := range ids {
+		fmt.Fprintf(&b, "  %s: %s\n", id, strings.Join(grants[id], ", "))
+	}
+	return b.String()
+}
+
 // configSummary renders the effective configuration for an operator, with any
 // datastore credentials redacted so the output is safe to log.
 // runObjectStoreBackupCommand handles the two object-store backup commands:
@@ -815,6 +854,7 @@ func configSummary(cfg *config.Config) string {
 	if cfg.CA.PublicCertFile != "" {
 		fmt.Fprintf(&b, "ca.public_cert_file: %s\n", cfg.CA.PublicCertFile)
 	}
+	b.WriteString(tenantDNSNamespacesSummary(cfg.CA.TenantDNSNamespaces))
 	fmt.Fprintf(&b, "postgres.mode: %s\n", cfg.Postgres.Mode)
 	if cfg.Postgres.Mode == config.PostgresExternal {
 		fmt.Fprintf(&b, "postgres.dsn: %s\n", redact(cfg.Postgres.DSN))

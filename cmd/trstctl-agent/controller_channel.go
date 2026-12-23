@@ -81,7 +81,7 @@ func (c *controllerChannel) run(ctx context.Context, rotateEvery time.Duration) 
 			resp, err := c.agent.Heartbeat(ctx, channelAdapter{c: c.client.Load()}, nil)
 			if err != nil {
 				if failures == 0 && ctx.Err() == nil {
-					fmt.Fprintln(os.Stderr, "trstctl-agent: heartbeat failed:", err)
+					fmt.Fprintln(os.Stderr, "trstctl-agent: heartbeat failed:", heartbeatFailureText(err))
 				}
 				resetTimer(heartbeat, rotateBackoff(failures, rng))
 				failures++

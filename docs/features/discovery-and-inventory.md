@@ -184,6 +184,11 @@ needs `connectors:read`.
 Open **Certificates** and use **Search certificates** to find a known credential
 without loading unrelated pages first. Search checks the authenticated tenant's
 subject, SANs, issuer, serial, fingerprint, lifecycle status, and deployment location.
+It also finds a certificate by the machine: the name of a deployment target that
+received it, the name of that target's connector, and the name, address or agent of a
+listener where a check saw it. These are the places that the certificate's own page
+lists. The same search runs in `GET /api/v1/certificates?q=` and
+`trstctl-cli certificates list --q`.
 A serial number is found as `openssl` or a browser prints it too, with colons, capital
 letters or leading zeros.
 The list stays paginated; its loaded count is not a total search-result count.

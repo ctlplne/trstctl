@@ -908,6 +908,10 @@ func (a Alert) ContainmentReferences() *ContainmentReferences {
 	}
 }
 
+// TimeText is a time as a notice gives it. Its reader may be in another zone, so it names
+// the zone that it uses.
+func TimeText(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05 UTC") }
+
 // FormatMessage renders an alert as a short human-readable line for chat/email
 // channels. It is deliberately plain text so every channel can reuse it.
 func FormatMessage(a Alert) string {
@@ -925,7 +929,11 @@ func FormatMessage(a Alert) string {
 	case KindRenewalRecovered:
 		b.WriteString("Certificate renewal recovered")
 	case KindRevokedInService:
-		b.WriteString("A revoked certificate is still in service")
+		if a.NotAfter.IsZero() {
+			b.WriteString("A revoked certificate is still in service")
+		} else {
+			b.WriteString("A revoked certificate expired while still in service")
+		}
 	case KindUnexpectedIssuance:
 		b.WriteString("Unexpected certificate issuance")
 	case KindCredentialDrift:
@@ -989,11 +997,11 @@ func FormatMessage(a Alert) string {
 	if !a.NotAfter.IsZero() {
 		// A date alone can be a day off for the responder, and says nothing about a
 		// certificate that lives for hours. A CA's end is planned years ahead.
-		layout := time.RFC3339
+		end := TimeText(a.NotAfter)
 		if a.Kind == KindCAHorizon || a.Kind == KindCAValidityCompression {
-			layout = "2006-01-02"
+			end = a.NotAfter.UTC().Format("2006-01-02 UTC")
 		}
-		b.WriteString(" — not after " + a.NotAfter.UTC().Format(layout))
+		b.WriteString(" — not after " + end)
 	}
 	if owner := ownerLabel(a); owner != "" {
 		b.WriteString(" — owner " + owner)
