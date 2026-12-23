@@ -576,6 +576,12 @@ func WithDestinationDeliveryTimeout(destination string, n time.Duration) Option 
 	}
 }
 
+// DeliveryTimeout is how long a delivery to destination may take, so that the wiring of a
+// server can be checked.
+func (o *Outbox) DeliveryTimeout(destination string) time.Duration {
+	return o.deliveryTimeoutFor(destination)
+}
+
 func (o *Outbox) deliveryTimeoutFor(destination string) time.Duration {
 	if n, ok := o.destinationTimeouts[destination]; ok {
 		return n
@@ -1379,6 +1385,25 @@ func (o *Outbox) claimOne(ctx context.Context, cutoff time.Time, seenTenants, se
 	return claim, true, nil
 }
 
+// TakeOverLocalWork ends the leases of other workers on work that ends inside this
+// installation, and returns how many there were. A new leader calls it: only the leader
+// delivers, so the worker of such a row has gone, and until its lease ran out the row would
+// hold its lane, and with it every other certificate request of the tenant. Should that worker
+// still finish, nothing happens twice, see WithCallBoundedDestinations. A delivery to a
+// receiver outside keeps its lease.
+func (o *Outbox) TakeOverLocalWork(ctx context.Context) (int64, error) {
+	destinations := mapKeys(o.callBoundedDestinations)
+	tag, err := o.store.ExecSystem(ctx,
+		//trstctl:system-query — cross-tenant by design: the new leader serves the interrupted work of every tenant; no row is read.
+		`UPDATE outbox SET lease_until = $1
+		  WHERE status = 'processing' AND lease_until > $1 AND worker_id <> $2 AND destination = ANY($3::text[])`,
+		o.clockNow(), o.workerID, destinations)
+	if err != nil {
+		return 0, fmt.Errorf("orchestrator: take over interrupted local work: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
 func mapKeys(m map[string]bool) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {
@@ -1452,12 +1477,17 @@ func (o *Outbox) finalizeClaim(ctx context.Context, claim claimedOutboxEntry, at
 			// retry budget. It made no new receiver call, so release any probe
 			// reservation without recording either success or another failure.
 			// dispatchClaim releases only the reservation this attempt owns.
-		} else if !deferred && !IsDefiniteNoEffect(deliverErr) {
+		} else if !deferred && !IsDefiniteNoEffect(deliverErr) && (waits || !o.callBoundedDestinations[claim.msg.Destination]) {
 			// A definite no-effect failure returned before any receiver I/O
 			// (a local refusal, a missing configuration, a policy gate), so it
 			// says nothing about the receiver's health; counting it would let
 			// one refused message open the circuit for every other message of
 			// the tenant's destination. Its own retry budget still bounds it.
+			//
+			// Work that ends inside this installation has no receiver at all. What fails
+			// there is this one command, so the next one is not kept waiting for it: three
+			// renewals that ran out of time on a busy host held up every other renewal of the
+			// tenant for half a minute, over and over, until certificates expired.
 			o.recordCircuitFailure(claim.msg, deliverErr, now)
 		}
 		return nil

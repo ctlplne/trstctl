@@ -132,6 +132,38 @@ func TestTheWaitingWorkGoesOnSoonAfterTheOutage(t *testing.T) {
 	}
 }
 
+// A command that ends inside this installation says nothing about the next one: a receiver
+// that keeps failing is given a pause, which here would hold back every other renewal of the
+// tenant for one that ran out of time.
+func TestAFailingLocalCommandDoesNotHoldBackTheOthers(t *testing.T) {
+	const local, remote = "bounded.signs", "remote.signs"
+	s := newStore(t)
+	mustRegisterTenant(t, s, tenantA)
+	clock := time.Now().UTC().Add(time.Minute)
+	ob := orchestrator.NewOutbox(s, orchestrator.WithCallBoundedDestinations(local), orchestrator.WithNow(func() time.Time { return clock }))
+	for _, tc := range []struct {
+		dest   string
+		goesOn bool
+	}{{local, true}, {remote, false}} {
+		for i, failure := range []error{context.DeadlineExceeded, errors.New("refused"), errors.New("refused")} {
+			enqueue(t, s, ob, orchestrator.Entry{TenantID: tenantA, Destination: tc.dest, IdempotencyKey: fmt.Sprint(tc.dest, i), Payload: []byte(`{}`)})
+			claimed, err := ob.DispatchOneScoped(t.Context(), orchestrator.HandlerFunc(func(context.Context, orchestrator.Message) error { return failure }),
+				orchestrator.DestinationScope{IncludeDestinations: []string{tc.dest}})
+			if err != nil || !claimed {
+				t.Fatalf("%s failure %d: claimed=%t err=%v", tc.dest, i, claimed, err)
+			}
+		}
+		next := enqueue(t, s, ob, orchestrator.Entry{TenantID: tenantA, Destination: tc.dest, IdempotencyKey: tc.dest + "next", Payload: []byte(`{}`)})
+		if _, err := ob.DispatchOneScoped(t.Context(), orchestrator.HandlerFunc(func(context.Context, orchestrator.Message) error { return nil }),
+			orchestrator.DestinationScope{IncludeDestinations: []string{tc.dest}}); err != nil {
+			t.Fatal(err)
+		}
+		if row := readOutageRow(t, s, next); (row.status == "delivered") != tc.goesOn {
+			t.Fatalf("%s: after three failures the next command is %+v, want delivered=%t", tc.dest, row, tc.goesOn)
+		}
+	}
+}
+
 // A handler that talks to a receiver may have reached it before its own system failed.
 // Such a delivery keeps its budget, so an outage never repeats it without end.
 func TestAnOutageDoesNotLiftTheBudgetOfARemoteDelivery(t *testing.T) {

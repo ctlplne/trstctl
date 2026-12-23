@@ -153,10 +153,12 @@ issue 8444 three.example.test
 ask 8444 certificates list --all | jq -r '.items[].subject'
 ```
 
-Replica `b` leads within a few seconds, and all three certificates are there. Work that
-`a` had in hand when it was killed takes up to 30 seconds longer: its claim has to run
-out first. If `a` had sent something without hearing back, `ask 8444
-uncertain-deliveries list` names it, and [the failover
+Replica `b` leads within a few seconds, and all three certificates are there. Its log says
+`took over work that a stopped control plane had in hand` if `a` was signing or publishing
+something when it was killed: `b` does that again at once, and an identity still gets one
+certificate. What `a` was sending to another system waits up to 30 seconds longer, because
+that claim has to run out first. `ask 8444 uncertain-deliveries list` names everything whose
+first attempt ended without an answer, and [the failover
 runbook](failover.md#a-control-plane-replica-or-the-leader-stops) says how to settle it.
 
 Bring `a` back; it follows, because leadership does not move while the leader is healthy:

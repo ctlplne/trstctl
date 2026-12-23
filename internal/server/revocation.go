@@ -624,22 +624,30 @@ func crlDeltaEntries(entries []crypto.RevokedSerial, previous store.CRL, issuerD
 }
 
 func (s *revocationService) ensureCRL(ctx context.Context, tenantID string) error {
-	if s.ocspSigner != nil {
-		// Issuance only needs a usable delegated responder. The public key,
-		// issuer and rotation window are checked against this tenant's row.
-		// A missing or unusable row still goes through recovery and the
-		// locked recheck before any responder is minted.
-		current, found, err := s.store.ActiveOCSPResponder(ctx, tenantID, s.caID)
-		if err != nil {
-			return err
-		}
-		if !found || !s.ocspResponderCurrent(current, s.now()) {
-			if _, err := s.activeOCSPResponder(ctx, tenantID); err != nil {
-				return err
-			}
-		}
+	if err := s.ensureOCSPResponder(ctx, tenantID); err != nil {
+		return err
 	}
 	return s.publishDueCRL(ctx, tenantID)
+}
+
+// ensureOCSPResponder makes sure that a usable delegated responder exists. Every issued
+// certificate asks for it, so a current one costs a read: its public key, issuer and
+// rotation window are checked against this tenant's row. A missing or unusable row goes
+// through recovery, which first brings the whole read model up to date, and through the
+// locked recheck before any responder is minted.
+func (s *revocationService) ensureOCSPResponder(ctx context.Context, tenantID string) error {
+	if s.ocspSigner == nil {
+		return nil
+	}
+	current, found, err := s.store.ActiveOCSPResponder(ctx, tenantID, s.caID)
+	if err != nil {
+		return err
+	}
+	if found && s.ocspResponderCurrent(current, s.now()) {
+		return nil
+	}
+	_, err = s.activeOCSPResponder(ctx, tenantID)
+	return err
 }
 
 // publishDueCRL signs and publishes the tenant's list when the published one is missing,
@@ -910,7 +918,7 @@ func (s *revocationService) regenerateDue(ctx context.Context) (int, error) {
 		if err := ctx.Err(); err != nil {
 			return count, errors.Join(append(failures, err)...)
 		}
-		if _, err := s.activeOCSPResponder(ctx, tenantID); err != nil {
+		if err := s.ensureOCSPResponder(ctx, tenantID); err != nil {
 			failures = append(failures, fmt.Errorf("tenant %s responder: %w", tenantID, err))
 			continue
 		}

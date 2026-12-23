@@ -118,7 +118,7 @@ func (s *Server) publishManagedAuthorityCRL(ctx context.Context, tenantID, caID 
 	if err := service.publishDueCRL(ctx, tenantID); err != nil && !errors.Is(err, errNoCRLSurface) {
 		return err
 	}
-	if _, err = service.activeOCSPResponder(ctx, tenantID); err != nil {
+	if err = service.ensureOCSPResponder(ctx, tenantID); err != nil {
 		return err
 	}
 	// The parent's creation intent may have finished before this child
@@ -169,7 +169,7 @@ func (s *Server) regenerateDueManagedCRLs(ctx context.Context) (int, error) {
 				failures = append(failures, fmt.Errorf("tenant %s authority %s revocation service: %w", tenant.TenantID, caID, err))
 				continue
 			}
-			if _, err := service.activeOCSPResponder(ctx, tenant.TenantID); err != nil {
+			if err := service.ensureOCSPResponder(ctx, tenant.TenantID); err != nil {
 				failures = append(failures, fmt.Errorf("tenant %s authority %s responder: %w", tenant.TenantID, caID, err))
 				continue
 			}

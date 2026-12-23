@@ -1,5 +1,15 @@
 ## [Unreleased]
 
+- Renewals go on when the server is busy. Three slow ones stopped all others for half a
+  minute, again and again, so on a loaded host sites whose certificates live for minutes
+  served an expired one. A command that ends inside the installation now has 75 seconds
+  and never holds back another, and publishing a revocation list no longer waits for the
+  whole read model.
+- When the leading replica stops, the next one goes on at once with the certificates that
+  the first had begun. They waited for the first one's claims to run out, for up to two
+  minutes.
+- An expiry warning no longer arrives for a certificate that is being installed for the
+  first time.
 - An outage of the signer or of the event log is waited out, and requests say so. After
   about eight minutes without the signer, every waiting request, renewal and revocation
   ended as failed, and until then nothing told why. They now wait for as long as the

@@ -1876,6 +1876,7 @@ func (w runtimeWorker) Stop() {
 
 func leaderRuntimeWork(srv *Server) func(context.Context) {
 	return func(workCtx context.Context) {
+		srv.takeOverInterruptedWork(workCtx)
 		workers := []runtimeWorker{
 			// First run: the default organization and the one-time setup link.
 			startRuntimeWorker(workCtx, srv.RunFirstRun),

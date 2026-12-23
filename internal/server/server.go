@@ -1862,7 +1862,7 @@ func (s *Server) configureMutationSpine(
 		"Outbox circuit breaker state transitions, per destination family.",
 		[]string{"destination", "from", "to"},
 	)
-	s.outbox = orchestrator.NewOutbox(d.Store,
+	outboxOptions := []orchestrator.Option{
 		orchestrator.WithExcludedDestinations(store.EventKeyPreparationDestination, store.EventKeyDestructionDestination),
 		orchestrator.WithAgentOnlyDestinations(agentOnlyDestinations()...),
 		// Each listed destination runs wholly inside the handler call, so a
@@ -1890,7 +1890,13 @@ func (s *Server) configureMutationSpine(
 					slog.Int("failures", tr.Failures), slog.Time("open_until", tr.OpenUntil))
 			}
 		}),
-	)
+	}
+	if d.OutboxDeliveryTimeout <= 0 {
+		for _, destination := range callBoundedOutboxDestinationNames() {
+			outboxOptions = append(outboxOptions, orchestrator.WithDestinationDeliveryTimeout(destination, callBoundedDeliveryTimeout))
+		}
+	}
+	s.outbox = orchestrator.NewOutbox(d.Store, outboxOptions...)
 	orchOptions := historyRewriteOrchestratorOptions(d.Store, d.AuditSigningKey)
 	if d.eventProtection != nil {
 		orchOptions = append(orchOptions, orchestrator.WithEventProtectionSourcePolicy(&d.eventProtection.policy), orchestrator.WithEventProtectionDestructionAuthority(d.eventProtection.authority))

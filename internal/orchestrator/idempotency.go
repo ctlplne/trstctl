@@ -536,12 +536,28 @@ func (i *Idempotency) claimKey(ctx context.Context, tenantID, key, binding strin
 	return tag.RowsAffected() == 1, nil
 }
 
+type exclusiveClaimKey struct{}
+
+// WithExclusiveClaim says that the caller holds a fence under which every attempt of the
+// command of key runs. A claim on key that is still pending then belongs to an attempt that
+// ended without releasing it, with its process for example. It is taken over at once, and not
+// when it is so old that nobody can still own it.
+func WithExclusiveClaim(ctx context.Context, key string) context.Context {
+	return context.WithValue(ctx, exclusiveClaimKey{}, key)
+}
+
+func claimsExclusively(ctx context.Context, key string) bool {
+	exclusive, _ := ctx.Value(exclusiveClaimKey{}).(string)
+	return exclusive != "" && exclusive == key
+}
+
 // awaitClaim reads a key another caller claimed: a completed claim replays, an
 // indeterminate one fails closed, a vanished one is claimed again, and a pending
 // one is waited for (bounded) and then answers ErrInProgress unless it is stale
 // enough to be taken over.
 func (i *Idempotency) awaitClaim(ctx context.Context, tenantID, key, binding string) (claimOutcome, string, []byte, error) {
 	ctx = store.WithBookkeepingPool(ctx)
+	exclusive := claimsExclusively(ctx, key)
 	deadline := time.Now().Add(pendingClaimWait)
 	backoff := 50 * time.Millisecond
 	for {
@@ -604,8 +620,8 @@ func (i *Idempotency) awaitClaim(ctx context.Context, tenantID, key, binding str
 		case "indeterminate":
 			return 0, "", nil, ErrEffectIndeterminate
 		case "pending":
-			if stale {
-				taken, err := i.takeOverStaleClaim(ctx, tenantID, key, binding)
+			if stale || exclusive {
+				taken, err := i.takeOverClaim(ctx, tenantID, key, binding, exclusive)
 				if err != nil {
 					return 0, "", nil, err
 				}
@@ -630,9 +646,9 @@ func (i *Idempotency) awaitClaim(ctx context.Context, tenantID, key, binding str
 	}
 }
 
-// takeOverStaleClaim re-stamps an abandoned pending claim for this caller, and
-// binds it to this caller's request (C0297).
-func (i *Idempotency) takeOverStaleClaim(ctx context.Context, tenantID, key, binding string) (bool, error) {
+// takeOverClaim re-stamps an abandoned pending claim for this caller, and
+// binds it to this caller's request (C0297). exclusive: see WithExclusiveClaim.
+func (i *Idempotency) takeOverClaim(ctx context.Context, tenantID, key, binding string, exclusive bool) (bool, error) {
 	ctx = store.WithBookkeepingPool(ctx)
 	taken := false
 	err := i.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
@@ -640,11 +656,11 @@ func (i *Idempotency) takeOverStaleClaim(ctx context.Context, tenantID, key, bin
 			`UPDATE idempotency_keys
 			    SET created_at = now(), request_binding = $3
 			  WHERE tenant_id = $1 AND key = $2
-			    AND status = 'pending' AND created_at < now() - $4::interval
-			    AND (request_binding = $3 OR (request_binding <> '' AND result_codec = 'raw-v0'))`,
-			tenantID, key, binding, pendingClaimStale.String())
+			    AND status = 'pending' AND ($5 OR created_at < now() - $4::interval)
+			    AND (request_binding = $3 OR (created_at < now() - $4::interval AND request_binding <> '' AND result_codec = 'raw-v0'))`,
+			tenantID, key, binding, pendingClaimStale.String(), exclusive)
 		if err != nil {
-			return fmt.Errorf("orchestrator: take over stale idempotency claim: %w", err)
+			return fmt.Errorf("orchestrator: take over abandoned idempotency claim: %w", err)
 		}
 		taken = tag.RowsAffected() == 1
 		return nil

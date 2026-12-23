@@ -11,9 +11,10 @@ continuous workers (projection tailer, outbox dispatcher, GC sweeps, CRL
 scheduler, audit retention, snapshots) while it holds a PostgreSQL
 session-scoped advisory lock. When the leader's process or connection dies,
 PostgreSQL releases the lock and a follower takes it within
-`TRSTCTL_HA_LEADER_CAMPAIGN_INTERVAL` (3 s by default). Work the old leader had
-in flight resumes when its outbox lease runs out (30 s), so expect up to about a
-minute with no deliveries, then a backlog drain. Confirm:
+`TRSTCTL_HA_LEADER_CAMPAIGN_INTERVAL` (3 s by default). It goes on at once with what the
+old leader had in hand inside this installation: issuing and renewing from your own CAs
+and publishing revocation. What the old leader was sending to another system starts again
+when its lease runs out (30 s). Confirm:
 
 1. `trstctl-cli platform system`, asked at any replica, names the new leader in
    `replica.leader`. That replica also logs `leader election: this replica is now the

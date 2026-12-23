@@ -3,6 +3,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"encoding/pem"
 	"io"
@@ -80,6 +81,15 @@ func TestServedRevocationListIsPublishedOnlyWhenItChanges(t *testing.T) {
 	}
 	second := issue("two.list.example.test")
 	issue("three.list.example.test")
+	// Such a certificate needs no part of the read model brought up to date, so its command
+	// does not take turns with everything that writes: on a busy host it ran out of time.
+	if err := h.store.WithProjectionLock(ctx, func(context.Context) error {
+		waiting, cancel := context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+		return h.srv.publishManagedAuthorityCRL(waiting, h.tenant, root.ID)
+	}); err != nil {
+		t.Fatalf("while another operation updates the read model: %v", err)
+	}
 	drain()
 	if got := published(); got != 1 {
 		t.Fatalf("two more certificates and no revocation left %d lists, want still 1", got)

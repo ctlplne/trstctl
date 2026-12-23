@@ -132,3 +132,46 @@ func TestCallBoundedLateReturnKeepsHoldUntilItReturns(t *testing.T) {
 		t.Fatalf("late return must release only its own hold and leave the row delivered: status=%s pending=%d", status, pending)
 	}
 }
+
+// A leader that is killed leaves the row it was working on leased, and the row holds its
+// lane: a tenant's certificate requests all waited half a minute for it. The new leader ends
+// that lease. A delivery to a receiver may still be under way there, so its lease stays.
+func TestANewLeaderTakesOverInterruptedLocalWork(t *testing.T) {
+	s := newStore(t)
+	mustRegisterTenant(t, s, tenantA)
+	ctx := t.Context()
+	const local, remote = "bounded.issue", "remote.deploy"
+	old := zeroBackoffBox(s, orchestrator.WithCallBoundedDestinations(local), orchestrator.WithWorkerID("killed"))
+	next := zeroBackoffBox(s, orchestrator.WithCallBoundedDestinations(local), orchestrator.WithWorkerID("leader"))
+	for _, dest := range []string{local, remote} {
+		enqueue(t, s, old, orchestrator.Entry{TenantID: tenantA, Destination: dest, IdempotencyKey: dest, Payload: []byte(`{}`)})
+	}
+	if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE outbox SET status='processing', attempts=1, worker_id='killed', lease_until=now()+interval '30 seconds'
+			WHERE tenant_id=$1`, tenantA)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sweep := func(dest string) bool {
+		t.Helper()
+		claimed, err := next.DispatchOneScoped(ctx, orchestrator.HandlerFunc(func(context.Context, orchestrator.Message) error { return nil }),
+			orchestrator.DestinationScope{IncludeDestinations: []string{dest}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return claimed
+	}
+	if sweep(local) || sweep(remote) {
+		t.Fatal("work under a live lease was taken")
+	}
+	if n, err := next.TakeOverLocalWork(ctx); err != nil || n != 1 {
+		t.Fatalf("took over %d deliveries (%v), want the local one", n, err)
+	}
+	if !sweep(local) {
+		t.Fatal("the interrupted local work still waits for its lease")
+	}
+	if sweep(remote) {
+		t.Fatal("a delivery to a receiver was taken over while it may still run there")
+	}
+}

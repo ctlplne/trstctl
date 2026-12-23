@@ -25,6 +25,9 @@ func TestServedOutboxMarksAuditedCallBoundedDestinations(t *testing.T) {
 		if !h.srv.outbox.IsCallBounded(d.Destination) {
 			t.Errorf("served outbox does not mark %q call-bounded", d.Destination)
 		}
+		if got := h.srv.outbox.DeliveryTimeout(d.Destination); got != callBoundedDeliveryTimeout {
+			t.Errorf("%s may take %s, want the %s of local work", d.Destination, got, callBoundedDeliveryTimeout)
+		}
 	}
 	for _, want := range []string{"ca.issue", "ca.renew"} {
 		if !seen[want] {
@@ -37,6 +40,9 @@ func TestServedOutboxMarksAuditedCallBoundedDestinations(t *testing.T) {
 	} {
 		if h.srv.outbox.IsCallBounded(remote) {
 			t.Errorf("%q reaches a receiver outside the process and must not be call-bounded", remote)
+		}
+		if got := h.srv.outbox.DeliveryTimeout(remote); got >= callBoundedDeliveryTimeout {
+			t.Errorf("%q waits %s for its receiver, as long as local work", remote, got)
 		}
 	}
 }

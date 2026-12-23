@@ -782,7 +782,8 @@ func (d *issuanceDispatcher) handleIssue(ctx context.Context, m orchestrator.Mes
 	idemKey := "issue:" + m.IdempotencyKey
 	// Idempotent on the outbox key: a redelivery returns the recorded result
 	// without minting again (AN-5 ↔ AN-6).
-	result, err := d.idem.Do(store.LeaveFlushToDelivery(ctx), m.TenantID, idemKey, func(ctx context.Context) ([]byte, error) {
+	claimCtx := orchestrator.WithExclusiveClaim(store.LeaveFlushToDelivery(ctx), idemKey) // the identity's fence is held
+	result, err := d.idem.Do(claimCtx, m.TenantID, idemKey, func(ctx context.Context) ([]byte, error) {
 		if shouldRecoverIssuedCertificate(m.Attempts) {
 			recovered, err := recoverCertificatesByIssuanceKey(ctx, d.store, d.log, m.TenantID, idemKey)
 			if err != nil {
@@ -991,7 +992,8 @@ func (d *issuanceDispatcher) handleRenew(ctx context.Context, m orchestrator.Mes
 		return err
 	}
 	idemKey := "renew:" + m.IdempotencyKey
-	_, err = d.idem.Do(ctx, m.TenantID, idemKey, func(ctx context.Context) ([]byte, error) {
+	claimCtx := orchestrator.WithExclusiveClaim(ctx, idemKey) // the identity's fence is held
+	_, err = d.idem.Do(claimCtx, m.TenantID, idemKey, func(ctx context.Context) ([]byte, error) {
 		return d.executeRenewal(ctx, m, p, idemKey)
 	})
 	if err != nil {

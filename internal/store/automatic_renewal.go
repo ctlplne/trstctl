@@ -15,6 +15,10 @@ import (
 // identity through its owner and name, as host renewals record it, or through
 // a verified deployment or a rollback that restored it. The caller checks the
 // returned attributes for an operator's rollback hold.
+//
+// A new certificate whose identity has a destination is on its way there, and the scheduler
+// takes it over once it is installed. Before that, a certificate that lives for days raised a
+// critical warning a minute after its issue. An installation that fails has notices of its own.
 func (s *Store) IdentitiesRenewingCertificate(ctx context.Context, tenantID, certificateID string) ([]Identity, error) {
 	var out []Identity
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
@@ -23,7 +27,9 @@ func (s *Store) IdentitiesRenewingCertificate(ctx context.Context, tenantID, cer
 			   FROM identities i
 			   JOIN certificates c ON c.tenant_id = i.tenant_id AND c.id = $2
 			  WHERE i.tenant_id = $1
-			    AND i.kind = 'x509_certificate' AND i.status IN ('deployed', 'renewing')
+			    AND i.kind = 'x509_certificate'
+			    AND (i.status IN ('deployed', 'renewing')
+			      OR (i.status = 'issued' AND i.attributes->>'deployment_target_id' <> '' AND c.created_at > now() - interval '10 minutes'))
 			    AND (c.source = 'issued' OR c.issuance_idempotency_key <> '')
 			    AND c.issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
 			    AND ((c.owner_id = i.owner_id AND i.name = ANY(c.sans))
