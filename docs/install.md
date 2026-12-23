@@ -488,6 +488,7 @@ plane beside a PostgreSQL and a NATS in the same namespace. Run these commands i
 the source checkout. The first ones create the database password and start the two
 datastores.
 
+<!-- small-cluster:start -->
 ```bash
 kubectl create namespace trstctl
 password="$(openssl rand -hex 24)"
@@ -516,6 +517,7 @@ kubectl -n trstctl rollout status deploy/trstctl --timeout=5m
 kubectl -n trstctl exec deploy/trstctl -c trstctl -- /usr/local/bin/trstctl setup-link
 kubectl -n trstctl port-forward svc/trstctl 8443:8443
 ```
+<!-- small-cluster:end -->
 
 Open the printed link while the port-forward runs. Compare the certificate
 fingerprint your browser shows with the one printed beside the link, then create
@@ -755,7 +757,7 @@ in_trstctl server-certificate > trstctl-https.crt
 export TRSTCTL_SERVER=https://localhost:8443
 export TRSTCTL_CA_FILE="$PWD/trstctl-https.crt"
 export TRSTCTL_TOKEN="$(in_trstctl token create --claimed --subject cluster-setup \
-  --scopes agents:read,agents:write,issuers:read --expires-in 24h)"
+  --scopes agents:read,agents:write,certs:read,issuers:read --expires-in 24h)"
 trstctl-cli ca authorities list | jq -r '.items[] | "\(.id)  \(.status)  \(.common_name)"'
 ```
 

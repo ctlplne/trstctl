@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4081 annotated sites across 36 rules. Each row is
+4083 annotated sites across 36 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -2769,7 +2769,7 @@ not this file.
 | `tools/dodcensus/substrate_broker_test.go:166` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `tools/dodcensus/substrate_broker_test.go:293` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 
-### G304 — CWE-22 Path traversal (file inclusion via variable) (965 sites)
+### G304 — CWE-22 Path traversal (file inclusion via variable) (966 sites)
 
 | Location | Reason |
 |---|---|
@@ -2822,7 +2822,7 @@ not this file.
 | `cmd/trstctl-agent/inventory_hostcrypto.go:89` | operator-configured keystore password file (CWE-22) |
 | `cmd/trstctl-agent/main.go:883` | configured public enrollment trust (CWE-22) |
 | `cmd/trstctl-agent/main.go:1488` | operator-supplied PIN file path, read at their instruction (CWE-22) |
-| `cmd/trstctl-agent/main.go:2261` | operator-named key file (CWE-22) |
+| `cmd/trstctl-agent/main.go:2265` | operator-named key file (CWE-22) |
 | `cmd/trstctl-agent/observe.go:105` | the operator names the capture file on the command line (CWE-22) |
 | `cmd/trstctl-agent/pluginruntime.go:217` | operator-supplied trust key path (CWE-22) |
 | `cmd/trstctl-agent/pluginruntime.go:487` | operator-supplied runtime configuration path (CWE-22) |
@@ -2883,7 +2883,7 @@ not this file.
 | `cmd/trstctl/ee_attach.go:459` | operator-supplied path to their own IdP's JWKS (CWE-22) |
 | `cmd/trstctl/ee_attach.go:469` | operator-configured client secret file (CWE-22) |
 | `cmd/trstctl/ee_attach.go:535` | operator-pinned local IdP metadata, validated as configuration. |
-| `cmd/trstctl/main.go:739` | the configured public certificate of this process's own listener (CWE-22) |
+| `cmd/trstctl/main.go:742` | the configured public certificate of this process's own listener (CWE-22) |
 | `cmd/trstctl/main_test.go:42` | the path is constructed from this test's private temporary directory |
 | `cmd/trstctl/main_test.go:55` | read back the same test-owned key path to prove no overwrite occurred |
 | `cmd/trstctl/nats_key_test.go:33` | read the test-owned secret path to prove restart stability (CWE-22) |
@@ -2933,9 +2933,9 @@ not this file.
 | `deploy/helm/helm_test.go:1254` | test reads its own fixture/tempdir path (CWE-22) |
 | `deploy/helm/helm_test.go:1310` | test reads its own fixture/tempdir path (CWE-22) |
 | `deploy/helm/signer_hsm_test.go:157` | the test's own golden file (CWE-22) |
-| `deploy/iac/iac_test.go:279` | test reads its own fixture/tempdir path (CWE-22) |
-| `deploy/iac/iac_test.go:290` | test reads its own shipped example (CWE-22) |
-| `deploy/iac/iac_test.go:345` | test reads its own shipped example (CWE-22) |
+| `deploy/iac/iac_test.go:266` | test reads its own fixture/tempdir path (CWE-22) |
+| `deploy/iac/iac_test.go:277` | test reads its own shipped example (CWE-22) |
+| `deploy/iac/iac_test.go:332` | test reads its own shipped example (CWE-22) |
 | `deploy/kubernetes/manifests_test.go:624` | two fixed files of this repository (CWE-22) |
 | `deploy/kubernetes/manifests_test.go:646` | test reads its own fixture/tempdir path (CWE-22) |
 | `deploy/kubernetes/manifests_test.go:664` | test reads its own fixture/tempdir path (CWE-22) |
@@ -3002,7 +3002,7 @@ not this file.
 | `internal/agent/drift/drift_test.go:184` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/agent/drift/drift_test.go:209` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/agent/drift/drift_test.go:244` | test reads its own fixture/tempdir path (CWE-22) |
-| `internal/agent/k8s/signer.go:69` | operator-configured credential file (CWE-22) |
+| `internal/agent/k8s/signer.go:67` | operator-configured credential file (CWE-22) |
 | `internal/agent/listenersessions/proc.go:111` | a fixed proc table under the agent's proc root |
 | `internal/agent/listenersessions/proc.go:174` | a fixed proc file under the agent's proc root |
 | `internal/agent/listenersessions/proc.go:200` | a fixed proc file under the agent's proc root |
@@ -3259,9 +3259,9 @@ not this file.
 | `internal/crypto/mtls/agent.go:443` | operator-configured certificate/key path from deployment config (CWE-22) |
 | `internal/crypto/mtls/c0539_identity_key_unix_test.go:49` | the test's own temp directory (CWE-22) |
 | `internal/crypto/mtls/renewed_ca_test.go:96` | test-owned path (CWE-22) |
-| `internal/crypto/mtls/server.go:372` | operator-selected public certificate path, validated as a regular file (CWE-22) |
-| `internal/crypto/mtls/server.go:474` | operator-selected internal TLS state path, validated as a private regular file (CWE-22) |
-| `internal/crypto/mtls/server.go:523` | operator-configured certificate/key path from deployment config (CWE-22) |
+| `internal/crypto/mtls/server.go:374` | operator-selected public certificate path, validated as a regular file (CWE-22) |
+| `internal/crypto/mtls/server.go:476` | operator-selected internal TLS state path, validated as a private regular file (CWE-22) |
+| `internal/crypto/mtls/server.go:525` | operator-configured certificate/key path from deployment config (CWE-22) |
 | `internal/crypto/mtls/server_test.go:37` | test-owned path under t.TempDir (CWE-22) |
 | `internal/crypto/mtls/server_test.go:65` | test-owned path under t.TempDir (CWE-22) |
 | `internal/crypto/mtls/server_test.go:93` | test-owned path under t.TempDir (CWE-22) |
@@ -3560,6 +3560,7 @@ not this file.
 | `internal/server/secret_scan_hooks_gitlab_bitbucket_served_test.go:42` | the server's own temporary clone (CWE-22) |
 | `internal/server/secret_third_party_scan_signature_served_test.go:35` | test reads its own tempdir path (CWE-22) |
 | `internal/server/secret_validity_providers_served_test.go:51` | test fixture under t.TempDir (CWE-22) |
+| `internal/server/serve.go:88` | operator-configured path of a public certificate (CWE-22) |
 | `internal/server/serve_test.go:80` | test-owned path under t.TempDir (CWE-22) |
 | `internal/server/serve_test.go:81` | test-owned path under t.TempDir (CWE-22) |
 | `internal/server/serve_test.go:125` | test-owned path under t.TempDir (CWE-22) |
@@ -3939,13 +3940,14 @@ not this file.
 | `internal/crypto/weakkey/weakkeytest/rsa.go:62` | Debian blocklist entry format, not a security use of SHA-1 (CWE-328) |
 | `internal/crypto/websocket_accept.go:17` | RFC 6455 handshake identifier, not integrity (CWE-328) |
 
-### G402 — CWE-295 Improper certificate validation (InsecureSkipVerify) (9 sites)
+### G402 — CWE-295 Improper certificate validation (InsecureSkipVerify) (10 sites)
 
 | Location | Reason |
 |---|---|
 | `internal/crypto/mtls/mtls.go:387` | operator-selected lab escape hatch, off by default, and |
 | `internal/crypto/mtls/rawclient_test.go:101` | the test server models a KMIP server whose TLS stops at 1.2 (CWE-327) |
 | `internal/crypto/mtls/reload_test.go:64` | reload probe of the test's own loopback listener; reads only the served serial, carries no data (CWE-295) |
+| `internal/crypto/mtls/served_renewal_test.go:42` | reads which certificate the test's own loopback listener presents (CWE-295) |
 | `internal/crypto/mtls/server_test.go:251` | test TLS client speaking to the test's own server (CWE-295) |
 | `internal/crypto/mtls/tls_floor_test.go:34` | loopback test dial against the test's own self-signed server (CWE-295) |
 | `internal/crypto/tlsprobe/native_fallback_test.go:24` | interoperability fixture pins TLS 1.2 to prove the native fallback preserves an existing supported listener. |

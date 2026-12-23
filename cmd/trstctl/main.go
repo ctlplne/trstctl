@@ -20,6 +20,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net"
 	"net/http"
@@ -55,6 +56,8 @@ func main() {
 	netsec.HardenProcessDefaults()
 	// Subject references need each tenant's key from the database (N0220).
 	privacyref.Strict()
+	// A command prints what its operator asked for. The server sets up its own log.
+	slog.SetLogLoggerLevel(slog.LevelWarn)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 

@@ -435,6 +435,11 @@ func TestAgentsOfTheClusterReachTheControlPlane(t *testing.T) {
 				Kind string
 				Data map[string]string
 				Spec struct {
+					Template struct {
+						Spec struct {
+							EnableServiceLinks *bool `yaml:"enableServiceLinks"`
+						}
+					}
 					PodSelector map[string]map[string]string `yaml:"podSelector"`
 					Ingress     []struct {
 						From []struct {
@@ -450,6 +455,10 @@ func TestAgentsOfTheClusterReachTheControlPlane(t *testing.T) {
 				return admitted, config
 			} else if err != nil {
 				continue // an object of another shape
+			}
+			// The Service is called trstctl. Its variables would look like settings.
+			if links := object.Spec.Template.Spec.EnableServiceLinks; object.Kind == "Deployment" && (links == nil || *links) {
+				t.Error("a pod of the chart gets the variables of the Services beside it")
 			}
 			if _, ok := object.Data["TRSTCTL_AGENT_CHANNEL_ENABLED"]; ok {
 				config = object.Data

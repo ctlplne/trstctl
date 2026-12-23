@@ -56,6 +56,7 @@ func envSettings(getenv func(string) string) []string {
 			return read(name)
 		})
 	}
+	names = slices.DeleteFunc(names, func(name string) bool { return !strings.HasPrefix(name, envPrefix) })
 	slices.Sort(names)
 	return slices.Compact(names)
 }

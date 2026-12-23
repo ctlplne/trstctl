@@ -3839,6 +3839,7 @@ CAIssueLeafRequest = TypedDict(
     {
         'csr_pem': str,
         'ttl_seconds': int,
+        'usages': list[str],
     },
     total=False,
 )

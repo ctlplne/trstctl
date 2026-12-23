@@ -308,7 +308,7 @@ func main() {
 		}
 		return
 	}
-	connectorPrepared, err := applyConnectorIsolation(*connectorIsolation)
+	connectorPrepared, err := applyConnectorIsolation(*connectorIsolation, *relayClaim)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
 		os.Exit(2)
@@ -870,7 +870,7 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 	if err != nil {
 		return fmt.Errorf("read CA bundle: %w", err)
 	}
-	token, err := bootstrapTokenForRun(o)
+	token, err := bootstrapTokenForRun(o, caPEM)
 	if err != nil {
 		return err
 	}
@@ -1783,8 +1783,9 @@ func reportSSHInventory(ctx context.Context, reporter inventoryReporter, ch agen
 }
 
 // bootstrapTokenForRun reads the one-time token when there is a use for it: the agent has
-// no identity yet, or its certificate has ended and an operator has left it a new token.
-func bootstrapTokenForRun(o agentOptions) ([]byte, error) {
+// no identity yet, or an operator has left it a new token because its certificate has ended
+// or is another installation's, which the control plane of caPEM refuses.
+func bootstrapTokenForRun(o agentOptions, caPEM []byte) ([]byte, error) {
 	if o.keyPath != "" && o.certPath != "" {
 		if err := mtls.FinishAgentIdentitySave(o.commonName, o.keyPath, o.certPath); err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent: the last renewal cannot be finished:", err)
@@ -1793,28 +1794,31 @@ func bootstrapTokenForRun(o agentOptions) ([]byte, error) {
 	if !agentIdentityFilesExist(o) {
 		return bootstrapToken(o)
 	}
-	if end := savedCertificateEnd(o); end.IsZero() || time.Now().Before(end) {
+	identity, err := mtls.LoadAgentIdentity(o.commonName, o.keyPath, o.certPath)
+	if err != nil {
+		return nil, nil // its use names the reason
+	}
+	defer identity.Destroy()
+	ours := identity.IssuedUnder(caPEM)
+	if ours && time.Now().Before(identity.NotAfter()) {
 		return nil, nil
 	}
 	token, err := bootstrapToken(o)
-	if err != nil {
-		return nil, nil // the file of the first enrollment is gone, as it should be
+	if err == nil {
+		return token, nil
 	}
-	return token, nil
-}
-
-// savedCertificateEnd is when the certificate this agent has saved ends, or zero.
-func savedCertificateEnd(o agentOptions) time.Time {
-	identity, err := mtls.LoadAgentIdentity(o.commonName, o.keyPath, o.certPath)
-	if err != nil {
-		return time.Time{}
+	// The file of the first enrollment is gone, as it should be.
+	if !ours {
+		fmt.Fprintf(os.Stderr, "trstctl-agent: no CA in --ca-bundle issued this agent's certificate, so it comes from another installation and this control plane will refuse it. "+
+			"To enroll here, save a new token for %s to the --bootstrap-token-file and restart the agent\n", o.commonName)
 	}
-	return identity.NotAfter()
+	return nil, nil
 }
 
 // bootstrapAgent starts the agent with the identity it has saved, or enrolls it. An agent
-// whose certificate has ended enrolls again if it was given a token. Otherwise, or if that
-// token is refused, it keeps asking for a renewal, which the control plane may allow.
+// whose certificate is of no use any more enrolls again if it was given a token. Otherwise,
+// or if that token is refused, it goes on with what it has: the control plane may allow a
+// renewal.
 func bootstrapAgent(ctx context.Context, o agentOptions, cfg agent.Config, enroller agent.Enroller) (*agent.Agent, error) {
 	enrolls := len(cfg.BootstrapToken) > 0
 	a := agent.New(cfg, enroller)

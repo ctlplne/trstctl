@@ -56,8 +56,16 @@
   failed because another client changed the object in the same moment, and an issuer says
   when its `ttlSeconds` is too short for a pod that mounts the Secret.
 - The [steps to connect a cluster](docs/install.md#kubernetes-agent) are one tested path,
-  from the network policy to the first certificate. They mounted the operator's own token
-  in the issuer controller and left out the issuer.
+  from the network policy to the first certificate, and CI follows them word for word. They
+  mounted the operator's own token in the issuer controller and left out the issuer.
+- The agent on a Kubernetes node stays within its memory limit. It prepared the sandbox for
+  deployment jobs, which it never gets, and was stopped for its memory again and again. An
+  agent on a web server uses the same memory as before.
+- An agent that still has the identity of another installation joins this one when you give
+  it a new token. After a fresh start of the control plane it was refused for good, with
+  `unknown certificate authority`.
+- The Terraform example for GitOps and the Pulumi example create their secret. Both sent its
+  value in a field that does not exist.
 - Certificates of a CA that you create in trstctl name the address of their issuer's
   certificate, like those of the built-in CA, when a publication address is set.
 - **Workloads** no longer counts every host without a Workload API socket as needing
@@ -96,7 +104,8 @@
   the deployment stopped issuing, lost its agents and did not start again. They now last
   10 years, and a start renews one that nears its end, for the same key, including those
   of earlier releases. The built-in HTTPS certificate stopped the server from starting
-  after a year; it is renewed too, as are the timestamping and SAML certificates.
+  after a year; it is renewed too, also while the server runs, as are the timestamping and
+  SAML certificates.
   **Upgrade the agents as well**: an agent of 0.7.5 or earlier loses the control plane 90
   days after that was first started
   ([details](docs/operations.md#the-certificates-trstctl-signs-for-itself)).

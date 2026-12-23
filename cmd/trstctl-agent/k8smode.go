@@ -93,7 +93,7 @@ func runKubernetes(ctx context.Context, o agentOptions, k k8sOptions) error {
 	if err != nil {
 		return fmt.Errorf("read CA bundle: %w", err)
 	}
-	token, err := bootstrapTokenForRun(o)
+	token, err := bootstrapTokenForRun(o, caPEM)
 	if err != nil {
 		return err
 	}

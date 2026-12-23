@@ -32,6 +32,7 @@ spec:
         app.kubernetes.io/name: trstctl-issuer-controller
     spec:
       serviceAccountName: trstctl-issuer-controller
+      enableServiceLinks: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532

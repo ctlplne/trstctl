@@ -79,7 +79,8 @@ func (a *Agent) Bootstrap(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("agent: reload identity: %w", err)
 		}
-		if len(a.cfg.BootstrapToken) == 0 || time.Now().Before(identity.NotAfter()) {
+		usable := time.Now().Before(identity.NotAfter()) && (len(a.cfg.ServerCAPEM) == 0 || identity.IssuedUnder(a.cfg.ServerCAPEM))
+		if len(a.cfg.BootstrapToken) == 0 || usable {
 			a.setIdentity(identity)
 			return nil
 		}

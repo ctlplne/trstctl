@@ -4230,6 +4230,19 @@ jobs:
           # seam points it at this API server instead of a pod's mount.
           go test -tags e2e -count=1 -v -run 'TestKubernetesSecretDryRunAgainstACluster' ./internal/agent/relay/
 
+      # The commands that a reader copies from docs/install.md, in a cluster of their own
+      # and with the image of this commit: chart, agents, issuer controller, certificate.
+      - name: Install helm (pinned)
+        run: scripts/ci/install-helm.sh
+      - name: Follow the documented Kubernetes evaluation
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build -f deploy/docker/Dockerfile -t trstctl:docs-e2e .
+          "${RUNNER_TEMP}/kind-bin/kind" create cluster --name trstctl-docs --wait 60s
+          "${RUNNER_TEMP}/kind-bin/kind" load docker-image trstctl:docs-e2e --name trstctl-docs
+          scripts/ci/kubernetes-docs-e2e.sh trstctl:docs-e2e
+
       - name: Diagnostics on failure
         if: failure()
         run: |

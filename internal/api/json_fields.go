@@ -23,16 +23,24 @@ import (
 // One case is no mistake. An operator reads a resource, edits it and sends all of it back
 // with PUT, so the fields that only the answer has (id, created_at, status) are dropped.
 
+//
+// Another is a field that released clients of ours send although their operation has no use
+// for it. An upgrade of the control plane must not stop them, so its route names the field.
+
 type readOnlyFieldsKey struct{}
 
 // acceptReadOnlyFields lets a PUT carry the fields of its own answer's schema.
 func (a *API) acceptReadOnlyFields(resSchema string, next http.HandlerFunc) http.HandlerFunc {
+	return dropFields(func(name string) bool {
+		schema := a.spec.Components.Schemas[resSchema]
+		return schema != nil && schema.Properties[name] != nil
+	}, next)
+}
+
+// dropFields has the operation go on without the top-level fields that drop names.
+func dropFields(drop func(name string) bool, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		readOnly := func(name string) bool {
-			schema := a.spec.Components.Schemas[resSchema]
-			return schema != nil && schema.Properties[name] != nil
-		}
-		next(w, r.WithContext(context.WithValue(r.Context(), readOnlyFieldsKey{}, readOnly)))
+		next(w, r.WithContext(context.WithValue(r.Context(), readOnlyFieldsKey{}, drop)))
 	}
 }
 

@@ -2731,6 +2731,7 @@ export interface CAIssueIntermediateRequest {
 export interface CAIssueLeafRequest {
   csr_pem: string;
   ttl_seconds: number;
+  usages?: string[];
 }
 
 export interface CAIssuedIntermediate {

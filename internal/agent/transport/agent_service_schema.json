@@ -579,6 +579,11 @@
           "presence": "optional"
         },
         {
+          "go_type": "*transport.KubernetesPostureSection",
+          "name": "native_certificates",
+          "presence": "optional"
+        },
+        {
           "go_type": "transport.KubernetesPostureSection",
           "name": "trust_bundles",
           "presence": "required"

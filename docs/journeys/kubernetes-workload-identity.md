@@ -182,7 +182,7 @@ needs access, and gets a pass (an SVID) that expires in minutes.
    UpstreamAuthority "trstctl" {
      plugin_cmd = "/opt/spire/plugins/trstctl-spire-upstream-authority"
      plugin_data {
-       endpoint = "https://trstctl:8443"
+       endpoint = "https://trstctl.trstctl.svc:8443"
        ca_bundle_file = "/run/secrets/trstctl-server-ca.pem"
        allow_private_cidrs = ["10.96.42.15/32"]
        ca_authority_id = "<ca-authority-id>"

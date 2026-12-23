@@ -58,8 +58,8 @@ func TestHTTPSignerPostsServedIssuanceCSRAndAcceptsCertificatePEM(t *testing.T) 
 		if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
 			t.Fatalf("decode request body: %v", err)
 		}
-		if body["csr"] == "" {
-			t.Fatal("request did not include legacy base64 csr")
+		if len(body) != 2 {
+			t.Fatalf("request = %v; the control plane refuses fields other than csr_pem, ttl_seconds and usages", body)
 		}
 		if !strings.Contains(body["csr_pem"].(string), "BEGIN CERTIFICATE REQUEST") {
 			t.Fatalf("request csr_pem = %q, want a PEM CSR for served issuance routes", body["csr_pem"])

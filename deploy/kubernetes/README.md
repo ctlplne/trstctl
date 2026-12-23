@@ -96,7 +96,7 @@ in_trstctl server-certificate > trstctl-https.crt
 export TRSTCTL_SERVER=https://localhost:8443
 export TRSTCTL_CA_FILE="$PWD/trstctl-https.crt"
 export TRSTCTL_TOKEN="$(in_trstctl token create --claimed --subject cluster-setup \
-  --scopes agents:read,agents:write,issuers:read --expires-in 24h)"
+  --scopes agents:read,agents:write,certs:read,issuers:read --expires-in 24h)"
 trstctl-cli ca authorities list | jq -r '.items[] | "\(.id)  \(.status)  \(.common_name)"'
 ```
 

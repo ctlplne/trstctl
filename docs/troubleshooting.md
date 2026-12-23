@@ -171,6 +171,15 @@ certificate or an offboarded agent stays refused. Unset it when the fleet is bac
 then, whoever has a copy of an agent's key and last certificate has that much longer to
 use it.
 
+## An agent says `unknown certificate authority`
+
+The host still has the identity that another installation gave it, for example because you
+installed the control plane anew and kept the agent's folder, or on Kubernetes the node's
+`/var/lib/trstctl-agent`. Give the agent a new token for its name and the current
+[trust bundle](install.md#kubernetes-agent), then restart it. It sees that its certificate
+comes from elsewhere and enrolls again. An agent of 0.7.5 or earlier needs its key and
+certificate files removed first.
+
 ## `/readyz` says the projection tail is degraded
 
 The event log is the source notebook; PostgreSQL read tables are its lookup

@@ -65,11 +65,11 @@ func TestAgentUsesANewTokenOnceItsCertificateHasEnded(t *testing.T) {
 	}
 	start := func(e *tokenEnroller) *agent.Agent {
 		t.Helper()
-		token, err := bootstrapTokenForRun(o)
+		token, err := bootstrapTokenForRun(o, e.ca.BundlePEM())
 		if err != nil {
 			t.Fatal(err)
 		}
-		a, err := bootstrapAgent(t.Context(), o, agent.Config{CommonName: o.commonName, BootstrapToken: token, KeyPath: o.keyPath, CertPath: o.certPath}, e)
+		a, err := bootstrapAgent(t.Context(), o, agent.Config{CommonName: o.commonName, BootstrapToken: token, KeyPath: o.keyPath, CertPath: o.certPath, ServerCAPEM: e.ca.BundlePEM()}, e)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -99,7 +99,7 @@ func TestAgentUsesANewTokenOnceItsCertificateHasEnded(t *testing.T) {
 	}
 
 	leave("refused")
-	refusing := &tokenEnroller{refusal: errors.New("409: this agent still has a valid certificate")}
+	refusing := &tokenEnroller{ca: ca, refusal: errors.New("409: this agent still has a valid certificate")}
 	if a := start(refusing); a.CertificateSerial() != ended.Serial() || len(refusing.tokens) != 1 {
 		t.Fatalf("with a refused token: serial %s after tokens %q, want the saved identity", a.CertificateSerial(), refusing.tokens)
 	}
@@ -118,5 +118,21 @@ func TestAgentUsesANewTokenOnceItsCertificateHasEnded(t *testing.T) {
 	}
 	if a := start(e); a.CertificateSerial() != back.CertificateSerial() || len(e.tokens) != 1 {
 		t.Fatal("the next start did not keep the new identity")
+	}
+
+	// The control plane was installed anew, and the host still has what the old one gave it.
+	// A valid certificate of another CA is worth nothing here, so the token is spent.
+	other, err := mtls.NewCA("another-installation-ca")
+	if err != nil {
+		t.Fatal(err)
+	}
+	anew := &tokenEnroller{ca: other}
+	leave("for-the-new-installation")
+	joined := start(anew)
+	if joined.CertificateSerial() == back.CertificateSerial() || len(anew.tokens) != 1 {
+		t.Fatalf("with a token of another installation: serial %s, tokens %q; want a new certificate", joined.CertificateSerial(), anew.tokens)
+	}
+	if a := start(anew); a.CertificateSerial() != joined.CertificateSerial() || len(anew.tokens) != 1 {
+		t.Fatal("the next start did not keep the identity of the new installation")
 	}
 }

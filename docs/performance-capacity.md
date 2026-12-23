@@ -136,6 +136,13 @@ Where snapshots fit but take long, they come less often than
 `TRSTCTL_HA_SNAPSHOT_INTERVAL` says: the pause after one is at least 50 times as long as
 the capture, because a capture holds back other updates of the read model.
 
+## What An Agent Needs
+
+An agent that reports a host or a Kubernetes cluster stays near 10 MiB of memory. One that
+installs certificates (`--relay-claim`) keeps the sandbox for its deployment jobs ready and
+uses 120 to 180 MiB; plan 256 MiB for it. Between reports and jobs an agent uses no
+noticeable processor time. The network carries one short report every 30 seconds.
+
 ## Artifact Contract
 
 Release CI and review publish three JSON artifacts as release-gating evidence,

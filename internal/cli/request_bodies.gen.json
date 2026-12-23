@@ -2713,6 +2713,11 @@
     "name": "ttl_seconds",
     "type": "integer",
     "required": true
+   },
+   {
+    "name": "usages",
+    "type": "array of string",
+    "description": "Key usages that the request asks for, by their names in a Kubernetes CertificateSigningRequest, such as digital signature or server auth"
    }
   ]
  },
@@ -2728,6 +2733,11 @@
     "name": "ttl_seconds",
     "type": "integer",
     "required": true
+   },
+   {
+    "name": "usages",
+    "type": "array of string",
+    "description": "Key usages that the request asks for, by their names in a Kubernetes CertificateSigningRequest, such as digital signature or server auth"
    }
   ]
  },

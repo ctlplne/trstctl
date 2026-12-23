@@ -901,6 +901,9 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		if r.method == http.MethodPut && r.resSchema != "" {
 			handler = a.acceptReadOnlyFields(r.resSchema, handler)
 		}
+		if len(r.ignoredFields) > 0 {
+			handler = dropFields(func(name string) bool { return slices.Contains(r.ignoredFields, name) }, handler)
+		}
 		if r.mutation || r.method == http.MethodDelete {
 			handler = a.guardMCPReview(r.opID, handler)
 		}
@@ -1202,6 +1205,7 @@ type route struct {
 	reqSchema          string
 	reqContentType     string // empty defaults to application/json
 	reqOptional        bool
+	ignoredFields      []string // fields that released clients send and the operation does not use
 	resSchema          string
 	successCode        string
 	responseOverrides  map[string]Response

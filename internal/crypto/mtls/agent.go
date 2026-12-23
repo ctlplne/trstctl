@@ -453,6 +453,24 @@ func LoadAgentIdentity(commonName, keyPath, certPath string) (*AgentIdentity, er
 	return a, nil
 }
 
+// IssuedUnder reports whether a certificate in bundlePEM signed this identity's own one. A
+// CA that was renewed for the same key counts: what matters is the key that signed.
+func (a *AgentIdentity) IssuedUnder(bundlePEM []byte) bool {
+	if a == nil || a.leaf == nil {
+		return false
+	}
+	for block, rest := pem.Decode(bundlePEM); block != nil; block, rest = pem.Decode(rest) {
+		if block.Type != "CERTIFICATE" {
+			continue
+		}
+		ca, err := x509.ParseCertificate(block.Bytes)
+		if err == nil && ca.CheckSignature(a.leaf.SignatureAlgorithm, a.leaf.RawTBSCertificate, a.leaf.Signature) == nil {
+			return true
+		}
+	}
+	return false
+}
+
 // Destroy zeroes the client private scalar and releases the certificate copies.
 // It is idempotent. Short-lived upstream-CA clients call this after their final
 // TLS connection is closed so an mTLS credential is not retained in heap memory.

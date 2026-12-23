@@ -5,7 +5,6 @@ package k8s
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -24,9 +23,8 @@ import (
 const signerResponseLimit = 1 << 20
 
 // HTTPSigner is a Signer that forwards CSRs to a trstctl control-plane issuance
-// endpoint over HTTP and returns the issued certificate chain. It posts both
-// {"csr": base64(DER)} for older adapters and {"csr_pem": "<PEM CSR>"} for the
-// served trstctl issuance routes, and accepts either {"certificate": "..."} or
+// endpoint over HTTP and returns the issued certificate chain. It posts
+// {"csr_pem": "<PEM CSR>"} and accepts either {"certificate": "..."} or
 // {"certificate_pem": "..."} in response. Only a CSR crosses the wire — never a
 // private key.
 type HTTPSigner struct {
@@ -121,7 +119,6 @@ func (s *HTTPSigner) Sign(ctx context.Context, csrDER []byte, ttl time.Duration)
 		return nil, fmt.Errorf("k8s: requested certificate lifetime must be positive whole seconds")
 	}
 	body, err := json.Marshal(withUsages(ctx, map[string]any{
-		"csr":         base64.StdEncoding.EncodeToString(csrDER),
 		"csr_pem":     string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER})),
 		"ttl_seconds": int64(ttl / time.Second),
 	}))

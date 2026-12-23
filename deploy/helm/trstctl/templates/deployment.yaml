@@ -62,6 +62,8 @@ spec:
     spec:
       serviceAccountName: {{ include "trstctl.serviceAccountName" . }}
       automountServiceAccountToken: false
+      # A Service called trstctl would add variables that look like settings, TRSTCTL_PORT for one.
+      enableServiceLinks: false
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}

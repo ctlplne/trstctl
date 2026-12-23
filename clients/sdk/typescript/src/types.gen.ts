@@ -17081,6 +17081,8 @@ export interface components {
         CAIssueLeafRequest: {
             csr_pem: string;
             ttl_seconds: number;
+            /** @description Key usages that the request asks for, by their names in a Kubernetes CertificateSigningRequest, such as digital signature or server auth. They only narrow what the authority would issue. */
+            usages?: string[];
         };
         CAIssuedIntermediate: {
             certificate_pem: string;

@@ -14903,6 +14903,13 @@
           },
           "ttl_seconds": {
             "type": "integer"
+          },
+          "usages": {
+            "description": "Key usages that the request asks for, by their names in a Kubernetes CertificateSigningRequest, such as digital signature or server auth. They only narrow what the authority would issue.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [

@@ -1184,6 +1184,7 @@ func componentSchemas() map[string]*Schema {
 	}, "items", "summary")
 	caIssueLeafReq := object(map[string]*Schema{
 		"csr_pem": str(), "ttl_seconds": {Type: "integer"},
+		"usages": {Type: "array", Items: str(), Description: "Key usages that the request asks for, by their names in a Kubernetes CertificateSigningRequest, such as digital signature or server auth. They only narrow what the authority would issue."},
 	}, "csr_pem", "ttl_seconds")
 	caLeafEvaluation := object(map[string]*Schema{
 		"allowed":               {Type: "boolean"},

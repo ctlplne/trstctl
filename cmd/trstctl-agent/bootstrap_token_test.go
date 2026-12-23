@@ -131,7 +131,7 @@ func TestBootstrapTokenFileNotRequiredAfterIdentityPersisted(t *testing.T) {
 		tokenFile: filepath.Join(dir, "deleted-after-first-boot-token"),
 		keyPath:   keyPath,
 		certPath:  certPath,
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("persisted identity should not require bootstrap token file: %v", err)
 	}
