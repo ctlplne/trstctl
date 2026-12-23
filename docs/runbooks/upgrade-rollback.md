@@ -30,6 +30,39 @@ helm get values trstctl -n trstctl -o yaml > trstctl-values.before.yaml
 - Run `trstctl --check-config` in the candidate environment and confirm the
   `agent_channel.*` lines match the planned fleet topology.
 
+## What behaves differently after 0.7.5
+
+Read this list before you upgrade an installation of 0.7.5 or earlier. Try your scripts and
+pipelines on a test installation first.
+
+- **Requests with an unknown field are refused** (`400`, with the field's name). They were
+  accepted, and the field had no effect.
+- **Secret rotation schedules run by themselves.** They used to wait for a call to `run-due`,
+  so yours may contain some that never ran. List them (`trstctl-cli secrets
+  rotation-schedules list`) and pause what must not run (`rotation-schedules pause <id>`), or
+  start with `TRSTCTL_SECRETS_ROTATION_SCHEDULER_ENABLED=false`. A schedule that is overdue
+  runs once, soon after the start. A run that would change what a secret holds, such as a
+  password into a connection URL, fails with that reason and changes nothing.
+- **Certificates renew where nothing happened before**: the ones trstctl signs for itself,
+  and one that was revoked while its site still serves it.
+- **Copies of the built-in HTTPS certificate can become old.** The first start renews it when
+  it ends soon or lacks a name. Whoever keeps a copy needs the new one (`trstctl
+  server-certificate`).
+- **Approvals take one other person by default** at every gate, also for managed keys, which
+  took two. Regulated governance keeps two. A request made with a token that somebody
+  created counts as theirs.
+- **A second organization needs DNS names** under `ca.tenant_dns_namespaces` before it is
+  registered, if the first one has certificates from the built-in CA.
+- **An endpoint binding refuses a profile that is too short to renew without a gap**, and a
+  certificate delivery refuses a target with a setting that nothing reads.
+- **Offboarding ends more**: privileged sessions, SSH certificates, waiting requests and the
+  emergency responder entry. An operator can no longer revoke an administrator's access keys.
+- **Command line**: `trstctl-cli` waits two minutes for an answer instead of 30 seconds, `trstctl
+  token create --list-scopes` prints a second column, and `trstctl-cli mcp serve` lists about 40
+  tools unless you add `--tools all`.
+
+The [changelog](https://github.com/ctlplne/trstctl/blob/main/CHANGELOG.md) has the reason for each.
+
 ## GitHub OIDC trust pins
 
 Before accepting the first trust update with immutable GitHub IDs, pause

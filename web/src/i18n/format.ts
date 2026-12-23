@@ -63,6 +63,23 @@ export function formatShortDate(
   }).format(date);
 }
 
+const dayMilliseconds = 86_400_000;
+
+/** Numbers the calendar days of a time zone: the day a moment falls on there. */
+export function calendarDays(timeZone: string): (time: number) => number {
+  const format = new Intl.DateTimeFormat("en-CA", { timeZone: normalizeTimeZone(timeZone), year: "numeric", month: "2-digit", day: "2-digit" });
+  return (time) => {
+    const parts = format.formatToParts(time);
+    const part = (type: string) => Number(parts.find((p) => p.type === type)?.value);
+    return Math.round(Date.UTC(part("year"), part("month") - 1, part("day")) / dayMilliseconds);
+  };
+}
+
+/** The days from first to last, numbered by calendarDays, such as "Dec 17 – 23". */
+export function formatDayRange(first: number, last: number, locale: Locale): string {
+  return new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", timeZone: "UTC" }).formatRange(first * dayMilliseconds, last * dayMilliseconds);
+}
+
 export function formatNumber(
   value: number,
   policy: FormatPolicy = { locale: defaultLocale, timeZone: defaultTimeZone },

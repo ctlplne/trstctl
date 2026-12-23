@@ -64,7 +64,6 @@ function serveQueue(items: PendingApprovalRequest[]) {
 
 beforeEach(() => {
   for (const mock of Object.values(mocks)) mock.mockReset();
-  window.sessionStorage.clear();
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -153,15 +152,14 @@ describe("a request that waits survives a reload", () => {
     expect(mocks.requestMDMCheckInApproval).not.toHaveBeenCalled();
   });
 
-  it("without the right to read the queue, prefills the reason and says asking again continues", async () => {
-    window.sessionStorage.setItem("trstctl:mdm-check-in-reason:intune:dev-7", "profile renewed");
+  it("without the right to read the queue, says that asking again continues the request", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => new Response("{}", { status: 403 })),
     );
     render(<MdmHost />);
     expect(await screen.findByText(/Ask again with the same reason to continue a request that you already made/)).toBeInTheDocument();
-    expect(screen.getByRole("textbox", { name: /Reason for the reviewer/ })).toHaveValue("profile renewed");
+    expect(screen.getByRole("textbox", { name: /Reason for the reviewer/ })).toHaveValue("");
   });
 
   it("finds the open adoption request when the same file is chosen and sends it with the approval", async () => {

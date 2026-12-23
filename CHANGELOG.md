@@ -1,11 +1,16 @@
 ## [Unreleased]
 
+Coming from 0.7.5 or earlier? Read [what behaves
+differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-075) first.
+
 - Secret rotation schedules run by themselves. They waited for somebody to call `run-due`,
   so a schedule without a timer of its own never rotated anything. The leading replica now
   runs what is due, once a minute (`secrets.rotation_scheduler_interval`; set
   `secrets.rotation_scheduler_enabled` to `false` if you keep your own timer), and a
   schedule that missed several times runs once. `trstctl_secret_rotation_schedules_overdue`
-  and its alert tell when one does not run.
+  and its alert tell when one does not run. **Look through your schedules before you
+  upgrade**: one that never ran begins to. A schedule whose lease or provider was gone could
+  not record that, and held up every later one of its tenant.
 - A rotation that would change what a secret holds asks first. The first rotation of a
   database password stored a whole connection URL, and the application that read a password
   failed. The preview names both forms, and the run and the schedule need
@@ -213,8 +218,8 @@
   every alert. A renewal that waits because something else changed it at that moment no
   longer logs an error.
 - The MCP lookups refuse a `limit` outside 1–100.
-- Upgrade: migrations 0643 to 0645 add a column, two indexes and one kind of Kubernetes
-  report. The indexes are built while writes go on.
+- Upgrade: migrations 0643 to 0647 add columns, two indexes, one kind of Kubernetes report
+  and texts that a schedule and an emergency grant may end with. The indexes are built while writes go on.
 - The console counts the whole inventory. Home, the Agents page and several pickers took
   the first 20 rows for all of them: a fleet of 2,000 agents was shown as 20, "Expiring
   within 7 days" looked at 20 certificates, and most certificates had no **Renew** button

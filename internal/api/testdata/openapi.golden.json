@@ -54367,13 +54367,13 @@
                 "argument": {
                   "type": "string"
                 },
-                "value": {
+                "text": {
                   "type": "string"
                 }
               },
               "required": [
                 "argument",
-                "value"
+                "text"
               ],
               "type": "object"
             },
@@ -64157,6 +64157,10 @@
           "updated_at": {
             "format": "date-time",
             "type": "string"
+          },
+          "value_form_accepted": {
+            "description": "The runs may change what the secret holds, for example from a password to a connection URL. Without it such a run fails with the reason and changes nothing.",
+            "type": "boolean"
           }
         },
         "required": [

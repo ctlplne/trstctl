@@ -10959,7 +10959,7 @@ export interface PQCPilotWaveRequest {
 export interface PendingApprovalRequest {
   action: "issue" | "rotate" | "revoke" | "sign" | "csr" | "attach_certificate" | "detach_certificate" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
   approval_count: number;
-  asked?: { argument: string; value: string }[];
+  asked?: { argument: string; text: string }[];
   certificate_review?: CertificateSigningReview;
   created_at: string;
   evidence_refs: string[];
@@ -13014,6 +13014,7 @@ export interface SecretRotationSchedule {
   tenant_id: string;
   ttl_seconds?: number;
   updated_at: string;
+  value_form_accepted?: boolean;
 }
 
 export interface SecretRotationScheduleDeferred {

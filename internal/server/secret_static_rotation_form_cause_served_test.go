@@ -15,6 +15,7 @@ import (
 
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/dynsecret"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // formProviderDouble writes connection URLs, as a database provider does, and
@@ -85,7 +86,7 @@ func TestServedStaticRotationFormChangeIsBlockedUntilAcceptedAndFailureNamesItsC
 		t.Fatalf("accepted preview: %d %s", status, body)
 	}
 	schedule["accept_value_form_change"] = true
-	if status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/secrets/rotation-schedules", tok, "form-sched-2", schedule); status != http.StatusCreated {
+	if status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/secrets/rotation-schedules", tok, "form-sched-2", schedule); status != http.StatusCreated || !strings.Contains(string(body), `"value_form_accepted":true`) {
 		t.Fatalf("accepted schedule: %d %s", status, body)
 	}
 
@@ -120,5 +121,43 @@ func TestServedStaticRotationFormChangeIsBlockedUntilAcceptedAndFailureNamesItsC
 	}
 	if strings.Contains(string(body), "not permitted to log in") {
 		t.Fatalf("the target's own text must not be shown: %s", body)
+	}
+}
+
+// A schedule that an earlier release saved was never asked about the form. When the leader
+// begins to run schedules by itself, it must not replace a password with a URL under a running
+// application: the run fails, says what to do, and the secret stays as it is.
+func TestServedScheduleOfAnEarlierReleaseKeepsTheFormOfItsSecret(t *testing.T) {
+	provider := &formProviderDouble{staticRotationProviderDouble: &staticRotationProviderDouble{name: "pg-form", role: "db/form", initialRef: "role:old"}}
+	h := newServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil), func(d *Deps) {
+		d.TenantDynamicSecretProviders = DynamicSecretProviderRegistry{servedTestTenant: {provider}}
+	})
+	registerServedTenant(t, h, "Earlier schedule fixture")
+	tok := seedScopedToken(t, h.store, h.tenant, "secrets:read", "secrets:write")
+	ctx := t.Context()
+	if status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/secrets/store", tok, "seed-earlier",
+		map[string]any{"name": "db/form", "value": "barepassword1"}); status != http.StatusCreated && status != http.StatusOK {
+		t.Fatalf("seed: %d %s", status, body)
+	}
+	saved, err := h.srv.orch.UpsertSecretRotationSchedule(ctx, h.tenant, store.SecretRotationSchedule{
+		Name: "earlier", Provider: "pg-form", Key: "db/form", OldRef: "role:old", ReferenceProviderType: store.SecretRotationScheduleNativeReference,
+		IntervalSeconds: 3600, Enabled: true, NextRunAt: time.Now().Add(-time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := h.srv.RunDueRotationSchedulesOnce(ctx); err != nil || n != 1 {
+		t.Fatalf("ran %d schedules: %v", n, err)
+	}
+	row, err := h.store.GetSecretRotationSchedule(ctx, h.tenant, saved.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.LastRunStatus != "failed" || !strings.Contains(row.LastError, "accept_value_form_change") || !row.NextRunAt.After(time.Now()) {
+		t.Fatalf("the run of an earlier schedule = %q %q, next %s; want it failed with the way on and due again later", row.LastRunStatus, row.LastError, row.NextRunAt)
+	}
+	h.srv.dispatchOnce(ctx)
+	if status, body := secretsReq(t, h, http.MethodGet, "/api/v1/secrets/store/db/form", tok, nil); status != http.StatusOK || !strings.Contains(string(body), "barepassword1") {
+		t.Fatalf("the secret after that run: %d %s", status, body)
 	}
 }

@@ -450,7 +450,8 @@ func secretRotationScheduleTerminalErrorDetail(err error) string {
 			connectorRotationTargetUnavailableDetail,
 			connectorRotationOldRefInvalidDetail,
 			connectorRotationOldRefStaleDetail,
-			dynamicLeaseRotationOldLeaseDetail:
+			dynamicLeaseRotationOldLeaseDetail,
+			schedulerhistory.ValueFormChangeError:
 			return public.detail
 		}
 	}
@@ -514,7 +515,7 @@ func (a *API) runSecretRotationSchedule(
 		return secretRotationScheduleRunResponse{}, nil, err
 	}
 	request := secretRotationRequest{Provider: sched.Provider, Key: sched.Key, OldRef: sched.OldRef,
-		Consumers: gate.Consumers, RetireAfterSeconds: gate.RetireAfterSeconds, AcknowledgeSinglePhase: gate.SinglePhaseAcknowledged}
+		Consumers: gate.Consumers, RetireAfterSeconds: gate.RetireAfterSeconds, AcknowledgeSinglePhase: gate.SinglePhaseAcknowledged, AcceptValueFormChange: gate.ValueFormAccepted}
 	if isDynamicLeaseRotation(sched.Provider) {
 		ttl := gate.TTLSeconds
 		request.TTLSeconds = &ttl
@@ -650,6 +651,17 @@ func (a *API) runSecretRotationSchedule(
 			if live != "" {
 				request.OldRef = live
 				rep.OldRef = live
+			}
+		}
+		if err == nil && !request.AcceptValueFormChange {
+			// Nobody asked the question when an earlier release saved this schedule, and
+			// the application would find a value that it cannot read.
+			check, checkErr := a.checkStaticValueForm(ctx, tenantID, provider, sched.Key)
+			if checkErr != nil {
+				return secretRotationScheduleRunResponse{}, commandRelease, checkErr
+			}
+			if check.Changed() {
+				err = errStatus(http.StatusConflict, schedulerhistory.ValueFormChangeError)
 			}
 		}
 		if err == nil {

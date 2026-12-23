@@ -201,7 +201,7 @@ func mcpPlainText(value string) string {
 // approvalAsked is one argument of a request, for a person to read.
 type approvalAsked struct {
 	Argument string `json:"argument"`
-	Value    string `json:"value"`
+	Text     string `json:"text"`
 }
 
 func askedFromEvidence(refs []string) []approvalAsked {
@@ -212,7 +212,7 @@ func askedFromEvidence(refs []string) []approvalAsked {
 			continue
 		}
 		argument, value, _ := strings.Cut(line, ": ")
-		asked = append(asked, approvalAsked{Argument: argument, Value: value})
+		asked = append(asked, approvalAsked{Argument: argument, Text: value})
 	}
 	return asked
 }

@@ -3773,6 +3773,9 @@ type SecretRotationScheduleUpserted struct {
 	Consumers               []string `json:"consumers,omitempty"`
 	RetireAfterSeconds      int      `json:"retire_after_seconds,omitempty"`
 	SinglePhaseAcknowledged bool     `json:"single_phase_acknowledged,omitempty"`
+	// ValueFormAccepted records that the first run may change what the secret holds, such as
+	// from a password to a connection URL.
+	ValueFormAccepted bool `json:"value_form_accepted,omitempty"`
 	// TTLSeconds is the lease lifetime every scheduled dynamic-lease
 	// rotation requests (A201-L1).
 	TTLSeconds int `json:"ttl_seconds,omitempty"`
@@ -9524,7 +9527,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			Key: pl.Key, OldRef: pl.OldRef, ReferenceProviderType: referenceProviderType, IntervalSeconds: pl.IntervalSeconds,
 			ConfigEventSequence: e.Sequence, Enabled: pl.Enabled, NextRunAt: nextRunAt,
 			CreatedAt: e.Time, UpdatedAt: e.Time, Consumers: pl.Consumers, RetireAfterSeconds: pl.RetireAfterSeconds,
-			SinglePhaseAcknowledged: pl.SinglePhaseAcknowledged, TTLSeconds: pl.TTLSeconds,
+			SinglePhaseAcknowledged: pl.SinglePhaseAcknowledged, ValueFormAccepted: pl.ValueFormAccepted, TTLSeconds: pl.TTLSeconds,
 		})
 	case EventSecretRotationSchedulePaused, EventSecretRotationScheduleResumed, EventSecretRotationScheduleRetired:
 		expectedAction := map[string]string{

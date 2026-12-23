@@ -539,6 +539,7 @@ type secretRotationScheduleResponse struct {
 	Consumers               []string `json:"consumers,omitempty"`
 	RetireAfterSeconds      int      `json:"retire_after_seconds,omitempty"`
 	SinglePhaseAcknowledged bool     `json:"single_phase_acknowledged,omitempty"`
+	ValueFormAccepted       bool     `json:"value_form_accepted,omitempty"`
 	// TTLSeconds is the lease lifetime of a dynamic-lease schedule (A201-L1).
 	TTLSeconds int       `json:"ttl_seconds,omitempty"`
 	CreatedAt  time.Time `json:"created_at"`
@@ -1425,7 +1426,7 @@ func (a *API) createSecretRotationSchedule(w http.ResponseWriter, r *http.Reques
 			Name: name, Provider: provider, Key: key, OldRef: oldRef, ReferenceProviderType: referenceProviderType,
 			IntervalSeconds: req.IntervalSeconds, Enabled: enabled, NextRunAt: nextRunAt,
 			Consumers: req.Consumers, RetireAfterSeconds: req.RetireAfterSeconds,
-			SinglePhaseAcknowledged: req.AcknowledgeSinglePhase, TTLSeconds: ttlSeconds,
+			SinglePhaseAcknowledged: req.AcknowledgeSinglePhase, ValueFormAccepted: req.AcceptValueFormChange, TTLSeconds: ttlSeconds,
 		})
 		if err != nil {
 			return 0, nil, err
@@ -1929,7 +1930,8 @@ func toSecretRotationScheduleResponse(s store.SecretRotationSchedule) secretRota
 		LastRunStatus: s.LastRunStatus, LastNewRef: s.LastNewRef,
 		LastError: lastError,
 		Consumers: s.Consumers, RetireAfterSeconds: s.RetireAfterSeconds, SinglePhaseAcknowledged: s.SinglePhaseAcknowledged,
-		TTLSeconds: s.TTLSeconds, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt,
+		ValueFormAccepted: s.ValueFormAccepted,
+		TTLSeconds:        s.TTLSeconds, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt,
 	}
 }
 

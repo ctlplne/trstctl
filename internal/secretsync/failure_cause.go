@@ -11,7 +11,7 @@ import (
 // The closed causes of a call to a destination that did not succeed. They say
 // where the call stopped and never carry the destination's own text.
 const (
-	CauseCredentialRefused = "credential_refused"
+	CauseCredentialRefused = "credential_refused" // #nosec G101 -- the name of a cause, not a credential (CWE-798)
 	CauseMountMissing      = "mount_missing"
 	CauseUnreachable       = "target_unreachable"
 )

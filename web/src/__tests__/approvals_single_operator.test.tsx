@@ -219,8 +219,8 @@ describe("single-operator approval in the approvals inbox", () => {
       required_approvals: 1,
       evidence_refs: ["operation:deleteOwner", "target:" + "b".repeat(64), `asks:id: Payments team (${owner})`, "asks:password: given, not shown here"],
       asked: [
-        { argument: "id", value: `Payments team (${owner})` },
-        { argument: "password", value: "given, not shown here" },
+        { argument: "id", text: `Payments team (${owner})` },
+        { argument: "password", text: "given, not shown here" },
       ],
     });
     const asked = within(within(dialog).getByRole("region", { name: "What was asked" }));

@@ -56,15 +56,15 @@ func (a *API) mcpInputSchema(srv *mcpserver.Server, tool string, byOperation map
 	}
 	props := map[string]any{}
 	var required []string
-	switch {
-	case tool == "issue_certificate" || tool == "rotate_certificate":
+	switch tool {
+	case "issue_certificate", "rotate_certificate":
 		props["identity_id"] = map[string]any{"type": "string", "description": "The lifecycle identity to act on."}
 		required = append(required, "identity_id")
 		if tool == "issue_certificate" {
 			props["csr_pem"] = map[string]any{"type": "string", "description": "PEM certificate request. The key stays with the caller."}
 		}
 		props["reason"] = map[string]any{"type": "string", "description": "Why the change is made. Recorded with the audit event."}
-	case tool == "crypto_inventory":
+	case "crypto_inventory":
 		subject := mcpNativeSubjects[tool]
 		props["subject"] = map[string]any{"type": "string", "description": subject.desc}
 		props["query"] = mcpQuerySchema(mcpViewQueryParams("rest_list_cbom_assets", byOperation[mcpCBOMOperation]))

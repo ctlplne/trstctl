@@ -28168,7 +28168,7 @@ export interface components {
             /** @description What the request asks for, one argument at a time, for a person to read. An argument that could hold a secret is named and its value is not shown. */
             asked?: {
                 argument: string;
-                value: string;
+                text: string;
             }[];
             certificate_review?: components["schemas"]["CertificateSigningReview"];
             /** Format: date-time */
@@ -30816,6 +30816,8 @@ export interface components {
             ttl_seconds?: number;
             /** Format: date-time */
             updated_at: string;
+            /** @description The runs may change what the secret holds, for example from a password to a connection URL. Without it such a run fails with the reason and changes nothing. */
+            value_form_accepted?: boolean;
         };
         SecretRotationScheduleDeferred: {
             /** Format: date-time */

@@ -642,7 +642,7 @@ describe("RevocationCenter", () => {
       </MemoryRouter>,
     );
 
-    await screen.findByRole("option", { name: `${brokerCertificate.subject} · active · exact certificate record` });
+    await screen.findByRole("option", { name: `${brokerCertificate.subject} · serial 0a · ends Aug 31, 2026` });
     expect(screen.getByLabelText("Managed certificate")).toHaveValue(`certificate:${brokerCertificate.id}`);
     expect(screen.queryByText("No managed X.509 identity is currently in a revocable lifecycle state.")).not.toBeInTheDocument();
     await user.selectOptions(screen.getByLabelText("RFC 5280 reason"), "cessationOfOperation");
@@ -715,7 +715,7 @@ describe("RevocationCenter", () => {
       </MemoryRouter>,
     );
 
-    await screen.findByRole("option", { name: `${subjectless.id} · active · exact certificate record` });
+    await screen.findByRole("option", { name: `${subjectless.id} · serial 0a · ends Aug 31, 2026` });
     await user.selectOptions(screen.getByLabelText("RFC 5280 reason"), "cessationOfOperation");
     await user.click(screen.getByRole("button", { name: "Review exact plan" }));
     await user.click(await screen.findByRole("button", { name: "Continue to confirmation" }));
@@ -792,7 +792,7 @@ describe("RevocationCenter", () => {
       </MemoryRouter>,
     );
 
-    await screen.findByRole("option", { name: `${brokerCertificate.subject} · active · exact certificate record` });
+    await screen.findByRole("option", { name: `${brokerCertificate.subject} · serial 0a · ends Aug 31, 2026` });
     await user.click(screen.getByRole("button", { name: "Review exact plan" }));
     await user.click(await screen.findByRole("button", { name: "Continue to confirmation" }));
     const confirmation = screen.getByRole("region", { name: "Confirm irreversible revocation" });
@@ -832,7 +832,7 @@ describe("RevocationCenter", () => {
         />
       </MemoryRouter>,
     );
-    await screen.findByRole("option", { name: `${brokerCertificate.subject} · active · exact certificate record` });
+    await screen.findByRole("option", { name: `${brokerCertificate.subject} · serial 0a · ends Aug 31, 2026` });
     await user.click(screen.getByRole("button", { name: "Review exact plan" }));
     await user.click(await screen.findByRole("button", { name: "Continue to confirmation" }));
     await user.type(screen.getByLabelText("Type the exact credential label"), brokerCertificate.subject);
@@ -873,7 +873,7 @@ describe("RevocationCenter", () => {
         </AppQueryProvider>
       </MemoryRouter>,
     );
-    await screen.findByRole("option", { name: `${brokerCertificate.subject} · active · exact certificate record` });
+    await screen.findByRole("option", { name: `${brokerCertificate.subject} · serial 0a · ends Aug 31, 2026` });
     await user.click(screen.getByRole("button", { name: "Review exact plan" }));
     await user.click(await screen.findByRole("button", { name: "Continue to confirmation" }));
     await user.type(screen.getByLabelText("Type the exact credential label"), brokerCertificate.subject);

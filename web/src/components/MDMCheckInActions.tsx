@@ -118,11 +118,10 @@ export function MDMCheckInDialog({
   const [resumed, setResumed] = useState(false);
   const [unreadable, setUnreadable] = useState(false);
   const subject = user?.subject;
-  const reasonKey = `trstctl:mdm-check-in-reason:${target.mdm}:${target.deviceId}`;
   // The person's own open request for this device survives a reload. Reading the
-  // approval queue needs the permission to issue certificates; without it the
-  // reason that was asked with is prefilled, and asking again with it continues
-  // the same request because the server answers with the existing one.
+  // approval queue needs the permission to issue certificates; without it, asking
+  // again with the same reason continues the same request, because the server
+  // answers with the existing one.
   useEffect(() => {
     if (asked || !canAsk || !subject) return;
     const controller = new AbortController();
@@ -132,8 +131,6 @@ export function MDMCheckInDialog({
     ).then((open) => {
       if (controller.signal.aborted) return;
       if (!open) {
-        const kept = window.sessionStorage.getItem(reasonKey);
-        if (kept) setReason(kept);
         setUnreadable(true);
         return;
       }
@@ -162,8 +159,6 @@ export function MDMCheckInDialog({
     setError(null);
     try {
       onAsked(await requestMDMCheckInApproval(target.mdm, target.deviceId, body, askKey.keyFor({ ...target, ...body })));
-      // Only the reason is kept, in this tab, so the same request can be asked for again.
-      window.sessionStorage.setItem(reasonKey, body.reason);
       askKey.finish();
     } catch (err) {
       setError(apiProblemMessage(err, t("mdm.checkIn.askFailed")));
@@ -181,7 +176,6 @@ export function MDMCheckInDialog({
     try {
       const done = await executeMDMCheckIn(target.mdm, target.deviceId, body, runKey.keyFor({ ...target, ...body }));
       runKey.finish();
-      window.sessionStorage.removeItem(reasonKey);
       onDone(done);
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) setWaiting(true);

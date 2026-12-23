@@ -27,6 +27,7 @@ import type {
 } from "@/lib/api";
 import { useTranslation } from "@/i18n/I18nProvider";
 import type { Locale, MessageKey } from "@/i18n/messages";
+import { calendarDays, formatDayRange } from "@/i18n/format";
 import {
   certificateDeadline,
   certificateDisplayName,
@@ -37,7 +38,6 @@ import {
   certificateIdentityPath,
 } from "@/lib/certificatePresentation";
 
-const DAY = 86_400_000;
 const initialActionLimit = 10;
 
 type Evidence<T> = T[] | null;
@@ -208,16 +208,6 @@ function workArrivalData(certificates: Certificate[], now: number, labelForRange
   return data;
 }
 
-/** Numbers the calendar days of the reader's time zone. */
-function dayNumbers(timeZone: string): (time: number) => number {
-  const format = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
-  return (time) => {
-    const parts = format.formatToParts(time);
-    const part = (type: string) => Number(parts.find((p) => p.type === type)?.value);
-    return Math.round(Date.UTC(part("year"), part("month") - 1, part("day")) / DAY);
-  };
-}
-
 /** Six bars of seven calendar days each. The last bar ends with today, so that
  * today's results stand in it; each label names the days it covers. */
 export function outcomeData(
@@ -229,13 +219,12 @@ export function outcomeData(
   failedLabel: string,
   now: number,
 ): StackedTimeBarDatum[] {
-  const dayNumber = dayNumbers(timeZone);
+  const dayNumber = calendarDays(timeZone);
   const today = dayNumber(now);
-  const range = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", timeZone: "UTC" });
   const buckets = Array.from({ length: 6 }, (_, index) => {
     const lastDay = today - (5 - index) * 7;
     return {
-      label: range.formatRange(new Date((lastDay - 6) * DAY), new Date(lastDay * DAY)),
+      label: formatDayRange(lastDay - 6, lastDay, locale),
       success: 0,
       failure: 0,
     };

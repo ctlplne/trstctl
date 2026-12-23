@@ -18070,6 +18070,7 @@ SecretRotationSchedule = TypedDict(
         'tenant_id': str,
         'ttl_seconds': int,
         'updated_at': str,
+        'value_form_accepted': bool,
     },
     total=False,
 )

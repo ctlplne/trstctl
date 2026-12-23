@@ -62,10 +62,12 @@ func TestResolveAuditAboutStaysInTheTenantAndFollowsEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for n, event := range []string{"identity.issued", "identity.renewing"} {
-		key := []string{"one", "two"}[n]
+	for _, transition := range []struct {
+		seq        uint64
+		event, key string
+	}{{1, "identity.issued", "one"}, {2, "identity.renewing", "two"}} {
 		if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
-			return s.AppendIdentityTransitionTx(ctx, tx, tenantA, store.IdentityTransition{IdentityID: identityID, Seq: uint64(n + 1), FromState: "requested", ToState: "issued", EventType: event, IdempotencyKey: key, OccurredAt: time.Now()})
+			return s.AppendIdentityTransitionTx(ctx, tx, tenantA, store.IdentityTransition{IdentityID: identityID, Seq: transition.seq, FromState: "requested", ToState: "issued", EventType: transition.event, IdempotencyKey: transition.key, OccurredAt: time.Now()})
 		}); err != nil {
 			t.Fatal(err)
 		}

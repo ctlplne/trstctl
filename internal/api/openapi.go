@@ -1387,7 +1387,7 @@ func componentSchemas() map[string]*Schema {
 		"from_state": str(), "to_state": str(), "target_version": str(), "reason": str(),
 		"evidence_refs": {Type: "array", Items: str()},
 		"asked": {Type: "array", Description: "What the request asks for, one argument at a time, for a person to read. An argument that could hold a secret is named and its value is not shown.",
-			Items: object(map[string]*Schema{"argument": str(), "value": str()}, "argument", "value")},
+			Items: object(map[string]*Schema{"argument": str(), "text": str()}, "argument", "text")},
 		"own_request":        {Type: "boolean", Description: "The caller made this request, or an API token that the caller created did. Another person approves it, or the caller as the only operator in single-operator mode."},
 		"approval_count":     {Type: "integer"},
 		"required_approvals": {Type: "integer"},
@@ -8184,6 +8184,7 @@ func componentSchemas() map[string]*Schema {
 		"last_new_ref": str(), "last_error": str(),
 		"consumers": {Type: "array", Items: str()}, "retire_after_seconds": {Type: "integer"},
 		"single_phase_acknowledged": {Type: "boolean"},
+		"value_form_accepted":       {Type: "boolean", Description: "The runs may change what the secret holds, for example from a password to a connection URL. Without it such a run fails with the reason and changes nothing."},
 		"ttl_seconds":               {Type: "integer"},
 		"created_at":                timestamp(), "updated_at": timestamp(),
 	}, "id", "tenant_id", "name", "provider", "key", "old_ref", "interval_seconds", "enabled", "next_run_at", "last_run_status", "created_at", "updated_at")

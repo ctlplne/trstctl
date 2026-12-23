@@ -53,7 +53,7 @@ func TestWhatAReviewerReadsOfARequest(t *testing.T) {
 			}
 		}
 	}
-	if got := askedFromEvidence([]string{"operation:x", "asks:reason: a: b"}); len(got) != 1 || got[0] != (approvalAsked{Argument: "reason", Value: "a: b"}) {
+	if got := askedFromEvidence([]string{"operation:x", "asks:reason: a: b"}); len(got) != 1 || got[0] != (approvalAsked{Argument: "reason", Text: "a: b"}) {
 		t.Errorf("evidence read back as %+v", got)
 	}
 }

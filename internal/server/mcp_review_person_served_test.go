@@ -21,16 +21,16 @@ type mcpAskedRow struct {
 	OwnRequest   bool   `json:"own_request"`
 	Asked        []struct {
 		Argument string `json:"argument"`
-		Value    string `json:"value"`
+		Text     string `json:"text"`
 	} `json:"asked"`
 }
 
 func (r mcpAskedRow) asks(argument, value string) bool {
 	return slices.ContainsFunc(r.Asked, func(a struct {
 		Argument string `json:"argument"`
-		Value    string `json:"value"`
+		Text     string `json:"text"`
 	}) bool {
-		return a.Argument == argument && strings.Contains(a.Value, value)
+		return a.Argument == argument && strings.Contains(a.Text, value)
 	})
 }
 

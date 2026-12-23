@@ -103,7 +103,7 @@ func (o *Orchestrator) UpsertSecretRotationSchedule(ctx context.Context, tenantI
 		Key: strings.TrimSpace(in.Key), OldRef: strings.TrimSpace(in.OldRef),
 		IntervalSeconds: in.IntervalSeconds, Enabled: in.Enabled, NextRunAt: in.NextRunAt,
 		Consumers: in.Consumers, RetireAfterSeconds: in.RetireAfterSeconds,
-		SinglePhaseAcknowledged: in.SinglePhaseAcknowledged, TTLSeconds: in.TTLSeconds,
+		SinglePhaseAcknowledged: in.SinglePhaseAcknowledged, ValueFormAccepted: in.ValueFormAccepted, TTLSeconds: in.TTLSeconds,
 	}
 	var eventPayload any = source
 	schemaVersion := 1

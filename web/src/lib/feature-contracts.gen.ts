@@ -5124,6 +5124,8 @@ export const canonicalCapabilities = [
             "OpenAPI operationId: approveEphemeralCredential",
             "OpenAPI operationId: requestPAMSession",
             "OpenAPI operationId: getPAMRequestProgress",
+            "OpenAPI operationId: listPAMOwnRequests",
+            "OpenAPI operationId: withdrawPAMRequest",
             "OpenAPI operationId: openPAMSession",
             "OpenAPI operationId: listPAMSessions",
             "OpenAPI operationId: getPAMSession",
@@ -5142,6 +5144,8 @@ export const canonicalCapabilities = [
             "CLI command: ephemeral approve",
             "CLI command: access sessions request",
             "CLI command: access sessions request-status",
+            "CLI command: access sessions requests",
+            "CLI command: access sessions withdraw",
             "CLI command: access sessions open",
             "CLI command: access sessions list",
             "CLI command: access sessions get"
@@ -6990,6 +6994,7 @@ export const canonicalCapabilities = [
             "OpenAPI operationId: getOIDCMappingStatus",
             "OpenAPI operationId: listMembers",
             "OpenAPI operationId: upsertMember",
+            "OpenAPI operationId: updateOwnProfile",
             "OpenAPI operationId: offboardMember",
             "OpenAPI operationId: listCapabilities",
             "CLI command: owners list",
@@ -7026,6 +7031,7 @@ export const canonicalCapabilities = [
             "CLI command: access oidc-mapping",
             "CLI command: access members list",
             "CLI command: access members upsert",
+            "CLI command: access profile set",
             "CLI command: access members offboard",
             "CLI command: capabilities list"
           ]
