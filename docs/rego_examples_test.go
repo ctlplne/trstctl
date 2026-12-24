@@ -24,20 +24,22 @@ type regoExample struct {
 // given as a YAML block scalar under a key named module.
 func regoExamples(t *testing.T) []regoExample {
 	t.Helper()
-	var out []regoExample
-	err := filepath.WalkDir(".", func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil || entry.IsDir() || !strings.HasSuffix(path, ".md") {
-			return walkErr
+	var pages []string
+	if err := filepath.WalkDir(".", func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr == nil && !entry.IsDir() && strings.HasSuffix(path, ".md") {
+			pages = append(pages, path)
 		}
-		raw, err := os.ReadFile(path) // #nosec G304 -- walks the repository's own documentation (CWE-22)
-		if err != nil {
-			return err
-		}
-		out = append(out, regoExamplesIn(path, strings.Split(string(raw), "\n"))...)
-		return nil
-	})
-	if err != nil {
+		return walkErr
+	}); err != nil {
 		t.Fatal(err)
+	}
+	var out []regoExample
+	for _, page := range pages {
+		raw, err := os.ReadFile(page) // #nosec G304 -- a page of this repository's documentation (CWE-22)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, regoExamplesIn(page, strings.Split(string(raw), "\n"))...)
 	}
 	return out
 }
