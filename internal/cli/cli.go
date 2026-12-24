@@ -54,6 +54,8 @@ type Env struct {
 	// ConfigDir is the folder for the CLI's own files; empty means trstctl in the
 	// user's configuration folder.
 	ConfigDir string
+	// TokenFile names a file that holds the token. Token, a flag and --token-file come first.
+	TokenFile string
 	// NoKeyMemory turns off the memory of Idempotency-Keys of commands that wait for an approval.
 	NoKeyMemory bool
 	// Timeout is how long one request may take; zero means the default of its command. It
@@ -77,7 +79,7 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 	fs.SetOutput(stderr)
 	server := fs.String("server", env.Server, "control-plane base URL (env TRSTCTL_SERVER)")
 	token := fs.String("token", env.Token, "API token (env TRSTCTL_TOKEN)")
-	tokenFile := fs.String("token-file", "", "file holding the API token (preferred over --token, which shows in process arguments)")
+	tokenFile := fs.String("token-file", "", "file holding the API token (env TRSTCTL_TOKEN_FILE; preferred over --token, which shows in process arguments)")
 	tenant := fs.String("tenant", env.Tenant, "tenant id for header auth (env TRSTCTL_TENANT)")
 	caFile := fs.String("ca-file", env.CAFile, "PEM CA bundle for control-plane TLS (env TRSTCTL_CA_FILE)")
 	idem := fs.String("idempotency-key", env.IdempotencyKey, "Idempotency-Key for a mutation (generated if unset)")
@@ -119,6 +121,10 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		_, _ = fmt.Fprintln(stderr, "error: long-running and child-launching commands require TRSTCTL_TOKEN from the environment or --token-file; --token exposes the caller credential in process arguments")
 		return 2
 	}
+	tokenFileName := "--token-file"
+	if *tokenFile == "" && !callerTokenInArguments && env.Token == "" && env.TokenFile != "" {
+		*tokenFile, tokenFileName = env.TokenFile, "TRSTCTL_TOKEN_FILE"
+	}
 	if callerTokenInArguments && *tokenFile != "" {
 		_, _ = fmt.Fprintln(stderr, "error: --token and --token-file are mutually exclusive")
 		return 2
@@ -126,7 +132,7 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 	if *tokenFile != "" {
 		raw, err := os.ReadFile(*tokenFile) // #nosec G304 -- the operator names their own token file (CWE-22)
 		if err != nil {
-			_, _ = fmt.Fprintf(stderr, "error: read --token-file: %v\n", err)
+			_, _ = fmt.Fprintf(stderr, "error: read %s: %v\n", tokenFileName, err)
 			return 2
 		}
 		trimmed := strings.TrimSpace(string(raw))
@@ -134,7 +140,7 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 			raw[i] = 0
 		}
 		if trimmed == "" {
-			_, _ = fmt.Fprintln(stderr, "error: --token-file is empty")
+			_, _ = fmt.Fprintf(stderr, "error: the file that %s names is empty\n", tokenFileName)
 			return 2
 		}
 		*token = trimmed
@@ -480,7 +486,7 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		}
 	}
 	if status/100 != 2 {
-		_, _ = fmt.Fprintf(stderr, "error: server returned status %d\n", status)
+		_, _ = fmt.Fprintln(stderr, refusedLine(status, respBody))
 		if status == http.StatusForbidden && idemKey != "" && approvalIsWaiting(respBody) {
 			_, _ = fmt.Fprintf(stderr, "hint: a second person must approve this request. When they have, run the same command again.%s\n", sameKeyHint(memory, idemKey))
 		}

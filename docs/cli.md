@@ -75,13 +75,13 @@ diagnostic, and timestamp references.
 
 Commands use these global flags and `TRSTCTL_*` environment fallbacks. `run`,
 `access run`, `access agent`, `access sessions watch`, and `mcp serve` require the
-environment form of `TRSTCTL_TOKEN` (or `--token-file`):
+environment form of `TRSTCTL_TOKEN` (or `--token-file`, or `TRSTCTL_TOKEN_FILE`):
 
 | Flag                | Env                       | Meaning                                                   |
 | ------------------- | ------------------------- | --------------------------------------------------------- |
 | `--server`          | `TRSTCTL_SERVER`          | Base URL of the control plane.                            |
 | `--token`           | `TRSTCTL_TOKEN`           | API token, sent as `Authorization: Bearer`.               |
-| `--token-file`      |                           | File holding the API token. Prefer it to `--token`.       |
+| `--token-file`      | `TRSTCTL_TOKEN_FILE`      | File holding the API token. Prefer it to `--token`. `TRSTCTL_TOKEN` comes before the file that the variable names. |
 | `--tenant`          | `TRSTCTL_TENANT`          | Tenant id (`X-Tenant-ID`) for header/dev auth.            |
 | `--ca-file`         | `TRSTCTL_CA_FILE`         | PEM CA bundle used to verify the control plane.           |
 | `--idempotency-key` | `TRSTCTL_IDEMPOTENCY_KEY` | Stable key for safe retries; generated per call if unset. |

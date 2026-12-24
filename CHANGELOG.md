@@ -3,6 +3,8 @@
 Coming from 0.7.5 or earlier? Read [what behaves
 differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-075) first.
 
+- `trstctl-cli` repeats the server's reason on standard error when a command is refused, so it is not lost when standard output goes into
+  another program. `TRSTCTL_TOKEN_FILE` names the file with the token, like `--token-file`.
 - With `ca.policy.require_approval` on, a static rotation stalled for good after it had changed the password at the target. Now a second
   person reviews it once before anything changes: the command waits as `queued` with `awaiting_approval`, goes on by itself after the
   approval, and ends with the reason and nothing changed when the request is denied or expires. The rotation that ends a

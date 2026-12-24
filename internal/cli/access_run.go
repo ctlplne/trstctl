@@ -16,6 +16,7 @@ import (
 
 	"trstctl.com/trstctl/internal/auditsink"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/oneline"
 	"trstctl.com/trstctl/internal/secretjson"
 	"trstctl.com/trstctl/internal/secretscli"
 )
@@ -187,6 +188,16 @@ func resolveAccessBundleIDs(ctx context.Context, client *http.Client, server, to
 		out = append(out, found)
 	}
 	return out, nil
+}
+
+// refusedLine is the last line of a refused command. It repeats the server's reason, because
+// standard output, which holds the whole answer, often goes into another program.
+func refusedLine(status int, body []byte) string {
+	line := fmt.Sprintf("error: server returned status %d", status)
+	if detail := problemDetail(body); detail != "no detail" {
+		line += ": " + oneline.Text(detail, 600)
+	}
+	return line
 }
 
 // problemDetail is a problem+json response's detail (or title), for messages.

@@ -46,6 +46,7 @@ func main() {
 		Timeout:        timeout,
 		Server:         os.Getenv("TRSTCTL_SERVER"),
 		Token:          os.Getenv("TRSTCTL_TOKEN"),
+		TokenFile:      os.Getenv("TRSTCTL_TOKEN_FILE"),
 		Tenant:         os.Getenv("TRSTCTL_TENANT"),
 		CAFile:         os.Getenv("TRSTCTL_CA_FILE"),
 		IdempotencyKey: os.Getenv("TRSTCTL_IDEMPOTENCY_KEY"),

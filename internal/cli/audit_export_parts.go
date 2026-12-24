@@ -94,7 +94,7 @@ func writeAuditExportParts(send func(url.Values) (int, []byte, error), query url
 		}
 		if status/100 != 2 {
 			writeJSON(stdout, body)
-			_, _ = fmt.Fprintf(stderr, "error: server returned status %d\n", status)
+			_, _ = fmt.Fprintln(stderr, refusedLine(status, body))
 			return 1
 		}
 		head, last, count, err := readAuditPart(body)
