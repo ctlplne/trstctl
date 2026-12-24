@@ -2746,6 +2746,7 @@ export interface CAIssueIntermediateRequest {
 
 export interface CAIssueLeafRequest {
   csr_pem: string;
+  profile_name?: string;
   ttl_seconds: number;
   usages?: string[];
 }
@@ -3518,6 +3519,7 @@ export interface CertificateProfileSpec {
   allowed_ip_cidrs?: string[];
   allowed_key_algorithms?: string[];
   allowed_protocols?: string[];
+  allowed_subject_names?: string[];
   allowed_uri_prefixes?: string[];
   host_key_attestation?: HostKeyAttestationPolicy;
   managed_ca_id?: string;
@@ -3792,14 +3794,21 @@ export interface CloudSecretManagerSummary {
 }
 
 export interface CodeSigningIdentity {
+  algorithm?: string;
+  approved_at?: string;
+  approved_by?: string[];
+  artifact_type?: string;
   created_at: string;
+  key_id?: string;
   last_error?: string;
   mode: "managed" | "keyless";
   operation_id: string;
   request_hash: string;
+  requested_by?: string;
   status: string;
   transparency: "verified" | "pending" | "failed" | "not-published";
   transparency_error?: string;
+  transparency_hint?: string;
   updated_at: string;
 }
 
@@ -3892,10 +3901,12 @@ export interface CodeSigningRekorBundle {
 }
 
 export interface CodeSigningRequest {
+  artifact_name?: string;
   artifact_type: string;
   digest: string;
   key_id: string;
   preview_fingerprint?: string;
+  reason?: string;
 }
 
 export interface CodeSigningSignature {

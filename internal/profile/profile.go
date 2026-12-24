@@ -20,6 +20,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -62,6 +64,7 @@ type CertificateProfile struct {
 	AllowedIPCIDRs        []string                    `json:"allowed_ip_cidrs"`                  // IP SAN ranges; set to permit IP SANs under a SAN policy
 	AllowedEmailDomains   []string                    `json:"allowed_email_domains"`             // rfc822Name domains; set to permit email SANs under a SAN policy
 	AllowedURIPrefixes    []string                    `json:"allowed_uri_prefixes"`              // URI authority and whole-path-segment prefixes; set to permit URI SANs under a SAN policy
+	AllowedSubjectNames   []string                    `json:"allowed_subject_names,omitempty"`   // code-signing profiles only: the publisher names a request's common name may take
 	ACMEDeviceAttestation ACMEDeviceAttestationPolicy `json:"acme_device_attestation,omitempty"` // explicit, default-off device-attest-01 policy
 	// HostKeyAttestation makes a host-generated renewal under this profile
 	// keep its key in the host's TPM and prove it (TPM-O1).
@@ -102,6 +105,15 @@ func (p CertificateProfile) EffectiveEKUs() []string {
 // key usage; an empty allow-list permits the default pair, which includes it.
 func (p CertificateProfile) AllowsServerAuth() bool {
 	return contains(p.EffectiveEKUs(), "serverAuth")
+}
+
+const maxAllowedSubjectNames = 50
+
+// codeSigningOnly reports a profile that issues code-signing certificates and
+// nothing that authenticates a server or a client.
+func (p CertificateProfile) codeSigningOnly() bool {
+	ekus := p.EffectiveEKUs()
+	return contains(ekus, "codeSigning") && !contains(ekus, "serverAuth") && !contains(ekus, "clientAuth")
 }
 
 // DefaultMinRSABits is the RSA floor a profile enforces when it sets none
@@ -263,6 +275,19 @@ func (p CertificateProfile) ValidateDefinition() error {
 			return fmt.Errorf("%s allowed_uri_prefixes[%d]: %w", id, i, err)
 		}
 	}
+	if len(p.AllowedSubjectNames) > 0 {
+		if !p.codeSigningOnly() {
+			return fmt.Errorf("%s: allowed_subject_names belongs to a code-signing profile, whose allowed_ekus lists codeSigning and neither serverAuth nor clientAuth", id)
+		}
+		if len(p.AllowedSubjectNames) > maxAllowedSubjectNames {
+			return fmt.Errorf("%s allowed_subject_names: at most %d names", id, maxAllowedSubjectNames)
+		}
+		for i, name := range p.AllowedSubjectNames {
+			if strings.TrimSpace(name) == "" || len(name) > 256 || !utf8.ValidString(name) || strings.ContainsFunc(name, unicode.IsControl) {
+				return fmt.Errorf("%s allowed_subject_names[%d]: a name is 1 to 256 characters without control characters", id, i)
+			}
+		}
+	}
 	if p.PublicTLS && !p.AllowsServerAuth() {
 		return fmt.Errorf("%s: public_tls requires serverAuth in allowed_ekus", id)
 	}
@@ -278,13 +303,13 @@ func (p CertificateProfile) ValidateDefinition() error {
 			return fmt.Errorf("%s: a managed private authority cannot issue publicly trusted TLS certificates", id)
 		}
 		if len(p.AllowedProtocols) == 0 {
-			return fmt.Errorf("%s: select the enrollment protocols for managed_ca_id", id)
+			return fmt.Errorf("%s: managed_ca_id needs allowed_protocols naming one or more of acme, est, scep and cmp", id)
 		}
 		for _, protocol := range p.AllowedProtocols {
 			switch protocol {
 			case "acme", "est", "scep", "cmp":
 			default:
-				return fmt.Errorf("%s: managed_ca_id supports acme, est, scep and cmp enrollment; an endpoint binding or an API request names its CA itself, so give it a profile without managed_ca_id", id)
+				return fmt.Errorf("%s: managed_ca_id needs allowed_protocols naming one or more of acme, est, scep and cmp, and no other protocol", id)
 			}
 		}
 	}
@@ -294,14 +319,11 @@ func (p CertificateProfile) ValidateDefinition() error {
 	for _, label := range p.AllowedKeyAlgorithms {
 		classification, err := crypto.ClassifyAlgorithmLabel(label)
 		if err != nil {
-			// CA specs accept lowercase labels and profiles do not;
-			// say the spelling profiles use rather than only "unknown".
-			if canonical := strings.ToUpper(strings.TrimSpace(label)); canonical != label {
-				if _, upperErr := crypto.ClassifyAlgorithmLabel(canonical); upperErr == nil {
-					return fmt.Errorf("%s allowed_key_algorithms: %q is spelled %q in certificate profiles", id, label, canonical)
-				}
+			// CA specs and code-signing settings spell a label in lower case.
+			canonical := strings.ToUpper(strings.TrimSpace(label))
+			if classification, err = crypto.ClassifyAlgorithmLabel(canonical); err != nil {
+				return fmt.Errorf("%s allowed_key_algorithms: %w", id, err)
 			}
-			return fmt.Errorf("%s allowed_key_algorithms: %w", id, err)
 		}
 		if classification.Kind != "signature" {
 			return fmt.Errorf("%s allowed_key_algorithms: %q is a %s primitive, not a certificate signing algorithm", id, label, classification.Kind)
@@ -707,6 +729,9 @@ func (prof CertificateProfile) LeafProfile(base crypto.LeafProfile, intendedEKUs
 	}
 	if len(prof.AllowedURIPrefixes) > 0 && len(out.PermittedURIPrefixes) == 0 {
 		out.PermittedURIPrefixes = slices.Clone(prof.AllowedURIPrefixes)
+	}
+	if prof.codeSigningOnly() {
+		out.AuthorizedSubjectNames = slices.Clone(prof.AllowedSubjectNames)
 	}
 	return out
 }

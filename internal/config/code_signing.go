@@ -132,7 +132,7 @@ func validateCodeSigning(c CodeSigning) []error {
 			}
 			seenHandles[handle] = true
 		}
-		switch strings.TrimSpace(key.Algorithm) {
+		switch strings.ToLower(strings.TrimSpace(key.Algorithm)) {
 		case "", "ecdsa-p256", "rsa-2048", "rsa-3072", "rsa-4096":
 		default:
 			errs = append(errs, fmt.Errorf("%s.algorithm %q is invalid for SHA-256 code signing", where, key.Algorithm))

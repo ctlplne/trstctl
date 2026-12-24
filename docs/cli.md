@@ -147,6 +147,13 @@ Responses are pretty-printed JSON on stdout. Exit code is **0** on success, **1*
 on a request/response error (the status is written to stderr), and **2** on a
 usage error — scriptable end to end.
 
+A command that needs a second person's approval exits with **1** while the approval waits.
+The error on stderr has the code of the command, for example `identity_approval_required`,
+and the ID of the approval request. After a reviewer denies the request, the same command
+exits with **1** and the code `approval_denied`, with the request ID, who denied it and the
+reason they gave. A script that sees `approval_denied` stops. It does not send the
+command again until somebody has asked for a new approval.
+
 A list prints one page. When more rows follow, a note on stderr says so. `--all` reads
 every page and prints the rows together, which is what a script that counts or compares
 needs:

@@ -142,6 +142,11 @@ const (
 	KeysRead    Permission = "keys:read"
 	KeysWrite   Permission = "keys:write"
 	KeysApprove Permission = "keys:approve"
+	// KeysSign signs digests with managed code-signing keys and nothing more.
+	// KeysWrite includes it, so a token made before it existed keeps working;
+	// a pipeline's token holds this one alone, which cannot rotate, revoke
+	// or destroy a key.
+	KeysSign Permission = "keys:sign"
 
 	// ApprovalsReview is a computed route-admission predicate, not a grantable
 	// authority. Principal.Can derives it from one of the real domain review
@@ -224,7 +229,7 @@ func allResourcePermissions() []Permission {
 		AccessTerminate, AccessSessionsOpen, RecordingsRead, RecordingsExport,
 		ProfilesRead, ProfilesWrite, CertsRequest, CertsIssue, CertsRevoke,
 		SecretsRead, SecretsWrite, DecoyEventsReport, DecoysRead, DecoysWrite,
-		KeysRead, KeysWrite, KeysApprove, OperationsPlatformRead,
+		KeysRead, KeysWrite, KeysApprove, KeysSign, OperationsPlatformRead,
 	}
 }
 
@@ -276,7 +281,7 @@ type Role struct {
 // Allows reports whether the role grants the permission (Wildcard grants all).
 // A broader permission includes the narrower one split out of it, so roles
 // granted before the split keep what they could do: AccessWrite includes
-// AccessSessionsOpen, CertsIssue includes CertsRevoke, SecretsRead includes
+// AccessSessionsOpen, KeysWrite includes KeysSign, CertsIssue includes CertsRevoke, SecretsRead includes
 // DecoysRead and SecretsWrite includes DecoysWrite (N0083).
 func (r Role) Allows(p Permission) bool {
 	for _, have := range r.Permissions {
@@ -297,6 +302,8 @@ func includes(have, p Permission) bool {
 		return p == DecoysRead
 	case SecretsWrite:
 		return p == DecoysWrite
+	case KeysWrite:
+		return p == KeysSign
 	}
 	return false
 }

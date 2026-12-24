@@ -1540,6 +1540,17 @@ approval, and an expired request cannot be granted. The signing clients in
 `TRSTCTL_CODE_SIGNING_REKOR_ALLOW_INSECURE_HTTP` is accepted only for a loopback
 development emulator. It cannot relax transport security for a remote Rekor service.
 
+A log on this machine or on a private network has a private address, and trstctl does not
+connect to one unless you allow its range. For a log on this machine, set
+`TRSTCTL_CODE_SIGNING_REKOR_ALLOW_PRIVATE_CIDRS=127.0.0.0/8` as well as
+`TRSTCTL_CODE_SIGNING_REKOR_ALLOW_INSECURE_HTTP=true`. When the log is refused, the
+signing operation stays `pending` and says why in `transparency_error` and
+`transparency_hint`, which `trstctl-cli code-signing identities` and the Software Trust
+page show: `rekor_address_private` (the address is private and not allowed),
+`rekor_connection_failed` (nothing answered), `rekor_answer_refused` (the log answered
+with an error status) or `rekor_receipt_not_matched` (the receipt does not match the
+signature or the pinned log key). trstctl tries again until the cause is fixed.
+
 ## Telemetry
 
 Telemetry is **off by default** and never sends anything unless you opt in. When

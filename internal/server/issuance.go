@@ -857,6 +857,12 @@ func (d *issuanceDispatcher) handleIssue(ctx context.Context, m orchestrator.Mes
 
 		material, err := d.mintServedLeafForTrigger(ctx, m.TenantID, ident, p, endpointBindingIssueKey(p, m), reviewedNames)
 		if err != nil {
+			// The authority refused the request itself, before any signature;
+			// trying again would refuse it again. The job ends with the class
+			// that names the profile.
+			if crypto.IsLeafProfileViolation(err) && !orchestrator.IsDefiniteNoEffect(err) {
+				err = orchestrator.DefiniteNoEffect(orchestrator.IssuanceProfileRefused(err))
+			}
 			return nil, err
 		}
 		defer material.destroyKey()

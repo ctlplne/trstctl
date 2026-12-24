@@ -53,6 +53,24 @@ func (s *servedCodeSigningService) KeyCertificate(ctx context.Context, tenantID,
 	return describeCodeSigningChain(keyID, signer, chain, "configured", "", nil)
 }
 
+// keyLeaf is the certificate that names the key, the attached one or else the configured one,
+// or nothing. It asks neither the signer nor a provider for the key.
+func (s *servedCodeSigningService) keyLeaf(ctx context.Context, tenantID, keyID string) ([]byte, error) {
+	if s.store != nil {
+		attached, err := s.store.GetCodeSigningKeyCertificate(ctx, tenantID, keyID)
+		if err == nil && len(attached.ChainDER) > 0 {
+			return attached.ChainDER[0], nil
+		}
+		if err != nil && !store.IsNotFound(err) {
+			return nil, err
+		}
+	}
+	if chain := s.cfg.KeyCertificates[codeSigningKeyIdentity(tenantID, keyID)]; len(chain) > 0 {
+		return chain[0], nil
+	}
+	return nil, nil
+}
+
 func describeCodeSigningChain(keyID string, signer crypto.DigestSigner, chain [][]byte, source, attachedBy string, attachedAt *time.Time) (api.CodeSigningKeyCertificate, error) {
 	leaf, err := certinfo.Inspect(chain[0])
 	if err != nil {
@@ -211,6 +229,9 @@ func (s *servedCodeSigningService) authorizeKeyAdmin(ctx context.Context, tenant
 				return nil, true, nil
 			}
 		}
+		if authority.Disposition == api.ApprovalDispositionDenied {
+			return nil, false, codeSigningApprovalDenied(authority, why)
+		}
 		if why == "" {
 			why = "this exact code-signing key change awaits a second member's approval"
 		}
@@ -245,7 +266,7 @@ func (s *servedCodeSigningService) appendKeyAdminEvent(ctx context.Context, tena
 	if err != nil {
 		return err
 	}
-	return projections.New(s.store).Apply(ctx, event)
+	return s.projector().Apply(ctx, event)
 }
 
 // checkCodeSigningIssuerPins holds an attached chain to the key's issuer

@@ -10,6 +10,17 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   ID, and `approval_wait` on the provider waits for the decision and goes on.
 - The Go, Python, TypeScript and Java SDKs have the same helpers for owners, profiles, certificates,
   secrets and approvals. The Pulumi example creates an owner, a profile and a secret, like the GitOps one.
+- Signing a release works from first call to verified file, and the new guide "Sign a release" shows every step.
+  The first signing call after an approval signs instead of answering `500`. A code-signing profile lists the publisher
+  names it signs in `allowed_subject_names`, and `ca authorities issue` and `evaluate-leaf` take `profile_name`, so trstctl's own CA
+  issues the certificate for a code-signing key; a request that the profile refuses ends with the reason and is not retried.
+  With dual control on, the default policy no longer refuses a key's certificate request. A signing request is refused before
+  anybody is asked to approve it when the policy denies it or the key's certificate has ended, is not valid yet or is revoked
+  in trstctl, each with a code of its own. A denied approval answers `approval_denied` with the request, who denied it and
+  why, for every command that waits for approval. A transparency log that refuses an entry now says why (`rekor_address_private`,
+  `rekor_connection_failed`, `rekor_answer_refused`, `rekor_receipt_not_matched`). `code-signing identities` and the Software Trust
+  page show key, artifact type, who asked and who approved. The new permission `keys:sign` signs and changes no key;
+  `keys:write` includes it. A profile accepts `ecdsa-p256` as well as `ECDSA-P256`, and Rego examples in the documentation compile.
 - Issuing a certificate asks PostgreSQL and the event log about a quarter less often than
   before and takes about a fifth less time. Reads that a request will need travel together,
   an event's locks and proofs travel with the start of its transaction, and the durable start

@@ -71,6 +71,7 @@ var minimalAuthzPermissions = map[string]bool{
 	"issuers:write":            true,
 	"keys:approve":             true,
 	"keys:read":                true,
+	"keys:sign":                true,
 	"keys:write":               true,
 	"lifecycle:read":           true,
 	"nhi:read":                 true,

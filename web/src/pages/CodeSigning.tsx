@@ -200,6 +200,23 @@ function SoftwareHealth({ icon, label, urgent, to }: { icon: ReactNode; label: s
   );
 }
 
+// transparencyErrorText says what refused the log entry in the console's own
+// words; a class it does not know shows as the stored text.
+function transparencyErrorText(code: string | undefined, t: ReturnType<typeof useTranslation>["t"]): string {
+  switch (code) {
+    case "rekor_address_private":
+      return t("codesign.logError.private");
+    case "rekor_connection_failed":
+      return t("codesign.logError.connection");
+    case "rekor_answer_refused":
+      return t("codesign.logError.refused");
+    case "rekor_receipt_not_matched":
+      return t("codesign.logError.receipt");
+    default:
+      return code ?? "";
+  }
+}
+
 function SigningOutcomes({ items }: { items: CodeSigningIdentity[] }) {
   const { t } = useTranslation();
   return (
@@ -215,6 +232,10 @@ function SigningOutcomes({ items }: { items: CodeSigningIdentity[] }) {
           <thead>
             <tr>
               <th scope="col">{t("codesign.outcomes.operation")}</th>
+              <th scope="col">{t("codesign.outcomes.key")}</th>
+              <th scope="col">{t("codesign.outcomes.artifactType")}</th>
+              <th scope="col">{t("codesign.outcomes.people")}</th>
+              <th scope="col">{t("codesign.outcomes.when")}</th>
               <th scope="col">{t("codesign.outcomes.mode")}</th>
               <th scope="col">{t("codesign.outcomes.result")}</th>
               <th scope="col">{t("codesign.outcomes.transparency")}</th>
@@ -226,6 +247,15 @@ function SigningOutcomes({ items }: { items: CodeSigningIdentity[] }) {
             {items.slice(0, 10).map((item) => (
               <tr key={item.operation_id}>
                 <td className="font-mono text-xs">{item.operation_id}</td>
+                <td className="font-mono text-xs">{item.key_id || "-"}</td>
+                <td>{item.artifact_type || "-"}</td>
+                <td className="text-sm">
+                  {item.requested_by ? <div>{t("codesign.outcomes.askedBy", { name: item.requested_by })}</div> : null}
+                  <div className="text-muted-foreground">
+                    {item.approved_by?.length ? t("codesign.outcomes.approvedBy", { names: item.approved_by.join(", ") }) : t("codesign.outcomes.noApproval")}
+                  </div>
+                </td>
+                <td className="whitespace-nowrap text-sm">{new Date(item.approved_at ?? item.created_at).toLocaleString()}</td>
                 <td>{t(item.mode === "managed" ? "codesign.mode.managed" : item.mode === "keyless" ? "codesign.mode.keyless" : "codesign.mode.unknown")}</td>
                 <td>{item.status}</td>
                 <td>
@@ -239,7 +269,9 @@ function SigningOutcomes({ items }: { items: CodeSigningIdentity[] }) {
                           : "codesign.transparency.notPublished",
                   )}
                 </td>
-                <td className="max-w-sm text-sm text-muted-foreground">{item.last_error || item.transparency_error || t("codesign.outcomes.noError")}</td>
+                <td className="max-w-sm text-sm text-muted-foreground">
+                  {item.last_error || transparencyErrorText(item.transparency_error, t) || t("codesign.outcomes.noError")}
+                </td>
                 <td>
                   {item.transparency === "not-published" ? (
                     <span className="text-caption text-muted-foreground">{t("codesign.outcomes.noLogEntry")}</span>

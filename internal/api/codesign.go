@@ -51,10 +51,14 @@ func WithCodeSigning(svc CodeSigningService) Option {
 func (a *API) CodeSigningServed() bool { return a.codeSigning != nil }
 
 type CodeSigningRequest struct {
-	Principal          string `json:"-"`
-	KeyID              string `json:"key_id"`
-	ArtifactType       string `json:"artifact_type"`
-	Digest             []byte `json:"digest"`
+	Principal    string `json:"-"`
+	KeyID        string `json:"key_id"`
+	ArtifactType string `json:"artifact_type"`
+	Digest       []byte `json:"digest"`
+	// ArtifactName names what is signed, such as the file name, and Reason says
+	// why. Both are shown to the person who approves the request.
+	ArtifactName       string `json:"artifact_name,omitempty"`
+	Reason             string `json:"reason,omitempty"`
 	PreviewFingerprint string `json:"preview_fingerprint,omitempty"`
 }
 
@@ -119,6 +123,14 @@ func mapCodeSigningError(err error) error {
 	if err == nil {
 		return nil
 	}
+	var denied *ApprovalDeniedError
+	if errors.As(err, &denied) {
+		return denied.problem()
+	}
+	var refused *CodeSigningRefusal
+	if errors.As(err, &refused) {
+		return refused.problem()
+	}
 	msg := err.Error()
 	switch {
 	case strings.Contains(msg, "idempotency key was already used"):
@@ -141,6 +153,8 @@ const codeSigningPreviewDomain = "trstctl.api.code-signing-preview.f50.v1"
 func normalizeCodeSigningRequest(req *CodeSigningRequest) {
 	req.KeyID = strings.TrimSpace(req.KeyID)
 	req.ArtifactType = strings.TrimSpace(req.ArtifactType)
+	req.ArtifactName = strings.TrimSpace(req.ArtifactName)
+	req.Reason = strings.TrimSpace(req.Reason)
 	req.PreviewFingerprint = strings.TrimSpace(req.PreviewFingerprint)
 }
 
@@ -287,7 +301,7 @@ func (a *API) previewCodeSigning(w http.ResponseWriter, r *http.Request, mode, k
 	a.writeJSON(w, http.StatusOK, CodeSigningPreview{
 		Capability: "F50", Operation: operation, Mode: mode, Ready: status.Ready,
 		EffectFree: true, ArtifactType: artifactType, DigestSHA256: hex.EncodeToString(digest),
-		KeyID: keyID, IdentityMethod: identityMethod, RequiredPermission: "keys:write",
+		KeyID: keyID, IdentityMethod: identityMethod, RequiredPermission: "keys:sign",
 		RequestFingerprint: fingerprint, ConfigurationFingerprint: status.ConfigurationFingerprint,
 		SigningAlgorithm: status.SigningAlgorithm, TransparencyDestination: status.TransparencyDestination,
 		ApprovalRequired: status.ApprovalRequired, Blockers: status.Blockers,
@@ -474,7 +488,32 @@ func validateCodeSigningRequest(req CodeSigningRequest) error {
 	if len(req.Digest) != 32 {
 		return errStatus(http.StatusBadRequest, "digest must be exactly 32 bytes (SHA-256)")
 	}
+	if len(req.ArtifactName) > codeSigningArtifactNameMax || !codeSigningTextOK(req.ArtifactName) {
+		return errStatus(http.StatusBadRequest, "artifact_name must be printable text of at most 256 bytes")
+	}
+	if len(req.Reason) > codeSigningReasonMax || !codeSigningTextOK(req.Reason) {
+		return errStatus(http.StatusBadRequest, "reason must be printable text of at most 512 bytes")
+	}
 	return nil
+}
+
+const (
+	codeSigningArtifactNameMax = 256
+	codeSigningReasonMax       = 512
+)
+
+// codeSigningTextOK accepts valid UTF-8 without control characters, which the
+// approval review and the audit trail show as the caller wrote it.
+func codeSigningTextOK(text string) bool {
+	if !utf8.ValidString(text) {
+		return false
+	}
+	for _, r := range text {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
 }
 
 // codeSigningLabelRefusal answers a key_id or artifact_type that could not be

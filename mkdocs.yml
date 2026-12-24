@@ -136,6 +136,7 @@ nav:
       - Platform and API: features/platform-and-api.md
       - Client SDKs: features/client-sdks.md
       - Go SDK with a private CA: guides/go-sdk-private-ca.md
+      - Sign a release: guides/sign-a-release.md
       - Terraform provider: terraform-provider.md
       - Authoring guides:
           - Connectors: guides/connector-authoring.md

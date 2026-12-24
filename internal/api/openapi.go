@@ -291,7 +291,7 @@ func buildSpec(routes []route, extraSchemas map[string]*Schema) *Document {
 		Info: Info{
 			Title:       "trstctl API",
 			Version:     "v1",
-			Description: "Resource-oriented REST API for trstctl. Mutations require an Idempotency-Key; errors use RFC 7807 problem+json unless an operation documents a typed status receipt; lists use cursor pagination.",
+			Description: "Resource-oriented REST API for trstctl. Mutations require an Idempotency-Key; errors use RFC 7807 problem+json unless an operation documents a typed status receipt; lists use cursor pagination. A command that needs a second person answers 403 with its own approval-required code and the ID of the approval request while a reviewer has not decided; when a reviewer denied the request, the same command answers 403 with the code approval_denied, the request ID, who denied it and their reason, and a pipeline stops instead of waiting.",
 		},
 		Paths: map[string]PathItem{},
 		Components: Components{
@@ -1185,7 +1185,8 @@ func componentSchemas() map[string]*Schema {
 	}, "items", "summary")
 	caIssueLeafReq := object(map[string]*Schema{
 		"csr_pem": str(), "ttl_seconds": {Type: "integer"},
-		"usages": {Type: "array", Items: str(), Description: "Key usages that the request asks for, by their names in a Kubernetes CertificateSigningRequest, such as digital signature or server auth. They only narrow what the authority would issue."},
+		"usages":       {Type: "array", Items: str(), Description: "Key usages that the request asks for, by their names in a Kubernetes CertificateSigningRequest, such as digital signature or server auth. They only narrow what the authority would issue."},
+		"profile_name": {Type: "string", Description: "Name of an active certificate profile to issue under. Its extended key usages, validity, key rules and names apply, and a profile bound to a CA (managed_ca_id) issues only from that CA. A code-signing profile checks the subject against its allowed_subject_names."},
 	}, "csr_pem", "ttl_seconds")
 	caLeafEvaluation := object(map[string]*Schema{
 		"allowed":               {Type: "boolean"},
@@ -4426,7 +4427,9 @@ func componentSchemas() map[string]*Schema {
 		"operation_id": str(), "mode": {Type: "string", Enum: []string{"managed", "keyless"}},
 		"status": str(), "request_hash": str(),
 		"transparency":       {Type: "string", Enum: []string{"verified", "pending", "failed", "not-published"}},
-		"transparency_error": str(), "last_error": str(),
+		"transparency_error": str(), "transparency_hint": str(), "last_error": str(),
+		"key_id": str(), "artifact_type": str(), "algorithm": str(),
+		"requested_by": str(), "approved_by": {Type: "array", Items: str()}, "approved_at": timestamp(),
 		"created_at": timestamp(), "updated_at": timestamp(),
 	}, "operation_id", "mode", "status", "request_hash", "transparency", "created_at", "updated_at")
 	// P9-L2: a signing operation's recorded Rekor entry and its cosign bundle.
@@ -7882,6 +7885,7 @@ func componentSchemas() map[string]*Schema {
 		"allowed_ip_cidrs":        {Type: "array", Items: str()},
 		"allowed_email_domains":   {Type: "array", Items: str()},
 		"allowed_uri_prefixes":    {Type: "array", Items: str()},
+		"allowed_subject_names":   {Type: "array", Items: str(), Description: "Code-signing profiles only: the publisher names a request's common name may take. A code-signing request carries a common name and no DNS name, so this list, not the DNS suffixes, decides which names the profile signs."},
 		"acme_device_attestation": ref("ACMEDeviceAttestationPolicy"),
 		"host_key_attestation":    ref("HostKeyAttestationPolicy"),
 		"public_tls":              {Type: "boolean", Description: "The profile issues publicly trusted TLS server certificates; requires serverAuth, and the validity-readiness report flags a max_validity over the CA/Browser Forum's dated maximum"},
@@ -8846,6 +8850,8 @@ func componentSchemas() map[string]*Schema {
 	}, "valid")
 	codeSigningReq := object(map[string]*Schema{
 		"key_id": str(), "artifact_type": str(), "digest": {Type: "string", Format: "byte"}, "preview_fingerprint": str(),
+		"artifact_name": {Type: "string", MaxLength: 256, Description: "What is signed, such as the file name. The approval review shows it. Printable text without control characters."},
+		"reason":        {Type: "string", MaxLength: 512, Description: "Why this artifact is signed. The approval review shows it. Printable text without control characters."},
 	}, "key_id", "artifact_type", "digest")
 	codeSigningKeylessReq := object(map[string]*Schema{
 		"artifact_type": str(), "digest": {Type: "string", Format: "byte"},

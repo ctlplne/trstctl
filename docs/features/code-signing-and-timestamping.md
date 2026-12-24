@@ -186,7 +186,13 @@ signing mechanism, such as `pkcs11:CKM_ECDSA_SHA256` or `notation:ECDSA-SHA-256`
 digest and the idempotency key, and expires: a modified artifact, another signer, key or
 mechanism, a used approval, an expired one or another tenant's cannot sign. Repeating an
 approved request returns the recorded signature without signing again. The approval
-routes require `certs:issue`, the signing request `keys:write`.
+routes require `certs:issue`, the signing request `keys:sign`. A request that is denied
+answers 403 with the code `approval_denied`, the request ID, who denied it and the reviewer's
+reason, so a pipeline stops instead of waiting. Before it asks anybody to approve, trstctl
+refuses a request that cannot succeed: the policy denies it (`policy_denied`), or the
+certificate of the key has ended (`key_certificate_expired`), is not valid yet
+(`key_certificate_not_yet_valid`) or is revoked in trstctl (`key_certificate_revoked`). Each answer says
+what to do.
 
 For long-term validity, timestamp the returned signature through the TSA:
 
@@ -263,7 +269,7 @@ cosign generate registry.example.com/app@sha256:<digest> > payload.json
 printf '{"key_id":"release-key","artifact_type":"oci-image","digest":"%s"}' \
   "$(openssl dgst -sha256 -binary payload.json | base64)" > sign.json
 trstctl-cli code-signing sign -f sign.json > signed.json
-jq -r .signature signed.json > payload.sig
+jq -j .signature signed.json > payload.sig
 # once the outbox has published the signature (code-signing identities shows it verified):
 trstctl-cli code-signing rekor-bundle "$(jq -r .operation_id signed.json)" | jq -r .cosign_bundle > rekor-bundle.json
 cosign attach signature --payload payload.json --signature payload.sig \
@@ -314,7 +320,7 @@ While a signing approval is pending, the Notation plugin, the PKCS #11 module an
 Windows provider hold the tool's request open — resending the same request, which is
 what the approver grants — for up to `TRSTCTL_APPROVAL_WAIT` (default `10m`; `0` does not wait), and the
 tool signs once the approval is granted. A request trstctl refuses — a missing
-`keys:write`, a policy denial, an approval that is denied or expired, or a wait that
+`keys:sign` (or `keys:write`, which includes it), a policy denial, an approval that is denied or expired, or a wait that
 runs out — stops the tool with trstctl's reason; Notation reports it as
 `ACCESS_DENIED`, the PKCS #11 module as `CKR_FUNCTION_REJECTED` and the Windows
 provider as `NTE_PERM`.
@@ -391,7 +397,7 @@ body as `preview_fingerprint`; never put an OIDC proof in logs or evidence.
   service from `code_signing`, fails closed with `501` while that configuration is
   disabled, and fails closed at startup if an enabled configuration lacks an isolated
   signer, tenant-bound keys/attestors, or pinned Rekor log trust. Mutations require
-  `Idempotency-Key` and `keys:write`; policy and distinct-approver enforcement engage
+  `Idempotency-Key` and `keys:sign` (`keys:write` includes it); policy and distinct-approver enforcement engage
   when `ca.policy.enabled` / `ca.policy.require_approval` are set, otherwise RBAC plus
   signer purpose constraints are the authorization boundary. The TSA is served at
   `/tsa` when

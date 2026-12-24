@@ -963,13 +963,23 @@ func EnforceLeafProfileInfo(info CSRInfo, ttl time.Duration, prof LeafProfile) e
 		}
 	}
 	if leafSubjectPolicyEnabled(prof) {
-		if len(info.identity.subject) > 0 {
+		var err error
+		publisher := leafProfileCodeSigningOnly(prof)
+		if publisher && len(prof.AuthorizedSubjectNames) > 0 {
+			// A code-signing subject names the publisher, not a host: it is held
+			// to the names the profile lists, never to a DNS name of the request.
+			err = checkCodeSigningSubject(info, prof.AuthorizedSubjectNames)
+		} else if len(info.identity.subject) > 0 {
 			authorized := append(append([]string(nil), info.DNSNames...), prof.AuthorizedSubjectNames...)
-			if err := info.CheckExternalProfileSubject(authorized); err != nil {
-				return &leafProfileError{err.Error()}
-			}
+			err = info.CheckExternalProfileSubject(authorized)
 		} else if info.CommonName != "" && !leafSubjectNameAuthorized(info, prof.AuthorizedSubjectNames) {
-			return &leafProfileError{"common name is outside the profile-checked identifiers"}
+			err = errors.New("common name is outside the profile-checked identifiers")
+		}
+		if err != nil && publisher && len(prof.AuthorizedSubjectNames) == 0 {
+			err = fmt.Errorf("%w; a code-signing profile lists the publisher's name in allowed_subject_names", err)
+		}
+		if err != nil {
+			return &leafProfileError{err.Error()}
 		}
 	}
 	// ExtraExtensions is a non-core extension seam, not a second way to set
@@ -1043,6 +1053,35 @@ func EnforceLeafProfileInfo(info CSRInfo, ttl time.Duration, prof LeafProfile) e
 		if !uriPrefixPermitted(raw, prof.PermittedURIPrefixes) {
 			return &leafProfileError{fmt.Sprintf("URI SAN %q is outside the permitted URI prefixes %v", raw, prof.PermittedURIPrefixes)}
 		}
+	}
+	return nil
+}
+
+// leafProfileCodeSigningOnly reports a profile that issues code-signing
+// certificates and nothing that authenticates a server or a client.
+func leafProfileCodeSigningOnly(prof LeafProfile) bool {
+	return slices.Contains(prof.AllowedExtKeyUsage, "codeSigning") &&
+		!slices.Contains(prof.AllowedExtKeyUsage, "serverAuth") &&
+		!slices.Contains(prof.AllowedExtKeyUsage, "clientAuth")
+}
+
+// checkCodeSigningSubject holds the whole signed subject of a code-signing
+// request to one common name that the profile lists.
+func checkCodeSigningSubject(info CSRInfo, listed []string) error {
+	if info.CommonName == "" {
+		return errors.New("crypto: a code-signing request needs a common name that the profile lists in allowed_subject_names")
+	}
+	only := info
+	only.IPAddresses, only.EmailAddresses, only.URIs = nil, nil, nil
+	if len(info.identity.subject) > 0 {
+		if err := only.CheckExternalProfileSubject(listed); err != nil {
+			return errors.New(strings.Replace(err.Error(), "common name is outside the profile-checked identifiers",
+				"common name is not one of the subject names the code-signing profile lists", 1))
+		}
+		return nil
+	}
+	if !leafSubjectNameAuthorized(CSRInfo{CommonName: info.CommonName}, listed) {
+		return errors.New("crypto: common name is not one of the subject names the code-signing profile lists")
 	}
 	return nil
 }

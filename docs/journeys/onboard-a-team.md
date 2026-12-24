@@ -261,11 +261,17 @@ assignment.
 
    A minimal default-deny policy:
 
-   ```text
+   ```rego
    package trstctl.policy
-   default allow = false
-   allow { input.action == "revoke" }
-   allow { input.action == "issue"; input.profile != "" }
+
+   default allow := false
+
+   allow if input.action == "revoke"
+
+   allow if {
+   	input.action == "issue"
+   	input.profile != ""
+   }
    ```
 
    -> issuance now requires both a bound profile and a second person, and an approval is

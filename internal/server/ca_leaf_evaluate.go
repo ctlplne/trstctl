@@ -46,6 +46,14 @@ func (h *caHierarchyService) EvaluateLeaf(ctx context.Context, tenantID, caID st
 		return api.CALeafEvaluation{}, err
 	}
 	profile.ClampTTLToIssuer = true
+	if profile, err = h.requestLeafProfile(ctx, tenantID, caID, ca, req.ProfileName, req.CSRDER,
+		time.Duration(req.TTLSeconds)*time.Second, profile); err != nil {
+		if !errors.Is(err, api.ErrCAHierarchyInvalid) {
+			return api.CALeafEvaluation{}, err
+		}
+		out.Reason = strings.TrimPrefix(err.Error(), api.ErrCAHierarchyInvalid.Error()+": ")
+		return out, nil
+	}
 	if profile, err = narrowProfileToUsages(profile, req.Usages); err != nil {
 		out.Reason = strings.TrimPrefix(err.Error(), api.ErrCAHierarchyInvalid.Error()+": ")
 		return out, nil

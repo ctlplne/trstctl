@@ -1268,11 +1268,14 @@ func TestCodeSigningPolicyFailureProjectsTerminalWithoutRetry(t *testing.T) {
 	}
 	t.Cleanup(inner.Destroy)
 	signer := &countingOperationSigner{DigestSigner: inner}
+	// The policy allows the request when it arrives and denies it when the
+	// worker signs, as a policy changed in between does.
+	var denied atomic.Bool
 	h := newServedHarness(t, config.Protocols{}, func(d *Deps) {
 		d.CodeSigning = CodeSigningConfig{
 			Keys: codeSigningKeyMap{keys: map[string]crypto.DigestSigner{"release-key": signer}},
 			Gate: codeSigningGateFunc(func(context.Context, string, string, string, string) (bool, string) {
-				return false, "explicit policy denial"
+				return !denied.Load(), "explicit policy denial"
 			}),
 		}
 	})
@@ -1285,6 +1288,7 @@ func TestCodeSigningPolicyFailureProjectsTerminalWithoutRetry(t *testing.T) {
 		return submitErr
 	})
 	command := loadCodeSigningOutboxMessage(t, h.store, h.tenant, op.CommandOutboxID)
+	denied.Store(true)
 	if err := h.srv.obHandler.Deliver(context.Background(), command); err != nil {
 		t.Fatalf("terminal policy delivery should be acknowledged after projection: %v", err)
 	}

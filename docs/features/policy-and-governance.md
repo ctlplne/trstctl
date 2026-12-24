@@ -2255,11 +2255,17 @@ Routes for every command above are in [Reference](#reference); all mutations nee
 can verify the manifest offline. RBAC is enforced automatically. A default-deny policy
 looks like this in Rego:
 
-```text
+```rego
 package trstctl.policy
-default allow = false
-allow { input.action == "revoke" }
-allow { input.action == "issue"; input.profile != "" }
+
+default allow := false
+
+allow if input.action == "revoke"
+
+allow if {
+	input.action == "issue"
+	input.profile != ""
+}
 ```
 
 Turn on the ABAC deny overlay when a decision depends on current deployment state or

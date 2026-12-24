@@ -14282,6 +14282,33 @@ export const messages = {
   "codesign.outcomes.result": { defaultMessage: "Signing result", description: "Signing outcomes result column." },
   "codesign.outcomes.transparency": { defaultMessage: "Transparency proof", description: "Signing outcomes transparency column." },
   "codesign.outcomes.evidence": { defaultMessage: "Failure evidence", description: "Signing outcomes evidence column." },
+  "codesign.outcomes.key": { defaultMessage: "Key", description: "Signing outcomes key column." },
+  "codesign.outcomes.artifactType": { defaultMessage: "Artifact type", description: "Signing outcomes artifact type column." },
+  "codesign.outcomes.people": {
+    defaultMessage: "Asked and approved",
+    description: "Signing outcomes column naming who asked for the signature and who approved it.",
+  },
+  "codesign.outcomes.when": { defaultMessage: "When", description: "Signing outcomes time column." },
+  "codesign.outcomes.askedBy": { defaultMessage: "Asked by {name}", description: "Who asked for a signature." },
+  "codesign.outcomes.approvedBy": { defaultMessage: "Approved by {names}", description: "Who approved a signature." },
+  "codesign.outcomes.noApproval": { defaultMessage: "No approval needed", description: "A signature that needed no approval." },
+  "codesign.logError.private": {
+    defaultMessage:
+      "The log has a private address, so trstctl will not connect to it. Ask your administrator to allow that address range in the code-signing log settings.",
+    description: "Why the transparency log was refused: its address is private.",
+  },
+  "codesign.logError.connection": {
+    defaultMessage: "trstctl could not connect to the transparency log. Check that the log is running and that its address is right. trstctl tries again.",
+    description: "Why the transparency log failed: the connection failed.",
+  },
+  "codesign.logError.refused": {
+    defaultMessage: "The transparency log refused the entry. Check the log's own output.",
+    description: "Why the transparency log failed: it refused the entry.",
+  },
+  "codesign.logError.receipt": {
+    defaultMessage: "The log answered with a receipt that does not match this signature or the pinned log key. Check that the pinned key belongs to this log.",
+    description: "Why the transparency log failed: its receipt does not match.",
+  },
   "codesign.outcomes.noError": { defaultMessage: "No failure reported", description: "Successful signing outcome evidence text." },
   "codesign.mode.managed": { defaultMessage: "Managed key", description: "Managed-key signing mode." },
   "codesign.mode.keyless": { defaultMessage: "Keyless identity", description: "Keyless signing mode." },

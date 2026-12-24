@@ -33,10 +33,7 @@ func (a *API) revokeSelectedCertificates(w http.ResponseWriter, ctx context.Cont
 	var denial *gateError
 	if errors.As(err, &denial) {
 		refusal := errStatus(denial.status, denial.detail)
-		if denial.approval != nil && denial.approval.RequestID != "" {
-			refusal.ext = map[string]any{"code": "certificate_approval_required",
-				"approval_request_id": denial.approval.RequestID, "approval_status": denial.approval.Disposition}
-		}
+		refusal.ext = approvalRefusalExtension("certificate_approval_required", denial.approval, nil)
 		return 0, nil, refusal
 	}
 	if errors.Is(err, orchestrator.ErrCertificateRevocationInvalid) {

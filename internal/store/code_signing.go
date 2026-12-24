@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -228,6 +229,11 @@ type CodeSigningIdentityRow struct {
 	// operation queued no transparency row at all.
 	Transparency      string
 	TransparencyError string
+	// KeyID, ArtifactType and Algorithm come from the stored answer of a
+	// completed operation; they are empty until it completes.
+	KeyID        string
+	ArtifactType string
+	Algorithm    string
 }
 
 // CodeSigningOperationCounts counts a tenant's signing operations.
@@ -277,7 +283,8 @@ func (s *Store) ListCodeSigningIdentities(ctx context.Context, tenantID, destina
 			        op.status, op.request_hash,
 			        op.created_at, op.updated_at, COALESCE(op.last_error, ''),
 			        COALESCE(ob.status, 'not-published') AS transparency,
-			        COALESCE(ob.last_error, '')          AS transparency_error
+			        COALESCE(ob.last_error, '')          AS transparency_error,
+			        CASE WHEN op.status = 'completed' THEN op.response ELSE ''::bytea END
 			   FROM code_signing_operations op
 			   LEFT JOIN LATERAL (
 			     SELECT status, last_error
@@ -297,10 +304,21 @@ func (s *Store) ListCodeSigningIdentities(ctx context.Context, tenantID, destina
 		defer rows.Close()
 		for rows.Next() {
 			var row CodeSigningIdentityRow
+			var response []byte
 			if err := rows.Scan(&row.OperationID, &row.Mode, &row.Status, &row.RequestHash,
 				&row.CreatedAt, &row.UpdatedAt, &row.LastError,
-				&row.Transparency, &row.TransparencyError); err != nil {
+				&row.Transparency, &row.TransparencyError, &response); err != nil {
 				return err
+			}
+			// The stored answer names the key and the artifact type; a row
+			// whose answer was rewritten or is absent simply shows neither.
+			var answer struct {
+				KeyID        string `json:"key_id"`
+				ArtifactType string `json:"artifact_type"`
+				Algorithm    string `json:"algorithm"`
+			}
+			if len(response) > 0 && json.Unmarshal(response, &answer) == nil {
+				row.KeyID, row.ArtifactType, row.Algorithm = answer.KeyID, answer.ArtifactType, answer.Algorithm
 			}
 			// The Rekor handler refuses to acknowledge an entry whose signed
 			// receipt does not verify, so a delivered row IS a verified entry.

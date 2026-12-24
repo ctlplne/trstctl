@@ -1132,6 +1132,10 @@ func (h *caHierarchyService) IssueLeaf(ctx context.Context, tenantID, caID strin
 	if err != nil {
 		return api.CAIssuedLeaf{}, err
 	}
+	if profile, err = h.requestLeafProfile(ctx, tenantID, caID, ca, req.ProfileName, req.CSRDER,
+		time.Duration(req.TTLSeconds)*time.Second, profile); err != nil {
+		return api.CAIssuedLeaf{}, err
+	}
 	if profile, err = narrowProfileToUsages(profile, req.Usages); err != nil {
 		return api.CAIssuedLeaf{}, err
 	}

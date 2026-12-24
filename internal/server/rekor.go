@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -18,6 +19,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/egress"
+	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/orchestrator"
 )
 
@@ -25,6 +27,38 @@ const (
 	defaultRekorEndpoint = "https://rekor.sigstore.dev/api/v1/log/entries"
 	rekorMaxResponseBody = 1 << 20
 )
+
+// The classes a failed transparency-log delivery is stored under. Each names
+// the refusal without any text from the remote answer, which could carry a
+// secret.
+const (
+	rekorClassAddressPrivate    = "rekor_address_private"
+	rekorClassConnectionFailed  = "rekor_connection_failed"
+	rekorClassAnswerRefused     = "rekor_answer_refused"
+	rekorClassReceiptNotMatched = "rekor_receipt_not_matched"
+)
+
+type rekorDeliveryError struct {
+	class string
+	cause error
+}
+
+func (e *rekorDeliveryError) Error() string             { return e.cause.Error() }
+func (e *rekorDeliveryError) Unwrap() error             { return e.cause }
+func (e *rekorDeliveryError) SafeDeliveryClass() string { return e.class }
+
+func rekorFailure(class string, cause error) error {
+	return &rekorDeliveryError{class: class, cause: cause}
+}
+
+// rekorRequestFailure tells a refused address from a connection that failed.
+func rekorRequestFailure(err error) error {
+	class := rekorClassConnectionFailed
+	if errors.Is(err, netsec.ErrSSRFBlocked) || errors.Is(err, egress.ErrBlocked) {
+		class = rekorClassAddressPrivate
+	}
+	return rekorFailure(class, fmt.Errorf("rekor: publish HashedRekord: request failed"))
+}
 
 type rekorHandler struct {
 	endpoint     string
@@ -161,7 +195,7 @@ func (h *rekorHandler) DeliverWithReceipt(ctx context.Context, message orchestra
 	req.Header.Set("X-Trstctl-Idempotency-Key", message.IdempotencyKey)
 	resp, err := h.client.Do(req) // #nosec G704 -- the operator's configured log endpoint, through the guarded client (CWE-918)
 	if err != nil {
-		return codeSigningTransparencyReceipt{}, fmt.Errorf("rekor: publish HashedRekord: request failed")
+		return codeSigningTransparencyReceipt{}, rekorRequestFailure(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	responseBody, err := secret.ReadBounded(resp.Body, rekorMaxResponseBody+1)
@@ -173,7 +207,8 @@ func (h *rekorHandler) DeliverWithReceipt(ctx context.Context, message orchestra
 		return codeSigningTransparencyReceipt{}, fmt.Errorf("rekor: response exceeds %d bytes", rekorMaxResponseBody)
 	}
 	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusConflict {
-		return codeSigningTransparencyReceipt{}, fmt.Errorf("rekor: publish HashedRekord returned HTTP %d", resp.StatusCode)
+		return codeSigningTransparencyReceipt{}, rekorFailure(rekorClassAnswerRefused,
+			fmt.Errorf("rekor: publish HashedRekord returned HTTP %d", resp.StatusCode))
 	}
 	receiptBody := responseBody
 	var fetchedBody []byte
@@ -192,7 +227,8 @@ func (h *rekorHandler) DeliverWithReceipt(ctx context.Context, message orchestra
 		}
 	}
 	if err := validateRekorReceipt(receiptBody, entry, h.logPublicKey); err != nil {
-		return codeSigningTransparencyReceipt{}, fmt.Errorf("rekor: invalid transparency receipt: %w", err)
+		return codeSigningTransparencyReceipt{}, rekorFailure(rekorClassReceiptNotMatched,
+			fmt.Errorf("rekor: invalid transparency receipt: %w", err))
 	}
 	return transparencyReceipt(receiptBody)
 }
@@ -239,12 +275,13 @@ func (h *rekorHandler) fetchExistingReceipt(ctx context.Context, rawLocation str
 	req.Header.Set("Accept", "application/json")
 	resp, err := h.client.Do(req) // #nosec G704 -- an entry of the configured log endpoint, through the guarded client (CWE-918)
 	if err != nil {
-		return nil, fmt.Errorf("rekor: retrieve existing entry: request failed")
+		return nil, rekorRequestFailure(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		_ = secret.DrainBounded(resp.Body, 4096)
-		return nil, fmt.Errorf("rekor: retrieve existing entry returned HTTP %d", resp.StatusCode)
+		return nil, rekorFailure(rekorClassAnswerRefused,
+			fmt.Errorf("rekor: retrieve existing entry returned HTTP %d", resp.StatusCode))
 	}
 	body, err := secret.ReadBounded(resp.Body, rekorMaxResponseBody+1)
 	if err != nil {

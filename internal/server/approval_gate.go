@@ -183,7 +183,18 @@ func (c storeApprovalChecker) AuthorizeApproval(ctx context.Context, intent api.
 		Issuance:    use.Issuance,
 		Disposition: operationApprovalDisposition(request, time.Now().UTC()),
 	}
-	if reason := operationApprovalRequesterDenialReason(request, time.Now().UTC()); reason != "" {
+	if authority.Disposition == api.ApprovalDispositionDenied {
+		// The requester may learn who denied the request and why: the answer
+		// is theirs, and a pipeline needs it to stop and report.
+		by, why, found, err := c.store.OperationApprovalDenial(ctx, intent.TenantID, request.ID)
+		if err != nil {
+			return api.ApprovalAuthority{Failure: err}, false, "could not read the denial of the approval request"
+		}
+		if found {
+			authority.DeniedBy, authority.DenialReason = by, why
+		}
+	}
+	if reason := operationApprovalRequesterDenialReason(request, authority.DeniedBy, authority.DenialReason, time.Now().UTC()); reason != "" {
 		return authority, false, reason
 	}
 	return authority, true, ""
@@ -214,7 +225,7 @@ func operationApprovalDisposition(request store.OperationApprovalRequest, now ti
 // whether waiting could help (pending) or whether they must create a new exact
 // intent (expired/superseded/denied/consumed). The request ID and digest make the
 // message traceable without revealing tenant or secret material.
-func operationApprovalRequesterDenialReason(request store.OperationApprovalRequest, now time.Time) string {
+func operationApprovalRequesterDenialReason(request store.OperationApprovalRequest, deniedBy, denialReason string, now time.Time) string {
 	prefix := fmt.Sprintf("approval request %s (%s)", request.ID, request.IntentDigest)
 	switch request.Status {
 	case store.ApprovalStatusConsumed:
@@ -222,7 +233,7 @@ func operationApprovalRequesterDenialReason(request store.OperationApprovalReque
 	case store.ApprovalStatusSuperseded:
 		return prefix + " superseded because its target or immutable intent drifted"
 	case store.ApprovalStatusDenied:
-		return prefix + " denied"
+		return deniedText(prefix, deniedBy, denialReason)
 	case store.ApprovalStatusExpired:
 		return prefix + " expired"
 	}
@@ -240,6 +251,19 @@ func operationApprovalRequesterDenialReason(request store.OperationApprovalReque
 		return fmt.Sprintf("%s awaits %d distinct approval(s)", prefix, remaining)
 	}
 	return fmt.Sprintf("%s cannot authorize while status is %s", prefix, request.Status)
+}
+
+// deniedText says that a reviewer refused the request, who it was when known,
+// and the reason they gave. The text opens with the code a pipeline reads.
+func deniedText(prefix, deniedBy, denialReason string) string {
+	text := api.ApprovalDeniedCode + ": " + prefix + " was denied"
+	if deniedBy != "" {
+		text += " by " + deniedBy
+	}
+	if denialReason != "" {
+		text += ": " + denialReason
+	}
+	return text
 }
 
 // storeApprovalRecorder implements api.ApprovalRecorder over the store's issuance

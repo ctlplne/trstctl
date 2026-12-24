@@ -1751,7 +1751,8 @@ func safePersistableDeliveryClass(err error) (string, bool) {
 			"external_ca_dns01_unconfigured", "notification_receiver_not_configured", store.NotificationNoChannelExpired, "notification_test_destination_changed", "notification_destination_blocked", "notification_expiry_contact_changed", "notification_receipt_binding_conflict", store.ExpiryReopeningInactive, notify.ApprovalInactive,
 			"postgres_session_termination_denied",
 			store.StaticRotationClassUnreachable, store.StaticRotationClassRefusedSignIn, store.StaticRotationClassRefusedChange,
-			"report_removal_refused", "report_removal_kept", "report_removal_unconfirmed":
+			"report_removal_refused", "report_removal_kept", "report_removal_unconfirmed",
+			"rekor_address_private", "rekor_connection_failed", "rekor_answer_refused", "rekor_receipt_not_matched":
 			return class, true
 		}
 	}

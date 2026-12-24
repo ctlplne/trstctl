@@ -3858,6 +3858,7 @@ CAIssueLeafRequest = TypedDict(
     'CAIssueLeafRequest',
     {
         'csr_pem': str,
+        'profile_name': str,
         'ttl_seconds': int,
         'usages': list[str],
     },
@@ -4926,6 +4927,7 @@ CertificateProfileSpec = TypedDict(
         'allowed_ip_cidrs': list[str],
         'allowed_key_algorithms': list[str],
         'allowed_protocols': list[str],
+        'allowed_subject_names': list[str],
         'allowed_uri_prefixes': list[str],
         'host_key_attestation': dict[str, Any],
         'managed_ca_id': str,
@@ -5292,14 +5294,21 @@ CloudSecretManagerSummary = TypedDict(
 CodeSigningIdentity = TypedDict(
     'CodeSigningIdentity',
     {
+        'algorithm': str,
+        'approved_at': str,
+        'approved_by': list[str],
+        'artifact_type': str,
         'created_at': str,
+        'key_id': str,
         'last_error': str,
         'mode': str,
         'operation_id': str,
         'request_hash': str,
+        'requested_by': str,
         'status': str,
         'transparency': str,
         'transparency_error': str,
+        'transparency_hint': str,
         'updated_at': str,
     },
     total=False,
@@ -5432,10 +5441,12 @@ CodeSigningRekorBundle = TypedDict(
 CodeSigningRequest = TypedDict(
     'CodeSigningRequest',
     {
+        'artifact_name': str,
         'artifact_type': str,
         'digest': str,
         'key_id': str,
         'preview_fingerprint': str,
+        'reason': str,
     },
     total=False,
 )

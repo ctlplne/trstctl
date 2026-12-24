@@ -258,6 +258,10 @@ func (a *API) detachCodeSigningKeyCertificate(w http.ResponseWriter, r *http.Req
 // mapCodeSigningKeyAdminError turns a pending or refused single-use approval
 // into a 403 that names the approval request; other errors pass through.
 func mapCodeSigningKeyAdminError(err error) error {
+	var denied *ApprovalDeniedError
+	if errors.As(err, &denied) {
+		return denied.problem()
+	}
 	if err != nil && strings.Contains(err.Error(), "approval_required:codesign:") {
 		return errStatusFrom(http.StatusForbidden, err)
 	}

@@ -443,6 +443,9 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 	}
 	if status/100 != 2 {
 		_, _ = fmt.Fprintf(stderr, "error: server returned status %d\n", status)
+		if status == http.StatusForbidden && idemKey != "" && approvalIsWaiting(respBody) {
+			_, _ = fmt.Fprintf(stderr, "hint: a second person must approve this request. When they have, run the same command again with --idempotency-key %s.\n", idemKey)
+		}
 		if status == http.StatusBadRequest && *tenant == "" && slices.Equal(cmd.Name, []string{"secrets", "login"}) {
 			_, _ = fmt.Fprintln(stderr, "hint: machine login needs a tenant; pass --tenant <tenant-id> or set TRSTCTL_TENANT")
 		}
@@ -1304,4 +1307,18 @@ func requireSecureServerURL(raw string, allow bool) error {
 		return nil
 	}
 	return fmt.Errorf("refusing http://%s: the API token would be sent in clear text; use https, or pass --allow-insecure-http (env TRSTCTL_ALLOW_INSECURE_HTTP) to accept that", u.Host)
+}
+
+// approvalIsWaiting reports a refusal that waits for a reviewer: it names an
+// approval request and is not a denial.
+func approvalIsWaiting(body []byte) bool {
+	var problem struct {
+		Code              string `json:"code"`
+		Detail            string `json:"detail"`
+		ApprovalRequestID string `json:"approval_request_id"`
+	}
+	if json.Unmarshal(body, &problem) != nil || problem.Code == "approval_denied" {
+		return false
+	}
+	return problem.ApprovalRequestID != "" || strings.Contains(problem.Detail, "approval_required:")
 }

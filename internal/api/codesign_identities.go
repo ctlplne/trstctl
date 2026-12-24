@@ -29,11 +29,40 @@ type CodeSigningIdentity struct {
 	Status      string `json:"status"`
 	RequestHash string `json:"request_hash"`
 	// Transparency is "verified", "pending", "failed", or "not-published".
-	Transparency      string    `json:"transparency"`
-	TransparencyError string    `json:"transparency_error,omitempty"`
-	LastError         string    `json:"last_error,omitempty"`
-	CreatedAt         time.Time `json:"created_at"`
-	UpdatedAt         time.Time `json:"updated_at"`
+	Transparency      string `json:"transparency"`
+	TransparencyError string `json:"transparency_error,omitempty"`
+	// TransparencyHint says in plain words what to do about the error, when the
+	// error is one trstctl knows.
+	TransparencyHint string `json:"transparency_hint,omitempty"`
+	LastError        string `json:"last_error,omitempty"`
+	// KeyID, ArtifactType and Algorithm describe the signature once the operation
+	// completed.
+	KeyID        string `json:"key_id,omitempty"`
+	ArtifactType string `json:"artifact_type,omitempty"`
+	Algorithm    string `json:"algorithm,omitempty"`
+	// RequestedBy, ApprovedBy and ApprovedAt come from the approval the command
+	// consumed; they are empty when it needed none.
+	RequestedBy string     `json:"requested_by,omitempty"`
+	ApprovedBy  []string   `json:"approved_by,omitempty"`
+	ApprovedAt  *time.Time `json:"approved_at,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+}
+
+// TransparencyHint turns a stored transparency-log failure class into the
+// words an operator needs. The classes hold no text from the log's answer.
+func TransparencyHint(class string) string {
+	switch class {
+	case "rekor_address_private":
+		return "The transparency log has a private address, so trstctl will not connect to it. Allow its address range with TRSTCTL_CODE_SIGNING_REKOR_ALLOW_PRIVATE_CIDRS, restart trstctl, and trstctl will try again."
+	case "rekor_connection_failed":
+		return "trstctl could not connect to the transparency log. Check that the log is running and that its address in the code-signing settings is right. trstctl will try again."
+	case "rekor_answer_refused":
+		return "The transparency log refused the entry. Check the log's own output, and that it accepts hashed entries."
+	case "rekor_receipt_not_matched":
+		return "The transparency log answered with a receipt that does not match this signature or the pinned log key. Check that the pinned log public key is the key of this log."
+	}
+	return ""
 }
 
 // CodeSigningIdentityList is the served answer plus the counts a reviewer asks
@@ -75,6 +104,8 @@ func (a *API) listCodeSigningIdentities(w http.ResponseWriter, r *http.Request) 
 	}
 	list := CodeSigningIdentityList{Items: []CodeSigningIdentity{}}
 	for _, item := range items {
+		item.TransparencyHint = TransparencyHint(item.TransparencyError)
+		item.CreatedAt, item.UpdatedAt = item.CreatedAt.UTC(), item.UpdatedAt.UTC()
 		list.Items = append(list.Items, item)
 		switch item.Transparency {
 		case "verified":

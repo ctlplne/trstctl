@@ -229,10 +229,7 @@ func (a *API) executeIdentityTransition(ctx context.Context, tenantID string, pr
 		var ge *gateError
 		if errors.As(err, &ge) {
 			denial := errStatus(ge.status, ge.detail)
-			if ge.approval != nil && ge.approval.RequestID != "" {
-				denial.ext = map[string]any{"code": "identity_approval_required", "identity_id": id,
-					"approval_request_id": ge.approval.RequestID, "approval_status": ge.approval.Disposition}
-			}
+			denial.ext = approvalRefusalExtension("identity_approval_required", ge.approval, map[string]any{"identity_id": id})
 			return 0, nil, denial
 		}
 		return 0, nil, err

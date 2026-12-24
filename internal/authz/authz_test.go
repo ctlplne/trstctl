@@ -369,6 +369,7 @@ func TestMachineBuiltinRolesPinned(t *testing.T) {
 			authz.DecoysWrite,
 			authz.KeysRead,
 			authz.KeysWrite,
+			authz.KeysSign,
 			authz.KeysApprove,
 		},
 	}

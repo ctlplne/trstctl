@@ -215,8 +215,14 @@ allow if {
 	input.action == "revoke"
 }
 
+# A code-signing command is gated by the signing permission, the key's own
+# state and the approval it needs; a certificate profile does not apply to it.
+allow if {
+	input.action == "code_sign"
+}
+
 reason := "issuance and deployment require a bound certificate profile" if {
-	input.action != "revoke"
+	input.action in {"issue", "deploy"}
 	object.get(input, "profile", "") == ""
 }
 `

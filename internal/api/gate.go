@@ -105,6 +105,57 @@ type ApprovalAuthority struct {
 	EvidenceRefs      []string
 	Issuance          *store.OperationApprovalIssuanceBinding
 	Disposition       ApprovalDisposition
+	// DeniedBy and DenialReason say who denied the request and why, for the
+	// requester of a denied authority. They are empty for any other state.
+	DeniedBy     string
+	DenialReason string
+}
+
+// ApprovalDeniedCode is the problem code of every refusal that answers a
+// denied approval request, whichever command asked for it. A waiting request
+// answers with the command's own approval-required code instead.
+const ApprovalDeniedCode = "approval_denied"
+
+// ApprovalDeniedError is a command refused because a reviewer denied its exact
+// approval request. The detail already names the request, the reviewer when
+// known, and their reason.
+type ApprovalDeniedError struct {
+	RequestID, DeniedBy, Reason, Detail string
+}
+
+func (e *ApprovalDeniedError) Error() string { return ApprovalDeniedCode + ": " + e.Detail }
+
+// problem renders the 403 a pipeline reads by its code.
+func (e *ApprovalDeniedError) problem() *apiError {
+	refusal := errStatus(http.StatusForbidden, e.Error())
+	refusal.ext = approvalRefusalExtension(ApprovalDeniedCode, &ApprovalAuthority{
+		RequestID: e.RequestID, Disposition: ApprovalDispositionDenied, DeniedBy: e.DeniedBy, DenialReason: e.Reason,
+	}, nil)
+	return refusal
+}
+
+// approvalRefusalExtension is the problem extension of a refusal that carries
+// an approval authority. A denied authority has its own code, so a pipeline
+// stops instead of waiting for a reviewer who has already answered.
+func approvalRefusalExtension(waitingCode string, authority *ApprovalAuthority, extra map[string]any) map[string]any {
+	if authority == nil || authority.RequestID == "" {
+		return nil
+	}
+	ext := map[string]any{"code": waitingCode,
+		"approval_request_id": authority.RequestID, "approval_status": authority.Disposition}
+	for k, v := range extra {
+		ext[k] = v
+	}
+	if authority.Disposition == ApprovalDispositionDenied {
+		ext["code"] = ApprovalDeniedCode
+		if authority.DeniedBy != "" {
+			ext["denied_by"] = authority.DeniedBy
+		}
+		if authority.DenialReason != "" {
+			ext["denial_reason"] = authority.DenialReason
+		}
+	}
+	return ext
 }
 
 // ApprovalDisposition is the closed-set requester-side state of an exact

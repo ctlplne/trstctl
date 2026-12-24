@@ -2725,6 +2725,11 @@
     "required": true
    },
    {
+    "name": "profile_name",
+    "type": "string",
+    "description": "Name of an active certificate profile to issue under"
+   },
+   {
     "name": "ttl_seconds",
     "type": "integer",
     "required": true
@@ -2743,6 +2748,11 @@
     "name": "csr_pem",
     "type": "string",
     "required": true
+   },
+   {
+    "name": "profile_name",
+    "type": "string",
+    "description": "Name of an active certificate profile to issue under"
    },
    {
     "name": "ttl_seconds",
@@ -3884,6 +3894,11 @@
   "schema": "CodeSigningRequest",
   "fields": [
    {
+    "name": "artifact_name",
+    "type": "string",
+    "description": "What is signed, such as the file name"
+   },
+   {
     "name": "artifact_type",
     "type": "string",
     "required": true
@@ -3901,6 +3916,11 @@
    {
     "name": "preview_fingerprint",
     "type": "string"
+   },
+   {
+    "name": "reason",
+    "type": "string",
+    "description": "Why this artifact is signed"
    }
   ]
  },
@@ -3908,6 +3928,11 @@
   "schema": "CodeSigningRequest",
   "fields": [
    {
+    "name": "artifact_name",
+    "type": "string",
+    "description": "What is signed, such as the file name"
+   },
+   {
     "name": "artifact_type",
     "type": "string",
     "required": true
@@ -3925,6 +3950,11 @@
    {
     "name": "preview_fingerprint",
     "type": "string"
+   },
+   {
+    "name": "reason",
+    "type": "string",
+    "description": "Why this artifact is signed"
    }
   ]
  },
@@ -7804,6 +7834,11 @@
      {
       "name": "allowed_protocols",
       "type": "array of string"
+     },
+     {
+      "name": "allowed_subject_names",
+      "type": "array of string",
+      "description": "Code-signing profiles only: the publisher names a request's common name may take"
      },
      {
       "name": "allowed_uri_prefixes",

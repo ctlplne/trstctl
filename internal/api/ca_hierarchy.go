@@ -361,9 +361,10 @@ type CAIssueIntermediateRequest struct {
 }
 
 type caIssueLeafJSON struct {
-	CSRPem     string   `json:"csr_pem"`
-	TTLSeconds int64    `json:"ttl_seconds"`
-	Usages     []string `json:"usages,omitempty"`
+	CSRPem      string   `json:"csr_pem"`
+	TTLSeconds  int64    `json:"ttl_seconds"`
+	Usages      []string `json:"usages,omitempty"`
+	ProfileName string   `json:"profile_name,omitempty"`
 }
 
 type caIssueIntermediateJSON struct {
@@ -942,7 +943,7 @@ func (a *API) evaluateHierarchyLeaf(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	evaluation, err := a.caHierarchy.EvaluateLeaf(r.Context(), tenantID, r.PathValue("id"), CAIssueLeafRequest{
-		CSRDER: block.Bytes, TTLSeconds: req.TTLSeconds, Usages: req.Usages,
+		CSRDER: block.Bytes, TTLSeconds: req.TTLSeconds, Usages: req.Usages, ProfileName: strings.TrimSpace(req.ProfileName),
 	})
 	if err != nil {
 		a.writeError(w, err)
@@ -976,6 +977,9 @@ func (a *API) issueHierarchyLeaf(w http.ResponseWriter, r *http.Request) {
 			return 0, nil, errStatus(http.StatusBadRequest, "csr_pem must contain a valid certificate request")
 		}
 		gate := a.gate
+		if name := strings.TrimSpace(req.ProfileName); name != "" {
+			gate.Profile = name
+		}
 		profileRequirement := orchestrator.ProfileApprovalRequirement{ProfileName: gate.Profile}
 		if a.orch != nil && gate.Profile != "" {
 			profileRequirement, err = a.orch.ProfileApprovalRequirementByName(ctx, tenantID, gate.Profile)
@@ -989,7 +993,7 @@ func (a *API) issueHierarchyLeaf(w http.ResponseWriter, r *http.Request) {
 		}
 		csrDigest := crypto.SHA256Hex(block.Bytes)
 		evaluation, err := a.caHierarchy.EvaluateLeaf(ctx, tenantID, id, CAIssueLeafRequest{
-			CSRDER: block.Bytes, TTLSeconds: req.TTLSeconds, Usages: req.Usages,
+			CSRDER: block.Bytes, TTLSeconds: req.TTLSeconds, Usages: req.Usages, ProfileName: strings.TrimSpace(req.ProfileName),
 		})
 		if err != nil {
 			return 0, nil, err
@@ -1019,19 +1023,16 @@ func (a *API) issueHierarchyLeaf(w http.ResponseWriter, r *http.Request) {
 			var denial *gateError
 			if errors.As(err, &denial) {
 				problem := errStatus(denial.status, denial.detail)
-				if denial.approval != nil && denial.approval.RequestID != "" {
-					problem.ext = map[string]any{"code": "ca_leaf_approval_required",
-						"approval_request_id": denial.approval.RequestID,
-						"approval_status":     denial.approval.Disposition}
-				}
+				problem.ext = approvalRefusalExtension("ca_leaf_approval_required", denial.approval, nil)
 				return 0, nil, problem
 			}
 			return 0, nil, err
 		}
 		issueRequest := CAIssueLeafRequest{
-			CSRDER:     block.Bytes,
-			TTLSeconds: req.TTLSeconds,
-			Usages:     req.Usages,
+			CSRDER:      block.Bytes,
+			TTLSeconds:  req.TTLSeconds,
+			Usages:      req.Usages,
+			ProfileName: strings.TrimSpace(req.ProfileName),
 		}
 		if authority != nil {
 			issueRequest.ApprovedCAID = evaluation.CAID

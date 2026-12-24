@@ -17140,6 +17140,8 @@ export interface components {
         };
         CAIssueLeafRequest: {
             csr_pem: string;
+            /** @description Name of an active certificate profile to issue under. Its extended key usages, validity, key rules and names apply, and a profile bound to a CA (managed_ca_id) issues only from that CA. A code-signing profile checks the subject against its allowed_subject_names. */
+            profile_name?: string;
             ttl_seconds: number;
             /** @description Key usages that the request asks for, by their names in a Kubernetes CertificateSigningRequest, such as digital signature or server auth. They only narrow what the authority would issue. */
             usages?: string[];
@@ -18165,6 +18167,8 @@ export interface components {
             allowed_ip_cidrs?: string[];
             allowed_key_algorithms?: string[];
             allowed_protocols?: string[];
+            /** @description Code-signing profiles only: the publisher names a request's common name may take. A code-signing request carries a common name and no DNS name, so this list, not the DNS suffixes, decides which names the profile signs. */
+            allowed_subject_names?: string[];
             allowed_uri_prefixes?: string[];
             host_key_attestation?: components["schemas"]["HostKeyAttestationPolicy"];
             /**
@@ -18902,17 +18906,25 @@ export interface components {
             total_providers: number;
         };
         CodeSigningIdentity: {
+            algorithm?: string;
+            /** Format: date-time */
+            approved_at?: string;
+            approved_by?: string[];
+            artifact_type?: string;
             /** Format: date-time */
             created_at: string;
+            key_id?: string;
             last_error?: string;
             /** @enum {string} */
             mode: "managed" | "keyless";
             operation_id: string;
             request_hash: string;
+            requested_by?: string;
             status: string;
             /** @enum {string} */
             transparency: "verified" | "pending" | "failed" | "not-published";
             transparency_error?: string;
+            transparency_hint?: string;
             /** Format: date-time */
             updated_at: string;
         };
@@ -19008,11 +19020,15 @@ export interface components {
             recorded_at: string;
         };
         CodeSigningRequest: {
+            /** @description What is signed, such as the file name. The approval review shows it. Printable text without control characters. */
+            artifact_name?: string;
             artifact_type: string;
             /** Format: byte */
             digest: string;
             key_id: string;
             preview_fingerprint?: string;
+            /** @description Why this artifact is signed. The approval review shows it. Printable text without control characters. */
+            reason?: string;
         };
         CodeSigningSignature: {
             algorithm: string;

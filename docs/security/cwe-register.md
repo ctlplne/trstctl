@@ -3209,8 +3209,8 @@ not this file.
 | `internal/cli/ci_templates_test.go:111` | test reads the repo's own shipped templates (CWE-22) |
 | `internal/cli/ci_templates_test.go:161` | test reads the repo's own shipped template (CWE-22) |
 | `internal/cli/cli.go:121` | the operator names their own token file (CWE-22) |
-| `internal/cli/cli.go:510` | the operator explicitly names the public trust-bundle path (CWE-22) |
-| `internal/cli/cli.go:1005` | operator-passed local file argument on their own command line (CWE-22) |
+| `internal/cli/cli.go:513` | the operator explicitly names the public trust-bundle path (CWE-22) |
+| `internal/cli/cli.go:1008` | operator-passed local file argument on their own command line (CWE-22) |
 | `internal/cli/cli_test.go:2234` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/cli/doctor/doctor_test.go:98` | test reads its own tempdir receipt (CWE-22) |
 | `internal/cli/doctor/probes_objectstore_test.go:50` | test reads its own tempdir receipt (CWE-22) |
@@ -3539,7 +3539,7 @@ not this file.
 | `internal/server/protocols_served_tsa_test.go:53` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/server/protocols_served_tsa_test.go:196` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/server/protocols_served_tsa_test.go:201` | test reads its own fixture/tempdir path (CWE-22, CWE-276) |
-| `internal/server/rekor.go:46` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/rekor.go:80` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/server/response_buffer_guard_test.go:63` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/server/restore_consistency.go:76` | the restored backup set's own event log, under the isolated target (CWE-22) |
 | `internal/server/restore_consistency.go:123` | the restored issuing CA certificate under the isolated target (CWE-22) |
@@ -3933,7 +3933,7 @@ not this file.
 | `internal/crypto/certinfo/exact_der_test.go:65` | verify the certificate store identifier |
 | `internal/crypto/deviceattest/cvc.go:503` | verifying a CV signature that names SHA-1 (CWE-327) |
 | `internal/crypto/jks/jceks.go:68` | the JCEKS integrity digest is SHA-1 by definition; verification only (CWE-328) |
-| `internal/crypto/leafca.go:1082` | RFC 5280 4.2.1.2 method-1 SKID: an identifier, not integrity (CWE-328) |
+| `internal/crypto/leafca.go:1121` | RFC 5280 4.2.1.2 method-1 SKID: an identifier, not integrity (CWE-328) |
 | `internal/crypto/mysql_native_verifier.go:22` | MariaDB mysql_native_password's specified account verifier, not a general hash (CWE-328) |
 | `internal/crypto/mysql_native_verifier.go:24` | same MariaDB protocol verifier (CWE-328) |
 | `internal/crypto/mysqlsignin/mysqlsignin.go:409` | mysql_native_password, when the server demands it (CWE-327) |
@@ -4002,7 +4002,7 @@ not this file.
 | `cmd/trstctl-agent/rotation_schedule_test.go:88` | jitter spread (CWE-338) |
 | `cmd/trstctl-agent/rotation_schedule_test.go:105` | jitter spread (CWE-338) |
 | `internal/agent/k8s/informer.go:269` | reconnect jitter, not a security decision (CWE-338) |
-| `internal/cli/cli.go:1020` | idempotency-key uniqueness suffix; deliberately outside the AN-3 boundary, not a secret (CWE-338) |
+| `internal/cli/cli.go:1023` | idempotency-key uniqueness suffix; deliberately outside the AN-3 boundary, not a secret (CWE-338) |
 | `internal/crypto/scep_property_test.go:176` | deterministic property-test stream, not security randomness (CWE-338) |
 | `internal/crypto/scep_property_test.go:215` | deterministic property-test stream, not security randomness (CWE-338) |
 | `internal/crypto/sshkeys/property_test.go:100` | deterministic property-test stream, not security randomness (CWE-338) |
@@ -4429,10 +4429,10 @@ not this file.
 | `internal/server/pam_gateway_kubernetes_kind_test.go:66` | test calls the cluster its runner named (CWE-918) |
 | `internal/server/pam_gateway_kubernetes_kind_test.go:72` | test calls the cluster its runner named (CWE-918) |
 | `internal/server/provider_billing_sync.go:130` | the operator's configured billing endpoint, through the egress-guarded client (CWE-918) |
-| `internal/server/rekor.go:155` | the operator's configured log endpoint (CWE-918) |
-| `internal/server/rekor.go:162` | the operator's configured log endpoint, through the guarded client (CWE-918) |
-| `internal/server/rekor.go:235` | checked above to be an entry of the configured log endpoint (CWE-918) |
-| `internal/server/rekor.go:240` | an entry of the configured log endpoint, through the guarded client (CWE-918) |
+| `internal/server/rekor.go:189` | the operator's configured log endpoint (CWE-918) |
+| `internal/server/rekor.go:196` | the operator's configured log endpoint, through the guarded client (CWE-918) |
+| `internal/server/rekor.go:271` | checked above to be an entry of the configured log endpoint (CWE-918) |
+| `internal/server/rekor.go:276` | an entry of the configured log endpoint, through the guarded client (CWE-918) |
 | `internal/server/response_integrations.go:177` | the operator's configured integration endpoint, through the egress-guarded client (CWE-918) |
 | `internal/server/secret_integrations_aws_sts_test.go:122` | the test's own loopback server (CWE-918) |
 | `internal/server/secret_integrations_aws_sts_test.go:126` | the test's own loopback server (CWE-918) |

@@ -14969,6 +14969,10 @@
           "csr_pem": {
             "type": "string"
           },
+          "profile_name": {
+            "description": "Name of an active certificate profile to issue under. Its extended key usages, validity, key rules and names apply, and a profile bound to a CA (managed_ca_id) issues only from that CA. A code-signing profile checks the subject against its allowed_subject_names.",
+            "type": "string"
+          },
           "ttl_seconds": {
             "type": "integer"
           },
@@ -18364,6 +18368,13 @@
             },
             "type": "array"
           },
+          "allowed_subject_names": {
+            "description": "Code-signing profiles only: the publisher names a request's common name may take. A code-signing request carries a common name and no DNS name, so this list, not the DNS suffixes, decides which names the profile signs.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "allowed_uri_prefixes": {
             "items": {
               "type": "string"
@@ -21092,8 +21103,27 @@
       },
       "CodeSigningIdentity": {
         "properties": {
+          "algorithm": {
+            "type": "string"
+          },
+          "approved_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "approved_by": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "artifact_type": {
+            "type": "string"
+          },
           "created_at": {
             "format": "date-time",
+            "type": "string"
+          },
+          "key_id": {
             "type": "string"
           },
           "last_error": {
@@ -21112,6 +21142,9 @@
           "request_hash": {
             "type": "string"
           },
+          "requested_by": {
+            "type": "string"
+          },
           "status": {
             "type": "string"
           },
@@ -21125,6 +21158,9 @@
             "type": "string"
           },
           "transparency_error": {
+            "type": "string"
+          },
+          "transparency_hint": {
             "type": "string"
           },
           "updated_at": {
@@ -21491,6 +21527,11 @@
       },
       "CodeSigningRequest": {
         "properties": {
+          "artifact_name": {
+            "description": "What is signed, such as the file name. The approval review shows it. Printable text without control characters.",
+            "maxLength": 256,
+            "type": "string"
+          },
           "artifact_type": {
             "type": "string"
           },
@@ -21502,6 +21543,11 @@
             "type": "string"
           },
           "preview_fingerprint": {
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why this artifact is signed. The approval review shows it. Printable text without control characters.",
+            "maxLength": 512,
             "type": "string"
           }
         },
@@ -71574,7 +71620,7 @@
     }
   },
   "info": {
-    "description": "Resource-oriented REST API for trstctl. Mutations require an Idempotency-Key; errors use RFC 7807 problem+json unless an operation documents a typed status receipt; lists use cursor pagination.",
+    "description": "Resource-oriented REST API for trstctl. Mutations require an Idempotency-Key; errors use RFC 7807 problem+json unless an operation documents a typed status receipt; lists use cursor pagination. A command that needs a second person answers 403 with its own approval-required code and the ID of the approval request while a reviewer has not decided; when a reviewer denied the request, the same command answers 403 with the code approval_denied, the request ID, who denied it and their reason, and a pipeline stops instead of waiting.",
     "title": "trstctl API",
     "version": "v1"
   },
@@ -90808,7 +90854,7 @@
           }
         ],
         "summary": "Sign an artifact digest with a verified Sigstore/Fulcio identity",
-        "x-trstctl-permission": "keys:write"
+        "x-trstctl-permission": "keys:sign"
       }
     },
     "/api/v1/code-signing/keyless/preview": {
@@ -90865,7 +90911,7 @@
           }
         ],
         "summary": "Review an exact keyless signing plan without attesting, signing, or publishing",
-        "x-trstctl-permission": "keys:write"
+        "x-trstctl-permission": "keys:sign"
       }
     },
     "/api/v1/code-signing/keys/{key_id}/certificate": {
@@ -91197,7 +91243,7 @@
           }
         ],
         "summary": "Review an exact managed-key signing plan without signing or publishing",
-        "x-trstctl-permission": "keys:write"
+        "x-trstctl-permission": "keys:sign"
       }
     },
     "/api/v1/code-signing/sign": {
@@ -91265,7 +91311,7 @@
           }
         ],
         "summary": "Sign an artifact digest with a managed code-signing key",
-        "x-trstctl-permission": "keys:write"
+        "x-trstctl-permission": "keys:sign"
       }
     },
     "/api/v1/compliance/evidence-packs/{framework}": {

@@ -66,6 +66,7 @@ var descriptions = map[Permission]string{
 	KeysRead:                 "see managed keys",
 	KeysWrite:                "generate, rotate, revoke and destroy managed keys",
 	KeysApprove:              "approve what is about to happen to a managed key",
+	KeysSign:                 "sign digests with managed code-signing keys, without any other change to a key",
 	DecoyEventsReport:        "send a cluster's audit events to the watch on decoys",
 	DecoysRead:               "see decoy credentials",
 	DecoysWrite:              "plant and retire decoy credentials",

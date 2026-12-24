@@ -1762,7 +1762,7 @@ func reconcileCrashFences(ctx context.Context, d Deps, a *api.API, orch *orchest
 	} else if healed > 0 && d.Logger != nil {
 		d.Logger.Warn("reconciled application-secret commands missed by an append/project crash", slog.Int("healed", healed))
 	}
-	if healed, reconcileErr := reconcileApprovedTargetEventFences(ctx, d.Store, d.Log, orch); reconcileErr != nil {
+	if healed, reconcileErr := reconcileApprovedTargetEventFences(ctx, d.Store, d.Log, d.KEK, orch); reconcileErr != nil {
 		if !errors.Is(reconcileErr, store.ErrPrivacySubjectErasurePreparationActive) {
 			return fmt.Errorf("server: reconcile approved target event fences: %w", reconcileErr)
 		}
