@@ -321,15 +321,14 @@ func (g MutationGate) checkWithApprovalScope(ctx context.Context, p authz.Princi
 // deliberately insufficient — a requester cannot self-issue (SEC-002, RED-004).
 func separationRefusal(p authz.Principal, to orchestrator.State, target authz.Scope) *gateError {
 	action, privileged, ok := privilegedActionFor(to)
-	if !ok || !privileged {
+	if !ok {
 		return nil
 	}
-	required := privilegedPermission(action)
-	if p.Can(required, target) {
-		return nil
+	if required := privilegedPermission(action); privileged && !p.Can(required, target) {
+		return &gateError{status: http.StatusForbidden,
+			detail: "forbidden: a privileged " + string(action) + " requires the " + string(required) + " authority (the requester scope cannot self-issue)"}
 	}
-	return &gateError{status: http.StatusForbidden,
-		detail: "forbidden: a privileged " + string(action) + " requires the " + string(required) + " authority (the requester scope cannot self-issue)"}
+	return nil
 }
 
 func (g MutationGate) checkWithApprovalScopeAttrs(ctx context.Context, p authz.Principal, tenantID, identityID string, to orchestrator.State, resource map[string]string, intent *ApprovalIntent, target authz.Scope, attrs map[string]any) (*ApprovalAuthority, error) {
