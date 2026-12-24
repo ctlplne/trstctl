@@ -975,6 +975,8 @@ func FormatMessage(a Alert) string {
 		b.WriteString("A scoped secret sync could not deliver a key")
 	case KindEndpointContainmentFailed:
 		b.WriteString("Emergency endpoint containment failed")
+	case KindAgentResultNotRecorded:
+		b.WriteString("The result of an agent job could not be recorded")
 	case KindApprovalRequest:
 		b.WriteString("Approval requested")
 	case KindEmergencyAccess:

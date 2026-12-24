@@ -1882,6 +1882,26 @@ AgentEnrollmentProxyStatus = TypedDict(
     total=False,
 )
 
+AgentJobEndRequest = TypedDict(
+    'AgentJobEndRequest',
+    {
+        'reason': str,
+    },
+    total=False,
+)
+
+AgentJobEndResponse = TypedDict(
+    'AgentJobEndResponse',
+    {
+        'agent_id': str,
+        'detail': str,
+        'job_id': int,
+        'kind': str,
+        'state': str,
+    },
+    total=False,
+)
+
 AgentJobPosture = TypedDict(
     'AgentJobPosture',
     {

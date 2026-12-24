@@ -327,6 +327,10 @@ type agentService struct {
 	// agent that asks for the same work outside its role on every poll is
 	// audited once an hour rather than on every poll.
 	roleRefusals refusalWindow
+	// refusals remembers the reports that could not be recorded, and recordGrace how long
+	// one of them is refused before its job ends (resultNotRecorded).
+	refusals    refusedReports
+	recordGrace time.Duration
 	// workloadSVIDLimit rate-limits workload SVID fetches per agent (C0276).
 	workloadSVIDLimit workloadSVIDLimiter
 	// gatewayBoundHosts lists the host names of the targets bound to one
@@ -932,6 +936,7 @@ func (a *agentService) recordHeartbeat(ctx context.Context, req *transport.Heart
 		eventSchemaVersion = projections.AgentHeartbeatRevocationCacheSchemaVersion
 	}
 	if req.Executors != nil {
+		a.endSetAsideReport(ctx, info, agentRowID(info.TenantID, info.CommonName), req.Executors.SetAsideReport)
 		// A62: the binary's own executor census. A self-report over the
 		// authenticated channel that authorizes nothing; bounded here and in
 		// the projector so a heartbeat cannot carry arbitrary bulk.

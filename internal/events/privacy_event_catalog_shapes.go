@@ -282,6 +282,11 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 		return PrivacyPayloadShapeOneOf(
 			shape(`{"agent":"","job_id":1,"detail":"","receipt_statement":"","receipt_signature":"","receipt_signer_fingerprint":""}`),
 			shape(`{"agent":"","job_id":1,"detail":"","outcome":"","receipt_statement":"","receipt_signature":"","receipt_signer_fingerprint":""}`)), true
+	case "agent.job.ended":
+		return PrivacyPayloadShapeOneOf(
+			shape(`{"agent_id":"","reason":"","jobs":1}`),
+			shape(`{"agent_id":"","job_id":1,"kind":"","reason":"","operator_reason":"","actor":""}`),
+			shape(`{"agent":"","job_id":1,"reason":""}`)), true
 	case "spiffe.workload.svid_issued_via_agent":
 		return shape(`{"agent":"","node":"","selectors":[""],"x509":1,"jwt":1}`), true
 	case "agent.identity.issued":

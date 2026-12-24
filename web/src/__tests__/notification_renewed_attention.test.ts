@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { meaningfulAttention } from "@/lib/notificationAttention";
+import { expiryResponseLabel, meaningfulAttention } from "@/lib/notificationAttention";
 import type { Notification } from "@/lib/api";
 
 const warning = (id: string, over: Partial<Notification> = {}): Notification =>
@@ -33,5 +33,16 @@ describe("alerts that need attention", () => {
     const failure = (id: string, over: Partial<Notification> = {}) =>
       warning(id, { destination: "notification.renewal_failure", kind: "identity.renewal_failed", severity: "warning", certificate_id: undefined, ...over });
     expect(meaningfulAttention([failure("1", { recovered: true }), failure("2")]).map((n) => n.id)).toEqual(["2"]);
+  });
+
+  it("does not count a wrong-certificate alert that the next good check ended", () => {
+    const alert = (id: string, over: Partial<Notification> = {}) =>
+      warning(id, { destination: "notification.verification", kind: "endpoint.verification_failed", certificate_id: undefined, ...over });
+    expect(meaningfulAttention([alert("1", { recovered: true }), alert("2")]).map((n) => n.id)).toEqual(["2"]);
+  });
+  it("says that an accepted request ended when its replacement is in service", () => {
+    const accepted = { state: "accepted" } as NonNullable<Notification["response"]>;
+    expect(expiryResponseLabel(accepted, "owner")).toBe("notifications.response.accepted");
+    expect(expiryResponseLabel(accepted, "owner", true)).toBe("notifications.response.acceptedReplaced");
   });
 });

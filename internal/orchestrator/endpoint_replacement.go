@@ -135,7 +135,7 @@ func (o *Orchestrator) EnsureEndpointReplacementWithProfile(ctx context.Context,
 			return err
 		}
 		if pending {
-			return fmt.Errorf("%w: earlier lifecycle or destination work is pending; wait for its terminal receipt before replacement", store.ErrIdentityEnrollmentConflict)
+			return fmt.Errorf("%w: %s", store.ErrIdentityEnrollmentConflict, o.replacementWaitsOn(ctx, tx, tenantID, original.ID, target.ID))
 		}
 		payload, err := json.Marshal(projections.IdentityCreated{ID: id, Kind: string(created.Kind), Name: created.Name,
 			OwnerID: created.OwnerID, Attributes: attributes})
@@ -222,7 +222,7 @@ func (o *Orchestrator) validateEndpointReplacementIssuanceTx(ctx context.Context
 		return err
 	}
 	if pending {
-		return fmt.Errorf("%w: earlier lifecycle or destination work is pending", store.ErrIdentityEnrollmentConflict)
+		return fmt.Errorf("%w: %s", store.ErrIdentityEnrollmentConflict, o.replacementWaitsOn(ctx, tx, tenantID, original.ID, attrs["deployment_target_id"]))
 	}
 	return nil
 }

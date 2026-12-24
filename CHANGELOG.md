@@ -394,6 +394,18 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - An agent that enrolled and has not reported yet is listed, and takes no place in the tenant's
   quota until its first heartbeat. Its enrollment alone counted, so a new agent passed a quota
   that was full.
+- One job report that the control plane cannot record no longer stops an agent. A report whose
+  records are gone or conflict is refused for two minutes, then its job ends as
+  `result_not_recorded`, the signed report is kept, and an alert names the agent. An agent whose
+  report is refused for 15 minutes for any reason sets it aside, intact, and goes on;
+  `--set-aside-pending-report` takes such a report too.
+- The jobs that an agent holds end when it is offboarded, and all but its renewals when its last
+  certificate is revoked. Its destinations stayed blocked. The error that a replacement cannot
+  start names the job, the agent, since when it waits and the command that ends it: `trstctl-cli
+  agents end-job AGENT JOB --reason "..."`. A job is not offered again, because its effect may
+  have happened, and one that an agent may still run cannot be ended.
+- A stop action that fails says how it ended (exit status, timed out, could not start), and where
+  on which host its output is.
 
 ### Discovery and inventory
 
@@ -620,6 +632,11 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   inventory of non-human identities and the ownership attribution add `without_owner_by_kind`
   and `without_owner_scope`, and the matching MCP tools say it in their text. The inventory
   shows an expired certificate as `expired`, not `active`.
+- A request with a short deadline says why: the certificate ends first, and at what time.
+- An alert about a wrong certificate at an address ends when the next check from the same place
+  finds the right one. An accepted expiry request says when the replacement is in service.
+- The certificates of your own certificate authorities are no longer reported as certificates that
+  trstctl did not issue.
 
 ### Approvals and access control
 
@@ -1299,6 +1316,10 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   Secret from an empty answer. An address in `agentChannel.publicAddress` still wins.
 - `helm uninstall` is described in [Uninstall](docs/uninstall.md): what it deletes, and the
   Secrets and the backup claim that it keeps.
+- [What to do about a stolen key](docs/runbooks/incident-response.md) has a section to follow step
+  by step: replace without an outage, or stop the server first, with worked NGINX examples and the
+  proof of the end. The page for the first start has one commented settings file for an
+  evaluation.
 
 ### Fixes that fit nowhere else
 

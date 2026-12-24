@@ -50,9 +50,10 @@ type NotificationOutboxRecord struct {
 	// CertificateRenewed is true for an expiry notice whose certificate a newer one has replaced
 	// wherever it was served.
 	CertificateRenewed bool
-	// RenewalRecovered is true for a renewal-failure notice whose identity was deployed
-	// again afterward: the incident it announced has ended.
-	RenewalRecovered bool
+	// IncidentEnded is true for a notice whose trouble has ended: a failed renewal whose identity
+	// was deployed again afterward, or a wrong-certificate alert whose endpoint was checked and
+	// found right.
+	IncidentEnded bool
 }
 
 // NotificationReadReceipt is the payload projected from notification.read.
@@ -160,9 +161,16 @@ type notificationOutboxScanner interface {
 func scanNotificationOutbox(row notificationOutboxScanner) (NotificationOutboxRecord, error) {
 	var r NotificationOutboxRecord
 	err := row.Scan(&r.ID, &r.TenantID, &r.Destination, &r.Payload, &r.IdempotencyKey,
-		&r.Status, &r.OutboxStatus, &r.Attempts, &r.LastError, &r.HasRetryHistory, &r.CreatedAt, &r.DeliveredAt, &r.ReadAt, &r.ExpiryDue, &r.ResponderRef, &r.Responder, &r.Decision, &r.DecidedAt, &r.DecidedBy, &r.NextNoticeID, &r.AwaitingTransfer, &r.ExpiryTransferred, &r.ExpiryAcceptedAt, &r.ExpiryRecovery, &r.CertificateRenewed, &r.RenewalRecovered)
+		&r.Status, &r.OutboxStatus, &r.Attempts, &r.LastError, &r.HasRetryHistory, &r.CreatedAt, &r.DeliveredAt, &r.ReadAt, &r.ExpiryDue, &r.ResponderRef, &r.Responder, &r.Decision, &r.DecidedAt, &r.DecidedBy, &r.NextNoticeID, &r.AwaitingTransfer, &r.ExpiryTransferred, &r.ExpiryAcceptedAt, &r.ExpiryRecovery, &r.CertificateRenewed, &r.IncidentEnded)
 	return r, err
 }
+
+// endpointRecoveredSQL is true when the endpoint that a verification alert in o names was
+// observed again after the alert, from the same vantage, and served the right certificate.
+const endpointRecoveredSQL = `EXISTS (SELECT 1 FROM endpoint_verifications v
+	 WHERE v.tenant_id = o.tenant_id AND v.reached AND v.mismatch = '' AND v.last_checked_at > o.created_at
+	   AND v.address = convert_from(o.payload, 'UTF8')::jsonb->>'endpoint_address'
+	   AND v.vantage = convert_from(o.payload, 'UTF8')::jsonb->>'vantage')`
 
 // renewalRecoveredSQL is true when the identity that a renewal-failure notice in o names was
 // deployed again after the notice. The transitions are read by their primary key.
@@ -196,7 +204,8 @@ func notificationOutboxSelectSQL(where string) string {
                   ` + expiryTransferredSQL + `,
                   coalesce(decision.accepted_at,CASE WHEN decision.state='accepted' THEN decision.decided_at END),decision.recovery,
                   coalesce(CASE WHEN o.destination IN ('notification.expiry','notification.expiry_owner') THEN ` + certificateSupersededSQL + ` END,false),
-                  coalesce(CASE WHEN o.destination = 'notification.renewal_failure' THEN ` + renewalRecoveredSQL + ` END,false)
+                  coalesce(CASE o.destination WHEN 'notification.renewal_failure' THEN ` + renewalRecoveredSQL + `
+                       WHEN 'notification.verification' THEN ` + endpointRecoveredSQL + ` END,false)
              FROM outbox o
         LEFT JOIN notification_responses decision
                ON decision.tenant_id=o.tenant_id AND decision.notice_key=o.idempotency_key

@@ -656,10 +656,10 @@ func (a *agentService) acceptExecutedReport(ctx context.Context, info mtls.PeerC
 		if claim.Destination == relay.KindRevocationProbe && errors.Is(ingestErr, errRevocationReportRefused) {
 			return a.failRefusedRevocationReport(ctx, info, agentID, claim, req, now, ingestErr)
 		}
-		return nil, status.Errorf(codes.Internal, "ingest signed agent result: %v", ingestErr)
+		return a.resultNotRecorded(ctx, info, agentID, claim, req, now, ingestErr, "ingest signed agent result")
 	}
 	if err := a.recordCertificateCustodyFromJob(ctx, info, claim, req); err != nil {
-		return nil, status.Errorf(codes.Internal, "record signed certificate custody: %v", err)
+		return a.resultNotRecorded(ctx, info, agentID, claim, req, now, err, "record signed certificate custody")
 	}
 	if pqcCertificateJob(claim) {
 		if a.recordPQCCertificateResult == nil {
@@ -678,7 +678,7 @@ func (a *agentService) acceptExecutedReport(ctx context.Context, info mtls.PeerC
 	}
 
 	if receiptErr := a.recordAgentConnectorDelivery(ctx, info, claim, req); receiptErr != nil {
-		return nil, status.Errorf(codes.Internal, "record signed agent connector delivery: %v", receiptErr)
+		return a.resultNotRecorded(ctx, info, agentID, claim, req, now, receiptErr, "record signed agent connector delivery")
 	}
 	if claim.Destination == agentJobKindEndpointRenew && a.completeHostRenewal != nil {
 		if err := a.completeHostRenewal(ctx, info.TenantID, claim.Payload, req.Outcome, &store.RenewalAttempt{JobID: req.JobID, Attempt: req.Attempt}); err != nil {
@@ -1322,7 +1322,7 @@ func (a *agentService) acceptFailedReport(ctx context.Context, info mtls.PeerCer
 	}
 	migrationHandled, detail, err := a.recordFailedJobOutcome(ctx, info, agentID, claim, req)
 	if err != nil {
-		return nil, err
+		return a.resultNotRecorded(ctx, info, agentID, claim, req, now, err, "record failed agent job outcome")
 	}
 	permanent, terminalReason := a.failedJobDisposition(ctx, info, claim, req, migrationHandled, detail)
 	if err := a.recordVerifiedReceipt(ctx, info, req, claim.Destination, now); err != nil {
@@ -1410,7 +1410,7 @@ func (a *agentService) recordFailedJobOutcome(ctx context.Context, info mtls.Pee
 	migrationHandled := false
 	if a.recordMigrationResult == nil {
 		if _, handled, decodeErr := decodeMigrationReceiptClaim(claim.Destination, claim.Payload); decodeErr != nil {
-			return false, "", status.Errorf(codes.Internal, "decode failed migration result: %v", decodeErr)
+			return false, "", fmt.Errorf("decode failed migration result: %w", decodeErr)
 		} else if handled {
 			return false, "", status.Error(codes.Internal, "migration result receiver is not configured")
 		}
@@ -1419,7 +1419,7 @@ func (a *agentService) recordFailedJobOutcome(ctx context.Context, info mtls.Pee
 			claim.IdempotencyKey, req.Attempt, claim.Payload, req.Outcome, req.Detail, req.EvidenceDigest,
 			req.CredentialFingerprint)
 		if err != nil {
-			return false, "", status.Errorf(codes.Internal, "ingest signed failed migration result: %v", err)
+			return false, "", fmt.Errorf("ingest signed failed migration result: %w", err)
 		}
 	}
 
@@ -1435,7 +1435,7 @@ func (a *agentService) recordFailedJobOutcome(ctx context.Context, info mtls.Pee
 		}
 		if err := a.recordPQCPostureResult(ctx, info.TenantID, agentID, claim, req,
 			string(jobReceiptStatement(info, req).Canonical()), info.FingerprintSHA256); err != nil {
-			return false, "", status.Errorf(codes.Internal, "ingest signed failed PQC host posture: %v", err)
+			return false, "", fmt.Errorf("ingest signed failed PQC host posture: %w", err)
 		}
 	}
 	if err := a.recordFailedPQCCertificateResult(ctx, info, agentID, claim, req); err != nil {
@@ -1443,49 +1443,49 @@ func (a *agentService) recordFailedJobOutcome(ctx context.Context, info mtls.Pee
 	}
 	if claim.Destination == relay.KindEndpointContain {
 		if err := a.recordEndpointContainmentFailure(ctx, info, claim, req); err != nil {
-			return false, "", status.Errorf(codes.Internal, "record failed endpoint containment: %v", err)
+			return false, "", fmt.Errorf("record failed endpoint containment: %w", err)
 		}
 	}
 	if claim.Destination == relay.KindEndpointPurge {
 		if err := a.recordEndpointPurgeFailure(ctx, info, claim, req); err != nil {
-			return false, "", status.Errorf(codes.Internal, "record failed endpoint purge: %v", err)
+			return false, "", fmt.Errorf("record failed endpoint purge: %w", err)
 		}
 	}
 	if claim.Destination == relay.KindConnectorTakedown {
 		if err := a.recordConnectorTakedownFailure(ctx, info, claim, req); err != nil {
-			return false, "", status.Errorf(codes.Internal, "record failed connector takedown: %v", err)
+			return false, "", fmt.Errorf("record failed connector takedown: %w", err)
 		}
 	}
 	if claim.Destination == relay.KindEndpointRecoveryCheck {
 		if err := a.recordEndpointRecoveryCheckFailure(ctx, info, claim, req); err != nil {
-			return false, "", status.Errorf(codes.Internal, "record failed recovery check: %v", err)
+			return false, "", fmt.Errorf("record failed recovery check: %w", err)
 		}
 	}
 	if claim.Destination == relay.KindEndpointInstallationCheck {
 		if err := a.recordInstallationCheckFailure(ctx, info, claim, req); err != nil {
-			return false, "", status.Errorf(codes.Internal, "record failed installation check: %v", err)
+			return false, "", fmt.Errorf("record failed installation check: %w", err)
 		}
 	}
 	if err := a.recordDistrustRemovalFailure(ctx, info, claim, req); err != nil {
-		return false, "", status.Errorf(codes.Internal, "record failed distrusted root removal: %v", err)
+		return false, "", fmt.Errorf("record failed distrusted root removal: %w", err)
 	}
 	if claim.Destination == relay.KindConnectorRightSize && a.recordRightSize != nil {
 		// A64: a relay's failure closes the operation; the operator re-runs the
 		// playbook rather than the queue retrying a mutation the endpoint
 		// already refused.
 		if err := a.recordRightSize(ctx, info.TenantID, req.JobID, req.Attempt, claim.Payload, nil, strings.TrimSpace(req.Detail)); err != nil {
-			return false, "", status.Errorf(codes.Internal, "record failed connector right-size: %v", err)
+			return false, "", fmt.Errorf("record failed connector right-size: %w", err)
 		}
 	}
 	// Keep the exact failed attempt in the identity timeline before releasing
 	// its lease. A projection failure leaves the signed result retryable;
 	// response loss reuses the same event ID instead of duplicating history.
 	if err := a.recordAgentConnectorDelivery(ctx, info, claim, req); err != nil {
-		return false, "", status.Errorf(codes.Internal, "record failed agent connector delivery: %v", err)
+		return false, "", fmt.Errorf("record failed agent connector delivery: %w", err)
 	}
 	if claim.Destination == agentJobKindEndpointRenew && a.completeHostRenewal != nil {
 		if err := a.completeHostRenewal(ctx, info.TenantID, claim.Payload, req.Outcome, &store.RenewalAttempt{JobID: req.JobID, Attempt: req.Attempt}); err != nil {
-			return false, "", status.Errorf(codes.Internal, "record failed host-managed lifecycle: %v", err)
+			return false, "", fmt.Errorf("record failed host-managed lifecycle: %w", err)
 		}
 	}
 	if claim.Destination == sshcollection.Destination {
@@ -1506,7 +1506,7 @@ func (a *agentService) recordFailedJobOutcome(ctx context.Context, info mtls.Pee
 		}
 		if err := a.recordCMDBSyncFailure(ctx, info.TenantID, claim.IdempotencyKey,
 			claim.Payload, req.Attempt, time.Unix(req.IssuedAtUnix, 0).UTC(), cmdbDetail); err != nil {
-			return false, "", status.Errorf(codes.Internal, "record CMDB page failure: %v", err)
+			return false, "", fmt.Errorf("record CMDB page failure: %w", err)
 		}
 	}
 	if claim.Destination == agentJobKindTicketSync {
@@ -1519,7 +1519,7 @@ func (a *agentService) recordFailedJobOutcome(ctx context.Context, info mtls.Pee
 		}
 		if err := a.recordTicketSyncFailure(ctx, info.TenantID, claim.IdempotencyKey,
 			claim.Payload, req.Attempt, time.Unix(req.IssuedAtUnix, 0).UTC(), ticketDetail); err != nil {
-			return false, "", status.Errorf(codes.Internal, "record ticket page failure: %v", err)
+			return false, "", fmt.Errorf("record ticket page failure: %w", err)
 		}
 	}
 	return migrationHandled, detail, nil

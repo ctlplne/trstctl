@@ -62,7 +62,7 @@ func main() {
 	taskExecutionStep := flag.String("task-step", "", "exact retained step ID for --task-execution=reconcile")
 	taskExecutionInstance := flag.String("task-instance", "", "existing native instance GUID to observe, never a request to run it")
 	taskExecutionReason := flag.String("task-recovery-reason", "", "bounded reason for retaining a separate native terminal observation; the original failed or uncertain result stays unchanged")
-	setAsidePendingReport := flag.Bool("set-aside-pending-report", false, "one-shot, with the agent stopped: move a pending job report this registration cannot open (after re-enrollment, a changed --ca-bundle or --server-name, a missing sealing key, or damage) aside, intact and unsent, so job claims resume; a report the agent can still send is left in place. Reads --key, --cert, --ca-bundle, --name and --server-name, then exits")
+	setAsidePendingReport := flag.Bool("set-aside-pending-report", false, "one-shot, with the agent stopped: move a pending job report this registration cannot open (after re-enrollment, a changed --ca-bundle or --server-name, a missing sealing key, or damage) aside, intact and unsent, so job claims resume; a report that the control plane refused is moved too; a report the agent can still send is left in place. Reads --key, --cert, --ca-bundle, --name and --server-name, then exits")
 	distrustFile := flag.String("distrust-file", "", "optional operator distrust list, in the control plane's trust.distrust_file format, added to the shipped entries; the agent rates discovered certificates and removes distrusted trust-store roots against it")
 	tomcatReloadURL := flag.String("tomcat-reload-url", "", "one-shot: reload TLS through the stock Tomcat Manager /manager/text/sslReload on a literal loopback address, then exit")
 	tomcatReloadUser := flag.String("tomcat-reload-user", "", "Tomcat Manager username with manager-script permission (one-shot TLS reload)")
@@ -1008,6 +1008,7 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 	// B13-R1: set when a pending job report pauses claims; every later census
 	// carries it so work bound to this agent is refused by name.
 	var pendingReportError atomic.Pointer[string]
+	var setAsideReport atomic.Pointer[transport.ReportSetAside]
 	sshFleet, err := startSSHTrustFleetLoop(ctx, o, a, conn, caPEM, serverName)
 	if err != nil {
 		return fmt.Errorf("initialize SSH trust receipt state: %w", err)
@@ -1024,6 +1025,7 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 			if reason := pendingReportError.Load(); reason != nil {
 				report.PendingReportError = *reason
 			}
+			report.SetAsideReport = setAsideReport.Load()
 			return report
 		},
 	}
@@ -1138,7 +1140,7 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 	}
 	if pendingReports != nil {
 		defer func() { _ = pendingReports.Close() }()
-		reporter := relayChannel{c: ch.c, id: a.Identity, pending: pendingReports, leaseSeconds: int(relayLeaseFor(o.relayPollEvery).Seconds())}
+		reporter := relayChannel{c: ch.c, id: a.Identity, pending: pendingReports, setAside: &setAsideReport, leaseSeconds: int(relayLeaseFor(o.relayPollEvery).Seconds())}
 		relayCh = reporter
 		if relayTimer == nil {
 			relayTimer = time.NewTimer(0)

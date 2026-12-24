@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -33,9 +34,11 @@ type relayChannel struct {
 	// identity mid-flight, which is why this is a function and not a value.
 	id func() *mtls.AgentIdentity
 	// now is injectable so the receipt's issued-at can be exercised.
-	now               func() time.Time
-	leaseSeconds      int
-	pending           *reportstate.Store
+	now          func() time.Time
+	leaseSeconds int
+	pending      *reportstate.Store
+	// setAside receives the notice that a refused report was set aside, for the heartbeat.
+	setAside          *atomic.Pointer[transport.ReportSetAside]
 	hostRollback      *relay.HostRollbackStore
 	connectorPrepared <-chan struct{}
 }

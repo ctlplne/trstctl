@@ -63,6 +63,7 @@ func (m *Manager) ResolveExpiryContacts(ctx context.Context, tenant string, now 
 				if r.Ownership.Interim {
 					notice.Detail = notify.InterimExpiryInstructions(r.Position, r.DueAt)
 				}
+				notice.Detail += r.ShortDeadlineNote(notice.NotAfter)
 			}
 			if err := m.queueExpiryRequest(ctx, tx, *notice, key); err != nil {
 				return err

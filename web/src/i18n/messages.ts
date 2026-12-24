@@ -31743,6 +31743,10 @@ export const messages = {
     defaultMessage: "Verification lost. Warning reopened",
     description: "History and actions for a named responder verifying certificate replacement.",
   },
+  "notifications.response.acceptedReplaced": {
+    defaultMessage: "Accepted, and the replacement is in service. Accepted by",
+    description: "An accepted expiry request whose certificate a newer one has replaced on every server.",
+  },
   "notifications.response.resolved": {
     defaultMessage: "Resolved by",
     description: "History and actions for a named responder verifying certificate replacement.",

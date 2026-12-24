@@ -87,6 +87,191 @@ process; its compromise is the worst case.
 2. **Audit** for misuse during the exposure window using the audit chain.
 3. **Rotate any shared secrets** the credential could reach (use blast-radius scope).
 
+## Scenario: the private key of a web server was stolen
+
+Use this page at 3 a.m. Read the two choices, pick one, then follow its steps in order.
+Both start from the identity of the site (`$IDENTITY_ID`) and its certificate.
+
+**Choose.**
+
+- **Replace without an outage** when the server can go on running while a new key is made.
+  Revoke the certificate with the reason `keyCompromise`. Within about a minute the host
+  makes a new key and a new certificate, installs both, reloads NGINX and checks what it
+  serves. Clients that check revocation refuse the old certificate from the moment the
+  revocation list and the OCSP answer say so. Until the new certificate is installed the
+  site serves the old one.
+- **Stop the server at once** when the thief can use the old key against your clients right
+  now, for example because they sit on the network path, and an outage costs less than an
+  hour of that. The host runs a stop action you prepared, then you replace the certificate.
+  This needs three things in place before the day: `endpoint.contain` in
+  `TRSTCTL_AGENT_CHANNEL_CLAIMABLE_JOB_KINDS` (a restart changes it, so it cannot be added
+  in the middle of an incident), a `containments` entry in the host profile, and the stop
+  action itself.
+
+If you cannot tell, replace without an outage first: it takes one command, and you can stop
+the server after it if the replacement does not arrive.
+
+### Replace without an outage
+
+```bash
+certificate="$(trstctl-cli identities application "$IDENTITY_ID" | jq -er .certificate.id)"
+jq -n --arg id "$certificate" '{certificate_ids: [$id], reason: "keyCompromise"}' \
+  | trstctl-cli certificates bulk-revoke -f - --force
+```
+
+The command needs `certs:revoke` and `identities:write`. Watch the identity until it is
+deployed again with a new certificate: `trstctl-cli identities application "$IDENTITY_ID"`
+shows `placement: on_server` and a new fingerprint. If it says `waiting`, read its
+`waiting_reason`; the mail "Certificate renewal attempt failed" names the same cause. For
+NGINX the usual cause is that its own test refuses the new files: run `nginx -t` on the host
+(with `-p` and `-c` for a private instance) and fix what it prints. The renewal then finishes
+by itself, usually in less than a minute.
+
+Several sites in one `nginx.conf` need nothing more. Each site has its own certificate and
+key files, the agent writes only the files of the site that was replaced, and the reload
+leaves the other sites serving. This is the file that was used for the example on this page:
+
+```nginx
+pid /srv/nginx-trial/logs/nginx.pid;
+events { worker_connections 64; }
+http {
+  server {
+    listen 127.0.0.1:61201 ssl;
+    server_name portal.trial.test;
+    ssl_certificate     /srv/nginx-trial/tls/portal.crt;
+    ssl_certificate_key /srv/nginx-trial/tls/portal.key;
+  }
+  server {
+    listen 127.0.0.1:61201 ssl;
+    server_name shop.trial.test;
+    ssl_certificate     /srv/nginx-trial/tls/shop.crt;
+    ssl_certificate_key /srv/nginx-trial/tls/shop.key;
+  }
+}
+```
+
+Give the certificate and key files absolute paths. NGINX reads a relative path from its
+`conf` folder, not from its prefix, and then refuses to start.
+
+### Stop the server at once
+
+Prepare once, on the host, as root. The profile `trstctl-host.json` of the agent names the
+stop action and the listener it stops. Both sites of the file above share one listener, so
+a stop of one stops every site of that NGINX. To stop one site only, keep each site in its
+own file as in [Stop a host that still serves a compromised leaf](../features/deployment-connectors.md#stop-a-host-that-still-serves-a-compromised-leaf).
+
+```json
+{
+  "allowed_roots": ["/srv/nginx-trial/tls"],
+  "actions": [
+    {"logical_name": "nginx-stop", "logical_args": [], "command": "/srv/nginx-trial/nginx-stop", "pass_args": false, "timeout_seconds": 15},
+    {"logical_name": "nginx", "command": "/srv/nginx-trial/nginx-recover", "pass_args": true, "timeout_seconds": 30}
+  ],
+  "containments": [
+    {"target_id": "<the destination's ID>", "address": "127.0.0.1:61201", "server_name": "portal.trial.test", "action": "nginx-stop"}
+  ]
+}
+```
+
+`nginx-stop` is a root-owned regular file, mode 0755. It refuses to run when NGINX has no
+usable pid file, and says why, because `nginx -s stop` only prints `invalid PID number` then:
+
+```bash
+#!/bin/bash
+set -euo pipefail
+PATH=/usr/sbin:/usr/bin:/bin
+PREFIX=/srv/nginx-trial
+NGINX=(/usr/sbin/nginx -p "$PREFIX" -c conf/nginx.conf)
+PIDFILE=$PREFIX/logs/nginx.pid
+[[ -s $PIDFILE ]] || { echo "pid file $PIDFILE is empty or missing; nginx -s stop cannot find the master process" >&2; exit 1; }
+exec "${NGINX[@]}" -s stop
+```
+
+`nginx-recover` is the action that the NGINX connector runs after it wrote the new files. It
+starts NGINX when it was stopped, so that the replacement brings the site back:
+
+```bash
+#!/bin/bash
+set -euo pipefail
+PATH=/usr/sbin:/usr/bin:/bin
+PREFIX=/srv/nginx-trial
+NGINX=(/usr/sbin/nginx -p "$PREFIX" -c conf/nginx.conf)
+PIDFILE=$PREFIX/logs/nginx.pid
+case "$*" in
+  "-t") exec "${NGINX[@]}" -t ;;
+  "-s reload")
+    if [[ -s $PIDFILE ]] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then exec "${NGINX[@]}" -s reload; fi
+    exec "${NGINX[@]}" ;;
+  *) echo "refused arguments: $*" >&2; exit 2 ;;
+esac
+```
+
+Both scripts were run against a private NGINX with the two sites above. With a good pid file
+the stop ends at once and both names answer `Connection refused`. The recovery then starts
+NGINX with the new certificate, both sites verify, and the old key is not on disk any more.
+With an empty pid file the stop fails like this:
+
+```
+$ ./nginx-stop
+pid file /srv/nginx-trial/logs/nginx.pid is empty or missing; nginx -s stop cannot find the master process
+$ nginx -p /srv/nginx-trial -c conf/nginx.conf -s stop
+nginx: [error] invalid PID number "" in "/srv/nginx-trial/logs/nginx.pid"
+```
+
+**In the incident,** preview, review and run the reviewed response with one incident key
+(the commands and their fields are in
+[One reviewed key-compromise response](../features/deployment-connectors.md#one-reviewed-key-compromise-response)):
+
+```bash
+printf '{"target_id":"%s"}\n' "$TARGET_ID" | trstctl-cli identities compromise-preview "$IDENTITY_ID" -f - > reviewed-compromise.json
+# Read it: the target, the leaf, the agent and the outage it warns about. Then:
+jq '{target_id: .target.target_id, target_revision: .target.target_revision, target_name: .target.target_name,
+     connector: .target.connector, identity_id, expected_fingerprint: .target.expected_fingerprint,
+     required_agent_id: .target.required_agent_id, expected_version, preview_fingerprint}' \
+  reviewed-compromise.json > execute-compromise.json
+trstctl-cli --idempotency-key "$INCIDENT_KEY" --force identities compromise "$IDENTITY_ID" -f execute-compromise.json
+trstctl-cli identities compromise-status "$IDENTITY_ID" --request_key "$INCIDENT_KEY"
+```
+
+Then check that the host stopped, ask it whether it can come back, and replace:
+
+```bash
+trstctl-cli connector target recovery-check "$TARGET_ID" -f recovery-body.json --force   # body: {"identity_id": "<id>"}
+```
+
+Build a replacement with `replace_identity_id` set to the stolen identity, as in
+[Replace a certificate after host containment](../features/deployment-connectors.md#replace-a-certificate-after-host-containment).
+When it is deployed and verified, retire the old identity.
+
+### When a step fails
+
+| What you see | What it means | What to do |
+| --- | --- | --- |
+| `compromise-status` shows `containment_failed` | The stop action ran and the listener still answered, or the action itself failed. The alert and the receipt name the exit status of the action, the agent and the place where its output is kept. | On that host run `trstctl-agent --show-deploy-failures` and read the entry with the step "containment stop". Repair the cause (for NGINX, usually the pid file) and run `trstctl-cli identities compromise-retry "$IDENTITY_ID"` with `{"request_key": "<key>", "effect": "host"}`. If you cannot wait, stop NGINX by hand on the host and record that in your incident notes. |
+| `containment_unverified` | The host could not tell whether the listener served the leaf. | Check the listener from another computer with `openssl s_client`; retry as above. |
+| `containment_different_leaf` | The listener already serves another certificate. Nothing was stopped. | Check that it is the replacement, and go on with the CA side. |
+| The agent stops claiming work after a report | The control plane refused its report. | A report that stays refused is set aside by the agent after 15 minutes and the agent goes on; the log of the agent and the alert name it. Stop the agent and run it once with `--set-aside-pending-report` to do it at once. |
+| `409` "earlier lifecycle or destination work is pending" when you replace | A job of an agent that is gone still holds the destination. The message names the job, the agent and the command. | Check the host. Then `trstctl-cli agents end-job "$AGENT_ID" "$JOB" -f reason.json` with `{"reason": "..."}`. The job is not run again. |
+
+### Prove that it ended
+
+Do all of these from a computer that is not the server, and write the results in your notes.
+
+1. **CRL.** Fetch the revocation list that the certificate names and check the serial:
+   `openssl verify -crl_check -CAfile root.pem -untrusted issuing.pem -CRLfile crl.pem old-leaf.pem`
+   answers `certificate revoked`, and `openssl crl -in crl.pem -noout -text` lists the serial
+   with the reason `Key Compromise`.
+2. **OCSP.** `openssl ocsp -issuer issuing.pem -cert old-leaf.pem -url "$OCSP_URL" -CAfile root.pem`
+   answers `revoked` with `Reason: keyCompromise`, and `good` for the new certificate.
+3. **The listener.** `openssl s_client -connect host:443 -servername site.example -CAfile root.pem
+   -verify_hostname site.example` prints `Verification: OK` and the fingerprint of the new
+   certificate. After a stop and before the replacement it prints `Connection refused`.
+4. **The old key.** The agent overwrote the key file in place and left no copy beside it. Check
+   that no file under the allowed roots holds the old public key, and ask the host's backup
+   owner whether an image or a snapshot of the old key exists.
+5. **The history.** `trstctl-cli audit events --q compromise` lists the request, the revocation
+   and the stop with their times and who asked.
+
 ## Communications & closeout
 
 - Notify affected owners and relying parties per your

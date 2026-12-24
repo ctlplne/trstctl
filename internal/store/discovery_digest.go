@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -67,15 +68,30 @@ func (s *Store) NewUnissuedCertificatesOfRunTx(ctx context.Context, tx pgx.Tx, t
 		return nil, err
 	}
 	defer rows.Close()
-	var out []DigestFinding
+	var found []DigestFinding
 	for rows.Next() {
 		f, err := scanDigestFinding(rows)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, f)
+		found = append(found, f)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	// The tenant's own CAs are not strangers, whichever file or chain shows them.
+	authorities, err := s.OwnAuthorityFingerprintsTx(ctx, tx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	var out []DigestFinding
+	for _, f := range found {
+		if !authorities[strings.ToLower(f.Fingerprint)] {
+			out = append(out, f)
+		}
+	}
+	return out, nil
 }
 
 // digestFindingSQL selects a finding with its owner: an assignment made on the finding itself,

@@ -5,6 +5,7 @@ package relay
 import (
 	"context"
 	"errors"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -150,5 +151,25 @@ func TestContainmentIntentRequiresExactFingerprint(t *testing.T) {
 	good.ExpectedFingerprint = "not-a-sha256"
 	if validContainmentIntent(good) {
 		t.Fatal("malformed fingerprint authorized a host action")
+	}
+}
+
+func TestStopStatusIsAClosedAnswer(t *testing.T) {
+	exit := exec.Command("sh", "-c", "echo invalid PID number >&2; exit 3").Run()
+	for err, want := range map[error]string{nil: "", exit: "exit status 3", context.DeadlineExceeded: StopTimedOut, errors.New("no such file"): StopCouldNotRun} {
+		if got := stopStatusOf(err); got != want || !ValidStopStatus(got) {
+			t.Errorf("stopStatusOf(%v) = %q, want %q", err, got, want)
+		}
+	}
+	for _, bad := range []string{"invalid PID number", "exit status 1\nroot", "exit status 12345"} {
+		if ValidStopStatus(bad) {
+			t.Errorf("%q passes as a stop status", bad)
+		}
+	}
+	plain := ContainmentReport{State: ContainmentFailed}
+	failed := plain
+	failed.StopStatus = "exit status 1"
+	if plain.Digest() == failed.Digest() {
+		t.Error("the stop status is not bound by the digest")
 	}
 }

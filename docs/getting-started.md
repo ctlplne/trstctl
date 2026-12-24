@@ -401,6 +401,61 @@ fi
 "$BIN/trstctl-signer" "${signer_args[@]}"
 ```
 
+#### One settings file for an evaluation from the archive
+
+An evaluation on a Mac or Linux computer, started from the archive, needs these settings
+and no others to try every page of this guide: a server, an agent on the same computer,
+revocation lists, mail and short certificates. Copy the file, change the lines that
+say so, and load it in the shell that starts `trstctl` (`set -a; . ./trstctl-eval.env; set +a`).
+Each setting needs a restart of the control plane. Check the file with
+`"$BIN/trstctl" --check-config` before you start.
+
+```bash
+# trstctl-eval.env: one file for an evaluation. Evaluation only.
+
+# The signer needs Linux process hardening. On macOS, start it without. Remove this line on Linux.
+TRSTCTL_SIGNER_ALLOW_INSECURE_DEV_NONLINUX=true
+
+# Where the console and the API listen. The bare binary listens here by default; keep it on this computer.
+TRSTCTL_SERVER_ADDR=127.0.0.1:8443
+
+# The agent channel: where agents connect, and the name the agent checks in the control plane's certificate.
+TRSTCTL_AGENT_CHANNEL_ENABLED=true
+TRSTCTL_AGENT_CHANNEL_ADDR=127.0.0.1:19443
+TRSTCTL_AGENT_CHANNEL_PUBLIC_ADDRESS=localhost:19443
+TRSTCTL_AGENT_CHANNEL_SERVER_NAME=localhost
+# Where an agent renews its own certificate.
+TRSTCTL_AGENT_CHANNEL_HTTP_RENEWAL_ADDR=127.0.0.1:19444
+# The jobs that agents may claim. Without endpoint.renew a host makes no key and renews nothing;
+# without endpoint.contain a stolen key cannot be stopped on the host. Both need a restart.
+TRSTCTL_AGENT_CHANNEL_CLAIMABLE_JOB_KINDS=discovery.run,endpoint.verify,connector.test,endpoint.renew,endpoint.contain
+
+# Revocation lists, OCSP answers and CA certificates, signed, on a second port. Set before you issue:
+# certificates carry these addresses from the day they are made.
+TRSTCTL_CA_PUBLICATION_HTTP_ADDR=127.0.0.1:8081
+TRSTCTL_CA_PUBLICATION_BASE_URL=http://127.0.0.1:8081
+TRSTCTL_CA_HIERARCHY_REVOCATION_BASE_URL=http://127.0.0.1:8081
+
+# Warn this long before a certificate ends. The default is 14 days, so a short certificate
+# alerts as soon as it is issued if you set it wider than its life; leave it unless you test alerts.
+TRSTCTL_LIFECYCLE_ALERT_BEFORE=336h
+# How far before issuance a certificate starts. With the default of 5m a certificate must live at least
+# 8 minutes 15 seconds to renew on a host; with 30s it can live 90 seconds. Use 30s only to try short lives.
+TRSTCTL_LIFECYCLE_NOT_BEFORE_SKEW=5m
+
+# Mail. Without it alerts show in the console only.
+TRSTCTL_NOTIFICATIONS_EMAIL_ENABLED=true
+TRSTCTL_NOTIFICATIONS_EMAIL_SMTP_ADDR=smtp.example.test:587
+TRSTCTL_NOTIFICATIONS_EMAIL_FROM=trstctl@example.test
+TRSTCTL_NOTIFICATIONS_EMAIL_TO=web-ops@example.test
+# How long each person has to accept a personal expiry request. The deadline is never longer than
+# an equal share of the time the certificate has left, and every message says when it is shorter.
+TRSTCTL_NOTIFICATIONS_EMAIL_CERTIFICATE_RESPONSE_WINDOW=24h
+```
+
+The agent needs no setting of its own here; its flags are in [Connect an agent](#connect-an-agent-optional)
+and its host profile is in [NGINX on one computer](start-here/web-servers.md#nginx-on-one-computer-start-to-finish).
+
 #### Try the standalone server with a host agent
 
 Place the matching `trstctl`, `trstctl-signer` and `trstctl-agent` executables together. From a private, writable directory, run:

@@ -141,6 +141,8 @@ public final class OpenApiSchemas {
       "AgentClockSkew",
       "AgentDiscoveryCapability",
       "AgentEnrollmentProxyStatus",
+      "AgentJobEndRequest",
+      "AgentJobEndResponse",
       "AgentJobPosture",
       "AgentJobQueue",
       "AgentJobReceipts",

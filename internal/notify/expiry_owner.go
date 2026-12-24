@@ -60,6 +60,18 @@ type ExpiryRequest struct {
 	Assignment   string                  `json:"assignment"`
 	Ownership    *store.ExpiryAssignment `json:"ownership,omitempty"`
 	DueAt        time.Time               `json:"due_at"`
+	// LimitedByExpiry is set when the deadline is shorter than the answer time
+	// of the settings, because the certificate ends first.
+	LimitedByExpiry bool `json:"limited_by_expiry,omitempty"`
+}
+
+// ShortDeadlineNote says why a deadline is short, or nothing when it is the
+// usual answer time. Every message and page that shows a deadline carries it.
+func (r ExpiryRequest) ShortDeadlineNote(notAfter time.Time) string {
+	if !r.LimitedByExpiry {
+		return ""
+	}
+	return " The time to answer is short because the certificate ends at " + notAfter.UTC().Format(time.RFC3339) + "."
 }
 
 // AssignmentRef keeps the shared event sequence out of threshold labels
@@ -131,6 +143,7 @@ func firstExpiryNotice(group Alert, next *ExpiryTarget) *Alert {
 	if b := next.Request.Ownership; b != nil && b.Interim {
 		a.Detail = InterimExpiryInstructions(next.Request.Position, next.Request.DueAt)
 	}
+	a.Detail += next.Request.ShortDeadlineNote(group.NotAfter)
 	a.Detail = InstructionsFor(group.Detail, a.Detail)
 	return &a
 }
@@ -145,8 +158,9 @@ func (e *ExpiryOwners) responseWindow() time.Duration {
 // deadline shares what is left of the certificate equally among the person who is asked now,
 // the backups who can still be asked, and the team, who hears about it when nobody answered.
 // So the last backup of a short-lived certificate gets as much time as the first person.
-func (e *ExpiryOwners) deadline(now, notAfter time.Time, backups int) time.Time {
-	return now.Add(min(e.responseWindow(), notAfter.Sub(now)/time.Duration(backups+2))).UTC().Truncate(time.Microsecond)
+func (e *ExpiryOwners) deadline(now, notAfter time.Time, backups int) (due time.Time, limited bool) {
+	share := notAfter.Sub(now) / time.Duration(backups+2)
+	return now.Add(min(e.responseWindow(), share)).UTC().Truncate(time.Microsecond), share < e.responseWindow()
 }
 
 // ReplacementNotInstalled is why somebody hears about a certificate that the inventory already
@@ -214,7 +228,7 @@ func (e *ExpiryOwners) planTx(ctx context.Context, tx pgx.Tx, a Alert, now time.
 		// original certificate can already have passed its expiry date.
 		plan.Current, plan.Next, plan.Valid, err = e.matchContactsTx(ctx, tx, a, now, cert, owner, binding)
 		if plan.Next != nil && !a.NotAfter.After(now) {
-			plan.Next.Request.DueAt = now.Add(e.responseWindow()).UTC().Truncate(time.Microsecond)
+			plan.Next.Request.DueAt, plan.Next.Request.LimitedByExpiry = now.Add(e.responseWindow()).UTC().Truncate(time.Microsecond), false
 		}
 		return plan, err
 	}
@@ -381,7 +395,8 @@ func (e *ExpiryOwners) matchContactsTx(ctx context.Context, tx pgx.Tx, a Alert, 
 		}
 		contact := privacyref.SubjectRef(a.TenantID, fmt.Sprintf("expiry-contact/v1\x00%s\x00%s\x00%d\x00%s\x00%s\x00%d", a.CertificateID, a.OwnerID, c.Position, c.Subject, c.Email, c.Sequence))
 		ref := privacyref.SubjectRef(a.TenantID, c.Subject)
-		target := &ExpiryTarget{MemberSequence: c.Sequence, Recipient: AlertRecipient{Kind: kind, Subject: contact, Email: c.Email}, Request: ExpiryRequest{ResponderRef: ref, Position: c.Position, Assignment: owner.OwnershipModelDigest, Ownership: &binding, DueAt: e.deadline(now, a.NotAfter, len(contacts)-i-1)}}
+		due, limited := e.deadline(now, a.NotAfter, len(contacts)-i-1)
+		target := &ExpiryTarget{MemberSequence: c.Sequence, Recipient: AlertRecipient{Kind: kind, Subject: contact, Email: c.Email}, Request: ExpiryRequest{ResponderRef: ref, Position: c.Position, Assignment: owner.OwnershipModelDigest, Ownership: &binding, DueAt: due, LimitedByExpiry: limited}}
 		if c.Position == pos {
 			if a.Recipient != nil && a.Recipient.Kind == kind && a.Recipient.Subject == contact && a.Response.ResponderRef == ref {
 				current = target

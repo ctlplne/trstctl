@@ -1430,7 +1430,7 @@ must provide distinct operation IDs to distinguish otherwise identical alerts.
 | `TRSTCTL_NOTIFICATIONS_EMAIL_REQUIRE_TLS` | `false` | Refuse an SMTP relay that does not offer STARTTLS (a relay on the loopback interface is exempt), so the relay password and the mail never cross the network in the clear (N0209). The ACME email relay has the same switch, `protocols.acme_email.relay_require_tls`. |
 | `TRSTCTL_NOTIFICATIONS_EMAIL_NAMED_RECIPIENTS` | `false` | Let the email channel address one person (A258-L2): an emergency grant's notice to each approver by name goes to that approver's own address, from the tenant's member records, instead of the recipient list. A bare address only; anything else is refused and nothing is sent. |
 | `TRSTCTL_NOTIFICATIONS_EMAIL_CERTIFICATE_OWNER_NOTICES` | `false` | Send a separate expiry email to one eligible owner or designated backup. Requires email and named recipients. Configure permitted domains before enabling this. See [personal expiry email](features/policy-and-governance.md#personal-expiry-email). |
-| `TRSTCTL_NOTIFICATIONS_EMAIL_CERTIFICATE_RESPONSE_WINDOW` | `24h` | Time for each personal recipient to accept before the next escalation. Set a duration from `1m` to `168h`. A new deadline never exceeds an equal share of the time that is left, for this person, each remaining backup and the team. |
+| `TRSTCTL_NOTIFICATIONS_EMAIL_CERTIFICATE_RESPONSE_WINDOW` | `24h` | Time for each personal recipient to accept before the next escalation. Set a duration from `1m` to `168h`. A new deadline never exceeds an equal share of the time that is left, for this person, each remaining backup and the team. When the certificate shortens it, the message and the page say so and name the time the certificate ends. |
 | `TRSTCTL_NOTIFICATIONS_EMAIL_NAMED_RECIPIENT_DOMAINS` | empty | Comma-separated mail domains a named notice may go to (exact domain match, no subdomains). When set, a member outside these domains cannot receive a named notice, so tenant-written addresses cannot aim the relay at arbitrary recipients. Empty allows every address. |
 | `TRSTCTL_NOTIFICATIONS_SLACK_ENABLED` | `false` | Enable Slack incoming-webhook delivery. |
 | `TRSTCTL_NOTIFICATIONS_SLACK_WEBHOOK_URL` | empty | Slack incoming-webhook URL. |
@@ -7086,8 +7086,11 @@ or host migration bound to it is refused with HTTP 409 naming the agent. To deli
 the report, restore the previous settings. Otherwise stop the agent and run it once
 with the same flags plus `--set-aside-pending-report`: it moves the report, intact and
 unsent, to `pending-reports/set-aside-<UTC>.state` and exits, and claims resume when
-the agent starts. A report the agent can still send is never moved, and at most four
-set-aside reports are kept. A set-aside report is never sent under the new
+the agent starts. A report the agent can still send is never moved, unless the control plane refused it: a
+report that the control plane keeps refusing is set aside by the agent itself after 15
+minutes, with a line in its log, an alert, and the end of its job on the control plane
+(the reason is `report_set_aside`), and `--set-aside-pending-report` takes it at once. At
+most four set-aside reports are kept. A set-aside report is never sent under the new
 registration; the control plane that issued its job retries or fails that job when
 the lease expires. To recover one set aside by mistake, stop the agent, restore the
 previous settings, and move the file back to `pending-reports/pending.state`.

@@ -76,6 +76,9 @@ const (
 	// host stop could not be verified. It is separate from ordinary endpoint
 	// verification because a compromised leaf may still be serving.
 	DestinationContainment = "notification.containment"
+	// DestinationAgentJob carries the end of an agent job that cannot go on
+	// by itself: its result could not be recorded, or its report was set aside.
+	DestinationAgentJob = "notification.agent_job"
 	// DestinationComplianceReport announces a signed scheduled report on the
 	// channels its schedule names (A103). The notice references the archived
 	// report; it never carries the report body.
@@ -171,6 +174,9 @@ const (
 	// so a use of the bait is not seen until it can.
 	KindHoneyTokenWatchGap        = "honeytoken.watch_gap"
 	KindEndpointContainmentFailed = "endpoint.containment_failed"
+	// KindAgentResultNotRecorded means a host finished a job and the control
+	// plane could not record its result, so the job was ended.
+	KindAgentResultNotRecorded = "agent.result_not_recorded"
 	// KindScopedSyncDeliveryFailed (A237-L4): a scoped secret sync could not
 	// write or delete a destination key it manages.
 	KindScopedSyncDeliveryFailed = "secret.scoped_sync.delivery_failed" // #nosec G101 -- identifier/constant matching the secret-name heuristic; no credential value present (CWE-798)

@@ -7692,6 +7692,12 @@ func componentSchemas() map[string]*Schema {
 	agentOffboardReq := object(map[string]*Schema{
 		"reason": str(),
 	})
+	agentJobEndReq := object(map[string]*Schema{
+		"reason": {Type: "string", Description: "Why the job is ended; kept in the audit log."},
+	}, "reason")
+	agentJobEndResp := object(map[string]*Schema{
+		"agent_id": uuid(), "job_id": {Type: "integer"}, "kind": str(), "state": str(), "detail": str(),
+	}, "agent_id", "job_id", "kind", "state", "detail")
 	// A191: an operator's change to the roles an agent's next certificate
 	// carries. Requires agents:relay.grant.
 	agentRoleGrantReq := object(map[string]*Schema{
@@ -9374,6 +9380,8 @@ func componentSchemas() map[string]*Schema {
 		"AgentCertRevocationRequest":            agentCertRevocationReq,
 		"AgentCertRevocation":                   agentCertRevocation,
 		"AgentOffboardRequest":                  agentOffboardReq,
+		"AgentJobEndRequest":                    agentJobEndReq,
+		"AgentJobEndResponse":                   agentJobEndResp,
 		"AgentRoleGrantRequest":                 agentRoleGrantReq,
 		"AgentRoleGrant":                        agentRoleGrant,
 		"AgentClockSkew":                        agentClockSkew,

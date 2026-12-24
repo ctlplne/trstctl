@@ -176,6 +176,7 @@ func (o *Orchestrator) decideExpiry(ctx context.Context, tenant string, id int64
 		if err != nil {
 			return err
 		}
+		limited := false
 		if !found {
 			d := store.ExpiryDecision{NoticeKey: row.IdempotencyKey, CertificateID: a.CertificateID, OwnerID: a.OwnerID, At: now.UTC(), ActorRef: actor}
 			lostAccess := false
@@ -193,6 +194,7 @@ func (o *Orchestrator) decideExpiry(ctx context.Context, tenant string, id int64
 				return err
 			}
 			next := plan.Next
+			limited = next != nil && next.Request.LimitedByExpiry
 			waitingForOwner := plan.ReplacementOwner != "" && (next == nil || !next.Request.DueAt.After(now))
 			if automatic && (afterAccept || resumeTransfer) && (!plan.Valid || waitingForOwner || (plan.ReplacementOwner == "" && !lostAccess)) {
 				// Keep the original record until the new owner has a usable
@@ -274,7 +276,7 @@ func (o *Orchestrator) decideExpiry(ctx context.Context, tenant string, id int64
 			return err
 		}
 		if d.NextKey != "" {
-			if err := o.queueExpiryFollowup(ctx, tx, a, d, afterAccept); err != nil {
+			if err := o.queueExpiryFollowup(ctx, tx, a, d, afterAccept, limited); err != nil {
 				return err
 			}
 		}
@@ -286,7 +288,9 @@ func (o *Orchestrator) decideExpiry(ctx context.Context, tenant string, id int64
 	return conflict
 }
 
-func (o *Orchestrator) queueExpiryFollowup(ctx context.Context, tx pgx.Tx, a notify.Alert, d store.ExpiryDecision, afterAccept bool) error {
+// queueExpiryFollowup queues what follows a decision. limited says that the
+// deadline of the next person is short because the certificate ends first.
+func (o *Orchestrator) queueExpiryFollowup(ctx context.Context, tx pgx.Tx, a notify.Alert, d store.ExpiryDecision, afterAccept, limited bool) error {
 	dest := notify.DestinationExpiryOwner
 	if d.State == "exhausted" {
 		dest = notify.DestinationExpiry
@@ -308,7 +312,8 @@ func (o *Orchestrator) queueExpiryFollowup(ctx context.Context, tx pgx.Tx, a not
 			a.Detail = cause + " The backup list is exhausted. This certificate has no permanent owner. Assign an owner and verify a responder now."
 		}
 	} else {
-		a.Response = &notify.ExpiryRequest{ResponderRef: d.NextRef, Position: d.NextPosition, DueAt: *d.NextDue, Assignment: a.Response.Assignment, Ownership: a.Response.Ownership}
+		a.Response = &notify.ExpiryRequest{ResponderRef: d.NextRef, Position: d.NextPosition, DueAt: *d.NextDue, Assignment: a.Response.Assignment, Ownership: a.Response.Ownership,
+			LimitedByExpiry: limited}
 		a.Recipient = &notify.AlertRecipient{Kind: "certificate_backup", Subject: d.NextBinding}
 		a.Detail = notify.InstructionsFor(a.Detail, notify.ExpiryInstructions(d.NextPosition, true, *d.NextDue))
 		if afterAccept && d.State == "escalated" {
@@ -329,6 +334,7 @@ func (o *Orchestrator) queueExpiryFollowup(ctx context.Context, tx pgx.Tx, a not
 			a.ThresholdDays = nil
 			a.Detail = "An expiry warning reopened. Verify the current replacement on every server. " + a.Detail
 		}
+		a.Detail += a.Response.ShortDeadlineNote(a.NotAfter)
 	}
 	payload, err := json.Marshal(a)
 	if err != nil {

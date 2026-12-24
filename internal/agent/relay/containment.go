@@ -7,6 +7,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"os/exec"
+	"regexp"
 	"strings"
 	"time"
 
@@ -49,6 +52,38 @@ type ContainmentReport struct {
 	State               string                      `json:"state"`
 	Before              transport.ProbeTranscript   `json:"before"`
 	After               []transport.ProbeTranscript `json:"after"`
+	// StopStatus is how the stop action ended, in closed words, when it did not end well. The action's
+	// own output stays in the log of the host that ran it.
+	StopStatus string `json:"stop_status,omitempty"`
+}
+
+// Closed answers for how a stop action ended.
+const (
+	StopTimedOut     = "timed out"
+	StopCouldNotRun  = "could not start"
+	stopExitStatusRE = `^exit status [0-9]{1,3}$`
+)
+
+var stopExitStatus = regexp.MustCompile(stopExitStatusRE)
+
+// ValidStopStatus says whether s is one of the closed answers, or empty.
+func ValidStopStatus(s string) bool {
+	return s == "" || s == StopTimedOut || s == StopCouldNotRun || stopExitStatus.MatchString(s)
+}
+
+// stopStatusOf turns the error of a stop action into a closed answer.
+func stopStatusOf(err error) string {
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return ""
+	case errors.As(err, &exit):
+		return fmt.Sprintf("exit status %d", exit.ExitCode())
+	case errors.Is(err, context.DeadlineExceeded):
+		return StopTimedOut
+	default:
+		return StopCouldNotRun
+	}
 }
 
 // Digest binds the complete decision and both probe phases to the signed job
@@ -59,6 +94,9 @@ func (r ContainmentReport) Digest() string {
 		r.IdentityID, r.ExpectedFingerprint, r.Action, r.State} {
 		bytes = append(bytes, part...)
 		bytes = append(bytes, '\n')
+	}
+	if r.StopStatus != "" {
+		bytes = append(bytes, "stop_status\n"+r.StopStatus+"\n"...)
 	}
 	bytes = append(bytes, r.Before.Canonical()...)
 	for _, probe := range r.After {
@@ -74,7 +112,7 @@ func ValidateContainmentReport(intent ContainmentIntent, report ContainmentRepor
 	if !validContainmentIntent(intent) || report.TargetID != intent.TargetID ||
 		report.TargetRevision != intent.TargetRevision || report.IdentityID != intent.IdentityID ||
 		!strings.EqualFold(report.ExpectedFingerprint, intent.ExpectedFingerprint) ||
-		strings.TrimSpace(report.Action) == "" || strings.ContainsAny(report.Action, "\r\n") {
+		strings.TrimSpace(report.Action) == "" || strings.ContainsAny(report.Action, "\r\n") || !ValidStopStatus(report.StopStatus) {
 		return errors.New("containment report does not match the queued target and certificate")
 	}
 	if err := report.Before.Validate(); err != nil {
@@ -161,12 +199,18 @@ func runContainment(ctx context.Context, ch Channel, profile connector.LocalOpsC
 		})
 		return observed.Transcript, probeErr
 	}
+	var stopErr error
 	result, err := executeContainment(ctx, intent, binding, probe, func() error {
-		return executor.ExecContext(ctx, binding.Action, []string{})
+		stopErr = executor.ExecContext(ctx, binding.Action, []string{})
+		return stopErr
 	})
 	if err != nil {
 		report(ctx, ch, job, OutcomeFailed, "host containment probe could not run")
 		return false
+	}
+	if result.State != ContainmentStopped && stopErr != nil {
+		result.StopStatus = stopStatusOf(stopErr)
+		recordContainmentStopFailure(job, intent, binding, result.StopStatus, stopErr)
 	}
 	encoded, err := json.Marshal(result)
 	if err != nil {
@@ -287,4 +331,17 @@ func refuseContainmentReloadAction(profile connector.LocalOpsConfig, connectorNa
 		}
 	}
 	return nil
+}
+
+// DeployStepContainmentStop names the stop action of a containment in the failure log.
+const DeployStepContainmentStop = "containment stop"
+
+// recordContainmentStopFailure keeps what the stop action wrote, bounded and scrubbed, in the
+// agent's log and its failure log. The control plane receives only the closed status.
+func recordContainmentStopFailure(job Job, intent ContainmentIntent, binding connector.LocalContainment, status string, stopErr error) {
+	reason := "the stop action " + binding.Action + " ended with " + status
+	if out := strings.TrimSpace(connector.LocalActivationOutput(stopErr)); out != "" {
+		reason += ": " + scrubFailure(out, nil)
+	}
+	recordDeployFailure(job, DeployIntent{Target: intent.TargetID, TargetID: intent.TargetID}, DeployStepContainmentStop, reason)
 }

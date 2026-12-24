@@ -806,6 +806,7 @@
                 "createEnrollmentToken",
                 "revokeAgentCertificate",
                 "offboardAgent",
+                "endAgentJob",
                 "grantAgentRoles",
                 "listDiscoveryFindings",
                 "getGraph",
@@ -818,6 +819,7 @@
                 "agents enroll-token",
                 "agents revoke-cert",
                 "agents offboard",
+                "agents end-job",
                 "agents roles grant",
                 "discovery findings list",
                 "graph nodes"

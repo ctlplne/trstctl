@@ -630,7 +630,7 @@ func (o *localOps) ExecContext(parent context.Context, name string, args []strin
 		if ctx.Err() != nil {
 			err = fmt.Errorf("connector: activation deadline exceeded: %w", ctx.Err())
 		} else {
-			err = &activationFailure{cause: err, hint: activationHint(output.Bytes())}
+			err = &activationFailure{cause: err, hint: activationHint(output.Bytes()), output: output.String()}
 		}
 		if iisImport {
 			return iisImportFailure(err, output.Bytes())

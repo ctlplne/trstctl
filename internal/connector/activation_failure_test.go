@@ -51,3 +51,15 @@ func TestActivationDiagnosticStaysOnThisHostAndThisAttempt(t *testing.T) {
 		t.Fatal("diagnostic leaked between deployments")
 	}
 }
+
+// The output of a failed action stays available to the host's own log, and only through
+// LocalActivationOutput.
+func TestLocalActivationOutputKeepsTheFailedActionsOutput(t *testing.T) {
+	err := &activationFailure{cause: errors.New("exit status 1"), output: "invalid PID number\n"}
+	if got := LocalActivationOutput(fmt.Errorf("wrapped: %w", err)); got != "invalid PID number\n" {
+		t.Fatalf("output = %q", got)
+	}
+	if strings.Contains(err.Error(), "invalid PID") {
+		t.Fatalf("the error text carries the output: %q", err.Error())
+	}
+}

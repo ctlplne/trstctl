@@ -921,6 +921,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"agents", "enroll-token-preview"}, Method: "POST", Path: "/api/v1/agents/enrollment-tokens/preview", Body: bodyOptionalFile, Summary: "Review the exact agent identity, roles, connection, permissions, and no-token boundary before minting"},
 	{Name: []string{"agents", "enroll-token"}, Method: "POST", Path: "/api/v1/agents/enrollment-tokens", Body: bodyOptionalFile, Summary: "Mint a one-time agent bootstrap token"},
 	{Name: []string{"agents", "revoke-cert"}, Method: "POST", Path: "/api/v1/agents/{id}/cert-revocations", Body: bodyFile, Summary: "Revoke an agent mTLS certificate"},
+	{Name: []string{"agents", "end-job"}, Method: "POST", Path: "/api/v1/agents/{id}/jobs/{job_id}/end", Body: bodyReasonFlag, Summary: "End a job that an agent holds and will not report, by the number from the error or the history. The job is not offered again; check the host first, because its effect may have happened"},
 	{Name: []string{"agents", "offboard"}, Method: "POST", Path: "/api/v1/agents/{id}/offboard", Body: bodyFile, Summary: "Offboard an agent and leave tombstone evidence"},
 	{Name: []string{"agents", "roles", "grant"}, Method: "POST", Path: "/api/v1/agents/{id}/roles", Body: bodyFile, Summary: "Set the roles an agent's next certificate carries; its next renewal signs them (needs agents:relay.grant)"},
 

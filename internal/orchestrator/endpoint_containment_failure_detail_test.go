@@ -44,3 +44,20 @@ func TestContainmentFailureDetailNamesTheHostAnswerAndResumePath(t *testing.T) {
 		}
 	}
 }
+
+// A stop action that failed is named by its exit status, with the host and the step where its
+// output is kept. The output itself never reaches the control plane.
+func TestContainmentFailureDetailNamesTheStopStatusAndWhereTheOutputIs(t *testing.T) {
+	failed := projections.ConnectorDeliveryRecorded{Status: servedstatus.ConnectorContainmentFailed,
+		Detail: `{"agent":"web-3","report":{"stop_status":"exit status 1"}}`}
+	got := containmentFailureDetail(failed)
+	for _, want := range []string{"exit status 1", "agent web-3", `step "containment stop"`} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("detail = %q; want %q", got, want)
+		}
+	}
+	failed.Detail = `{"agent":"web-3","report":{"stop_status":"invalid PID number"}}`
+	if got := containmentFailureDetail(failed); strings.Contains(got, "invalid PID") {
+		t.Fatalf("text of the host repeated: %q", got)
+	}
+}

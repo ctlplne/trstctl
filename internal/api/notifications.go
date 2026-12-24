@@ -69,7 +69,8 @@ type notificationResponse struct {
 	DeliveredAt            *time.Time              `json:"delivered_at,omitempty"`
 	ReadAt                 *time.Time              `json:"read_at,omitempty"`
 	CertificateRenewed     bool                    `json:"certificate_renewed,omitempty"`
-	// Recovered marks a renewal-failure notice whose identity was deployed again:
+	// Recovered marks a notice whose trouble ended: a failed renewal whose identity was deployed again, or a
+	// wrong-certificate alert whose endpoint was then found right:
 	// the incident ended, and the notice stays in the history.
 	Recovered  bool                           `json:"recovered,omitempty"`
 	Deliveries []notificationDeliveryResponse `json:"deliveries,omitempty"`
@@ -1780,7 +1781,7 @@ func toNotificationResponse(row store.NotificationOutboxRecord) notificationResp
 		DeliveredAt:            row.DeliveredAt,
 		ReadAt:                 row.ReadAt,
 		CertificateRenewed:     row.CertificateRenewed,
-		Recovered:              row.RenewalRecovered,
+		Recovered:              row.IncidentEnded,
 	}
 }
 

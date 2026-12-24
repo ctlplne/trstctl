@@ -204,6 +204,11 @@ var coreProductionPrivacyEventCatalog = func() []productionPrivacyEventPolicy {
 		// may not rewrite this signed payload and pretend the signature survived.
 		rejectingEntry("agent.job.executed"),
 		rejectingEntry("agent.job.failed"),
+		// A job that ended without its host's report: its agent left, a person ended it, or the
+		// agent set its report aside. It carries closed reasons and the operator's own words.
+		entry("agent.job.ended", catalogPrivacyRule("/agent", exact), catalogPrivacyRule("/agent_id", exact),
+			catalogPrivacyRule("/job_id", opaque), catalogPrivacyRule("/jobs", opaque), catalogPrivacyRule("/kind", opaque),
+			catalogPrivacyRule("/reason", clear), catalogPrivacyRule("/operator_reason", clear), catalogPrivacyRule("/actor", exact)),
 		entry("spiffe.workload.svid_issued_via_agent", catalogPrivacyRule("/agent", exact),
 			catalogPrivacyRule("/node", token), catalogPrivacyRule("/selectors/*", token),
 			catalogPrivacyRule("/x509", opaque), catalogPrivacyRule("/jwt", opaque)),

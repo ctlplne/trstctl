@@ -2467,6 +2467,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/{id}/jobs/{job_id}/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End a job that an agent holds and will not report, for example after the agent left */
+        post: operations["endAgentJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/{id}/offboard": {
         parameters: {
             query?: never;
@@ -15295,6 +15312,18 @@ export interface components {
             unhealthy_upstreams: number;
             unknown_upstreams: number;
             upstream_failures: number;
+        };
+        AgentJobEndRequest: {
+            /** @description Why the job is ended; kept in the audit log. */
+            reason: string;
+        };
+        AgentJobEndResponse: {
+            /** Format: uuid */
+            agent_id: string;
+            detail: string;
+            job_id: number;
+            kind: string;
+            state: string;
         };
         AgentJobPosture: {
             claimable_kinds: string[];
@@ -41191,6 +41220,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentCertRevocation"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    endAgentJob: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+                /** @description the job number shown in the history and in the error that names the job */
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentJobEndRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentJobEndResponse"];
                 };
             };
             /** @description client error */

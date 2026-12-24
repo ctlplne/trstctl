@@ -124,7 +124,7 @@ func TestRenewalFailureNoticeIsRecoveredOnceTheIdentityIsDeployedAgain(t *testin
 			t.Fatal(err)
 		}
 		for _, row := range page {
-			if row.RenewalRecovered {
+			if row.IncidentEnded {
 				n++
 			}
 		}
@@ -141,5 +141,42 @@ func TestRenewalFailureNoticeIsRecoveredOnceTheIdentityIsDeployedAgain(t *testin
 	notice("failure-2")
 	if recovered() != 1 {
 		t.Fatal("a later failure was marked recovered by an earlier recovery")
+	}
+}
+
+// A wrong-certificate alert ends when the same endpoint, seen from the same place, is checked
+// again and serves the right certificate. An earlier good check does not end a later alert.
+func TestEndpointAlertEndsWithTheNextGoodCheck(t *testing.T) {
+	s := newStore(t)
+	ctx := t.Context()
+	exec(t, s, `INSERT INTO endpoint_verifications (tenant_id, endpoint_id, address, vantage, reached, mismatch, last_checked_at)
+		VALUES ($1, 'web-3', '127.0.0.1:62713', 'relay', true, 'expired', now() - interval '1 hour')`)
+	exec(t, s, `INSERT INTO outbox (tenant_id, destination, payload, idempotency_key, status, created_at)
+		VALUES ($1, 'notification.verification', $2::bytea, 'endpoint-verify:1', 'delivered', now() - interval '30 minutes')`,
+		[]byte(`{"endpoint_address":"127.0.0.1:62713","vantage":"relay"}`))
+	ended := func() int {
+		t.Helper()
+		page, err := s.ListNotificationOutboxPage(ctx, tenantA, 0, 100, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, row := range page {
+			if row.IncidentEnded {
+				n++
+			}
+		}
+		return n
+	}
+	if ended() != 0 {
+		t.Fatal("an alert that nothing ended is marked ended")
+	}
+	exec(t, s, `UPDATE endpoint_verifications SET mismatch = '', last_checked_at = now() - interval '10 minutes' WHERE tenant_id = $1`)
+	if ended() != 1 {
+		t.Fatal("the alert did not end after a good check of the same endpoint")
+	}
+	exec(t, s, `UPDATE endpoint_verifications SET vantage = 'local' WHERE tenant_id = $1`)
+	if ended() != 0 {
+		t.Fatal("a good check from another vantage ended the alert")
 	}
 }

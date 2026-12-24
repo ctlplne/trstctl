@@ -10,7 +10,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"trstctl.com/trstctl/internal/agent/reportstate"
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/crypto"
@@ -50,13 +53,58 @@ func (r relayChannel) recoverPendingReport(ctx context.Context) error {
 	}
 	defer value.Destroy()
 	accepted, recorded, err := r.sendObservation(ctx, *value)
+	if err == nil && !accepted && !recorded {
+		err = errors.New("original terminal report remains unacknowledged; no new work will be claimed")
+		return r.setAsideRefusedReport(*value, err)
+	}
 	if err != nil {
+		if controlPlaneRefused(err) {
+			return r.setAsideRefusedReport(*value, err)
+		}
 		return fmt.Errorf("recover original terminal report before claiming work: %w", err)
 	}
-	if !accepted && !recorded {
-		return errors.New("original terminal report remains unacknowledged; no new work will be claimed")
-	}
 	return nil
+}
+
+// reportRefusalLimit is how long the control plane may keep refusing the same
+// report before the agent sets it aside and goes on with other work.
+const reportRefusalLimit = 15 * time.Minute
+
+// controlPlaneRefused says whether err is an answer of the control plane to
+// the report itself. A lost connection or a busy server is not: they end by
+// waiting.
+func controlPlaneRefused(err error) bool {
+	s, ok := status.FromError(err)
+	if !ok {
+		return false
+	}
+	switch s.Code() {
+	case codes.Internal, codes.FailedPrecondition, codes.InvalidArgument, codes.NotFound, codes.AlreadyExists, codes.DataLoss:
+		return true
+	}
+	return false
+}
+
+// setAsideRefusedReport keeps claims paused while the control plane has
+// refused the report for less than reportRefusalLimit. After that it moves the
+// report aside, intact and unsent, says so, and lets the agent claim again.
+func (r relayChannel) setAsideRefusedReport(value reportstate.Observation, cause error) error {
+	now := r.clock()
+	since, err := r.pending.NoteRefused(value, now)
+	if err == nil && now.Sub(since) >= reportRefusalLimit {
+		path, setErr := r.pending.SetAsideRefused(value, now)
+		if setErr == nil {
+			fmt.Fprintf(os.Stderr, "trstctl-agent: the control plane refused the report of job %d (attempt %d) for %s, so it was set aside unsent in %s; "+
+				"the agent goes on with other work. Last answer: %v\n", value.JobID, value.Attempt, now.Sub(since).Round(time.Second), path, cause)
+			if r.setAside != nil {
+				r.setAside.Store(&transport.ReportSetAside{JobID: value.JobID, Attempt: value.Attempt,
+					AtUnix: now.Unix(), File: filepath.Base(path)})
+			}
+			return nil
+		}
+		fmt.Fprintln(os.Stderr, "trstctl-agent: the report could not be set aside:", setErr)
+	}
+	return fmt.Errorf("recover original terminal report before claiming work: %w", cause)
 }
 
 // sendObservation sends a stored terminal observation. The durable report is

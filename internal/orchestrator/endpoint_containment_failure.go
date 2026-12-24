@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/projections"
@@ -171,9 +172,17 @@ func containmentFailureDetail(pl projections.ConnectorDeliveryRecorded) string {
 	default:
 		var refusal struct {
 			Reason string `json:"reason"`
+			Agent  string `json:"agent"`
+			Report struct {
+				StopStatus string `json:"stop_status"`
+			} `json:"report"`
 		}
 		if json.Unmarshal([]byte(pl.Detail), &refusal) == nil && containmentHostReasons[refusal.Reason] {
 			detail += " Host answer: " + refusal.Reason + "."
+		}
+		if relay.ValidStopStatus(refusal.Report.StopStatus) && refusal.Report.StopStatus != "" {
+			detail += " The stop action ended with " + refusal.Report.StopStatus + "; its output is in the failure log of agent " +
+				refusal.Agent + " on its host (trstctl-agent --show-deploy-failures, step \"" + relay.DeployStepContainmentStop + "\")."
 		}
 	}
 	detail += " Inspect the signed containment receipt and listener. Correct the host profile or service, then review a fresh containment preview and submit a new idempotency key. Publish and verify CA revocation separately."

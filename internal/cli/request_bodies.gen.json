@@ -1848,6 +1848,17 @@
    }
   ]
  },
+ "POST /api/v1/agents/{id}/jobs/{job_id}/end": {
+  "schema": "AgentJobEndRequest",
+  "fields": [
+   {
+    "name": "reason",
+    "type": "string",
+    "required": true,
+    "description": "Why the job is ended; kept in the audit log"
+   }
+  ]
+ },
  "POST /api/v1/agents/{id}/offboard": {
   "schema": "AgentOffboardRequest",
   "fields": [

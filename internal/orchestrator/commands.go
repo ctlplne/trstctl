@@ -2600,6 +2600,13 @@ func (o *Orchestrator) RevokeAgentCertificate(ctx context.Context, tenantID, age
 		if err := json.Unmarshal(command.Event.Data, &result); err != nil {
 			return projections.AgentCertRevoked{}, err
 		}
+		if _, ended, err := o.store.AgentCertificatesEnded(ctx, tenantID, agentID); err != nil {
+			return projections.AgentCertRevoked{}, err
+		} else if ended {
+			if err := o.endLeftAgentWork(ctx, tenantID, agentID, true); err != nil {
+				return projections.AgentCertRevoked{}, err
+			}
+		}
 	} else {
 		// Completion discards the SQL copy of the reason and actor. Read the
 		// indexed immutable source event for the exact first-writer receipt;
@@ -2666,6 +2673,9 @@ func (o *Orchestrator) OffboardAgent(ctx context.Context, tenantID, agentID, rea
 		if err := o.reconcileAgentRemovalCommand(ctx, command, created); err != nil {
 			return store.Agent{}, err
 		}
+	}
+	if err := o.endLeftAgentWork(ctx, tenantID, agentID, false); err != nil {
+		return store.Agent{}, err
 	}
 	return o.store.GetAgent(ctx, tenantID, agentID)
 }

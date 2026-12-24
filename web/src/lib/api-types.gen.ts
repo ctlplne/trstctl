@@ -1368,6 +1368,18 @@ export interface AgentEnrollmentProxyStatus {
   upstream_failures: number;
 }
 
+export interface AgentJobEndRequest {
+  reason: string;
+}
+
+export interface AgentJobEndResponse {
+  agent_id: string;
+  detail: string;
+  job_id: number;
+  kind: string;
+  state: string;
+}
+
 export interface AgentJobPosture {
   claimable_kinds: string[];
   generated_at: string;

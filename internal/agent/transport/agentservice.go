@@ -151,6 +151,10 @@ type ExecutorReport struct {
 	// work bound to it by name instead of letting it wait on a claim that never
 	// comes. Empty while claims run.
 	PendingReportError string `json:"pending_report_error,omitempty"`
+	// SetAsideReport tells that this agent set a job report aside because the
+	// control plane kept refusing it. The agent goes on claiming work. Nil
+	// while it has set none aside since it started.
+	SetAsideReport *ReportSetAside `json:"set_aside_report,omitempty"`
 	// RelayCABundle is the --relay-ca-bundle actually in force on this relay
 	// (A86): its digest, when it was loaded, and the last reload error if the
 	// operator's latest replacement was unusable. Nil when no bundle is set.
@@ -160,6 +164,16 @@ type ExecutorReport struct {
 	// none is set (then only the always-refused ranges are refused). Nil when
 	// the agent claims no relay jobs.
 	RelayEgress *RelayEgressReport `json:"relay_egress,omitempty"`
+}
+
+// ReportSetAside names a job report that an agent set aside, intact and unsent.
+// It holds only numbers, a time and the name of the file in the agent's own
+// report folder, never anything the report says.
+type ReportSetAside struct {
+	JobID   int64  `json:"job_id"`
+	Attempt int    `json:"attempt"`
+	AtUnix  int64  `json:"at_unix"`
+	File    string `json:"file"`
 }
 
 // RelayEgressReport is a relay's own account of its job-connection egress

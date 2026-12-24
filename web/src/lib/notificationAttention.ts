@@ -18,7 +18,8 @@ export function notificationSubject(
 
 // A later escalation may follow an acceptance when the responder
 // loses permission. Do not tell the operator that nobody replied.
-export function expiryResponseLabel(response: NonNullable<Notification["response"]>, ownerID: Notification["owner_id"]) {
+export function expiryResponseLabel(response: NonNullable<Notification["response"]>, ownerID: Notification["owner_id"], replaced = false) {
+  if (response.state === "accepted" && replaced && response.recovery?.state !== "reopened") return "notifications.response.acceptedReplaced";
   if (response.state === "accepted" && response.recovery?.state === "resolved") return "notifications.response.resolved";
   if (response.state === "accepted" && response.recovery?.state === "reopened") return "notifications.response.reopened";
   if (response.accepted_at && response.state === "escalated") return "notifications.response.accessEscalated";

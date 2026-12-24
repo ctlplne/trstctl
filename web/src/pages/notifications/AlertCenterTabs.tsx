@@ -161,7 +161,7 @@ export function NeedsAttention({
                 {notification.response ? (
                   <Fact
                     label={t("notifications.response.title")}
-                    value={`${t(expiryResponseLabel(notification.response, notification.owner_id))} ${notification.response.actor || notification.response.responder || t("notifications.response.unavailable")}`}
+                    value={`${t(expiryResponseLabel(notification.response, notification.owner_id, notification.certificate_renewed))} ${notification.response.actor || notification.response.responder || t("notifications.response.unavailable")}`}
                   />
                 ) : null}
                 {notification.response?.state === "waiting" ? (

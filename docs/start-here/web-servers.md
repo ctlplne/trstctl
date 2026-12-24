@@ -63,6 +63,9 @@ pages in the order you will use them and links the full journey for each step.
 This is every setting the seven clicks need when trstctl, its agent and NGINX run on
 one Linux or macOS computer. Replace the paths and `shop.example.test` with your own.
 
+If you started from the archive, [one settings file](../getting-started.md#one-settings-file-for-an-evaluation-from-the-archive)
+holds these settings and the rest of an evaluation, with a comment on every line.
+
 **1. Start the control plane with its agent channel.** Set these before you start it,
 because each needs a restart and the revocation links go only into certificates
 issued afterwards. Check them with `trstctl --check-config` first.
@@ -406,9 +409,10 @@ jq -n --arg id "$certificate" '{certificate_ids: [$id], reason: "superseded"}' \
   | trstctl-cli certificates bulk-revoke -f - --force
 ```
 
-When a private key may be in other hands, do not stop at the revocation: the
-[key-compromise response](../features/deployment-connectors.md#one-reviewed-key-compromise-response)
-also stops the listener.
+When a private key may be in other hands, revoke with the reason `keyCompromise`: the
+site is replaced by itself, without an outage. If the thief can use the key against your
+clients now, stop the server first. Both ways, with an NGINX example for several sites in one
+file, are in the [incident runbook](../runbooks/incident-response.md#scenario-the-private-key-of-a-web-server-was-stolen).
 
 To move a site to another CA or profile, authorize a second identity for the same
 destination and name the first one in `replace_identity_id`. Then revoke and retire the

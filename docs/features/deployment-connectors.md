@@ -700,6 +700,12 @@ refuses the profile at startup. Tenant targets and jobs cannot supply this path.
 
 ### Stop a host that still serves a compromised leaf
 
+The steps for a stolen key, with both choices (replace without an outage, or stop the server
+first) and a worked NGINX example, are in the
+[incident runbook](../runbooks/incident-response.md#scenario-the-private-key-of-a-web-server-was-stolen).
+This section is the reference for the host profile and the stop action.
+
+
 CA revocation changes relying-party status; it does not stop Apache, NGINX, or
 another workload from serving the old certificate. For a host target, the host
 operator can bind one exact target UUID to one local TLS listener and one pinned

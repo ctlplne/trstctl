@@ -7510,6 +7510,46 @@
         ],
         "type": "object"
       },
+      "AgentJobEndRequest": {
+        "properties": {
+          "reason": {
+            "description": "Why the job is ended; kept in the audit log.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "type": "object"
+      },
+      "AgentJobEndResponse": {
+        "properties": {
+          "agent_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "job_id": {
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id",
+          "job_id",
+          "kind",
+          "state",
+          "detail"
+        ],
+        "type": "object"
+      },
       "AgentJobPosture": {
         "properties": {
           "claimable_kinds": {
@@ -84337,6 +84377,92 @@
           }
         ],
         "summary": "Revoke an agent mTLS certificate",
+        "x-trstctl-permission": "agents:write"
+      }
+    },
+    "/api/v1/agents/{id}/jobs/{job_id}/end": {
+      "post": {
+        "operationId": "endAgentJob",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "the job number shown in the history and in the error that names the job",
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentJobEndRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentJobEndResponse"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "End a job that an agent holds and will not report, for example after the agent left",
         "x-trstctl-permission": "agents:write"
       }
     },

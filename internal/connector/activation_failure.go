@@ -13,6 +13,9 @@ import (
 type activationFailure struct {
 	cause error
 	hint  string
+	// output is what the action wrote, bounded. It stays on this host: only
+	// LocalActivationOutput hands it out, for the agent's own logs.
+	output string
 }
 
 func (e *activationFailure) Error() string {
@@ -27,6 +30,16 @@ func LocalActivationHint(err error) string {
 	var failure *activationFailure
 	if errors.As(err, &failure) {
 		return failure.hint
+	}
+	return ""
+}
+
+// LocalActivationOutput returns what a failed action wrote, bounded, for the
+// log of the host that ran it. It is never to be sent to the control plane.
+func LocalActivationOutput(err error) string {
+	var failure *activationFailure
+	if errors.As(err, &failure) {
+		return failure.output
 	}
 	return ""
 }

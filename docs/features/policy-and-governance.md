@@ -652,9 +652,21 @@ In the console, **People and roles → Define custom role → Start from templat
 Responder** ticks these seven. Without `identities:read` or `connectors:read` the
 **Check replacement** button stays visible but disabled and names the missing
 permission; without `capabilities:read` the console leaves out the capability
-notices instead of showing them. A responder's deadline can be under a minute
-for a short-lived certificate, so such certificates cannot use the personal flow
-reliably.
+notices instead of showing them. **A deputy accepts only when asked.** Naming a backup in the escalation chain does
+not make that person a deputy who has agreed. The only acceptance in the product is the
+answer to a personal expiry request: the backup accepts the request that reaches them
+after the owner did not answer, or that the owner handed to them with **Hand off**. To
+see the whole path before an incident, give the certificate an alert window that covers it
+and watch the request move from the owner to the backup in the case history.
+
+**The deadline is never longer than the certificate allows.** Each person has at most
+the response time of the settings (`TRSTCTL_NOTIFICATIONS_EMAIL_CERTIFICATE_RESPONSE_WINDOW`).
+Every message and page that shows a deadline says when it is shorter and why: "The time to
+answer is short because the certificate ends at ...". A certificate with a life of 6
+minutes gives its owner and one backup about 2 minutes each and keeps the same for the team;
+one with a life of an hour or more gets the full response time. A responder's deadline can
+still be under a minute for a very short-lived certificate, so such certificates cannot use
+the personal flow reliably. For them, rely on the renewal and the host's own checks.
 
 The single-owner read `GET /api/v1/owners/{id}` includes `expiry_readiness`
 only for callers with `owners:read`, `owners:write` and `notifications:read`.

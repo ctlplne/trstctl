@@ -3184,6 +3184,7 @@ func (s *Server) configureAgentChannelSurface(d Deps, idem *orchestrator.Idempot
 		// agent-side executor for it exists. Empty is the honest default.
 		claimableJobKinds: AgentClaimableJobKinds(d.AgentClaimableJobKinds),
 		maxLiveClaims:     d.AgentMaxLiveClaimsPerAgent,
+		recordGrace:       resultRecordGrace,
 		outbox:            s.outbox,
 		// The redemption resolver seals with the SAME KEK and tenant custody the
 		// issuance dispatcher sealed with — constructed from the same Deps, so

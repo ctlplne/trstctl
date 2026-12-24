@@ -76,11 +76,12 @@ func ValidateTriageTransition(from, to TriageStatus) error {
 const (
 	InstalledHereReason   = "trstctl issued this certificate and installed it at this address."
 	RenewedByClientReason = "trstctl issued this certificate to a client that enrolled for it and renews it."
+	OwnAuthorityReason    = "This certificate belongs to one of your own certificate authorities."
 )
 
 // ClaimedByScan reports whether a finding was closed as managed by a scan, rather than by a
 // person: the actor is a scan agent and the reason is one that a scan gives.
 func ClaimedByScan(status TriageStatus, actor, reason string) bool {
 	return status == TriageManaged && strings.HasPrefix(actor, "agent:") &&
-		(reason == InstalledHereReason || reason == RenewedByClientReason)
+		(reason == InstalledHereReason || reason == RenewedByClientReason || reason == OwnAuthorityReason)
 }
