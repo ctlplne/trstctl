@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4123 annotated sites across 36 rules. Each row is
+4125 annotated sites across 36 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -1887,9 +1887,9 @@ not this file.
 | `internal/tsa/fuzz_test.go:137` | crafted DER length bytes for fuzz corpus (CWE-190) |
 | `internal/uncertain/uncertain.go:88` | bounded above (CWE-190) |
 | `internal/uncertain/uncertain.go:97` | a row ID is positive (CWE-190) |
-| `scripts/perf/cmd/soakcapture/main.go:276` | bounded value packing in a developer tool, not a served binary (CWE-190) |
-| `scripts/perf/cmd/soakcapture/main.go:277` | bounded value packing in a developer tool, not a served binary (CWE-190) |
-| `scripts/perf/cmd/soakcapture/main.go:448` | bounded value packing in a developer tool, not a served binary (CWE-190) |
+| `scripts/perf/cmd/soakcapture/main.go:280` | bounded value packing in a developer tool, not a served binary (CWE-190) |
+| `scripts/perf/cmd/soakcapture/main.go:281` | bounded value packing in a developer tool, not a served binary (CWE-190) |
+| `scripts/perf/cmd/soakcapture/main.go:452` | bounded value packing in a developer tool, not a served binary (CWE-190) |
 | `scripts/perf/cmd/spineburst/main.go:676` | bounded value packing in a developer tool, not a served binary (CWE-190) |
 | `scripts/perf/cmd/spineburst/main.go:677` | bounded value packing in a developer tool, not a served binary (CWE-190) |
 | `scripts/perf/cmd/spineburst/main.go:701` | bounded value packing in a developer tool, not a served binary (CWE-190) |
@@ -2032,8 +2032,8 @@ not this file.
 | `internal/server/secret_validity_providers_served_test.go:51` | test fixture under t.TempDir (CWE-22) |
 | `internal/signing/design_test.go:137` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `internal/signing/managedkeys_test.go:563` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
-| `internal/store/store_isolation_test.go:468` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
-| `internal/store/store_isolation_test.go:520` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
+| `internal/store/store_isolation_test.go:472` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
+| `internal/store/store_isolation_test.go:524` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 
 ### G124 — CWE-1004 Sensitive cookie without protective attributes (60 sites)
 
@@ -2104,7 +2104,7 @@ not this file.
 
 | Location | Reason |
 |---|---|
-| `internal/store/migration_content_test.go:5301` | closed test table list above |
+| `internal/store/migration_content_test.go:5302` | closed test table list above |
 
 ### G202 — CWE-? (unmapped rule) (2 sites)
 
@@ -2791,7 +2791,7 @@ not this file.
 | `tools/dodcensus/substrate_broker_test.go:166` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `tools/dodcensus/substrate_broker_test.go:293` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 
-### G304 — CWE-22 Path traversal (file inclusion via variable) (982 sites)
+### G304 — CWE-22 Path traversal (file inclusion via variable) (984 sites)
 
 | Location | Reason |
 |---|---|
@@ -3373,6 +3373,8 @@ not this file.
 | `internal/notify/email/smtp_plain_wipe_test.go:131` | this package's own source files (CWE-22) |
 | `internal/notify/response_buffer_guard_test.go:37` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `internal/objectstore/config.go:38` | operator-configured CA bundle path (CWE-22) |
+| `internal/perf/host_pressure.go:40` | a fixed file of the proc file system, or a test's copy (CWE-22) |
+| `internal/perf/host_pressure.go:70` | a fixed file of the proc file system, or a test's copy (CWE-22) |
 | `internal/perf/smoke.go:177` | perf harness reading its own artifact path (CWE-22) |
 | `internal/pluginhost/containment_test.go:122` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/pluginhost/highwater.go:47` | the operator's own record (CWE-22) |
@@ -3645,8 +3647,8 @@ not this file.
 | `internal/store/dynamic_secret_lock_order_test.go:124` | fixed sibling path inside this package's own directory (CWE-22) |
 | `internal/store/keyset_order_test.go:43` | the package's own source files (CWE-22) |
 | `internal/store/migration_safety_test.go:87` | test reads its own fixture/tempdir path (CWE-22) |
-| `internal/store/store_isolation_test.go:468` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
-| `internal/store/store_isolation_test.go:520` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
+| `internal/store/store_isolation_test.go:472` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
+| `internal/store/store_isolation_test.go:524` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `internal/succession/agent/approval_results.go:77` | agent-owned state directory, random filename |
 | `internal/succession/delegation/durable.go:419` | signer-owned keystore directory selected at signer startup; fsync makes the scope rename durable (CWE-22) |
 | `internal/succession/delegation/durable_test.go:190` | the test's own temp directory (CWE-22) |
@@ -3935,7 +3937,7 @@ not this file.
 | `scripts/perf/cmd/capacitycalibrate/main_test.go:183` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `scripts/perf/cmd/perfgate/main.go:56` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
 | `scripts/perf/cmd/scalegate/main.go:55` | developer tool writing a run receipt; the mode is intentional (CWE-276) |
-| `scripts/perf/cmd/soakcapture/main.go:102` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
+| `scripts/perf/cmd/soakcapture/main.go:106` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
 | `scripts/perf/cmd/soakgate/main.go:191` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
 | `scripts/perf/cmd/spineburst/main.go:174` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
 | `tools/dodcensus/proof/artifact_watch_linux_test.go:65` | private test fixture (CWE-276) |

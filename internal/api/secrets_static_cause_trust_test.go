@@ -3,8 +3,9 @@
 package api
 
 import (
-	"crypto/x509"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"trstctl.com/trstctl/internal/store"
@@ -14,7 +15,14 @@ import (
 // unreachable, and the delivery keeps that closed cause for the lease and the
 // rotation alike.
 func TestStaticRotationCauseNamesAnUntrustedCertificate(t *testing.T) {
-	untrusted := fmt.Errorf("connect: %w", x509.UnknownAuthorityError{})
+	server := httptest.NewTLSServer(http.NotFoundHandler())
+	defer server.Close()
+	answer, err := http.Get(server.URL) // the default client does not know the server's authority
+	if err == nil {
+		_ = answer.Body.Close()
+		t.Fatal("the default client trusts a self-signed server")
+	}
+	untrusted := fmt.Errorf("connect: %w", err)
 	if got := staticRotationClassOf(untrusted); got != store.StaticRotationClassUntrusted {
 		t.Fatalf("class = %q, want the untrusted certificate class", got)
 	}
