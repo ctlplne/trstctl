@@ -13,7 +13,7 @@ ALTER TABLE certificates
     CHECK (octet_length(issuance_profile) <= 256) NOT VALID;
 
 -- The certificate read model orders every certificate fact through the same statement and row
--- metadata fences (0207/0312/0322/0473/0658): the profile is one of those facts.
+-- metadata fences (0207/0312/0322/0473/0655): the profile is one of those facts.
 DROP TRIGGER certificate_metadata_order ON certificates;
 DROP TRIGGER certificate_metadata_statement_order ON certificates;
 

@@ -9,14 +9,14 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// 0658, 0659 and 0664 add facts to certificates and to the cryptographic inventory: key size,
+// 0655, 0656 and 0659 add facts to certificates and to the cryptographic inventory: key size,
 // signature algorithm, the profile of an enrollment, and who last saw an asset. Rows from before keep every value they had,
 // and start with these unknown.
-func TestMigrations0658And0659KeepRowsAndStartWithUnknownFacts(t *testing.T) {
+func TestMigrations0655And0656KeepRowsAndStartWithUnknownFacts(t *testing.T) {
 	ctx := context.Background()
-	prefix, target := splitMigrationsAtVersion(t, 658)
-	_, next := splitMigrationsAtVersion(t, 659)
-	_, profile := splitMigrationsAtVersion(t, 664)
+	prefix, target := splitMigrationsAtVersion(t, 655)
+	_, next := splitMigrationsAtVersion(t, 656)
+	_, profile := splitMigrationsAtVersion(t, 659)
 	pool, err := pgxpool.New(ctx, createFreshMigrationDatabase(t))
 	if err != nil {
 		t.Fatal(err)
@@ -33,7 +33,7 @@ func TestMigrations0658And0659KeepRowsAndStartWithUnknownFacts(t *testing.T) {
 	for _, seed := range []string{
 		`SELECT set_config('trstctl.tenant_id',$1,true)`,
 		`INSERT INTO certificates(id,tenant_id,subject,sans,issuer,serial,fingerprint,key_algorithm,source,created_at)
-			VALUES('65800000-0000-4000-8000-0000000000c1',$1,'CN=pre-658.example.test',ARRAY['pre-658.example.test'],'CN=CA','01','pre-658','RSA','discovery:network','2026-12-01T00:00:00Z')`,
+			VALUES('65800000-0000-4000-8000-0000000000c1',$1,'CN=pre-655.example.test',ARRAY['pre-655.example.test'],'CN=CA','01','pre-655','RSA','discovery:network','2026-12-01T00:00:00Z')`,
 		`INSERT INTO crypto_assets(id,tenant_id,signature,kind,location,algorithm,key_bits,strength,created_at,event_sequence,is_active)
 			VALUES('65800000-0000-4000-8000-0000000000a1',$1,'certificate-key|app.example:443','certificate-key','app.example:443','RSA',1024,'weak','2026-12-01T00:00:00Z',7,true)`,
 	} {
@@ -64,11 +64,11 @@ func TestMigrations0658And0659KeepRowsAndStartWithUnknownFacts(t *testing.T) {
 	}
 }
 
-// 0660 remembers in which urgency a message named a finding. A finding from before was named
+// 0657 remembers in which urgency a message named a finding. A finding from before was named
 // by nobody as far as the column knows, and keeps everything else.
-func TestMigration0660KeepsFindingsAndStartsWithNoneReported(t *testing.T) {
+func TestMigration0657KeepsFindingsAndStartsWithNoneReported(t *testing.T) {
 	ctx := context.Background()
-	prefix, target := splitMigrationsAtVersion(t, 660)
+	prefix, target := splitMigrationsAtVersion(t, 657)
 	pool, err := pgxpool.New(ctx, createFreshMigrationDatabase(t))
 	if err != nil {
 		t.Fatal(err)
@@ -107,7 +107,7 @@ func TestMigration0660KeepsFindingsAndStartsWithNoneReported(t *testing.T) {
 	count, sum := checksumQuery(t, ctx, pool, findings)
 	applyMigrationFiles(t, ctx, pool, []migrationFile{target})
 	if n, after := checksumQuery(t, ctx, pool, findings); count != 1 || n != count || after != sum {
-		t.Errorf("0660 changed a finding: %d/%s before, %d/%s after", count, sum, n, after)
+		t.Errorf("0657 changed a finding: %d/%s before, %d/%s after", count, sum, n, after)
 	}
 	var reported string
 	if err := pool.QueryRow(ctx, `SELECT alert_reported FROM discovery_findings WHERE tenant_id=$1`, tenant).Scan(&reported); err != nil || reported != "" {

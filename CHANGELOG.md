@@ -35,7 +35,7 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A certificate whose own client renews it (ACME, EST, SCEP, CMP, Kubernetes) no longer looks like a problem early in its life:
   the list says "Its client renews it (EST)" and shows the problem only when the server says the client is late. A certificate
   that lives under seven days shows the time of its end and the time left. The detail says that trstctl issued it, over which
-  protocol and under which profile (migration 0664), and offers the certificate for download. A renewal that EST, SCEP or CMP
+  protocol and under which profile (migration 0659), and offers the certificate for download. A renewal that EST, SCEP or CMP
   proves by its authenticated certificate, or that an ACME account repeats for the same names, replaces the older certificate at
   once, even early, and the two link to each other. A profile has `default_owner_id`: the team that owns what it issues to devices
   that enroll by themselves; a renewal keeps the owner of the certificate before it. A refused single-operator approval says which
