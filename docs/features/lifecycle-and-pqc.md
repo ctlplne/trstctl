@@ -1850,7 +1850,7 @@ its job queued, not that it reached the destination. Until a target's agent
 claims and runs the job, `inventory_state` stays `issued`; `delivery_failed`,
 `delivered` and `served` are the outcomes. A job nothing claims (for example a network target
 whose relay agent or required role is not set) stays queued under
-**Operations → Jobs**, and `trstctl-cli connector target cancel` withdraws it.
+**Operations → Jobs and queues**, and `trstctl-cli connector target cancel` withdraws it.
 
 | State | What the operator knows |
 | --- | --- |

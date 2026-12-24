@@ -316,7 +316,7 @@ func (a *API) applySwitchingImport(w http.ResponseWriter, r *http.Request) {
 		for _, m := range report.Items {
 			row := store.SwitchingImportRow{Row: m.Row, Outcome: m.Outcome, Gaps: m.Gaps, Reason: m.Reason, Fingerprint: m.Fingerprint,
 				CommonName: m.CommonName, SANs: m.SANs, KeyAlgorithm: m.KeyAlgorithm, Serial: m.Serial, Issuer: m.Issuer,
-				Folder: m.Folder, Application: m.Application, OwnerEmail: m.OwnerEmail, Endpoints: m.Endpoints, CertificateDER: m.DER,
+				Folder: m.Folder, Application: m.Application, Environment: m.Environment, OwnerEmail: m.OwnerEmail, Endpoints: m.Endpoints, CertificateDER: m.DER,
 				CutoverApprovalRequired: m.CutoverApprovalRequired, SourceRoute: m.SourceRoute}
 			if m.SANs == nil {
 				row.SANs = []string{}
@@ -546,13 +546,13 @@ func switchingImportSchemas() map[string]*Schema {
 	outcome := &Schema{Type: "string", Enum: []string{"mapped", "mapped_with_gaps", "duplicate", "unparseable", "expired", "withheld"}}
 	mapped := object(map[string]*Schema{"row": integer(), "outcome": outcome, "gaps": list(str()), "reason": str(),
 		"duplicate_of": integer(), "fingerprint_sha256": str(), "common_name": str(), "sans": list(str()), "serial": str(),
-		"issuer": str(), "not_after": ts(), "key_algorithm": str(), "folder": str(), "application": str(), "owner_email": str(),
+		"issuer": str(), "not_after": ts(), "key_algorithm": str(), "folder": str(), "application": str(), "environment": str(), "owner_email": str(),
 		"owner_name": str(), "owner_id": str(), "endpoints": list(str()), "renewal_window_days": integer(), "has_pem": boolean(),
 		"source_route": ref("SwitchingSourceRoute"), "cutover_approval_required": boolean(), "known_certificate_id": str(), "unmapped_count": integer(), "unmapped_columns": list(str())}, "row", "outcome", "has_pem")
 	folder := object(map[string]*Schema{"folder": str(), "profile": str(), "rows": integer(), "renewal_window_days": integer(),
 		"key_algorithm": str(), "conflicts": list(str())}, "folder", "profile", "rows")
-	owner := object(map[string]*Schema{"email": str(), "name": str(), "application": str(), "owner_id": str(), "create": boolean(),
-		"rows": integer()}, "email", "create", "rows")
+	owner := object(map[string]*Schema{"email": str(), "name": str(), "application": str(), "environment": str(), "owner_id": str(), "create": boolean(),
+		"rows": integer(), "missing": list(str())}, "email", "create", "rows")
 	watchStatus := &Schema{Type: "string", Enum: []string{"matched", "serves_other", "unreachable", "no_endpoint", "serves_trstctl",
 		"renewed_by_other_product"}}
 	watch := object(map[string]*Schema{"round": integer(), "pending": integer(), "allow_private_endpoint": boolean(),

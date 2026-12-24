@@ -2395,7 +2395,7 @@ writes and warnings) and enables with `POST /api/v1/privacy/event-protection`
 (`privacy:write`, `Idempotency-Key`, answers 202), naming that registration and
 a retention window its own policy chooses; trstctl never picks one. The CLI is
 `trstctl-cli privacy event-protection status|preview|enable`, and the console has
-**Privacy → Event-field protection**. The operator first sets
+**Operations → Evidence privacy → Event-field protection (crypto-shred)**. The operator first sets
 `privacy.event_protection.key_directory`; that setting enables no tenant. A
 bounded worker creates the tenant key and records its activation. Status reads
 `active` only after that key reads back; a missing key answers 503 with a fixed
@@ -4085,7 +4085,7 @@ than sending an operator looking for a credential that was never there.
   confirmation.
 - Approved SSH fleet trust changes (A226) are served through
   `/api/v1/ssh/trust-fleet/{preview,approvals,rollouts}`, the matching
-  `ssh trust-fleet` CLI, and **SSH access → Trust rollout**. Each enrolled
+  `ssh trust-fleet` CLI, and **Workloads & Machines → SSH access**. Each enrolled
   host still needs local `--ssh-trust-fleet --ssh-trust-confirm`, a staged
   public CA and its own file/command policy. Skipped hosts stay in the exact
   reviewed roster and receive no job. Default two-person approval binds the
@@ -7724,7 +7724,8 @@ signer seals under its own KEK file, which the control plane does not mount
 signer-only volume in Compose. An older store moves once with
 `--kek-migrate-from` or `--rewrap-keystore --rewrap-to-kek`. The
 single-binary child signer still shares the deployment KEK and is for
-evaluation only. The signer's KEK is not in the full backup.
+evaluation only. The signer's KEK is not in the full backup. The Compose stack's
+[backup command](runbooks/compose-backup-restore.md) saves it, encrypted with your backup key.
 The chart runs the HSM signer image for a PKCS#11 HSM behind the adapter with
 `signer.hsm.enabled` (A200-L3: the image by digest, its `trstctl-signer-hsm`, the
 vendor module from operator-supplied volumes; proven by `helm template` in both

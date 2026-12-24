@@ -129,3 +129,12 @@ func TestMigration0662KeepsCeremonies(t *testing.T) {
 		`INSERT INTO ca_key_ceremonies (id, tenant_id, purpose, threshold, status, created_at)
 		 VALUES ('66690000-0000-4000-8000-0000000000c1', $1, 'create-root:sha256:one', 2, 'pending', '2026-12-01T00:00:00Z')`)
 }
+
+// 0664 keeps the rows of an import from another product. One from before it names no environment.
+func TestMigration0664KeepsImportedRows(t *testing.T) {
+	addedColumnKeepsRows(t, 664, "switching_import_rows", "environment", "",
+		`INSERT INTO switching_imports (id, tenant_id, name, format, preview_digest, rows_total, status, created_by, created_at, event_sequence)
+		 VALUES ('66690000-0000-4000-8000-0000000000d1', $1, 'export', 'trstctl.switching-export/v1', 'sha256:one', 1, 'recording', 'ana', '2026-12-01T00:00:00Z', 1)`,
+		`INSERT INTO switching_import_rows (tenant_id, import_id, row_number, outcome, application, owner_email, event_sequence)
+		 VALUES ($1, '66690000-0000-4000-8000-0000000000d1', 1, 'mapped', 'shop', 'ana@example.test', 1)`)
+}

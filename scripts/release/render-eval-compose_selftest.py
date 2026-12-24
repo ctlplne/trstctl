@@ -14,16 +14,28 @@ args = [sys.executable, str(script), repository, *digests]
 manifest = subprocess.check_output(args)
 model = json.loads(manifest)
 services = model["services"]
-assert set(services) == {"postgres", "nats", "signer", "signer-init", "trstctl", "nats-key", "verdict-key-init"}
+assert set(services) == {"postgres", "nats", "signer", "signer-init", "trstctl", "nats-key", "verdict-key-init", "backup", "restore"}
 assert "name" not in model and all(v == {} for v in model["volumes"].values())
 for service, value in services.items():
     index = 1 if service == "postgres" else 2 if service == "nats" else 0
     assert value["image"] == repository + "@" + digests[index]
     assert "build" not in value
-    assert all(mount["type"] == "volume" for mount in value.get("volumes", []))
+    assert all(mount["type"] == "volume" or (service in ("backup", "restore") and mount["target"] == "/backups")
+               for mount in value.get("volumes", []))
     assert all(port["host_ip"] == "127.0.0.1" for port in value.get("ports", []))
-    if service != "signer":
+    if service not in ("signer", "backup", "restore"):
         assert "signerkek" not in [mount["source"] for mount in value.get("volumes", [])]
+# Each published port is one setting in .env, and the address that agents are told follows the agent port.
+assert [port["published"] for port in services["trstctl"]["ports"]] == [
+    "${TRSTCTL_CONSOLE_PORT:-8443}", "${TRSTCTL_AGENT_PORT:-19443}", "${TRSTCTL_RENEWAL_PORT:-19444}"]
+assert services["trstctl"]["environment"]["TRSTCTL_AGENT_CHANNEL_PUBLIC_ADDRESS"] == "localhost:${TRSTCTL_AGENT_PORT:-19443}"
+# The one-command backup and restore bring the same custody, and share only the folder for backups with the host.
+for tool in ("backup", "restore"):
+    assert [mount["source"] for mount in services[tool]["volumes"] if mount["type"] == "bind"] == ["${TRSTCTL_BACKUP_DIR:-./backups}"]
+    assert services[tool]["environment"]["TRSTCTL_POSTGRES_DSN"].startswith("postgres://trstctl:${TRSTCTL_EVAL_DB_PASSWORD")
+    assert services[tool]["entrypoint"][:3] == ["/usr/local/bin/trstctl", "stack", tool]
+assert services["backup"]["profiles"] == ["backup"] and services["restore"]["profiles"] == ["restore"]
+assert all(mount.get("read_only") for mount in services["backup"]["volumes"] if mount["target"] != "/backups")
 assert services["trstctl"]["depends_on"]["signer-init"]["condition"] == "service_completed_successfully"
 environment = services["trstctl"]["environment"]
 assert environment["TRSTCTL_AUTH_OIDC_ENABLED"] == "false" and environment["TRSTCTL_SETUP_PRINT_LINK"] == "never"

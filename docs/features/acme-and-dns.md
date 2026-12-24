@@ -506,7 +506,7 @@ order-time denial stops before any `acme.dns01.present` outbox row or DNS provid
 The check runs before the CA is asked to sign, so a CAA violation surfaces with a clear
 reason instead of a confusing downstream rejection. RFC 8659.
 
-The **Protocols → DNS-01 preflight** turns that gate into a complete operator workflow.
+The **Certificates → How machines request credentials → Propagation preflight** turns that gate into a complete operator workflow.
 It reads authoritative DNS live and shows the DNS name that sets the rule, every public
 CAA record in that governing set, the issuers parsed from the relevant `issue` or
 `issuewild` properties, and the issuer configured in trstctl. It leads with one of five

@@ -80,6 +80,10 @@ func (o *Orchestrator) StartSwitchingImport(ctx context.Context, tenantID string
 		batch := rows[i:end]
 		version := 1
 		for _, row := range batch {
+			if row.Environment != "" {
+				version = projections.SwitchingInventoryOnlyVersion
+				break
+			}
 			if row.SourceRoute != nil {
 				version = projections.SwitchingSourceRouteVersion
 				if row.SourceRoute.InventoryOnly {
@@ -160,9 +164,16 @@ func (o *Orchestrator) ApplySwitchingImportRows(ctx context.Context, tenantID st
 						name = row.Application + " (" + row.OwnerEmail + ")"
 					}
 					created, err := o.CreateOwnerRecord(ctx, store.Owner{TenantID: tenantID, Kind: store.OwnerTeam, Name: name,
-						Email: row.OwnerEmail, ApplicationID: row.Application})
+						Email: row.OwnerEmail, ApplicationID: row.Application, Environment: row.Environment})
 					if err != nil {
 						return 0, false, err
+					}
+					// The importer reviewed this export, so an owner that it names completely is
+					// as current as the file says. An incomplete one stays unattested.
+					if created.OwnershipComplete() {
+						if _, err := o.AttestOwnership(ctx, tenantID, created.ID, imp.CreatedBy); err != nil {
+							return 0, false, err
+						}
 					}
 					ownerID = created.ID
 					byKey[key] = ownerID

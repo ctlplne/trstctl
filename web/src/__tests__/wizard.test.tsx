@@ -262,6 +262,16 @@ describe("first-run wizard", () => {
     expect(await screen.findByText("Deployment encryption key loaded")).toBeInTheDocument();
     expect(screen.getByText("trstctl admin key-backup create --kit ./trstctl-deployment-key.jwe")).toBeInTheDocument();
     expect(screen.queryByLabelText(/passphrase/i)).not.toBeInTheDocument();
+    // A Compose install has two forms, and each names its folder: the installer's stack folder and a source checkout.
+    const stack = screen.getByText(/^docker compose exec -T trstctl .* create .* --passphrase-file - < passphrase.txt/);
+    expect(stack).toHaveTextContent("docker compose cp trstctl:/data/trstctl-deployment-key.jwe ./trstctl-deployment-key.jwe");
+    expect(stack).not.toHaveTextContent("deploy/docker/docker-compose.yml");
+    const checkout = screen.getByText(
+      /^docker compose -f deploy\/docker\/docker-compose.yml exec -T trstctl .* verify .* --passphrase-file - < passphrase.txt/,
+    );
+    expect(checkout).toBeInTheDocument();
+    expect(screen.getByText(/Started with the installer’s Compose option/)).toBeInTheDocument();
+    expect(screen.getByText(/Started from a source checkout/)).toBeInTheDocument();
     // A Helm install has its own form of the same commands, against the control-plane pod.
     expect(screen.getByText("Helm install commands")).toBeInTheDocument();
     expect(

@@ -18,7 +18,7 @@ gh issue create --repo ctlplne/trstctl \
 
 Put only these items in `defect-report.md`:
 
-1. the exact build version and source commit from **Trust Operations → System health**;
+1. the exact build version and source commit from **Operations → System health**;
 2. the page or command and the smallest safe reproduction sequence;
 3. what you expected and what happened instead;
 4. timestamps with timezone;

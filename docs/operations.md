@@ -178,7 +178,7 @@ without changing anything ([Database migrations & upgrades](migrations.md)).
 | --- | --- |
 | [Install](runbooks/install.md) | a production install, proven before it takes traffic |
 | [Upgrade and rollback](runbooks/upgrade-rollback.md) | the chart upgrade, the database preflight, both rollback methods |
-| [Compose evaluation](runbooks/compose-upgrade.md) | backup, preflight, upgrade and rollback of the Compose stack |
+| [Compose evaluation](runbooks/compose-backup-restore.md) | backup and restore of the Compose stack, and its [upgrade and rollback](runbooks/compose-upgrade.md) |
 | [Disaster recovery drill](runbooks/disaster-recovery-drill.md) | backup, restore into an isolated target, the read-back checks |
 | [Failover](runbooks/failover.md) | replica, leader, datastore and signer failover |
 | [Failover rehearsal](runbooks/failover-rehearsal.md) | two replicas and their signer on one computer, and the signing keys under a KMS |

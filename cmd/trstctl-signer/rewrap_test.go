@@ -70,8 +70,46 @@ func c0032Store(t *testing.T, keystore, kekFile string) []byte {
 	return c0032PublicKey(t, keystore, kekFile)
 }
 
+// c0032StoreKey adds the signer key id to the key store, sealed under the KEK
+// at kekFile (created when absent). The key is made in a store of its own and
+// its file copied in, so a store can hold keys sealed under different KEKs.
+func c0032StoreKey(t *testing.T, keystore, kekFile, id string) []byte {
+	t.Helper()
+	scratch := filepath.Join(t.TempDir(), "keys")
+	wrapper, err := kek.LoadOrCreate(kekFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer wrapper.Destroy()
+	server, err := signing.NewPersistentServer(signing.NewKeyStore(scratch, wrapper))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := server.GenerateKey(context.Background(), &signerpb.GenerateKeyRequest{
+		Algorithm: signerpb.Algorithm_ALGORITHM_ECDSA_P256, RequestedId: id,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := os.ReadFile(filepath.Join(scratch, id+".key")) // #nosec G304 -- test-only path under t.TempDir
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(keystore, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(keystore, id+".key"), sealed, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return c0032PublicKeyOf(t, scratch, kekFile, id)
+}
+
 // c0032PublicKey opens the key store cold under the KEK at kekFile.
 func c0032PublicKey(t *testing.T, keystore, kekFile string) []byte {
+	t.Helper()
+	return c0032PublicKeyOf(t, keystore, kekFile, "issuing-key")
+}
+
+func c0032PublicKeyOf(t *testing.T, keystore, kekFile, id string) []byte {
 	t.Helper()
 	wrapper, err := kek.Load(kekFile)
 	if err != nil {
@@ -82,7 +120,7 @@ func c0032PublicKey(t *testing.T, keystore, kekFile string) []byte {
 	if err != nil {
 		t.Fatalf("open the key store under %s: %v", kekFile, err)
 	}
-	resp, err := server.GetPublicKey(context.Background(), &signerpb.GetPublicKeyRequest{Handle: &signerpb.KeyHandle{Id: "issuing-key"}})
+	resp, err := server.GetPublicKey(context.Background(), &signerpb.GetPublicKeyRequest{Handle: &signerpb.KeyHandle{Id: id}})
 	if err != nil {
 		t.Fatalf("the key does not open under %s: %v", kekFile, err)
 	}
@@ -193,11 +231,84 @@ func TestC0032KEKMigrateFromRunsOnceAndOnlyWhenNeeded(t *testing.T) {
 			t.Fatal(err)
 		}
 		deployment.Destroy()
-		if _, err := migrateKeystoreKEK(keystore, own, shared, now, io.Discard); err == nil || !strings.Contains(err.Error(), "drop --kek-migrate-from") {
+		if _, err := migrateKeystoreKEK(keystore, own, shared, now, io.Discard); err == nil ||
+			!strings.Contains(err.Error(), "opens under neither the old KEK nor the signer's own KEK") ||
+			!strings.Contains(err.Error(), "restore the KEK file it was sealed under") {
 			t.Fatalf("migration from the wrong KEK = %v, want a refusal that says what to do", err)
 		}
 		if after := c0032PublicKey(t, keystore, other); string(after) != string(before) {
 			t.Fatal("a refused migration changed the key store")
+		}
+	})
+	t.Run("a restored store that is under the signer's own KEK already", func(t *testing.T) {
+		dir := t.TempDir()
+		keystore, shared, own := filepath.Join(dir, "keys"), filepath.Join(dir, "deployment-kek.bin"), filepath.Join(dir, "signer-kek.bin")
+		before := c0032Store(t, keystore, own)
+		deployment, err := kek.LoadOrCreate(shared)
+		if err != nil {
+			t.Fatal(err)
+		}
+		deployment.Destroy()
+		var out strings.Builder
+		moved, err := migrateKeystoreKEK(keystore, own, shared, now, &out)
+		if err != nil || moved {
+			t.Fatalf("restored store: moved=%v err=%v", moved, err)
+		}
+		if !strings.Contains(out.String(), "sealed under the signer's own KEK") {
+			t.Fatalf("the start did not say that the store is settled: %q", out.String())
+		}
+		if after := c0032PublicKey(t, keystore, own); string(after) != string(before) {
+			t.Fatal("the key changed")
+		}
+		if backups, _ := filepath.Glob(keystore + ".pre-rewrap-*"); len(backups) != 0 {
+			t.Fatalf("a store that needed no move left rollback copies: %v", backups)
+		}
+		if _, err := os.Stat(keystoreKEKMarker(keystore)); err != nil {
+			t.Fatalf("the settled marker is missing, so every start would look again: %v", err)
+		}
+	})
+	t.Run("a store with some keys under each KEK", func(t *testing.T) {
+		dir := t.TempDir()
+		keystore, shared, own := filepath.Join(dir, "keys"), filepath.Join(dir, "deployment-kek.bin"), filepath.Join(dir, "signer-kek.bin")
+		oldPublic := c0032StoreKey(t, keystore, shared, "old-key")
+		newPublic := c0032StoreKey(t, keystore, own, "new-key")
+		moved, err := migrateKeystoreKEK(keystore, own, shared, now, io.Discard)
+		if err != nil || !moved {
+			t.Fatalf("mixed store: moved=%v err=%v", moved, err)
+		}
+		if got := c0032PublicKeyOf(t, keystore, own, "old-key"); string(got) != string(oldPublic) {
+			t.Fatal("the key that was under the old KEK changed")
+		}
+		if got := c0032PublicKeyOf(t, keystore, own, "new-key"); string(got) != string(newPublic) {
+			t.Fatal("the key that was under the signer's KEK changed")
+		}
+	})
+	t.Run("a store with one key under neither KEK", func(t *testing.T) {
+		dir := t.TempDir()
+		keystore, shared, own, other := filepath.Join(dir, "keys"), filepath.Join(dir, "deployment-kek.bin"), filepath.Join(dir, "signer-kek.bin"), filepath.Join(dir, "other.bin")
+		c0032StoreKey(t, keystore, own, "own-key")
+		c0032StoreKey(t, keystore, other, "stranger-key")
+		before, err := os.ReadFile(filepath.Join(keystore, "stranger-key.key")) // #nosec G304 -- test-only path under t.TempDir
+		if err != nil {
+			t.Fatal(err)
+		}
+		deployment, err := kek.LoadOrCreate(shared)
+		if err != nil {
+			t.Fatal(err)
+		}
+		deployment.Destroy()
+		if _, err := migrateKeystoreKEK(keystore, own, shared, now, io.Discard); err == nil ||
+			!strings.Contains(err.Error(), "stranger-key.key opens under neither the old KEK nor the signer's own KEK") {
+			t.Fatalf("a key under neither KEK = %v, want it named", err)
+		}
+		if after, _ := os.ReadFile(filepath.Join(keystore, "stranger-key.key")); string(after) != string(before) { // #nosec G304 -- test-only path under t.TempDir
+			t.Fatal("a refused migration changed the key store")
+		}
+		if backups, _ := filepath.Glob(keystore + ".pre-rewrap-*"); len(backups) != 0 {
+			t.Fatalf("a refused migration left rollback copies: %v", backups)
+		}
+		if _, err := os.Stat(keystoreKEKMarker(keystore)); err == nil {
+			t.Fatal("a refused migration marked the store as settled")
 		}
 	})
 	t.Run("not asked", func(t *testing.T) {

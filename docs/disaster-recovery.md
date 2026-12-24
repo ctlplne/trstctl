@@ -350,12 +350,14 @@ event-cut sequence in its header and trailer. Mutations after that cut are
 intentionally absent from both artifacts and are captured by a later backup.
 
 In the Docker Compose evaluation topology, the serving control plane deliberately
-does not mount signer custody. Run the [dedicated one-shot backup
-worker](https://github.com/ctlplne/trstctl/blob/main/deploy/docker/README.md#back-up-the-evaluation-stack) with the exact
-image and a read-only signer-key volume. The command checks for the issuing-CA
-and audit-export sealed handles before exporting the event and PostgreSQL state;
-a directory that merely exists at the expected path is insufficient. A successful
-manifest still needs an isolated restore drill to qualify all captured keys and
+does not mount signer custody. The stack has two one-shot services for this, `backup` and
+`restore`, which mount the custody read-only (backup) or write it (restore) and take
+the backup key on standard input. They also save and restore the keys that a full backup leaves
+out: the deployment KEK, the signer's own KEK and the event authentication key. The
+[Compose backup and restore runbook](runbooks/compose-backup-restore.md) has the commands. The
+command checks for the issuing-CA and audit-export sealed handles before exporting the event and
+PostgreSQL state; a directory that merely exists at the expected path is insufficient. A
+successful manifest still needs an isolated restore drill to qualify all captured keys and
 independent state. Keep the encryption key outside the artifact directory.
 
 A subject erasure can briefly have sanitized replacement history ready while its
@@ -1211,6 +1213,10 @@ What a restore loses is everything since the last backup. Three things make the 
 ## DR runbook
 
 ### Scenario A — loss of the datastore (PostgreSQL and/or NATS)
+
+For the Docker Compose evaluation, the [Compose backup and restore
+runbook](runbooks/compose-backup-restore.md) replaces these steps: one command puts the keys, the
+signer's key store, the event log and the database back into an empty project.
 
 With an external signer on plain hosts, follow
 [One signer beside several replicas](#one-signer-beside-several-replicas-on-plain-hosts): the

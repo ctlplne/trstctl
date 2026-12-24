@@ -502,7 +502,7 @@ today (see [Current limitations](../limitations.md) and
    pipeline and the public leaf is projected into certificate inventory. See
    [Secrets](../features/secrets.md).
 
-   In the console, open **Secrets → Engines → Certificate request**. The three-step
+   In the console, open **Secrets → Automatic secret sources → Certificate request**. The three-step
    journey first configures custody/name/lifetime, then asks the server to review the
    exact CA, profile, key, revocation, audit, effects, recovery, and verification plan
    without signing or writing. Only a ready, unchanged plan enables **Issue reviewed

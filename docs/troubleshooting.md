@@ -169,7 +169,7 @@ renew it any more. When you restart such an agent, its log says
 
 The control plane makes no token (`409`) while the agent still has a valid certificate.
 If the host was rebuilt, the agent lost its key, or somebody else may have it, revoke
-what the agent has first: **Agents → Revoke certificate → Every working certificate**.
+what the agent has first: **Workloads & Machines → Agents → Revoke certificate**, then **Every working certificate (the host is lost, rebuilt or compromised)**.
 From the command line:
 
 ```bash
@@ -480,8 +480,7 @@ If the same page fails again, capture the browser console error and build a
 redacted support bundle with the command below. Follow
 [support and defect reporting](support.md) for the authenticated repository issue
 command, required evidence, and fallback when repository access is unavailable.
-Include the exact build version and commit from **Trust Operations → System
-health**, reproduction steps, expected behavior, and the sanitized bundle only
+Include the exact build version and commit from **Operations → System health**, reproduction steps, expected behavior, and the sanitized bundle only
 after you review it.
 Report a possible security vulnerability using the
 [private reporting path](security/reporting.md); do not put sensitive evidence in

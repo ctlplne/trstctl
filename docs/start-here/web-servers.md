@@ -36,7 +36,7 @@ pages in the order you will use them and links the full journey for each step.
    `trstctl-cli discovery runs get ID` prints it.
 2. **Discover → Findings → Review finding → Claim**: create the identity from the
    finding and claim it as managed.
-3. **Connectors → Destinations and safe actions → Add destination**: pick the web
+3. **Operations → Where credentials are installed → Destinations and safe actions → Add destination**: pick the web
    server family; the form seeds the host-executed template (certificate and key
    paths, `verify_address`, `verify_server_name`). Adjust the paths. A new web
    server needs some certificate at those paths to start; a temporary self-signed
@@ -54,7 +54,7 @@ pages in the order you will use them and links the full journey for each step.
    automatic renewal window is on **Identities → Lifecycle automation**. To watch
    unattended renewals during an evaluation, use a short profile as described in
    [short lifetimes for an evaluation](../features/lifecycle-and-pqc.md#short-lifetimes-for-an-evaluation).
-7. **Notifications → Routing policies**: route the owner to your incident channel,
+7. **Operations → Alerts and delivery → Routing policies**: route the owner to your incident channel,
    **Review exact route**, save, then **Channels & test → Queue test**. Export the
    evidence bundle from **Audit → Signatures and evidence export**.
 

@@ -35,7 +35,7 @@ const Format = "trstctl.switching-export/v1"
 // Fields are the canonical fields an export row may carry.
 var Fields = []string{
 	"certificate_pem", "fingerprint_sha256", "certificate_status", "common_name", "sans", "serial", "issuer", "not_after",
-	"folder", "application", "owner_email", "owner_name", "renewal_managed", "renewal_window_days",
+	"folder", "application", "environment", "owner_email", "owner_name", "renewal_managed", "renewal_window_days",
 	"key_algorithm", "endpoints", "inventory_only", "cutover_approval_required", "source_policy", "source_ca_account", "source_deployment_target",
 }
 
@@ -128,6 +128,7 @@ type Mapped struct {
 	KeyAlgorithm            string       `json:"key_algorithm,omitempty"`
 	Folder                  string       `json:"folder,omitempty"`
 	Application             string       `json:"application,omitempty"`
+	Environment             string       `json:"environment,omitempty"`
 	OwnerEmail              string       `json:"owner_email,omitempty"`
 	OwnerName               string       `json:"owner_name,omitempty"`
 	OwnerID                 string       `json:"owner_id,omitempty"`
@@ -158,9 +159,13 @@ type OwnerMatch struct {
 	Email       string `json:"email"`
 	Name        string `json:"name,omitempty"`
 	Application string `json:"application,omitempty"`
+	Environment string `json:"environment,omitempty"`
 	OwnerID     string `json:"owner_id,omitempty"`
 	Create      bool   `json:"create"`
 	Rows        int    `json:"rows"`
+	// Missing names what the export does not say about an owner it creates,
+	// so the owner is not complete: it needs an application and an environment.
+	Missing []string `json:"missing,omitempty"`
 }
 
 // OwnerKey is how an owner is matched: its email (any case) in its
@@ -818,13 +823,18 @@ func Map(rows []Row, existing ExistingOwners, now time.Time) Report {
 				key := OwnerKey(m.OwnerEmail, m.Application)
 				o := owners[key]
 				if o == nil {
-					o = &OwnerMatch{Email: m.OwnerEmail, Name: m.OwnerName, Application: m.Application}
+					o = &OwnerMatch{Email: m.OwnerEmail, Name: m.OwnerName, Application: m.Application, Environment: m.Environment}
 					if id, ok := existing[key]; ok {
 						o.OwnerID = id
 					} else {
 						o.Create = true
 					}
 					owners[key] = o
+				}
+				if o.Environment == "" {
+					o.Environment = m.Environment
+				} else if m.Environment != "" && !strings.EqualFold(o.Environment, m.Environment) {
+					m.Gaps = append(m.Gaps, "owner is named with conflicting environments")
 				}
 				o.Rows++
 				m.OwnerID = o.OwnerID
@@ -857,6 +867,9 @@ func Map(rows []Row, existing ExistingOwners, now time.Time) Report {
 	}
 	sort.Slice(report.Folders, func(i, j int) bool { return report.Folders[i].Folder < report.Folders[j].Folder })
 	for _, o := range owners {
+		if o.Create {
+			o.Missing = missingOwnerFacts(*o)
+		}
 		report.Owners = append(report.Owners, *o)
 	}
 	sort.Slice(report.Owners, func(i, j int) bool {
@@ -873,6 +886,77 @@ func Map(rows []Row, existing ExistingOwners, now time.Time) Report {
 	return report
 }
 
+// missingOwnerFacts lists what an owner needs to be complete and the export left out.
+func missingOwnerFacts(o OwnerMatch) []string {
+	var missing []string
+	if o.Application == "" {
+		missing = append(missing, "application")
+	}
+	if o.Environment == "" {
+		missing = append(missing, "environment")
+	}
+	return missing
+}
+
+// unmappedGap names the columns of a row that the column map does not know, each
+// with the closest column that it does know.
+func unmappedGap(row Row) string {
+	parts := make([]string, 0, len(row.UnmappedColumns))
+	for _, header := range row.UnmappedColumns {
+		part := strconv.Quote(header)
+		if near := closestField(header); near != "" {
+			part += " (closest known column: " + near + ")"
+		}
+		parts = append(parts, part)
+	}
+	gap := "export fields have no destination in the column map"
+	if len(parts) == 0 {
+		return gap
+	}
+	gap += ": " + strings.Join(parts, ", ")
+	if more := row.UnmappedCount - len(parts); more > 0 {
+		gap += fmt.Sprintf(" and %d more", more)
+	}
+	return gap
+}
+
+// closestField returns the canonical column that header most resembles, or an
+// empty string when none is near enough to be a likely misspelling or another name for it.
+func closestField(header string) string {
+	h := strings.NewReplacer(" ", "_", "-", "_").Replace(strings.ToLower(strings.TrimSpace(header)))
+	best, bestDistance := "", 4
+	for _, field := range Fields {
+		d := editDistance(h, field)
+		if strings.HasPrefix(field, h) && len(h) >= 3 || strings.Contains(field, h) && len(h) >= 4 || strings.Contains(h, field) && len(field) >= 6 {
+			d = min(d, 1)
+		}
+		if d < bestDistance {
+			best, bestDistance = field, d
+		}
+	}
+	return best
+}
+
+func editDistance(a, b string) int {
+	prev := make([]int, len(b)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		cur := make([]int, len(b)+1)
+		cur[0] = i
+		for j := 1; j <= len(b); j++ {
+			cost := 1
+			if a[i-1] == b[j-1] {
+				cost = 0
+			}
+			cur[j] = min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
+		}
+		prev = cur
+	}
+	return prev[len(b)]
+}
+
 func appendOnce(list []string, v string) []string {
 	for _, have := range list {
 		if have == v {
@@ -887,7 +971,7 @@ func appendOnce(list []string, v string) []string {
 func mapRow(row Row, now time.Time) Mapped {
 	m := Mapped{Row: row.Number, OwnerID: row.ResolvedOwnerID, UnmappedCount: row.UnmappedCount, UnmappedColumns: row.UnmappedColumns}
 	if row.UnmappedCount > 0 {
-		m.Gaps = append(m.Gaps, "export fields have no destination in the column map")
+		m.Gaps = append(m.Gaps, unmappedGap(row))
 	}
 	f := row.Fields
 	if msg, bad := f["_error"]; bad {
@@ -903,7 +987,7 @@ func mapRow(row Row, now time.Time) Mapped {
 		required := value == "true"
 		m.CutoverApprovalRequired = &required
 	}
-	m.Application = f["application"]
+	m.Application, m.Environment = f["application"], f["environment"]
 	m.OwnerEmail, m.OwnerName = f["owner_email"], f["owner_name"]
 	m.KeyAlgorithm = f["key_algorithm"]
 	if days, err := strconv.Atoi(f["renewal_window_days"]); err == nil && days > 0 && days <= 365 {

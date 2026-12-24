@@ -115,6 +115,7 @@ nav:
           - Disaster recovery drill: runbooks/disaster-recovery-drill.md
           - Migrations and upgrades: migrations.md
           - Upgrade rollback: runbooks/upgrade-rollback.md
+          - Compose backup and restore: runbooks/compose-backup-restore.md
           - Compose upgrade: runbooks/compose-upgrade.md
           - Host upgrade: runbooks/upgrade-hosts.md
           - Failover rehearsal: runbooks/failover-rehearsal.md

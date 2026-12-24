@@ -19,29 +19,18 @@ project="$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' .env)"
 
 ## Back up
 
-The backup holds the database, the event history and the sealed signing keys. It is
-encrypted with a key you keep separately.
+The backup holds the database, the event history, the sealed signing keys and the stack's own
+keys. It is encrypted with a key that you keep somewhere else. One command makes it; the
+[backup and restore runbook](compose-backup-restore.md) has the key, the folder, what a backup
+does not hold and the restore:
 
 ```bash
-umask 077
-mkdir -p backups
-test -f backup.key || openssl rand -out backup.key 32
-docker compose run --rm --no-deps -T \
-  -v "${project}_signerkeys:/data/signer:ro" \
-  -v "$PWD/backup.key:/run/backup.key:ro" -v "$PWD/backups:/backups" \
-  -e TRSTCTL_SIGNER_KEY_STORE_DIR=/data/signer/keys \
-  -e TRSTCTL_BACKUP_ENCRYPTION_KEY_FILE=/run/backup.key \
-  trstctl --full-backup-dir="/backups/before-$new"
+docker compose run --rm -T backup < /safe/place/backup.key
+backup_name="$(ls -1t backups | head -n 1)"
 ```
 
-The command ends with `wrote full backup with 7 artifacts`. On Linux the container's
-user must own the key and the directory first:
-`sudo chown 65532 backup.key backups`.
-
-A restore needs this backup, `backup.key` and the installation's own keys, which are
-in the Docker volumes `secrets` and `signerkek`. Keep copies of all of them somewhere
-else before you delete a volume. [Restoring](../disaster-recovery.md#restoring) has
-the steps.
+The command ends with `wrote stack backup stack-<date>T<time>Z with 8 artifacts`; `backup_name`
+holds that folder name. Keep a copy of the folder, and your key, somewhere else before you go on.
 
 ## Ask the new release what it would change
 
@@ -55,14 +44,15 @@ docker run --rm --network "${project}_default" \
   -v "${project}_secrets:/data/secrets:ro" -v "$PWD/backups:/backups:ro" \
   -e TRSTCTL_POSTGRES_MODE=external -e TRSTCTL_POSTGRES_ALLOW_PLAINTEXT=true -e TRSTCTL_POSTGRES_DSN \
   -e TRSTCTL_SECRETS_KEK_FILE=/data/secrets/kek.bin \
-  -e TRSTCTL_BACKUP_DIRECTORY="/backups/before-$new" \
+  -e TRSTCTL_BACKUP_DIRECTORY="/backups/$backup_name" \
   "ghcr.io/ctlplne/trstctl:$new" --upgrade-preflight
 unset TRSTCTL_POSTGRES_DSN
 ```
 
 Continue when it says `upgrade preflight: ready`, and note the `rollback:` line.
 `redeploy_previous_binary` or `none` means that the rollback below is enough.
-`restore_backup` means that a rollback also has to restore the backup you just took.
+`restore_backup` means that a rollback also has to [restore the backup](compose-backup-restore.md#restore)
+you just took, into an empty project.
 
 ## Upgrade
 

@@ -174,7 +174,7 @@ verified fleet receipts.
 
 ### Approved fleet trust changes (A226)
 
-The **Fleet SSH trust changes** panel in **SSH access → Trust rollout** previews
+The **Fleet SSH trust changes** panel in **Workloads & Machines → SSH access** previews
 an exact roster, requests independent approval, starts the approved change, and
 shows each signed host receipt. The matching API is
 `/api/v1/ssh/trust-fleet/{preview,approvals,rollouts}`; the CLI is

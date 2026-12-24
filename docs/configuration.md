@@ -630,8 +630,8 @@ Merge its `external_cas` row into the settings file (`TRSTCTL_CONFIG_FILE`);
 keep your other configured authorities and settings. Replace these example values:
 
 - `tenant_id` must be the UUID of the workspace that will use this issuer.
-  In **Certificate authorities → Add authority → Configure Vault PKI**, use
-  **Copy Vault configuration** to include the current workspace ID automatically.
+  In **Certificates → Certificate authorities → Add authority**, choose the Vault PKI
+  configuration and use **Copy Vault configuration** to include the current workspace ID automatically.
   If using the example from disk, replace its sample UUID. Check the ID against
   the intended workspace before restarting. Keep the Vault token on the host.
 - `id`: the stable registry ID that tenant lifecycle plans will select.
@@ -6386,7 +6386,9 @@ once. Either way the original store is kept beside the new one as
   `--kek-migrate-from <the old KEK file>`. Before it serves, it re-seals the
   key store onto its own KEK, then writes `<keystore>.kek-settled` and never
   migrates again. A signer that starts on an empty key store only writes the
-  marker. The Compose stacks pass the flag always; the chart passes it in an
+  marker. A key store that is under its own KEK already, wholly or in part, as
+  a restored one is, keeps those files and moves only the rest; a key that
+  opens under neither KEK stops the start with its name, and nothing changes. The Compose stacks pass the flag always; the chart passes it in an
   evaluation install and, in production, while
   `signer.kek.migrateFromDeploymentKek=true` (set it for one rollout, then
   remove it so the signer stops mounting the deployment KEK).

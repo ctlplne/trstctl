@@ -106,40 +106,28 @@ again after upgrading.
 
 ## Back up the evaluation stack
 
-The full backup must see the signer's sealed key-store volume as well as the
-control-plane data, PostgreSQL and JetStream. Run the opt-in backup worker from
-the exact local image; the continuously serving control plane keeps its narrower
-mounts. A backup refuses to publish a manifest if either the issuing-CA or audit
-signing handle is absent from the worker's key-store view.
-
-Create an owner-readable `0600` environment file with these five variables:
-
-| Variable | Value |
-| --- | --- |
-| `TRSTCTL_DR_IMAGE` | Exact locally loaded trstctl image reference; defaults to `trstctl-eval:local`. |
-| `TRSTCTL_DR_POSTGRES_DSN` | DSN for this evaluation stack's PostgreSQL service. |
-| `TRSTCTL_DR_NATS_URL` | URL for this evaluation stack's NATS service. |
-| `TRSTCTL_DR_BACKUP_KEY_FILE` | Absolute path to a separate, owner-readable raw backup encryption key file. |
-| `TRSTCTL_DR_OUTPUT_DIR` | Absolute path to a private, writable host directory for the artifact. |
-
-With the seven evaluation services already running, use the same Compose project
-name and files that started them. For the default project:
+The stack has a `backup` service and a `restore` service (each behind a Compose profile, so
+`up` never starts them). Make a key file once and keep it somewhere other than this folder:
 
 ```bash
-docker compose --env-file /secure/trstctl-dr.env \
-  -f deploy/docker/docker-compose.yml \
-  -f deploy/docker/docker-compose.backup.yml \
-  --profile dr run --rm --no-deps dr-backup \
-  --full-backup-dir=/backups/trstctl-eval-2026-10-06
+openssl rand -out /safe/place/backup.key 32
+docker compose -f deploy/docker/docker-compose.yml run --rm -T backup < /safe/place/backup.key
 ```
 
-The backup overlay pulls no image, publishes no port, and mounts signer custody
-read-only into that short-lived worker. Keep the key outside the artifact
-directory. Verify the manifest and perform an isolated full restore before
-treating the artifact as a recovery point; see [Backup and disaster
-recovery](../../docs/disaster-recovery.md). The worker reads the control plane's
-built-in HTTPS certificate and key from the data volume (`/data/tls/internal-server.pem`) too, so a
-restore into the same volume paths keeps the certificate that clients trust.
+The backup is a folder in `deploy/docker/backups` (or `TRSTCTL_BACKUP_DIR`). It holds the database,
+the event log, the signer's key store, the control plane's keys and the stack's own keys, all
+encrypted with your key. To restore after `docker compose down --volumes`:
+
+```bash
+docker compose -f deploy/docker/docker-compose.yml run --rm -T restore < /safe/place/backup.key
+docker compose -f deploy/docker/docker-compose.yml up --detach --wait
+```
+
+The control plane's own HTTPS certificate is part of the backup, so what trusts it keeps
+working. The installer's stack has the same two commands without `-f`. The
+[runbook](../../docs/runbooks/compose-backup-restore.md) says what a backup does not hold. The
+older overlay `docker-compose.backup.yml` backs up from a source checkout against a database that
+you name; it saves neither the stack's keys nor the control plane's keys, and has no restore.
 
 > **Not for production (OPS-007).** The Compose stack bakes a static Postgres
 > password (`trstctl`/`trstctl`) and connects with `sslmode=disable` so it comes

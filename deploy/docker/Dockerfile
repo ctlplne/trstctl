@@ -130,9 +130,12 @@ RUN if [ "${GOFIPS140}" != "off" ]; then \
 # 0700 keeps the secret-bearing dirs owner-only; signer and control plane share the
 # same uid, so both can read the deployment KEK and reach the UDS. /data/signer-kek
 # holds the signer's own KEK and is a volume only the signer mounts (C0032).
+# /run/trstctl-signer-keys is where the one-shot backup and restore services mount the signer's key
+# store volume, because their /data is the control plane's volume.
 RUN install -d -m 0700 -o 65532 -g 65532 \
       /mnt-skel/data /mnt-skel/data/secrets /mnt-skel/data/natsauth /mnt-skel/data/natsconf /mnt-skel/data/signer /mnt-skel/data/signer-kek /mnt-skel/data/ca /mnt-skel/data/tls \
-      /mnt-skel/run/trstctl /mnt-skel/run/trstctl-spiffe
+      /mnt-skel/run/trstctl /mnt-skel/run/trstctl-spiffe \
+      /mnt-skel/run/trstctl-signer-keys
 RUN install -d -m 0750 -o 65532 -g 65532 /mnt-skel/public-trust
 
 # The local click-through demo exercises the real offline-license seam. Its

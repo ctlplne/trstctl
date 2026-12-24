@@ -77,7 +77,7 @@ func TestUnmappedExportColumnsAreVisibleWithoutTheirValues(t *testing.T) {
 		if item.Outcome != OutcomeMappedWithGaps || item.UnmappedCount != 2 || strings.Join(item.UnmappedColumns, ",") != "Approval team,Deployment route" {
 			t.Fatalf("unmapped preview = %+v", item)
 		}
-		if strings.Contains(fmt.Sprint(item), "private-example-value") || strings.Contains(fmt.Sprint(item), "internal-target-id") || report.GapCounts["export fields have no destination in the column map"] != 1 {
+		if strings.Contains(fmt.Sprint(item), "private-example-value") || strings.Contains(fmt.Sprint(item), "internal-target-id") || report.GapCounts[`export fields have no destination in the column map: "Approval team", "Deployment route"`] != 1 {
 			t.Fatal("unsupported values retained or missing row warning")
 		}
 	}
@@ -93,5 +93,56 @@ func TestEquivalentMappingsDoNotDiscardRepeatedValues(t *testing.T) {
 	report := Map(rows, nil, now)
 	if len(report.Owners) != 1 || report.Owners[0].Email != owner || report.Owners[0].Rows != 2 {
 		t.Fatal("equivalent owner columns failed to reconcile")
+	}
+}
+
+// The preview names a column it does not know and offers the closest one it does.
+func TestUnknownColumnsAreNamedWithTheClosestKnownColumn(t *testing.T) {
+	data := "fingerprint_sha256,envrionment,Owner Mail,owner_emial,Seat ID\n" + fingerprintOf(1) + ",prod,a@example.test,a@example.test,seat-7\n"
+	rows, err := Parse([]byte(data), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := Map(rows, nil, now).Items[0]
+	var gap string
+	for _, g := range item.Gaps {
+		if strings.HasPrefix(g, "export fields have no destination") {
+			gap = g
+		}
+	}
+	for _, want := range []string{`"envrionment" (closest known column: environment)`, `"owner_emial" (closest known column: owner_email)`, `"Seat ID"`} {
+		if !strings.Contains(gap, want) {
+			t.Fatalf("gap %q does not say %s", gap, want)
+		}
+	}
+	if strings.Contains(gap, `"Seat ID" (`) {
+		t.Fatalf("a column that resembles no known one was given a suggestion: %q", gap)
+	}
+}
+
+// environment is a known column. It reaches the owner that the import creates, and an
+// owner whose export names no application or environment says what is missing.
+func TestEnvironmentColumnReachesTheOwnerAndMissingFactsAreListed(t *testing.T) {
+	data := "fingerprint_sha256,owner_email,application,environment\n" +
+		fingerprintOf(1) + ",ops@example.test,billing,production\n" +
+		fingerprintOf(2) + ",ops@example.test,billing,\n" +
+		fingerprintOf(3) + ",bare@example.test,,\n"
+	rows, err := Parse([]byte(data), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := Map(rows, nil, now)
+	if report.Items[0].Environment != "production" || report.Items[0].UnmappedCount != 0 {
+		t.Fatalf("environment was not read as a known column: %+v", report.Items[0])
+	}
+	byEmail := map[string]OwnerMatch{}
+	for _, o := range report.Owners {
+		byEmail[o.Email] = o
+	}
+	if o := byEmail["ops@example.test"]; o.Environment != "production" || len(o.Missing) != 0 || o.Rows != 2 {
+		t.Fatalf("owner with application and environment = %+v", o)
+	}
+	if o := byEmail["bare@example.test"]; strings.Join(o.Missing, ",") != "application,environment" {
+		t.Fatalf("owner with neither = %+v, want both named as missing", o)
 	}
 }

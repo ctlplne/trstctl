@@ -899,7 +899,7 @@ then `spiffe-jwt-g2` and so on), its state (`active`, `next`, `retiring` or `ret
 and when it was published, starts signing and retires. The exchanged tokens, the
 Workload API's JWT-SVIDs, `/oauth2/jwks` and the issuer's `jwks.json` all follow the
 same keys, and the rotation is recorded as `workload.jwt_key.rotated`, so a rebuild
-or restore reaches the same keys. In the console, **Workloads → OpenID issuer and
+or restore reaches the same keys. In the console, **Workloads & Machines → OpenID issuer and
 signing keys** shows the issuer and the keys and rotates them. Set the windows longer
 than the longest JWT-SVID lifetime you issue and than any cloud caches the key set.
 

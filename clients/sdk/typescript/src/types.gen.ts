@@ -32358,6 +32358,7 @@ export interface components {
                 cutover_approval_required?: boolean;
                 duplicate_of?: number;
                 endpoints?: string[];
+                environment?: string;
                 fingerprint_sha256?: string;
                 folder?: string;
                 gaps?: string[];
@@ -32387,6 +32388,8 @@ export interface components {
                 application?: string;
                 create: boolean;
                 email: string;
+                environment?: string;
+                missing?: string[];
                 name?: string;
                 owner_id?: string;
                 rows: number;

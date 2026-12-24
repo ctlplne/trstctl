@@ -265,7 +265,7 @@ then compare the certificate fingerprint with inventory.
 
 #### Check EST safely from the console
 
-Open **Certificates → Enrollment methods**, expand **Set up and operate
+Open **Certificates → How machines request credentials**, expand **Set up and operate
 methods**, and use **EST connection check** before connecting a real device.
 The screen previews and then runs three same-origin checks:
 
@@ -457,7 +457,7 @@ source of challenges.
 
 #### Check SCEP safely from the console
 
-Open **Certificates → Enrollment methods**, expand **Set up and operate
+Open **Certificates → How machines request credentials**, expand **Set up and operate
 methods**, and use **SCEP connection check** before connecting a real device or
 MDM profile. The result also says which CA answers: the CA that signs your devices, or the
 built-in issuing CA, and why the built-in CA answers when the default rule binds a managed CA

@@ -4606,7 +4606,7 @@ qualify gMSA password rotation or a real multi-DC forest.
 
 ### Review and run an AD dependent rotation
 
-In **Account access → Discovery**, select the discovered AD account and open its
+In **Operations → People and roles → Privileged account discovery**, select the discovered AD account and open its
 host dependents. Enable each enrolled Windows host, then request a complete native
 inventory from every enabled host. Inventory-only permission authorizes reads;
 it does not authorize password changes or task execution.

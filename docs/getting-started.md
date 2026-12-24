@@ -164,7 +164,7 @@ lives, then [hand it to managed renewal](features/deployment-connectors.md#hand-
 Until an installation check passes, the inventory shows the certificate as
 **issued**: signed, but not proven to be served.
 
-Open **Posture → Algorithm inventory and scan evidence → Certificate inventory keys**.
+Open **Operations → Algorithms and future readiness → Algorithm inventory and scan evidence → Certificate inventory keys**.
 Match the SHA-256 fingerprint to your downloaded certificate. The key algorithm
 and size come from the retained public leaf. To see which certificate a server
 actually serves, run the TLS endpoint scan in the same panel.
@@ -788,6 +788,13 @@ opened the ceremony. Open the guide's built-in CA choice again, even in a new
 browser. The guide reads the matching ceremony from the service. If creation
 finished, choose **Recover root creation result** to use that active root.
 If the ceremony is still pending, check its approvals before retrying creation.
+
+The new root signs certificates directly: there is no intermediate between it and the
+certificates it issues, so a client that trusts this one certificate trusts every certificate
+the CA signs. To download the root certificate, open **Certificates → Certificate authorities**,
+open the new authority, and copy **Certificate PEM** into a file named `root.pem`. The CLI
+prints the same PEM: `trstctl-cli ca authorities list`. Install `root.pem` in the trust store
+of every client or server that must trust the CA.
 
 **Connect my existing CA** lists active signer-backed private authorities and
 available external CAs. Use the CA hierarchy link to import or configure an

@@ -78,8 +78,12 @@ docker compose exec -T trstctl /usr/local/bin/trstctl setup-link
 and [issue the first certificate](getting-started.md#make-the-public-request).
 Use `docker compose stop` to stop the evaluation and `docker compose start` to
 resume with the same credentials and data. To move to another release, follow
-[Compose backup, upgrade and rollback](runbooks/compose-upgrade.md). The stack binds its published ports
-only to localhost. Production deployment and source-based evaluation follow below.
+[Compose backup, upgrade and rollback](runbooks/compose-upgrade.md). To lose the Docker host and get the same
+installation back, [back up and restore the stack](runbooks/compose-backup-restore.md). The stack binds its published ports
+only to localhost. After v0.7.5, each port is one setting in `.env` beside `compose.yaml`: `TRSTCTL_CONSOLE_PORT`
+(default 8443), `TRSTCTL_AGENT_PORT` (19443) and `TRSTCTL_RENEWAL_PORT` (19444). Add the line, for example
+`TRSTCTL_AGENT_PORT=39443`, and run `docker compose up --detach --wait` again. The address that agents are told
+follows `TRSTCTL_AGENT_PORT`; point agents that you installed earlier at the new address. Production deployment and source-based evaluation follow below.
 
 ### Run from a checkout
 
@@ -894,7 +898,7 @@ kubectl -n apps wait certificates.trstctl.com/web --for=condition=Ready --timeou
 kubectl -n apps get secret web-tls -o jsonpath='{.data.tls\.crt}' | base64 -d | openssl x509 -noout -subject -issuer -dates
 ```
 
-**Workloads → Kubernetes controller evidence** and `trstctl-cli kubernetes certificates`
+**Workloads & Machines → Kubernetes controller evidence** and `trstctl-cli kubernetes certificates`
 show the same object. The controller renews it when two thirds of its life are over. If it
 does not become ready, `kubectl -n apps describe certificates.trstctl.com web` says why.
 <!-- agent-steps:end -->

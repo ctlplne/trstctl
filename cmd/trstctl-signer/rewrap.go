@@ -31,7 +31,7 @@ func runRewrapKeystore(keystore, kekFile, toKEK, provider, keyRef, wrapCommand s
 		if keystore == "" || kekFile == "" {
 			return errors.New("--rewrap-keystore needs --keystore, the --kek that sealed it, and --rewrap-to-kek for the KEK file it moves to")
 		}
-		report, err := rewrapKeystoreToKEK(keystore, kekFile, toKEK, time.Now())
+		report, err := rewrapKeystoreToKEK(keystore, kekFile, toKEK, time.Now(), false)
 		if err != nil {
 			return err
 		}
@@ -122,8 +122,9 @@ func runRewrapKeystoreFromKMS(keystore, kekFile, toKEK, provider, keyRef, wrapCo
 
 // rewrapKeystoreToKEK moves the key store from the KEK at fromKEK to the KEK
 // at toKEK, creating toKEK (random, 0600) when it does not exist. The two
-// must be different files holding different keys.
-func rewrapKeystoreToKEK(keystore, fromKEK, toKEK string, now time.Time) (signing.RewrapReport, error) {
+// must be different files holding different keys. A resuming move also accepts
+// files that toKEK opens already.
+func rewrapKeystoreToKEK(keystore, fromKEK, toKEK string, now time.Time, resuming bool) (signing.RewrapReport, error) {
 	var none signing.RewrapReport
 	if sameFile(fromKEK, toKEK) {
 		return none, errors.New("the key store's KEK and the KEK it moves to are the same file")
@@ -138,7 +139,11 @@ func rewrapKeystoreToKEK(keystore, fromKEK, toKEK string, now time.Time) (signin
 		return none, fmt.Errorf("load or create the KEK the key store moves to: %w", err)
 	}
 	defer destination.Destroy()
-	report, err := signing.RewrapKeyStore(keystore, source, destination, now)
+	move := signing.RewrapKeyStore
+	if resuming {
+		move = signing.RewrapKeyStoreResuming
+	}
+	report, err := move(keystore, source, destination, now)
 	if err != nil {
 		return none, err
 	}
@@ -196,7 +201,9 @@ func keystoreHoldsFiles(keystore string) (bool, error) {
 // older installs shared) onto the signer's own --kek, done before the signer
 // serves. It runs once: a marker beside the key store records that the store
 // is under --kek, and a signer that starts with an empty key store writes
-// the marker without migrating. It reports whether it re-wrapped.
+// the marker without migrating. A store that is sealed under --kek already,
+// wholly or in part (a restored one), keeps those files and moves the rest.
+// It reports whether it re-wrapped.
 func migrateKeystoreKEK(keystore, kekFile, migrateFrom string, now time.Time, out io.Writer) (bool, error) {
 	if migrateFrom == "" {
 		return false, nil
@@ -219,9 +226,13 @@ func migrateKeystoreKEK(keystore, kekFile, migrateFrom string, now time.Time, ou
 		// opened at all, which the key load reports.
 		return false, nil
 	}
-	report, err := rewrapKeystoreToKEK(keystore, migrateFrom, kekFile, now)
+	report, err := rewrapKeystoreToKEK(keystore, migrateFrom, kekFile, now, true)
 	if err != nil {
-		return false, fmt.Errorf("move the key store from %s onto the signer's own KEK: %w (if the store is already sealed under --kek, drop --kek-migrate-from)", migrateFrom, err)
+		return false, fmt.Errorf("move the key store from %s onto the signer's own KEK: %w (a store that opens under neither KEK was sealed by another one: restore the KEK file it was sealed under)", migrateFrom, err)
+	}
+	if report.Rewrapped == 0 {
+		_, _ = fmt.Fprintf(out, "trstctl-signer: the key store is sealed under the signer's own KEK at %s already; nothing to move\n", kekFile)
+		return false, nil
 	}
 	_, _ = fmt.Fprintf(out, "trstctl-signer: moved the key store onto the signer's own KEK at %s (%d sealed files, %d signer keys); the store sealed under %s is kept at %s for rollback\n",
 		kekFile, report.Rewrapped, report.Keys, migrateFrom, report.Backup)

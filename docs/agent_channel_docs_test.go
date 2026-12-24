@@ -31,16 +31,16 @@ func TestGettingStartedAgentChannelMatchesBlankCompose(t *testing.T) {
 	install := read(t, "install.md")
 	rollout := read(t, "runbooks/fleet-rollout.md")
 
-	if !containsAll(compose, []string{`TRSTCTL_SERVER_ADDR: ":8443"`, `"127.0.0.1:8443:8443"`}) {
+	if !containsAll(compose, []string{`TRSTCTL_SERVER_ADDR: ":8443"`, `"127.0.0.1:${TRSTCTL_CONSOLE_PORT:-8443}:8443"`}) {
 		t.Fatal("blank Compose must keep serving the documented control-plane endpoint at https://localhost:8443")
 	}
 
 	composeServesAgentChannel := containsAll(compose, []string{
 		`TRSTCTL_AGENT_CHANNEL_ENABLED: "true"`,
 		`TRSTCTL_AGENT_CHANNEL_ADDR: ":9443"`,
-		`TRSTCTL_AGENT_CHANNEL_PUBLIC_ADDRESS: "localhost:19443"`,
+		`TRSTCTL_AGENT_CHANNEL_PUBLIC_ADDRESS: "localhost:${TRSTCTL_AGENT_PORT:-19443}"`,
 		`TRSTCTL_AGENT_CHANNEL_CA_CERT_FILE: /data/ca/agent-ca.crt`,
-		`"127.0.0.1:19443:9443"`,
+		`"127.0.0.1:${TRSTCTL_AGENT_PORT:-19443}:9443"`,
 	})
 	gettingStartedUsesLocalAgentChannel := strings.Contains(gettingStarted, "--server localhost:19443")
 	if strings.Contains(gettingStarted, "--server localhost:9443") {

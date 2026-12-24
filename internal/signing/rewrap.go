@@ -27,6 +27,9 @@ type RewrapReport struct {
 	// Copied counts files carried over byte for byte, including opaque
 	// records and interrupted import stages that cannot be opened.
 	Copied int
+	// AlreadyMoved counts the sealed files that a resuming re-wrap found
+	// under the destination already and left as they are.
+	AlreadyMoved int
 	// Backup is where the original directory was kept: the rollback set,
 	// still opened by the source wrapper.
 	Backup string
@@ -46,6 +49,20 @@ type RewrapReport struct {
 // signer must be stopped while it runs. Unreadable authoritative state stops
 // the re-wrap. An unreadable import stage is kept for guarded cleanup.
 func RewrapKeyStore(dir string, source, destination seal.KeyWrapper, now time.Time) (RewrapReport, error) {
+	return rewrapKeyStore(dir, source, destination, now, false)
+}
+
+// RewrapKeyStoreResuming is RewrapKeyStore for a move that may already be
+// done, wholly or in part: a restored key store, or one whose first move was
+// cut short. A sealed file that destination opens is kept as it is, one that
+// only source opens moves, and a file that neither opens stops the move
+// before anything changes. When every file is under destination already the
+// store is left untouched and no rollback copy is made.
+func RewrapKeyStoreResuming(dir string, source, destination seal.KeyWrapper, now time.Time) (RewrapReport, error) {
+	return rewrapKeyStore(dir, source, destination, now, true)
+}
+
+func rewrapKeyStore(dir string, source, destination seal.KeyWrapper, now time.Time, resuming bool) (RewrapReport, error) {
 	var report RewrapReport
 	if source == nil || destination == nil {
 		return report, errors.New("signing: re-wrap needs the source and the destination key wrappers")
@@ -77,11 +94,11 @@ func RewrapKeyStore(dir string, source, destination seal.KeyWrapper, now time.Ti
 		return report, fmt.Errorf("signing: re-wrap staging: %w", err)
 	}
 
-	before, err := rewrapTree(dir, staging, source, destination, &report)
+	before, underDestination, err := rewrapTree(dir, staging, source, destination, resuming, &report)
 	if err != nil {
 		return report, err
 	}
-	if err := verifyRewrappedKeys(dir, staging, source, destination, &report); err != nil {
+	if err := verifyRewrappedKeys(dir, staging, source, destination, underDestination, &report); err != nil {
 		return report, err
 	}
 	after, err := fingerprintTree(dir)
@@ -90,6 +107,9 @@ func RewrapKeyStore(dir string, source, destination seal.KeyWrapper, now time.Ti
 	}
 	if !sameFingerprints(before, after) {
 		return report, errors.New("signing: re-wrap: the key store changed while it was copied; stop the signer and run the re-wrap again")
+	}
+	if resuming && report.Rewrapped == 0 {
+		return report, nil
 	}
 	if err := syncTree(staging); err != nil {
 		return report, err
@@ -123,19 +143,21 @@ type fileFingerprint struct {
 // rewrapTree copies dir into staging, moving each sealed container's data
 // key, and returns the fingerprints of what it read. Files are read and
 // written through roots on the two directories, so nothing swapped in during
-// the walk can lead outside them.
-func rewrapTree(dir, staging string, source, destination seal.KeyWrapper, report *RewrapReport) (map[string]fileFingerprint, error) {
+// the walk can lead outside them. A resuming walk also returns the files that
+// destination already opens.
+func rewrapTree(dir, staging string, source, destination seal.KeyWrapper, resuming bool, report *RewrapReport) (map[string]fileFingerprint, map[string]bool, error) {
 	src, err := os.OpenRoot(dir)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer func() { _ = src.Close() }()
 	dst, err := os.OpenRoot(staging)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer func() { _ = dst.Close() }()
 	seen := map[string]fileFingerprint{}
+	underDestination := map[string]bool{}
 	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -167,11 +189,16 @@ func rewrapTree(dir, staging string, source, destination seal.KeyWrapper, report
 		defer secret.Wipe(raw)
 		seen[rel] = fileFingerprint{size: info.Size(), mode: info.Mode(), modTime: info.ModTime(), digest: crypto.SHA256Hex(raw)}
 		if _, _, notSealed := seal.ContainerWrappedDEK(raw); notSealed == nil {
-			moved, _, err := seal.RewrapContainerDEK(raw, func(wrapped []byte) ([]byte, bool, error) {
-				return moveDataKey(rel, wrapped, source, destination)
+			moved, changed, err := seal.RewrapContainerDEK(raw, func(wrapped []byte) ([]byte, bool, error) {
+				return moveDataKey(rel, wrapped, source, destination, resuming)
 			})
 			if err == nil {
-				report.Rewrapped++
+				if changed {
+					report.Rewrapped++
+				} else {
+					report.AlreadyMoved++
+					underDestination[rel] = true
+				}
 				return writeStagedFile(dst, rel, moved, info.Mode().Perm())
 			}
 			stage, staged := strings.CutSuffix(rel, custodyStageExt)
@@ -186,9 +213,9 @@ func rewrapTree(dir, staging string, source, destination seal.KeyWrapper, report
 		return writeStagedFile(dst, rel, raw, info.Mode().Perm())
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return seen, nil
+	return seen, underDestination, nil
 }
 
 func isImportCustodyFinalName(name string) bool {
@@ -206,9 +233,18 @@ func isImportCustodyFinalName(name string) bool {
 var errRewrapSourceDEK = errors.New("is not sealed under the source key")
 
 // moveDataKey unwraps one container's data key with source, wraps it with
-// destination, and checks destination gives back the same bytes.
-func moveDataKey(rel string, wrapped []byte, source, destination seal.KeyWrapper) ([]byte, bool, error) {
+// destination, and checks destination gives back the same bytes. A resuming
+// move keeps a data key that source does not open but destination does.
+func moveDataKey(rel string, wrapped []byte, source, destination seal.KeyWrapper, resuming bool) ([]byte, bool, error) {
 	dek, err := source.UnwrapDEK(wrapped)
+	if err != nil && resuming {
+		held, destErr := destination.UnwrapDEK(wrapped)
+		if destErr == nil {
+			secret.Wipe(held)
+			return wrapped, false, nil
+		}
+		return nil, false, fmt.Errorf("signing: re-wrap: %s opens under neither the old KEK nor the signer's own KEK (%w): %w", rel, errRewrapSourceDEK, err)
+	}
 	if err != nil {
 		return nil, false, fmt.Errorf("signing: re-wrap: %s %w: %w", rel, errRewrapSourceDEK, err)
 	}
@@ -230,7 +266,7 @@ func moveDataKey(rel string, wrapped []byte, source, destination seal.KeyWrapper
 
 // verifyRewrappedKeys opens installed signing keys and v2 import state under
 // both wrappers, before the staging copy becomes the live store.
-func verifyRewrappedKeys(dir, staging string, source, destination seal.KeyWrapper, report *RewrapReport) error {
+func verifyRewrappedKeys(dir, staging string, source, destination seal.KeyWrapper, underDestination map[string]bool, report *RewrapReport) error {
 	entries, err := os.ReadDir(staging)
 	if err != nil {
 		return err
@@ -261,7 +297,11 @@ func verifyRewrappedKeys(dir, staging string, source, destination seal.KeyWrappe
 		default:
 			continue
 		}
-		if err := verifyRewrappedState(original, staged, source, destination, name); err != nil {
+		before := source
+		if underDestination[name] {
+			before = destination
+		}
+		if err := verifyRewrappedState(original, staged, before, destination, name); err != nil {
 			return err
 		}
 	}

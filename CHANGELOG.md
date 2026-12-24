@@ -656,6 +656,10 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   finds the right one. An accepted expiry request says when the replacement is in service.
 - The certificates of your own certificate authorities are no longer reported as certificates that
   trstctl did not issue.
+- An import preview names the columns it does not know and the closest one it does. `environment`
+  is a known column and reaches the owner that the import creates. An owner that the file names
+  completely, with application and environment, is confirmed by the person who imports it, and the
+  preview lists what is missing for one it names in part.
 
 ### Approvals and access control
 
@@ -1085,6 +1089,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   replace the certificate, or end the identity. The review of a certificate revocation says who is
   told. The endpoint form links to "Add an owner" and returns. Home drops the welcome once the
   first certificate is issued.
+- Page names in the documentation match the console: a test checks every menu path in the pages
+  against the console's own names. The first-run guide says where to download the root certificate
+  of the CA it creates, and that the root signs certificates directly.
 
 ### Command line
 
@@ -1345,6 +1352,21 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   by step: replace without an outage, or stop the server first, with worked NGINX examples and the
   proof of the end. The page for the first start has one commented settings file for an
   evaluation.
+- The Compose stack backs up and restores in one command each. `docker compose run --rm -T backup
+  < backup.key` saves the database, the event history, the signer's key store, the control plane's
+  own keys, its HTTPS certificate and the stack's keys, encrypted with a key that you keep
+  elsewhere; `docker compose run --rm -T restore < backup.key` puts them into an empty project,
+  with the right owner on every file. [The runbook](docs/runbooks/compose-backup-restore.md) says
+  what a backup does not hold.
+- The signer no longer stops with "is not sealed under the source key" when its key store is
+  already sealed under its own KEK, as a restored one is. `--kek-migrate-from` keeps those files,
+  moves the others, and names a key that opens under neither KEK. A signer that refuses a changed
+  verdict key says what to do after a restore.
+- Each published port of the Compose stack is one setting in `.env` (`TRSTCTL_CONSOLE_PORT`,
+  `TRSTCTL_AGENT_PORT`, `TRSTCTL_RENEWAL_PORT`), and the address that agents are told follows the
+  agent port.
+- The first-run guide's key-backup commands show both ways of starting the stack, with `-T` and
+  the passphrase file that the container needs.
 
 ### Fixes that fit nowhere else
 

@@ -250,8 +250,11 @@ if [[ "$mode" == compose ]]; then
     *)        mode_bits="$(stat -c '%a' "$stack/.env")" ;;
   esac
   (( (8#$mode_bits & 077) == 0 )) || fail "Restrict $stack/.env to its owner with chmod 600 before retrying."
-  [[ "$(wc -l < "$stack/.env")" -eq 2 ]] && grep -Eq '^COMPOSE_PROJECT_NAME=trstctl-eval-[a-f0-9]{16}$' "$stack/.env" &&
-    grep -Eq '^TRSTCTL_EVAL_DB_PASSWORD=[a-f0-9]{64}$' "$stack/.env" || fail "The existing private Compose settings differ from this installation."
+  # The two settings the installer made, and nothing else but the host ports and the backup folder that the operator may add.
+  grep -Eq '^COMPOSE_PROJECT_NAME=trstctl-eval-[a-f0-9]{16}$' "$stack/.env" &&
+    grep -Eq '^TRSTCTL_EVAL_DB_PASSWORD=[a-f0-9]{64}$' "$stack/.env" &&
+    ! grep -Evq '^(COMPOSE_PROJECT_NAME=trstctl-eval-[a-f0-9]{16}|TRSTCTL_EVAL_DB_PASSWORD=[a-f0-9]{64}|TRSTCTL_(CONSOLE|AGENT|RENEWAL)_PORT=[1-9][0-9]{3,4}|TRSTCTL_BACKUP_DIR=[^[:space:]]+)$' "$stack/.env" ||
+    fail "The existing private Compose settings differ from this installation."
   # Leave the signed file intact. Compose also reads this companion on a
   # manual restart. Only accept the exact loopback mapping we generate.
   compose_files=(-f compose.yaml)

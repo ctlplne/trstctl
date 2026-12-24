@@ -10,7 +10,7 @@ A SCEP certificate lives 30 days unless the profile sets `default_validity`; see
 [Issue for a year](../features/enrollment-protocols.md#issue-for-a-year).
 
 Before connecting a router, printer, phone, laptop, or MDM profile, open
-**Certificates → Enrollment methods → Set up and operate methods → SCEP
+**Certificates → How machines request credentials → Set up and operate methods → SCEP
 connection check**. The console previews three exact requests before it runs:
 
 1. read the responder capabilities;

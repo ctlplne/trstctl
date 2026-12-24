@@ -370,7 +370,7 @@ boundary. It rejects incomplete watches and `auto_remediate`; the served drift w
 does not have declared-content custody or a rollback seam, so pretending otherwise
 would be unsafe.
 
-On **Posture → Certificate, AD CS, authority, and drift evidence**, a failed or partial
+On **Operations → Algorithms and future readiness → Certificate, AD CS, authority, and drift evidence**, a failed or partial
 drift run first exposes **Review exact recovery plan**. **Create recovery run** appears
 only after the saved-source preflight is ready and effect-free. The retry endpoint and
 `discovery runs retry` CLI create a new idempotent run with `retry_of_run_id`; the
@@ -575,7 +575,7 @@ trstctl-cli cbom verify-cyclonedx --bom trstctl-cbom.cdx.json --audit-jwks audit
 
 #### Reading the public keys in your certificate inventory
 
-Open **Posture → Algorithm inventory and scan evidence → Certificate inventory keys**.
+Open **Operations → Algorithms and future readiness → Algorithm inventory and scan evidence → Certificate inventory keys**.
 When your role can read the certificate inventory, this table shows each record’s
 SHA-256 fingerprint and whether the retained public leaf matches it. Only a match
 provides a verified algorithm and key size. A fingerprint-only import appears as

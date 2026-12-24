@@ -121,8 +121,8 @@ docker compose down --volumes  # also delete the database, the event history and
 ```
 
 **The second command destroys the signing keys.** Keep a
-[backup](runbooks/compose-upgrade.md#back-up) if you may need the installation again.
-Afterwards remove the directory, which holds `.env`, `backup.key` and your backups, and
+[backup](runbooks/compose-backup-restore.md#back-up) if you may need the installation again.
+Afterwards remove the directory, which holds `.env` and your backups, and
 the image with `docker image rm`.
 
 If you used the blank evaluation stack from a checkout, tear it down. To keep the data,

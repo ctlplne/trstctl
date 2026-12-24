@@ -654,7 +654,7 @@ ceremony rules, then activate it behind the predecessor's stable issue URL.
    independently against the issuer before distributing the new chain.
    Older in-process hierarchy events that recorded only the issuer and ceremony
    have no public certificate to recover; their receipt lookup remains 404.
-6. Open **CA hierarchy → Lifecycle → Retirement** or read
+6. Open **Certificates → Certificate authorities → Lifecycle → Key retirement** or read
    `GET /api/v1/ca/keys/{predecessor-id}/retirement` before requesting key
    destruction. The checklist is rebuilt from immutable CA issuance and
    dependency-completion events. It names each leaf, child CA, or cross-sign

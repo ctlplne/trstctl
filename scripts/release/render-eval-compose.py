@@ -24,6 +24,7 @@ def render(image, control, postgres, nats):
     # release-runner overrides or a checkout's local .env file.
     raw = subprocess.check_output([
         "docker", "compose", "--env-file", os.devnull, "-p", "trstctl-release-template",
+        "--profile", "backup", "--profile", "restore",
         "-f", "deploy/docker/docker-compose.yml", "-f", "deploy/docker/docker-compose.no-idp.yml",
         "config", "--format", "json",
     ], cwd=root, env={"HOME": os.environ["HOME"], "PATH": os.environ["PATH"]})
@@ -45,16 +46,31 @@ def render(image, control, postgres, nats):
     env["TRSTCTL_SETUP_PRINT_LINK"] = "never"
     password = "${TRSTCTL_EVAL_DB_PASSWORD:?Set the private evaluation database password before starting Compose}"
     services["postgres"]["environment"]["POSTGRES_PASSWORD"] = password
-    env["TRSTCTL_POSTGRES_DSN"] = f"postgres://trstctl:{password}@postgres:5432/trstctl?sslmode=disable"
-    volumes = {}
     for svc in services.values():
-        del svc["build"]
+        if "TRSTCTL_POSTGRES_DSN" in svc.get("environment", {}):
+            svc["environment"]["TRSTCTL_POSTGRES_DSN"] = f"postgres://trstctl:{password}@postgres:5432/trstctl?sslmode=disable"
+    # Each published port is one setting in .env. Compose resolved the defaults
+    # while rendering; put the settings back so an operator can change them.
+    port_settings = {8443: "TRSTCTL_CONSOLE_PORT", 9443: "TRSTCTL_AGENT_PORT", 9444: "TRSTCTL_RENEWAL_PORT"}
+    for port in server["ports"]:
+        port["published"] = "${%s:-%s}" % (port_settings[port["target"]], port["published"])
+    agent_port = "${TRSTCTL_AGENT_PORT:-19443}"
+    if env["TRSTCTL_AGENT_CHANNEL_PUBLIC_ADDRESS"] != "localhost:19443":
+        raise ValueError("expected the agent address to name the default agent port")
+    env["TRSTCTL_AGENT_CHANNEL_PUBLIC_ADDRESS"] = "localhost:" + agent_port
+    volumes = {}
+    for name, svc in services.items():
+        svc.pop("build", None)
         svc["image"] = image + "@" + digests[svc["image"]]
         if set(svc.get("depends_on", {})) - services.keys():
             raise ValueError("a release service is missing its dependency")
         if any(port.get("host_ip") != "127.0.0.1" for port in svc.get("ports", [])):
             raise ValueError("evaluation ports must be bound to host loopback")
         for mount in svc.get("volumes", []):
+            if mount["type"] == "bind" and mount["target"] == "/backups" and name in ("backup", "restore"):
+                # The folder for backups is the one place a stack shares with its host.
+                mount["source"] = "${TRSTCTL_BACKUP_DIR:-./backups}"
+                continue
             if mount["type"] != "volume" or mount["source"] not in model["volumes"]:
                 raise ValueError("evaluation images must run with self-contained named volumes")
             volumes[mount["source"]] = {}

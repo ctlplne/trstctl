@@ -95,7 +95,7 @@ verifiable.
 
 ### In the console
 
-Open **Software Trust → Software signing**. The `/codesign` screen offers key-backed
+Open **Software Trust**. The `/codesign` screen offers key-backed
 and keyless (OIDC-bound) signing: it submits only
 the artifact digest and renders the returned signature receipt, so private keys and
 artifact bytes never enter the browser. See [The web console](../web-console.md).

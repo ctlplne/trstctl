@@ -141,13 +141,26 @@ func runVerdictPEMProvision(pemPath, keyID, floorDir string, wait time.Duration)
 	for {
 		raw, err := readVerdictPEM(pemPath)
 		if err == nil {
-			return applyAgentTrustBinding(agentTrustBinding{Kind: "reachability_key", KeyID: keyID, PublicKeyPEM: string(raw)}, floorDir)
+			return explainVerdictConflict(applyAgentTrustBinding(agentTrustBinding{Kind: "reachability_key", KeyID: keyID, PublicKeyPEM: string(raw)}, floorDir), pemPath)
 		}
 		if !errors.Is(err, os.ErrNotExist) || !time.Now().Before(deadline) {
 			return err
 		}
 		time.Sleep(verdictPEMPollInterval)
 	}
+}
+
+// explainVerdictConflict says what a refusal to replace the signer's trusted
+// verdict key means and what to do. After a restore the signer's key store and
+// the control plane's own verdict key must come from the same backup; the signer
+// never takes another key on its own, so a running installation stays protected.
+func explainVerdictConflict(err error, pemPath string) error {
+	if !errors.Is(err, delegation.ErrReachabilityTrustConflict) {
+		return err
+	}
+	return fmt.Errorf("%w. The signer already trusts another verdict key than the one in %s. "+
+		"After a restore, the control plane's verdict key comes with the backup (the control-plane-keys part); restore from a backup that holds it. "+
+		"Only if that backup is gone, stop the signer, delete agid-reach-verdict-keys/agentid-reach-verdict.der in its key store, and run this command again", err, pemPath)
 }
 
 // readVerdictPEM reads the exported public key from a regular file, or from

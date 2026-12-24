@@ -68264,6 +68264,9 @@
                   },
                   "type": "array"
                 },
+                "environment": {
+                  "type": "string"
+                },
                 "fingerprint_sha256": {
                   "type": "string"
                 },
@@ -68369,6 +68372,15 @@
                 },
                 "email": {
                   "type": "string"
+                },
+                "environment": {
+                  "type": "string"
+                },
+                "missing": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 },
                 "name": {
                   "type": "string"

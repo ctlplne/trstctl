@@ -1,7 +1,7 @@
 # Approved fleet SSH trust changes
 
 This workflow adds one public user-certificate CA to opted-in enrolled hosts.
-Use **SSH access → Trust rollout → Plan fleet change**, or the CLI below.
+Use **Workloads & Machines → SSH access → Plan fleet change**, or the CLI below.
 Retain independent access and a file backup before changing SSH trust.
 
 ## Prepare each host

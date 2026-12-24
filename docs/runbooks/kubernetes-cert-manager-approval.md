@@ -12,7 +12,7 @@ A request that no approver approves does nothing, and cert-manager itself says n
 (its own log shows a refused `approve` call at most). After one minute the trstctl controller writes a
 warning event, `ApprovalMissing`, on the `CertificateRequest` and on the cert-manager `Certificate` that owns
 it. It says that no approver approved the request and names this page. `kubectl describe certificaterequest
-<name> --namespace <namespace>` shows it, and **Workloads → Kubernetes controller evidence** lists the request
+<name> --namespace <namespace>` shows it, and **Workloads & Machines → Kubernetes controller evidence** lists the request
 as `pending` with the same words. The warning is written again about every hour while the request waits (the cluster drops events after an hour).
 To clear it, install the approver below, or approve the request with a policy that you have reviewed.
 

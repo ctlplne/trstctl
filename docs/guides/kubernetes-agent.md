@@ -113,7 +113,7 @@ public material, never a key or a certificate.
 
 ### Where to see what failed
 
-**Workloads → Kubernetes controller evidence** in the console shows what the controller reports, one
+**Workloads & Machines → Kubernetes controller evidence** in the console shows what the controller reports, one
 list for each kind of object: the request or `Certificate`, its state, and in plain words why it
 waits or failed (a refused token, a missing issuer, a Secret it may not write, a request that
 nobody approved). `trstctl-cli kubernetes certificates` and `trstctl-cli kubernetes
@@ -755,7 +755,7 @@ the status update that reports the problem as well. A certificate is also valid 
 minutes before it was issued (`TRSTCTL_LIFECYCLE_NOT_BEFORE_SKEW`), for clients whose
 clock is behind.
 
-**Workloads → Kubernetes controller evidence** in the console, `trstctl-cli kubernetes
+**Workloads & Machines → Kubernetes controller evidence** in the console, `trstctl-cli kubernetes
 certificates` and `GET /api/v1/kubernetes/certificates` list the `Certificate` objects of
 every connected cluster, whether each is ready and why one is not, and the fingerprint of
 the certificate that its Secret holds. The certificate's own page links back to the

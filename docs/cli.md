@@ -1904,9 +1904,9 @@ trstctl-cli agents enroll-token
 printf '{"allowed_identity":"node-a"}\n' | trstctl-cli agents enroll-token -f -
 trstctl-cli agents list
 printf '{"reason":"host decommissioned"}\n' | trstctl-cli --idempotency-key agent-node-a-offboard-1 agents offboard <agent-id> -f - --force
-# End a job that an agent holds and will not report, for example after the agent left. The job
-# number is the one in the 409 of a replacement or in the history. The job is not run again.
-printf '{"reason":"host decommissioned"}\n' | trstctl-cli --idempotency-key agent-node-a-end-job-1 agents end-job <agent-id> <job-number> -f - --force
+# End a job that an agent holds and will not report. The job number is the one in the 409 of a
+# replacement or in the history. The job is not run again, and one that the agent may still run is refused.
+trstctl-cli agents end-job <agent-id> <job-number> --reason "host decommissioned"
 # Change an enrolled agent's roles (needs agents:relay.grant). The agent's next
 # renewal signs them; a current agent renews at its next heartbeat.
 printf '{"roles":["host","network"],"reason":"front the plant 7 appliances"}\n' | trstctl-cli --idempotency-key agent-node-a-roles-1 agents roles grant <agent-id> -f -

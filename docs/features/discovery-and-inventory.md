@@ -179,7 +179,7 @@ the retained lifecycle status, so it includes such a record until revocation or
 retirement even after its validity window closes. Issued, manually imported, and discovery-fed active certificates all
 count, including one found on a load balancer after a different CA issued it.
 
-In **Certificates → Inventory → Filters**, choose the next 7, 30, 60 or 90 days.
+In **Certificates → Inventory**, use the filters to choose the next 7, 30, 60 or 90 days.
 Each queue starts now and shows the earliest deadlines first. **Already expired**
 lists active records whose signed deadline has passed. Open a row to review
 its owner, renewal and deployment evidence and available lifecycle action.
@@ -299,7 +299,7 @@ trstctl-cli switching export --certificate-ids "$FIRST_CERTIFICATE_ID,$SECOND_CE
 
 The download requires `certs:read`. The account needs permission to read identities, owners, profiles, issuers and connectors to include a complete renewal assignment. A complete assignment must refer to the exact currently issued certificate, its active profile, CA and named deployment target. The file includes the public certificate and fingerprint. Private keys and connector credentials stay at the source.
 
-To move the evidence to another installation, open **Certificates → Import** and preview the JSON file. A row marked `inventory_only` can enter inventory and be watched. The previous manager keeps renewing it. For a certificate already in inventory, stage its verified CA account order and review the destination policy and target to take over renewal. Revoked or superseded certificates remain in the review receipt. The destination operator must select and approve the actual local renewal settings before transferring a certificate.
+To move the evidence to another installation, open **Certificates → Import inventory** and preview the JSON file. A row marked `inventory_only` can enter inventory and be watched. The previous manager keeps renewing it. For a certificate already in inventory, stage its verified CA account order and review the destination policy and target to take over renewal. Revoked or superseded certificates remain in the review receipt. The destination operator must select and approve the actual local renewal settings before transferring a certificate.
 
 ### A certificate that is no longer found
 
@@ -1267,7 +1267,7 @@ startup, then narrow the glob or replace oversized files and restart the agent.
 The agent reports the result over its existing mTLS inventory RPC. The control plane
 derives the tenant from the verified agent certificate, appends discovery events, and
 projects the metadata into `GET /api/v1/ssh/fleet`. Operators can read the same view
-with `trstctl ssh fleet` or in **Machine & Workload Trust → SSH trust**.
+with `trstctl ssh fleet` or in **Workloads & Machines → SSH access**.
 
 Two flags make the result actionable. **StandingAccess** marks an entry that grants
 persistent login (an `authorized_keys` line). **Orphaned** marks a standing-access grant
@@ -2319,8 +2319,13 @@ export as data: CSV with a header row, or JSON (an array, or an object with a
 `certificates` array), in the `trstctl.switching-export/v1` field set —
 `certificate_pem` or `fingerprint_sha256`, `common_name`, `sans`, `serial`,
 `issuer`, `not_after`, `folder` (a path such as `Root\Region\Team`),
-`application`, `owner_email`, `owner_name`, `renewal_window_days`,
-`key_algorithm` and `endpoints` (`host:port`, comma-separated). A column map
+`application`, `environment`, `owner_email`, `owner_name`, `renewal_window_days`,
+`key_algorithm` and `endpoints` (`host:port`, comma-separated). The preview names every
+column it does not know, with the closest known column when one is near, for example
+`"envirnoment" (closest known column: environment)`. An owner that the import creates takes the
+`application` and `environment` of the file, and an owner that names both is current as the file
+says. For an owner that names only one, or neither, the preview lists what is missing, and the
+owner stays unconfirmed until someone adds it and confirms it under **Ownership**. A column map
 renames the export's own column names, so nothing about the other product is
 ever needed: `{"Thumbprint": "fingerprint_sha256", "Valid To": "not_after"}`.
 An expiry outside UTC years 0001-9999 is marked `unparseable` in preview and
@@ -2552,7 +2557,7 @@ The preview names the system that will generate each replacement's private key.
 A destination that relies on the control plane is excluded if tenant policy
 disables key generation there. The existing manager keeps renewing that row.
 Choose a destination that generates its own key, or have a tenant administrator
-review **Control-plane key generation** in **Admin → System → Configuration evidence**.
+review **Control-plane key generation** in **Operations → System health → Configuration evidence**.
 Changing that setting affects the tenant. Preview the handoff again after an
 authorized change.
 

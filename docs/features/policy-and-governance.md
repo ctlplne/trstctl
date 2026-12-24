@@ -394,7 +394,7 @@ token hash, an `Authorization` value or a request body, because none is ever rec
 the command with the run's token as `TRSTCTL_TOKEN` (your own token is not passed on), and
 revokes the run when the command exits.
 
-**In the console.** **Admin console → Agent access** lists the bundles with their live grants and
+**In the console.** **Operations → Agent access** lists the bundles with their live grants and
 active runs, creates and deletes them (deleting asks first), gives and removes grants and shows
 the principal's effective authority after every change, looks up any principal's authority with
 its active runs, delegation chains and bounds, starts a run for yourself (its token shown once,
@@ -873,7 +873,7 @@ warning for a superseded certificate does not start another response timer.
 
 If a later decision makes a queued reopening obsolete, trstctl stops the
 old team and personal reminders before contacting the next receiver.
-Look in **Notifications → History** for **Expiry reminder no longer current**.
+Look in **Operations → Alerts and delivery → History** for **Expiry reminder no longer current**.
 Open the original warning to check the latest decision. A stopped reminder
 does not prove that every server has recovered. It cannot be resent. The
 API keeps the attempt in history with status `dead` and reason

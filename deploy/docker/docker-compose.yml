@@ -33,6 +33,29 @@ x-release-build-args: &release-build-args
   DATE: "${TRSTCTL_BUILD_DATE:-1970-01-01T00:00:00Z}"
   GOFIPS140: "${TRSTCTL_IMAGE_GOFIPS140:-off}"
 
+# What the one-command backup and restore need to find the stack's data stores and
+# keys. They run with the paths the stack's own services use.
+x-stack-tool-environment: &stack-tool-environment
+  TRSTCTL_FIPS: "${TRSTCTL_FIPS_REQUIRED:-0}"
+  TRSTCTL_POSTGRES_MODE: external
+  TRSTCTL_POSTGRES_DSN: "postgres://trstctl:trstctl@postgres:5432/trstctl?sslmode=disable"
+  TRSTCTL_POSTGRES_ALLOW_PLAINTEXT: "true"
+  TRSTCTL_NATS_MODE: external
+  TRSTCTL_NATS_URL: "nats://nats:4222"
+  TRSTCTL_NATS_NKEY_SEED_FILE: /data/natsauth/nats.seed
+  TRSTCTL_NATS_EVENT_AUTH_KEY_FILE: /data/natsauth/event-auth.key
+  TRSTCTL_NATS_ALLOW_PLAINTEXT_DEV: "true"
+  TRSTCTL_NATS_REPLICAS: "1"
+  TRSTCTL_NATS_ALLOW_SINGLE_REPLICA: "true"
+  TRSTCTL_SIGNER_MODE: external
+  TRSTCTL_SIGNER_KEY_STORE_DIR: /data/signer/keys
+  TRSTCTL_BACKUP_SIGNER_KEY_STORE_DIR: /run/trstctl-signer-keys/keys
+  TRSTCTL_SIGNER_AUTH_SECRET_FILE: /data/secrets/sign-auth.bin
+  TRSTCTL_SIGNER_ALLOW_CO_RESIDENT_AUTHORIZER: "true"
+  TRSTCTL_SECRETS_KEK_FILE: /data/secrets/kek.bin
+  TRSTCTL_CA_CERT_FILE: /data/ca/issuing-ca.crt
+  TRSTCTL_AUTH_SESSION_SECRET_FILE: /data/auth/session.secret
+
 services:
   # One stable NKey seed in the protected deployment volume. The broker sees
   # only its public key; another container on the network cannot publish.
@@ -294,7 +317,7 @@ services:
       # The browser must publish the HOST-side address, not guess from the
       # container listener. This keeps its install command correct when ports are
       # remapped by Compose, a Service, a load balancer, or a tunnel.
-      TRSTCTL_AGENT_CHANNEL_PUBLIC_ADDRESS: "localhost:19443"
+      TRSTCTL_AGENT_CHANNEL_PUBLIC_ADDRESS: "localhost:${TRSTCTL_AGENT_PORT:-19443}"
       TRSTCTL_AGENT_CHANNEL_HTTP_RENEWAL_ADDR: ":9444"
       TRSTCTL_AGENT_CHANNEL_CA_CERT_FILE: /data/ca/agent-ca.crt
       # EVALUATION ONLY — match the actions exposed by the blank-stack console.
@@ -346,9 +369,11 @@ services:
     ports:
       # The automatic eval administrator is safe only on the same workstation.
       # Bind every published blank-eval listener to host loopback by default.
-      - "127.0.0.1:8443:8443"
-      - "127.0.0.1:19443:9443"
-      - "127.0.0.1:19444:9444"
+      # Change a host port in .env (TRSTCTL_CONSOLE_PORT, TRSTCTL_AGENT_PORT,
+      # TRSTCTL_RENEWAL_PORT); the agent address above follows the agent port.
+      - "127.0.0.1:${TRSTCTL_CONSOLE_PORT:-8443}:8443"
+      - "127.0.0.1:${TRSTCTL_AGENT_PORT:-19443}:9443"
+      - "127.0.0.1:${TRSTCTL_RENEWAL_PORT:-19444}:9444"
     healthcheck:
       # Distroless has no shell; the binary probes its own /healthz over the same
       # transport the server uses (HTTPS by default).
@@ -426,6 +451,72 @@ services:
         }).listen(18081, "127.0.0.1", () => {
           console.log("evaluation OIDC loopback proxy listening on 127.0.0.1:18081");
         });
+
+  # BACKUP AND RESTORE of everything that makes this stack the same installation,
+  # each in one command, with a key file that you keep somewhere else:
+  #
+  #   openssl rand -out /safe/place/backup.key 32
+  #   docker compose run --rm -T backup < /safe/place/backup.key
+  #   docker compose down --volumes        # the host is lost
+  #   docker compose run --rm -T restore < /safe/place/backup.key
+  #   docker compose up --detach --wait
+  #
+  # The folder for backups is ./backups next to this file, or TRSTCTL_BACKUP_DIR.
+  backup:
+    profiles: [backup]
+    # The image that the stack's own services run; `docker compose up --build` made it.
+    image: trstctl-eval:local
+    entrypoint: ["/usr/local/bin/trstctl", "stack", "backup", "--signer-kek-file=/data/signer-kek/kek.bin", "--backups=/backups"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp]
+    environment:
+      <<: *stack-tool-environment
+      TRSTCTL_SIGNER_SOCKET: /run/trstctl/signer.sock
+    depends_on:
+      postgres:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+    volumes:
+      - signersock:/run/trstctl:ro
+      - signerkeys:/run/trstctl-signer-keys:ro
+      - signerkek:/data/signer-kek:ro
+      - secrets:/data/secrets:ro
+      - natsauth:/data/natsauth:ro
+      - trstctldata:/data:ro
+      - "${TRSTCTL_BACKUP_DIR:-./backups}:/backups"
+
+  # Puts a backup into an empty project: the keys first, then the signer's key
+  # store, the event log and the database. It runs its own signer on the restored
+  # key store for the second half, so the stack's signer is never started on an
+  # empty store. Start the stack afterwards with `docker compose up --detach --wait`.
+  restore:
+    profiles: [restore]
+    # The image that the stack's own services run; `docker compose up --build` made it.
+    image: trstctl-eval:local
+    entrypoint: ["/usr/local/bin/trstctl", "stack", "restore", "--signer-kek-file=/data/signer-kek/kek.bin", "--backups=/backups"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    # The signer that the restore runs for its second half listens here.
+    tmpfs: [/tmp, "/run/trstctl:uid=65532,gid=65532,mode=0700"]
+    environment:
+      <<: *stack-tool-environment
+      TRSTCTL_SIGNER_SOCKET: /run/trstctl/signer.sock
+    depends_on:
+      postgres:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+    volumes:
+      - signerkeys:/run/trstctl-signer-keys
+      - signerkek:/data/signer-kek
+      - secrets:/data/secrets
+      - natsauth:/data/natsauth
+      - trstctldata:/data
+      - "${TRSTCTL_BACKUP_DIR:-./backups}:/backups:ro"
 
 volumes:
   pgdata:

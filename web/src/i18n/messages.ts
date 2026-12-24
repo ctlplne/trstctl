@@ -4039,7 +4039,16 @@ export const messages = {
   },
   "wizard.backup.compose": { defaultMessage: "Docker Compose commands", description: "Host-side deployment key backup in first-run setup." },
   "wizard.backup.composeHelp": {
-    defaultMessage: "Run these commands from the checkout using the Compose project and files that started this installation.",
+    defaultMessage:
+      "Use the group that matches how this installation was started. First put a passphrase of 16 to 1024 characters in a private file named passphrase.txt in the folder where you run the commands, and keep that passphrase apart from the kit.",
+    description: "Host-side deployment key backup in first-run setup.",
+  },
+  "wizard.backup.composeInstaller": {
+    defaultMessage: "Started with the installer’s Compose option: run these in the stack folder (the one that holds compose.yaml and .env).",
+    description: "Host-side deployment key backup in first-run setup.",
+  },
+  "wizard.backup.composeCheckout": {
+    defaultMessage: "Started from a source checkout: run these in the checkout’s top folder.",
     description: "Host-side deployment key backup in first-run setup.",
   },
   "wizard.backup.helm": { defaultMessage: "Helm install commands", description: "Host-side deployment key backup in first-run setup." },
@@ -4050,7 +4059,7 @@ export const messages = {
   },
   "wizard.backup.storage": {
     defaultMessage:
-      "Copy the kit outside this host. Compare the saved copy’s SHA-256 digest with the digest printed by verify. Store its passphrase separately. The kit covers the file-backed deployment key. Keep your database, event log, signer keystore and any separate signer or tenant wrapping keys in your recovery plan.",
+      "Copy the kit outside this host. Compare the saved copy’s SHA-256 digest with the digest printed by verify. Store its passphrase separately. The kit covers the file-backed deployment key. With Docker Compose, the backup command of the stack saves the database, event log, signer keystore and the stack’s keys in one step; the Backup and restore page of the documentation has it. Otherwise keep those in your recovery plan.",
     description: "Host-side deployment key backup in first-run setup.",
   },
   "wizard.backup.attest": { defaultMessage: "I stored and verified the backup", description: "Host-side deployment key backup in first-run setup." },
