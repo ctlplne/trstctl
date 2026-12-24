@@ -421,8 +421,9 @@ coverage. A pending secret creation or a deleted secret still within its
 recovery window keeps its owner. Retain the directory entry when an issuance
 request or project still names it. The delete command returns HTTP 409 with
 `owner_in_use` for these links without disclosing restricted resource names.
-An owner with linked identities keeps the existing `owner_has_identities`
-response. Removing the person's sign-in rights is a separate operation.
+An owner of identities is refused with `owner_has_identities`, which says how many are
+still open (`open_identities`). Closed ones keep the owner for their history: give them to
+another owner, or keep the entry. Removing the person's sign-in rights is a separate operation.
 
 To find certificates without a named person, open **Ownership → Review missing
 people**. The count includes the returned certificate inventory, managed identity

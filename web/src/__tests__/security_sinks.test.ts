@@ -10,8 +10,8 @@ import path from "node:path";
 // sink. It changes NO behavior; it fails if a sink or token-in-storage appears.
 // The only non-theme storage exceptions are benign, non-auth UI metadata in their
 // own approved modules: grid view metadata (column ids, sort, non-sensitive filter
-// metadata) and the first-run onboarding-complete latch — never row payloads, auth
-// tokens, tenant ids, or secrets.
+// metadata), the first-run onboarding-complete latch and the dismissed reminder about
+// where warnings go — never row payloads, auth tokens, tenant ids, or secrets.
 
 const SRC = path.resolve(__dirname, "..");
 
@@ -101,15 +101,16 @@ describe("SPA security sinks (SURFACE-I01)", () => {
         offenders.push(`${rel}: uses sessionStorage`);
       }
       // localStorage is allowed only for the theme preference, DataGrid view metadata,
-      // the sidebar-group collapse preference, and the benign first-run
-      // onboarding-complete latch — each in its own module.
+      // the sidebar-group collapse preference, the benign first-run onboarding-complete
+      // latch and the dismissed warnings reminder — each in its own module.
       if (
         /\blocalStorage\b/.test(body) &&
         !rel.includes("ThemeProvider") &&
         !rel.includes("gridViews") &&
         !rel.includes("navPreferences") &&
         !rel.includes("journeyProgress") &&
-        !rel.includes("onboardingState")
+        !rel.includes("onboardingState") &&
+        !rel.includes("warningsReminder")
       ) {
         offenders.push(`${rel}: uses localStorage outside approved metadata modules (auth state must live in an HttpOnly cookie, not web storage)`);
       }

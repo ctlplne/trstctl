@@ -1,6 +1,7 @@
 import { useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useTranslation } from "@/i18n/I18nProvider";
@@ -88,7 +89,7 @@ export function MissingCertificateRecovery({ canWrite }: { canWrite: boolean }) 
         </label>
         <label className="grid gap-1 text-sm font-medium" htmlFor={`${id}-file`}>
           {t("certImport.recover.file")}
-          <input
+          <Input
             id={`${id}-file`}
             type="file"
             accept=".pem,.crt,.cer,.txt"

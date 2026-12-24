@@ -878,6 +878,8 @@ describe("exported API surface census", () => {
       // F25: the temporary-credential review computes the exact bounded plan
       // and proof digests without persisting, signing, or contacting a target.
       "/api/v1/ephemeral/preview",
+      // Says what an issuance from this CA would be refused for; it signs and stores nothing.
+      "/api/v1/ca/authorities/item%2Fid/issue/evaluate",
       // F38: normalizes subject, caller-held scopes, and bounded lifetime into
       // a server-keyed fingerprint without minting or storing any bearer.
       "/api/v1/ephemeral/api-keys/preview",

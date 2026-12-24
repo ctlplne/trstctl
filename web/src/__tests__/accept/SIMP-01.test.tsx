@@ -375,7 +375,7 @@ describe("SIMP-01 Platform served-data reduction", () => {
     await user.click(screen.getByText("Exceptions", { exact: true }));
     expect(await screen.findByRole("heading", { name: "Managed offering" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Enterprise support" })).toBeInTheDocument();
-    expect(screen.getByText("CAP-MODEL-04")).toBeInTheDocument();
+    expect(screen.queryByText(/CAP-MODEL/)).not.toBeInTheDocument();
     expect(apiMock.members).not.toHaveBeenCalled();
     expect(apiMock.apiTokens).not.toHaveBeenCalled();
     expect(apiMock.activeActiveIssuance).not.toHaveBeenCalled();
@@ -392,7 +392,7 @@ describe("SIMP-01 Platform served-data reduction", () => {
     await user.click(screen.getByText("Entitlement evidence", { exact: true }));
     await user.click(screen.getByText("Deployment architecture evidence", { exact: true }));
     expect(await screen.findByRole("heading", { name: "Regional issuance reference" })).toBeInTheDocument();
-    expect(screen.getByText("CAP-SCALE-02 reference available")).toBeInTheDocument();
+    expect(screen.getByText("Reference architecture available")).toBeInTheDocument();
     expect(screen.getByText("idempotency")).toBeInTheDocument();
     expect(apiMock.members).not.toHaveBeenCalled();
     expect(apiMock.scaleOrchestration).not.toHaveBeenCalled();

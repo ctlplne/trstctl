@@ -481,7 +481,7 @@ describe("certificate inventory gap closure", () => {
     renderCerts();
 
     expect(await screen.findByText("retired.example.com")).toBeInTheDocument();
-    await user.click(await screen.findByRole("link", { name: "Expiring ≤30d 1" }));
+    await user.click(await screen.findByRole("link", { name: /^Expiring ≤30d 1/ }));
     await waitFor(() => expect(apiMock.certificatePage).toHaveBeenLastCalledWith(expect.objectContaining({ expiringBefore: expect.any(String) })));
     expect(screen.queryByText("retired.example.com")).not.toBeInTheDocument();
     expect(screen.getAllByText("active.example.com").length).toBeGreaterThan(0);

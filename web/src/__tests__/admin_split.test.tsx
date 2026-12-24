@@ -271,7 +271,7 @@ describe("C-A1 /admin split + permanent /platform redirects", () => {
     expect(apiMock.platformDistribution).toHaveBeenCalledTimes(1);
     const regionalHeading = await screen.findByRole("heading", { name: "Regional issuance reference" });
     expect(regionalHeading.closest("section")).toHaveClass("min-w-0");
-    expect(screen.getByText("CAP-SCALE-02 reference available")).toBeInTheDocument();
+    expect(screen.getByText("Reference architecture available")).toBeInTheDocument();
     expect(screen.getByText(/does not verify this deployment's regions or recovery times/i)).toBeInTheDocument();
     expect(screen.getByText("Target RPO / RTO (not measured)")).toBeInTheDocument();
     expect(

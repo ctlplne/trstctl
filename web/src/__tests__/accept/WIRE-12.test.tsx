@@ -369,7 +369,7 @@ describe("WIRE-12 Platform served admin surface", () => {
     expect(await screen.findByRole("heading", { name: "Regional issuance reference" })).toBeInTheDocument();
     expect(apiMock.activeActiveIssuance).toHaveBeenCalledTimes(1);
     expect(apiMock.platformDistribution).toHaveBeenCalledTimes(1);
-    expect(screen.getByText("CAP-SCALE-02 reference available")).toBeInTheDocument();
+    expect(screen.getByText("Reference architecture available")).toBeInTheDocument();
     expect(screen.getByText("regional-smoke")).toBeInTheDocument();
     editionsPage.unmount();
 

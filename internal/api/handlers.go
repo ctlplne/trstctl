@@ -471,9 +471,14 @@ func deleteOwnerError(err error) error {
 	if !errors.As(err, &owns) {
 		return err
 	}
-	conflict := errStatus(http.StatusConflict, fmt.Sprintf(
-		"this owner still owns %d identities; reassign them to another owner, or retire them, before deleting the owner", owns.Identities))
-	conflict.ext = map[string]any{"code": "owner_has_identities", "identities": owns.Identities}
+	detail := fmt.Sprintf("This owner still owns %d %s that nobody closed. Give them to another owner before you delete this one.",
+		owns.Open, plural(owns.Open, "identity", "identities"))
+	if owns.Open == 0 {
+		detail = fmt.Sprintf("The history of %d closed %s names this owner, so trstctl keeps it. Give them to another owner if you must delete this one.",
+			owns.Identities, plural(owns.Identities, "identity", "identities"))
+	}
+	conflict := errStatus(http.StatusConflict, detail)
+	conflict.ext = map[string]any{"code": "owner_has_identities", "identities": owns.Identities, "open_identities": owns.Open}
 	return conflict
 }
 

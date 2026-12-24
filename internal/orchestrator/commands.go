@@ -1127,8 +1127,9 @@ func (o *Orchestrator) UpdateOwner(ctx context.Context, tenantID, id, kind, name
 }
 
 // OwnerHasIdentitiesError refuses an owner deletion while identities still name
-// the owner: removing the owner would leave them without one.
-type OwnerHasIdentitiesError struct{ Identities int }
+// the owner: removing the owner would leave them without one. Open counts those
+// that are neither revoked nor retired; the others keep the owner for their history.
+type OwnerHasIdentitiesError struct{ Identities, Open int }
 
 func (e *OwnerHasIdentitiesError) Error() string {
 	return fmt.Sprintf("orchestrator: owner still owns %d identities", e.Identities)
@@ -1144,7 +1145,11 @@ func (o *Orchestrator) DeleteOwner(ctx context.Context, tenantID, id string) err
 		if n, err := o.store.CountIdentitiesBound(lockCtx, tenantID, store.IdentitiesByOwner, id); err != nil {
 			return err
 		} else if n > 0 {
-			return &OwnerHasIdentitiesError{Identities: n}
+			open, err := o.store.CountIdentitiesBound(lockCtx, tenantID, store.OpenIdentitiesByOwner, id)
+			if err != nil {
+				return err
+			}
+			return &OwnerHasIdentitiesError{Identities: n, Open: open}
 		}
 		payload, err := json.Marshal(projections.OwnerDeleted{ID: id})
 		if err != nil {

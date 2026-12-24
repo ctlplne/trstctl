@@ -418,9 +418,10 @@ site is replaced by itself, without an outage. If the thief can use the key agai
 clients now, stop the server first. Both ways, with an NGINX example for several sites in one
 file, are in the [incident runbook](../runbooks/incident-response.md#scenario-the-private-key-of-a-web-server-was-stolen).
 
-To move a site to another CA or profile, authorize a second identity for the same
-destination and name the first one in `replace_identity_id`. Then revoke and retire the
-first. `retired` is final:
+To move a site to another CA, owner or profile, authorize a second identity for the same
+destination and name the first one in `replace_identity_id`. Revoke and retire the first one
+only when the server presents the new certificate: until then the site needs the old one. The
+loop waits for that, five minutes at most. `retired` is final:
 
 ```bash
 destination="$(jq -er .target.id binding.json)"
@@ -428,10 +429,20 @@ jq --arg old "$identity" --arg destination "$destination" \
   'del(.target) + {target_id: $destination, replace_identity_id: $old}' endpoint.json > replacement.json
 trstctl-cli lifecycle endpoint-bindings preview -f replacement.json > preview.json
 jq --slurpfile preview preview.json '. + {preview_fingerprint: $preview[0].request_fingerprint}' replacement.json \
-  | trstctl-cli lifecycle endpoint-bindings create -f -
+  | trstctl-cli lifecycle endpoint-bindings create -f - > replaced.json
+new="$(jq -er .identity.id replaced.json)"
 
-printf '{"to":"revoked","reason":"superseded"}' | trstctl-cli identities transition "$identity" -f - --force
-printf '{"to":"retired"}' | trstctl-cli identities transition "$identity" -f - --force
+for i in $(seq 60); do
+  placement="$(trstctl-cli identities application "$new" | jq -r .certificate.placement)"
+  [ "$placement" = on_server ] && break
+  sleep 5
+done
+if [ "$placement" = on_server ]; then
+  printf '{"to":"revoked","reason":"superseded"}' | trstctl-cli identities transition "$identity" -f - --force
+  printf '{"to":"retired"}' | trstctl-cli identities transition "$identity" -f - --force
+else
+  echo "The new certificate is not in service ($placement). The old one stays valid." >&2
+fi
 ```
 
 ### When the host is rebuilt

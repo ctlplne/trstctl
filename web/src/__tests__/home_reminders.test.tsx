@@ -5,7 +5,8 @@ import { MemoryRouter } from "react-router-dom";
 import { IntlProvider } from "@/i18n/I18nProvider";
 import { AppQueryProvider } from "@/lib/query";
 import type { Agent } from "@/lib/api";
-import { OfflineHostLines, WarningsReminder, offlineHostsWithSites, spanText } from "@/pages/dashboard/HomeReminders";
+import { formatSpan } from "@/i18n/format";
+import { OfflineHostLines, WarningsReminder, offlineHostsWithSites } from "@/pages/dashboard/HomeReminders";
 
 const { apiMock } = vi.hoisted(() => ({ apiMock: { agents: vi.fn(), notificationChannels: vi.fn() } }));
 vi.mock("@/lib/api", async (orig) => {
@@ -55,8 +56,8 @@ describe("what Home says about hosts", () => {
       agent("web-5", "unreported", 9),
     ];
     expect(offlineHostsWithSites(rows).map((row) => row.name)).toEqual(["web-2"]);
-    expect(spanText(3 * 3_600_000, "en-US")).toBe("3 hours");
-    expect(spanText(40 * 60_000, "en-US")).toBe("40 minutes");
+    expect(formatSpan(3 * 3_600_000)).toBe("3 hours");
+    expect(formatSpan(40 * 60_000)).toBe("40 minutes");
   });
 
   it("says how long, how many sites and when the first ends, and links to exactly those sites", async () => {

@@ -243,6 +243,10 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A site can be set up again at the paths of one that was closed. The host found the old
   certificate there, the control plane refused the delivery that had replaced it, and the agent
   did no other work.
+- The answer to a request that sets up a name which has a site already says so, names the
+  identity, and says how to change its owner, CA or profile and how to add a server.
+- The guide's commands that move a site to another CA revoke the old certificate only when the
+  server presents the new one. They revoked it at once, while the site still needed it.
 
 ### Certificate authorities
 
@@ -678,6 +682,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   is a known column and reaches the owner that the import creates. An owner that the file names
   completely, with application and environment, is confirmed by the person who imports it, and the
   preview lists what is missing for one it names in part.
+- An owner that only closed identities still name is refused with that reason. The answer advised
+  to retire the identities, which does not free the owner.
 
 ### Approvals and access control
 

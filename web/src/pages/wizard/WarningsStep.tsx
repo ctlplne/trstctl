@@ -2,6 +2,8 @@ import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { Bell, CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Radio } from "@/components/ui/radio";
 import { useCan } from "@/components/rbac";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type NotificationChannelRequest } from "@/lib/api";
@@ -74,7 +76,7 @@ export function WarningsStep({ deferred, onDefer }: { deferred: boolean; onDefer
             <legend className="sr-only">{t("wizard.warnings.heading")}</legend>
             {(["slack", "webhook", "email"] as const).map((option) => (
               <label key={option} className="flex items-center gap-2 text-sm font-medium">
-                <input type="radio" name="warnings-channel" checked={choice === option} onChange={() => setChoice(option)} />
+                <Radio name="warnings-channel" checked={choice === option} onChange={() => setChoice(option)} />
                 {t(`wizard.warnings.choice.${option}`)}
               </label>
             ))}
@@ -90,23 +92,19 @@ export function WarningsStep({ deferred, onDefer }: { deferred: boolean; onDefer
             <form className="grid gap-3 sm:max-w-xl" onSubmit={(event) => void save(event)}>
               <label className="grid gap-1 text-sm font-medium">
                 {t(choice === "slack" ? "wizard.warnings.slackUrl" : "wizard.warnings.webhookUrl")}
-                <input
+                <Input
                   required
                   type={choice === "slack" ? "password" : "url"}
                   value={url}
                   onChange={(event) => setUrl(event.target.value)}
                   autoComplete="off"
                   spellCheck={false}
-                  className="rounded-control border border-border bg-background px-3 py-2 text-sm font-normal"
+                  className="font-normal"
                 />
               </label>
               <label className="grid gap-1 text-sm font-medium">
                 {t("wizard.warnings.name")}
-                <input
-                  value={label}
-                  onChange={(event) => setLabel(event.target.value)}
-                  className="rounded-control border border-border bg-background px-3 py-2 text-sm font-normal"
-                />
+                <Input value={label} onChange={(event) => setLabel(event.target.value)} className="font-normal" />
               </label>
               <Button type="submit" className="justify-self-start" loading={busy}>
                 {t("wizard.warnings.save")}

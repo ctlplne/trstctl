@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Can } from "@/components/rbac";
 import { Dialog } from "@/components/Dialog";
 import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type Agent } from "@/lib/api";
 import { apiProblemMessage } from "@/lib/apiProblem";
@@ -112,12 +113,7 @@ export function AgentHeldJobs({ agent, onChanged }: { agent: Agent; onChanged: (
           </p>
           <label className="mt-3 grid gap-1 font-medium" htmlFor="end-job-reason">
             {t("agents.held.reason")}
-            <textarea
-              id="end-job-reason"
-              value={reason}
-              onChange={(event) => setReason(event.target.value)}
-              className="min-h-20 rounded-control border border-border bg-background px-3 py-2 font-normal"
-            />
+            <Textarea id="end-job-reason" value={reason} onChange={(event) => setReason(event.target.value)} className="min-h-20 font-normal" />
           </label>
           {error && (
             <p role="alert" className="mt-2 font-medium text-risk-critical">

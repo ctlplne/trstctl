@@ -96,6 +96,13 @@ export function formatNumber(
   return new Intl.NumberFormat(policy.locale, options).format(value);
 }
 
+/** A length of time as its largest whole unit: "40 minutes", "3 hours", "2 days". */
+export function formatSpan(milliseconds: number, policy: FormatPolicy = activePolicy): string {
+  const minutes = Math.max(1, Math.floor(milliseconds / 60_000));
+  const [value, unit] = minutes < 60 ? [minutes, "minute"] : minutes < 2880 ? [Math.floor(minutes / 60), "hour"] : [Math.floor(minutes / 1440), "day"];
+  return formatNumber(value, policy, { style: "unit", unit, unitDisplay: "long" });
+}
+
 export function formatCurrency(
   value: number,
   policy: FormatPolicy = { locale: defaultLocale, timeZone: defaultTimeZone },

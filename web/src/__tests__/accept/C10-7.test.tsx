@@ -158,7 +158,9 @@ describe("C10-7 carousel onboarding wizard", () => {
     await user.click(screen.getByRole("button", { name: "Check for agent" }));
     await waitFor(() => expect(apiMock.agents).toHaveBeenCalledWith("edge-01"));
     expect(await screen.findByText(/Agent edge-01 registered/i)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Next: review setup" }));
+    await user.click(screen.getByRole("button", { name: "Next: warnings" }));
+    await user.click(await screen.findByRole("button", { name: "Later" }));
+    await user.click(await screen.findByRole("button", { name: "Next: review setup" }));
 
     expect(await screen.findByRole("heading", { name: "Review recorded setup" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Complete setup" }));

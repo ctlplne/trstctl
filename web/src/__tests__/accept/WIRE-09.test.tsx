@@ -533,9 +533,8 @@ describe("WIRE-09 secret scanning and sync wiring", () => {
     await waitFor(() => expect(apiMock.unvaultedSecrets).toHaveBeenCalled());
 
     // Scanning surfaces live on the CI scanning workspace route (S-C2).
-    expect(await screen.findByText("CAP-SCAN-01")).toBeInTheDocument();
-    expect(screen.getByText("CAP-SCAN-04")).toBeInTheDocument();
-    expect(screen.getByText("GitHub")).toBeInTheDocument();
+    expect(await screen.findByText("GitHub")).toBeInTheDocument();
+    expect(screen.queryByText(/CAP-SCAN/)).not.toBeInTheDocument();
     expect(screen.getByText("GitLab")).toBeInTheDocument();
     expect(screen.getByText("Bitbucket")).toBeInTheDocument();
     expect(screen.getAllByText("Slack").length).toBeGreaterThan(0);
@@ -544,14 +543,10 @@ describe("WIRE-09 secret scanning and sync wiring", () => {
     // Sync and platform-integration posture live on the Sync targets route.
     cleanup();
     renderSecrets("/secrets/sync");
-    expect(await screen.findByText("CAP-SEC-04")).toBeInTheDocument();
-    expect(screen.getByText("4 discovery providers, 3 sync targets configured")).toBeInTheDocument();
-    expect(screen.getByText("CAP-SECR-03")).toBeInTheDocument();
-    expect(screen.getByText("CAP-SECR-04")).toBeInTheDocument();
+    expect(await screen.findByText("4 discovery providers, 3 sync targets configured")).toBeInTheDocument();
+    expect(screen.queryByText(/CAP-SEC/)).not.toBeInTheDocument();
     expect(screen.getByText("TrstctlSecretSync - served")).toBeInTheDocument();
-    expect(screen.getByText("CAP-SECR-05")).toBeInTheDocument();
     expect(screen.getByText("TrstctlSecretInjection - served")).toBeInTheDocument();
-    expect(screen.getByText("CAP-SECR-07")).toBeInTheDocument();
     expect(screen.getByText("1 leaked findings, 4 vaults visible, 3 sync targets configured")).toBeInTheDocument();
     expect(screen.getAllByText("DaemonSet").length).toBeGreaterThan(0);
     expect(screen.getAllByText("AWS Secrets Manager").length).toBeGreaterThan(0);

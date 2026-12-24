@@ -3,6 +3,7 @@ import { CEREMONY_SERVER_FLOOR, rootCeremonyRequest } from "@/lib/rootCeremony";
 import { hasPermission } from "@/lib/access";
 import { useApiQuery } from "@/lib/query";
 import { useCan } from "@/components/rbac";
+import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { useAuth } from "@/auth/AuthProvider";
 import { isSignedInPerson, useSingleOperatorMode } from "@/components/SingleOperatorApproval";
@@ -2163,7 +2164,7 @@ function IssueLeafDialog({ authority, onClose }: { authority: CAAuthority; onClo
           </label>
           <label className="grid gap-1 text-body font-medium">
             {t("caHierarchy.issueLeaf.file")}
-            <input type="file" accept=".csr,.pem,.req,.txt" className="text-sm font-normal" onChange={(event) => void readCSRFile(event.target.files?.[0])} />
+            <Input type="file" accept=".csr,.pem,.req,.txt" className="font-normal" onChange={(event) => void readCSRFile(event.target.files?.[0])} />
           </label>
           {(profiles.data?.length ?? 0) > 0 && (
             <label className="grid gap-1 text-body font-medium">
