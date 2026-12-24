@@ -705,7 +705,7 @@ func (a *API) decideIssuanceRequest(to string) http.HandlerFunc {
 					return 0, nil, errStatusFrom(http.StatusForbidden, err)
 				}
 				if errors.Is(err, store.ErrApprovalSoleOperatorUnavailable) {
-					return 0, nil, errStatus(http.StatusForbidden, "single-operator approval is not available: the tenant has not turned single-operator mode on, or another member can operate this tenant and must approve")
+					return 0, nil, a.soleOperatorUnavailable(ctx, tenantID)
 				}
 				if errors.Is(err, store.ErrApprovalSoleOperatorNotRequester) {
 					return 0, nil, errStatus(http.StatusForbidden, "single_operator is for the requester approving their own request; approve without it")

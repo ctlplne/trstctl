@@ -9,7 +9,16 @@ import {
   type MessageKey,
   type MessageValues,
 } from "@/i18n/messages";
-import { browserTimeZone, formatDate, formatDateTime, formatNumber, formatPlural, normalizeTimeZone, type FormatPolicy } from "@/i18n/format";
+import {
+  browserTimeZone,
+  formatDate,
+  formatDateTime,
+  formatNumber,
+  formatPlural,
+  normalizeTimeZone,
+  setActiveFormatPolicy,
+  type FormatPolicy,
+} from "@/i18n/format";
 
 export interface I18nContextValue extends FormatPolicy {
   dir: "ltr" | "rtl";
@@ -113,6 +122,10 @@ export function IntlProvider({ children, initialLocale, initialTimeZone, serverL
   const t = useCallback((key: MessageKey, values?: MessageValues) => formatMessage(key, values, locale), [locale]);
 
   const policy = useMemo<FormatPolicy>(() => ({ locale, timeZone }), [locale, timeZone]);
+  // Written during render, like the locale mirror, so that a page formatting a time in this
+  // same pass already sees the zone.
+  setActiveFormatPolicy(policy);
+  useEffect(() => () => setActiveFormatPolicy(null), []);
 
   useEffect(() => {
     if (serverLocale) updateLocale(supportedPreference(serverLocale));

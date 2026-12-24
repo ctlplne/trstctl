@@ -5,6 +5,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -12,6 +13,7 @@ import (
 
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/protocols/cmp"
 )
 
@@ -118,6 +120,19 @@ func TestServedCMPDeviceOwnerFollowsOnlyTheAuthenticatedRenewal(t *testing.T) {
 	}
 	successor := renew(direct, previous, deviceKey, nextCSR, "renew-device-01")
 	checkDeviceOwner(t, h, successor, owner)
+	// The authenticated renewal proves which certificate the new one replaces, so the older one is
+	// superseded now and the two link to each other.
+	oldRow, err := h.store.GetCertificateByFingerprint(t.Context(), h.tenant, crypto.SHA256Hex(previous))
+	if err != nil {
+		t.Fatal(err)
+	}
+	newRow, err := h.store.GetCertificateByFingerprint(t.Context(), h.tenant, crypto.SHA256Hex(successor))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if oldRow.Status != "superseded" || newRow.ReplacesID == nil || *newRow.ReplacesID != oldRow.ID {
+		t.Fatalf("predecessor status %q, successor replaces %v; want superseded and %s", oldRow.Status, newRow.ReplacesID, oldRow.ID)
+	}
 	replacement := assignDeviceOwner(t, h, successor, "Jordan")
 	if replay := renew(direct, previous, deviceKey, nextCSR, "renew-device-01"); !bytes.Equal(replay, successor) {
 		t.Fatal("retried enrollment issued again")
@@ -135,5 +150,48 @@ func TestServedCMPDeviceOwnerFollowsOnlyTheAuthenticatedRenewal(t *testing.T) {
 	checkDeviceOwner(t, h, third, replacement)
 	for _, cert := range [][]byte{other, reduced, delegated, independent} {
 		checkDeviceOwner(t, h, cert, "")
+	}
+}
+
+// A profile that names a team gives every certificate it issues to a client that enrolls by
+// itself that team as owner, and the profile that applied is recorded on the certificate.
+func TestServedProfileDefaultOwnerAndRecordedProfile(t *testing.T) {
+	const cn = "sensor.example.test"
+	_, key, csr := newSCEPClientWithChallengeDNS(t, cn, "", []string{cn})
+	defer clear(key)
+	h := newOperatingServedHarness(t, config.Protocols{})
+	ctx := t.Context()
+	team, err := h.srv.orch.CreateOwner(ctx, h.tenant, "team", "Network Devices", "netops@example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := json.Marshal(map[string]any{
+		"allowed_protocols": []string{"est"}, "allowed_dns_suffixes": []string{"example.test"},
+		"allowed_key_algorithms": []string{"RSA"}, "max_validity": "24h", "default_owner_id": team.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.srv.orch.CreateProfile(ctx, h.tenant, "devices", spec); err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := h.srv.newProtocolIssuer().issueProtocolLeafForProfile(ctx, h.tenant, "est", "est-fleet-1", csr, time.Hour, custody.OriginRequester, "devices")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkDeviceOwner(t, h, leaf, team.ID)
+	row, err := h.store.GetCertificateByFingerprint(ctx, h.tenant, crypto.SHA256Hex(leaf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.IssuanceProfile != "devices" || !row.IssuedByTrstctl() {
+		t.Fatalf("recorded profile %q, issued by trstctl %v; want devices and true", row.IssuanceProfile, row.IssuedByTrstctl())
+	}
+	if err := h.srv.proj.Rebuild(ctx, h.log); err != nil {
+		t.Fatal(err)
+	}
+	checkDeviceOwner(t, h, leaf, team.ID)
+	if row, err = h.store.GetCertificateByFingerprint(ctx, h.tenant, crypto.SHA256Hex(leaf)); err != nil || row.IssuanceProfile != "devices" {
+		t.Fatalf("after a rebuild the profile is %q (%v); want devices", row.IssuanceProfile, err)
 	}
 }

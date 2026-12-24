@@ -3,6 +3,7 @@ import { SectionCard, DashboardGrid, AttentionList, AttentionRow } from "@/compo
 import { StatTile } from "@/components/charts";
 import { StatusBadge } from "@/components/StatusBadge";
 import type { CredentialRisk, Certificate } from "@/lib/api";
+import { certificateDisplayName } from "@/lib/certificatePresentation";
 import { translateNow, useTranslation } from "@/i18n/I18nProvider";
 import { expiresWithinDays } from "@/lib/expiry";
 
@@ -54,11 +55,11 @@ export function deriveAlerts(risks: AlertRisk[], certs: AlertCertificate[]): Ale
   for (const cert of certs) {
     const days = daysUntil(cert.not_after);
     if (days <= 0 && !expiresWithinDays(cert.not_after, now, 7))
-      alerts.push({ id: `cert-${cert.id}`, severity: "critical", title: `Expired: ${cert.subject}`, detail: `${-days} day(s) ago` });
+      alerts.push({ id: `cert-${cert.id}`, severity: "critical", title: `Expired: ${certificateDisplayName(cert)}`, detail: `${-days} day(s) ago` });
     else if (expiresWithinDays(cert.not_after, now, 7))
-      alerts.push({ id: `cert-${cert.id}`, severity: "critical", title: `Expiring now: ${cert.subject}`, detail: `${days} day(s) to expiry` });
+      alerts.push({ id: `cert-${cert.id}`, severity: "critical", title: `Expiring now: ${certificateDisplayName(cert)}`, detail: `${days} day(s) to expiry` });
     else if (expiresWithinDays(cert.not_after, now, 30))
-      alerts.push({ id: `cert-${cert.id}`, severity: "warning", title: `Expiring soon: ${cert.subject}`, detail: `${days} day(s) to expiry` });
+      alerts.push({ id: `cert-${cert.id}`, severity: "warning", title: `Expiring soon: ${certificateDisplayName(cert)}`, detail: `${days} day(s) to expiry` });
   }
   return alerts.sort((a, b) => severityRank[a.severity] - severityRank[b.severity]);
 }

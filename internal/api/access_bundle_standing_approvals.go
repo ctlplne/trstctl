@@ -192,7 +192,7 @@ func (a *API) grantAccessBundleStandingApproval(w http.ResponseWriter, r *http.R
 					return err
 				}
 				if !standing {
-					return errStatus(http.StatusForbidden, "single-operator approval is not available: the tenant has not turned single-operator mode on, or another member can operate this tenant and must approve")
+					return a.soleOperatorUnavailable(ctx, tenantID)
 				}
 			} else {
 				grants, err := a.store.LiveAccessBundleGrants(work, tenantID, principal.Subject, time.Now().UTC())

@@ -13,11 +13,23 @@ import (
 
 type deviceRenewalKey struct{}
 
+// acmeRenewsLeafKey carries the leaf that an ACME account held for the same names, from the ACME
+// server to the recording of the new certificate.
+type acmeRenewsLeafKey struct{}
+
 // Only the served admission checks can establish continuity. A bearer token,
 // a registration authority or an inventory search by name cannot do so.
 type deviceRenewal struct {
 	tenantID, protocol, caID, csrDigest string
 	previousDER                         []byte
+}
+
+// optionalOwner is the owner reference for an ID that may be empty.
+func optionalOwner(id string) *string {
+	if id == "" {
+		return nil
+	}
+	return &id
 }
 
 func withDeviceRenewal(ctx context.Context, tenant, protocol, caID string, previous, csr []byte) context.Context {
@@ -48,14 +60,24 @@ func (p *protocolIssuer) recordEnrollmentCertificate(ctx context.Context, tenant
 	// running must be reflected in the new certificate's original event.
 	return p.store.WithProjectionLock(ctx, func(locked context.Context) error {
 		prior, err := p.store.GetCertificateByFingerprint(locked, tenant, fingerprint)
+		// An ACME account is proof of a renewal, but nothing there has to hold the older
+		// certificate: it may have been removed from the inventory since.
+		if proof.protocol == "acme" && (store.IsNotFound(err) || (err == nil && prior.Status == "revoked")) {
+			_, err = p.orch.RecordCertificate(locked, tenant, cert)
+			return err
+		}
 		if err != nil {
 			return err
 		}
 		if prior.Status == "revoked" || !bytes.Equal(prior.CertificateDER, proof.previousDER) {
 			return errors.New("server: renewal predecessor is unavailable")
 		}
-		cert.OwnerID = prior.OwnerID
-		_, err = p.orch.RecordCertificate(locked, tenant, cert)
+		if prior.OwnerID != nil {
+			cert.OwnerID = prior.OwnerID
+		}
+		// The proof says that the same client renews: the predecessor is replaced now, not
+		// when half of its life has passed.
+		_, err = p.orch.RecordSuccessorCertificate(locked, tenant, cert, prior.ID)
 		return err
 	})
 }

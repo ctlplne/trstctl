@@ -1454,6 +1454,9 @@ type CertificateRecorded struct {
 	// without it projects an unrecorded path, and the first recorded path
 	// stays.
 	EnrollmentProtocol string `json:"enrollment_protocol,omitempty"`
+	// IssuanceProfile is the certificate profile the enrollment protocol applied; empty is
+	// unknown.
+	IssuanceProfile string `json:"issuance_profile,omitempty"`
 }
 
 // CertificateCustodyAttested is the signed host-agent terminal receipt that
@@ -7849,6 +7852,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			KeyOriginDerivation:   derivation,
 			KeyOriginProofEventID: proofEventID,
 			EnrollmentProtocol:    pl.EnrollmentProtocol,
+			IssuanceProfile:       pl.IssuanceProfile,
 		}); err != nil {
 			return err
 		}

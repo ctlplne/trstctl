@@ -3331,6 +3331,7 @@ export interface Certificate {
   already_known?: boolean;
   certificate_bytes_held?: boolean;
   certificate_pem?: string;
+  client_renewal?: string;
   created_at?: string;
   custody_summary?: string;
   deployment_location?: string;
@@ -3341,6 +3342,7 @@ export interface Certificate {
   fingerprint: string;
   id: string;
   identity_ids?: string[];
+  issued_by_trstctl?: boolean;
   issuer?: string;
   key_algorithm?: string;
   key_bits?: number;
@@ -3353,12 +3355,16 @@ export interface Certificate {
   key_storage?: "" | "locked_memory" | "sealed_store" | "file" | "os_store" | "pkcs11" | "device_bound" | "service" | "kubernetes_secret" | "appliance";
   kubernetes_provenance?: KubernetesCertificateProvenance[];
   lifecycle_status?: "active" | "superseded" | "revoked";
+  needs_action?: boolean;
   not_after?: string;
   not_before?: string;
   owner_change?: string;
   owner_id?: string;
   owner_kept?: string;
+  profile_name?: string;
   public_chain_state?: "chain" | "leaf_only" | "unavailable" | "inconsistent";
+  replaced_by_id?: string;
+  replaces_id?: string;
   revocation_observations?: RevocationEndpointHealth[];
   revocation_pending?: boolean;
   revocation_reason?: string;
@@ -3526,6 +3532,7 @@ export interface CertificateProfileSpec {
   allowed_protocols?: string[];
   allowed_subject_names?: string[];
   allowed_uri_prefixes?: string[];
+  default_owner_id?: string;
   host_key_attestation?: HostKeyAttestationPolicy;
   managed_ca_id?: string;
   max_validity?: string;

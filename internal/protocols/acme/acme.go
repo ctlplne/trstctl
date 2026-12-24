@@ -2076,6 +2076,7 @@ func (s *Server) finalize(w http.ResponseWriter, r *http.Request, msg *jose.ACME
 		// A131: a device-bound attested key becomes a device-bound custody
 		// claim on the certificate, with this evidence.
 		DeviceAttestation: o.deviceAttestation.issueEvidence(),
+		RenewsLeafDER:     s.earlierLeafOfAccount(o),
 	})
 	if err != nil {
 		if detail := crypto.SubjectKeyRefusalDetail(err); detail != "" {

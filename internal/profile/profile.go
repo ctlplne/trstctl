@@ -85,6 +85,9 @@ type CertificateProfile struct {
 	// ManagedCAID binds explicitly selected enrollment profiles to one
 	// signer-backed authority in the tenant's private hierarchy.
 	ManagedCAID string `json:"managed_ca_id,omitempty"`
+	// DefaultOwnerID is the team that answers for the certificates this profile issues to
+	// clients that enroll by themselves. It applies when nothing else names an owner.
+	DefaultOwnerID string `json:"default_owner_id,omitempty"`
 }
 
 // DefaultEKUs are the extended key usages a profile that lists none allows:
@@ -311,6 +314,12 @@ func (p CertificateProfile) ValidateDefinition() error {
 			default:
 				return fmt.Errorf("%s: managed_ca_id needs allowed_protocols naming one or more of acme, est, scep and cmp, and no other protocol", id)
 			}
+		}
+	}
+	if p.DefaultOwnerID != "" {
+		owner, err := uuid.Parse(p.DefaultOwnerID)
+		if err != nil || owner == uuid.Nil || owner.String() != p.DefaultOwnerID {
+			return fmt.Errorf("%s: default_owner_id must be a canonical team UUID", id)
 		}
 	}
 	if p.UpstreamExternalCA != "" && !upstreamExternalCAPattern.MatchString(p.UpstreamExternalCA) {

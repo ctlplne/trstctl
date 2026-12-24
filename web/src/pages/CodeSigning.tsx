@@ -223,7 +223,7 @@ function transparencyErrorText(code: string | undefined, t: ReturnType<typeof us
 }
 
 function SigningOutcomes({ items }: { items: CodeSigningIdentity[] }) {
-  const { t } = useTranslation();
+  const { t, formatDateTime } = useTranslation();
   return (
     <section aria-labelledby="codesign-outcomes-heading" className="min-w-0 space-y-3">
       <div>
@@ -260,7 +260,7 @@ function SigningOutcomes({ items }: { items: CodeSigningIdentity[] }) {
                     {item.approved_by?.length ? t("codesign.outcomes.approvedBy", { names: item.approved_by.join(", ") }) : t("codesign.outcomes.noApproval")}
                   </div>
                 </td>
-                <td className="whitespace-nowrap text-sm">{new Date(item.approved_at ?? item.created_at).toLocaleString()}</td>
+                <td className="whitespace-nowrap text-sm">{formatDateTime(item.approved_at ?? item.created_at)}</td>
                 <td>{t(item.mode === "managed" ? "codesign.mode.managed" : item.mode === "keyless" ? "codesign.mode.keyless" : "codesign.mode.unknown")}</td>
                 <td>{item.status}</td>
                 <td>

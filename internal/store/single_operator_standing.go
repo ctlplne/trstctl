@@ -90,3 +90,43 @@ func (s *Store) SingleOperatorStanding(ctx context.Context, tenantID, subject st
 	})
 	return standing, err
 }
+
+// SingleOperatorDiagnosis says why a tenant gives subject no single-operator standing.
+type SingleOperatorDiagnosis struct {
+	// Enabled is the tenant's setting.
+	Enabled bool
+	// ZeroTrust is true while the tenant's approvals come from its own approver.
+	ZeroTrust bool
+	// Operators are the subjects of the active members who can operate the tenant, the
+	// first few by name.
+	Operators []string
+	// SubjectOperates is true when subject is one of them.
+	SubjectOperates bool
+}
+
+// DiagnoseSingleOperator reads what a refusal of subject's single-operator mark has to say:
+// the setting, and who can operate the tenant.
+func (s *Store) DiagnoseSingleOperator(ctx context.Context, tenantID, subject string) (SingleOperatorDiagnosis, error) {
+	d := SingleOperatorDiagnosis{ZeroTrust: s.TenantApprovalPinned(tenantID)}
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT enabled FROM tenant_single_operator WHERE tenant_id = $1`, tenantID).Scan(&d.Enabled); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		rows, err := tx.Query(ctx, `
+			SELECT subject FROM tenant_members
+			 WHERE tenant_id = $1 AND status <> 'offboarded'
+			   AND EXISTS (SELECT 1 FROM unnest(roles) AS r WHERE r <> ALL($2::text[]))
+			 ORDER BY subject LIMIT 4`, tenantID, singleOperatorObserverRoles)
+		if err != nil {
+			return err
+		}
+		d.Operators, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		return err
+	})
+	for _, operator := range d.Operators {
+		if authz.SameApprovalPrincipal(subject, operator) {
+			d.SubjectOperates = true
+		}
+	}
+	return d, err
+}

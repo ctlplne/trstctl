@@ -57,6 +57,10 @@ type IssueRequest struct {
 	// custody unrecorded.
 	KeyOrigin string
 
+	// RenewsLeafDER is the leaf that the same ACME account received for the same names before.
+	// It is the proof that this request renews that certificate. Only the ACME server sets it.
+	RenewsLeafDER []byte
+
 	// DeviceAttestation is a verified TPM attestation that the CSR's key was
 	// generated in, and cannot leave, the requesting device (ACME
 	// device-attest-01). An issuer that records custody records it as a

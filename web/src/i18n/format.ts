@@ -5,6 +5,18 @@ export interface FormatPolicy {
   timeZone: string;
 }
 
+const defaultPolicy: FormatPolicy = { locale: defaultLocale, timeZone: defaultTimeZone };
+let activePolicy: FormatPolicy = defaultPolicy;
+
+/**
+ * Sets the policy that a time formatter uses when its caller names none, so that a page
+ * which imports the formatter shows the same zone as one that reads it from the provider.
+ * Without a provider, or after it unmounts, the default policy applies.
+ */
+export function setActiveFormatPolicy(policy: FormatPolicy | null): void {
+  activePolicy = policy ?? defaultPolicy;
+}
+
 export function browserTimeZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || defaultTimeZone;
 }
@@ -21,7 +33,7 @@ export function normalizeTimeZone(value?: string | null): string {
 
 export function formatDateTime(
   value: Date | number | string | undefined,
-  policy: FormatPolicy = { locale: defaultLocale, timeZone: defaultTimeZone },
+  policy: FormatPolicy = activePolicy,
   options: Intl.DateTimeFormatOptions = {},
 ): string {
   if (value == null || value === "") return "-";
@@ -38,17 +50,13 @@ export function formatDateTime(
   }).format(date);
 }
 
-export function formatDate(
-  value: Date | number | string | undefined,
-  policy: FormatPolicy = { locale: defaultLocale, timeZone: defaultTimeZone },
-  options: Intl.DateTimeFormatOptions = {},
-): string {
+export function formatDate(value: Date | number | string | undefined, policy: FormatPolicy = activePolicy, options: Intl.DateTimeFormatOptions = {}): string {
   return formatDateTime(value, policy, { dateStyle: "medium", timeStyle: undefined, ...options });
 }
 
 export function formatShortDate(
   value: Date | number | string | undefined,
-  policy: FormatPolicy = { locale: defaultLocale, timeZone: defaultTimeZone },
+  policy: FormatPolicy = activePolicy,
   options: Intl.DateTimeFormatOptions = {},
 ): string {
   if (value == null || value === "") return "-";

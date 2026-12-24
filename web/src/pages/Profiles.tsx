@@ -37,6 +37,7 @@ interface BuilderFields {
   publicTLS: boolean;
   upstreamExternalCA: string;
   managedCAID: string;
+  defaultOwnerID: string;
   allowedProtocols: string[];
   trustEABAccounts: boolean;
   allowWildcards: boolean;
@@ -64,6 +65,7 @@ const defaultBuilder: BuilderFields = {
   publicTLS: false,
   upstreamExternalCA: "",
   managedCAID: "",
+  defaultOwnerID: "",
   allowedProtocols: ["api", "acme"],
   trustEABAccounts: false,
   allowWildcards: false,
@@ -91,6 +93,7 @@ export function Profiles() {
   const canWrite = hasPermission(user, "profiles:write");
   const [draft, setDraft] = useState<Profile | "new" | null>(null);
   const showForm = canWrite && draft !== null;
+  const { teams, allowed: canReadOwners } = useOwnerTeams();
   const [selected, setSelected] = useState<Profile | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
@@ -176,6 +179,15 @@ export function Profiles() {
         hostKeyAttestationRequired(group.active.spec)
           ? translateNow("profiles.hostKeyAttestation.status.required")
           : translateNow("profiles.hostKeyAttestation.status.none"),
+    },
+    {
+      id: "default-owner",
+      header: t("profiles.defaultOwner.column"),
+      cell: (group) => {
+        const ownerID = group.active.spec?.default_owner_id;
+        if (typeof ownerID !== "string" || !ownerID) return "-";
+        return teams.find((team) => team.id === ownerID)?.name ?? (canReadOwners ? t("profiles.defaultOwner.unavailable") : ownerID);
+      },
     },
     { id: "createdby", header: "Created by", cell: (group) => group.active.created_by ?? "-" },
   ];
@@ -289,18 +301,24 @@ function ProfileForm({ base, onDone }: { base: Profile | null; onDone: (name: st
     } else {
       // Never silently drop a policy field entered in the JSON editor.
       try {
-        const { requires_approval: required, allow_wildcards: wildcards, ...rest } = parseSpecText(specText);
-        const previous = buildProfileSpec({ ...fields, requiresApproval: false, allowWildcards: false });
+        const { requires_approval: required, allow_wildcards: wildcards, default_owner_id: ownerID, ...rest } = parseSpecText(specText);
+        const previous = buildProfileSpec({ ...fields, requiresApproval: false, allowWildcards: false, defaultOwnerID: "" });
         if (
           (required !== undefined && typeof required !== "boolean") ||
           (wildcards !== undefined && typeof wildcards !== "boolean") ||
+          (ownerID !== undefined && typeof ownerID !== "string") ||
           (wildcards === true && !fields.allowedProtocols.includes("acme")) ||
           formatSpec(rest) !== formatSpec(previous)
         ) {
           setError(translateNow("profiles.approval.preserve"));
           return;
         }
-        setFields({ ...fields, requiresApproval: required === true, allowWildcards: wildcards === true });
+        setFields({
+          ...fields,
+          requiresApproval: required === true,
+          allowWildcards: wildcards === true,
+          defaultOwnerID: typeof ownerID === "string" ? ownerID : "",
+        });
       } catch {
         setError(translateNow("profiles.approval.preserve"));
         return;
@@ -440,6 +458,54 @@ function ProfileForm({ base, onDone }: { base: Profile | null; onDone: (name: st
   );
 }
 
+// The teams of this tenant that a rule may name as owner of what it issues.
+function useOwnerTeams() {
+  const { user } = useAuth();
+  const allowed = hasPermission(user, "owners:read");
+  const tenant = user?.tenant_id ?? "";
+  const owners = useApiQuery(["profile-owner-teams", tenant, user?.subject], ({ signal }) => api.owners({ signal }), {
+    enabled: allowed && Boolean(tenant),
+    retry: false,
+  });
+  return { allowed, loading: owners.loading, failed: Boolean(owners.error), teams: (owners.data ?? []).filter((owner) => owner.kind === "team") };
+}
+
+function DefaultOwnerField({ fields, onChange }: { fields: BuilderFields; onChange: (fields: BuilderFields) => void }) {
+  const { allowed, loading, failed, teams } = useOwnerTeams();
+  let help = translateNow("profiles.defaultOwner.hint");
+  if (!allowed) help = translateNow("profiles.defaultOwner.permission");
+  else if (failed) help = translateNow("profiles.defaultOwner.error");
+  else if (!loading && !teams.length && !fields.defaultOwnerID) help = translateNow("profiles.defaultOwner.empty");
+  return (
+    <div className="space-y-1 text-sm">
+      <label className="space-y-1 font-medium">
+        <span>{translateNow("profiles.defaultOwner.label")}</span>
+        <Select
+          value={fields.defaultOwnerID}
+          disabled={!allowed || (!teams.length && !fields.defaultOwnerID)}
+          aria-describedby="default-owner-help"
+          onChange={(event) => onChange({ ...fields, defaultOwnerID: event.target.value })}
+        >
+          <option value="">{translateNow("profiles.defaultOwner.none")}</option>
+          {fields.defaultOwnerID && !teams.some((team) => team.id === fields.defaultOwnerID) && (
+            <option disabled value={fields.defaultOwnerID}>
+              {translateNow("profiles.defaultOwner.unavailable")}
+            </option>
+          )}
+          {teams.map((team) => (
+            <option value={team.id} key={team.id}>
+              {team.name}
+            </option>
+          ))}
+        </Select>
+      </label>
+      <p id="default-owner-help" className="text-xs text-muted-foreground">
+        {help}
+      </p>
+    </div>
+  );
+}
+
 // A choice here binds the enrollment method to a particular private CA.
 // Only fetch this tenant's authorities when the operator can select one.
 function PrivateIssuerField({ fields, onChange }: { fields: BuilderFields; onChange: (fields: BuilderFields) => void }) {
@@ -573,6 +639,7 @@ function GuidedFields({ fields, onChange }: { fields: BuilderFields; onChange: (
         <p className="text-xs text-muted-foreground">{translateNow("profiles.publicTLS.hint")}</p>
       </div>
       <PrivateIssuerField fields={fields} onChange={onChange} />
+      <DefaultOwnerField fields={fields} onChange={onChange} />
       <div className="space-y-1 text-sm">
         <label className="space-y-1 font-medium">
           <span>{translateNow("profiles.upstreamExternalCA.label")}</span>
@@ -1116,6 +1183,7 @@ function buildProfileSpec(fields: BuilderFields): ProfileSpec {
   if (fields.requiresApproval) spec.requires_approval = true;
   if (fields.publicTLS) spec.public_tls = true;
   if (fields.managedCAID) spec.managed_ca_id = fields.managedCAID;
+  if (fields.defaultOwnerID) spec.default_owner_id = fields.defaultOwnerID;
   if (fields.upstreamExternalCA.trim()) spec.upstream_external_ca = fields.upstreamExternalCA.trim();
   if (fields.allowedProtocols.length > 0) spec.allowed_protocols = fields.allowedProtocols;
   if (fields.allowedProtocols.includes("acme") && fields.allowWildcards) spec.allow_wildcards = true;

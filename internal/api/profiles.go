@@ -99,6 +99,9 @@ func (a *API) checkProfileUpstream(ctx context.Context, tenantID string, spec js
 	if err := json.Unmarshal(spec, &p); err != nil {
 		return errStatus(http.StatusBadRequest, "invalid certificate profile")
 	}
+	if err := a.checkProfileDefaultOwner(ctx, tenantID, p.DefaultOwnerID); err != nil {
+		return err
+	}
 	if p.ManagedCAID != "" {
 		principal, ok := ctx.Value(principalCtxKey).(authz.Principal)
 		if !ok || !principal.Can(authz.IssuersWrite, authz.Scope{TenantID: tenantID, Issuer: p.ManagedCAID}) {
@@ -131,6 +134,18 @@ func (a *API) checkProfileUpstream(ctx context.Context, tenantID string, spec js
 		}
 	}
 	return errStatus(http.StatusUnprocessableEntity, "upstream_external_ca "+p.UpstreamExternalCA+" is not an external CA configured for this tenant")
+}
+
+// checkProfileDefaultOwner refuses a default owner that is not a team of this tenant.
+func (a *API) checkProfileDefaultOwner(ctx context.Context, tenantID, ownerID string) error {
+	if ownerID == "" {
+		return nil
+	}
+	owner, err := a.store.GetOwner(ctx, tenantID, ownerID)
+	if store.IsNotFound(err) || (err == nil && owner.Kind != store.OwnerTeam) {
+		return errStatus(http.StatusUnprocessableEntity, "default_owner_id must name a team that exists in this tenant. Create the team under Owners first.")
+	}
+	return err
 }
 
 func (a *API) listProfiles(w http.ResponseWriter, r *http.Request) {

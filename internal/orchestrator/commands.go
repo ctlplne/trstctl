@@ -2425,6 +2425,7 @@ func certificateRecordedPayload(id string, in store.Certificate, approval *store
 		KeyExportable:          in.KeyExportable,
 		KeyGeneratedBy:         in.KeyGeneratedBy,
 		EnrollmentProtocol:     in.EnrollmentProtocol,
+		IssuanceProfile:        in.IssuanceProfile,
 		Approval:               approval,
 		ApprovalBinding:        approvalBinding,
 	}
@@ -3418,6 +3419,7 @@ func (o *Orchestrator) RecordSuccessorCertificate(ctx context.Context, tenantID 
 		KeyExportable:          in.KeyExportable,
 		KeyGeneratedBy:         in.KeyGeneratedBy,
 		EnrollmentProtocol:     in.EnrollmentProtocol,
+		IssuanceProfile:        in.IssuanceProfile,
 	})
 	if err != nil {
 		return store.Certificate{}, err

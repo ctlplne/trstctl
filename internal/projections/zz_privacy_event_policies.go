@@ -378,7 +378,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		privacyRule("/issuance_response", opaque), privacyRule("/issuance_idempotency_key", opaque),
 		privacyRule("/issuance_request_binding", opaque), privacyRule("/key_origin", opaque),
 		privacyRule("/key_storage", opaque), privacyRule("/key_exportable", opaque),
-		privacyRule("/key_generated_by", opaque), privacyRule("/enrollment_protocol", opaque),
+		privacyRule("/key_generated_by", opaque), privacyRule("/enrollment_protocol", opaque), privacyRule("/issuance_profile", opaque),
 		privacyRule("/broker_issuance/agent_id", token),
 		privacyRule("/broker_issuance/subject", token),
 		privacyRule("/broker_issuance/method", opaque),
@@ -1594,6 +1594,7 @@ type privacyCertificateRecordedV3 struct {
 	KeyExportable      string `json:"key_exportable,omitempty"`
 	KeyGeneratedBy     string `json:"key_generated_by,omitempty"`
 	EnrollmentProtocol string `json:"enrollment_protocol,omitempty"`
+	IssuanceProfile    string `json:"issuance_profile,omitempty"`
 }
 
 type privacyCertificateRecordedV1 struct {
@@ -1624,6 +1625,7 @@ type privacyCertificateRecordedV1 struct {
 	KeyExportable          string                `json:"key_exportable,omitempty"`
 	KeyGeneratedBy         string                `json:"key_generated_by,omitempty"`
 	EnrollmentProtocol     string                `json:"enrollment_protocol,omitempty"`
+	IssuanceProfile        string                `json:"issuance_profile,omitempty"`
 }
 
 type privacyCertificateRecordedV4 struct {
@@ -1655,6 +1657,7 @@ type privacyCertificateRecordedV4 struct {
 	KeyExportable          string                `json:"key_exportable,omitempty"`
 	KeyGeneratedBy         string                `json:"key_generated_by,omitempty"`
 	EnrollmentProtocol     string                `json:"enrollment_protocol,omitempty"`
+	IssuanceProfile        string                `json:"issuance_profile,omitempty"`
 }
 
 type privacyCertificateObservedV5 struct {

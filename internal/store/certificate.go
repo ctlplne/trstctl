@@ -82,6 +82,9 @@ type Certificate struct {
 	// was kept, or observed or imported rather than enrolled here. The first
 	// recorded path stays.
 	EnrollmentProtocol string
+	// IssuanceProfile is the certificate profile that the enrollment protocol applied. Empty
+	// means unknown.
+	IssuanceProfile string
 	// ObservedBy, ObservedKind and LastSeenAt are provenance (epic C3): which
 	// source last confirmed this certificate exists, of what kind, and when.
 	//
@@ -448,7 +451,7 @@ const certificateColumns = `id::text, tenant_id::text, owner_id::text, subject, 
         key_origin, key_storage, key_exportable, key_generated_by,
         observed_by, observed_kind, last_seen_at, issuance_request_binding, broker_issuance, issuance_event_id, validity_anchor, issuing_external_ca_id,
         key_origin_derivation, key_origin_proof_event_id, enrollment_protocol,
-        key_bits, signature_algorithm`
+        key_bits, signature_algorithm, issuance_profile`
 
 func scanCertificate(row pgx.Row, c *Certificate) error {
 	if err := row.Scan(&c.ID, &c.TenantID, &c.OwnerID, &c.Subject, &c.SANs, &c.Issuer, &c.Serial,
@@ -467,7 +470,7 @@ func scanCertificate(row pgx.Row, c *Certificate) error {
 		&c.KeyOriginDerivation, &c.KeyOriginProofEventID,
 		// A244-L4: the enrollment path that issued it.
 		&c.EnrollmentProtocol,
-		&c.KeyBits, &c.SignatureAlgorithm); err != nil {
+		&c.KeyBits, &c.SignatureAlgorithm, &c.IssuanceProfile); err != nil {
 		return err
 	}
 	c.FillLeafFacts()
@@ -928,4 +931,11 @@ func CountCurrentCertificatesTx(ctx context.Context, tx pgx.Tx, tenantID string,
 	err := tx.QueryRow(ctx, `SELECT count(*) FROM certificates
 		  WHERE tenant_id = $1 AND status = 'active' AND (not_after IS NULL OR not_after > $2)`, tenantID, at).Scan(&n)
 	return n, err
+}
+
+// IssuedByTrstctl reports whether trstctl issued the certificate, as opposed to finding it: a
+// lifecycle issuance has an event of its own, and an enrollment protocol keeps the key of the
+// request that asked for it.
+func (c Certificate) IssuedByTrstctl() bool {
+	return c.IssuanceEventID != "" || (c.EnrollmentProtocol != "" && strings.HasPrefix(c.IssuanceIdempotencyKey, "protocol-issue:"))
 }

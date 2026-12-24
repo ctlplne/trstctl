@@ -107,6 +107,23 @@ type certificateResponse struct {
 	// Transparency (A213) is what each CT log answered for this certificate
 	// (detail reads only).
 	Transparency []CertificateTransparencyEntry `json:"transparency,omitempty"`
+	// ProfileName is the certificate profile that the enrollment protocol applied when trstctl
+	// issued the certificate; empty when it is not known.
+	ProfileName string `json:"profile_name,omitempty"`
+	// IssuedByTrstctl says that trstctl issued the certificate, over EnrollmentProtocol or otherwise,
+	// and not only found it.
+	IssuedByTrstctl bool `json:"issued_by_trstctl"`
+	// ClientRenewal names the client that renews the certificate itself (EST, SCEP, CMP, ACME or
+	// Kubernetes); empty when trstctl or a person renews it.
+	ClientRenewal string `json:"client_renewal,omitempty"`
+	// NeedsAction is the server's answer to whether a person has to look at an active
+	// certificate. It is the rule of the health tiles and the alerts; a client shows it and does not
+	// compute another.
+	NeedsAction *bool `json:"needs_action,omitempty"`
+	// ReplacesID and ReplacedByID link a certificate to the one before it and the one after it,
+	// when the client's renewal is known.
+	ReplacesID   *string `json:"replaces_id,omitempty"`
+	ReplacedByID string  `json:"replaced_by_id,omitempty"`
 	// CertificateBytesHeld says whether trstctl holds the certificate itself,
 	// not only what was recorded about it (A215).
 	CertificateBytesHeld bool `json:"certificate_bytes_held"`
@@ -272,6 +289,7 @@ func toCertificateResponseAt(c store.Certificate, at time.Time) certificateRespo
 		KeyBits: c.KeyBits, SignatureAlgorithm: c.SignatureAlgorithm,
 		NotBefore: c.NotBefore, NotAfter: c.NotAfter, DeploymentLocation: c.DeploymentLocation,
 		Source: c.Source, EnrollmentProtocol: c.EnrollmentProtocol, CreatedAt: c.CreatedAt, CertificateBytesHeld: len(c.CertificateDER) > 0,
+		ProfileName: c.IssuanceProfile, IssuedByTrstctl: c.IssuedByTrstctl(), ReplacesID: c.ReplacesID,
 		ExpectedEphemeralExpiry: store.CertificateExpectedEphemeralExpiry(c),
 		Status:                  inventoryStatus(c, at), LifecycleStatus: c.Status, RevokedAt: c.RevokedAt, RevocationReason: certificateRevocationReason(c.RevocationReason),
 		KeyOrigin: c.KeyOrigin, KeyStorage: c.KeyStorage,
@@ -574,8 +592,13 @@ func (a *API) resolveRenewalReceipt(ctx context.Context, tenantID string, c *sto
 // chain. Offer that leaf explicitly. Never reconstruct missing issuers
 // from today's CA configuration or replace an inconsistent stored PEM.
 func certificateDownload(c store.Certificate) (string, []byte, error) {
-	if c.IssuanceEventID == "" || len(c.CertificateDER) == 0 {
+	if !c.IssuedByTrstctl() || len(c.CertificateDER) == 0 {
 		return "unavailable", nil, errors.New("no signed public certificate was retained for this issuance")
+	}
+	if c.IssuanceEventID == "" {
+		// An enrollment keeps the request that asked for the certificate instead of a lifecycle
+		// event. The download reads only the leaf, which the retained bytes check below proves.
+		c.IssuanceEventID = c.IssuanceIdempotencyKey
 	}
 	if len(c.CertificatePEM) == 0 {
 		c.CertificatePEM = crypto.EncodeCertificatePEM(c.CertificateDER)
@@ -588,6 +611,41 @@ func certificateDownload(c store.Certificate) (string, []byte, error) {
 		return "leaf_only", chain, nil
 	}
 	return "chain", chain, nil
+}
+
+// addRenewalFacts adds to the responses for certs what the console shows about renewal: who renews
+// each certificate, whether a person has to act, and which certificate replaced it. It reads
+// the same rules as the health tiles and the alerts.
+func (a *API) addRenewalFacts(ctx context.Context, tenantID string, certs []store.Certificate, items []certificateResponse, at time.Time) error {
+	ids := make([]string, 0, len(certs))
+	var active []string
+	for _, c := range certs {
+		ids = append(ids, c.ID)
+		if c.Status == "active" {
+			active = append(active, c.ID)
+		}
+	}
+	needs, err := a.store.CertificatesNeedingAction(ctx, tenantID, active, at)
+	if err != nil {
+		return err
+	}
+	clients, err := a.store.ClientRenewalProtocols(ctx, tenantID, certs)
+	if err != nil {
+		return err
+	}
+	successors, err := a.store.CertificateSuccessors(ctx, tenantID, ids)
+	if err != nil {
+		return err
+	}
+	for i, c := range certs {
+		items[i].ClientRenewal = clients[c.ID]
+		items[i].ReplacedByID = successors[c.ID]
+		if c.Status == "active" {
+			needsAction := needs[c.ID]
+			items[i].NeedsAction = &needsAction
+		}
+	}
+	return nil
 }
 
 func (a *API) writeCertificateDetail(w http.ResponseWriter, r *http.Request, tenantID string, c store.Certificate, includePublicChain bool) {
@@ -619,6 +677,12 @@ func (a *API) writeCertificateDetail(w http.ResponseWriter, r *http.Request, ten
 	}
 	response.RevocationPending = pending[c.Fingerprint]
 	response.IdentityIDs = bindings[c.ID]
+	one := []certificateResponse{response}
+	if err := a.addRenewalFacts(r.Context(), tenantID, []store.Certificate{c}, one, time.Now()); err != nil {
+		a.writeError(w, err)
+		return
+	}
+	response = one[0]
 	observations, err := a.certificateKeyObservations(r.Context(), tenantID, c)
 	if err != nil {
 		a.writeError(w, err)
@@ -783,6 +847,10 @@ func (a *API) listCertificates(w http.ResponseWriter, r *http.Request) {
 			response.KubernetesProvenance = provenance[c.Fingerprint]
 		}
 		items = append(items, response)
+	}
+	if err := a.addRenewalFacts(r.Context(), tenantID, certs, items, asOf); err != nil {
+		a.writeError(w, err)
+		return
 	}
 	next := ""
 	if len(certs) == limit {

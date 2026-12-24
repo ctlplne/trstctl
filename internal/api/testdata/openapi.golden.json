@@ -17409,6 +17409,10 @@
             "description": "Only on a successful getCertificate with include_public_chain=true. Public certificate first, followed by any issuer certificates saved with this exact issuance. Never includes a private key.",
             "type": "string"
           },
+          "client_renewal": {
+            "description": "The client that renews the certificate itself: ACME, EST, SCEP, CMP or Kubernetes. Omitted when trstctl or a person renews it",
+            "type": "string"
+          },
           "created_at": {
             "format": "date-time",
             "type": "string"
@@ -17484,6 +17488,10 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "issued_by_trstctl": {
+            "description": "True when trstctl issued the certificate, over a protocol or by request, and not only found it",
+            "type": "boolean"
           },
           "issuer": {
             "type": "string"
@@ -17575,6 +17583,10 @@
             ],
             "type": "string"
           },
+          "needs_action": {
+            "description": "Whether a person has to look at this active certificate. The health counts and the alerts use the same rule",
+            "type": "boolean"
+          },
           "not_after": {
             "format": "date-time",
             "type": "string"
@@ -17595,6 +17607,10 @@
             "description": "Set with already_known: the owner the certificate keeps.",
             "type": "string"
           },
+          "profile_name": {
+            "description": "The certificate profile that the enrollment protocol applied when trstctl issued the certificate. Omitted when it is not known",
+            "type": "string"
+          },
           "public_chain_state": {
             "description": "Certificate detail only. The saved issuance contains the leaf and one or more issuers, only the leaf, no verifiable issuance record, or conflicting data. This does not establish current trust or deployment.",
             "enum": [
@@ -17603,6 +17619,16 @@
               "unavailable",
               "inconsistent"
             ],
+            "type": "string"
+          },
+          "replaced_by_id": {
+            "description": "The certificate that replaced this one, when the renewal is known",
+            "format": "uuid",
+            "type": "string"
+          },
+          "replaces_id": {
+            "description": "The certificate that this one replaced, when the renewal is known",
+            "format": "uuid",
             "type": "string"
           },
           "revocation_observations": {
@@ -18406,6 +18432,11 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "default_owner_id": {
+            "description": "ID of the team that answers for certificates this profile issues to clients that enroll by themselves. It applies when nothing else names an owner; a renewal keeps the owner of the certificate before it. The team must exist in this tenant, and it cannot be deleted while a profile names it.",
+            "format": "uuid",
+            "type": "string"
           },
           "host_key_attestation": {
             "$ref": "#/components/schemas/HostKeyAttestationPolicy"

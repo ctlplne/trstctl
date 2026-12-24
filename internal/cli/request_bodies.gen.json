@@ -7867,6 +7867,11 @@
       "type": "array of string"
      },
      {
+      "name": "default_owner_id",
+      "type": "string (uuid)",
+      "description": "ID of the team that answers for certificates this profile issues to clients that enroll by themselves"
+     },
+     {
       "name": "host_key_attestation",
       "type": "HostKeyAttestationPolicy"
      },

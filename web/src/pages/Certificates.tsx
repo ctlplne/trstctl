@@ -40,6 +40,7 @@ import { InstallationCheckPanel } from "@/components/certs/InstallationCheckPane
 import { OwnerExpiryCheck } from "@/components/ownership/OwnerExpiryCheck";
 import { OwnershipAssignmentDialog } from "@/components/ownership/OwnershipAssignmentDialog";
 import { CertificateSelectionExport } from "./certificates/CertificateSelectionExport";
+import { ClientRenewalNote } from "./certificates/ClientRenewalNote";
 import { PublicCertificateDownload } from "./certificates/PublicCertificateDownload";
 import { BulkActionBar } from "@/components/bulk";
 import { useToast } from "@/components/ToastProvider";
@@ -54,6 +55,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { describeStatus, validityBandForDates } from "@/lib/statusVocab";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import {
+  certificateDeadline,
   certificateDisplayName,
   certificateReplacementPath,
   certificateIdentity,
@@ -90,7 +92,7 @@ import { useCertificateInventory } from "@/pages/certificates/useCertificateInve
 import { HealthStat } from "@/pages/certificates/HealthStat";
 import { DAY_MS } from "@/lib/expiry";
 import { RogueCertificatePanel } from "@/pages/certificates/RogueCertificatePanel";
-import { formatNumber as formatNumberPolicy } from "@/i18n/format";
+import { formatDateTime as formatDateTimePolicy, formatNumber as formatNumberPolicy } from "@/i18n/format";
 
 type ExpiryFilter = "all" | "expired" | "7d" | "30d" | "60d" | "90d";
 
@@ -1988,6 +1990,7 @@ function CertificateWorkspace() {
                     if (certificateLifecycleActive(detail) && detail.expected_ephemeral_expiry) {
                       return <MeantToEndLink certificate={detail} />;
                     }
+                    if (certificateLifecycleActive(detail) && detail.client_renewal) return null;
                     if (certificateLifecycleActive(detail)) {
                       return (
                         <CertificateLink to={certificateReplacementPath(detail)} className="text-caption font-medium text-brand-accent hover:underline">
@@ -2004,7 +2007,9 @@ function CertificateWorkspace() {
                       {t("identities.backends.heading")}
                     </CertificateLink>
                   )}
+                  <ClientRenewalNote certificate={detail} />
                   <RenewalHistory
+                    quiet={Boolean(detail.client_renewal || detail.replaces_id || detail.replaced_by_id)}
                     runs={rotationRuns.filter((r) => r.predecessor_fingerprint === detail.fingerprint || r.successor_fingerprint === detail.fingerprint)}
                     externalController={Boolean(detail.kubernetes_provenance?.length)}
                     nativeController={onlyTrstctlCertificates(detail.kubernetes_provenance)}
@@ -2176,6 +2181,9 @@ function lifecycleColumn(context: LifecycleColumnContext): DataGridColumn<Certif
       if (certificateLifecycleActive(c) && c.expected_ephemeral_expiry) {
         return <MeantToEndLink certificate={c} />;
       }
+      if (certificateLifecycleActive(c) && c.client_renewal) {
+        return <span className="text-muted-foreground">{translateNow("certificates.clientRenewal.renews", { client: c.client_renewal })}</span>;
+      }
       if (certificateLifecycleActive(c)) {
         return (
           <CertificateLink to={certificateReplacementPath(c)} className="text-caption font-medium text-brand-accent hover:underline">
@@ -2278,11 +2286,19 @@ function certificateColumns(
       header: "Expires",
       sortable: true,
       className: "whitespace-nowrap align-middle",
-      cell: (c) => (
-        <time dateTime={c.not_after} title={c.not_after}>
-          {formatDate(c.not_after)}
-        </time>
-      ),
+      cell: (c) =>
+        livesUnderSevenDays(c) ? (
+          <span className="grid gap-0.5">
+            <time dateTime={c.not_after} title={c.not_after}>
+              {formatDateTimePolicy(c.not_after)}
+            </time>
+            {c.status === "active" ? <span className="text-xs text-muted-foreground">{certificateDeadline(c.not_after, Date.now(), translateNow)}</span> : null}
+          </span>
+        ) : (
+          <time dateTime={c.not_after} title={c.not_after}>
+            {formatDate(c.not_after)}
+          </time>
+        ),
     },
     {
       id: "expiry-band",
@@ -2293,6 +2309,8 @@ function certificateColumns(
           <StatusBadge value="pending" label={translateNow("certificates.revocation.authorityPendingLabel")} tone="warning" />
         ) : c.status === "active" && c.expected_ephemeral_expiry ? (
           <span className="text-muted-foreground">{translateNow(meantToEndText(c, "expectedExpiry"))}</span>
+        ) : c.status === "active" && clientKeepsUp(c) ? (
+          <span className="text-muted-foreground">{translateNow("certificates.clientRenewal.renews", { client: c.client_renewal ?? "" })}</span>
         ) : c.status === "active" ? (
           <StatusBadge vocabulary="expiry" value={validityBandForDates(c.not_before, c.not_after)} />
         ) : (
@@ -2341,9 +2359,24 @@ function MeantToEndLink({ certificate }: { certificate: Certificate }) {
   );
 }
 
+// clientKeepsUp is the server's answer for a certificate that its own client renews: the client is
+// not late, so the end of the certificate is no work yet.
+function clientKeepsUp(certificate: Certificate): boolean {
+  return Boolean(certificate.client_renewal) && certificate.needs_action === false;
+}
+
+const sevenDaysMs = 7 * 86_400_000;
+
+function livesUnderSevenDays(certificate: Certificate): boolean {
+  const start = Date.parse(certificate.not_before ?? "");
+  const end = Date.parse(certificate.not_after ?? "");
+  return Number.isFinite(start) && Number.isFinite(end) && end - start < sevenDaysMs;
+}
+
 function certificateRowActionLabel(certificate: Certificate): string {
   if (certificate.status !== "active") return translateNow("certificates.inventory.review");
   if (certificate.expected_ephemeral_expiry) return translateNow("certificates.inventory.view");
+  if (clientKeepsUp(certificate)) return translateNow("certificates.inventory.view");
   const expiry = validityBandForDates(certificate.not_before, certificate.not_after);
   return expiry === "healthy" || expiry === "planned" ? translateNow("certificates.inventory.view") : translateNow("certificates.inventory.review");
 }

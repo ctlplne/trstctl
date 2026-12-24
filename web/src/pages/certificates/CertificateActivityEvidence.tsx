@@ -26,7 +26,9 @@ export function CertificateActivityEvidence({ certificate }: { certificate: Cert
           ? onlyTrstctlCertificates(certificate.kubernetes_provenance)
             ? "certificates.evidence.kubernetesNativeObserved"
             : "certificates.evidence.kubernetesObserved"
-          : "certificates.evidence.missingIdentity",
+          : certificate.client_renewal
+            ? "certificates.evidence.clientRenewed"
+            : "certificates.evidence.missingIdentity",
     );
     return <CredentialActivityTimeline credentialLabel={label} deliveryNotice={notice} rotationNotice={notice} rollbackNotice={notice} />;
   }

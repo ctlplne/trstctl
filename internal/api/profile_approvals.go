@@ -189,6 +189,9 @@ func (a *API) approveProfileEdit(w http.ResponseWriter, r *http.Request) {
 			if errors.Is(err, orchestrator.ErrProfileEditSelfApproval) {
 				return 0, nil, a.selfApprovalRefusal(ctx, tenantID, "dual control: the requester cannot approve their own profile edit")
 			}
+			if errors.Is(err, store.ErrApprovalSoleOperatorUnavailable) {
+				return 0, nil, a.soleOperatorUnavailable(ctx, tenantID)
+			}
 			return 0, nil, profileEditApprovalError(err)
 		}
 		record, err := toProfileEditApprovalRecord(parked, time.Now().UTC())

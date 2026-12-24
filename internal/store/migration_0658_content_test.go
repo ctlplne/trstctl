@@ -9,13 +9,14 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// 0658 and 0659 add facts to certificates and to the cryptographic inventory: key size,
-// signature algorithm, and who last saw an asset. Rows from before keep every value they had,
+// 0658, 0659 and 0664 add facts to certificates and to the cryptographic inventory: key size,
+// signature algorithm, the profile of an enrollment, and who last saw an asset. Rows from before keep every value they had,
 // and start with these unknown.
 func TestMigrations0658And0659KeepRowsAndStartWithUnknownFacts(t *testing.T) {
 	ctx := context.Background()
 	prefix, target := splitMigrationsAtVersion(t, 658)
 	_, next := splitMigrationsAtVersion(t, 659)
+	_, profile := splitMigrationsAtVersion(t, 664)
 	pool, err := pgxpool.New(ctx, createFreshMigrationDatabase(t))
 	if err != nil {
 		t.Fatal(err)
@@ -43,21 +44,21 @@ func TestMigrations0658And0659KeepRowsAndStartWithUnknownFacts(t *testing.T) {
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	const certificates = `SELECT (to_jsonb(c)-ARRAY['key_bits','signature_algorithm'])::text FROM certificates c ORDER BY id`
+	const certificates = `SELECT (to_jsonb(c)-ARRAY['key_bits','signature_algorithm','issuance_profile'])::text FROM certificates c ORDER BY id`
 	const assets = `SELECT (to_jsonb(a)-ARRAY['observed_by','last_observed_at'])::text FROM crypto_assets a ORDER BY id`
 	certificateCount, certificateSum := checksumQuery(t, ctx, pool, certificates)
 	assetCount, assetSum := checksumQuery(t, ctx, pool, assets)
 
-	applyMigrationFiles(t, ctx, pool, []migrationFile{target, next})
+	applyMigrationFiles(t, ctx, pool, []migrationFile{target, next, profile})
 
 	if n, sum := checksumQuery(t, ctx, pool, certificates); certificateCount != 1 || n != certificateCount || sum != certificateSum {
-		t.Errorf("0658 changed a certificate: %d/%s before, %d/%s after", certificateCount, certificateSum, n, sum)
+		t.Errorf("a migration changed a certificate: %d/%s before, %d/%s after", certificateCount, certificateSum, n, sum)
 	}
 	if n, sum := checksumQuery(t, ctx, pool, assets); assetCount != 1 || n != assetCount || sum != assetSum {
-		t.Errorf("0659 changed an asset: %d/%s before, %d/%s after", assetCount, assetSum, n, sum)
+		t.Errorf("a migration changed an asset: %d/%s before, %d/%s after", assetCount, assetSum, n, sum)
 	}
 	var unknown bool
-	if err := pool.QueryRow(ctx, `SELECT c.key_bits=0 AND c.signature_algorithm='' AND a.observed_by='' AND a.last_observed_at IS NULL
+	if err := pool.QueryRow(ctx, `SELECT c.key_bits=0 AND c.signature_algorithm='' AND c.issuance_profile='' AND a.observed_by='' AND a.last_observed_at IS NULL
 		FROM certificates c JOIN crypto_assets a ON a.tenant_id=c.tenant_id WHERE c.tenant_id=$1`, tenant).Scan(&unknown); err != nil || !unknown {
 		t.Errorf("a row from before the migrations claims facts that nobody saw: %v %v", unknown, err)
 	}

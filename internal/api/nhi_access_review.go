@@ -112,7 +112,7 @@ func (a *API) beginNHIReviewCampaign(ctx context.Context, tenantID string, req o
 	campaign, err := a.orch.StartNHIReviewCampaign(ctx, tenantID, req)
 	switch {
 	case errors.Is(err, store.ErrApprovalSoleOperatorUnavailable):
-		return store.NHIReviewCampaign{}, errStatus(http.StatusForbidden, "single-operator review is not available: the tenant has not turned single-operator mode on, or another member can operate this tenant and must review")
+		return store.NHIReviewCampaign{}, a.soleOperatorRefusal(ctx, tenantID, "review", "review")
 	case err != nil:
 		return store.NHIReviewCampaign{}, errStatusFrom(http.StatusBadRequest, err)
 	}
@@ -249,7 +249,7 @@ func (a *API) decideNHIReviewItem(w http.ResponseWriter, r *http.Request) {
 				return 0, nil, errStatusFrom(http.StatusForbidden, err)
 			}
 			if errors.Is(err, store.ErrApprovalSoleOperatorUnavailable) {
-				return 0, nil, errStatus(http.StatusForbidden, "single-operator review is not available: the tenant has not turned single-operator mode on, or another member can operate this tenant and must review")
+				return 0, nil, a.soleOperatorRefusal(ctx, tenantID, "review", "review")
 			}
 			if errors.Is(err, store.ErrNHIReviewItemAlreadyDecided) {
 				return 0, nil, errStatusFrom(http.StatusConflict, err)

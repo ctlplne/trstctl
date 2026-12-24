@@ -62,7 +62,17 @@ export interface LifecycleCockpitProps {
   routingPolicies: Evidence<NotificationRoutingPolicy>;
 }
 
-type AutomationState = "failed" | "delayed" | "running" | "rotated" | "managed-unverified" | "external-controller" | "native-controller" | "manual" | "unknown";
+type AutomationState =
+  | "failed"
+  | "delayed"
+  | "running"
+  | "rotated"
+  | "managed-unverified"
+  | "external-controller"
+  | "native-controller"
+  | "client-renewed"
+  | "manual"
+  | "unknown";
 
 type ActionRow = {
   certificate: Certificate;
@@ -187,6 +197,7 @@ function automationState(
   if (certificate.identity_ids?.length) return "unknown";
   if (certificate.kubernetes_provenance?.length)
     return onlyTrstctlCertificates(certificate.kubernetes_provenance) ? "native-controller" : "external-controller";
+  if (certificate.client_renewal) return "client-renewed";
   return "manual";
 }
 
@@ -366,7 +377,7 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
 
       const reasons: string[] = [];
       // The server lists a certificate that its own client renews only when that client did not ask for a new one.
-      if (attentionIDs.has(certificate.id) && renewedByItsClient(certificate)) reasons.push(t("certificateCockpit.reason.clientNotRenewed"));
+      if (attentionIDs.has(certificate.id) && certificate.client_renewal) reasons.push(t("certificateCockpit.reason.clientNotRenewed"));
       if (expired) reasons.push(t("certificateCockpit.reason.expired"));
       else if (expiresWithinDays(certificate.not_after, now, 7)) reasons.push(t("certificateCockpit.reason.sevenDays"));
       else if (expiresWithinDays(certificate.not_after, now, 30)) reasons.push(t("certificateCockpit.reason.thirtyDays"));
@@ -400,6 +411,8 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
       } else if (deploymentFailure) {
         actionLabel = t("certificateCockpit.action.repairDeployment");
         actionTo = "/connectors?status=failed";
+      } else if (certificate.client_renewal && !identity) {
+        actionLabel = t("certificateCockpit.action.review");
       } else if (identity) {
         actionLabel = t(
           !transitionReason && certificateCanRenew(certificate, identity) ? "certificateCockpit.action.renew" : "certificates.lifecycle.reviewIdentity",
@@ -432,7 +445,11 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
         deadline,
         rotation: automation === "rotated" && !deploymentFailure ? run : undefined,
         automationLabel:
-          automation === "rotated" ? t("certificateCockpit.automation.managed-unverified") : t(`certificateCockpit.automation.${automation}` as MessageKey),
+          automation === "client-renewed"
+            ? t("certificates.clientRenewal.renews", { client: certificate.client_renewal ?? "" })
+            : automation === "rotated"
+              ? t("certificateCockpit.automation.managed-unverified")
+              : t(`certificateCockpit.automation.${automation}` as MessageKey),
         ownerLabel: !hasOwner
           ? t("certificateCockpit.owner.missing")
           : owner
@@ -905,17 +922,5 @@ function RotationEvidence({ certificate, rotation, now }: { certificate: Certifi
         {t("identities.backends.heading")}
       </Link>
     </div>
-  );
-}
-
-const clientRenewedProtocols = new Set(["acme", "est", "scep", "cmp"]);
-
-// A device or cluster asks for each new certificate itself. Attested and brokered credentials are not listed here:
-// they are never late.
-function renewedByItsClient(certificate: Pick<Certificate, "enrollment_protocol" | "source" | "kubernetes_provenance">): boolean {
-  return (
-    clientRenewedProtocols.has(certificate.enrollment_protocol ?? "") ||
-    Boolean(certificate.source?.startsWith("protocol:")) ||
-    Boolean(certificate.kubernetes_provenance?.length)
   );
 }

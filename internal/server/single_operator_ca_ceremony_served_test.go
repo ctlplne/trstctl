@@ -88,11 +88,16 @@ func TestServedSingleOperatorRunsRootCeremonyAlone(t *testing.T) {
 	if code, body := approve(solo, "solo-plain", ceremony.ID, false); code != http.StatusConflict {
 		t.Fatalf("own approval without the mark: %d %s; want today's 409 refusal", code, body)
 	}
-	if code, body := approve(solo, "solo-mode-off", ceremony.ID, true); code != http.StatusForbidden || !strings.Contains(body, "single-operator approval is not available") {
+	if code, body := approve(solo, "solo-mode-off", ceremony.ID, true); code != http.StatusForbidden || !strings.Contains(body, "single-operator approval is not available") ||
+		!strings.Contains(body, "has not turned single-operator mode on") {
 		t.Fatalf("single-operator approval while the mode is off: %d %s", code, body)
 	}
 
 	setMode(true)
+	// With the mode on, the refusal of the opener's own approval names the flag that approves alone.
+	if code, body := approve(solo, "solo-plain-mode-on", ceremony.ID, false); code != http.StatusConflict || !strings.Contains(body, "--single-operator=true") {
+		t.Fatalf("own approval without the mark while the mode is on: %d %s; want a 409 that names the way out", code, body)
+	}
 	addMember("viewer-solo-ca", "viewer", "solo-ca-viewer") // a viewer is not a second operator
 	if code, body := approve(outsider, "outsider-mark", ceremony.ID, true); code != http.StatusForbidden || !strings.Contains(body, "single_operator is for the ceremony opener") {
 		t.Fatalf("another subject using the mark: %d %s", code, body)

@@ -5,7 +5,9 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/authz"
@@ -143,6 +145,15 @@ func (a *API) singleOperatorHint(ctx context.Context, tenantID string) string {
 	return `; nobody else can operate this tenant, so an administrator may turn on single-operator mode (PUT /api/v1/tenant/single-operator with "enabled": true) and approve it alone`
 }
 
+// ceremonySoleOperatorHint is singleOperatorHint for a CA ceremony, which the command line approves
+// with a flag: with the mode on it names the flag.
+func (a *API) ceremonySoleOperatorHint(ctx context.Context, tenantID string) string {
+	if a.hasSingleOperatorStanding(ctx, tenantID) {
+		return `; single-operator mode is on for this tenant, so if you are its only operator, approve your own ceremony with trstctl-cli ca ceremonies approve <id> --single-operator=true`
+	}
+	return a.singleOperatorHint(ctx, tenantID)
+}
+
 // selfApprovalRefusal is the 403 for a requester deciding their own request,
 // with the single-operator hint when it applies.
 func (a *API) selfApprovalRefusal(ctx context.Context, tenantID, base string) *apiError {
@@ -155,5 +166,66 @@ func (a *API) approvalAPIErrorFor(ctx context.Context, tenantID string, err erro
 	if errors.Is(err, store.ErrApprovalSelfDecision) || errors.Is(err, store.ErrSelfIssuanceApproval) {
 		return a.selfApprovalRefusal(ctx, tenantID, "approval requester cannot approve their own request")
 	}
+	if errors.Is(err, store.ErrApprovalSoleOperatorUnavailable) {
+		return a.soleOperatorUnavailable(ctx, tenantID)
+	}
 	return approvalAPIError(err)
+}
+
+// SoleOperatorUnavailableText is the refusal of a single-operator mark by subject. It says
+// which of the reasons holds: the tenant has not turned the mode on, the tenant runs
+// zero-trust approval, or someone else can operate the tenant. When the only operator is not
+// the subject, which is what happens to a token created for another subject, it names both.
+func SoleOperatorUnavailableText(d store.SingleOperatorDiagnosis, subject string) string {
+	return soleOperatorText(d, subject, "approval", "approve")
+}
+
+// soleOperatorText is SoleOperatorUnavailableText for a decision called act, made by verb.
+func soleOperatorText(d store.SingleOperatorDiagnosis, subject, act, verb string) string {
+	prefix := "single-operator " + act + " is not available: "
+	var reasons []string
+	switch {
+	case d.ZeroTrust:
+		return prefix + "this tenant runs zero-trust approval mode, so its own approver must " + verb
+	case !d.Enabled:
+		reasons = append(reasons, "the tenant has not turned single-operator mode on; an administrator turns it on with trstctl-cli tenant single-operator set --enabled=true, or in the console under Settings")
+	}
+	others := make([]string, 0, len(d.Operators))
+	for _, operator := range d.Operators {
+		if !authz.SameApprovalPrincipal(subject, operator) {
+			others = append(others, operator)
+		}
+	}
+	switch {
+	case len(others) == 0:
+	case !d.SubjectOperates && len(others) == 1:
+		reasons = append(reasons, fmt.Sprintf("you are acting as %q, but the only operator of this tenant is %q; %s with a sign-in or a token of %q (trstctl-cli token create makes one)", subject, others[0], verb, others[0]))
+	case d.SubjectOperates:
+		reasons = append(reasons, fmt.Sprintf("another member can operate this tenant (%s) and must %s", strings.Join(others, ", "), verb))
+	default:
+		reasons = append(reasons, fmt.Sprintf("you are acting as %q, and these members can operate this tenant, so one of them must %s: %s", subject, verb, strings.Join(others, ", ")))
+	}
+	if len(reasons) == 0 {
+		return prefix + "the tenant has not turned single-operator mode on, or another member can operate this tenant and must " + verb
+	}
+	return prefix + strings.Join(reasons, "; ")
+}
+
+// soleOperatorUnavailable is the 403 for a single-operator mark that holds no standing. A
+// failure to read the reasons gives the general text, never a different refusal.
+func (a *API) soleOperatorUnavailable(ctx context.Context, tenantID string) *apiError {
+	return a.soleOperatorRefusal(ctx, tenantID, "approval", "approve")
+}
+
+func (a *API) soleOperatorRefusal(ctx context.Context, tenantID, act, verb string) *apiError {
+	subject := principalSubject(ctx)
+	var d store.SingleOperatorDiagnosis
+	err := errors.New("no store")
+	if a.store != nil {
+		d, err = a.store.DiagnoseSingleOperator(ctx, tenantID, subject)
+	}
+	if err != nil {
+		return errStatus(http.StatusForbidden, "single-operator "+act+" is not available: the tenant has not turned single-operator mode on, or another member can operate this tenant and must "+verb)
+	}
+	return errStatus(http.StatusForbidden, soleOperatorText(d, subject, act, verb))
 }

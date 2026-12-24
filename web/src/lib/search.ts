@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { hasPermission } from "@/lib/access";
+import { certificateDisplayName } from "@/lib/certificatePresentation";
 import { ApiError, api, type Me, type Agent, type Api, type Certificate, type Identity, type Issuer, type SecretMeta } from "@/lib/api";
 
 export type SearchClient = Pick<Api, "certificatePage" | "identityPage"> & Partial<Pick<Api, "agentPage" | "issuers" | "secretPage">>;
@@ -51,7 +52,7 @@ function certificateResult(certificate: Certificate): GlobalSearchResult {
   return {
     id: `certificate:${certificate.id}`,
     kind: "certificate",
-    label: certificate.subject,
+    label: certificateDisplayName(certificate),
     description: `Certificate · ${certificate.status}${fingerprint}`,
     to: certificate.fingerprint ? `/certificates?fingerprint=${encodeURIComponent(certificate.fingerprint)}` : "/certificates",
     source: "certificates",

@@ -34,6 +34,7 @@ func (s *Store) CheckOwnerDeletionTx(ctx context.Context, tx pgx.Tx, tenantID, i
  SELECT EXISTS (SELECT 1 FROM certificates WHERE tenant_id=$1 AND owner_id=$2::uuid)
      OR EXISTS (SELECT 1 FROM issuance_requests WHERE tenant_id=$1 AND owner_id=$2::uuid)
      OR EXISTS (SELECT 1 FROM ownership_assignments WHERE tenant_id=$1 AND owner_id=$2::uuid)
+     OR EXISTS (SELECT 1 FROM certificate_profiles WHERE tenant_id=$1 AND active AND spec->>'default_owner_id'=$2::uuid::text)
      OR EXISTS (SELECT 1 FROM expiry_interim_responders WHERE tenant_id=$1 AND responder_id=$2::uuid)
      OR EXISTS (SELECT 1 FROM secret_projects WHERE tenant_id=$1 AND lower(owner_id)=$2::uuid::text)
      OR EXISTS (SELECT 1 FROM secret_store WHERE tenant_id=$1 AND owner_id=$2::uuid)

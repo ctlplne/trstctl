@@ -2213,6 +2213,12 @@ func componentSchemas() map[string]*Schema {
 		"signature_algorithm": {Type: "string", Description: "Algorithm the issuer signed the certificate with, for example SHA256-RSA; omitted when unknown."},
 		"deployment_location": str(), "source": str(), "created_at": timestamp(),
 		"enrollment_protocol":       {Type: "string", Description: "The path that issued the certificate: api, acme, est, scep, cmp or agent. Omitted when it was not recorded"},
+		"profile_name":              {Type: "string", Description: "The certificate profile that the enrollment protocol applied when trstctl issued the certificate. Omitted when it is not known"},
+		"issued_by_trstctl":         {Type: "boolean", Description: "True when trstctl issued the certificate, over a protocol or by request, and not only found it"},
+		"client_renewal":            {Type: "string", Description: "The client that renews the certificate itself: ACME, EST, SCEP, CMP or Kubernetes. Omitted when trstctl or a person renews it"},
+		"needs_action":              {Type: "boolean", Description: "Whether a person has to look at this active certificate. The health counts and the alerts use the same rule"},
+		"replaces_id":               {Type: "string", Format: "uuid", Description: "The certificate that this one replaced, when the renewal is known"},
+		"replaced_by_id":            {Type: "string", Format: "uuid", Description: "The certificate that replaced this one, when the renewal is known"},
 		"expected_ephemeral_expiry": {Type: "boolean", Description: "True for a certificate that is meant to end, by its immutable issuance command: a just-in-time certificate, one that a workload got by attestation, or a brokered agent's credential. Inventory and audit retain it, but it is not actionable renewal or owner-gap work."},
 		"status":                    inventoryStatusSchema,
 		"lifecycle_status":          lifecycleStatusSchema,
@@ -7932,6 +7938,7 @@ func componentSchemas() map[string]*Schema {
 		"public_tls":              {Type: "boolean", Description: "The profile issues publicly trusted TLS server certificates; requires serverAuth, and the validity-readiness report flags a max_validity over the CA/Browser Forum's dated maximum"},
 		"upstream_external_ca":    {Type: "string", Description: "Registry ID of a configured external authority such as an AD CS template. Choose only one authority. With both issuer fields empty, enrollment uses the platform CA."},
 		"managed_ca_id":           {Type: "string", Format: "uuid", Description: "ID of an active private authority in this tenant. Select enrollment protocols from acme, est, scep and cmp. Requires issuers:write on the authority and explicit profile selection. Incompatible with upstream_external_ca and public_tls."},
+		"default_owner_id":        {Type: "string", Format: "uuid", Description: "ID of the team that answers for certificates this profile issues to clients that enroll by themselves. It applies when nothing else names an owner; a renewal keeps the owner of the certificate before it. The team must exist in this tenant, and it cannot be deleted while a profile names it."},
 	})
 	profile := object(map[string]*Schema{
 		"id": uuid(), "name": str(), "version": {Type: "integer"},

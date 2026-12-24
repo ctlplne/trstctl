@@ -1241,8 +1241,9 @@ describe("Certificate Lifecycle cockpit", () => {
     renderPage("America/New_York");
     const inventory = await screen.findByRole("table", { name: "Inventoried certificates" });
     const row = within(inventory).getByRole("row", { name: /midnight.example.test/ });
-    expect(within(row).getByText("Aug 30, 2026")).toBeInTheDocument();
-    expect(within(row).queryByText("Aug 31, 2026")).not.toBeInTheDocument();
+    // A certificate that lives an hour shows the time of its end, in the page's zone.
+    expect(within(row).getByText("Aug 30, 2026, 8:24 PM")).toBeInTheDocument();
+    expect(within(row).queryByText(/Aug 31, 2026/)).not.toBeInTheDocument();
     fireEvent.click(within(row).getByRole("button", { name: "Review" }));
     const detail = await screen.findByRole("dialog", { name: "Certificate details" });
     expect(within(detail).getByText("Aug 30, 2026, 8:24 PM")).toBeInTheDocument();
@@ -1314,6 +1315,8 @@ describe("Certificate Lifecycle cockpit", () => {
           subject: "CN=late.devices.example.test",
           source: "protocol:est",
           enrollment_protocol: "est",
+          client_renewal: "EST",
+          needs_action: true,
           issuer: "CN=Device CA",
           fingerprint: "fingerprint-late",
           status: "active",
@@ -1325,6 +1328,34 @@ describe("Certificate Lifecycle cockpit", () => {
     const queue = within(await screen.findByRole("table", { name: "Certificate action queue" }));
     const row = (await queue.findByText("certificate/late-device")).closest("tr")!;
     expect(within(row).getByText(/^Its device has not renewed it/)).toBeInTheDocument();
+  });
+
+  it("says that the client renews a device certificate that is not late, and does not call it a problem", async () => {
+    apiMock.certificatePage.mockResolvedValue({
+      items: [
+        {
+          id: "fresh-device",
+          tenant_id: "tenant-1",
+          subject: "CN=fresh.devices.example.test",
+          source: "protocol:est",
+          enrollment_protocol: "est",
+          client_renewal: "EST",
+          needs_action: false,
+          issued_by_trstctl: true,
+          issuer: "CN=Device CA",
+          fingerprint: "fingerprint-fresh",
+          status: "active",
+          not_before: "2026-08-31T10:00:00Z",
+          not_after: "2026-09-03T10:00:00Z",
+        },
+      ],
+    });
+    renderPage();
+    const inventory = await screen.findByRole("table", { name: "Inventoried certificates" });
+    const row = within(inventory).getByRole("row", { name: /fresh.devices.example.test/ });
+    expect(within(row).getAllByText("Its client renews it (EST)").length).toBeGreaterThan(0);
+    expect(within(row).queryByText(/Replace certificate/)).not.toBeInTheDocument();
+    expect(within(row).queryByText(/critical/i)).not.toBeInTheDocument();
   });
 
   it("puts the whole urgent answer, evidence, and next actions in the default first view", async () => {

@@ -97,11 +97,15 @@ export function RenewalHistory({
   runs,
   externalController = false,
   nativeController = false,
+  quiet = false,
 }: {
   runs: RotationRun[];
   externalController?: boolean;
   nativeController?: boolean;
+  /** The page already says how this certificate renews, so an empty history needs no sentence. */
+  quiet?: boolean;
 }) {
+  if (runs.length === 0 && quiet) return null;
   if (runs.length === 0) {
     return (
       <p className="text-caption text-muted-foreground">

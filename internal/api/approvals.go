@@ -343,7 +343,7 @@ func (a *API) denyApprovalRequest(w http.ResponseWriter, r *http.Request) {
 		func(ctx context.Context, tenantID string) (int, any, error) {
 			denied, err := a.approvals.RecordApproval(ctx, tenantID, command)
 			if err != nil {
-				return 0, nil, approvalAPIError(err)
+				return 0, nil, a.approvalAPIErrorFor(ctx, tenantID, err)
 			}
 			return http.StatusOK, approvalResponseFor(denied, principal.Subject), nil
 		})

@@ -17981,6 +17981,8 @@ export interface components {
             certificate_bytes_held?: boolean;
             /** @description Only on a successful getCertificate with include_public_chain=true. Public certificate first, followed by any issuer certificates saved with this exact issuance. Never includes a private key. */
             certificate_pem?: string;
+            /** @description The client that renews the certificate itself: ACME, EST, SCEP, CMP or Kubernetes. Omitted when trstctl or a person renews it */
+            client_renewal?: string;
             /** Format: date-time */
             created_at?: string;
             custody_summary?: string;
@@ -18009,6 +18011,8 @@ export interface components {
             id: string;
             /** @description Managing identities proved by retained issuance or successful delivery evidence. Returned by certificate inventory list/detail reads. Absent means no resolved binding; multiple values require explicit selection. Never inferred from a name or owner. */
             identity_ids?: string[];
+            /** @description True when trstctl issued the certificate, over a protocol or by request, and not only found it */
+            issued_by_trstctl?: boolean;
             issuer?: string;
             key_algorithm?: string;
             /** @description Public key size in bits; omitted when unknown. */
@@ -18036,6 +18040,8 @@ export interface components {
              * @enum {string}
              */
             lifecycle_status?: "active" | "superseded" | "revoked";
+            /** @description Whether a person has to look at this active certificate. The health counts and the alerts use the same rule */
+            needs_action?: boolean;
             /** Format: date-time */
             not_after?: string;
             /** Format: date-time */
@@ -18046,11 +18052,23 @@ export interface components {
             owner_id?: string;
             /** @description Set with already_known: the owner the certificate keeps. */
             owner_kept?: string;
+            /** @description The certificate profile that the enrollment protocol applied when trstctl issued the certificate. Omitted when it is not known */
+            profile_name?: string;
             /**
              * @description Certificate detail only. The saved issuance contains the leaf and one or more issuers, only the leaf, no verifiable issuance record, or conflicting data. This does not establish current trust or deployment.
              * @enum {string}
              */
             public_chain_state?: "chain" | "leaf_only" | "unavailable" | "inconsistent";
+            /**
+             * Format: uuid
+             * @description The certificate that replaced this one, when the renewal is known
+             */
+            replaced_by_id?: string;
+            /**
+             * Format: uuid
+             * @description The certificate that this one replaced, when the renewal is known
+             */
+            replaces_id?: string;
             /** @description Relay-verified CRL and OCSP answers that name this certificate, newest first (detail reads only): checks of its own serial when it is known only from a scan, and endpoint checks it represents. */
             revocation_observations?: components["schemas"]["RevocationEndpointHealth"][];
             /** @description An exact local issuer revocation command is authoritative while its event projection is pending; OCSP Good and predecessor CRLs are refused. */
@@ -18302,6 +18320,11 @@ export interface components {
             /** @description Code-signing profiles only: the publisher names a request's common name may take. A code-signing request carries a common name and no DNS name, so this list, not the DNS suffixes, decides which names the profile signs. */
             allowed_subject_names?: string[];
             allowed_uri_prefixes?: string[];
+            /**
+             * Format: uuid
+             * @description ID of the team that answers for certificates this profile issues to clients that enroll by themselves. It applies when nothing else names an owner; a renewal keeps the owner of the certificate before it. The team must exist in this tenant, and it cannot be deleted while a profile names it.
+             */
+            default_owner_id?: string;
             host_key_attestation?: components["schemas"]["HostKeyAttestationPolicy"];
             /**
              * Format: uuid

@@ -1341,6 +1341,13 @@ A lone operator also needs a token that can do all of this. The default scopes o
 certificate or approve one; create it with `--scopes '*'` (the administrator
 permission), which also covers turning single-operator mode on.
 
+When a single-operator approval is refused, the answer says why. It tells you whether the tenant has not
+turned the mode on, or another member can operate the tenant, or this sign-in or token belongs to another subject than
+the person who is the only operator; in the last case it names both subjects. A token that
+`trstctl token create --claimed` makes for the deployment host belongs to the subject `bootstrap-admin`, not to you:
+approve with your own sign-in or a token created for your own subject. To approve a CA ceremony that you opened, run
+`trstctl-cli ca ceremonies approve <id> --single-operator=true` while the mode is on.
+
 #### Approving your own request
 
 Every gate that asks for a second person has the same single-operator path. It

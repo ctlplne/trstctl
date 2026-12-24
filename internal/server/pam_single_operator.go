@@ -37,10 +37,14 @@ func (s *pamService) requirePAMSoleOperator(ctx context.Context, tenantID, subje
 	if err != nil {
 		return err
 	}
-	if !standing {
+	if standing {
+		return nil
+	}
+	d, err := s.store.DiagnoseSingleOperator(ctx, tenantID, subject)
+	if err != nil {
 		return fmt.Errorf("%w: %s", api.ErrPAMRejected, pamSoleOperatorUnavailableText)
 	}
-	return nil
+	return fmt.Errorf("%w: %s", api.ErrPAMRejected, api.SoleOperatorUnavailableText(d, subject))
 }
 
 // pamSoleSelfApplies reports whether a rule or standing approval its author

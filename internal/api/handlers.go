@@ -539,6 +539,9 @@ func (a *API) createIdentity(w http.ResponseWriter, r *http.Request) {
 		if err := decodeJSON(r, &req); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
+		if strings.TrimSpace(req.OwnerID) == "" {
+			req.OwnerID = a.orch.IdentityProfileDefaultOwner(ctx, tenantID, req.Attributes)
+		}
 		ownerID, err := validateOwnerID(req.OwnerID)
 		if err != nil {
 			return 0, nil, err
