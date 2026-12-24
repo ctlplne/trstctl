@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { ShowMore, useShowMore } from "@/components/ShowMore";
 import { Link } from "react-router-dom";
 import { CredentialChip } from "@/components/CredentialChip";
 import { VaultRecovery } from "@/components/issuance/VaultRecovery";
@@ -71,6 +72,7 @@ export function IssuanceRequestsPanel({ currentPrincipal, onReviewOwn, scope }: 
   // Filter the server page before truncating history. A more recent completed
   // request must never push an unresolved signature out of the visible list.
   const items = scope ? rows.filter((item) => signingNeedsAttention(item) === signing) : rows;
+  const more = useShowMore(items, 25);
   function retainDecision(updated: IssuanceRequest) {
     queryClient.setQueryData<IssuanceRequestList>(issuanceRequestsQueryKey, (current) => {
       if (!current) return current;
@@ -218,7 +220,7 @@ export function IssuanceRequestsPanel({ currentPrincipal, onReviewOwn, scope }: 
             </p>
           )}
           <ul className="space-y-2 text-sm">
-            {(signing ? items : items.slice(0, 25)).map((item) => {
+            {more.visible.map((item, index) => {
               const ownRequest = requesterMatchesCurrentPrincipal(item.requester, currentPrincipal);
               const recoveryMode = recovery[`${item.tenant_id}:${item.id}`];
               const observed = item.status === "approved" && item.issuance_status;
@@ -230,7 +232,7 @@ export function IssuanceRequestsPanel({ currentPrincipal, onReviewOwn, scope }: 
                 (item.status === "approved" || item.status === "cancelled");
               const canWithdraw = ownRequest && canRequestCertificates && (item.status === "requested" || item.status === "approved");
               return (
-                <li key={item.id} className="min-w-0 border-b border-border pb-3 wrap-anywhere last:border-0">
+                <li key={item.id} {...more.itemProps(index)} className="min-w-0 border-b border-border pb-3 wrap-anywhere last:border-0">
                   <span className="font-mono text-xs">{item.subject}</span>{" "}
                   <span className="text-caption text-muted-foreground">
                     {item.status === "expired" ? translateNow("source.issuance.requests.expired.i3req00003") : item.status}
@@ -434,6 +436,7 @@ export function IssuanceRequestsPanel({ currentPrincipal, onReviewOwn, scope }: 
               );
             })}
           </ul>
+          <ShowMore state={more} serverTotal={scope ? undefined : requests.data?.total} />
           <p className="text-caption text-muted-foreground">{requests.data?.guidance}</p>
         </>
       ) : null}

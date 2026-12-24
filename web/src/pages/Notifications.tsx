@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { ShowMore, useShowMore } from "@/components/ShowMore";
 import { useAuth } from "@/auth/AuthProvider";
 import { SavedRoute } from "./notifications/SavedRoute";
 import { ExpiryCaseHistory } from "./notifications/ExpiryCaseHistory";
@@ -1308,6 +1309,7 @@ function DeliveryCount({ label, tone = "neutral" }: { label: string; tone?: "neu
 
 function RoutingPreview({ policies, channels }: { policies: NotificationRoutingPolicy[]; channels: NotificationChannel[] }) {
   const { t } = useTranslation();
+  const more = useShowMore(policies, 3);
   const canWrite = useCan("notifications:write");
   const scopes = {
     manual: t("notifications.routing.levelManual"),
@@ -1322,8 +1324,12 @@ function RoutingPreview({ policies, channels }: { policies: NotificationRoutingP
       <p className="text-sm">{t(canWrite ? "notifications.design.testProof" : "notifications.design.readerProof")}</p>
       {policies.some((policy) => policy.scope_kind === "manual") ? <p className="text-sm">{t("notifications.design.explicitSelection")}</p> : null}
       <ul className="grid gap-2">
-        {policies.slice(0, 3).map((policy) => (
-          <li key={policy.id} className="grid gap-1 text-sm sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-center sm:gap-4">
+        {more.visible.map((policy, index) => (
+          <li
+            key={policy.id}
+            {...more.itemProps(index)}
+            className="grid gap-1 text-sm sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-center sm:gap-4"
+          >
             <span className="grid min-w-0 wrap-anywhere">
               <span className="font-medium">
                 {policy.name} → {previewChannels(policy, channels)}
@@ -1340,9 +1346,7 @@ function RoutingPreview({ policies, channels }: { policies: NotificationRoutingP
           </li>
         ))}
       </ul>
-      {policies.length > 3 ? (
-        <p className="text-caption text-muted-foreground">{t("notifications.design.moreRules", { count: String(policies.length - 3) })}</p>
-      ) : null}
+      <ShowMore state={more} />
     </section>
   );
 }

@@ -1,4 +1,5 @@
 import { Fragment, useState } from "react";
+import { ShowMore, useShowMore } from "@/components/ShowMore";
 import { ScrollableTableRegion } from "@/components/ScrollableTableRegion";
 import { Button } from "@/components/ui/button";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
@@ -384,7 +385,8 @@ function ScheduledReportRuns({ schedule }: { schedule: ComplianceReportSchedule 
 
 export function NHIComplianceReportPanel({ report }: { report: NHIComplianceReport }) {
   const { formatDate, t } = useTranslation();
-  const controlRows = report.controls.slice(0, 8);
+  const controlsMore = useShowMore(report.controls, 8);
+  const controlRows = controlsMore.visible;
 
   return (
     <section aria-labelledby="nhi-compliance-report-heading" className="ui-panel min-w-0 p-comfortable text-sm">
@@ -433,8 +435,8 @@ export function NHIComplianceReportPanel({ report }: { report: NHIComplianceRepo
               </tr>
             </thead>
             <tbody>
-              {controlRows.map((control) => (
-                <tr key={`${control.framework}:${control.control_id}`} className="align-top">
+              {controlRows.map((control, index) => (
+                <tr key={`${control.framework}:${control.control_id}`} {...controlsMore.itemProps(index)} className="align-top">
                   <td>{control.framework}</td>
                   <td>
                     <p className="font-medium">{control.title}</p>
@@ -451,6 +453,7 @@ export function NHIComplianceReportPanel({ report }: { report: NHIComplianceRepo
           </table>
         </ScrollableTableRegion>
       )}
+      <ShowMore state={controlsMore} />
 
       <div className="mt-4 grid gap-3 lg:grid-cols-2">
         <EvidenceList title={t("policy.reporting.reportTypeList")} items={report.report_types.map((reportType) => reportTypeLabel(reportType, t))} />

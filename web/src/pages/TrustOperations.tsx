@@ -80,6 +80,10 @@ export function TrustOperations() {
     live: { intervalMs: 30_000 },
   });
   const urgent = (can.risk ? (risks.data?.priorities ?? []) : []).filter((row) => row.severity === "critical" || row.severity === "high").slice(0, 5);
+  const urgentSummary = risks.data?.urgent_summary;
+  // The queue shows the first rows; the title counts every urgent credential the server found.
+  const urgentTotal =
+    urgentSummary?.status === "complete" && Number.isSafeInteger(urgentSummary.urgent) ? Math.max(urgentSummary.urgent, urgent.length) : urgent.length;
   const listed = urgent.flatMap((row) => [row.credential_id, row.subject]).sort();
   const incidents = useApiQuery(["incident-executions", "open-count"], () => countAcrossPages(api.incidentExecutions, openIncident), {
     enabled: can.incidents && !incidentList.checking && incidentList.runnable,
@@ -187,7 +191,7 @@ export function TrustOperations() {
                 {sourceUnavailable || limited
                   ? t("trustOperations.attentionUnknown")
                   : urgent.length > 0
-                    ? t("trustOperations.attentionTitle", { count: String(urgent.length) })
+                    ? t("trustOperations.attentionTitle", { count: String(urgentTotal) })
                     : t("trustOperations.attentionHealthy")}
               </h2>
               <p className="mt-1 text-sm text-muted-foreground">
@@ -245,6 +249,14 @@ export function TrustOperations() {
                   </li>
                 ))}
               </ul>
+            ) : null}
+            {urgentTotal > urgent.length ? (
+              <p className="text-sm text-muted-foreground">
+                {t("trustOperations.attentionMore", { shown: String(urgent.length), total: String(urgentTotal) })}{" "}
+                <Link to="/risk?sort=score" className="font-semibold text-brand-accent hover:underline">
+                  {t("trustOperations.attentionSeeAll")}
+                </Link>
+              </p>
             ) : null}
           </section>
 

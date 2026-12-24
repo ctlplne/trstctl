@@ -17,6 +17,7 @@ import {
   type NHIPolicyCompliance,
   type NHIStaticPosture,
   type NHIStalePosture,
+  type NHIStaleHandoffResult,
   type RiskQuery,
 } from "@/lib/api";
 import { CryptoReadinessPanel } from "@/components/CryptoReadinessPanel";
@@ -36,6 +37,10 @@ import { Num } from "@/components/typography";
 import { riskBand } from "@/lib/statusVocab";
 import { hasPermission } from "@/lib/access";
 import { useApiQuery } from "@/lib/query";
+import { useCan } from "@/components/rbac";
+import { Checkbox } from "@/components/ui/checkbox";
+import { StaleHandoffDialog, StaleHandoffReceipt, maxStaleHandoff } from "@/components/risk/StaleHandoffDialog";
+import { ShowMore, useShowMore } from "@/components/ShowMore";
 import { formatDate as formatDatePolicy } from "@/i18n/format";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 
@@ -89,6 +94,7 @@ export function Risk() {
   const [nhiStalePosture, setNHIStalePosture] = useState<NHIStalePosture | null>(null);
   const [nhiStalePostureLoading, setNHIStalePostureLoading] = useState(true);
   const [nhiStalePostureError, setNHIStalePostureError] = useState<string | null>(null);
+  const [nhiStaleReload, setNHIStaleReload] = useState(0);
   const [nhiStaticPosture, setNHIStaticPosture] = useState<NHIStaticPosture | null>(null);
   const [nhiStaticPostureLoading, setNHIStaticPostureLoading] = useState(true);
   const [nhiStaticPostureError, setNHIStaticPostureError] = useState<string | null>(null);
@@ -253,7 +259,7 @@ export function Risk() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [nhiStaleReload]);
 
   useEffect(() => {
     let active = true;
@@ -399,7 +405,12 @@ export function Risk() {
           <CryptoReadinessPanel />
           <NHIPolicyCompliancePanel posture={nhiPolicyCompliance} loading={nhiPolicyComplianceLoading} error={nhiPolicyComplianceError} />
           <NHIOverPrivilegePanel posture={nhiPosture} loading={nhiPostureLoading} error={nhiPostureError} />
-          <NHIStalePanel posture={nhiStalePosture} loading={nhiStalePostureLoading} error={nhiStalePostureError} />
+          <NHIStalePanel
+            posture={nhiStalePosture}
+            loading={nhiStalePostureLoading}
+            error={nhiStalePostureError}
+            onHandedOver={() => setNHIStaleReload((count) => count + 1)}
+          />
           <NHIStaticPanel posture={nhiStaticPosture} loading={nhiStaticPostureLoading} error={nhiStaticPostureError} />
           <NHIExposurePanel posture={nhiExposurePosture} loading={nhiExposurePostureLoading} error={nhiExposurePostureError} />
           <MisuseFindingsPanel />
@@ -479,7 +490,8 @@ function ContextualRiskPanel({
   topReviewRef: RefObject<HTMLButtonElement | null>;
 }) {
   const { t } = useTranslation();
-  const topPriorities = priorities?.priorities?.slice(0, 5) ?? [];
+  const prioritiesMore = useShowMore(priorities?.priorities ?? [], 5);
+  const topPriorities = prioritiesMore.visible;
   return (
     <section aria-labelledby="contextual-risk-heading" className="min-w-0 w-full max-w-full border-b border-border pb-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -487,7 +499,7 @@ function ContextualRiskPanel({
           <h2 id="contextual-risk-heading" className="text-title font-semibold">
             {t("risk.contextual.heading")}
           </h2>
-          {priorities && <p className="mt-1 text-sm text-muted-foreground">{t("risk.contextual.decisionSummary", { count: topPriorities.length })}</p>}
+          {priorities && <p className="mt-1 text-sm text-muted-foreground">{t("risk.contextual.decisionSummary", { count: prioritiesMore.total })}</p>}
         </div>
         {priorities && (
           <p className="text-caption text-muted-foreground">{t("risk.contextual.analyzedSummary", { count: priorities.summary.total_analyzed })}</p>
@@ -517,7 +529,11 @@ function ContextualRiskPanel({
               {topPriorities.map((priority, index) => {
                 const subject = riskPrioritySubject(priority);
                 return (
-                  <tr key={priority.credential_id} aria-current={reviewedID === priority.credential_id ? "true" : undefined}>
+                  <tr
+                    key={priority.credential_id}
+                    {...prioritiesMore.itemProps(index)}
+                    aria-current={reviewedID === priority.credential_id ? "true" : undefined}
+                  >
                     <td>
                       <p className="font-medium">{subject}</p>
                       <p className="text-caption text-muted-foreground">{humanCredentialKind(priority.kind)}</p>
@@ -532,6 +548,9 @@ function ContextualRiskPanel({
                             {contextualReasonLabel(reason)}
                           </span>
                         ))}
+                        {priority.priority_reasons.length > 3 && (
+                          <span className="text-caption text-muted-foreground">{t("showMore.andMore", { count: priority.priority_reasons.length - 3 })}</span>
+                        )}
                       </div>
                     </td>
                     <td>{priority.blast_radius}</td>
@@ -554,6 +573,7 @@ function ContextualRiskPanel({
           </table>
         </div>
       )}
+      {!loading && !error && <ShowMore state={prioritiesMore} />}
     </section>
   );
 }
@@ -677,7 +697,8 @@ function contextualReasonLabel(reason: string): string {
 
 function NHIPolicyCompliancePanel({ posture, loading, error }: { posture: NHIPolicyCompliance | null; loading: boolean; error: string | null }) {
   const { t } = useTranslation();
-  const topFindings = posture?.findings?.slice(0, 5) ?? [];
+  const findingsMore = useShowMore(posture?.findings ?? [], 5);
+  const topFindings = findingsMore.visible;
   return (
     <section aria-labelledby="nhi-policy-heading" className="mb-4 border-y border-border py-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -727,8 +748,8 @@ function NHIPolicyCompliancePanel({ posture, loading, error }: { posture: NHIPol
               </tr>
             </thead>
             <tbody>
-              {topFindings.map((finding) => (
-                <tr key={finding.inventory_id}>
+              {topFindings.map((finding, index) => (
+                <tr key={finding.inventory_id} {...findingsMore.itemProps(index)}>
                   <td>
                     <p className="font-medium">{finding.display_name}</p>
                     <p className="text-caption text-muted-foreground">
@@ -754,13 +775,15 @@ function NHIPolicyCompliancePanel({ posture, loading, error }: { posture: NHIPol
           </table>
         </div>
       )}
+      {!loading && !error && <ShowMore state={findingsMore} />}
     </section>
   );
 }
 
 function NHIStaticPanel({ posture, loading, error }: { posture: NHIStaticPosture | null; loading: boolean; error: string | null }) {
   const { t } = useTranslation();
-  const topFindings = posture?.findings?.slice(0, 5) ?? [];
+  const findingsMore = useShowMore(posture?.findings ?? [], 5);
+  const topFindings = findingsMore.visible;
   return (
     <section aria-labelledby="nhi-static-heading" className="mb-4 border-b border-border pb-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -807,8 +830,8 @@ function NHIStaticPanel({ posture, loading, error }: { posture: NHIStaticPosture
               </tr>
             </thead>
             <tbody>
-              {topFindings.map((finding) => (
-                <tr key={finding.inventory_id}>
+              {topFindings.map((finding, index) => (
+                <tr key={finding.inventory_id} {...findingsMore.itemProps(index)}>
                   <td>
                     <p className="font-medium">{finding.display_name}</p>
                     <p className="text-caption text-muted-foreground">
@@ -835,6 +858,7 @@ function NHIStaticPanel({ posture, loading, error }: { posture: NHIStaticPosture
           </table>
         </div>
       )}
+      {!loading && !error && <ShowMore state={findingsMore} />}
     </section>
   );
 }
@@ -903,7 +927,8 @@ function NHIExposurePanel({ posture, loading, error }: { posture: NHIExposurePos
   const [probing, setProbing] = useState(false);
   const [probe, setProbe] = useState<NHIExposureProbeResult | null>(null);
   const [probeError, setProbeError] = useState<string | null>(null);
-  const topFindings = posture?.findings?.slice(0, 5) ?? [];
+  const findingsMore = useShowMore(posture?.findings ?? [], 5);
+  const topFindings = findingsMore.visible;
   const probeable = (posture?.findings ?? []).some((finding) => finding.public_endpoints.length + finding.callback_urls.length > 0);
   // A167: validation reads a cloud account through a cloud_network_path
   // source, so it is offered only where one is configured.
@@ -1062,8 +1087,8 @@ function NHIExposurePanel({ posture, loading, error }: { posture: NHIExposurePos
               </tr>
             </thead>
             <tbody>
-              {topFindings.map((finding) => (
-                <tr key={finding.inventory_id}>
+              {topFindings.map((finding, index) => (
+                <tr key={finding.inventory_id} {...findingsMore.itemProps(index)}>
                   <td>
                     <p className="font-medium">{finding.display_name}</p>
                     <p className="text-caption text-muted-foreground">
@@ -1099,6 +1124,7 @@ function NHIExposurePanel({ posture, loading, error }: { posture: NHIExposurePos
           </table>
         </div>
       )}
+      {!loading && !error && <ShowMore state={findingsMore} />}
     </section>
   );
 }
@@ -1117,7 +1143,8 @@ const nhiAutomationActionKeys = {
 // grant, A170-L3: the finding's latest provider action of that kind).
 function NHIAutomationPanel({ plan, loading, error }: { plan: NHIPostureAutomation | null; loading: boolean; error: string | null }) {
   const { t } = useTranslation();
-  const items = plan?.items?.slice(0, 8) ?? [];
+  const itemsMore = useShowMore(plan?.items ?? [], 8);
+  const items = itemsMore.visible;
   return (
     <section aria-labelledby="nhi-automation-heading" className="mb-4 border-b border-border pb-4">
       <div>
@@ -1159,8 +1186,8 @@ function NHIAutomationPanel({ plan, loading, error }: { plan: NHIPostureAutomati
               </tr>
             </thead>
             <tbody>
-              {items.map((item) => (
-                <tr key={`${item.inventory_id}/${item.rule}`}>
+              {items.map((item, index) => (
+                <tr key={`${item.inventory_id}/${item.rule}`} {...itemsMore.itemProps(index)}>
                   <td>
                     <p className="font-medium">{item.display_name}</p>
                     <p className="text-caption text-muted-foreground">{item.posture.join(", ")}</p>
@@ -1183,6 +1210,7 @@ function NHIAutomationPanel({ plan, loading, error }: { plan: NHIPostureAutomati
           </table>
         </div>
       )}
+      {!loading && !error && <ShowMore state={itemsMore} />}
     </section>
   );
 }
@@ -1214,9 +1242,34 @@ function NHIStaleUsageCell({ usage }: { usage?: NHIStalePosture["findings"][numb
   );
 }
 
-function NHIStalePanel({ posture, loading, error }: { posture: NHIStalePosture | null; loading: boolean; error: string | null }) {
+function NHIStalePanel({
+  posture,
+  loading,
+  error,
+  onHandedOver,
+}: {
+  posture: NHIStalePosture | null;
+  loading: boolean;
+  error: string | null;
+  onHandedOver: () => void;
+}) {
   const { t } = useTranslation();
-  const topFindings = posture?.findings?.slice(0, 5) ?? [];
+  const canHandOver = useCan("owners:write");
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [handoffOpen, setHandoffOpen] = useState(false);
+  const [receipt, setReceipt] = useState<NHIStaleHandoffResult | null>(null);
+  const handoffButton = useRef<HTMLButtonElement>(null);
+  const owners = useApiQuery(["owners"], () => api.owners(), { enabled: canHandOver });
+  const selectedFindings = (posture?.findings ?? []).filter((finding) => selected.has(finding.inventory_id));
+  const toggle = (id: string) =>
+    setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else if (next.size < maxStaleHandoff) next.add(id);
+      return next;
+    });
+  const findingsMore = useShowMore(posture?.findings ?? [], 5);
+  const topFindings = findingsMore.visible;
   return (
     <section aria-labelledby="nhi-stale-heading" className="mb-4 border-b border-border pb-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1250,12 +1303,45 @@ function NHIStalePanel({ posture, loading, error }: { posture: NHIStalePosture |
         </div>
       )}
       {!loading && !error && posture && topFindings.length === 0 && <p className="mt-3 text-sm text-muted-foreground">{t("risk.nhiStale.empty")}</p>}
+      {receipt && (
+        <StaleHandoffReceipt
+          result={receipt}
+          ownerName={owners.data?.find((owner) => owner.id === receipt.owner_id)?.name ?? receipt.owner_id}
+          onDismiss={() => setReceipt(null)}
+        />
+      )}
+      {!loading && !error && posture && posture.findings.length > 0 && (
+        <div className="mt-3 flex flex-wrap items-center gap-3" data-testid="stale-handoff-bar">
+          <Button
+            ref={handoffButton}
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={!canHandOver || selectedFindings.length === 0}
+            onClick={() => setHandoffOpen(true)}
+          >
+            {t("risk.nhiHandoff.open", { count: selectedFindings.length })}
+          </Button>
+          <p className="text-caption text-muted-foreground" role="status">
+            {!canHandOver
+              ? t("risk.nhiHandoff.needsPermission")
+              : selectedFindings.length === 0
+                ? t("risk.nhiHandoff.pick", { max: maxStaleHandoff })
+                : selected.size >= maxStaleHandoff
+                  ? t("risk.nhiHandoff.limit", { max: maxStaleHandoff })
+                  : t("risk.nhiHandoff.selected", { count: selectedFindings.length })}
+          </p>
+        </div>
+      )}
       {!loading && !error && topFindings.length > 0 && (
         <div className="mt-3 overflow-x-auto">
           <table className="ui-table min-w-4xl">
             <caption className="sr-only">{t("risk.nhiStale.caption")}</caption>
             <thead>
               <tr>
+                <th scope="col" className="w-8">
+                  <span className="sr-only">{t("risk.nhiHandoff.selectColumn")}</span>
+                </th>
                 <th scope="col">{t("risk.nhiStale.nhi")}</th>
                 <th scope="col">{t("risk.nhiStale.finding")}</th>
                 <th scope="col">{t("risk.nhiStale.age")}</th>
@@ -1264,8 +1350,16 @@ function NHIStalePanel({ posture, loading, error }: { posture: NHIStalePosture |
               </tr>
             </thead>
             <tbody>
-              {topFindings.map((finding) => (
-                <tr key={finding.inventory_id}>
+              {topFindings.map((finding, index) => (
+                <tr key={finding.inventory_id} {...findingsMore.itemProps(index)}>
+                  <td>
+                    <Checkbox
+                      checked={selected.has(finding.inventory_id)}
+                      disabled={!canHandOver}
+                      onChange={() => toggle(finding.inventory_id)}
+                      aria-label={t("risk.nhiHandoff.selectRow", { name: finding.display_name })}
+                    />
+                  </td>
                   <td>
                     <p className="font-medium">{finding.display_name}</p>
                     <p className="text-caption text-muted-foreground">
@@ -1294,13 +1388,30 @@ function NHIStalePanel({ posture, loading, error }: { posture: NHIStalePosture |
           </table>
         </div>
       )}
+      {!loading && !error && <ShowMore state={findingsMore} />}
+      {handoffOpen && (
+        <StaleHandoffDialog
+          findings={selectedFindings}
+          onClose={() => {
+            setHandoffOpen(false);
+            handoffButton.current?.focus();
+          }}
+          onDone={(result) => {
+            setHandoffOpen(false);
+            setSelected(new Set());
+            setReceipt(result);
+            onHandedOver();
+          }}
+        />
+      )}
     </section>
   );
 }
 
 function NHIOverPrivilegePanel({ posture, loading, error }: { posture: NHIOverPrivilegePosture | null; loading: boolean; error: string | null }) {
   const { t } = useTranslation();
-  const topFindings = posture?.findings?.slice(0, 5) ?? [];
+  const findingsMore = useShowMore(posture?.findings ?? [], 5);
+  const topFindings = findingsMore.visible;
   return (
     <section aria-labelledby="nhi-overprivilege-heading" className="mb-4 border-y border-border py-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1341,8 +1452,8 @@ function NHIOverPrivilegePanel({ posture, loading, error }: { posture: NHIOverPr
               </tr>
             </thead>
             <tbody>
-              {topFindings.map((finding) => (
-                <tr key={finding.inventory_id}>
+              {topFindings.map((finding, index) => (
+                <tr key={finding.inventory_id} {...findingsMore.itemProps(index)}>
                   <td>
                     <p className="font-medium">{finding.display_name}</p>
                     <p className="text-caption text-muted-foreground">
@@ -1360,6 +1471,7 @@ function NHIOverPrivilegePanel({ posture, loading, error }: { posture: NHIOverPr
           </table>
         </div>
       )}
+      {!loading && !error && <ShowMore state={findingsMore} />}
     </section>
   );
 }

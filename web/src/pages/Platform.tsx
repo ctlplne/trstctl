@@ -666,7 +666,7 @@ export function AdminSystem() {
                         </tr>
                       </thead>
                       <tbody>
-                        {(scaleOrchestration?.execution_lanes ?? []).slice(0, 6).map((lane) => (
+                        {(scaleOrchestration?.execution_lanes ?? []).map((lane) => (
                           <tr key={lane.id} className="align-top">
                             <td>
                               <span className="font-medium">{lane.subsystem}</span>
@@ -724,7 +724,7 @@ export function AdminSystem() {
                     </SystemTableRegion>
                   </div>
                   <div className="grid gap-2 text-sm md:grid-cols-2">
-                    {(scaleOrchestration?.residuals ?? []).slice(0, 2).map((residual) => (
+                    {(scaleOrchestration?.residuals ?? []).map((residual) => (
                       <p key={residual} className="rounded-panel border border-border bg-muted/40 p-3 text-muted-foreground">
                         {residual}
                       </p>
@@ -1433,7 +1433,7 @@ function RegionalIssuanceEvidence({ plan, formatPolicy }: { plan: ActiveActiveIs
                 </tr>
               </thead>
               <tbody>
-                {plan.regions.slice(0, 3).map((region) => (
+                {plan.regions.map((region) => (
                   <tr key={region.id}>
                     <td>
                       {region.region}

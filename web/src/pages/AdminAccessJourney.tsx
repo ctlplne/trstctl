@@ -790,7 +790,7 @@ function AccessWorkspace() {
   async function recoverLostRequest(requestID: string, cause: unknown, epoch: number) {
     try {
       const page = await api.pamOwnRequests({ limit: 20 });
-      const found = page.items.find((item) => item.request_id === requestID && item.status !== "superseded");
+      const found = page.items.find((item) => item.request_id === requestID && item.status !== "superseded" && item.status !== "withdrawn");
       if (found) {
         setPAMPending(approvalFromOwnRequest(found, user?.subject ?? ""));
         setPAMFormError(null);
@@ -2116,9 +2116,11 @@ function PAMFormDialog({
           ? t("admin.access.sessionExpired")
           : reviewStatus === "superseded"
             ? t("admin.access.sessionSuperseded")
-            : reviewStatus === "consumed"
-              ? t("admin.access.sessionConsumed")
-              : t("admin.access.sessionAwaitingApproval");
+            : reviewStatus === "withdrawn"
+              ? t("admin.access.sessionWithdrawn")
+              : reviewStatus === "consumed"
+                ? t("admin.access.sessionConsumed")
+                : t("admin.access.sessionAwaitingApproval");
   const catalog = useApiQuery(["pam-targets"], api.pamTargets, { enabled: !locked && !created, retry: false });
   const available = catalog.error ? undefined : catalog.data;
   const sessionSchema = useMemo(
@@ -2598,7 +2600,8 @@ function approvalFromOwnRequest(row: PAMOwnRequest, subject: string): PAMApprova
     request_id: row.request_id,
     approval_request_id: row.approval_request_id,
     intent_digest: row.intent_digest,
-    status: row.status,
+    // The answer of a new request knows no withdrawal; the progress read says it.
+    status: row.status === "withdrawn" ? "superseded" : row.status,
     subject,
     target_type: row.target_type as PAMApprovalRequest["target_type"],
     target_id: row.target_id,

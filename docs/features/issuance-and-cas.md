@@ -169,6 +169,13 @@ read-only `GET /api/v1/kubernetes/certificate-signing-requests` / CLI
 `trstctl-cli kubernetes csr` report the served CAP-K8S-04 surface, supported signer
 names, required RBAC, and residuals.
 
+To ask a CA whether it would issue, open the authority in **CA hierarchy**, choose
+**Issue leaf**, paste a request or choose a request file, pick a profile if you use one, set the
+lifetime, and choose **Check without issuing**. The dialog answers "would issue", with the lifetime
+and the day it would end, or it says that the CA would refuse and gives the rule. No certificate
+is made and nothing is recorded. If you change the request after a check, the dialog says the
+answer is out of date. You need permission to issue certificates.
+
 A cert-manager `Certificate` references trstctl with
 `issuerRef: {name: trstctl, kind: ClusterIssuer, group: trstctl.com}`; a workload can
 also use trstctl's native API directly:

@@ -1,4 +1,5 @@
 import { type ReactNode } from "react";
+import { ShowMore, useShowMore } from "@/components/ShowMore";
 import { Meter } from "@/components/charts";
 import { SectionCard, AttentionList, AttentionRow } from "@/components/dashboard";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -66,16 +67,17 @@ function runTone(status: RotationRun["status"]): StatusTone {
   return "info";
 }
 
-export function DeploymentReceipts({ deliveries }: { deliveries: ConnectorDelivery[] }) {
-  const recent = deliveries.slice(0, 8);
+export function DeploymentReceipts({ deliveries, serverCut = false }: { deliveries: ConnectorDelivery[]; serverCut?: boolean }) {
+  const more = useShowMore(deliveries, 8);
+  const recent = more.visible;
   return (
     <SectionCard title={translateNow("source.recent.deployments.df97a4e11f")} description="last-mile connector delivery receipts">
       {recent.length === 0 ? (
         <p className="text-caption text-muted-foreground">{translateNow("source.no.deployment.receipts.yet.439880ad78")}</p>
       ) : (
         <AttentionList ariaLabel="Connector delivery receipts">
-          {recent.map((receipt) => (
-            <AttentionRow key={receipt.id}>
+          {recent.map((receipt, index) => (
+            <AttentionRow key={receipt.id} {...more.itemProps(index)}>
               <span className="flex-1 truncate">
                 {receipt.connector} <span className="text-muted-foreground">→ {receipt.target || receipt.destination}</span>
               </span>
@@ -89,6 +91,7 @@ export function DeploymentReceipts({ deliveries }: { deliveries: ConnectorDelive
           ))}
         </AttentionList>
       )}
+      <ShowMore state={more} capped={serverCut} />
     </SectionCard>
   );
 }

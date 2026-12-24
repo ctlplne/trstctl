@@ -28,6 +28,8 @@ const { apiMock } = vi.hoisted(() => ({
     nhiPolicyCompliance: vi.fn(),
     nhiOverPrivilegePosture: vi.fn(),
     nhiStalePosture: vi.fn(),
+    handOffStaleNHIs: vi.fn(),
+    owners: vi.fn(),
     nhiStaticPosture: vi.fn(),
     nhiExposurePosture: vi.fn(),
     nhiPostureAutomation: vi.fn(),
@@ -117,6 +119,7 @@ describe("operational console surface", () => {
     apiMock.nhiPolicyCompliance.mockResolvedValue(emptyNHIPolicyCompliance());
     apiMock.nhiOverPrivilegePosture.mockResolvedValue(emptyNHIOverPrivilegePosture());
     apiMock.nhiStalePosture.mockResolvedValue(emptyNHIStalePosture());
+    apiMock.owners.mockResolvedValue([]);
     apiMock.nhiStaticPosture.mockResolvedValue(emptyNHIStaticPosture());
     apiMock.nhiExposurePosture.mockResolvedValue(emptyNHIExposurePosture());
     apiMock.nhiPostureAutomation.mockResolvedValue({
@@ -1400,7 +1403,7 @@ describe("operational console surface", () => {
     const topReview = await screen.findByRole("button", { name: "Review payments-api.prod" });
     expect(screen.getByRole("heading", { name: "Highest-risk credentials" })).toBeInTheDocument();
     expect(screen.getByRole("table", { name: "Highest-risk credentials and known affected items" })).toBeInTheDocument();
-    expect(screen.getByText("Showing the top 2 with a concrete next action.")).toBeInTheDocument();
+    expect(screen.getByText("Credentials with a concrete next action: 2")).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: "Known affected items" })).toBeInTheDocument();
     expect(within(topReview.closest("tr") as HTMLElement).getByText("4")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Review Unnamed TLS certificate #2" })).toBeInTheDocument();
@@ -1891,6 +1894,107 @@ describe("operational console surface", () => {
     ).toEqual(["198.51.100.0/24, on 1 days (new)", "203.0.113.0/24, on 9 days"]);
     const idle = within(table).getByText("forgotten-token").closest("tr") as HTMLElement;
     expect(idle).toHaveTextContent(/No recorded use since/);
+  });
+
+  function staleFindings(count: number) {
+    return Array.from({ length: count }, (_, index) => ({
+      inventory_id: `api-token/t${index + 1}`,
+      kind: "api_token",
+      source: "access_api_token",
+      display_name: `idle-token-${index + 1}`,
+      owner_status: "orphaned" as const,
+      status: "active",
+      severity: "medium" as const,
+      risk_score: 35,
+      finding_types: ["unused_no_activity"],
+      activity_age_days: 0,
+      created_age_days: 45,
+      created_at: "2026-09-28T00:00:00Z",
+      recommendation: "Revoke the token unless its owner still needs it.",
+      evidence_refs: [],
+    }));
+  }
+
+  it("reaches every unused identity behind the count, not only the first five", async () => {
+    apiMock.risk.mockResolvedValue([]);
+    apiMock.nhiStalePosture.mockResolvedValue({
+      ...emptyNHIStalePosture(),
+      summary: { ...emptyNHIStalePosture().summary, total_analyzed: 40, findings: 37, unused: 37 },
+      findings: staleFindings(37),
+    });
+    const user = userEvent.setup();
+    renderAt("/risk");
+    await user.click(await screen.findByText("Score inputs and supporting projections"));
+    const table = await screen.findByRole("table", { name: /stale/i });
+    expect(within(table).queryByText("idle-token-6")).not.toBeInTheDocument();
+    const section = table.closest("section") as HTMLElement;
+    expect(within(section).getByText("Showing 5 of 37")).toBeInTheDocument();
+    await user.click(within(section).getByRole("button", { name: "Show 20 more" }));
+    expect(within(section).getByText("Showing 25 of 37")).toBeInTheDocument();
+    expect(within(table).getByText("idle-token-25")).toBeInTheDocument();
+    await waitFor(() => expect(within(table).getByText("idle-token-6").closest("tr")).toHaveFocus());
+    await user.click(within(section).getByRole("button", { name: "Show 12 more" }));
+    expect(within(table).getByText("idle-token-37")).toBeInTheDocument();
+    expect(within(section).getByText("Showing all 37")).toBeInTheDocument();
+  });
+
+  it("hands selected unused identities to a new owner and reports who had them and who was told", async () => {
+    apiMock.risk.mockResolvedValue([]);
+    apiMock.nhiStalePosture.mockResolvedValue({
+      ...emptyNHIStalePosture(),
+      summary: { ...emptyNHIStalePosture().summary, total_analyzed: 3, findings: 3, unused: 3 },
+      findings: staleFindings(3),
+    });
+    apiMock.owners.mockResolvedValue([{ id: "owner-1", name: "Payments Platform", kind: "team", environment: "prod" }]);
+    apiMock.handOffStaleNHIs.mockResolvedValue({
+      owner_id: "owner-1",
+      assigned_by: "user-1",
+      assigned_at: "2026-11-11T12:00:00Z",
+      notice_queued: true,
+      items: [
+        { inventory_id: "api-token/t1", display_name: "idle-token-1", kind: "api_token", from_owner_status: "orphaned", finding_types: ["unused_no_activity"] },
+        { inventory_id: "api-token/t2", display_name: "idle-token-2", kind: "api_token", from_owner_status: "orphaned", finding_types: ["unused_no_activity"] },
+      ],
+    });
+    const user = userEvent.setup();
+    renderAt("/risk");
+    await user.click(await screen.findByText("Score inputs and supporting projections"));
+    const table = await screen.findByRole("table", { name: /stale/i });
+    const section = table.closest("section") as HTMLElement;
+    expect(within(section).getByRole("button", { name: "Hand over 0 selected" })).toBeDisabled();
+    await user.click(within(table).getByRole("checkbox", { name: "Select idle-token-1 for hand-over" }));
+    await user.click(within(table).getByRole("checkbox", { name: "Select idle-token-2 for hand-over" }));
+    await user.click(within(section).getByRole("button", { name: "Hand over 2 selected" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.selectOptions(await within(dialog).findByLabelText("New owner"), "owner-1");
+    await user.type(within(dialog).getByLabelText("Reason"), "Team reorganized");
+    await user.click(within(dialog).getByRole("button", { name: "Hand over 2" }));
+    await waitFor(() =>
+      expect(apiMock.handOffStaleNHIs).toHaveBeenCalledWith(
+        { owner_id: "owner-1", inventory_ids: ["api-token/t1", "api-token/t2"], reason: "Team reorganized" },
+        expect.any(String),
+      ),
+    );
+    const receipt = await screen.findByTestId("stale-handoff-receipt");
+    expect(receipt).toHaveTextContent("Handed over to Payments Platform: 2.");
+    expect(receipt).toHaveTextContent("Payments Platform was told");
+    expect(receipt).toHaveTextContent("idle-token-1");
+    expect(receipt).toHaveTextContent("Before: orphaned");
+    await waitFor(() => expect(apiMock.nhiStalePosture).toHaveBeenCalledTimes(2));
+  });
+
+  it("says which permission is missing instead of offering a hand-over", async () => {
+    apiMock.me.mockResolvedValue({ permissions: ["risk:read", "nhi:read"], subject: "user-1", tenant_id: "t1", email: "u@example.test" });
+    apiMock.risk.mockResolvedValue([]);
+    apiMock.nhiStalePosture.mockResolvedValue({ ...emptyNHIStalePosture(), findings: staleFindings(2) });
+    const user = userEvent.setup();
+    renderAt("/risk");
+    await user.click(await screen.findByText("Score inputs and supporting projections"));
+    const table = await screen.findByRole("table", { name: /stale/i });
+    const section = table.closest("section") as HTMLElement;
+    expect(within(section).getByText(/You need permission to change owners to hand identities over/)).toBeInTheDocument();
+    expect(within(section).getByRole("button", { name: /Hand over/ })).toBeDisabled();
+    expect(within(table).getByRole("checkbox", { name: "Select idle-token-1 for hand-over" })).toBeDisabled();
   });
 
   it("links a risk row to certificate detail, graph blast-radius, owner state, and audit evidence", async () => {

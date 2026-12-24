@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ShowMore, useShowMore } from "@/components/ShowMore";
 import { Can, useCan } from "@/components/rbac";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -359,7 +360,6 @@ function attributeRows(identity: Identity): Array<[string, string]> {
       // The typed hold section already names the target, time and reason. Keep
       // the raw attribute only for responses that lack the structured field.
       .filter(([key]) => key !== "renewal_paused" || !Array.isArray(identity.renewal_paused))
-      .slice(0, 8)
       .map(([key, value]) => [key, displayValue(value)])
   );
 }
@@ -487,6 +487,7 @@ export function Identities() {
   const decommissionSelector = useWatch({ control: decommissionControl, name: "selector" });
   const [decommissionBusy, setDecommissionBusy] = useState(false);
   const [decommissionResult, setDecommissionResult] = useState<NHIDecommissionResponse | null>(null);
+  const decommissionMore = useShowMore(decommissionResult?.items ?? [], 5);
   const [pendingImpact, setPendingImpact] = useState<BlastRadiusState>(emptyBlastRadiusState);
   const pendingConfirmRef = useRef<HTMLInputElement>(null);
   const pendingReturnFocusRef = useRef<HTMLButtonElement | null>(null);
@@ -1293,13 +1294,14 @@ export function Identities() {
                 retired {decommissionResult.summary.retired}; refused {decommissionResult.summary.refused}; failed {decommissionResult.summary.failed}
               </p>
               <ul className="mt-2 space-y-1">
-                {decommissionResult.items.slice(0, 5).map((item) => (
-                  <li key={item.identity_id}>
+                {decommissionMore.visible.map((item, index) => (
+                  <li key={item.identity_id} {...decommissionMore.itemProps(index)}>
                     {item.name} {item.action} {translateNow("source.via.4d327af41f")} {item.signal_type}
                     {item.error && <span className="ms-1 text-status-warning">{item.error}</span>}
                   </li>
                 ))}
               </ul>
+              <ShowMore state={decommissionMore} />
             </div>
           )}
         </details>
@@ -1645,8 +1647,10 @@ function DeliveryEvidencePanel({
   const { locale, timeZone } = useTranslation();
   const formatDate = (value?: string) => formatDateTimePolicy(value, { locale, timeZone });
   const loading = (!deliveries || !rotations) && !error;
-  const loadedDeliveries = (deliveries ?? []).slice(0, 5);
-  const loadedRotations = (rotations ?? []).slice(0, 5);
+  const deliveriesMore = useShowMore(deliveries ?? [], 5);
+  const rotationsMore = useShowMore(rotations ?? [], 5);
+  const loadedDeliveries = deliveriesMore.visible;
+  const loadedRotations = rotationsMore.visible;
   const identityByID = new Map(identities.map((identity) => [identity.id, identity]));
 
   return (
@@ -1694,8 +1698,8 @@ function DeliveryEvidencePanel({
                       </td>
                     </tr>
                   ) : (
-                    loadedDeliveries.map((receipt) => (
-                      <tr key={receipt.id} className="align-top">
+                    loadedDeliveries.map((receipt, index) => (
+                      <tr key={receipt.id} {...deliveriesMore.itemProps(index)} className="align-top">
                         <td className="font-mono text-xs">
                           {connectorReceiptStatus(receipt) === "verify_failed" ? translateNow("operations.status.verificationFailed") : receipt.status}
                         </td>
@@ -1716,6 +1720,7 @@ function DeliveryEvidencePanel({
                   )}
                 </tbody>
               </table>
+              <ShowMore state={deliveriesMore} className="p-3" />
             </div>
           )}
           {canReadRotations && (
@@ -1740,8 +1745,8 @@ function DeliveryEvidencePanel({
                       </td>
                     </tr>
                   ) : (
-                    loadedRotations.map((run) => (
-                      <tr key={run.id} className="align-top">
+                    loadedRotations.map((run, index) => (
+                      <tr key={run.id} {...rotationsMore.itemProps(index)} className="align-top">
                         <td className="break-all font-medium">{identityByID.get(run.identity_id)?.name || run.identity_id}</td>
                         <td>
                           <StatusBadge value={run.status} />
@@ -1755,6 +1760,7 @@ function DeliveryEvidencePanel({
                   )}
                 </tbody>
               </table>
+              <ShowMore state={rotationsMore} className="p-3" />
             </div>
           )}
         </div>

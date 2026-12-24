@@ -14,6 +14,7 @@ import { Card } from "@/components/ui/card";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Num } from "@/components/typography";
+import { ShowMore, useShowMore } from "@/components/ShowMore";
 import { useProtocolOperation } from "@/lib/useProtocolOperation";
 import { connectorReceiptStatus } from "@/lib/statusVocab";
 import { useApiQuery } from "@/lib/query";
@@ -620,6 +621,8 @@ export function Workloads() {
     });
   }
 
+  const attentionMore = useShowMore(attentionRows, 8);
+
   return (
     <section aria-labelledby="workload-heading" className="grid gap-6">
       <PageHeader
@@ -660,8 +663,12 @@ export function Workloads() {
             </div>
             {attentionRows.length > 0 ? (
               <ul aria-label={t("workloads.overview.attentionLabel")} className="divide-y divide-border">
-                {attentionRows.slice(0, 8).map((row) => (
-                  <li key={row.id} className="grid gap-3 py-4 first:pt-0 last:pb-0 lg:grid-cols-[minmax(14rem,1fr)_minmax(14rem,1fr)_auto] lg:items-center">
+                {attentionMore.visible.map((row, index) => (
+                  <li
+                    key={row.id}
+                    {...attentionMore.itemProps(index)}
+                    className="grid gap-3 py-4 first:pt-0 last:pb-0 lg:grid-cols-[minmax(14rem,1fr)_minmax(14rem,1fr)_auto] lg:items-center"
+                  >
                     <strong className="min-w-0 break-all text-body">{row.name}</strong>
                     <div className="text-sm">
                       <p>{row.detail}</p>
@@ -674,6 +681,7 @@ export function Workloads() {
                 ))}
               </ul>
             ) : null}
+            <ShowMore state={attentionMore} />
           </section>
 
           <section aria-labelledby="workload-health-heading" className="space-y-3">
@@ -894,6 +902,9 @@ export function Workloads() {
                     {(csrSupport?.architecture_controls ?? []).slice(0, 4).map((control) => (
                       <li key={control}>{control}</li>
                     ))}
+                    {(csrSupport?.architecture_controls?.length ?? 0) > 4 && (
+                      <li>{t("showMore.andMore", { count: (csrSupport?.architecture_controls?.length ?? 0) - 4 })}</li>
+                    )}
                   </ul>
                 </div>
                 <div>
@@ -975,6 +986,9 @@ export function Workloads() {
                     {(trustBundleSupport?.architecture_controls ?? []).slice(0, 4).map((control) => (
                       <li key={control}>{control}</li>
                     ))}
+                    {(trustBundleSupport?.architecture_controls?.length ?? 0) > 4 && (
+                      <li>{t("showMore.andMore", { count: (trustBundleSupport?.architecture_controls?.length ?? 0) - 4 })}</li>
+                    )}
                   </ul>
                 </div>
                 <div>

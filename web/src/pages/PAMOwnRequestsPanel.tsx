@@ -24,7 +24,7 @@ export interface OwnRequestActivation {
 
 export const OWN_REQUESTS_KEY = ["pam-own-requests"];
 
-const SHOWN = new Set(["pending", "approved", "denied", "expired", "superseded"]);
+const SHOWN = new Set(["pending", "approved", "denied", "expired", "superseded", "withdrawn"]);
 
 function tone(status: string): StatusTone {
   if (status === "approved") return "success";
@@ -81,6 +81,8 @@ export function PAMOwnRequestsPanel({ onActivate }: { onActivate: (request: PAMO
         return t("admin.access.myRequests.statusDenied");
       case "expired":
         return t("admin.access.myRequests.statusExpired");
+      case "superseded":
+        return t("admin.access.myRequests.statusReplaced");
       default:
         return t("admin.access.myRequests.statusWithdrawn");
     }

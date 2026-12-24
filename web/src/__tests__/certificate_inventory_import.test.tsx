@@ -8,6 +8,7 @@ import type { Me } from "@/lib/api";
 
 const mocks = vi.hoisted(() => ({
   owners: vi.fn(),
+  recoverCertificateFromPEM: vi.fn(),
   previewSwitchingImport: vi.fn(),
   applySwitchingImport: vi.fn(),
   listSwitchingImports: vi.fn(),
@@ -491,4 +492,34 @@ it("never renders historic rollback facts for a handoff still assigned to trstct
   render(handoffView());
   expect(await screen.findByText("Renewal assigned")).toBeVisible();
   expect(screen.queryByText(/withdrawn or recalled|withdrawal count unavailable|Resume renewal in the previous system/)).toBeNull();
+});
+
+it("adds a certificate the inventory lacks from its public file, and refuses a private key", async () => {
+  mocks.recoverCertificateFromPEM.mockResolvedValue({
+    certificate_id: "cert-1",
+    serial: "4a2b",
+    fingerprint: "ff",
+    original_event_id: "evt-1",
+    evidence: "operator_public_leaf",
+    already_recovered: false,
+  });
+  render(view());
+  fireEvent.click(await screen.findByText("A certificate is missing from the inventory"));
+  const pem = "-----BEGIN CERTIFICATE-----\nMIIBtest\n-----END CERTIFICATE-----";
+  fireEvent.change(await screen.findByLabelText("Public certificate"), { target: { value: "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add to inventory" }));
+  expect(await screen.findByText(/Never send a private key/)).toBeVisible();
+  expect(mocks.recoverCertificateFromPEM).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText("Public certificate"), { target: { value: pem } });
+  fireEvent.change(screen.getByLabelText("Where it was issued"), { target: { value: "pki_secret" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add to inventory" }));
+  expect(await screen.findByTestId("recovery-result")).toHaveTextContent("Added. The certificate with serial 4a2b is now in the inventory.");
+  expect(mocks.recoverCertificateFromPEM).toHaveBeenCalledWith("pki_secret", pem, expect.any(String));
+});
+
+it("says what is missing instead of offering the recovery to a reader", async () => {
+  render(view({ ...operator, permissions: ["certs:read"] }));
+  fireEvent.click(await screen.findByText("A certificate is missing from the inventory"));
+  expect(await screen.findByText(/You need permission to change certificates to add one/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Add to inventory" })).toBeDisabled();
 });

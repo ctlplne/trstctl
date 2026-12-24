@@ -215,6 +215,9 @@ export function Incidents() {
   const [ticketing, setTicketing] = useState(false);
   const [evidenceRuns, setEvidenceRuns] = useState<RemediationPlaybookRun[] | null>(null);
   const [evidenceRunsCursor, setEvidenceRunsCursor] = useState<string | undefined>(undefined);
+  const [olderCursor, setOlderCursor] = useState<{ executions?: string; fleet?: string; playbook?: string }>({});
+  const [olderBusy, setOlderBusy] = useState(false);
+  const [olderError, setOlderError] = useState<string | null>(null);
   const [evidenceRunsLoadingMore, setEvidenceRunsLoadingMore] = useState(false);
   const [evidenceRunsError, setEvidenceRunsError] = useState<string | null>(null);
   const [evidenceRunDetail, setEvidenceRunDetail] = useState<RemediationPlaybookRun | null>(null);
@@ -325,12 +328,18 @@ export function Incidents() {
       collect(
         listIncidentExecutionsAction.runnable,
         () => api.incidentExecutions({ limit: 10 }),
-        (result) => setExecutions(result.items ?? []),
+        (result) => {
+          setExecutions(result.items ?? []);
+          setOlderCursor((current) => ({ ...current, executions: result.next_cursor }));
+        },
       ),
       collect(
         listFleetRunsAction.runnable,
         () => api.fleetReissuanceRuns({ limit: 10 }),
-        (result) => setFleetRuns(result.items ?? []),
+        (result) => {
+          setFleetRuns(result.items ?? []);
+          setOlderCursor((current) => ({ ...current, fleet: result.next_cursor }));
+        },
       ),
       collect(
         listPlaybooksAction.runnable,
@@ -340,7 +349,10 @@ export function Incidents() {
       collect(
         listPlaybookRunsAction.runnable,
         () => api.remediationPlaybookRuns({ limit: 10 }),
-        (result) => setPlaybookRuns(result.items ?? []),
+        (result) => {
+          setPlaybookRuns(result.items ?? []);
+          setOlderCursor((current) => ({ ...current, playbook: result.next_cursor }));
+        },
       ),
       collect(listOwnerActionsAction.runnable, () => api.ownerRemediationActions(), setOwnerRemediation),
     ]).then(() => {
@@ -393,6 +405,47 @@ export function Incidents() {
       active = false;
     };
   }, [listOwnerActionsAction.checking, listOwnerActionsAction.runnable, listPlaybookRunsAction.checking, listPlaybookRunsAction.runnable]);
+
+  async function loadOlder(kind: "executions" | "fleet" | "playbook") {
+    const cursor = olderCursor[kind];
+    if (!cursor || olderBusy) return;
+    setOlderBusy(true);
+    setOlderError(null);
+    try {
+      if (kind === "executions") {
+        const page = await api.incidentExecutions({ limit: 10, cursor });
+        setExecutions((current) => [...current, ...(page.items ?? [])]);
+        setOlderCursor((current) => ({ ...current, executions: page.next_cursor }));
+      } else if (kind === "fleet") {
+        const page = await api.fleetReissuanceRuns({ limit: 10, cursor });
+        setFleetRuns((current) => [...current, ...(page.items ?? [])]);
+        setOlderCursor((current) => ({ ...current, fleet: page.next_cursor }));
+      } else {
+        const page = await api.remediationPlaybookRuns({ limit: 10, cursor });
+        setPlaybookRuns((current) => [...current, ...(page.items ?? [])]);
+        setOlderCursor((current) => ({ ...current, playbook: page.next_cursor }));
+      }
+    } catch (err) {
+      setOlderError(apiProblemMessage(err, t("incidents.older.failed")));
+    } finally {
+      setOlderBusy(false);
+    }
+  }
+
+  const olderControl = (kind: "executions" | "fleet" | "playbook") =>
+    olderCursor[kind] ? (
+      <div className="mt-2 flex flex-wrap items-center gap-3">
+        <Button type="button" size="sm" variant="outline" disabled={olderBusy} onClick={() => void loadOlder(kind)}>
+          {t("incidents.older.load")}
+        </Button>
+        <p className="text-caption text-muted-foreground">{t("incidents.older.note")}</p>
+        {olderError && (
+          <p role="alert" className="text-caption text-risk-critical">
+            {olderError}
+          </p>
+        )}
+      </div>
+    ) : null;
 
   async function loadMoreEvidenceRuns() {
     if (!evidenceRunsCursor) return;
@@ -470,7 +523,7 @@ export function Incidents() {
         remove_scopes: splitList(removeScopesText),
         rollback_ref: playbookForm.rollback_ref?.trim() ?? "",
       });
-      setPlaybookRuns((prev) => [result, ...prev.filter((item) => item.id !== result.id)].slice(0, 10));
+      setPlaybookRuns((prev) => [result, ...prev.filter((item) => item.id !== result.id)]);
       setLatestPlaybookRun(result);
     } catch (err) {
       setPlaybookError(apiProblemMessage(err, t("incidents.playbooks.loadError")));
@@ -498,7 +551,7 @@ export function Incidents() {
       });
       setLatestOwnerRemediationRun(result);
       setOwnerRemediation((prev) => (prev ? markOwnerActionAccepted(prev, result) : prev));
-      setPlaybookRuns((prev) => [result.remediation_run, ...prev.filter((item) => item.id !== result.remediation_run.id)].slice(0, 10));
+      setPlaybookRuns((prev) => [result.remediation_run, ...prev.filter((item) => item.id !== result.remediation_run.id)]);
     } catch (err) {
       setOwnerRemediationError(apiProblemMessage(err, t("incidents.ownerRemediation.loadError")));
     } finally {
@@ -618,7 +671,7 @@ export function Incidents() {
         cohorts: request.cohorts,
         rollback_ref: request.rollback_ref?.trim() || "H2 restores the failed cohort before predecessor revocation",
       });
-      setFleetRuns((prev) => [result, ...prev.filter((item) => item.id !== result.id)].slice(0, 10));
+      setFleetRuns((prev) => [result, ...prev.filter((item) => item.id !== result.id)]);
       setLatestFleetRun(result);
     } catch (err) {
       setFleetError(apiProblemMessage(err, "Could not start fleet reissuance"));
@@ -646,7 +699,7 @@ export function Incidents() {
           : kind === "resume"
             ? await api.resumeFleetReissuance(run.id, input)
             : await api.rollbackFleetReissuance(run.id, input);
-      setFleetRuns((prev) => [updated, ...prev.filter((item) => item.id !== updated.id)].slice(0, 10));
+      setFleetRuns((prev) => [updated, ...prev.filter((item) => item.id !== updated.id)]);
       setLatestFleetRun(updated);
       if (kind === "rollback") {
         setFleetEvidence({
@@ -1298,7 +1351,9 @@ export function Incidents() {
         {!loading && !loadError && (
           <>
             <IncidentExecutionTable executions={executions} />
+            {olderControl("executions")}
             <RemediationPlaybookRunTable runs={playbookRuns} t={t} />
+            {olderControl("playbook")}
           </>
         )}
       </section>
@@ -1392,6 +1447,7 @@ export function Incidents() {
           </section>
         )}
         <FleetReissuanceTable runs={fleetRuns} action={fleetAction} onAction={recordFleetAction} />
+        {olderControl("fleet")}
       </section>
 
       <section aria-labelledby="incident-help-heading" className={tab === "fleet" ? "grid gap-3 border-y border-border py-4" : "hidden"}>

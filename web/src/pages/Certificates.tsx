@@ -74,6 +74,7 @@ import type { MessageKey } from "@/i18n/messages";
 import { ReadinessPanel, ValidityReadinessPanel, DeploymentReceipts, RenewalHistory, AssuranceRecordPanel } from "@/components/certs";
 import { backendReviewPath } from "@/lib/backendReview";
 import { LifecycleCockpit } from "@/components/certs/LifecycleCockpit";
+import { ShowMore, useShowMore } from "@/components/ShowMore";
 import type { GridViewPrimitive } from "@/lib/gridViews";
 import { revocationReasons } from "@/lib/revocation";
 import { RevocationCenter, RevocationTime } from "@/pages/certificates/RevocationCenter";
@@ -237,8 +238,10 @@ function CertificateHealthPanel({ health }: { health: CertificateHealthDashboard
       : state === "warning"
         ? t("certificates.health.stateWarning")
         : t("certificates.health.stateOk");
-  const topSources = health.source_breakdown.slice(0, 4);
-  const soon = health.expiring.slice(0, 5);
+  const sourcesMore = useShowMore(health.source_breakdown, 4);
+  const topSources = sourcesMore.visible;
+  const soonMore = useShowMore(health.expiring, 5);
+  const soon = soonMore.visible;
   return (
     <section aria-labelledby="cert-health-heading" className="border-y border-border py-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -270,9 +273,10 @@ function CertificateHealthPanel({ health }: { health: CertificateHealthDashboard
             {t("certificates.health.sourcePosture")}
           </div>
           <div className="grid gap-2">
-            {topSources.map((source) => (
+            {topSources.map((source, index) => (
               <div
                 key={source.source}
+                {...sourcesMore.itemProps(index)}
                 className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 rounded-md border border-border px-3 py-2 text-sm"
               >
                 <span className="truncate font-medium">{source.source}</span>
@@ -283,6 +287,7 @@ function CertificateHealthPanel({ health }: { health: CertificateHealthDashboard
               </div>
             ))}
           </div>
+          <ShowMore state={sourcesMore} />
         </div>
         <div>
           <div className="mb-2 text-sm font-medium">{t("certificates.health.soonestExpirations")}</div>
@@ -290,8 +295,8 @@ function CertificateHealthPanel({ health }: { health: CertificateHealthDashboard
             <p className="rounded-md border border-border px-3 py-2 text-sm text-muted-foreground">{t("certificates.health.no90dExpirations")}</p>
           ) : (
             <div className="grid gap-2">
-              {soon.map((item) => (
-                <div key={item.id} className="grid gap-1 rounded-md border border-border px-3 py-2 text-sm">
+              {soon.map((item, index) => (
+                <div key={item.id} {...soonMore.itemProps(index)} className="grid gap-1 rounded-md border border-border px-3 py-2 text-sm">
                   <div className="flex items-center justify-between gap-3">
                     <span className="min-w-0 truncate font-medium">{item.subject}</span>
                     <span className={item.externally_issued ? "text-status-warning" : "text-muted-foreground"}>{item.days_remaining}d</span>
@@ -305,6 +310,7 @@ function CertificateHealthPanel({ health }: { health: CertificateHealthDashboard
               ))}
             </div>
           )}
+          <ShowMore state={soonMore} />
         </div>
       </div>
     </section>
@@ -654,6 +660,7 @@ function CertificateWorkspace() {
   const [deliveries, setDeliveries] = useState<ConnectorDelivery[]>([]);
   const [rotationRunsObserved, setRotationRunsObserved] = useState(false);
   const [deliveriesObserved, setDeliveriesObserved] = useState(false);
+  const [deliveriesCut, setDeliveriesCut] = useState(false);
   const [owners, setOwners] = useState<Owner[]>([]);
   const [identities, setIdentities] = useState<Identity[]>([]);
   const [ownersObserved, setOwnersObserved] = useState(false);
@@ -765,6 +772,7 @@ function CertificateWorkspace() {
       }
       if (deliveryResult) {
         setDeliveries(deliveryResult.items ?? []);
+        setDeliveriesCut(Boolean(deliveryResult.next_cursor));
         setDeliveriesObserved(true);
       }
       if (identityResult) {
@@ -1400,7 +1408,7 @@ function CertificateWorkspace() {
             <div {...tabPanelProps("certs", "renewal")} className="grid gap-4">
               <ReadinessPanel renewal={health?.renewal} />
               <ValidityReadinessPanel />
-              <DeploymentReceipts deliveries={deliveries} />
+              <DeploymentReceipts deliveries={deliveries} serverCut={deliveriesCut} />
             </div>
           )}
           {tab === "inventory" && (

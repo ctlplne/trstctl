@@ -1395,6 +1395,42 @@ export const messages = {
   "certImport.history": { defaultMessage: "Recent imports", description: "Certificate inventory import." },
   "certImport.denied": { defaultMessage: "Certificate inventory access is required to view this import.", description: "Certificate inventory import." },
   "certImport.readOnly": { defaultMessage: "Importing a file requires certs:write.", description: "Certificate inventory import." },
+  "certImport.recover.heading": {
+    defaultMessage: "A certificate is missing from the inventory",
+    description: "Add a certificate that an older issuance kept only by serial number.",
+  },
+  "certImport.recover.help": {
+    defaultMessage:
+      "Certificates that older versions issued from a trstctl CA or the PKI secrets engine may be recorded by serial number only. They are not in the inventory, so they cannot be renewed or revoked from it. If you still have the public certificate file, add it here.",
+    description: "Explains certificates the inventory lacks.",
+  },
+  "certImport.recover.needsPermission": {
+    defaultMessage: "You need permission to change certificates to add one. Ask a workspace administrator for access.",
+    description: "Why the form is disabled.",
+  },
+  "certImport.recover.source": { defaultMessage: "Where it was issued", description: "Field label." },
+  "certImport.recover.sourceManagedCA": { defaultMessage: "A CA managed by trstctl", description: "Choice." },
+  "certImport.recover.sourcePKISecret": { defaultMessage: "The PKI secrets engine", description: "Choice." },
+  "certImport.recover.pem": { defaultMessage: "Public certificate", description: "Field label." },
+  "certImport.recover.file": { defaultMessage: "Or choose a certificate file", description: "Field label." },
+  "certImport.recover.willHappen": {
+    defaultMessage:
+      "On add, trstctl checks that the CA signed this certificate and that it recorded this serial number. If both are true, the certificate gets its inventory row. Its key custody stays unknown. Nothing else changes.",
+    description: "What adding does.",
+  },
+  "certImport.recover.submit": { defaultMessage: "Add to inventory", description: "Button." },
+  "certImport.recover.tooLarge": { defaultMessage: "That file is larger than a certificate should be. Choose a file under 64 KB.", description: "Validation." },
+  "certImport.recover.notCertificate": {
+    defaultMessage: "Paste or choose a public certificate that starts with BEGIN CERTIFICATE. Never send a private key.",
+    description: "Validation.",
+  },
+  "certImport.recover.failed": { defaultMessage: "The certificate could not be added.", description: "Fallback error." },
+  "certImport.recover.added": { defaultMessage: "Added. The certificate with serial {serial} is now in the inventory.", description: "Result." },
+  "certImport.recover.already": {
+    defaultMessage: "Nothing changed. The certificate with serial {serial} was already in the inventory.",
+    description: "Result.",
+  },
+  "certImport.recover.open": { defaultMessage: "Open the certificate list", description: "Link to the certificate list." },
   "certImport.finished": { defaultMessage: "Import complete", description: "Certificate inventory import." },
   "certImport.recording": { defaultMessage: "Recording import", description: "Certificate inventory import." },
   "certImport.progress": {
@@ -12045,6 +12081,10 @@ export const messages = {
     defaultMessage: "Review expired. No credential was created. Close this window and submit a new request.",
     description: "PAM review deadline passed before activation.",
   },
+  "admin.access.sessionWithdrawn": {
+    defaultMessage: "You withdrew this request, so no access was opened. Close this window and submit a new request if you still need it.",
+    description: "PAM review that the requester took back.",
+  },
   "admin.access.sessionSuperseded": {
     defaultMessage: "Review superseded. No credential was created from this request. Close this window and submit a new request.",
     description: "PAM review was replaced by a newer request.",
@@ -12163,7 +12203,11 @@ export const messages = {
     description: "Your own privileged access requests.",
   },
   "admin.access.myRequests.statusWithdrawn": {
-    defaultMessage: "Withdrawn or replaced",
+    defaultMessage: "Withdrawn",
+    description: "Your own privileged access requests.",
+  },
+  "admin.access.myRequests.statusReplaced": {
+    defaultMessage: "Replaced by a newer request",
     description: "Your own privileged access requests.",
   },
   "admin.access.myRequests.activate": {
@@ -17867,6 +17911,11 @@ export const messages = {
     defaultMessage: "Ownership evidence unavailable",
     description: "Trust Operations owner cannot be verified.",
   },
+  "trustOperations.attentionMore": { defaultMessage: "Showing {shown} of {total}.", description: "Count under the Trust Operations attention queue." },
+  "trustOperations.attentionSeeAll": {
+    defaultMessage: "See all on the Risk page",
+    description: "Link from the Trust Operations attention queue to the full list.",
+  },
   "trustOperations.remediate": {
     defaultMessage: "Review and remediate",
     description: "Trust Operations queue action.",
@@ -19356,6 +19405,33 @@ export const messages = {
   "caHierarchy.issueLeaf.ttlSeconds": {
     defaultMessage: "TTL seconds",
     description: "Required requested lifetime for direct issuance from a served CA authority.",
+  },
+  "caHierarchy.issueLeaf.file": { defaultMessage: "Or choose a request file", description: "Upload a certificate request file in the issue dialog." },
+  "caHierarchy.issueLeaf.fileTooLarge": {
+    defaultMessage: "That file is larger than a request should be. Choose a request file under 64 KB.",
+    description: "Request file too large.",
+  },
+  "caHierarchy.issueLeaf.profile": { defaultMessage: "Profile", description: "Profile choice in the issue dialog." },
+  "caHierarchy.issueLeaf.noProfile": { defaultMessage: "No profile", description: "No profile chosen in the issue dialog." },
+  "caHierarchy.issueLeaf.check": { defaultMessage: "Check without issuing", description: "Ask the CA whether it would issue, without making a certificate." },
+  "caHierarchy.issueLeaf.checkFailed": { defaultMessage: "Could not ask the CA", description: "Fallback error when the check fails." },
+  "caHierarchy.issueLeaf.needsPermission": {
+    defaultMessage: "You need permission to issue certificates to check or issue here. Ask a workspace administrator for access.",
+    description: "Why the issue dialog is read-only.",
+  },
+  "caHierarchy.issueLeaf.wouldIssue": { defaultMessage: "{ca} would issue this certificate.", description: "Positive answer of the issue check." },
+  "caHierarchy.issueLeaf.wouldRefuse": { defaultMessage: "{ca} would refuse this request.", description: "Negative answer of the issue check." },
+  "caHierarchy.issueLeaf.noReason": { defaultMessage: "The CA gave no reason.", description: "Refusal without a reason." },
+  "caHierarchy.issueLeaf.wouldLifetime": { defaultMessage: "Lifetime", description: "Lifetime the certificate would get." },
+  "caHierarchy.issueLeaf.wouldLifetimeValue": { defaultMessage: "{days} days", description: "Lifetime in days." },
+  "caHierarchy.issueLeaf.wouldEnd": { defaultMessage: "Would end on", description: "End date if issued now." },
+  "caHierarchy.issueLeaf.nothingIssued": {
+    defaultMessage: "No certificate was made and nothing was recorded.",
+    description: "Reassurance under the issue check.",
+  },
+  "caHierarchy.issueLeaf.outdated": {
+    defaultMessage: "You changed the request after this check. Check again before you rely on it.",
+    description: "The check no longer matches the form.",
   },
   "caHierarchy.issueLeaf.invalidTTL": {
     defaultMessage: "Enter a whole-number lifetime from 1 to 9,223,372,036 seconds.",
@@ -28596,6 +28672,72 @@ export const messages = {
     defaultMessage: "Hide supporting evidence",
     description: "Open-state hint for the supporting risk disclosure.",
   },
+  "incidents.older.load": { defaultMessage: "Load older runs", description: "Button that reads the next page of earlier incident runs." },
+  "incidents.older.note": {
+    defaultMessage: "The newest runs are listed first. Older runs are not loaded yet.",
+    description: "Note beside the load-older button.",
+  },
+  "incidents.older.failed": { defaultMessage: "Could not load older runs. Try again.", description: "Error when older incident runs cannot be read." },
+  "showMore.status": { defaultMessage: "Showing {shown} of {total}", description: "Count under a list that is cut short." },
+  "showMore.allShown": { defaultMessage: "Showing all {total}", description: "Count under a list that is fully open." },
+  "showMore.allLoaded": {
+    defaultMessage: "Showing the newest {total}. Older entries are not loaded here.",
+    description: "Count under a list the server itself cut short.",
+  },
+  "showMore.newestOf": {
+    defaultMessage: "Showing the newest {total} of {all}. Older entries are not loaded here.",
+    description: "Count under a list the server cut short, when it knows the full number.",
+  },
+  "showMore.next": { defaultMessage: "Show {count} more", description: "Button that reveals the next entries of a cut list." },
+  "showMore.all": { defaultMessage: "Show all {total}", description: "Button that reveals every entry of a cut list." },
+  "showMore.fewer": { defaultMessage: "Show fewer", description: "Button that folds a list back to its first entries." },
+  "showMore.andMore": { defaultMessage: "and {count} more", description: "Tail of a short list of reasons; the rest are in the details." },
+  "risk.nhiHandoff.open": { defaultMessage: "Hand over {count} selected", description: "Button that opens the hand-over of unused identities." },
+  "risk.nhiHandoff.pick": {
+    defaultMessage: "Tick the identities to give to a new owner. Up to {max} at a time.",
+    description: "Hint beside the hand-over button.",
+  },
+  "risk.nhiHandoff.selected": { defaultMessage: "{count} selected. Nothing changes until you confirm.", description: "Hint beside the hand-over button." },
+  "risk.nhiHandoff.limit": {
+    defaultMessage: "{max} selected, the most one hand-over takes. Hand these over, then pick the rest.",
+    description: "Hint when the selection is full.",
+  },
+  "risk.nhiHandoff.needsPermission": {
+    defaultMessage: "You need permission to change owners to hand identities over. Ask a workspace administrator for access.",
+    description: "Why the hand-over is unavailable.",
+  },
+  "risk.nhiHandoff.selectColumn": { defaultMessage: "Select", description: "Screen reader name of the checkbox column." },
+  "risk.nhiHandoff.selectRow": { defaultMessage: "Select {name} for hand-over", description: "Screen reader name of a row checkbox." },
+  "risk.nhiHandoff.title": { defaultMessage: "Hand over unused identities: {count}", description: "Dialog title." },
+  "risk.nhiHandoff.body": {
+    defaultMessage: "The new owner becomes responsible for these identities and is told to confirm what is still in use and retire the rest.",
+    description: "Dialog explanation of what a hand-over does.",
+  },
+  "risk.nhiHandoff.before": { defaultMessage: "Identities and who has them now", description: "List label in the hand-over dialog." },
+  "risk.nhiHandoff.currentOwner": { defaultMessage: "Now with {owner}", description: "Current owner of an identity about to be handed over." },
+  "risk.nhiHandoff.currentStatus": {
+    defaultMessage: "No owner on record ({status})",
+    description: "Current ownership status of an identity about to be handed over.",
+  },
+  "risk.nhiHandoff.owner": { defaultMessage: "New owner", description: "Field label." },
+  "risk.nhiHandoff.reason": { defaultMessage: "Reason", description: "Field label." },
+  "risk.nhiHandoff.willHappen": {
+    defaultMessage: "On confirm, the identities move to the new owner, the change is recorded with your name and reason, and the new owner gets a notice.",
+    description: "What happens when the hand-over is confirmed.",
+  },
+  "risk.nhiHandoff.validation": { defaultMessage: "Choose the new owner and give a reason.", description: "Validation message." },
+  "risk.nhiHandoff.submit": { defaultMessage: "Hand over {count}", description: "Confirm button." },
+  "risk.nhiHandoff.done": { defaultMessage: "Handed over to {owner}: {count}.", description: "Result of a hand-over." },
+  "risk.nhiHandoff.noticeQueued": {
+    defaultMessage: "{owner} was told on {at} to confirm what is in use and retire the rest.",
+    description: "Result of a hand-over.",
+  },
+  "risk.nhiHandoff.noticeNotQueued": {
+    defaultMessage: "No notice was sent to {owner}. Tell them yourself that these identities are theirs now.",
+    description: "Result of a hand-over when no notice could be queued.",
+  },
+  "risk.nhiHandoff.was": { defaultMessage: "Before: {status}, owner {owner}", description: "Previous owner of a handed-over identity." },
+  "risk.nhiHandoff.dismiss": { defaultMessage: "Dismiss", description: "Button that closes the hand-over result." },
   "risk.certificateWorklist.title": {
     defaultMessage: "Certificate score worklist",
     description: "Heading for the certificate-only score projection inside supporting evidence.",
@@ -28605,7 +28747,7 @@ export const messages = {
     description: "ELI5 description for the certificate score projection.",
   },
   "risk.contextual.decisionSummary": {
-    defaultMessage: "Showing the top {count} with a concrete next action.",
+    defaultMessage: "Credentials with a concrete next action: {count}",
     description: "Compact summary above the contextual risk worklist.",
   },
   "risk.contextual.analyzedSummary": {
@@ -30882,10 +31024,6 @@ export const messages = {
   "notifications.design.ownerMissing": {
     defaultMessage: "No owner recorded",
     description: "Fail-honest routing owner fallback.",
-  },
-  "notifications.design.moreRules": {
-    defaultMessage: "+{count} more rules in exact details",
-    description: "Count of routing rules beyond the compact opening preview.",
   },
   "notifications.design.emptyDeliveryTitle": {
     defaultMessage: "No delivery attempts match",
@@ -43045,10 +43183,6 @@ export const messages = {
   "source.mdm.devices.counts.i5mdm00002": {
     defaultMessage: "{value1} devices; {value2} reported a failure and {value3} have not been observed at all.",
     description: "I5: failed and unobserved are counted apart — one device reported trouble, the other is one nothing has heard from.",
-  },
-  "mdm.devices.shown": {
-    defaultMessage: "Showing the first {value1} of {value2} devices. The counts above cover all of them.",
-    description: "The MDM device list shows only its first rows; the counts cover every device.",
   },
   "mdm.devices.countsPartial": {
     defaultMessage: "The counts cover the {value1} newest devices only. There are more devices than the counts can read.",

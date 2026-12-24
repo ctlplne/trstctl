@@ -226,6 +226,7 @@ import type {
   CAIssuedLeaf,
   CAIssueIntermediateRequest,
   CAIssueLeafRequest,
+  CALeafEvaluation,
   CAOfflineRootRekey,
   CAOfflineRootRekeyRequest,
   CAOfflineCrossSignImportRequest,
@@ -543,6 +544,8 @@ import type {
   NHIReviewItem,
   NHIShadowPosture,
   NHIStalePosture,
+  NHIStaleHandoffRequest,
+  NHIStaleHandoffResult,
   NHIStaticPosture,
   ExpiryResolutionRequest,
   Notification,
@@ -870,6 +873,7 @@ import type {
   UncertainDeliveryList,
   UncertainDeliveryRelease,
   UncertainDeliveryReleaseInput,
+  PKISecretLeafRecovery as PKISecretLeafRecoveryResult,
 } from "./api-types.gen";
 
 // Re-export the generated, contract-bound resource types under the names the SPA uses.
@@ -1034,7 +1038,7 @@ export interface DiscoveryFindingListOptions {
   /** The first page also returns totals: the counts of every finding the other filters match. */
   totals?: boolean;
 }
-export type { DRPosture, DRDrill, RestoreNotice } from "./api-types.gen";
+export type { DRPosture, DRDrill, RestoreNotice, PKISecretLeafRecovery } from "./api-types.gen";
 export type { UpgradePreflight } from "./api-types.gen";
 export type { MDMCheckInWave, MDMCheckInWaveApproval, MDMCheckInWaveRequest, MDMCheckInWaveStart } from "./api-types.gen";
 export type { ChangeApplication, ChangeApplyRequest, ChangeDraft, ChangeDraftRequest, ChangePlan, ChangeSet } from "./api-types.gen";
@@ -1508,6 +1512,7 @@ export type {
   CAIssuedLeaf,
   CAIssueIntermediateRequest,
   CAIssueLeafRequest,
+  CALeafEvaluation,
   CAOfflineRootRekey,
   CAOfflineRootRekeyRequest,
   CAOfflineCrossSignImportRequest,
@@ -1734,6 +1739,8 @@ export type {
   NHIReviewItem,
   NHIShadowPosture,
   NHIStalePosture,
+  NHIStaleHandoffRequest,
+  NHIStaleHandoffResult,
   NHIStaticPosture,
   Notification,
   NotificationChannel,
@@ -2710,6 +2717,7 @@ export interface Api {
   nhiPolicyCompliance(): Promise<NHIPolicyCompliance>;
   nhiOverPrivilegePosture(): Promise<NHIOverPrivilegePosture>;
   nhiStalePosture(): Promise<NHIStalePosture>;
+  handOffStaleNHIs(input: NHIStaleHandoffRequest, idempotencyKey?: string): Promise<NHIStaleHandoffResult>;
   nhiStaticPosture(): Promise<NHIStaticPosture>;
   nhiExposurePosture(): Promise<NHIExposurePosture>;
   /** A102: queue a live reachability probe of exposed NHI endpoints on a network relay. */
@@ -3204,6 +3212,10 @@ export interface Api {
   grantUpstreamStandingApproval(id: string, input: CAUpstreamStandingApprovalGrantRequest): Promise<CAUpstreamStandingApproval>;
   revokeUpstreamStandingApproval(id: string, approvalID: string, reason: string): Promise<CAUpstreamStandingApproval>;
   issueLeafFromCA(id: string, input: CAIssueLeafRequest): Promise<CAIssuedLeaf>;
+  /** Gives a certificate the inventory lacks its row, from its public PEM. `source` names where it was issued. */
+  recoverCertificateFromPEM(source: "managed_ca" | "pki_secret", pem: string, idempotencyKey: string): Promise<PKISecretLeafRecoveryResult>;
+  /** Asks the CA whether it would issue, by the checks issuance makes, without signing or recording anything. */
+  evaluateLeafFromCA(id: string, input: CAIssueLeafRequest): Promise<CALeafEvaluation>;
   bulkRevokeCertificates(input: BulkRevokeRequest, idempotencyKey?: string): Promise<BulkRevokeResult>;
   bulkRevokeIdentities(input: BulkRevokeRequest, idempotencyKey?: string): Promise<BulkRevokeResult>;
   connectorTarget(id: string): Promise<DeploymentTarget>;
@@ -3871,6 +3883,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   nhiPolicyCompliance: () => req<NHIPolicyCompliance>("/api/v1/nhi/policy/compliance"),
   nhiOverPrivilegePosture: () => req<NHIOverPrivilegePosture>("/api/v1/nhi/posture/overprivilege"),
   nhiStalePosture: () => req<NHIStalePosture>("/api/v1/nhi/posture/stale"),
+  handOffStaleNHIs: (input, idempotencyKey) => mutate<NHIStaleHandoffResult>("POST", "/api/v1/nhi/posture/stale/handoff", input, idempotencyKey),
   nhiStaticPosture: () => req<NHIStaticPosture>("/api/v1/nhi/posture/static-credentials"),
   nhiExposurePosture: () => req<NHIExposurePosture>("/api/v1/nhi/posture/exposure"),
   probeNHIExposure: (input, idempotencyKey) => mutate<NHIExposureProbeResult>("POST", "/api/v1/nhi/posture/exposure/probe", input, idempotencyKey),
@@ -4593,6 +4606,13 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
       `/api/v1/ca/authorities/${encodeURIComponent(id)}/upstream-standing-approvals/${encodeURIComponent(approvalID)}/revoke`,
       { reason },
     ),
+  recoverCertificateFromPEM: (source, pem, idempotencyKey) =>
+    req<PKISecretLeafRecoveryResult>(`/api/v1/certificates/${source === "managed_ca" ? "managed-ca-recoveries" : "pki-secret-recoveries"}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-pem-file", "Idempotency-Key": idempotencyKey },
+      body: pem,
+    }),
+  evaluateLeafFromCA: (id, input) => postRead<CALeafEvaluation>(`/api/v1/ca/authorities/${encodeURIComponent(id)}/issue/evaluate`, input),
   issueLeafFromCA: (id, input) => mutate<CAIssuedLeaf>("POST", `/api/v1/ca/authorities/${encodeURIComponent(id)}/issue`, input),
   bulkRevokeCertificates: (input, idempotencyKey) => mutate<BulkRevokeResult>("POST", "/api/v1/certificates/bulk-revoke", input, idempotencyKey),
   bulkRevokeIdentities: (input, idempotencyKey) => mutate<BulkRevokeResult>("POST", "/api/v1/identities/bulk-revoke", input, idempotencyKey),

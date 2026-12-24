@@ -25,6 +25,7 @@ import { ValueFormChangeNotice, isValueFormBlocker, type ValueFormFacts, valueFo
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { ShowMore, useShowMore } from "@/components/ShowMore";
 import { SecretTree, ReferenceResolver, EnvDiffPanel, VersionHistory } from "@/components/secrets";
 import { formatDateTime as formatDate } from "@/i18n/format";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
@@ -639,7 +640,7 @@ function SecretsWorkspace() {
         action: t("secrets.overview.reviewLeaks"),
       });
     }
-    for (const secret of unownedSecrets.slice(0, 3)) {
+    for (const secret of unownedSecrets) {
       rows.push({
         id: `owner:${secret.name}`,
         name: secret.name,
@@ -653,6 +654,7 @@ function SecretsWorkspace() {
   }, [failedSchedules, leakedFindings, overdueSchedules, t, unownedSecrets]);
   // Keep independent findings actionable during an inventory outage without
   // presenting their count as the full scope of the incident.
+  const attentionMore = useShowMore(secretAttention, 8);
   const showAttentionCount = secretAttention.length > 0 && !storeProblem;
 
   const secretColumns = useMemo<Array<DataGridColumn<SecretMeta>>>(
@@ -1546,8 +1548,12 @@ function SecretsWorkspace() {
             </div>
             {secretAttention.length > 0 ? (
               <ul aria-label={t("secrets.overview.attentionLabel")} className="divide-y divide-border">
-                {secretAttention.slice(0, 8).map((row) => (
-                  <li key={row.id} className="grid gap-3 py-4 first:pt-0 last:pb-0 lg:grid-cols-[minmax(14rem,1fr)_minmax(14rem,1fr)_auto] lg:items-center">
+                {attentionMore.visible.map((row, index) => (
+                  <li
+                    key={row.id}
+                    {...attentionMore.itemProps(index)}
+                    className="grid gap-3 py-4 first:pt-0 last:pb-0 lg:grid-cols-[minmax(14rem,1fr)_minmax(14rem,1fr)_auto] lg:items-center"
+                  >
                     <strong className="min-w-0 break-all text-body">{row.name}</strong>
                     <div className="text-sm">
                       <p>{row.detail}</p>
@@ -1560,6 +1566,7 @@ function SecretsWorkspace() {
                 ))}
               </ul>
             ) : null}
+            <ShowMore state={attentionMore} />
           </section>
 
           {secretOverviewComplete ? (
@@ -3055,6 +3062,7 @@ function SecretsWorkspace() {
                         {cloudManagers.residuals.slice(0, 2).map((item) => (
                           <li key={item}>{item}</li>
                         ))}
+                        {cloudManagers.residuals.length > 2 && <li>{t("showMore.andMore", { count: cloudManagers.residuals.length - 2 })}</li>}
                       </ul>
                     )}
                   </div>
@@ -3158,6 +3166,7 @@ function SecretsWorkspace() {
                         {operatorPosture.residuals.slice(0, 2).map((item) => (
                           <li key={item}>{item}</li>
                         ))}
+                        {operatorPosture.residuals.length > 2 && <li>{t("showMore.andMore", { count: operatorPosture.residuals.length - 2 })}</li>}
                       </ul>
                     )}
                   </div>
@@ -3204,6 +3213,7 @@ function SecretsWorkspace() {
                         {workloadInjection.residuals.slice(0, 2).map((item) => (
                           <li key={item}>{item}</li>
                         ))}
+                        {workloadInjection.residuals.length > 2 && <li>{t("showMore.andMore", { count: workloadInjection.residuals.length - 2 })}</li>}
                       </ul>
                     )}
                   </div>
@@ -3262,6 +3272,7 @@ function SecretsWorkspace() {
                         {unvaultedPosture.residuals.slice(0, 2).map((item) => (
                           <li key={item}>{item}</li>
                         ))}
+                        {unvaultedPosture.residuals.length > 2 && <li>{t("showMore.andMore", { count: unvaultedPosture.residuals.length - 2 })}</li>}
                       </ul>
                     )}
                   </div>

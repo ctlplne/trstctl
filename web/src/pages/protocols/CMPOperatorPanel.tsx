@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { ShowMore, useShowMore } from "@/components/ShowMore";
 import { ErrorState } from "@/components/StatePrimitives";
 import { EnrollmentSetup } from "./EnrollmentSetup";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -76,7 +77,11 @@ export function CMPOperatorPanel({ diagnostics }: { diagnostics: EnrollmentDiagn
   const [result, setResult] = useState<CMPQualification | null>(null);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const cmpDiagnostics = diagnostics.filter((item) => item.protocol.toLowerCase() === "cmp").slice(0, 5);
+  const receiptsMore = useShowMore(
+    diagnostics.filter((item) => item.protocol.toLowerCase() === "cmp"),
+    5,
+  );
+  const cmpDiagnostics = receiptsMore.visible;
 
   const actionRef = useRef<HTMLButtonElement>(null);
   const feedbackRef = useRef<HTMLDivElement>(null);
@@ -213,8 +218,8 @@ export function CMPOperatorPanel({ diagnostics }: { diagnostics: EnrollmentDiagn
             <p className="text-sm text-muted-foreground">{t("protocols.cmpCheck.noReceipts")}</p>
           ) : (
             <ul className="grid gap-2" aria-label={t("protocols.cmpCheck.receiptsLabel")}>
-              {cmpDiagnostics.map((receipt) => (
-                <li key={receipt.id} className="ui-panel grid gap-1 p-3 text-sm">
+              {cmpDiagnostics.map((receipt, index) => (
+                <li key={receipt.id} {...receiptsMore.itemProps(index)} className="ui-panel grid gap-1 p-3 text-sm">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-medium">{receipt.summary}</span>
                     <span className="text-caption text-muted-foreground">{formatDateTime(receipt.observed_at)}</span>
@@ -227,6 +232,7 @@ export function CMPOperatorPanel({ diagnostics }: { diagnostics: EnrollmentDiagn
               ))}
             </ul>
           )}
+          <ShowMore state={receiptsMore} />
         </div>
       </CardContent>
     </Card>

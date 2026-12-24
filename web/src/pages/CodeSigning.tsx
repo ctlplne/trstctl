@@ -14,6 +14,7 @@ import { CodeSigningKeyCertificate } from "@/pages/codesigning/CodeSigningKeyCer
 import { CodeSigningKeyIssueForm } from "@/pages/codesigning/CodeSigningKeyIssue";
 import { CodeSigningKeyCSRForm } from "@/pages/codesigning/CodeSigningKeyCSR";
 import { CodeSigningRekorEntry } from "@/pages/codesigning/CodeSigningRekorEntry";
+import { ShowMore, useShowMore } from "@/components/ShowMore";
 
 const auditReceipts = [
   "the artifact digest is the signed subject; artifact bytes never enter the browser",
@@ -153,7 +154,9 @@ export function CodeSigning() {
             </ul>
           </section>
 
-          {(operations.data?.items ?? []).length > 0 ? <SigningOutcomes items={operations.data?.items ?? []} /> : null}
+          {(operations.data?.items ?? []).length > 0 ? (
+            <SigningOutcomes items={operations.data?.items ?? []} serverCut={(operations.data?.total ?? 0) > (operations.data?.items ?? []).length} />
+          ) : null}
         </>
       )}
 
@@ -227,8 +230,9 @@ function transparencyErrorText(code: string | undefined, t: ReturnType<typeof us
   }
 }
 
-function SigningOutcomes({ items }: { items: CodeSigningIdentity[] }) {
+function SigningOutcomes({ items, serverCut }: { items: CodeSigningIdentity[]; serverCut: boolean }) {
   const { t, formatDateTime } = useTranslation();
+  const more = useShowMore(items, 10);
   return (
     <section aria-labelledby="codesign-outcomes-heading" className="min-w-0 space-y-3">
       <div>
@@ -254,8 +258,8 @@ function SigningOutcomes({ items }: { items: CodeSigningIdentity[] }) {
             </tr>
           </thead>
           <tbody>
-            {items.slice(0, 10).map((item) => (
-              <tr key={item.operation_id}>
+            {more.visible.map((item, index) => (
+              <tr key={item.operation_id} {...more.itemProps(index)}>
                 <td className="font-mono text-xs">{item.operation_id}</td>
                 <td className="font-mono text-xs">{item.key_id || "-"}</td>
                 <td>{item.artifact_type || "-"}</td>
@@ -294,6 +298,7 @@ function SigningOutcomes({ items }: { items: CodeSigningIdentity[] }) {
           </tbody>
         </table>
       </div>
+      <ShowMore state={more} capped={serverCut} />
     </section>
   );
 }

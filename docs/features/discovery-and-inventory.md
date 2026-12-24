@@ -2297,6 +2297,18 @@ In **Certificates → Import inventory**, open the CSV or JSON report and select
 The same file works with `trstctl-cli switching import preview --file report.csv`.
 Keep the original file through apply so the reviewed bytes and column mapping match.
 
+**Add a certificate the inventory lacks**
+
+Older versions recorded some certificates from a trstctl CA or the PKI secrets engine by serial
+number only. They are not in the inventory, so renewal and revocation cannot start from it. If you
+still have the public certificate file, open **Certificates → Import inventory**, go to **A certificate
+is missing from the inventory**, say where it was issued, paste the certificate or choose the file, and
+choose **Add to inventory**. trstctl checks that the CA signed it and that it recorded the serial
+number. If both hold, the certificate gets its row, with key custody left unknown. If not, the page
+says why and nothing changes. A certificate that is already in the inventory is reported as such. The
+same works with `trstctl-cli certificates inventory-managed-ca -f leaf.pem` and `inventory-pki-secret`.
+A certificate nobody kept stays serial evidence. You need permission to change certificates.
+
 The v0.7 beta can import public certificate inventory from VMware Avi and Akamai CPS.
 Keep deployment and renewal with the existing operator. Importing the report
 does not change a listener or transfer authority to trstctl.

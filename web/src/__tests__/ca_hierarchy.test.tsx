@@ -62,6 +62,7 @@ const { apiMock } = vi.hoisted(() => ({
     caAuthorities: vi.fn(),
     createRootCA: vi.fn(),
     issueLeafFromCA: vi.fn(),
+    evaluateLeafFromCA: vi.fn(),
     signIntermediateCSR: vi.fn(),
     listUpstreamStandingApprovals: vi.fn(),
     grantUpstreamStandingApproval: vi.fn(),
@@ -933,6 +934,55 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
       }),
     );
     expect(await within(dialog).findByText("leaf-1")).toBeInTheDocument();
+  });
+
+  it("asks the CA whether it would issue, and shows the refusal with its rule, without making a certificate", async () => {
+    const user = userEvent.setup();
+    apiMock.caAuthorities.mockResolvedValue({
+      items: [
+        {
+          id: "ca-issuer-1",
+          tenant_id: "tenant-1",
+          common_name: "QA Issuing CA",
+          kind: "intermediate",
+          status: "active",
+          certificate_pem: "public certificate",
+          signer_handle: "ca/issuer-1",
+          serial: "42",
+          max_path_len: 0,
+          created_at: "2026-10-06T17:00:00Z",
+        },
+      ],
+    });
+    apiMock.profiles.mockResolvedValue([{ id: "p1", name: "web-server", version: 1 }]);
+    apiMock.evaluateLeafFromCA
+      .mockResolvedValueOnce({ allowed: true, ca_id: "ca-issuer-1", effective_ttl_seconds: 864000 })
+      .mockResolvedValueOnce({ allowed: false, ca_id: "ca-issuer-1", reason: "the name is outside the permitted domains" });
+    renderCAHierarchy("/ca-hierarchy?tab=authorities");
+
+    await within(await screen.findByRole("table", { name: "Served CA authorities" })).findByText("QA Issuing CA");
+    await user.click(screen.getByRole("button", { name: "Details" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "QA Issuing CA" })).getByRole("button", { name: /Issue leaf/ }));
+    const dialog = await screen.findByRole("dialog", { name: /Issue leaf from QA Issuing CA/ });
+    const csr = "-----BEGIN CERTIFICATE REQUEST-----\nMIIBtest\n-----END CERTIFICATE REQUEST-----";
+    await paste(user, within(dialog).getByLabelText("CSR PEM"), csr);
+    await user.selectOptions(await within(dialog).findByLabelText("Profile"), "web-server");
+    await user.click(within(dialog).getByRole("button", { name: "Check without issuing" }));
+
+    const verdict = await within(dialog).findByTestId("leaf-verdict");
+    expect(apiMock.evaluateLeafFromCA).toHaveBeenCalledWith("ca-issuer-1", { csr_pem: csr, ttl_seconds: 2592000, profile_name: "web-server" });
+    expect(verdict).toHaveTextContent("QA Issuing CA would issue this certificate.");
+    expect(verdict).toHaveTextContent("10 days");
+    expect(verdict).toHaveTextContent("web-server");
+    expect(verdict).toHaveTextContent("No certificate was made and nothing was recorded.");
+    expect(apiMock.issueLeafFromCA).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole("button", { name: "Check without issuing" }));
+    await waitFor(() => expect(within(dialog).getByTestId("leaf-verdict")).toHaveTextContent("QA Issuing CA would refuse this request."));
+    expect(within(dialog).getByTestId("leaf-verdict")).toHaveTextContent("the name is outside the permitted domains");
+    await user.clear(within(dialog).getByLabelText("TTL seconds"));
+    await user.type(within(dialog).getByLabelText("TTL seconds"), "60");
+    expect(within(dialog).getByTestId("leaf-verdict")).toHaveTextContent("You changed the request after this check");
   });
 
   it("shows the re-key ceremony the CA calendar drafted and that nothing changes until a person executes it", async () => {

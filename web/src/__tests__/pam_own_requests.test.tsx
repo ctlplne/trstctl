@@ -163,10 +163,13 @@ it("asks for the SSH public key before it activates a direct SSH request", async
 
 it("withdraws a request that still waits", async () => {
   const user = userEvent.setup();
-  apiMock.pamOwnRequests
-    .mockResolvedValueOnce({ items: [{ ...base, status: "pending", approval_count: 0 }] })
-    .mockResolvedValue({ items: [{ ...base, status: "superseded", approval_count: 0 }] });
-  apiMock.withdrawPAMRequest.mockResolvedValue({ ...base, status: "superseded" });
+  apiMock.pamOwnRequests.mockResolvedValueOnce({ items: [{ ...base, status: "pending", approval_count: 0 }] }).mockResolvedValue({
+    items: [
+      { ...base, status: "withdrawn", approval_count: 0 },
+      { ...base, request_id: "11111111-2222-4333-8444-555555555555", status: "superseded", approval_count: 0 },
+    ],
+  });
+  apiMock.withdrawPAMRequest.mockResolvedValue({ ...base, status: "withdrawn" });
   mount();
   await openSessions(user);
   const table = await screen.findByRole("region", { name: "Your access requests" });
@@ -175,7 +178,8 @@ it("withdraws a request that still waits", async () => {
   await user.click(within(table).getByRole("button", { name: "Withdraw orders-db" }));
   await waitFor(() => expect(apiMock.withdrawPAMRequest).toHaveBeenCalledWith(base.approval_request_id, expect.any(String)));
   expect(await screen.findByText("The request is withdrawn.")).toBeInTheDocument();
-  expect(await screen.findByText("Withdrawn or replaced")).toBeInTheDocument();
+  expect(await screen.findByText("Withdrawn")).toBeInTheDocument();
+  expect(screen.getByText("Replaced by a newer request")).toBeInTheDocument();
 });
 
 it("looks for the request after a lost answer instead of offering a second request", async () => {

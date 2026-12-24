@@ -1,4 +1,5 @@
 import { useAuth } from "@/auth/AuthProvider";
+import { ShowMore, useShowMore } from "@/components/ShowMore";
 import { hasPermission } from "@/lib/access";
 import { discoveryAlertScope } from "@/lib/discoveryAlert";
 import { ReviewedFindingClaims, canReviewClaim } from "./discovery/ReviewedFindingClaims";
@@ -1954,10 +1955,11 @@ function StructuredSourceField({
 
 function ShadowPosturePanel({ posture }: { posture: NHIShadowPosture | null }) {
   const { t } = useTranslation();
+  const findingsMore = useShowMore(posture?.findings ?? [], 4);
   if (!posture) return null;
   const kindCounts = topRecordEntries(posture.summary.kind_counts, 4);
   const surfaceCounts = topRecordEntries(posture.summary.surface_counts, 4);
-  const findings = posture.findings.slice(0, 4);
+  const findings = findingsMore.visible;
   return (
     <section aria-labelledby="shadow-posture-heading" className="grid gap-3 border-y border-border py-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -2002,8 +2004,8 @@ function ShadowPosturePanel({ posture }: { posture: NHIShadowPosture | null }) {
                   </td>
                 </tr>
               ) : (
-                findings.map((finding) => (
-                  <tr key={finding.finding_id} className="align-top">
+                findings.map((finding, index) => (
+                  <tr key={finding.finding_id} {...findingsMore.itemProps(index)} className="align-top">
                     <td className="font-medium">{finding.ref}</td>
                     <td>{finding.kind}</td>
                     <td>{finding.surface || "-"}</td>
@@ -2016,6 +2018,7 @@ function ShadowPosturePanel({ posture }: { posture: NHIShadowPosture | null }) {
               )}
             </tbody>
           </table>
+          <ShowMore state={findingsMore} className="p-3" />
         </div>
       </div>
     </section>
@@ -3425,15 +3428,10 @@ function findingTeam(finding: DiscoveryFinding): string {
 function findingTags(finding: DiscoveryFinding): string[] {
   const raw = finding.metadata.tags ?? finding.metadata.labels;
   if (Array.isArray(raw)) {
-    return raw
-      .map((value) => (typeof value === "string" ? value.trim() : ""))
-      .filter(Boolean)
-      .slice(0, 8);
+    return raw.map((value) => (typeof value === "string" ? value.trim() : "")).filter(Boolean);
   }
   if (raw && typeof raw === "object") {
-    return Object.entries(raw)
-      .flatMap(([key, value]) => (value === true ? [key] : typeof value === "string" ? [`${key}:${value}`] : []))
-      .slice(0, 8);
+    return Object.entries(raw).flatMap(([key, value]) => (value === true ? [key] : typeof value === "string" ? [`${key}:${value}`] : []));
   }
   return [];
 }

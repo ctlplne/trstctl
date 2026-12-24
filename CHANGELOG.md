@@ -18,6 +18,7 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A denied, expired or withdrawn access request or check-out says so when you activate, reveal or check it in; a withdrawn request reads
   `withdrawn`; a check-out that waits for review can be read by its id. Transit key kinds (`aead`, `hmac`, `sign`) are an enum in the contract and in the refusal.
   The console accepts every scope that `trstctl token create --list-scopes` lists.
+- Lists in the console no longer end at the fifth, eighth or tenth entry: each says "Showing 5 of 37" and opens the next 20 or all of them, and a list the server cut says so. Unused identities can be handed to a new owner from the Risk page, a CA can be asked whether it would issue before it does, and a certificate the inventory lacks can be added from its public file in the import dialog.
 - A command whose input was refused leaves its idempotency key free: correct the input and send it with the same key.
 - A network scan that meets a certificate where trstctl installed it, or one that a protocol client or a cluster enrolled for and
   renews, reports it as managed, so a renewal no longer comes back as a new unmanaged finding. A copy at another address stays

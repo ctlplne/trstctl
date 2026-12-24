@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ShowMore, useShowMore } from "@/components/ShowMore";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
@@ -133,6 +134,7 @@ export function MDMDevicesPanel() {
     enabled: selected !== null,
   });
   const items = devices.data?.items ?? [];
+  const more = useShowMore(items, 25);
   const scheduleItems = schedules.data?.items ?? [];
   const networkRelays = (agents.data ?? []).filter((agent) => agent.status !== "offboarded" && agent.roles.includes("network"));
 
@@ -486,11 +488,6 @@ export function MDMDevicesPanel() {
           {devices.data?.counts_complete === false ? (
             <p className="text-sm text-risk-critical">{translateNow("mdm.devices.countsPartial", { value1: String(devices.data.total ?? items.length) })}</p>
           ) : null}
-          {(devices.data?.total ?? items.length) > 25 ? (
-            <p className="text-caption text-muted-foreground">
-              {translateNow("mdm.devices.shown", { value1: String(Math.min(25, items.length)), value2: String(devices.data?.total ?? items.length) })}
-            </p>
-          ) : null}
           {(devices.data?.renewal_at_risk ?? 0) > 0 ? (
             <p className="text-sm text-risk-critical">
               {translateNow("source.mdm.devices.renewalrisk.i5mdm00004", {
@@ -499,8 +496,12 @@ export function MDMDevicesPanel() {
             </p>
           ) : null}
           <ul className="space-y-2 text-sm">
-            {items.slice(0, 25).map((item) => (
-              <li key={`${item.mdm}:${item.mdm_device_id}:${item.transaction_id ?? ""}`} className="border-b border-border pb-2 last:border-0">
+            {more.visible.map((item, index) => (
+              <li
+                key={`${item.mdm}:${item.mdm_device_id}:${item.transaction_id ?? ""}`}
+                {...more.itemProps(index)}
+                className="border-b border-border pb-2 last:border-0"
+              >
                 <span className="font-mono text-xs">{item.device_name || item.mdm_device_id}</span>{" "}
                 <span className="text-caption text-muted-foreground">
                   {item.install_state === "unknown" ? translateNow("source.mdm.devices.unobserved.i5mdm00003") : item.install_state}
@@ -548,6 +549,7 @@ export function MDMDevicesPanel() {
               </li>
             ))}
           </ul>
+          <ShowMore state={more} serverTotal={devices.data?.total} />
           <p className="text-caption text-muted-foreground">{devices.data?.guidance}</p>
           {!canCheckIn ? <p className="text-caption text-muted-foreground">{translateNow("mdm.checkIn.needsPermission")}</p> : null}
           {checkInNotice ? (

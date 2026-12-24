@@ -823,6 +823,21 @@ certificate-expiry alerts keep their existing event-backed path. `/notifications
 serves routing-policy authoring and channel-test delivery; scheduled digest delivery
 stays outside the served workflow. See [The web console](../web-console.md).
 
+A list on the Risk page shows its first entries and says how many there are, for example
+"Showing 5 of 37". **Show 20 more** reads the next entries, **Show all** opens the rest,
+and focus moves to the first new entry. The count is announced to a screen reader. A
+list the server itself cut says so ("Showing the newest 200 of 450") and does not present
+the cut as the whole. The unused-identity list works the same way.
+
+To give unused identities a new person to answer for them, tick them in the unused-identity
+list and choose **Hand over**. The dialog lists the identities with who has each now, asks
+for the new owner and a reason, and says what will happen: the identities move to the new
+owner, the change is recorded with your name and reason, and the owner gets a notice to
+confirm what is still in use and retire the rest. After you confirm, the page lists who had
+each identity before and whether the notice was queued. You need permission to change
+owners; without it the button stays off and the page says so. At most 100 identities go in
+one hand-over.
+
 ## Use it
 
 Find your riskiest credentials:

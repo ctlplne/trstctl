@@ -2,6 +2,8 @@ import { ExternalCASetupLink } from "@/components/ExternalCAStatus";
 import { CEREMONY_SERVER_FLOOR, rootCeremonyRequest } from "@/lib/rootCeremony";
 import { hasPermission } from "@/lib/access";
 import { useApiQuery } from "@/lib/query";
+import { useCan } from "@/components/rbac";
+import { Select } from "@/components/ui/select";
 import { useAuth } from "@/auth/AuthProvider";
 import { isSignedInPerson, useSingleOperatorMode } from "@/components/SingleOperatorApproval";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -70,6 +72,8 @@ import {
   type CAIntermediateCSR,
   type CAIssuedIntermediate,
   type CAIssuedLeaf,
+  type CAIssueLeafRequest,
+  type CALeafEvaluation,
   type CAKeyCeremony,
   type ExternalCA,
   type ExternalCAIssuedCertificate,
@@ -2050,30 +2054,60 @@ function IssueLeafDialog({ authority, onClose }: { authority: CAAuthority; onClo
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<CAIssuedLeaf | null>(null);
+  const [profileName, setProfileName] = useState("");
+  const [verdict, setVerdict] = useState<{ evaluation: CALeafEvaluation; input: string; profile: string; at: number } | null>(null);
+  const canIssue = useCan("certs:issue");
+  const profiles = useApiQuery(["profiles"], () => api.profiles(), { retry: false });
   const csrRef = useRef<HTMLTextAreaElement>(null);
   const titleId = "issue-leaf-heading";
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  function request(): CAIssueLeafRequest | null {
     const csr = csrPEM.trim();
     if (!csr.includes("BEGIN CERTIFICATE REQUEST")) {
       setError("CSR PEM must contain a BEGIN CERTIFICATE REQUEST block.");
-      return;
+      return null;
     }
     const ttl = Number(ttlSeconds.trim());
     if (!Number.isSafeInteger(ttl) || ttl <= 0 || ttl > 9_223_372_036) {
       setError(t("caHierarchy.issueLeaf.invalidTTL"));
+      return null;
+    }
+    return { csr_pem: csr, ttl_seconds: ttl, ...(profileName ? { profile_name: profileName } : {}) };
+  }
+
+  async function readCSRFile(file?: File) {
+    if (!file) return;
+    if (file.size > 64 * 1024) {
+      setError(t("caHierarchy.issueLeaf.fileTooLarge"));
       return;
     }
+    setError(null);
+    setCSRPEM(await file.text());
+  }
+
+  async function check() {
+    const input = request();
+    if (!input) return;
     setBusy(true);
     setError(null);
     try {
-      setResult(
-        await api.issueLeafFromCA(authority.id, {
-          csr_pem: csr,
-          ttl_seconds: ttl,
-        }),
-      );
+      setVerdict({ evaluation: await api.evaluateLeafFromCA(authority.id, input), input: JSON.stringify(input), profile: profileName, at: Date.now() });
+    } catch (err) {
+      setVerdict(null);
+      setError(errorText(err, t("caHierarchy.issueLeaf.checkFailed")));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const input = request();
+    if (!input) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setResult(await api.issueLeafFromCA(authority.id, input));
     } catch (err) {
       setError(errorText(err, "Could not issue leaf certificate"));
     } finally {
@@ -2114,6 +2148,7 @@ function IssueLeafDialog({ authority, onClose }: { authority: CAAuthority; onClo
       ) : (
         <form className="grid gap-4 p-5" onSubmit={(event) => void submit(event)}>
           {error && <ErrorState title={t("parity.leafIssuanceFailed_235d03")}>{error}</ErrorState>}
+          {!canIssue && <p className="rounded-control border border-border bg-muted/40 p-3 text-sm">{t("caHierarchy.issueLeaf.needsPermission")}</p>}
           <label className="grid gap-1 text-body font-medium">
             {t("parity.csrPem_c5931f")}
             <textarea
@@ -2127,6 +2162,23 @@ function IssueLeafDialog({ authority, onClose }: { authority: CAAuthority; onClo
             />
           </label>
           <label className="grid gap-1 text-body font-medium">
+            {t("caHierarchy.issueLeaf.file")}
+            <input type="file" accept=".csr,.pem,.req,.txt" className="text-sm font-normal" onChange={(event) => void readCSRFile(event.target.files?.[0])} />
+          </label>
+          {(profiles.data?.length ?? 0) > 0 && (
+            <label className="grid gap-1 text-body font-medium">
+              {t("caHierarchy.issueLeaf.profile")}
+              <Select value={profileName} onChange={(event) => setProfileName(event.target.value)} className="font-normal">
+                <option value="">{t("caHierarchy.issueLeaf.noProfile")}</option>
+                {(profiles.data ?? []).map((profile) => (
+                  <option key={profile.id} value={profile.name}>
+                    {profile.name}
+                  </option>
+                ))}
+              </Select>
+            </label>
+          )}
+          <label className="grid gap-1 text-body font-medium">
             {t("caHierarchy.issueLeaf.ttlSeconds")}
             <input
               type="number"
@@ -2139,17 +2191,73 @@ function IssueLeafDialog({ authority, onClose }: { authority: CAAuthority; onClo
               className="min-h-9 rounded-control border border-border bg-background px-3 py-2 text-body"
             />
           </label>
-          <footer className="flex justify-end gap-2 border-t border-border pt-4">
-            <Button type="button" variant="outline" onClick={onClose}>
+          {verdict && (
+            <LeafVerdict
+              authority={authority}
+              verdict={verdict}
+              current={
+                verdict.input ===
+                JSON.stringify({ csr_pem: csrPEM.trim(), ttl_seconds: Number(ttlSeconds.trim()), ...(profileName ? { profile_name: profileName } : {}) })
+              }
+            />
+          )}
+          <footer className="flex flex-wrap justify-end gap-2 border-t border-border pt-4">
+            <Button type="button" variant="ghost" onClick={onClose}>
               {translateNow("source.cancel.19766ed6cc")}
             </Button>
-            <Button type="submit" disabled={busy || csrPEM.trim() === ""}>
+            <Button type="button" variant="outline" disabled={busy || !canIssue || csrPEM.trim() === ""} onClick={() => void check()}>
+              {t("caHierarchy.issueLeaf.check")}
+            </Button>
+            <Button type="submit" disabled={busy || !canIssue || csrPEM.trim() === ""}>
               {t("parity.issueLeafCertificate_bddf5d")}
             </Button>
           </footer>
         </form>
       )}
     </Dialog>
+  );
+}
+
+function LeafVerdict({
+  authority,
+  verdict,
+  current,
+}: {
+  authority: CAAuthority;
+  verdict: { evaluation: CALeafEvaluation; profile: string; at: number };
+  current: boolean;
+}) {
+  const { t, formatDateTime } = useTranslation();
+  const { evaluation } = verdict;
+  const seconds = evaluation.effective_ttl_seconds ?? 0;
+  return (
+    <div role="status" className="grid gap-1 rounded-control border border-border p-3 text-sm" data-testid="leaf-verdict">
+      {evaluation.allowed ? (
+        <>
+          <p className="font-medium">{t("caHierarchy.issueLeaf.wouldIssue", { ca: authority.common_name })}</p>
+          <dl className="grid gap-1 text-muted-foreground sm:grid-cols-2">
+            <div>
+              <dt className="text-caption">{t("caHierarchy.issueLeaf.wouldLifetime")}</dt>
+              <dd className="text-foreground">{t("caHierarchy.issueLeaf.wouldLifetimeValue", { days: Math.round((seconds / 86400) * 10) / 10 })}</dd>
+            </div>
+            <div>
+              <dt className="text-caption">{t("caHierarchy.issueLeaf.wouldEnd")}</dt>
+              <dd className="text-foreground">{formatDateTime(new Date(verdict.at + seconds * 1000).toISOString())}</dd>
+            </div>
+            <div>
+              <dt className="text-caption">{t("caHierarchy.issueLeaf.profile")}</dt>
+              <dd className="text-foreground">{verdict.profile || t("caHierarchy.issueLeaf.noProfile")}</dd>
+            </div>
+          </dl>
+        </>
+      ) : (
+        <>
+          <p className="font-medium text-risk-critical">{t("caHierarchy.issueLeaf.wouldRefuse", { ca: authority.common_name })}</p>
+          <p>{evaluation.reason || t("caHierarchy.issueLeaf.noReason")}</p>
+        </>
+      )}
+      <p className="text-caption text-muted-foreground">{current ? t("caHierarchy.issueLeaf.nothingIssued") : t("caHierarchy.issueLeaf.outdated")}</p>
+    </div>
   );
 }
 

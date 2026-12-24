@@ -1,4 +1,5 @@
 import { StatusBadge } from "@/components/StatusBadge";
+import { ShowMore, useShowMore } from "@/components/ShowMore";
 import { ErrorState } from "@/components/StatePrimitives";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type AuditAnchoringStatus } from "@/lib/api";
@@ -19,6 +20,7 @@ export function AuditAnchoringPanel() {
   const { t, formatDateTime, formatNumber } = useTranslation();
   const query = useApiQuery(["audit", "anchors"], () => api.auditAnchors(), { retry: false });
   const status = query.data;
+  const anchorsMore = useShowMore(status?.anchors ?? [], 10);
   const stateLabel = (state: AnchoringState) => {
     switch (state) {
       case "anchoring":
@@ -74,8 +76,8 @@ export function AuditAnchoringPanel() {
                   </tr>
                 </thead>
                 <tbody>
-                  {status.anchors.slice(0, 10).map((anchor) => (
-                    <tr key={`${anchor.through_sequence}-${anchor.token_sha256}`}>
+                  {anchorsMore.visible.map((anchor, index) => (
+                    <tr key={`${anchor.through_sequence}-${anchor.token_sha256}`} {...anchorsMore.itemProps(index)}>
                       <td className="py-1 pr-3 font-mono">{formatNumber(anchor.through_sequence)}</td>
                       <td className="py-1 pr-3">{formatDateTime(anchor.anchored_at)}</td>
                       <td className="break-all py-1 font-mono">{anchor.chain_head}</td>
@@ -85,6 +87,7 @@ export function AuditAnchoringPanel() {
               </table>
             </div>
           )}
+          <ShowMore state={anchorsMore} />
           <details>
             <summary className="cursor-pointer font-medium">{t("audit.anchoring.verify")}</summary>
             <p className="mt-1 text-muted-foreground">{status.verification}</p>

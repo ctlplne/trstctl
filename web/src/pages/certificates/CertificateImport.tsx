@@ -19,6 +19,7 @@ import { isAccessDenied, newIdempotencyKey } from "@/lib/apiTransport";
 import { hasPermission } from "@/lib/access";
 import { liveRefetchInterval, useApiQuery, useQueryClient } from "@/lib/query";
 import { ImportRenewalHandoff } from "./ImportRenewalHandoff";
+import { MissingCertificateRecovery } from "./MissingCertificateRecovery";
 
 const outcomes = ["mapped", "mapped_with_gaps", "duplicate", "unparseable", "expired", "withheld"] as const;
 type ImportRow = SwitchingImportPreview["items"][number] | SwitchingImportRowList["items"][number];
@@ -91,6 +92,7 @@ function ImportStart({ user, scope, select, order }: { order?: AccountOrder; use
     <>
       {hasPermission(user, "certs:write") ? <ImportForm order={order} user={user} applied={applied} /> : <p>{t("certImport.readOnly")}</p>}
       {recent.error && <p role="alert">{recent.error}</p>}
+      {!order && <MissingCertificateRecovery canWrite={hasPermission(user, "certs:write")} />}
       {Boolean(recent.data?.items.length) && (
         <div>
           <h3 className="font-semibold">{t("certImport.history")}</h3>
