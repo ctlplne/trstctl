@@ -17455,6 +17455,13 @@ export interface components {
             migration_generation: string;
             migration_standard: string;
             migration_target: string;
+            /**
+             * Format: date-time
+             * @description When the fact was last observed.
+             */
+            observed_at?: string;
+            /** @description The agent whose report this fact came from; omitted for a fact the control plane read itself. */
+            observed_by?: string;
             out_of_policy: boolean;
             /** @description With config_source default: the installed package whose default it is, as the host's package database names it (for example haproxy 2.8.5-1ubuntu3). On a crypto-library asset, which a host agent reported (X2-L5R): the library and its version (for example openssl 3.5.9). */
             product_version?: string;
@@ -17468,12 +17475,14 @@ export interface components {
             /** Format: uuid */
             certificate_id: string;
             /**
-             * @description verified_leaf means the retained public leaf matches the inventory fingerprint. Listener verification is separate.
+             * @description verified_leaf means the retained public leaf matches the inventory fingerprint. recorded_facts means the key and its size were recorded when the certificate was seen and the leaf is not retained. Listener verification is separate.
              * @enum {string}
              */
-            evidence: "verified_leaf" | "metadata_only" | "unverified_leaf";
+            evidence: "verified_leaf" | "recorded_facts" | "metadata_only" | "unverified_leaf";
             fingerprint: string;
             key_bits?: number;
+            /** @description Algorithm the issuer signed the leaf with, when known. */
+            signature_algorithm?: string;
             status: string;
             subject: string;
         };
@@ -17951,6 +17960,8 @@ export interface components {
             identity_ids?: string[];
             issuer?: string;
             key_algorithm?: string;
+            /** @description Public key size in bits; omitted when unknown. */
+            key_bits?: number;
             /** @enum {string} */
             key_exportable?: "" | "exportable" | "non_exportable";
             key_generated_by?: string;
@@ -17998,6 +18009,8 @@ export interface components {
             revoked_at?: string;
             sans?: string[];
             serial?: string;
+            /** @description Algorithm the issuer signed the certificate with, for example SHA256-RSA; omitted when unknown. */
+            signature_algorithm?: string;
             source?: string;
             /**
              * @description Inventory state at read time. Revoked and superseded take precedence. Active means no known date boundary excludes the leaf. It does not prove trust, complete dates or a live deployment.
@@ -19417,9 +19430,13 @@ export interface components {
             key_findings?: string[];
             kind: string;
             owner_active: boolean;
+            /** @description Every place the credential was seen, endpoints that serve it first. */
+            places?: string[];
             priority_reasons: string[];
             privilege: number;
             rank: number;
+            /** @description One sentence that says why this row ranks where it does, for example: Expired 6 days ago and still served at 10.0.0.5:443. */
+            reason?: string;
             recommended_action: string;
             resource_blast_radius: number;
             sensitivity: number;
@@ -20380,6 +20397,8 @@ export interface components {
             last_run_error: string;
             last_run_id: string;
             last_run_status: string;
+            /** @description Present while the last run waits for an agent to claim it: which agent, the flag to start it with, and whether one is online. */
+            last_run_waiting_for?: string;
             monitoring_interval_seconds: number;
             name: string;
             open_finding_count: number;
@@ -20491,6 +20510,8 @@ export interface components {
             targets: number;
             /** Format: uuid */
             tenant_id: string;
+            /** @description Present while a run waits for an agent to claim it: which agent, the flag to start it with, and whether one is online. */
+            waiting_for?: string;
         };
         DiscoveryRunList: {
             items: components["schemas"]["DiscoveryRun"][];
@@ -32693,6 +32714,14 @@ export interface components {
             guidance: string;
             items: components["schemas"]["UnownedIdentity"][];
             next_cursor?: string;
+            /** @description On the first page: the certificates and findings that no owner answers for, as the ownership page counts them. Each id is the one an assignment takes. */
+            records?: {
+                id: string;
+                kind: string;
+                name: string;
+            }[];
+            /** @description How many records have no effective owner, of which records lists the first 200. */
+            records_total?: number;
             total: number;
         };
         UnrecordedCustodyCertificate: {

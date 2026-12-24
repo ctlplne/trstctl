@@ -36,6 +36,8 @@ type CredentialRisk struct {
 	KeyFindings  []string `json:"key_findings,omitempty"`
 	GraphNodeID  string   `json:"-"`
 	EvidenceRefs []string `json:"-"`
+	// Facts are the places and key verdicts the contextual ranking reads.
+	Facts Facts `json:"-"`
 }
 
 // ScoreInventory builds the tenant's credential graph (F21) and scores every
@@ -136,7 +138,7 @@ func keyVerdict(c store.Certificate) keyposture.Verdict {
 			return v
 		}
 	}
-	return keyposture.RateRecorded(c.Issuer, c.KeyAlgorithm)
+	return keyposture.RateRecordedFacts(c.Issuer, c.KeyAlgorithm, c.KeyBits, c.SignatureAlgorithm)
 }
 
 func keyFindings(v keyposture.Verdict) []string {
@@ -192,6 +194,7 @@ func scoreCertificate(g reacher, c store.Certificate, now time.Time, ownCA bool)
 		Score: max(sc.Total, float64(verdict.RiskFloor())), Components: sc.Components,
 		KeyFindings: keyFindings(verdict),
 		GraphNodeID: "cert:" + c.ID, EvidenceRefs: []string{"credential:" + c.ID},
+		Facts: Facts{Distrusted: verdict.DistrustEntry, DistrustWhy: verdict.DistrustReason},
 	}
 }
 

@@ -360,6 +360,9 @@ func (a *API) nhiInventory(ctx context.Context, tenantID string) (nhiInventoryRe
 		if owner := assigned[out.Items[i].ID]; owner != "" {
 			out.Items[i].OwnerID = owner
 		}
+	}
+	shareCertificateOwners(out.Items)
+	for i := range out.Items {
 		if out.Items[i].OwnerID == "" {
 			out.WithoutOwnerByKind[out.Items[i].Kind]++
 		}
@@ -379,6 +382,29 @@ func (a *API) nhiInventory(ctx context.Context, tenantID string) (nhiInventoryRe
 		return a.ID < b.ID
 	})
 	return out, nil
+}
+
+// shareCertificateOwners gives every record of one certificate the owner that any of them
+// has: the certificate and each place discovery found it carry the same fingerprint, so
+// one assignment answers for all of them. The certificate's own owner wins over a place's.
+func shareCertificateOwners(items []nhiInventoryItem) {
+	ownerByFingerprint := map[string]string{}
+	for pass := 0; pass < 2; pass++ {
+		for _, item := range items {
+			if item.Kind != "certificate" || item.Fingerprint == "" || item.OwnerID == "" || (pass == 0 && item.Source != "certificate_inventory") {
+				continue
+			}
+			key := strings.ToLower(item.Fingerprint)
+			if _, ok := ownerByFingerprint[key]; !ok {
+				ownerByFingerprint[key] = item.OwnerID
+			}
+		}
+	}
+	for i := range items {
+		if items[i].Kind == "certificate" && items[i].OwnerID == "" && items[i].Fingerprint != "" {
+			items[i].OwnerID = ownerByFingerprint[strings.ToLower(items[i].Fingerprint)]
+		}
+	}
 }
 
 // nhiWithoutOwnerScope says what this inventory counts as without an owner.

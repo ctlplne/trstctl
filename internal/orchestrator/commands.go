@@ -2411,7 +2411,8 @@ func certificateRecordedPayload(id string, in store.Certificate, approval *store
 	}
 	return projections.CertificateRecorded{
 		ID: id, CAID: in.CAID, OwnerID: in.OwnerID, Subject: in.Subject, SANs: sans, Issuer: in.Issuer, Serial: in.Serial,
-		Fingerprint: in.Fingerprint, KeyAlgorithm: in.KeyAlgorithm, NotBefore: in.NotBefore, NotAfter: in.NotAfter,
+		Fingerprint: in.Fingerprint, KeyAlgorithm: in.KeyAlgorithm, KeyBits: in.KeyBits, SignatureAlgorithm: in.SignatureAlgorithm,
+		NotBefore: in.NotBefore, NotAfter: in.NotAfter,
 		ValidityAnchor:     in.ValidityAnchor,
 		DeploymentLocation: in.DeploymentLocation, Source: in.Source, ObservationOnly: in.ObservationOnly,
 		CertificateDER:         in.CertificateDER,

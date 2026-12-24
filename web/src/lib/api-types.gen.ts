@@ -2931,6 +2931,8 @@ export interface CBOMAsset {
   migration_generation: string;
   migration_standard: string;
   migration_target: string;
+  observed_at?: string;
+  observed_by?: string;
   out_of_policy: boolean;
   product_version?: string;
   protocol?: string;
@@ -2942,9 +2944,10 @@ export interface CBOMAsset {
 export interface CBOMCertificateKey {
   algorithm?: string;
   certificate_id: string;
-  evidence: "verified_leaf" | "metadata_only" | "unverified_leaf";
+  evidence: "verified_leaf" | "recorded_facts" | "metadata_only" | "unverified_leaf";
   fingerprint: string;
   key_bits?: number;
+  signature_algorithm?: string;
   status: string;
   subject: string;
 }
@@ -3340,6 +3343,7 @@ export interface Certificate {
   identity_ids?: string[];
   issuer?: string;
   key_algorithm?: string;
+  key_bits?: number;
   key_exportable?: "" | "exportable" | "non_exportable";
   key_generated_by?: string;
   key_observations?: CertificateKeyObservation[];
@@ -3361,6 +3365,7 @@ export interface Certificate {
   revoked_at?: string;
   sans?: string[];
   serial?: string;
+  signature_algorithm?: string;
   source?: string;
   status: "active" | "superseded" | "revoked" | "expired" | "not_yet_valid";
   subject: string;
@@ -4165,9 +4170,11 @@ export interface ContextualRiskPriority {
   key_findings?: string[];
   kind: string;
   owner_active: boolean;
+  places?: string[];
   priority_reasons: string[];
   privilege: number;
   rank: number;
+  reason?: string;
   recommended_action: string;
   resource_blast_radius: number;
   sensitivity: number;
@@ -4816,6 +4823,7 @@ export interface DiscoveryMonitoringSource {
   last_run_error: string;
   last_run_id: string;
   last_run_status: string;
+  last_run_waiting_for?: string;
   monitoring_interval_seconds: number;
   name: string;
   open_finding_count: number;
@@ -4894,6 +4902,7 @@ export interface DiscoveryRun {
   target_results: ({ error?: string; kind: "network" | "ssh" | "cloud_provider" | "k8s_tls_auto_issuance" | "filesystem"; status: "succeeded" | "failed" | "blocked" | "rejected" | "not_delivered" | "delivery_queued" | "delivered"; target: string })[];
   targets: number;
   tenant_id: string;
+  waiting_for?: string;
 }
 
 export interface DiscoveryRunList {
@@ -14271,6 +14280,8 @@ export interface UnownedQueue {
   guidance: string;
   items: UnownedIdentity[];
   next_cursor?: string;
+  records?: { id: string; kind: string; name: string }[];
+  records_total?: number;
   total: number;
 }
 

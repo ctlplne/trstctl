@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package risk
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"trstctl.com/trstctl/internal/graph"
+)
+
+func ladderRow(now time.Time, mutate func(*CredentialRisk)) ContextualPriority {
+	base := CredentialRisk{CredentialID: "c", Subject: "CN=x", Kind: "certificate", OwnerActive: true, ExpiresAt: now.Add(300 * 24 * time.Hour)}
+	mutate(&base)
+	return contextualPriority(base, graph.Impact{}, now)
+}
+
+// The order a PKI engineer defends: expired and in service, broken cryptography in
+// service, ending soon with nobody to renew, a distrusted issuer, then a missing owner,
+// and what no endpoint serves ranks below the same problem on a live endpoint.
+func TestLadderOrdersWhatIsUrgent(t *testing.T) {
+	now := time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
+	served := Facts{Places: []string{"10.0.0.5:443"}, Served: []string{"10.0.0.5:443"}}
+	files := Facts{Places: []string{"/etc/ssl/a.crt"}, OnlyFiles: true}
+	rows := []ContextualPriority{
+		ladderRow(now, func(c *CredentialRisk) { c.ExpiresAt, c.Facts = now.Add(-6*24*time.Hour), served }),
+		ladderRow(now, func(c *CredentialRisk) {
+			c.KeyFindings, c.Facts = []string{"weak key: RSA-1024 is below the 2048-bit minimum"}, served
+		}),
+		ladderRow(now, func(c *CredentialRisk) { c.ExpiresAt, c.OwnerActive, c.Facts = now.Add(12*24*time.Hour), false, served }),
+		ladderRow(now, func(c *CredentialRisk) {
+			c.Facts = Facts{Distrusted: "Legacy CA", Served: served.Served, Places: served.Places}
+		}),
+		ladderRow(now, func(c *CredentialRisk) { c.OwnerActive, c.Facts = false, served }),
+		ladderRow(now, func(c *CredentialRisk) { c.Facts = files }),
+	}
+	for i := 1; i < len(rows); i++ {
+		if rows[i-1].ContextualScore <= rows[i].ContextualScore {
+			t.Fatalf("row %d scores %.1f, not above row %d at %.1f: %q then %q", i-1, rows[i-1].ContextualScore, i, rows[i].ContextualScore, rows[i-1].Reason, rows[i].Reason)
+		}
+	}
+	if want := "Expired 6 days ago and still served at 10.0.0.5:443"; rows[0].Reason != want {
+		t.Fatalf("reason = %q, want %q", rows[0].Reason, want)
+	}
+	if rows[5].Severity != "low" {
+		t.Fatalf("a healthy file nobody serves is %s, want low", rows[5].Severity)
+	}
+}
+
+// Expired and unserved ranks below the same certificate on a live endpoint, and two
+// critical rows do not tie at the cap.
+func TestLadderDoesNotSaturate(t *testing.T) {
+	now := time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
+	live := ladderRow(now, func(c *CredentialRisk) {
+		c.ExpiresAt, c.Facts = now.Add(-6*24*time.Hour), Facts{Served: []string{"a:443"}}
+	})
+	older := ladderRow(now, func(c *CredentialRisk) {
+		c.ExpiresAt, c.Facts = now.Add(-120*24*time.Hour), Facts{Served: []string{"b:443"}}
+	})
+	file := ladderRow(now, func(c *CredentialRisk) {
+		c.ExpiresAt, c.Facts = now.Add(-6*24*time.Hour), Facts{OnlyFiles: true}
+	})
+	if live.ContextualScore >= 100 || older.ContextualScore >= 100 || live.ContextualScore == older.ContextualScore {
+		t.Fatalf("scores %.1f and %.1f saturate or tie", live.ContextualScore, older.ContextualScore)
+	}
+	if file.ContextualScore >= live.ContextualScore || !strings.Contains(file.Reason, "No endpoint serves it now") {
+		t.Fatalf("file copy %.1f %q ranks with the live endpoint %.1f", file.ContextualScore, file.Reason, live.ContextualScore)
+	}
+}

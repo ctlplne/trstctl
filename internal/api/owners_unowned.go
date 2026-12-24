@@ -42,7 +42,20 @@ type UnownedQueue struct {
 	Counts   map[string]int `json:"counts"`
 	Total    int            `json:"total"`
 	Guidance string         `json:"guidance"`
+	// Records are the first records that no owner answers for, with the IDs an assignment
+	// takes, and RecordsTotal their number: the same definition the ownership page counts.
+	Records      []UnownedRecord `json:"records"`
+	RecordsTotal int             `json:"records_total"`
 }
+
+// UnownedRecord is a certificate, finding or other inventory record without an effective owner.
+type UnownedRecord struct {
+	ID   string `json:"id"`
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+}
+
+const maxUnownedRecords = 200
 
 const unownedGuidance = "Counts cover this page of managed identities. Review each gap and continue through the remaining pages. " +
 	"A temporary exception leaves the ownership gap open."
@@ -114,5 +127,19 @@ func (a *API) listUnownedIdentities(w http.ResponseWriter, r *http.Request) {
 		out.Counts[row.Reason]++
 	}
 	out.Total = len(out.Items)
+	out.Records = []UnownedRecord{}
+	if r.URL.Query().Get("cursor") == "" {
+		attribution, err := a.ownershipAttribution(r.Context(), tenantID)
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
+		out.RecordsTotal = attribution.Summary["orphaned"]
+		for _, item := range attribution.Items {
+			if item.AttributionStatus == "orphaned" && len(out.Records) < maxUnownedRecords {
+				out.Records = append(out.Records, UnownedRecord{ID: item.ID, Kind: item.Kind, Name: item.DisplayName})
+			}
+		}
+	}
 	a.writeJSON(w, http.StatusOK, out)
 }

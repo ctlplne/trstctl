@@ -77,10 +77,9 @@ func (m *Manager) AlertCAHorizon(ctx context.Context, tenantID string) (int, err
 			notAfter := ca.NotAfter.UTC()
 			band, inBand := CAHorizonBand(now, notAfter)
 			if !inBand {
-				// A23: beyond the widest threshold the authority is real and known;
-				// it announces itself once as a planning entry and is then quiet
-				// until it crosses into a band.
-				band = CAHorizonBeyondBand
+				// Beyond the widest threshold nothing is due and nothing is said: the
+				// authority alerts for the first time when it crosses into a band.
+				return nil
 			}
 			if ca.AlertedMonths != nil && *ca.AlertedMonths <= band {
 				// Already alerted at this band or a tighter one. Re-alerting happens
@@ -150,12 +149,6 @@ func (m *Manager) AlertCAHorizon(ctx context.Context, tenantID string) (int, err
 }
 
 func caHorizonDetail(kind string, band, remaining, dependents int) string {
-	if band == CAHorizonBeyondBand {
-		return fmt.Sprintf(
-			"%s CA is on the expiry calendar with %d month(s) remaining, beyond the %d-month planning horizon; %d active certificate(s) chain to it. "+
-				"No action is due yet: this entry records when the trust-anchor migration will have to start",
-			caKindLabel(kind), remaining, CAHorizonThresholdMonths[0], dependents)
-	}
 	if band == 0 {
 		return fmt.Sprintf("%s CA has expired; %d active certificate(s) chain to it and cannot be replaced under it",
 			caKindLabel(kind), dependents)

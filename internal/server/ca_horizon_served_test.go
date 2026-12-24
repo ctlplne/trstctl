@@ -419,24 +419,22 @@ func TestServedCAHorizonReportsLeavesAlreadyTruncated(t *testing.T) {
 
 // TestServedCAHorizonStaysQuietBeyondTheWidestBand keeps the calendar from
 // becoming noise: a healthy root a decade out is known, fine, and not news.
-// A23: a root beyond the widest band announces itself once as a planning
-// entry (severity low, no band) and is then quiet until it crosses into a band.
-func TestServedCAHorizonAnnouncesOnceBeyondTheWidestBand(t *testing.T) {
+// A root beyond the widest band sends no alert, and none that says no action is due; it
+// alerts when it crosses into a band.
+func TestServedCAHorizonStaysSilentBeyondTheWidestBand(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{})
 	ctx := t.Context()
 
 	root := seedCAAuthority(t, ctx, h.store, h.tenant, "acme root R0", "root", "ca-root-00",
 		time.Now().UTC().Add(10*365*24*time.Hour))
 
-	if alerted, err := h.srv.runCAHorizonAlertsOnce(ctx); err != nil || alerted != 1 {
-		t.Fatalf("first sweep alerted %d (err %v) for a root ten years out, want the one planning entry", alerted, err)
+	for sweep := 1; sweep <= 2; sweep++ {
+		if alerted, err := h.srv.runCAHorizonAlertsOnce(ctx); err != nil || alerted != 0 {
+			t.Fatalf("sweep %d alerted %d (err %v) for a root ten years out, want none", sweep, alerted, err)
+		}
 	}
-	if alerted, err := h.srv.runCAHorizonAlertsOnce(ctx); err != nil || alerted != 0 {
-		t.Fatalf("second sweep alerted %d (err %v), want 0 — the planning entry fires once", alerted, err)
-	}
-	stamped := horizonCandidate(t, ctx, h.store, h.tenant, root.ID)
-	if stamped.AlertedMonths == nil || *stamped.AlertedMonths != lifecycle.CAHorizonBeyondBand {
-		t.Fatalf("beyond-band stamp = %v, want %d", stamped.AlertedMonths, lifecycle.CAHorizonBeyondBand)
+	if stamped := horizonCandidate(t, ctx, h.store, h.tenant, root.ID); stamped.AlertedMonths != nil {
+		t.Fatalf("a silent root was stamped at %d months", *stamped.AlertedMonths)
 	}
 }
 

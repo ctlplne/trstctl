@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -46,6 +47,9 @@ func agentCertificateObservation(source string, f store.DiscoveryFinding) (store
 		Issuer    string `json:"issuer"`
 		Serial    string `json:"serial"`
 		Algorithm string `json:"key_algorithm"`
+		KeyBits   string `json:"public_key_bits"`
+		SigAlg    string `json:"signature_algorithm"`
+		SANs      string `json:"sans"`
 		Start     string `json:"not_before"`
 		End       string `json:"not_after"`
 	}
@@ -76,9 +80,42 @@ func agentCertificateObservation(source string, f store.DiscoveryFinding) (store
 	c.NotAfter = &end
 	c.Fingerprint = strings.ToLower(f.Fingerprint)
 	c.Subject, c.Issuer, c.Serial, c.KeyAlgorithm = fields.Subject, fields.Issuer, fields.Serial, fields.Algorithm
+	if bits, err := strconv.Atoi(fields.KeyBits); err == nil && bits > 0 && bits <= maxReportedKeyBits {
+		c.KeyBits = bits
+	}
+	if len(fields.SigAlg) <= 64 && strings.IndexFunc(fields.SigAlg, unicode.IsControl) < 0 {
+		c.SignatureAlgorithm = fields.SigAlg
+	}
+	c.SANs = reportedSANs(fields.SANs)
 	c.Source = "discovery:agent:" + source
 	c.ObservationOnly = true
 	return c, true
+}
+
+const (
+	maxReportedKeyBits = 65536
+	maxReportedSANs    = 256
+	maxReportedSANLen  = 512
+)
+
+// reportedSANs reads the names an agent sent as one JSON list, keeping the ones that are
+// short plain text. A list that does not parse gives no names.
+func reportedSANs(raw string) []string {
+	var names []string
+	if raw == "" || json.Unmarshal([]byte(raw), &names) != nil {
+		return nil
+	}
+	out := make([]string, 0, min(len(names), maxReportedSANs))
+	for _, name := range names {
+		if len(out) == maxReportedSANs {
+			break
+		}
+		if name == "" || len(name) > maxReportedSANLen || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+			continue
+		}
+		out = append(out, name)
+	}
+	return out
 }
 
 // recordAgentCertificate runs only for admitted reports after the agent row,

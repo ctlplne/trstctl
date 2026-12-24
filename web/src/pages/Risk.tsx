@@ -521,6 +521,7 @@ function ContextualRiskPanel({
                     <td>
                       <p className="font-medium">{subject}</p>
                       <p className="text-caption text-muted-foreground">{humanCredentialKind(priority.kind)}</p>
+                      {priority.reason && <p className="mt-1 text-caption">{priority.reason}</p>}
                       <KeyFindings findings={priority.key_findings} />
                     </td>
                     <td>

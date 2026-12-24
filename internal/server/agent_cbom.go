@@ -66,7 +66,12 @@ func agentCBOMFindings(agent, sourceKind string, findings []store.DiscoveryFindi
 			// A key names its type and size; a locked store or a store's
 			// own summary names neither and is no key asset.
 			algorithm, bits := keyAlgorithmAndSize(meta)
-			if algorithm == "" {
+			encryptedUnknown := algorithm == "" && meta["encrypted"] == "true"
+			switch {
+			case encryptedUnknown:
+				// An encrypted key file is still a key: list it, and say its type is hidden.
+				algorithm = "unknown"
+			case algorithm == "":
 				continue
 			}
 			asset = cbom.Finding{Kind: keyKind, Location: agent + ":" + ref, Algorithm: algorithm, KeyBits: bits}
@@ -76,7 +81,11 @@ func agentCBOMFindings(agent, sourceKind string, findings []store.DiscoveryFindi
 		default:
 			continue
 		}
-		out = append(out, asset.Classified(policy))
+		asset = asset.Classified(policy)
+		if asset.Algorithm == "unknown" {
+			asset.Class.Reasons = []string{"the key file is encrypted, so its algorithm and size are not known"}
+		}
+		out = append(out, asset)
 	}
 	return out, reconcile, true
 }

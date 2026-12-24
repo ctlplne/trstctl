@@ -320,6 +320,24 @@ func TestServedNetworkDiscoveryUsesTheBoundRelayAUD28(t *testing.T) {
 	if findings[0].Ref != u.Host || findings[0].Fingerprint == "" || findings[0].Kind != "x509_certificate" {
 		t.Fatalf("bad relay finding: %+v", findings[0])
 	}
+	// The certificate keeps its key size and signature algorithm, and the cryptographic
+	// inventory names the agent that saw it.
+	recorded, err := h.store.GetCertificateByFingerprint(t.Context(), h.tenant, findings[0].Fingerprint)
+	if err != nil || recorded.KeyBits == 0 || recorded.SignatureAlgorithm == "" {
+		t.Fatalf("discovered certificate key %d signature %q err=%v", recorded.KeyBits, recorded.SignatureAlgorithm, err)
+	}
+	assets, err := h.store.ListCryptoAssets(t.Context(), h.tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	observed := false
+	for _, asset := range assets {
+		observed = observed || (asset.Kind == "certificate-key" && asset.Location == u.Host &&
+			asset.CertificateFingerprint == findings[0].Fingerprint && strings.HasPrefix(asset.ObservedBy, "network scan by agent ") && asset.LastObservedAt != nil)
+	}
+	if !observed {
+		t.Fatalf("the scanned certificate is not in the cryptographic inventory with its observer: %+v", assets)
+	}
 
 	replayed, err := h.client.ReportJobResult(t.Context(), h.report(t, job.JobID, job.Attempt,
 		transport.JobOutcomeExecuted, string(reportJSON), "sha256:relay-discovery-transcript"))

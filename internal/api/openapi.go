@@ -2200,6 +2200,8 @@ func componentSchemas() map[string]*Schema {
 		"kubernetes_provenance": {Type: "array", Items: ref("KubernetesCertificateProvenance"), Description: "Exact authenticated cert-manager request/Certificate UID observations for this issued fingerprint; absent when unobserved. Not deployment verification."},
 		"sans":                  {Type: "array", Items: str()}, "issuer": str(), "serial": str(),
 		"fingerprint": str(), "key_algorithm": str(), "not_before": timestamp(), "not_after": timestamp(),
+		"key_bits":            {Type: "integer", Description: "Public key size in bits; omitted when unknown."},
+		"signature_algorithm": {Type: "string", Description: "Algorithm the issuer signed the certificate with, for example SHA256-RSA; omitted when unknown."},
 		"deployment_location": str(), "source": str(), "created_at": timestamp(),
 		"enrollment_protocol":       {Type: "string", Description: "The path that issued the certificate: api, acme, est, scep, cmp or agent. Omitted when it was not recorded"},
 		"expected_ephemeral_expiry": {Type: "boolean", Description: "True for a certificate that is meant to end, by its immutable issuance command: a just-in-time certificate, one that a workload got by attestation, or a brokered agent's credential. Inventory and audit retain it, but it is not actionable renewal or owner-gap work."},
@@ -2594,7 +2596,9 @@ func componentSchemas() map[string]*Schema {
 		"execution": {Type: "string", Enum: []string{"control_plane", "relay"}},
 		"segment":   str(), "required_agent_role": str(), "required_agent_id": uuid(), "executed_by_agent_id": uuid(),
 		"targets": {Type: "integer"}, "discovered": {Type: "integer"}, "failed": {Type: "integer"},
-		"rejected": {Type: "integer"}, "blocked": {Type: "integer"}, "error": str(), "started_at": timestamp(),
+		"rejected": {Type: "integer"}, "blocked": {Type: "integer"}, "error": str(),
+		"waiting_for":  {Type: "string", Description: "Present while a run waits for an agent to claim it: which agent, the flag to start it with, and whether one is online."},
+		"started_at":   timestamp(),
 		"completed_at": timestamp(), "created_at": timestamp(),
 		"target_results": {Type: "array", Items: object(map[string]*Schema{
 			"kind":   {Type: "string", Enum: []string{"network", "ssh", "cloud_provider", "k8s_tls_auto_issuance", "filesystem"}},
@@ -2670,6 +2674,7 @@ func componentSchemas() map[string]*Schema {
 		"last_run_id":                 str(),
 		"last_run_status":             str(),
 		"last_run_error":              str(),
+		"last_run_waiting_for":        {Type: "string", Description: "Present while the last run waits for an agent to claim it: which agent, the flag to start it with, and whether one is online."},
 		"last_run_completed_at":       timestamp(),
 		"last_discovery_at":           timestamp(),
 		"run_count":                   {Type: "integer"},
@@ -6612,6 +6617,10 @@ func componentSchemas() map[string]*Schema {
 		"items":       {Type: "array", Items: ref("UnownedIdentity")},
 		"counts":      {Type: "object"},
 		"total":       {Type: "integer"}, "guidance": str(),
+		"records": {Type: "array", Description: "On the first page: the certificates and findings that no owner answers for, as the ownership page counts them. Each id is the one an assignment takes.", Items: object(map[string]*Schema{
+			"id": str(), "kind": str(), "name": str(),
+		}, "id", "kind", "name")},
+		"records_total": {Type: "integer", Description: "How many records have no effective owner, of which records lists the first 200."},
 	}, "items", "counts", "total", "guidance")
 	// H4: what blocks a CA key's destruction.
 	retirementDependent := object(map[string]*Schema{
@@ -7728,6 +7737,8 @@ func componentSchemas() map[string]*Schema {
 		"priority_reasons":          {Type: "array", Items: str()},
 		"evidence_refs":             {Type: "array", Items: str()},
 		"recommended_action":        str(),
+		"reason":                    {Type: "string", Description: "One sentence that says why this row ranks where it does, for example: Expired 6 days ago and still served at 10.0.0.5:443."},
+		"places":                    {Type: "array", Items: str(), Description: "Every place the credential was seen, endpoints that serve it first."},
 	}, "rank", "credential_id", "subject", "kind", "severity", "contextual_score", "base_score", "blast_radius", "resource_blast_radius", "workload_blast_radius", "credential_blast_radius", "crypto_asset_blast_radius", "weak_crypto_context", "privilege", "sensitivity", "owner_active", "expires_at", "components", "priority_reasons", "evidence_refs", "recommended_action")
 	contextualRiskPriorities := object(map[string]*Schema{
 		"capability":     str(),
@@ -7800,6 +7811,8 @@ func componentSchemas() map[string]*Schema {
 		"strength": str(), "quantum_vulnerable": {Type: "boolean"}, "out_of_policy": {Type: "boolean"},
 		"reasons": {Type: "array", Items: str()}, "migration_target": str(),
 		"migration_standard": str(), "migration_generation": str(),
+		"observed_by":     {Type: "string", Description: "The agent whose report this fact came from; omitted for a fact the control plane read itself."},
+		"observed_at":     {Type: "string", Format: "date-time", Description: "When the fact was last observed."},
 		"config_source":   {Type: "string", Enum: []string{"default"}, Description: "default: a host-config fact the product reaches only through its built-in default, with nothing in the file stating it (X2-L7); absent for a stated fact."},
 		"product_version": {Type: "string", Description: "With config_source default: the installed package whose default it is, as the host's package database names it (for example haproxy 2.8.5-1ubuntu3). On a crypto-library asset, which a host agent reported (X2-L5R): the library and its version (for example openssl 3.5.9)."},
 	}, "id", "kind", "location", "strength", "quantum_vulnerable", "out_of_policy", "migration_target", "migration_standard", "migration_generation")
@@ -7813,7 +7826,8 @@ func componentSchemas() map[string]*Schema {
 	}, "spec_version", "components", "bom", "bom_sha256", "signed_bom", "public_jwks")
 	cbomCertKey := object(map[string]*Schema{
 		"certificate_id": uuid(), "fingerprint": str(), "subject": str(), "status": str(), "algorithm": str(), "key_bits": {Type: "integer"},
-		"evidence": {Type: "string", Enum: []string{"verified_leaf", "metadata_only", "unverified_leaf"}, Description: "verified_leaf means the retained public leaf matches the inventory fingerprint. Listener verification is separate."},
+		"signature_algorithm": {Type: "string", Description: "Algorithm the issuer signed the leaf with, when known."},
+		"evidence":            {Type: "string", Enum: []string{"verified_leaf", "recorded_facts", "metadata_only", "unverified_leaf"}, Description: "verified_leaf means the retained public leaf matches the inventory fingerprint. recorded_facts means the key and its size were recorded when the certificate was seen and the leaf is not retained. Listener verification is separate."},
 	}, "certificate_id", "fingerprint", "subject", "status", "evidence")
 	cbomCertKeys := object(map[string]*Schema{"items": {Type: "array", Items: ref("CBOMCertificateKey")}, "next_cursor": str()}, "items")
 	cbomTLSCoverage := object(map[string]*Schema{

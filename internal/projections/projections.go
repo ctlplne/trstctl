@@ -1403,6 +1403,8 @@ type CertificateRecorded struct {
 	Serial                 string                `json:"serial"`
 	Fingerprint            string                `json:"fingerprint"`
 	KeyAlgorithm           string                `json:"key_algorithm"`
+	KeyBits                int                   `json:"key_bits,omitempty"`
+	SignatureAlgorithm     string                `json:"signature_algorithm,omitempty"`
 	NotBefore              *time.Time            `json:"not_before"`
 	NotAfter               *time.Time            `json:"not_after"`
 	ValidityAnchor         *time.Time            `json:"validity_anchor,omitempty"`
@@ -4007,6 +4009,8 @@ type CBOMAssetObserved struct {
 	// before them is a stated fact.
 	ConfigSource   string `json:"config_source,omitempty"`
 	ProductVersion string `json:"product_version,omitempty"`
+	// ObservedBy names the agent whose report this fact came from.
+	ObservedBy string `json:"observed_by,omitempty"`
 }
 
 // CBOMAssetsObserved records a batch of a CBOM import's observations in one
@@ -7826,6 +7830,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if err := p.store.ApplyCertificateRecordedTx(ctx, tx, store.Certificate{
 			ID: pl.ID, TenantID: e.TenantID, CAID: pl.CAID, OwnerID: pl.OwnerID, Subject: pl.Subject, SANs: pl.SANs,
 			Issuer: pl.Issuer, Serial: pl.Serial, Fingerprint: pl.Fingerprint, KeyAlgorithm: pl.KeyAlgorithm,
+			KeyBits: pl.KeyBits, SignatureAlgorithm: pl.SignatureAlgorithm,
 			NotBefore: pl.NotBefore, NotAfter: pl.NotAfter, DeploymentLocation: pl.DeploymentLocation,
 			ValidityAnchor: pl.ValidityAnchor,
 			Source:         pl.Source, ObservationOnly: pl.ObservationOnly || strings.HasPrefix(pl.Source, "discovery:"), IssuingExternalCAID: externalIssuerID,
@@ -13648,6 +13653,6 @@ func (p *Projector) applyCBOMAssetObserved(ctx context.Context, tx pgx.Tx, e eve
 		Cipher: pl.Cipher, Library: pl.Library, Strength: pl.Strength,
 		QuantumVulnerable: pl.QuantumVulnerable, OutOfPolicy: pl.OutOfPolicy,
 		Reasons: pl.Reasons, ImportSource: pl.ImportSource,
-		ConfigSource: pl.ConfigSource, ProductVersion: pl.ProductVersion, Supplier: pl.Supplier,
+		ConfigSource: pl.ConfigSource, ProductVersion: pl.ProductVersion, Supplier: pl.Supplier, ObservedBy: pl.ObservedBy,
 	}, e.Sequence, e.Time)
 }

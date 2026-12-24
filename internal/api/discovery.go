@@ -490,28 +490,31 @@ type discoveryRunRequest struct {
 }
 
 type discoveryRunResponse struct {
-	ID                string     `json:"id"`
-	TenantID          string     `json:"tenant_id"`
-	SourceID          string     `json:"source_id"`
-	ScheduleID        *string    `json:"schedule_id,omitempty"`
-	RetryOfRunID      string     `json:"retry_of_run_id,omitempty"`
-	Status            string     `json:"status"`
-	DryRun            bool       `json:"dry_run"`
-	RequestedBy       string     `json:"requested_by"`
-	Execution         string     `json:"execution"`
-	Segment           string     `json:"segment"`
-	RequiredAgentRole string     `json:"required_agent_role"`
-	RequiredAgentID   string     `json:"required_agent_id"`
-	ExecutedByAgentID string     `json:"executed_by_agent_id"`
-	Targets           int        `json:"targets"`
-	Discovered        int        `json:"discovered"`
-	Failed            int        `json:"failed"`
-	Rejected          int        `json:"rejected"`
-	Blocked           int        `json:"blocked"`
-	Error             string     `json:"error"`
-	StartedAt         *time.Time `json:"started_at,omitempty"`
-	CompletedAt       *time.Time `json:"completed_at,omitempty"`
-	CreatedAt         time.Time  `json:"created_at"`
+	ID                string  `json:"id"`
+	TenantID          string  `json:"tenant_id"`
+	SourceID          string  `json:"source_id"`
+	ScheduleID        *string `json:"schedule_id,omitempty"`
+	RetryOfRunID      string  `json:"retry_of_run_id,omitempty"`
+	Status            string  `json:"status"`
+	DryRun            bool    `json:"dry_run"`
+	RequestedBy       string  `json:"requested_by"`
+	Execution         string  `json:"execution"`
+	Segment           string  `json:"segment"`
+	RequiredAgentRole string  `json:"required_agent_role"`
+	RequiredAgentID   string  `json:"required_agent_id"`
+	ExecutedByAgentID string  `json:"executed_by_agent_id"`
+	Targets           int     `json:"targets"`
+	Discovered        int     `json:"discovered"`
+	Failed            int     `json:"failed"`
+	Rejected          int     `json:"rejected"`
+	Blocked           int     `json:"blocked"`
+	Error             string  `json:"error"`
+	// WaitingFor says what a queued run waits for and what to do about it. It is present
+	// only while a run waits for an agent to claim it.
+	WaitingFor  string     `json:"waiting_for,omitempty"`
+	StartedAt   *time.Time `json:"started_at,omitempty"`
+	CompletedAt *time.Time `json:"completed_at,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
 	// TargetResults names every assigned target's outcome for network, SSH and
 	// cloud-provider runs, and each Kubernetes TLS resource a run could not
 	// deliver to (empty for runs recorded before per-target outcomes and for
@@ -639,18 +642,20 @@ type DiscoveryMonitoringSummary struct {
 }
 
 type DiscoveryMonitoringSource struct {
-	SourceID                  string     `json:"source_id"`
-	Kind                      string     `json:"kind"`
-	Name                      string     `json:"name"`
-	ExecutionReady            bool       `json:"execution_ready"`
-	ConnectionOrigin          string     `json:"connection_origin"`
-	BlockedReasons            []string   `json:"blocked_reasons"`
-	Scheduled                 bool       `json:"scheduled"`
-	ScheduleID                string     `json:"schedule_id"`
-	MonitoringIntervalSeconds int        `json:"monitoring_interval_seconds"`
-	LastRunID                 string     `json:"last_run_id"`
-	LastRunStatus             string     `json:"last_run_status"`
-	LastRunError              string     `json:"last_run_error"`
+	SourceID                  string   `json:"source_id"`
+	Kind                      string   `json:"kind"`
+	Name                      string   `json:"name"`
+	ExecutionReady            bool     `json:"execution_ready"`
+	ConnectionOrigin          string   `json:"connection_origin"`
+	BlockedReasons            []string `json:"blocked_reasons"`
+	Scheduled                 bool     `json:"scheduled"`
+	ScheduleID                string   `json:"schedule_id"`
+	MonitoringIntervalSeconds int      `json:"monitoring_interval_seconds"`
+	LastRunID                 string   `json:"last_run_id"`
+	LastRunStatus             string   `json:"last_run_status"`
+	LastRunError              string   `json:"last_run_error"`
+	// LastRunWaitingFor says what a queued last run waits for; empty when it waits for nothing.
+	LastRunWaitingFor         string     `json:"last_run_waiting_for,omitempty"`
 	LastRunCompletedAt        *time.Time `json:"last_run_completed_at,omitempty"`
 	LastDiscoveryAt           *time.Time `json:"last_discovery_at,omitempty"`
 	RunCount                  int        `json:"run_count"`
@@ -1260,7 +1265,7 @@ func (a *API) startDiscoveryRun(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
-		return http.StatusCreated, toDiscoveryRunResponse(run), nil
+		return http.StatusCreated, a.discoveryRunWithWaiting(ctx, tenantID, run), nil
 	})
 }
 
@@ -1315,7 +1320,7 @@ func (a *API) retryDiscoveryRun(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
-		return http.StatusCreated, toDiscoveryRunResponse(run), nil
+		return http.StatusCreated, a.discoveryRunWithWaiting(ctx, tenantID, run), nil
 	})
 }
 
@@ -1348,7 +1353,7 @@ func (a *API) getDiscoveryRun(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	response := toDiscoveryRunResponse(run)
+	response := a.discoveryRunWithWaiting(r.Context(), tenantID, run)
 	if cursor := r.URL.Query().Get("account_changes_after"); r.URL.Query().Has("account_changes_after") {
 		after, err := strconv.ParseInt(cursor, 10, 64)
 		if err != nil || after < 0 {
@@ -1403,8 +1408,11 @@ func (a *API) listDiscoveryRuns(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	items := make([]discoveryRunResponse, 0, len(rows))
+	waiting := a.relayWaiting(r.Context(), tenantID)
 	for _, row := range rows {
-		items = append(items, toDiscoveryRunResponse(row))
+		item := toDiscoveryRunResponse(row)
+		item.WaitingFor = waiting(row)
+		items = append(items, item)
 	}
 	next := ""
 	if len(rows) == limit {
@@ -1476,6 +1484,11 @@ func (a *API) listDiscoveryMonitoring(w http.ResponseWriter, r *http.Request) {
 			item.ExecutionReady = preview.Ready
 			item.ConnectionOrigin = preview.ConnectionOrigin
 			item.BlockedReasons = append([]string(nil), preview.BlockedReasons...)
+		}
+		if row.LastRunStatus == "queued" {
+			if run, runErr := a.store.GetDiscoveryRun(r.Context(), tenantID, row.LastRunID); runErr == nil {
+				item.LastRunWaitingFor = a.relayWaiting(r.Context(), tenantID)(run)
+			}
 		}
 		out.Sources = append(out.Sources, item)
 		out.Summary.SourceCount++
@@ -2241,6 +2254,59 @@ func toDiscoveryScheduleResponse(s store.DiscoverySchedule) discoveryScheduleRes
 		IntervalSeconds: s.IntervalSeconds, Enabled: s.Enabled,
 		RetiredAt: s.RetiredAt,
 		CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt,
+	}
+}
+
+// discoveryRunWithWaiting is the run's response with what a queued run waits for.
+func (a *API) discoveryRunWithWaiting(ctx context.Context, tenantID string, run store.DiscoveryRun) discoveryRunResponse {
+	response := toDiscoveryRunResponse(run)
+	response.WaitingFor = a.relayWaiting(ctx, tenantID)(run)
+	return response
+}
+
+const (
+	relayOnlineWindow = 5 * time.Minute
+	// relayClaimGrace is how long a queued run is no cause for concern: an agent that takes
+	// scan work asks for it more than once in that time.
+	relayClaimGrace = 90 * time.Second
+)
+
+// relayWaiting returns, for a queued run that an agent in a network segment executes, the
+// sentence that says which agent it waits for, what to start it with and whether one is
+// online. It counts the agents once for each role, and only when a run waits.
+func (a *API) relayWaiting(ctx context.Context, tenantID string) func(store.DiscoveryRun) string {
+	online := map[string]int{}
+	return func(run store.DiscoveryRun) string {
+		if run.Status != "queued" || run.Execution != segmentscan.ExecutionRelay {
+			return ""
+		}
+		role := firstNonEmpty(run.RequiredAgentRole, "network")
+		count, counted := online[role]
+		if !counted {
+			var err error
+			if count, err = a.store.CountAgentsWithRole(ctx, tenantID, role, time.Now().Add(-relayOnlineWindow)); err != nil {
+				return ""
+			}
+			online[role] = count
+		}
+		return relayWaitingText(role, run.Segment, count, time.Since(run.CreatedAt))
+	}
+}
+
+func relayWaitingText(role, segment string, online int, waited time.Duration) string {
+	agent := "an agent with the " + role + " role"
+	if segment != "" {
+		agent += " in the segment " + segment
+	}
+	switch {
+	case online == 0:
+		return "This run waits for " + agent + ", and none is online. Enroll one and start it with --relay-claim."
+	case waited < relayClaimGrace:
+		return "This run waits for " + agent + " to take it."
+	case online == 1:
+		return "This run waits for " + agent + ". One agent with that role is online and does not take scan work: restart it with --relay-claim."
+	default:
+		return fmt.Sprintf("This run waits for %s. %d agents with that role are online and none takes scan work here: restart one with --relay-claim.", agent, online)
 	}
 }
 

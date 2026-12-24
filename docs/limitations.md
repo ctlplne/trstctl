@@ -2750,10 +2750,8 @@ band it lands in; when it does not, the sweep raises one `ca.horizon` alert at
 warning severity, stamps the reserved unknown-expiry band, and the served
 authority carries `horizon.expiry_unknown` so the console shows a warning rather
 than a blank. An unknown expiry is a real state, not a passing one. An authority
-beyond the widest 36-month band announces itself once as a planning entry
-(severity low, band 37, "on the expiry calendar") and is then quiet until it
-crosses into a band; the stamp orders before every real band, so each later
-tightening still re-fires. The compression check also looks back: every active
+beyond the widest 36-month band sends no alert and is quiet until it crosses
+into a band; each later tightening still re-fires. The compression check also looks back: every active
 leaf issued under the authority whose expiry equals the authority's (the clamp's
 signature) and whose validity is shorter than the reference is counted, the
 compression alert says how many already carry the parent's expiry, and the

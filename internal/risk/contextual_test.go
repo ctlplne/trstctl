@@ -103,8 +103,8 @@ func TestContextualPriorityRaisesBlastRadiusWeakCryptoAndOwnershipReasons(t *tes
 	}
 
 	got := contextualPriority(base, impact, now)
-	if got.Severity != "critical" || got.ContextualScore != 100 {
-		t.Fatalf("contextual priority = score %.1f severity %s, want capped critical", got.ContextualScore, got.Severity)
+	if got.Severity != "critical" || got.ContextualScore >= 100 || !strings.HasPrefix(got.Reason, "Broken cryptography") {
+		t.Fatalf("contextual priority = score %.1f severity %s reason %q, want critical below the cap and led by the broken cryptography", got.ContextualScore, got.Severity, got.Reason)
 	}
 	for _, want := range []string{"high_blast_radius", "weak_crypto_context", "privileged_credential", "orphaned_owner", "near_expiry", "stale_rotation"} {
 		if !slices.Contains(got.PriorityReasons, want) {

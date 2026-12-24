@@ -41,6 +41,11 @@ type CryptoAsset struct {
 	ConfigSource   string
 	ProductVersion string
 	CreatedAt      time.Time
+	// ObservedBy names the agent whose report this fact came from, and LastObservedAt is
+	// when it was last observed. Both are empty for a fact the control plane read itself
+	// before they were kept.
+	ObservedBy     string
+	LastObservedAt *time.Time
 }
 
 // signature identifies an asset within a tenant: the kind, location, and the
@@ -137,11 +142,13 @@ func (s *Store) ApplyCryptoAssetObservedTx(ctx context.Context, tx pgx.Tx, a Cry
 		        protocol = $8, cipher = $9, library = $10, strength = $11,
 		        quantum_vulnerable = $12, out_of_policy = $13, reasons = $14,
 		        event_sequence = $15, is_active = true, certificate_fingerprint = $16,
-		        import_source = $17, config_source = $18, product_version = $19, supplier_observation = $20
+		        import_source = $17, config_source = $18, product_version = $19, supplier_observation = $20,
+		        observed_by = $21, last_observed_at = $22
 		  WHERE tenant_id = $1 AND id = $2 AND event_sequence <= $15`,
 		a.TenantID, a.ID, signature, a.Kind, a.Location, a.Algorithm, a.KeyBits,
 		a.Protocol, a.Cipher, a.Library, a.Strength, a.QuantumVulnerable, a.OutOfPolicy,
-		reasons, sequence, a.CertificateFingerprint, a.ImportSource, a.ConfigSource, a.ProductVersion, a.Supplier)
+		reasons, sequence, a.CertificateFingerprint, a.ImportSource, a.ConfigSource, a.ProductVersion, a.Supplier,
+		a.ObservedBy, observedAt)
 	if err != nil {
 		return err
 	}
@@ -166,17 +173,19 @@ func (s *Store) ApplyCryptoAssetObservedTx(ctx context.Context, tx pgx.Tx, a Cry
 		`INSERT INTO crypto_assets
 		        (id, tenant_id, signature, kind, location, algorithm, key_bits, protocol, cipher,
 		         library, strength, quantum_vulnerable, out_of_policy, reasons, created_at,
-		         event_sequence, is_active, certificate_fingerprint, import_source, config_source, product_version, supplier_observation)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, true, $17, $18, $19, $20, $21)
+		         event_sequence, is_active, certificate_fingerprint, import_source, config_source, product_version, supplier_observation,
+		         observed_by, last_observed_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, true, $17, $18, $19, $20, $21, $22, $15)
 		 ON CONFLICT (tenant_id, signature) DO UPDATE
 		    SET key_bits = EXCLUDED.key_bits, library = EXCLUDED.library, strength = EXCLUDED.strength,
 		        quantum_vulnerable = EXCLUDED.quantum_vulnerable, out_of_policy = EXCLUDED.out_of_policy,
 		        reasons = EXCLUDED.reasons, event_sequence = EXCLUDED.event_sequence, is_active = true, certificate_fingerprint = EXCLUDED.certificate_fingerprint,
-		        import_source = EXCLUDED.import_source, config_source = EXCLUDED.config_source, product_version = EXCLUDED.product_version, supplier_observation = EXCLUDED.supplier_observation
+		        import_source = EXCLUDED.import_source, config_source = EXCLUDED.config_source, product_version = EXCLUDED.product_version, supplier_observation = EXCLUDED.supplier_observation,
+		        observed_by = EXCLUDED.observed_by, last_observed_at = EXCLUDED.last_observed_at
 		  WHERE EXCLUDED.event_sequence >= crypto_assets.event_sequence`,
 		a.ID, a.TenantID, signature, a.Kind, a.Location, a.Algorithm, a.KeyBits, a.Protocol, a.Cipher,
 		a.Library, a.Strength, a.QuantumVulnerable, a.OutOfPolicy, reasons, observedAt, sequence, a.CertificateFingerprint, a.ImportSource,
-		a.ConfigSource, a.ProductVersion, a.Supplier)
+		a.ConfigSource, a.ProductVersion, a.Supplier, a.ObservedBy)
 	return err
 }
 
@@ -197,6 +206,9 @@ func (s *Store) ApplyCryptoSourceReconciledTx(ctx context.Context, tx pgx.Tx, te
 		kinds = []string{"host-config"}
 	case "tls-endpoints":
 		kinds = []string{"tls-endpoint", "certificate-key"}
+	case RelayCertificateSource:
+		// A scan agent reports the certificate of an endpoint, not its protocol.
+		kinds = []string{"certificate-key"}
 	case AgentCryptoLibrarySource:
 		kinds, byHost = []string{"crypto-library"}, true
 	case AgentKeystoreSource:
@@ -442,6 +454,23 @@ func cryptoAssetEventSequence(sequence uint64) (int64, error) {
 	return int64(sequence), nil
 }
 
+// RelayCertificateSource reconciles the certificate that a scan agent saw at one endpoint.
+const RelayCertificateSource = "relay-certificate"
+
+// CertificateKeyAssetState tells whether the inventory already holds this certificate key, seen
+// by this observer at or after since, and whether another key is still listed at the place.
+func (s *Store) CertificateKeyAssetState(ctx context.Context, tenantID string, asset CryptoAsset, observedBy string, since time.Time) (fresh, replaces bool, err error) {
+	err = s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT
+			  COALESCE(bool_or(id = $2::uuid AND certificate_fingerprint = $4 AND observed_by = $5 AND last_observed_at >= $6), false),
+			  COALESCE(bool_or(id <> $2::uuid), false)
+			  FROM crypto_assets
+			 WHERE tenant_id = $1 AND is_active AND kind = 'certificate-key' AND location = $3`,
+			tenantID, asset.ID, asset.Location, asset.CertificateFingerprint, observedBy, since).Scan(&fresh, &replaces)
+	})
+	return fresh, replaces, err
+}
+
 // ListCryptoAssets returns every crypto asset for the tenant, ordered.
 func (s *Store) ListCryptoAssets(ctx context.Context, tenantID string) ([]CryptoAsset, error) {
 	var out []CryptoAsset
@@ -449,7 +478,7 @@ func (s *Store) ListCryptoAssets(ctx context.Context, tenantID string) ([]Crypto
 		rows, err := tx.Query(ctx,
 			`SELECT id::text, tenant_id::text, kind, location, algorithm, key_bits, protocol, cipher,
 			        library, strength, quantum_vulnerable, out_of_policy, reasons, created_at, certificate_fingerprint,
-			        config_source, product_version, supplier_observation
+			        config_source, product_version, supplier_observation, observed_by, last_observed_at
 			   FROM crypto_assets WHERE tenant_id = $1 AND is_active ORDER BY location, algorithm, protocol, cipher`, tenantID)
 		if err != nil {
 			return err
@@ -459,7 +488,8 @@ func (s *Store) ListCryptoAssets(ctx context.Context, tenantID string) ([]Crypto
 			var a CryptoAsset
 			if err := rows.Scan(&a.ID, &a.TenantID, &a.Kind, &a.Location, &a.Algorithm, &a.KeyBits,
 				&a.Protocol, &a.Cipher, &a.Library, &a.Strength, &a.QuantumVulnerable, &a.OutOfPolicy,
-				&a.Reasons, &a.CreatedAt, &a.CertificateFingerprint, &a.ConfigSource, &a.ProductVersion, &a.Supplier); err != nil {
+				&a.Reasons, &a.CreatedAt, &a.CertificateFingerprint, &a.ConfigSource, &a.ProductVersion, &a.Supplier,
+				&a.ObservedBy, &a.LastObservedAt); err != nil {
 				return err
 			}
 			out = append(out, a)

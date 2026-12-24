@@ -41,12 +41,29 @@ func hostKeyProbe(ctx context.Context, addr string, opts ...sshprobe.Option) (ss
 	if err != nil {
 		return sshinv.Found{}, err
 	}
+	return hostKeyFound(addr, res), nil
+}
+
+func hostKeyFound(addr string, res sshprobe.Result) sshinv.Found {
 	return sshinv.Found{
 		Source:      sshinv.SourceHostProbe,
 		Location:    addr,
 		KeyType:     res.HostKeyType,
 		Fingerprint: res.FingerprintSHA256,
-	}, nil
+	}
+}
+
+// allHostKeys finds every host key the server at addr offers: one for each key type.
+func allHostKeys(ctx context.Context, addr string, opts ...sshprobe.Option) ([]sshinv.Found, error) {
+	results, err := sshprobe.ProbeAll(ctx, addr, opts...)
+	if err != nil {
+		return nil, err
+	}
+	found := make([]sshinv.Found, 0, len(results))
+	for _, res := range results {
+		found = append(found, hostKeyFound(addr, res))
+	}
+	return found, nil
 }
 
 // Report summarizes a scan.
@@ -81,6 +98,7 @@ const (
 
 type config struct {
 	prober        Prober
+	allKeys       func(ctx context.Context, addr string) ([]sshinv.Found, error)
 	injected      bool
 	dialControl   func(network, address string, c syscall.RawConn) error
 	workers       int
@@ -174,6 +192,7 @@ func WithBlockedTargetHook(h BlockedTargetHook) Option {
 type Scanner struct {
 	sink          sshinv.Sink
 	prober        Prober
+	allKeys       func(ctx context.Context, addr string) ([]sshinv.Found, error)
 	pool          *bulkhead.Pool
 	backoff       time.Duration
 	allowRFC1918  bool
@@ -190,10 +209,14 @@ func New(sink sshinv.Sink, opts ...Option) *Scanner {
 	if cfg.dialControl != nil && !cfg.injected {
 		dial := sshprobe.WithDialControl(reservedRangeControl(cfg.allowRFC1918, cfg.allowLoopback, cfg.dialControl))
 		cfg.prober = func(ctx context.Context, addr string) (sshinv.Found, error) { return hostKeyProbe(ctx, addr, dial) }
+		cfg.allKeys = func(ctx context.Context, addr string) ([]sshinv.Found, error) { return allHostKeys(ctx, addr, dial) }
+	} else if !cfg.injected {
+		cfg.allKeys = func(ctx context.Context, addr string) ([]sshinv.Found, error) { return allHostKeys(ctx, addr) }
 	}
 	return &Scanner{
 		sink:          sink,
 		prober:        cfg.prober,
+		allKeys:       cfg.allKeys,
 		pool:          bulkhead.New(bulkhead.Config{Name: "ssh-scan", Workers: cfg.workers, Queue: cfg.queue}),
 		backoff:       cfg.backoff,
 		allowRFC1918:  cfg.allowRFC1918,
@@ -247,10 +270,7 @@ func (s *Scanner) Scan(ctx context.Context, targets []string) Report {
 		wg.Add(1)
 		task := func() {
 			defer wg.Done()
-			found, err := s.prober(ctx, addr)
-			if err == nil {
-				err = s.sink.Record(ctx, found)
-			}
+			err := s.probeAndRecord(ctx, addr)
 			if errors.Is(err, ErrReservedRange) {
 				if s.blockedHook != nil {
 					s.blockedHook(ctx, BlockedTarget{Address: addr, Reason: err.Error()})
@@ -271,6 +291,31 @@ func (s *Scanner) Scan(ctx context.Context, targets []string) Report {
 	wg.Wait()
 	sort.Slice(rep.TargetResults, func(i, j int) bool { return rep.TargetResults[i].Target < rep.TargetResults[j].Target })
 	return rep
+}
+
+// probeAndRecord records every host key the server offers when the scanner probes for them all,
+// and the one key a custom prober returns otherwise.
+func (s *Scanner) probeAndRecord(ctx context.Context, addr string) error {
+	var keys []sshinv.Found
+	if s.allKeys != nil {
+		found, err := s.allKeys(ctx, addr)
+		if err != nil {
+			return err
+		}
+		keys = found
+	} else {
+		found, err := s.prober(ctx, addr)
+		if err != nil {
+			return err
+		}
+		keys = []sshinv.Found{found}
+	}
+	for _, key := range keys {
+		if err := s.sink.Record(ctx, key); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Scanner) blockedTarget(addr string) (BlockedTarget, bool) {

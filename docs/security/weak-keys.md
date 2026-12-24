@@ -170,6 +170,38 @@ A missing, empty or malformed file fails startup instead of checking nothing.
   rated again on the control plane, which holds the operator's blocklists
   (`trust.weak_key_blocklist_files`); agents do not.
 
+## Adding a CA to the distrust list
+
+To distrust a CA of your own, write a JSON file and name it in `TRSTCTL_TRUST_DISTRUST_FILE`
+(`trust.distrust_file`) on the control plane, and in `--distrust-file` on the agent. Restart
+both. Every entry needs a name, a kind (`root` or `intermediate`), the SHA-256 of the CA's
+public key, a reason and at least one source. The control plane refuses to start with a
+malformed file and says which entry is wrong.
+
+```json
+{
+  "schema": 1,
+  "entries": [
+    {
+      "name": "Legacy Contoso Root CA",
+      "kind": "root",
+      "spki_sha256": "8d417db2dd8bf5e3084d1e3f196d583849d81bdd4c00c70b9d39369e96b8c782",
+      "cert_sha256": "86a1ecba089c4a8d3bbe2734c612ba341d813e043cf9e8a862cd5c57a36bbe6b",
+      "subject_key_id": "7c5d028413d4cc8a9b81ce171c2e291e9c486342",
+      "reason": "Retired in 2026; every certificate under it moves to the new root.",
+      "sources": ["https://pki.contoso.example/retirement-notice"]
+    }
+  ]
+}
+```
+
+`spki_sha256` is the SHA-256 of the DER SubjectPublicKeyInfo, and `cert_sha256` that of the
+certificate; `openssl x509 -pubkey -noout -in ca.pem | openssl pkey -pubin -outform der | openssl
+dgst -sha256` gives the first. `cert_sha256` and `subject_key_id` are optional; the key identifier
+also finds certificates issued under the CA when no chain was recorded with them. After the
+restart, a discovery finding of a certificate that the CA issued, and the CA's own certificate,
+show the entry's name and reason. The shipped entries always apply and cannot be removed.
+
 ## The distrust list
 
 The shipped distrust list (`internal/crypto/trust/distrust.json`) names the

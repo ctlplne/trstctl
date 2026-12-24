@@ -70,7 +70,11 @@ below. The control-plane operator must:
    `notification_receiver_not_configured` means a required receiver is missing.
    Check every channel in the route, then preview the route for this owner.
    `notification_destination_blocked` means outbound policy refused a destination.
-   Check the deployment's outbound allowlist as well as the receiver address.
+   For Slack, Teams, SMS, SIEM, PagerDuty and Opsgenie, list the receiver's address range in
+   `TRSTCTL_NOTIFICATIONS_<CHANNEL>_ALLOW_PRIVATE_CIDRS` (for example
+   `TRSTCTL_NOTIFICATIONS_SLACK_ALLOW_PRIVATE_CIDRS`), set
+   `TRSTCTL_NOTIFICATIONS_<CHANNEL>_ALLOW_INSECURE_HTTP` for a receiver without TLS, and
+   restart the control plane. Check the deployment's outbound allowlist as well as the receiver address.
    Use a permitted HTTPS receiver and keep network protections enabled. Send a
    channel test and verify it at the receiver. The test has its own receipt.
    Check the original warning separately. Pending alerts retry automatically

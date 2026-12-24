@@ -14,6 +14,7 @@ import (
 	"bytes"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"strings"
 
 	"trstctl.com/trstctl/internal/crypto/trust"
@@ -208,6 +209,25 @@ func RateRecorded(issuerDN, keyAlgorithm string) Verdict {
 		}
 	}
 	return v
+}
+
+// RateRecordedFacts is RateRecorded for a row that kept the key size and the signature
+// algorithm of its leaf but not the leaf: an RSA key below the floor and a broken
+// signature hash are found from those two facts.
+func RateRecordedFacts(issuerDN, keyAlgorithm string, keyBits int, signatureAlgorithm string) Verdict {
+	name := keyAlgorithm
+	if keyBits > 0 && strings.EqualFold(strings.TrimSpace(keyAlgorithm), "RSA") {
+		name = fmt.Sprintf("RSA-%d", keyBits)
+	}
+	v := RateRecorded(issuerDN, name)
+	if signatureAlgorithm == "" {
+		return v
+	}
+	for _, f := range weakkey.RateKeyAlgorithmName(signatureAlgorithm) {
+		v.WeakReasons = append(v.WeakReasons, f.Reason)
+	}
+	return Verdict{WeakReasons: v.Merge(Verdict{}).WeakReasons, DistrustEntry: v.DistrustEntry, DistrustHow: v.DistrustHow,
+		DistrustReason: v.DistrustReason, DistrustSubject: v.DistrustSubject}
 }
 
 // RateReportedIdentity applies the distrust list to a certificate known only

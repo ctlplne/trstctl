@@ -251,6 +251,10 @@ type CBOMAsset struct {
 	// package whose default it is (X2-L7); absent for a stated fact.
 	ConfigSource   string `json:"config_source,omitempty"`
 	ProductVersion string `json:"product_version,omitempty"`
+	// ObservedBy names the agent whose report this fact came from, and ObservedAt is when
+	// it was last observed.
+	ObservedBy string     `json:"observed_by,omitempty"`
+	ObservedAt *time.Time `json:"observed_at,omitempty"`
 }
 
 // CBOMInventoryResponse is the read API for the CBOM plus its migration-progress
@@ -306,6 +310,7 @@ func CBOMInventoryFromAssets(assets []store.CryptoAsset) CBOMInventoryResponse {
 			OutOfPolicy: a.OutOfPolicy, Reasons: a.Reasons,
 			MigrationTarget: target.Algorithm, MigrationStandard: target.Standard,
 			MigrationGeneration: target.Generation, ConfigSource: a.ConfigSource, ProductVersion: a.ProductVersion,
+			ObservedBy: a.ObservedBy, ObservedAt: a.LastObservedAt,
 		})
 		findings = append(findings, f)
 	}

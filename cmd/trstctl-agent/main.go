@@ -13,6 +13,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -1617,17 +1618,23 @@ func foundInventoryFindings(sourceKind string, found []agentdiscovery.Found, ris
 	}
 	for _, f := range found {
 		meta := map[string]string{
-			"subject":          f.Cert.Subject,
-			"issuer":           f.Cert.Issuer,
-			"serial":           f.Cert.SerialNumber,
-			"key_algorithm":    f.Cert.KeyAlgorithm,
-			"public_key_bits":  strconv.Itoa(f.Cert.PublicKeyBits),
-			"not_before":       f.Cert.NotBefore.Format(time.RFC3339),
-			"is_ca":            strconv.FormatBool(f.Cert.IsCA),
-			"not_after":        f.Cert.NotAfter.Format(time.RFC3339),
-			"spki_sha256":      f.Cert.SPKISHA256,
-			"subject_key_id":   f.Cert.SubjectKeyID,
-			"authority_key_id": f.Cert.AuthorityKeyID,
+			"subject":             f.Cert.Subject,
+			"issuer":              f.Cert.Issuer,
+			"serial":              f.Cert.SerialNumber,
+			"key_algorithm":       f.Cert.KeyAlgorithm,
+			"public_key_bits":     strconv.Itoa(f.Cert.PublicKeyBits),
+			"not_before":          f.Cert.NotBefore.Format(time.RFC3339),
+			"is_ca":               strconv.FormatBool(f.Cert.IsCA),
+			"signature_algorithm": f.Cert.SignatureAlgorithm,
+			"not_after":           f.Cert.NotAfter.Format(time.RFC3339),
+			"spki_sha256":         f.Cert.SPKISHA256,
+			"subject_key_id":      f.Cert.SubjectKeyID,
+			"authority_key_id":    f.Cert.AuthorityKeyID,
+		}
+		if names := f.Cert.Names(); len(names) > 0 {
+			if encoded, err := json.Marshal(names); err == nil {
+				meta["sans"] = string(encoded)
+			}
 		}
 		for k, v := range f.Metadata {
 			meta[k] = v

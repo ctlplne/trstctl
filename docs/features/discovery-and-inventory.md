@@ -326,6 +326,19 @@ cryptography path, and the scanner applies the shared SSRF guard and a reserved-
 denylist before dialing expanded CIDRs, so a scan cannot be turned into a loopback,
 RFC1918, link-local, or cloud-metadata probe.
 
+A network or SSH run does not start until an agent claims it. Start the agent with the
+`network` role with `--relay-claim`: without the flag the agent answers heartbeats but never
+takes the run, and the run stays `queued`. While it waits, the run (`waiting_for`), the
+source's last-run column and `trstctl-cli discovery runs get` say which agent it waits for,
+what flag to start it with and whether an agent with that role is online. A network scan
+records every certificate it sees with its names, key algorithm and size and signature
+algorithm, and adds it to the cryptographic inventory with the agent as observer, so the
+inventory and the migration plan do not need a second scan. When an endpoint serves another
+certificate than before, the finding of the old one at that address is closed with the
+reason; its history stays. If the old certificate comes back, after a rollback or because
+another machine answers at the same address, its finding is opened again. The SSH scan reports every host key type a server offers (RSA,
+ECDSA and Ed25519), not only the one it prefers.
+
 Operators can safely save a `network`, `ssh`, or `adcs` source before its relay is
 enrolled. Saving records configuration; it does not scan. Plan preview and
 `GET /api/v1/discovery/sources/{id}/preflight` return `ready`, the exact connection

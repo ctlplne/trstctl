@@ -748,6 +748,17 @@ func (s *Store) AgentSSHKRLReportedAt(ctx context.Context, tenantID, agentID str
 	return reported, err
 }
 
+// CountAgentsWithRole counts the agents that hold the role and reported at or after since.
+func (s *Store) CountAgentsWithRole(ctx context.Context, tenantID, role string, since time.Time) (int, error) {
+	var n int
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM agents
+			WHERE tenant_id = $1 AND $2 = ANY(roles) AND last_seen_at >= $3 AND offboarded_at IS NULL`,
+			tenantID, role, since).Scan(&n)
+	})
+	return n, err
+}
+
 // ListAgentsPage returns up to limit agents after the (created_at, id) cursor.
 // Pass nil/ZeroUUID for the first page. The composite keyset matches
 // agents_tenant_created_id_idx, so large fleets page without sorting or loading the

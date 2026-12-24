@@ -11,10 +11,13 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"time"
 
 	agentdiscovery "trstctl.com/trstctl/internal/agent/discovery"
+	"trstctl.com/trstctl/internal/cbom"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
+	"trstctl.com/trstctl/internal/discovery"
 	"trstctl.com/trstctl/internal/discovery/mcpprobe"
 	"trstctl.com/trstctl/internal/discovery/segmentscan"
 	"trstctl.com/trstctl/internal/keyposture"
@@ -125,7 +128,7 @@ func (s *Server) recordDiscoveryScan(ctx context.Context, tenantID, agentName, i
 
 	if !intent.DryRun {
 		for _, finding := range report.Findings {
-			if err := s.recordRelayDiscoveryFinding(ctx, tenantID, agentID, idempotencyKey, intent, finding); err != nil {
+			if err := s.recordRelayDiscoveryFinding(ctx, tenantID, agentName, agentID, idempotencyKey, intent, finding); err != nil {
 				return err
 			}
 		}
@@ -148,7 +151,7 @@ func (s *Server) recordDiscoveryScan(ctx context.Context, tenantID, agentName, i
 	return nil
 }
 
-func (s *Server) recordRelayDiscoveryFinding(ctx context.Context, tenantID, agentID, idempotencyKey string, intent segmentscan.Intent, finding segmentscan.Finding) error {
+func (s *Server) recordRelayDiscoveryFinding(ctx context.Context, tenantID, agentName, agentID, idempotencyKey string, intent segmentscan.Intent, finding segmentscan.Finding) error {
 	metadata := map[string]any{
 		"location": finding.Address, "segment": intent.Segment,
 		"executed_by_agent_id": agentID, "key_material_present": false,
@@ -174,6 +177,7 @@ func (s *Server) recordRelayDiscoveryFinding(ctx context.Context, tenantID, agen
 		metadata["not_after"] = notAfter
 		metadata["key_algorithm"] = finding.KeyType
 		metadata["public_key_bits"] = finding.PublicKeyBits
+		metadata["signature_algorithm"] = info.SignatureAlgorithm
 		metadata["is_ca"] = finding.IsCA
 		riskScore = discoveryRiskScore(notAfter)
 		riskScore = applyRelayKeyObservation(metadata, finding, riskScore)
@@ -187,9 +191,13 @@ func (s *Server) recordRelayDiscoveryFinding(ctx context.Context, tenantID, agen
 			orchestrator.DiscoveryRelayEventID(tenantID, idempotencyKey, "certificate\x00"+observation), store.Certificate{
 				Subject: finding.Subject, SANs: finding.SANs, Issuer: finding.Issuer, Serial: finding.Serial,
 				Fingerprint: finding.Fingerprint, KeyAlgorithm: finding.KeyType,
+				KeyBits: info.PublicKeyBits, SignatureAlgorithm: info.SignatureAlgorithm,
 				NotBefore: &notBefore, NotAfter: &notAfter, DeploymentLocation: finding.Address,
 				Source: "discovery:network", ObservationOnly: true, CertificateDER: leafDER,
 			}); err != nil {
+			return err
+		}
+		if err := s.recordRelayCBOM(ctx, tenantID, agentName, info, finding.Address); err != nil {
 			return err
 		}
 		if len(chain.Issuers) > 0 {
@@ -211,14 +219,86 @@ func (s *Server) recordRelayDiscoveryFinding(ctx context.Context, tenantID, agen
 		return err
 	}
 	observation := intent.Mode + "\x00" + finding.Address + "\x00" + finding.Fingerprint
-	_, err = s.orch.RecordDiscoveryFindingWithEventID(ctx, tenantID,
+	recorded, err := s.orch.RecordDiscoveryFindingWithEventID(ctx, tenantID,
 		orchestrator.DiscoveryRelayEventID(tenantID, idempotencyKey, "finding\x00"+observation), store.DiscoveryFinding{
 			RunID: intent.ID, SourceID: intent.SourceID, Kind: kind, Ref: finding.Address,
 			Provenance: provenance, Fingerprint: finding.Fingerprint, RiskScore: riskScore,
 			Metadata: encoded,
 		})
-	return err
+	if err != nil {
+		return err
+	}
+	if kind != "x509_certificate" {
+		return nil
+	}
+	if recorded.TriageStatus == string(discovery.TriageRemediated) && recorded.TriageReason == replacedFindingReason {
+		// The certificate is back: a rollback, or another machine behind the same address.
+		if _, err := s.orch.ResolveDiscoveryFinding(ctx, tenantID, recorded.ID, orchestrator.DiscoveryFindingResolution{
+			Status: discovery.TriageUnmanaged, Reason: "The endpoint serves this certificate again.",
+			EvidenceRef: "certificate:" + finding.Fingerprint,
+		}); err != nil {
+			return err
+		}
+	}
+	return s.closeReplacedFindings(ctx, tenantID, intent.SourceID, finding.Address, finding.Fingerprint)
 }
+
+const (
+	// maxReplacedFindings bounds the findings one sighting can close at one place.
+	maxReplacedFindings = 16
+	// replacedFindingReason marks what a scan closed by itself, so that a scan opens it again
+	// when the certificate returns. What a person closed stays closed.
+	replacedFindingReason = "The endpoint now serves another certificate."
+)
+
+// closeReplacedFindings closes the findings of the certificates an endpoint served before it
+// served the one it serves now, with the reason, so they stop ranking as open risks. Their
+// history stays.
+func (s *Server) closeReplacedFindings(ctx context.Context, tenantID, sourceID, address, currentFingerprint string) error {
+	old, err := s.store.OpenDiscoveryFindingsReplacedAt(ctx, tenantID, sourceID, "x509_certificate", address, currentFingerprint, maxReplacedFindings)
+	if err != nil {
+		return err
+	}
+	for _, finding := range old {
+		if _, err := s.orch.ResolveDiscoveryFinding(ctx, tenantID, finding.ID, orchestrator.DiscoveryFindingResolution{
+			Status:      discovery.TriageRemediated,
+			Reason:      replacedFindingReason,
+			EvidenceRef: "certificate:" + currentFingerprint,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// recordRelayCBOM puts the certificate a scan agent saw at an endpoint into the cryptographic
+// inventory, with the agent as its observer, so the inventory and the migration plan start from
+// what discovery already saw and nothing is scanned twice.
+func (s *Server) recordRelayCBOM(ctx context.Context, tenantID, agentName string, info certinfo.Info, address string) error {
+	if s.log == nil {
+		return nil
+	}
+	finding := cbom.Finding{
+		Kind: cbom.AssetCertKey, Location: address, Algorithm: info.KeyAlgorithm, KeyBits: info.PublicKeyBits,
+		CertificateFingerprint: info.SHA256Fingerprint,
+		KeyWeakReasons:         keyposture.RateRecordedFacts("", info.KeyAlgorithm, info.PublicKeyBits, info.SignatureAlgorithm).WeakReasons,
+	}.Classified(cbom.DefaultPolicy())
+	observedBy := "network scan by agent " + agentName
+	fresh, replaces, err := s.store.CertificateKeyAssetState(ctx, tenantID, cbomAssetFor(tenantID, finding), observedBy, time.Now().Add(-relayCBOMRefresh))
+	if err != nil || (fresh && !replaces) {
+		return err
+	}
+	sink := &eventedCBOMSink{store: s.store, log: s.log, tenantID: tenantID, observedBy: observedBy}
+	if err := sink.Record(ctx, finding); err != nil || !replaces {
+		return err
+	}
+	// The endpoint had another key before: that one is history now.
+	return sink.Reconcile(ctx, store.RelayCertificateSource, address)
+}
+
+// relayCBOMRefresh is how old the inventory's last sighting of an unchanged certificate gets
+// before a scan writes a new one. A scan every hour is no reason for an event every hour.
+const relayCBOMRefresh = 24 * time.Hour
 
 // recordRelayMCPFinding records an MCP endpoint a network sweep found (P7's
 // network probe) beside the host detectors' MCP server findings, with the

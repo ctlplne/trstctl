@@ -34,8 +34,12 @@ type Certificate struct {
 	Serial       string
 	Fingerprint  string
 	KeyAlgorithm string
-	NotBefore    *time.Time
-	NotAfter     *time.Time
+	// KeyBits is the public key size (the RSA modulus, the curve, 256 for Ed25519) and
+	// SignatureAlgorithm the one the issuer signed with. Zero and empty mean unknown.
+	KeyBits            int
+	SignatureAlgorithm string
+	NotBefore          *time.Time
+	NotAfter           *time.Time
 	// ValidityAnchor is the actual clock selected when the issuing crypto
 	// boundary constructed this leaf. Nil means unknown; CreatedAt cannot
 	// substitute for it. It survives later observations of this fingerprint.
@@ -443,10 +447,11 @@ const certificateColumns = `id::text, tenant_id::text, owner_id::text, subject, 
         status, replaces_id::text, revoked_at, revocation_reason, renewed_at, alerted_at,
         key_origin, key_storage, key_exportable, key_generated_by,
         observed_by, observed_kind, last_seen_at, issuance_request_binding, broker_issuance, issuance_event_id, validity_anchor, issuing_external_ca_id,
-        key_origin_derivation, key_origin_proof_event_id, enrollment_protocol`
+        key_origin_derivation, key_origin_proof_event_id, enrollment_protocol,
+        key_bits, signature_algorithm`
 
 func scanCertificate(row pgx.Row, c *Certificate) error {
-	return row.Scan(&c.ID, &c.TenantID, &c.OwnerID, &c.Subject, &c.SANs, &c.Issuer, &c.Serial,
+	if err := row.Scan(&c.ID, &c.TenantID, &c.OwnerID, &c.Subject, &c.SANs, &c.Issuer, &c.Serial,
 		&c.Fingerprint, &c.KeyAlgorithm, &c.NotBefore, &c.NotAfter, &c.DeploymentLocation, &c.Source,
 		&c.CertificateDER, &c.IssuanceIdempotencyKey, &c.CertificatePEM, &c.CreatedAt,
 		&c.Status, &c.ReplacesID, &c.RevokedAt, &c.RevocationReason, &c.RenewedAt, &c.AlertedAt,
@@ -461,7 +466,43 @@ func scanCertificate(row pgx.Row, c *Certificate) error {
 		// issuance event, and the rule and event that prove it.
 		&c.KeyOriginDerivation, &c.KeyOriginProofEventID,
 		// A244-L4: the enrollment path that issued it.
-		&c.EnrollmentProtocol)
+		&c.EnrollmentProtocol,
+		&c.KeyBits, &c.SignatureAlgorithm); err != nil {
+		return err
+	}
+	c.FillLeafFacts()
+	return nil
+}
+
+// FillLeafFacts takes the names, the key size and the signature algorithm from the
+// retained leaf for what the row does not hold, so a row recorded before they were
+// kept answers like a new one. It changes nothing when the row holds no leaf.
+func (c *Certificate) FillLeafFacts() {
+	// The size and the algorithm are kept together with the names, so a row that has
+	// both was filled already. A certificate without names is not read again each time.
+	if c.KeyBits > 0 && c.SignatureAlgorithm != "" {
+		return
+	}
+	raw := c.CertificateDER
+	if len(raw) == 0 {
+		raw = c.CertificatePEM
+	}
+	if len(raw) == 0 {
+		return
+	}
+	info, err := certinfo.Inspect(raw)
+	if err != nil || !strings.EqualFold(info.SHA256Fingerprint, c.Fingerprint) {
+		return
+	}
+	if c.KeyBits == 0 {
+		c.KeyBits = info.PublicKeyBits
+	}
+	if c.SignatureAlgorithm == "" {
+		c.SignatureAlgorithm = info.SignatureAlgorithm
+	}
+	if len(c.SANs) == 0 {
+		c.SANs = info.Names()
+	}
 }
 
 // GetCertificate loads a certificate in its tenant context.

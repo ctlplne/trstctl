@@ -15659,6 +15659,15 @@
           "migration_target": {
             "type": "string"
           },
+          "observed_at": {
+            "description": "When the fact was last observed.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "observed_by": {
+            "description": "The agent whose report this fact came from; omitted for a fact the control plane read itself.",
+            "type": "string"
+          },
           "out_of_policy": {
             "type": "boolean"
           },
@@ -15705,9 +15714,10 @@
             "type": "string"
           },
           "evidence": {
-            "description": "verified_leaf means the retained public leaf matches the inventory fingerprint. Listener verification is separate.",
+            "description": "verified_leaf means the retained public leaf matches the inventory fingerprint. recorded_facts means the key and its size were recorded when the certificate was seen and the leaf is not retained. Listener verification is separate.",
             "enum": [
               "verified_leaf",
+              "recorded_facts",
               "metadata_only",
               "unverified_leaf"
             ],
@@ -15718,6 +15728,10 @@
           },
           "key_bits": {
             "type": "integer"
+          },
+          "signature_algorithm": {
+            "description": "Algorithm the issuer signed the leaf with, when known.",
+            "type": "string"
           },
           "status": {
             "type": "string"
@@ -17473,6 +17487,10 @@
           "key_algorithm": {
             "type": "string"
           },
+          "key_bits": {
+            "description": "Public key size in bits; omitted when unknown.",
+            "type": "integer"
+          },
           "key_exportable": {
             "enum": [
               "",
@@ -17608,6 +17626,10 @@
             "type": "array"
           },
           "serial": {
+            "type": "string"
+          },
+          "signature_algorithm": {
+            "description": "Algorithm the issuer signed the certificate with, for example SHA256-RSA; omitted when unknown.",
             "type": "string"
           },
           "source": {
@@ -22785,6 +22807,13 @@
           "owner_active": {
             "type": "boolean"
           },
+          "places": {
+            "description": "Every place the credential was seen, endpoints that serve it first.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "priority_reasons": {
             "items": {
               "type": "string"
@@ -22796,6 +22825,10 @@
           },
           "rank": {
             "type": "integer"
+          },
+          "reason": {
+            "description": "One sentence that says why this row ranks where it does, for example: Expired 6 days ago and still served at 10.0.0.5:443.",
+            "type": "string"
           },
           "recommended_action": {
             "type": "string"
@@ -26048,6 +26081,10 @@
           "last_run_status": {
             "type": "string"
           },
+          "last_run_waiting_for": {
+            "description": "Present while the last run waits for an agent to claim it: which agent, the flag to start it with, and whether one is online.",
+            "type": "string"
+          },
           "monitoring_interval_seconds": {
             "type": "integer"
           },
@@ -26474,6 +26511,10 @@
           },
           "tenant_id": {
             "format": "uuid",
+            "type": "string"
+          },
+          "waiting_for": {
+            "description": "Present while a run waits for an agent to claim it: which agent, the flag to start it with, and whether one is online.",
             "type": "string"
           }
         },
@@ -70279,6 +70320,33 @@
           },
           "next_cursor": {
             "type": "string"
+          },
+          "records": {
+            "description": "On the first page: the certificates and findings that no owner answers for, as the ownership page counts them. Each id is the one an assignment takes.",
+            "items": {
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "kind",
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "records_total": {
+            "description": "How many records have no effective owner, of which records lists the first 200.",
+            "type": "integer"
           },
           "total": {
             "type": "integer"

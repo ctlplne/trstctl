@@ -138,7 +138,7 @@ func (a *API) exportCBOMCycloneDX(w http.ResponseWriter, r *http.Request) {
 		}
 		inventoryTruncated = more
 		for _, key := range keys {
-			if key.Evidence != "verified_leaf" {
+			if key.Evidence != "verified_leaf" && key.Evidence != store.CBOMEvidenceRecordedFacts {
 				continue
 			}
 			class := cbom.ClassifyKey(key.Algorithm, key.KeyBits, cbom.DefaultPolicy())

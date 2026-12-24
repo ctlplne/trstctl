@@ -50,10 +50,32 @@ database layer; filter by minimum score, privilege class, or owner.
 /api/v1/risk/contextual-priorities`, and the four NHI-posture routes below, each with a
 matching `risk`/`nhi posture` CLI command.
 
-Contextual risk prioritization ranks certificates, NHI, SSH keys, and discovery findings
-by blast-radius impact, CBOM crypto context, owner state, staleness, and expiry urgency,
-returning priority reasons, evidence refs, severity, and a recommended action — useful
-when two credentials score similarly but differ sharply in blast radius.
+Contextual risk prioritization ranks certificates, NHI, SSH keys, and discovery findings.
+It returns one row for each credential: a certificate and every place it was seen (the
+inventory record, each endpoint, each file) are one row, and `places` lists them with the
+endpoints first. Each row carries `reason`, one sentence that says why it ranks where it
+does, for example "Expired 6 days ago and still served at 10.0.0.5:443", and the priority
+reasons, evidence refs, severity and a recommended action. The order is fixed by the worst
+problem a credential has, and the score (0 to 100, never the same cap for every critical
+row) places it inside that problem's range, higher for wider blast radius, wildcards and a
+missing owner:
+
+| Order | Worst problem | Score range |
+| --- | --- | --- |
+| 1 | Expired and still in service | 92 – 99.9 |
+| 2 | Broken cryptography in service: RSA below 2048 bits, a SHA-1 or MD5 signature, a weak key, or a weak cryptographic asset around it | 85 – 91.9 |
+| 3 | Ends within 30 days and nobody is assigned to renew it | 75 – 84.9 |
+| 4 | Issued under a distrusted CA | 66 – 74.9 |
+| 5 | No owner, stale rotation, or ending soon with an owner | 35 – 63.9 |
+| 6 | Nothing found | 0 – 33.9 |
+
+A certificate that only files hold, with no endpoint serving it, ranks 30 points lower in
+orders 1 to 4 (never below 35): a copy in a file is a smaller risk than a certificate that
+answers connections. What another detector found and rated itself, such as a leaked secret or an
+exposed token, keeps that rating between 70 and 99.9. A key file with good permissions and no weakness is never critical: without an owner it
+is order 5 at most. A network scan or a host agent records the names, key algorithm and size and
+signature algorithm of the leaf, so the key and signature checks see RSA-1024 and SHA-1 even
+when the certificate bytes were not kept.
 
 The web route calls this decision **What to fix first**. Its default layer turns the
 contextual ranking into a quiet, human-readable worklist with one review action per
@@ -455,6 +477,15 @@ files. An unreadable or unsafe match increments `report.failed`; it cannot
 silently retire earlier inventory facts. Keep secrets and unrelated control-plane
 files outside the approved roots. The bounded file inspection runs under a
 15-second deadline before the scan's tenant idempotency transaction is opened.
+
+A service that the probe refuses because its address is private says so in `reason`
+and `next_step` of its TLS coverage row, and names `TRSTCTL_CBOM_PRIVATE_EGRESS_CIDRS`. A
+`host_configs` selector outside the approved roots is refused with a message that names
+`TRSTCTL_CBOM_HOST_ROOTS`. Certificates that a network scan or a host agent already saw feed
+the same inventory, each with the agent as `observed_by` and the time as `observed_at`:
+nothing needs to be scanned twice. Every key file with a finding is in the inventory, an
+Ed25519 host key by its algorithm and an encrypted key as a key whose algorithm and size are not
+known.
 
 CBOM TLS probes check each resolved address immediately before connect. Private,
 loopback, link-local and metadata addresses are refused by default, including

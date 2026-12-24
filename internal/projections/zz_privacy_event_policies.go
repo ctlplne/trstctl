@@ -370,7 +370,8 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		privacyRule("/owner_id", opaque), privacyRule("/subject", token),
 		privacyRule("/sans/*", token), privacyRule("/issuer", opaque),
 		privacyRule("/serial", opaque), privacyRule("/fingerprint", opaque),
-		privacyRule("/key_algorithm", opaque), privacyRule("/not_before", opaque),
+		privacyRule("/key_algorithm", opaque), privacyRule("/key_bits", opaque),
+		privacyRule("/signature_algorithm", opaque), privacyRule("/not_before", opaque),
 		privacyRule("/not_after", opaque), privacyRule("/deployment_location", opaque),
 		privacyRule("/source", opaque), privacyRule("/replaces_id", opaque),
 		privacyRule("/certificate_der", opaque), privacyRule("/certificate_pem", opaque),
@@ -1549,6 +1550,8 @@ type privacyCertificateRecordedV3 struct {
 	Serial                 string                `json:"serial"`
 	Fingerprint            string                `json:"fingerprint"`
 	KeyAlgorithm           string                `json:"key_algorithm"`
+	KeyBits                int                   `json:"key_bits,omitempty"`
+	SignatureAlgorithm     string                `json:"signature_algorithm,omitempty"`
 	NotBefore              *time.Time            `json:"not_before"`
 	NotAfter               *time.Time            `json:"not_after"`
 	DeploymentLocation     string                `json:"deployment_location"`
@@ -1603,6 +1606,8 @@ type privacyCertificateRecordedV1 struct {
 	Serial                 string                `json:"serial"`
 	Fingerprint            string                `json:"fingerprint"`
 	KeyAlgorithm           string                `json:"key_algorithm"`
+	KeyBits                int                   `json:"key_bits,omitempty"`
+	SignatureAlgorithm     string                `json:"signature_algorithm,omitempty"`
 	NotBefore              *time.Time            `json:"not_before"`
 	NotAfter               *time.Time            `json:"not_after"`
 	DeploymentLocation     string                `json:"deployment_location"`
@@ -1631,6 +1636,8 @@ type privacyCertificateRecordedV4 struct {
 	Serial                 string                `json:"serial"`
 	Fingerprint            string                `json:"fingerprint"`
 	KeyAlgorithm           string                `json:"key_algorithm"`
+	KeyBits                int                   `json:"key_bits,omitempty"`
+	SignatureAlgorithm     string                `json:"signature_algorithm,omitempty"`
 	NotBefore              *time.Time            `json:"not_before"`
 	NotAfter               *time.Time            `json:"not_after"`
 	ValidityAnchor         *time.Time            `json:"validity_anchor,omitempty"`

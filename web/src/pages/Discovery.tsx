@@ -2106,6 +2106,7 @@ function MonitoringPanel({
         <div>
           <StatusBadge vocabulary="lifecycle" value={source.last_run_status || "queued"} />
           <div className="mt-1 text-xs text-muted-foreground">{formatDateTime(source.last_run_completed_at)}</div>
+          {source.last_run_waiting_for && <div className="mt-1 max-w-xs text-xs text-muted-foreground">{source.last_run_waiting_for}</div>}
         </div>
       ),
     },

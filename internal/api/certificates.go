@@ -41,14 +41,17 @@ type certificateResponse struct {
 	// leaf in cert-manager status, not a claim that a Secret or listener serves it.
 	KubernetesProvenance []store.KubernetesCertificateProvenance `json:"kubernetes_provenance,omitempty"`
 
-	TenantID           string     `json:"tenant_id"`
-	OwnerID            *string    `json:"owner_id,omitempty"`
-	Subject            string     `json:"subject"`
-	SANs               []string   `json:"sans"`
-	Issuer             string     `json:"issuer"`
-	Serial             string     `json:"serial"`
-	Fingerprint        string     `json:"fingerprint"`
-	KeyAlgorithm       string     `json:"key_algorithm"`
+	TenantID     string   `json:"tenant_id"`
+	OwnerID      *string  `json:"owner_id,omitempty"`
+	Subject      string   `json:"subject"`
+	SANs         []string `json:"sans"`
+	Issuer       string   `json:"issuer"`
+	Serial       string   `json:"serial"`
+	Fingerprint  string   `json:"fingerprint"`
+	KeyAlgorithm string   `json:"key_algorithm"`
+	// KeyBits is the public key size and SignatureAlgorithm the issuer's; both are omitted when unknown.
+	KeyBits            int        `json:"key_bits,omitempty"`
+	SignatureAlgorithm string     `json:"signature_algorithm,omitempty"`
 	NotBefore          *time.Time `json:"not_before"`
 	NotAfter           *time.Time `json:"not_after"`
 	DeploymentLocation string     `json:"deployment_location"`
@@ -266,6 +269,7 @@ func toCertificateResponseAt(c store.Certificate, at time.Time) certificateRespo
 	return certificateResponse{
 		ID: c.ID, TenantID: c.TenantID, OwnerID: c.OwnerID, Subject: c.Subject, SANs: sans,
 		Issuer: c.Issuer, Serial: store.DisplaySerial(c.Serial), Fingerprint: c.Fingerprint, KeyAlgorithm: c.KeyAlgorithm,
+		KeyBits: c.KeyBits, SignatureAlgorithm: c.SignatureAlgorithm,
 		NotBefore: c.NotBefore, NotAfter: c.NotAfter, DeploymentLocation: c.DeploymentLocation,
 		Source: c.Source, EnrollmentProtocol: c.EnrollmentProtocol, CreatedAt: c.CreatedAt, CertificateBytesHeld: len(c.CertificateDER) > 0,
 		ExpectedEphemeralExpiry: store.CertificateExpectedEphemeralExpiry(c),

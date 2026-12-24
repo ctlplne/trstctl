@@ -29418,10 +29418,6 @@ export const messages = {
     defaultMessage: "Some certificate records still need a named person",
     description: "Attribution alone is insufficient for person-level accountability.",
   },
-  "owners.cockpit.metric.person": {
-    defaultMessage: "Certificate records without a person",
-    description: "Count of returned certificate records without a user owner.",
-  },
   "owners.cockpit.reviewPeople": {
     defaultMessage: "Review missing people",
     description: "Filter the assignment queue to certificate records needing a person.",

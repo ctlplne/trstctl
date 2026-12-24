@@ -309,7 +309,7 @@ describe("ownership operations cockpit", () => {
     });
     renderOwners();
     const panel = within(await screen.findByRole("region", { name: "Ownership operations" }));
-    expect(panel.getByText("1", { selector: "[data-metric='person-gaps']" })).toBeInTheDocument();
+    expect(panel.getByText("0", { selector: "[data-metric='owner-gaps']" })).toBeInTheDocument();
     expect(panel.queryByText("Every known asset has an accountable owner")).not.toBeInTheDocument();
     expect(panel.getByText("Missing contact details")).toBeInTheDocument();
     expect(panel.getByRole("link", { name: "Check alert delivery" })).toHaveAttribute("href", "/notifications");
@@ -452,7 +452,7 @@ describe("ownership operations cockpit", () => {
     const user = userEvent.setup();
     renderOwners();
     const panel = within(await screen.findByRole("region", { name: "Ownership operations" }));
-    expect(panel.getByText("2", { selector: "[data-metric='person-gaps']" })).toBeInTheDocument();
+    expect(panel.queryByText("Certificate records without a person")).not.toBeInTheDocument();
     await user.selectOptions(panel.getByLabelText("Assets shown"), "certificate-people");
     const queue = within(panel.getByRole("table", { name: "Ownership action queue" }));
     await user.click(queue.getAllByRole("button", { name: "Change owner" })[0]);

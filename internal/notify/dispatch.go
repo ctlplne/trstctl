@@ -110,7 +110,11 @@ func NoAdditionalReceivers(err error) bool {
 
 // A receiver refused by outbound policy is actionable, but the address and
 // original transport error must stay out of delivery records.
-type destinationBlockedError struct{ beforeSend bool }
+type destinationBlockedError struct {
+	beforeSend bool
+	// hint names the setting that would allow the destination, for the channels that have one.
+	hint string
+}
 
 // AllDestinationsBlockedBeforeSend is true only when no receiver request
 // could have been written on this dispatch. A successful sibling delivery,
@@ -120,8 +124,21 @@ func AllDestinationsBlockedBeforeSend(err error) bool {
 	return errors.As(err, &blocked) && blocked.beforeSend
 }
 
-func (destinationBlockedError) Error() string {
-	return "notify: outbound policy blocked a notification destination"
+func (e destinationBlockedError) Error() string {
+	return "notify: outbound policy blocked a notification destination" + e.hint
+}
+
+// blockedDestinationHint says which setting lets a blocked channel reach its receiver: the
+// private address range always, and plain HTTP when the receiver does not use TLS.
+func blockedDestinationHint(channel string) string {
+	switch name := strings.ToLower(channel); name {
+	case "slack", "teams", "sms", "siem", "pagerduty", "opsgenie":
+		prefix := "TRSTCTL_NOTIFICATIONS_" + strings.ToUpper(name)
+		return ". To allow it, list the receiver's address range in " + prefix + "_ALLOW_PRIVATE_CIDRS (and set " +
+			prefix + "_ALLOW_INSECURE_HTTP for a receiver without TLS), then restart the control plane"
+	default:
+		return ""
+	}
 }
 func (destinationBlockedError) SafeDeliveryClass() string { return "notification_destination_blocked" }
 
@@ -529,12 +546,16 @@ func (d *Dispatcher) dispatchAlert(ctx context.Context, message DeliveryMessage,
 		}
 	}
 	blocked := 0
+	blockedHint := ""
 	now := time.Now()
 	for index, attempt := range ready {
 		ch := attempt.notifier
 		if err := byIndex[index]; err != nil {
 			if RedactedPolicyRefusal(err) != nil {
 				blocked++
+				if blockedHint == "" {
+					blockedHint = blockedDestinationHint(ch.Name())
+				}
 				failed = append(failed, ch.Name()+": destination blocked by outbound policy")
 				continue
 			}
@@ -559,7 +580,7 @@ func (d *Dispatcher) dispatchAlert(ctx context.Context, message DeliveryMessage,
 		} else if blocked == len(failed) {
 			// A simultaneous receipt, timeout or transport failure still needs
 			// investigation. Do not label a mixed failure as a policy rejection.
-			out = destinationBlockedError{beforeSend: allBeforeSend}
+			out = destinationBlockedError{beforeSend: allBeforeSend, hint: blockedHint}
 		} else {
 			out = fmt.Errorf("notify: %d channel(s) failed: %s", len(failed), strings.Join(failed, "; "))
 		}

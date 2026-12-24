@@ -74,10 +74,14 @@ func (a *API) assignOwnership(w http.ResponseWriter, r *http.Request) {
 }
 
 // nameBareCertificateIDs rewrites an ID that is the bare ID of one of the tenant's
-// certificates to the name the assignment records, certificate/<id>. Every other ID is
-// left as it is.
+// certificates to the name the assignment records, certificate/<id>, and the discovery:<id>
+// the risk lists show for a finding to finding/<id>. Every other ID is left as it is.
 func (a *API) nameBareCertificateIDs(ctx context.Context, tenantID string, ids []string) error {
 	for i, id := range ids {
+		if finding, ok := strings.CutPrefix(id, "discovery:"); ok {
+			ids[i] = "finding/" + finding
+			continue
+		}
 		if strings.Contains(id, "/") || !validUUIDText(id) || strings.ToLower(id) != id {
 			continue
 		}

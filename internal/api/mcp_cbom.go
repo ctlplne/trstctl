@@ -13,6 +13,7 @@ import (
 
 	"trstctl.com/trstctl/internal/aimodel"
 	"trstctl.com/trstctl/internal/mcpserver"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // Validate pagination even when a restricted caller gets only the scan rows.
@@ -107,7 +108,7 @@ func mcpCBOMEvidence(inv CBOMInventoryResponse, subject string, continuation boo
 		}
 		attrs := map[string]string{"certificate_id": k.CertificateID, "status": k.Status, "evidence": k.Evidence}
 		switch k.Evidence {
-		case "verified_leaf":
+		case "verified_leaf", store.CBOMEvidenceRecordedFacts:
 			attrs["algorithm"] = k.Algorithm
 			attrs["key_bits"] = mcpNonZero(k.KeyBits)
 		case "metadata_only", "unverified_leaf":

@@ -40,6 +40,7 @@ type Result struct {
 type config struct {
 	timeout     time.Duration
 	dialControl func(network, address string, c syscall.RawConn) error
+	algorithms  []string
 }
 
 // Option configures a probe.
@@ -52,6 +53,47 @@ func WithTimeout(d time.Duration) Option {
 			c.timeout = d
 		}
 	}
+}
+
+// WithHostKeyAlgorithms limits the host key algorithms the probe offers, so the server answers
+// with a key of one of them if it has one.
+func WithHostKeyAlgorithms(algorithms ...string) Option {
+	return func(c *config) { c.algorithms = algorithms }
+}
+
+// hostKeyAlgorithmFamilies are the host key algorithms a server may offer, one entry for each key
+// type it can hold. The first of each pair is the one a probe asks for.
+var hostKeyAlgorithmFamilies = [][]string{
+	{ssh.KeyAlgoED25519},
+	{ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256},
+	{ssh.KeyAlgoECDSA256},
+	{ssh.KeyAlgoECDSA384},
+	{ssh.KeyAlgoECDSA521},
+}
+
+// ProbeAll probes addr once as Probe does and then once for each other host key algorithm, so a
+// server that holds an RSA, an ECDSA and an Ed25519 key reports all three. A server that refuses
+// an algorithm simply has no key of that type. The first probe's error is the result's error when
+// it found nothing.
+func ProbeAll(ctx context.Context, addr string, opts ...Option) ([]Result, error) {
+	first, err := Probe(ctx, addr, opts...)
+	if err != nil {
+		return nil, err
+	}
+	results := []Result{first}
+	seen := map[string]bool{first.FingerprintSHA256: true}
+	for _, family := range hostKeyAlgorithmFamilies {
+		if ctx.Err() != nil {
+			break
+		}
+		next, err := Probe(ctx, addr, append(append([]Option{}, opts...), WithHostKeyAlgorithms(family...))...)
+		if err != nil || seen[next.FingerprintSHA256] {
+			continue
+		}
+		seen[next.FingerprintSHA256] = true
+		results = append(results, next)
+	}
+	return results, nil
 }
 
 // WithDialControl checks the resolved address of the dial before it connects.
@@ -75,7 +117,8 @@ func Probe(ctx context.Context, addr string, opts ...Option) (Result, error) {
 			captured = key
 			return errCaptured // we have the host key; do not proceed to auth
 		},
-		Timeout: cfg.timeout,
+		Timeout:           cfg.timeout,
+		HostKeyAlgorithms: cfg.algorithms,
 	}
 
 	dialer := net.Dialer{Timeout: cfg.timeout, Control: cfg.dialControl}

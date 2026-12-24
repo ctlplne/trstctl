@@ -492,7 +492,12 @@ commands accept `--limit` and `--cursor`. Use the same values as `limit` and
 `cursor` on the corresponding GET routes. The limit is 1 to 500. The default
 is 200 gaps or 100 disagreements. Exception history returns all entries
 unless you request paging. With only a cursor it returns up to 100 entries.
-The returned counts describe one page. Continue with `next_cursor` until it
+The returned counts describe one page. On the first page `owners unowned` also lists
+the certificates, findings and other records that no owner answers for (`records`, the first
+200, and `records_total` for their number): the same definition that the ownership page
+counts as "No effective owner", with the IDs an assignment takes. An owner given to a
+certificate also applies to the findings and places that carry its fingerprint, and one given to
+a finding applies to the certificate, so one certificate needs one assignment. Continue with `next_cursor` until it
 is absent. A cursor is bound to the tenant and route, including the identity
 for exception history.
 

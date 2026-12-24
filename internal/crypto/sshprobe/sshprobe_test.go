@@ -44,3 +44,25 @@ func TestProbeUnreachable(t *testing.T) {
 		t.Error("expected an error probing a closed port")
 	}
 }
+
+// ProbeAll reports every host key type the server holds, not only the one it prefers.
+func TestProbeAllFindsEveryHostKeyType(t *testing.T) {
+	srv, err := sshtestserver.StartWithAllKeyTypes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	results, err := sshprobe.ProbeAll(context.Background(), srv.Addr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, r := range results {
+		got[r.FingerprintSHA256] = true
+	}
+	for _, want := range srv.Fingerprints() {
+		if !got[want] {
+			t.Fatalf("host key %s not found; found %d of %d keys", want, len(got), len(srv.Fingerprints()))
+		}
+	}
+}

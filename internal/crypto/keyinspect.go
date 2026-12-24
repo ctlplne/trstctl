@@ -183,7 +183,7 @@ func classifyPrivateKey(key any) Algorithm {
 		if k.Curve != nil {
 			return Algorithm("ECDSA-" + strings.ReplaceAll(k.Curve.Params().Name, "-", ""))
 		}
-	case ed25519.PrivateKey:
+	case ed25519.PrivateKey, *ed25519.PrivateKey:
 		return Ed25519
 	}
 	return ""

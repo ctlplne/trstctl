@@ -471,6 +471,7 @@ func (s *Store) ApplyCertificateRecordedTx(ctx context.Context, tx pgx.Tx, c Cer
 	if err := validateBrokerIssuance(c); err != nil {
 		return err
 	}
+	c.FillLeafFacts()
 	sans := c.SANs
 	if sans == nil {
 		sans = []string{}
@@ -514,14 +515,14 @@ func (s *Store) ApplyCertificateRecordedTx(ctx context.Context, tx pgx.Tx, c Cer
 		         key_origin, key_storage, key_exportable, key_generated_by, validity_anchor, issuing_external_ca_id,
 		         key_origin_derivation, key_origin_proof_event_id,
 		         -- A244-L4: the enrollment path that issued it.
-		         enrollment_protocol)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29)
+		         enrollment_protocol, key_bits, signature_algorithm)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31)
 		 ON CONFLICT DO NOTHING`,
 		c.ID, c.TenantID, c.OwnerID, c.Subject, sans, c.Issuer, c.Serial, c.Fingerprint,
 		c.KeyAlgorithm, c.NotBefore, c.NotAfter, c.DeploymentLocation, c.Source, certDER, certPEM, issuanceResponse,
 		c.IssuanceIdempotencyKey, c.IssuanceRequestBinding, c.ReplacesID, c.CreatedAt,
 		c.KeyOrigin, c.KeyStorage, c.KeyExportable, c.KeyGeneratedBy, c.ValidityAnchor, c.IssuingExternalCAID,
-		c.KeyOriginDerivation, c.KeyOriginProofEventID, c.EnrollmentProtocol)
+		c.KeyOriginDerivation, c.KeyOriginProofEventID, c.EnrollmentProtocol, c.KeyBits, c.SignatureAlgorithm)
 	if err != nil {
 		return err
 	}
@@ -534,7 +535,9 @@ func (s *Store) ApplyCertificateRecordedTx(ctx context.Context, tx pgx.Tx, c Cer
 		`UPDATE certificates
 		    SET owner_id = CASE WHEN $28::boolean THEN owner_id ELSE $2 END,
 		        subject = CASE WHEN $28::boolean THEN subject ELSE $3 END,
-		        sans = CASE WHEN $28::boolean THEN sans ELSE $4 END,
+		        -- An observation never replaces what is known, but it fills what a
+		        -- first record left empty: names, key size and signature algorithm.
+		        sans = CASE WHEN $28::boolean AND cardinality(sans) > 0 THEN sans ELSE $4 END,
 		        issuer = CASE WHEN $28::boolean THEN issuer ELSE $5 END,
 		        serial = CASE WHEN $28::boolean THEN serial ELSE $6 END,
 		        key_algorithm = CASE WHEN $28::boolean THEN key_algorithm ELSE $8 END,
@@ -578,7 +581,9 @@ func (s *Store) ApplyCertificateRecordedTx(ctx context.Context, tx pgx.Tx, c Cer
 		        issuing_external_ca_id = CASE WHEN issuing_external_ca_id = '' AND $24::text <> '' THEN $24 ELSE issuing_external_ca_id END,
 		        -- A244-L4: the first recorded enrollment path stays; a later
 		        -- record (an observation, a re-record) fills only an empty one.
-		        enrollment_protocol = CASE WHEN enrollment_protocol = '' AND $27::text <> '' THEN $27 ELSE enrollment_protocol END
+		        enrollment_protocol = CASE WHEN enrollment_protocol = '' AND $27::text <> '' THEN $27 ELSE enrollment_protocol END,
+		        key_bits = CASE WHEN key_bits = 0 THEN $29::integer ELSE key_bits END,
+		        signature_algorithm = CASE WHEN signature_algorithm = '' THEN $30::text ELSE signature_algorithm END
 		  WHERE tenant_id = $1 AND fingerprint = $7
 		    AND (issuance_idempotency_key NOT LIKE 'broker-issue:%'
 		      OR (($16::text = '' OR issuance_idempotency_key = $16)
@@ -596,7 +601,8 @@ func (s *Store) ApplyCertificateRecordedTx(ctx context.Context, tx pgx.Tx, c Cer
 		c.KeyAlgorithm, c.NotBefore, c.NotAfter, c.DeploymentLocation, c.Source, certDER, certPEM, issuanceResponse,
 		c.IssuanceIdempotencyKey, c.IssuanceRequestBinding, c.ReplacesID,
 		c.KeyOrigin, c.KeyStorage, c.KeyExportable, c.KeyGeneratedBy, c.ValidityAnchor, c.IssuingExternalCAID,
-		c.KeyOriginDerivation, c.KeyOriginProofEventID, c.EnrollmentProtocol, c.ObservationOnly)
+		c.KeyOriginDerivation, c.KeyOriginProofEventID, c.EnrollmentProtocol, c.ObservationOnly,
+		c.KeyBits, c.SignatureAlgorithm)
 	if err != nil {
 		return err
 	}

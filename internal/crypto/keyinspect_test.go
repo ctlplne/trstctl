@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"crypto/ecdh"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
@@ -16,6 +17,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"golang.org/x/crypto/ssh"
 )
 
 func TestInspectPrivateKeyReturnsPublicMetadataOnly(t *testing.T) {
@@ -217,5 +220,24 @@ func TestInspectPrivateKeyReadsPostQuantumKeys(t *testing.T) {
 	}
 	if _, err := InspectPrivateKey(unknown); err == nil {
 		t.Error("a key of an unknown algorithm is accepted")
+	}
+}
+
+// An OpenSSH Ed25519 key parses to a pointer, which must still name its algorithm.
+func TestInspectPrivateKeyNamesAnOpenSSHEd25519Key(t *testing.T) {
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, err := ssh.MarshalPrivateKey(priv, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := InspectPrivateKey(pem.EncodeToMemory(block))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Algorithm != Ed25519 {
+		t.Fatalf("algorithm = %q, want %q", info.Algorithm, Ed25519)
 	}
 }

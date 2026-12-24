@@ -153,11 +153,10 @@ export function OwnershipCockpit(props: OwnershipCockpitProps) {
             </Link>
           </div>
         </div>
-        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
+        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
           {[
             ["known-assets", t("owners.cockpit.metric.known"), items.length],
             ["owner-gaps", t("owners.cockpit.metric.unowned"), gaps.length],
-            ["person-gaps", t("owners.cockpit.metric.person"), missingPeople.length],
             ["review-gaps", t("owners.cockpit.metric.review"), reviewGaps],
             ["route-gaps", t("owners.cockpit.metric.route"), routeGaps],
           ].map(([id, label, value]) => (

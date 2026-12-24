@@ -7,11 +7,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/graph"
+	"trstctl.com/trstctl/internal/keyposture"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -42,6 +44,10 @@ type ContextualPriority struct {
 	PriorityReasons        []string       `json:"priority_reasons"`
 	EvidenceRefs           []string       `json:"evidence_refs"`
 	RecommendedAction      string         `json:"recommended_action"`
+	// Reason is the one sentence that says why this row ranks where it does. Places lists
+	// every place the credential was seen, endpoints first.
+	Reason string   `json:"reason"`
+	Places []string `json:"places"`
 }
 
 // ContextualPriorities scores tenant credentials, then raises priority when a
@@ -84,8 +90,9 @@ func contextualReport(ctx context.Context, st *store.Store, tenantID string) ([]
 		return nil, nil, err
 	}
 
-	var out []ContextualPriority
+	var rows []*rankedRow
 	var certificates []CredentialRisk
+	certRows := map[string]*rankedRow{}
 	after := store.ZeroUUID
 	for {
 		page, err := st.ListCertificatesPage(ctx, tenantID, after, nil, pageSize, nil)
@@ -101,8 +108,16 @@ func contextualReport(ctx context.Context, st *store.Store, tenantID string) ([]
 			}
 			base := scoreCertificate(g, c, now, use.ownCA(c))
 			certificates = append(certificates, base)
-			impact := g.Reach(base.GraphNodeID)
-			out = append(out, contextualPriority(base, impact, now))
+			base.Facts.OnlyFiles = !managedIssuanceSource(c.Source) && !use.ownCA(c)
+			if c.DeploymentLocation != "" {
+				base.Facts.Places = []string{c.DeploymentLocation}
+			}
+			row := newRankedRow(base, g.Reach(base.GraphNodeID), now)
+			rows = append(rows, row)
+			certRows[strings.ToLower(c.Fingerprint)] = row
+			if assigned, ok := assignmentByInventoryID["certificate/"+c.ID]; ok && !base.OwnerActive {
+				row.assigned(assigned.SourceEventID, now)
+			}
 		}
 		if len(page) < pageSize {
 			break
@@ -114,19 +129,21 @@ func contextualReport(ctx context.Context, st *store.Store, tenantID string) ([]
 	if err != nil {
 		return nil, nil, err
 	}
-	out = append(out, identityPriorities...)
-
 	sshKeyPriorities, err := contextualSSHKeyPriorities(ctx, st, tenantID, g, now)
 	if err != nil {
 		return nil, nil, err
 	}
-	out = append(out, sshKeyPriorities...)
-
-	discoveryPriorities, err := contextualDiscoveryPriorities(ctx, st, tenantID, g, now, assignmentByInventoryID)
+	discoveryRows, err := contextualDiscoveryRows(ctx, st, tenantID, g, now, assignmentByInventoryID, certRows)
 	if err != nil {
 		return nil, nil, err
 	}
-	out = append(out, discoveryPriorities...)
+	rows = append(rows, discoveryRows...)
+	out := make([]ContextualPriority, 0, len(rows)+len(identityPriorities)+len(sshKeyPriorities))
+	for _, row := range rows {
+		out = append(out, row.priority)
+	}
+	out = append(out, identityPriorities...)
+	out = append(out, sshKeyPriorities...)
 
 	SortByContextualPriority(out)
 	for i := range out {
@@ -182,15 +199,20 @@ func contextualSSHKeyPriorities(ctx context.Context, st *store.Store, tenantID s
 	}
 }
 
-func contextualDiscoveryPriorities(
+// contextualDiscoveryRows ranks what discovery found. One certificate is one row, whatever
+// number of places it was seen in: its record, when the inventory holds it, or else its
+// first finding carries the row, and every other sighting adds a place to it.
+func contextualDiscoveryRows(
 	ctx context.Context,
 	st *store.Store,
 	tenantID string,
 	g reacher,
 	now time.Time,
 	assignmentByInventoryID map[string]store.OwnershipAssignment,
-) ([]ContextualPriority, error) {
-	var out []ContextualPriority
+	certRows map[string]*rankedRow,
+) ([]*rankedRow, error) {
+	var out []*rankedRow
+	byFingerprint := map[string]*rankedRow{}
 	after := store.ZeroUUID
 	for {
 		page, err := st.ListDiscoveryFindingsPage(ctx, tenantID, "", after, pageSize)
@@ -208,21 +230,106 @@ func contextualDiscoveryPriorities(
 			// Only open findings are risks of their own: a finding claimed as
 			// managed, dismissed, remediated or accepted is answered elsewhere, and
 			// one a newer complete scan no longer saw is gone.
-			if !openDiscoveryFinding(finding) || !absent[finding.ID].IsZero() {
+			if !absent[finding.ID].IsZero() || !seenPlace(finding) {
 				continue
 			}
 			assignment, assigned := assignmentByInventoryID["finding/"+finding.ID]
+			fingerprint := strings.ToLower(finding.Fingerprint)
+			if certificateFinding(finding) && fingerprint != "" {
+				row := certRows[fingerprint]
+				if row == nil {
+					row = byFingerprint[fingerprint]
+				}
+				if row != nil {
+					row.addPlace(finding, now)
+					if assigned {
+						row.assigned(assignment.SourceEventID, now)
+					}
+					continue
+				}
+			}
+			if !openDiscoveryFinding(finding) {
+				continue
+			}
 			base := scoreDiscoveryFinding(g, finding, now, assigned)
 			if assigned {
 				base.EvidenceRefs = append(base.EvidenceRefs, "ownership.assignment:"+assignment.SourceEventID)
 			}
-			out = append(out, contextualPriority(base, g.Reach(base.GraphNodeID), now))
+			row := newRankedRow(base, g.Reach(base.GraphNodeID), now)
+			out = append(out, row)
+			if certificateFinding(finding) && fingerprint != "" {
+				byFingerprint[fingerprint] = row
+				row.addPlace(finding, now)
+			}
 		}
 		if len(page) < pageSize {
 			return out, nil
 		}
 		after = page[len(page)-1].ID
 	}
+}
+
+// rankedRow is one credential's row while the places it was seen in are still being added.
+type rankedRow struct {
+	base     CredentialRisk
+	impact   graph.Impact
+	priority ContextualPriority
+}
+
+func newRankedRow(base CredentialRisk, impact graph.Impact, now time.Time) *rankedRow {
+	row := &rankedRow{base: base, impact: impact}
+	row.priority = contextualPriority(base, impact, now)
+	return row
+}
+
+// addPlace adds one more place to a row. An endpoint that answers connections with the
+// certificate puts it in service and leads the row's places.
+func (r *rankedRow) addPlace(finding store.DiscoveryFinding, now time.Time) {
+	place := firstNonEmptyRisk(finding.Ref, finding.Provenance)
+	if slices.Contains(r.base.Facts.Places, place) {
+		return
+	}
+	if servedByEndpoint(finding) {
+		r.base.Facts.Places = append([]string{place}, r.base.Facts.Places...)
+		r.base.Facts.Served = append(r.base.Facts.Served, place)
+		r.base.Facts.OnlyFiles = false
+	} else {
+		r.base.Facts.Places = append(r.base.Facts.Places, place)
+	}
+	r.priority = contextualPriority(r.base, r.impact, now)
+}
+
+// assigned makes an owner decision on the certificate, or on any finding of it, the
+// owner of the whole row.
+func (r *rankedRow) assigned(sourceEventID string, now time.Time) {
+	if r.base.OwnerActive {
+		return
+	}
+	r.base.OwnerActive, r.base.Components.Owner = true, 0
+	r.base.EvidenceRefs = append(r.base.EvidenceRefs, "ownership.assignment:"+sourceEventID)
+	r.priority = contextualPriority(r.base, r.impact, now)
+}
+
+// seenPlace is a finding that still counts as a place the credential is: not dismissed,
+// remediated or closed because the place changed.
+func seenPlace(finding store.DiscoveryFinding) bool {
+	switch finding.TriageStatus {
+	case "", "unmanaged", "investigating", "managed":
+		return true
+	default:
+		return false
+	}
+}
+
+// certificateFinding is a finding of one X.509 certificate seen in a place.
+func certificateFinding(finding store.DiscoveryFinding) bool {
+	return finding.Kind == "x509_certificate"
+}
+
+// servedByEndpoint tells whether a finding is a certificate that an endpoint answered a
+// connection with.
+func servedByEndpoint(finding store.DiscoveryFinding) bool {
+	return strings.HasPrefix(finding.Provenance, "network-relay:") || strings.HasPrefix(finding.Provenance, "network:")
 }
 
 func findingIDs(page []store.DiscoveryFinding) []string {
@@ -356,7 +463,10 @@ func scoreDiscoveryFinding(g reacher, finding store.DiscoveryFinding, now time.T
 	if finding.RiskScore > 0 {
 		sc.Total = math.Max(sc.Total, clampScore(float64(finding.RiskScore)))
 	}
+	verdict := keyposture.FromMetadata(meta)
 	return CredentialRisk{
+		KeyFindings:  keyFindings(verdict),
+		Facts:        Facts{Distrusted: verdict.DistrustEntry, DistrustWhy: verdict.DistrustReason, Reported: reportedRisk(finding)},
 		CredentialID: "discovery:" + finding.ID,
 		Subject:      firstNonEmptyRisk(metadataString(meta, "display_name"), metadataString(meta, "principal"), finding.Ref, finding.Fingerprint, finding.ID),
 		Kind:         kind,
@@ -372,6 +482,17 @@ func scoreDiscoveryFinding(g reacher, finding store.DiscoveryFinding, now time.T
 	}
 }
 
+// reportedRisk is the risk a detector gave a finding whose kind the ladder does not judge
+// itself. A certificate or a key file is judged from its dates, key and owner instead.
+func reportedRisk(finding store.DiscoveryFinding) int {
+	switch finding.Kind {
+	case "x509_certificate", "private_key", "trust-store", "ssh_key":
+		return 0
+	default:
+		return finding.RiskScore
+	}
+}
+
 func contextualPriority(base CredentialRisk, impact graph.Impact, now time.Time) ContextualPriority {
 	resourceBlast := len(impact.ByKind[graph.KindResource])
 	workloadBlast := len(impact.ByKind[graph.KindWorkload])
@@ -381,42 +502,40 @@ func contextualPriority(base CredentialRisk, impact graph.Impact, now time.Time)
 	totalBlast := len(impact.Affected)
 
 	reasons := []string{}
-	score := base.Score
 	if len(base.KeyFindings) > 0 {
 		reasons = append(reasons, "replace_key")
 	}
 	if totalBlast >= highBlastRadiusThreshold {
 		reasons = append(reasons, "high_blast_radius")
-		score += 18
 	} else if resourceBlast > 0 {
 		reasons = append(reasons, "resource_blast_radius")
-		score += 6
 	}
 	if weakCrypto > 0 {
 		reasons = append(reasons, "weak_crypto_context")
-		score += 14
 	}
 	if base.Privilege >= PrivilegeHigh {
 		reasons = append(reasons, "privileged_credential")
-		score += 8
 	}
 	if !base.OwnerActive {
 		reasons = append(reasons, "orphaned_owner")
-		score += 10
 	}
 	if !base.ExpiresAt.IsZero() && base.ExpiresAt.Sub(now) <= 30*24*time.Hour {
 		reasons = append(reasons, "near_expiry")
-		score += 10
 	}
 	if base.Components.Rotation >= 0.75 {
 		reasons = append(reasons, "stale_rotation")
-		score += 6
 	}
 	if len(reasons) == 0 {
 		reasons = append(reasons, "baseline_risk")
 	}
 
-	score = math.Min(100, round1(score))
+	placed := ladderFacts(base)
+	result := classify(ladderInput{
+		now: now, expiresAt: base.ExpiresAt, ownerActive: base.OwnerActive, facts: placed,
+		weakContext: weakCrypto, blast: totalBlast, privileged: base.Privilege >= PrivilegeHigh,
+		staleRotate: base.Components.Rotation >= 0.75,
+	})
+	score := result.score
 	evidenceRefs := append([]string(nil), base.EvidenceRefs...)
 	if len(evidenceRefs) == 0 {
 		evidenceRefs = append(evidenceRefs, "credential:"+base.CredentialID)
@@ -429,6 +548,7 @@ func contextualPriority(base CredentialRisk, impact graph.Impact, now time.Time)
 	if weakCrypto > 0 && impact.Node.ID != "" {
 		evidenceRefs = append(evidenceRefs, fmt.Sprintf("cbom:weak-crypto-assets:%d", weakCrypto))
 	}
+	places := append([]string{}, base.Facts.Places...)
 
 	return ContextualPriority{
 		CredentialID:           base.CredentialID,
@@ -452,7 +572,18 @@ func contextualPriority(base CredentialRisk, impact graph.Impact, now time.Time)
 		PriorityReasons:        reasons,
 		EvidenceRefs:           evidenceRefs,
 		RecommendedAction:      contextualAction(score, totalBlast, weakCrypto, base.OwnerActive, len(base.KeyFindings) > 0),
+		Reason:                 result.reason,
+		Places:                 places,
 	}
+}
+
+// ladderFacts is the credential's facts with its key verdict worded for the ladder.
+func ladderFacts(base CredentialRisk) Facts {
+	facts := base.Facts
+	if reason := firstWeakReason(base.KeyFindings); reason != "" {
+		facts.Weak, facts.WeakReason = true, reason
+	}
+	return facts
 }
 
 func weakCryptoAssetCount(nodes []graph.Node) int {

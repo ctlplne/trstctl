@@ -3,6 +3,20 @@
 Coming from 0.7.5 or earlier? Read [what behaves
 differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-075) first.
 
+- A certificate that a network scan or a host agent found carries its names, key algorithm and size and signature
+  algorithm (`key_bits`, `signature_algorithm` in the certificate list and the cryptographic inventory), so RSA-1024 and
+  SHA-1 are rated weak even when the certificate bytes were not kept. A certificate seen again takes what the first
+  record left empty. Discovered certificates enter the cryptographic inventory with the agent that saw them
+  (`observed_by`, `observed_at`) and key files with a finding are listed, an Ed25519 host key and an encrypted key too.
+- What to fix first has one row for each credential, with the places it was seen, one sentence that says why
+  (`reason`), and an order that puts an expired certificate that an endpoint serves first, then broken cryptography
+  in service, then a certificate that ends soon without an owner, then a distrusted issuer. Scores no longer stop at 100.
+- A cryptographic assessment of a private address says that the address is private and names
+  `TRSTCTL_CBOM_PRIVATE_EGRESS_CIDRS`. A discovery run that waits for an agent says so (`waiting_for`): the agent role,
+  `--relay-claim`, and whether one is online. An owner given to a certificate applies to its findings and places and the
+  other way round; `owners unowned` lists the same records the ownership page counts. A new root CA with years to live
+  sends no expiry alert. When an endpoint serves another certificate, the old one's finding is closed with the reason.
+  The SSH scan reports every host key type a server offers. Adding a CA to the distrust list has a documented format.
 - Terraform and OpenTofu see a certificate profile that someone saved as a new version in the console or
   the CLI: `plan` shows the attributes that differ and `apply` saves a new version over it. New resources:
   `trstctl_owner`, `trstctl_notification_channel` and `trstctl_access_role`; new data sources find an
