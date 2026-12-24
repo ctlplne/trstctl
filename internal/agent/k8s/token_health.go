@@ -155,6 +155,24 @@ func (w *watchedSigner) Sign(ctx context.Context, csrDER []byte, ttl time.Durati
 	return chain, err
 }
 
+// watchedApprover reports each answer of the control plane to an evaluation to a tokenHealth, so
+// that a token that may not evaluate is named as such, with what it lacks, and not as a failure of
+// the request.
+type watchedApprover struct {
+	inner  Approver
+	health *tokenHealth
+}
+
+func (w *watchedApprover) Evaluate(ctx context.Context, csrDER []byte, ttl time.Duration) (ApprovalDecision, error) {
+	fingerprint := ""
+	if finger, ok := w.inner.(tokenFingerprinter); ok {
+		fingerprint = finger.TokenFingerprint()
+	}
+	decision, err := w.inner.Evaluate(ctx, csrDER, ttl)
+	w.health.observe(err, fingerprint)
+	return decision, err
+}
+
 func (w *watchedSigner) TokenFingerprint() string {
 	if finger, ok := w.inner.(tokenFingerprinter); ok {
 		return finger.TokenFingerprint()

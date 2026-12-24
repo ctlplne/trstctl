@@ -5113,6 +5113,11 @@
     "required": true
    },
    {
+    "name": "owner_id",
+    "type": "string (uuid)",
+    "description": "The owner that answers for the certificate"
+   },
+   {
     "name": "profile_name",
     "type": "string"
    },

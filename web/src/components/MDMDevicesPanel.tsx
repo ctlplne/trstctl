@@ -478,11 +478,19 @@ export function MDMDevicesPanel() {
         <>
           <p className="text-sm">
             {translateNow("source.mdm.devices.counts.i5mdm00002", {
-              value1: String(items.length),
+              value1: String(devices.data?.total ?? items.length),
               value2: String(devices.data?.failed ?? 0),
               value3: String(devices.data?.unobserved ?? 0),
             })}
           </p>
+          {devices.data?.counts_complete === false ? (
+            <p className="text-sm text-risk-critical">{translateNow("mdm.devices.countsPartial", { value1: String(devices.data.total ?? items.length) })}</p>
+          ) : null}
+          {(devices.data?.total ?? items.length) > 25 ? (
+            <p className="text-caption text-muted-foreground">
+              {translateNow("mdm.devices.shown", { value1: String(Math.min(25, items.length)), value2: String(devices.data?.total ?? items.length) })}
+            </p>
+          ) : null}
           {(devices.data?.renewal_at_risk ?? 0) > 0 ? (
             <p className="text-sm text-risk-critical">
               {translateNow("source.mdm.devices.renewalrisk.i5mdm00004", {

@@ -568,6 +568,11 @@ with an error). The socket also bounds its callers: at most 32 streams per conne
 calls in flight (more are refused with `ResourceExhausted`), a 20 second deadline per call,
 and a JWT-SVID request names at most 16 audiences of 256 bytes each.
 
+The host agent's socket also serves `FetchJWTBundles`, so go-spiffe's `NewJWTSource` and spiffe-helper work
+against it. It carries the JWT signing keys of the control plane's trust domain and sends them again within 30
+seconds when a key is added or removed. The keys are public: a caller needs the security header and nothing
+else. A control plane of an older release answers the stream as not served until it is upgraded.
+
 The control-plane socket keeps serving `FetchX509Bundles`, `FetchJWTBundles`, and
 `ValidateJWTSVID` for validators; a workload that still dials it for an SVID is
 refused with a message naming the host socket, and the attempt is recorded as

@@ -220,6 +220,15 @@ describe("ownership operations cockpit", () => {
     expect(await axe(view.container)).toHaveNoViolations();
   });
 
+  it("says which kinds of record were cut when the inventory holds more than it reads", async () => {
+    const original = await apiMock.ownershipAttribution();
+    apiMock.ownershipAttribution.mockResolvedValue({ ...original, complete: false, truncated_sources: ["certificates", "discovery_findings"] });
+    renderOwners();
+
+    const cockpit = await screen.findByRole("region", { name: "Ownership operations" });
+    expect(within(cockpit).getByRole("status")).toHaveTextContent(/not complete.*certificates, discovery findings/);
+  });
+
   it("distinguishes a current certificate assignment from gaps and checks only that person's response access", async () => {
     const original = await apiMock.ownershipAttribution();
     const people = await apiMock.owners();

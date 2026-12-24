@@ -38,7 +38,7 @@ func recordMCPPublicSerial(r *http.Request, c store.Certificate) {
 	if review.publicSerials == nil {
 		review.publicSerials = make(map[mcpPublicLeaf]string)
 	}
-	review.publicSerials[mcpPublicLeaf{"certificate:" + c.ID, c.Fingerprint}] = serial
+	review.publicSerials[mcpPublicLeaf{"certificate:" + c.ID, c.Fingerprint}] = store.DisplaySerial(serial)
 }
 
 // Restore only the serial proven from the DER for this record. Leave the

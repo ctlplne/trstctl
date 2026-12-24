@@ -6,9 +6,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/ctlog"
 	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/orchestrator"
@@ -47,8 +49,9 @@ func knownGoodKeys(e ctlog.Entry) (fingerprint, issuer, serial string) {
 // StoreAlerter raises CT findings onto the shared notification surface through
 // the outbox (AN-6): the alert is enqueued on notify.DestinationCTLog — the same
 // surface and Alert payload as expiration alerts — in its own transaction. The
-// idempotency key (log URL + entry index) lets at-least-once delivery collapse
-// to a single effect downstream (AN-5).
+// idempotency key names the certificate, not the log entry, so a certificate that several logs
+// hold, as a precertificate and as a certificate, raises one alert that names the logs, and
+// at-least-once delivery collapses to a single effect downstream (AN-5).
 type StoreAlerter struct {
 	store  *store.Store
 	outbox *orchestrator.Outbox
@@ -68,15 +71,15 @@ func (a *StoreAlerter) Raise(ctx context.Context, tenantID string, f Finding) er
 		Serial:   f.Serial,
 		NotAfter: f.NotAfter,
 		Severity: notify.AlertSeverityCritical,
-		Detail: fmt.Sprintf("unexpected certificate for watched domain %q in CT log %s (index %d, issuer %q)",
-			f.MatchedDomain, f.LogURL, f.Index, f.Issuer),
+		Detail: fmt.Sprintf("unexpected certificate for watched domain %q in %s (issuer %q)",
+			f.MatchedDomain, logsPhrase(f), f.Issuer),
 	})
 	if err != nil {
 		return err
 	}
-	idem := fmt.Sprintf("ct:%s:%d", f.LogURL, f.Index)
+	idem := "ct-cert:" + crypto.SHA256Hex([]byte(CertificateKey(f)))
 	return a.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		_, err := a.outbox.Enqueue(ctx, tx, orchestrator.Entry{
+		_, err := a.outbox.EnqueueIfAbsent(ctx, tx, orchestrator.Entry{
 			TenantID:       tenantID,
 			Destination:    notify.DestinationCTLog,
 			IdempotencyKey: idem,
@@ -84,6 +87,15 @@ func (a *StoreAlerter) Raise(ctx context.Context, tenantID string, f Finding) er
 		})
 		return err
 	})
+}
+
+// logsPhrase names the logs that hold the certificate: "CT log X (index 5)" for one, and the
+// list of logs for several.
+func logsPhrase(f Finding) string {
+	if len(f.Logs) <= 1 {
+		return fmt.Sprintf("CT log %s (index %d)", f.LogURL, f.Index)
+	}
+	return "CT logs " + strings.Join(f.Logs, ", ")
 }
 
 // StorePersistence adapts the certificate store to the Scheduler's Persistence

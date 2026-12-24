@@ -931,6 +931,10 @@ type FetchWorkloadSVIDRequest struct {
 	Selectors []string `json:"selectors,omitempty"`
 	// Audience requests JWT-SVIDs instead of X.509-SVIDs when non-empty.
 	Audience []string `json:"audience,omitempty"`
+	// JWTBundle asks for the trust domain's JWT signing keys and nothing else. They are public,
+	// so the request carries no key and no selectors. An older control plane refuses it for the
+	// missing key, which the agent reports to the workload as not served.
+	JWTBundle bool `json:"jwt_bundle,omitempty"`
 }
 
 // FetchWorkloadSVIDResponse returns the issued SVIDs and the trust bundle.
@@ -939,6 +943,11 @@ type FetchWorkloadSVIDResponse struct {
 	JWTSVIDs  []WorkloadJWTSVID  `json:"jwt_svids,omitempty"`
 	// Bundle is the trust domain's X.509 authorities, DER-encoded.
 	Bundle [][]byte `json:"bundle,omitempty"`
+	// JWTBundle is the trust domain's JWT signing keys as a JWKS document, answering a
+	// request that set JWTBundle.
+	JWTBundle []byte `json:"jwt_bundle,omitempty"`
+	// TrustDomain names the trust domain that JWTBundle belongs to.
+	TrustDomain string `json:"trust_domain,omitempty"`
 }
 
 // WorkloadX509SVID is one issued X.509-SVID.

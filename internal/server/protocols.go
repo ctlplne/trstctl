@@ -414,6 +414,7 @@ func (p *protocolIssuer) issueUpstream(ctx context.Context, tenantID, protocolNa
 	issued, err := registry.IssueExternalCA(ctx, tenantID, upstream, idemKey, crypto.SHA256Hex(binding), api.ExternalCAIssueRequest{
 		CSRDER: append([]byte(nil), csrDER...), DNSNames: append([]string(nil), dnsNames...), TTLSeconds: int64(ttl / time.Second),
 		ProfileName: selectedProfile, KeyOrigin: string(origin), Protocol: protocolName,
+		RenewsLeafDER: renewedLeaf(ctx, tenantID, protocolName, csrDER),
 	})
 	if err != nil {
 		return nil, nil, err

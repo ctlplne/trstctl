@@ -9788,6 +9788,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/protocols/scep/issuer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Say which CA answers SCEP clients: the built-in issuing CA, or the managed CA that signs the devices */
+        get: operations["getSCEPIssuer"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/protocols/spiffe/qualification": {
         parameters: {
             query?: never;
@@ -22003,6 +22020,11 @@ export interface components {
         ExternalCAIssueRequest: {
             csr_pem: string;
             dns_names: string[];
+            /**
+             * Format: uuid
+             * @description The owner that answers for the certificate. When omitted, the owner of the certificate it replaces applies, and then the profile's default_owner_id.
+             */
+            owner_id?: string;
             profile_name?: string;
             requested_ekus?: string[];
             ttl_seconds?: number;
@@ -24138,10 +24160,14 @@ export interface components {
             transaction_id?: string;
         };
         MDMDeviceList: {
+            /** @description false when there are more devices than the counts read; total is then the number read */
+            counts_complete?: boolean;
             failed: number;
             guidance: string;
             items: components["schemas"]["MDMDevice"][];
             renewal_at_risk?: number;
+            /** @description the devices that failed, unobserved and renewal_at_risk count; items holds the first 200 of them */
+            total?: number;
             unobserved: number;
         };
         MDMDeviceTrace: {
@@ -25177,12 +25203,20 @@ export interface components {
             wildcard_reachability: number;
         };
         NHIInventory: {
+            /** @description false when a source holds more records than the inventory reads; the counts then cover the records read */
+            complete?: boolean;
             coverage: string[];
             /** Format: date-time */
             generated_at: string;
             items: components["schemas"]["NHIInventoryItem"][];
+            /** @description the number of records the counts cover; items holds the first rows of them when limit is set */
+            items_total?: number;
+            /** @description says in words that the counts are not complete; absent when they are */
+            notice?: string;
             record_summary: components["schemas"]["NHIInventoryRecordSummary"];
             summary: Record<string, never>;
+            /** @description the sources that were cut at the limit */
+            truncated_sources?: string[];
             /** @description the records of this inventory that name no owner, by kind */
             without_owner_by_kind?: {
                 [key: string]: number;
@@ -26405,11 +26439,19 @@ export interface components {
             owner_id: string;
         };
         OwnershipAttribution: {
+            /** @description false when a source holds more records than the inventory reads; the counts then cover the records read */
+            complete?: boolean;
             coverage: string[];
             /** Format: date-time */
             generated_at: string;
             items: components["schemas"]["OwnershipAttributionItem"][];
+            /** @description the number of records the counts cover; items holds the first rows of them when limit is set */
+            items_total?: number;
+            /** @description says in words that the counts are not complete; absent when they are */
+            notice?: string;
             summary: Record<string, never>;
+            /** @description the sources that were cut at the limit */
+            truncated_sources?: string[];
             /** @description the records no owner could be attributed to, by kind */
             without_owner_by_kind?: {
                 [key: string]: number;
@@ -29844,6 +29886,17 @@ export interface components {
             /** @description With attention=true on a first page: every current failed or unfinished record. */
             total?: number;
         };
+        SCEPIssuer: {
+            /**
+             * @description managed: the CA that signs the devices answers; built_in: the built-in issuing CA answers
+             * @enum {string}
+             */
+            ca: "managed" | "built_in";
+            detail: string;
+            /** @description why the built-in CA answers when a managed CA was wanted: constraints, signing or unavailable */
+            fallback?: string;
+            served: boolean;
+        };
         SPIFFEQualification: {
             blockers: string[];
             /** Format: date-time */
@@ -32920,8 +32973,14 @@ export interface components {
                 kind: string;
                 name: string;
             }[];
+            /** @description false when a source holds more records than the inventory reads; records_total then covers the records read */
+            records_complete?: boolean;
+            /** @description says in words that records_total is not complete; absent when it is */
+            records_notice?: string;
             /** @description How many records have no effective owner, of which records lists the first 200. */
             records_total?: number;
+            /** @description the sources that were cut at the limit */
+            records_truncated_sources?: string[];
             total: number;
         };
         UnrecordedCustodyCertificate: {
@@ -43252,7 +43311,12 @@ export interface operations {
     };
     issueHierarchyLeaf: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description true when ttl_seconds is the caller's fallback and not a lifetime it asked for: a default_validity of the profile then replaces it */
+                ttl_is_default?: boolean;
+                /** @description with ttl_is_default, the longest lifetime that the profile's default_validity may give */
+                ttl_max_seconds?: number;
+            };
             header: {
                 /** @description Caller-supplied idempotency key; replays return the original mutation result. */
                 "Idempotency-Key": string;
@@ -43299,7 +43363,12 @@ export interface operations {
     };
     evaluateHierarchyLeaf: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description true when ttl_seconds is the caller's fallback and not a lifetime it asked for: a default_validity of the profile then replaces it */
+                ttl_is_default?: boolean;
+                /** @description with ttl_is_default, the longest lifetime that the profile's default_validity may give */
+                ttl_max_seconds?: number;
+            };
             header?: never;
             path: {
                 id: string;
@@ -62269,6 +62338,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CMPQualification"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getSCEPIssuer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SCEPIssuer"];
                 };
             };
             /** @description client error */

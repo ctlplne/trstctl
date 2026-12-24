@@ -210,6 +210,9 @@ type ExternalIssuePayload struct {
 	// KeyOrigin travels with the queued intent so a crash-recovered issue
 	// records the custody its caller stated (A121); older intents carry none.
 	KeyOrigin string `json:"key_origin,omitempty"`
+	// OwnerID is the owner that the request named or took over from the certificate it replaces,
+	// settled when the request was accepted so that a delivery after a restart records the same one.
+	OwnerID string `json:"owner_id,omitempty"`
 }
 
 func externalIssueResultKey(idempotencyKey string) string {
@@ -243,6 +246,7 @@ func newExternalIssuePayload(authorityID string, req IssueRequest) ExternalIssue
 		RequestedEKUs:          append([]string(nil), req.RequestedEKUs...),
 		RequestBinding:         req.RequestBinding,
 		KeyOrigin:              req.KeyOrigin,
+		OwnerID:                req.OwnerID,
 	}
 }
 
@@ -263,6 +267,7 @@ func (p ExternalIssuePayload) IssueRequest() IssueRequest {
 		RequestedEKUs:          append([]string(nil), p.RequestedEKUs...),
 		RequestBinding:         p.RequestBinding,
 		KeyOrigin:              p.KeyOrigin,
+		OwnerID:                p.OwnerID,
 	}
 }
 
@@ -349,6 +354,9 @@ func (s *IssuanceService) Issue(ctx context.Context, req IssueRequest, idempoten
 	if req.ProviderIdempotencyKey == "" {
 		req.ProviderIdempotencyKey = ProviderIdempotencyKey(idempotencyKey)
 	}
+	if err := s.inheritReplacedOwner(ctx, &req); err != nil {
+		return Certificate{}, err
+	}
 	if s.outboxAuthorityID != "" {
 		return s.issueViaOutbox(ctx, req, idempotencyKey)
 	}
@@ -381,7 +389,7 @@ func (s *IssuanceService) Issue(ctx context.Context, req IssueRequest, idempoten
 	}
 	// Cache the returned provider result before local recording. A projection
 	// failure can then replay this exact certificate without signing again.
-	if err := s.record(ctx, req.TenantID, idempotencyKey, req.RequestBinding, req.KeyOrigin, req.Protocol, cert); err != nil {
+	if err := s.record(ctx, req.TenantID, idempotencyKey, req.RequestBinding, req.KeyOrigin, req.Protocol, issuedOwner(req), cert); err != nil {
 		return Certificate{}, err
 	}
 	if err := s.recordDependentOnce(ctx, req, idempotencyKey, cert); err != nil {
@@ -728,7 +736,7 @@ func (s *IssuanceService) deliverExternalIssue(ctx context.Context, m orchestrat
 	// The upstream effect is complete once its exact response is durably
 	// cached. Recording can now retry locally without calling the CA again.
 	// No served response is successful until recording/notification commits.
-	if err := s.record(ctx, m.TenantID, m.IdempotencyKey, req.RequestBinding, req.KeyOrigin, req.Protocol, cert); err != nil {
+	if err := s.record(ctx, m.TenantID, m.IdempotencyKey, req.RequestBinding, req.KeyOrigin, req.Protocol, issuedOwner(req), cert); err != nil {
 		return safeExternalIssueError("external_ca_record_failed", "external CA certificate recording failed", err)
 	}
 	if err := s.recordDependentOnce(ctx, req, m.IdempotencyKey, cert); err != nil {
@@ -1039,7 +1047,38 @@ func (s *IssuanceService) auditDecision(ctx context.Context, req IssueRequest, v
 // record appends the public issued-certificate fact and projects inventory before
 // writing the downstream ca.issue notification. The event is the reconstructable
 // source of truth (AN-2); idempotency_keys is only a bounded response cache.
-func (s *IssuanceService) record(ctx context.Context, tenantID, key, requestBinding, keyOrigin, protocol string, cert Certificate) error {
+// inheritReplacedOwner gives a request that names no owner the owner of the certificate that it
+// replaces, when the protocol proved which one that is.
+func (s *IssuanceService) inheritReplacedOwner(ctx context.Context, req *IssueRequest) error {
+	if req.OwnerID != "" || len(req.RenewsLeafDER) == 0 || s.store == nil {
+		return nil
+	}
+	prior, err := s.store.GetCertificateByFingerprint(ctx, req.TenantID, crypto.SHA256Hex(req.RenewsLeafDER))
+	if store.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if prior.OwnerID != nil {
+		req.OwnerID = *prior.OwnerID
+	}
+	return nil
+}
+
+// issuedOwner is the owner the issued certificate is recorded with: the one the request carries,
+// or else the default owner of the profile that it was issued under.
+func issuedOwner(req IssueRequest) string {
+	if req.OwnerID != "" {
+		return req.OwnerID
+	}
+	if req.resolvedProfile != nil {
+		return req.resolvedProfile.DefaultOwnerID
+	}
+	return ""
+}
+
+func (s *IssuanceService) record(ctx context.Context, tenantID, key, requestBinding, keyOrigin, protocol, ownerID string, cert Certificate) error {
 	if s.log != nil {
 		info, err := certinfo.Inspect(cert.CertificatePEM)
 		if err != nil {
@@ -1065,7 +1104,7 @@ func (s *IssuanceService) record(ctx context.Context, tenantID, key, requestBind
 		}
 		payload, err := json.Marshal(projections.CertificateRecorded{
 			ID:   uuid.NewSHA1(uuid.NameSpaceOID, []byte(tenantID+"\x00external-ca\x00"+key)).String(),
-			CAID: caID, Subject: info.Subject, SANs: info.Names(),
+			CAID: caID, OwnerID: optionalOwner(ownerID), Subject: info.Subject, SANs: info.Names(),
 			Issuer: info.Issuer, Serial: info.SerialNumber, Fingerprint: info.SHA256Fingerprint,
 			KeyAlgorithm: info.KeyAlgorithm, NotBefore: &notBefore, NotAfter: &notAfter,
 			Source: "external-ca:" + s.outboxAuthorityID, CertificateDER: leafDER,
@@ -1153,4 +1192,11 @@ func (s *IssuanceService) recordDependent(ctx context.Context, req IssueRequest,
 			"serial": cert.Serial,
 		},
 	})
+}
+
+func optionalOwner(id string) *string {
+	if id == "" {
+		return nil
+	}
+	return &id
 }

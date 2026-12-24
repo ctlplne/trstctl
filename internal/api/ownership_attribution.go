@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,6 +32,15 @@ type ownershipAttributionResponse struct {
 	// for each kind of record, and WithoutOwnerScope says what that covers.
 	WithoutOwnerByKind map[string]int `json:"without_owner_by_kind"`
 	WithoutOwnerScope  string         `json:"without_owner_scope"`
+	// Complete is false when a source has more records than the inventory reads: every count
+	// then covers the records read, and TruncatedSources names the sources that were cut.
+	Complete         bool     `json:"complete"`
+	TruncatedSources []string `json:"truncated_sources"`
+	// ItemsTotal is the number of records the counts cover, and Items the first rows of them
+	// when the request names a limit.
+	ItemsTotal int `json:"items_total"`
+	// Notice says in words that the counts are not complete; it is empty when they are.
+	Notice string `json:"notice,omitempty"`
 }
 
 type ownershipAttributionItem struct {
@@ -97,6 +107,16 @@ func (a *API) listOwnershipAttribution(w http.ResponseWriter, r *http.Request) {
 	a.writeJSON(w, http.StatusOK, out)
 }
 
+// incompleteInventoryNotice is the sentence for a count that covers only part of the inventory.
+func incompleteInventoryNotice(sources []string) string {
+	names := make([]string, len(sources))
+	for i, source := range sources {
+		names[i] = strings.ReplaceAll(source, "_", " ")
+	}
+	return "These counts are not complete. The inventory reads at most " + strconv.Itoa(maxNHIInventoryRowsPerSource) +
+		" records from each source, and these hold more: " + strings.Join(names, ", ") + ". The counts cover the records read."
+}
+
 func (a *API) ownershipAttribution(ctx context.Context, tenantID string) (ownershipAttributionResponse, error) {
 	inventory, err := a.nhiInventory(ctx, tenantID)
 	if err != nil {
@@ -122,6 +142,10 @@ func (a *API) ownershipAttribution(ctx context.Context, tenantID string) (owners
 
 		WithoutOwnerByKind: map[string]int{},
 		WithoutOwnerScope:  attributionWithoutOwnerScope,
+		Complete:           inventory.Complete,
+		TruncatedSources:   inventory.TruncatedSources,
+		ItemsTotal:         len(inventory.Items),
+		Notice:             inventory.Notice,
 	}
 	for _, inv := range inventory.Items {
 		owner, source, evidence := resolveOwnershipAttribution(inv, idx, assignmentByInventoryID[inv.ID])

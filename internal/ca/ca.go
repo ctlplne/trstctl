@@ -57,6 +57,10 @@ type IssueRequest struct {
 	// custody unrecorded.
 	KeyOrigin string
 
+	// OwnerID is the team that answers for the issued certificate, when the caller names one or
+	// the certificate it replaces had one. With none, the profile's default_owner_id applies.
+	OwnerID string
+
 	// RenewsLeafDER is the leaf that the same ACME account received for the same names before.
 	// It is the proof that this request renews that certificate. Only the ACME server sets it.
 	RenewsLeafDER []byte

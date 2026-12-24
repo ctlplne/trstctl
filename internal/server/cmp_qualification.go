@@ -48,6 +48,22 @@ func (s *Server) appendCMPQualificationOption(d Deps, options *[]api.Option) {
 	*options = append(*options, api.WithCMPQualificationPosture(source.read))
 }
 
+// appendSCEPIssuerOption lets the API say which CA answers SCEP clients, as the CMP check does.
+func (s *Server) appendSCEPIssuerOption(d Deps, options *[]api.Option) {
+	configuredFor := ""
+	if d.Protocols.SCEP.Enabled {
+		configuredFor = firstNonEmpty(d.Protocols.SCEP.TenantID, d.ProtocolTenant)
+	}
+	*options = append(*options, api.WithSCEPIssuerPosture(func(_ context.Context, tenantID string) api.SCEPIssuerPosture {
+		served := s.protocols
+		if tenantID == "" || configuredFor != tenantID || served == nil || served.scep == nil || s.protoRA == nil {
+			return api.SCEPIssuerPosture{}
+		}
+		scepIssuer, _ := s.protoRA.Status()
+		return api.SCEPIssuerPosture{Served: true, Managed: scepIssuer.Managed, Fallback: scepIssuer.Fallback}
+	}))
+}
+
 func (s *Server) buildServedCMP(cfg config.Protocols, tenantFallback string, issuer *protocolIssuer, pool *bulkhead.Pool, sp *servedProtocols) error {
 	sp.cmpTenant = firstNonEmpty(cfg.CMP.TenantID, tenantFallback)
 	// CMP's protection identity travels in the message's own extraCerts, so it

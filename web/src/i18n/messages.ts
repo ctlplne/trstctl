@@ -3689,6 +3689,14 @@ export const messages = {
   "provider.activity.sequence": { defaultMessage: "Sequence", description: "Provider customer operations and retained delegation or activity evidence." },
   "provider.activity.newer": { defaultMessage: "Newer activity", description: "Provider customer operations and retained delegation or activity evidence." },
   "provider.activity.older": { defaultMessage: "Older activity", description: "Provider customer operations and retained delegation or activity evidence." },
+  "provider.activity.loadOlder": {
+    defaultMessage: "Load older activity",
+    description: "Provider customer operations and retained delegation or activity evidence.",
+  },
+  "provider.activity.loadOlderFailed": {
+    defaultMessage: "Older activity could not be loaded. Try again.",
+    description: "Provider customer operations and retained delegation or activity evidence.",
+  },
   "provider.activity.range": {
     defaultMessage: "{start}–{end} of {total} recent events",
     description: "Provider customer operations and retained delegation or activity evidence.",
@@ -22053,6 +22061,11 @@ export const messages = {
     description: "EST authentication-wall network failure evidence.",
   },
   "protocols.scepCheck.region": { defaultMessage: "SCEP connection check", description: "Accessible label for the safe SCEP operator workflow." },
+  "protocols.scepCheck.issuerManaged": {
+    defaultMessage: "The CA that signs your devices answers.",
+    description: "SCEP check: which CA signs the SCEP answers.",
+  },
+  "protocols.scepCheck.issuerBuiltIn": { defaultMessage: "The built-in issuing CA answers.", description: "SCEP check: which CA signs the SCEP answers." },
   "protocols.scepCheck.heading": { defaultMessage: "SCEP connection check", description: "Heading for the safe SCEP operator workflow." },
   "protocols.scepCheck.description": {
     defaultMessage: "Check the three public doors a managed device needs before you point a real device or MDM profile at trstctl.",
@@ -29604,6 +29617,11 @@ export const messages = {
   "owners.cockpit.answer.gaps": {
     defaultMessage: "{count} assets need accountable ownership",
     description: "Ownership cockpit answer when assets have no effective owner.",
+  },
+  "owners.cockpit.incomplete": {
+    defaultMessage:
+      "These counts are not complete. The inventory reads up to 50,000 records from each source, and these hold more: {sources}. The counts cover the records read.",
+    description: "Shown on the ownership page when a source holds more records than the inventory reads.",
   },
   "owners.cockpit.answer.body": {
     defaultMessage:
@@ -42892,6 +42910,14 @@ export const messages = {
   "source.mdm.devices.counts.i5mdm00002": {
     defaultMessage: "{value1} devices; {value2} reported a failure and {value3} have not been observed at all.",
     description: "I5: failed and unobserved are counted apart — one device reported trouble, the other is one nothing has heard from.",
+  },
+  "mdm.devices.shown": {
+    defaultMessage: "Showing the first {value1} of {value2} devices. The counts above cover all of them.",
+    description: "The MDM device list shows only its first rows; the counts cover every device.",
+  },
+  "mdm.devices.countsPartial": {
+    defaultMessage: "The counts cover the {value1} newest devices only. There are more devices than the counts can read.",
+    description: "Shown when the tenant has more MDM devices than the server counts over.",
   },
   "source.mdm.devices.unobserved.i5mdm00003": {
     defaultMessage: "not observed — the MDM has not reported this device",

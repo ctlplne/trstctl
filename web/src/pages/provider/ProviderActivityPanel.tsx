@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { DataGrid, type DataGridColumn } from "@/components/DataGrid";
 import { CredentialChip } from "@/components/CredentialChip";
 import { Button } from "@/components/ui/button";
 import { Num } from "@/components/typography";
 import { translateNow } from "@/i18n/I18nProvider";
 import { formatDateTime } from "@/i18n/format";
-import type { ProviderActivity } from "@/lib/providerApi";
+import { providerApi, type ProviderActivity } from "@/lib/providerApi";
 
 function activityColumns(): DataGridColumn<ProviderActivity>[] {
   return [
@@ -93,7 +93,18 @@ export function ProviderOffboardingAttention({
   );
 }
 
-export function ProviderActivityPanel({ activity }: { activity: ProviderActivity[] | null }) {
+// The newest page the server returns at once. A full page means older activity may remain.
+const activityPageSize = 250;
+
+export function ProviderActivityPanel({ activity: newest }: { activity: ProviderActivity[] | null }) {
+  const [older, setOlder] = useState<ProviderActivity[]>([]);
+  const [noMoreOlder, setNoMoreOlder] = useState(false);
+  const [olderError, setOlderError] = useState(false);
+  const activity = useMemo(() => {
+    if (newest === null) return null;
+    const known = new Set(newest.map((item) => item.event_id));
+    return [...newest, ...older.filter((item) => !known.has(item.event_id))];
+  }, [newest, older]);
   // Pin the visible start to a served event, not its changing array index, so
   // polling does not move an operator who is reading older recent records.
   const [firstEventId, setFirstEventId] = useState<string | null>(null);
@@ -111,6 +122,19 @@ export function ProviderActivityPanel({ activity }: { activity: ProviderActivity
         )
       : 0;
   const pageRows = rows.slice(start, start + 10);
+  const mayHaveOlder = newest !== null && newest.length >= activityPageSize && !noMoreOlder;
+  async function loadOlder() {
+    const last = rows[rows.length - 1];
+    if (!last) return;
+    setOlderError(false);
+    try {
+      const page = await providerApi.listOlderActivity(last.sequence);
+      setOlder((current) => [...current, ...page]);
+      if (page.length === 0) setNoMoreOlder(true);
+    } catch {
+      setOlderError(true);
+    }
+  }
   return (
     <section className="mt-6" aria-labelledby="provider-activity-heading">
       <h2 id="provider-activity-heading" className="text-title font-semibold">
@@ -125,7 +149,7 @@ export function ProviderActivityPanel({ activity }: { activity: ProviderActivity
         stateMessage={translateNow("dashboard.recentActivity.empty")}
         columns={activityColumns()}
         pagination={
-          rows.length > 10 ? (
+          rows.length > 10 || mayHaveOlder ? (
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 type="button"
@@ -148,6 +172,16 @@ export function ProviderActivityPanel({ activity }: { activity: ProviderActivity
               >
                 {translateNow("provider.activity.older")}
               </Button>
+              {mayHaveOlder && start + pageRows.length >= rows.length ? (
+                <Button type="button" size="sm" variant="outline" onClick={() => void loadOlder()}>
+                  {translateNow("provider.activity.loadOlder")}
+                </Button>
+              ) : null}
+              {olderError ? (
+                <span className="text-caption text-status-danger" role="alert">
+                  {translateNow("provider.activity.loadOlderFailed")}
+                </span>
+              ) : null}
             </div>
           ) : undefined
         }

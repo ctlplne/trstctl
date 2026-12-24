@@ -339,7 +339,7 @@ export function CAHierarchy() {
     toast({
       kind: "success",
       title: authority.kind === "root" ? "Root CA created" : "Intermediate CA created",
-      description: `${authority.common_name} (serial ${shortSerial(authority.serial)})`,
+      description: `${authority.common_name} (serial ${shortSerial(certificateSerial(authority.serial))})`,
     });
     void refreshAuthorities();
   }

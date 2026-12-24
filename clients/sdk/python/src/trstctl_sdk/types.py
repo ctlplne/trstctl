@@ -8302,6 +8302,7 @@ ExternalCAIssueRequest = TypedDict(
     {
         'csr_pem': str,
         'dns_names': list[str],
+        'owner_id': str,
         'profile_name': str,
         'requested_ekus': list[str],
         'ttl_seconds': int,
@@ -10376,10 +10377,12 @@ MDMDevice = TypedDict(
 MDMDeviceList = TypedDict(
     'MDMDeviceList',
     {
+        'counts_complete': bool,
         'failed': int,
         'guidance': str,
         'items': list[dict[str, Any]],
         'renewal_at_risk': int,
+        'total': int,
         'unobserved': int,
     },
     total=False,
@@ -11622,11 +11625,15 @@ NHIExposureSummary = TypedDict(
 NHIInventory = TypedDict(
     'NHIInventory',
     {
+        'complete': bool,
         'coverage': list[str],
         'generated_at': str,
         'items': list[dict[str, Any]],
+        'items_total': int,
+        'notice': str,
         'record_summary': dict[str, Any],
         'summary': dict[str, Any],
+        'truncated_sources': list[str],
         'without_owner_by_kind': dict[str, Any],
         'without_owner_scope': str,
     },
@@ -12947,10 +12954,14 @@ OwnershipAssignmentResult = TypedDict(
 OwnershipAttribution = TypedDict(
     'OwnershipAttribution',
     {
+        'complete': bool,
         'coverage': list[str],
         'generated_at': str,
         'items': list[dict[str, Any]],
+        'items_total': int,
+        'notice': str,
         'summary': dict[str, Any],
+        'truncated_sources': list[str],
         'without_owner_by_kind': dict[str, Any],
         'without_owner_scope': str,
     },
@@ -16787,6 +16798,17 @@ RotationRunList = TypedDict(
     total=False,
 )
 
+SCEPIssuer = TypedDict(
+    'SCEPIssuer',
+    {
+        'ca': str,
+        'detail': str,
+        'fallback': str,
+        'served': bool,
+    },
+    total=False,
+)
+
 SPIFFEQualification = TypedDict(
     'SPIFFEQualification',
     {
@@ -19938,7 +19960,10 @@ UnownedQueue = TypedDict(
         'items': list[dict[str, Any]],
         'next_cursor': str,
         'records': list[dict[str, Any]],
+        'records_complete': bool,
+        'records_notice': str,
         'records_total': int,
+        'records_truncated_sources': list[str],
         'total': int,
     },
     total=False,

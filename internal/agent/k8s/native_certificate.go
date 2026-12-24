@@ -310,7 +310,7 @@ func (c *IssuerController) issueNativeCertificate(ctx context.Context, namespace
 			leafSigner.Destroy()
 			return time.Time{}, "", fmt.Errorf("k8s: build CSR for trstctl Certificate %s: %w", name, err)
 		}
-		chainPEM, err := c.signer.Sign(ctx, csrDER, config.limitTTL(defaultCertificateTTL))
+		chainPEM, err := c.signer.Sign(withDefaultLifetime(ctx, config.ttlCap), csrDER, config.limitTTL(defaultCertificateTTL))
 		if err != nil {
 			leafSigner.Destroy()
 			return time.Time{}, "", fmt.Errorf("k8s: sign trstctl Certificate %s: %w", name, err)

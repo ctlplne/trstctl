@@ -368,7 +368,9 @@ func (r *externalCARegistry) IssueExternalCA(ctx context.Context, tenantID, id, 
 		RequestBinding:          requestBinding,
 		// The caller states the CSR key's origin (the served route: requester);
 		// a control-plane caller leaves it empty and records its own (A121).
-		KeyOrigin: req.KeyOrigin,
+		KeyOrigin:     req.KeyOrigin,
+		OwnerID:       req.OwnerID,
+		RenewsLeafDER: req.RenewsLeafDER,
 	}, ca.ExternalIssueKey(idempotencyKey, id))
 	if err != nil {
 		if errors.Is(err, store.ErrIdempotencyConflict) || errors.Is(err, orchestrator.ErrIdempotencyConflict) {

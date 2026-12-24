@@ -608,6 +608,11 @@ export const providerApi = {
     const out = await providerReq<{ items: ProviderActivity[] | null }>("/provider/v1/activity?limit=250");
     return out.items ?? [];
   },
+  // The activity older than the given sequence number, for the rows past the newest 250.
+  listOlderActivity: async (before: number): Promise<ProviderActivity[]> => {
+    const out = await providerReq<{ items: ProviderActivity[] | null }>(`/provider/v1/activity?limit=250&cursor=${before}`);
+    return out.items ?? [];
+  },
   listOperatorAccess: async (): Promise<ProviderOperatorAccess[]> => {
     const out = await providerReq<{ operators: ProviderOperatorAccess[] | null }>("/provider/v1/operators");
     return out.operators ?? [];

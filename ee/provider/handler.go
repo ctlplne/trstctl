@@ -312,12 +312,25 @@ func (h *handler) listActivity(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = parsed
 	}
-	items, err := h.svc.ListActivity(r.Context(), op, limit)
+	var before uint64
+	if raw := strings.TrimSpace(r.URL.Query().Get("cursor")); raw != "" {
+		parsed, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil || parsed == 0 {
+			writeProviderError(w, operatorInput(errors.New("provider: activity cursor is not one this server issued")))
+			return
+		}
+		before = parsed
+	}
+	items, more, err := h.svc.ListActivity(r.Context(), op, limit, before)
 	if err != nil {
 		writeProviderError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	next := ""
+	if more && len(items) > 0 {
+		next = strconv.FormatUint(items[len(items)-1].Sequence, 10)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": next})
 }
 
 func (h *handler) isMutation(r *http.Request) bool {

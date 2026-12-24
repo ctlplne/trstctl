@@ -2255,6 +2255,7 @@ func (s *Server) appendAuditAPIOptions(d Deps, options *[]api.Option) *audit.Ser
 // one named startup stage instead of growing configureAPI for every protocol.
 func (s *Server) appendProtocolQualificationOptions(d Deps, options *[]api.Option) {
 	s.appendCMPQualificationOption(d, options)
+	s.appendSCEPIssuerOption(d, options)
 	s.appendTSAQualificationOption(d, options)
 	// A145: TSA certificate rotation and revocation resolve the served TSA at
 	// call time, like auditTimestamper; protocols mount after the API.

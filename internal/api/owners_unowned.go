@@ -46,6 +46,12 @@ type UnownedQueue struct {
 	// takes, and RecordsTotal their number: the same definition the ownership page counts.
 	Records      []UnownedRecord `json:"records"`
 	RecordsTotal int             `json:"records_total"`
+	// RecordsComplete is false when a source has more records than the inventory reads;
+	// RecordsTruncatedSources names those sources and RecordsNotice says it in words.
+	// Records lists the first rows only: it holds at most maxUnownedRecords of RecordsTotal.
+	RecordsComplete         bool     `json:"records_complete"`
+	RecordsTruncatedSources []string `json:"records_truncated_sources"`
+	RecordsNotice           string   `json:"records_notice,omitempty"`
 }
 
 // UnownedRecord is a certificate, finding or other inventory record without an effective owner.
@@ -128,6 +134,8 @@ func (a *API) listUnownedIdentities(w http.ResponseWriter, r *http.Request) {
 	}
 	out.Total = len(out.Items)
 	out.Records = []UnownedRecord{}
+	out.RecordsComplete = true
+	out.RecordsTruncatedSources = []string{}
 	if r.URL.Query().Get("cursor") == "" {
 		attribution, err := a.ownershipAttribution(r.Context(), tenantID)
 		if err != nil {
@@ -135,6 +143,11 @@ func (a *API) listUnownedIdentities(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		out.RecordsTotal = attribution.Summary["orphaned"]
+		out.RecordsComplete = attribution.Complete
+		out.RecordsTruncatedSources = attribution.TruncatedSources
+		if !attribution.Complete {
+			out.RecordsNotice = incompleteInventoryNotice(attribution.TruncatedSources)
+		}
 		for _, item := range attribution.Items {
 			if item.AttributionStatus == "orphaned" && len(out.Records) < maxUnownedRecords {
 				out.Records = append(out.Records, UnownedRecord{ID: item.ID, Kind: item.Kind, Name: item.DisplayName})

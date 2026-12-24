@@ -6014,6 +6014,7 @@ export interface ExternalCAHeldIssueResume {
 export interface ExternalCAIssueRequest {
   csr_pem: string;
   dns_names: string[];
+  owner_id?: string;
   profile_name?: string;
   requested_ekus?: string[];
   ttl_seconds?: number;
@@ -7504,10 +7505,12 @@ export interface MDMDevice {
 }
 
 export interface MDMDeviceList {
+  counts_complete?: boolean;
   failed: number;
   guidance: string;
   items: MDMDevice[];
   renewal_at_risk?: number;
+  total?: number;
   unobserved: number;
 }
 
@@ -8402,11 +8405,15 @@ export interface NHIExposureSummary {
 }
 
 export interface NHIInventory {
+  complete?: boolean;
   coverage: string[];
   generated_at: string;
   items: NHIInventoryItem[];
+  items_total?: number;
+  notice?: string;
   record_summary: NHIInventoryRecordSummary;
   summary: Record<string, unknown>;
+  truncated_sources?: string[];
   without_owner_by_kind?: Record<string, unknown>;
   without_owner_scope?: string;
 }
@@ -9387,10 +9394,14 @@ export interface OwnershipAssignmentResult {
 }
 
 export interface OwnershipAttribution {
+  complete?: boolean;
   coverage: string[];
   generated_at: string;
   items: OwnershipAttributionItem[];
+  items_total?: number;
+  notice?: string;
   summary: Record<string, unknown>;
+  truncated_sources?: string[];
   without_owner_by_kind?: Record<string, unknown>;
   without_owner_scope?: string;
 }
@@ -12097,6 +12108,13 @@ export interface RotationRunList {
   total?: number;
 }
 
+export interface SCEPIssuer {
+  ca: "managed" | "built_in";
+  detail: string;
+  fallback?: string;
+  served: boolean;
+}
+
 export interface SPIFFEQualification {
   blockers: string[];
   checked_at: string;
@@ -14338,7 +14356,10 @@ export interface UnownedQueue {
   items: UnownedIdentity[];
   next_cursor?: string;
   records?: { id: string; kind: string; name: string }[];
+  records_complete?: boolean;
+  records_notice?: string;
   records_total?: number;
+  records_truncated_sources?: string[];
   total: number;
 }
 

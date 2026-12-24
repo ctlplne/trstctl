@@ -1076,7 +1076,7 @@ func (h *caHierarchyService) IssueIntermediateCSR(ctx context.Context, tenantID,
 	}
 	out := append([]byte{}, issued.CertificatePEM...)
 	out = append(out, []byte(ca.CertificatePEM)...)
-	return api.CAIssuedIntermediate{CertificatePEM: string(out), Serial: info.SerialNumber, NotAfter: info.NotAfter}, nil
+	return api.CAIssuedIntermediate{CertificatePEM: string(out), Serial: store.DisplaySerial(info.SerialNumber), NotAfter: info.NotAfter}, nil
 }
 
 func (h *caHierarchyService) IssueLeaf(ctx context.Context, tenantID, caID string, req api.CAIssueLeafRequest) (api.CAIssuedLeaf, error) {
@@ -1193,7 +1193,7 @@ func (h *caHierarchyService) IssueLeaf(ctx context.Context, tenantID, caID strin
 	}); err != nil {
 		return api.CAIssuedLeaf{}, caHierarchyConflict(err)
 	}
-	return api.CAIssuedLeaf{CertificatePEM: string(out), Serial: info.SerialNumber, NotAfter: info.NotAfter}, nil
+	return api.CAIssuedLeaf{CertificatePEM: string(out), Serial: store.DisplaySerial(info.SerialNumber), NotAfter: info.NotAfter}, nil
 }
 
 func managedCALeafEvent(caID string, der []byte, info certinfo.Info) projections.CAEndEntityInventoried {
@@ -2104,7 +2104,7 @@ func authorityResponse(c store.CAAuthority) api.CAAuthority {
 	out := api.CAAuthority{
 		ID: c.ID, TenantID: c.TenantID, ParentID: c.ParentID, CommonName: c.CommonName,
 		Kind: c.Kind, Status: c.Status, CertificatePEM: c.CertificatePEM, SignerHandle: c.SignerHandle,
-		Serial: c.Serial, NotAfter: c.NotAfter, MaxPathLen: c.MaxPathLen,
+		Serial: store.DisplaySerial(c.Serial), NotAfter: c.NotAfter, MaxPathLen: c.MaxPathLen,
 		PermittedDNSNames: c.PermittedDNSNames, ExtendedKeyUsages: c.EKUs, ReplacesID: c.ReplacesID, CreatedAt: c.CreatedAt,
 		RevokedAt: c.RevokedAt, RevocationReason: c.RevocationReason,
 	}

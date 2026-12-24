@@ -492,6 +492,12 @@ commands accept `--limit` and `--cursor`. Use the same values as `limit` and
 `cursor` on the corresponding GET routes. The limit is 1 to 500. The default
 is 200 gaps or 100 disagreements. Exception history returns all entries
 unless you request paging. With only a cursor it returns up to 100 entries.
+The inventory behind the ownership page and `owners unowned` reads up to 50,000 records of each kind
+(certificates, tokens, agents, findings and the rest). When a kind holds more, the answer says so:
+`complete` is `false`, `truncated_sources` names the kinds that were cut, `notice` says it in words, and the
+console, the CLI and the MCP tools show that sentence. Every count then covers the records read, and no
+answer claims to be complete when it is not. A list that shows only the first rows says "the first N of M":
+`items_total` is the number of records the counts cover, and `owners unowned` lists the first 200 of `records_total`.
 The returned counts describe one page. On the first page `owners unowned` also lists
 the certificates, findings and other records that no owner answers for (`records`, the first
 200, and `records_total` for their number): the same definition that the ownership page

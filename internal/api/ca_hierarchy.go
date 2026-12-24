@@ -8,6 +8,8 @@ import (
 	"encoding/pem"
 	"errors"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -947,6 +949,10 @@ func (a *API) evaluateHierarchyLeaf(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	if ttlSeconds, err = a.leafFallbackLifetimeSeconds(r, tenantID, req.ProfileName, ttlSeconds); err != nil {
+		a.writeError(w, err)
+		return
+	}
 	evaluation, err := a.caHierarchy.EvaluateLeaf(r.Context(), tenantID, r.PathValue("id"), CAIssueLeafRequest{
 		CSRDER: block.Bytes, TTLSeconds: ttlSeconds, Usages: req.Usages, ProfileName: strings.TrimSpace(req.ProfileName),
 	})
@@ -969,7 +975,7 @@ func (a *API) issueHierarchyLeaf(w http.ResponseWriter, r *http.Request) {
 		if err := decodeJSON(r, &req); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
-		issued, err := a.issueManagedLeaf(ctx, tenantID, id, req)
+		issued, err := a.issueManagedLeaf(ctx, tenantID, id, req, r.URL.Query())
 		if err != nil {
 			return 0, nil, err
 		}
@@ -978,8 +984,9 @@ func (a *API) issueHierarchyLeaf(w http.ResponseWriter, r *http.Request) {
 }
 
 // issueManagedLeaf issues one leaf from a managed CA under the issuance gate: the tenant policy,
-// the profile's approval rules and the leaf evaluation all apply, whoever asks.
-func (a *API) issueManagedLeaf(ctx context.Context, tenantID, id string, req caIssueLeafJSON) (CAIssuedLeaf, error) {
+// the profile's approval rules and the leaf evaluation all apply, whoever asks. query says whether
+// the caller named the lifetime or only sent its own fallback (see fallbackLifetimeSeconds).
+func (a *API) issueManagedLeaf(ctx context.Context, tenantID, id string, req caIssueLeafJSON, query url.Values) (CAIssuedLeaf, error) {
 	block, _ := pem.Decode([]byte(req.CSRPem))
 	if block == nil || block.Type != "CERTIFICATE REQUEST" {
 		return CAIssuedLeaf{}, errStatus(http.StatusBadRequest, "csr_pem must contain one CERTIFICATE REQUEST PEM block")
@@ -1019,6 +1026,9 @@ func (a *API) issueManagedLeaf(ctx context.Context, tenantID, id string, req caI
 	}
 	if req.TTLSeconds == 0 && profileRequirement.ProfileID != "" {
 		req.TTLSeconds = profileRequirement.EffectiveTTLSeconds
+	}
+	if req.TTLSeconds, err = fallbackLifetimeSeconds(query, profileRequirement, req.TTLSeconds); err != nil {
+		return CAIssuedLeaf{}, err
 	}
 	csrDigest := crypto.SHA256Hex(block.Bytes)
 	evaluation, err := a.caHierarchy.EvaluateLeaf(ctx, tenantID, id, CAIssueLeafRequest{
@@ -1346,6 +1356,39 @@ func (a *API) writeCAHierarchyError(w http.ResponseWriter, err error) bool {
 		return false
 	}
 	return true
+}
+
+// A caller that names no lifetime still sends one, its own fallback, with ttl_is_default set.
+// The profile's default_validity then replaces the fallback, never above ttl_max_seconds when
+// that is set. A server of an older release ignores both and signs for the fallback, so the
+// caller works against either.
+func fallbackLifetimeSeconds(query url.Values, requirement orchestrator.ProfileApprovalRequirement, seconds int64) (int64, error) {
+	if query.Get("ttl_is_default") != "true" || !requirement.DefaultValiditySet {
+		return seconds, nil
+	}
+	chosen := requirement.EffectiveTTLSeconds
+	if raw := query.Get("ttl_max_seconds"); raw != "" {
+		ceiling, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || ceiling < 1 {
+			return 0, errStatus(http.StatusBadRequest, "ttl_max_seconds must be a positive whole number of seconds")
+		}
+		chosen = min(chosen, ceiling)
+	}
+	return chosen, nil
+}
+
+// leafFallbackLifetimeSeconds applies fallbackLifetimeSeconds to the profile the request
+// selects, or the served default profile as issuance does.
+func (a *API) leafFallbackLifetimeSeconds(r *http.Request, tenantID, profileName string, seconds int64) (int64, error) {
+	name := firstNonEmpty(profileName, a.gate.Profile)
+	if r.URL.Query().Get("ttl_is_default") != "true" || name == "" || a.orch == nil {
+		return seconds, nil
+	}
+	requirement, err := a.orch.ProfileApprovalRequirementByName(r.Context(), tenantID, name)
+	if err != nil {
+		return 0, err
+	}
+	return fallbackLifetimeSeconds(r.URL.Query(), requirement, seconds)
 }
 
 // leafLifetimeSeconds is the lifetime a managed-CA leaf request asks for: the one it

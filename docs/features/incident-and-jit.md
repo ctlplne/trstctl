@@ -2216,7 +2216,9 @@ panel releases it — after a confirmation that every approver is notified — a
 username, password, current one-time code and the hardware key holders once, with a check-in
 that rotates the password; its emergency grants table records another approver's
 post-incident review. Only an eligible sole operator in a tenant with
-single-operator mode enabled can explicitly confirm their own review. Regulated
+single-operator mode enabled can explicitly confirm their own review. When an automatic
+review rule approves its author's own request in single-operator mode, the approval records the
+reason that the operator gave with the request, or else who approved alone and why that was allowed. Regulated
 governance disallows this exception. The review table marks a single-operator
 decision separately.
 

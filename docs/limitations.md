@@ -4611,7 +4611,8 @@ than sending an operator looking for a credential that was never there.
   its own waiting or completed outcome instead of reporting invented health.
   RENEWAL-WINDOW AWARENESS FOR OFFLINE DEVICES is served on the device list:
   each correlated device with a certificate carries `renewal_at_risk` and a
-  detail naming the dates, computed from the identity's expiry against the
+  detail naming the dates (the list shows the first 200 devices; `total` and the counts of
+  failed, unobserved and at-risk devices cover up to 50,000, and `counts_complete` is false beyond that), computed from the identity's expiry against the
   DEVICE'S OWN last check-in (Intune `lastSyncDateTime` / Jamf
   `lastContactTime` — never the poll time, which would make every device look
   fresh on every poll and defeat the check). A device inside its renewal

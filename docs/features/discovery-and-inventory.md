@@ -2083,7 +2083,7 @@ When you find a credential you didn't expect, follow it into the
 
 ## Pitfalls & limits
 
-Certificate Transparency monitoring passes over a log entry it cannot parse instead of stopping that log, matches a watched hostname against a parent wildcard certificate, reads only the requested window of entries from a log, and shows a closed failure reason (unreachable, dns_failed, blocked_by_egress_policy, tls_failed, timeout, http_status_N, malformed_response) rather than transport text. Cloud certificate, secret-store, access-key, KMS and load-balancer readers stop at fixed page, item and tree-depth bounds and at a repeated page token, and network and SSH sweeps judge the address a hostname resolves to by the same reserved-range rules as a literal address.
+Certificate Transparency monitoring raises one alert for a certificate, however many logs hold it and whether it is the precertificate or the certificate; the alert names the logs. It passes over a log entry it cannot parse instead of stopping that log, matches a watched hostname against a parent wildcard certificate, reads only the requested window of entries from a log, and shows a closed failure reason (unreachable, dns_failed, blocked_by_egress_policy, tls_failed, timeout, http_status_N, malformed_response) rather than transport text. Cloud certificate, secret-store, access-key, KMS and load-balancer readers stop at fixed page, item and tree-depth bounds and at a repeated page token, and network and SSH sweeps judge the address a hostname resolves to by the same reserved-range rules as a literal address.
 
 Be precise about what runs in the server today versus what ships as tested library
 code awaiting control-plane wiring (this matters for an honest evaluation — see also

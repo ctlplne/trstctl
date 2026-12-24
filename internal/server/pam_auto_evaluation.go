@@ -246,7 +246,7 @@ func (s *pamService) pamEnsureReviewedRequest(ctx context.Context, tenantID stri
 			approver = intent.Requester
 			system = events.ContextWithActor(work, events.Actor{Subject: approver, Roles: slices.Clone(actor.Roles)})
 			decision.Approver, decision.SoleOperator = approver, true
-			decision.Reason = fmt.Sprintf("rule %s@%d matched; single-operator approval of its author's own request", evaluated.Rule.Name, evaluated.Rule.Revision)
+			decision.Reason = pamSoleRuleReason(intent.Requester, intent.Reason, *evaluated.Rule)
 		} else {
 			conflict, err := s.pamApprovalPrincipalConflict(work, tenantID, evaluated.Rule.SavedBy, intent.Requester)
 			if err != nil {
@@ -542,4 +542,15 @@ func (s *pamService) pamStandingApprovalInForce(ctx context.Context, tenantID, r
 		}
 	}
 	return nil
+}
+
+// pamSoleRuleReason is the reason recorded when a rule approves its author's own request under
+// single-operator mode: the reason the operator gave, or else who acted alone and why that was
+// allowed.
+func pamSoleRuleReason(requester, operatorReason string, rule store.PAMAutoApprovalRule) string {
+	if reason := strings.TrimSpace(operatorReason); reason != "" {
+		return reason
+	}
+	return fmt.Sprintf("%s approved their own request alone. They are the only operator in this tenant and turned single-operator mode on, and rule %s@%d, which they saved, matched.",
+		requester, rule.Name, rule.Revision)
 }

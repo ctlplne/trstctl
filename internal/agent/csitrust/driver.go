@@ -24,6 +24,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/wrapperspb"
+
+	"trstctl.com/trstctl/internal/grpcdrain"
 )
 
 // DriverName is the CSI driver pods name in their inline volumes.
@@ -191,7 +193,7 @@ func (d *Driver) Serve(ctx context.Context, socketPath string) error {
 	csi.RegisterNodeServer(server, d)
 	go func() {
 		<-ctx.Done()
-		server.GracefulStop()
+		grpcdrain.Stop(server, grpcdrain.Grace)
 	}()
 	if err := server.Serve(listener); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
 		return err

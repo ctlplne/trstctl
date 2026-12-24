@@ -436,7 +436,9 @@ source of challenges.
 
 Open **Certificates → Enrollment methods**, expand **Set up and operate
 methods**, and use **SCEP connection check** before connecting a real device or
-MDM profile. The screen shows the exact plan before it makes three same-origin
+MDM profile. The result also says which CA answers: the CA that signs your devices, or the
+built-in issuing CA, and why the built-in CA answers when the default rule binds a managed CA
+(`GET /api/v1/protocols/scep/issuer`). The screen shows the exact plan before it makes three same-origin
 requests:
 
 1. `GET /scep?operation=GetCACaps` must return HTTP 200, `text/plain`, and

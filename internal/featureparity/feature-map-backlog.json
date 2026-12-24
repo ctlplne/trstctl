@@ -8268,7 +8268,8 @@
             "status": "closed",
             "notes": "F55 closure adds one product-owned qualification contract without turning the browser into a CMP client. The authenticated, read-only POST checks the tenant's live mount and current certificate profile. It cannot issue, sign, persist, contact an external target or handle client credentials. Real p10cr execution remains a stock OpenSSL interoperability proof. Every server refusal now emits a closed, conservative CMP diagnosis: known protection, identity binding, renewal origin, profile, approval and capacity refusals name a repair; ambiguous parser, enroller, signer, persistence, or encoding failures remain unknown instead of guessing. The Protocols console renders preview, exact result, recovery, bounded receipts, and the full protected OpenSSL command. Focused Go and web tests prove the effect boundary, transport shape, no-secret result, retry journey, and diagnostics.",
             "api_surface": [
-                "qualifyCMP"
+                "qualifyCMP",
+                "getSCEPIssuer"
             ],
             "api_na": "",
             "cli_surface": [
@@ -8308,7 +8309,8 @@
                 },
                 "api": {
                     "evidence": [
-                        "OpenAPI operationId: qualifyCMP"
+                        "OpenAPI operationId: qualifyCMP",
+                        "OpenAPI operationId: getSCEPIssuer"
                     ],
                     "refs": [
                         "internal/api/api.go",

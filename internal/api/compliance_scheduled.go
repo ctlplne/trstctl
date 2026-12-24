@@ -180,7 +180,7 @@ func (a *API) scheduledCompliancePayload(ctx context.Context, tenantID string, s
 		return json.Marshal(scheduledInventorySnapshot{
 			Format: "trstctl.compliance.inventory-snapshot.v1", Counts: counts,
 			NHIInventory: inventory, NHIViewLimitPerSource: maxNHIInventoryRowsPerSource,
-			NHIViewMayBeIncomplete: inventorySourceMayBeTruncated(inventory),
+			NHIViewMayBeIncomplete: !inventory.Complete,
 		})
 	case "cbom_posture":
 		g, err := graph.BuildWith(ctx, a.store, tenantID, a.graphOptions(tenantID, graph.BuildOptions{}))
@@ -209,13 +209,6 @@ func (a *API) scheduledCompliancePayload(ctx context.Context, tenantID string, s
 	default:
 		return nil, errors.New("compliance: unsupported scheduled report type")
 	}
-}
-
-func inventorySourceMayBeTruncated(inventory nhiInventoryResponse) bool {
-	return inventory.RecordSummary.CertificateRecords >= maxNHIInventoryRowsPerSource ||
-		inventory.RecordSummary.APITokenRecords >= maxNHIInventoryRowsPerSource ||
-		inventory.RecordSummary.AgentRecords >= maxNHIInventoryRowsPerSource ||
-		inventory.RecordSummary.DiscoveryFindingRecords >= maxNHIInventoryRowsPerSource
 }
 
 func (a *API) buildScheduledAuditSummary(ctx context.Context, tenantID string, schedule store.ComplianceReportSchedule) (json.RawMessage, error) {

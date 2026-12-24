@@ -459,6 +459,9 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		_, _ = fmt.Fprintf(stderr, "%s: done\n", strings.Join(cmd.Name, " "))
 	} else {
 		writeJSON(stdout, respBody)
+		if status/100 == 2 {
+			sayInventoryLimits(stderr, cmd, respBody)
+		}
 		// Who gave neither a size nor a cursor may take the first page for the whole list.
 		if status/100 == 2 && cmd.paged() && !query.Has("limit") && !query.Has("cursor") {
 			sayThereIsMore(stderr, respBody)

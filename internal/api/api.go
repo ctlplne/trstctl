@@ -55,6 +55,8 @@ type API struct {
 	stopping      chan struct{} // closed by Stop
 	stopOnce      sync.Once
 	graphListings graph.ListingCache
+	// nhiTotals keeps the totals of large inventories for the Home page.
+	nhiTotals nhiSummaries
 	// verifiedScans keeps recent proofs of native scan rows against the event
 	// log for sealed rotations (see service_account_scan_source_cache.go).
 	verifiedScans verifiedScanSources
@@ -207,6 +209,7 @@ type API struct {
 	vaultCompat                *vaultCompatState
 	protocolProfile            ProtocolProfileControl
 	cmpQualificationPosture    CMPQualificationPosture
+	scepIssuerPosture          SCEPIssuerPostureFunc
 	tsaQualificationPosture    TSAQualificationPosture
 	spiffeQualificationPosture SPIFFEQualificationPosture
 	codeSigning                CodeSigningService
@@ -419,6 +422,7 @@ type config struct {
 	kmipClientRegistrations    func() bool
 	protocolProfile            ProtocolProfileControl
 	cmpQualificationPosture    CMPQualificationPosture
+	scepIssuerPosture          SCEPIssuerPostureFunc
 	tsaQualificationPosture    TSAQualificationPosture
 	spiffeQualificationPosture SPIFFEQualificationPosture
 	codeSigning                CodeSigningService
@@ -780,6 +784,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		vaultCompat:                 newVaultCompatState(cfg.eventLog, st),
 		protocolProfile:             cfg.protocolProfile,
 		cmpQualificationPosture:     cfg.cmpQualificationPosture,
+		scepIssuerPosture:           cfg.scepIssuerPosture,
 		tsaQualificationPosture:     cfg.tsaQualificationPosture,
 		spiffeQualificationPosture:  cfg.spiffeQualificationPosture,
 		codeSigning:                 cfg.codeSigning,
@@ -1505,6 +1510,7 @@ func (a *API) routes() []route {
 		{method: "GET", path: "/api/v1/setup/protocols", opID: "getProtocolProfile", summary: "Get the tenant-bound eval protocol profile status", handler: a.getProtocolProfile, resSchema: "ProtocolProfileStatus", successCode: "200", perm: authz.IssuersRead},
 		{method: "POST", path: "/api/v1/setup/protocols/activate", opID: "activateProtocolProfile", summary: "Activate the tenant-bound eval protocol profile", handler: a.activateProtocolProfile, resSchema: "ProtocolProfileStatus", successCode: "200", mutation: true, perm: authz.IssuersWrite},
 		{method: "POST", path: "/api/v1/protocols/cmp/qualification", opID: "qualifyCMP", summary: "Check the tenant-bound CMP endpoint without sending a PKIMessage, calling the signer, or writing state", handler: a.qualifyCMP, resSchema: "CMPQualification", successCode: "200", perm: authz.CertsRead},
+		{method: "GET", path: "/api/v1/protocols/scep/issuer", opID: "getSCEPIssuer", summary: "Say which CA answers SCEP clients: the built-in issuing CA, or the managed CA that signs the devices", handler: a.getSCEPIssuer, resSchema: "SCEPIssuer", successCode: "200", perm: authz.CertsRead},
 		{method: "GET", path: "/api/v1/protocols/tsa/certificates", opID: "listTSACertificates", summary: "List the timestamp authority's certificates and where relying parties check their status", handler: a.listTSACertificates, resSchema: "TSACertificateList", successCode: "200", perm: authz.CertsRead},
 		{method: "POST", path: "/api/v1/protocols/tsa/certificates/rotate", opID: "rotateTSACertificate", summary: "Move the timestamp authority onto a fresh signer-held key and certificate, optionally revoking the outgoing one", handler: a.rotateTSACertificate, reqSchema: "TSARotateRequest", resSchema: "TSARotation", successCode: "200", mutation: true, perm: authz.IssuersWrite},
 		{method: "POST", path: "/api/v1/protocols/tsa/certificates/{serial}/revoke", opID: "revokeTSACertificate", summary: "Revoke a timestamp authority certificate the authority no longer signs under", handler: a.revokeTSACertificate, pathParams: tsaSerialPath, reqSchema: "TSARevokeRequest", resSchema: "TSACertificate", successCode: "200", mutation: true, perm: authz.IssuersWrite},

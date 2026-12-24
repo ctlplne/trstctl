@@ -125,12 +125,16 @@ func (s *HTTPSigner) Sign(ctx context.Context, csrDER []byte, ttl time.Duration)
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.url, bytes.NewReader(body))
+	endpoint, err := signerEndpoint(ctx, s.url)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Idempotency-Key", signerIdempotencyKey(s.url, csrDER, ttl, csrUsagesFromContext(ctx)))
+	req.Header.Set("Idempotency-Key", signerIdempotencyKey(endpoint, csrDER, ttl, csrUsagesFromContext(ctx)))
 	resp, err := s.send(req)
 	if err != nil {
 		return nil, fmt.Errorf("k8s: signer request: %w", err)
@@ -178,7 +182,11 @@ func (s *HTTPSigner) Evaluate(ctx context.Context, csrDER []byte, ttl time.Durat
 	if err != nil {
 		return ApprovalDecision{}, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(s.url, "/")+"/evaluate", bytes.NewReader(body))
+	endpoint, err := signerEndpoint(ctx, strings.TrimSuffix(s.url, "/")+"/evaluate")
+	if err != nil {
+		return ApprovalDecision{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return ApprovalDecision{}, err
 	}
@@ -193,7 +201,7 @@ func (s *HTTPSigner) Evaluate(ctx context.Context, csrDER []byte, ttl time.Durat
 		return ApprovalDecision{}, fmt.Errorf("k8s: read evaluation response: %w", err)
 	}
 	if resp.StatusCode/100 != 2 {
-		return ApprovalDecision{}, fmt.Errorf("k8s: evaluation status %d: %s", resp.StatusCode, signerErrorContext(data, ""))
+		return ApprovalDecision{}, &SignerStatusError{Status: resp.StatusCode, Detail: signerErrorContext(data, "")}
 	}
 	var out struct {
 		Allowed bool   `json:"allowed"`

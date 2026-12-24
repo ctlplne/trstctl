@@ -15,6 +15,9 @@ import (
 	"context"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/agent/workloadapi"
 )
@@ -52,6 +55,18 @@ func (w Upstream) FetchWorkloadSVID(
 		})
 	}
 	return out, nil
+}
+
+// FetchJWTBundle implements workloadapi.JWTBundleUpstream. The bundle is a JWKS document.
+func (w Upstream) FetchJWTBundle(ctx context.Context) (trustDomain string, jwks []byte, err error) {
+	resp, err := w.c.FetchWorkloadSVID(ctx, &transport.FetchWorkloadSVIDRequest{JWTBundle: true})
+	if err != nil {
+		return "", nil, err
+	}
+	if len(resp.JWTBundle) == 0 || resp.TrustDomain == "" {
+		return "", nil, status.Error(codes.Unimplemented, "this control plane does not serve JWT bundles to host agents; upgrade it")
+	}
+	return resp.TrustDomain, resp.JWTBundle, nil
 }
 
 // unixOrZero converts a unix timestamp, leaving zero as the zero time.

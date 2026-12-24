@@ -43,17 +43,16 @@ func scanMDMCorrelation(row pgx.Row) (MDMDeviceCorrelation, error) {
 	return c, err
 }
 
-// ListMDMDeviceCorrelations returns the tenant's device correlations.
-func (s *Store) ListMDMDeviceCorrelations(ctx context.Context, tenantID, mdm string, limit int) ([]MDMDeviceCorrelation, error) {
-	if limit <= 0 || limit > 500 {
-		limit = 200
-	}
+// ListAllMDMDeviceCorrelations returns the correlations of every device, up to limit, newest first.
+// A caller that counts over them asks for one more than it can use, so it can tell a tenant with
+// exactly that many devices from one with more.
+func (s *Store) ListAllMDMDeviceCorrelations(ctx context.Context, tenantID, mdm string, limit int) ([]MDMDeviceCorrelation, error) {
 	var out []MDMDeviceCorrelation
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
 			`SELECT `+mdmCorrelationCols+` FROM mdm_device_correlations
 			  WHERE tenant_id = $1 AND ($2 = '' OR mdm = $2)
-			  ORDER BY updated_at DESC LIMIT $3`, tenantID, mdm, limit)
+			  ORDER BY updated_at DESC, mdm_device_id LIMIT $3`, tenantID, mdm, limit)
 		if err != nil {
 			return err
 		}

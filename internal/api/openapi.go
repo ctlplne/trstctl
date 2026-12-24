@@ -1219,6 +1219,7 @@ func componentSchemas() map[string]*Schema {
 	externalCAIssueReq := object(map[string]*Schema{
 		"csr_pem": str(), "dns_names": {Type: "array", Items: str()}, "ttl_seconds": {Type: "integer"},
 		"profile_name": str(), "requested_ekus": {Type: "array", Items: str()},
+		"owner_id": {Type: "string", Format: "uuid", Description: "The owner that answers for the certificate. When omitted, the owner of the certificate it replaces applies, and then the profile's default_owner_id."},
 	}, "csr_pem", "dns_names")
 	externalCAIssued := object(map[string]*Schema{
 		"certificate_pem": str(), "serial": str(), "not_after": timestamp(), "issuer": str(),
@@ -3094,6 +3095,10 @@ func componentSchemas() map[string]*Schema {
 		"coverage":              {Type: "array", Items: str()},
 		"without_owner_by_kind": {Type: "object", Description: "the records of this inventory that name no owner, by kind", AdditionalProperties: &Schema{Type: "integer"}},
 		"without_owner_scope":   {Type: "string", Description: "what without_owner_by_kind counts and which other views count fewer kinds of record"},
+		"complete":              {Type: "boolean", Description: "false when a source holds more records than the inventory reads; the counts then cover the records read"},
+		"truncated_sources":     {Type: "array", Items: str(), Description: "the sources that were cut at the limit"},
+		"items_total":           {Type: "integer", Description: "the number of records the counts cover; items holds the first rows of them when limit is set"},
+		"notice":                {Type: "string", Description: "says in words that the counts are not complete; absent when they are"},
 	}, "generated_at", "items", "summary", "record_summary", "coverage")
 	nhiShadowSummary := object(map[string]*Schema{
 		"total_analyzed": {Type: "integer"},
@@ -3525,6 +3530,10 @@ func componentSchemas() map[string]*Schema {
 		"coverage":              {Type: "array", Items: str()},
 		"without_owner_by_kind": {Type: "object", Description: "the records no owner could be attributed to, by kind", AdditionalProperties: &Schema{Type: "integer"}},
 		"without_owner_scope":   {Type: "string", Description: "what without_owner_by_kind counts and which other views count fewer kinds of record"},
+		"complete":              {Type: "boolean", Description: "false when a source holds more records than the inventory reads; the counts then cover the records read"},
+		"truncated_sources":     {Type: "array", Items: str(), Description: "the sources that were cut at the limit"},
+		"items_total":           {Type: "integer", Description: "the number of records the counts cover; items holds the first rows of them when limit is set"},
+		"notice":                {Type: "string", Description: "says in words that the counts are not complete; absent when they are"},
 	}, "generated_at", "items", "summary", "coverage")
 	connectorCatalogItem := object(map[string]*Schema{
 		"name": str(), "kind": str(), "delivery_mode": str(), "rollback": str(),
@@ -6643,7 +6652,10 @@ func componentSchemas() map[string]*Schema {
 		"records": {Type: "array", Description: "On the first page: the certificates and findings that no owner answers for, as the ownership page counts them. Each id is the one an assignment takes.", Items: object(map[string]*Schema{
 			"id": str(), "kind": str(), "name": str(),
 		}, "id", "kind", "name")},
-		"records_total": {Type: "integer", Description: "How many records have no effective owner, of which records lists the first 200."},
+		"records_total":             {Type: "integer", Description: "How many records have no effective owner, of which records lists the first 200."},
+		"records_complete":          {Type: "boolean", Description: "false when a source holds more records than the inventory reads; records_total then covers the records read"},
+		"records_truncated_sources": {Type: "array", Items: str(), Description: "the sources that were cut at the limit"},
+		"records_notice":            {Type: "string", Description: "says in words that records_total is not complete; absent when it is"},
 	}, "items", "counts", "total", "guidance")
 	// H4: what blocks a CA key's destruction.
 	retirementDependent := object(map[string]*Schema{
@@ -6952,6 +6964,8 @@ func componentSchemas() map[string]*Schema {
 		// at-risk is counted apart from failed: nothing failed yet, and that
 		// is exactly the problem.
 		"renewal_at_risk": {Type: "integer"}, "guidance": str(),
+		"total":           {Type: "integer", Description: "the devices that failed, unobserved and renewal_at_risk count; items holds the first 200 of them"},
+		"counts_complete": {Type: "boolean", Description: "false when there are more devices than the counts read; total is then the number read"},
 	}, "items", "failed", "unobserved", "guidance")
 	mdmPollScheduleSchema := object(map[string]*Schema{
 		"configured": {Type: "boolean"},
@@ -10432,8 +10446,14 @@ func componentSchemas() map[string]*Schema {
 			"challenge":  {Type: "string", Format: "byte", Description: "Base64 challenge. Pass SHA-256(\"trstctl-tpm-quote-v1\" || 0x00 || big-endian uint32 length of the challenge || challenge || binding) to TPM2_Quote as qualifyingData, and send the challenge back in the quote envelope's challenge field. The binding is the DER SubjectPublicKeyInfo of the public key the credential is requested for; for an SSH user certificate it is the public key line as sent; for a privileged session, which has no key, it is \"trstctl-pam-requester-v1\" || 0x00 || the requesting subject."},
 			"expires_at": timestamp(),
 		}, "method", "challenge", "expires_at"),
-		"CMPQualificationCheck":                   cmpQualificationCheck,
-		"CMPQualification":                        cmpQualification,
+		"CMPQualificationCheck": cmpQualificationCheck,
+		"CMPQualification":      cmpQualification,
+		"SCEPIssuer": object(map[string]*Schema{
+			"served":   {Type: "boolean"},
+			"ca":       {Type: "string", Enum: []string{"managed", "built_in"}, Description: "managed: the CA that signs the devices answers; built_in: the built-in issuing CA answers"},
+			"fallback": {Type: "string", Description: "why the built-in CA answers when a managed CA was wanted: constraints, signing or unavailable"},
+			"detail":   str(),
+		}, "served", "ca", "detail"),
 		"TSAQualificationCheck":                   tsaQualificationCheck,
 		"TSAQualification":                        tsaQualification,
 		"TSACertificate":                          tsaCertificate,

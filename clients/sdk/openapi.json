@@ -31512,6 +31512,11 @@
             },
             "type": "array"
           },
+          "owner_id": {
+            "description": "The owner that answers for the certificate. When omitted, the owner of the certificate it replaces applies, and then the profile's default_owner_id.",
+            "format": "uuid",
+            "type": "string"
+          },
           "profile_name": {
             "type": "string"
           },
@@ -38970,6 +38975,10 @@
       },
       "MDMDeviceList": {
         "properties": {
+          "counts_complete": {
+            "description": "false when there are more devices than the counts read; total is then the number read",
+            "type": "boolean"
+          },
           "failed": {
             "type": "integer"
           },
@@ -38983,6 +38992,10 @@
             "type": "array"
           },
           "renewal_at_risk": {
+            "type": "integer"
+          },
+          "total": {
+            "description": "the devices that failed, unobserved and renewal_at_risk count; items holds the first 200 of them",
             "type": "integer"
           },
           "unobserved": {
@@ -42790,6 +42803,10 @@
       },
       "NHIInventory": {
         "properties": {
+          "complete": {
+            "description": "false when a source holds more records than the inventory reads; the counts then cover the records read",
+            "type": "boolean"
+          },
           "coverage": {
             "items": {
               "type": "string"
@@ -42806,11 +42823,26 @@
             },
             "type": "array"
           },
+          "items_total": {
+            "description": "the number of records the counts cover; items holds the first rows of them when limit is set",
+            "type": "integer"
+          },
+          "notice": {
+            "description": "says in words that the counts are not complete; absent when they are",
+            "type": "string"
+          },
           "record_summary": {
             "$ref": "#/components/schemas/NHIInventoryRecordSummary"
           },
           "summary": {
             "type": "object"
+          },
+          "truncated_sources": {
+            "description": "the sources that were cut at the limit",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "without_owner_by_kind": {
             "additionalProperties": {
@@ -47198,6 +47230,10 @@
       },
       "OwnershipAttribution": {
         "properties": {
+          "complete": {
+            "description": "false when a source holds more records than the inventory reads; the counts then cover the records read",
+            "type": "boolean"
+          },
           "coverage": {
             "items": {
               "type": "string"
@@ -47214,8 +47250,23 @@
             },
             "type": "array"
           },
+          "items_total": {
+            "description": "the number of records the counts cover; items holds the first rows of them when limit is set",
+            "type": "integer"
+          },
+          "notice": {
+            "description": "says in words that the counts are not complete; absent when they are",
+            "type": "string"
+          },
           "summary": {
             "type": "object"
+          },
+          "truncated_sources": {
+            "description": "the sources that were cut at the limit",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "without_owner_by_kind": {
             "additionalProperties": {
@@ -59792,6 +59843,34 @@
         ],
         "type": "object"
       },
+      "SCEPIssuer": {
+        "properties": {
+          "ca": {
+            "description": "managed: the CA that signs the devices answers; built_in: the built-in issuing CA answers",
+            "enum": [
+              "managed",
+              "built_in"
+            ],
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "fallback": {
+            "description": "why the built-in CA answers when a managed CA was wanted: constraints, signing or unavailable",
+            "type": "string"
+          },
+          "served": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "served",
+          "ca",
+          "detail"
+        ],
+        "type": "object"
+      },
       "SPIFFEQualification": {
         "properties": {
           "blockers": {
@@ -70625,9 +70704,24 @@
             },
             "type": "array"
           },
+          "records_complete": {
+            "description": "false when a source holds more records than the inventory reads; records_total then covers the records read",
+            "type": "boolean"
+          },
+          "records_notice": {
+            "description": "says in words that records_total is not complete; absent when it is",
+            "type": "string"
+          },
           "records_total": {
             "description": "How many records have no effective owner, of which records lists the first 200.",
             "type": "integer"
+          },
+          "records_truncated_sources": {
+            "description": "the sources that were cut at the limit",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "total": {
             "type": "integer"
@@ -87457,6 +87551,22 @@
               "format": "uuid",
               "type": "string"
             }
+          },
+          {
+            "description": "true when ttl_seconds is the caller's fallback and not a lifetime it asked for: a default_validity of the profile then replaces it",
+            "in": "query",
+            "name": "ttl_is_default",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "with ttl_is_default, the longest lifetime that the profile's default_validity may give",
+            "in": "query",
+            "name": "ttl_max_seconds",
+            "schema": {
+              "type": "integer"
+            }
           }
         ],
         "requestBody": {
@@ -87524,6 +87634,22 @@
             "schema": {
               "format": "uuid",
               "type": "string"
+            }
+          },
+          {
+            "description": "true when ttl_seconds is the caller's fallback and not a lifetime it asked for: a default_validity of the profile then replaces it",
+            "in": "query",
+            "name": "ttl_is_default",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "with ttl_is_default, the longest lifetime that the profile's default_validity may give",
+            "in": "query",
+            "name": "ttl_max_seconds",
+            "schema": {
+              "type": "integer"
             }
           }
         ],
@@ -116055,6 +116181,53 @@
           }
         ],
         "summary": "Check the tenant-bound CMP endpoint without sending a PKIMessage, calling the signer, or writing state",
+        "x-trstctl-permission": "certs:read"
+      }
+    },
+    "/api/v1/protocols/scep/issuer": {
+      "get": {
+        "operationId": "getSCEPIssuer",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCEPIssuer"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Say which CA answers SCEP clients: the built-in issuing CA, or the managed CA that signs the devices",
         "x-trstctl-permission": "certs:read"
       }
     },

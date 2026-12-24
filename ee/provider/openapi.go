@@ -121,7 +121,8 @@ func providerOpenAPIDocument(saml, scim bool) map[string]any {
 				"description": "Strong ETag returned by the exact customer's preceding GET /brand.", "schema": map[string]any{"type": "string"}})
 		}
 		if route.id == "listProviderActivity" {
-			params = append(params, map[string]any{"name": "limit", "in": "query", "required": false, "schema": map[string]any{"type": "integer", "minimum": 1}})
+			params = append(params, map[string]any{"name": "limit", "in": "query", "required": false, "schema": map[string]any{"type": "integer", "minimum": 1}},
+				map[string]any{"name": "cursor", "in": "query", "required": false, "description": "The next_cursor of the preceding page.", "schema": map[string]any{"type": "string"}})
 		}
 		if route.id == "listProviderBreakGlassGrants" {
 			params = append(params,
@@ -271,7 +272,7 @@ func providerOpenAPISchemas() map[string]any {
 		"ProviderProvisionRequest":  object(map[string]any{"slug": str, "name": str}, "slug", "name"),
 		"ProviderTenant":            object(map[string]any{"id": str, "slug": str, "name": str, "status": str, "created_at": time, "updated_at": time}, "id", "slug", "name", "status"),
 		"ProviderTenantList":        object(map[string]any{"tenants": array(providerSchemaRef("ProviderTenant"))}, "tenants"),
-		"ProviderActivityList":      object(map[string]any{"items": array(providerSchemaRef("ProviderActivity"))}, "items"),
+		"ProviderActivityList":      object(map[string]any{"items": array(providerSchemaRef("ProviderActivity")), "next_cursor": map[string]any{"type": "string", "description": "pass as cursor to read the older activity; empty when there is none"}}, "items"),
 		"ProviderActivity":          object(map[string]any{"sequence": integer, "event_id": str, "type": str, "tenant_id": str, "operator_id": str, "operator_email": str, "grant_id": str, "subject": str, "reason": str, "at": time, "request_event_id": str, "offboard_state": str, "can_continue_offboard": boolean}, "sequence", "event_id", "type", "at"),
 		"ProviderOperatorList":      object(map[string]any{"operators": array(providerSchemaRef("ProviderOperatorAccess"))}, "operators"),
 		"ProviderOperatorAccess":    object(map[string]any{"identity": providerSchemaRef("ProviderOperatorIdentity"), "delegations": array(providerSchemaRef("ProviderDelegation"))}, "identity", "delegations"),

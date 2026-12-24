@@ -90,7 +90,7 @@ func (a *API) issueCodeSigningKeyCertificate(w http.ResponseWriter, r *http.Requ
 			func(ctx context.Context, csrPEM string) (string, error) {
 				issued, err := a.issueManagedLeaf(ctx, tenantID, req.CAID, caIssueLeafJSON{
 					CSRPem: csrPEM, TTLSeconds: req.TTLSeconds, ProfileName: req.ProfileName,
-				})
+				}, nil)
 				return issued.CertificatePEM, err
 			})
 		switch {

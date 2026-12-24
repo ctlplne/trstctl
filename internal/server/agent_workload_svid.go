@@ -4,6 +4,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -48,10 +49,11 @@ func (a *agentService) FetchWorkloadSVID(ctx context.Context, req *transport.Fet
 		return nil, status.Error(codes.FailedPrecondition,
 			"this control plane does not serve workload identity")
 	}
-	if req == nil || len(req.PublicKeyDER) == 0 {
+	bundleOnly := req != nil && req.JWTBundle
+	if req == nil || (len(req.PublicKeyDER) == 0 && !bundleOnly) {
 		return nil, status.Error(codes.InvalidArgument, "public_key_der is required")
 	}
-	if len(req.Selectors) == 0 {
+	if len(req.Selectors) == 0 && !bundleOnly {
 		// No observation means no claim, and a claim of nothing must not match
 		// an entry that requires nothing — entries with no selectors are
 		// already unreachable by construction, and this keeps the request side
@@ -75,6 +77,9 @@ func (a *agentService) FetchWorkloadSVID(ctx context.Context, req *transport.Fet
 	resp, err := a.issueWorkloadSVID(ctx, info.TenantID, nodeID, req)
 	if err != nil {
 		return nil, err
+	}
+	if bundleOnly {
+		return resp, nil
 	}
 	a.recordAgentJobEvent(ctx, info.TenantID, "spiffe.workload.svid_issued_via_agent", map[string]any{
 		"agent": info.CommonName, "node": nodeID,
@@ -114,6 +119,18 @@ func (s *Server) issueWorkloadSVID(
 	}
 	wl := s.protocols.spiffe.wl
 	out := &transport.FetchWorkloadSVIDResponse{}
+
+	if req.JWTBundle {
+		bundle, err := wl.FetchJWTBundle(ctx)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "fetch JWT bundle: %v", err)
+		}
+		if out.JWTBundle, err = json.Marshal(bundle); err != nil {
+			return nil, status.Errorf(codes.Internal, "marshal JWT bundle: %v", err)
+		}
+		out.TrustDomain = wl.TrustDomain()
+		return out, nil
+	}
 
 	if len(req.Audience) > 0 {
 		jwts, err := wl.FetchJWTSVIDsForNode(ctx, nodeID, req.Audience, req.Selectors)

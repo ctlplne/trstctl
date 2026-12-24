@@ -130,6 +130,11 @@ export function OwnershipCockpit(props: OwnershipCockpitProps) {
                   : t("owners.cockpit.answer.gaps", { count: String(gaps.length) })}
           </h2>
           <p className="max-w-3xl text-sm text-muted-foreground">{t("owners.cockpit.answer.body")}</p>
+          {props.attribution.complete === false ? (
+            <p role="status" className="max-w-3xl text-sm text-risk-critical">
+              {t("owners.cockpit.incomplete", { sources: (props.attribution.truncated_sources ?? []).join(", ").replaceAll("_", " ") })}
+            </p>
+          ) : null}
           <div className="flex flex-wrap items-center gap-3">
             {missingPeople.length > 0 && (
               <Button

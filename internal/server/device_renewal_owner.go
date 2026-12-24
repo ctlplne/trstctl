@@ -32,6 +32,19 @@ func optionalOwner(id string) *string {
 	return &id
 }
 
+// renewedLeaf is the certificate that the admission checks of this enrollment proved it replaces,
+// or nil when they proved none.
+func renewedLeaf(ctx context.Context, tenant, protocol string, csr []byte) []byte {
+	if previous, ok := ctx.Value(acmeRenewsLeafKey{}).([]byte); ok {
+		return bytes.Clone(previous)
+	}
+	if proof, ok := ctx.Value(deviceRenewalKey{}).(deviceRenewal); ok &&
+		proof.tenantID == tenant && proof.protocol == protocol && proof.csrDigest == crypto.SHA256Hex(csr) {
+		return bytes.Clone(proof.previousDER)
+	}
+	return nil
+}
+
 func withDeviceRenewal(ctx context.Context, tenant, protocol, caID string, previous, csr []byte) context.Context {
 	return context.WithValue(ctx, deviceRenewalKey{}, deviceRenewal{
 		tenantID: tenant, protocol: protocol, caID: caID, csrDigest: crypto.SHA256Hex(csr), previousDER: bytes.Clone(previous),

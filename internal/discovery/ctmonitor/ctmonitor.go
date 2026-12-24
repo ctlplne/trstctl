@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -57,7 +58,10 @@ type LogPollResult struct {
 
 // Finding is one unexpected certificate observed in a CT log.
 type Finding struct {
-	LogURL      string
+	LogURL string
+	// Logs are all the logs in which this poll round saw the certificate, LogURL first. A
+	// certificate in two logs, or as a precertificate and a certificate, is one finding to alert on.
+	Logs        []string
 	Index       int64
 	Subject     string
 	Issuer      string
@@ -199,6 +203,21 @@ func New(fetch Fetcher, known KnownGood, alert Alerter, cfg Config, opts ...Opti
 // state and the findings. It reads at most Config.MaxBatch entries per call, so
 // a backlog is drained over successive polls.
 func (m *Monitor) Poll(ctx context.Context, tenantID string, log LogState) (LogState, []Finding, error) {
+	state, findings, err := m.poll(ctx, tenantID, log)
+	if err != nil {
+		return log, nil, err
+	}
+	for _, f := range findings {
+		if err := m.alert.Raise(ctx, tenantID, f); err != nil {
+			return log, nil, err
+		}
+	}
+	return state, findings, nil
+}
+
+// poll is Poll without the alerts, so that PollAllDetailed can raise one alert for a certificate
+// that several logs hold.
+func (m *Monitor) poll(ctx context.Context, tenantID string, log LogState) (LogState, []Finding, error) {
 	size, err := m.fetch.TreeSize(ctx, log.URL)
 	if err != nil {
 		return log, nil, err
@@ -246,7 +265,7 @@ func (m *Monitor) Poll(ctx context.Context, tenantID string, log LogState) (LogS
 			continue
 		}
 		f := Finding{
-			LogURL: log.URL, Index: e.Index, Subject: e.Subject, Issuer: e.Issuer,
+			LogURL: log.URL, Logs: []string{log.URL}, Index: e.Index, Subject: e.Subject, Issuer: e.Issuer,
 			Serial: e.SerialHex, Fingerprint: e.FingerprintSHA256, DNSNames: e.DNSNames, IPAddresses: e.IPAddresses,
 			NotAfter: e.NotAfter, MatchedDomain: domain, AuthorityKeyID: e.AuthorityKeyID,
 		}
@@ -257,12 +276,61 @@ func (m *Monitor) Poll(ctx context.Context, tenantID string, log LogState) (LogS
 		} else {
 			f.Posture = keyposture.RateReportedIdentity("", e.FingerprintSHA256, e.AuthorityKeyID, e.Issuer)
 		}
-		if err := m.alert.Raise(ctx, tenantID, f); err != nil {
-			return log, nil, err
-		}
 		findings = append(findings, f)
 	}
 	return LogState{URL: log.URL, Checkpoint: next}, findings, nil
+}
+
+// CertificateKey names the certificate a finding is about, whichever log holds it and whether it
+// is the precertificate or the certificate: the issuer's key (or its name) and the serial number.
+func CertificateKey(f Finding) string {
+	return strings.ToLower(firstNonEmpty(f.AuthorityKeyID, f.Issuer)) + "\x00" + strings.ToLower(f.Serial)
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+// raiseOnce raises one alert for each certificate among the findings, naming every log that holds
+// it, and returns the error of each log whose alert could not be raised.
+func (m *Monitor) raiseOnce(ctx context.Context, tenantID string, perLog [][]Finding) map[string]error {
+	type group struct {
+		first Finding
+		logs  []string
+	}
+	groups := map[string]*group{}
+	var order []string
+	for _, findings := range perLog {
+		for _, f := range findings {
+			key := CertificateKey(f)
+			g, ok := groups[key]
+			if !ok {
+				g = &group{first: f}
+				groups[key] = g
+				order = append(order, key)
+			}
+			if !slices.Contains(g.logs, f.LogURL) {
+				g.logs = append(g.logs, f.LogURL)
+			}
+		}
+	}
+	failed := map[string]error{}
+	for _, key := range order {
+		g := groups[key]
+		f := g.first
+		f.Logs = g.logs
+		if err := m.alert.Raise(ctx, tenantID, f); err != nil {
+			for _, logURL := range g.logs {
+				failed[logURL] = err
+			}
+		}
+	}
+	return failed
 }
 
 // PollAll polls every log on a bounded worker pool (AN-7) and returns the
@@ -293,7 +361,7 @@ func (m *Monitor) PollAllDetailed(ctx context.Context, tenantID string, logs []L
 		wg.Add(1)
 		task := func() {
 			defer wg.Done()
-			st, fs, err := m.Poll(ctx, tenantID, lg)
+			st, fs, err := m.poll(ctx, tenantID, lg)
 			states[i] = st
 			results[i] = fs
 			errs[i] = err
@@ -306,9 +374,14 @@ func (m *Monitor) PollAllDetailed(ctx context.Context, tenantID string, logs []L
 	}
 	wg.Wait()
 
+	failed := m.raiseOnce(ctx, tenantID, results)
 	var findings []Finding
 	var pollErrs []error
 	for i := range logs {
+		if err := failed[logs[i].URL]; err != nil && errs[i] == nil {
+			// The alert is part of reading the log: without it the log is read again.
+			states[i], results[i], errs[i] = logs[i], nil, err
+		}
 		findings = append(findings, results[i]...)
 		if errs[i] != nil {
 			pollErrs = append(pollErrs, fmt.Errorf("%s: %w", logs[i].URL, errs[i]))

@@ -189,6 +189,9 @@ type ProfileApprovalRequirement struct {
 	ProfileSpecDigest   string
 	RequestedTTLSeconds int64
 	EffectiveTTLSeconds int64
+	// DefaultValiditySet is true when the profile sets default_validity, so EffectiveTTLSeconds
+	// is the lifetime that the profile chose and not the 30 days that stand in for none.
+	DefaultValiditySet bool
 	// LifetimeReason says why EffectiveTTLSeconds is shorter than
 	// RequestedTTLSeconds; it is empty when it is not, and no part of an approval.
 	LifetimeReason   string
@@ -743,6 +746,7 @@ func (o *Orchestrator) ProfileApprovalRequirementByName(ctx context.Context, ten
 	requirement.RequestedTTLSeconds = int64(lifetime.Requested / time.Second)
 	requirement.EffectiveTTLSeconds = int64(lifetime.Effective / time.Second)
 	requirement.LifetimeReason = lifetime.Reason
+	requirement.DefaultValiditySet = resolved.DefaultValidity > 0
 	return requirement, nil
 }
 

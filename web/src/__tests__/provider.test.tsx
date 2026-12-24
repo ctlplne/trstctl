@@ -10,6 +10,7 @@ const { providerMock } = vi.hoisted(() => ({
   providerMock: {
     listTenants: vi.fn(),
     listActivity: vi.fn(),
+    listOlderActivity: vi.fn(),
     provisionTenant: vi.fn(),
     suspendTenant: vi.fn(),
     resumeTenant: vi.fn(),
@@ -1303,5 +1304,32 @@ describe("provider console (L3)", () => {
     } finally {
       visibility.mockRestore();
     }
+  });
+
+  it("loads the activity older than the newest page and says nothing is left", async () => {
+    const page = Array.from({ length: 250 }, (_, index) => ({
+      sequence: 1000 - index,
+      event_id: `newest-${index}`,
+      type: "provider.operator.role.set",
+      operator_id: "test-admin",
+      reason: `newest-reason-${index}`,
+      at: "2026-01-03T00:00:00Z",
+    }));
+    const olderRow = { ...page[0], sequence: 700, event_id: "older-0", reason: "older-reason-0" };
+    providerMock.listActivity.mockResolvedValue(page);
+    providerMock.listOlderActivity.mockResolvedValueOnce([olderRow]).mockResolvedValue([]);
+    setProviderToken("operator-bearer");
+    renderProvider();
+    await screen.findByRole("table", { name: "Recent activity" });
+    expect(screen.queryByRole("button", { name: "Load older activity" })).not.toBeInTheDocument();
+    for (let i = 0; i < 24; i++) fireEvent.click(screen.getByRole("button", { name: "Older activity" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Load older activity" }));
+    await waitFor(() => expect(providerMock.listOlderActivity).toHaveBeenCalledWith(751));
+    await screen.findByText("241–250 of 251 recent events");
+    fireEvent.click(screen.getByRole("button", { name: "Older activity" }));
+    await screen.findByText("251–251 of 251 recent events");
+    fireEvent.click(screen.getByRole("button", { name: "Load older activity" }));
+    await waitFor(() => expect(providerMock.listOlderActivity).toHaveBeenCalledWith(700));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Load older activity" })).not.toBeInTheDocument());
   });
 });

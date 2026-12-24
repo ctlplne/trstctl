@@ -220,14 +220,18 @@ func (b *Bridge) fulfilWithCapResult(ctx context.Context, namespace string, cr m
 	if block == nil {
 		return nil, &permanentRequestError{fmt.Errorf("k8s: CertificateRequest.spec.request is not a PEM CSR")}
 	}
-	ttl, err := certificateRequestTTL(spec)
+	ttl, named, err := certificateRequestTTL(spec)
 	if err != nil {
 		return nil, &permanentRequestError{err}
 	}
 	if ttlCap > 0 && ttl > ttlCap {
 		ttl = ttlCap
 	}
-	chainPEM, err := b.signer.Sign(withCSRUsages(ctx, specUsages(spec)), block.Bytes, ttl)
+	signCtx := withCSRUsages(ctx, specUsages(spec))
+	if !named {
+		signCtx = withDefaultLifetime(signCtx, ttlCap)
+	}
+	chainPEM, err := b.signer.Sign(signCtx, block.Bytes, ttl)
 	if err != nil {
 		return nil, fmt.Errorf("k8s: sign CertificateRequest: %w", err)
 	}

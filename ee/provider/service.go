@@ -310,22 +310,25 @@ func NewService(cfg Config) *Service {
 // ListActivity returns newest-first immutable Provider authority evidence,
 // limited to the customers currently delegated to actor. Deployment-wide
 // isolation-drill evidence is visible only to a Provider administrator.
-func (s *Service) ListActivity(ctx context.Context, actor Operator, limit int) ([]ProviderActivity, error) {
+// ListActivity returns the newest activity the operator may see, at most limit rows. With
+// before set it returns the rows older than that sequence number, and more says whether older
+// rows that the operator may see remain.
+func (s *Service) ListActivity(ctx context.Context, actor Operator, limit int, before uint64) (items []ProviderActivity, more bool, err error) {
 	if s.license.Mode(license.FeatureProviderPlane) == license.ModeOff {
-		return nil, ErrUnlicensed
+		return nil, false, ErrUnlicensed
 	}
 	if err := s.requireOperator(actor); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if s.activity == nil {
-		return nil, errors.New("provider: immutable activity source is not configured")
+		return nil, false, errors.New("provider: immutable activity source is not configured")
 	}
 	if s.delegations == nil {
-		return nil, fmt.Errorf("%w: no delegation source is configured", ErrForbidden)
+		return nil, false, fmt.Errorf("%w: no delegation source is configured", ErrForbidden)
 	}
 	set, err := s.delegations.Delegations(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("%w: delegations could not be read", ErrForbidden)
+		return nil, false, fmt.Errorf("%w: delegations could not be read", ErrForbidden)
 	}
 	visible := map[string]bool{}
 	for _, customer := range set.CustomersFor(actor.ID) {
@@ -333,7 +336,7 @@ func (s *Service) ListActivity(ctx context.Context, actor Operator, limit int) (
 	}
 	all, err := s.activity.ProviderActivity(ctx)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if limit <= 0 {
 		limit = defaultProviderActivityLimit
@@ -342,8 +345,11 @@ func (s *Service) ListActivity(ctx context.Context, actor Operator, limit int) (
 		limit = maxProviderActivityLimit
 	}
 	out := make([]ProviderActivity, 0, maxProviderActivityLimit)
-	for index := len(all) - 1; index >= 0 && len(out) < limit; index-- {
+	for index := len(all) - 1; index >= 0; index-- {
 		item := all[index]
+		if before != 0 && item.Sequence >= before {
+			continue
+		}
 		// A deletion revokes customer grants. Its original operator must still
 		// be able to recover that exact command's result, just as with the
 		// bound HTTP receipt. This exposes no customer snapshot or other actor's
@@ -353,10 +359,13 @@ func (s *Service) ListActivity(ctx context.Context, actor Operator, limit int) (
 			item.OffboardState == "pending" && s.requirePermission(ctx, actor, PermTenantsLifecycle) == nil
 		if ownErasure || visible[item.TenantID] ||
 			((item.TenantID == providerAuditTenant || item.TenantID == legacyProviderAuditTenant) && actor.Role == OperatorAdmin) {
+			if len(out) == limit {
+				return out, true, nil
+			}
 			out = append(out, item)
 		}
 	}
-	return out, nil
+	return out, false, nil
 }
 
 func (s *Service) Provision(ctx context.Context, actor Operator, req ProvisionRequest) (Tenant, error) {

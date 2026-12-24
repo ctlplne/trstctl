@@ -3,6 +3,22 @@
 Coming from 0.7.5 or earlier? Read [what behaves
 differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-075) first.
 
+- Ownership counts are right for large estates. The inventory reads up to 50,000 records of each kind (it was 10,000), and
+  every answer that counts it (`record_summary`, `without_owner_by_kind`, `owners unowned`, `owners attribution`, the
+  ownership page, the MCP summary) says when a kind was cut: `complete: false`, `truncated_sources` and a `notice`. The
+  device list of MDM counts failed, unobserved and at-risk devices over up to 50,000 devices and says "the first 25 of N".
+  The Provider activity list loads older rows with **Load older activity**.
+- The host agent's SPIFFE socket serves `FetchJWTBundles`, with rotation, so go-spiffe's JWT source and spiffe-helper work.
+- A Kubernetes request that names no duration (`spec.duration`, `spec.expirationSeconds`) takes the `default_validity` of the
+  CA's profile, cut to the issuer's `ttlSeconds`; with no profile default it stays 24 hours. An older control plane signs 24 hours.
+- A certificate that an upstream CA issues through trstctl takes its owner from the request (`owner_id`), then from the
+  certificate it replaces, then from the profile's `default_owner_id`.
+- A certificate that two CT logs hold, or as precertificate and certificate, raises one alert that names the logs.
+- The SCEP connection check says which CA answers (`GET /api/v1/protocols/scep/issuer`): the CA that signs your devices, or
+  the built-in issuing CA and why. CA authority and issuance answers keep the leading zero of a serial number. An automatic
+  PAM review rule that approves its author's own request records the operator's reason, or who approved alone and why. The
+  CSI drivers and the co-sign server stop within two seconds of an open call. A token that may not issue gets a 403 that names
+  `certs:issue` from the CSR approver, and the issuer reports it as a refused token.
 - A certificate that a network scan or a host agent found carries its names, key algorithm and size and signature
   algorithm (`key_bits`, `signature_algorithm` in the certificate list and the cryptographic inventory), so RSA-1024 and
   SHA-1 are rated weak even when the certificate bytes were not kept. A certificate seen again takes what the first

@@ -85,7 +85,17 @@ func mcpOwnerAttribution(tool string, _ mcpCallRequest, raw []byte) (mcpCallResp
 	text := fmt.Sprintf("%d of %d inventory records have an owner. %d matches use metadata. %d lack an owner, including %d unresolved references. Check attestation and delivery separately.", totals["attributed"], totals["total"], inferred, totals["orphaned"], unresolved)
 	text += " This counts every kind of inventory record: " + mcpCountsByKind(snapshot.WithoutOwnerByKind, attrs, "without_owner.") +
 		". The certificate health view counts active certificates only, so its figure is smaller."
-	return mcpOwnershipSummary(tool, "ownership_attribution", "inventory", "ownership/attribution", text, snapshot.GeneratedAt, attrs), nil
+	attrs["complete"] = strconv.FormatBool(snapshot.Complete)
+	if !snapshot.Complete {
+		text += " " + incompleteInventoryNotice(snapshot.TruncatedSources)
+		attrs["truncated_sources"] = strings.Join(snapshot.TruncatedSources, ",")
+	}
+	result := mcpOwnershipSummary(tool, "ownership_attribution", "inventory", "ownership/attribution", text, snapshot.GeneratedAt, attrs)
+	if !snapshot.Complete {
+		insufficient := false
+		result.Sufficient = &insufficient
+	}
+	return result, nil
 }
 
 // mcpCountsByKind lists a per-kind count as "kind n" pairs, sorted, and records each

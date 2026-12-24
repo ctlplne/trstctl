@@ -359,6 +359,11 @@
           "go_type": "[]string",
           "name": "audience",
           "presence": "optional"
+        },
+        {
+          "go_type": "bool",
+          "name": "jwt_bundle",
+          "presence": "optional"
         }
       ]
     },
@@ -377,6 +382,16 @@
         {
           "go_type": "[][]uint8",
           "name": "bundle",
+          "presence": "optional"
+        },
+        {
+          "go_type": "bytes_base64",
+          "name": "jwt_bundle",
+          "presence": "optional"
+        },
+        {
+          "go_type": "string",
+          "name": "trust_domain",
           "presence": "optional"
         }
       ]

@@ -196,7 +196,11 @@ issuance endpoint in the operator-owned `Secret/trstctl-cert-manager-issuer`'s
 `ttlSeconds`, or a `caAuthorityID` that differs from the URL leaves the Issuer
 `Ready=False`; it never silently selects the configured CA. `ttlSeconds` caps
 the requested lifetime for cert-manager, native Kubernetes CSRs, and trstctl
-Certificates. For a native CSR the requester's annotations can name a namespaced
+Certificates. A request that names no lifetime (no `spec.duration`, no
+`spec.expirationSeconds`) gets the `default_validity` of the profile that the CA uses, cut to
+`ttlSeconds` and to the profile's `max_validity`; when the profile sets no default, it gets 24 hours.
+A request that names a lifetime, even 24 hours, gets that lifetime. A control plane of an older
+release signs for 24 hours in both cases. For a native CSR the requester's annotations can name a namespaced
 Issuer, so the smallest `ttlSeconds` across the ClusterIssuer and every Issuer of
 that name applies. The CA's own profile can restrict it further. The earlier
 `profileName` field is unsupported by this endpoint and is no longer offered by
@@ -533,6 +537,8 @@ the canonical certificates into the volume as one read-only file. Local
 TrustBundles are eligible by default. For remote-origin TrustBundles, set
 `--k8s-trust-rollouts=true` on the CSI driver DaemonSet itself. The driver
 checks the object's rollout identity and admitted bundle hash before serving it.
+When the agent stops, the driver gives an open kubelet call about two seconds to finish and then
+cuts it off, as the other servers of the agent do, so a stuck call cannot hold up a restart.
 The namespace allowlist controls the controller's object fan-out. CSI volume
 access uses Kubernetes Pod admission and kubelet volume authorization. The plugin never
 mounts anything and drops every capability, but runs as root because the

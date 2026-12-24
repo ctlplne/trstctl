@@ -185,12 +185,18 @@ func buildCMPQualification(posture CMPRuntimePosture, checkedAt time.Time) CMPQu
 // responseTrustDetail says which certificate a client trusts to check a CMP
 // response.
 func (p CMPRuntimePosture) responseTrustDetail() string {
+	return raTrustDetail(p.ResponseIssuerManaged, p.ResponseFallback)
+}
+
+// raTrustDetail says which CA signs the certificate that an enrollment protocol answers with,
+// and what a client must trust to check the answers.
+func raTrustDetail(managed bool, fallback string) string {
 	switch {
-	case p.ResponseIssuerManaged:
+	case managed:
 		return "Its certificate comes from the CA that signs your devices, so a client that trusts that CA, or its root, can check every response."
-	case p.ResponseFallback == "constraints":
+	case fallback == "constraints":
 		return "Its certificate comes from the platform issuing CA, because the constraints of the CA that signs your devices refuse it. Clients must also trust the platform issuing CA certificate to check responses."
-	case p.ResponseFallback != "":
+	case fallback != "":
 		return "Its certificate comes from the platform issuing CA, because the CA that signs your devices could not sign it. Clients must trust the platform issuing CA certificate to check responses until it can."
 	default:
 		return "Its certificate comes from the platform issuing CA. Clients must trust the platform issuing CA certificate to check responses."

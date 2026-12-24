@@ -16,7 +16,13 @@ import (
 	"trstctl.com/trstctl/internal/store"
 )
 
-const maxNHIInventoryRowsPerSource = 10000
+// maxNHIInventoryRowsPerSource is the most rows the inventory reads of one kind. A source that
+// has more is named in the response and the inventory says that it is not complete.
+var maxNHIInventoryRowsPerSource = 50000
+
+// nhiInventoryPageRows is how many rows one database read returns while the inventory pages
+// through a source.
+const nhiInventoryPageRows = 5000
 
 const nhiInventoryCountingMode = "durable_source_records_not_unique_credentials"
 
@@ -46,6 +52,15 @@ type nhiInventoryResponse struct {
 	// record, and WithoutOwnerScope says what that covers.
 	WithoutOwnerByKind map[string]int `json:"without_owner_by_kind"`
 	WithoutOwnerScope  string         `json:"without_owner_scope"`
+	// Complete is false when a source has more records than the inventory reads. Every count
+	// then covers the records read, and TruncatedSources names the sources that were cut.
+	Complete         bool     `json:"complete"`
+	TruncatedSources []string `json:"truncated_sources"`
+	// ItemsTotal is the number of records the counts cover. Items holds the first rows of them
+	// when the request names a limit.
+	ItemsTotal int `json:"items_total"`
+	// Notice says in words that the counts are not complete; it is empty when they are.
+	Notice string `json:"notice,omitempty"`
 }
 
 // nhiInventoryRecordSummary names the denominator behind the Home cockpit.
@@ -94,6 +109,15 @@ func (a *API) listNHIInventory(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	if limit == 0 {
+		totals, err := a.nhiTotals.get(r.Context(), tenantID, a.nhiInventory)
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
+		a.writeJSON(w, http.StatusOK, totals)
+		return
+	}
 	out, err := a.nhiInventory(r.Context(), tenantID)
 	if err != nil {
 		a.writeError(w, err)
@@ -101,6 +125,32 @@ func (a *API) listNHIInventory(w http.ResponseWriter, r *http.Request) {
 	}
 	out.Items = firstRows(out.Items, limit)
 	a.writeJSON(w, http.StatusOK, out)
+}
+
+// pageNHISource reads every row of one source in pages, up to maxNHIInventoryRowsPerSource.
+// It reads one row more than that, so it can tell a source that ends at the limit from one that
+// goes on, and it reports the second as cut.
+func pageNHISource[T any](fetch func(last *T, limit int) ([]T, error)) ([]T, bool, error) {
+	var rows []T
+	for len(rows) <= maxNHIInventoryRowsPerSource {
+		limit := min(nhiInventoryPageRows, maxNHIInventoryRowsPerSource+1-len(rows))
+		var last *T
+		if len(rows) > 0 {
+			last = &rows[len(rows)-1]
+		}
+		page, err := fetch(last, limit)
+		if err != nil {
+			return nil, false, err
+		}
+		rows = append(rows, page...)
+		if len(page) < limit {
+			break
+		}
+	}
+	if len(rows) > maxNHIInventoryRowsPerSource {
+		return rows[:maxNHIInventoryRowsPerSource], true, nil
+	}
+	return rows, false, nil
 }
 
 func (a *API) nhiInventory(ctx context.Context, tenantID string) (nhiInventoryResponse, error) {
@@ -113,6 +163,12 @@ func (a *API) nhiInventory(ctx context.Context, tenantID string) (nhiInventoryRe
 		Coverage:           append([]string(nil), nhiInventoryCoverage...),
 		WithoutOwnerByKind: map[string]int{},
 		WithoutOwnerScope:  nhiWithoutOwnerScope,
+		TruncatedSources:   []string{},
+	}
+	cut := func(source string, truncated bool) {
+		if truncated {
+			out.TruncatedSources = append(out.TruncatedSources, source)
+		}
 	}
 	add := func(item nhiInventoryItem) {
 		item.Kind = normalizeNHIInventoryKind(item.Kind)
@@ -166,10 +222,17 @@ func (a *API) nhiInventory(ctx context.Context, tenantID string) (nhiInventoryRe
 		})
 	}
 
-	certificates, err := a.store.ListCertificatesPage(ctx, tenantID, store.ZeroUUID, nil, maxNHIInventoryRowsPerSource, nil)
+	certificates, truncated, err := pageNHISource(func(last *store.Certificate, limit int) ([]store.Certificate, error) {
+		after := store.ZeroUUID
+		if last != nil {
+			after = last.ID
+		}
+		return a.store.ListCertificatesPage(ctx, tenantID, after, nil, limit, nil)
+	})
 	if err != nil {
 		return out, err
 	}
+	cut("certificates", truncated)
 	for _, cert := range certificates {
 		ownerID := ""
 		if cert.OwnerID != nil {
@@ -199,10 +262,17 @@ func (a *API) nhiInventory(ctx context.Context, tenantID string) (nhiInventoryRe
 		})
 	}
 
-	apiTokens, err := a.store.ListAPITokensPage(ctx, tenantID, store.ZeroUUID, "", true, maxNHIInventoryRowsPerSource)
+	apiTokens, truncated, err := pageNHISource(func(last *store.APITokenRecord, limit int) ([]store.APITokenRecord, error) {
+		after := store.ZeroUUID
+		if last != nil {
+			after = last.ID
+		}
+		return a.store.ListAPITokensPage(ctx, tenantID, after, "", true, limit)
+	})
 	if err != nil {
 		return out, err
 	}
+	cut("api_tokens", truncated)
 	tokenIDs := make([]string, 0, len(apiTokens))
 	for _, token := range apiTokens {
 		tokenIDs = append(tokenIDs, token.ID)
@@ -237,10 +307,17 @@ func (a *API) nhiInventory(ctx context.Context, tenantID string) (nhiInventoryRe
 
 	// M1: each machine login method in use, with the workloads that log in
 	// through it.
-	logins, err := a.store.ListCredentialUsage(ctx, tenantID, store.CredentialUsageMachineAuth, "", maxNHIInventoryRowsPerSource)
+	logins, truncated, err := pageNHISource(func(last *store.CredentialUsage, limit int) ([]store.CredentialUsage, error) {
+		after := ""
+		if last != nil {
+			after = last.CredentialID
+		}
+		return a.store.ListCredentialUsage(ctx, tenantID, store.CredentialUsageMachineAuth, after, limit)
+	})
 	if err != nil {
 		return out, err
 	}
+	cut("machine_logins", truncated)
 	methods := make([]string, 0, len(logins))
 	for _, login := range logins {
 		methods = append(methods, login.CredentialID)
@@ -265,10 +342,16 @@ func (a *API) nhiInventory(ctx context.Context, tenantID string) (nhiInventoryRe
 		})
 	}
 
-	agents, err := a.store.ListAgentsPage(ctx, tenantID, nil, store.ZeroUUID, maxNHIInventoryRowsPerSource)
+	agents, truncated, err := pageNHISource(func(last *store.Agent, limit int) ([]store.Agent, error) {
+		if last == nil {
+			return a.store.ListAgentsPage(ctx, tenantID, nil, store.ZeroUUID, limit)
+		}
+		return a.store.ListAgentsPage(ctx, tenantID, &last.CreatedAt, last.ID, limit)
+	})
 	if err != nil {
 		return out, err
 	}
+	cut("agents", truncated)
 	for _, agent := range agents {
 		add(nhiInventoryItem{
 			ID:          "agent/" + agent.ID,
@@ -286,10 +369,17 @@ func (a *API) nhiInventory(ctx context.Context, tenantID string) (nhiInventoryRe
 		})
 	}
 
-	findings, err := a.store.ListDiscoveryFindingsPage(ctx, tenantID, "", store.ZeroUUID, maxNHIInventoryRowsPerSource)
+	findings, truncated, err := pageNHISource(func(last *store.DiscoveryFinding, limit int) ([]store.DiscoveryFinding, error) {
+		after := store.ZeroUUID
+		if last != nil {
+			after = last.ID
+		}
+		return a.store.ListDiscoveryFindingsPage(ctx, tenantID, "", after, limit)
+	})
 	if err != nil {
 		return out, err
 	}
+	cut("discovery_findings", truncated)
 	for _, finding := range findings {
 		meta := decodeNHIInventoryMetadata(finding.Metadata)
 		add(nhiInventoryItem{
@@ -367,6 +457,12 @@ func (a *API) nhiInventory(ctx context.Context, tenantID string) (nhiInventoryRe
 			out.WithoutOwnerByKind[out.Items[i].Kind]++
 		}
 	}
+
+	out.Complete = len(out.TruncatedSources) == 0
+	if !out.Complete {
+		out.Notice = incompleteInventoryNotice(out.TruncatedSources)
+	}
+	out.ItemsTotal = len(out.Items)
 
 	sort.Slice(out.Items, func(i, j int) bool {
 		a, b := out.Items[i], out.Items[j]

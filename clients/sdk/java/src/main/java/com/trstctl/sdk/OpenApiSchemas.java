@@ -1187,6 +1187,7 @@ public final class OpenApiSchemas {
       "RoleList",
       "RotationRun",
       "RotationRunList",
+      "SCEPIssuer",
       "SPIFFEQualification",
       "SPIFFEQualificationCheck",
       "SPIFFEUpstreamJWTKey",

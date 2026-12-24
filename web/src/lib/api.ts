@@ -2101,6 +2101,14 @@ export interface SCEPQualificationResult {
   checks: SCEPQualificationCheck[];
 }
 
+/** Which CA answers SCEP clients: the managed CA that signs the devices, or the built-in issuing CA. */
+export interface SCEPIssuer {
+  served: boolean;
+  ca: "managed" | "built_in";
+  fallback?: string;
+  detail: string;
+}
+
 export interface CMPQualificationCheck {
   id: string;
   label: string;
@@ -3314,6 +3322,8 @@ export interface Api {
   estQualification(): Promise<ESTQualificationResult>;
   /** F23: effect-free proof of public SCEP capabilities, CA material, and the empty-message refusal wall. */
   scepQualification(): Promise<SCEPQualificationResult>;
+  /** Which CA answers SCEP clients, and why the built-in one does when a managed CA was wanted. */
+  scepIssuer(): Promise<SCEPIssuer>;
   /** F55: server-owned, tenant-scoped CMP gate qualification with no PKIMessage, signer call, external call, or write. */
   cmpQualification(): Promise<CMPQualification>;
   /** F51: server-owned, tenant-scoped TSA readiness with no TimeStampReq, signer call, filesystem read, or write. */
@@ -4747,6 +4757,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   protocolStatuses: () => import("./protocolProbes").then((module) => module.protocolStatuses()),
   estQualification: () => import("./protocolProbes").then((module) => module.estQualification()),
   scepQualification: () => import("./protocolProbes").then((module) => module.scepQualification()),
+  scepIssuer: () => req<SCEPIssuer>("/api/v1/protocols/scep/issuer"),
   cmpQualification: () => postRead<CMPQualification>("/api/v1/protocols/cmp/qualification"),
   tsaQualification: () => postRead<TSAQualification>("/api/v1/protocols/tsa/qualification"),
   spiffeQualification: () => postRead<SPIFFEQualification>("/api/v1/protocols/spiffe/qualification"),

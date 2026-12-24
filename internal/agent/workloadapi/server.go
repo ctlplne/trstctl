@@ -50,6 +50,12 @@ type Upstream interface {
 	FetchWorkloadSVID(ctx context.Context, publicKeyDER []byte, selectors, audience []string) (*SVIDSet, error)
 }
 
+// JWTBundleUpstream is the optional second call of an Upstream: the trust domain's JWT signing
+// keys as a JWKS document. An Upstream without it answers a JWT bundle stream as not served.
+type JWTBundleUpstream interface {
+	FetchJWTBundle(ctx context.Context) (trustDomain string, jwks []byte, err error)
+}
+
 // SVIDSet is what the control plane issued.
 type SVIDSet struct {
 	X509 []X509SVID
@@ -108,6 +114,8 @@ type Server struct {
 	limiter *issueLimiter
 	cache   *svidCache
 	streams *streamLimiter
+	// jwtRefresh is how often an open JWT bundle stream asks the control plane for the keys.
+	jwtRefresh time.Duration
 }
 
 // New builds the host-local Workload API server.
@@ -115,7 +123,15 @@ func New(up Upstream, onIssue func(string, []string)) *Server {
 	return &Server{
 		up: up, onIssue: onIssue, limiter: newIssueLimiter(issueBurst, issueRefillEvery),
 		cache: newSVIDCache(), streams: newStreamLimiter(maxOpenStreams, maxStreamsPerUID),
+		jwtRefresh: defaultJWTBundleRefresh,
 	}
+}
+
+// WithJWTBundleRefresh sets how often an open JWT bundle stream asks the control plane for the
+// keys, so that a rotated key reaches a workload within that time, and returns s.
+func (s *Server) WithJWTBundleRefresh(every time.Duration) *Server {
+	s.jwtRefresh = every
+	return s
 }
 
 // Serve runs the Workload API on a UDS until ctx is canceled.
@@ -535,6 +551,40 @@ func (s *Server) FetchJWTSVID(ctx context.Context, req *workloadpb.JWTSVIDReques
 		}
 	}
 	return out, nil
+}
+
+// defaultJWTBundleRefresh is how often an open JWT bundle stream asks the control plane for the
+// keys, so that a rotated key reaches a workload within that time.
+const defaultJWTBundleRefresh = 30 * time.Second
+
+// FetchJWTBundles streams the trust domain's JWT signing keys, as go-spiffe's JWT source and
+// spiffe-helper read them. The keys are public, so the caller needs no identity here, only the
+// security header. The stream sends again when the keys change.
+func (s *Server) FetchJWTBundles(_ *workloadpb.JWTBundlesRequest, stream workloadpb.SpiffeWorkloadAPI_FetchJWTBundlesServer) error {
+	ctx := stream.Context()
+	if err := requireSecurityHeader(ctx); err != nil {
+		return err
+	}
+	up, ok := s.up.(JWTBundleUpstream)
+	if !ok {
+		return status.Error(codes.Unimplemented, "workloadapi: this agent has no JWT bundle source")
+	}
+	var last []byte
+	return workloadstream.Loop(ctx, func(ctx context.Context) (time.Duration, error) {
+		callCtx, cancel := context.WithTimeout(ctx, perCallTimeout)
+		defer cancel()
+		trustDomain, jwks, err := up.FetchJWTBundle(callCtx)
+		if err != nil {
+			return 0, err
+		}
+		if !bytes.Equal(jwks, last) {
+			if err := stream.Send(&workloadpb.JWTBundlesResponse{Bundles: map[string][]byte{trustDomain: jwks}}); err != nil {
+				return 0, err
+			}
+			last = jwks
+		}
+		return s.jwtRefresh, nil
+	})
 }
 
 // concatDER joins DER blobs, the encoding the Workload API uses for chains and

@@ -72,6 +72,11 @@ a configured external CA, submit CSR/DNS/profile/TTL, watch `outbox-pending` whi
 issue intent is recorded, then see `external-ca-issued` evidence — never the
 certificate PEM.
 
+A request may name `owner_id`, the team or person that answers for the certificate. Without it,
+the owner of the certificate that an enrollment protocol proved this one replaces applies, and then
+the profile's `default_owner_id`. A request that is held for approval by the upstream CA records the
+profile's default owner when it is resolved.
+
 The direct external CA route uses the configured default profile when the request
 does not name one. With an issuance policy enabled, an active profile is required
 and the policy must allow the request before any upstream work is queued. When

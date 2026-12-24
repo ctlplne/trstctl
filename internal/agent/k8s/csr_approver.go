@@ -46,7 +46,7 @@ const csrApprovalReason = "TrstctlProfilePolicy"
 
 // WithCSRApprover turns the opt-in approver on and returns c.
 func (c *IssuerController) WithCSRApprover(approver Approver) *IssuerController {
-	c.approver = approver
+	c.approver = &watchedApprover{inner: approver, health: &c.token}
 	return c
 }
 
@@ -110,9 +110,9 @@ func (c *IssuerController) decideKubernetesCSR(ctx context.Context, csr map[stri
 		decision.Reason = reason
 	} else if csrDER, err := decodeKubernetesCSRRequest(reqB64); err != nil {
 		decision.Reason = "spec.request is not a readable certificate request"
-	} else if ttl, err := kubernetesCSRRequestedTTL(spec); err != nil {
+	} else if ttl, named, err := kubernetesCSRRequestedTTL(spec); err != nil {
 		decision.Reason = "spec.expirationSeconds is not a positive whole number of seconds"
-	} else if decision, err = c.approver.Evaluate(withCSRUsages(ctx, specUsages(spec)), csrDER, config.limitTTL(ttl)); err != nil {
+	} else if decision, err = c.approver.Evaluate(evaluationContext(ctx, spec, named, config.ttlCap), csrDER, config.limitTTL(ttl)); err != nil {
 		return nil, fmt.Errorf("k8s: evaluate CertificateSigningRequest: %w", err)
 	}
 	condition := map[string]any{
@@ -145,4 +145,14 @@ func (c *IssuerController) decideKubernetesCSR(ctx context.Context, csr map[stri
 		return nil, fmt.Errorf("k8s: decode CertificateSigningRequest %s after approval: %w", name, err)
 	}
 	return updated, nil
+}
+
+// evaluationContext carries what the CA needs to judge a request: its usages, and that it named
+// no lifetime when it did not.
+func evaluationContext(ctx context.Context, spec map[string]any, named bool, ceiling time.Duration) context.Context {
+	ctx = withCSRUsages(ctx, specUsages(spec))
+	if !named {
+		ctx = withDefaultLifetime(ctx, ceiling)
+	}
+	return ctx
 }
