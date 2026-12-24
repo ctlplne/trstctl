@@ -80,3 +80,9 @@ unset, so `initdb` inherits the caller's locale: a service started without
 stores unvalidated bytes and rejects JSON Unicode escapes above U+007F. The
 served bundled path also sets both explicitly. Existing data directories are
 unchanged because `initdb` runs only for a new cluster.
+
+`pg_ctl start` and `pg_ctl stop` wait as long as the caller's start timeout allows
+(`-t`), at least pg_ctl's own 60 seconds. A stop that gave up earlier left the server
+running and the next start waited for it. The readiness check pauses a tenth of a
+second between two attempts. Upstream asks without a pause, which takes the processor
+from a server that recovers.

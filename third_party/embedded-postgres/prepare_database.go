@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -127,6 +128,9 @@ func healthCheckDatabaseOrTimeout(config Config) error {
 	go func() {
 		for timeout.Err() == nil {
 			if err := healthCheckDatabase(config.connectionHost, config.port, config.database, config.username, config.password); err != nil {
+				// A server that is still starting refuses at once. Asking without a
+				// pause would take the processor from it.
+				time.Sleep(100 * time.Millisecond)
 				continue
 			}
 			healthCheckSignal <- true

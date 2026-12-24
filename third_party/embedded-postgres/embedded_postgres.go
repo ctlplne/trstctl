@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -288,7 +289,7 @@ func startPostgres(ep *EmbeddedPostgres) error {
 
 func postgresStartArgs(config Config, logPath string) []string {
 	return []string{
-		filepath.Join(config.binariesPath, "bin/pg_ctl"), "start", "-w",
+		filepath.Join(config.binariesPath, "bin/pg_ctl"), "start", "-w", "-t", pgCtlWait(config),
 		"-D", config.dataPath,
 		// pg_ctl otherwise discards the server process's stderr. Keep it in the
 		// same private temporary log already read into startup errors so a failed
@@ -298,9 +299,16 @@ func postgresStartArgs(config Config, logPath string) []string {
 	}
 }
 
+// pgCtlWait is how many seconds pg_ctl waits for the server to start or stop. Its own limit of
+// 60 seconds is too short for a slow disk or a busy host, and a stop that gives up leaves the
+// server running.
+func pgCtlWait(config Config) string {
+	return strconv.Itoa(max(60, int(config.startTimeout.Seconds())))
+}
+
 func stopPostgres(ep *EmbeddedPostgres) error {
 	postgresBinary := filepath.Join(ep.config.binariesPath, "bin/pg_ctl")
-	postgresProcess := exec.Command(postgresBinary, "stop", "-w",
+	postgresProcess := exec.Command(postgresBinary, "stop", "-w", "-t", pgCtlWait(ep.config),
 		"-D", ep.config.dataPath)
 	postgresProcess.Stderr = ep.syncedLogger.file
 	postgresProcess.Stdout = ep.syncedLogger.file

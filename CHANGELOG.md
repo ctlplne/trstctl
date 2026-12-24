@@ -55,6 +55,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   already reported that did not get worse is not reported again. A later scan that finds a certificate that trstctl did
   not issue and the inventory did not hold lists it under "New and not from trstctl"; a network source can turn that
   part off with `new_certificate_alerts: false`.
+- The bundled PostgreSQL of an evaluation gets five minutes to start or stop, not 90 and 60 seconds, and the log
+  says every 15 seconds that it is still starting. On a busy or slow machine a start gave up while the database was
+  recovering, and left it running for the next start to trip over.
 - Terraform and OpenTofu see a certificate profile that someone saved as a new version in the console or
   the CLI: `plan` shows the attributes that differ and `apply` saves a new version over it. New resources:
   `trstctl_owner`, `trstctl_notification_channel` and `trstctl_access_role`; new data sources find an

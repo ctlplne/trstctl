@@ -2330,7 +2330,9 @@ func openDatastore(pg config.Postgres, logger *slog.Logger) (dsn string, stop fu
 		logger.Info("starting bundled single-node PostgreSQL for evaluation",
 			slog.String("data_dir", pg.DataDir),
 			slog.String("note", "production should run TRSTCTL_POSTGRES_MODE=external against a managed cluster"))
+		done := reportSlowDatabaseStart(logger, 15*time.Second)
 		dsn, stop, err := startBundledPostgres(pg)
+		done()
 		if err != nil {
 			return "", nil, err
 		}
@@ -2338,6 +2340,30 @@ func openDatastore(pg config.Postgres, logger *slog.Logger) (dsn string, stop fu
 		return dsn, stop, nil
 	default:
 		return "", nil, fmt.Errorf("server: invalid postgres.mode %q (want %q or %q)", pg.Mode, config.PostgresExternal, config.PostgresBundled)
+	}
+}
+
+// reportSlowDatabaseStart says every so often that the bundled PostgreSQL is still starting, so
+// nobody takes a slow first start for one that hangs. The returned function ends the reports.
+func reportSlowDatabaseStart(logger *slog.Logger, every time.Duration) func() {
+	started, stop, ended := time.Now(), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(ended)
+		ticker := time.NewTicker(every)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				logger.Info("bundled PostgreSQL is still starting",
+					slog.Duration("elapsed", time.Since(started).Round(time.Second)), slog.Duration("limit", bundledPGStartTimeout))
+			}
+		}
+	}()
+	return func() {
+		close(stop)
+		<-ended
 	}
 }
 

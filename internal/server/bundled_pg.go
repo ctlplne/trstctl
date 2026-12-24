@@ -28,6 +28,11 @@ import (
 // Production runs TRSTCTL_POSTGRES_MODE=external.
 const defaultBundledPGPort = 5432
 
+// bundledPGStartTimeout is how long a start waits for PostgreSQL. A first start on a slow disk,
+// or one that recovers after a crash, takes minutes on a busy host. A server that fails ends the
+// wait at once.
+const bundledPGStartTimeout = 5 * time.Minute
+
 // PostgreSQL checks the effective user before it will initialize a cluster.
 func checkBundledPostgresUser(euid int) error {
 	if euid == 0 {
@@ -155,7 +160,7 @@ func startBundledPostgresForCache(cfg config.Postgres, extraParams map[string]st
 		ArchiveSourcePath(legacyArchive).
 		StartParameters(params).
 		Logger(io.Discard).
-		StartTimeout(90 * time.Second)
+		StartTimeout(bundledPGStartTimeout)
 	if offline {
 		dbConfig = dbConfig.OfflineArchiveSources(bundledPGOfflineSources(cacheChild)...)
 	}
