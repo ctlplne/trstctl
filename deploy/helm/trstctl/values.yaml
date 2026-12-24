@@ -187,7 +187,8 @@ agentChannel:
   addr: ":9443"
   # The exact externally reachable host:port agents should dial. This is not the
   # listen address: a Service, load balancer, or ingress may publish another port.
-  # Keep empty until that endpoint exists; the console then refuses to guess.
+  # Empty takes this release's own Service, <service>.<namespace>.svc:<servicePort>,
+  # which agents in the same cluster reach. Set it for agents outside the cluster.
   publicAddress: ""
   # The Service port published for the agent channel (maps to the container :9443).
   servicePort: 9443
@@ -624,3 +625,48 @@ license:
   existingSecretKey: license.json
   installID: ""
   environment: ""   # optional: production or non_production; the license slot decides
+
+# Backup (off by default). A CronJob takes a full backup into a claim of its own, while the
+# control plane runs. Its pod is the control plane's pod with a signer beside it on the same
+# key store, so the running control plane never mounts the signer's keys. Take one now with:
+#   kubectl -n <namespace> create job --from=cronjob/<release>-backup <release>-backup-now
+# "Backup and restore on Kubernetes" in docs/disaster-recovery.md has the whole procedure.
+backup:
+  enabled: false
+  schedule: "17 2 * * *"
+  suspend: false
+  # A set is encrypted with a raw 32-byte key that you create and keep outside the cluster.
+  encryptionKey:
+    existingSecret: ""
+    existingSecretKey: backup.key
+  storage:
+    # A claim that you made. Empty: the chart makes <release>-backups and keeps it when the release is removed.
+    existingClaim: ""
+    size: 2Gi
+    storageClass: ""
+    accessMode: ReadWriteOnce
+  # Copy each finished set to the object store that extraEnv configures.
+  upload: false
+  historyLimit: 3
+  timeoutSeconds: 3600
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+
+# Restore (off by default). A Job puts a set back into an empty installation. Install with
+# replicaCount=0 first, so that the claims and Secrets exist and nothing serves.
+restore:
+  enabled: false
+  # The name of a set in the backup claim, such as trstctl-20261224-021705Z. Empty: the newest.
+  set: ""
+  # Download the set from the object store into the claim first (needs restore.set).
+  download: false
+  # Isolated signer only: "files" puts the key store back (scale the signer to 0 first), "finish"
+  # restores the event log and the database (start the signer first).
+  stage: files
+  # A set taken while a delivery's outcome was unknown needs this to restore on a new installation.
+  carryUncertain: false

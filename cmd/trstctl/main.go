@@ -228,6 +228,7 @@ type rootFlags struct {
 	fullBackupDir        string
 	fullRestoreDir       string
 	fullRestoreCarry     bool
+	fullRestoreFilesOnly bool
 	fullBackupUpload     string
 	fullBackupDownload   string
 	fullBackupFetchDir   string
@@ -265,10 +266,11 @@ func parseRootFlags(args []string, stderr io.Writer) (rootFlags, bool, error) {
 	fs.BoolVar(&flags.readyCheck, "ready-check", false, "probe the local control plane's /readyz and exit 0/1 (Kubernetes readiness check)")
 	fs.StringVar(&flags.backupPath, "backup", "", "back up the event log using external NATS + PostgreSQL history coordination to FILE, then exit")
 	fs.StringVar(&flags.restorePath, "restore", "", "event-only restore is refused because independent PostgreSQL records are required. Use --full-restore-dir with a complete backup")
-	fs.StringVar(&flags.fullBackupDir, "full-backup-dir", "", "write a full DR artifact directory from external PostgreSQL and external NATS (event log, independent PostgreSQL state, key/cert manifest), then exit. With an external signer, set TRSTCTL_BACKUP_SIGNER_KEY_STORE_DIR to the directory that the signer runs with as --keystore (this process needs read access to it); the replicas' own key directory (TRSTCTL_SIGNER_KEY_STORE_DIR) is captured too")
+	fs.StringVar(&flags.fullBackupDir, "full-backup-dir", "", "write a full DR artifact directory from external PostgreSQL and external NATS (event log, independent PostgreSQL state, key/cert manifest), then exit. With an external signer, set TRSTCTL_BACKUP_SIGNER_KEY_STORE_DIR to the directory that the signer runs with as --keystore (this process needs read access to it); the replicas' own key directory (TRSTCTL_SIGNER_KEY_STORE_DIR) is captured too. A directory that ends with a slash gets a new set inside it, named after the time")
+	fs.BoolVar(&flags.fullRestoreFilesOnly, "full-restore-files-only", false, "with --full-restore-dir and an external signer: put the files on this host, and exit 0 when the signer is not running yet, so that a job can start the signer on the restored key store before it runs the restore again")
 	fs.BoolVar(&flags.fullRestoreCarry, "full-restore-carry-uncertain", false, "with --full-restore-dir: finish a disaster-recovery restore whose backup holds deliveries with unknown outcomes; they stay held for a tenant administrator to release")
-	fs.StringVar(&flags.fullRestoreDir, "full-restore-dir", "", "restore a full DR artifact directory to external PostgreSQL and external NATS, rebuild projections, import independent PostgreSQL state, then exit. With an external signer the restore writes the signer's key store (TRSTCTL_BACKUP_SIGNER_KEY_STORE_DIR) first, stops if the signer is not running and says what to do, and finishes when you run it again with the signer started")
-	fs.StringVar(&flags.fullBackupUpload, "full-backup-upload", "", "upload the finished full backup set in DIR to the configured object store as backups/<directory name>/ (manifest last; an interrupted upload resumes), then exit")
+	fs.StringVar(&flags.fullRestoreDir, "full-restore-dir", "", "restore a full DR artifact directory to external PostgreSQL and external NATS, rebuild projections, import independent PostgreSQL state, then exit. With an external signer the restore writes the signer's key store (TRSTCTL_BACKUP_SIGNER_KEY_STORE_DIR) first, stops if the signer is not running and says what to do, and finishes when you run it again with the signer started. A directory that ends with a slash means the newest complete set inside it")
+	fs.StringVar(&flags.fullBackupUpload, "full-backup-upload", "", "upload the finished full backup set in DIR to the configured object store as backups/<directory name>/ (manifest last; an interrupted upload resumes), then exit. A directory that ends with a slash means the newest complete set inside it")
 	fs.StringVar(&flags.fullBackupDownload, "full-backup-download", "", "download the full backup set NAME from the configured object store into --full-backup-download-dir and re-hash every artifact against its manifest, then exit")
 	fs.StringVar(&flags.fullBackupFetchDir, "full-backup-download-dir", "", "new or empty directory --full-backup-download fills; restore it afterwards with --full-restore-dir")
 	fs.StringVar(&flags.backupKeyFile, "backup-encryption-key-file", "", "raw key file used to encrypt/decrypt sensitive full-backup artifacts")
@@ -392,13 +394,14 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 		}
 		var manifest backup.FullManifest
 		var err error
-		withPrivateUmask(func() { manifest, err = server.RunFullBackup(ctx, cfg, flags.fullBackupDir) })
-		tightenBackupMode(flags.fullBackupDir, 0o700)
-		tightenBackupMode(filepath.Join(flags.fullBackupDir, "events.jsonl"), 0o600)
+		dir := newBackupSetDir(flags.fullBackupDir, time.Now())
+		withPrivateUmask(func() { manifest, err = server.RunFullBackup(ctx, cfg, dir) })
+		tightenBackupMode(dir, 0o700)
+		tightenBackupMode(filepath.Join(dir, "events.jsonl"), 0o600)
 		if err != nil {
 			return true, fmt.Errorf("full backup: %w", err)
 		}
-		_, _ = fmt.Fprintf(stdout, "wrote full backup with %d artifacts to %s\n", len(manifest.Artifacts), flags.fullBackupDir)
+		_, _ = fmt.Fprintf(stdout, "wrote full backup with %d artifacts to %s\n", len(manifest.Artifacts), dir)
 		return true, nil
 	}
 	if flags.restorePath != "" {
@@ -419,11 +422,20 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 		if flags.fullRestoreCarry {
 			cfg.Backup.RestoreCarryUncertain = true
 		}
-		receipt, err := server.RunFullRestoreReceipt(ctx, cfg, flags.fullRestoreDir, extraMigrationSources(), attachEEProjectionOptions)
+		dir, err := newestBackupSetDir(flags.fullRestoreDir)
 		if err != nil {
 			return true, fmt.Errorf("full restore: %w", err)
 		}
-		_, _ = fmt.Fprintf(stdout, "restored full backup from %s (%d independent PostgreSQL rows)\n", flags.fullRestoreDir, receipt.Postgres.Records)
+		receipt, err := server.RunFullRestoreReceipt(ctx, cfg, dir, extraMigrationSources(), attachEEProjectionOptions)
+		var waiting *server.RestoreNeedsSignerError
+		if errors.As(err, &waiting) && flags.fullRestoreFilesOnly {
+			_, _ = fmt.Fprintf(stdout, "put the files of %s on this host: %s. The restore itself is the next step, with the signer running.\n", dir, strings.Join(waiting.Written, "; "))
+			return true, nil
+		}
+		if err != nil {
+			return true, fmt.Errorf("full restore: %w", err)
+		}
+		_, _ = fmt.Fprintf(stdout, "restored full backup from %s (%d independent PostgreSQL rows)\n", dir, receipt.Postgres.Records)
 		for _, note := range receipt.Notes {
 			_, _ = fmt.Fprintf(stdout, "Note: %s.\n", note)
 		}
@@ -835,7 +847,11 @@ func tenantDNSNamespacesSummary(grants tenantnames.Grants) string {
 func runObjectStoreBackupCommand(ctx context.Context, cfg *config.Config, flags rootFlags, stdout io.Writer) (bool, error) {
 	switch {
 	case flags.fullBackupUpload != "":
-		set, err := server.UploadFullBackupSet(ctx, cfg, flags.fullBackupUpload)
+		dir, err := newestBackupSetDir(flags.fullBackupUpload)
+		if err != nil {
+			return true, fmt.Errorf("full backup upload: %w", err)
+		}
+		set, err := server.UploadFullBackupSet(ctx, cfg, dir)
 		if err != nil {
 			return true, fmt.Errorf("full backup upload: %w", err)
 		}

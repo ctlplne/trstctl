@@ -105,7 +105,7 @@ func runKubernetes(ctx context.Context, o agentOptions, k k8sOptions) error {
 		return err
 	}
 	defer secret.Wipe(token)
-	enrollClient, err := enrollmentHTTPClient(caPEM)
+	enrollClient, err := enrollmentHTTPClientFromFile(o.caBundle, caPEM)
 	if err != nil {
 		return fmt.Errorf("build enrollment TLS trust: %w", err)
 	}

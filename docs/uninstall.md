@@ -162,6 +162,25 @@ kubectl delete -f deploy/kubernetes/rbac.yaml
 kubectl delete -f deploy/kubernetes/namespace.yaml
 ```
 
+### Remove the control plane's Helm release
+
+`helm uninstall trstctl --namespace trstctl` removes the Deployment, the Services, the ConfigMap and the
+two claims of the control plane: **its data claim and the signer's key store claim, with the issuing CA key**. The
+Secrets that the chart made are kept, because losing them loses what they seal. They are the deployment KEK
+(`trstctl-kek`), the signer's KEK (`trstctl-signer-kek`), the signer's authorization secret
+(`trstctl-signer-auth`) and the session secret (`trstctl-session`). The claim for the backup sets
+(`trstctl-backups`, when you turned backup on) is kept too. The datastores of the evaluation overlay
+(`deploy/helm/evaluation-datastores.yaml`), their claims and the namespace are not part of the release:
+delete them yourself. Take a backup, and copy it and the Secrets out of the cluster, before you
+uninstall anything you want back ([Backup and restore on Kubernetes](disaster-recovery.md#backup-and-restore-on-kubernetes)).
+
+To remove what is kept, name it:
+
+```bash
+kubectl -n trstctl delete secret trstctl-kek trstctl-signer-kek trstctl-signer-auth trstctl-session
+kubectl -n trstctl delete pvc trstctl-backups
+```
+
 The DaemonSet stores the node agent identity under `/var/lib/trstctl-agent` on
 each node through a hostPath. Remove that host directory only if you are fully
 decommissioning the node identity or intentionally forcing future re-enrollment.

@@ -278,6 +278,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   alone: the console asks for one approval, given with Approve as the only
   operator, instead of a second approval nobody could give. The server still
   enforces its own floor, two under regulated governance.
+- A CA ceremony that is used with other settings than the custodians approved says which setting
+  differs and what it was. The list of ceremonies that wait for an approval has a Cancel button on
+  each.
 
 ### Hosts and agents
 
@@ -388,6 +391,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   not signed, with the reason. The notice that a renewal recovered no longer says an
   operator accepted the old certificate when a retry installed a new one, and a
   failed configuration test names the command that shows the service's own message.
+- An agent that enrolled and has not reported yet is listed, and takes no place in the tenant's
+  quota until its first heartbeat. Its enrollment alone counted, so a new agent passed a quota
+  that was full.
 
 ### Discovery and inventory
 
@@ -559,6 +565,11 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   `--check-config` and at start, and activating the evaluation protocols binds the
   socket first: a socket that cannot open answers 409 instead of stopping the
   server. The refusal of a symbolic link such as macOS's `/tmp` names the real path.
+- A cert-manager request that no approver approved gets a warning event after a minute, on the
+  request and on its Certificate, and the console lists it as waiting for an approver.
+- A trstctl Certificate whose Secret the controller may not write is tried again every 15 seconds,
+  as its message says. It was only tried again when somebody changed it. The message gives the two
+  commands for one namespace.
 
 ### Notifications and ownership
 
@@ -1029,6 +1040,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - Opening the page of enrollment methods checks nothing any more: which host agents serve
   workloads is a read of its own (`trstctl-cli protocols spiffe hosts`).
 - The notice about certificates without a revocation address fits on a phone.
+- The certificate overview no longer says that all certificates it counts as renewed by their
+  client came over a protocol: it names ACME, EST, SCEP and CMP clients, Kubernetes clusters,
+  cert-manager and the controller.
 
 ### Command line
 
@@ -1263,6 +1277,28 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   request or a failed integrity check still stops installation.
 - Future releases include the signed Helm chart and its checksum in the
   release downloads.
+- Backup and restore on Kubernetes need nothing but `kubectl` and the chart. `backup.enabled=true`
+  makes a CronJob that backs up while the control plane runs (`kubectl create job
+  --from=cronjob/<release>-backup` takes one now), in a pod of its own with the key store
+  read-only and its own signer, so the running control plane still never mounts the key store.
+  `restore.enabled=true` restores a set into an empty installation. `--full-backup-dir`,
+  `--full-restore-dir` and `--full-backup-upload` take a directory that ends with a slash: a new
+  set named after the time, or the newest complete one. Steps, what to keep outside the cluster
+  and a rehearsal are in [Backup and restore on
+  Kubernetes](docs/disaster-recovery.md#backup-and-restore-on-kubernetes).
+- The full backup holds the control plane's built-in HTTPS certificate and key (encrypted), and a
+  restore puts them back, so the controller, the agents and the command line that trust that
+  certificate keep working. A restore from an older backup ends with a note and the commands for
+  the new certificate. The controller and the node agents read a changed CA bundle again within
+  two minutes, without a restart.
+- `trstctl server-certificate` prints the certificate that the control plane presents now, and
+  fails while it is not serving, instead of the published file that can lag behind during a start.
+  Replicas that share a volume no longer make the built-in certificate at the same time.
+- With the evaluation overlay, the agent channel is published on the release's own Service, so the
+  documented steps work as printed. The steps stop at the first command that fails and make no
+  Secret from an empty answer. An address in `agentChannel.publicAddress` still wins.
+- `helm uninstall` is described in [Uninstall](docs/uninstall.md): what it deletes, and the
+  Secrets and the backup claim that it keeps.
 
 ### Fixes that fit nowhere else
 

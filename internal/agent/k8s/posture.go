@@ -30,6 +30,8 @@ type PostureResource struct {
 	// revision and created order the requests of one Certificate. They are not reported.
 	revision int64
 	created  string
+	// recheck is how long until the controller must look at this object again without a change to it.
+	recheck time.Duration
 }
 
 // FailureTooMany is the failure code of a section that lists only part of its objects.

@@ -1,0 +1,38 @@
+{{- if .Values.restore.enabled }}
+{{- include "trstctl.requiredInputs.guard" . -}}
+{{- $key := required "backup.encryptionKey.existingSecret is required for a restore: the Secret that holds the key that encrypted the set." .Values.backup.encryptionKey.existingSecret -}}
+{{- $isolated := eq .Values.signer.mode "isolated" -}}
+{{- $set := "/backups/" -}}
+{{- if .Values.restore.set }}{{- $set = printf "/backups/%s" .Values.restore.set }}{{- end -}}
+{{- $restore := list (printf "--backup-encryption-key-file=/etc/trstctl/backup/backup.key") (printf "--full-restore-dir=%s" $set) -}}
+{{- if .Values.restore.carryUncertain }}{{- $restore = append $restore "--full-restore-carry-uncertain" }}{{- end -}}
+{{- $steps := list -}}
+{{- if .Values.restore.download }}
+{{- $name := required "restore.set names the set to download from the object store when restore.download=true." .Values.restore.set -}}
+{{- $steps = append $steps (dict "name" "download" "keyStore" "write" "beforeSigner" true "args" (list (printf "--full-backup-download=%s" $name) (printf "--full-backup-download-dir=/backups/%s" $name))) -}}
+{{- end }}
+{{- if and $isolated (eq .Values.restore.stage "files") }}
+{{- $steps = append $steps (dict "name" "restore-files" "keyStore" "write" "beforeSigner" true "args" (append $restore "--full-restore-files-only")) -}}
+{{- else if $isolated }}
+{{- $steps = append $steps (dict "name" "restore" "keyStore" "write" "args" $restore) -}}
+{{- else }}
+{{- $steps = append $steps (dict "name" "restore-files" "keyStore" "write" "beforeSigner" true "args" (append $restore "--full-restore-files-only")) -}}
+{{- $steps = append $steps (dict "name" "restore" "keyStore" "write" "args" $restore) -}}
+{{- end }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "trstctl.fullname" . }}-restore
+  labels:
+    {{- include "trstctl.labels" . | nindent 4 }}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: {{ .Values.backup.timeoutSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "trstctl.baseSelectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: restore
+    spec:
+      {{- include "trstctl.maintenance.podSpec" (dict "root" . "steps" $steps "sidecar" true) | nindent 6 }}
+{{- end }}

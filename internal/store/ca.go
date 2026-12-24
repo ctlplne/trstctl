@@ -434,6 +434,8 @@ type KeyCeremony struct {
 	ClosedAt    *time.Time
 	ClosedBy    string
 	CloseReason string
+	// Reviewed is the CA settings that the custodians reviewed, as JSON text, or empty.
+	Reviewed string
 }
 
 // KeyCeremonyApprovalEvidence is one distinct custodian approval that is bound
@@ -507,10 +509,10 @@ func (s *Store) ApplyKeyCeremonyStartedTx(ctx context.Context, tx pgx.Tx, c KeyC
 		status = "pending"
 	}
 	_, err := tx.Exec(ctx,
-		`INSERT INTO ca_key_ceremonies (id, tenant_id, purpose, opener, threshold, status, created_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7)
+		`INSERT INTO ca_key_ceremonies (id, tenant_id, purpose, opener, threshold, status, created_at, reviewed)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		 ON CONFLICT (id) DO NOTHING`,
-		c.ID, c.TenantID, c.Purpose, c.Opener, c.Threshold, status, c.CreatedAt)
+		c.ID, c.TenantID, c.Purpose, c.Opener, c.Threshold, status, c.CreatedAt, c.Reviewed)
 	return err
 }
 
@@ -741,10 +743,10 @@ func (s *Store) GetKeyCeremony(ctx context.Context, tenantID, id string) (KeyCer
 			        (SELECT count(*) FROM ca_ceremony_approvals a
 			          WHERE a.tenant_id = c.tenant_id AND a.ceremony_id = c.id
 			            AND a.approval_event_id IS NOT NULL),
-			        c.closed_at, COALESCE(c.closed_by, ''), COALESCE(c.close_reason, '')
+			        c.closed_at, COALESCE(c.closed_by, ''), COALESCE(c.close_reason, ''), c.reviewed
 			   FROM ca_key_ceremonies c WHERE tenant_id = $1 AND id = $2`, tenantID, id).
 			Scan(&c.ID, &c.TenantID, &c.Purpose, &c.Threshold, &c.Status, &c.Opener, &c.CreatedAt, &c.Approvals,
-				&c.ClosedAt, &c.ClosedBy, &c.CloseReason); err != nil {
+				&c.ClosedAt, &c.ClosedBy, &c.CloseReason, &c.Reviewed); err != nil {
 			return err
 		}
 		var err error

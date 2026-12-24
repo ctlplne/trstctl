@@ -305,6 +305,14 @@ closed before the CA mutation commits — stopping one compromised admin account
 minting a rogue root or intermediate, and stopping one valid ceremony from being
 replayed against a different CA request.
 
+When a root or intermediate is created with other settings than the ones the custodians
+approved (a different common name, lifetime, path length, key usages, permitted domains or
+key algorithm), the refusal says which setting differs and what it was when it was
+approved. Put the approved settings back, or start a new ceremony for the new ones. A
+ceremony that nobody needs stays pending: **Certificate authorities → Lifecycle → Waiting for
+approval** lists every pending ceremony with a **Cancel** button, and
+`trstctl-cli ca ceremonies list --status pending` finds them on the command line.
+
 The console and CLI do not ask an operator to approve a blind change. The
 effect-free `POST /api/v1/ca/ceremonies/preview` route validates the exact ceremony
 body and returns a non-secret receipt before any approval record or signer action

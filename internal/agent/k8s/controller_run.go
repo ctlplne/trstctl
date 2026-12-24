@@ -261,6 +261,9 @@ func (rt *controllerRuntime) process(ctx context.Context, key string) {
 			return
 		}
 		rt.record(sectionRequests, key, name, posture, err)
+		if posture.recheck > 0 {
+			rt.queue.addAfter(key, posture.recheck)
+		}
 	case strings.HasPrefix(key, keyCertificate):
 		name := strings.TrimPrefix(key, keyCertificate)
 		obj, ok := rt.certificates.get(name)

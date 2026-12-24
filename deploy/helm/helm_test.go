@@ -1330,6 +1330,7 @@ func TestTemplatesParse(t *testing.T) {
 		"genSelfSignedCert", "trimAll", "splitList", "join", "dig", "atoi", "add",
 		"sub", "mul", "len", "first", "last", "keys", "values", "fail", "now",
 		"date", "uuidv4", "derivePassword", "htpasswd", "toString", "int", "float64",
+		"regexSplit", "append", "concat",
 	} {
 		funcs[name] = func(args ...any) any { return nil }
 	}

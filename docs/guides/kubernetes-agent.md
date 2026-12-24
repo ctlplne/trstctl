@@ -111,6 +111,24 @@ public material, never a key or a certificate.
   renews 200 at a time, a report added about 76 KB to the event log and wrote 200
   certificate rows, where the whole list added about 702 KB and wrote 2,000.
 
+### Where to see what failed
+
+**Workloads → Kubernetes controller evidence** in the console shows what the controller reports, one
+list for each kind of object: the request or `Certificate`, its state, and in plain words why it
+waits or failed (a refused token, a missing issuer, a Secret it may not write, a request that
+nobody approved). `trstctl-cli kubernetes certificates` and `trstctl-cli kubernetes
+cert-manager-requests` give the same answers on the command line. The same
+reason is on the object in the cluster: `kubectl describe` shows its `Ready` condition and an event.
+
+### When the control plane's HTTPS certificate changes
+
+The controller and the node agents trust the control plane's HTTPS certificate through the CA bundle in
+the ConfigMap `trstctl-ca-bundle`. When you replace the bundle, they read it again by themselves: the
+kubelet gives the pods the new file within about a minute, and each agent looks at the file
+every 15 seconds, so the new bundle is in force within two minutes, without a restart. The agent's log says
+`the CA bundle ... changed and is now in force`. A replacement that holds no CA certificate is ignored, and the
+log says so once.
+
 ## cert-manager external issuer
 
 This section and the [approval runbook](../runbooks/kubernetes-cert-manager-approval.md)
@@ -703,6 +721,14 @@ it, which takes one to two minutes. A pod that reads the certificate once at sta
 or that was started with the Secret as `subPath` or an environment variable, never sees
 it: restart that pod, or have it reload the file.
 
+How an application picks up a renewed Secret is the application's part, not trstctl's. Mount the
+Secret as a directory (not `subPath`), and have the program read the files again when they
+change: most servers do on a signal (`nginx -s reload`, `kill -HUP`), and a program that cannot be
+told can run a small loop beside it that compares the file's checksum and sends the signal. A controller that
+restarts a pod when a Secret changes does the same job. Renew early enough to leave the kubelet and
+the reload time: the certificate is renewed two thirds into its life, and an issuer with `ttlSeconds`
+of two hours renews after 80 minutes.
+
 The agent renews the certificate with a new key two thirds of the way through
 the validity it had when issued. `status.notBefore` and `status.notAfter` record
 the issued validity, `status.renewalTime` when the replacement is due, and
@@ -758,7 +784,12 @@ subjects:
   - {kind: ServiceAccount, name: trstctl-issuer-controller, namespace: trstctl-agents}
 ```
 
-or apply `deploy/kubernetes/rbac-trust-secrets.yaml` to allow every namespace.
+The two commands that make it for one namespace are in the `Certificate`'s event:
+`kubectl -n apps create role trstctl-certificates --verb=get,create,update,patch --resource=secrets`, then
+`kubectl -n apps create rolebinding trstctl-certificates --role=trstctl-certificates --serviceaccount=trstctl-agents:trstctl-issuer-controller`.
+Do not apply `deploy/kubernetes/rbac-trust-secrets.yaml` for this: it lets the controller read
+the Secrets of every namespace, which a TrustBundle that targets a Secret in many namespaces
+may need and one workload namespace does not.
 The controller tries a refused Secret again every 15 seconds, so the `Certificate` is
 Ready within that time after the Role exists, and its message says so. Any other failure
 reports `Ready=False` with reason `IssueFailed`, the error, and when the controller tries

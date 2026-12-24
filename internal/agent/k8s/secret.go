@@ -89,11 +89,11 @@ func (d *SecretDestination) Preflight(ctx context.Context) error {
 	case http.StatusOK:
 		return d.checkOwnership(body)
 	case http.StatusForbidden, http.StatusUnauthorized:
-		return permanent(secretAccessDenied("k8s: the agent may not read Secret %s/%s (status %d); grant it Secret rights in this namespace", d.namespace, d.name, status))
+		return secretAccessDenied("k8s: the agent may not read Secret %s/%s (status %d); grant it Secret rights in this namespace", d.namespace, d.name, status)
 	case http.StatusNotFound:
 		allowed, known := d.canCreate(ctx)
 		if known && !allowed {
-			return permanent(secretAccessDenied("k8s: the agent may not create Secrets in namespace %s", d.namespace))
+			return secretAccessDenied("k8s: the agent may not create Secrets in namespace %s", d.namespace)
 		}
 		return nil
 	default:

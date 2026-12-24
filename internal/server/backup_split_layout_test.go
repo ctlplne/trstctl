@@ -249,3 +249,98 @@ func TestRestoreDrillNeverTargetsTheRunningSignersKeyStore(t *testing.T) {
 		t.Fatal("the drill kept a separate control plane key directory")
 	}
 }
+
+// A restore that keeps the built-in HTTPS identity keeps every client that trusts its
+// certificate: the backup holds the identity encrypted, the restore puts it back where the
+// server loads it, and the drill never writes over the one that serves.
+func TestFullBackupCarriesTheBuiltInHTTPSIdentityAndRestoreKeepsIt(t *testing.T) {
+	cfg, enc := splitLayout(t)
+	identity := filepath.Join(t.TempDir(), "tls", "internal-server.pem")
+	if err := os.MkdirAll(filepath.Dir(identity), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(identity, []byte("certificate and key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Server.TLS = config.TLS{Mode: config.TLSInternal, InternalStateFile: identity}
+	dir := filepath.Join(t.TempDir(), "backup")
+	artifacts, err := captureFullBackupFiles(cfg, dir, enc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := backup.NewFullManifest(artifacts)
+	held, ok := manifestArtifact(manifest, serverTLSIdentityArtifact)
+	if !ok || !held.Captured || held.Required || held.Encryption == nil {
+		t.Fatalf("the HTTPS identity is missing or open in the backup: %+v", held)
+	}
+
+	target := &config.Config{}
+	root := t.TempDir()
+	target.Signer.KeyStoreDir = filepath.Join(root, "replica/keys")
+	target.Backup.SignerKeyStoreDir = filepath.Join(root, "signer/keys")
+	target.Signer.AuthSecretFile = filepath.Join(root, "replica/sign-auth.bin")
+	target.CA.CertFile = filepath.Join(root, "replica/issuing-ca.crt")
+	target.Server.TLS = config.TLS{Mode: config.TLSInternal, InternalStateFile: filepath.Join(root, "tls", "internal-server.pem")}
+	if err := restoreFullBackupFileArtifacts(manifest, dir, target, enc.key); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(target.Server.TLS.InternalStateFile); err != nil || string(got) != "certificate and key" { // #nosec G304 -- the test's own folder (CWE-22)
+		t.Fatalf("restored HTTPS identity = %q, %v", got, err)
+	}
+
+	drill, err := isolatedRestoreConfig(cfg, "postgres://drill", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if drill.Server.TLS.InternalStateFile == identity {
+		t.Fatal("the drill restores over the HTTPS identity that serves")
+	}
+}
+
+// A server with an operator's certificate has no built-in identity to keep, and one that has
+// not made it yet has nothing to capture; neither stops a backup.
+func TestFullBackupWithoutABuiltInHTTPSIdentityStillSucceeds(t *testing.T) {
+	cfg, enc := splitLayout(t)
+	for _, tls := range []config.TLS{
+		{Mode: config.TLSFile},
+		{Mode: config.TLSInternal, InternalStateFile: filepath.Join(t.TempDir(), "missing.pem")},
+	} {
+		cfg.Server.TLS = tls
+		artifacts, err := captureFullBackupFiles(cfg, filepath.Join(t.TempDir(), "backup"), enc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if held, _ := manifestArtifact(backup.NewFullManifest(artifacts), serverTLSIdentityArtifact); held.Captured {
+			t.Fatalf("captured an identity that does not exist: %+v", held)
+		}
+	}
+}
+
+// A restore from a backup without the HTTPS identity says, at its end, what has to be given the new
+// certificate and where the commands are; a backup that has it says nothing.
+func TestRestoreSaysWhatToDoWhenTheBackupLacksTheHTTPSIdentity(t *testing.T) {
+	cfg, enc := splitLayout(t)
+	cfg.Server.TLS = config.TLS{Mode: config.TLSInternal, InternalStateFile: filepath.Join(t.TempDir(), "internal-server.pem")}
+	artifacts, err := captureFullBackupFiles(cfg, filepath.Join(t.TempDir(), "backup"), enc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	notes := httpsIdentityNote(backup.NewFullManifest(artifacts), cfg)
+	if len(notes) != 1 || !strings.Contains(notes[0], "trstctl agent-trust-bundle") || !strings.Contains(notes[0], "trstctl-ca-bundle") {
+		t.Fatalf("notes = %q", notes)
+	}
+	if err := os.WriteFile(cfg.Server.TLS.InternalStateFile, []byte("certificate and key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	artifacts, err = captureFullBackupFiles(cfg, filepath.Join(t.TempDir(), "backup"), enc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if notes := httpsIdentityNote(backup.NewFullManifest(artifacts), cfg); len(notes) != 0 {
+		t.Fatalf("a backup that holds the identity warns: %q", notes)
+	}
+	cfg.Server.TLS.Mode = config.TLSFile
+	if notes := httpsIdentityNote(backup.NewFullManifest(nil), cfg); len(notes) != 0 {
+		t.Fatalf("an operator's certificate warns: %q", notes)
+	}
+}

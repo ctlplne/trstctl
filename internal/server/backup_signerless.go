@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -39,6 +40,11 @@ func restoreFileTargets(manifest backup.FullManifest, cfg *config.Config) []rest
 		restoreFile{name: "ca-certificate", dst: cfg.CA.CertFile},
 		restoreFile{name: "signer-keystore", dst: signerCustodyDir(cfg), tree: true},
 	)
+	if dst := serverTLSIdentityFile(cfg); dst != "" {
+		if a, ok := manifestArtifact(manifest, serverTLSIdentityArtifact); ok && a.Captured {
+			files = append(files, restoreFile{name: serverTLSIdentityArtifact, dst: dst})
+		}
+	}
 	if replicaDir, split := controlPlaneKeysDir(cfg); split {
 		if _, ok := manifestArtifact(manifest, controlPlaneKeysArtifact); ok {
 			files = append(files, restoreFile{name: controlPlaneKeysArtifact, dst: replicaDir, tree: true})
@@ -160,6 +166,8 @@ func externalSignerAnswers(ctx context.Context, cfg config.Signer) bool {
 // refuseRestoreOverRunningSigner stops a restore that would change the key
 // store of a signer that is running. Nothing has been written when it answers.
 func refuseRestoreOverRunningSigner(ctx context.Context, cfg *config.Config, write []restoreFile) error {
+	// The signer does not read the control plane's HTTPS identity.
+	write = slices.DeleteFunc(slices.Clone(write), func(f restoreFile) bool { return f.name == serverTLSIdentityArtifact })
 	if cfg.Signer.Mode != config.SignerExternal || len(write) == 0 || !externalSignerAnswers(ctx, cfg.Signer) {
 		return nil
 	}
@@ -179,4 +187,20 @@ func olderBackupNote(manifest backup.FullManifest, cfg *config.Config) []string 
 	}
 	return []string{"this backup does not hold the control plane keys, because it is older than that part of the backup. The first replica will stop with " +
 		"\"the signer trusts the verdict key of another control plane\", and that message names the three steps that give the signer the replica's new key"}
+}
+
+// httpsIdentityNote says what to do about the built-in HTTPS certificate when the backup does not
+// hold it (one made before it was part of a backup, or taken where the server had not made it yet).
+// The restored server then makes a new one at its first start, and whatever pins the old one fails.
+func httpsIdentityNote(manifest backup.FullManifest, cfg *config.Config) []string {
+	if serverTLSIdentityFile(cfg) == "" {
+		return nil
+	}
+	if a, ok := manifestArtifact(manifest, serverTLSIdentityArtifact); ok && a.Captured {
+		return nil
+	}
+	return []string{"this backup does not hold the control plane's HTTPS certificate, so the first start makes a new one. Whatever trusts the old one fails " +
+		"until it has the new one: once a replica is ready, run `trstctl server-certificate` for the browsers and the command line, and `trstctl agent-trust-bundle` " +
+		"for the agents, and put its output where they read their CA bundle (in Kubernetes the ConfigMap trstctl-ca-bundle; the controller and the agents read it again within two minutes). " +
+		"https://docs.trstctl.com/disaster-recovery/#after-a-restore has the commands"}
 }

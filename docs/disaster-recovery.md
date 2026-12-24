@@ -256,6 +256,7 @@ unclassified — so a store cannot silently fall out of the recovery plan.
 | **Signer key store** | The issuing CA and audit-evidence private keys, **sealed at rest** (R3.2/AUD-63), plus the atomic PCAS spent-token claim directories. Restoring the whole tree preserves both key identities and single-use refusals. | The full backup encrypts the signer's key-store directory (`--keystore`) file-by-file and hashes the encrypted tree in `manifest.json`; the KEK is still restored separately. Do not restore only the `.key` files. |
 | **Control plane keys** | The sealed key with which the replicas sign their verdicts about agents (`agid-control-plane` in the replicas' key directory). The signer trusts its public half and never accepts another, so a restored replica that lacks it refuses to start. With one key directory for the signer and the replicas, the signer key store above holds it. When the signer has a directory of its own, the replicas' directory is another one, and this is another artifact. | The full backup copies the directory as it is, sealed under the deployment KEK, never opened, and lists it as `control-plane-keys` in `manifest.json`. Its verification reports a backup that lacks it as incomplete. |
 | **Issuing CA certificate** | So the control plane reuses the same CA cert across a restore (stable identity). | The full backup captures `TRSTCTL_CA_CERT_FILE`. |
+| **Built-in HTTPS identity** | The certificate and private key with which the control plane serves HTTPS when it uses its own (`server.tls.mode: internal`). Whatever pins that certificate (the Kubernetes controller, the node agents, the command line, a browser) keeps working after a restore. | The full backup captures `data/tls/internal-server.pem` (`TRSTCTL_SERVER_TLS_INTERNAL_STATE_FILE`) as an encrypted artifact, `server-tls-identity`, when the file exists, and a restore puts it back. A server with an operator's certificate (`server.tls.mode: file`) has none: keep that certificate and its key yourself. A backup made before this release lacks it, and the restored server makes a new certificate; see [After a restore](#after-a-restore). |
 | **Compliance reports** | The signed report each completed scheduled-report run recorded lives outside the event log, under `audit.archive_dir` or in the archive object store, so neither the log nor the database can bring it back. | The full backup reads every completed run's report through the archive, checks it against the run's SHA-256, and writes them with an index as one encrypted `report-archive` tree. A run whose report was already gone is listed in the index, not fatal. A run the report retention removed is left out. |
 | **Privileged session recordings** | The database and event log recover the session index and its legal hold. Playback also needs the signed manifest and encrypted chunks in the tenant's archive object store. The full backup's `report-archive` covers compliance reports only. | Preserve the archive objects and their tenant paths with the storage provider's backup or replication tools. Keep the object versions required at the database recovery point, their retention and hold settings, the signer's verification keys and the applicable wrapping keys. Configure the restored instance's `audit.archive_object_store` and object store to read the recovery copy. |
 
@@ -400,6 +401,189 @@ passes. The pass has a ten-minute deadline; `last_verified_at` is the time the
 completed pass actually checked the files. Retry the read after it finishes.
 Artifact paths must stay inside the set, and verification reads only regular
 files through the backup directory handle with byte bounds from the manifest.
+
+## Backup and restore on Kubernetes
+
+On Kubernetes you cannot run `trstctl --full-backup-dir` in the control plane's pod. The control-plane container
+has no shell, does not mount the signer's key store (by design: a compromised control plane must not reach the CA
+key), and the signer listens on a socket inside the pod. The chart therefore runs the backup in a pod of its own, for
+as long as it takes: the control plane's pod with the settings and Secrets of the control plane, the key store mounted
+read-only, and its own signer beside it. The running control plane never mounts the key store. Backup and restore are
+off until you turn them on. They need Kubernetes 1.29 or later (a signer that ends with the job is a native sidecar).
+
+### What to keep outside the cluster
+
+A backup does not hold the keys that open it, and a restore from nothing starts with an empty cluster. Keep these
+somewhere that survives the cluster, apart from the backups themselves:
+
+| What | Where it is | Why |
+| --- | --- | --- |
+| The backup encryption key | The Secret that `backup.encryptionKey.existingSecret` names (below) | A backup cannot be opened without it. |
+| The deployment KEK | `trstctl-kek` (or your `kek.existingSecret`) | Nothing sealed opens without it, and the restore stops without it. |
+| The signer's KEK | `trstctl-signer-kek` (or your `signer.kek.existingSecret`) | It opens the signer's key store, which holds the issuing CA key. |
+| The signer's authorization secret | `trstctl-signer-auth` (or your `signer.auth.existingSecret`) | The restore compares it with the backup and stops when it differs. |
+| The event authentication key and the datastore settings | The Secrets that `nats.existingSecret` and `postgres.existingSecret` name | They are not in the backup. |
+| The backups | The claim `trstctl-backups`, or the object store | Copy each set off the cluster (below). |
+
+The Secrets that the chart makes (`trstctl-kek`, `trstctl-signer-kek`, `trstctl-signer-auth`, `trstctl-session`) carry
+`helm.sh/resource-policy: keep`: `helm uninstall` leaves them, and so it leaves the claim for the backups. It deletes the data claim and the
+signer's key store claim, with the CA key. Export the keys, without printing them, to files that you move to your
+secret store, then delete the local copies:
+
+```bash
+umask 077
+mkdir trstctl-custody
+kubectl -n trstctl get secret trstctl-kek -o jsonpath='{.data.kek\.bin}' | base64 -d > trstctl-custody/kek.bin
+kubectl -n trstctl get secret trstctl-signer-kek -o jsonpath='{.data.kek\.bin}' | base64 -d > trstctl-custody/signer-kek.bin
+kubectl -n trstctl get secret trstctl-signer-auth -o jsonpath='{.data.sign-auth\.bin}' | base64 -d > trstctl-custody/sign-auth.bin
+kubectl -n trstctl get secret trstctl-backup-key -o jsonpath='{.data.backup\.key}' | base64 -d > trstctl-custody/backup.key
+```
+
+### Turn the backup on
+
+Make the key that encrypts the backups, put it in the cluster, and keep a copy outside it:
+
+```bash
+umask 077
+openssl rand 32 > backup.key
+kubectl -n trstctl create secret generic trstctl-backup-key --from-file=backup.key
+helm upgrade trstctl deploy/helm/trstctl --namespace trstctl --reuse-values \
+  --set backup.enabled=true --set backup.encryptionKey.existingSecret=trstctl-backup-key
+```
+
+This makes a CronJob, `trstctl-backup`, that runs at 02:17 every day (`backup.schedule`), and a claim, `trstctl-backups`
+(`backup.storage.size`, 2 Gi), for the sets. With volumes that one node can use (`ReadWriteOnce`), the job runs on the node of
+the control plane. Use `backup.storage.existingClaim` for a claim of your own.
+
+### Take a backup
+
+Run the same job when you want one now. It does not stop the control plane:
+
+```bash
+kubectl -n trstctl create job --from=cronjob/trstctl-backup trstctl-backup-now
+kubectl -n trstctl wait --for=condition=complete job/trstctl-backup-now --timeout=10m
+kubectl -n trstctl logs job/trstctl-backup-now -c backup
+```
+
+The log ends with what it wrote: `wrote full backup with 9 artifacts to /backups/trstctl-20261224-021705Z`. The name is the
+time of the backup (UTC). A job that fails leaves a folder without `manifest.json`, which no restore takes. Delete a job
+with `kubectl -n trstctl delete job <name>`. The chart keeps the last three
+(`backup.historyLimit`). The sets stay on the claim until you remove them, so prune the claim to the number you want.
+
+With `backup.upload=true`, the job then copies the set to the object store that you configure with `extraEnv`
+([Keep a copy in the object store](#keep-a-copy-in-the-object-store)), and its log says
+`uploaded N objects`.
+
+### Copy a set off the cluster
+
+A set on the claim is lost with the cluster. Use `backup.upload=true` and an object store, or copy the folders out with a pod
+that mounts the claim and has `tar` (any image that does; this one is `alpine:3`):
+
+```bash
+umask 077
+kubectl -n trstctl run backup-copy --image=alpine:3 --restart=Never \
+  --overrides='{"spec":{"containers":[{"name":"backup-copy","image":"alpine:3","command":["sleep","3600"],"volumeMounts":[{"name":"b","mountPath":"/backups"}]}],"volumes":[{"name":"b","persistentVolumeClaim":{"claimName":"trstctl-backups"}}]}}'
+kubectl -n trstctl wait --for=condition=ready pod/backup-copy --timeout=2m
+kubectl -n trstctl cp backup-copy:/backups ./trstctl-backups
+kubectl -n trstctl delete pod backup-copy
+```
+
+The folders hold the whole installation, encrypted with the backup key, so protect them like the key.
+
+### Rehearse a restore
+
+Rehearse in another namespace, with datastores of its own, so that nothing of the real installation is touched.
+Take the steps of [Restore from nothing](#restore-from-nothing) with `trstctl-rehearsal` for the namespace, the Secrets from
+your custody copy, and the set copied in. Finish with the checks under [What to check afterwards](#what-to-check-afterwards).
+The rehearsal proves the backup key, the KEKs and the set together. Repeat it after every change of
+a key, the chart version or the signer's custody. The rehearsal's control plane has the HTTPS key of the real one, and
+because its Service has other names, it adds them to the certificate: the fingerprint differs from the real one and the key
+is the same. A restore into the same namespace keeps the certificate as it was. Delete the rehearsal namespace when you are done.
+
+### Restore from nothing
+
+You have a cluster without the installation, the Secrets of your custody copy, the backup key and a set. The datastores
+come first (PostgreSQL and NATS, empty). Then:
+
+1. Make the namespace, and make the Secrets again from your custody files, under the names that your values give them. The
+   evaluation overlay makes its own KEK Secrets, which would not hold your keys, so name yours in the values, as a production
+   installation does already:
+
+   ```bash
+   kubectl create namespace trstctl
+   kubectl -n trstctl create secret generic trstctl-kek --from-file=kek.bin=trstctl-custody/kek.bin
+   kubectl -n trstctl create secret generic trstctl-signer-kek --from-file=kek.bin=trstctl-custody/signer-kek.bin
+   kubectl -n trstctl create secret generic trstctl-signer-auth --from-file=sign-auth.bin=trstctl-custody/sign-auth.bin
+   kubectl -n trstctl create secret generic trstctl-backup-key --from-file=backup.key=trstctl-custody/backup.key
+   ```
+
+   Make the Secrets of the datastores (the evaluation overlay's `trstctl-eval-postgres`, or your own) and start empty PostgreSQL and NATS.
+2. Install the chart without a control plane, so that its claims and Secrets exist and nothing serves:
+
+   ```bash
+   helm install trstctl deploy/helm/trstctl --namespace trstctl -f <your values> \
+     --set replicaCount=0 --set kek.existingSecret=trstctl-kek --set signer.kek.existingSecret=trstctl-signer-kek \
+     --set signer.auth.existingSecret=trstctl-signer-auth \
+     --set backup.enabled=true --set backup.encryptionKey.existingSecret=trstctl-backup-key
+   ```
+
+3. Put the set on the claim `trstctl-backups`. The restore job runs as user 65532, so give that user the files:
+
+   ```bash
+   kubectl -n trstctl run backup-copy --image=alpine:3 --restart=Never \
+     --overrides='{"spec":{"containers":[{"name":"backup-copy","image":"alpine:3","command":["sleep","3600"],"volumeMounts":[{"name":"b","mountPath":"/backups"}]}],"volumes":[{"name":"b","persistentVolumeClaim":{"claimName":"trstctl-backups"}}]}}'
+   kubectl -n trstctl wait --for=condition=ready pod/backup-copy --timeout=2m
+   kubectl -n trstctl cp ./trstctl-backups/trstctl-20261224-164230Z backup-copy:/backups/trstctl-20261224-164230Z
+   kubectl -n trstctl exec backup-copy -- chown -R 65532:65532 /backups
+   kubectl -n trstctl delete pod backup-copy
+   ```
+
+   Or leave the set in the object store and name it in the next step.
+4. Run the restore. It takes the newest set on the claim, or the one that `restore.set` names:
+
+   ```bash
+   helm upgrade trstctl deploy/helm/trstctl --namespace trstctl --reuse-values --set restore.enabled=true
+   kubectl -n trstctl wait --for=condition=complete job/trstctl-restore --timeout=30m
+   kubectl -n trstctl logs job/trstctl-restore -c restore
+   ```
+
+   With the set in the object store, add `--set restore.download=true --set restore.set=<name>`. The restore job puts the key
+   store, the CA certificate and the HTTPS identity back, starts a signer on the restored key store, restores the event log and the database, and ends
+   with the moment to which everything went back. A restore of a backup with an uncertain delivery stops and says so; add
+   `--set restore.carryUncertain=true` as [Restoring](#restoring) explains.
+5. Start the control plane, and take the restore job away:
+
+   ```bash
+   helm upgrade trstctl deploy/helm/trstctl --namespace trstctl --reuse-values \
+     --set restore.enabled=false --set replicaCount=1
+   kubectl -n trstctl rollout status deploy/trstctl --timeout=10m
+   ```
+
+   Start one replica first, and the others (`replicaCount`) when it is ready. Make a new session secret only if you lost the old one:
+   people sign in again.
+
+### What to check afterwards
+
+1. [After a restore](#after-a-restore): revocations first. The restore undid everything since the backup.
+2. The CA is the one you had: `trstctl-cli ca authorities list` shows the same ID and fingerprint, and a certificate issued before the backup
+   verifies and answers OCSP `good`.
+3. Issue a certificate, and verify it.
+4. The HTTPS certificate: `kubectl -n trstctl exec deploy/trstctl -c trstctl -- /usr/local/bin/trstctl server-certificate` prints the same
+   certificate as before the loss, so the Kubernetes controller, the node agents and the command line trust it still. A backup made
+   before the HTTPS identity was part of it makes the restore end with a note and the commands that give the new certificate to the agents.
+5. The agents read `online` about a minute after the control plane is ready: `trstctl-cli agents list --all`.
+
+### With an isolated signer, and what is not covered
+
+With `signer.mode=isolated` the signer is a Deployment of its own. The backup job does not start another: it reaches the
+running signer over the mutual TLS channel that the control plane uses, and mounts the signer's key store read-only. The job must run on the node
+that has the key store when that claim is `ReadWriteOnce`. The restore has two stages because the signer must not run while its key store is
+written: scale the signer to zero (`kubectl -n trstctl scale deploy/trstctl-signer --replicas=0`), run the restore with `restore.stage=files`,
+scale the signer to one, run it again with `restore.stage=finish`, then start the control plane.
+
+Not covered: PostgreSQL and NATS themselves (the backup reads them, and a restore fills new ones), the object store's own data, the
+privileged session recordings ([the table above](#the-backup-set) says how to keep those), and the evaluation overlay's datastores, which hold
+the data of a test installation.
 
 ## Event-log-only backup
 
@@ -852,7 +1036,8 @@ the backup, kept by you, or made again. Read this list before the day you need i
 | Signer authorization secret | `TRSTCTL_SIGNER_AUTH_SECRET_FILE` | **In the backup**, encrypted. |
 | Issuing CA certificate | `TRSTCTL_CA_CERT_FILE` | **In the backup.** |
 | Browser session secret | `TRSTCTL_AUTH_SESSION_SECRET_FILE` | **Made again.** A new file ends every browser session: people sign in again. Give every replica the same new file. |
-| Each replica's HTTPS certificate and the setup link | `data/tls/`, `data/setup/` under the replica's folder | **Made again** at the first start. Clients that pin a replica's certificate need the new one. |
+| Each replica's built-in HTTPS certificate | `data/tls/internal-server.pem` under the replica's folder | **In the backup**, encrypted, for the replica whose settings the backup ran with. A restore puts it back, so what pins it keeps working. Another replica's certificate, and any certificate that a backup made before this release lacks, are made again at the first start, and clients that pin them need the new one. |
+| The setup link | `data/setup/` under the replica's folder | **Made again** at the first start, while the installation is not set up. |
 | License | `TRSTCTL_LICENSE_FILE` | **You keep it.** A restore may run with it in place. |
 
 The signer's KEK is the one that people lose: it lives on the signer host, not on a replica.
@@ -870,7 +1055,7 @@ A Unix socket path may have at most 103 bytes on macOS and 107 on Linux. A longe
 ### Set up the backup once
 
 The backup reads the signer's key store and the replicas' key directory. They are two directories.
-Add two settings to `replica.env`, and give the process that takes backups read access to the signer's key store:
+Add three settings to `replica.env`, and give the process that takes backups read access to the signer's key store:
 
 ```bash
 cd "$HOME/trstctl-ha"
@@ -878,12 +1063,15 @@ openssl rand -out shared/backup.key 32
 cat >> replica.env <<'SETTINGS'
 export TRSTCTL_BACKUP_ENCRYPTION_KEY_FILE="$PWD/shared/backup.key"
 export TRSTCTL_BACKUP_SIGNER_KEY_STORE_DIR="$PWD/signer/keys"
+export TRSTCTL_SERVER_TLS_INTERNAL_STATE_FILE="$PWD/a/data/tls/internal-server.pem"
 SETTINGS
 . ./replica.env
 ```
 
 `TRSTCTL_BACKUP_SIGNER_KEY_STORE_DIR` is the directory that the signer runs with as `--keystore`.
-`TRSTCTL_SIGNER_KEY_STORE_DIR` stays the replicas' own directory. Keep `backup.key` and `kek.bin`
+`TRSTCTL_SIGNER_KEY_STORE_DIR` stays the replicas' own directory. `TRSTCTL_SERVER_TLS_INTERNAL_STATE_FILE`
+names the built-in HTTPS certificate and key of the replica in the folder `a`: the backup keeps it encrypted, and the
+restore puts it back there, so that whatever pins that certificate keeps working. The other replicas make theirs again. Keep `backup.key` and `kek.bin`
 somewhere other than the backup, and keep the signer's `kek.bin` on a third place.
 
 ### Take a backup

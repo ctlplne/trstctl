@@ -150,6 +150,12 @@ func LoadOrCreateSelfSignedServerCert(stateFile string, hosts []string, ttl time
 	// Two listeners of one server share the identity and may start at once.
 	selfSignedServerState.Lock()
 	defer selfSignedServerState.Unlock()
+	// Replicas that share a volume, and the starts of one that overlap, are other processes.
+	unlock, err := lockSelfSignedState(stateFile)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	if _, err := os.Stat(stateFile); err == nil {
 		current, err := loadSelfSignedServerState(stateFile)
 		if err != nil {
@@ -208,6 +214,45 @@ func LoadOrCreateSelfSignedServerCert(stateFile string, hosts []string, ttl time
 }
 
 var selfSignedServerState sync.Mutex
+
+// selfSignedLockWait is how long a process waits for another that is making or renewing the
+// certificate, and how old a lock must be to be taken for one that a crash left behind.
+const selfSignedLockWait = 30 * time.Second
+
+// lockSelfSignedState excludes the other processes that load or renew the certificate in stateFile,
+// so that two of them never make a certificate each and leave the file holding one while the
+// other serves its own.
+func lockSelfSignedState(stateFile string) (func(), error) {
+	dir := filepath.Dir(stateFile)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("mtls: create persistent internal TLS directory: %w", err)
+	}
+	if err := secretfile.SecurePrivateDirectory(dir); err != nil {
+		return nil, fmt.Errorf("mtls: secure persistent internal TLS directory: %w", err)
+	}
+	lock := stateFile + ".lock"
+	for deadline := time.Now().Add(selfSignedLockWait); ; {
+		f, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) // #nosec G304 -- beside the operator-selected internal TLS state file (CWE-22)
+		if err == nil {
+			_ = f.Close()
+			return func() { _ = os.Remove(lock) }, nil
+		}
+		if !os.IsExist(err) {
+			if _, statErr := os.Stat(stateFile); statErr == nil {
+				return func() {}, nil // a folder that nobody can write, with a certificate to load
+			}
+			return nil, fmt.Errorf("mtls: lock persistent internal TLS state: %w", err)
+		}
+		if info, statErr := os.Stat(lock); statErr == nil && time.Since(info.ModTime()) > selfSignedLockWait {
+			_ = os.Remove(lock)
+			continue
+		}
+		if time.Now().After(deadline) {
+			return nil, errors.New("mtls: another process holds the persistent internal TLS state lock")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
 
 // namesHost reports whether the certificate carries the DNS name or IP address itself.
 func namesHost(cert *x509.Certificate, host string) bool {
@@ -622,6 +667,27 @@ func (s *ServerCert) ServeHTTPS(srv *http.Server, ln net.Listener) error {
 	}
 	s.present(srv.TLSConfig)
 	return srv.ServeTLS(ln, "", "")
+}
+
+// ServedCertificate returns, as PEM, the certificate that the listener at addr presents now.
+// It reads the certificate and sends nothing else, so it skips verification: the point is to
+// learn what the listener serves, which a caller then pins or compares.
+func ServedCertificate(addr string, timeout time.Duration) ([]byte, error) {
+	dialer := &net.Dialer{Timeout: timeout}
+	conn, err := tls.DialWithDialer(dialer, "tcp", addr, &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		// #nosec G402 -- reads the presented certificate of a local listener; no data is sent or trusted
+		InsecureSkipVerify: true,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("mtls: read the certificate served at %s: %w", addr, err)
+	}
+	defer func() { _ = conn.Close() }()
+	peers := conn.ConnectionState().PeerCertificates
+	if len(peers) == 0 {
+		return nil, fmt.Errorf("mtls: %s presented no certificate", addr)
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: peers[0].Raw}), nil
 }
 
 // LoopbackProbeClient returns an HTTP client for the local liveness and

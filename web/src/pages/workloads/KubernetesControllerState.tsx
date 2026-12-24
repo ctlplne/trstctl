@@ -48,6 +48,7 @@ export function KubernetesControllerState({
     if (reason === "secret_access_denied") return t("workloads.kubernetesLive.secretAccessDenied");
     if (reason === "token_refused") return t("workloads.kubernetesLive.tokenRefused");
     if (reason === "issuer_not_found") return t("workloads.kubernetesLive.issuerNotFound");
+    if (reason === "approval_pending") return t("workloads.kubernetesLive.approvalPending");
     return reason;
   };
   const label = t(

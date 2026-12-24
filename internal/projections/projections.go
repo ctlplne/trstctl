@@ -2390,6 +2390,9 @@ type CACeremonyStarted struct {
 	Purpose    string `json:"purpose"`
 	Threshold  int    `json:"threshold"`
 	Opener     string `json:"opener,omitempty"`
+	// Reviewed is the reviewed CA settings as JSON text, so that a later request that differs
+	// from them can name the setting.
+	Reviewed string `json:"reviewed,omitempty"`
 }
 
 // CACeremonyApproved is the payload of ca.ceremony.approved. The immutable event
@@ -8235,7 +8238,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		}
 		return p.store.ApplyKeyCeremonyStartedTx(ctx, tx, store.KeyCeremony{
 			ID: pl.CeremonyID, TenantID: e.TenantID, Purpose: pl.Purpose, Threshold: pl.Threshold,
-			Status: "pending", Opener: pl.Opener, CreatedAt: e.Time,
+			Status: "pending", Opener: pl.Opener, CreatedAt: e.Time, Reviewed: pl.Reviewed,
 		})
 	case EventCACeremonyApproved:
 		var pl CACeremonyApproved

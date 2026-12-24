@@ -544,6 +544,15 @@ your identity provider and anything else you configure under
 [chart README](https://github.com/ctlplne/trstctl/blob/main/deploy/helm/trstctl/README.md)
 has an example of each.
 
+Check what a certificate points to with stock tools. trstctl's OCSP answers carry no nonce, so
+`openssl ocsp` prints `WARNING: no nonce in response` unless you ask it not to send one; add `-no_nonce`
+and the answer is verified as usual:
+
+```bash
+openssl ocsp -issuer issuing-ca.pem -cert leaf.pem -CAfile issuing-ca.pem -no_nonce \
+  -url "$(openssl x509 -in leaf.pem -noout -ocsp_uri)"
+```
+
 Open the production console through the hostname covered by the certificate in
 `tls.existingSecret`. A localhost port-forward does not change certificate names;
 do not disable TLS verification to make that mismatch disappear.
@@ -729,14 +738,16 @@ These steps connect one cluster to the control plane that runs in it. They assum
 its Helm release is called `trstctl` and is in the namespace `trstctl`, as above. With
 other names, change them in the commands and set the four `trstctl.trstctl.svc` values in
 `deploy/kubernetes/daemonset.yaml` and `issuer-controller.yaml` to your Service. Run
-everything in the source checkout, in one shell. The evaluation overlay has done step 1
-already.
+everything in the source checkout, in one shell.
 
 <!-- agent-steps:start -->
 ### 1. Open the control plane to agents
 
-The chart then publishes the agent channel on the Service and admits the namespace
-`trstctl-agents` through its NetworkPolicy (`agentChannel.inClusterNamespace`):
+The evaluation overlay has done this already: it turns the agent channel on, and the chart
+publishes it on the release's own Service, `<release>.<namespace>.svc:9443`, which is
+`trstctl.trstctl.svc:9443` here. Run the command for any other installation, or to publish
+another address. The chart then publishes the agent channel on the Service and admits the
+namespace `trstctl-agents` through its NetworkPolicy (`agentChannel.inClusterNamespace`):
 
 ```sh
 helm upgrade trstctl deploy/helm/trstctl --namespace trstctl --reuse-values \
@@ -777,39 +788,45 @@ authority='<ca-authority-id>'
 Every node gets a token of its own, and so does the controller. The controller's API
 token can issue certificates and nothing else. The trust bundle holds the CA of the agent
 channel and, with the built-in HTTPS certificate, that certificate; with your own one,
-append the CA that issued it.
+append the CA that issued it. The step stops at the first command that fails, with the
+reason the control plane gave, and creates no Secret before every token is in hand. It deletes
+its files when it ends.
 
 ```sh
-export TRSTCTL_ISSUER_TOKEN="$(in_trstctl token create --claimed --subject cluster-issuer --scopes certs:issue)"
-in_trstctl agent-trust-bundle > agent-trust.pem
-
-bootstrap_token_dir="$(mktemp -d)"
-controller_token="$(mktemp)"
-rendered_agent_daemonset="$(mktemp)"
-rendered_issuer_controller="$(mktemp)"
-
-kubectl apply -f deploy/kubernetes/namespace.yaml
-kubectl get nodes -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' |
-  while IFS= read -r node; do
-    [ -n "$node" ] || continue
-    jq -nc --arg allowed_identity "$node" '{allowed_identity:$allowed_identity}' |
-      trstctl-cli agents enroll-token -f - | jq -r .token > "$bootstrap_token_dir/$node"
+(
+  set -eu -o pipefail
+  work="$(mktemp -d)"
+  trap 'rm -r "$work"' EXIT
+  bootstrap_token_dir="$work/nodes"
+  mkdir "$bootstrap_token_dir"
+  # Prints a one-time token for the identity $1, or fails.
+  enroll_token() {
+    jq -nc --arg allowed_identity "$1" '{allowed_identity:$allowed_identity}' |
+      trstctl-cli agents enroll-token -f - | jq -er .token
+  }
+  issuer_token="$(in_trstctl token create --claimed --subject cluster-issuer --scopes certs:issue)"
+  in_trstctl agent-trust-bundle > "$work/agent-trust.pem"
+  for node in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
+    enroll_token "$node" > "$bootstrap_token_dir/$node"
   done
-kubectl -n trstctl-agents create secret generic trstctl-agent-bootstrap \
-  --from-file="$bootstrap_token_dir" \
-  --dry-run=client -o yaml | kubectl apply -f -
-jq -nc --arg allowed_identity trstctl-issuer-controller '{allowed_identity:$allowed_identity}' |
-  trstctl-cli agents enroll-token -f - | jq -r .token > "$controller_token"
-kubectl -n trstctl-agents create secret generic trstctl-issuer-controller-bootstrap \
-  --from-file=token="$controller_token" \
-  --dry-run=client -o yaml | kubectl apply -f -
-kubectl -n trstctl-agents create secret generic trstctl-cert-manager-issuer \
-  --from-literal=signer-url="https://trstctl.trstctl.svc:8443/api/v1/ca/authorities/$authority/issue" \
-  --from-literal=token="$TRSTCTL_ISSUER_TOKEN" \
-  --dry-run=client -o yaml | kubectl apply -f -
-kubectl -n trstctl-agents create configmap trstctl-ca-bundle \
-  --from-file=ca-bundle.pem=agent-trust.pem \
-  --dry-run=client -o yaml | kubectl apply -f -
+  enroll_token trstctl-issuer-controller > "$work/controller-token"
+  [ -n "$issuer_token" ] && [ -s "$work/agent-trust.pem" ] && [ -s "$work/controller-token" ]
+
+  kubectl apply -f deploy/kubernetes/namespace.yaml
+  kubectl -n trstctl-agents create secret generic trstctl-agent-bootstrap \
+    --from-file="$bootstrap_token_dir" \
+    --dry-run=client -o yaml | kubectl apply -f -
+  kubectl -n trstctl-agents create secret generic trstctl-issuer-controller-bootstrap \
+    --from-file=token="$work/controller-token" \
+    --dry-run=client -o yaml | kubectl apply -f -
+  kubectl -n trstctl-agents create secret generic trstctl-cert-manager-issuer \
+    --from-literal=signer-url="https://trstctl.trstctl.svc:8443/api/v1/ca/authorities/$authority/issue" \
+    --from-literal=token="$issuer_token" \
+    --dry-run=client -o yaml | kubectl apply -f -
+  kubectl -n trstctl-agents create configmap trstctl-ca-bundle \
+    --from-file=ca-bundle.pem="$work/agent-trust.pem" \
+    --dry-run=client -o yaml | kubectl apply -f -
+)
 ```
 
 ### 4. Render and apply the manifests
@@ -820,20 +837,28 @@ instead of the reference.
 
 ```sh
 export TRSTCTL_AGENT_IMAGE='ghcr.io/ctlplne/trstctl@sha256:<release-image-digest>'
-kubectl apply -f deploy/kubernetes/certmanager-issuer-crds.yaml
-kubectl apply -f deploy/kubernetes/rbac.yaml
-scripts/release/render-kubernetes-agent-daemonset.sh "$TRSTCTL_AGENT_IMAGE" > "$rendered_agent_daemonset"
-TRSTCTL_AGENT_DAEMONSET_TEMPLATE=deploy/kubernetes/issuer-controller.yaml \
-  scripts/release/render-kubernetes-agent-daemonset.sh "$TRSTCTL_AGENT_IMAGE" > "$rendered_issuer_controller"
-kubectl apply -f "$rendered_agent_daemonset"
-kubectl apply -f "$rendered_issuer_controller"
+(
+  set -eu -o pipefail
+  work="$(mktemp -d)"
+  trap 'rm -r "$work"' EXIT
+  kubectl apply -f deploy/kubernetes/certmanager-issuer-crds.yaml
+  kubectl apply -f deploy/kubernetes/rbac.yaml
+  scripts/release/render-kubernetes-agent-daemonset.sh "$TRSTCTL_AGENT_IMAGE" > "$work/agent-daemonset.yaml"
+  TRSTCTL_AGENT_DAEMONSET_TEMPLATE=deploy/kubernetes/issuer-controller.yaml \
+    scripts/release/render-kubernetes-agent-daemonset.sh "$TRSTCTL_AGENT_IMAGE" > "$work/issuer-controller.yaml"
+  kubectl apply -f "$work/agent-daemonset.yaml"
+  kubectl apply -f "$work/issuer-controller.yaml"
+)
 kubectl -n trstctl-agents rollout status daemonset/trstctl-agent --timeout=10m
 kubectl -n trstctl-agents rollout status deploy/trstctl-issuer-controller --timeout=10m
-trstctl-cli agents list --all | jq -r '.agents[] | "\(.name)  \(.presence.state)"'
 ```
 
-Every node and `trstctl-issuer-controller` read `online`. The tokens are spent; delete
-the files with `rm -r "$bootstrap_token_dir" "$controller_token"`.
+The nodes and `trstctl-issuer-controller` read `online` about a minute after the rollouts
+finish, not at once. Check them, and wait for every line to read `online`:
+
+```sh
+trstctl-cli agents list --all | jq -r '.agents[] | "\(.name)  \(.presence.state)"'
+```
 
 ### 5. Issue a certificate
 

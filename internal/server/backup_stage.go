@@ -29,8 +29,11 @@ func stageFullRestoreArtifacts(ctx context.Context, manifest backup.FullManifest
 		return "", err
 	}
 	defer func() { _ = root.Close() }()
-	for _, name := range []string{"signer-auth-secret", "ca-certificate", "signer-keystore", "audit-signing-key", controlPlaneKeysArtifact} {
+	for _, name := range []string{"signer-auth-secret", "ca-certificate", "signer-keystore", "audit-signing-key", controlPlaneKeysArtifact, serverTLSIdentityArtifact} {
 		artifact, ok := manifestArtifact(manifest, name)
+		if (!ok || !artifact.Captured) && name == serverTLSIdentityArtifact {
+			continue
+		}
 		if !ok && (name == "audit-signing-key" || name == controlPlaneKeysArtifact) {
 			continue
 		}

@@ -1627,6 +1627,32 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     expect(screen.queryByRole("heading", { name: "Waiting for approval" })).not.toBeInTheDocument();
   });
 
+  it("lets a custodian cancel a waiting ceremony from the list, and only one who may write", async () => {
+    session.subject = "eval-admin";
+    const user = userEvent.setup();
+    const pending = {
+      id: "a6e2d916-0d8a-4e3d-8a06-222fe0f60b80",
+      tenant_id: "11111111-1111-4111-8111-111111111111",
+      purpose: "root:reviewed-spec",
+      threshold: 2,
+      approvals: 0,
+      status: "pending",
+      opener: "eval-admin",
+      created_at: "2026-10-06T16:42:00Z",
+    };
+    apiMock.caCeremonies.mockResolvedValue([pending]);
+    const view = renderCAHierarchy("/ca-hierarchy?tab=lifecycle");
+
+    await user.click(await screen.findByRole("button", { name: "Cancel root:reviewed-spec" }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    view.unmount();
+
+    session.permissions = ["issuers:read"];
+    renderCAHierarchy("/ca-hierarchy?tab=lifecycle");
+    expect(await screen.findByRole("button", { name: "Open root:reviewed-spec" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cancel root:reviewed-spec" })).not.toBeInTheDocument();
+  });
+
   it.each([
     { actor: "eval-admin", permissions: ["issuers:read", "issuers:write"], help: /you opened this ceremony/i, canWrite: true },
     { actor: "observer", permissions: ["issuers:read"], help: /view only/i, canWrite: false },

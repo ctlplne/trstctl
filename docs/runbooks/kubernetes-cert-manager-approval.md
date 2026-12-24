@@ -6,6 +6,16 @@ approve its own request. If no separate approver handles the new request, the ol
 TLS Secret remains in service until it expires. A green trstctl issuer and an
 older Ready `Certificate` do not prove the listener has a valid leaf.
 
+## How you notice that nobody approves
+
+A request that no approver approves does nothing, and cert-manager itself says nothing about it
+(its own log shows a refused `approve` call at most). After one minute the trstctl controller writes a
+warning event, `ApprovalMissing`, on the `CertificateRequest` and on the cert-manager `Certificate` that owns
+it. It says that no approver approved the request and names this page. `kubectl describe certificaterequest
+<name> --namespace <namespace>` shows it, and **Workloads → Kubernetes controller evidence** lists the request
+as `pending` with the same words. The warning is written again about every hour while the request waits (the cluster drops events after an hour).
+To clear it, install the approver below, or approve the request with a policy that you have reviewed.
+
 Use an independent cert-manager approver with a policy bound to the **requester**
 ServiceAccount. The example below is for one workload. Replace the namespace,
 issuer name, DNS name, CertificateRequest name prefix, and duration with the

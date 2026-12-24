@@ -126,8 +126,9 @@ func (c *IssuerController) reportNativeCertificateFailure(ctx context.Context, n
 	switch {
 	case errors.Is(cause, ErrSecretAccessDenied):
 		reason = "SecretAccessDenied"
-		message += ". Bind a Role in namespace " + namespace + " that lets the trstctl controller's service account get, create, update and patch secrets, " +
-			"or apply deploy/kubernetes/rbac-trust-secrets.yaml to allow every namespace."
+		message += ". Bind a Role in namespace " + namespace + " that lets the trstctl controller's service account get, create, update and patch secrets: " +
+			"kubectl -n " + namespace + " create role trstctl-certificates --verb=get,create,update,patch --resource=secrets, then " +
+			"kubectl -n " + namespace + " create rolebinding trstctl-certificates --role=trstctl-certificates --serviceaccount=" + c.client.Namespace() + ":trstctl-issuer-controller."
 	case c.tokenRefusedFor(cause) != "":
 		// The token state is logged once when it changes, not for each attempt.
 		c.markNativeCertificateNotReady(ctx, namespace, obj, tokenRefusedReason, c.tokenRefusedFor(cause)+".")

@@ -363,6 +363,8 @@ func isolatedRestoreConfig(source *config.Config, postgresDSN, root string) (con
 	cfg.Audit.SigningKeyFile = filepath.Join(root, "files", "legacy-audit-signing-key.pem")
 	cfg.Audit.ArchiveDir = filepath.Join(root, "audit-archive")
 	cfg.CA.CertFile = filepath.Join(root, "files", "issuing-ca.crt")
+	// The drill restores the HTTPS identity too, and it must never replace the one that serves.
+	cfg.Server.TLS.InternalStateFile = filepath.Join(root, "files", serverTLSIdentityArtifact+".pem")
 
 	if source.Secrets.KEKFile == "" {
 		return config.Config{}, errors.New("server: restore drill requires the separately-custodied deployment KEK")

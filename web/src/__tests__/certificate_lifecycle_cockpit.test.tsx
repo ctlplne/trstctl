@@ -1974,7 +1974,7 @@ describe("Certificate Lifecycle cockpit", () => {
     const devices = within(await screen.findByRole("region", { name: "Certificate Lifecycle cockpit" }));
     expect(
       await devices.findByText(
-        "No certificate needs action. 9 came from a device or client over a protocol such as ACME, EST or SCEP, which has to ask again itself. trstctl tells you when one is late.",
+        "No certificate needs action. 9 are renewed by whatever asked for them: a device or client that enrolled over ACME, EST, SCEP or CMP, or a Kubernetes cluster, including cert-manager and the trstctl controller. trstctl does not renew these itself. It tells you when one is late.",
       ),
     ).toBeInTheDocument();
     devicesView.unmount();

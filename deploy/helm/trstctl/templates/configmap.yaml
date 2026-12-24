@@ -153,9 +153,8 @@ data:
   # is custodied in the signer (AN-4) and stable across restarts. Off by default.
   TRSTCTL_AGENT_CHANNEL_ENABLED: "true"
   TRSTCTL_AGENT_CHANNEL_ADDR: {{ .Values.agentChannel.addr | quote }}
-  {{- with .Values.agentChannel.publicAddress }}
-  TRSTCTL_AGENT_CHANNEL_PUBLIC_ADDRESS: {{ . | quote }}
-  {{- end }}
+  # Agents in the same cluster reach the channel on this release's own Service unless an address is set.
+  TRSTCTL_AGENT_CHANNEL_PUBLIC_ADDRESS: {{ .Values.agentChannel.publicAddress | default (printf "%s.%s.svc:%v" (include "trstctl.fullname" .) .Release.Namespace .Values.agentChannel.servicePort) | quote }}
   TRSTCTL_AGENT_CHANNEL_HTTP_RENEWAL_ADDR: {{ .Values.agentChannel.httpRenewalAddr | quote }}
   TRSTCTL_AGENT_CHANNEL_CA_CERT_FILE: "/data/ca/agent-ca.crt"
   TRSTCTL_AGENT_CHANNEL_SERVER_NAME: {{ .Values.agentChannel.serverName | default (printf "%s.%s.svc" (include "trstctl.fullname" .) .Release.Namespace) | quote }}

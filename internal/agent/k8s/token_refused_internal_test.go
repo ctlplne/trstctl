@@ -337,3 +337,34 @@ func TestARefusalSaysWhetherTheTokenOrItsRightsAreTheCause(t *testing.T) {
 		t.Errorf("logged %d lines for three changes: %q", len(logged), logged)
 	}
 }
+
+// The refusal that a Secret read or create gets from the cluster is the one that must come back
+// by itself: a Role that an administrator adds later has to be found without a change to the
+// Certificate.
+func TestSecretPreflightRefusalIsRetriedOnTheAccessTimer(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, `{"kind":"Status","code":403}`, http.StatusForbidden)
+	}))
+	defer server.Close()
+	refusal := NewSecretDestination(New(server.URL, "tok", "apps", server.Client()), "payments", "web-tls").Preflight(context.Background())
+	if !errors.Is(refusal, ErrSecretAccessDenied) {
+		t.Fatalf("Preflight = %v, want a refused Secret", refusal)
+	}
+	var invalid permanentError
+	if errors.As(refusal, &invalid) {
+		t.Fatal("a Secret refusal is marked as one that only a change to the Certificate can repair")
+	}
+	oldRetry := accessRetry
+	accessRetry = 20 * time.Millisecond
+	t.Cleanup(func() { accessRetry = oldRetry })
+	rt := &controllerRuntime{queue: newWorkQueue(time.Hour, time.Hour)}
+	rt.retry(keyCertificate+"payments/web", refusal)
+	key := make(chan string, 1)
+	go func() { k, _ := rt.queue.get(); key <- k }()
+	select {
+	case <-key:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the Certificate was not tried again soon")
+	}
+	rt.queue.shutDown()
+}

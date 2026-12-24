@@ -484,6 +484,14 @@ func TestAgentsOfTheClusterReachTheControlPlane(t *testing.T) {
 	if config["TRSTCTL_AGENT_CHANNEL_SERVER_NAME"] != service || !strings.Contains(config["TRSTCTL_SERVER_TLS_INTERNAL_NAMES"], service) {
 		t.Errorf("the certificates do not cover %s: channel %q, HTTPS %q", service, config["TRSTCTL_AGENT_CHANNEL_SERVER_NAME"], config["TRSTCTL_SERVER_TLS_INTERNAL_NAMES"])
 	}
+	// The evaluation overlay sets no address, and the agents' steps print as written: the channel
+	// is published on this release's own Service unless an address is set.
+	if config["TRSTCTL_AGENT_CHANNEL_PUBLIC_ADDRESS"] != service+":9443" {
+		t.Errorf("the agent channel is published at %q, want the release's own Service %s:9443", config["TRSTCTL_AGENT_CHANNEL_PUBLIC_ADDRESS"], service)
+	}
+	if _, config := render("--set", "agentChannel.publicAddress=agents.example.com:443"); config["TRSTCTL_AGENT_CHANNEL_PUBLIC_ADDRESS"] != "agents.example.com:443" {
+		t.Errorf("an address that is set is replaced by %q", config["TRSTCTL_AGENT_CHANNEL_PUBLIC_ADDRESS"])
+	}
 	if admitted, _ := render("--set", "agentChannel.inClusterNamespace="); len(admitted) != 0 {
 		t.Errorf("without a namespace for agents, theirs may still reach %v", admitted)
 	}

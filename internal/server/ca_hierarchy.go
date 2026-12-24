@@ -382,11 +382,16 @@ func (h *caHierarchyService) StartCeremony(ctx context.Context, tenantID string,
 		opener = a.Subject
 	}
 	id := uuid.NewString()
+	reviewed := ""
+	if req.Operation == "create_root" || req.Operation == "create_intermediate" {
+		reviewed = reviewedCASettings(req.Spec)
+	}
 	ev, err := h.appendEvent(ctx, tenantID, projections.EventCACeremonyStarted, projections.CACeremonyStarted{
 		CeremonyID: id,
 		Purpose:    purpose,
 		Threshold:  req.Threshold,
 		Opener:     opener,
+		Reviewed:   reviewed,
 	})
 	if err != nil {
 		return api.CAKeyCeremony{}, err
@@ -514,6 +519,9 @@ func (h *caHierarchyService) CreateRoot(ctx context.Context, tenantID string, re
 	}
 	purpose, err := hierarchyPurpose("create_root", "", req.Spec)
 	if err != nil {
+		return api.CAAuthority{}, err
+	}
+	if err := h.requireSettingsAsReviewed(ctx, tenantID, req.CeremonyID, purpose, req.Spec); err != nil {
 		return api.CAAuthority{}, err
 	}
 	handle := hierarchySignerHandle(req.CeremonyID)
@@ -803,6 +811,9 @@ func (h *caHierarchyService) CreateIntermediate(ctx context.Context, tenantID st
 	}
 	purpose, err := hierarchyPurpose("create_intermediate", req.ParentID, req.Spec)
 	if err != nil {
+		return api.CAAuthority{}, err
+	}
+	if err := h.requireSettingsAsReviewed(ctx, tenantID, req.CeremonyID, purpose, req.Spec); err != nil {
 		return api.CAAuthority{}, err
 	}
 	handle := hierarchySignerHandle(req.CeremonyID)

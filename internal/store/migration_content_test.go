@@ -1237,6 +1237,7 @@ var valueChangingMigrationContentHarnesses = map[int]bool{
 	659: true, // TestMigrations0655And0656KeepRowsAndStartWithUnknownFacts
 	660: true, // TestMigration0660KeepsApprovalsAndTokensAndNamesNobody
 	661: true, // TestMigration0661KeepsApprovalsAndClaimsNoStanding
+	662: true, // TestMigration0662KeepsCeremonies
 	454: true, // TestMigration0454KeepsPilotsAndRequiresNoObservedTraffic
 	456: true, // TestMigration0456KeepsCryptoAssetsAndNamesNoImportSource
 	453: true, // TestMigration0453KeepsFeedsAndStartsWithNoClientCertificate

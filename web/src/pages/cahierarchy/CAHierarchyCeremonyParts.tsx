@@ -442,7 +442,7 @@ export function CeremonySection({
           <ManagedIntermediateCeremonyForm key={parents.map((authority) => authority.id).join(",")} busy={busy} parents={parents} onReview={onReview} />
         ) : null}
       </fieldset>
-      <WaitingCeremonies active={active} busy={busy} shown={ceremony} onOpen={onLookup} />
+      <WaitingCeremonies active={active} busy={busy} shown={ceremony} onOpen={onLookup} onCancel={canWrite ? onCancel : undefined} />
       <CeremonyLookupForm busy={busy} id={ceremonyLookupID} onChange={setCeremonyLookupID} onLoad={() => onLookup(ceremonyLookupID.trim())} />
       {error && <ErrorState title={translateNow("source.ceremony.action.failed.974d5f2180")}>{error}</ErrorState>}
       {ceremony ? (
@@ -637,7 +637,19 @@ export function CancelCeremonyDialog({
 }
 
 /** The ceremonies that wait for an approval, so that a custodian need not be sent an ID. */
-function WaitingCeremonies({ active, busy, shown, onOpen }: { active: boolean; busy: boolean; shown: CAKeyCeremony | null; onOpen: (id: string) => void }) {
+function WaitingCeremonies({
+  active,
+  busy,
+  shown,
+  onOpen,
+  onCancel,
+}: {
+  active: boolean;
+  busy: boolean;
+  shown: CAKeyCeremony | null;
+  onOpen: (id: string) => void;
+  onCancel?: (ceremony: CAKeyCeremony) => void;
+}) {
   const { t, formatDateTime } = useTranslation();
   // The shown one is part of the key: approving or canceling it changes the list.
   const waiting = useApiQuery(["ca-ceremonies-pending", shown?.id, shown?.status, shown?.approvals], () => api.caCeremonies("pending"), {
@@ -673,6 +685,18 @@ function WaitingCeremonies({ active, busy, shown, onOpen }: { active: boolean; b
             >
               {t("caHierarchy.ceremonyWaiting.open")}
             </Button>
+            {onCancel && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={() => onCancel(ceremony)}
+                aria-label={t("caHierarchy.ceremonyWaiting.cancelNamed", { purpose: ceremony.purpose })}
+              >
+                {t("caHierarchy.ceremonyWaiting.cancel")}
+              </Button>
+            )}
           </li>
         ))}
       </ul>

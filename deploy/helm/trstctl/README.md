@@ -229,6 +229,9 @@ For automated installation, generate a 26-character random Crockford base32 code
 | `replicaCount` | `2` | Multi-replica control plane by default; leader election gates continuous workers. |
 | `bulkheads.<subsystem>.workers` / `bulkheads.<subsystem>.queue` | see `values.yaml` | Per-subsystem AN-7 worker and queue limits rendered into `TRSTCTL_BULKHEAD_*`; tune agent/protocol/outbox separately for fleet size. |
 | `license.existingSecret` / `license.existingSecretKey` / `license.installID` / `license.environment` | `""` / `license.json` / `""` / `""` | The Secret holding the signed license file, and this installation's ID (as `trstctl license install-id` prints it). Mounted read-only in the control plane and the signer. Leave empty for the free core. **Required when `externalKMS.enabled=true`**: keeping the signer key store under a cloud KMS or HSM key is an Enterprise (`byok`) capability, and the chart refuses to render without both. |
+| `agentChannel.publicAddress` | `""` | The `host:port` that agents dial. Empty takes this release's own Service, `<service>.<namespace>.svc:<agentChannel.servicePort>`. |
+| `backup.enabled` / `backup.schedule` / `backup.encryptionKey.existingSecret` | `false` / `17 2 * * *` / `""` | A CronJob that takes a full backup while the control plane runs, into the claim `<release>-backups` (`backup.storage.*`, kept when the release is removed). The Secret holds the raw 32-byte key (`backup.key`) that encrypts it; keep a copy outside the cluster. `kubectl create job --from=cronjob/<release>-backup <name>` takes one now. `backup.upload=true` copies each set to the object store that `extraEnv` configures. Needs Kubernetes 1.29 or later. |
+| `restore.enabled` / `restore.set` / `restore.download` / `restore.stage` | `false` / `""` / `false` / `files` | A Job that restores the newest set on the backup claim, or the one `restore.set` names (downloaded first with `restore.download`), into an empty installation: install with `replicaCount=0`, restore, then set `replicaCount` and turn `restore.enabled` off. `restore.stage` applies to an isolated signer only. |
 | `signer.kek.existingSecret` / `signer.kek.existingSecretKey` | `""` / `kek.bin` | The signer's own KEK Secret, mounted only into the signer (C0032). **Required in production** unless `externalKMS.enabled`; an evaluation install (`kek.generate`) gets a generated one. |
 | `signer.kek.migrateFromDeploymentKek` | `false` | For one rollout on an install whose key store is sealed under the deployment KEK: the signer also mounts that KEK read-only and re-seals the key store onto its own before serving. Turn off afterwards. |
 | `signer.kek.shared` | `false` | Keep the legacy shared deployment KEK, which the control plane also mounts. Not recommended. |
@@ -245,6 +248,10 @@ For automated installation, generate a 26-character random Crockford base32 code
 - **Multi-replica HA is the default.** Every replica's sidecar loads the same
   sealed signer key store, so all replicas are the same CA. Use an RWX-capable
   StorageClass for the default `ReadWriteMany` volumes.
+- **Backup and restore need only `kubectl`.** The backup and restore Jobs take the control plane's own pod and add
+  the signer's key store (read-only for a backup) and a signer of their own, so the running control plane never mounts
+  the key store. The steps, what to keep outside the cluster and a rehearsal are in
+  [Backup and restore on Kubernetes](../../../docs/disaster-recovery.md#backup-and-restore-on-kubernetes).
 - **Isolated signer is opt-in** (`signer.mode=isolated`); the chart fails fast
   if selected without `signer.mtls.serverName`. Sidecar remains the default.
 - **Air-gapped install is an overlay.** `values-airgap.yaml` sets

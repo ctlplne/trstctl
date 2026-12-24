@@ -137,7 +137,9 @@ The backup overlay pulls no image, publishes no port, and mounts signer custody
 read-only into that short-lived worker. Keep the key outside the artifact
 directory. Verify the manifest and perform an isolated full restore before
 treating the artifact as a recovery point; see [Backup and disaster
-recovery](../../docs/disaster-recovery.md).
+recovery](../../docs/disaster-recovery.md). The worker reads the control plane's
+built-in HTTPS certificate and key from the data volume (`/data/tls/internal-server.pem`) too, so a
+restore into the same volume paths keeps the certificate that clients trust.
 
 > **Not for production (OPS-007).** The Compose stack bakes a static Postgres
 > password (`trstctl`/`trstctl`) and connects with `sslmode=disable` so it comes

@@ -373,6 +373,9 @@ func (c *IssuerController) syncCertificateRequest(ctx context.Context, cr map[st
 	config, backed := c.requestIssuerConfig(cr, issuers, clusterIssuers)
 	current := certManagerRequestPosture(cr, backed, c.group)
 	if isFinished(cr) || !isApproved(cr) || !backed {
+		if backed && !isFinished(cr) && current.Name != "" {
+			current.recheck = c.noteMissingApproval(ctx, requestNamespace, cr, time.Now())
+		}
 		return false, current, nil
 	}
 	bridge := &Bridge{client: c.client, signer: c.signer, issuerGroup: c.group}

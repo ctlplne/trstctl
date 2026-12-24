@@ -318,6 +318,20 @@ describe("workload identity disclosure surface", () => {
     expect(await screen.findByText(/A cluster holds 5000 of these objects\. The controller lists 2000 in each report/)).toBeInTheDocument();
   });
 
+  it("says that a cert-manager request waits for an approver", async () => {
+    const base = await apiMock.kubernetesCertManagerRequests();
+    apiMock.kubernetesCertManagerRequests.mockResolvedValue({
+      ...base,
+      summary: { ...base.summary, ready: 0, pending: 1 },
+      objects: [{ ...base.objects[0], state: "pending", reason: "approval_pending", public_hash: undefined }],
+    });
+    renderWorkloads();
+    await userEvent.setup().click(screen.getByText("Kubernetes controller evidence"));
+
+    const table = await screen.findByRole("table", { name: "Observed objects for cert-manager CertificateRequests" });
+    expect(within(table).getByText(/No approver has approved this request yet/)).toBeInTheDocument();
+  });
+
   it("opens the exact cert-manager request from a certificate link", async () => {
     renderWorkloads("/workloads?kubernetes_request=request-uid-6");
     const table = await screen.findByRole("table", { name: "Observed objects for cert-manager CertificateRequests" });

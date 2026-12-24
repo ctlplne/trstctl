@@ -112,3 +112,22 @@ func TestConsumeKeyCeremonyTxIsSingleUseAndPurposeBound(t *testing.T) {
 		t.Fatalf("consume completed ceremony = %v, want ErrKeyCeremonyNotPending", err)
 	}
 }
+
+// A ceremony keeps the settings that its custodians reviewed, so that a request that differs can say which.
+func TestKeyCeremonyKeepsTheSettingsThatWereReviewed(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	seedTwoTenants(t, s)
+	const reviewed = `{"common name":"Root A"}`
+	if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		return s.ApplyKeyCeremonyStartedTx(ctx, tx, store.KeyCeremony{
+			ID: "8c4c3a52-6bd0-4d9e-9a3e-1f6f43a3f101", TenantID: tenantA, Purpose: "root:abc", Threshold: 2, Opener: "opener", Reviewed: reviewed,
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetKeyCeremony(ctx, tenantA, "8c4c3a52-6bd0-4d9e-9a3e-1f6f43a3f101")
+	if err != nil || got.Reviewed != reviewed {
+		t.Fatalf("reviewed settings = %q, %v", got.Reviewed, err)
+	}
+}

@@ -635,6 +635,7 @@ func captureFullBackupFiles(
 		{"signer-auth-secret", "signer-auth-secret", cfg.Signer.AuthSecretFile, filepath.Join(dir, "files", "signer-auth-secret.bin"), true, true, true},
 		{"ca-certificate", "ca-certificate", cfg.CA.CertFile, filepath.Join(dir, "files", "issuing-ca.crt"), true, false, true},
 		{"kek-reference", "kek-reference", cfg.Secrets.KEKFile, "", false, true, true},
+		{serverTLSIdentityArtifact, serverTLSIdentityArtifact, serverTLSIdentityFile(cfg), filepath.Join(dir, "files", serverTLSIdentityArtifact+".pem"), true, true, false},
 	} {
 		a, err := fileArtifact(spec.name, spec.role, spec.src, spec.dst, spec.capture, false, spec.sensitive, spec.required, dir, enc)
 		if err != nil {
@@ -663,6 +664,20 @@ func captureFullBackupFiles(
 // signerCustodyAdvice says what an operator sets when the backup process does
 // not see the signer's own key store.
 const signerCustodyAdvice = "set TRSTCTL_BACKUP_SIGNER_KEY_STORE_DIR (backup.signer_key_store_dir) to the directory that the signer runs with as --keystore, and give this process read access to it; with a signer that this control plane starts, TRSTCTL_SIGNER_KEY_STORE_DIR is that directory"
+
+// serverTLSIdentityArtifact names the backup artifact that holds the control plane's own HTTPS
+// identity (certificate and key) when it uses the built-in one. A restore that puts it back
+// keeps every client that trusts that certificate working.
+const serverTLSIdentityArtifact = "server-tls-identity"
+
+// serverTLSIdentityFile is where the built-in HTTPS identity lives, or empty when the server
+// serves an operator's certificate or none.
+func serverTLSIdentityFile(cfg *config.Config) string {
+	if cfg.Server.TLS.Mode != config.TLSInternal {
+		return ""
+	}
+	return internalTLSStateFile(cfg.Server.TLS)
+}
 
 // controlPlaneKeysArtifact names the backup artifact that holds the sealed key
 // the control plane keeps in its own key directory when an external signer has
@@ -1146,7 +1161,7 @@ func runFullRestore(
 		return result, err
 	}
 	defer func() { _ = os.RemoveAll(stagedFiles) }()
-	result.Notes = olderBackupNote(manifest, cfg)
+	result.Notes = append(olderBackupNote(manifest, cfg), httpsIdentityNote(manifest, cfg)...)
 	toWrite, alreadyThere := restoreFilesToWrite(manifest, restoreFileTargets(manifest, cfg))
 	if err := refuseRestoreOverRunningSigner(ctx, cfg, toWrite); err != nil {
 		return result, err

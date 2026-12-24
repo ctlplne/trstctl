@@ -616,6 +616,9 @@ func TestAgentBootstrapDocsMintSecretAndEnableChannel(t *testing.T) {
 	}
 }
 
+// dedicatedIssuerToken is the step that makes the controller's own token, which can only issue.
+const dedicatedIssuerToken = `issuer_token="$(in_trstctl token create --claimed --subject cluster-issuer --scopes certs:issue)"`
+
 // The installation guide on the documentation site and this directory's README give the same
 // commands. They had drifted: one of them mounted the operator's own token.
 func TestAgentStepsAreTheSameInTheInstallationGuide(t *testing.T) {
@@ -636,7 +639,7 @@ func TestAgentStepsAreTheSameInTheInstallationGuide(t *testing.T) {
 	if here != guide {
 		t.Fatal("the steps in README.md and in docs/install.md differ; change both")
 	}
-	if !strings.Contains(here, `--from-literal=token="$TRSTCTL_ISSUER_TOKEN"`) || strings.Contains(here, `token="$TRSTCTL_TOKEN"`) {
+	if !strings.Contains(here, dedicatedIssuerToken) || !strings.Contains(here, `--from-literal=token="$issuer_token"`) || strings.Contains(here, `token="$TRSTCTL_TOKEN"`) {
 		t.Fatal("the controller must get a token of its own")
 	}
 }
@@ -1293,7 +1296,7 @@ func TestC0205IssuerSecretNeverCarriesOperatorToken(t *testing.T) {
 	if strings.Contains(doc, `--from-literal=token="$TRSTCTL_TOKEN"`) {
 		t.Fatal("README writes the operator token into the issuer Secret")
 	}
-	if !strings.Contains(doc, `--from-literal=token="$TRSTCTL_ISSUER_TOKEN"`) || !strings.Contains(doc, "Never reuse the operator") {
+	if !strings.Contains(doc, dedicatedIssuerToken) || !strings.Contains(doc, `--from-literal=token="$issuer_token"`) || !strings.Contains(doc, "Never reuse the operator") {
 		t.Fatal("README must use the dedicated issuer token and say never to reuse the operator token")
 	}
 }

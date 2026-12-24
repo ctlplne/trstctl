@@ -18097,7 +18097,7 @@ export const messages = {
   },
   "certificateCockpit.answer.clientRenewed": {
     defaultMessage:
-      "{count} came from a device or client over a protocol such as ACME, EST or SCEP, which has to ask again itself. trstctl tells you when one is late.",
+      "{count} are renewed by whatever asked for them: a device or client that enrolled over ACME, EST, SCEP or CMP, or a Kubernetes cluster, including cert-manager and the trstctl controller. trstctl does not renew these itself. It tells you when one is late.",
     description: "Certificate summary: the count of certificates that their own client has to renew.",
   },
   "certificateCockpit.answer.clear": {
@@ -19400,6 +19400,8 @@ export const messages = {
   },
   "caHierarchy.ceremonyWaiting.open": { defaultMessage: "Open", description: "Opens a waiting CA key ceremony." },
   "caHierarchy.ceremonyWaiting.openNamed": { defaultMessage: "Open {purpose}", description: "Accessible name of the button that opens one ceremony." },
+  "caHierarchy.ceremonyWaiting.cancel": { defaultMessage: "Cancel", description: "Cancels a waiting CA key ceremony that nobody needs." },
+  "caHierarchy.ceremonyWaiting.cancelNamed": { defaultMessage: "Cancel {purpose}", description: "Accessible name of the button that cancels one ceremony." },
   "caHierarchy.ceremonyLookup.load": {
     defaultMessage: "Load ceremony",
     description: "Read a tenant-scoped CA ceremony by its exact ID without changing it.",
@@ -37177,6 +37179,11 @@ export const messages = {
   "workloads.kubernetesLive.issuerNotFound": {
     defaultMessage: "No ready trstctl issuer has the name that it asks for.",
     description: "Why an object in a cluster waits.",
+  },
+  "workloads.kubernetesLive.approvalPending": {
+    defaultMessage:
+      'No approver has approved this request yet, so trstctl does not sign it. Install a cert-manager approver and bind a policy to it. The runbook "Keep cert-manager renewal approved" has the steps.',
+    description: "Why a cert-manager request in a cluster waits.",
   },
   "workloads.certManager.heading": {
     defaultMessage: "cert-manager CertificateRequests",

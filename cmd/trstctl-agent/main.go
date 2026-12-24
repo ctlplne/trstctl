@@ -877,8 +877,9 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 		return err
 	}
 	defer secret.Wipe(token)
-	enrollPEM := caPEM
+	enrollPEM, enrollPath := caPEM, o.caBundle
 	if o.enrollCA != "" {
+		enrollPath = o.enrollCA
 		if err := windowsFileCustody(o.enrollCA, false); err != nil {
 			return fmt.Errorf("enrollment CA: %w", err)
 		}
@@ -887,7 +888,7 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 			return fmt.Errorf("read enrollment CA: %w", err)
 		}
 	}
-	enrollClient, err := enrollmentHTTPClient(enrollPEM)
+	enrollClient, err := enrollmentHTTPClientFromFile(enrollPath, enrollPEM)
 	if err != nil {
 		return fmt.Errorf("build enrollment TLS trust: %w", err)
 	}
@@ -1864,6 +1865,16 @@ func bootstrapAgent(ctx context.Context, o agentOptions, cfg agent.Config, enrol
 
 func enrollmentHTTPClient(caPEM []byte) (*http.Client, error) {
 	enrollTransport, err := mtls.ControlPlaneHTTPTransport(caPEM)
+	if err != nil {
+		return nil, err
+	}
+	return &http.Client{Transport: enrollTransport, Timeout: 30 * time.Second}, nil
+}
+
+// enrollmentHTTPClientFromFile verifies the control plane under the bundle in caPEM, which it
+// read from path, and under that file again whenever it changes.
+func enrollmentHTTPClientFromFile(path string, caPEM []byte) (*http.Client, error) {
+	enrollTransport, err := newEnrollTrustTransport(path, caPEM)
 	if err != nil {
 		return nil, err
 	}
