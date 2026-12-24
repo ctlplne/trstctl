@@ -80,6 +80,7 @@ import type {
   OwnershipConflictList,
   OwnershipImportResult,
   DRPosture,
+  RestoreNotice,
   UpgradePreflight,
   SecretRotationScheduleRun,
   MDMSCEPPolicyRequest,
@@ -1032,7 +1033,7 @@ export interface DiscoveryFindingListOptions {
   /** The first page also returns totals: the counts of every finding the other filters match. */
   totals?: boolean;
 }
-export type { DRPosture, DRDrill } from "./api-types.gen";
+export type { DRPosture, DRDrill, RestoreNotice } from "./api-types.gen";
 export type { UpgradePreflight } from "./api-types.gen";
 export type { MDMCheckInWave, MDMCheckInWaveApproval, MDMCheckInWaveRequest, MDMCheckInWaveStart } from "./api-types.gen";
 export type { ChangeApplication, ChangeApplyRequest, ChangeDraft, ChangeDraftRequest, ChangePlan, ChangeSet } from "./api-types.gen";
@@ -2438,6 +2439,8 @@ export interface Api {
   platformSystem(): Promise<SystemReadout>;
   /** J2: when the backup last VERIFIED, and what the last restore drill found. */
   drPosture(): Promise<DRPosture>;
+  restoreNotice(): Promise<RestoreNotice>;
+  acknowledgeRestoreNotice(idempotencyKey?: string): Promise<RestoreNotice>;
   upgradePreflight(): Promise<UpgradePreflight>;
   tenantKeyDomain(): Promise<TenantKeyDomainStatus>;
   migrateTenantKeyDomain(input: TenantKeyDomainMigrateRequest): Promise<TenantKeyDomainStatus>;
@@ -3543,6 +3546,8 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   // questions: verification says the bytes still match, a drill says they
   // reproduce state.
   drPosture: () => req<DRPosture>("/api/v1/platform/dr-posture"),
+  restoreNotice: () => req<RestoreNotice>("/api/v1/platform/restore-notice"),
+  acknowledgeRestoreNotice: (idempotencyKey) => mutate<RestoreNotice>("POST", "/api/v1/platform/restore-notice/acknowledge", {}, idempotencyKey),
   // A246-L1: the upgrade preflight against this deployment's database.
   upgradePreflight: () => req<UpgradePreflight>("/api/v1/platform/upgrade-preflight"),
   authorityAgreement: () => req<AuthorityAgreementReport>("/api/v1/reconcile/agreement"),

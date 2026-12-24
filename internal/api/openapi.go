@@ -3602,6 +3602,14 @@ func componentSchemas() map[string]*Schema {
 		"last_drill":    ref("DRDrill"),
 		"drill_history": {Type: "array", Items: ref("DRDrill")},
 	}, "backup_configured", "verified", "artifacts_checked", "artifacts_unverifiable", "detail", "guidance")
+	restoreNotice := object(map[string]*Schema{
+		"pending":         {Type: "boolean"},
+		"cut_at":          timestamp(),
+		"restored_at":     timestamp(),
+		"acknowledged_at": timestamp(),
+		"acknowledged_by": str(),
+		"guidance":        str(),
+	}, "pending")
 	// I4: recent enrollment refusals, classified.
 	enrollmentDiagnostic := object(map[string]*Schema{
 		"id":       str(),
@@ -9504,6 +9512,7 @@ func componentSchemas() map[string]*Schema {
 		"DRArtifactFailure":                        drArtifactFailure,
 		"DRDrill":                                  drDrill,
 		"DRPosture":                                drPosture,
+		"RestoreNotice":                            restoreNotice,
 		"EnrollmentDiagnostic":                     enrollmentDiagnostic,
 		"EnrollmentDiagnosticList":                 enrollmentDiagnosticList,
 		"EnrollmentDiagnosticVerification":         enrollmentDiagnosticVerification,

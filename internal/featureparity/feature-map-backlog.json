@@ -12680,7 +12680,9 @@
                 "getEnrollmentDiagnosticsSupportAddendum",
                 "proveEnrollmentDiagnosticFixed",
                 "getDRPosture",
-                "getUpgradePreflight"
+                "getUpgradePreflight",
+                "getRestoreNotice",
+                "acknowledgeRestoreNotice"
             ],
             "api_na": "",
             "cli_surface": [
@@ -12727,7 +12729,10 @@
                 "enrollment diagnostics support-addendum",
                 "enrollment diagnostics prove-fixed",
                 "platform dr-posture",
-                "platform upgrade-preflight"
+                "platform upgrade-preflight",
+                "platform restore-notice",
+                "platform restore-notice acknowledge",
+                "revocation compare"
             ],
             "cli_na": "",
             "facet_evidence": {
@@ -12980,6 +12985,8 @@
                             "OpenAPI operationId: proveEnrollmentDiagnosticFixed",
                             "OpenAPI operationId: getDRPosture",
                             "OpenAPI operationId: getUpgradePreflight",
+                            "OpenAPI operationId: getRestoreNotice",
+                            "OpenAPI operationId: acknowledgeRestoreNotice",
                             "CLI command: connectors catalog",
                             "CLI command: connector target list",
                             "CLI command: connector target get",
@@ -13001,7 +13008,10 @@
                             "CLI command: enrollment diagnostics support-addendum",
                             "CLI command: enrollment diagnostics prove-fixed",
                             "CLI command: platform dr-posture",
-                            "CLI command: platform upgrade-preflight"
+                            "CLI command: platform upgrade-preflight",
+                            "CLI command: platform restore-notice",
+                            "CLI command: platform restore-notice acknowledge",
+                            "CLI command: revocation compare"
                         ]
                     }
                 },

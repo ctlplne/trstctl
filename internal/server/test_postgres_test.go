@@ -523,7 +523,7 @@ func resetServerTestStore(t *testing.T, st *store.Store) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	const roots = `trstctl_recovery.event_ingress_journal,
-		          trstctl_recovery.restore_activity_tokens, trstctl_recovery.restore_markers,
+		          trstctl_recovery.restore_activity_tokens, trstctl_recovery.restore_markers, trstctl_recovery.restore_notices,
 		          tenants, projection_tenant_quarantines, projection_applied_event_receipts, browser_sessions, idempotency_keys, outbox, external_observers, external_observations, rate_limits, deployment_kek_domain,
 		          windows_local_account_scans, windows_local_account_rotations,
 		          slack_installs, slack_user_links, slack_approval_messages, slack_one_time_codes,

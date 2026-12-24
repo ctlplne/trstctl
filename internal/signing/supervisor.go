@@ -16,6 +16,8 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
+
+	"trstctl.com/trstctl/internal/unixsock"
 )
 
 // ExitKind classifies why the signer child stopped from the supervisor's point
@@ -392,6 +394,9 @@ func (s *Supervisor) backoffSleep(ctx context.Context, backoff *time.Duration, m
 // dialReady connects over the UDS and retries Health until the signer is serving
 // or the timeout passes.
 func dialReady(ctx context.Context, socketPath string, timeout time.Duration) (*Client, error) {
+	if err := unixsock.CheckPath("signer.socket", socketPath); err != nil {
+		return nil, err
+	}
 	client, err := Dial(socketPath)
 	if err != nil {
 		return nil, err

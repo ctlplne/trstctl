@@ -160,3 +160,19 @@ func TestProfileRefusalEndsTheJobAtOnce(t *testing.T) {
 		t.Fatal("the refusal prose was persisted")
 	}
 }
+
+// A request that the signer signed before a restore must end at once with its
+// own reason: signing it again would give one request two certificates.
+func TestSignedBeforeRestoreEndsTheRequestWithItsOwnReason(t *testing.T) {
+	err := SignedBeforeRestore()
+	claim := claimedOutboxEntry{attempts: 1, msg: Message{Destination: "ca.issue"}}
+	if !claim.terminalFailure(10, err) {
+		t.Fatal("a request that the signer signed before the restore would be retried")
+	}
+	if got := persistedDeliveryError(err); got != "signed_before_restore" {
+		t.Fatalf("recorded reason = %q", got)
+	}
+	if claim.terminalFailure(10, DeferDelivery(err)) || claim.terminalFailure(10, ErrSignedBeforeRestore) {
+		t.Fatal("only the definite no-effect refusal ends the request")
+	}
+}

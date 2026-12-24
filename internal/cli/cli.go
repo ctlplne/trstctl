@@ -184,6 +184,13 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		}
 		return runAccessAgent(ctx, rest[2:], env, stdin, stdout, stderr, *server, *token, *tenant, *caFile)
 	}
+	if len(rest) >= 2 && hasPrefix(rest, []string{"revocation", "compare"}) {
+		if commandHelpRequested(rest[2:]) {
+			revocationCompareUsage(stdout)
+			return 0
+		}
+		return runRevocationsCompare(ctx, rest[2:], env, stdout, stderr, *server, *token, *tenant, *caFile)
+	}
 	if len(rest) >= 2 && hasPrefix(rest, []string{"access", "run"}) {
 		if commandHelpRequested(rest[2:]) {
 			accessRunUsage(stdout)

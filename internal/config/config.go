@@ -42,6 +42,7 @@ import (
 	"trstctl.com/trstctl/internal/safefile"
 	"trstctl.com/trstctl/internal/secretscan/validity"
 	"trstctl.com/trstctl/internal/tenantnames"
+	"trstctl.com/trstctl/internal/unixsock"
 )
 
 // Datastore mode values.
@@ -3085,6 +3086,11 @@ func (r PrivacyRetention) IntervalDuration() (time.Duration, error) {
 // used.
 type Backup struct {
 	EncryptionKeyFile string `json:"encryption_key_file,omitempty"`
+	// SignerKeyStoreDir is the key store directory of an external signer
+	// (its --keystore), for a backup or restore that runs where the replicas'
+	// own key directory (signer.key_store_dir) is not the signer's. Empty means
+	// signer.key_store_dir is the signer's store, as with a child signer.
+	SignerKeyStoreDir string `json:"signer_key_store_dir,omitempty"`
 	// RestoreCarryUncertain lets a disaster-recovery full restore finish when
 	// the backup holds deliveries whose outcome was unknown when it was taken
 	// (a crash or failover in progress). They stay held after the restore, as
@@ -5103,6 +5109,7 @@ func applyBackupEnv(getenv func(string) string, b *Backup) {
 	setCSV(getenv, "TRSTCTL_BACKUP_TRUSTED_MANIFEST_KEY_FILES", &b.TrustedManifestKeyFiles)
 	setBool(getenv, "TRSTCTL_BACKUP_ALLOW_UNENCRYPTED", &b.AllowUnencrypted)
 	setBool(getenv, "TRSTCTL_BACKUP_RESTORE_CARRY_UNCERTAIN", &b.RestoreCarryUncertain)
+	setString(getenv, "TRSTCTL_BACKUP_SIGNER_KEY_STORE_DIR", &b.SignerKeyStoreDir)
 	setString(getenv, "TRSTCTL_BACKUP_DIRECTORY", &b.Directory)
 	setString(getenv, "TRSTCTL_BACKUP_DRILL_INTERVAL", &b.DrillInterval)
 	setString(getenv, "TRSTCTL_BACKUP_DRILL_RPO", &b.DrillRPO)
@@ -6300,6 +6307,10 @@ func validateSignerConfig(c *Config) []error {
 			}
 		case c.Signer.Socket == "":
 			errs = append(errs, errors.New("signer.socket or signer.mtls_address is required when signer.mode is external"))
+		default:
+			if err := unixsock.CheckPath("signer.socket", c.Signer.Socket); err != nil {
+				errs = append(errs, err)
+			}
 		}
 	default:
 		errs = append(errs, fmt.Errorf("signer.mode %q is invalid (want %q or %q)", c.Signer.Mode, SignerChild, SignerExternal))

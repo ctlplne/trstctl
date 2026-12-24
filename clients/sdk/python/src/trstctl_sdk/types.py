@@ -16319,6 +16319,19 @@ ResponseIntegrationQueuedDestination = TypedDict(
     total=False,
 )
 
+RestoreNotice = TypedDict(
+    'RestoreNotice',
+    {
+        'acknowledged_at': str,
+        'acknowledged_by': str,
+        'cut_at': str,
+        'guidance': str,
+        'pending': bool,
+        'restored_at': str,
+    },
+    total=False,
+)
+
 RetirementChecklist = TypedDict(
     'RetirementChecklist',
     {

@@ -357,6 +357,8 @@ func isolatedRestoreConfig(source *config.Config, postgresDSN, root string) (con
 	cfg.Signer.Mode = config.SignerChild
 	cfg.Signer.Socket = filepath.Join(root, "run", "signer.sock")
 	cfg.Signer.KeyStoreDir = filepath.Join(root, "files", "signer-keystore")
+	// The drill's signer is a child with the store above, never the running deployment's own.
+	cfg.Backup.SignerKeyStoreDir = ""
 	cfg.Signer.AuthSecretFile = filepath.Join(root, "files", "signer-auth-secret.bin")
 	cfg.Audit.SigningKeyFile = filepath.Join(root, "files", "legacy-audit-signing-key.pem")
 	cfg.Audit.ArchiveDir = filepath.Join(root, "audit-archive")

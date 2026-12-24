@@ -54,6 +54,7 @@ import { meaningfulAttention } from "@/lib/notificationAttention";
 import { useTranslation, type I18nContextValue, translateNow } from "@/i18n/I18nProvider";
 import { localeLabelKeys, productionLocales, supportedLocales, type Locale, type MessageKey } from "@/i18n/messages";
 import { CapabilityNavStatus, CapabilityRouteNotice } from "@/components/CapabilityTruth";
+import { RestoreNoticeBanner } from "@/components/RestoreNoticeBanner";
 import { NoRoleYet } from "@/components/NoRoleYet";
 import { PoweredByTrstctl } from "@/components/PoweredByTrstctl";
 import { usePublicBrand } from "@/lib/usePublicBrand";
@@ -766,6 +767,7 @@ export function AppShell() {
       )}
 
       {!preview ? <SeededDemoBanner user={user} /> : null}
+      {!preview ? <RestoreNoticeBanner /> : null}
 
       {!isDesktop && (
         <Dialog

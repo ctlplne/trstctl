@@ -37,7 +37,14 @@ func provisionReachabilityVerdictSigner(floorDir string, wrapper seal.KeyWrapper
 		return nil, reach.VerdictKeyRef{}, err
 	}
 	if err := remote.ProvisionAgentReachabilityKey(context.Background(), key.ID, public.DER); status.Code(err) == codes.AlreadyExists {
-		return nil, reach.VerdictKeyRef{}, fmt.Errorf("agentid outbox: the signer trusts the verdict key of another control plane, not %s: %w; a signer never replaces that trust, so remove this new key and put back the sealed one it belongs to: from a backup of the signer key store, or, for a further replica of a running deployment, with the files the replicas share (docs/operations.md, section \"What replicas share\")", ReachabilityPublicKeyPath(floorDir), err)
+		return nil, reach.VerdictKeyRef{}, fmt.Errorf("agentid outbox: the signer trusts the verdict key of another control plane, not %s: %w; "+
+			"if this control plane was restored, its own sealed key (the directory %s) is missing: put it back from the full backup that holds it "+
+			"(trstctl --full-restore-dir does this for a backup that lists control-plane-keys), or from a replica that runs. "+
+			"A backup without it cannot bring that key back. Then give the signer the new key instead, with the signer stopped: "+
+			"1. delete <the signer's key store>/agid-reach-verdict-keys/%s.der; "+
+			"2. run trstctl-signer --keystore <the signer's key store> --agid-provision-verdict-pem=%s --agid-verdict-key-id=%s; "+
+			"3. start the signer, then this control plane. A signer never replaces that trust by itself, and nothing that the old key vouched for stays trusted",
+			ReachabilityPublicKeyPath(floorDir), err, filepath.Dir(ReachabilityPublicKeyPath(floorDir)), key.ID, ReachabilityPublicKeyPath(floorDir), key.ID)
 	} else if err != nil {
 		return nil, reach.VerdictKeyRef{}, fmt.Errorf("agentid outbox: confirm signer verdict trust (operator public key: %s): %w; this is the one-time signer-operator step: review that public key, run trstctl-signer --keystore <the signer key store> --agid-provision-trust=<binding.json> once (or --agid-provision-verdict-pem=<that public key PEM file, or - for stdin> --agid-verdict-key-id=%s), then start again (see docs/getting-started.md, section \"Bare-binary first boot\"). Public key PEM:\n%s", ReachabilityPublicKeyPath(floorDir), err, key.ID, crypto.MarshalPublicKeyPEM(public.DER))
 	}

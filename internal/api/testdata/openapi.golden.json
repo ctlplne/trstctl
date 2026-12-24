@@ -58299,6 +58299,35 @@
         ],
         "type": "object"
       },
+      "RestoreNotice": {
+        "properties": {
+          "acknowledged_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "acknowledged_by": {
+            "type": "string"
+          },
+          "cut_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "guidance": {
+            "type": "string"
+          },
+          "pending": {
+            "type": "boolean"
+          },
+          "restored_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pending"
+        ],
+        "type": "object"
+      },
       "RetirementChecklist": {
         "properties": {
           "accounted": {
@@ -112104,6 +112133,111 @@
         ],
         "summary": "Report when this deployment's backup was last verified by re-hashing its artifacts",
         "x-trstctl-permission": "access:read"
+      }
+    },
+    "/api/v1/platform/restore-notice": {
+      "get": {
+        "operationId": "getRestoreNotice",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestoreNotice"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Say whether this deployment was restored from a backup and an administrator has not yet confirmed what that undid",
+        "x-trstctl-permission": "access:read"
+      }
+    },
+    "/api/v1/platform/restore-notice/acknowledge": {
+      "post": {
+        "operationId": "acknowledgeRestoreNotice",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestoreNotice"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Confirm that you checked what the restore from a backup undid",
+        "x-trstctl-permission": "access:write"
       }
     },
     "/api/v1/platform/system": {

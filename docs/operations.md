@@ -196,7 +196,7 @@ services on two hosts, give each of them the same:
 | The signer: one for all, or one each over the same key store and signer KEK | `TRSTCTL_SIGNER_SOCKET`, or the `TRSTCTL_SIGNER_MTLS_*` settings | |
 | The key for stored credentials | `TRSTCTL_SECRETS_KEK_FILE` | `data/secrets/kek.bin` |
 | The issuing CA's certificate | `TRSTCTL_CA_CERT_FILE` | `data/ca/issuing-ca.crt` |
-| The control plane's key that the signer trusts | `TRSTCTL_SIGNER_KEY_STORE_DIR` | `data/signer/keys/agid-control-plane/` |
+| The control plane's key that the signer trusts | `TRSTCTL_SIGNER_KEY_STORE_DIR` | `data/signer/keys/agid-control-plane/` (a full backup holds it; [see what else a host holds](disaster-recovery.md#what-each-file-on-a-replica-host-is-for)) |
 | The browser session secret | `TRSTCTL_AUTH_SESSION_SECRET_FILE` | `data/auth/session.secret` |
 | The license, for a paid edition | `TRSTCTL_LICENSE_FILE` | |
 

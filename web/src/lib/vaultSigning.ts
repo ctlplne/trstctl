@@ -12,6 +12,8 @@ export function externalSigningGuidance(code?: string) {
       return translateNow("request.eventLogUnavailable");
     case "builtin_ca_names_refused":
       return translateNow("request.builtInCANamesRefused");
+    case "signed_before_restore":
+      return translateNow("request.signedBeforeRestore");
     default:
       return vaultSigningGuidance(code);
   }

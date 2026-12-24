@@ -1968,6 +1968,13 @@ func (s *Store) FinishFullRestore(ctx context.Context, marker RestoreMarker) err
 // finishes even though restored deliveries have unknown outcomes; they stay
 // held (see config.Backup.RestoreCarryUncertain).
 func (s *Store) FinishFullRestoreCarrying(ctx context.Context, marker RestoreMarker, carryUncertain bool) error {
+	return s.FinishFullRestoreAt(ctx, marker, carryUncertain, time.Time{})
+}
+
+// FinishFullRestoreAt is FinishFullRestoreCarrying that also leaves a notice,
+// for every organization, that the deployment went back to cutAt. A zero cutAt
+// leaves none.
+func (s *Store) FinishFullRestoreAt(ctx context.Context, marker RestoreMarker, carryUncertain bool, cutAt time.Time) error {
 	if err := validateRestoreMarker(marker); err != nil {
 		return err
 	}
@@ -2026,7 +2033,14 @@ func (s *Store) FinishFullRestoreCarrying(ctx context.Context, marker RestoreMar
 		if tag.RowsAffected() != 1 {
 			return ErrRestoreInProgress
 		}
-		return nil
+		if cutAt.IsZero() {
+			return nil
+		}
+		//trstctl:system-query — cross-tenant by design: a finished restore leaves one notice for every organization, created by the owner while row security is off.
+		_, err = tx.Exec(ctx, `INSERT INTO trstctl_recovery.restore_notices (tenant_id, operation_id, cut_at)
+			SELECT tenant_id, $1::uuid, $2 FROM tenants WHERE tenant_id <> $3::uuid
+			ON CONFLICT DO NOTHING`, marker.OperationID, cutAt.UTC(), RestoreControlTenantID)
+		return err
 	})
 }
 

@@ -19,7 +19,7 @@ datastores share one machine, and the datastore connections are not encrypted.
 ## Prepare
 
 Use one Bash terminal for everything. A short path matters, because a Unix socket's
-path may have about 100 characters.
+path may have at most 103 bytes on macOS and 107 on Linux; the replica and the signer refuse a longer one at the start.
 
 ```bash
 export BIN="$HOME/.local/share/trstctl/bin"

@@ -342,6 +342,9 @@ var TargetLocal = []string{
 	"trstctl_recovery.restore_markers",
 	"trstctl_recovery.restore_activity_tokens",
 	"trstctl_recovery.event_ingress_journal",
+	// The notice that a restore leaves for administrators belongs to the
+	// deployment that was restored, never to the backup that it came from.
+	"trstctl_recovery.restore_notices",
 }
 
 // Ephemeral state is not required for a correct restore (it regenerates).

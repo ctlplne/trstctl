@@ -11741,6 +11741,15 @@ export interface ResponseIntegrationQueuedDestination {
   status: string;
 }
 
+export interface RestoreNotice {
+  acknowledged_at?: string;
+  acknowledged_by?: string;
+  cut_at?: string;
+  guidance?: string;
+  pending: boolean;
+  restored_at?: string;
+}
+
 export interface RetirementChecklist {
   accounted: number;
   blocked: boolean;

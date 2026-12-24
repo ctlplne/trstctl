@@ -3,9 +3,11 @@
 package config_test
 
 import (
+	"strings"
 	"testing"
 
 	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/unixsock"
 )
 
 // TestSignerDefaultsToChild: the signer is a supervised child by default, with a
@@ -71,6 +73,32 @@ func TestSignerExternalRequiresSocket(t *testing.T) {
 	}
 	if _, err := config.Load(envFunc(base, map[string]string{"TRSTCTL_SIGNER_MODE": "bogus"})); err == nil {
 		t.Error("an invalid signer.mode should fail validation")
+	}
+}
+
+// A Unix socket path that does not fit a socket address stops the start with
+// the setting's name, not with a late "invalid argument" from the system.
+func TestSignerExternalSocketPathMustFitASocketAddress(t *testing.T) {
+	env := map[string]string{ // #nosec G101 -- fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798)
+		"TRSTCTL_POSTGRES_MODE":                       "external",
+		"TRSTCTL_POSTGRES_DSN":                        "postgres://u:p@h:5432/db?sslmode=require",
+		"TRSTCTL_NATS_MODE":                           "external",
+		"TRSTCTL_NATS_URL":                            "tls://h:4222",
+		"TRSTCTL_NATS_NKEY_SEED_FILE":                 "/run/secrets/test-nats.seed",
+		"TRSTCTL_NATS_EVENT_AUTH_KEY_FILE":            "/run/secrets/test-events-auth.key",
+		"TRSTCTL_SIGNER_AUTH_TOKEN_COMMAND":           "/usr/local/bin/trstctl-sign-approve",
+		"TRSTCTL_SIGNER_ALLOW_CO_RESIDENT_AUTHORIZER": "false",
+		"TRSTCTL_SIGNER_MODE":                         "external",
+		"TRSTCTL_SIGNER_AUTH_SECRET_FILE":             "/run/trstctl/sign-auth.bin",
+	}
+	env["TRSTCTL_SIGNER_SOCKET"] = "/" + strings.Repeat("d", unixsock.MaxPathBytes()-len("/s.sock")-1) + "/s.sock"
+	if _, err := config.Load(envFunc(env)); err != nil {
+		t.Fatalf("a socket path that fits was refused: %v", err)
+	}
+	env["TRSTCTL_SIGNER_SOCKET"] += "x"
+	_, err := config.Load(envFunc(env))
+	if err == nil || !strings.Contains(err.Error(), "signer.socket") || !strings.Contains(err.Error(), "at most") {
+		t.Fatalf("a socket path one byte too long: %v", err)
 	}
 }
 

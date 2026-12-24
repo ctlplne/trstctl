@@ -43193,6 +43193,21 @@ export const messages = {
   },
   "singleOperator.turnOn": { defaultMessage: "Turn on single-operator mode", description: "Action that turns on the single-operator setting." },
   "singleOperator.turnOff": { defaultMessage: "Turn off single-operator mode", description: "Action that turns off the single-operator setting." },
+  "restoreNotice.landmark": {
+    defaultMessage: "Restore from backup",
+    description: "Accessible name of the notice that this deployment was restored from a backup.",
+  },
+  "restoreNotice.text": {
+    defaultMessage:
+      "This deployment was restored from a backup that was cut at {cut}. Whatever was revoked, removed or changed after that time is undone. Check revocations first, then people and tokens, then certificates issued after the backup, then settings.",
+    description: "Notice for administrators after a restore from a backup, until one of them confirms it. {cut} is a date and time.",
+  },
+  "restoreNotice.guide": { defaultMessage: "Open the checklist", description: "Link to the checklist for the checks to make after a restore from a backup." },
+  "restoreNotice.confirm": { defaultMessage: "I checked this", description: "Button that confirms the notice about a restore from a backup." },
+  "restoreNotice.confirmFailed": {
+    defaultMessage: "The confirmation was not saved. Try again.",
+    description: "Error after the confirmation of the restore notice failed.",
+  },
   "singleOperator.changed.on": {
     defaultMessage: "Single-operator mode is on for this tenant.",
     description: "Confirmation after single-operator mode was turned on.",
@@ -48108,6 +48123,11 @@ export const messages = {
     defaultMessage:
       "Tenants share the built-in issuing CA, and the deployment operator has not assigned this name to your tenant. Ask for the name (ca.tenant_dns_namespaces), or issue from a private or an external CA.",
     description: "The built-in CA refused a name that is not assigned to the tenant.",
+  },
+  "request.signedBeforeRestore": {
+    defaultMessage:
+      "This request was signed before trstctl was restored from a backup, and its certificate was lost with the restore. It is not signed twice: request the certificate again.",
+    description: "The signer already signed this request in a run that a restore undid.",
   },
   "request.signedProfileRefused": {
     defaultMessage:

@@ -244,6 +244,7 @@ func RunWithExtraMigrations(ctx context.Context, cfg *config.Config, extraMigrat
 			}
 			logger.Info("control plane assembled",
 				slog.String("addr", cfg.Server.Addr), slog.String("tls_mode", cfg.Server.TLS.Mode))
+			warnOfRestore(ctx, st, logger)
 
 			if err := configureSnapshotCadence(srv, cfg); err != nil {
 				_ = srv.shutdownForRun(ctx)
@@ -660,23 +661,32 @@ func connectExternalSigner(ctx context.Context, cfg config.Signer) (SignerProvid
 	if err := applySignerCallTimeout(cfg); err != nil {
 		return nil, nil, err
 	}
-	var c *signing.Client
-	var err error
-	if cfg.MTLSEnabled() {
-		c, err = signing.DialReadyMTLS(ctx, cfg.MTLSAddress, mtls.SignerPeerConfig{
-			CertFile: cfg.MTLSCertFile, KeyFile: cfg.MTLSKeyFile,
-			PeerCAFile: cfg.MTLSPeerCAFile, PeerPinHex: cfg.MTLSPeerPin,
-		}, cfg.MTLSServerName, 10*time.Second)
-		if err != nil {
+	c, err := dialExternalSigner(ctx, cfg, 0)
+	if err != nil {
+		if cfg.MTLSEnabled() {
 			return nil, nil, fmt.Errorf("connect external signer over mTLS at %s: %w", cfg.MTLSAddress, err)
 		}
-	} else {
-		c, err = signing.DialReady(ctx, cfg.Socket, 30*time.Second)
-		if err != nil {
-			return nil, nil, fmt.Errorf("connect external signer at %s: %w", cfg.Socket, err)
-		}
+		return nil, nil, fmt.Errorf("connect external signer at %s: %w", cfg.Socket, err)
 	}
 	return signing.StaticProvider{C: c}, func() { _ = c.Close() }, nil
+}
+
+// dialExternalSigner waits up to wait for the external signer to report ready;
+// zero waits as long as a starting control plane does.
+func dialExternalSigner(ctx context.Context, cfg config.Signer, wait time.Duration) (*signing.Client, error) {
+	if cfg.MTLSEnabled() {
+		if wait == 0 {
+			wait = 10 * time.Second
+		}
+		return signing.DialReadyMTLS(ctx, cfg.MTLSAddress, mtls.SignerPeerConfig{
+			CertFile: cfg.MTLSCertFile, KeyFile: cfg.MTLSKeyFile,
+			PeerCAFile: cfg.MTLSPeerCAFile, PeerPinHex: cfg.MTLSPeerPin,
+		}, cfg.MTLSServerName, wait)
+	}
+	if wait == 0 {
+		wait = 30 * time.Second
+	}
+	return signing.DialReady(ctx, cfg.Socket, wait)
 }
 
 // applySignerCallTimeout binds the validated per-call signer deadline before
@@ -2441,4 +2451,20 @@ func tenantKeyDomainMinRotationInterval(cfg *config.Config) time.Duration {
 		return time.Hour
 	}
 	return interval
+}
+
+// warnOfRestore says once, at the first start after a restore, that the
+// deployment went back in time. The notice stays open for administrators until
+// one of them confirms it.
+func warnOfRestore(ctx context.Context, st *store.Store, logger *slog.Logger) {
+	notice, err := st.RestoreNoticeToLog(ctx)
+	if err != nil {
+		logger.Warn("could not read the restore notice", slog.String("error", err.Error()))
+		return
+	}
+	if notice == nil {
+		return
+	}
+	logger.Warn("this deployment was restored from a backup: whatever was revoked, removed or changed after the backup is undone; check it with the checklist in docs/disaster-recovery.md, section \"After a restore\"",
+		slog.Time("restored_to", notice.CutAt), slog.Time("restored_at", notice.RestoredAt))
 }

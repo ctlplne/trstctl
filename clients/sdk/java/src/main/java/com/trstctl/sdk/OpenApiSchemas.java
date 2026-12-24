@@ -1159,6 +1159,7 @@ public final class OpenApiSchemas {
       "ResponseIntegrationDispatch",
       "ResponseIntegrationDispatchRequest",
       "ResponseIntegrationQueuedDestination",
+      "RestoreNotice",
       "RetirementChecklist",
       "RetirementDependent",
       "RevocationCachePosture",

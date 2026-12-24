@@ -196,7 +196,31 @@ func verifyConfiguredFullBackup(cfg *config.Config, dir string) (backup.VerifyRe
 		return backup.VerifyReport{}, err
 	}
 	defer secret.Wipe(key)
-	return backup.VerifyAuthenticatedFullBackupContext(ctx, dir, key)
+	report, err := backup.VerifyAuthenticatedFullBackupContext(ctx, dir, key)
+	if err != nil {
+		return report, err
+	}
+	if manifest, err := backup.ReadFullManifest(filepath.Join(dir, backup.FullManifestName)); err == nil {
+		noteMissingControlPlaneKeys(cfg, manifest, &report)
+	}
+	return report, nil
+}
+
+// noteMissingControlPlaneKeys fails the verification of a backup that lacks the
+// replicas' sealed verdict key when this layout keeps it outside the signer's
+// store. Without it, a restored control plane cannot start.
+func noteMissingControlPlaneKeys(cfg *config.Config, manifest backup.FullManifest, report *backup.VerifyReport) {
+	if _, split := controlPlaneKeysDir(cfg); !split {
+		return
+	}
+	if _, ok := manifestArtifact(manifest, controlPlaneKeysArtifact); ok {
+		return
+	}
+	report.Verified = false
+	report.Checks = append(report.Checks, backup.ArtifactCheck{
+		Name: controlPlaneKeysArtifact, Required: true,
+		Detail: "the backup does not hold the control plane's sealed verdict key; take a new full backup",
+	})
 }
 
 // configureBackupManifestIdentity installs the deployment key that signs backup
@@ -430,7 +454,7 @@ func RunFullBackup(ctx context.Context, cfg *config.Config, dir string) (backup.
 func runFullBackupAdmitted(ctx context.Context, cfg *config.Config, dir string, st *store.Store) (backup.FullManifest, error) {
 	// Refuse a control-plane-only volume view before creating any artifact bytes
 	// or asking the signer to create an audit handle.
-	if err := requireFullBackupSignerCustody(cfg.Signer.KeyStoreDir, issuingCAHandle); err != nil {
+	if err := requireFullBackupSignerCustody(signerCustodyDir(cfg), issuingCAHandle); err != nil {
 		return backup.FullManifest{}, err
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -453,7 +477,7 @@ func runFullBackupAdmitted(ctx context.Context, cfg *config.Config, dir string, 
 		return backup.FullManifest{}, err
 	}
 	defer signerRuntime.Close()
-	if err := requireFullBackupSignerCustody(cfg.Signer.KeyStoreDir, issuingCAHandle, "audit-export"); err != nil {
+	if err := requireFullBackupSignerCustody(signerCustodyDir(cfg), issuingCAHandle, "audit-export"); err != nil {
 		return backup.FullManifest{}, err
 	}
 	log, protection, _, closeSource, err := openConfiguredEventSourceWithExistingCustody(ctx, cfg, st, auditKey, signerRuntime.signer, true, []string{dir})
@@ -465,6 +489,7 @@ func runFullBackupAdmitted(ctx context.Context, cfg *config.Config, dir string, 
 	var (
 		tx            *backup.PostgresStateSnapshot
 		eventCut      uint64
+		cutAt         time.Time
 		eventArtifact backup.Artifact
 	)
 	manifestIdentity, err := configureBackupManifestIdentity(cfg)
@@ -484,6 +509,7 @@ func runFullBackupAdmitted(ctx context.Context, cfg *config.Config, dir string, 
 			if err != nil {
 				return fmt.Errorf("capture full backup event cut: %w", err)
 			}
+			cutAt = time.Now().UTC()
 			tx, err = backup.BeginPostgresStateSnapshot(fenceCtx, st)
 			if err != nil {
 				return fmt.Errorf("begin full backup postgres snapshot: %w", err)
@@ -550,6 +576,7 @@ func runFullBackupAdmitted(ctx context.Context, cfg *config.Config, dir string, 
 	artifacts = append(artifacts, reports)
 
 	manifest := backup.NewFullManifest(artifacts)
+	manifest.CutAt = &cutAt
 	manifest.Encryption = enc.manifestEncryption()
 	if err := backup.WriteAuthenticatedFullManifest(filepath.Join(dir, backup.FullManifestName), manifest, key); err != nil {
 		return backup.FullManifest{}, err
@@ -592,7 +619,7 @@ func captureFullBackupFiles(
 	dir string,
 	enc *fullBackupEncryption,
 ) ([]backup.Artifact, error) {
-	if err := requireFullBackupSignerCustody(cfg.Signer.KeyStoreDir, issuingCAHandle, "audit-export"); err != nil {
+	if err := requireFullBackupSignerCustody(signerCustodyDir(cfg), issuingCAHandle, "audit-export"); err != nil {
 		return nil, err
 	}
 	var artifacts []backup.Artifact
@@ -615,12 +642,51 @@ func captureFullBackupFiles(
 		}
 		artifacts = append(artifacts, a)
 	}
-	keyStoreArtifact, err := dirArtifact("signer-keystore", "signer-keystore", cfg.Signer.KeyStoreDir, filepath.Join(dir, "files", "signer-keystore"), true, true, true, dir, enc)
+	keyStoreArtifact, err := dirArtifact("signer-keystore", "signer-keystore", signerCustodyDir(cfg), filepath.Join(dir, "files", "signer-keystore"), true, true, true, dir, enc)
 	if err != nil {
 		return nil, err
 	}
 	artifacts = append(artifacts, keyStoreArtifact)
+	if keysDir, split := controlPlaneKeysDir(cfg); split {
+		// The sealed verdict key lives with the replicas, not in the signer's
+		// store. It is copied as it is, sealed under the deployment KEK, and never
+		// opened.
+		a, err := dirArtifact(controlPlaneKeysArtifact, controlPlaneKeysArtifact, keysDir, filepath.Join(dir, "files", controlPlaneKeysArtifact), true, true, true, dir, enc)
+		if err != nil {
+			return nil, fmt.Errorf("%w; start a replica once so that it creates its sealed AGID verdict key, then back up again", err)
+		}
+		artifacts = append(artifacts, a)
+	}
 	return artifacts, nil
+}
+
+// signerCustodyAdvice says what an operator sets when the backup process does
+// not see the signer's own key store.
+const signerCustodyAdvice = "set TRSTCTL_BACKUP_SIGNER_KEY_STORE_DIR (backup.signer_key_store_dir) to the directory that the signer runs with as --keystore, and give this process read access to it; with a signer that this control plane starts, TRSTCTL_SIGNER_KEY_STORE_DIR is that directory"
+
+// controlPlaneKeysArtifact names the backup artifact that holds the sealed key
+// the control plane keeps in its own key directory when an external signer has
+// another one.
+const controlPlaneKeysArtifact = "control-plane-keys"
+
+// signerCustodyDir is the signer's own key store: the one directory a backup
+// and a restore read and write for the signer, wherever the replicas keep theirs.
+func signerCustodyDir(cfg *config.Config) string {
+	if dir := strings.TrimSpace(cfg.Backup.SignerKeyStoreDir); dir != "" {
+		return dir
+	}
+	return cfg.Signer.KeyStoreDir
+}
+
+// controlPlaneKeysDir is the replicas' sealed AGID verdict key directory, and
+// whether it lies outside the signer's key store. Inside it, the signer-keystore
+// artifact already carries it.
+func controlPlaneKeysDir(cfg *config.Config) (string, bool) {
+	replica := strings.TrimSpace(cfg.Signer.KeyStoreDir)
+	if replica == "" || filepath.Clean(replica) == filepath.Clean(signerCustodyDir(cfg)) {
+		return "", false
+	}
+	return filepath.Join(replica, filepath.Dir(agidReachabilityKeyFile)), true
 }
 
 // A directory at the configured path is not proof that the backup worker sees
@@ -633,10 +699,10 @@ func requireFullBackupSignerCustody(dir string, handles ...string) error {
 		path := filepath.Join(dir, handle+".key")
 		info, err := os.Lstat(path)
 		if err != nil {
-			return fmt.Errorf("full backup: signer custody at %s is missing %s: %w; mount the live signer key store into a dedicated backup process", dir, handle+".key", err)
+			return fmt.Errorf("full backup: signer custody at %s is missing %s: %w; %s", dir, handle+".key", err, signerCustodyAdvice)
 		}
 		if !info.Mode().IsRegular() || info.Size() == 0 {
-			return fmt.Errorf("full backup: signer custody at %s has an empty or non-regular %s; mount the live signer key store into a dedicated backup process", dir, handle+".key")
+			return fmt.Errorf("full backup: signer custody at %s has an empty or non-regular %s; %s", dir, handle+".key", signerCustodyAdvice)
 		}
 	}
 	return nil
@@ -967,6 +1033,23 @@ func RunFullRestoreWithMigrations(ctx context.Context, cfg *config.Config, dir s
 	return result.Postgres, err
 }
 
+// FullRestoreReceipt is what a finished full restore tells the operator.
+type FullRestoreReceipt struct {
+	Postgres backup.PostgresStateSummary
+	// CutAt is the moment the backup was cut. Whatever happened after it is not
+	// in the restored deployment.
+	CutAt time.Time
+	// Notes are things that the operator should know before the first start.
+	Notes []string
+}
+
+// RunFullRestoreReceipt is RunFullRestoreWithMigrations that also returns the
+// time to which the deployment was put back.
+func RunFullRestoreReceipt(ctx context.Context, cfg *config.Config, dir string, extraMigrations []fs.FS, factories ...EditionProjectionOptionsFactory) (FullRestoreReceipt, error) {
+	result, err := runFullRestore(ctx, cfg, dir, false, false, extraMigrations, factories...)
+	return FullRestoreReceipt{Postgres: result.Postgres, CutAt: result.CutAt, Notes: result.Notes}, err
+}
+
 // fullRestoreResult is the internal receipt from the one production restore
 // implementation. The CLI keeps its historical PostgreSQL summary return type;
 // the scheduled drill consumes the stronger receipt so it can prove the whole
@@ -979,10 +1062,15 @@ type fullRestoreResult struct {
 	// the backup carried (A206).
 	ReportsRestored        int
 	ReportsMissingAtBackup int
-	StoreHealthy           bool
-	EventLogHealthy        bool
-	SignerHealthy          bool
-	ServerHealthy          bool
+	// CutAt is the time of the backup's consistent cut; a backup from before
+	// manifests carried it is dated by the end of its capture.
+	CutAt time.Time
+	// Notes are things that the operator should know before the first start.
+	Notes           []string
+	StoreHealthy    bool
+	EventLogHealthy bool
+	SignerHealthy   bool
+	ServerHealthy   bool
 	// What the restored target read back consistently with the backup (A246).
 	EventsVerified         int
 	KeysVerified           int
@@ -1024,6 +1112,10 @@ func runFullRestore(
 	if err != nil {
 		return result, err
 	}
+	result.CutAt = manifest.CreatedAt
+	if manifest.CutAt != nil {
+		result.CutAt = *manifest.CutAt
+	}
 	enc, err := fullBackupEncryptionFromConfig(cfg)
 	if err != nil {
 		return result, err
@@ -1054,11 +1146,16 @@ func runFullRestore(
 		return result, err
 	}
 	defer func() { _ = os.RemoveAll(stagedFiles) }()
+	result.Notes = olderBackupNote(manifest, cfg)
+	toWrite, alreadyThere := restoreFilesToWrite(manifest, restoreFileTargets(manifest, cfg))
+	if err := refuseRestoreOverRunningSigner(ctx, cfg, toWrite); err != nil {
+		return result, err
+	}
 	// The marker lives in the destination database and is committed before any
 	// signer file, event stream or imported PostgreSQL row can change. Its
 	// identity is stable across a retry of this artifact on this exact target.
 	targetID := crypto.SHA256Hex([]byte(cfg.Postgres.DSN + "\x00" + cfg.NATS.URL + "\x00" +
-		cfg.Signer.KeyStoreDir + "\x00" + cfg.Secrets.KEKFile))
+		signerCustodyDir(cfg) + "\x00" + cfg.Secrets.KEKFile))
 	marker := store.RestoreMarker{
 		OperationID:        uuid.NewSHA1(uuid.NameSpaceOID, []byte(manifestDigest+"\x00"+targetID)).String(),
 		ArtifactSHA256:     manifestDigest,
@@ -1082,6 +1179,12 @@ func runFullRestore(
 	}
 	if err := admissionStore.AdvanceFullRestore(ctx, marker, "artifacts_restored"); err != nil {
 		return result, err
+	}
+	if cfg.Signer.Mode == config.SignerExternal && !externalSignerAnswers(ctx, cfg.Signer) {
+		return result, &RestoreNeedsSignerError{
+			Signer: externalSignerTarget(cfg.Signer), Written: restoreFileLabels(toWrite), AlreadyThere: restoreFileLabels(alreadyThere),
+			Facts: append(restoredFileFacts(cfg), result.Notes...), KeyStoreDir: signerCustodyDir(cfg), AuthFile: cfg.Signer.AuthSecretFile,
+		}
 	}
 	reports, err := restoreFullBackupReportsFor(ctx, cfg, manifest, stagedFiles, enc.key, isolatedEventTarget)
 	if err != nil {
@@ -1182,7 +1285,7 @@ func runFullRestore(
 	if err := admissionStore.AdvanceFullRestore(ctx, marker, "final_rebuild"); err != nil {
 		return result, fmt.Errorf("record final full-restore rebuild: %w", err)
 	}
-	if err := admissionStore.FinishFullRestoreCarrying(ctx, marker, cfg.Backup.RestoreCarryUncertain); err != nil {
+	if err := admissionStore.FinishFullRestoreAt(ctx, marker, cfg.Backup.RestoreCarryUncertain, result.CutAt); err != nil {
 		if errors.Is(err, store.ErrRestoreActivityUnresolved) && !cfg.Backup.RestoreCarryUncertain {
 			return result, fmt.Errorf("clear verified full-restore marker: %w. The backup holds deliveries whose outcome was "+
 				"unknown when it was taken. For a disaster-recovery restore, run it again with --full-restore-carry-uncertain "+
@@ -1212,27 +1315,19 @@ func runFullRestore(
 // event or PostgreSQL state can be replayed. Keeping this as one named stage makes
 // the key/CA migration boundary reviewable independently from read-model recovery.
 func restoreFullBackupFileArtifacts(manifest backup.FullManifest, dir string, cfg *config.Config, encryptionKey []byte) error {
-	// Version-1 backups created before AUD-63 carried a separate plaintext audit
-	// PEM. Restore it only when present so the signer can migrate it before serving;
-	// new backups recover the audit key exclusively as part of signer-keystore.
-	if _, ok := manifestArtifact(manifest, "audit-signing-key"); ok {
-		if err := restoreFileArtifact(manifest, "audit-signing-key", dir, cfg.Audit.SigningKeyFile, encryptionKey); err != nil {
+	for _, f := range restoreFileTargets(manifest, cfg) {
+		var err error
+		if f.tree {
+			err = restoreDirArtifact(manifest, f.name, dir, f.dst, encryptionKey)
+		} else {
+			err = restoreFileArtifact(manifest, f.name, dir, f.dst, encryptionKey)
+		}
+		if err != nil {
+			if f.tree {
+				return fmt.Errorf("restore %s: %w", f.name, err)
+			}
 			return err
 		}
-	}
-	for _, spec := range []struct {
-		name string
-		dst  string
-	}{
-		{"signer-auth-secret", cfg.Signer.AuthSecretFile},
-		{"ca-certificate", cfg.CA.CertFile},
-	} {
-		if err := restoreFileArtifact(manifest, spec.name, dir, spec.dst, encryptionKey); err != nil {
-			return err
-		}
-	}
-	if err := restoreDirArtifact(manifest, "signer-keystore", dir, cfg.Signer.KeyStoreDir, encryptionKey); err != nil {
-		return fmt.Errorf("restore signer keystore: %w", err)
 	}
 	return nil
 }
@@ -1804,6 +1899,9 @@ func restoreFileArtifact(m backup.FullManifest, name, backupDir, dst string, enc
 	if err := backup.VerifyStagedArtifact(context.Background(), backupDir, a); err != nil {
 		return fmt.Errorf("restore: artifact %s: %w", name, err)
 	}
+	if artifactInPlace(a, dst, false) {
+		return nil
+	}
 	if a.Encryption != nil {
 		if len(encryptionKey) == 0 {
 			return fmt.Errorf("restore: artifact %s is encrypted but no full-backup encryption key is configured", name)
@@ -1837,6 +1935,9 @@ func restoreDirArtifact(m backup.FullManifest, name, backupDir, dst string, encr
 	}
 	if err := backup.VerifyStagedArtifact(context.Background(), backupDir, a); err != nil {
 		return fmt.Errorf("restore: artifact %s: %w", name, err)
+	}
+	if artifactInPlace(a, dst, true) {
+		return nil
 	}
 	if a.Encryption != nil {
 		if len(encryptionKey) == 0 {
@@ -1899,7 +2000,7 @@ func validateArtifactEncryption(a backup.Artifact, name string) error {
 
 func requireFullBackupEncryptionForRestore(m backup.FullManifest, enc *fullBackupEncryption) error {
 	for _, a := range m.Artifacts {
-		fixedSensitive := a.Name == "signer-auth-secret" ||
+		fixedSensitive := a.Name == "signer-auth-secret" || a.Name == controlPlaneKeysArtifact ||
 			a.Name == "signer-keystore" || a.Name == "audit-signing-key"
 		if fixedSensitive && (a.Role != a.Name || !a.Captured || !a.Required) {
 			return fmt.Errorf("restore: required artifact %s has inconsistent role or capture metadata", a.Name)

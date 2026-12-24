@@ -212,6 +212,10 @@ func TestSystemPoolProductionUseInventory(t *testing.T) {
 		// tenant is known; it reads no tenant row or payload and creates the
 		// target-local restore admission tables through the owner connection.
 		"internal/store/restore_admission.go": 1,
+		// The first start after a restore logs one deployment-wide warning: it
+		// reads the newest cut and restore times of the unlogged notices and
+		// marks them logged. No tenant id or payload leaves it.
+		"internal/store/restore_notice.go": 1,
 		// J2: one full-restore transaction replaces cross-tenant independent
 		// command state only after the artifact and event rebuild validate. The
 		// transaction never returns tenant payloads; every restored receiver row

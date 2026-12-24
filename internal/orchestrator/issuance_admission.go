@@ -17,6 +17,19 @@ import (
 // mint, before any signature.
 var ErrIssuanceProfileRefused = errors.New("the certificate profile refuses this issuance")
 
+// ErrSignedBeforeRestore marks a request that the signer already signed, in a
+// run that a restore from backup has since undone: the signer keeps its record
+// of the signature, the restored control plane has neither the certificate nor
+// the exact bytes. Signing again would give one request two certificates, so
+// the request ends and is made again.
+var ErrSignedBeforeRestore = errors.New("the signer signed this request before a restore; the certificate was lost with it")
+
+// SignedBeforeRestore is the definite no-effect end of such a request: the
+// signer refused it without signing.
+func SignedBeforeRestore() error {
+	return DefiniteNoEffect(ErrSignedBeforeRestore)
+}
+
 // IssuanceProfileRefused wraps the profile's own reason.
 func IssuanceProfileRefused(reason error) error {
 	return fmt.Errorf("%w: %w", ErrIssuanceProfileRefused, reason)

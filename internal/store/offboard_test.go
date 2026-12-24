@@ -86,7 +86,7 @@ func newStore(t *testing.T) *store.Store {
 	// Per-test isolation: the package shares one database, so reset every
 	// tenant-scoped table (and the operational tables) between tests.
 	if _, err := s.SystemPool().Exec(ctx,
-		`TRUNCATE trstctl_recovery.restore_activity_tokens, trstctl_recovery.restore_markers,
+		`TRUNCATE trstctl_recovery.restore_activity_tokens, trstctl_recovery.restore_markers, trstctl_recovery.restore_notices,
 		          trstctl_recovery.raw_history_journal, trstctl_recovery.restore_outbox_pairs,
 		          trstctl_recovery.recovery_pair_proofs, trstctl_recovery.tenant_key_domain_snapshots,
 		          mdm_scep_nonce_fences, approved_target_event_fences, code_signing_operations,

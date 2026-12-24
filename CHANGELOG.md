@@ -31,6 +31,19 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   checklist counts an administrator who signs in through a provider as the second administrator. The sign-in page
   mentions passkeys and server names only where a passkey is the way in. `auth.oidc.issuer` with `http://` on another
   host than this machine is refused at start. See [When a person leaves](docs/features/platform-and-api.md#when-a-person-leaves).
+- Restoring a deployment with one external signer beside several replicas now works from the documentation, step by step.
+  A full backup holds the control plane's sealed verdict key (`control-plane-keys`) when the signer's key store is another
+  directory, and its verification reports a backup without it. Set `TRSTCTL_BACKUP_SIGNER_KEY_STORE_DIR` to the signer's
+  `--keystore` for `--full-backup-dir` and `--full-restore-dir`; the backup that stopped with `missing issuing-ca.key` now says so.
+  `--full-restore-dir` no longer needs the signer to run first: it writes the key store and the files, checks what it can, and
+  tells you to start the signer and run it again (it writes nothing twice, and refuses to change the key store of a signer that
+  runs). A request that the signer signed before the cut ends as failed with the reason `signed_before_restore` instead of
+  `issuing` for ever. A restore ends by saying to which moment the deployment went back and what that undid; the first start logs
+  one warning, and administrators see a notice in the console until one confirms it (`platform restore-notice`). New:
+  `trstctl-cli revocation compare --crl <file or URL> [--apply]` lists the revocations that the last CRL you hold has and trstctl
+  lost, and revokes them again. A Unix socket path that is too long (103 bytes on macOS, 107 on Linux) stops the start with a
+  clear error. New pages: [After a restore](docs/disaster-recovery.md#after-a-restore) and
+  [upgrade replicas that run as host processes](docs/runbooks/upgrade-hosts.md).
 - Issuing a certificate asks PostgreSQL and the event log about a quarter less often than
   before and takes about a fifth less time. Reads that a request will need travel together,
   an event's locks and proofs travel with the start of its transaction, and the durable start

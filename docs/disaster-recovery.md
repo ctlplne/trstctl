@@ -254,6 +254,7 @@ unclassified — so a store cannot silently fall out of the recovery plan.
 | **Tenant-domain wrapper files** | Independently custodied roots that can unseal opted-in tenant domains without granting authority over neighboring domains. They are intentionally not captured inside the application backup they protect. | Back up every file named by `secrets.tenant_seal_local_wrappers` under separate operator custody. Restore the exact wrapper ID-to-file mapping before starting a tenant-domain restore; missing or wrong material fails only that tenant closed and never falls back to the deployment KEK. A backup taken before a tenant key rotation opens with the wrapper the tenant was under then, so keep a retired wrapper file as long as such backups. |
 | **Signer authorization secret** | The signer-side content-authorization root for dual-control CA handles. Without it, restored privileged handles fail closed because the signer cannot verify approval tokens. | The full backup captures `TRSTCTL_SIGNER_AUTH_SECRET_FILE` as an encrypted artifact; keep the backup encryption key outside the backup directory. |
 | **Signer key store** | The issuing CA and audit-evidence private keys, **sealed at rest** (R3.2/AUD-63), plus the atomic PCAS spent-token claim directories. Restoring the whole tree preserves both key identities and single-use refusals. | The full backup encrypts the signer's key-store directory (`--keystore`) file-by-file and hashes the encrypted tree in `manifest.json`; the KEK is still restored separately. Do not restore only the `.key` files. |
+| **Control plane keys** | The sealed key with which the replicas sign their verdicts about agents (`agid-control-plane` in the replicas' key directory). The signer trusts its public half and never accepts another, so a restored replica that lacks it refuses to start. With one key directory for the signer and the replicas, the signer key store above holds it. When the signer has a directory of its own, the replicas' directory is another one, and this is another artifact. | The full backup copies the directory as it is, sealed under the deployment KEK, never opened, and lists it as `control-plane-keys` in `manifest.json`. Its verification reports a backup that lacks it as incomplete. |
 | **Issuing CA certificate** | So the control plane reuses the same CA cert across a restore (stable identity). | The full backup captures `TRSTCTL_CA_CERT_FILE`. |
 | **Compliance reports** | The signed report each completed scheduled-report run recorded lives outside the event log, under `audit.archive_dir` or in the archive object store, so neither the log nor the database can bring it back. | The full backup reads every completed run's report through the archive, checks it against the run's SHA-256, and writes them with an index as one encrypted `report-archive` tree. A run whose report was already gone is listed in the index, not fatal. A run the report retention removed is left out. |
 | **Privileged session recordings** | The database and event log recover the session index and its legal hold. Playback also needs the signed manifest and encrypted chunks in the tenant's archive object store. The full backup's `report-archive` covers compliance reports only. | Preserve the archive objects and their tenant paths with the storage provider's backup or replication tools. Keep the object versions required at the database recovery point, their retention and hold settings, the signer's verification keys and the applicable wrapping keys. Configure the restored instance's `audit.archive_object_store` and object store to read the recovery copy. |
@@ -267,7 +268,14 @@ the **KEK separate** from the sealed data it protects.
 
 ## Full backup
 
-Use the full DR command for production drills and release gates:
+Use the full DR command for production drills and release gates. The process that
+runs it must read the signer's own key store. With a signer that this control plane
+starts (child mode), that is `TRSTCTL_SIGNER_KEY_STORE_DIR`. With an external signer,
+set `TRSTCTL_BACKUP_SIGNER_KEY_STORE_DIR` to the directory that the signer runs with as
+`--keystore`, and give the process read access to it. Without it, the backup stops and says
+`signer custody ... is missing issuing-ca.key`. Where the replicas' key directory is
+another one, the backup also captures that directory's sealed `agid-control-plane`:
+[the full list of what each host holds](#what-each-file-on-a-replica-host-is-for).
 
 ```bash
 # Requires external Postgres and external NATS.
@@ -287,7 +295,9 @@ The artifact directory contains:
 - `postgres-state.jsonl`: all tables classified as
   `RecoveredFromPostgresBackup`, written as JSONL with its own SHA-256 trailer.
 - `files/`: the CA certificate in plaintext, plus `.enc` AES-256-GCM envelopes
-  for the signer authorization secret and sealed signer key-store files. The
+  for the signer authorization secret, sealed signer key-store files and, when the
+  signer's key store is not the replicas' key directory, the replicas' sealed
+  `control-plane-keys`. The
   audit-evidence key is one sealed handle inside that store. When any report run
   has completed, `files/report-archive.enc/` holds the encrypted compliance
   reports and their index; a full restore puts each report back where its run's
@@ -826,9 +836,197 @@ set `replicaCount: 1` and the access modes to `ReadWriteOnce`; the PDB is then
 irrelevant (disable it, since a `minAvailable: 1` PDB would block a single-replica node
 drain).
 
+## What each file on a replica host is for
+
+Replicas and the signer keep these files outside the databases. After a disaster, each is in
+the backup, kept by you, or made again. Read this list before the day you need it.
+
+| File | Setting | After a disaster |
+| --- | --- | --- |
+| Deployment KEK | `TRSTCTL_SECRETS_KEK_FILE` | **You keep it**, apart from the backup. Nothing sealed opens without it, and the restore refuses to start without it. |
+| Backup encryption key | `TRSTCTL_BACKUP_ENCRYPTION_KEY_FILE` | **You keep it**, apart from the backup. |
+| Signer KEK or KMS key | `--kek` or `--kms-key-ref` of `trstctl-signer` | **You keep it.** The backup holds the key store that it opens, never the key itself. |
+| Event authentication key | `TRSTCTL_NATS_EVENT_AUTH_KEY_FILE` | **You keep it**, and every replica uses the same one. It is not in the backup. Put the same file back. |
+| Signer key store | `--keystore` of `trstctl-signer`, `TRSTCTL_BACKUP_SIGNER_KEY_STORE_DIR` | **In the backup**, sealed as it is. It holds the issuing CA key, the audit evidence key and the signer's record of what it signed. |
+| Control plane keys | `agid-control-plane` in `TRSTCTL_SIGNER_KEY_STORE_DIR` | **In the backup** as `control-plane-keys` when the signer has a directory of its own. |
+| Signer authorization secret | `TRSTCTL_SIGNER_AUTH_SECRET_FILE` | **In the backup**, encrypted. |
+| Issuing CA certificate | `TRSTCTL_CA_CERT_FILE` | **In the backup.** |
+| Browser session secret | `TRSTCTL_AUTH_SESSION_SECRET_FILE` | **Made again.** A new file ends every browser session: people sign in again. Give every replica the same new file. |
+| Each replica's HTTPS certificate and the setup link | `data/tls/`, `data/setup/` under the replica's folder | **Made again** at the first start. Clients that pin a replica's certificate need the new one. |
+| License | `TRSTCTL_LICENSE_FILE` | **You keep it.** A restore may run with it in place. |
+
+The signer's KEK is the one that people lose: it lives on the signer host, not on a replica.
+
+## One signer beside several replicas on plain hosts
+
+This is the layout of the [failover rehearsal](runbooks/failover-rehearsal.md): replicas and
+the signer run as host processes, the signer listens on a Unix socket, and PostgreSQL and
+NATS run elsewhere. The commands below use that rehearsal's folder, `$HOME/trstctl-ha`, and its
+`replica.env`. Replace the folders with your own. They were run as printed, on one computer.
+
+A Unix socket path may have at most 103 bytes on macOS and 107 on Linux. A longer
+`TRSTCTL_SIGNER_SOCKET` stops the replica and the signer at the start and says so.
+
+### Set up the backup once
+
+The backup reads the signer's key store and the replicas' key directory. They are two directories.
+Add two settings to `replica.env`, and give the process that takes backups read access to the signer's key store:
+
+```bash
+cd "$HOME/trstctl-ha"
+openssl rand -out shared/backup.key 32
+cat >> replica.env <<'SETTINGS'
+export TRSTCTL_BACKUP_ENCRYPTION_KEY_FILE="$PWD/shared/backup.key"
+export TRSTCTL_BACKUP_SIGNER_KEY_STORE_DIR="$PWD/signer/keys"
+SETTINGS
+. ./replica.env
+```
+
+`TRSTCTL_BACKUP_SIGNER_KEY_STORE_DIR` is the directory that the signer runs with as `--keystore`.
+`TRSTCTL_SIGNER_KEY_STORE_DIR` stays the replicas' own directory. Keep `backup.key` and `kek.bin`
+somewhere other than the backup, and keep the signer's `kek.bin` on a third place.
+
+### Take a backup
+
+```bash
+"$BIN/trstctl" --full-backup-dir="$PWD/backups/$(date +%F-%H%M)"
+```
+
+It ends with `wrote full backup with 8 artifacts`. The list contains `control-plane-keys`. Copy the
+directory off the host. [How often to do this](#keep-the-window-small) decides what a restore loses.
+
+### Restore everything onto new hosts
+
+You lost the replicas, the signer, PostgreSQL and NATS. You keep the KEK, the backup encryption key, the
+event authentication key and the signer's KEK. Put them back in the same places, with
+`replica.env` and the `backups` folder.
+
+1. Start empty PostgreSQL and NATS, as in the rehearsal, and put their addresses in `replica.env`.
+2. Load the settings, and make the folders. Do not start the signer:
+
+   ```bash
+   cd "$HOME/trstctl-ha" && umask 077 && . ./replica.env
+   mkdir -p a b shared signer sock
+   ```
+
+3. Restore from the newest complete backup (the one with a `manifest.json`; a backup that failed leaves a folder without it). With the signer stopped it writes the key store, the signer's
+   authorization secret, the CA certificate and the control plane keys, checks what it can, and stops
+   with the next steps:
+
+   ```bash
+   backup="$(dirname "$(ls -d "$PWD"/backups/*/manifest.json | tail -n 1)")"
+   "$BIN/trstctl" --full-restore-dir="$backup"
+   ```
+
+   It does not ask the signer for anything before this point. It writes only what differs from the
+   backup, so you can run it again at any time, and it refuses to change the key store of a signer that runs.
+
+4. Start the signer on the restored key store, with its own KEK, as in the rehearsal:
+
+   ```bash
+   signer_options=(--keystore="$PWD/signer/keys")
+   [ "$(uname -s)" = Linux ] || signer_options+=(--allow-insecure-dev-nonlinux)
+   "$BIN/trstctl-signer" "${signer_options[@]}" --socket="$PWD/sock/signer.sock" \
+     --auth-secret="$PWD/shared/sign-auth.bin" --kek="$PWD/signer/kek.bin" >> signer.log 2>&1 &
+   ```
+
+5. Run the same restore again. It restores the event log and the database, and ends with the time
+   to which everything went back:
+
+   ```bash
+   "$BIN/trstctl" --full-restore-dir="$backup"
+   ```
+
+6. Make a new session secret, then start **one** replica and wait until it is ready, then the others:
+
+   ```bash
+   openssl rand -out shared/session.secret 32
+   (cd a && TRSTCTL_SERVER_ADDR=127.0.0.1:8443 exec "$BIN/trstctl" >> ../a.log 2>&1) &
+   until (cd a && TRSTCTL_SERVER_ADDR=127.0.0.1:8443 "$BIN/trstctl" --ready-check) > /dev/null 2>&1; do sleep 1; done
+   (cd b && TRSTCTL_SERVER_ADDR=127.0.0.1:8444 exec "$BIN/trstctl" >> ../b.log 2>&1) &
+   ```
+
+7. Work through [After a restore](#after-a-restore). The first start logged one warning, and the console shows a notice to administrators until one of them confirms it.
+
+If the restore stops with `step 1 of 2 is done`, nothing is wrong: that is step 3. If it stops with a
+refusal that the signer is running, stop the signer, and begin again at step 3.
+
+A replica that stops with `the signer trusts the verdict key of another control plane` was restored from a
+backup that does not hold the control plane keys (one made before this release). The message names
+the three steps that make the signer trust the replica's new key: with the signer stopped, delete
+`agid-reach-verdict-keys/agentid-reach-verdict.der` in the signer's key store; run `trstctl-signer
+--keystore ... --agid-provision-verdict-pem=<the .pub file it names> --agid-verdict-key-id=agentid-reach-verdict`;
+start the signer and the replica. Do this on purpose: the signer never replaces that trust by itself.
+
+If the signer runs on another host, run the restore on the signer's host, with
+`TRSTCTL_SIGNER_KEY_STORE_DIR` pointing to an empty scratch folder, then copy that folder's
+`agid-control-plane` directory into each replica's key directory, as in
+[What replicas share](operations.md#what-replicas-share).
+
+### Lose only the signer
+
+Restore the signer's key store from the newest backup, and start the signer with its KEK, as in step 4. Nothing
+else changes, and the CA stays the same. To restore only the key store without a restore of the databases, the
+signer's operator decrypts the `signer-keystore` artifact. [Scenario B](#scenario-b-loss-of-the-signer-host-recover-the-ca-no-rotation) has the details.
+
+## After a restore
+
+A restore puts the deployment back to the moment of the backup. **Whatever was revoked, removed or changed
+after that moment is undone.** The restore prints that moment, the first start writes it to the log once, and the console
+shows a notice to administrators until one of them confirms it.
+
+Check in this order. The order is the urgency.
+
+1. **Revocations.** A certificate that was revoked after the backup is active again, and left the CRL.
+   Take the last CRL that something outside trstctl still holds: a distribution point, a cache, a copy that you
+   took off the host, or an evidence archive. Compare it:
+
+   ```bash
+   trstctl-cli revocation compare --crl /path/to/last.crl
+   trstctl-cli revocation compare --crl /path/to/last.crl --apply
+   ```
+
+   The first command checks the CRL's signature against the CA that issued it, and lists each serial number that the CRL
+   revokes and trstctl does not, with the certificate and the reason. It looks only at certificates of that CA, so run it once
+   for each CA. `--apply` revokes them again through the normal
+   revocation command, with your permissions and the original reason, once each: run twice, it changes nothing the second time.
+   A CRL of a CA that trstctl holds no certificate of, or with a bad signature, is refused and named. An expired CRL is reported as expired and still counts: it shows what was revoked up to its date.
+   A serial number that trstctl has no certificate for was issued after the backup. See 3.
+2. **People and tokens.** A person whom you offboarded, and a token that you revoked, work again.
+   Compare with what still knows the truth: the identity provider's user list, the audit export or the SIEM feed that you stream, and
+   the lists of people and tokens (`trstctl-cli access members list`, `trstctl-cli access tokens list`). Offboard again (`trstctl-cli access members offboard`) whoever should be gone, and revoke the tokens again (`trstctl-cli access tokens revoke`).
+3. **Certificates issued after the backup.** They are not known to trstctl, and the signer's record of them stays. Find them with the SIEM feed or the
+   CA's issuance log, and ask the agents and endpoints that got them to request again: `trstctl-cli identities create`, then `identities transition --csr`.
+   A request that was in flight at the cut ends as failed with `signed_before_restore` (see below) and is requested again the same way, with new idempotency keys.
+4. **Settings.** A policy, profile, approval rule, notification channel or connector setting changed after the backup is back to the older value. Read the audit export for changes after the cut, and make them again.
+
+Then confirm the notice in the console (**I checked this**), or with `trstctl-cli platform restore-notice acknowledge`.
+
+An issuance that was in flight when the backup was taken either finished, or ends as `issuance_failed` with `issuance_failure_code` `signed_before_restore` on the identity: the signer
+signed it before the cut and the restore lost the certificate, and trstctl does not sign a second time for one request. Request the certificate again: create the identity again and
+make the transition with a new CSR and new idempotency keys (`identities create`, then `identities transition --csr`).
+
+### Keep the window small
+
+What a restore loses is everything since the last backup. Three things make the window small:
+
+- **Back up often.** Every hour for a deployment where a revocation must survive, every day at the longest. A full backup of a small deployment takes seconds; time yours.
+- **Stream the audit log** to a system that is not on these hosts (the SIEM feed or the audit export), so that "who was removed, what was revoked" survives.
+- **Copy the CRL off the host** after each backup and keep the last one, for example:
+
+  ```bash
+  curl -fsS --cacert shared/replicas.crt "https://127.0.0.1:8443/crl/<tenant id>" -o "crl/$(date +%F-%H%M).crl"
+  ```
+
+  `trstctl-cli revocation crls` lists the address of each CRL.
+
 ## DR runbook
 
 ### Scenario A — loss of the datastore (PostgreSQL and/or NATS)
+
+With an external signer on plain hosts, follow
+[One signer beside several replicas](#one-signer-beside-several-replicas-on-plain-hosts): the
+restore writes the signer's key store, so the signer is stopped for the first run and started for the second.
 
 1. Provision fresh PostgreSQL and NATS (empty).
 2. Point trstctl at them (`TRSTCTL_POSTGRES_*`, `TRSTCTL_NATS_*`).
@@ -837,10 +1035,13 @@ drain).
    `TRSTCTL_BACKUP_ENCRYPTION_KEY_FILE`.
 5. Run `trstctl --full-restore-dir=<latest full artifact>` — this decrypts and
    restores captured key/cert files, restores or resumes the log, rebuilds the read
-   model, and imports independent PostgreSQL state.
-6. Start the control plane; confirm `/readyz` is green and spot-check inventory,
+   model, and imports independent PostgreSQL state. With an external signer that is
+   not running, it stops after the files and says what to do; run it again once the
+   signer runs.
+6. Start one replica, then the others; confirm `/readyz` is green and spot-check inventory,
    token auth, rebuilt CA revocation/CRL responder state, approvals, secrets, and
-   pending outbox work.
+   pending outbox work. Then go through [After a restore](#after-a-restore): the restore
+   undid what changed after the backup.
 
 ### Scenario B — loss of the signer host (recover the CA, no rotation)
 
@@ -851,7 +1052,8 @@ is back. (The drilled step-by-step procedure is the
 [signer-recovery runbook](runbooks/signer-recovery.md); the essentials:)
 
 1. Provision a fresh signer host/container.
-2. **Restore the signer's sealed key store** (`--keystore` directory) and the signer
+2. **Restore the signer's sealed key store** (`--keystore` directory, the
+   `TRSTCTL_BACKUP_SIGNER_KEY_STORE_DIR` of the restore) and the signer
    authorization secret (`TRSTCTL_SIGNER_AUTH_SECRET_FILE`) from backup. The key
    store and authorization secret are decrypted from the full backup with
    `TRSTCTL_BACKUP_ENCRYPTION_KEY_FILE`.

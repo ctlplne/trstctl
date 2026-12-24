@@ -169,7 +169,7 @@ func (c claimedOutboxEntry) terminalFailure(limit int, err error) bool {
 	// A refusal of the profile or of the names, proven before any signature,
 	// repeats on every retry of the same command: end the job at once with its
 	// reason (B4-03).
-	if reason == "certificate_profile_refused" || reason == store.BuiltInCANamesRefusedClass {
+	if reason == "certificate_profile_refused" || reason == store.BuiltInCANamesRefusedClass || reason == store.SignedBeforeRestoreClass {
 		return true
 	}
 	return store.InactiveExpiryReminder(c.msg.Destination, c.msg.IdempotencyKey, reason) ||
@@ -1733,6 +1733,9 @@ func safePersistableDeliveryClass(err error) (string, bool) {
 	}
 	if errors.Is(err, ErrBuiltInCANamesRefused) {
 		return store.BuiltInCANamesRefusedClass, true
+	}
+	if errors.Is(err, ErrSignedBeforeRestore) {
+		return store.SignedBeforeRestoreClass, true
 	}
 	// A subsystem may attach one of these closed, credential-free classes while
 	// retaining its raw cause only in short-lived memory. Accept only this local

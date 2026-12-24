@@ -31,6 +31,10 @@ const (
 // sign for the tenant.
 const BuiltInCANamesRefusedClass = "builtin_ca_names_refused"
 
+// SignedBeforeRestoreClass ends a request that the signer signed before a
+// restore from backup undid the control plane's record of it.
+const SignedBeforeRestoreClass = "signed_before_restore"
+
 // OwnOutageClasses returns a fresh copy of the reasons to wait.
 func OwnOutageClasses() []string {
 	return []string{SignerUnavailableClass, EventLogUnavailableClass}
@@ -68,7 +72,7 @@ func issuanceFailureCode(reason string, agent bool) string {
 		}
 	}
 	switch reason {
-	case "certificate_profile_validity_refused", "certificate_profile_refused", BuiltInCANamesRefusedClass, "external_ca_dns01_unconfigured",
+	case "certificate_profile_validity_refused", "certificate_profile_refused", BuiltInCANamesRefusedClass, SignedBeforeRestoreClass, "external_ca_dns01_unconfigured",
 		"external_ca_account_failed", "external_ca_order_failed", "external_ca_finalize_failed",
 		"external_ca_protocol_failed", "external_ca_provider_failed", "external_ca_record_failed",
 		"external_ca_result_encode_failed", "external_ca_idempotency_failed", "external_ca_result_decode_failed",

@@ -1,0 +1,371 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"sort"
+	"strings"
+	"time"
+
+	"trstctl.com/trstctl/internal/crypto"
+)
+
+// revocation compare reads the last CRL that something outside trstctl still
+// holds and lists the revocations that this installation lost, for example in a
+// restore from an older backup. With --apply it revokes those certificates again.
+
+const maxCRLBytes = 64 << 20
+
+func revocationCompareUsage(w io.Writer) {
+	_, _ = fmt.Fprintln(w, "Usage: trstctl-cli revocation compare --crl <file or URL> [--ca-cert <file>] [--apply]")
+	_, _ = fmt.Fprintln(w, "\nReads the last CRL that a distribution point, a cache or an evidence archive still holds, checks its signature")
+	_, _ = fmt.Fprintln(w, "against the issuing CA in trstctl, and lists the serial numbers that the CRL revokes and trstctl does not, with")
+	_, _ = fmt.Fprintln(w, "the certificate and the reason. An expired CRL still counts as evidence of revocation and is reported as expired.")
+	_, _ = fmt.Fprintln(w, "A CRL of another CA, or with a bad signature, is refused and named as such.")
+	_, _ = fmt.Fprintln(w, "\n  --crl FILE_OR_URL   the CRL, in DER or PEM (an http or https address, or a file)")
+	_, _ = fmt.Fprintln(w, "  --ca-cert FILE      the issuing CA certificate as PEM; by default taken from a certificate of that CA in trstctl")
+	_, _ = fmt.Fprintln(w, "  --apply             revoke each listed certificate again, with the reason in the CRL, through the normal revocation")
+	_, _ = fmt.Fprintln(w, "                      command and your permissions; run twice, it revokes each certificate once")
+	_, _ = fmt.Fprintln(w, "\nExample: trstctl-cli revocation compare --crl /backups/crl/last.crl --apply")
+}
+
+// crlRevocation is one serial number that the CRL revokes.
+type crlRevocation struct {
+	Serial        string `json:"serial"`
+	Reason        string `json:"reason"`
+	RevokedAt     string `json:"revoked_at"`
+	CertificateID string `json:"certificate_id,omitempty"`
+	Subject       string `json:"subject,omitempty"`
+	Status        string `json:"status"`
+}
+
+// crlComparison is the printed and the JSON result.
+type crlComparison struct {
+	CRLNumber    string          `json:"crl_number"`
+	ThisUpdate   string          `json:"this_update"`
+	NextUpdate   string          `json:"next_update,omitempty"`
+	Expired      bool            `json:"expired"`
+	Revoked      int             `json:"revoked_in_crl"`
+	Missing      []crlRevocation `json:"missing"`
+	Unknown      []crlRevocation `json:"unknown_serials"`
+	AppliedCount int             `json:"applied,omitempty"`
+}
+
+func runRevocationsCompare(ctx context.Context, args []string, env Env, stdout, stderr io.Writer, server, token, tenant, caFile string) int {
+	fs := flag.NewFlagSet("trstctl-cli revocation compare", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	crlRef := fs.String("crl", "", "the CRL, as a file or an http(s) address")
+	caCertFile := fs.String("ca-cert", "", "the issuing CA certificate (PEM)")
+	apply := fs.Bool("apply", false, "revoke the listed certificates again")
+	fs.Usage = func() { revocationCompareUsage(stderr) }
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *crlRef == "" {
+		revocationCompareUsage(stderr)
+		return 2
+	}
+	if server == "" {
+		_, _ = fmt.Fprintln(stderr, "error: --server (or TRSTCTL_SERVER) is required")
+		return 2
+	}
+	client, err := httpClientForEnv(env, caFile)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "error: CA file: %v\n", err)
+		return 2
+	}
+	crl, err := readCRL(ctx, env, *crlRef)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "error: read the CRL: %v\n", err)
+		return 1
+	}
+	inventory, err := listCertificateInventory(ctx, client, server, token, tenant)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "error: %v\n", err)
+		return 1
+	}
+	issuer, err := crypto.CRLIssuer(crl)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "error: %v\n", err)
+		return 1
+	}
+	inventory = certificatesOf(inventory, issuer)
+	evidence, err := verifyCRLEvidence(ctx, client, server, token, tenant, *caCertFile, crl, inventory)
+	switch {
+	case errors.Is(err, crypto.ErrCRLOtherCA):
+		_, _ = fmt.Fprintf(stderr, "error: this CRL comes from %s, and trstctl holds no certificate of that CA; nothing was compared. Name the CRL of a CA that issued certificates in trstctl, or give this CA's certificate with --ca-cert\n", issuer)
+		return 1
+	case errors.Is(err, crypto.ErrCRLBadSignature):
+		_, _ = fmt.Fprintf(stderr, "error: this CRL names a CA that trstctl holds, but its signature does not verify (%v); it may be damaged or forged. Nothing was compared\n", err)
+		return 1
+	case err != nil:
+		_, _ = fmt.Fprintf(stderr, "error: %v\n", err)
+		return 1
+	}
+	result := compareCRL(evidence, inventory)
+	if evidence.Expired {
+		_, _ = fmt.Fprintf(stderr, "warning: this CRL expired at %s. It still shows what was revoked up to %s, and nothing after it\n",
+			evidence.NextUpdate.UTC().Format(time.RFC3339), evidence.ThisUpdate.UTC().Format(time.RFC3339))
+	}
+	if *apply {
+		applied, err := applyCRLRevocations(ctx, client, server, token, tenant, evidence, result.Missing)
+		result.AppliedCount = applied
+		if err != nil {
+			printCRLComparison(stdout, result)
+			_, _ = fmt.Fprintf(stderr, "error: revoke again: %v\n", err)
+			return 1
+		}
+	}
+	printCRLComparison(stdout, result)
+	return 0
+}
+
+func readCRL(ctx context.Context, env Env, ref string) ([]byte, error) {
+	if !strings.HasPrefix(ref, "http://") && !strings.HasPrefix(ref, "https://") {
+		data, err := os.ReadFile(ref) // #nosec G304 -- operator-named local file (CWE-22)
+		if err != nil {
+			return nil, err
+		}
+		if len(data) > maxCRLBytes {
+			return nil, fmt.Errorf("the CRL file is larger than %d MiB", maxCRLBytes>>20)
+		}
+		return data, nil
+	}
+	client, err := baseHTTPClientForEnv(env, "")
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ref, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("%s answered %d", ref, resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxCRLBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxCRLBytes {
+		return nil, fmt.Errorf("the CRL is larger than %d MiB", maxCRLBytes>>20)
+	}
+	return data, nil
+}
+
+// inventoryCertificate is what the comparison needs of one certificate.
+type inventoryCertificate struct {
+	ID      string `json:"id"`
+	Serial  string `json:"serial"`
+	Subject string `json:"subject"`
+	Issuer  string `json:"issuer"`
+	Status  string `json:"status"`
+}
+
+// certificatesOf keeps the certificates of one issuer. A serial number means something only
+// together with its CA: two CAs can both have issued number 2.
+func certificatesOf(inventory []inventoryCertificate, issuer string) []inventoryCertificate {
+	var out []inventoryCertificate
+	for _, cert := range inventory {
+		if cert.Issuer == issuer {
+			out = append(out, cert)
+		}
+	}
+	return out
+}
+
+// listCertificateInventory reads every certificate that this installation knows.
+func listCertificateInventory(ctx context.Context, client *http.Client, server, token, tenant string) ([]inventoryCertificate, error) {
+	var all []inventoryCertificate
+	cursor := ""
+	for {
+		query := url.Values{"limit": {"100"}}
+		if cursor != "" {
+			query.Set("cursor", cursor)
+		}
+		status, body, err := do(ctx, client, server, http.MethodGet, "/api/v1/certificates", query, nil, token, tenant, "", "")
+		if err != nil {
+			return nil, fmt.Errorf("list certificates: %w", err)
+		}
+		if status != http.StatusOK {
+			return nil, fmt.Errorf("list certificates: status %d: %s", status, problemDetail(body))
+		}
+		var page struct {
+			Items      []inventoryCertificate `json:"items"`
+			NextCursor string                 `json:"next_cursor"`
+		}
+		if err := json.Unmarshal(body, &page); err != nil {
+			return nil, fmt.Errorf("list certificates: %w", err)
+		}
+		all = append(all, page.Items...)
+		if page.NextCursor == "" || len(page.Items) == 0 {
+			return all, nil
+		}
+		cursor = page.NextCursor
+	}
+}
+
+// maxCAChainLookups bounds the chains that a comparison reads to find the CA certificate
+// whose key signed the CRL. A CA that changed its key has more than one.
+const maxCAChainLookups = 25
+
+// verifyCRLEvidence checks the CRL against the CA certificate in the file that the operator
+// names, or else against the chains of certificates that this CA issued.
+func verifyCRLEvidence(ctx context.Context, client *http.Client, server, token, tenant, caCertFile string, crl []byte, issued []inventoryCertificate) (crypto.CRLEvidence, error) {
+	if caCertFile != "" {
+		pemText, err := os.ReadFile(caCertFile) // #nosec G304 -- operator-named local file (CWE-22)
+		if err != nil {
+			return crypto.CRLEvidence{}, fmt.Errorf("read --ca-cert: %w", err)
+		}
+		return crypto.VerifyCRLEvidence(crl, pemText, time.Now())
+	}
+	refusal := crypto.ErrCRLOtherCA
+	step := max(1, len(issued)/maxCAChainLookups)
+	for i := 0; i < len(issued); i += step {
+		chain, err := publicChain(ctx, client, server, token, tenant, issued[i].ID)
+		if err != nil {
+			return crypto.CRLEvidence{}, err
+		}
+		evidence, err := crypto.VerifyCRLEvidence(crl, chain, time.Now())
+		if err == nil {
+			return evidence, nil
+		}
+		if !errors.Is(err, crypto.ErrCRLOtherCA) {
+			refusal = err
+		}
+	}
+	return crypto.CRLEvidence{}, refusal
+}
+
+func publicChain(ctx context.Context, client *http.Client, server, token, tenant, certificateID string) ([]byte, error) {
+	status, body, err := do(ctx, client, server, http.MethodGet, "/api/v1/certificates/"+certificateID, url.Values{"include_public_chain": {"true"}}, nil, token, tenant, "", "")
+	if err != nil {
+		return nil, fmt.Errorf("read the CA certificate from certificate %s: %w; give the CA certificate with --ca-cert", certificateID, err)
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("read the CA certificate from certificate %s: status %d; give the CA certificate with --ca-cert", certificateID, status)
+	}
+	var cert struct {
+		PEM string `json:"certificate_pem"`
+	}
+	if err := json.Unmarshal(body, &cert); err != nil {
+		return nil, fmt.Errorf("read the CA certificate from certificate %s: %w", certificateID, err)
+	}
+	return []byte(cert.PEM), nil
+}
+
+func normalSerial(serial string) string {
+	return strings.TrimLeft(strings.ToLower(serial), "0")
+}
+
+// compareCRL lists what the CRL revokes and the installation does not: serials
+// whose certificate is still in use, and serials it has no certificate for.
+func compareCRL(evidence crypto.CRLEvidence, inventory []inventoryCertificate) crlComparison {
+	bySerial := make(map[string]inventoryCertificate, len(inventory))
+	for _, cert := range inventory {
+		bySerial[normalSerial(cert.Serial)] = cert
+	}
+	result := crlComparison{
+		ThisUpdate: evidence.ThisUpdate.UTC().Format(time.RFC3339), Expired: evidence.Expired, Revoked: len(evidence.Revoked),
+		Missing: []crlRevocation{}, Unknown: []crlRevocation{},
+	}
+	if evidence.NumberBig != nil {
+		result.CRLNumber = evidence.NumberBig.String()
+	}
+	if !evidence.NextUpdate.IsZero() {
+		result.NextUpdate = evidence.NextUpdate.UTC().Format(time.RFC3339)
+	}
+	for _, entry := range evidence.Revoked {
+		row := crlRevocation{Serial: entry.Serial, Reason: crlReasonName(entry.Reason), RevokedAt: entry.RevokedAt.UTC().Format(time.RFC3339)}
+		cert, known := bySerial[normalSerial(entry.Serial)]
+		switch {
+		case !known:
+			row.Status = "no certificate of this CA with this serial in trstctl"
+			result.Unknown = append(result.Unknown, row)
+		case cert.Status == "revoked":
+			// Already revoked here: nothing is missing.
+		default:
+			row.CertificateID, row.Subject, row.Status = cert.ID, cert.Subject, cert.Status
+			result.Missing = append(result.Missing, row)
+		}
+	}
+	return result
+}
+
+func crlReasonName(code int) string {
+	if reason, ok := crypto.RevocationReasonFromCRLCode(code); ok {
+		return string(reason)
+	}
+	return "unspecified"
+}
+
+// applyCRLRevocations revokes the missing certificates, one request per reason.
+// Each request carries a key that names the CRL and the exact certificates, so
+// a repeated run asks for the same revocations and the server does each once.
+func applyCRLRevocations(ctx context.Context, client *http.Client, server, token, tenant string, evidence crypto.CRLEvidence, missing []crlRevocation) (int, error) {
+	byReason := map[string][]string{}
+	for _, row := range missing {
+		byReason[row.Reason] = append(byReason[row.Reason], row.CertificateID)
+	}
+	reasons := make([]string, 0, len(byReason))
+	for reason := range byReason {
+		reasons = append(reasons, reason)
+	}
+	sort.Strings(reasons)
+	applied := 0
+	for _, reason := range reasons {
+		ids := byReason[reason]
+		sort.Strings(ids)
+		body, err := json.Marshal(map[string]any{"certificate_ids": ids, "reason": reason})
+		if err != nil {
+			return applied, err
+		}
+		key := fmt.Sprintf("revocation-compare-%s-%s", evidence.ThisUpdate.UTC().Format("20060102T150405Z"), crypto.SHA256Hex(body)[:16])
+		status, resp, err := do(ctx, client, server, http.MethodPost, "/api/v1/certificates/bulk-revoke", nil, body, token, tenant, key, "")
+		if err != nil {
+			return applied, err
+		}
+		if status != http.StatusOK {
+			return applied, fmt.Errorf("status %d: %s", status, problemDetail(resp))
+		}
+		applied += len(ids)
+	}
+	return applied, nil
+}
+
+func printCRLComparison(w io.Writer, result crlComparison) {
+	_, _ = fmt.Fprintf(w, "CRL number %s, signed %s", result.CRLNumber, result.ThisUpdate)
+	if result.Expired {
+		_, _ = fmt.Fprintf(w, ", expired %s", result.NextUpdate)
+	}
+	_, _ = fmt.Fprintf(w, ": %d serial numbers revoked\n", result.Revoked)
+	if len(result.Missing) == 0 && len(result.Unknown) == 0 {
+		_, _ = fmt.Fprintln(w, "Everything that this CRL revokes is revoked in trstctl too.")
+		return
+	}
+	for _, row := range result.Missing {
+		_, _ = fmt.Fprintf(w, "not revoked in trstctl: serial %s  certificate %s  %s  state %s  reason %s  revoked %s\n",
+			row.Serial, row.CertificateID, row.Subject, row.Status, row.Reason, row.RevokedAt)
+	}
+	for _, row := range result.Unknown {
+		_, _ = fmt.Fprintf(w, "unknown to trstctl:     serial %s  reason %s  revoked %s\n", row.Serial, row.Reason, row.RevokedAt)
+	}
+	if result.AppliedCount > 0 {
+		_, _ = fmt.Fprintf(w, "revoked again: %d certificates, each with the reason in the CRL\n", result.AppliedCount)
+	} else if len(result.Missing) > 0 {
+		_, _ = fmt.Fprintln(w, "Run the same command with --apply to revoke these certificates again.")
+	}
+}

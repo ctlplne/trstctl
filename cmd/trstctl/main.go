@@ -264,9 +264,9 @@ func parseRootFlags(args []string, stderr io.Writer) (rootFlags, bool, error) {
 	fs.BoolVar(&flags.readyCheck, "ready-check", false, "probe the local control plane's /readyz and exit 0/1 (Kubernetes readiness check)")
 	fs.StringVar(&flags.backupPath, "backup", "", "back up the event log using external NATS + PostgreSQL history coordination to FILE, then exit")
 	fs.StringVar(&flags.restorePath, "restore", "", "event-only restore is refused because independent PostgreSQL records are required. Use --full-restore-dir with a complete backup")
-	fs.StringVar(&flags.fullBackupDir, "full-backup-dir", "", "write a full DR artifact directory from external PostgreSQL and external NATS (event log, independent PostgreSQL state, key/cert manifest), then exit")
+	fs.StringVar(&flags.fullBackupDir, "full-backup-dir", "", "write a full DR artifact directory from external PostgreSQL and external NATS (event log, independent PostgreSQL state, key/cert manifest), then exit. With an external signer, set TRSTCTL_BACKUP_SIGNER_KEY_STORE_DIR to the directory that the signer runs with as --keystore (this process needs read access to it); the replicas' own key directory (TRSTCTL_SIGNER_KEY_STORE_DIR) is captured too")
 	fs.BoolVar(&flags.fullRestoreCarry, "full-restore-carry-uncertain", false, "with --full-restore-dir: finish a disaster-recovery restore whose backup holds deliveries with unknown outcomes; they stay held for a tenant administrator to release")
-	fs.StringVar(&flags.fullRestoreDir, "full-restore-dir", "", "restore a full DR artifact directory to external PostgreSQL and external NATS, rebuild projections, import independent PostgreSQL state, then exit")
+	fs.StringVar(&flags.fullRestoreDir, "full-restore-dir", "", "restore a full DR artifact directory to external PostgreSQL and external NATS, rebuild projections, import independent PostgreSQL state, then exit. With an external signer the restore writes the signer's key store (TRSTCTL_BACKUP_SIGNER_KEY_STORE_DIR) first, stops if the signer is not running and says what to do, and finishes when you run it again with the signer started")
 	fs.StringVar(&flags.fullBackupUpload, "full-backup-upload", "", "upload the finished full backup set in DIR to the configured object store as backups/<directory name>/ (manifest last; an interrupted upload resumes), then exit")
 	fs.StringVar(&flags.fullBackupDownload, "full-backup-download", "", "download the full backup set NAME from the configured object store into --full-backup-download-dir and re-hash every artifact against its manifest, then exit")
 	fs.StringVar(&flags.fullBackupFetchDir, "full-backup-download-dir", "", "new or empty directory --full-backup-download fills; restore it afterwards with --full-restore-dir")
@@ -411,11 +411,15 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 		if flags.fullRestoreCarry {
 			cfg.Backup.RestoreCarryUncertain = true
 		}
-		summary, err := server.RunFullRestoreWithMigrations(ctx, cfg, flags.fullRestoreDir, extraMigrationSources(), attachEEProjectionOptions)
+		receipt, err := server.RunFullRestoreReceipt(ctx, cfg, flags.fullRestoreDir, extraMigrationSources(), attachEEProjectionOptions)
 		if err != nil {
 			return true, fmt.Errorf("full restore: %w", err)
 		}
-		_, _ = fmt.Fprintf(stdout, "restored full backup from %s (%d independent PostgreSQL rows)\n", flags.fullRestoreDir, summary.Records)
+		_, _ = fmt.Fprintf(stdout, "restored full backup from %s (%d independent PostgreSQL rows)\n", flags.fullRestoreDir, receipt.Postgres.Records)
+		for _, note := range receipt.Notes {
+			_, _ = fmt.Fprintf(stdout, "Note: %s.\n", note)
+		}
+		_, _ = fmt.Fprint(stdout, fullRestoreNextSteps(receipt.CutAt))
 		return true, nil
 	}
 	if flags.resolveQuarantine != "" {
@@ -1229,4 +1233,15 @@ func waitForFile(ctx context.Context, path string, wait time.Duration) error {
 		case <-tick.C:
 		}
 	}
+}
+
+// fullRestoreNextSteps is what a finished restore says last: to which moment
+// the deployment went back, what that undid, and what to do next.
+func fullRestoreNextSteps(cutAt time.Time) string {
+	return fmt.Sprintf("Restored to %s. Whatever was revoked, removed or changed after that time is undone: a revoked certificate is active again, and a person or token that you removed can sign in again.\n"+
+		"Next:\n"+
+		"  1. Start one replica and wait until it is ready, then start the others.\n"+
+		"  2. Check, in this order: revocations (trstctl-cli revocation compare --crl <the last CRL you still hold>), people and tokens, certificates issued after that time, settings.\n"+
+		"     The checklist is in docs/disaster-recovery.md, section \"After a restore\".\n",
+		cutAt.UTC().Format(time.RFC3339))
 }

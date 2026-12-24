@@ -17,6 +17,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/memlimit"
 	signerpb "trstctl.com/trstctl/internal/signing/proto"
+	"trstctl.com/trstctl/internal/unixsock"
 )
 
 // maxMessageBytes bounds each gRPC message. Large public destruction evidence
@@ -168,6 +169,9 @@ func serveGRPC(ctx context.Context, ln net.Listener, svc *Server, opts ServeOpti
 // creates the socket as 0600, verifies that exact mode, and wraps the listener
 // with peer-uid authentication.
 func listenUDS(socketPath string, opts ServeOptions) (net.Listener, error) {
+	if err := unixsock.CheckPath("the signer's --socket", socketPath); err != nil {
+		return nil, err
+	}
 	if !peerCredentialsSupported() && !opts.AllowInsecureDevNonLinux {
 		return nil, fmt.Errorf("%w: UDS peer credentials are unavailable; pass the explicit development override only for local non-Linux testing", ErrUnsupportedHardening)
 	}

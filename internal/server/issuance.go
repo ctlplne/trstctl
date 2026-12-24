@@ -36,6 +36,7 @@ import (
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/secretscan"
 	"trstctl.com/trstctl/internal/secretscan/validity"
+	"trstctl.com/trstctl/internal/signing"
 	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/tenantseal"
 	"trstctl.com/trstctl/internal/tenantview"
@@ -856,6 +857,9 @@ func (d *issuanceDispatcher) handleIssue(ctx context.Context, m orchestrator.Mes
 		}
 
 		material, err := d.mintServedLeafForTrigger(ctx, m.TenantID, ident, p, endpointBindingIssueKey(p, m), reviewedNames)
+		if signing.IsOperationConflict(err) {
+			return nil, orchestrator.SignedBeforeRestore()
+		}
 		if err != nil {
 			// The authority refused the request itself, before any signature;
 			// trying again would refuse it again. The job ends with the class
