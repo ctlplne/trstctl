@@ -31,7 +31,7 @@ continues; its `detail` says how far it got.
 
 What stays yours to do: remove the site from the configuration of its web server, and delete the
 certificate and key files on the host. The auditor's list and the endpoint checks no longer show
-the site as served. In the console, choose **Take this site out of service** on the identity.
+the site as served.
 
 See also: [web servers](web-servers.md#revoke-replace-and-retire) for replacing a certificate
 while the site runs, and [the auditor's list](../compliance.md#a-list-of-the-certificates-in-use),
