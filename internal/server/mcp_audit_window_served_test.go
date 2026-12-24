@@ -53,9 +53,9 @@ func TestServedMCPAuditCoordinates(t *testing.T) {
 		if code != status {
 			t.Fatalf("audit search HTTP %d, expected %d", code, status)
 		}
-		for _, private := range []string{id.ID, o.ID, "private-team", "internal-private", "audit-coordinates-private", "readable_events"} {
+		for _, private := range []string{o.ID, "private-team", "internal-private", "audit-coordinates-private", "readable_events"} {
 			if bytes.Contains(raw, []byte(private)) {
-				t.Fatal("copied private audit fields")
+				t.Fatalf("copied private audit fields: %s in %s", private, raw)
 			}
 		}
 		var got mcpToolResult
@@ -67,6 +67,9 @@ func TestServedMCPAuditCoordinates(t *testing.T) {
 	got := call(reader, 200)
 	if len(got.Findings) != 1 || got.Findings[0].Attributes["event_type"] != typ || got.Findings[0].Attributes["sequence"] != strconv.FormatUint(row.Sequence, 10) || got.Findings[0].ObservedAt == nil || !got.Findings[0].ObservedAt.Equal(row.Time) {
 		t.Fatal("MCP coordinates differ from native audit")
+	}
+	if attrs := got.Findings[0].Attributes; attrs["object_id"] != id.ID || attrs["object_kind"] != "identity" {
+		t.Fatalf("the event is about %s %s, want identity %s", attrs["object_kind"], attrs["object_id"], id.ID)
 	}
 	if len(call(neighbor, 200).Findings) != 0 {
 		t.Fatal("cross-tenant result")

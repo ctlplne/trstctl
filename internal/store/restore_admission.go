@@ -1024,7 +1024,11 @@ func (s *Store) withRestoreActivitySession(ctx context.Context, startTakesAdmiss
 			return
 		}
 		defer lease.mu.Unlock()
-		retErr = errors.Join(retErr, lease.giveBack())
+		// The callback's error comes back as it is: whoever retries a lost log position
+		// asks for exactly that error (events.IsOnlyAppendPositionChanged).
+		if released := lease.giveBack(); released != nil {
+			retErr = errors.Join(retErr, released)
+		}
 	}()
 	return fn(context.WithValue(ctx, restoreActivityContextKey{}, lease), lease)
 }

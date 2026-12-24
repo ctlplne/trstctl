@@ -70,8 +70,9 @@ type mcpAuditPage struct {
 var mcpEventTypeName = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z0-9_]+)*$`)
 
 // mcpAuditObjectKeys are the fields of an event's data that name the object it is
-// about, in the order they are tried.
-var mcpAuditObjectKeys = []string{"identity_id", "certificate_id", "target_id", "owner_id", "request_id", "agent_id", "id"}
+// about, in the order they are tried. An event about an object itself carries its id, and
+// often its owner's: the owner is the object only when nothing else is.
+var mcpAuditObjectKeys = []string{"identity_id", "certificate_id", "target_id", "request_id", "agent_id", "id", "owner_id"}
 
 // mcpAuditAttributes states one event: when, which type, who acted, which object it
 // is about, and how it ended when trstctl itself wrote the outcome. Actor names and
@@ -109,7 +110,12 @@ func mcpAuditDataAttributes(data map[string]json.RawMessage, attrs map[string]st
 			continue
 		}
 		if id, ok := mcpPublicUUID(value); ok {
-			attrs["object_id"], attrs["object_kind"] = id, strings.TrimSuffix(key, "_id")
+			kind := strings.TrimSuffix(key, "_id")
+			if key == "id" {
+				// The first word of the event's name says what it is about: identity.created.
+				kind, _, _ = strings.Cut(attrs["event_type"], ".")
+			}
+			attrs["object_id"], attrs["object_kind"] = id, kind
 			break
 		}
 	}

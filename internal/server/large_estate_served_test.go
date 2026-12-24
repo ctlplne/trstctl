@@ -145,7 +145,7 @@ func TestServedCountsCoverEveryRowOfALargeEstate(t *testing.T) {
 			`INSERT INTO certificates (id, tenant_id, owner_id, subject, sans, issuer, serial, fingerprint, key_algorithm, source, issuance_idempotency_key, status, not_before, not_after, created_at)
 				SELECT md5('cert-'||n)::uuid, $1, CASE WHEN n <= 200 THEN md5('owner-'||n)::uuid END, 'CN=host-'||n, ARRAY['host-'||n||'.estate.test'], 'CA', 'estate-'||n, md5('a'||n)||md5('b'||n),
 				       CASE WHEN n % 10 = 0 THEN 'ML-DSA-65' ELSE 'ECDSA-P256' END,
-				       CASE WHEN n <= 200 THEN 'issued' WHEN n <= 230 THEN 'discovery:scan' ELSE 'protocol:acme' END, CASE WHEN n > 230 THEN 'protocol-issue:'||n ELSE '' END, 'active', now() - interval '30 days',
+				       CASE WHEN n <= 200 THEN 'issued' WHEN n <= 230 THEN 'discovery:scan' ELSE 'protocol:acme' END, CASE WHEN n > 230 THEN 'protocol-issue:'||n ELSE '' END, 'active', now() - interval '100 days',
 				       now() + CASE WHEN n = 201 THEN interval '1 day' WHEN n BETWEEN 202 AND 210 THEN interval '20 days' ELSE interval '200 days' END,
 				       now() - (n % 5) * interval '1 day' FROM generate_series(1, $2::int) n`,
 			`INSERT INTO connector_delivery_receipts (id, tenant_id, identity_id, destination, connector, target, fingerprint, status, idempotency_key, created_at, updated_at)
