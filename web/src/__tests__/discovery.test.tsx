@@ -674,7 +674,7 @@ describe("discovery control-plane surface", () => {
     await waitFor(() => expect(within(hero).getByText("5000")).toBeInTheDocument());
     expect(within(hero).getByText("1234")).toBeInTheDocument();
     expect(within(hero).getByText("7")).toBeInTheDocument();
-    expect(apiMock.discoveryFindings).toHaveBeenCalledWith({ limit: 1, totals: true });
+    expect(apiMock.discoveryFindings).toHaveBeenCalledWith({ limit: 1, totals: true, state: "open", excludeKind: "trust-store" });
     expect(screen.getByText(/Filters cover the \d+ loaded so far/)).toBeInTheDocument();
     expect(screen.queryByText(/Counts and filters cover/)).not.toBeInTheDocument();
     expect(await screen.findByText("321")).toBeInTheDocument();
@@ -708,7 +708,7 @@ describe("discovery control-plane surface", () => {
 
     await user.click(screen.getByRole("button", { name: "Show all findings" }));
     await waitFor(() => expect(screen.getByLabelText("location search")).toHaveTextContent(""));
-    await waitFor(() => expect(findingsPages()).toHaveBeenLastCalledWith({ limit: 50 }));
+    await waitFor(() => expect(findingsPages()).toHaveBeenLastCalledWith({ limit: 50, state: "open", excludeKind: "trust-store" }));
     expect(await screen.findByText("10.0.0.10:443")).toBeInTheDocument();
   });
 
@@ -730,7 +730,7 @@ describe("discovery control-plane surface", () => {
     await waitFor(() => expect(findingsPages()).toHaveBeenLastCalledWith({ limit: 50, fingerprint }));
 
     await user.click(screen.getByRole("button", { name: "Show all findings" }));
-    await waitFor(() => expect(findingsPages()).toHaveBeenLastCalledWith({ limit: 50 }));
+    await waitFor(() => expect(findingsPages()).toHaveBeenLastCalledWith({ limit: 50, state: "open", excludeKind: "trust-store" }));
   });
 
   // A172-L1: a leaked secret that holds a stored credential lists, from its
@@ -1105,7 +1105,7 @@ describe("discovery control-plane surface", () => {
     expect(screen.queryByRole("button", { name: "Load more findings" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Show all findings" }));
     await waitFor(() => expect(screen.getAllByText("/etc/demo/key.pem")).toHaveLength(2));
-    expect(findingsPages()).toHaveBeenLastCalledWith({ limit: 50 });
+    expect(findingsPages()).toHaveBeenLastCalledWith({ limit: 50, state: "open", excludeKind: "trust-store" });
   });
 
   it("takes an alert finding out of view if refreshing loses access and recovers after a successful read", async () => {

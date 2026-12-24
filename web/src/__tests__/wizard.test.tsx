@@ -25,6 +25,7 @@ const { apiMock } = vi.hoisted(() => ({
     editions: vi.fn(),
     createEnrollmentToken: vi.fn(),
     agents: vi.fn(),
+    notificationChannels: vi.fn(),
     createOwner: vi.fn(),
     attestOwner: vi.fn(),
     transitionIdentity: vi.fn(),
@@ -44,6 +45,13 @@ vi.mock("@/lib/api", async (orig) => {
   const actual = await orig<typeof import("@/lib/api")>();
   return { ...actual, api: apiMock };
 });
+
+// The warnings step follows the agent step. "Later" is an answer; Home asks once more.
+async function passWarnings(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("button", { name: /next: warnings/i }));
+  await user.click(await screen.findByRole("button", { name: "Later" }));
+  await user.click(screen.getByRole("button", { name: /next: review setup/i }));
+}
 
 function storeView(state: "off" | "denied" | "enabled"): CapabilityView {
   const off = state === "off";
@@ -126,6 +134,7 @@ describe("first-run wizard", () => {
       roles: ["host"],
     });
     apiMock.agents.mockReset().mockResolvedValue([]);
+    apiMock.notificationChannels.mockReset().mockResolvedValue({ items: [] });
     apiMock.createOwner.mockReset().mockResolvedValue({
       id: "owner-1",
       kind: "workload",
@@ -449,7 +458,7 @@ describe("first-run wizard", () => {
     expect(await screen.findByLabelText("Public certificate request (CSR)")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Install an agent first" }));
     await user.click(screen.getByRole("button", { name: "Skip agent for now" }));
-    await user.click(screen.getByRole("button", { name: "Next: review setup" }));
+    await passWarnings(user);
     expect(screen.getByText("Certificate", { selector: "dt" }).nextElementSibling).toHaveTextContent("Deferred");
     expect(screen.queryByText(/public certificate result is recorded/i)).not.toBeInTheDocument();
     expect(apiMock.createOwner).not.toHaveBeenCalled();
@@ -553,11 +562,11 @@ describe("first-run wizard", () => {
     await waitFor(() => expect(apiMock.agents).toHaveBeenCalledWith("edge-01"));
     expect(screen.queryByText(/Agent .* registered/i)).not.toBeInTheDocument();
     expect(await screen.findByText(/waiting for edge-01 to send its first heartbeat/i)).toHaveTextContent(/agent\.crt.*19443/i);
-    expect(screen.getByRole("button", { name: /next: review setup/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /next: warnings/i })).toBeDisabled();
     apiMock.agents.mockResolvedValue([{ id: "ag-1", name: "edge-01", status: "active", first_heartbeat_at: "2026-12-02T00:00:10Z" }]);
     await user.click(screen.getByRole("button", { name: /check (for agent|now)/i }));
     expect(await screen.findByText(/Agent edge-01 registered/i)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /next: review setup/i }));
+    await passWarnings(user);
 
     expect(await screen.findByText(/review recorded setup/i)).toBeInTheDocument();
   });
@@ -587,7 +596,7 @@ describe("first-run wizard", () => {
     apiMock.agents.mockResolvedValue([{ id: "ag-1", name: "edge-01", status: "active", first_heartbeat_at: "2026-12-02T00:00:10Z" }]);
     await user.click(await screen.findByRole("button", { name: /check (for agent|now)/i }));
     expect(await screen.findByText(/Agent edge-01 registered/i)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /next: review setup/i }));
+    await passWarnings(user);
     await user.click(screen.getByRole("button", { name: /complete setup/i }));
 
     expect(await screen.findByText(/Deployment, TLS checks and renewal are separate lifecycle operations/)).toBeInTheDocument();
@@ -670,7 +679,7 @@ describe("first-run wizard", () => {
 
     await user.click(await screen.findByRole("button", { name: /skip agent for now/i }));
     expect(await screen.findByText(/no agent was enrolled/i)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /next: review setup/i }));
+    await passWarnings(user);
 
     expect(await screen.findByText(/optional step deferred/i)).toBeInTheDocument();
     expect(apiMock.createEnrollmentToken).not.toHaveBeenCalled();

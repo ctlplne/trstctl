@@ -12,7 +12,9 @@ import (
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/discovery"
+	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -170,5 +172,72 @@ func TestOwnAuthoritiesInFilesAreClaimed(t *testing.T) {
 		if status != string(want) || (want == discovery.TriageManaged) != (reason == discovery.OwnAuthorityReason) {
 			t.Errorf("finding %s…: %q %q, want %q", fingerprint[:8], status, reason, want)
 		}
+	}
+}
+
+// The states "not found" and "trust anchor" are a function of the events: a read model that is
+// rebuilt from the log, without the rows that the live projection wrote, holds the same statuses.
+func TestCertificateStatesNotFoundAndTrustAnchorSurviveReplay(t *testing.T) {
+	s, log, projector := recordingSpine(t)
+	ctx := t.Context()
+	o := orchestrator.NewOrchestrator(log, s, nil)
+	const agent, host = "44444444-4444-4444-8444-444444444491", "web-replay"
+	beat, err := json.Marshal(projections.AgentHeartbeat{ID: agent, Agent: host, Version: "test", Status: "active", Roles: []string{"host"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	registered, err := log.Append(ctx, events.Event{TenantID: tenantA, Type: projections.EventAgentHeartbeat, Data: beat})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := projector.Apply(ctx, registered); err != nil {
+		t.Fatal(err)
+	}
+	meta := func(subject string) json.RawMessage {
+		raw, err := json.Marshal(map[string]string{
+			"subject": subject, "issuer": subject, "serial": "03", "key_algorithm": "ECDSA",
+			"not_before": time.Now().Add(-time.Hour).UTC().Format(time.RFC3339), "not_after": time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	gone, root := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	scope := strings.Repeat("c", 64)
+	scan := func(run string, rows ...store.DiscoveryFinding) {
+		t.Helper()
+		if _, _, _, err := o.RecordAgentInventoryWithCoverage(ctx, tenantA, host, agent, "filesystem", rows,
+			orchestrator.InventoryCoverage{FilesystemScope: scope}); err != nil {
+			t.Fatalf("scan %s: %v", run, err)
+		}
+	}
+	scan("first", store.DiscoveryFinding{Kind: "x509_certificate", Ref: "/etc/ssl/gone.pem", Fingerprint: gone, Metadata: meta("CN=gone.example.test")})
+	scan("second")
+	if _, _, _, err := o.RecordAgentInventory(ctx, tenantA, host, agent, "trust-store",
+		[]store.DiscoveryFinding{{Kind: "trust-store", Ref: "system:Replay Root", Fingerprint: root, Metadata: meta("CN=Replay Root")}}); err != nil {
+		t.Fatal(err)
+	}
+	statuses := func() map[string]string {
+		t.Helper()
+		out := map[string]string{}
+		for _, fingerprint := range []string{gone, root} {
+			got, err := s.GetCertificateByFingerprint(ctx, tenantA, fingerprint)
+			if err != nil {
+				t.Fatalf("certificate %s…: %v", fingerprint[:8], err)
+			}
+			out[fingerprint] = got.Status
+		}
+		return out
+	}
+	live := statuses()
+	if live[gone] != store.CertificateNotFound || live[root] != store.CertificateTrustAnchor {
+		t.Fatalf("live statuses %v, want the first not found and the root a trust anchor", live)
+	}
+	if err := projector.Rebuild(ctx, log); err != nil {
+		t.Fatal(err)
+	}
+	if replayed := statuses(); replayed[gone] != live[gone] || replayed[root] != live[root] {
+		t.Fatalf("after a rebuild from the log the statuses are %v, were %v", replayed, live)
 	}
 }

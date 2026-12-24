@@ -170,6 +170,12 @@ type agentResponse struct {
 	// LiveClaims are the jobs this agent holds under an unexpired lease (A67):
 	// job id, kind, attempt and lease expiry from the ledger, never a payload.
 	LiveClaims []agentLiveClaimResponse `json:"live_claims"`
+	// HeldJobs are the jobs this agent holds and has not reported, also those whose
+	// lease ended. A person can end one that the agent can no longer finish.
+	HeldJobs []agentHeldJobResponse `json:"held_jobs"`
+	// SitesServed says how many sites this host agent serves and when the first of their
+	// certificates ends, so an agent that is offline can be weighed by what stops without it.
+	SitesServed agentSitesResponse `json:"sites_served"`
 	// ClaimQuota is the per-agent lease cap the channel enforces (A66); zero
 	// means none beyond the shared bulkhead. ClaimQuotaReached says new claims
 	// are being withheld until a lease completes, fails or lapses.
@@ -572,6 +578,7 @@ func toAgentResponseAt(a store.Agent, now time.Time, heartbeatInterval time.Dura
 		RelayCapabilities:     agentRelayCapabilities(a.Roles),
 		ReportedCapabilities:  agentReportedCapabilities(a),
 		LiveClaims:            []agentLiveClaimResponse{},
+		HeldJobs:              []agentHeldJobResponse{},
 		CapabilitySource:      agentCapabilitySourceServerCensus,
 		WorkloadAPI:           agentWorkloadAPIFor(a),
 		EnrollmentProxy:       agentEnrollmentProxyFor(a),
@@ -627,6 +634,66 @@ type agentLiveClaimResponse struct {
 	Kind           string `json:"kind"`
 	Attempt        int    `json:"attempt"`
 	LeaseExpiresAt string `json:"lease_expires_at"`
+}
+
+// agentHeldJobResponse is one job an agent holds without a report.
+type agentHeldJobResponse struct {
+	JobID     int64  `json:"job_id"`
+	Kind      string `json:"kind"`
+	Identity  string `json:"identity,omitempty"`
+	HeldSince string `json:"held_since"`
+	// LeaseEndsAt is when the agent's right to report the job ends or ended.
+	LeaseEndsAt string `json:"lease_ends_at,omitempty"`
+	// CanEnd is true once the agent can no longer finish the job: its lease ended or it was offboarded.
+	CanEnd bool `json:"can_end"`
+}
+
+type agentSitesResponse struct {
+	Count       int     `json:"count"`
+	FirstEndsAt *string `json:"first_ends_at,omitempty"`
+}
+
+// attachServedSites fills what each agent serves.
+func (a *API) attachServedSites(ctx context.Context, tenantID string, items []agentResponse) error {
+	if len(items) == 0 {
+		return nil
+	}
+	served, err := a.store.AgentServedSites(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	for i := range items {
+		sites := served[items[i].ID]
+		items[i].SitesServed.Count = sites.Count
+		if sites.FirstEnds != nil {
+			ends := sites.FirstEnds.UTC().Format(time.RFC3339)
+			items[i].SitesServed.FirstEndsAt = &ends
+		}
+	}
+	return nil
+}
+
+// attachHeldJobs fills each agent's held jobs from the ledger.
+func (a *API) attachHeldJobs(ctx context.Context, tenantID string, items []agentResponse) error {
+	if len(items) == 0 {
+		return nil
+	}
+	held, err := a.store.HeldAgentJobs(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	for i := range items {
+		for _, listing := range held[items[i].ID] {
+			hold := listing.AgentHold
+			job := agentHeldJobResponse{JobID: tenantview.MaskID(tenantID, tenantview.OutboxID, hold.Row), Kind: hold.Destination,
+				Identity: listing.IdentityName, HeldSince: hold.QueuedAt.UTC().Format(time.RFC3339), CanEnd: !hold.Live}
+			if hold.LeaseEnds != nil {
+				job.LeaseEndsAt = hold.LeaseEnds.UTC().Format(time.RFC3339)
+			}
+			items[i].HeldJobs = append(items[i].HeldJobs, job)
+		}
+	}
+	return nil
 }
 
 // attachLiveClaims fills each agent's live claims from the ledger's unexpired
@@ -709,6 +776,14 @@ func (a *API) listAgents(w http.ResponseWriter, r *http.Request) {
 		items = append(items, a.agentResponseAt(ag, evaluatedAt))
 	}
 	if err := a.attachLiveClaims(r.Context(), tenantID, items, evaluatedAt); err != nil {
+		a.writeError(w, err)
+		return
+	}
+	if err := a.attachHeldJobs(r.Context(), tenantID, items); err != nil {
+		a.writeError(w, err)
+		return
+	}
+	if err := a.attachServedSites(r.Context(), tenantID, items); err != nil {
 		a.writeError(w, err)
 		return
 	}

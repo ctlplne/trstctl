@@ -418,14 +418,20 @@ function OwnerWorkspace({ canWrite }: { canWrite: boolean }) {
   const [deleteConfirm, setDeleteConfirm] = useState("");
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [open, setOpen] = useState<Record<OwnerDisclosure, boolean>>({ directory: !!ownerID, gaps: false, evidence: false });
+  const [open, setOpen] = useState<Record<OwnerDisclosure, boolean>>({
+    directory: !!ownerID,
+    gaps: false,
+    evidence: searchParams.get("status") === "orphaned",
+  });
   const owners = useMemo(() => rows ?? [], [rows]);
   const tenantID = user?.tenant_id;
   const directory = useMemo(
     () => new Map(owners.filter((owner) => tenantID && owner.tenant_id === tenantID).map((owner) => [owner.id, owner] as const)),
     [owners, tenantID],
   );
-  const attributionRows = useMemo(() => attribution.data?.items ?? [], [attribution.data]);
+  // A link from a count of records without an owner opens exactly those records.
+  const orphanedOnly = searchParams.get("status") === "orphaned";
+  const attributionRows = useMemo(() => (attribution.data?.items ?? []).filter((item) => !orphanedOnly || !item.owner), [attribution.data, orphanedOnly]);
   const attributionColumns = useMemo<DataGridColumn<OwnershipAttributionItem>[]>(
     () => [
       { id: "display_name", header: t("owners.attribution.nhi"), cell: (item) => item.display_name },
@@ -740,6 +746,11 @@ function OwnerWorkspace({ canWrite }: { canWrite: boolean }) {
               <h2 id="owner-attribution-heading" className="text-title font-semibold">
                 {t("owners.attribution.heading")}
               </h2>
+              {orphanedOnly && (
+                <p role="status" className="text-sm text-muted-foreground">
+                  {t("owners.attribution.orphanedOnly", { count: attributionRows.length })}
+                </p>
+              )}
               <DataGrid
                 ariaLabel={t("owners.attribution.ariaLabel")}
                 rows={attributionRows}

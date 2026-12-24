@@ -16,6 +16,8 @@ import { permissionAnyForPath } from "@/lib/navigation";
 import { useAuth } from "@/auth/AuthProvider";
 import { useCertificateHealth } from "@/lib/useCertificateHealth";
 import { useApiQuery } from "@/lib/query";
+import type { MessageKey } from "@/i18n/messages";
+import { OfflineHostLines, WarningsReminder } from "@/pages/dashboard/HomeReminders";
 import { useCapabilityExecution } from "@/lib/capabilities";
 import { effectiveOwnerForRisk, type EffectiveOwner } from "@/lib/effectiveOwnership";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -548,6 +550,9 @@ function DashboardOverview() {
         }
       />
 
+      <OfflineHostLines />
+      <WarningsReminder />
+
       {showOnboarding && (
         <EmptyState
           icon={<Rocket className="h-5 w-5" aria-hidden="true" />}
@@ -665,14 +670,21 @@ function DashboardOverview() {
         {recordSummary ? (
           <div className="mt-4 text-caption text-muted-foreground">
             <p>
-              {t("dashboard.estateSummary", {
-                records: formatNumber(recordSummary.total_records),
-                identities: formatNumber(recordSummary.managed_identity_records),
-                certificates: formatNumber(recordSummary.certificate_records),
-                findings: formatNumber(recordSummary.discovery_finding_records),
-                tokens: formatNumber(recordSummary.api_token_records),
-                agents: formatNumber(recordSummary.agent_records),
-              })}
+              {t("dashboard.estateSummary.total", { records: formatNumber(recordSummary.total_records) })}{" "}
+              {[
+                { to: "/identities", key: "dashboard.estateSummary.identities", count: recordSummary.managed_identity_records },
+                { to: "/certificates?status=active", key: "dashboard.estateSummary.certificates", count: recordSummary.certificate_records },
+                { to: "/discovery", key: "dashboard.estateSummary.findings", count: recordSummary.discovery_finding_records },
+                { to: "/admin/access", key: "dashboard.estateSummary.tokens", count: recordSummary.api_token_records },
+                { to: "/agents", key: "dashboard.estateSummary.agents", count: recordSummary.agent_records },
+              ].map((part, index) => (
+                <span key={part.to}>
+                  {index > 0 ? " · " : ""}
+                  <Link to={part.to} className="font-medium text-brand-accent hover:underline">
+                    {t(part.key as MessageKey, { count: formatNumber(part.count) })}
+                  </Link>
+                </span>
+              ))}
             </p>
             <p className="mt-1">{t("dashboard.estateSummary.countingRule")}</p>
           </div>
@@ -805,7 +817,7 @@ function DashboardOverview() {
               label={t("dashboard.kpi.activeCertificates")}
               value={kpis.certificates}
               sub={sourceMessage(health)}
-              to="/certificates"
+              to="/certificates?status=active"
             />
             <Kpi icon={<KeyRound className="h-4 w-4" />} label="Identities (NHI)" value={kpis.identities} sub={sourceMessage(nhiInventory)} to="/identities" />
             <Kpi
@@ -832,7 +844,7 @@ function DashboardOverview() {
               icon={<AlertTriangle className="h-4 w-4" />}
               label="Expiring ≤7d"
               value={kpis.expiring7d}
-              sub={sourceMessage(health) ?? "needs action"}
+              sub={sourceMessage(health) ?? t("certificateCockpit.metric.renewing", { count: estate?.summary.expiring_7d_renewing ?? 0 })}
               tone={typeof kpis.expiring7d === "number" ? "warn" : undefined}
               to="/certificates?expiry=7d"
             />

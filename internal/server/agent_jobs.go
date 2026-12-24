@@ -1798,7 +1798,8 @@ func jobReceiptStatement(info mtls.PeerCertInfo, req *transport.ReportJobResultR
 // signed fingerprint must match the public leaf that travels beside it; the
 // leaf is recorded as an observation so the predecessor is named in the
 // inventory and the rollback path can accept it. It returns the fingerprint
-// the receipt records, or "" when the report carried no adoption.
+// the receipt records, or "" when the report carried no adoption, or adopted a
+// certificate that belongs to another identity.
 func (a *agentService) recordAdoptedHostPredecessor(ctx context.Context, info mtls.PeerCertInfo,
 	intent relay.DeployIntent, req *transport.ReportJobResultRequest) (string, error) {
 	fingerprint := strings.ToLower(strings.TrimSpace(req.AdoptedPredecessorFingerprint))
@@ -1828,7 +1829,10 @@ func (a *agentService) recordAdoptedHostPredecessor(ctx context.Context, info mt
 				return "", err
 			}
 			if bound {
-				return "", errors.New("adopted predecessor is bound to another identity")
+				// The files at this path held the certificate of another identity, for example
+				// of a site that was closed and is set up again. The delivery happened, so it is
+				// recorded; the old certificate is not this identity's to restore or to revoke.
+				return "", nil
 			}
 		}
 		return fingerprint, nil

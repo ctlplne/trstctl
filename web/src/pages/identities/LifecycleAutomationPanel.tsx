@@ -145,8 +145,8 @@ export function LifecycleAutomationPanel({
               <p className="mt-2 text-sm text-muted-foreground">{t("identities.automation.ariFirst")}</p>
             </div>
             <Metric label={t("identities.automation.monitored")} value={plan.summary.monitored} />
-            <Metric label={t("identities.automation.dueNow")} value={plan.summary.due_now} />
-            <Metric label={t("identities.automation.failed")} value={plan.summary.renewal_failed + plan.summary.outbox_failed} />
+            <Metric label={t("identities.automation.dueNow")} value={plan.summary.due_now} to="#lifecycle-pending" />
+            <Metric label={t("identities.automation.failed")} value={plan.summary.renewal_failed + plan.summary.outbox_failed} to="#lifecycle-pending" />
           </div>
 
           <div className="grid min-w-0 gap-2 wrap-break-word text-sm text-muted-foreground">
@@ -185,7 +185,7 @@ export function LifecycleAutomationPanel({
           )}
 
           {pending.length > 0 ? (
-            <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2">
+            <div id="lifecycle-pending" className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2">
               <h3 className="text-sm font-semibold">{t("identities.automation.pendingHeading")}</h3>
               {pending.slice(0, showAll ? pending.length : shownRenewals).map((item) => {
                 const retry = item.identity_status === "renewal_failed";
@@ -290,11 +290,20 @@ export function LifecycleAutomationPanel({
   );
 }
 
-function Metric({ label, value }: { label: string; value: number }) {
-  return (
-    <div className="min-w-0 rounded-control border border-border p-3">
+/** A count that has a list names it: the link opens the list of exactly those identities below the panel. */
+function Metric({ label, value, to }: { label: string; value: number; to?: string }) {
+  const body = (
+    <>
       <p className="text-2xl font-semibold tabular-nums">{value}</p>
       <p className="mt-1 text-xs text-muted-foreground">{label}</p>
-    </div>
+    </>
+  );
+  const box = "min-w-0 rounded-control border border-border p-3";
+  return to && value > 0 ? (
+    <a href={to} className={`${box} block hover:bg-muted/40`}>
+      {body}
+    </a>
+  ) : (
+    <div className={box}>{body}</div>
   );
 }

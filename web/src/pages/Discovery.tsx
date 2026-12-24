@@ -36,7 +36,7 @@ import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/PageHeader";
-import { useDiscoveryFindings } from "./discovery/useDiscoveryFindings";
+import { useDiscoveryFindings, type FindingView } from "./discovery/useDiscoveryFindings";
 import { DataGrid, type DataGridColumn, type DataGridSort, type DataGridToolbarControls } from "@/components/DataGrid";
 import { DataGridToolbar } from "@/components/DataGridToolbar";
 import { DiscoveryHero, CTMonitoringPanel, DriftPanel } from "@/components/discovery";
@@ -688,7 +688,14 @@ function DiscoveryWorkspace() {
   const [runCursor, setRunCursor] = useState("");
   const [runsLoadingMore, setRunsLoadingMore] = useState(false);
   const { user } = useAuth();
-  const inventory = useDiscoveryFindings([user?.tenant_id, user?.subject, user?.permissions], requestedRunID, requestedFingerprint, requestedFindingID);
+  const [findingView, setFindingView] = useState<FindingView>("open");
+  const inventory = useDiscoveryFindings(
+    [user?.tenant_id, user?.subject, user?.permissions],
+    requestedRunID,
+    requestedFingerprint,
+    requestedFindingID,
+    findingView,
+  );
   const { findings, refresh: refreshFindings } = inventory;
   const directory = useFindingDirectory(findings, tab === "findings" && findings.length > 0);
   const [monitoring, setMonitoring] = useState<DiscoveryMonitoring | null>(null);
@@ -1144,7 +1151,7 @@ function DiscoveryWorkspace() {
         }
       />
 
-      {requestedFindingID === null && !inventory.loading && (!inventory.error || findings.length > 0) && (
+      {requestedFindingID === null && !inventory.loading && (!inventory.error || findings.length > 0) && findingView === "open" && (
         <DiscoveryHero findings={findings} totals={inventory.totals} />
       )}
       {inventory.error && renderNotice(noticeForError(inventory.error, t("discovery.findings.loadError")))}
@@ -1201,6 +1208,9 @@ function DiscoveryWorkspace() {
                 </Button>
               </div>
             ) : null}
+            {requestedRunID === "" && requestedFingerprint === "" && requestedFindingID === null && (
+              <FindingViewSwitch view={findingView} onChange={setFindingView} roots={inventory.trustStoreRoots} />
+            )}
             {requestedRunID ? (
               <DiscoveryRunScopeNotice
                 runId={requestedRunID}
@@ -3757,4 +3767,36 @@ function maskFingerprint(value: string): string {
 
 function formatDateTime(value?: string): string {
   return formatDateTimePolicy(value);
+}
+
+/** Open findings come first. Closed ones, and the roots that the hosts trust, are a choice away. */
+function FindingViewSwitch({ view, onChange, roots }: { view: FindingView; onChange: (view: FindingView) => void; roots?: number }) {
+  const { t, formatNumber } = useTranslation();
+  const choices: { id: FindingView; label: string }[] = [
+    { id: "open", label: t("discovery.view.open") },
+    { id: "closed", label: t("discovery.view.closed") },
+  ];
+  return (
+    <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+      <div role="group" aria-label={t("discovery.view.label")} className="flex gap-2">
+        {choices.map((choice) => (
+          <Button
+            key={choice.id}
+            type="button"
+            size="sm"
+            variant={view === choice.id ? "default" : "outline"}
+            aria-pressed={view === choice.id}
+            onClick={() => onChange(choice.id)}
+          >
+            {choice.label}
+          </Button>
+        ))}
+      </div>
+      {roots !== undefined && roots > 0 && (
+        <Button type="button" size="sm" variant={view === "roots" ? "default" : "ghost"} aria-pressed={view === "roots"} onClick={() => onChange("roots")}>
+          {t("discovery.view.roots", { count: formatNumber(roots) })}
+        </Button>
+      )}
+    </div>
+  );
 }

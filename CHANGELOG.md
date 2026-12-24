@@ -240,6 +240,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   by itself (`expiring_7d_renewing`, `expiring_30d_renewing`), and Home and the Certificates page
   no longer call that part critical.
 - `trstctl-cli identities list --agent web-1` lists the identities of one host agent.
+- A site can be set up again at the paths of one that was closed. The host found the old
+  certificate there, the control plane refused the delivery that had replaced it, and the agent
+  did no other work.
 
 ### Certificate authorities
 
@@ -423,6 +426,10 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   have happened, and one that an agent may still run cannot be ended.
 - A stop action that fails says how it ended (exit status, timed out, could not start), and where
   on which host its output is.
+- An agent's page lists the jobs that it holds and has not reported, with when each began and when
+  its lease ends. A person who manages agents ends one that its agent can no longer finish, with a
+  reason. `trstctl-cli agents list` returns them as `held_jobs`, and the sites of each agent as
+  `sites_served`.
 
 ### Discovery and inventory
 
@@ -489,6 +496,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A scan of a host's files recognizes the file that trstctl's own agent wrote at that place, by
   certificate and path, and the certificates of your own certificate authorities in any chain
   file, so neither is a finding that needs a look.
+- Discover shows the findings that need a decision first. Closed findings are a choice away, and
+  the roots that your hosts trust are a line of their own with their count. The list of findings
+  takes `state=open|closed` and `exclude_kind`.
 
 ### Enrollment protocols (ACME, EST, SCEP, CMP)
 
@@ -1118,6 +1128,18 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - Page names in the documentation match the console: a test checks every menu path in the pages
   against the console's own names. The first-run guide says where to download the root certificate
   of the CA it creates, and that the root signs certificates directly.
+- The console takes a site out of service from the identity's page, and several selected sites at
+  once. It shows what happens to each site and what stays yours to do, says when one other person
+  approves first, and finishes the same request after that approval.
+- Home says when a host agent that serves sites is offline: for how long, how many sites, and when
+  the first of them ends without it. The link opens exactly those sites.
+- The numbers on Home, Certificates, Ownership and Risk leave out the roots of trust stores and
+  the certificates that no scan finds any more, and each number opens the list of what it counts.
+  A certificate's badge follows the server's decision that a person has to look at it, not the
+  days alone.
+- The first-run guide asks where warnings should go: Slack, a web address that receives them, or
+  e-mail (set up on the server). Choosing Later is an answer. Home then reminds in one line until
+  a destination exists or the reminder is dismissed.
 
 ### Command line
 

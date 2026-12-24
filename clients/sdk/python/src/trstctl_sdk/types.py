@@ -1782,6 +1782,7 @@ Agent = TypedDict(
         'discovery_capabilities': list[dict[str, Any]],
         'enrollment_proxy': dict[str, Any],
         'first_heartbeat_at': str,
+        'held_jobs': list[dict[str, Any]],
         'id': str,
         'inventory_report_path': str,
         'last_seen_at': str,
@@ -1803,6 +1804,7 @@ Agent = TypedDict(
         'role_grant': dict[str, Any],
         'role_source': str,
         'roles': list[str],
+        'sites_served': dict[str, Any],
         'status': str,
         'upgrade_ring': str,
         'version': str,
@@ -1878,6 +1880,19 @@ AgentEnrollmentProxyStatus = TypedDict(
         'unhealthy_upstreams': int,
         'unknown_upstreams': int,
         'upstream_failures': int,
+    },
+    total=False,
+)
+
+AgentHeldJob = TypedDict(
+    'AgentHeldJob',
+    {
+        'can_end': bool,
+        'held_since': str,
+        'identity': str,
+        'job_id': int,
+        'kind': str,
+        'lease_ends_at': str,
     },
     total=False,
 )
@@ -2076,6 +2091,15 @@ AgentRoleGrantRequest = TypedDict(
     {
         'reason': str,
         'roles': list[str],
+    },
+    total=False,
+)
+
+AgentSitesServed = TypedDict(
+    'AgentSitesServed',
+    {
+        'count': int,
+        'first_ends_at': str,
     },
     total=False,
 )

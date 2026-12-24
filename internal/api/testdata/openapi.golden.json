@@ -7163,6 +7163,13 @@
             "format": "date-time",
             "type": "string"
           },
+          "held_jobs": {
+            "description": "Jobs the agent holds and has not reported, also those whose lease ended. can_end says that a person may end one.",
+            "items": {
+              "$ref": "#/components/schemas/AgentHeldJob"
+            },
+            "type": "array"
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -7289,6 +7296,9 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "sites_served": {
+            "$ref": "#/components/schemas/AgentSitesServed"
           },
           "status": {
             "type": "string"
@@ -7507,6 +7517,37 @@
           "forwarded_requests",
           "refused_requests",
           "detail"
+        ],
+        "type": "object"
+      },
+      "AgentHeldJob": {
+        "properties": {
+          "can_end": {
+            "type": "boolean"
+          },
+          "held_since": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "identity": {
+            "type": "string"
+          },
+          "job_id": {
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "lease_ends_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "kind",
+          "held_since",
+          "can_end"
         ],
         "type": "object"
       },
@@ -7956,6 +7997,21 @@
         },
         "required": [
           "roles"
+        ],
+        "type": "object"
+      },
+      "AgentSitesServed": {
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "first_ends_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "count"
         ],
         "type": "object"
       },
@@ -96320,6 +96376,22 @@
             "description": "return only findings recorded under sources of this kind (for example ct_log or drift)",
             "in": "query",
             "name": "source_kind",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "leave out findings of this kind, for example trust-store for the roots that hosts trust",
+            "in": "query",
+            "name": "exclude_kind",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "open keeps the findings that still need a decision, closed the triaged ones and those that a later complete scan no longer lists",
+            "in": "query",
+            "name": "state",
             "schema": {
               "type": "string"
             }

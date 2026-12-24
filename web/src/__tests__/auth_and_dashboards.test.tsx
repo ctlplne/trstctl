@@ -944,11 +944,16 @@ describe("auth + dashboards", () => {
     const dash = await screen.findByRole("region", { name: "Home" });
 
     expect(await within(dash).findByText("1 managed identity tracked")).toBeInTheDocument();
-    expect(
-      within(dash).getByText(
-        "13 indexed records — managed identity records: 1 · certificate records: 1 · discovery findings: 9 · API access tokens: 2 · agent records: 0",
-      ),
-    ).toBeInTheDocument();
+    expect(within(dash).getByText("13 indexed records:")).toBeInTheDocument();
+    // Each number opens the list of what it counts.
+    const counts: [string, string][] = [
+      ["managed identities 1", "/identities"],
+      ["certificates in use 1", "/certificates?status=active"],
+      ["discovery findings 9", "/discovery"],
+      ["API access tokens 2", "/admin/access"],
+      ["agents 0", "/agents"],
+    ];
+    for (const [name, href] of counts) expect(within(dash).getByRole("link", { name })).toHaveAttribute("href", href);
     expect(
       within(dash).getByText(
         "Counting rule: one row per durable source record. Related rows can describe the same real-world credential, so this is not a unique-credential total.",

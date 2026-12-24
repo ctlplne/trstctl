@@ -39,6 +39,11 @@ type DiscoveryFindingFilter struct {
 	// whatever its kind (A172-L2), and every leaked secret that holds the
 	// stored credential it fingerprints (A172-L1).
 	Fingerprint string
+	// State "open" keeps the findings that still need a decision and "closed" the others: triaged
+	// ones, and certificates that a later complete scan no longer lists. ExcludeKind leaves out one kind,
+	// such as the roots of a host's trust store.
+	State       string
+	ExcludeKind string
 }
 
 // MaxDiscoveryFindingTallyGroups bounds one count: the dashboards count one
@@ -93,12 +98,34 @@ func (f DiscoveryFindingFilter) where(args []any) (string, []any) {
 	if f.KeyVerdict {
 		b.WriteString(" AND (COALESCE(f.metadata->>'distrust_entry', '') <> '' OR f.metadata->>'key_strength' = 'weak')")
 	}
+	if f.ExcludeKind != "" {
+		args = append(args, f.ExcludeKind)
+		fmt.Fprintf(&b, " AND f.kind <> $%d", len(args))
+	}
+	switch f.State {
+	case "open":
+		b.WriteString(" AND " + findingIsOpenSQL)
+	case "closed":
+		b.WriteString(" AND NOT " + findingIsOpenSQL)
+	}
 	if f.SourceKind != "" {
 		args = append(args, f.SourceKind)
 		fmt.Fprintf(&b, " AND f.source_id IN (SELECT s.id FROM discovery_sources s WHERE s.tenant_id = f.tenant_id AND s.kind = $%d)", len(args))
 	}
 	return b.String(), args
 }
+
+// findingIsOpenSQL holds for a finding f that still needs a decision. It is the rule of
+// totalsSQL for a single finding, so a list and its count agree.
+const findingIsOpenSQL = `(f.triage_status IN ('', 'unmanaged')
+	AND NOT (f.kind = 'x509_certificate' AND f.run_id IN (
+	      SELECT seen.id FROM discovery_runs seen ` + newerFilesystemRun + `
+	       WHERE seen.tenant_id = $1 AND seen.target_results->0->>'kind' = 'filesystem' AND absent.completed_at IS NOT NULL))
+	AND NOT (f.kind = 'mcp_server' AND f.source_id IN (
+	      SELECT r.source_id FROM discovery_runs r WHERE r.tenant_id = $1 AND r.status = 'succeeded')
+	    AND (f.source_id, f.run_id) NOT IN (
+	      SELECT DISTINCT ON (r.source_id) r.source_id, r.id FROM discovery_runs r
+	       WHERE r.tenant_id = $1 AND r.status = 'succeeded' ORDER BY r.source_id, r.created_at DESC, r.id DESC)))`
 
 // findingPageSQL accepts only fixed SQL fragments. No request bytes become SQL.
 // The same tenant-scoped statement reads the anchor and the next rows. A tie

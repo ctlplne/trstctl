@@ -113,6 +113,32 @@ func TestDiscoveryFindingTotalsCountTheWholeEstate(t *testing.T) {
 			t.Errorf("%s: totals = %+v (%v), want %+v", tc.name, got, err, tc.want)
 		}
 	}
+	// The list keeps the same open set that the totals count, and the rest is closed.
+	ids := func(filter store.DiscoveryFindingFilter) map[string]bool {
+		t.Helper()
+		rows, err := s.ListDiscoveryFindingsFiltered(ctx, tenantA, filter, store.ZeroUUID, 50)
+		if err != nil {
+			t.Fatalf("list %+v: %v", filter, err)
+		}
+		out := map[string]bool{}
+		for _, row := range rows {
+			out[row.ID] = true
+		}
+		return out
+	}
+	open, closed := ids(store.DiscoveryFindingFilter{State: "open"}), ids(store.DiscoveryFindingFilter{State: "closed"})
+	wantOpen := map[string]bool{findings[1].ID: true, findings[3].ID: true, findings[4].ID: true}
+	if len(open) != len(wantOpen) || len(closed) != 3 {
+		t.Fatalf("open = %v, closed = %v; want the 3 open findings and the 3 others", open, closed)
+	}
+	for id := range wantOpen {
+		if !open[id] || closed[id] {
+			t.Errorf("finding %s should be open", id)
+		}
+	}
+	if got := ids(store.DiscoveryFindingFilter{ExcludeKind: "x509_certificate"}); len(got) != 4 || got[findings[0].ID] || got[findings[1].ID] {
+		t.Errorf("excluding a kind lists %v", got)
+	}
 	if got, err := s.DiscoveryFindingTotals(ctx, tenantB, store.DiscoveryFindingFilter{}); err != nil || got != (store.DiscoveryFindingTotals{Findings: 1, Unmanaged: 1, HighRisk: 1, Kinds: 1, Drift: 1}) {
 		t.Errorf("tenant B totals = %+v (%v)", got, err)
 	}

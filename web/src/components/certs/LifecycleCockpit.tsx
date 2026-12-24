@@ -595,7 +595,7 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
             metric="expected-jit"
           />
           <MetricLink
-            to="/certificates"
+            to="/certificates?status=active"
             label={t("moduleKpi.certificates.active")}
             value={props.healthUnavailable ? t("source.not.checked.d3tri00006") : props.health.summary.active}
             metric="active"

@@ -14,6 +14,8 @@ import {
 } from "@/lib/api";
 import { useAuth } from "@/auth/AuthProvider";
 import { WizardLeaseProof, type WizardLeaseAttempt } from "@/pages/wizard/WizardLeaseProof";
+import { WarningsStep } from "@/pages/wizard/WarningsStep";
+import { warningChannelReady } from "@/lib/warningsReminder";
 import { FirstCertificateStep } from "@/pages/wizard/FirstCertificateStep";
 import type { WizardRecordedCertificate } from "@/lib/wizardFirstCertificate";
 import { PageHeader } from "@/components/PageHeader";
@@ -38,7 +40,7 @@ import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import { useCapabilityExecution } from "@/lib/capabilities";
 import { buildAgentInstallPlan } from "@/lib/agentInstall";
 
-type WizardStepID = "organization" | "issuer" | "protocols" | "certificate" | "integrations" | "agent" | "complete";
+type WizardStepID = "organization" | "issuer" | "protocols" | "certificate" | "integrations" | "agent" | "warnings" | "complete";
 
 /** The first step whose recorded setup is unfinished. A reload resumes there
  * instead of replaying steps the server already records as done. */
@@ -86,6 +88,11 @@ function onboardingSteps(t: ReturnType<typeof useTranslation>["t"]): CarouselSte
       description: t("wizard.agent.stepDescription"),
     },
     {
+      id: "warnings",
+      label: t("wizard.warnings.stepLabel"),
+      description: t("wizard.warnings.stepDescription"),
+    },
+    {
       id: "complete",
       label: translateNow("source.complete.143b270a32"),
       description: t("wizard.organization.finishStep"),
@@ -119,6 +126,9 @@ function WizardBody({ pollMs }: { pollMs: number }) {
   const [lease, setLease] = useState<WizardLeaseAttempt | null>(null);
   const [agent, setAgent] = useState<Agent | null>(null);
   const [agentDeferred, setAgentDeferred] = useState(false);
+  const [warningsDeferred, setWarningsDeferred] = useState(false);
+  const warningChannels = useApiQuery(["alert-center", "channels"], () => api.notificationChannels(), { retry: false });
+  const warningsAnswered = warningsDeferred || warningChannelReady(warningChannels.data?.items);
   const onAgent = useCallback(
     (nextAgent: Agent | null) => {
       setAgent(nextAgent);
@@ -167,7 +177,8 @@ function WizardBody({ pollMs }: { pollMs: number }) {
     (currentStep === "protocols" && Boolean(protocolSummary)) ||
     (currentStep === "certificate" && selectionReady && ((useSetupIssuer && Boolean(certificate)) || setup.data?.first_workload_certificate === true)) ||
     (currentStep === "integrations" && Boolean(integrationSummary)) ||
-    (currentStep === "agent" && (Boolean(agent) || agentDeferred));
+    (currentStep === "agent" && (Boolean(agent) || agentDeferred)) ||
+    (currentStep === "warnings" && warningsAnswered);
 
   function startWithAgent() {
     setAgentFirst(true);
@@ -186,6 +197,7 @@ function WizardBody({ pollMs }: { pollMs: number }) {
     setIntegrationSummary(null);
     setAgent(null);
     setAgentDeferred(false);
+    setWarningsDeferred(false);
     forgetIssuedIdentity();
   }
 
@@ -356,6 +368,7 @@ function WizardBody({ pollMs }: { pollMs: number }) {
           <IntegrationProofStep identity={certificate} onReady={setIntegrationSummary} lease={lease} setLease={setLease} />
         )}
         {currentStep === "agent" && <AgentStep pollMs={pollMs} agent={agent} deferred={agentDeferred} onAgent={onAgent} onDefer={setAgentDeferred} />}
+        {currentStep === "warnings" && <WarningsStep deferred={warningsDeferred} onDefer={setWarningsDeferred} />}
         {currentStep === "complete" && (
           <CompleteStep
             certificateName={certificate?.name ?? null}
@@ -1091,6 +1104,7 @@ function nextLabel(step: WizardStepID, t: ReturnType<typeof useTranslation>["t"]
   if (step === "protocols") return "Next: issue certificate";
   if (step === "certificate") return "Next: prove integrations";
   if (step === "integrations") return t("wizard.agent.nextOptional");
-  if (step === "agent") return t("wizard.agent.nextReview");
+  if (step === "agent") return t("wizard.warnings.next");
+  if (step === "warnings") return t("wizard.agent.nextReview");
   return "Next";
 }

@@ -68,6 +68,15 @@ func TestServedAgentThatLeavesEndsItsClaimedJobs(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// The agent's page lists both jobs: the one whose lease ended can be ended, the other cannot yet.
+	held, err := h.store.HeldAgentJobs(ctx, h.tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := held[agentRowID(h.tenant, h.agent)]
+	if len(listed) != 2 || listed[0].AgentHold.Row != first || listed[0].AgentHold.Live || listed[1].AgentHold.Row != second || !listed[1].AgentHold.Live {
+		t.Fatalf("held jobs of the agent = %+v, want the first ended-lease and the second live", listed)
+	}
 	// A person ends one of the two.
 	if _, err := h.srv.orch.EndAgentJob(ctx, h.tenant, agentRowID(h.tenant, h.agent), agentWireJobID(h.tenant, first), "the host was rebuilt"); err != nil {
 		t.Fatalf("end by hand: %v", err)

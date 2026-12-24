@@ -257,15 +257,17 @@ function CertificateHealthPanel({ health }: { health: CertificateHealthDashboard
         </span>
       </div>
       <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <HealthStat label={t("certificates.health.totalInventory")} value={health.summary.total} />
+        <HealthStat label={t("certificates.health.totalInventory")} value={health.summary.active} to="/certificates?status=active" />
         <HealthStat
           label={t("certificates.health.expiring7d")}
           value={health.summary.expiring_7d}
+          to="/certificates?expiry=7d"
           note={t("certificateCockpit.metric.renewing", { count: health.summary.expiring_7d_renewing ?? 0 })}
         />
         <HealthStat
           label={t("certificates.health.expiring30d")}
           value={health.summary.expiring_30d}
+          to="/certificates?expiry=30d"
           note={t("certificateCockpit.metric.renewing", { count: health.summary.expiring_30d_renewing ?? 0 })}
         />
         {/* H5: the strip stopped at 30 days and the buckets stopped at 90, so a
@@ -619,6 +621,8 @@ function CertificateWorkspace() {
   const protocolFilter = searchParams.get("protocol") ?? "all";
   const teamFilter = searchParams.get("team") ?? "all";
   const environmentFilter = searchParams.get("environment") ?? "all";
+  const statusParam = searchParams.get("status");
+  const listedStatus = statusParam === "active" || statusParam === "superseded" || statusParam === "revoked" ? statusParam : undefined;
   const [limit, setLimit] = useState(20);
   const [sort, setSort] = useState<DataGridSort | undefined>({ columnId: "expires", direction: "asc" });
   function applyOrder(next?: DataGridSort) {
@@ -639,7 +643,7 @@ function CertificateWorkspace() {
     [user?.tenant_id ?? null, user?.subject ?? null, (user?.permissions ?? []).join("|")],
     activeQuery,
     limit,
-    tab === "crlct" ? { order: "subject_asc", status: includeInactive ? undefined : "active" } : { ...expiryBounds, order },
+    tab === "crlct" ? { order: "subject_asc", status: includeInactive ? undefined : "active" } : { ...expiryBounds, order, status: listedStatus },
   );
   const { loading, loadingMore, hasNextPage, loadNextPage, total: matchTotal } = inventory;
   const error = inventory.error ? noticeForError(inventory.error, "read certificate inventory") : null;
@@ -2358,7 +2362,8 @@ function certificateColumns(
         ) : c.status === "active" && clientKeepsUp(c) ? (
           <span className="text-muted-foreground">{translateNow("certificates.clientRenewal.renews", { client: c.client_renewal ?? "" })}</span>
         ) : c.status === "active" ? (
-          <StatusBadge vocabulary="expiry" value={validityBandForDates(c.not_before, c.not_after)} />
+          // The server decides what needs a person; the days alone would mark every certificate that lives a short while.
+          <StatusBadge vocabulary="expiry" value={c.needs_action === false ? "healthy" : validityBandForDates(c.not_before, c.not_after)} />
         ) : (
           <StatusBadge vocabulary="certificate" value={c.status} />
         ),

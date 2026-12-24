@@ -15243,6 +15243,8 @@ export interface components {
              * @description Control-plane time of the first recorded authenticated heartbeat. Omitted until observed.
              */
             first_heartbeat_at?: string;
+            /** @description Jobs the agent holds and has not reported, also those whose lease ended. can_end says that a person may end one. */
+            held_jobs?: components["schemas"]["AgentHeldJob"][];
             /** Format: uuid */
             id: string;
             inventory_report_path: string;
@@ -15281,6 +15283,7 @@ export interface components {
             /** @enum {string} */
             role_source: "certificate" | "unreported";
             roles: ("host" | "network" | "observer" | "gateway" | "session-observer")[];
+            sites_served?: components["schemas"]["AgentSitesServed"];
             status: string;
             /** @description Assigned rollout ring. Empty means unassigned. An omitted field on an older server means unknown. */
             upgrade_ring?: string;
@@ -15346,6 +15349,16 @@ export interface components {
             unhealthy_upstreams: number;
             unknown_upstreams: number;
             upstream_failures: number;
+        };
+        AgentHeldJob: {
+            can_end: boolean;
+            /** Format: date-time */
+            held_since: string;
+            identity?: string;
+            job_id: number;
+            kind: string;
+            /** Format: date-time */
+            lease_ends_at?: string;
         };
         AgentJobEndRequest: {
             /** @description Why the job is ended; kept in the audit log. */
@@ -15467,6 +15480,11 @@ export interface components {
             reason?: string;
             /** @description The complete role set the agent's next certificate carries; at least one. */
             roles: ("host" | "network" | "observer" | "gateway" | "session-observer")[];
+        };
+        AgentSitesServed: {
+            count: number;
+            /** Format: date-time */
+            first_ends_at?: string;
         };
         AgentUpgradeCampaign: {
             active: boolean;
@@ -48907,6 +48925,10 @@ export interface operations {
                 run_id?: string;
                 /** @description return only findings recorded under sources of this kind (for example ct_log or drift) */
                 source_kind?: string;
+                /** @description leave out findings of this kind, for example trust-store for the roots that hosts trust */
+                exclude_kind?: string;
+                /** @description open keeps the findings that still need a decision, closed the triaged ones and those that a later complete scan no longer lists */
+                state?: string;
                 /** @description return only findings of this kind */
                 kind?: string;
                 /** @description return only findings in this triage status: unmanaged (including never triaged), investigating, managed or dismissed */

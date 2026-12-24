@@ -123,6 +123,10 @@ func (s *Store) ListIdentitiesPage(ctx context.Context, tenantID, afterID string
 	return out, err
 }
 
+// servedByAgentStatuses are the states of an identity that its host agent still has work for: a
+// site that was revoked or retired is no longer served.
+const servedByAgentStatuses = `('issued', 'deployed', 'renewing', 'renewal_failed')`
+
 // ListIdentitiesPageForAgent returns the identities whose destination is served by the host agent
 // with the given name or ID, in ID order. A destination names its agent in required_agent_id.
 func (s *Store) ListIdentitiesPageForAgent(ctx context.Context, tenantID, agent, afterID string, limit int) ([]Identity, error) {
@@ -135,6 +139,7 @@ func (s *Store) ListIdentitiesPageForAgent(ctx context.Context, tenantID, agent,
 			   JOIN deployment_targets t ON t.tenant_id = i.tenant_id AND t.id::text = i.attributes->>'deployment_target_id'
 			   JOIN agents a ON a.tenant_id = i.tenant_id AND a.id::text = t.config->>'required_agent_id'
 			  WHERE i.tenant_id = $1 AND i.id > $2 AND (a.name = $4 OR a.id::text = lower($4))
+			    AND i.status IN `+servedByAgentStatuses+`
 			  ORDER BY i.id LIMIT $3`,
 			tenantID, afterID, limit, agent)
 		if err != nil {

@@ -1290,6 +1290,7 @@ export interface Agent {
   discovery_capabilities: AgentDiscoveryCapability[];
   enrollment_proxy: AgentEnrollmentProxyStatus;
   first_heartbeat_at?: string;
+  held_jobs?: AgentHeldJob[];
   id: string;
   inventory_report_path: string;
   last_seen_at?: string;
@@ -1311,6 +1312,7 @@ export interface Agent {
   role_grant?: AgentRoleGrant;
   role_source: "certificate" | "unreported";
   roles: ("host" | "network" | "observer" | "gateway" | "session-observer")[];
+  sites_served?: AgentSitesServed;
   status: string;
   upgrade_ring?: string;
   version?: string;
@@ -1366,6 +1368,15 @@ export interface AgentEnrollmentProxyStatus {
   unhealthy_upstreams: number;
   unknown_upstreams: number;
   upstream_failures: number;
+}
+
+export interface AgentHeldJob {
+  can_end: boolean;
+  held_since: string;
+  identity?: string;
+  job_id: number;
+  kind: string;
+  lease_ends_at?: string;
 }
 
 export interface AgentJobEndRequest {
@@ -1488,6 +1499,11 @@ export interface AgentRoleGrant {
 export interface AgentRoleGrantRequest {
   reason?: string;
   roles: ("host" | "network" | "observer" | "gateway" | "session-observer")[];
+}
+
+export interface AgentSitesServed {
+  count: number;
+  first_ends_at?: string;
 }
 
 export interface AgentUpgradeCampaign {

@@ -128,14 +128,16 @@ func TestAdoptedPredecessorKeepsIdentityCertificateBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	agent := &agentService{orch: h.orch, store: h.store}
-	_, err = agent.recordAdoptedHostPredecessor(ctx, mtls.PeerCertInfo{TenantID: h.tenant},
+	adopted, err := agent.recordAdoptedHostPredecessor(ctx, mtls.PeerCertInfo{TenantID: h.tenant},
 		relay.DeployIntent{IdentityID: second.ID, TargetID: "second-target", Connector: "nginx"},
 		&transport.ReportJobResultRequest{
 			AdoptedPredecessorFingerprint: info.SHA256Fingerprint,
 			AdoptedPredecessorPEM:         pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leaf.DER}),
 		})
-	if err == nil || !strings.Contains(err.Error(), "another identity") {
-		t.Fatalf("adopted predecessor identity binding error=%v", err)
+	// The delivery stands, and the certificate stays the first identity's: the second may
+	// neither restore nor revoke it.
+	if err != nil || adopted != "" {
+		t.Fatalf("a certificate of another identity was adopted as %q (%v), want none and the delivery recorded", adopted, err)
 	}
 }
 

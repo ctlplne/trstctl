@@ -1424,6 +1424,8 @@ func (a *API) routes() []route {
 		{name: "id", typ: "string", format: "uuid", desc: "return only this finding"},
 		{name: "run_id", typ: "string", format: "uuid", desc: "return only findings from this discovery run"},
 		{name: "source_kind", typ: "string", desc: "return only findings recorded under sources of this kind (for example ct_log or drift)"},
+		{name: "exclude_kind", typ: "string", desc: "leave out findings of this kind, for example trust-store for the roots that hosts trust"},
+		{name: "state", typ: "string", desc: "open keeps the findings that still need a decision, closed the triaged ones and those that a later complete scan no longer lists"},
 		{name: "kind", typ: "string", desc: "return only findings of this kind"},
 		{name: "triage_status", typ: "string", desc: "return only findings in this triage status: unmanaged (including never triaged), investigating, managed or dismissed"},
 		{name: "distrust_entry", typ: "string", desc: "return only findings whose reader matched this distrust-list entry"},

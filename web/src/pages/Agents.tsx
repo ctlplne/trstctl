@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { KeyRound, Loader2, RefreshCw, ShieldOff, UserCog, UserX, X } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
+import { AgentHeldJobs } from "@/pages/agents/AgentHeldJobs";
 import { hasPermission } from "@/lib/access";
 import { useAuth } from "@/auth/AuthProvider";
 import { AgentRollout } from "./AgentRollout";
@@ -596,7 +597,7 @@ function ScopedAgents() {
                   }
                 />
               </div>
-              {selected && <AgentDetail agent={selected} />}
+              {selected && <AgentDetail agent={selected} onChanged={() => void load()} />}
             </section>
           )}
         </div>
@@ -1204,7 +1205,7 @@ function AgentOperationsEvidence({
   );
 }
 
-function AgentDetail({ agent }: { agent: Agent }) {
+function AgentDetail({ agent, onChanged }: { agent: Agent; onChanged: () => void }) {
   const { t, formatDateTime: formatAgentTime } = useTranslation();
   // Capability comes from the served response only. The console used to fall back
   // to its own hardcoded list — which named PKCS#11, the Windows certificate
@@ -1286,6 +1287,7 @@ function AgentDetail({ agent }: { agent: Agent }) {
                     : t("agents.claims.noQuota")}
                 </span>
                 {agent.claim_quota_reached ? <span className="block text-xs text-status-warning">{t("agents.claims.quotaReached")}</span> : null}
+                <AgentHeldJobs agent={agent} onChanged={onChanged} />
               </dd>
               <dt className="font-medium text-muted-foreground">{t("agents.executors.reportedHeading")}</dt>
               <dd>

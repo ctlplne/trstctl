@@ -1908,6 +1908,7 @@ trstctl-cli agents list
 printf '{"reason":"host decommissioned"}\n' | trstctl-cli --idempotency-key agent-node-a-offboard-1 agents offboard <agent-id> -f - --force
 # End a job that an agent holds and will not report. The job number is the one in the 409 of a
 # replacement or in the history. The job is not run again, and one that the agent may still run is refused.
+# The agent's page in the console lists the jobs that it holds and ends one the same way.
 trstctl-cli agents end-job <agent-id> <job-number> --reason "host decommissioned"
 # Change an enrolled agent's roles (needs agents:relay.grant). The agent's next
 # renewal signs them; a current agent renews at its next heartbeat.

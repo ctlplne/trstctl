@@ -234,6 +234,10 @@ func (a *API) nhiInventory(ctx context.Context, tenantID string) (nhiInventoryRe
 	}
 	cut("certificates", truncated)
 	for _, cert := range certificates {
+		// A root that a host trusts, and a certificate that no scan finds any more, are not in use.
+		if cert.Status == store.CertificateTrustAnchor || cert.Status == store.CertificateNotFound {
+			continue
+		}
 		ownerID := ""
 		if cert.OwnerID != nil {
 			ownerID = *cert.OwnerID
@@ -381,6 +385,9 @@ func (a *API) nhiInventory(ctx context.Context, tenantID string) (nhiInventoryRe
 	}
 	cut("discovery_findings", truncated)
 	for _, finding := range findings {
+		if finding.Kind == "trust-store" { // a root that a host trusts is no credential in use
+			continue
+		}
 		meta := decodeNHIInventoryMetadata(finding.Metadata)
 		add(nhiInventoryItem{
 			ID:           "finding/" + finding.ID,

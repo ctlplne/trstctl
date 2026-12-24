@@ -591,7 +591,7 @@ export function RevocationCenter({
                         <option key={certificate.id} value={certificateTargetKey(certificate.id)}>
                           {t(certificate.status === "active" ? "certificates.revocation.recordChoice" : "certificates.revocation.recordChoiceInactive", {
                             name: certificateTargetName(certificate),
-                            server: certificate.deployment_location || "-",
+                            server: certificate.deployment_location || t("certificates.revocation.recordSerial", { serial: certificate.serial ?? "-" }),
                             date: certificate.not_after ? formatDate(certificate.not_after) : "-",
                             status: certificate.status,
                           })}

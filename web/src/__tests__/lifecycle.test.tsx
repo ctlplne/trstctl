@@ -1661,7 +1661,7 @@ describe("lifecycle actions from the UI", () => {
       reason: "vendor termination CAB-22",
       signals: [{ type: "vendor_term", vendor_name: "Acme SaaS", evidence_refs: ["ui:identities/decommission"] }],
     });
-    expect(await screen.findByText(/CAP-GOV-04: matched 1; revoked 1; retired 0; refused 0; failed 0/)).toBeInTheDocument();
+    expect(await screen.findByText(/Matched 1; revoked 1; retired 0; refused 0; failed 0/)).toBeInTheDocument();
     expect(screen.getByText("payments-api revoked via vendor_term")).toBeInTheDocument();
   });
 
@@ -1697,7 +1697,7 @@ describe("lifecycle actions from the UI", () => {
     await user.type(within(form).getByLabelText("Reason"), "vendor termination CAB-23");
     await user.click(within(form).getByRole("button", { name: "Decommission" }));
 
-    expect(await screen.findByText(/CAP-GOV-04: matched 1; revoked 0; retired 0; refused 1; failed 0/)).toBeInTheDocument();
+    expect(await screen.findByText(/Matched 1; revoked 0; retired 0; refused 1; failed 0/)).toBeInTheDocument();
     expect(screen.getByText("dual control: a distinct approver must approve this revoke")).toBeInTheDocument();
   });
 
@@ -1749,7 +1749,7 @@ describe("lifecycle actions from the UI", () => {
       reason: "departure decommission via UI",
       signals: [{ type: "departure", identity_id: identityID, evidence_refs: ["ui:identities/decommission"] }],
     });
-    expect(await screen.findByText(/CAP-GOV-04: matched 1; revoked 1; retired 0; refused 0; failed 0/)).toBeInTheDocument();
+    expect(await screen.findByText(/Matched 1; revoked 1; retired 0; refused 0; failed 0/)).toBeInTheDocument();
   });
 
   it("removes static revocation endpoint prose from the identities page", async () => {

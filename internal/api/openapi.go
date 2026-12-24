@@ -7634,6 +7634,8 @@ func componentSchemas() map[string]*Schema {
 		// A66/A67: the jobs this agent holds under an unexpired lease and the
 		// per-agent quota (0 = none) the channel enforces on new claims.
 		"live_claims":         {Type: "array", Items: ref("AgentLiveClaim")},
+		"held_jobs":           {Type: "array", Items: ref("AgentHeldJob"), Description: "Jobs the agent holds and has not reported, also those whose lease ended. can_end says that a person may end one."},
+		"sites_served":        ref("AgentSitesServed"),
 		"claim_quota":         {Type: "integer"},
 		"claim_quota_reached": {Type: "boolean"},
 		"workload_api":        ref("AgentWorkloadAPIStatus"),
@@ -7678,6 +7680,18 @@ func componentSchemas() map[string]*Schema {
 		"attempt":          {Type: "integer"},
 		"lease_expires_at": timestamp(),
 	}, "job_id", "kind", "attempt", "lease_expires_at")
+	agentHeldJob := object(map[string]*Schema{
+		"job_id":        {Type: "integer"},
+		"kind":          str(),
+		"identity":      str(),
+		"held_since":    timestamp(),
+		"lease_ends_at": timestamp(),
+		"can_end":       {Type: "boolean"},
+	}, "job_id", "kind", "held_since", "can_end")
+	agentSites := object(map[string]*Schema{
+		"count":         {Type: "integer"},
+		"first_ends_at": timestamp(),
+	}, "count")
 	agentList := object(map[string]*Schema{
 		"agents":      {Type: "array", Items: ref("Agent")},
 		"next_cursor": str(),
@@ -9427,6 +9441,8 @@ func componentSchemas() map[string]*Schema {
 		"AgentRelayCapability":                  agentRelayCapability,
 		"AgentReportedCapability":               agentReportedCapability,
 		"AgentLiveClaim":                        agentLiveClaim,
+		"AgentHeldJob":                          agentHeldJob,
+		"AgentSitesServed":                      agentSites,
 		"AgentList":                             agentList,
 		"EnrollmentTokenRequest":                enrollmentTokenReq,
 		"EnrollmentToken":                       enrollmentToken,

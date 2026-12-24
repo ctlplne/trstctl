@@ -312,28 +312,25 @@ docs.example.test  127.0.0.1:443  /etc/nginx/tls/docs
 ```
 
 ```bash
-mkdir -p sites
 while read -r name address files; do
-  site="sites/$name"
-  [ -s "$site.binding.json" ] && continue
-  jq --arg name "$name" --arg address "$address" --arg files "$files" '
+  trstctl-cli identities list --q "$name" --all |
+    jq -e --arg name "$name" '.items[] | select(.name == $name and .status != "retired" and .status != "revoked")' > /dev/null &&
+    { echo "$name exists already"; continue; }
+  request="$(jq --arg name "$name" --arg address "$address" --arg files "$files" '
     .identity_name = $name | .reason = "onboarding" | .target.name = "web-1-" + $name
     | .target.config += {cert_path: ($files + ".crt"), key_path: ($files + ".key"),
-        verify_address: $address, verify_server_name: $name}' endpoint.json > "$site.json"
-  trstctl-cli lifecycle endpoint-bindings preview -f "$site.json" > "$site.preview.json" &&
-    jq --slurpfile preview "$site.preview.json" \
-      '. + {preview_fingerprint: $preview[0].request_fingerprint}' "$site.json" > "$site.request.json"
-  [ -s "$site.request.json" ] && trstctl-cli --idempotency-key "onboard-$name" \
-    lifecycle endpoint-bindings create -f "$site.request.json" > "$site.binding.json" ||
-    echo "$name was not set up" >&2
+        verify_address: $address, verify_server_name: $name}' endpoint.json)" &&
+  fingerprint="$(printf '%s' "$request" | trstctl-cli lifecycle endpoint-bindings preview -f - |
+    jq -er .request_fingerprint)" &&
+  printf '%s' "$request" | jq --arg fp "$fingerprint" '. + {preview_fingerprint: $fp}' |
+    trstctl-cli --idempotency-key "onboard-$name" lifecycle endpoint-bindings create -f - > /dev/null &&
+  echo "$name is set up" || echo "$name was not set up" >&2
 done < sites.txt
 ```
 
-The `sites` folder only holds the requests of this loop. Nothing else reads it: the later steps
-find the sites of a host by the agent's name. A site that is refused changes nothing. Run the loop again after the fix, or when the
-connection was lost: it skips the sites that have their answer, and repeats an unanswered
-request under the same key, so nothing is set up twice. The certificates arrive within
-a minute or two. `trstctl-cli identities list --q example.test --all` shows the state of
+The loop keeps no files besides your list. A site that is refused changes nothing. Run the loop again
+after the fix, or when the connection was lost: it skips the sites that exist and repeats the
+others under the same key, so nothing is set up twice. The certificates arrive within a minute or two. `trstctl-cli identities list --q example.test --all` shows the state of
 each, and **Certificates** counts those that need you.
 
 To renew now instead of waiting for the renewal window, preview and authorize in the

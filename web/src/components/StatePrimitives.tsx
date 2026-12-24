@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "@/i18n/I18nProvider";
+import { HeldByAgentLink } from "@/components/HeldByAgentLink";
 
 export function LoadingState({ children }: { children: ReactNode }) {
   return (
@@ -18,7 +19,12 @@ export function ErrorState({ title, children }: { title: string; children?: Reac
       className="min-w-0 max-w-full rounded-control border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm wrap-anywhere"
     >
       <p className="font-medium text-destructive">{title}</p>
-      {children && <div className="mt-1 min-w-0 text-muted-foreground">{children}</div>}
+      {children && (
+        <div className="mt-1 min-w-0 text-muted-foreground">
+          {children}
+          <HeldByAgentLink message={children} />
+        </div>
+      )}
     </div>
   );
 }

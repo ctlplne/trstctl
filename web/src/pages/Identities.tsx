@@ -42,6 +42,8 @@ import { RevokeCertificateInstead } from "@/pages/identities/RevokeCertificateIn
 import { IdentityIssuerEvidence } from "@/pages/identities/IdentityIssuerEvidence";
 import { IdentityRenewalHold } from "@/pages/identities/IdentityRenewalHold";
 import { IdentityRenewalFailure } from "@/pages/identities/IdentityRenewalFailure";
+import { HeldByAgentLink } from "@/components/HeldByAgentLink";
+import { CloseSitesDialog, type SiteToClose } from "@/pages/identities/CloseSitesDialog";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { RevocationApprovalWait } from "@/components/RevocationApprovalWait";
 import { RevocationCommand, revocationApproval, type RevocationApproval } from "@/lib/revocationApproval";
@@ -466,8 +468,12 @@ export function Identities() {
   const [settledQuery, setSettledQuery] = useState("");
   const [kindFilter, setKindFilter] = useState<KindFilter>("all");
   const [pageCursors, setPageCursors] = useState<string[]>([""]);
+  const agentFilter = searchParams.get("agent") ?? "";
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false);
+  const [closingSites, setClosingSites] = useState<SiteToClose[] | null>(null);
+  // A window opened from the identity's page has to sit inside that page's drawer, or the drawer covers it.
+  const [closingInDrawer, setClosingInDrawer] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkReason, setBulkReason] = useState<BulkRevokeRequest["reason"]>("keyCompromise");
   const [bulkCommand] = useState(() => new RevocationCommand());
@@ -502,13 +508,13 @@ export function Identities() {
   const searchWaiting = query.trim() !== settledQuery;
   const searchCursor = pageCursors[pageCursors.length - 1] ?? "";
   const searchPage = useApiQuery(
-    ["identity-search", user?.tenant_id, user?.subject, (user?.permissions ?? []).join("|"), settledQuery, kindFilter, searchCursor],
+    ["identity-search", user?.tenant_id, user?.subject, (user?.permissions ?? []).join("|"), settledQuery, kindFilter, searchCursor, agentFilter],
     ({ signal }) =>
       api.identityPage({
         limit: 50,
         cursor: searchCursor || undefined,
-        query: settledQuery || undefined,
-        kind: kindFilter === "all" ? undefined : kindFilter,
+        // The server answers a list by agent alone, without a search or a kind.
+        ...(agentFilter ? { agent: agentFilter } : { query: settledQuery || undefined, kind: kindFilter === "all" ? undefined : kindFilter }),
         signal,
       }),
     { enabled: !searchWaiting, live: { intervalMs: 10_000 } },
@@ -889,6 +895,21 @@ export function Identities() {
   const signingUnresolved = observedSigning && unresolvedIssuance(observedSigning);
   // A revocation of an identity whose site keeps running asks first what the person wants.
   const choosingEnd = Boolean(pending?.to === "revoked" && transitionPreview.plan?.ready && transitionPreview.plan.served_certificate_id && !endChosen);
+  function closeSitesDialog(inDrawer: boolean) {
+    if (!closingSites || closingInDrawer !== inDrawer) return null;
+    return (
+      <CloseSitesDialog
+        sites={closingSites}
+        onClose={() => setClosingSites(null)}
+        onChanged={() => {
+          setSelectedIds(new Set());
+          void load();
+          void loadEvidence();
+        }}
+      />
+    );
+  }
+
   return (
     <section aria-labelledby="identities-heading">
       <PageHeader
@@ -988,11 +1009,26 @@ export function Identities() {
           >
             {translateNow("source.bulk.revoke.selected.53f4891ce3")}
           </Button>
+          <Can permission="identities:write">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setClosingInDrawer(false);
+                setClosingSites(selectedRows.map((identity) => ({ id: identity.id, name: identity.name })));
+              }}
+            >
+              {t("closeSites.actionMany")}
+            </Button>
+          </Can>
           <Button type="button" size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>
             {translateNow("source.clear.selection.cea4d2e010")}
           </Button>
         </div>
       )}
+
+      {closeSitesDialog(false)}
 
       {bulkConfirmOpen && (
         <Dialog
@@ -1089,6 +1125,14 @@ export function Identities() {
 
       {items && items.length > 0 && (
         <div id="manual-lifecycle-transitions" className="space-y-3">
+          {agentFilter && (
+            <p role="status" className="flex flex-wrap items-center gap-2 rounded-control border border-border bg-muted/30 px-3 py-2 text-sm">
+              <span>{t("identities.agentFilter", { agent: agentFilter })}</span>
+              <Link to="/identities" className="font-medium text-brand-accent underline">
+                {t("identities.agentFilter.clear")}
+              </Link>
+            </p>
+          )}
           <DataGrid
             ariaLabel="Credential identities and their lifecycle state"
             rows={filteredItems}
@@ -1339,12 +1383,18 @@ export function Identities() {
             if (!selectedId) return;
             setTransitionReasons((current) => ({ ...current, [selectedId]: value }));
           }}
+          onCloseSite={() => {
+            if (!detail) return;
+            setClosingInDrawer(true);
+            setClosingSites([{ id: detail.id, name: detail.name }]);
+          }}
           onTransition={(to, label, returnFocus) => {
             if (!detail) return;
             pendingReturnFocusRef.current = returnFocus ?? null;
             request(detail, to, label, transitionReasons[detail.id]);
           }}
         />
+        {closeSitesDialog(true)}
         {pending && (
           <Dialog
             open
@@ -1379,6 +1429,7 @@ export function Identities() {
             {transitionPreview.error && (
               <div role="alert" className="mt-4 rounded-control border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
                 <p>{transitionPreview.error}</p>
+                <HeldByAgentLink message={transitionPreview.error} />
                 <Button type="button" size="sm" variant="outline" className="mt-2" onClick={() => void reviewTransition(pending, pendingReason, pendingCSR)}>
                   {translateNow("identities.lifecycle.reviewRetry")}
                 </Button>
@@ -1857,6 +1908,7 @@ function IdentityDetailPanel({
   reason,
   onReasonChange,
   onTransition,
+  onCloseSite,
 }: {
   identity: Identity | null;
   /** The whole list, to tell whether anything has taken a revoked identity's place. */
@@ -1870,6 +1922,7 @@ function IdentityDetailPanel({
   reason: string;
   onReasonChange: (value: string) => void;
   onTransition: (to: TransitionTo, label: string, returnFocus?: HTMLButtonElement) => void;
+  onCloseSite: () => void;
 }) {
   const { locale, timeZone } = useTranslation();
   const formatDate = (value?: string) => formatDateTimePolicy(value, { locale, timeZone });
@@ -2031,6 +2084,16 @@ function IdentityDetailPanel({
                 })}
               </div>
             ) : null}
+            {["x509_certificate", "x509"].includes(identity.kind) && state !== "retired" && (
+              <Can permission="identities:write">
+                <div className="mt-3">
+                  <Button type="button" size="sm" variant="outline" onClick={onCloseSite}>
+                    {translateNow("closeSites.action")}
+                  </Button>
+                  <p className="mt-1 max-w-xs text-xs text-muted-foreground">{translateNow("closeSites.actionHelp")}</p>
+                </div>
+              </Can>
+            )}
 
             <details className="group mt-4 border-t border-border pt-3">
               <summary className="cursor-pointer text-sm font-medium text-muted-foreground marker:text-muted-foreground">

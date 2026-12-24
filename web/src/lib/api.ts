@@ -145,6 +145,8 @@ import type {
   AgentList as GenAgentList,
   AgentCertRevocation,
   AgentCertRevocationRequest,
+  AgentJobEndRequest,
+  AgentJobEndResponse,
   AgentOffboardRequest,
   AgentOffboardResponse,
   AgentRoleGrantRequest,
@@ -469,6 +471,9 @@ import type {
   IdentityApplicationApprovalPage,
   IdentityApplicationView,
   IdentityTransitionPreview as GenIdentityTransitionPreview,
+  IdentityCloseItem,
+  IdentityCloseRequest,
+  IdentityCloseResult,
   IdentityConnectorTargetRequest,
   IdentityRequest,
   IncidentExecution,
@@ -1034,6 +1039,10 @@ export interface DiscoveryFindingListOptions {
   runId?: string;
   sourceKind?: string;
   kind?: string;
+  /** Leave out the findings of one kind, such as the roots that hosts trust. */
+  excludeKind?: string;
+  /** Only the findings that still need a decision, or only the others. */
+  state?: "open" | "closed";
   triageStatus?: DiscoveryTriageFilter;
   /** A172-L2: every finding that names one certificate or key fingerprint. */
   fingerprint?: string;
@@ -1673,6 +1682,9 @@ export type {
   GraphReachable,
   GraphReachers,
   GraphResponse,
+  IdentityCloseItem,
+  IdentityCloseRequest,
+  IdentityCloseResult,
   IdentityConnectorTargetRequest,
   IncidentExecution,
   IncidentExecutionList,
@@ -2702,7 +2714,7 @@ export interface Api {
   caDiscoveryInventory(): Promise<CADiscovery>;
   identities(): Promise<Identity[]>;
   identityStatusSummary(): Promise<IdentityStatusCounts>;
-  identityPage(options?: { limit?: number; cursor?: string; query?: string; kind?: string; signal?: AbortSignal }): Promise<IdentityList>;
+  identityPage(options?: { limit?: number; cursor?: string; query?: string; kind?: string; agent?: string; signal?: AbortSignal }): Promise<IdentityList>;
   /** AUD-77: real pending intents only; lifecycle inventory is not an approval queue. */
   approvalRequests(): Promise<PendingApprovalRequest[]>;
   /** One newest-first page across all statuses; a completed decision stays visible after it leaves the pending queue. */
@@ -2777,6 +2789,8 @@ export interface Api {
   previewEnrollmentPlan(input?: EnrollmentTokenRequest): Promise<EnrollmentPlanPreview>;
   createEnrollmentToken(input?: EnrollmentTokenRequest): Promise<EnrollmentToken>;
   offboardAgent(id: string, input: AgentOffboardRequest): Promise<AgentOffboardResponse>;
+  /** Ends a job that the agent holds and will not report. */
+  endAgentJob(id: string, jobID: number, input: AgentJobEndRequest, idempotencyKey?: string): Promise<AgentJobEndResponse>;
   /** grantAgentRoles records the roles an agent's next certificate carries;
    * its next renewal signs them (needs agents:relay.grant). */
   grantAgentRoles(id: string, input: AgentRoleGrantRequest): Promise<Agent>;
@@ -3224,6 +3238,8 @@ export interface Api {
   evaluateLeafFromCA(id: string, input: CAIssueLeafRequest): Promise<CALeafEvaluation>;
   bulkRevokeCertificates(input: BulkRevokeRequest, idempotencyKey?: string): Promise<BulkRevokeResult>;
   bulkRevokeIdentities(input: BulkRevokeRequest, idempotencyKey?: string): Promise<BulkRevokeResult>;
+  /** Takes sites out of service; with `preview` it only says what would happen. */
+  closeIdentities(input: IdentityCloseRequest, idempotencyKey?: string): Promise<IdentityCloseResult>;
   connectorTarget(id: string): Promise<DeploymentTarget>;
   connectorTargetImpact(id: string): Promise<ChangeImpact>;
   profileImpact(name: string): Promise<ChangeImpact>;
@@ -3865,7 +3881,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     return { total: summary.total, by_status: byStatus };
   },
   identityPage: (options) =>
-    req<IdentityList>(`/api/v1/identities${pageQueryString(options)}`, {
+    req<IdentityList>(`/api/v1/identities${pageQueryString(options, options?.agent, "agent")}`, {
       signal: options?.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000),
     }),
   approvalRequests: allPendingApprovalRequests,
@@ -3989,6 +4005,8 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     }),
   createEnrollmentToken: (input) => mutate<EnrollmentToken>("POST", "/api/v1/agents/enrollment-tokens", enrollmentTokenRequest(input)),
   offboardAgent: (id, input) => mutate<AgentOffboardResponse>("POST", `/api/v1/agents/${encodeURIComponent(id)}/offboard`, input),
+  endAgentJob: (id, jobID, input, idempotencyKey) =>
+    mutate<AgentJobEndResponse>("POST", `/api/v1/agents/${encodeURIComponent(id)}/jobs/${jobID}/end`, input, idempotencyKey),
   grantAgentRoles: (id, input) => mutate<Agent>("POST", `/api/v1/agents/${encodeURIComponent(id)}/roles`, input),
   discoveryCapabilities: () => req<DiscoveryCapabilityCatalog>("/api/v1/discovery/capabilities"),
   previewDiscoveryPlan: (input) => mutate<DiscoveryPlanPreview>("POST", "/api/v1/discovery/plans/preview", input),
@@ -4038,6 +4056,8 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     if (options?.runId) qs.set("run_id", options.runId);
     if (options?.sourceKind) qs.set("source_kind", options.sourceKind);
     if (options?.kind) qs.set("kind", options.kind);
+    if (options?.excludeKind) qs.set("exclude_kind", options.excludeKind);
+    if (options?.state) qs.set("state", options.state);
     if (options?.triageStatus) qs.set("triage_status", options.triageStatus);
     if (options?.fingerprint) qs.set("fingerprint", options.fingerprint);
     if (options?.totals) qs.set("totals", "true");
@@ -4626,6 +4646,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   issueLeafFromCA: (id, input) => mutate<CAIssuedLeaf>("POST", `/api/v1/ca/authorities/${encodeURIComponent(id)}/issue`, input),
   bulkRevokeCertificates: (input, idempotencyKey) => mutate<BulkRevokeResult>("POST", "/api/v1/certificates/bulk-revoke", input, idempotencyKey),
   bulkRevokeIdentities: (input, idempotencyKey) => mutate<BulkRevokeResult>("POST", "/api/v1/identities/bulk-revoke", input, idempotencyKey),
+  closeIdentities: (input, idempotencyKey) => mutate<IdentityCloseResult>("POST", "/api/v1/identities/close", input, idempotencyKey),
   connectorTarget: (id) => req<DeploymentTarget>(`/api/v1/connectors/targets/${encodeURIComponent(id)}`),
   connectorTargetImpact: (id) => req<ChangeImpact>(`/api/v1/connectors/targets/${encodeURIComponent(id)}/impact`),
   profileImpact: (name) => req<ChangeImpact>(`/api/v1/profiles/impact/${encodeURIComponent(name)}`),

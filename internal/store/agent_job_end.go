@@ -101,3 +101,45 @@ func (s *Store) AgentJobHoldingTargetTx(ctx context.Context, tx pgx.Tx, tenantID
 	}
 	return hold, err == nil, err
 }
+
+// HeldAgentJobListing is one job an agent holds without having reported it, with the name of the
+// identity it works for where the job names one.
+type HeldAgentJobListing struct {
+	AgentHold    AgentJobHold
+	IdentityName string
+}
+
+// maxHeldJobListing bounds one read: a tenant with more held jobs than this has a bigger
+// problem than a long list.
+const maxHeldJobListing = 1000
+
+// HeldAgentJobs lists, keyed by agent ID, every job that an agent holds and has not reported,
+// whether or not its lease still runs. Live says that the agent may still finish it.
+func (s *Store) HeldAgentJobs(ctx context.Context, tenantID string) (map[string][]HeldAgentJobListing, error) {
+	out := map[string][]HeldAgentJobListing{}
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT o.claimed_by_agent_id::text, o.id, o.destination, coalesce(a.name, ''), o.created_at, o.claim_expires_at,
+			   (o.claim_expires_at > now() AND coalesce(a.status, '') <> 'offboarded'), coalesce(i.name, '')
+			  FROM outbox o
+			  LEFT JOIN agents a ON a.tenant_id = o.tenant_id AND a.id = o.claimed_by_agent_id
+			  LEFT JOIN identities i ON i.tenant_id = o.tenant_id AND i.id::text = CASE WHEN o.destination IN
+			       ('ca.issue', 'ca.renew', 'endpoint.renew', 'connector.deploy', 'connector.rollback')
+			       THEN convert_from(o.payload, 'UTF8')::jsonb->>'identity_id' END
+			 WHERE o.tenant_id = $1 AND o.claimed_by_agent_id IS NOT NULL AND o.claim_completed_at IS NULL
+			 ORDER BY o.id LIMIT $2`, tenantID, maxHeldJobListing)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var listing HeldAgentJobListing
+			hold := &listing.AgentHold
+			if err := rows.Scan(&hold.AgentID, &hold.Row, &hold.Destination, &hold.AgentName, &hold.QueuedAt, &hold.LeaseEnds, &hold.Live, &listing.IdentityName); err != nil {
+				return err
+			}
+			out[hold.AgentID] = append(out[hold.AgentID], listing)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
