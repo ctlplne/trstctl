@@ -54,12 +54,13 @@ func (s *Store) OwnCertificateAt(ctx context.Context, tenantID, fingerprint, add
 // certificatesRenewingSQL selects the fingerprints of the tenant's certificates that end within
 // 30 days and that nobody has to act on: trstctl renews them for an endpoint in service, or
 // their own client does, and neither is late. now is $2.
-var certificatesRenewingSQL = `WITH ` + needsActionWithSQL(2) + `
-	SELECT c.fingerprint FROM certificates c ` + certificateRenewalJoinSQL + `
-	 WHERE c.tenant_id = $1 AND c.status = 'active' AND c.not_after > $2::timestamptz AND c.not_after <= $2::timestamptz + interval '30 days'
+var certificatesRenewingSQL = `WITH ` + needsActionWithSQL(2) + certificatesEndingSoonSQL + `
 	   AND ` + certificateMeasured("c") + ` AND NOT ` + certificateNeedsActionSQL(2) + `
 	   AND (` + clientRenewedSQL + ` OR (served.fingerprint IS NOT NULL
 	        AND $2::timestamptz < c.not_after - (c.not_after - ` + certificateBegan("c") + `) / 6))`
+
+const certificatesEndingSoonSQL = ` SELECT c.fingerprint FROM certificates c ` + certificateRenewalJoinSQL + `
+	 WHERE c.tenant_id = $1 AND c.status = 'active' AND c.not_after > $2::timestamptz AND c.not_after <= $2::timestamptz + interval '30 days'`
 
 // CertificatesRenewingTx returns the fingerprints of certificatesRenewingSQL as a set. The time
 // is the caller's, so that a replayed event reads the same.
