@@ -126,7 +126,7 @@ func TestApprovalWaitingCommandKeepsItsKeyUntilItIsDone(t *testing.T) {
 	if err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("memory file = (%v, %v), want mode 0600", info, err)
 	}
-	raw, _ := os.ReadFile(filepath.Join(dir, "approval-keys.json"))
+	raw, _ := os.ReadFile(filepath.Join(dir, "approval-keys.json")) // #nosec G304 -- the test's own folder (CWE-22)
 	for _, secret := range []string{"sha256:aa", "tenant-1"} {
 		if strings.Contains(string(raw), secret) {
 			t.Fatalf("memory file holds %q: %s", secret, raw)

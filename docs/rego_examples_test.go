@@ -29,7 +29,7 @@ func regoExamples(t *testing.T) []regoExample {
 		if walkErr != nil || entry.IsDir() || !strings.HasSuffix(path, ".md") {
 			return walkErr
 		}
-		raw, err := os.ReadFile(path)
+		raw, err := os.ReadFile(path) // #nosec G304 -- walks the repository's own documentation (CWE-22)
 		if err != nil {
 			return err
 		}

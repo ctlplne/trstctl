@@ -349,7 +349,10 @@ describe("DESIGN-002 answer-first API playground", () => {
         },
       },
     };
-    vi.mocked(globalThis.fetch).mockResolvedValue(new Response(JSON.stringify(guardedSpec), { status: 200, headers: { "Content-Type": "application/json" } }));
+    // The console shell fetches too, and a response can be read only once.
+    vi.mocked(globalThis.fetch).mockImplementation(
+      async () => new Response(JSON.stringify(guardedSpec), { status: 200, headers: { "Content-Type": "application/json" } }),
+    );
     renderRoute();
     await openPlayground(user);
     await selectOperation(user, /getEditions/i);

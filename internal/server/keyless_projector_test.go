@@ -85,7 +85,7 @@ func TestKeylessProjectorsAreOnlyInReviewedFiles(t *testing.T) {
 			if strings.HasSuffix(path, "_test.go") {
 				continue
 			}
-			source, err := os.ReadFile(path)
+			source, err := os.ReadFile(path) // #nosec G304 -- a source file of this repository (CWE-22)
 			if err != nil {
 				t.Fatal(err)
 			}

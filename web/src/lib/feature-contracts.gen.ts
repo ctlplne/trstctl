@@ -4450,6 +4450,8 @@ export const canonicalCapabilities = [
             "OpenAPI operationId: proveEnrollmentDiagnosticFixed",
             "OpenAPI operationId: getDRPosture",
             "OpenAPI operationId: getUpgradePreflight",
+            "OpenAPI operationId: getRestoreNotice",
+            "OpenAPI operationId: acknowledgeRestoreNotice",
             "CLI command: connectors catalog",
             "CLI command: connector target list",
             "CLI command: connector target get",
@@ -4471,7 +4473,10 @@ export const canonicalCapabilities = [
             "CLI command: enrollment diagnostics support-addendum",
             "CLI command: enrollment diagnostics prove-fixed",
             "CLI command: platform dr-posture",
-            "CLI command: platform upgrade-preflight"
+            "CLI command: platform upgrade-preflight",
+            "CLI command: platform restore-notice",
+            "CLI command: platform restore-notice acknowledge",
+            "CLI command: revocation compare"
           ]
         }
       },
@@ -7033,6 +7038,8 @@ export const canonicalCapabilities = [
             "CLI command: access members upsert",
             "CLI command: access profile set",
             "CLI command: access members offboard",
+            "CLI command: access members signed-in",
+            "CLI command: access members end-sessions",
             "CLI command: capabilities list"
           ]
         }

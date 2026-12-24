@@ -62,6 +62,12 @@ pipelines on a test installation first.
   do not allow it, the built-in CA stays, and the Protocols page says so.
 - **CMP refusals are signed CMP error messages** in an HTTP 200 answer. They were bare HTTP
   400 and 403.
+- **A certificate request that its profile refuses fails when it is made** (`409`, code
+  `profile_refused`, with the rule). It was accepted and failed later.
+- **A scan sends one message for each owner** with its urgent findings, not one for each
+  finding. A receiver that opens a ticket for every message gets one for each scan.
+- **An approved command runs under the key of the request.** The same command with another
+  `Idempotency-Key` is refused (`approval_already_granted`) and names the approved request.
 - **Offboarding ends more**: privileged sessions, SSH certificates, waiting requests and the
   emergency responder entry. An operator can no longer revoke an administrator's access keys.
 - **Command line**: `trstctl-cli` waits two minutes for an answer instead of 30 seconds, `trstctl

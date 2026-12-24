@@ -79,7 +79,7 @@ func TestFullBackupCarriesTheControlPlaneKeysOfASplitLayout(t *testing.T) {
 		t.Fatal(err)
 	}
 	sealed := filepath.Join(target.Signer.KeyStoreDir, agidReachabilityKeyFile)
-	if got, err := os.ReadFile(sealed); err != nil || string(got) != "sealed verdict key" {
+	if got, err := os.ReadFile(sealed); err != nil || string(got) != "sealed verdict key" { // #nosec G304 -- the test's own folder (CWE-22)
 		t.Fatalf("restored sealed verdict key = %q, %v", got, err)
 	}
 	if _, err := os.Stat(filepath.Join(target.Backup.SignerKeyStoreDir, "issuing-ca.key")); err != nil {

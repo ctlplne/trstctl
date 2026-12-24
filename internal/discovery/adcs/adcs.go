@@ -406,7 +406,7 @@ func validityPeriodSeconds(values [][]byte) int64 {
 	if len(values) != 1 || len(values[0]) != 8 {
 		return 0
 	}
-	interval := int64(binary.LittleEndian.Uint64(values[0]))
+	interval := int64(binary.LittleEndian.Uint64(values[0])) // #nosec G115 -- the attribute is a signed interval in two's complement (CWE-190)
 	if interval >= 0 || interval < -int64(100*365*24*time.Hour/100) {
 		return 0
 	}

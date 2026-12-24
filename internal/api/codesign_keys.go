@@ -124,20 +124,19 @@ func (a *API) listCodeSigningKeys(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) disableCodeSigningKey(w http.ResponseWriter, r *http.Request) {
-	a.setCodeSigningKeyDisabled(w, r, true)
+	a.setCodeSigningKeyDisabled(w, r, r.Header.Get("Idempotency-Key"), true)
 }
 
 func (a *API) enableCodeSigningKey(w http.ResponseWriter, r *http.Request) {
-	a.setCodeSigningKeyDisabled(w, r, false)
+	a.setCodeSigningKeyDisabled(w, r, r.Header.Get("Idempotency-Key"), false)
 }
 
-func (a *API) setCodeSigningKeyDisabled(w http.ResponseWriter, r *http.Request, disabled bool) {
+func (a *API) setCodeSigningKeyDisabled(w http.ResponseWriter, r *http.Request, idempotencyKey string, disabled bool) {
 	svc, ok := a.codeSigningKeyOperations()
 	if !ok {
 		a.writeError(w, codeSigningDisabledProblem())
 		return
 	}
-	idempotencyKey := r.Header.Get("Idempotency-Key")
 	if idempotencyKey == "" {
 		a.writeError(w, errStatus(http.StatusBadRequest, "Idempotency-Key header is required for mutations"))
 		return

@@ -1366,10 +1366,10 @@ func rememberApprovalKey(memory *approvalMemory, status int, body []byte, key st
 	if memory == nil {
 		return
 	}
-	switch {
-	case status/100 == 2:
+	switch status / 100 {
+	case 2:
 		memory.forget(warn)
-	case status/100 == 4:
+	case 4:
 		switch classifyApprovalAnswer(body) {
 		case approvalWaiting:
 			memory.remember(key, warn)
