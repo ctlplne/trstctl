@@ -136,18 +136,18 @@ func TestServedManagedHostKeyInventoryReconcilesExactDelivery(t *testing.T) {
 	if first.ID != second.ID || second.TriageStatus != "managed" || second.ManagedIdentityID == nil || *second.ManagedIdentityID != identity.ID || second.RiskScore >= 80 || second.SeenCount != 2 {
 		t.Fatalf("same host/key reconnect = first %+v, second %+v; want one managed finding with two sightings", first, second)
 	}
-	riskAlerts := func(findingID string) int {
+	riskAlerts := func() int {
 		t.Helper()
 		var count int
 		if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
-			return tx.QueryRow(ctx, `SELECT count(*) FROM outbox WHERE tenant_id=$1 AND idempotency_key=$2`,
-				h.tenant, "urgent-risk:"+findingID).Scan(&count)
+			return tx.QueryRow(ctx, `SELECT count(*) FROM outbox WHERE tenant_id=$1 AND destination='notification.risk'`,
+				h.tenant).Scan(&count)
 		}); err != nil {
 			t.Fatal(err)
 		}
 		return count
 	}
-	if count := riskAlerts(first.ID); count != 0 {
+	if count := riskAlerts(); count != 0 {
 		t.Fatalf("managed key reconnect queued %d urgent alerts", count)
 	}
 	if err := h.srv.orch.SupersedeCertificate(ctx, h.tenant, info.SHA256Fingerprint, info.SerialNumber, "replacement", time.Now().UTC()); err != nil {
@@ -163,7 +163,7 @@ func TestServedManagedHostKeyInventoryReconcilesExactDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	restored := report(host.client, info.SPKISHA256, path)
-	if restored.ID != first.ID || restored.TriageStatus != "managed" || restored.RiskScore >= 80 || riskAlerts(first.ID) != 0 {
+	if restored.ID != first.ID || restored.TriageStatus != "managed" || restored.RiskScore >= 80 || riskAlerts() != 0 {
 		t.Fatalf("restored key after recorded rollback was flagged as foreign: %+v", restored)
 	}
 	// The agent scanner's file-mode behavior has its own tests. A report that
@@ -205,11 +205,12 @@ func TestServedManagedHostKeyInventoryReconcilesExactDelivery(t *testing.T) {
 	if err != nil || len(foreignScan) != 1 || foreignScan[0].Fingerprint == info.SPKISHA256 {
 		t.Fatalf("replacement key scan = %+v, %v; want a different public key at the same path", foreignScan, err)
 	}
+	before := riskAlerts()
 	foreign := report(host.client, foreignScan[0].Fingerprint, path)
 	if foreign.TriageStatus != "unmanaged" || foreign.RiskScore != 85 {
 		t.Fatalf("foreign key at managed path was hidden: %+v", foreign)
 	}
-	if count := riskAlerts(foreign.ID); count != 1 {
-		t.Fatalf("foreign key queued %d urgent alerts, want one", count)
+	if count := riskAlerts() - before; count != 1 {
+		t.Fatalf("the report of the foreign key queued %d risk messages, want one", count)
 	}
 }

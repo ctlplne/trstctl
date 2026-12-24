@@ -195,6 +195,8 @@ func networkFields() []Field {
 // the MCP probe's (P7's network probe), which only a network source has.
 func networkSourceFields() []Field {
 	return append(networkFields(),
+		field("new_certificate_alerts", "Certificates that nobody ordered", "boolean", false, false, true,
+			"On by default. When a later scan finds a certificate that trstctl did not issue and the inventory did not hold, the message at the end of the scan lists it. Set false to leave that list out."),
 		field("mcp", "Look for MCP servers", "boolean", false, false, true,
 			"Also send each target the MCP initialize request, never a credential, and record whether an MCP server answers and the authorization it requires."),
 		field("mcp_schemes", "MCP schemes", "string_list", false, false, true,

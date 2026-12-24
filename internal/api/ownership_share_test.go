@@ -2,7 +2,11 @@
 
 package api
 
-import "testing"
+import (
+	"testing"
+
+	"trstctl.com/trstctl/internal/store"
+)
 
 // One assignment answers for a certificate and every place discovery found it, whichever of
 // them the owner was given to.
@@ -28,5 +32,19 @@ func TestShareCertificateOwnersByFingerprint(t *testing.T) {
 	shareCertificateOwners(items)
 	if items[1].OwnerID != "team-a" || items[2].OwnerID != "team-a" {
 		t.Fatalf("places took %q and %q, want the certificate's own owner", items[1].OwnerID, items[2].OwnerID)
+	}
+}
+
+// A certificate seen at an endpoint is named by its subject and its place.
+func TestFindingDisplayNameNamesTheCertificateAndItsPlace(t *testing.T) {
+	cert := store.DiscoveryFinding{Kind: "x509_certificate", Ref: "10.0.0.5:443"}
+	if got := findingDisplayName(cert, map[string]any{"subject": "CN=billing.estate.test"}); got != "billing.estate.test at 10.0.0.5:443" {
+		t.Fatalf("name = %q", got)
+	}
+	if got := findingDisplayName(cert, map[string]any{}); got != "10.0.0.5:443" {
+		t.Fatalf("a certificate without a subject is named %q", got)
+	}
+	if got := findingDisplayName(store.DiscoveryFinding{Kind: "token", Ref: "ci/admin"}, map[string]any{"display_name": "CI admin token", "subject": "CN=x"}); got != "CI admin token" {
+		t.Fatalf("a named finding is called %q", got)
 	}
 }

@@ -664,87 +664,15 @@ func (s *Store) ApplyDiscoveryFindingRecordedTx(ctx context.Context, tx pgx.Tx, 
 	return err
 }
 
-// ApplyDiscoveryFindingRecordedWithAlertTx projects one finding and its
-// canonical urgent-risk notification intent atomically (AN-2/AN-6). The caller
-// supplies a closed, credential-free alert payload derived from the same score
-// contract used by the headline summary. Empty alert fields mean this finding
-// is below the urgent bands.
-func (s *Store) ApplyDiscoveryFindingRecordedWithAlertTx(
-	ctx context.Context,
-	tx pgx.Tx,
-	f DiscoveryFinding,
-	alertDestination string,
-	alertPayload []byte,
-	alertKey string,
-) error {
-	if (alertDestination == "") != (len(alertPayload) == 0) ||
-		(alertDestination == "") != (alertKey == "") {
-		return errors.New("store: discovery risk alert intent is incomplete")
-	}
+// ApplyDiscoveryFindingProjectedTx projects one finding and what follows from it in the read
+// model. The message about urgent findings is not queued here: it goes out once when the run
+// ends (see EnqueueDiscoveryDigestTx), never once for each finding.
+func (s *Store) ApplyDiscoveryFindingProjectedTx(ctx context.Context, tx pgx.Tx, f DiscoveryFinding) error {
 	if err := s.ApplyDiscoveryFindingRecordedTx(ctx, tx, f); err != nil {
 		return err
 	}
 	if f.Kind == "x509_certificate" && (f.Provenance == "cloud:digicert-certcentral:"+f.Ref || f.Provenance == "cloud:sectigo-scm:"+f.Ref) {
-		if err := recordCAAccountOrderTx(ctx, tx, f); err != nil {
-			return err
-		}
-	}
-	if alertDestination == "" {
-		return nil
-	}
-	// A legacy same-run duplicate can have a higher claimed risk score than
-	// the first observation. Its projection is deliberately ignored above; do
-	// not enqueue an urgent alert for a score the read model never accepted.
-	var sameRisk, sameMetadata bool
-	if err := tx.QueryRow(ctx,
-		`SELECT risk_score = $3, metadata = $4::jsonb
-		   FROM discovery_findings WHERE tenant_id = $1::uuid AND id = $2::uuid`,
-		f.TenantID, f.ID, f.RiskScore, normalizeJSON(f.Metadata)).Scan(&sameRisk, &sameMetadata); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil // An ignored legacy alias is not the canonical finding.
-		}
-		return err
-	}
-	if !sameRisk || !sameMetadata {
-		return nil
-	}
-	// A237L4-L2: a rebuild re-projecting an event this deployment projected
-	// before queues no second effect.
-	if effectsAlreadyQueued(ctx) {
-		return nil
-	}
-
-	// The finding's natural-key insert serializes exact observation races. This
-	// second tenant+receiver lock also protects callers whose event IDs differ
-	// but intentionally bind to the same semantic alert key.
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
-		"discovery-risk-alert\x1f"+f.TenantID+"\x1f"+alertKey); err != nil {
-		return fmt.Errorf("store: lock discovery risk alert: %w", err)
-	}
-	var existingDestination string
-	err := tx.QueryRow(ctx,
-		`SELECT destination FROM outbox
-		  WHERE tenant_id = $1 AND idempotency_key = $2 ORDER BY id LIMIT 1`,
-		f.TenantID, alertKey).Scan(&existingDestination)
-	if err == nil {
-		// One urgent alert per finding: its key is the finding's. A later
-		// observation of the same finding at another score or under another
-		// name keeps the alert already raised rather than failing the whole
-		// report (P14-L2-O1); another destination under the key is still a
-		// conflict.
-		if existingDestination != alertDestination {
-			return fmt.Errorf("%w: discovery risk alert key is already bound", ErrIdempotencyConflict)
-		}
-		return nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return err
-	}
-	if _, err := tx.Exec(ctx,
-		`INSERT INTO outbox (tenant_id, destination, effect_lane, payload, idempotency_key)
-		 VALUES ($1, $2, $2, $3, $4)`,
-		f.TenantID, alertDestination, alertPayload, alertKey); err != nil {
-		return fmt.Errorf("store: enqueue discovery risk alert: %w", err)
+		return recordCAAccountOrderTx(ctx, tx, f)
 	}
 	return nil
 }

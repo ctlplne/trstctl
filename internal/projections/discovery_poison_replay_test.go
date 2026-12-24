@@ -23,6 +23,8 @@ func TestHistoricalAgentInventoryDuplicateDoesNotBlockOtherTenant(t *testing.T) 
 	appendAUD96DiscoveryBase(t, log)
 	first := mustAppendDiscoveryFindingAUD96(t, log, aud96EarlierFinding, time.Now().UTC(), 20, `{"owner":"first"}`)
 	mustAppendDiscoveryFindingAUD96(t, log, aud96EarlierFinding, time.Now().UTC(), 90, `{"owner":"changed"}`)
+	mustAppend(t, log, events.Event{Type: projections.EventDiscoveryRunCompleted, TenantID: tenantA,
+		Data: mustJSONAUD96(t, projections.DiscoveryRunCompleted{ID: aud96RunID, Status: "succeeded", Targets: 1, Discovered: 1})})
 	mustAppend(t, log, events.Event{Type: projections.EventTenantRegistered, TenantID: tenantB, Data: tenantRegistered("Healthy")})
 	mustAppend(t, log, events.Event{Type: projections.EventOwnerCreated, TenantID: tenantB, Data: ownerCreated(uuid.NewString(), "later owner")})
 	p := projections.New(s)
@@ -42,7 +44,7 @@ func TestHistoricalAgentInventoryDuplicateDoesNotBlockOtherTenant(t *testing.T) 
 		}
 		var riskAlerts int
 		if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
-			return tx.QueryRow(ctx, `SELECT count(*) FROM outbox WHERE tenant_id=$1 AND idempotency_key LIKE 'urgent-risk:%'`, tenantA).Scan(&riskAlerts)
+			return tx.QueryRow(ctx, `SELECT count(*) FROM outbox WHERE tenant_id=$1 AND idempotency_key LIKE 'urgent-risk-run:%'`, tenantA).Scan(&riskAlerts)
 		}); err != nil || riskAlerts != 0 {
 			t.Fatalf("%s queued alert for ignored risk score: count=%d err=%v", run.name, riskAlerts, err)
 		}

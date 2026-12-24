@@ -287,6 +287,13 @@ func newRankedRow(base CredentialRisk, impact graph.Impact, now time.Time) *rank
 func (r *rankedRow) addPlace(finding store.DiscoveryFinding, now time.Time) {
 	place := firstNonEmptyRisk(finding.Ref, finding.Provenance)
 	if slices.Contains(r.base.Facts.Places, place) {
+		// The certificate's own record can name the endpoint before its finding says the
+		// endpoint answers with it.
+		if servedByEndpoint(finding) && !slices.Contains(r.base.Facts.Served, place) {
+			r.base.Facts.Served = append(r.base.Facts.Served, place)
+			r.base.Facts.OnlyFiles = false
+			r.priority = contextualPriority(r.base, r.impact, now)
+		}
 		return
 	}
 	if servedByEndpoint(finding) {
@@ -581,7 +588,7 @@ func contextualPriority(base CredentialRisk, impact graph.Impact, now time.Time)
 func ladderFacts(base CredentialRisk) Facts {
 	facts := base.Facts
 	if reason := firstWeakReason(base.KeyFindings); reason != "" {
-		facts.Weak, facts.WeakReason = true, reason
+		facts.Weak, facts.WeakReason, facts.WeakCount = true, reason, strings.Count(reason, "; ")+1
 	}
 	return facts
 }

@@ -20484,6 +20484,15 @@ export const messages = {
     defaultMessage: "Use only for an isolated QA target owned by this deployment. Private-network permission does not enable it.",
     description: "Discovery loopback safety explanation.",
   },
+  "discovery.setup.newCertificateAlerts": {
+    defaultMessage: "Tell me about certificates that nobody ordered",
+    description: "Discovery network source option for the new-certificate part of a scan's message.",
+  },
+  "discovery.setup.newCertificateAlertsDescription": {
+    defaultMessage:
+      "When a later scan finds a certificate that trstctl did not issue and the inventory did not hold, the message at the end of the scan lists it. The first scan of a source sends no such list.",
+    description: "Discovery network source new-certificate option explanation.",
+  },
   "discovery.setup.mcpProbe": { defaultMessage: "MCP servers", description: "Discovery source section for the MCP network probe." },
   "discovery.setup.mcpProbeLabel": {
     defaultMessage: "Also look for MCP servers on these targets",

@@ -231,7 +231,12 @@ func (s *Server) recordRelayDiscoveryFinding(ctx context.Context, tenantID, agen
 	if kind != "x509_certificate" {
 		return nil
 	}
-	if recorded.TriageStatus == string(discovery.TriageRemediated) && recorded.TriageReason == replacedFindingReason {
+	// The recorded observation carries no triage; the stored finding says whether a scan closed it.
+	current, err := s.store.GetDiscoveryFinding(ctx, tenantID, recorded.ID)
+	if err != nil {
+		return err
+	}
+	if current.TriageStatus == string(discovery.TriageRemediated) && current.TriageReason == replacedFindingReason {
 		// The certificate is back: a rollback, or another machine behind the same address.
 		if _, err := s.orch.ResolveDiscoveryFinding(ctx, tenantID, recorded.ID, orchestrator.DiscoveryFindingResolution{
 			Status: discovery.TriageUnmanaged, Reason: "The endpoint serves this certificate again.",

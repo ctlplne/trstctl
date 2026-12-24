@@ -60,7 +60,7 @@ const networkFieldPaths = [
   "allow_loopback",
 ] as const;
 // A network source also carries the MCP probe's settings (P7's network probe).
-const networkSourceFieldPaths = [...networkFieldPaths, "mcp", "mcp_schemes", "mcp_ca_pem"] as const;
+const networkSourceFieldPaths = [...networkFieldPaths, "mcp", "mcp_schemes", "mcp_ca_pem", "new_certificate_alerts"] as const;
 const commonCloudFieldPaths = [
   "providers[].provider",
   "providers[].region",
@@ -199,6 +199,7 @@ const setupSchema = z
     excludePorts: z.string(),
     allowRFC1918: z.boolean(),
     allowLoopback: z.boolean(),
+    newCertificateAlerts: z.boolean(),
     mcpProbe: z.boolean(),
     mcpHTTP: z.boolean(),
     mcpCAPEM: z.string().trim(),
@@ -407,6 +408,7 @@ const defaults: SetupValues = {
   excludePorts: "",
   allowRFC1918: false,
   allowLoopback: false,
+  newCertificateAlerts: true,
   mcpProbe: false,
   mcpHTTP: false,
   mcpCAPEM: "",
@@ -945,6 +947,15 @@ function NetworkFields({
         </label>
       </details>
       {kind === "network" ? (
+        <label htmlFor="source-setup-new-certificates" className="flex items-start gap-3 text-sm">
+          <Checkbox {...form.register("newCertificateAlerts")} id="source-setup-new-certificates" className="mt-0.5" />
+          <span>
+            <strong>{t("discovery.setup.newCertificateAlerts")}</strong>
+            <span className="mt-0.5 block text-muted-foreground">{t("discovery.setup.newCertificateAlertsDescription")}</span>
+          </span>
+        </label>
+      ) : null}
+      {kind === "network" ? (
         <details className="rounded-panel border border-border p-4" open={values.mcpProbe}>
           <summary className="cursor-pointer font-medium">{t("discovery.setup.mcpProbe")}</summary>
           <label htmlFor="source-setup-mcp" className="mt-3 flex items-start gap-3 text-sm">
@@ -1258,6 +1269,7 @@ function buildConfig(values: SetupValues): Record<string, unknown> {
       relay_agent_id: values.relayAgentID,
       allow_rfc1918: values.allowRFC1918,
       allow_loopback: values.allowLoopback,
+      ...(values.kind === "network" && !values.newCertificateAlerts ? { new_certificate_alerts: false } : {}),
       ...(values.kind === "network" && values.mcpProbe
         ? { mcp: true, mcp_schemes: values.mcpHTTP ? ["https", "http"] : ["https"], mcp_ca_pem: values.mcpCAPEM }
         : {}),

@@ -93,12 +93,19 @@ included credential-score and contextual-priority projections, reports each
 projection's analyzed/critical/high counts, and deduplicates their union by
 `credential_id`. Dashboard and Risk consume this same contract. A failed projection
 read is an unavailable summary, never a fabricated zero. Recording a critical or high
-discovery finding atomically creates one `notification.risk` / `risk.urgent` outbox
-intent from the same score band; replaying the immutable event reuses the same
-idempotency key rather than creating a second alert. The alert is the finding's: a
-later run that observes the same finding at another score (a certificate distrusted
-since, say) records the finding at its new score and keeps the alert already raised
-(P14-L2-O1).
+discovery finding is reported when the scan that saw it ends: one `notification.risk` /
+`risk.urgent` message for each scan and each owner, never one for each finding. It counts the
+urgent findings, names the ten worst in the order of the Risk page with the place, the reason
+and the owner, and says that the rest are on the Risk page. Findings of different owners go to
+each owner's channel as separate messages; findings with no owner go in one more. A finding
+that an earlier scan reported and that has not got worse is not reported again; one that
+became critical is. When a later scan finds a certificate that trstctl did not issue and the
+inventory did not hold, the message has a part "New and not from trstctl" with place, names,
+issuer and end date. The first scan of a source is the starting point and has no such part.
+Set `"new_certificate_alerts": false` in a network source's config (or clear the box in the
+source setup) to leave that part out for the source. The message is keyed by the scan and the
+owner, so replaying the event log or rebuilding the read model queues nothing a second time
+and leaves the same findings marked as reported.
 
 NHI posture reads the same unified inventory as the dashboard — managed identities,
 access tokens, and discovery findings — across four conditions:
@@ -804,7 +811,7 @@ server's deduplicated `urgent_summary` across credential scores and contextual
 priorities. Each projection remains visible, so an operator can see where the urgent
 row came from; loading or failure renders unknown/unavailable instead of zero. The
 overview's rotate-first list uses the same contextual priorities. Critical/high
-discovery findings also surface through the durable `notification.risk` alert intent;
+discovery findings also surface through one durable `notification.risk` message at the end of each scan;
 certificate-expiry alerts keep their existing event-backed path. `/notifications`
 serves routing-policy authoring and channel-test delivery; scheduled digest delivery
 stays outside the served workflow. See [The web console](../web-console.md).

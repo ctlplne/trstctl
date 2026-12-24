@@ -103,7 +103,7 @@ func TestRecordDiscoveryFindingRetryEmitsOneDeterministicPayloadIdentityAUD96(t 
 	}
 }
 
-func TestAUD67CriticalDiscoveryQueuesOneCanonicalRiskAlert(t *testing.T) {
+func TestAUD67CriticalDiscoveryQueuesOneRiskMessageWhenItsScanEnds(t *testing.T) {
 	s := newStore(t)
 	log := openLog(t)
 	ctx := context.Background()
@@ -135,12 +135,20 @@ func TestAUD67CriticalDiscoveryQueuesOneCanonicalRiskAlert(t *testing.T) {
 		Provenance: "manual:shadow-inventory", Fingerprint: "aud67-fingerprint", RiskScore: 96,
 		Metadata: json.RawMessage(`{"display_name":"CI admin token","owner_status":"orphaned"}`),
 	}
-	first, err := orch.RecordDiscoveryFinding(ctx, tenantA, input)
+	_, err := orch.RecordDiscoveryFinding(ctx, tenantA, input)
 	if err != nil {
 		t.Fatalf("record critical finding: %v", err)
 	}
 	if _, err := orch.RecordDiscoveryFinding(ctx, tenantA, input); err != nil {
 		t.Fatalf("replay critical finding: %v", err)
+	}
+	var queued int
+	if err := s.SystemPool().QueryRow(ctx, `SELECT count(*) FROM outbox WHERE tenant_id = $1 AND destination = $2`,
+		tenantA, notify.DestinationRisk).Scan(&queued); err != nil || queued != 0 {
+		t.Fatalf("messages before the scan ends = %d (%v), want none", queued, err)
+	}
+	if err := orch.CompleteDiscoveryRun(ctx, tenantA, store.DiscoveryRun{ID: runID, Status: "succeeded", Targets: 1, Discovered: 1}); err != nil {
+		t.Fatalf("end the scan: %v", err)
 	}
 
 	var destination, key string
@@ -154,8 +162,9 @@ func TestAUD67CriticalDiscoveryQueuesOneCanonicalRiskAlert(t *testing.T) {
 	if err := json.Unmarshal(payload, &alert); err != nil {
 		t.Fatalf("decode canonical risk alert: %v", err)
 	}
-	if destination != notify.DestinationRisk || key != "urgent-risk:"+first.ID || alert.Kind != notify.KindUrgentRisk ||
-		alert.Severity != notify.AlertSeverityCritical || alert.Subject != "CI admin token" || alert.OperationID != "urgent-risk:"+first.ID {
+	if destination != notify.DestinationRisk || key != "urgent-risk-run:"+runID+":none" || alert.Kind != notify.KindUrgentRisk ||
+		alert.Severity != notify.AlertSeverityCritical || !strings.Contains(alert.Subject, "found 1 urgent risk") ||
+		!strings.Contains(alert.Detail, "ci/admin-token") || alert.OperationID != key {
 		t.Fatalf("canonical risk alert = destination=%q key=%q payload=%+v", destination, key, alert)
 	}
 	var count int

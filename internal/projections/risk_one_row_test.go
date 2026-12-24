@@ -15,6 +15,7 @@ import (
 	"trstctl.com/trstctl/internal/store"
 )
 
+// The record of a scanned certificate names the endpoint it was seen at, and the finding says the endpoint answers with it.
 // One certificate that an endpoint serves and a file holds is one row, whatever number of places
 // it was seen in, and it leads with the reason an operator would give: it is expired and served.
 func TestContextualRiskIsOneRowForACertificateInEveryPlace(t *testing.T) {
@@ -30,7 +31,7 @@ func TestContextualRiskIsOneRowForACertificateInEveryPlace(t *testing.T) {
 		TenantID: tenant, Subject: "CN=billing.estate.test", SANs: []string{"billing.estate.test"},
 		Issuer: "CN=Estate CA", Serial: "58", Fingerprint: fingerprint, KeyAlgorithm: "RSA",
 		NotBefore: tptr(now.Add(-400 * 24 * time.Hour)), NotAfter: tptr(now.Add(-6*24*time.Hour - time.Hour)),
-		Source: "discovery:network", Status: "active",
+		Source: "discovery:network", Status: "active", DeploymentLocation: "10.0.0.5:443",
 	})
 	if err != nil {
 		t.Fatal(err)

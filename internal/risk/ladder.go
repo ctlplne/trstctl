@@ -9,35 +9,35 @@ import (
 	"time"
 )
 
-// Tier is how urgent a credential's worst problem is. The tiers are ordered the way a
+// Rung is how urgent a credential's worst problem is. The rungs are ordered the way a
 // PKI engineer would defend: a certificate that is expired and still in service comes
 // first, then broken cryptography in service, then a certificate that ends soon with
 // nobody to renew it, then a distrusted issuer, then a missing owner or a stale rotation.
-type Tier int
+type Rung int
 
 const (
-	TierNone Tier = iota
-	TierHygiene
-	TierDistrusted
-	TierReported
-	TierEndingUnowned
-	TierBrokenCrypto
-	TierExpired
+	RungNone Rung = iota
+	RungHygiene
+	RungDistrusted
+	RungReported
+	RungEndingUnowned
+	RungBrokenCrypto
+	RungExpired
 )
 
-// band is the span of contextual scores a tier owns. A credential's place inside it grows
+// band is the span of contextual scores a rung owns. A credential's place inside it grows
 // with how much its other evidence adds, and never reaches the top, so two credentials of
-// one tier are told apart and a tier never climbs over the one above it.
+// one rung are told apart and a rung never climbs over the one above it.
 type band struct{ floor, width float64 }
 
-var tierBands = map[Tier]band{
-	TierExpired:       {92, 7.9},
-	TierBrokenCrypto:  {85, 6.9},
-	TierEndingUnowned: {75, 9.9},
-	TierDistrusted:    {66, 8.9},
-	TierReported:      {70, 29.9},
-	TierHygiene:       {35, 29},
-	TierNone:          {0, 34},
+var rungBands = map[Rung]band{
+	RungExpired:       {92, 7.9},
+	RungBrokenCrypto:  {85, 6.9},
+	RungEndingUnowned: {75, 9.9},
+	RungDistrusted:    {66, 8.9},
+	RungReported:      {70, 29.9},
+	RungHygiene:       {35, 29},
+	RungNone:          {0, 34},
 }
 
 // unservedDrop lowers the problems of a certificate that no endpoint serves: a copy in a
@@ -54,8 +54,10 @@ type Facts struct {
 	// serving it.
 	OnlyFiles bool
 	// Weak and Distrusted carry the verdict of the key and the issuer.
-	Weak        bool
-	WeakReason  string
+	Weak       bool
+	WeakReason string
+	// WeakCount is how many separate problems the key and the signature have.
+	WeakCount   int
 	Distrusted  string
 	DistrustWhy string
 	// Reported is the risk a detector gave a finding that is not a certificate or a key file
@@ -76,7 +78,7 @@ func (f Facts) servedAt() string {
 	}
 }
 
-// ladderInput is everything the tier decision reads.
+// ladderInput is everything the rung decision reads.
 type ladderInput struct {
 	now         time.Time
 	expiresAt   time.Time
@@ -88,21 +90,24 @@ type ladderInput struct {
 	staleRotate bool
 }
 
-// ladderResult is a credential's tier, its score and the sentence that says why.
+// ladderResult is a credential's rung, its score and the sentence that says why.
 type ladderResult struct {
-	tier   Tier
+	rung   Rung
 	score  float64
 	reason string
 }
 
 func classify(in ladderInput) ladderResult {
-	tier, reason, x := TierNone, "No expiry, key, issuer or owner problem found.", 0.0
+	rung, reason, x := RungNone, "No expiry, key, issuer or owner problem found.", 0.0
 	untilExpiry := in.expiresAt.Sub(in.now)
 	hasExpiry := !in.expiresAt.IsZero()
-	weak := in.facts.Weak || in.weakContext > 0 || in.facts.WeakContext > 0
+	// Only the credential's own key and signature make it broken cryptography. A weak asset on
+	// the same host reaches many credentials, and must not lift each of them to the top.
+	weak := in.facts.Weak
+	weakAround := max(in.weakContext, in.facts.WeakContext)
 	switch {
 	case hasExpiry && untilExpiry <= 0:
-		tier, x = TierExpired, 1+float64(-untilExpiry/(24*time.Hour))/45
+		rung, x = RungExpired, 1+float64(-untilExpiry/(24*time.Hour))/45
 		reason = "Expired " + agoText(-untilExpiry)
 		if served := in.facts.servedAt(); served != "" {
 			reason += " and still served at " + served
@@ -110,25 +115,25 @@ func classify(in ladderInput) ladderResult {
 			reason += ". No endpoint serves it now"
 		}
 	case weak:
-		tier, x = TierBrokenCrypto, 1
+		rung, x = RungBrokenCrypto, 1+0.5*float64(max(in.facts.WeakCount, 1)-1)
 		reason = weakText(in.facts)
 		if served := in.facts.servedAt(); served != "" {
 			reason += ", served at " + served
 		}
 	case hasExpiry && untilExpiry <= 30*24*time.Hour && !in.ownerActive:
-		tier, x = TierEndingUnowned, 1+float64(30*24*time.Hour-untilExpiry)/float64(10*24*time.Hour)
+		rung, x = RungEndingUnowned, 1+float64(30*24*time.Hour-untilExpiry)/float64(10*24*time.Hour)
 		reason = "Ends " + inText(untilExpiry) + " and has no owner to renew it"
 	case in.facts.Reported >= 70:
-		tier, x = TierReported, 0
+		rung, x = RungReported, 0
 		reason = fmt.Sprintf("The discovery that found it rates it %d of 100", in.facts.Reported)
 	case in.facts.Distrusted != "":
-		tier, x = TierDistrusted, 1
+		rung, x = RungDistrusted, 1
 		reason = "Issued under " + in.facts.Distrusted + ", which is on the distrust list"
 		if in.facts.DistrustWhy != "" {
 			reason += " (" + in.facts.DistrustWhy + ")"
 		}
 	case !in.ownerActive || in.staleRotate || (hasExpiry && untilExpiry <= 30*24*time.Hour):
-		tier, x = TierHygiene, 1
+		rung, x = RungHygiene, 1
 		switch {
 		case hasExpiry && untilExpiry <= 30*24*time.Hour:
 			reason = "Ends " + inText(untilExpiry) + "; its owner renews it"
@@ -143,23 +148,26 @@ func classify(in ladderInput) ladderResult {
 	} else {
 		x += float64(in.blast) / 4
 	}
+	if rung != RungNone {
+		x += float64(min(weakAround, 4)) / 4
+	}
 	if in.privileged {
 		x += 2
 	}
-	if tier != TierNone && !in.ownerActive && tier != TierEndingUnowned {
+	if rung != RungNone && !in.ownerActive && rung != RungEndingUnowned {
 		x++
 	}
-	b := tierBands[tier]
+	b := rungBands[rung]
 	floor := b.floor
-	if in.facts.OnlyFiles && tier != TierReported && tier >= TierDistrusted {
-		floor = math.Max(tierBands[TierHygiene].floor, floor-unservedDrop)
+	if in.facts.OnlyFiles && rung != RungReported && rung >= RungDistrusted {
+		floor = math.Max(rungBands[RungHygiene].floor, floor-unservedDrop)
 	}
 	score := floor + b.width*(x/(x+4))
-	if tier == TierReported {
+	if rung == RungReported {
 		// The detector's own scale carries over: 70 stays 70 and 100 stays just below it.
 		score = floor + b.width*float64(min(in.facts.Reported, 100)-70)/30
 	}
-	return ladderResult{tier: tier, score: round1(score), reason: reason}
+	return ladderResult{rung: rung, score: round1(score), reason: reason}
 }
 
 func weakText(f Facts) string {

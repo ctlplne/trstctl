@@ -405,6 +405,14 @@ listener observed by a later run keeps its one finding (and its triage decision)
 `first_seen_at`, `last_seen_at`, `seen_count`, and `run_id` moved to the latest run,
 so the console and the open-finding counts describe the estate once.
 
+#### Certificates that nobody ordered
+
+The message at the end of a scan has a part "New and not from trstctl" when the scan saw,
+for the first time, a certificate that trstctl did not issue and the inventory did not hold,
+and the source had an earlier scan. The first scan of a source is the starting point and has
+no such part. To leave it out for a source, set `"new_certificate_alerts": false` in its
+config (console: clear **Tell me about certificates that nobody ordered**).
+
 #### MCP servers on the same targets
 
 A `network` source can also look for MCP servers on its targets: set `"mcp": true`

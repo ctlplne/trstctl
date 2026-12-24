@@ -103,8 +103,12 @@ func TestContextualPriorityRaisesBlastRadiusWeakCryptoAndOwnershipReasons(t *tes
 	}
 
 	got := contextualPriority(base, impact, now)
-	if got.Severity != "critical" || got.ContextualScore >= 100 || !strings.HasPrefix(got.Reason, "Broken cryptography") {
-		t.Fatalf("contextual priority = score %.1f severity %s reason %q, want critical below the cap and led by the broken cryptography", got.ContextualScore, got.Severity, got.Reason)
+	// Its own worst problem leads. The weak asset beside it and the wide reach lift it within
+	// that problem's range, and do not call its own cryptography broken.
+	alone := contextualPriority(base, graph.Impact{Node: impact.Node}, now)
+	if got.Severity != "high" || got.ContextualScore <= alone.ContextualScore || !strings.HasPrefix(got.Reason, "Ends in 10 days and has no owner") {
+		t.Fatalf("contextual priority = score %.1f severity %s reason %q, want high, above %.1f without its surroundings, and led by its own end",
+			got.ContextualScore, got.Severity, got.Reason, alone.ContextualScore)
 	}
 	for _, want := range []string{"high_blast_radius", "weak_crypto_context", "privileged_credential", "orphaned_owner", "near_expiry", "stale_rotation"} {
 		if !slices.Contains(got.PriorityReasons, want) {

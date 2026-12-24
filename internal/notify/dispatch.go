@@ -941,6 +941,14 @@ func FormatMessage(a Alert) string {
 		// only the internal resource identifier the approval is bound to.
 		return "Approval requested: " + a.Detail
 	}
+	if a.Kind == KindUrgentRisk && strings.Contains(a.Detail, "\n") {
+		// A message that ends a scan lists its findings one to a line under its summary.
+		line := "Urgent risks: " + a.Subject
+		if owner := ownerLabel(a); owner != "" {
+			line += " — owner " + owner
+		}
+		return line + "\n" + a.Detail
+	}
 	var b strings.Builder
 	switch a.Kind {
 	case KindCertificateExpiry:

@@ -50,6 +50,11 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   or up to 30 days or the default when there is no maximum. Devices that renew once a year get 365 days. The previews say what the
   certificate gets and why it is shorter than asked. The console's Profiles page has a "Default lifetime" field, and an AD CS
   template's validity period becomes the default of its modernized profile.
+- A scan sends one message for all its urgent findings, not one for each: how many are urgent, the ten worst in the
+  order of the Risk page with place, reason and owner, and where the rest are. Each owner gets one message; a finding
+  already reported that did not get worse is not reported again. A later scan that finds a certificate that trstctl did
+  not issue and the inventory did not hold lists it under "New and not from trstctl"; a network source can turn that
+  part off with `new_certificate_alerts: false`.
 - Terraform and OpenTofu see a certificate profile that someone saved as a new version in the console or
   the CLI: `plan` shows the attributes that differ and `apply` saves a new version over it. New resources:
   `trstctl_owner`, `trstctl_notification_channel` and `trstctl_access_role`; new data sources find an

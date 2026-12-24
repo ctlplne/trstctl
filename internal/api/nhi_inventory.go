@@ -297,7 +297,7 @@ func (a *API) nhiInventory(ctx context.Context, tenantID string) (nhiInventoryRe
 			TenantID:     finding.TenantID,
 			Kind:         discoveryFindingToNHIKind(finding.Kind, meta),
 			Source:       "discovery_finding",
-			DisplayName:  firstNonEmpty(metadataString(meta, "display_name"), metadataString(meta, "principal"), finding.Ref),
+			DisplayName:  findingDisplayName(finding, meta),
 			Status:       nhiFindingStatus(finding, out.GeneratedAt),
 			Ref:          finding.Ref,
 			Provenance:   finding.Provenance,
@@ -545,6 +545,19 @@ func marshalNHIInventoryMetadata(v map[string]any) json.RawMessage {
 		return json.RawMessage(`{}`)
 	}
 	return json.RawMessage(b)
+}
+
+// findingDisplayName names a finding by what it is. A certificate seen at an endpoint or in a
+// file is named by its subject and says where, so a list of unowned records reads as a list of
+// certificates and not of addresses.
+func findingDisplayName(finding store.DiscoveryFinding, meta map[string]any) string {
+	if name := firstNonEmpty(metadataString(meta, "display_name"), metadataString(meta, "principal")); name != "" {
+		return name
+	}
+	if subject := strings.TrimPrefix(metadataString(meta, "subject"), "CN="); subject != "" && finding.Kind == "x509_certificate" && finding.Ref != "" {
+		return subject + " at " + finding.Ref
+	}
+	return finding.Ref
 }
 
 func metadataString(meta map[string]any, key string) string {

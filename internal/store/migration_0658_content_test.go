@@ -63,3 +63,54 @@ func TestMigrations0658And0659KeepRowsAndStartWithUnknownFacts(t *testing.T) {
 		t.Errorf("a row from before the migrations claims facts that nobody saw: %v %v", unknown, err)
 	}
 }
+
+// 0660 remembers in which urgency a message named a finding. A finding from before was named
+// by nobody as far as the column knows, and keeps everything else.
+func TestMigration0660KeepsFindingsAndStartsWithNoneReported(t *testing.T) {
+	ctx := context.Background()
+	prefix, target := splitMigrationsAtVersion(t, 660)
+	pool, err := pgxpool.New(ctx, createFreshMigrationDatabase(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	applyMigrationFiles(t, ctx, pool, prefix)
+
+	const (
+		tenant = "66000000-0000-4000-8000-000000000001"
+		source = "66000000-0000-4000-8000-0000000000b1"
+		run    = "66000000-0000-4000-8000-0000000000b2"
+	)
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	for _, seed := range []struct {
+		sql  string
+		args []any
+	}{
+		{`SELECT set_config('trstctl.tenant_id',$1,true)`, []any{tenant}},
+		{`INSERT INTO discovery_sources(tenant_id,id,kind,name,created_at,updated_at) VALUES($1,$2,'network','edge',now(),now())`, []any{tenant, source}},
+		{`INSERT INTO discovery_runs(tenant_id,id,source_id,status,created_at) VALUES($1,$2,$3,'succeeded',now())`, []any{tenant, run, source}},
+		{`INSERT INTO discovery_findings(tenant_id,id,source_id,run_id,kind,ref,provenance,fingerprint,risk_score,metadata,discovered_at)
+			VALUES($1,'66000000-0000-4000-8000-0000000000f1',$2,$3,'x509_certificate','app.example:443','network-relay:edge:app.example:443','ab',90,'{}',now())`, []any{tenant, source, run}},
+	} {
+		if _, err := tx.Exec(ctx, seed.sql, seed.args...); err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	const findings = `SELECT (to_jsonb(f)-'alert_reported')::text FROM discovery_findings f ORDER BY id`
+	count, sum := checksumQuery(t, ctx, pool, findings)
+	applyMigrationFiles(t, ctx, pool, []migrationFile{target})
+	if n, after := checksumQuery(t, ctx, pool, findings); count != 1 || n != count || after != sum {
+		t.Errorf("0660 changed a finding: %d/%s before, %d/%s after", count, sum, n, after)
+	}
+	var reported string
+	if err := pool.QueryRow(ctx, `SELECT alert_reported FROM discovery_findings WHERE tenant_id=$1`, tenant).Scan(&reported); err != nil || reported != "" {
+		t.Errorf("a finding from before the migration counts as reported in %q (%v)", reported, err)
+	}
+}

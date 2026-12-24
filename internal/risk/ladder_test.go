@@ -68,3 +68,32 @@ func TestLadderDoesNotSaturate(t *testing.T) {
 		t.Fatalf("file copy %.1f %q ranks with the live endpoint %.1f", file.ContextualScore, file.Reason, live.ContextualScore)
 	}
 }
+
+// Two problems in one certificate's cryptography rank above one, so a weak key under a broken
+// hash comes before a weak key alone.
+func TestLadderPutsMoreBrokenCryptographyFirst(t *testing.T) {
+	now := time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
+	served := Facts{Places: []string{"10.0.0.5:443"}, Served: []string{"10.0.0.5:443"}}
+	weak := func(findings string) ContextualPriority {
+		return ladderRow(now, func(c *CredentialRisk) { c.KeyFindings, c.Facts = []string{findings}, served })
+	}
+	one := weak("weak key: RSA-1024 is below the 2048-bit minimum")
+	two := weak("weak key: RSA-1024 is below the 2048-bit minimum; the certificate is signed with SHA-1")
+	if two.ContextualScore <= one.ContextualScore {
+		t.Fatalf("two problems score %.1f, one problem %.1f", two.ContextualScore, one.ContextualScore)
+	}
+}
+
+// A weak asset next to a credential, on the same host say, does not make the credential's own
+// cryptography broken: it ranks with its own problems and no higher for the neighbour.
+func TestLadderDoesNotCallANeighboursWeaknessBrokenCryptography(t *testing.T) {
+	now := time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
+	served := Facts{Places: []string{"10.0.0.5:443"}, Served: []string{"10.0.0.5:443"}}
+	row := ladderRow(now, func(c *CredentialRisk) { c.Facts = served })
+	next := contextualPriority(CredentialRisk{CredentialID: "c", Subject: "CN=x", Kind: "certificate", OwnerActive: true,
+		ExpiresAt: now.Add(300 * 24 * time.Hour), Facts: served}, graph.Impact{ByKind: map[graph.NodeKind][]graph.Node{
+		graph.KindCryptoAsset: {{Attrs: map[string]string{"strength": "weak"}}}}}, now)
+	if strings.Contains(next.Reason, "Broken cryptography") || next.ContextualScore >= 70 {
+		t.Fatalf("a weak neighbour made the row %q at %.1f; a row with none is %q", next.Reason, next.ContextualScore, row.Reason)
+	}
+}
