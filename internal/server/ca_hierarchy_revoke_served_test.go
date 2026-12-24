@@ -220,7 +220,7 @@ func TestServedCAAuthorityRevokeStopsIssuanceAndRevokesItAtItsParent(t *testing.
 		t.Fatalf("parent CRL = HTTP %d read %v", response.StatusCode, readErr)
 	}
 	crl, err := crypto.ParseCRL(crlDER, caCertDER(t, []byte(root.CertificatePEM)))
-	if err != nil || !protoContains(crl.RevokedSerials, revoked.Authority.Serial) {
+	if err != nil || !serialListed(crl.RevokedSerials, revoked.Authority.Serial) {
 		t.Fatalf("parent CRL %+v omits the revoked intermediate serial %s: %v", crl.RevokedSerials, revoked.Authority.Serial, err)
 	}
 

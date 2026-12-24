@@ -143,7 +143,7 @@ func TestServedPrivateCAHostLeafRevocationPublishes(t *testing.T) {
 			t.Fatalf("private issuer CRL after worker completion, revoked=%t: HTTP %d, read error %v", wantRevoked, response.StatusCode, err)
 		}
 		crl, err := crypto.ParseCRL(der, caCertDER(t, []byte(issuer.CertificatePEM)))
-		if err != nil || protoContains(crl.RevokedSerials, leaf.Serial) != wantRevoked {
+		if err != nil || serialListed(crl.RevokedSerials, leaf.Serial) != wantRevoked {
 			t.Fatalf("private issuer's signed CRL must report revoked=%t for this exact leaf, verification error %v", wantRevoked, err)
 		}
 	}

@@ -143,7 +143,7 @@ func TestServedProtocolRAMovesToTheManagedCAOfTheDefaultProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	list, _ := readAllClose(resp)
-	if crl, err := crypto.ParseCRL(list, interDER); err != nil || !protoContains(crl.RevokedSerials, info.SerialNumber) {
+	if crl, err := crypto.ParseCRL(list, interDER); err != nil || !serialListed(crl.RevokedSerials, info.SerialNumber) {
 		t.Fatalf("the managed CA's list lacks the revoked certificate: %v", err)
 	}
 	replaced, err := h.srv.protoRA.ensure(t.Context())

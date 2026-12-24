@@ -222,6 +222,14 @@ func TestAgentQuotaAdmissionSerializesReplicasAgainstDurableCount(t *testing.T) 
 	firstChecker := billing.NewQuotaChecker(firstPG, billing.StoreTenantCounter(first), time.Minute)
 	secondChecker := billing.NewQuotaChecker(secondPG, billing.StoreTenantCounter(second), time.Minute)
 	const agentID = "55555555-5555-5555-5555-555555555555"
+	// An agent that enrolled and never reported is listed, and takes no slot.
+	if err := first.WithTenant(ctx, quotaTenant, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO agents (id, tenant_id, name, status, version)
+			VALUES (gen_random_uuid(), $1, 'quota-never-reported', 'enrolled', '')`, quotaTenant)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	err = firstChecker.WithCreationFence(ctx, quotaTenant, usage.MeterAgents, func(work context.Context) error {
 		if err := firstChecker.AllowCreate(work, quotaTenant, usage.MeterAgents); err != nil {
 			return err

@@ -776,7 +776,7 @@ func TestServedCAHierarchyCeremonyAndLeafIssuance(t *testing.T) {
 			t.Fatalf("initial public managed CA CRL = HTTP %d read %v", response.StatusCode, readErr)
 		}
 		parsed, err := crypto.ParseCRL(der, interDER)
-		if err != nil || protoContains(parsed.RevokedSerials, issued.Serial) {
+		if err != nil || serialListed(parsed.RevokedSerials, issued.Serial) {
 			t.Fatalf("initial signed managed CA CRL revoked an active leaf: %+v, %v", parsed, err)
 		}
 		response, err = http.Post(h.ts.URL+"/ocsp/"+h.tenant+"/authorities/"+inter.ID,
@@ -839,7 +839,7 @@ func TestServedCAHierarchyCeremonyAndLeafIssuance(t *testing.T) {
 		t.Fatalf("public managed CA CRL = HTTP %d type %q read %v", response.StatusCode, response.Header.Get("Content-Type"), readErr)
 	}
 	publicCRLInfo, err := crypto.ParseCRL(publicCRL, interDER)
-	if err != nil || !protoContains(publicCRLInfo.RevokedSerials, issued.Serial) {
+	if err != nil || !serialListed(publicCRLInfo.RevokedSerials, issued.Serial) {
 		t.Fatalf("public managed CA CRL omitted exact revoked serial: %+v, %v", publicCRLInfo, err)
 	}
 	statusCode, distributionBody := doBearer(t, h.ts, http.MethodGet, "/api/v1/revocation/crls", openerToken, "", nil)
@@ -909,7 +909,7 @@ func TestServedCAHierarchyCeremonyAndLeafIssuance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse hierarchy CRL: %v", err)
 	}
-	if !protoContains(crlInfo.RevokedSerials, issued.Serial) {
+	if !serialListed(crlInfo.RevokedSerials, issued.Serial) {
 		t.Fatalf("hierarchy CRL revoked serials = %v, want %s", crlInfo.RevokedSerials, issued.Serial)
 	}
 	if !h.hasEvent(t, "ca.root.created") || !h.hasEvent(t, "ca.intermediate.created") || !h.hasEvent(t, "ca.endentity.issued") {

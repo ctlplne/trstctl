@@ -188,8 +188,8 @@ func TestServedESTExplicitManagedIssuer(t *testing.T) {
 	}
 	list, _ := readAllClose(resp)
 	crl, err := crypto.ParseCRL(list, ca)
-	if err != nil || resp.StatusCode != http.StatusOK || !protoContains(crl.RevokedSerials, info.SerialNumber) {
-		t.Fatalf("managed list status=%d, serial present=%v error=%v", resp.StatusCode, protoContains(crl.RevokedSerials, info.SerialNumber), err)
+	if err != nil || resp.StatusCode != http.StatusOK || !serialListed(crl.RevokedSerials, info.SerialNumber) {
+		t.Fatalf("managed list status=%d, serial present=%v error=%v", resp.StatusCode, serialListed(crl.RevokedSerials, info.SerialNumber), err)
 	}
 	if _, found, err := h.store.LookupIssuedCert(ctx, h.tenant, IssuingCAID(), info.SerialNumber); err != nil || found {
 		t.Fatalf("managed serial appeared on platform ledger: found=%t error=%v", found, err)

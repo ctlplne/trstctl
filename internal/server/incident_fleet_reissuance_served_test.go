@@ -233,7 +233,7 @@ func TestServedIncidentMigrationGatesRevocationAndRollsBackAUD41(t *testing.T) {
 		t.Fatalf("predecessor CA CRL publication = found %v err %v", found, err)
 	}
 	parsedCRL, err := crypto.ParseCRL(crl.DER, h.srv.revoc.caCertDER)
-	if err != nil || !protoContains(parsedCRL.RevokedSerials, success.predecessor.Serial) {
+	if err != nil || !serialListed(parsedCRL.RevokedSerials, success.predecessor.Serial) {
 		t.Fatalf("signed predecessor CA CRL serials = %v err %v, want %s", parsedCRL.RevokedSerials, err, success.predecessor.Serial)
 	}
 

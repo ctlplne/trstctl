@@ -822,8 +822,7 @@ func (a *agentService) heartbeat(ctx context.Context, req *transport.HeartbeatRe
 		setAgentRetryAfter(ctx, retry)
 		return nil, status.Errorf(codes.ResourceExhausted, "agent heartbeat rate limit reached; retry after %s", retry.Round(time.Second))
 	}
-	agentID := agentRowID(info.TenantID, info.CommonName)
-	if known, err := a.store.GetAgent(ctx, info.TenantID, agentID); err == nil {
+	if known, err := a.admittedAgent(ctx, info); err == nil {
 		// A lowered quota must never strand an already enrolled host. This is a
 		// heartbeat, not a new fleet slot.
 		return a.recordHeartbeat(ctx, req, info, known)
@@ -834,7 +833,7 @@ func (a *agentService) heartbeat(ctx context.Context, req *transport.HeartbeatRe
 	err = usage.WithCreationFence(ctx, info.TenantID, usage.MeterAgents, func(fenced context.Context) error {
 		// Another replica may have committed this same stable agent ID while we
 		// waited for admission. Re-read under the cross-replica fence.
-		if known, readErr := a.store.GetAgent(fenced, info.TenantID, agentID); readErr == nil {
+		if known, readErr := a.admittedAgent(fenced, info); readErr == nil {
 			response, readErr = a.recordHeartbeat(fenced, req, info, known)
 			return readErr
 		} else if !errors.Is(readErr, pgx.ErrNoRows) {
@@ -854,6 +853,17 @@ func (a *agentService) heartbeat(ctx context.Context, req *transport.HeartbeatRe
 		return nil, status.Error(codes.Unavailable, "agent registration is in progress; retry the heartbeat")
 	}
 	return response, err
+}
+
+// admittedAgent returns the row of an agent that has a slot in the fleet. An agent is listed from
+// its enrollment, and takes its slot, under the tenant's quota, with its first heartbeat: until
+// then this answers pgx.ErrNoRows, and nothing that it sends becomes a record of the tenant.
+func (a *agentService) admittedAgent(ctx context.Context, info mtls.PeerCertInfo) (store.Agent, error) {
+	row, err := a.store.GetAgent(ctx, info.TenantID, agentRowID(info.TenantID, info.CommonName))
+	if err == nil && row.Status == store.AgentStatusEnrolled {
+		return store.Agent{}, pgx.ErrNoRows
+	}
+	return row, err
 }
 
 // recordHeartbeat validates a heartbeat and records it, or, when it says nothing that
@@ -1425,7 +1435,7 @@ func (a *agentService) ReportInventory(ctx context.Context, req *transport.Inven
 	// The completed discovery event names an enrolled agent row. Requiring the
 	// first heartbeat makes that foreign-key binding explicit and keeps a report
 	// from becoming authoritative before fleet admission and quota checks.
-	if _, err := a.store.GetAgent(ctx, info.TenantID, agentRowID(info.TenantID, info.CommonName)); err != nil {
+	if _, err := a.admittedAgent(ctx, info); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, status.Error(codes.FailedPrecondition, "send an authenticated heartbeat before inventory")
 		}

@@ -2076,7 +2076,7 @@ func TestServedACMEEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse served CRL after ACME revoke: %v", err)
 	}
-	if !protoContains(crlInfo.RevokedSerials, info.SerialNumber) {
+	if !serialListed(crlInfo.RevokedSerials, info.SerialNumber) {
 		t.Fatalf("CRL revoked serials = %v, want %s from ACME revoke", crlInfo.RevokedSerials, info.SerialNumber)
 	}
 }
@@ -2271,7 +2271,7 @@ func TestServedACMEStateRebuildsAfterServerRestart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse served CRL after restart revoke: %v", err)
 	}
-	if !protoContains(crlInfo.RevokedSerials, info.SerialNumber) {
+	if !serialListed(crlInfo.RevokedSerials, info.SerialNumber) {
 		t.Fatalf("post-restart CRL revoked serials = %v, want %s", crlInfo.RevokedSerials, info.SerialNumber)
 	}
 }
@@ -2375,6 +2375,17 @@ func rewriteServedBaseURL(t *testing.T, rawURL, base string) string {
 }
 
 // contains reports whether s contains v.
+// serialListed finds a serial in a CRL however either side writes it: the pages show whole bytes,
+// with a leading zero, and a parsed CRL has none.
+func serialListed(serials []string, serial string) bool {
+	for _, listed := range serials {
+		if store.StoredSerial(listed) == store.StoredSerial(serial) {
+			return true
+		}
+	}
+	return false
+}
+
 func protoContains(s []string, v string) bool {
 	for _, x := range s {
 		if x == v {

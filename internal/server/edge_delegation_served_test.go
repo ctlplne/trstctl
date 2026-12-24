@@ -285,7 +285,7 @@ func TestServedEdgeDelegationEndToEnd(t *testing.T) {
 		}
 		return parsed
 	}
-	if initial := readParentCRL(); protoContains(initial.RevokedSerials, minted.Serial) {
+	if initial := readParentCRL(); serialListed(initial.RevokedSerials, minted.Serial) {
 		t.Fatalf("initial edge parent CRL already revoked active delegation %s", minted.Serial)
 	}
 	if strings.Count(minted.CertificatePEM, "-----BEGIN CERTIFICATE-----") < 2 {
@@ -529,7 +529,7 @@ func TestServedEdgeDelegationEndToEnd(t *testing.T) {
 	if err := h.srv.Drain(ctx); err != nil {
 		t.Fatalf("publish revoked edge parent CRL: %v", err)
 	}
-	if published := readParentCRL(); !protoContains(published.RevokedSerials, minted.Serial) {
+	if published := readParentCRL(); !serialListed(published.RevokedSerials, minted.Serial) {
 		t.Fatalf("signed edge parent CRL omitted revoked delegation %s", minted.Serial)
 	}
 	code, _ = doBearer(t, h.ts, http.MethodPost, "/api/v1/edge/delegations/"+minted.ID+"/revoke", operator, "edge-revoke-again", map[string]any{})
@@ -546,7 +546,7 @@ func TestServedEdgeDelegationEndToEnd(t *testing.T) {
 	if got := exactRevocationOutboxCount(t, h); got != publications {
 		t.Fatalf("edge CRL publication intents after replay = %d, want original %d", got, publications)
 	}
-	if published := readParentCRL(); !protoContains(published.RevokedSerials, minted.Serial) {
+	if published := readParentCRL(); !serialListed(published.RevokedSerials, minted.Serial) {
 		t.Fatalf("replayed signed edge parent CRL omitted revoked delegation %s", minted.Serial)
 	}
 }

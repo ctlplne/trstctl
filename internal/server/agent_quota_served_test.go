@@ -4,18 +4,17 @@ package server
 
 import (
 	"context"
-	"errors"
 	"net"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/projections"
+	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/usage"
 )
 
@@ -62,8 +61,8 @@ func TestNewAgentHeartbeatHonorsProviderQuotaWithoutStoppingExistingAgent(t *tes
 	if after := servedEventCount(t, h, projections.EventAgentHeartbeat); after != before {
 		t.Fatalf("quota refused agent appended %d heartbeat events", after-before)
 	}
-	if _, err := h.store.GetAgent(context.Background(), h.tenant, agentRowID(h.tenant, agentName)); !errors.Is(err, pgx.ErrNoRows) {
-		t.Fatalf("quota refused agent has a projected row: %v", err)
+	if row, err := h.store.GetAgent(context.Background(), h.tenant, agentRowID(h.tenant, agentName)); err != nil || row.Status != store.AgentStatusEnrolled || row.LastSeenAt != nil {
+		t.Fatalf("quota refused agent = %+v (%v), want it listed as enrolled and never seen", row, err)
 	}
 
 	checker.refuse = false
