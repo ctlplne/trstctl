@@ -107,6 +107,14 @@ func TestLossyPostgreSQLSettingsAreReported(t *testing.T) {
 	}
 	lossy := fmt.Sprintf("host='%s' port=%d dbname='%s' user='%s' password='%s' options='-c synchronous_commit=off'",
 		config.Host, config.Port, config.Database, config.User, config.Password)
+	// The test server itself does not force its writes to disk, so two settings are always named.
+	for _, always := range []string{"setting=fsync", "setting=full_page_writes"} {
+		defer func() {
+			if !strings.Contains(logged.String(), always) {
+				t.Errorf("%s of the test server is not reported:\n%s", always, logged.String())
+			}
+		}()
+	}
 	for dsn, want := range map[string]int{testDSN: 0, lossy: 1} {
 		logged.Reset()
 		opened, err := store.Open(t.Context(), dsn)
@@ -114,8 +122,8 @@ func TestLossyPostgreSQLSettingsAreReported(t *testing.T) {
 			t.Fatal(err)
 		}
 		opened.Close()
-		if got := strings.Count(logged.String(), "setting=synchronous_commit"); got != want || strings.Count(logged.String(), "setting=") != want {
-			t.Errorf("the server reported %d lossy settings, want %d:\n%s", got, want, logged.String())
+		if got := strings.Count(logged.String(), "setting=synchronous_commit"); got != want || strings.Count(logged.String(), "setting=") != want+2 {
+			t.Errorf("the server reported synchronous_commit %d times, want %d:\n%s", got, want, logged.String())
 		}
 	}
 }
