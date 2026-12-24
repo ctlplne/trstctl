@@ -6,9 +6,12 @@ import (
 	"context"
 	"encoding/pem"
 	"errors"
+	"net"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestHeartbeatFailureNamesTheTrustBundleCommand(t *testing.T) {
@@ -45,4 +48,73 @@ func TestHeartbeatFailureForAWrongNameSaysNoNewTokenIsNeeded(t *testing.T) {
 	if got := heartbeatFailureText(err); !strings.Contains(got, "needs no new token") || !strings.Contains(got, "--server-name") {
 		t.Fatalf("heartbeat failure = %q", got)
 	}
+}
+
+// A host may start its agent before the control plane is reachable. The agent stays up, says what
+// it waits for, and goes on when the channel answers; a mistake in the settings still ends it.
+func TestAgentWaitsForItsChannelInsteadOfEnding(t *testing.T) {
+	pauses := agentChannelPauses
+	agentChannelPauses = []time.Duration{20 * time.Millisecond}
+	defer func() { agentChannelPauses = pauses }()
+	server := httptest.NewUnstartedServer(nil)
+	addr := server.Listener.Addr().String()
+	if err := server.Listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var said lockedBuffer
+	done := make(chan error, 1)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	certificate := httptest.NewTLSServer(nil)
+	trusted := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certificate.Certificate().Raw})
+	pair := certificate.TLS.Certificates
+	certificate.Close()
+	go func() { done <- awaitAgentChannel(ctx, &said, addr, "example.com", trusted) }()
+	for !strings.Contains(said.String(), "Trying again in") {
+		if ctx.Err() != nil {
+			t.Fatal("the agent did not say that it waits")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		t.Skipf("the free port was taken: %v", err)
+	}
+	server.Listener = listener
+	server.TLS = certificate.TLS.Clone()
+	server.TLS.Certificates = pair
+	server.StartTLS()
+	defer server.Close()
+	if err := <-done; err != nil {
+		t.Fatalf("the agent did not go on when the channel answered: %v", err)
+	}
+	if text := said.String(); !strings.Contains(text, "The bootstrap token is not used up") {
+		t.Fatalf("said %q", text)
+	}
+	for name, err := range map[string]error{
+		"wrong name":   awaitAgentChannel(ctx, &said, addr, "wl-agent2", trusted),
+		"untrusted CA": awaitAgentChannel(ctx, &said, addr, "example.com", nil),
+		"no port":      awaitAgentChannel(ctx, &said, "127.0.0.1", "example.com", trusted),
+	} {
+		if err == nil || errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("%s: %v; want an error at once", name, err)
+		}
+	}
+}
+
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }

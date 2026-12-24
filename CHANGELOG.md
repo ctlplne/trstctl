@@ -77,7 +77,7 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   `certs:issue` from the CSR approver, and the issuer reports it as a refused token.
 - A device agent whose first connection fails keeps its token: before it spends it, the agent checks that it can reach the
   agent channel and verify its name and CA, and the message names the names the server's certificate has and the option
-  (`--server-name`). An agent that enrolled and never connected is in **Agents** as "enrolled, never connected", and the
+  (`--server-name`). While the channel does not answer at all, the agent says so and tries again instead of ending. An agent that enrolled and never connected is in **Agents** as "enrolled, never connected", and the
   `409` that refuses a new token names how to revoke it. **Certificate rules** shows each rule's default and longest
   lifetime, protocols, issuing CA, allowed names and where it is used. Enrollment failures say which key was refused ("RSA-1024
   is below the 2048 bits that this rule asks for", "the key type P-192 is not supported"), a SCEP request signed with a weak key

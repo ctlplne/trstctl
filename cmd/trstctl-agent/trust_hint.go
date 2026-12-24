@@ -6,9 +6,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"strings"
 	"time"
 
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 )
 
@@ -26,6 +29,32 @@ func heartbeatFailureText(err error) string {
 	return text
 }
 
+// agentChannelPauses are the waits between the tries of awaitAgentChannel; the last repeats.
+var agentChannelPauses = []time.Duration{2 * time.Second, 5 * time.Second, 10 * time.Second, 30 * time.Second}
+
+// awaitAgentChannel holds the first enrollment until the agent channel answers. A host often
+// starts its agent before the network or the control plane is there; the agent says so and tries
+// again instead of ending, because a service manager gives up on a service that keeps ending. What
+// no waiting repairs (a wrong name, a CA that the agent does not trust, an address without a port)
+// ends the start.
+func awaitAgentChannel(ctx context.Context, stderr io.Writer, addr, serverName string, caPEM []byte) error {
+	for try := 0; ; try++ {
+		err := checkAgentChannel(ctx, addr, serverName, caPEM)
+		var mismatch *mtls.ServerNameMismatchError
+		var badAddress *net.AddrError
+		if err == nil || errors.As(err, &mismatch) || crypto.IsCertificateTrustFailure(err) || errors.As(err, &badAddress) {
+			return err
+		}
+		pause := agentChannelPauses[min(try, len(agentChannelPauses)-1)]
+		_, _ = fmt.Fprintf(stderr, "trstctl-agent: %v. Trying again in %s\n", err, pause)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(pause):
+		}
+	}
+}
+
 // checkAgentChannel proves the agent can reach the agent channel and verify the
 // server's certificate before the bootstrap token is spent.
 func checkAgentChannel(ctx context.Context, addr, serverName string, caPEM []byte) error {
@@ -37,10 +66,9 @@ func checkAgentChannel(ctx context.Context, addr, serverName string, caPEM []byt
 	case err == nil:
 		return nil
 	case errors.As(err, &mismatch):
-		return fmt.Errorf("the agent channel at %s presents a certificate for %s, not %s. The bootstrap token is not used up. Start the agent again with --server-name set to one of those names (default: the agent's --name)",
-			addr, strings.Join(mismatch.Names, ", "), mismatch.Expected)
+		return fmt.Errorf("the agent channel at %s answers, but %w. The bootstrap token is not used up. Start the agent again with --server-name set to one of those names (default: the agent's --name)", addr, err)
 	default:
-		return fmt.Errorf("the agent cannot reach or verify the agent channel at %s as %q: %v. The bootstrap token is not used up. Check --server (address), --server-name (the name in the server's certificate) and --ca-bundle (the CA that issued it)",
+		return fmt.Errorf("the agent cannot reach or verify the agent channel at %s as %q: %w. The bootstrap token is not used up. Check --server (address), --server-name (the name in the server's certificate) and --ca-bundle (the CA that issued it)",
 			addr, serverName, err)
 	}
 }

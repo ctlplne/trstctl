@@ -124,6 +124,10 @@ The **Install an agent** step polls for the agent to appear. If it does not:
 
 - Confirm the agent can reach the control plane URL shown in the install command
   (network/firewall).
+- An agent that starts before the control plane is reachable stays up, prints "cannot reach or verify the
+  agent channel … Trying again in 30s" and enrolls when it answers; its token is not used up. It ends at once
+  when waiting cannot help: the server's certificate has another name (`--server-name`), or it comes from a CA
+  that is not in `--ca-bundle`.
 - Confirm the bootstrap token was used **once** — tokens are one-time. Generate a
   fresh one (`trstctl-cli agents enroll-token`) and re-run enrollment.
 - Check the agent's own logs; an enrollment rejection (`403`) means the token is
