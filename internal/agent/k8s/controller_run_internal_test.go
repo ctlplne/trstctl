@@ -84,10 +84,11 @@ func startRunFixture(t *testing.T) *runFixture {
 	go func() {
 		done <- controller.Run(ctx, RunOptions{
 			ClusterID: "sha256:" + strings.Repeat("a", 64), ReportEvery: time.Hour, Resync: time.Hour,
-			Report: func(_ context.Context, report ControllerPostureReport) {
+			Report: func(_ context.Context, report ControllerPostureReport) error {
 				f.mu.Lock()
 				defer f.mu.Unlock()
 				f.reports = append(f.reports, report)
+				return nil
 			},
 		})
 	}()

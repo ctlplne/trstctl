@@ -679,6 +679,11 @@
           "go_type": "[]KubernetesPostureResource",
           "name": "resources",
           "presence": "required"
+        },
+        {
+          "go_type": "int",
+          "name": "total",
+          "presence": "optional"
         }
       ]
     },

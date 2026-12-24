@@ -26,12 +26,22 @@ type PostureResource struct {
 	// records that exact UID. It is never inferred from a shared DNS name.
 	ParentUID  string
 	ParentName string
+
+	// revision and created order the requests of one Certificate. They are not reported.
+	revision int64
+	created  string
 }
+
+// FailureTooMany is the failure code of a section that lists only part of its objects.
+const FailureTooMany = "too_many"
 
 type PostureSection struct {
 	Complete    bool
 	FailureCode string
 	Resources   []PostureResource
+	// Total is how many objects the section holds when FailureCode is too_many and
+	// Resources lists only part of them.
+	Total int
 }
 
 type ControllerPostureReport struct {

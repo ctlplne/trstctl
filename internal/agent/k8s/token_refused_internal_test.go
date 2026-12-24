@@ -112,10 +112,11 @@ func TestRunNamesARefusedIssuerTokenAndRecoversWhenItIsReplaced(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		done <- controller.Run(ctx, RunOptions{ClusterID: "sha256:" + strings.Repeat("a", 64), ReportEvery: time.Hour, Resync: time.Hour,
-			Report: func(_ context.Context, r ControllerPostureReport) {
+			Report: func(_ context.Context, r ControllerPostureReport) error {
 				reportMu.Lock()
 				defer reportMu.Unlock()
 				report = r
+				return nil
 			}})
 	}()
 	t.Cleanup(func() { cancel(); <-done })

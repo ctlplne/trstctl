@@ -20,7 +20,8 @@ type RunOptions struct {
 	ClusterID string
 	// Report receives each posture report: one once a burst of changes has
 	// been processed, and a heartbeat every ReportEvery.
-	Report func(context.Context, ControllerPostureReport)
+	// It returns nil once the control plane has accepted the report.
+	Report func(context.Context, ControllerPostureReport) error
 	// ReportEvery is the posture heartbeat, and the reconcile interval the
 	// control plane judges staleness by. Zero means thirty seconds.
 	ReportEvery time.Duration
@@ -76,7 +77,10 @@ type controllerRuntime struct {
 	issuersSynced                 bool
 	posture                       map[string]map[string]PostureResource
 	failing                       map[string]map[string]bool
-	changed                       bool
+	// delivered holds, per section, the objects (by UID and version) of reports that the
+	// control plane accepted in this run.
+	delivered map[string]map[string]struct{}
+	changed   bool
 }
 
 // Run converges trstctl issuers, cert-manager CertificateRequests, trstctl
@@ -95,8 +99,9 @@ func (c *IssuerController) Run(ctx context.Context, opts RunOptions) error {
 	}
 	rt := &controllerRuntime{
 		c: c, opts: opts, queue: newWorkQueue(time.Second, 5*time.Minute),
-		posture: map[string]map[string]PostureResource{sectionCSR: {}, sectionRequests: {}, sectionCertificates: {}, sectionBundles: {}},
-		failing: map[string]map[string]bool{sectionCSR: {}, sectionRequests: {}, sectionCertificates: {}, sectionBundles: {}},
+		posture:   map[string]map[string]PostureResource{sectionCSR: {}, sectionRequests: {}, sectionCertificates: {}, sectionBundles: {}},
+		failing:   map[string]map[string]bool{sectionCSR: {}, sectionRequests: {}, sectionCertificates: {}, sectionBundles: {}},
+		delivered: map[string]map[string]struct{}{sectionCSR: {}, sectionRequests: {}, sectionCertificates: {}, sectionBundles: {}},
 	}
 	c.token.mu.Lock()
 	c.token.changed = func() { rt.queue.add(keyIssuers) }
@@ -364,7 +369,26 @@ func (rt *controllerRuntime) report(ctx context.Context) {
 	if rt.opts.Report == nil {
 		return
 	}
-	rt.opts.Report(ctx, rt.postureReport())
+	report := rt.postureReport()
+	if rt.opts.Report(ctx, report) == nil {
+		rt.markDelivered(report)
+	}
+}
+
+// markDelivered remembers which ready objects the control plane has now heard of.
+func (rt *controllerRuntime) markDelivered(report ControllerPostureReport) {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	for name, section := range map[string]PostureSection{
+		sectionCSR: report.CertificateSigning, sectionRequests: report.CertificateRequests,
+		sectionCertificates: report.NativeCertificates, sectionBundles: report.TrustBundles,
+	} {
+		for _, resource := range section.Resources {
+			if resource.State == "ready" {
+				rt.delivered[name][deliveredKey(resource)] = struct{}{}
+			}
+		}
+	}
 }
 
 // postureReport describes what the controller holds now. A section is
@@ -381,7 +405,7 @@ func (rt *controllerRuntime) postureReport() ControllerPostureReport {
 			issuerFailure = issuerFailure || err != nil
 		}
 	}
-	section := func(name string, inf *informer, optional bool) PostureSection {
+	gather := func(name string, inf *informer) []PostureResource {
 		byKey := make(map[string]PostureResource, len(rt.posture[name]))
 		for key, resource := range rt.posture[name] {
 			byKey[key] = resource
@@ -398,24 +422,34 @@ func (rt *controllerRuntime) postureReport() ControllerPostureReport {
 		for _, resource := range byKey {
 			resources = append(resources, resource)
 		}
-		sort.Slice(resources, func(i, j int) bool {
-			if resources[i].Namespace != resources[j].Namespace {
-				return resources[i].Namespace < resources[j].Namespace
-			}
-			return resources[i].Name < resources[j].Name
-		})
+		sortPosture(resources)
+		if name == sectionRequests {
+			resources = currentRequests(resources)
+		}
+		forgetDelivered(rt.delivered[name], resources)
+		return resources
+	}
+	held := map[string][]PostureResource{
+		sectionCSR: gather(sectionCSR, rt.csrs), sectionRequests: gather(sectionRequests, rt.requests),
+		sectionCertificates: gather(sectionCertificates, rt.certificates), sectionBundles: gather(sectionBundles, rt.bundles),
+	}
+	budgets := postureBudgets(held)
+	section := func(name string, inf *informer, optional bool) PostureSection {
+		resources, total := limitSection(held[name], rt.delivered[name], budgets[name])
 		synced, installed, lastErr := inf.state()
+		result := PostureSection{Complete: true, Resources: resources}
 		switch {
 		case optional && errors.Is(lastErr, errNotInstalled):
-			return PostureSection{Complete: true, Resources: resources}
 		case lastErr != nil || (!rt.issuersSynced && issuerFailure):
-			return PostureSection{FailureCode: "reconcile_failed", Resources: resources}
+			result = PostureSection{FailureCode: "reconcile_failed", Resources: resources}
 		case !synced || !rt.issuersSynced:
-			return PostureSection{FailureCode: "not_reconciled", Resources: resources}
+			result = PostureSection{FailureCode: "not_reconciled", Resources: resources}
 		case (!installed && !optional) || len(rt.failing[name]) > 0:
-			return PostureSection{FailureCode: "reconcile_failed", Resources: resources}
+			result = PostureSection{FailureCode: "reconcile_failed", Resources: resources}
+		case total > len(resources):
+			result = PostureSection{FailureCode: FailureTooMany, Resources: resources, Total: total}
 		}
-		return PostureSection{Complete: true, Resources: resources}
+		return result
 	}
 	seconds := int(rt.opts.ReportEvery / time.Second)
 	seconds = max(1, min(seconds, 86400))

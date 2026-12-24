@@ -36618,6 +36618,11 @@ export const messages = {
     defaultMessage: "{complete} of {total} controllers completed their last reported pass.",
     description: "Kubernetes controller completion summary from authenticated reports.",
   },
+  "workloads.kubernetesLive.tooMany": {
+    defaultMessage:
+      "A cluster holds {total} of these objects. The controller lists {listed} in each report and takes turns, so each one appears after a few reports.",
+    description: "Shown when a Kubernetes controller lists only part of a cluster's objects in one report.",
+  },
   "workloads.kubernetesLive.noReport": {
     defaultMessage: "No live controller report is available",
     description: "Honest state when an older or unavailable API does not provide controller evidence.",

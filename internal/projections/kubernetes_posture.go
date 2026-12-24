@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 
 	"github.com/google/uuid"
@@ -20,6 +21,16 @@ import (
 const EventKubernetesControllerPostureReported = "kubernetes.controller.posture_reported"
 
 const maxKubernetesPostureResources = 2000
+
+// KubernetesPostureDeltaSchemaVersion is the schema version of a report event that can carry
+// a section as a difference from the recorded one, and the digest of the whole report. Events
+// of version 1 carry every section in full.
+const KubernetesPostureDeltaSchemaVersion = 2
+
+// MaxKubernetesPostureReportBytes is how large a report may be. The event log keeps an event's
+// data as base64 and accepts one megabyte for an event, and a report is recorded in full at
+// least once a day.
+const MaxKubernetesPostureReportBytes = 744 << 10
 
 // KubernetesPostureResource is the immutable, metadata-only observation of one
 // Kubernetes object. PublicHash is a digest of public material; this event shape
@@ -42,6 +53,20 @@ type KubernetesPostureSection struct {
 	Complete    bool                        `json:"complete"`
 	FailureCode string                      `json:"failure_code,omitempty"`
 	Resources   []KubernetesPostureResource `json:"resources"`
+	// Total is how many objects the cluster holds when FailureCode is too_many and
+	// Resources lists only part of them.
+	Total int `json:"total,omitempty"`
+	// Delta replaces Resources in an event: what changed since the list that the cluster's
+	// section recorded, which has the digest Delta.BaseDigest.
+	Delta *KubernetesPostureDelta `json:"delta,omitempty"`
+}
+
+// KubernetesPostureDelta is the difference between a recorded list and a reported one:
+// the objects that are new or different, and the UIDs of those that are gone.
+type KubernetesPostureDelta struct {
+	BaseDigest string                      `json:"base_digest"`
+	Changed    []KubernetesPostureResource `json:"changed"`
+	Gone       []string                    `json:"gone"`
 }
 
 // KubernetesControllerPostureReported is emitted by the tenant-authenticated
@@ -56,6 +81,9 @@ type KubernetesControllerPostureReported struct {
 	CertificateRequests      *KubernetesPostureSection `json:"cert_manager_certificate_requests,omitempty"`
 	NativeCertificates       *KubernetesPostureSection `json:"native_certificates,omitempty"`
 	TrustBundles             KubernetesPostureSection  `json:"trust_bundles"`
+	// FullDigest is the digest (KubernetesPostureDigest) of the report as the controller sent
+	// it, before any section became a delta. Older events have none and are digested as they are.
+	FullDigest string `json:"full_digest,omitempty"`
 }
 
 func (p *Projector) applyKubernetesPostureTx(ctx context.Context, tx pgx.Tx, e events.Event) (bool, error) {
@@ -77,12 +105,18 @@ func (p *Projector) applyKubernetesPostureTx(ctx context.Context, tx pgx.Tx, e e
 	if err := validateKubernetesPostureReport(payload); err != nil {
 		return true, fmt.Errorf("projections: %s: %w", e.Type, err)
 	}
+	if e.SchemaVersion < KubernetesPostureDeltaSchemaVersion && hasKubernetesPostureDelta(payload) {
+		return true, fmt.Errorf("projections: %s: a report of schema version %d cannot carry a delta", e.Type, e.SchemaVersion)
+	}
 	// One controller agent per cluster, one cluster per agent. A report that
 	// violates the binding projects nothing, so replay and directly appended
 	// events cannot bypass the served RPC's check.
-	digest, err := KubernetesPostureDigest(payload)
-	if err != nil {
-		return true, err
+	digest := payload.FullDigest
+	if digest == "" {
+		var err error
+		if digest, err = KubernetesPostureDigest(payload); err != nil {
+			return true, err
+		}
 	}
 	bound, err := p.store.BindKubernetesClusterControllerTx(ctx, tx, e.TenantID, payload.ClusterID, payload.AgentID, digest, e.Time, e.Sequence)
 	if err != nil {
@@ -111,32 +145,32 @@ func (p *Projector) applyKubernetesPostureTx(ctx context.Context, tx pgx.Tx, e e
 		}{store.KubernetesPostureNativeCertificates, *payload.NativeCertificates})
 	}
 	for _, section := range sections {
-		resources := make([]store.KubernetesPostureResource, 0, len(section.posture.Resources))
-		for _, resource := range section.posture.Resources {
-			resources = append(resources, store.KubernetesPostureResource{
-				Namespace: resource.Namespace, Name: resource.Name, UID: resource.UID,
-				ResourceVersion: resource.ResourceVersion, State: resource.State,
-				Reason: resource.Reason, PublicHash: resource.PublicHash,
-				ParentUID: resource.ParentUID, ParentName: resource.ParentName,
-			})
-		}
-		if err := p.store.ApplyKubernetesControllerPostureTx(ctx, tx, store.KubernetesControllerPosture{
+		posture := store.KubernetesControllerPosture{
 			TenantID: e.TenantID, ControllerID: payload.AgentID, ClusterID: payload.ClusterID,
 			Capability: section.capability, ReportID: payload.ReportID,
 			ReconcileComplete: section.posture.Complete, FailureCode: section.posture.FailureCode,
-			ReconcileIntervalSeconds: payload.ReconcileIntervalSeconds, Resources: resources,
+			Total: section.posture.Total, ReconcileIntervalSeconds: payload.ReconcileIntervalSeconds,
 			ReportedAt: e.Time, EventSequence: e.Sequence,
-		}); err != nil {
+		}
+		// Only what the event carries is new: a delta's changed objects, else the whole list.
+		carried := section.posture.Resources
+		if delta := section.posture.Delta; delta != nil {
+			carried = delta.Changed
+			posture.Delta = &store.KubernetesPostureDelta{BaseDigest: delta.BaseDigest, Changed: storeKubernetesPostureResources(delta.Changed), Gone: delta.Gone}
+		} else {
+			posture.Resources = storeKubernetesPostureResources(carried)
+		}
+		if err := p.store.ApplyKubernetesControllerPostureTx(ctx, tx, posture); err != nil {
 			return true, err
 		}
 		if section.capability == store.KubernetesPostureTrustBundles {
 			// A138: the cluster's own report is what verifies a rollout there.
-			if err := p.store.ObserveKubernetesTrustRolloutsTx(ctx, tx, e.TenantID, payload.ClusterID, payload.ReportID, resources, e.Time, e.Sequence); err != nil {
+			if err := p.store.ObserveKubernetesTrustRolloutsTx(ctx, tx, e.TenantID, payload.ClusterID, payload.ReportID, posture.Resources, e.Time, e.Sequence); err != nil {
 				return true, err
 			}
 		}
 		if section.capability == store.KubernetesPostureCertManagerRequests || section.capability == store.KubernetesPostureNativeCertificates {
-			for _, resource := range section.posture.Resources {
+			for _, resource := range carried {
 				if resource.State != "ready" || resource.PublicHash == "" {
 					continue
 				}
@@ -157,6 +191,53 @@ func (p *Projector) applyKubernetesPostureTx(ctx context.Context, tx pgx.Tx, e e
 		}
 	}
 	return true, nil
+}
+
+func storeKubernetesPostureResources(resources []KubernetesPostureResource) []store.KubernetesPostureResource {
+	out := make([]store.KubernetesPostureResource, 0, len(resources))
+	for _, resource := range resources {
+		out = append(out, store.KubernetesPostureResource{
+			Namespace: resource.Namespace, Name: resource.Name, UID: resource.UID,
+			ResourceVersion: resource.ResourceVersion, State: resource.State,
+			Reason: resource.Reason, PublicHash: resource.PublicHash,
+			ParentUID: resource.ParentUID, ParentName: resource.ParentName,
+		})
+	}
+	return out
+}
+
+func hasKubernetesPostureDelta(report KubernetesControllerPostureReported) bool {
+	for _, section := range []*KubernetesPostureSection{&report.CertificateSigning, &report.TrustBundles, report.CertificateRequests, report.NativeCertificates} {
+		if section != nil && section.Delta != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// KubernetesPostureDeltaOf says how the list next differs from the recorded one. It returns
+// nil when the difference is not smaller than the list itself.
+func KubernetesPostureDeltaOf(recorded []store.KubernetesPostureResource, next []KubernetesPostureResource) *KubernetesPostureDelta {
+	before := make(map[string]store.KubernetesPostureResource, len(recorded))
+	for _, resource := range recorded {
+		before[resource.UID] = resource
+	}
+	delta := &KubernetesPostureDelta{BaseDigest: store.KubernetesPostureListDigest(recorded), Changed: []KubernetesPostureResource{}, Gone: []string{}}
+	for _, resource := range next {
+		old, known := before[resource.UID]
+		if !known || old != storeKubernetesPostureResources([]KubernetesPostureResource{resource})[0] {
+			delta.Changed = append(delta.Changed, resource)
+		}
+		delete(before, resource.UID)
+	}
+	for uid := range before {
+		delta.Gone = append(delta.Gone, uid)
+	}
+	sort.Strings(delta.Gone)
+	if len(delta.Changed)+len(delta.Gone) >= len(next) {
+		return nil
+	}
+	return delta
 }
 
 func validateKubernetesPostureReport(report KubernetesControllerPostureReported) error {
@@ -195,14 +276,66 @@ func validateKubernetesPostureSection(section KubernetesPostureSection, capabili
 	if section.Complete && section.FailureCode != "" {
 		return fmt.Errorf("a complete reconcile cannot carry failure_code")
 	}
-	if !section.Complete && section.FailureCode != "not_reconciled" && section.FailureCode != "reconcile_failed" {
+	if !section.Complete && section.FailureCode != "not_reconciled" && section.FailureCode != "reconcile_failed" && section.FailureCode != "too_many" {
 		return fmt.Errorf("an incomplete reconcile requires a closed-set failure_code")
 	}
 	if len(section.Resources) > maxKubernetesPostureResources {
 		return fmt.Errorf("resource count exceeds %d", maxKubernetesPostureResources)
 	}
-	seen := make(map[string]struct{}, len(section.Resources))
-	for _, resource := range section.Resources {
+	if err := validateKubernetesPostureTotal(section); err != nil {
+		return err
+	}
+	if section.Delta != nil {
+		return validateKubernetesPostureDelta(section, capability)
+	}
+	return validateKubernetesPostureResources(section.Resources, capability)
+}
+
+func validateKubernetesPostureTotal(section KubernetesPostureSection) error {
+	if section.FailureCode != "too_many" {
+		if section.Total != 0 {
+			return fmt.Errorf("total is only valid with failure_code too_many")
+		}
+		return nil
+	}
+	if section.Total <= 0 || section.Total > 1<<24 || (section.Delta == nil && section.Total <= len(section.Resources)) {
+		return fmt.Errorf("failure_code too_many requires a total of more objects than are listed")
+	}
+	return nil
+}
+
+func validateKubernetesPostureDelta(section KubernetesPostureSection, capability string) error {
+	delta := section.Delta
+	if capability != store.KubernetesPostureCertManagerRequests && capability != store.KubernetesPostureNativeCertificates {
+		return fmt.Errorf("a delta is only valid for certificate requests and certificates")
+	}
+	if len(section.Resources) != 0 {
+		return fmt.Errorf("a delta replaces the list of resources")
+	}
+	if !validLowerHex(delta.BaseDigest, 64) {
+		return fmt.Errorf("delta base_digest must be lowercase SHA-256 hex")
+	}
+	if len(delta.Changed) > maxKubernetesPostureResources || len(delta.Gone) > maxKubernetesPostureResources {
+		return fmt.Errorf("delta count exceeds %d", maxKubernetesPostureResources)
+	}
+	gone := make(map[string]struct{}, len(delta.Gone))
+	for _, uid := range delta.Gone {
+		if _, duplicate := gone[uid]; duplicate || len(uid) > 128 || !validKubernetesOpaqueMetadata(uid) {
+			return fmt.Errorf("delta gone must list distinct resource UIDs")
+		}
+		gone[uid] = struct{}{}
+	}
+	for _, resource := range delta.Changed {
+		if _, both := gone[resource.UID]; both {
+			return fmt.Errorf("a resource cannot be both changed and gone")
+		}
+	}
+	return validateKubernetesPostureResources(delta.Changed, capability)
+}
+
+func validateKubernetesPostureResources(resources []KubernetesPostureResource, capability string) error {
+	seen := make(map[string]struct{}, len(resources))
+	for _, resource := range resources {
 		if !validKubernetesDNSSubdomain(resource.Name, 253) || resource.UID == "" || len(resource.UID) > 128 || resource.ResourceVersion == "" || len(resource.ResourceVersion) > 128 || (resource.Namespace != "" && !validKubernetesDNSSubdomain(resource.Namespace, 63)) {
 			return fmt.Errorf("resource identity/version fields are missing or over limit")
 		}
@@ -321,5 +454,12 @@ func MarshalKubernetesPostureReport(report KubernetesControllerPostureReported) 
 	if err := validateKubernetesPostureReport(report); err != nil {
 		return nil, err
 	}
-	return json.Marshal(report)
+	payload, err := json.Marshal(report)
+	if err != nil {
+		return nil, err
+	}
+	if len(payload) > MaxKubernetesPostureReportBytes {
+		return nil, fmt.Errorf("report is %d bytes, over the limit of %d", len(payload), MaxKubernetesPostureReportBytes)
+	}
+	return payload, nil
 }

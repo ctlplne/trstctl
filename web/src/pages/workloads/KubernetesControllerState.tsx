@@ -101,6 +101,13 @@ export function KubernetesControllerState({
                 })
               : t("workloads.kubernetesLive.noReport")}
           </p>
+          {report?.controllers
+            ?.filter((item) => item.failure_code === "too_many" && item.total)
+            .map((item) => (
+              <p key={item.cluster_id} className="mt-1 text-sm text-muted-foreground">
+                {t("workloads.kubernetesLive.tooMany", { total: String(item.total), listed: String(item.observed) })}
+              </p>
+            ))}
           {lastSync && <p className="mt-1 text-xs text-muted-foreground">{t("workloads.kubernetesLive.lastSync", { time: formatDateTime(lastSync) })}</p>}
         </div>
         <Button type="button" variant="outline" size="sm" onClick={onRefresh} disabled={loading}>

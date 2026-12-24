@@ -10,7 +10,11 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"trstctl.com/trstctl/internal/agent"
 	"trstctl.com/trstctl/internal/agent/k8s"
@@ -209,19 +213,30 @@ func signerTokenEndNotice(file string, out io.Writer) func(time.Time) {
 // watches across replacement pods. A follower takes over within one lease
 // duration when the holder stops.
 func runKubernetesController(ctx context.Context, client *k8s.Client, controller *k8s.IssuerController, channel *controllerChannel, k k8sOptions) error {
+	// A control plane from before the too_many failure code refuses a report that carries it.
+	// The controller then says reconcile_failed, which every version knows, and goes on
+	// doing so.
+	var olderControlPlane atomic.Bool
 	opts := k8s.RunOptions{
 		ClusterID: client.ClusterID(), ReportEvery: k.reconcileEvery, Resync: k.resync,
-		Report: func(ctx context.Context, report k8s.ControllerPostureReport) {
-			response, err := channel.client.Load().ReportKubernetesPosture(ctx, transportKubernetesPostureReport(report))
+		Report: func(ctx context.Context, report k8s.ControllerPostureReport) error {
+			response, err := channel.client.Load().ReportKubernetesPosture(ctx, transportKubernetesPostureReport(report, olderControlPlane.Load()))
+			if err != nil && !olderControlPlane.Load() && status.Code(err) == codes.InvalidArgument && reportsTooMany(report) {
+				response, err = channel.client.Load().ReportKubernetesPosture(ctx, transportKubernetesPostureReport(report, true))
+				if err == nil {
+					olderControlPlane.Store(true)
+					fmt.Fprintln(os.Stderr, "trstctl-agent: the control plane does not know the too_many failure code; reporting reconcile_failed instead")
+				}
+			}
 			if err != nil {
 				fmt.Fprintln(os.Stderr, "trstctl-agent: Kubernetes posture report:", err)
-				return
+				return err
 			}
 			// The control plane answers with the TrustBundles it is rolling
 			// out to this cluster; the controller's watch distributes them and
 			// the next report proves them.
 			if !k.trustRollouts || len(response.DesiredTrustBundles) == 0 {
-				return
+				return nil
 			}
 			desired := make([]k8s.DesiredTrustBundle, 0, len(response.DesiredTrustBundles))
 			for _, bundle := range response.DesiredTrustBundles {
@@ -235,6 +250,7 @@ func runKubernetesController(ctx context.Context, client *k8s.Client, controller
 			} else if n > 0 {
 				fmt.Printf("trstctl-agent: applied %d rolled-out TrustBundle(s)\n", n)
 			}
+			return nil
 		},
 	}
 	lease := k8s.NewLease(client, k8sControllerLeaseName, k.leaseIdentity())
@@ -300,7 +316,18 @@ func (k k8sOptions) leaseIdentity() string {
 	return "trstctl-agent"
 }
 
-func transportKubernetesPostureReport(report k8s.ControllerPostureReport) *transport.KubernetesPostureRequest {
+func reportsTooMany(report k8s.ControllerPostureReport) bool {
+	for _, section := range []k8s.PostureSection{report.CertificateSigning, report.CertificateRequests, report.NativeCertificates, report.TrustBundles} {
+		if section.FailureCode == k8s.FailureTooMany {
+			return true
+		}
+	}
+	return false
+}
+
+// transportKubernetesPostureReport is the wire form of a report. For a control plane that
+// does not know the too_many failure code, that code becomes reconcile_failed.
+func transportKubernetesPostureReport(report k8s.ControllerPostureReport, olderControlPlane bool) *transport.KubernetesPostureRequest {
 	convert := func(section k8s.PostureSection) transport.KubernetesPostureSection {
 		resources := make([]transport.KubernetesPostureResource, 0, len(section.Resources))
 		for _, resource := range section.Resources {
@@ -311,7 +338,11 @@ func transportKubernetesPostureReport(report k8s.ControllerPostureReport) *trans
 				ParentUID: resource.ParentUID, ParentName: resource.ParentName,
 			})
 		}
-		return transport.KubernetesPostureSection{Complete: section.Complete, FailureCode: section.FailureCode, Resources: resources}
+		out := transport.KubernetesPostureSection{Complete: section.Complete, FailureCode: section.FailureCode, Resources: resources, Total: section.Total}
+		if olderControlPlane && out.FailureCode == k8s.FailureTooMany {
+			out.FailureCode, out.Total = "reconcile_failed", 0
+		}
+		return out
 	}
 	return &transport.KubernetesPostureRequest{
 		ReportID: report.ReportID, ClusterID: report.ClusterID,

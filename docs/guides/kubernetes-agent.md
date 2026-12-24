@@ -76,6 +76,41 @@ signing or bundle state. If the API does not support a bounded metadata-only
 response, the collection remains failed rather than silently skipping an
 unidentified object.
 
+### What the controller reports
+
+After each burst of changes, and every reconcile interval, the controller sends the control
+plane a report with four lists: native signing requests, cert-manager `CertificateRequest`s,
+trstctl `Certificate`s and `TrustBundle`s. Each entry holds names, UIDs, a state and a hash of
+public material, never a key or a certificate.
+
+- **Requests.** Of the requests that belong to one cert-manager `Certificate`, the report
+  lists the newest ready one and every later one that is not ready. Older ready requests are
+  history: their certificates were reported when they were new. cert-manager's revision
+  annotation says which is newer; without it the creation time does. A request without a
+  `Certificate` is always listed.
+- **Limits.** A list holds at most 2,000 entries, and the four lists together stay under
+  640 KiB, so a cluster with very long names lists fewer. A list that is cut says
+  `too_many`, with the number of objects the cluster holds, and the section counts as not
+  complete: Workloads shows the controller as not complete, and the API gives `failure_code:
+  too_many` and `total`. Nothing is refused. The controller lists first the objects that are not
+  ready, then ready ones that the control plane has not acknowledged since the controller
+  started, then the rest in name order. After a few reports every object is known (5,000
+  certificates need three), and a cluster that does not change sends the same report again.
+  `too_many` does not mean an error. It means one report cannot hold the cluster: no object
+  is skipped, but the lists never show them all at once. While a section says `too_many`, trstctl
+  does not judge from it that an object is gone.
+- **Older control plane.** A controller that meets a control plane from before `too_many`
+  reports `reconcile_failed` for such a list instead, and the log says so once.
+- **What a report costs.** The event log records a report only when it says something new.
+  For the requests and the `Certificate`s it records what changed since the list the
+  control plane holds: the entries that are new or different, and the UIDs that are gone.
+  A first report, a new controller, a new failure code and the first report after a day
+  record the whole list. If a difference does not apply to the held list, the section is
+  marked `not_reconciled` and the next report is recorded in full. The certificate record is written
+  only for the entries an event carries. In a measured cluster of 5,000 certificates that
+  renews 200 at a time, a report added about 76 KB to the event log and wrote 200
+  certificate rows, where the whole list added about 702 KB and wrote 2,000.
+
 ## cert-manager external issuer
 
 This section and the [approval runbook](../runbooks/kubernetes-cert-manager-approval.md)

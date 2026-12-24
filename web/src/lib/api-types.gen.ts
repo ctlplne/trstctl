@@ -7117,6 +7117,7 @@ export interface KubernetesPostureController {
   reconcile_complete: boolean;
   report_id: string;
   stale: boolean;
+  total?: number;
 }
 
 export interface KubernetesPostureObject {

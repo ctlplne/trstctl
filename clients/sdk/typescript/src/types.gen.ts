@@ -23503,6 +23503,7 @@ export interface components {
             cluster_id: string;
             controller_id: string;
             failed: number;
+            /** @description Why the report is not complete: not_reconciled, reconcile_failed, or too_many, which means the cluster holds more objects than one report lists. */
             failure_code?: string;
             /** Format: date-time */
             last_sync: string;
@@ -23512,6 +23513,8 @@ export interface components {
             reconcile_complete: boolean;
             report_id: string;
             stale: boolean;
+            /** @description With too_many, how many objects the cluster holds. Observed is how many the report lists. */
+            total?: number;
         };
         KubernetesPostureObject: {
             cluster_id: string;

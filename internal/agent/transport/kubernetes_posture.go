@@ -29,6 +29,9 @@ type KubernetesPostureSection struct {
 	Complete    bool                        `json:"complete"`
 	FailureCode string                      `json:"failure_code,omitempty"`
 	Resources   []KubernetesPostureResource `json:"resources"`
+	// Total is how many objects the section holds when FailureCode is too_many and
+	// Resources lists only part of them. An older control plane ignores it.
+	Total int `json:"total,omitempty"`
 }
 
 // KubernetesPostureRequest is one idempotent post-reconcile report. Tenant and

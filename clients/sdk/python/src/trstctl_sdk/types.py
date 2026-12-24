@@ -9845,6 +9845,7 @@ KubernetesPostureController = TypedDict(
         'reconcile_complete': bool,
         'report_id': str,
         'stale': bool,
+        'total': int,
     },
     total=False,
 )

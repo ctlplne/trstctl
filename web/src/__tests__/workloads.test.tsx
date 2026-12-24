@@ -291,6 +291,33 @@ describe("workload identity disclosure surface", () => {
     expect(screen.getAllByText("Stale controllers:")).toHaveLength(4);
   });
 
+  it("says when a controller lists only part of a cluster", async () => {
+    const base = await apiMock.kubernetesCertManagerRequests();
+    apiMock.kubernetesCertManagerRequests.mockResolvedValue({
+      ...base,
+      controllers: [
+        {
+          controller_id: "controller-1",
+          cluster_id: "sha256:cluster",
+          report_id: "report-1",
+          reconcile_complete: false,
+          failure_code: "too_many",
+          total: 5000,
+          last_sync: "2026-10-06T23:45:30Z",
+          stale: false,
+          observed: 2000,
+          ready: 2000,
+          pending: 0,
+          failed: 0,
+        },
+      ],
+    });
+    renderWorkloads();
+    await userEvent.setup().click(screen.getByText("Kubernetes controller evidence"));
+
+    expect(await screen.findByText(/A cluster holds 5000 of these objects\. The controller lists 2000 in each report/)).toBeInTheDocument();
+  });
+
   it("opens the exact cert-manager request from a certificate link", async () => {
     renderWorkloads("/workloads?kubernetes_request=request-uid-6");
     const table = await screen.findByRole("table", { name: "Observed objects for cert-manager CertificateRequests" });

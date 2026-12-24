@@ -69,6 +69,7 @@ type KubernetesPostureController struct {
 	ReportID          string `json:"report_id"`
 	ReconcileComplete bool   `json:"reconcile_complete"`
 	FailureCode       string `json:"failure_code,omitempty"`
+	Total             int    `json:"total,omitempty"`
 	LastSync          string `json:"last_sync"`
 	Stale             bool   `json:"stale"`
 	Observed          int    `json:"observed"`
@@ -217,6 +218,12 @@ func kubernetesRecommendedActions(state kubernetesPostureState) []string {
 	if state.summary.Controllers > state.summary.Complete {
 		actions = append(actions, "at least one controller has not completed a full reconcile; consult its failure_code and the agent logs")
 	}
+	for _, controller := range state.controllers {
+		if controller.FailureCode == "too_many" {
+			actions = append(actions, "a cluster holds more objects than one report lists; the controller lists them in turns, so each one appears after a few reports")
+			break
+		}
+	}
 	if state.summary.Pending > 0 {
 		actions = append(actions, "pending objects are awaiting issuance or distribution; re-check after the next reconcile")
 	}
@@ -348,7 +355,7 @@ func buildKubernetesPosture(rows []store.KubernetesControllerPosture, now time.T
 	for _, row := range rows {
 		controller := KubernetesPostureController{
 			ControllerID: row.ControllerID, ClusterID: row.ClusterID, ReportID: row.ReportID,
-			ReconcileComplete: row.ReconcileComplete, FailureCode: row.FailureCode,
+			ReconcileComplete: row.ReconcileComplete, FailureCode: row.FailureCode, Total: row.Total,
 			LastSync: row.ReportedAt.UTC().Format(time.RFC3339), Observed: len(row.Resources),
 		}
 		staleAfter := 2 * time.Duration(row.ReconcileIntervalSeconds) * time.Second

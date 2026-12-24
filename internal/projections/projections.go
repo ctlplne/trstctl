@@ -6534,7 +6534,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventKMIPClientRemoved:                        {1: true},
 	EventAgentCertRevoked:                         {1: true},
 	EventAgentOffboarded:                          {1: true},
-	EventKubernetesControllerPostureReported:      {1: true},
+	EventKubernetesControllerPostureReported:      {1: true, KubernetesPostureDeltaSchemaVersion: true},
 	EventKubernetesTrustRolloutStarted:            {1: true, KubernetesTrustRolloutStartedSchemaVersion: true},
 	EventKubernetesTrustRolloutPaused:             {1: true},
 	EventKubernetesTrustRolloutResumed:            {1: true},

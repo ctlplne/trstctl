@@ -55,7 +55,7 @@ func TestKubernetesControllerPostureWireConversionIsMetadataOnly(t *testing.T) {
 			Name: "corp-roots", UID: "bundle-uid", ResourceVersion: "9", State: "failed", Reason: "controller_error",
 		}}},
 	}
-	wire := transportKubernetesPostureReport(report)
+	wire := transportKubernetesPostureReport(report, false)
 	if wire.ReportID != report.ReportID || wire.CertificateSigning.Resources[0].ResourceVersion != "17" || wire.TrustBundles.FailureCode != "reconcile_failed" {
 		t.Fatalf("wire report = %+v", wire)
 	}
@@ -68,6 +68,18 @@ func TestKubernetesControllerPostureWireConversionIsMetadataOnly(t *testing.T) {
 		if strings.Contains(body, forbidden) {
 			t.Fatalf("metadata-only Kubernetes report contains %q: %s", forbidden, raw)
 		}
+	}
+}
+
+func TestKubernetesPostureWireSaysReconcileFailedToAnOlderControlPlane(t *testing.T) {
+	report := k8s.ControllerPostureReport{
+		NativeCertificates: k8s.PostureSection{FailureCode: k8s.FailureTooMany, Total: 2500},
+	}
+	if wire := transportKubernetesPostureReport(report, false); wire.NativeCertificates.FailureCode != "too_many" || wire.NativeCertificates.Total != 2500 {
+		t.Fatalf("a current control plane must hear too_many with the total: %+v", wire.NativeCertificates)
+	}
+	if wire := transportKubernetesPostureReport(report, true); wire.NativeCertificates.FailureCode != "reconcile_failed" || wire.NativeCertificates.Total != 0 {
+		t.Fatalf("an older control plane must hear a code it knows: %+v", wire.NativeCertificates)
 	}
 }
 

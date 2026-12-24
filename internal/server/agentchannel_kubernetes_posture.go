@@ -17,6 +17,7 @@ import (
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // errKubernetesClusterNotControlled deliberately names no other agent.
@@ -117,13 +118,25 @@ func (a *agentService) recordKubernetesPosture(ctx context.Context, info mtls.Pe
 			TenantID: info.TenantID, ReportID: report.ReportID, RecordedAtUnix: recordedAt.Unix(),
 		}, nil
 	}
+	// The event carries a difference from the recorded list where that is shorter. The
+	// request's binding stays the whole report, so a retry of one report ID matches.
+	recorded := report
+	recorded.FullDigest = digest
+	if err := a.recordKubernetesPostureDeltas(ctx, info.TenantID, &recorded, time.Now().UTC()); err != nil {
+		return nil, status.Errorf(codes.Internal, "read recorded Kubernetes posture: %v", err)
+	}
+	eventPayload, err := projections.MarshalKubernetesPostureReport(recorded)
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "invalid Kubernetes posture report: %v", err)
+	}
 	binding := "sha256:" + crypto.SHA256Hex(payload)
 	key := "agent-kubernetes-posture:" + report.AgentID + ":" + report.ReportID
 	eventID := "k8s-posture-" + crypto.SHA256Hex([]byte(info.TenantID+"\x00"+report.AgentID+"\x00"+report.ReportID))
 	encoded, err := idem.DoBound(ctx, info.TenantID, key, binding, func(ctx context.Context) ([]byte, error) {
 		ev, err := a.log.Append(ctx, events.Event{
-			ID: eventID, Type: projections.EventKubernetesControllerPostureReported, TenantID: info.TenantID, Data: payload,
-			Actor: &events.Actor{Subject: "agent:" + info.CommonName, Roles: []string{"agent"}},
+			ID: eventID, Type: projections.EventKubernetesControllerPostureReported, TenantID: info.TenantID, Data: eventPayload,
+			SchemaVersion: projections.KubernetesPostureDeltaSchemaVersion,
+			Actor:         &events.Actor{Subject: "agent:" + info.CommonName, Roles: []string{"agent"}},
 		})
 		if err != nil {
 			return nil, err
@@ -163,6 +176,39 @@ func (a *agentService) recordKubernetesPosture(ctx context.Context, info mtls.Pe
 	return &response, nil
 }
 
+// recordKubernetesPostureDeltas turns the sections of certificate requests and certificates
+// into the difference from what the cluster has recorded, where that is shorter. A section is
+// recorded in full when nothing is recorded for the cluster yet, another controller recorded
+// it, its list was not recorded in full for a day, or its failure code changed.
+func (a *agentService) recordKubernetesPostureDeltas(ctx context.Context, tenantID string, report *projections.KubernetesControllerPostureReported, now time.Time) error {
+	for _, target := range []struct {
+		capability string
+		section    **projections.KubernetesPostureSection
+	}{
+		{store.KubernetesPostureCertManagerRequests, &report.CertificateRequests},
+		{store.KubernetesPostureNativeCertificates, &report.NativeCertificates},
+	} {
+		if *target.section == nil {
+			continue
+		}
+		section := **target.section // the caller's report keeps its whole list
+		held, found, err := a.store.KubernetesPostureSection(ctx, tenantID, report.ClusterID, target.capability)
+		if err != nil {
+			return err
+		}
+		if !found || held.ControllerID != report.AgentID || held.FullRecordedAt.IsZero() ||
+			now.Sub(held.FullRecordedAt) >= projections.ReportRecordedAgainAfter ||
+			held.ReconcileComplete != section.Complete || held.FailureCode != section.FailureCode {
+			continue
+		}
+		if delta := projections.KubernetesPostureDeltaOf(held.Resources, section.Resources); delta != nil {
+			section.Delta, section.Resources = delta, []projections.KubernetesPostureResource{}
+			*target.section = &section
+		}
+	}
+	return nil
+}
+
 func (b *bulkheadedAgentService) ReportKubernetesPosture(ctx context.Context, req *transport.KubernetesPostureRequest) (*transport.KubernetesPostureResponse, error) {
 	next, ok := b.next.(transport.KubernetesPostureServiceServer)
 	if !ok {
@@ -183,7 +229,7 @@ func transportKubernetesPostureSection(section transport.KubernetesPostureSectio
 			ParentUID: resource.ParentUID, ParentName: resource.ParentName,
 		})
 	}
-	return projections.KubernetesPostureSection{Complete: section.Complete, FailureCode: section.FailureCode, Resources: resources}
+	return projections.KubernetesPostureSection{Complete: section.Complete, FailureCode: section.FailureCode, Resources: resources, Total: section.Total}
 }
 
 func sortKubernetesPostureResources(resources []projections.KubernetesPostureResource) {

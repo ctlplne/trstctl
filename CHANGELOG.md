@@ -58,6 +58,11 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   lost, and revokes them again. A Unix socket path that is too long (103 bytes on macOS, 107 on Linux) stops the start with a
   clear error. New pages: [After a restore](docs/disaster-recovery.md#after-a-restore) and
   [upgrade replicas that run as host processes](docs/runbooks/upgrade-hosts.md).
+- A Kubernetes cluster with thousands of certificates is reported again. The controller lists only the newest
+  ready request of each cert-manager `Certificate`, and a list of more than 2,000 entries is sent in turns
+  with the failure code `too_many` and the number of objects, instead of the control plane refusing the whole
+  report. The event log records only what changed in the lists of requests and certificates, so a large
+  cluster that renews many certificates no longer grows it by the whole list every time.
 - Issuing a certificate asks PostgreSQL and the event log about a quarter less often than
   before and takes about a fifth less time. Reads that a request will need travel together,
   an event's locks and proofs travel with the start of its transaction, and the durable start
