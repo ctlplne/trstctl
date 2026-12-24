@@ -103,3 +103,32 @@ func TestIngressStartGivesUpWhileARestoreBegins(t *testing.T) {
 		})
 	}
 }
+
+// An activity that appends events lends them its session. Each of them is settled when it is
+// over, and not when the session ends: a change of a tenant's keys looks for open appends
+// while it is itself under way.
+func TestAnAppendInsideAnotherActivityIsSettledAtOnce(t *testing.T) {
+	s := newStore(t)
+	const tenant, change = "49900000-0000-4000-8000-0000000000a7", "a7770000-0000-4000-8000-000000009651"
+	t.Cleanup(func() {
+		_, _ = s.SystemPool().Exec(context.Background(), `DELETE FROM trstctl_recovery.restore_activity_tokens WHERE tenant_id=$1`, tenant)
+	})
+	if err := s.WithRestoreActivity(t.Context(), tenant, change, "maintenance", "tenant-domain-migrate", func(changing context.Context) error {
+		for i, operation := range []string{"a7770000-0000-4000-8000-000000009652", "a7770000-0000-4000-8000-000000009653"} {
+			if err := s.WithRestoreActivity(changing, tenant, operation, "ingress", "event-append", func(context.Context) error { return nil }); err != nil {
+				return err
+			}
+			var open int
+			if err := s.SystemPool().QueryRow(changing, `SELECT count(*) FROM trstctl_recovery.restore_activity_tokens
+				WHERE tenant_id=$1 AND phase='started' AND activity_kind='ingress'`, tenant).Scan(&open); err != nil {
+				return err
+			}
+			if open != 0 {
+				t.Errorf("after append %d, %d appends read open", i+1, open)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

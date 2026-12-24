@@ -139,8 +139,8 @@ type restoreActivityLease struct {
 	// A lease opened for one activity starts without it: the activity's start takes it
 	// and its settlement gives it back, each in the round trip it makes anyway.
 	admission restoreSessionAdmission
-	// single says that the session serves one activity and nothing after it. trailing is
-	// then that activity's settlement, which runs beside its caller (settleLater).
+	// single says that the session was opened for one activity, until that activity begins.
+	// trailing is then its settlement, which runs beside its caller when the session ends.
 	single   bool
 	trailing func()
 }
@@ -1156,6 +1156,9 @@ func (s *Store) withRestoreActivityOnLease(ctx context.Context, lease *restoreAc
 		lease.mu.Unlock()
 		return ErrRestoreAdmissionLost
 	}
+	// Whatever runs inside this activity on the same session is not the only one.
+	single := lease.single
+	lease.single = false
 	var companions []restoreTokenRow
 	pre, _ := ctx.Value(projectionPrestartContextKey{}).(*projectionPrestart)
 	if pre != nil && kind == "ingress" && lane == "event-append" && pre.eventID == eventID && !pre.started {
@@ -1167,7 +1170,7 @@ func (s *Store) withRestoreActivityOnLease(ctx context.Context, lease *restoreAc
 	starting.companions = companions
 	tookAdmission := lease.admission != restoreAdmissionHeld
 	var pending *ingressStart
-	if lease.single && kind == "ingress" && ctx.Value(ingressStartBesideKey{}) != nil {
+	if single && kind == "ingress" && ctx.Value(ingressStartBesideKey{}) != nil {
 		pending = &ingressStart{done: make(chan struct{})}
 		go func() {
 			defer close(pending.done)
@@ -1228,7 +1231,7 @@ func (s *Store) withRestoreActivityOnLease(ctx context.Context, lease *restoreAc
 	if !lease.active.Load() {
 		return ErrRestoreAdmissionLost
 	}
-	if lease.single && kind == "ingress" && callbackErr == nil {
+	if single && kind == "ingress" && callbackErr == nil {
 		// The event is in the log. That its start is over is bookkeeping, which the session
 		// finishes on its own while the caller goes on; until then a restore sees the
 		// start, and the session holds the admission that a restore waits for.
