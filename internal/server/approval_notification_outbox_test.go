@@ -221,7 +221,7 @@ func TestStoreApprovalCheckerReportsStableRequesterTerminalReasons(t *testing.T)
 	}); err != nil {
 		t.Fatalf("deny request: %v", err)
 	}
-	if got, want := reasonFor(deniedIntent), fmt.Sprintf("approval request %s (%s) denied", denied.RequestID, denied.IntentDigest); got != want {
+	if got, want := reasonFor(deniedIntent), fmt.Sprintf("approval_denied: approval request %s (%s) was denied by bob", denied.RequestID, denied.IntentDigest); got != want {
 		t.Errorf("denied requester reason = %q, want %q", got, want)
 	}
 

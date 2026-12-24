@@ -42,19 +42,34 @@ func (e *ApprovalAlreadyGrantedError) Error() string {
 		" is already approved and has not been used. Repeat the command with the Idempotency-Key of the first attempt; a new key would ask for a second approval"
 }
 
-// grantedApprovalBlocksReplacement finds an approved, unused, unexpired request
-// that a request with another identity would replace. A request for another
-// target version or state is a different change and may replace it.
+// grantedApprovalBlocksReplacement finds an approved, unused, unexpired request for the very
+// same command under another Idempotency-Key. Whatever else differs, such as the target's
+// version, the profile's version or the reason, makes another command, which the granted
+// approval cannot authorize and which therefore replaces it.
 func grantedApprovalBlocksReplacement(active []store.OperationApprovalRequest, requestID string, intent OperationApprovalIntent, now time.Time) (string, bool) {
+	wanted := evidenceWithoutKey(intent.EvidenceRefs)
 	for _, current := range active {
 		if current.ID != requestID && current.Status == store.ApprovalStatusApproved &&
 			current.ApprovalCount >= current.RequiredApprovals && now.Before(current.ExpiresAt) &&
 			current.TargetVersion == intent.TargetVersion && current.FromState == intent.FromState &&
-			current.ToState == intent.ToState {
+			current.ToState == intent.ToState && current.ResourceName == intent.ResourceName && current.Reason == intent.Reason &&
+			slices.Equal(evidenceWithoutKey(current.EvidenceRefs), wanted) {
 			return current.ID, true
 		}
 	}
 	return "", false
+}
+
+// evidenceWithoutKey is the sorted evidence of a command without the digest of its key.
+func evidenceWithoutKey(refs []string) []string {
+	out := make([]string, 0, len(refs))
+	for _, ref := range refs {
+		if !strings.HasPrefix(ref, "idempotency-key-sha256:") {
+			out = append(out, ref)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // OperationApprovalIntent is the exact immutable command reviewers see. A

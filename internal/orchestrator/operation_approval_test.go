@@ -1631,8 +1631,12 @@ func TestOperationApprovalApprovedRequestIsNotReplacedByAnotherKey(t *testing.T)
 		t.Fatalf("approved request after refusal = (%+v, %v), want approved", kept, err)
 	}
 
-	other.TargetVersion = 1
+	// Another profile version is another command: the granted approval cannot authorize it.
+	other.EvidenceRefs = append(other.EvidenceRefs, "profile-version:2")
 	if _, err := orch.EnsureOperationApprovalRequest(ctx, tenantA, other); err != nil {
-		t.Fatalf("a request for another target version must replace the approved one: %v", err)
+		t.Fatalf("a request with other evidence must replace the approved one: %v", err)
+	}
+	if replaced, err := s.GetOperationApproval(ctx, tenantA, first.ID); err != nil || replaced.Status != store.ApprovalStatusSuperseded {
+		t.Fatalf("approved request after another command = (%+v, %v), want superseded", replaced, err)
 	}
 }
