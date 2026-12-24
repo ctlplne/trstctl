@@ -335,6 +335,9 @@ func (a *API) mutateWithRecorderLimit(w http.ResponseWriter, r *http.Request, id
 	recordResult := func(ctx context.Context) ([]byte, error) {
 		status, body, ferr := fn(ctx, tenantID)
 		if ferr != nil {
+			if refusesInput(ferr) {
+				ferr = orchestrator.RefusedInput(ferr)
+			}
 			return nil, ferr
 		}
 		bodyJSON := json.RawMessage("null")
@@ -389,6 +392,13 @@ func (a *API) mutateWithRecorderLimit(w http.ResponseWriter, r *http.Request, id
 		raw, firstResponse = firstResponse, nil
 	}
 	a.writeBoundMutationResponse(w, r.Context(), tenantID, binding, raw, present)
+}
+
+// refusesInput holds for an error that says the request itself is wrong: the caller has to
+// change it, and the command did nothing.
+func refusesInput(err error) bool {
+	var refusal *apiError
+	return errors.As(err, &refusal) && (refusal.status == http.StatusBadRequest || refusal.status == http.StatusUnprocessableEntity)
 }
 
 // maxRecordedMutationResultBytes bounds the response body one idempotency

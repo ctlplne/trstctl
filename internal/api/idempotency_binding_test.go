@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -530,5 +531,32 @@ func TestMemoryBoundCredentialCacheIsOpaqueToLegacyReaders(t *testing.T) {
 				t.Fatalf("bound->legacy %s deadlocked", test.name)
 			}
 		})
+	}
+}
+
+// A caller whose input was refused corrects it and sends it with the same key. A server that
+// failed in the middle keeps the key for the same request.
+func TestRefusedInputLeavesTheKeyOfADurableMutationFree(t *testing.T) {
+	a := New(nil, orchestrator.NewMemoryIdempotency(), nil)
+	send := func(key, body string, answer func() (int, any, error)) *httptest.ResponseRecorder {
+		r := mutationBindingRequestWithBody("operator-a", http.MethodPost, "/test/mutations/owners", body)
+		r.Header.Set("Idempotency-Key", key)
+		out := httptest.NewRecorder()
+		a.mutateDurable(out, r, key, func(context.Context, string) (int, any, error) { return answer() })
+		return out
+	}
+	created := func() (int, any, error) { return http.StatusCreated, map[string]string{"owner": "payments"}, nil }
+	for status, wantRetry := range map[int]int{
+		http.StatusBadRequest: http.StatusCreated, http.StatusUnprocessableEntity: http.StatusCreated,
+		http.StatusBadGateway: http.StatusConflict,
+	} {
+		key := "corrected-" + strconv.Itoa(status)
+		refused := send(key, `{"nmae":"payments"}`, func() (int, any, error) { return 0, nil, errStatus(status, "name is required") })
+		if refused.Code != status || !strings.Contains(refused.Body.String(), "name is required") {
+			t.Fatalf("first answer = %d %s, want %d with its reason", refused.Code, refused.Body.String(), status)
+		}
+		if out := send(key, `{"name":"payments"}`, created); out.Code != wantRetry {
+			t.Errorf("after %d the corrected request with the same key = %d %s, want %d", status, out.Code, out.Body.String(), wantRetry)
+		}
 	}
 }

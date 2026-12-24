@@ -42,6 +42,24 @@ var ErrIdempotencyNotFound = errors.New("orchestrator: idempotent operation not 
 // second effect. The only safe answer is a 409 at the transport boundary.
 var ErrIdempotencyConflict = errors.New("orchestrator: idempotency key was already used for a different authenticated request")
 
+// refusedInput marks the error of a command whose input was refused.
+type refusedInput struct{ cause error }
+
+func (e refusedInput) Error() string { return e.cause.Error() }
+func (e refusedInput) Unwrap() error { return e.cause }
+
+// RefusedInput marks err as the refusal of a command's input, before the command did
+// anything. DoDurableEffectBound then gives the key back, so that the caller can correct the
+// input and send it with the same key, as after any other refused command.
+func RefusedInput(err error) error { return refusedInput{cause: err} }
+
+// freesDurableKey holds for an error that proves that a fresh durable claim has no effect to
+// recover: the receiver knows the key from another command, or refused the input.
+func freesDurableKey(err error) bool {
+	var refused refusedInput
+	return errors.Is(err, ErrIdempotencyConflict) || errors.As(err, &refused)
+}
+
 // ErrEffectIndeterminate means a callback/receiver may have succeeded, but no
 // completed result was durably recorded. Retrying the callback could duplicate a
 // mutation, so the safe direction is a named subsystem reconciler or operator
@@ -1285,10 +1303,10 @@ func (i *Idempotency) doBoundMemory(
 			record.result = append([]byte(nil), protected...)
 		} else if (callbackSucceeded && wallProtectFailure) || errors.Is(err, ErrEffectIndeterminate) {
 			record.indeterminate = true
-		} else if !callbackSucceeded && created && record.persist && errors.Is(err, ErrIdempotencyConflict) {
+		} else if !callbackSucceeded && created && record.persist && freesDurableKey(err) {
 			// A durable receiver may reveal that a fresh cache claim belongs to
-			// the wrong canonical command after generic idempotency GC. That
-			// conflict proves this newly-created claim has no effect to recover.
+			// the wrong canonical command after generic idempotency GC, or refuse
+			// its input. Either proves this newly-created claim has no effect to recover.
 			// Remove only this call's still-uncompleted claim so the original
 			// command can recover from the receiver; every other durable failure
 			// remains bound for reconciliation.
@@ -1500,7 +1518,7 @@ func (i *Idempotency) DoDurableEffectBound(ctx context.Context, tenantID, key, b
 	out, err := fn(ctx)
 	if err != nil {
 		secret.Wipe(out)
-		if claimed && errors.Is(err, ErrIdempotencyConflict) {
+		if claimed && freesDurableKey(err) {
 			cleanupErr := i.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 				if _, deleteErr := tx.Exec(ctx,
 					`DELETE FROM idempotency_keys

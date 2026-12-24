@@ -3,6 +3,7 @@
 Coming from 0.7.5 or earlier? Read [what behaves
 differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-075) first.
 
+- A command whose input was refused leaves its idempotency key free: correct the input and send it with the same key.
 - Ownership counts are right for large estates. The inventory reads up to 50,000 records of each kind (it was 10,000), and
   every answer that counts it (`record_summary`, `without_owner_by_kind`, `owners unowned`, `owners attribution`, the
   ownership page, the MCP summary) says when a kind was cut: `complete: false`, `truncated_sources` and a `notice`. The
