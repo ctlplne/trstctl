@@ -149,6 +149,9 @@ func (a *API) previewStaticSecretRotation(w http.ResponseWriter, r *http.Request
 			"project each worker phase (staged, cutover, verified, completed) as an immutable secret.static_rotation.advanced event with the staged credential sealed under the tenant key domain",
 			"append one secret.rotated event for the next secret version at cutover (and one more at rollback)",
 		}
+		if a.gate.RequireApproval {
+			plan.ExecuteWrites = append(plan.ExecuteWrites, "ask for one review of this rotation before anything changes at the provider: until a second person approves it (in the console under Approvals, or with POST /api/v1/secrets/store/approvals/{name}) the command stays queued with last_failure_cause awaiting_approval")
+		}
 		plan.ExecuteExternalEffects = []string{
 			"mint a long-lived credential for role " + req.Key + " at provider " + req.Provider,
 			"verify the staged credential at provider " + req.Provider + " before retiring anything",

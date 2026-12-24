@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -54,6 +55,9 @@ func staticRotationClassOf(err error) string {
 		}
 		return ""
 	}
+	if crypto.IsCertificateTrustFailure(err) {
+		return store.StaticRotationClassUntrusted
+	}
 	var connectErr *pgconn.ConnectError
 	var netErr net.Error
 	if errors.As(err, &connectErr) || (errors.As(err, &netErr) && !errors.Is(err, context.Canceled)) {
@@ -76,10 +80,11 @@ func (a *API) staticRotationDeliveryState(ctx context.Context, cmd store.SecretS
 		}
 		return err
 	}
-	if attempt.ID != cmd.OutboxID || attempt.Attempts == 0 {
+	cause := store.StaticRotationCauseOfClass(attempt.LastError)
+	// A wait for a review spends no attempt, so a cause can stand with none counted.
+	if attempt.ID != cmd.OutboxID || (attempt.Attempts == 0 && cause == "") {
 		return nil
 	}
-	cause := store.StaticRotationCauseOfClass(attempt.LastError)
 	if cmd.Terminal() && cause == "" {
 		return nil
 	}
@@ -91,3 +96,8 @@ func (a *API) staticRotationDeliveryState(ctx context.Context, cmd store.SecretS
 	}
 	return nil
 }
+
+// TagTargetCause marks an error of a call to a target with why the target
+// stopped the attempt, so that the delivery keeps the closed cause and not the
+// target's own text. The leases that a provider issues use it too.
+func TagTargetCause(err error) error { return withStaticRotationCause(err) }

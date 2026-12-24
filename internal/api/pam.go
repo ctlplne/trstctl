@@ -927,6 +927,10 @@ func (a *API) writePAMError(w http.ResponseWriter, err error) bool {
 		a.writeProblem(w, problem.New(http.StatusConflict, "PAM session is already ending or ended"))
 	case errors.Is(err, ErrPAMTargetConflict):
 		a.writeProblem(w, problem.New(http.StatusConflict, strings.TrimPrefix(err.Error(), ErrPAMTargetConflict.Error()+": ")))
+	case errors.Is(err, store.ErrApprovalDenied):
+		a.writeProblem(w, problem.New(http.StatusConflict, "A reviewer denied this request, so nothing is waiting. Make a new request if the access is still needed."))
+	case errors.Is(err, store.ErrApprovalWithdrawn):
+		a.writeProblem(w, problem.New(http.StatusConflict, "You withdrew this request, so it cannot start a session. Make a new request if the access is still needed."))
 	case errors.Is(err, store.ErrApprovalNotReady):
 		a.writeProblem(w, problem.New(http.StatusConflict, "PAM session is awaiting distinct approval"))
 	case errors.Is(err, store.ErrApprovalExpired):

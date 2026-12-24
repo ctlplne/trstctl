@@ -776,6 +776,8 @@ func approvalAPIError(err error) error {
 		return errStatus(http.StatusConflict, "approval authority already consumed")
 	case errors.Is(err, store.ErrApprovalDrifted):
 		return errStatus(http.StatusConflict, "approval target version or state drifted")
+	case errors.Is(err, store.ErrApprovalDenied):
+		return errStatus(http.StatusConflict, "a reviewer denied this request, so nothing is waiting")
 	case errors.Is(err, store.ErrApprovalNotReady):
 		return errStatus(http.StatusConflict, "approval request has not reached quorum")
 	case errors.Is(err, store.ErrOwnershipNotReady):

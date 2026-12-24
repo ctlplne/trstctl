@@ -5135,6 +5135,7 @@ export interface DynamicLease {
   hard_expires_at?: string;
   id: string;
   issued_at: string;
+  last_failure_cause?: "target_unreachable" | "target_certificate_untrusted" | "target_refused_sign_in" | "target_refused_change";
   native_expires_at?: string;
   native_expiry_kind?: "aws_session" | "oauth_token" | "github_app_token";
   provider: string;
@@ -5182,6 +5183,7 @@ export interface DynamicLeasePreview {
 export interface DynamicLeaseReceipt {
   expires_at: string;
   id: string;
+  last_failure_cause?: "target_unreachable" | "target_certificate_untrusted" | "target_refused_sign_in" | "target_refused_change";
   provider: string;
   requested_at: string;
   revocation_status: string;
@@ -9651,7 +9653,7 @@ export interface PAMCheckout {
   revealed_at: string;
   rotation_command_id?: string;
   secret_version: number;
-  status: "revealed" | "checked_in" | "expired";
+  status: "revealed" | "checked_in" | "expired" | "pending" | "approved" | "denied" | "withdrawn";
   target_id: string;
   target_type: string;
 }
@@ -10164,7 +10166,7 @@ export interface PAMOwnRequest {
   required_approvals: number;
   role: string;
   ssh_principal?: string;
-  status: "pending" | "approved" | "denied" | "expired" | "superseded" | "consumed";
+  status: "pending" | "approved" | "denied" | "expired" | "superseded" | "consumed" | "withdrawn";
   target_id: string;
   target_type: string;
   ttl_seconds?: number;
@@ -10274,7 +10276,7 @@ export interface PAMRequestProgress {
   intent_digest: string;
   request_id: string;
   required_approvals: number;
-  status: "pending" | "approved" | "denied" | "expired" | "superseded" | "consumed";
+  status: "pending" | "approved" | "denied" | "expired" | "superseded" | "consumed" | "withdrawn";
 }
 
 export interface PAMSSHCredential {
@@ -10710,6 +10712,10 @@ export interface PAMTerminal {
 
 export interface PAMTerminalInput {
   data: string;
+}
+
+export interface PAMTerminalList {
+  items: PAMTerminal[];
 }
 
 export interface PAMTerminalOutput {
@@ -13352,7 +13358,7 @@ export interface SecretStaticRotation {
   expected_version: number;
   id: string;
   key: string;
-  last_failure_cause?: "target_unreachable" | "target_refused_sign_in" | "target_refused_change";
+  last_failure_cause?: "target_unreachable" | "target_certificate_untrusted" | "target_refused_sign_in" | "target_refused_change" | "awaiting_approval";
   new_expires_at?: string;
   new_ref: string;
   next_attempt_at?: string;
@@ -14203,7 +14209,7 @@ export interface TransitHMACRequest {
 }
 
 export interface TransitKey {
-  kind: string;
+  kind: "aead" | "hmac" | "sign";
   min_available_version?: number;
   name: string;
   version: number;
@@ -14219,7 +14225,7 @@ export interface TransitKeyList {
 }
 
 export interface TransitKeyRequest {
-  kind: string;
+  kind: "aead" | "hmac" | "sign";
   name: string;
 }
 

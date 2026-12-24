@@ -87,11 +87,16 @@ function FailureCause({ job }: { job: Job }) {
         return t("secrets.rotationHistory.cause.target_refused_sign_in");
       case "target_refused_change":
         return t("secrets.rotationHistory.cause.target_refused_change");
+      case "target_certificate_untrusted":
+        return t("secrets.rotationHistory.cause.target_certificate_untrusted");
+      case "awaiting_approval":
+        return t("secrets.rotationHistory.cause.awaiting_approval");
       default:
         return null;
     }
   })();
   if (!cause) return null;
+  if (!job.terminal && job.last_failure_cause === "awaiting_approval") return <p role="status">{cause}</p>;
   if (!job.terminal) {
     if (!job.attempts || job.attempts < 1) return null;
     const next = job.next_attempt_at && Number.isFinite(Date.parse(job.next_attempt_at)) ? job.next_attempt_at : null;

@@ -3,6 +3,21 @@
 Coming from 0.7.5 or earlier? Read [what behaves
 differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-075) first.
 
+- With `ca.policy.require_approval` on, a static rotation stalled for good after it had changed the password at the target. Now a second
+  person reviews it once before anything changes: the command waits as `queued` with `awaiting_approval`, goes on by itself after the
+  approval, and ends with the reason and nothing changed when the request is denied or expires. The rotation that ends a
+  check-out, a console session or an approved account action does not wait.
+- A lease that cannot be issued, and a rotation, name `target_certificate_untrusted` when the database's certificate is not
+  trusted, besides unreachable, sign-in refused and change refused, on the lease, in the list of lease requests and in the
+  answer that timed out.
+- Assistant interface: an approved encrypt, rewrap, HMAC or sign call returns its result. A change of a secret under dual control
+  answers with a proposal that names the store's request and how it is approved, and the later `409` names the pending request.
+  A changed call under an approved key opens its own request. A change that a token minted on the deployment host cannot finish is refused before an approval is spent.
+  `rest_open_pam_terminal` answers with the terminal id, the audit log records who opened and closed which terminal, and
+  `GET /api/v1/access/sessions/{id}/terminals` lists them. A terminal opened before the gateway took the session waits up to ten seconds, then answers `409`.
+- A denied, expired or withdrawn access request or check-out says so when you activate, reveal or check it in; a withdrawn request reads
+  `withdrawn`; a check-out that waits for review can be read by its id. Transit key kinds (`aead`, `hmac`, `sign`) are an enum in the contract and in the refusal.
+  The console accepts every scope that `trstctl token create --list-scopes` lists.
 - A command whose input was refused leaves its idempotency key free: correct the input and send it with the same key.
 - A network scan that meets a certificate where trstctl installed it, or one that a protocol client or a cluster enrolled for and
   renews, reports it as managed, so a renewal no longer comes back as a new unmanaged finding. A copy at another address stays

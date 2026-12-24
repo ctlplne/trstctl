@@ -322,6 +322,8 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 		return shape(`{"certificate_id":"","serial":"","not_after":""}`), true
 	case "broker.agent_identity.task_bound":
 		return shape(`{"agent_id":"","credential_id":"","task_envelope_digest":""}`), true
+	case "pam.terminal.opened", "pam.terminal.closed":
+		return shape(`{"session_id":"","terminal_id":"","principal":""}`), true
 	case "codesign.keyless.refused":
 		return shape(`{"principal":"","reason":"","claimed_san":"","verified_san":""}`,
 			catalogPrivacyShapeOptions{Optional: []string{"/claimed_san", "/verified_san"}}), true

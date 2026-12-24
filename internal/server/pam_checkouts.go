@@ -550,10 +550,34 @@ func (s *pamService) GetPAMCheckout(ctx context.Context, tenantID, requestID str
 		return api.PAMCheckout{}, store.ErrPAMCheckoutNotFound
 	}
 	c, err := s.store.GetPAMCheckout(ctx, tenantID, requestID)
+	if errors.Is(err, store.ErrPAMCheckoutNotFound) {
+		return s.pendingPAMCheckout(ctx, tenantID, requestID, err)
+	}
 	if err != nil {
 		return api.PAMCheckout{}, err
 	}
 	return pamCheckoutView(c), nil
+}
+
+// pendingPAMCheckout reads a check-out that was requested and has not been
+// revealed yet. It exists only as its review request, so the answer is built
+// from that and holds the review's status: pending, approved, denied, expired
+// or withdrawn. A request that no review names stays not found.
+func (s *pamService) pendingPAMCheckout(ctx context.Context, tenantID, requestID string, notFound error) (api.PAMCheckout, error) {
+	review, err := s.store.LatestOperationApprovalForResource(ctx, tenantID, "pam_checkout", "pam-checkout:"+requestID, "reveal")
+	if err != nil {
+		if errors.Is(err, store.ErrApprovalRequestNotFound) {
+			return api.PAMCheckout{}, notFound
+		}
+		return api.PAMCheckout{}, err
+	}
+	status := pamRequestStatus(review)
+	if (status == store.ApprovalStatusPending || status == store.ApprovalStatusApproved) && !time.Now().Before(review.ExpiresAt) {
+		status = store.ApprovalStatusExpired
+	}
+	targetType, targetID, _ := strings.Cut(review.ResourceName, "/")
+	return api.PAMCheckout{RequestID: requestID, TargetType: targetType, TargetID: targetID, RequestedBy: review.Requester,
+		Reason: review.Reason, ApprovalRequestID: review.ID, ExpiresAt: review.ExpiresAt, Status: status}, nil
 }
 
 func pamCheckoutView(c store.PAMCheckout) api.PAMCheckout {

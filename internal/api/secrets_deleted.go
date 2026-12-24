@@ -262,7 +262,7 @@ func (a *API) purgeDeletedSecret(w http.ResponseWriter, r *http.Request) {
 	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
 		purged, err := a.secrets.be.Store.PurgeDeletedSecret(ctx, tenantID, name)
 		if errors.Is(err, store.ErrApplicationSecretMutationInFlight) {
-			return 0, nil, errStatus(http.StatusConflict, "a restore or change of this secret is in flight: retry when it finishes")
+			return 0, nil, a.secretInFlightError(ctx, tenantID, name)
 		}
 		if err != nil {
 			return 0, nil, err

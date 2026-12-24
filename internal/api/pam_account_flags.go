@@ -191,7 +191,7 @@ func (a *API) applyPAMAccountAction(w http.ResponseWriter, r *http.Request) {
 				if err != nil {
 					return "", err
 				}
-				cmd, err := a.queueStaticSecretRotation(approved, tenantID, key, binding, "", rotation)
+				cmd, err := a.queueStaticSecretRotation(withRotationReviewedAs(approved, "pam-account"), tenantID, key, binding, "", rotation)
 				if err != nil {
 					return "", applicationSecretMutationError(err)
 				}

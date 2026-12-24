@@ -920,6 +920,13 @@ obsolete owner with `rest_delete_owner` when write tools are enabled.
    approval. The underlying operation still checks its own rules. If it needs an
    approval of its own, such as issuing a certificate under dual control, the answer is
    `proposed` once more with that request's ID. Send the same request again after that one.
+   For a change of a secret under dual control, that second request is the secret store's own;
+   a second person approves it with `POST /api/v1/secrets/store/approvals/{name}` (`action`,
+   `request_id`, `intent_digest`), which is no tool. A change that a token minted on the
+   deployment host cannot finish once the tenant has members (people, single-operator mode,
+   provider access, setup) is refused before the first request is recorded.
+   A changed call under the same key opens its own request; the approval of the first
+   exact call stays as it was.
 4. Compare the receipt with the live owner record. If the operation failed
    or the connection stopped after approval, look at the target and audit
    history before requesting another review. The authorization covers one
@@ -1107,6 +1114,10 @@ curl -sS -X POST \
   -d '{"identity_id":"<identity id>","csr_pem":"-----BEGIN CERTIFICATE REQUEST-----\n...\n-----END CERTIFICATE REQUEST-----\n","reason":"payments rollout"}' \
   https://trstctl.example.com/api/v1/mcp/tools/issue_certificate
 ```
+
+The calls that encrypt, rewrap, compute an HMAC or sign with a transit key answer, once approved,
+with the result: the ciphertext (and key version), the MAC, or the signature and public key, each up
+to 64 KiB. The data that you sent is not returned, and decrypt and data-key export are no tools.
 
 Under dual control the answer is HTTP 202 with `"outcome":"proposed"` and an
 `approval_request_id`; send the same request again, with the same `Idempotency-Key`, after

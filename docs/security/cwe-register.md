@@ -60,11 +60,11 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4122 annotated sites across 36 rules. Each row is
+4123 annotated sites across 36 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
-### G101 — CWE-798 Use of hardcoded credentials (1013 sites)
+### G101 — CWE-798 Use of hardcoded credentials (1014 sites)
 
 | Location | Reason |
 |---|---|
@@ -1014,6 +1014,7 @@ not this file.
 | `internal/server/slack_socket_served_test.go:128` | env: references to test-only values, no credential (CWE-798) |
 | `internal/server/slack_thread_collect_served_test.go:66` | an env: reference to a test-only stand-in token, no credential value (CWE-798) |
 | `internal/server/ssh_agentless_collection_served_test.go:27` | public host pin, restricted account and vault-reference fixtures contain no credential value (CWE-798). |
+| `internal/server/static_rotation_review_served_test.go:26` | fictitious account of a stand-in (CWE-798) |
 | `internal/server/thirdparty_collect_served_test.go:241` | env: references to test-only stand-in tokens, no credential values (CWE-798) |
 | `internal/server/thirdparty_collect_served_test.go:242` | env: references to test-only stand-in tokens, no credential values (CWE-798) |
 | `internal/server/thirdparty_collect_served_test.go:243` | env: references to test-only stand-in tokens, no credential values (CWE-798) |
@@ -1376,7 +1377,7 @@ not this file.
 | `internal/agent/workloadapi/attest_linux.go:88` | device numbers are opaque identifiers compared for equality (CWE-190) |
 | `internal/agentid/revoke/c0543_directive_watermark_test.go:58` | a test value far below MaxInt64 (CWE-190) |
 | `internal/agentid/revoke/c0543_directive_watermark_test.go:184` | test values are small positive sequence numbers chosen by the test (CWE-190) |
-| `internal/api/application_secret_approval.go:425` | ApplicationSecretApprovalBinding just proved the version is positive (CWE-190). |
+| `internal/api/application_secret_approval.go:434` | ApplicationSecretApprovalBinding just proved the version is positive (CWE-190). |
 | `internal/api/c0543_response_views.go:38` | an event sequence is positive (CWE-190) |
 | `internal/api/c0543_response_views.go:61` | bounded above (CWE-190) |
 | `internal/api/c0543_slice_views_test.go:214` | test values are small positive sequence numbers chosen by the test (CWE-190) |
@@ -1584,10 +1585,10 @@ not this file.
 | `internal/projections/event_seq_refs.go:161` | value is at most MaxInt64 (CWE-190) |
 | `internal/projections/event_seq_refs.go:169` | DecodeRef returns a positive value (CWE-190) |
 | `internal/projections/full_dr_test.go:672` | bounded fixture/corpus value packing inside a test (CWE-190) |
-| `internal/projections/projections.go:8755` | checked against MaxInt64 above. |
-| `internal/projections/projections.go:8772` | sequence was checked against MaxInt64 before conversion. |
-| `internal/projections/projections.go:8785` | checked against MaxInt64 above. |
-| `internal/projections/projections.go:8820` | event log sequences are stored as PostgreSQL bigint throughout the projection spine (CWE-190) |
+| `internal/projections/projections.go:8759` | checked against MaxInt64 above. |
+| `internal/projections/projections.go:8776` | sequence was checked against MaxInt64 before conversion. |
+| `internal/projections/projections.go:8789` | checked against MaxInt64 above. |
+| `internal/projections/projections.go:8824` | event log sequences are stored as PostgreSQL bigint throughout the projection spine (CWE-190) |
 | `internal/projections/projections_test.go:46` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/projections/secret_integrations.go:261` | the explicit bound above proves this event sequence fits PostgreSQL bigint. |
 | `internal/projections/secret_integrations.go:268` | the explicit bound above proves this event sequence fits PostgreSQL bigint. |
@@ -1627,7 +1628,7 @@ not this file.
 | `internal/server/decoy_failed_login_served_test.go:42` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/server/managedkeys_pkcs11_served_test.go:47` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/server/pam_breakglass_served_test.go:180` | a positive clock step in a test (CWE-190) |
-| `internal/server/pam_browser.go:358` | offsets within the ring, at most 1 MiB apart (CWE-190) |
+| `internal/server/pam_browser.go:405` | offsets within the ring, at most 1 MiB apart (CWE-190) |
 | `internal/server/pam_browser_console.go:461` | an opcode's two's-complement bits (CWE-190) |
 | `internal/server/pam_browser_console.go:468` | a request id's two's-complement bits (CWE-190) |
 | `internal/server/pam_browser_kube.go:218` | a 7-bit length below 126 (CWE-190) |
@@ -1795,7 +1796,7 @@ not this file.
 | `internal/store/migration_run.go:313` | positive bigint constrained by migration (CWE-190) |
 | `internal/store/migration_run.go:368` | positive bigint constrained by migration (CWE-190) |
 | `internal/store/offboard_test.go:46` | bounded fixture/corpus value packing inside a test (CWE-190) |
-| `internal/store/operation_approvals.go:411` | the explicit MaxInt64 bound above prevents narrowing (CWE-190). |
+| `internal/store/operation_approvals.go:413` | the explicit MaxInt64 bound above prevents narrowing (CWE-190). |
 | `internal/store/outbox_reconciliation_checkpoint.go:34` | event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190) |
 | `internal/store/outbox_reconciliation_conflicts.go:76` | JetStream sequence fits PostgreSQL bigint by construction (CWE-190). |
 | `internal/store/ownership_assignment.go:78` | event sequences fit PostgreSQL bigint |

@@ -647,7 +647,12 @@ func (a *API) authorizeTokenScopeGrant(ctx context.Context, tenantID string, sco
 }
 
 func (a *API) validatePermissionScopes(scopes []string) error {
-	allowed := map[string]bool{string(authz.Wildcard): true}
+	// The host command lists these scopes, so this route accepts the same list.
+	// Granting one still needs the scope in the caller's own hands.
+	allowed := map[string]bool{}
+	for _, known := range authz.KnownPermissions() {
+		allowed[known] = true
+	}
 	for _, role := range a.roles.Roles() {
 		for _, p := range role.Permissions {
 			allowed[string(p)] = true

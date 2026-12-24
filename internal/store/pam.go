@@ -485,6 +485,20 @@ func (s *Store) RecallPAMGatewayJob(ctx context.Context, tenantID, sessionID, de
 	})
 }
 
+// PAMGatewayJobPending reports whether a gateway session's job exists and no
+// gateway has claimed it yet. A session without a job reports false.
+func (s *Store) PAMGatewayJobPending(ctx context.Context, tenantID, idempotencyKey string) (bool, error) {
+	pending := false
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM outbox
+			 WHERE tenant_id = $1 AND idempotency_key = $2 AND claimed_by_agent_id IS NULL
+			   AND required_agent_role = 'gateway' AND status = 'pending' AND delivered_at IS NULL)`,
+			tenantID, idempotencyKey).Scan(&pending)
+	})
+	return pending, err
+}
+
 // ListActiveGatewayPAMSessions lists one page of active gateway-delivered
 // sessions across tenants, for the expiry worker's gateway-health check.
 // Tenants are interleaved and the caller walks pages by offset (C0502), so no

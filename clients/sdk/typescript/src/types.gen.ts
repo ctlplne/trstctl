@@ -1647,7 +1647,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** List the terminals that you have open on your session opened for the browser */
+        get: operations["listPAMTerminals"];
         put?: never;
         /** Open a terminal on your SSH or Kubernetes session opened for the browser (a shell, or an exec in a pod); the control plane holds its ticket and the gateway signs in */
         post: operations["openPAMTerminal"];
@@ -20931,6 +20932,11 @@ export interface components {
             /** Format: date-time */
             issued_at: string;
             /**
+             * @description Why a pending lease is not issued yet: the provider's database could not be reached, its certificate is not trusted, it refused the sign-in, or it refused the change. Never the target's own text.
+             * @enum {string}
+             */
+            last_failure_cause?: "target_unreachable" | "target_certificate_untrusted" | "target_refused_sign_in" | "target_refused_change";
+            /**
              * Format: date-time
              * @description The credential's own expiry, which native_expiry_kind names: an AWS STS session expiration returned by the provider (or an hour after it when role_chaining is set, the longest a session chained from it can run), or an OAuth or GitHub App token's expiry. An early lease revoke of an AWS session remains pending until this time unless the provider has revoke_with_deny_policy, which denies the exact session through its role sooner; an OAuth token without a revocation endpoint, or a token whose credential is not at hand, lapses then.
              */
@@ -20997,6 +21003,11 @@ export interface components {
             /** Format: date-time */
             expires_at: string;
             id: string;
+            /**
+             * @description Why a pending lease is not issued yet: the provider's database could not be reached, its certificate is not trusted, it refused the sign-in, or it refused the change. Never the target's own text.
+             * @enum {string}
+             */
+            last_failure_cause?: "target_unreachable" | "target_certificate_untrusted" | "target_refused_sign_in" | "target_refused_change";
             provider: string;
             /** Format: date-time */
             requested_at: string;
@@ -26811,8 +26822,11 @@ export interface components {
             revealed_at: string;
             rotation_command_id?: string;
             secret_version: number;
-            /** @enum {string} */
-            status: "revealed" | "checked_in" | "expired";
+            /**
+             * @description pending, approved, denied and withdrawn describe a check-out that was requested and not revealed; revealed_at is then empty
+             * @enum {string}
+             */
+            status: "revealed" | "checked_in" | "expired" | "pending" | "approved" | "denied" | "withdrawn";
             target_id: string;
             target_type: string;
         };
@@ -27498,8 +27512,11 @@ export interface components {
             required_approvals: number;
             role: string;
             ssh_principal?: string;
-            /** @enum {string} */
-            status: "pending" | "approved" | "denied" | "expired" | "superseded" | "consumed";
+            /**
+             * @description withdrawn: you took the request back
+             * @enum {string}
+             */
+            status: "pending" | "approved" | "denied" | "expired" | "superseded" | "consumed" | "withdrawn";
             target_id: string;
             target_type: string;
             /** @description how long the session lasts once activated */
@@ -27639,8 +27656,11 @@ export interface components {
             /** Format: uuid */
             request_id: string;
             required_approvals: number;
-            /** @enum {string} */
-            status: "pending" | "approved" | "denied" | "expired" | "superseded" | "consumed";
+            /**
+             * @description withdrawn: you took the request back
+             * @enum {string}
+             */
+            status: "pending" | "approved" | "denied" | "expired" | "superseded" | "consumed" | "withdrawn";
         };
         PAMSSHCredential: {
             certificate: string;
@@ -28210,6 +28230,9 @@ export interface components {
              * @description the keystrokes, standard base64
              */
             data: string;
+        };
+        PAMTerminalList: {
+            items: components["schemas"]["PAMTerminal"][];
         };
         PAMTerminalOutput: {
             /** @description the shell ended; no more output will come */
@@ -31600,10 +31623,10 @@ export interface components {
             id: string;
             key: string;
             /**
-             * @description Why the last delivery attempt stopped: the target could not be reached, refused the sign-in, or refused the change. Never the target's own text.
+             * @description Why the last delivery attempt stopped: the target could not be reached, its certificate is not trusted, it refused the sign-in, it refused the change, or the review of the change waits for a second person. Never the target's own text.
              * @enum {string}
              */
-            last_failure_cause?: "target_unreachable" | "target_refused_sign_in" | "target_refused_change";
+            last_failure_cause?: "target_unreachable" | "target_certificate_untrusted" | "target_refused_sign_in" | "target_refused_change" | "awaiting_approval";
             /** Format: date-time */
             new_expires_at?: string;
             new_ref: string;
@@ -32821,7 +32844,8 @@ export interface components {
             key: string;
         };
         TransitKey: {
-            kind: string;
+            /** @enum {string} */
+            kind: "aead" | "hmac" | "sign";
             /** @description Oldest retained version; versions below it were trimmed and can no longer decrypt or verify. */
             min_available_version?: number;
             name: string;
@@ -32835,7 +32859,11 @@ export interface components {
             items: components["schemas"]["TransitKey"][];
         };
         TransitKeyRequest: {
-            kind: string;
+            /**
+             * @description aead encrypts and decrypts, hmac computes and checks a MAC, sign signs and verifies.
+             * @enum {string}
+             */
+            kind: "aead" | "hmac" | "sign";
             name: string;
         };
         TransitKeyVersion: {
@@ -38548,6 +38576,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PAMSession"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listPAMTerminals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PAMTerminalList"];
                 };
             };
             /** @description client error */

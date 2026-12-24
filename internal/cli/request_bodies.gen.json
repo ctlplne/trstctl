@@ -10311,7 +10311,13 @@
    {
     "name": "kind",
     "type": "string",
-    "required": true
+    "required": true,
+    "enum": [
+     "aead",
+     "hmac",
+     "sign"
+    ],
+    "description": "aead encrypts and decrypts, hmac computes and checks a MAC, sign signs and verifies"
    },
    {
     "name": "name",

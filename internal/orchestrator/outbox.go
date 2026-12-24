@@ -1755,7 +1755,7 @@ func safePersistableDeliveryClass(err error) (string, bool) {
 			"postgres_session_termination_denied",
 			store.NotificationMailUnreachable, store.NotificationMailNameNotFound, store.NotificationMailTLSRefused,
 			store.NotificationMailSignInRefused, store.NotificationMailRecipientRefused, store.NotificationMailRefused,
-			store.StaticRotationClassUnreachable, store.StaticRotationClassRefusedSignIn, store.StaticRotationClassRefusedChange,
+			store.StaticRotationClassUnreachable, store.StaticRotationClassUntrusted, store.StaticRotationClassRefusedSignIn, store.StaticRotationClassRefusedChange, store.StaticRotationClassAwaitingApproval,
 			"report_removal_refused", "report_removal_kept", "report_removal_unconfirmed",
 			"rekor_address_private", "rekor_connection_failed", "rekor_answer_refused", "rekor_receipt_not_matched":
 			return class, true

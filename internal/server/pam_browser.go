@@ -5,18 +5,22 @@ package server
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
-	"trstctl.com/trstctl/internal/accessrules"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
 
+	"trstctl.com/trstctl/internal/accessrules"
+	"trstctl.com/trstctl/internal/agent/accessgateway"
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/auditsink"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/crypto/sshgateway"
@@ -199,6 +203,9 @@ func (s *pamService) OpenPAMTerminal(ctx context.Context, tenantID, sessionID, p
 	case open >= pamTerminalsPerSession:
 		return api.PAMTerminal{}, fmt.Errorf("%w: the session already has %d terminals", api.ErrPAMRejected, pamTerminalsPerSession)
 	}
+	if err := s.waitForGatewayClaim(ctx, tenantID, sessionID); err != nil {
+		return api.PAMTerminal{}, err
+	}
 	dctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	conn, err := s.browser.dial(dctx, held.address, held.caPEM, held.spiffeID)
@@ -235,7 +242,47 @@ func (s *pamService) OpenPAMTerminal(ctx context.Context, tenantID, sessionID, p
 	s.browser.terminals[t.id] = t
 	s.browser.mu.Unlock()
 	go t.pump()
+	s.auditTerminal(ctx, "pam.terminal.opened", tenantID, sessionID, t.id, principal)
 	return api.PAMTerminal{ID: t.id, SessionID: sessionID, Cols: cols, Rows: rows}, nil
+}
+
+// auditTerminal records who opened or closed which terminal of which session.
+// It holds no keystroke and no output.
+func (s *pamService) auditTerminal(ctx context.Context, event, tenantID, sessionID, terminalID, principal string) {
+	data, err := json.Marshal(map[string]string{"session_id": sessionID, "terminal_id": terminalID, "principal": principal})
+	if err != nil {
+		return
+	}
+	_ = auditsink.Emit(ctx, s.audit, nil, event, tenantID, data)
+}
+
+// pamGatewayClaimWait bounds how long a terminal waits for the session's
+// gateway to take the session's job. A gateway takes it within seconds of the
+// activation; before that it refuses the ticket without saying why.
+const pamGatewayClaimWait = 10 * time.Second
+
+// waitForGatewayClaim returns when no unclaimed job of the session is left, or
+// refuses with a sentence that says to try again.
+func (s *pamService) waitForGatewayClaim(ctx context.Context, tenantID, sessionID string) error {
+	key := accessgateway.JobKey(sessionID)
+	deadline := time.NewTimer(pamGatewayClaimWait)
+	defer deadline.Stop()
+	for {
+		pending, err := s.store.PAMGatewayJobPending(ctx, tenantID, key)
+		if err != nil {
+			return err
+		}
+		if !pending {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-deadline.C:
+			return fmt.Errorf("%w: the gateway has not taken the session yet; try again in a few seconds", api.ErrPAMTargetConflict)
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
 }
 
 // admitAtGateway presents the session's ticket on a verified connection to
@@ -411,7 +458,7 @@ func (s *pamService) ResizePAMTerminal(_ context.Context, tenantID, sessionID, t
 }
 
 // ClosePAMTerminal ends a terminal; the session stays open.
-func (s *pamService) ClosePAMTerminal(_ context.Context, tenantID, sessionID, terminalID, principal string) error {
+func (s *pamService) ClosePAMTerminal(ctx context.Context, tenantID, sessionID, terminalID, principal string) error {
 	// Resolve and detach under the same lock as the expiry worker. A
 	// concurrent sweep cannot close this shell a second time.
 	b := s.browser
@@ -427,7 +474,23 @@ func (s *pamService) ClosePAMTerminal(_ context.Context, tenantID, sessionID, te
 	}
 	delete(b.terminals, terminalID)
 	b.mu.Unlock()
+	s.auditTerminal(ctx, "pam.terminal.closed", tenantID, sessionID, terminalID, principal)
 	return t.shell.Close()
+}
+
+// ListPAMTerminals lists the open terminals of a session that its opener holds.
+func (s *pamService) ListPAMTerminals(_ context.Context, tenantID, sessionID, principal string) ([]api.PAMTerminal, error) {
+	b := s.browser
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := []api.PAMTerminal{}
+	for _, t := range b.terminals {
+		if t.tenantID == tenantID && t.sessionID == sessionID && t.opener == principal {
+			out = append(out, api.PAMTerminal{ID: t.id, SessionID: sessionID})
+		}
+	}
+	slices.SortFunc(out, func(a, b api.PAMTerminal) int { return strings.Compare(a.ID, b.ID) })
+	return out, nil
 }
 
 // sweepBrowser forgets the tickets of sessions past their deadline and ends
@@ -506,6 +569,13 @@ func (s *Server) ClosePAMTerminal(ctx context.Context, tenantID, sessionID, term
 		return api.ErrPAMUnavailable
 	}
 	return s.pam.ClosePAMTerminal(ctx, tenantID, sessionID, terminalID, principal)
+}
+
+func (s *Server) ListPAMTerminals(ctx context.Context, tenantID, sessionID, principal string) ([]api.PAMTerminal, error) {
+	if s.pam == nil {
+		return nil, api.ErrPAMUnavailable
+	}
+	return s.pam.ListPAMTerminals(ctx, tenantID, sessionID, principal)
 }
 
 func (s *Server) ListPAMSessionPods(ctx context.Context, tenantID, sessionID, principal, namespace string) (api.PAMSessionPods, error) {

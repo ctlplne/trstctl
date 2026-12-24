@@ -793,7 +793,7 @@ func (s *pamService) GetPAMRequestProgress(ctx context.Context, tenantID, reques
 	if row.ResourceKind != "pam" || row.Action != "activate" || row.Requester != requester || !strings.HasPrefix(row.ResourceID, "pam:") {
 		return api.PAMRequestProgress{}, store.ErrApprovalRequestNotFound
 	}
-	status := row.Status
+	status := pamRequestStatus(row)
 	if (status == store.ApprovalStatusPending || status == store.ApprovalStatusApproved) && !time.Now().Before(row.ExpiresAt) {
 		status = store.ApprovalStatusExpired
 	}

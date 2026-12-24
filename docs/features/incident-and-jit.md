@@ -349,7 +349,14 @@ If the deployment already supplies the target, start at step 2.
    retry; the same list shows your requests from the command line with
    `trstctl-cli access sessions requests`, and
    `trstctl-cli access sessions withdraw <approval_request_id>` withdraws one.
-   A withdrawn request cannot be activated. For a direct PostgreSQL
+   A withdrawn request reads `withdrawn` in that list and cannot be activated; activating,
+revealing or checking in a request that a reviewer denied, that expired or that you
+withdrew answers with what happened, not that it awaits approval. A check-out that you requested and
+nobody revealed yet can be read with `GET /api/v1/access/checkouts/{request_id}`
+(`pending`, `approved`, `denied`, `expired` or `withdrawn`); the answer of the request names
+`request_id` and `approval_request_id`. Through the assistant interface, the approval of
+`rest_request_pam_session` only records the request: the access policy's reviewers decide next, and the
+session starts when it is activated with `POST /api/v1/access/sessions`, which no tool does. For a direct PostgreSQL
    connection, reveal the one-time credential only when ready to connect. A
    gateway session keeps the upstream credential at the gateway. Continue
    personal sessions in your signed-in browser. An API token for the same
@@ -813,7 +820,12 @@ checks whether the session's account may open a terminal there.
 Browser terminals send one batch of input at a time, in the order you typed it. If the
 gateway does not confirm a batch, the terminal stops accepting input. A command may have
 run even if the reply was lost. Check the target or the recording before repeating it.
-Close the terminal and open a new one to resume. Keep pending input within 64 KiB. The API is `POST /api/v1/access/sessions/{id}/terminals` (output by long-poll, typed
+Close the terminal and open a new one to resume. Keep pending input within 64 KiB.
+A terminal opened within seconds of the activation waits up to ten seconds for the gateway to
+take the session. If it has not by then, the answer is `409` ("the gateway has not taken the
+session yet; try again in a few seconds"). The audit log records who opened and closed which
+terminal of which session (`pam.terminal.opened`, `pam.terminal.closed`), never keystrokes or output.
+`GET /api/v1/access/sessions/{id}/terminals` lists your open terminals of a session. The API is `POST /api/v1/access/sessions/{id}/terminals` (output by long-poll, typed
 input, resize, close), `GET /api/v1/access/sessions/{id}/pods` (`namespace` optional; the
 first 500 pods, marked `truncated` when there are more) and
 `POST /api/v1/access/sessions/{id}/queries` (`sql` for PostgreSQL and MySQL, `command` for

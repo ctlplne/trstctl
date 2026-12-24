@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/dynsecret"
@@ -42,6 +43,9 @@ const (
 	staticRotationVerifyFailedRevokeDetail  = "verification failed; predecessor restored; successor revocation pending"
 	staticRotationRestoreFailedDetail       = "verification failed and the predecessor could not be restored"
 	staticRotationRetryExhaustedDetail      = "external delivery exhausted its retry budget"
+	staticRotationReviewDeniedDetail        = "a reviewer denied this rotation; nothing was changed"
+	staticRotationReviewExpiredDetail       = "nobody approved this rotation in time; nothing was changed"
+	staticRotationReviewEndedDetail         = "the review of this rotation was withdrawn or replaced; nothing was changed"
 	staticRotationRetireExhaustedDetail     = "successor is live; predecessor retirement exhausted its retry budget"
 	staticRotationUnresolvedDetail          = "the previous static rotation could not restore its predecessor; resolve that command before scheduling another"
 	staticRotationTwoUserOldRefDetail       = "a two-user rotation's old_ref must name the account its consumers use now: %s or %s"
@@ -225,6 +229,7 @@ func (a *API) queueStaticSecretRotationUnderCatalog(
 		ExpectedVersion: current.Version, IdempotencyKeyDigest: keyDigest, RequestBinding: requestBinding,
 		ScheduleID: scheduleID, Consumers: req.Consumers, RetireAfterSeconds: req.RetireAfterSeconds, RetireApprovedBy: approvedBy,
 		SinglePhaseAcknowledged: req.AcknowledgeSinglePhase && staticRotationPhase(provider, req.Key) == dynsecret.RotationSinglePhase,
+		ReviewedAs:              rotationReviewedAs(ctx),
 	}
 	var eventPayload any = payload
 	// Prepared native rotation agents bind the original queue envelope and its
@@ -294,6 +299,111 @@ func (a *API) advanceStaticRotation(ctx context.Context, cmd store.SecretStaticR
 	return a.appendAndProjectStaticRotation(ctx, cmd.TenantID, staticRotationEventID(cmd, adv.Phase), projections.EventSecretStaticRotationAdvanced, adv)
 }
 
+// staticRotationOrigin is what the queued command says about who asked for it.
+type staticRotationOrigin struct {
+	requester  string // a person, or the schedule's own authority
+	reviewedAs string // SecretStaticRotationQueued.ReviewedAs
+}
+
+type staticRotationOriginKey struct{}
+
+func staticRotationOriginFrom(ctx context.Context) staticRotationOrigin {
+	origin, _ := ctx.Value(staticRotationOriginKey{}).(staticRotationOrigin)
+	return origin
+}
+
+// withStaticRotationOrigin remembers who queued the command. The review of the
+// change is then asked for in that name, so it goes to someone else. Without a
+// review there is nothing to ask and the context stays as it is.
+func (a *API) withStaticRotationOrigin(ctx context.Context, tenantID, commandID string) (context.Context, error) {
+	if !a.gate.RequireApproval || a.log == nil {
+		return ctx, nil
+	}
+	event, found, err := a.log.EventByID(ctx, commandID)
+	if err != nil {
+		return ctx, err
+	}
+	if !found || event.TenantID != tenantID || event.Type != projections.EventSecretStaticRotationQueued {
+		return ctx, nil
+	}
+	var queued projections.SecretStaticRotationQueued
+	if err := json.Unmarshal(event.Data, &queued); err != nil {
+		return ctx, err
+	}
+	origin := staticRotationOrigin{reviewedAs: queued.ReviewedAs}
+	if event.Actor != nil {
+		origin.requester = event.Actor.Subject
+	}
+	return context.WithValue(ctx, staticRotationOriginKey{}, origin), nil
+}
+
+// asStaticRotationRequester acts, for one step, as the subject that queued the
+// command.
+func asStaticRotationRequester(ctx context.Context, tenantID string) context.Context {
+	subject := staticRotationOriginFrom(ctx).requester
+	if subject == "" {
+		return ctx
+	}
+	ctx = context.WithValue(ctx, principalCtxKey, authz.Principal{TenantID: tenantID, Subject: subject})
+	return events.ContextWithActor(ctx, events.Actor{Subject: subject})
+}
+
+type rotationReviewedAsKey struct{}
+
+// withRotationReviewedAs marks the rotations queued under ctx as the end of an
+// access that has its own review (SecretStaticRotationQueued.ReviewedAs).
+func withRotationReviewedAs(ctx context.Context, what string) context.Context {
+	return context.WithValue(ctx, rotationReviewedAsKey{}, what)
+}
+
+func rotationReviewedAs(ctx context.Context) string {
+	what, _ := ctx.Value(rotationReviewedAsKey{}).(string)
+	return what
+}
+
+// reviewStaticRotation asks for the one review of a rotation, before its first
+// effect at the target. A provider with a single phase ends the old credential
+// when it makes the new one: a review that came only before the publication
+// would leave every reader of the secret with a credential that no longer works
+// for as long as nobody decides. The approval names the command and is used up
+// by the publication of the new version.
+func (a *API) reviewStaticRotation(ctx context.Context, cmd store.SecretStaticRotationCommand) error {
+	if !a.gate.RequireApproval || staticRotationOriginFrom(ctx).reviewedAs != "" {
+		return nil
+	}
+	current, err := a.secrets.be.Store.GetSecret(ctx, cmd.TenantID, cmd.Key)
+	if err != nil {
+		return err
+	}
+	if current.Version != cmd.ExpectedVersion {
+		return a.advanceStaticRotation(ctx, cmd, projections.SecretStaticRotationAdvanced{Phase: store.SecretStaticRotationFailed, Error: staticRotationVersionMovedDetail})
+	}
+	change, err := a.staticRotationPublication(cmd, "cutover", cmd.ExpectedVersion)
+	if err != nil {
+		return err
+	}
+	change.Sealed = []byte("no value yet") // an approval never covers the value, only the command
+	_, err = a.authorizeRequiredApplicationSecretMutation(asStaticRotationRequester(ctx, cmd.TenantID), cmd.TenantID, change)
+	if !errors.Is(err, errTerminalApplicationSecretApproval) {
+		return err
+	}
+	detail := staticRotationReviewEndedDetail
+	var refusal *apiError
+	if errors.As(err, &refusal) {
+		switch refusal.ext["approval_status"] {
+		case ApprovalDispositionDenied:
+			detail = staticRotationReviewDeniedDetail
+		case ApprovalDispositionExpired:
+			detail = staticRotationReviewExpiredDetail
+		}
+	}
+	return a.advanceStaticRotation(ctx, cmd, projections.SecretStaticRotationAdvanced{Phase: store.SecretStaticRotationFailed, Error: detail})
+}
+
+// staticRotationReviewRecheck is how long a rotation waits before it looks again
+// whether its review is decided.
+const staticRotationReviewRecheck = 10 * time.Second
+
 // AdvanceStaticSecretRotation runs every remaining phase of one command. It is
 // the secret-integrations outbox's handler for the command's single outbox
 // row: a nil return means the command is terminal; an error leaves it at its
@@ -306,6 +416,10 @@ func (a *API) AdvanceStaticSecretRotation(ctx context.Context, tenantID, command
 		return errors.New("api: secrets are disabled")
 	}
 	ctx = events.ContextWithActor(ctx, events.Actor{Subject: "static-rotation:" + commandID, Roles: []string{"worker"}})
+	ctx, err := a.withStaticRotationOrigin(ctx, tenantID, commandID)
+	if err != nil {
+		return err
+	}
 	for {
 		cmd, err := a.store.GetSecretStaticRotationCommand(ctx, tenantID, commandID)
 		if err != nil {
@@ -367,6 +481,14 @@ func (a *API) AdvanceStaticSecretRotation(ctx context.Context, tenantID, command
 		}
 		switch cmd.Phase {
 		case store.SecretStaticRotationQueued:
+			if err = a.reviewStaticRotation(ctx, cmd); err != nil {
+				break
+			}
+			if current, e := a.store.GetSecretStaticRotationCommand(ctx, cmd.TenantID, cmd.ID); e != nil {
+				return e
+			} else if current.Phase != cmd.Phase {
+				continue
+			}
 			if cmd.ProviderBinding != "" {
 				err = a.prepareStaticNativeRotation(ctx, cmd, provider)
 			} else {
@@ -422,6 +544,12 @@ func (a *API) AdvanceStaticSecretRotation(ctx context.Context, tenantID, command
 		default:
 			return fmt.Errorf("api: static rotation command %s has unknown phase %q", cmd.ID, cmd.Phase)
 		}
+		if errors.Is(err, errPendingApplicationSecretApproval) {
+			// The review exists and waits for a second person. Waiting spends no
+			// attempt, and the command names the wait.
+			return orchestrator.DeferDeliveryUntil(&staticRotationCauseError{class: store.StaticRotationClassAwaitingApproval, err: err},
+				time.Now().Add(staticRotationReviewRecheck))
+		}
 		if err != nil {
 			return err
 		}
@@ -438,6 +566,10 @@ func (a *API) FailStaticSecretRotation(ctx context.Context, tenantID, commandID 
 		return errors.New("api: secrets are disabled")
 	}
 	ctx = events.ContextWithActor(ctx, events.Actor{Subject: "static-rotation:" + commandID, Roles: []string{"worker"}})
+	ctx, err := a.withStaticRotationOrigin(ctx, tenantID, commandID)
+	if err != nil {
+		return err
+	}
 	cmd, err := a.store.GetSecretStaticRotationCommand(ctx, tenantID, commandID)
 	if err != nil {
 		return err
@@ -1235,7 +1367,8 @@ func (a *API) queueVaultedAccountRotation(ctx context.Context, tenantID, provide
 	if err != nil {
 		return "", err
 	}
-	cmd, err := a.queueStaticSecretRotation(ctx, tenantID, idempotencyKey, binding, "", req)
+	// The credential was shown to somebody. Its end waits for nobody.
+	cmd, err := a.queueStaticSecretRotation(withRotationReviewedAs(ctx, principal), tenantID, idempotencyKey, binding, "", req)
 	if err != nil {
 		return "", err
 	}

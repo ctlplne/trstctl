@@ -166,6 +166,9 @@ func (a *API) reviewMCPMutation(w http.ResponseWriter, r *http.Request, m *mcpRe
 				return nil, err
 			}
 			ctx = bound
+			// A changed call under the same key is its own request. It must not
+			// replace the approval that somebody gave to the exact first call.
+			intent.ResourceID = "mcp:" + crypto.SHA256Hex([]byte(intent.ResourceID+"\x00"+binding))
 		}
 		row, err := a.orch.EnsureOperationApprovalRequest(ctx, m.tenant, intent)
 		if err != nil {
@@ -248,7 +251,7 @@ func (a *API) writeMCPReviewProposal(w http.ResponseWriter, r *http.Request, p a
 	}
 	text := "An administrator has to approve " + tool + " in the console, under Approvals: a second person, or in single-operator mode the only operator. Nothing has run. After the approval, repeat the exact request with the same Idempotency-Key."
 	if review.operationApproval {
-		text = "The request to run " + tool + " is approved, and this kind of change needs an approval of its own: request " + id + " waits in the console, under Approvals. Nothing has run. After the approval, repeat the exact request with the same Idempotency-Key."
+		text = "The request to run " + tool + " is approved, and this kind of change needs an approval of its own: request " + id + " waits in the console, under Approvals (for a change of a secret, a second person approves it with POST /api/v1/secrets/store/approvals/{name}, naming the request and its intent digest). Nothing has run. After the approval, repeat the exact request with the same Idempotency-Key."
 	}
 	ref := "approval_request:" + id
 	res := mcpResult(tool, text, []string{ref}, []mcpserver.Finding{{

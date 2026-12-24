@@ -61,6 +61,8 @@ var (
 	ErrApprovalWithdrawn       = fmt.Errorf("%w: the requester withdrew it", ErrApprovalSuperseded)
 	ErrApprovalDrifted         = errors.New("store: approval target version or state drifted")
 	ErrApprovalNotReady        = errors.New("store: approval request has not reached quorum")
+	// ErrApprovalDenied is the not-ready refusal for a request that a reviewer denied.
+	ErrApprovalDenied = fmt.Errorf("%w: a reviewer denied it", ErrApprovalNotReady)
 )
 
 const pamAutoRuleReviewerEvidencePrefix = "pam-auto-reviewer:"
@@ -813,6 +815,24 @@ func (s *Store) getOperationApprovalTx(ctx context.Context, tx pgx.Tx, tenantID,
 	return r, err
 }
 
+// LatestOperationApprovalForResource reads the newest request that names one
+// resource, or ErrApprovalRequestNotFound.
+func (s *Store) LatestOperationApprovalForResource(ctx context.Context, tenantID, resourceKind, resourceID, action string) (OperationApprovalRequest, error) {
+	var out OperationApprovalRequest
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		var err error
+		out, err = scanOperationApproval(tx.QueryRow(ctx,
+			`SELECT `+operationApprovalColumns+` FROM operation_approval_requests r
+			  WHERE r.tenant_id = $1 AND r.resource_kind = $2 AND r.resource_id = $3 AND r.action = $4
+			  ORDER BY r.created_at DESC, r.id LIMIT 1`, tenantID, resourceKind, resourceID, action))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrApprovalRequestNotFound
+		}
+		return err
+	})
+	return out, err
+}
+
 func (s *Store) GetOperationApproval(ctx context.Context, tenantID, requestID string) (OperationApprovalRequest, error) {
 	var out OperationApprovalRequest
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
@@ -1269,9 +1289,14 @@ func (s *Store) ValidateOperationApprovalUseTx(ctx context.Context, tx pgx.Tx, t
 		}
 		return r, nil
 	case ApprovalStatusSuperseded:
+		if r.EndedReason == EndedReasonWithdrawn {
+			return OperationApprovalRequest{}, ErrApprovalWithdrawn
+		}
 		return OperationApprovalRequest{}, ErrApprovalSuperseded
 	case ApprovalStatusConsumed:
 		return OperationApprovalRequest{}, ErrApprovalConsumed
+	case ApprovalStatusDenied:
+		return OperationApprovalRequest{}, ErrApprovalDenied
 	default:
 		return OperationApprovalRequest{}, ErrApprovalNotReady
 	}

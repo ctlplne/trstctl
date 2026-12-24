@@ -823,7 +823,7 @@ func (d *secretIntegrationOutboxDispatcher) generateDynamicSecretCredential(
 		}
 		credential, err := provider.Generate(ctx, request)
 		if err != nil {
-			return dynsecret.Credential{}, fmt.Errorf("server: generate dynamic-secret lease %s with provider %s: %w", command.ID, command.Provider, err)
+			return dynsecret.Credential{}, fmt.Errorf("server: generate dynamic-secret lease %s with provider %s: %w", command.ID, command.Provider, api.TagTargetCause(err))
 		}
 		return credential, nil
 	}
@@ -909,7 +909,7 @@ func (d *secretIntegrationOutboxDispatcher) generateDynamicSecretCredential(
 	defer preparedLocked.Destroy()
 	credential, err := preparedProvider.GeneratePrepared(ctx, request, preparedLocked.Bytes())
 	if err != nil {
-		return dynsecret.Credential{}, fmt.Errorf("server: generate dynamic-secret lease %s with provider %s: %w", command.ID, command.Provider, err)
+		return dynsecret.Credential{}, fmt.Errorf("server: generate dynamic-secret lease %s with provider %s: %w", command.ID, command.Provider, api.TagTargetCause(err))
 	}
 	return credential, nil
 }

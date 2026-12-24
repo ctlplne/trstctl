@@ -140,7 +140,7 @@ func (a *API) runtimeRouteAvailability(r route, tenantID string) (bool, string) 
 	case "listPAMServiceDependentHosts", "getPAMServiceDependentScan", "runPAMServiceDependentInventory", "savePAMServiceDependentHost":
 		_, ok := a.pam.(PAMServiceDependentDiscoveryService)
 		return a.pamRouteAvailability(ok)
-	case "openPAMTerminal", "closePAMTerminal", "readPAMTerminalOutput", "resizePAMTerminal", "writePAMTerminalInput", "runPAMQuery", "listPAMSessionPods":
+	case "openPAMTerminal", "closePAMTerminal", "readPAMTerminalOutput", "resizePAMTerminal", "writePAMTerminalInput", "runPAMQuery", "listPAMSessionPods", "listPAMTerminals":
 		_, ok := a.pam.(PAMBrowserBridge)
 		return a.pamRouteAvailability(ok)
 	case "terminatePAMSession", "getPAMSessionRecording", "readPAMSessionRecordingFrames", "readPAMSessionRecordingIndex",

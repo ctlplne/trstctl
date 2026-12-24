@@ -7115,6 +7115,7 @@ DynamicLease = TypedDict(
         'hard_expires_at': str,
         'id': str,
         'issued_at': str,
+        'last_failure_cause': str,
         'native_expires_at': str,
         'native_expiry_kind': str,
         'provider': str,
@@ -7174,6 +7175,7 @@ DynamicLeaseReceipt = TypedDict(
     {
         'expires_at': str,
         'id': str,
+        'last_failure_cause': str,
         'provider': str,
         'requested_at': str,
         'revocation_status': str,
@@ -14854,6 +14856,14 @@ PAMTerminalInput = TypedDict(
     'PAMTerminalInput',
     {
         'data': str,
+    },
+    total=False,
+)
+
+PAMTerminalList = TypedDict(
+    'PAMTerminalList',
+    {
+        'items': list[dict[str, Any]],
     },
     total=False,
 )

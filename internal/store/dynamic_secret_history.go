@@ -20,6 +20,28 @@ type DynamicLeaseReceipt struct {
 	RequestedAt      time.Time                     `json:"requested_at"`
 	ExpiresAt        time.Time                     `json:"expires_at"`
 	RevocationStatus DynamicSecretRevocationStatus `json:"revocation_status"`
+	// LastFailureCause says why the provider has not issued the lease yet:
+	// target_unreachable, target_certificate_untrusted, target_refused_sign_in
+	// or target_refused_change. Empty when no attempt failed for such a cause.
+	LastFailureCause string `json:"last_failure_cause,omitempty"`
+}
+
+// DynamicLeaseIssueFailureCause reads the closed cause of the last failed
+// attempt to issue a pending lease, or "".
+func (s *Store) DynamicLeaseIssueFailureCause(ctx context.Context, tenantID, leaseID string) (string, error) {
+	var class string
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `
+  SELECT COALESCE(x.last_error, '')
+    FROM dynamic_secret_leases l
+    JOIN outbox x ON x.tenant_id = l.tenant_id AND x.id = l.issue_outbox_id
+   WHERE l.tenant_id = $1 AND l.id = $2 AND l.state = 'pending'`, tenantID, leaseID).Scan(&class)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return err
+	})
+	return StaticRotationCauseOfClass(class), err
 }
 
 // ListRequestedDynamicLeases orders by the immutable issue command time.
@@ -35,7 +57,8 @@ func (s *Store) ListRequestedDynamicLeases(ctx context.Context, tenantID, subjec
 	}
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
-  SELECT l.id,l.provider,l.role,l.state,o.created_at,l.expires_at,l.revocation_status
+  SELECT l.id,l.provider,l.role,l.state,o.created_at,l.expires_at,l.revocation_status,
+         CASE WHEN l.state='pending' THEN COALESCE((SELECT x.last_error FROM outbox x WHERE x.tenant_id=l.tenant_id AND x.id=l.issue_outbox_id),'') ELSE '' END
     FROM dynamic_secret_leases l
     JOIN application_secret_tenant_epochs e
       ON e.tenant_id=l.tenant_id AND e.epoch_id::text=l.tenant_epoch
@@ -53,9 +76,11 @@ func (s *Store) ListRequestedDynamicLeases(ctx context.Context, tenantID, subjec
 		defer rows.Close()
 		for rows.Next() {
 			var item DynamicLeaseReceipt
-			if err := rows.Scan(&item.ID, &item.Provider, &item.Role, &item.State, &item.RequestedAt, &item.ExpiresAt, &item.RevocationStatus); err != nil {
+			var class string
+			if err := rows.Scan(&item.ID, &item.Provider, &item.Role, &item.State, &item.RequestedAt, &item.ExpiresAt, &item.RevocationStatus, &class); err != nil {
 				return err
 			}
+			item.LastFailureCause = StaticRotationCauseOfClass(class)
 			out = append(out, item)
 		}
 		return rows.Err()

@@ -1596,14 +1596,33 @@ response carries the credential.
 
 When a static rotation command cannot reach its next phase, the command view says why.
 `last_failure_cause` is one value from a closed set: `target_unreachable` (the control
-plane could not connect to the database or service), `target_refused_sign_in` (the
-target refused the administrator login in `admin_dsn_ref`) or `target_refused_change`
-(the target refused the password change or the retirement). `attempts` counts the tries
+plane could not connect to the database or service), `target_certificate_untrusted`
+(the target's certificate did not pass the check, for example a private CA that
+`tls_ca_ref` does not name), `target_refused_sign_in` (the
+target refused the administrator login in `admin_dsn_ref`), `target_refused_change`
+(the target refused the password change or the retirement) or `awaiting_approval` (see
+below). A lease of the same provider that is still `pending` carries the same first four
+causes as `last_failure_cause` on the lease, in `GET /api/v1/secrets/leases/{id}`, in the
+list of your lease requests and in the `504` answer of the request that timed out. `attempts` counts the tries
 so far and `next_attempt_at` says when the worker tries again. The console shows all
 three on the command, and `trstctl-cli secrets rotations get <id>` and `secrets rotations
 list` print them. The cause never carries the target's own error text. Fix the named
 condition, such as the network path or the administrator's grants, and the next attempt
 continues from the saved phase.
+
+With `ca.policy.require_approval` on, a second person reviews a rotation once, before anything
+changes at the target. The command stays `queued` with `last_failure_cause: awaiting_approval`,
+and the request (asked by the person who queued it, or by the schedule) waits in the console
+under **Approvals**. The API for the decision is `POST /api/v1/secrets/store/approvals/{name}` with
+`action: rotate`, the request's `request_id` and its `intent_digest`. While it waits, the account and the
+stored secret stay as they are and go on working, and the secret can still be changed; a change
+ends the rotation, because it was asked for another version. After the approval the rotation goes
+on by itself within seconds, and its publication uses the approval up. Waiting spends no attempt.
+A request that is denied, that expires or that is withdrawn ends the rotation, the command's `error` says
+which, and nothing was changed. Restoring the predecessor after a failed verification needs no second review.
+A rotation that ends an access somebody was given (a check-in or the deadline of a check-out, the end of a
+console session, an approved action on an account) does not wait: the review of that access covers it, and a
+password that was shown must not stay valid for want of an approver.
 
 A PostgreSQL role can instead rotate between two accounts its database owner
 provisioned with the role's grants (A240): set `rotation_accounts`
@@ -2285,6 +2304,8 @@ KMIP runtime posture;
 `.../keys/rotate` / `transit keys rotate` rotates it, and the same
 `POST /api/v1/transit/<op>` / `trstctl-cli transit <op>` pairing covers `encrypt`,
 `decrypt`, `rewrap`, `hmac`, `sign`, and `verify`.
+A key has one kind: `aead` (encrypt, decrypt, rewrap), `hmac` (HMAC) or `sign`
+(sign and verify). Any other kind is refused with the list of the three.
 New key names use 1–128 ASCII letters, digits, `.`, `_`, `-`, or `/`, starting
 with a letter or digit. A tenant may hold 64 named keys, each with at most 32
 retained versions; signing keys are additionally limited to 64 retained versions

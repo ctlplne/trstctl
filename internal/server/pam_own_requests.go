@@ -59,13 +59,23 @@ func (s *pamService) WithdrawPAMRequest(ctx context.Context, tenantID, requester
 	return s.GetPAMRequestProgress(ctx, tenantID, requester, approvalID)
 }
 
+// pamRequestStatus is the status of a request as its requester reads it. A
+// request that the requester took back reads withdrawn; the review record
+// keeps it as superseded, which says nothing of who ended it.
+func pamRequestStatus(row store.OperationApprovalRequest) string {
+	if row.Status == store.ApprovalStatusSuperseded && row.EndedReason == store.EndedReasonWithdrawn {
+		return "withdrawn"
+	}
+	return row.Status
+}
+
 // pamOwnRequestFromApproval reads the readable facts back from the review
 // record. The resource name is "<type>/<target>:<role>"; the role is whatever
 // follows the last colon.
 func pamOwnRequestFromApproval(row store.OperationApprovalRequest) api.PAMOwnRequest {
 	out := api.PAMOwnRequest{
 		RequestID: strings.TrimPrefix(row.ResourceID, "pam:"), ApprovalRequestID: row.ID,
-		IntentDigest: row.IntentDigest, Status: row.Status, Reason: row.Reason,
+		IntentDigest: row.IntentDigest, Status: pamRequestStatus(row), Reason: row.Reason,
 		ApprovalCount: row.ApprovalCount, RequiredApprovals: row.RequiredApprovals,
 		CreatedAt: row.CreatedAt, ExpiresAt: row.ExpiresAt,
 		Personal: store.PersonalPAMApproval(row.ResourceKind, row.Action, row.EvidenceRefs),

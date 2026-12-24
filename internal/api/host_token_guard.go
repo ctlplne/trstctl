@@ -32,3 +32,19 @@ func (a *API) refuseHostTokenOnClaimedTenant(ctx context.Context, tenantID, what
 		what+" can be changed only with a credential this tenant minted: an access key that a tenant administrator makes in the console (Operations, People and roles, Sessions and access keys), "+
 		"or a token from trstctl-cli access tokens create, run with that administrator's credential")
 }
+
+// hostTokenGuarded names, by operation, what each operation that
+// refuseHostTokenOnClaimedTenant guards changes. The check before an
+// assistant's proposal reads it, so nobody approves a call that a token of the
+// deployment host cannot finish.
+var hostTokenGuarded = map[string]string{
+	"selectSetupIssuer":        "the setup certificate authority",
+	"renameTenant":             "the organization name",
+	"setSetupGuideCompletion":  "setup guide completion",
+	"confirmSetupKeyBackup":    "key backup confirmation",
+	"putSingleOperator":        "whether the only operator may approve their own requests",
+	"releaseUncertainDelivery": "the release of an uncertain delivery",
+	"putProviderAccessPolicy":  "the rule for provider emergency access",
+	"consentProviderAccess":    "this tenant's consent to provider emergency access",
+	"putProviderPermissions":   "what a provider may do to this tenant",
+}

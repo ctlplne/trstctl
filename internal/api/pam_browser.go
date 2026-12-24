@@ -103,6 +103,7 @@ type PAMBrowserBridge interface {
 	WritePAMTerminal(ctx context.Context, tenantID, sessionID, terminalID, principal string, data []byte) error
 	ResizePAMTerminal(ctx context.Context, tenantID, sessionID, terminalID, principal string, cols, rows int) error
 	ClosePAMTerminal(ctx context.Context, tenantID, sessionID, terminalID, principal string) error
+	ListPAMTerminals(ctx context.Context, tenantID, sessionID, principal string) ([]PAMTerminal, error)
 	RunPAMQuery(ctx context.Context, tenantID, sessionID, principal string, req PAMQueryRequest) (PAMQueryResult, error)
 	ListPAMSessionPods(ctx context.Context, tenantID, sessionID, principal, namespace string) (PAMSessionPods, error)
 }
@@ -112,6 +113,7 @@ func (a *API) pamBrowserRoutes() []route {
 	terminal := []param{pathUUID("id"), pathUUID("terminal_id")}
 	routes := []route{
 		{method: "POST", path: "/api/v1/access/sessions/{id}/terminals", opID: "openPAMTerminal", summary: "Open a terminal on your SSH or Kubernetes session opened for the browser (a shell, or an exec in a pod); the control plane holds its ticket and the gateway signs in", handler: a.openPAMTerminal, pathParams: session, reqSchema: "PAMTerminalRequest", resSchema: "PAMTerminal", successCode: "201", mutation: true, perm: authz.AccessSessionsOpen},
+		{method: "GET", path: "/api/v1/access/sessions/{id}/terminals", opID: "listPAMTerminals", summary: "List the terminals that you have open on your session opened for the browser", handler: a.listPAMTerminals, pathParams: session, resSchema: "PAMTerminalList", successCode: "200", perm: authz.AccessSessionsOpen},
 		{method: "GET", path: "/api/v1/access/sessions/{id}/terminals/{terminal_id}/output", opID: "readPAMTerminalOutput", summary: "Read a terminal's output from an offset; wait long-polls for output still to come", handler: a.readPAMTerminal, pathParams: terminal, query: []param{{name: "from", typ: "integer", desc: "offset to read from (the previous read's next)"}, {name: "wait", typ: "integer", desc: "seconds to wait for output, at most 25"}}, resSchema: "PAMTerminalOutput", successCode: "200", sensitiveResponse: true, perm: authz.AccessSessionsOpen},
 		{method: "POST", path: "/api/v1/access/sessions/{id}/terminals/{terminal_id}/input", opID: "writePAMTerminalInput", summary: "Type into a terminal; a retried request with the same Idempotency-Key types nothing twice", handler: a.writePAMTerminal, pathParams: terminal, reqSchema: "PAMTerminalInput", resSchema: "PAMTerminal", successCode: "200", mutation: true, perm: authz.AccessSessionsOpen},
 		{method: "POST", path: "/api/v1/access/sessions/{id}/terminals/{terminal_id}/resize", opID: "resizePAMTerminal", summary: "Change a terminal's size", handler: a.resizePAMTerminal, pathParams: terminal, reqSchema: "PAMTerminalRequest", resSchema: "PAMTerminal", successCode: "200", mutation: true, perm: authz.AccessSessionsOpen},
@@ -200,6 +202,25 @@ func (a *API) openPAMTerminal(w http.ResponseWriter, r *http.Request) {
 		}
 		return http.StatusCreated, terminal, nil
 	})
+}
+
+func (a *API) listPAMTerminals(w http.ResponseWriter, r *http.Request) {
+	bridge, err := a.browserBridge()
+	if err != nil {
+		a.writePAMError(w, err)
+		return
+	}
+	tenantID, ok := a.tenant(r)
+	if !ok {
+		a.writeProblem(w, problemUnauthorized())
+		return
+	}
+	items, err := bridge.ListPAMTerminals(r.Context(), tenantID, r.PathValue("id"), principalSubject(r.Context()))
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	a.writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 func (a *API) readPAMTerminal(w http.ResponseWriter, r *http.Request) {

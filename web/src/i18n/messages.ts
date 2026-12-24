@@ -9142,6 +9142,14 @@ export const messages = {
     defaultMessage: "The target refused the change.",
     description: "Failure cause of a rotation command.",
   },
+  "secrets.rotationHistory.cause.target_certificate_untrusted": {
+    defaultMessage: "The target's certificate is not trusted. Name its certificate authority in the provider's settings.",
+    description: "Failure cause of a rotation command.",
+  },
+  "secrets.rotationHistory.cause.awaiting_approval": {
+    defaultMessage: "Waits for a second person to approve it, under Approvals. Nothing has changed yet.",
+    description: "Why a rotation command waits.",
+  },
   "secrets.projects.create": { defaultMessage: "Create project", description: "Create a secrets project." },
   "secrets.route.sync": {
     defaultMessage: "Send secrets to systems",

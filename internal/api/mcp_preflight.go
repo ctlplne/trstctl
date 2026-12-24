@@ -133,6 +133,12 @@ func (a *API) preflightMCPChange(w http.ResponseWriter, r *http.Request, rt rout
 		a.writeError(w, errStatus(http.StatusServiceUnavailable, why))
 		return false
 	}
+	if what, guarded := hostTokenGuarded[rt.opID]; guarded && a.store != nil {
+		if err := a.refuseHostTokenOnClaimedTenant(r.Context(), principal.TenantID, what); err != nil {
+			a.writeError(w, err)
+			return false
+		}
+	}
 	input := a.mcpChangeInput(r, body)
 	if !a.holdsHandlerPermissions(w, r, principal, rt, input) {
 		return false

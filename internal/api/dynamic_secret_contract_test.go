@@ -87,9 +87,9 @@ func TestDynamicLeaseHistoryContract(t *testing.T) {
 	}
 	schemas := doc["components"].(map[string]any)["schemas"].(map[string]any)
 	fields := schemas["DynamicLeaseReceipt"].(map[string]any)["properties"].(map[string]any)
-	for _, k := range []string{"id", "provider", "role", "state", "requested_at", "expires_at", "revocation_status"} {
-		if len(fields) != 7 || fields[k] == nil {
-			t.Fatal("history must contain only the seven receipt fields")
+	for _, k := range []string{"id", "provider", "role", "state", "requested_at", "expires_at", "revocation_status", "last_failure_cause"} {
+		if len(fields) != 8 || fields[k] == nil {
+			t.Fatal("history must contain only the eight receipt fields")
 		}
 	}
 }

@@ -38,8 +38,7 @@ func (a *API) prepareStaticRotationSecretVersion(ctx context.Context, cmd store.
 }
 
 func (a *API) prepareLockedStaticRotationSecretVersion(ctx context.Context, cmd store.SecretStaticRotationCommand, step string, value []byte, expectedVersion int) (staticRotationVersionIntent, error) {
-	idempotencyKey := cmd.ID + ":" + step
-	eventID, keyDigest, binding, err := a.staticRotationPublicationIdentity(cmd, step)
+	eventID, _, binding, err := a.staticRotationPublicationIdentity(cmd, step)
 	if err != nil {
 		return staticRotationVersionIntent{}, err
 	}
@@ -80,28 +79,20 @@ func (a *API) prepareLockedStaticRotationSecretVersion(ctx context.Context, cmd 
 		}
 	}
 	if !prepared {
-		commandKeyDigest, evidence, err := a.applicationSecretCommandEvidence(cmd.TenantID, idempotencyKey, canonicalApplicationSecretCommand{
-			Domain: "trstctl.api.application-secret-command.v2", TenantEpoch: cmd.TenantEpoch,
-			Action: "rotate", Name: cmd.Key, Surface: staticRotationSurface, Provider: cmd.Provider,
-			OldRef: cmd.OldRef, ExpectedVersion: expectedVersion, ResultVersion: expectedVersion + 1, Value: value,
-		})
+		if step == "rollback" || staticRotationOriginFrom(ctx).reviewedAs != "" {
+			// A rollback restores what the reviewed rotation replaced, and the end of
+			// a reviewed access has that review.
+			ctx = context.WithValue(ctx, reviewedPublicationKey{}, true)
+		}
+		payload, err = a.staticRotationPublication(cmd, step, expectedVersion)
 		if err != nil {
 			return staticRotationVersionIntent{}, err
 		}
-		if commandKeyDigest != keyDigest {
-			return staticRotationVersionIntent{}, errors.New("api: static rotation idempotency digest changed")
-		}
-		sealed, err := a.secrets.seal(ctx, cmd.TenantID, value, sealAAD(cmd.TenantID, cmd.Key))
+		payload.Sealed, err = a.secrets.seal(ctx, cmd.TenantID, value, sealAAD(cmd.TenantID, cmd.Key))
 		if err != nil {
 			return staticRotationVersionIntent{}, err
 		}
-		payload = projections.ApplicationSecretMutation{
-			TenantEpoch: cmd.TenantEpoch, Action: "rotate", Name: cmd.Key,
-			ExpectedVersion: expectedVersion, ResultVersion: expectedVersion + 1, Sealed: sealed,
-			IdempotencyKeyDigest: keyDigest, RequestBinding: binding,
-			CommandEvidence: evidence, Surface: staticRotationSurface,
-		}
-		fence, payload, err = a.claimApplicationSecretMutationFence(ctx, cmd.TenantID, cmd.Key,
+		fence, payload, err = a.claimApplicationSecretMutationFence(asStaticRotationRequester(ctx, cmd.TenantID), cmd.TenantID, cmd.Key,
 			"rotate", eventID, projections.EventApplicationSecretRotated, binding, payload,
 			store.ApplicationSecretLiveVersion{Version: current.Version, CreatedAt: current.CreatedAt, UpdatedAt: current.UpdatedAt})
 		if errors.Is(err, store.ErrApplicationSecretLiveVersionMoved) {
@@ -111,7 +102,7 @@ func (a *API) prepareLockedStaticRotationSecretVersion(ctx context.Context, cmd 
 			return staticRotationVersionIntent{}, err
 		}
 	}
-	fence, payload, err = a.finalizeApplicationSecretMutationFence(ctx, cmd.TenantID, fence, payload)
+	fence, payload, err = a.finalizeApplicationSecretMutationFence(asStaticRotationRequester(ctx, cmd.TenantID), cmd.TenantID, fence, payload)
 	if err != nil {
 		return staticRotationVersionIntent{}, err
 	}
@@ -182,7 +173,7 @@ func (a *API) commitLockedStaticRotationSecretVersion(ctx context.Context, cmd s
 			return 0, err
 		}
 	}
-	_, canonical, err := a.appendAndProjectApplicationSecretMutation(ctx, cmd.TenantID, intent.Fence, intent.Payload, intent.Prepared)
+	_, canonical, err := a.appendAndProjectApplicationSecretMutation(asStaticRotationRequester(ctx, cmd.TenantID), cmd.TenantID, intent.Fence, intent.Payload, intent.Prepared)
 	return canonical.ResultVersion, err
 }
 
@@ -265,6 +256,34 @@ func (a *API) staticRotationPublicationState(ctx context.Context, cmd store.Secr
 		return staticRotationPublication{}, store.ErrIdempotencyConflict
 	}
 	return staticRotationPublication{pending: found}, err
+}
+
+// staticRotationPublication is the change that one step makes to the secret,
+// without the value. Its evidence names the command, the step, the provider and
+// the versions, so that it is the same before the target has made the value: the
+// review of a rotation comes first.
+func (a *API) staticRotationPublication(cmd store.SecretStaticRotationCommand, step string, expectedVersion int) (projections.ApplicationSecretMutation, error) {
+	_, keyDigest, binding, err := a.staticRotationPublicationIdentity(cmd, step)
+	if err != nil {
+		return projections.ApplicationSecretMutation{}, err
+	}
+	commandKeyDigest, evidence, err := a.applicationSecretCommandEvidence(cmd.TenantID, cmd.ID+":"+step, canonicalApplicationSecretCommand{
+		Domain: "trstctl.api.application-secret-command.v2", TenantEpoch: cmd.TenantEpoch,
+		Action: "rotate", Name: cmd.Key, Surface: staticRotationSurface, Provider: cmd.Provider,
+		OldRef: cmd.OldRef, ExpectedVersion: expectedVersion, ResultVersion: expectedVersion + 1,
+	})
+	if err != nil {
+		return projections.ApplicationSecretMutation{}, err
+	}
+	if commandKeyDigest != keyDigest {
+		return projections.ApplicationSecretMutation{}, errors.New("api: static rotation idempotency digest changed")
+	}
+	return projections.ApplicationSecretMutation{
+		TenantEpoch: cmd.TenantEpoch, Action: "rotate", Name: cmd.Key,
+		ExpectedVersion: expectedVersion, ResultVersion: expectedVersion + 1,
+		IdempotencyKeyDigest: keyDigest, RequestBinding: binding,
+		CommandEvidence: evidence, Surface: staticRotationSurface,
+	}, nil
 }
 
 func (a *API) staticRotationPublicationIdentity(cmd store.SecretStaticRotationCommand, step string) (eventID, keyDigest, binding string, err error) {

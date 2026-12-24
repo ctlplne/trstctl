@@ -550,7 +550,7 @@ func (k *Keyring) createKey(ctx context.Context, name string, kind Kind, stage b
 		}
 		nk.sign = []*crypto.LockedSigner{nil, s}
 	default:
-		return fmt.Errorf("transit: unknown kind %q", kind)
+		return fmt.Errorf("transit: unknown kind %q: the kinds are aead, hmac and sign", kind)
 	}
 	k.keys[name] = nk
 	return nil

@@ -458,7 +458,7 @@ func validPersistedKey(p persistedKey) error {
 	case KindSign:
 		slots = p.SignPKCS8
 	default:
-		return fmt.Errorf("unknown kind %q", p.Kind)
+		return fmt.Errorf("unknown kind %q: the kinds are aead, hmac and sign", p.Kind)
 	}
 	if len(slots) != p.Latest+1 {
 		return fmt.Errorf("%d stored versions for latest %d", len(slots)-1, p.Latest)

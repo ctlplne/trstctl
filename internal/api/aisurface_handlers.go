@@ -835,6 +835,10 @@ func (a *API) mcpCallREST(w http.ResponseWriter, r *http.Request, principal auth
 		a.writeJSON(w, http.StatusOK, result)
 		return
 	}
+	if result, ok := mcpTransitResult(tool, rt.OperationID, status, rec.body.Bytes()); ok {
+		a.writeJSON(w, status, result)
+		return
+	}
 	if result, ok := a.mcpTypedFacts(tool, rt, status, rec.body.Bytes()); ok {
 		answer := http.StatusOK
 		if rt.Impact() != mcpserver.Read {
@@ -1049,6 +1053,8 @@ var mcpTokenLimits = map[string]string{
 	"resolveExpiryNotice": "Only the person who accepted this warning can resolve it. A token acts as the person who minted it, so it works only when that person accepted it.",
 	"handOffExpiryNotice": "Only the person this warning is assigned to can pass it on. A token acts as the person who minted it, so it works only when that person is the one the warning names.",
 	"openPAMSession":      "A session with the method personal needs the requester's own interactive sign-in. A token is refused for it; use another method.",
+	"requestPAMSession":   "The approval of this call only records the request. The access itself is reviewed next by the approvers of the access policy, a second person again. The session starts when you (or the person who requested it) activate it with POST /api/v1/access/sessions; no tool activates or ends a session.",
+	"requestPAMCheckout":  "The approval of this call only records the request. The check-out itself is reviewed next by the approvers of the access policy. Read it with the check-out tool by its request_id; the answer names request_id and approval_request_id.",
 }
 
 func mcpTokenLimit(operationID string) string {

@@ -1038,7 +1038,7 @@ trstctl token create --claimed [--subject <name>] [--scopes a,b,c] [--expires-in
 trstctl token create --tenant <uuid> [--subject <name>] [--scopes a,b,c] [--tenant-name <label>] [--expires-in <duration>] [--allow-unassigned-names]
 ```
 
-`trstctl token create --list-scopes` prints every scope with what it allows.
+`trstctl token create --list-scopes` prints every scope with what it allows. The console and `POST /api/v1/access/api-tokens` accept the same list; a scope can be granted only by someone who holds it.
 
 With two or more workspaces, the built-in CA signs only the DNS names that are assigned to
 each. While none are assigned, a second workspace is therefore refused if the first one has

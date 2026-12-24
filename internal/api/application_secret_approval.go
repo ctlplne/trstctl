@@ -298,7 +298,7 @@ func (a *API) claimApplicationSecretMutationFence(
 	if err != nil {
 		return store.ApplicationSecretMutationFence{}, projections.ApplicationSecretMutation{}, err
 	}
-	approvalRequired := payload.Action != "create" && a.gate.RequireApproval
+	approvalRequired := payload.Action != "create" && a.gate.RequireApproval && !reviewedPublicationCovers(ctx)
 	var requesterSealed []byte
 	requesterRef := ""
 	if approvalRequired {
@@ -337,6 +337,15 @@ func (a *API) claimApplicationSecretMutationFence(
 	canonicalPayload, err := validateApplicationSecretMutationFence(
 		tenantID, name, operation, eventID, requestBinding, canonical)
 	return canonical, canonicalPayload, err
+}
+
+// reviewedPublicationKey marks a write that another review covers: the undoing
+// of a reviewed change, or the end of a reviewed access.
+type reviewedPublicationKey struct{}
+
+func reviewedPublicationCovers(ctx context.Context) bool {
+	covered, _ := ctx.Value(reviewedPublicationKey{}).(bool)
+	return covered
 }
 
 func applicationSecretActorFromContext(ctx context.Context) *events.Actor {
@@ -451,6 +460,7 @@ func (a *API) authorizeRequiredApplicationSecretMutation(
 		denial := errStatus(http.StatusForbidden, fmt.Sprintf(
 			"dual control: approval_required:%s request_id=%s intent_digest=%s: %s",
 			intent.ResourceID, authority.RequestID, authority.IntentDigest, reason))
+		denial.ext = approvalRefusalExtension("secret_approval_required", &authority, map[string]any{"intent_digest": authority.IntentDigest})
 		if authority.Disposition.Terminal() {
 			return use, terminalApplicationSecretApproval(denial)
 		}
@@ -712,6 +722,19 @@ func (a *API) applicationSecretResultAfterFenceRetired(
 // row-level not-found qualifies; a missing secret is a different contract.
 func applicationSecretFenceRetired(err error) bool {
 	return err != nil && store.IsNotFound(err) && !errors.Is(err, store.ErrSecretNotFound)
+}
+
+// secretInFlightError answers a call that meets another change of the same
+// secret. When that change waits for a review, the answer names the request.
+func (a *API) secretInFlightError(ctx context.Context, tenantID, name string) error {
+	const base = "a restore or change of this secret is in flight"
+	fence, err := a.secrets.be.Store.GetApplicationSecretMutationFence(ctx, tenantID, name)
+	if err != nil || fence.Approval == nil || fence.Approval.RequestID == "" {
+		return errStatus(http.StatusConflict, base+": retry when it finishes")
+	}
+	return errStatus(http.StatusConflict, fmt.Sprintf(
+		"%s: it waits for the approval of request %s; a second person approves it with POST /api/v1/secrets/store/approvals/%s",
+		base, fence.Approval.RequestID, name))
 }
 
 func applicationSecretMutationError(err error) error {

@@ -55,21 +55,25 @@ func (s *Store) GetOutboxAttemptByKey(ctx context.Context, tenantID, destination
 }
 
 // The closed delivery classes of a static rotation whose target could not be
-// reached, refused the sign-in or refused the change. They name where the
+// reached, refused the sign-in or refused the change, or whose review waits. They name where the
 // attempt stopped; text of the target never becomes one.
 const (
 	StaticRotationClassUnreachable   = "static_rotation_target_unreachable"
 	StaticRotationClassRefusedSignIn = "static_rotation_target_refused_sign_in"
+	StaticRotationClassUntrusted     = "static_rotation_target_certificate_untrusted"
 	StaticRotationClassRefusedChange = "static_rotation_target_refused_change"
-	staticRotationClassPrefix        = "static_rotation_"
+	// StaticRotationClassAwaitingApproval says that the review of the
+	// command's change to the secret waits for a second person.
+	StaticRotationClassAwaitingApproval = "static_rotation_awaiting_approval"
+	staticRotationClassPrefix           = "static_rotation_"
 )
 
 // StaticRotationCauseOfClass returns the public cause (target_unreachable,
-// target_refused_sign_in, target_refused_change) of a stored delivery class,
+// target_refused_sign_in, target_refused_change, awaiting_approval) of a stored delivery class,
 // or "" for any other class.
 func StaticRotationCauseOfClass(class string) string {
 	switch class {
-	case StaticRotationClassUnreachable, StaticRotationClassRefusedSignIn, StaticRotationClassRefusedChange:
+	case StaticRotationClassUnreachable, StaticRotationClassUntrusted, StaticRotationClassRefusedSignIn, StaticRotationClassRefusedChange, StaticRotationClassAwaitingApproval:
 		return class[len(staticRotationClassPrefix):]
 	}
 	return ""

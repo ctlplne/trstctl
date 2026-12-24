@@ -3729,6 +3729,10 @@ type SecretStaticRotationQueued struct {
 	// SinglePhaseAcknowledged records that the request accepted a provider
 	// that invalidates the current credential when it issues the next (A240).
 	SinglePhaseAcknowledged bool `json:"single_phase_acknowledged,omitempty"`
+	// ReviewedAs names the access that this rotation ends: a check-out, a console
+	// session or an approved action on an account. The review of that access covers
+	// the change of the secret, which is not asked for again.
+	ReviewedAs string `json:"reviewed_as,omitempty"`
 }
 
 // SecretStaticRotationAdvanced records one phase transition of a static

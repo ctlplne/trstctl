@@ -6510,9 +6510,10 @@ func componentSchemas() map[string]*Schema {
 		"target_id":   str(), "role": str(), "approval_count": {Type: "integer"},
 		"required_approvals": {Type: "integer"}, "expires_at": timestamp(),
 	}, "request_id", "approval_request_id", "intent_digest", "status", "subject", "target_type", "target_id", "role", "approval_count", "required_approvals", "expires_at")
+	pamRequestStatuses := append(append([]string{}, operationApprovalStatuses...), "withdrawn")
 	pamOwnRequest := object(map[string]*Schema{
 		"request_id": uuid(), "approval_request_id": uuid(), "intent_digest": str(),
-		"status":      {Type: "string", Enum: operationApprovalStatuses},
+		"status":      {Type: "string", Enum: pamRequestStatuses, Description: "withdrawn: you took the request back"},
 		"target_type": str(), "target_id": str(), "role": str(), "reason": str(),
 		"ttl_seconds":   {Type: "integer", Description: "how long the session lasts once activated"},
 		"ssh_principal": str(), "personal": {Type: "boolean", Description: "the request uses your own sign-in, so activation asks for a fresh sign-in"},
@@ -6521,7 +6522,7 @@ func componentSchemas() map[string]*Schema {
 	}, "request_id", "approval_request_id", "intent_digest", "status", "target_type", "target_id", "role", "personal", "approval_count", "required_approvals", "created_at", "expires_at")
 	pamRequestProgress := object(map[string]*Schema{
 		"request_id": uuid(), "approval_request_id": uuid(), "intent_digest": str(),
-		"status":         {Type: "string", Enum: operationApprovalStatuses},
+		"status":         {Type: "string", Enum: pamRequestStatuses, Description: "withdrawn: you took the request back"},
 		"approval_count": {Type: "integer"}, "required_approvals": {Type: "integer"},
 		"expires_at": timestamp(),
 	}, "request_id", "approval_request_id", "intent_digest", "status", "approval_count", "required_approvals", "expires_at")
@@ -8193,7 +8194,7 @@ func componentSchemas() map[string]*Schema {
 		"id": uuid(), "provider": str(), "provider_type": str(), "key": str(), "old_ref": str(), "new_ref": str(),
 		"phase":              {Type: "string", Enum: []string{"queued", "staged", "cutover", "verified", "completed", "rolled_back", "rollback_failed", "failed", "retire_pending"}},
 		"terminal":           {Type: "boolean"},
-		"last_failure_cause": {Type: "string", Enum: []string{"target_unreachable", "target_refused_sign_in", "target_refused_change"}, Description: "Why the last delivery attempt stopped: the target could not be reached, refused the sign-in, or refused the change. Never the target's own text."},
+		"last_failure_cause": {Type: "string", Enum: []string{"target_unreachable", "target_certificate_untrusted", "target_refused_sign_in", "target_refused_change", "awaiting_approval"}, Description: "Why the last delivery attempt stopped: the target could not be reached, its certificate is not trusted, it refused the sign-in, it refused the change, or the review of the change waits for a second person. Never the target's own text."},
 		"attempts":           {Type: "integer", Description: "Delivery attempts made so far, shown while the command waits or after a stop with a cause."},
 		"next_attempt_at":    timestamp(),
 		"expected_version":   {Type: "integer"}, "result_version": {Type: "integer"}, "restored_version": {Type: "integer"},
@@ -8818,8 +8819,9 @@ func componentSchemas() map[string]*Schema {
 	dynamicLeaseRenewReq := object(map[string]*Schema{
 		"extend_seconds": {Type: "integer"},
 	}, "extend_seconds")
+	leaseFailureCause := &Schema{Type: "string", Enum: []string{"target_unreachable", "target_certificate_untrusted", "target_refused_sign_in", "target_refused_change"}, Description: "Why a pending lease is not issued yet: the provider's database could not be reached, its certificate is not trusted, it refused the sign-in, or it refused the change. Never the target's own text."}
 	dynamicLease := object(map[string]*Schema{
-		"id": str(), "provider": str(), "role": str(), "state": str(),
+		"id": str(), "provider": str(), "role": str(), "state": str(), "last_failure_cause": leaseFailureCause,
 		"credential": {Type: "string", Description: "Reveal-once provider credential on issue. A Kubernetes renewal returns a replacement bound token with a new lease ID after predecessor revocation completes. Metadata reads omit this field."}, "issued_at": timestamp(), "expires_at": timestamp(),
 		"hard_expires_at":    {Type: "string", Format: "date-time", Description: "Original lease renewal ceiling. Not proof of native credential expiry."},
 		"native_expires_at":  {Type: "string", Format: "date-time", Description: "The credential's own expiry, which native_expiry_kind names: an AWS STS session expiration returned by the provider (or an hour after it when role_chaining is set, the longest a session chained from it can run), or an OAuth or GitHub App token's expiry. An early lease revoke of an AWS session remains pending until this time unless the provider has revoke_with_deny_policy, which denies the exact session through its role sooner; an OAuth token without a revocation endpoint, or a token whose credential is not at hand, lapses then."},
@@ -8831,13 +8833,13 @@ func componentSchemas() map[string]*Schema {
 		"revoked_at":         timestamp(), "revocation_completed_at": timestamp(),
 	}, "id", "provider", "role", "state", "issued_at", "expires_at")
 	transitKeyReq := object(map[string]*Schema{
-		"name": str(), "kind": str(),
+		"name": str(), "kind": {Type: "string", Enum: []string{"aead", "hmac", "sign"}, Description: "aead encrypts and decrypts, hmac computes and checks a MAC, sign signs and verifies."},
 	}, "name", "kind")
 	transitRotateReq := object(map[string]*Schema{
 		"name": str(),
 	}, "name")
 	transitKey := object(map[string]*Schema{
-		"name": str(), "kind": str(), "version": {Type: "integer"},
+		"name": str(), "kind": {Type: "string", Enum: []string{"aead", "hmac", "sign"}}, "version": {Type: "integer"},
 		"min_available_version": {Type: "integer", Description: "Oldest retained version; versions below it were trimmed and can no longer decrypt or verify."},
 	}, "name", "kind", "version")
 	transitTrimReq := object(map[string]*Schema{
@@ -10130,7 +10132,7 @@ func componentSchemas() map[string]*Schema {
 		"PAMCheckout": object(map[string]*Schema{
 			"request_id": uuid(), "target_type": str(), "target_id": str(), "provider_id": str(), "account_secret": str(), "secret_version": {Type: "integer"},
 			"requested_by": str(), "reason": str(), "approval_request_id": uuid(), "revealed_at": timestamp(), "expires_at": timestamp(),
-			"status":   {Type: "string", Enum: []string{"revealed", "checked_in", "expired"}},
+			"status":   {Type: "string", Enum: []string{"revealed", "checked_in", "expired", "pending", "approved", "denied", "withdrawn"}, Description: "pending, approved, denied and withdrawn describe a check-out that was requested and not revealed; revealed_at is then empty"},
 			"ended_at": timestamp(), "ended_by": str(), "rotation_command_id": str(),
 			"emergency": {Type: "boolean", Description: "a break-glass release under emergency access (A272): no review; its emergency grant's ID is this request's"},
 		}, "request_id", "target_type", "target_id", "provider_id", "account_secret", "secret_version", "requested_by", "reason",
@@ -10237,6 +10239,7 @@ func componentSchemas() map[string]*Schema {
 			}, "name", "containers"), Description: "the pods the session's own account can see, by name; at most 500"},
 			"truncated": {Type: "boolean", Description: "the namespace has more pods than the first page"},
 		}, "namespace", "pods"),
+		"PAMTerminalList":  object(map[string]*Schema{"items": {Type: "array", Items: ref("PAMTerminal")}}, "items"),
 		"PAMTerminal":      object(map[string]*Schema{"id": uuid(), "session_id": uuid(), "cols": {Type: "integer"}, "rows": {Type: "integer"}}, "id", "session_id"),
 		"PAMTerminalInput": object(map[string]*Schema{"data": {Type: "string", Format: "byte", Description: "the keystrokes, standard base64"}}, "data"),
 		"PAMTerminalOutput": object(map[string]*Schema{
@@ -10762,7 +10765,7 @@ func componentSchemas() map[string]*Schema {
 		"DynamicLeaseRenewRequest":          dynamicLeaseRenewReq,
 		"DynamicLease":                      dynamicLease,
 		"DynamicLeaseReceipt": object(map[string]*Schema{
-			"id": str(), "provider": str(), "role": str(), "state": str(), "requested_at": timestamp(), "expires_at": timestamp(), "revocation_status": str(),
+			"id": str(), "provider": str(), "role": str(), "state": str(), "requested_at": timestamp(), "expires_at": timestamp(), "revocation_status": str(), "last_failure_cause": leaseFailureCause,
 		}, "id", "provider", "role", "state", "requested_at", "expires_at", "revocation_status"),
 		"DynamicLeaseHistory": object(map[string]*Schema{
 			"items": {Type: "array", Items: ref("DynamicLeaseReceipt")}, "next_cursor": str(),

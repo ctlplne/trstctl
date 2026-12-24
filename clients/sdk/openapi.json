@@ -27516,6 +27516,16 @@
             "format": "date-time",
             "type": "string"
           },
+          "last_failure_cause": {
+            "description": "Why a pending lease is not issued yet: the provider's database could not be reached, its certificate is not trusted, it refused the sign-in, or it refused the change. Never the target's own text.",
+            "enum": [
+              "target_unreachable",
+              "target_certificate_untrusted",
+              "target_refused_sign_in",
+              "target_refused_change"
+            ],
+            "type": "string"
+          },
           "native_expires_at": {
             "description": "The credential's own expiry, which native_expiry_kind names: an AWS STS session expiration returned by the provider (or an hour after it when role_chaining is set, the longest a session chained from it can run), or an OAuth or GitHub App token's expiry. An early lease revoke of an AWS session remains pending until this time unless the provider has revoke_with_deny_policy, which denies the exact session through its role sooner; an OAuth token without a revocation endpoint, or a token whose credential is not at hand, lapses then.",
             "format": "date-time",
@@ -27738,6 +27748,16 @@
             "type": "string"
           },
           "id": {
+            "type": "string"
+          },
+          "last_failure_cause": {
+            "description": "Why a pending lease is not issued yet: the provider's database could not be reached, its certificate is not trusted, it refused the sign-in, or it refused the change. Never the target's own text.",
+            "enum": [
+              "target_unreachable",
+              "target_certificate_untrusted",
+              "target_refused_sign_in",
+              "target_refused_change"
+            ],
             "type": "string"
           },
           "provider": {
@@ -48359,10 +48379,15 @@
             "type": "integer"
           },
           "status": {
+            "description": "pending, approved, denied and withdrawn describe a check-out that was requested and not revealed; revealed_at is then empty",
             "enum": [
               "revealed",
               "checked_in",
-              "expired"
+              "expired",
+              "pending",
+              "approved",
+              "denied",
+              "withdrawn"
             ],
             "type": "string"
           },
@@ -51224,13 +51249,15 @@
             "type": "string"
           },
           "status": {
+            "description": "withdrawn: you took the request back",
             "enum": [
               "pending",
               "approved",
               "denied",
               "expired",
               "superseded",
-              "consumed"
+              "consumed",
+              "withdrawn"
             ],
             "type": "string"
           },
@@ -51700,13 +51727,15 @@
             "type": "integer"
           },
           "status": {
+            "description": "withdrawn: you took the request back",
             "enum": [
               "pending",
               "approved",
               "denied",
               "expired",
               "superseded",
-              "consumed"
+              "consumed",
+              "withdrawn"
             ],
             "type": "string"
           }
@@ -53536,6 +53565,20 @@
         },
         "required": [
           "data"
+        ],
+        "type": "object"
+      },
+      "PAMTerminalList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PAMTerminal"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
         ],
         "type": "object"
       },
@@ -65892,11 +65935,13 @@
             "type": "string"
           },
           "last_failure_cause": {
-            "description": "Why the last delivery attempt stopped: the target could not be reached, refused the sign-in, or refused the change. Never the target's own text.",
+            "description": "Why the last delivery attempt stopped: the target could not be reached, its certificate is not trusted, it refused the sign-in, it refused the change, or the review of the change waits for a second person. Never the target's own text.",
             "enum": [
               "target_unreachable",
+              "target_certificate_untrusted",
               "target_refused_sign_in",
-              "target_refused_change"
+              "target_refused_change",
+              "awaiting_approval"
             ],
             "type": "string"
           },
@@ -70168,6 +70213,11 @@
       "TransitKey": {
         "properties": {
           "kind": {
+            "enum": [
+              "aead",
+              "hmac",
+              "sign"
+            ],
             "type": "string"
           },
           "min_available_version": {
@@ -70220,6 +70270,12 @@
       "TransitKeyRequest": {
         "properties": {
           "kind": {
+            "description": "aead encrypts and decrypts, hmac computes and checks a MAC, sign signs and verifies.",
+            "enum": [
+              "aead",
+              "hmac",
+              "sign"
+            ],
             "type": "string"
           },
           "name": {
@@ -80295,6 +80351,62 @@
       }
     },
     "/api/v1/access/sessions/{id}/terminals": {
+      "get": {
+        "operationId": "listPAMTerminals",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PAMTerminalList"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List the terminals that you have open on your session opened for the browser",
+        "x-trstctl-permission": "access:sessions.open"
+      },
       "post": {
         "operationId": "openPAMTerminal",
         "parameters": [

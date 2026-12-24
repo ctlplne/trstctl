@@ -54,6 +54,10 @@ type dynamicLeaseResponse struct {
 	// RevocationMethod is how an AWS STS lease's session (N3) or a GitHub
 	// App or OAuth lease's token (OD-5) ended.
 	RevocationMethod string `json:"revocation_method,omitempty"`
+	// LastFailureCause says why a pending lease is not issued yet, from the
+	// closed set target_unreachable, target_certificate_untrusted,
+	// target_refused_sign_in and target_refused_change.
+	LastFailureCause string `json:"last_failure_cause,omitempty"`
 }
 
 // ---- dynamic secret leases (dynsecret, F65) --------------------------------
@@ -128,7 +132,7 @@ func (a *API) issueDynamicLease(w http.ResponseWriter, r *http.Request) {
 			lease, credential, err = engine.Issue(ctx, req.Provider, req.Role, ttl, idempotencyKey)
 		}
 		if err != nil {
-			return 0, nil, dynamicLeaseError(err)
+			return 0, nil, a.dynamicLeaseIssueError(ctx, tenantID, err)
 		}
 		return http.StatusCreated, toDynamicLeaseResponse(lease, credential), nil
 	})
@@ -274,7 +278,28 @@ func (a *API) getDynamicLease(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	a.writeJSON(w, http.StatusOK, toDynamicLeaseResponse(lease, nil))
+	view := toDynamicLeaseResponse(lease, nil)
+	if lease.State == dynsecret.LeasePending {
+		if cause, err := a.store.DynamicLeaseIssueFailureCause(r.Context(), tenantID, lease.ID); err == nil {
+			view.LastFailureCause = cause
+		}
+	}
+	a.writeJSON(w, http.StatusOK, view)
+}
+
+// dynamicLeaseIssueError answers a failed issue. A request that timed out
+// while the provider still cannot be reached names the cause, as the lease does.
+func (a *API) dynamicLeaseIssueError(ctx context.Context, tenantID string, err error) error {
+	answer := dynamicLeaseError(err)
+	var pending *dynsecret.PendingLeaseError
+	var public *apiError
+	if !errors.As(err, &pending) || pending.LeaseID == "" || !errors.As(answer, &public) {
+		return answer
+	}
+	if cause, lookupErr := a.store.DynamicLeaseIssueFailureCause(ctx, tenantID, pending.LeaseID); lookupErr == nil && cause != "" {
+		public.ext["last_failure_cause"] = cause
+	}
+	return answer
 }
 
 //trstctl:mutation

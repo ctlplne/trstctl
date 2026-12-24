@@ -1050,6 +1050,7 @@ public final class OpenApiSchemas {
       "PAMTargetRequest",
       "PAMTerminal",
       "PAMTerminalInput",
+      "PAMTerminalList",
       "PAMTerminalOutput",
       "PAMTerminalRequest",
       "PAMWebConsoleRoute",
