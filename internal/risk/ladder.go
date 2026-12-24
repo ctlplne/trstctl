@@ -65,6 +65,9 @@ type Facts struct {
 	Reported int
 	// WeakContext counts weak cryptographic assets around the credential in the graph.
 	WeakContext int
+	// Renewing holds for a certificate that ends soon and that trstctl or its own client renews
+	// in time, so its end is nobody's work.
+	Renewing bool
 }
 
 func (f Facts) servedAt() string {
@@ -101,6 +104,11 @@ func classify(in ladderInput) ladderResult {
 	rung, reason, x := RungNone, "No expiry, key, issuer or owner problem found.", 0.0
 	untilExpiry := in.expiresAt.Sub(in.now)
 	hasExpiry := !in.expiresAt.IsZero()
+	endsSoon := hasExpiry && untilExpiry <= 30*24*time.Hour
+	if endsSoon && untilExpiry > 0 && in.facts.Renewing {
+		endsSoon = false
+		reason = "Ends " + inText(untilExpiry) + " and is renewed before that without anybody"
+	}
 	// Only the credential's own key and signature make it broken cryptography. A weak asset on
 	// the same host reaches many credentials, and must not lift each of them to the top.
 	weak := in.facts.Weak
@@ -120,7 +128,7 @@ func classify(in ladderInput) ladderResult {
 		if served := in.facts.servedAt(); served != "" {
 			reason += ", served at " + served
 		}
-	case hasExpiry && untilExpiry <= 30*24*time.Hour && !in.ownerActive:
+	case endsSoon && !in.ownerActive:
 		rung, x = RungEndingUnowned, 1+float64(30*24*time.Hour-untilExpiry)/float64(10*24*time.Hour)
 		reason = "Ends " + inText(untilExpiry) + " and has no owner to renew it"
 	case in.facts.Reported >= 70:
@@ -132,10 +140,10 @@ func classify(in ladderInput) ladderResult {
 		if in.facts.DistrustWhy != "" {
 			reason += " (" + in.facts.DistrustWhy + ")"
 		}
-	case !in.ownerActive || in.staleRotate || (hasExpiry && untilExpiry <= 30*24*time.Hour):
+	case !in.ownerActive || in.staleRotate || endsSoon:
 		rung, x = RungHygiene, 1
 		switch {
-		case hasExpiry && untilExpiry <= 30*24*time.Hour:
+		case endsSoon:
 			reason = "Ends " + inText(untilExpiry) + "; its owner renews it"
 		case !in.ownerActive:
 			reason = "No owner is assigned"

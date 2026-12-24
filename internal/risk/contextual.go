@@ -109,6 +109,7 @@ func contextualReport(ctx context.Context, st *store.Store, tenantID string) ([]
 			base := scoreCertificate(g, c, now, use.ownCA(c))
 			certificates = append(certificates, base)
 			base.Facts.OnlyFiles = !managedIssuanceSource(c.Source) && !use.ownCA(c)
+			base.Facts.Renewing = use.renewing[strings.ToLower(c.Fingerprint)]
 			if c.DeploymentLocation != "" {
 				base.Facts.Places = []string{c.DeploymentLocation}
 			}
@@ -526,7 +527,7 @@ func contextualPriority(base CredentialRisk, impact graph.Impact, now time.Time)
 	if !base.OwnerActive {
 		reasons = append(reasons, "orphaned_owner")
 	}
-	if !base.ExpiresAt.IsZero() && base.ExpiresAt.Sub(now) <= 30*24*time.Hour {
+	if !base.ExpiresAt.IsZero() && base.ExpiresAt.Sub(now) <= 30*24*time.Hour && !base.Facts.Renewing {
 		reasons = append(reasons, "near_expiry")
 	}
 	if base.Components.Rotation >= 0.75 {

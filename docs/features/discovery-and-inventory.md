@@ -79,6 +79,14 @@ the agent and the reason. The same certificate at another path or on another hos
 unmanaged, so a stray copy remains visible. Earlier operator decisions, such as a
 dismissal or an investigation, are kept.
 
+A network scan does the same for an endpoint. A certificate that trstctl installed is
+reported as managed, with its identity, when the scan meets it at the address that its
+destination is checked at (`verify_address`). A certificate that a client enrolled for (ACME,
+EST, SCEP, CMP or a Kubernetes cluster) and renews itself is managed at any address, until it
+ends or is revoked. The same certificate at any other address stays unmanaged, because no
+renewal reaches it there. Set `verify_address` as the scan sees it, for example the address of
+the load balancer that the clients use.
+
 trstctl discovers credentials five ways, and each suits a different corner of your
 estate: scanning the network from outside, asking a
 [trstctl Edge runtime](../glossary.md#agent-trstctl-edge-runtime) what a host can see from

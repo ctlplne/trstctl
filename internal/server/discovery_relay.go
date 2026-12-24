@@ -20,6 +20,7 @@ import (
 	"trstctl.com/trstctl/internal/discovery"
 	"trstctl.com/trstctl/internal/discovery/mcpprobe"
 	"trstctl.com/trstctl/internal/discovery/segmentscan"
+	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/keyposture"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
@@ -256,16 +257,43 @@ func (s *Server) recordRelayDiscoveryFinding(ctx context.Context, tenantID, agen
 			return err
 		}
 	}
+	if err := s.claimOwnCertificate(ctx, tenantID, agentID, recorded.ID, finding.Address, finding.Fingerprint); err != nil {
+		return err
+	}
 	return s.closeReplacedFindings(ctx, tenantID, intent.SourceID, finding.Address, finding.Fingerprint)
 }
 
 const (
+	installedHereReason   = "trstctl issued this certificate and installed it at this address."
+	renewedByClientReason = "trstctl issued this certificate to a client that enrolled for it and renews it."
 	// maxReplacedFindings bounds the findings one sighting can close at one place.
 	maxReplacedFindings = 16
 	// replacedFindingReason marks what a scan closed by itself, so that a scan opens it again
 	// when the certificate returns. What a person closed stays closed.
 	replacedFindingReason = "The endpoint now serves another certificate."
 )
+
+// claimOwnCertificate claims a certificate of trstctl's own that a scan saw where it belongs.
+// Without this every renewal would come back as something new that nobody manages. What a
+// person decided about the finding stays.
+func (s *Server) claimOwnCertificate(ctx context.Context, tenantID, agentID, findingID, address, fingerprint string) error {
+	current, err := s.store.GetDiscoveryFinding(ctx, tenantID, findingID)
+	if err != nil || (current.TriageStatus != "" && current.TriageStatus != string(discovery.TriageUnmanaged)) {
+		return err
+	}
+	own, err := s.store.OwnCertificateAt(ctx, tenantID, fingerprint, address, time.Now())
+	if err != nil {
+		return err
+	}
+	actor := events.ContextWithActor(ctx, events.Actor{Subject: "agent:" + agentID})
+	switch {
+	case own.IdentityID != "":
+		_, err = s.orch.ClaimDiscoveryFinding(actor, tenantID, findingID, &own.IdentityID, installedHereReason, nil)
+	case own.RenewedByClient:
+		_, err = s.orch.ClaimDiscoveryFinding(actor, tenantID, findingID, nil, renewedByClientReason, nil)
+	}
+	return err
+}
 
 // closeReplacedFindings closes the findings of the certificates an endpoint served before it
 // served the one it serves now, with the reason, so they stop ranking as open risks. Their

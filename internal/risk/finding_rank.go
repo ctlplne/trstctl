@@ -17,9 +17,12 @@ func (noReach) Reach(string) graph.Impact { return graph.Impact{} }
 
 // RankFinding gives a finding the score and the sentence the risk page gives it when nothing
 // else in the inventory is known about it, so a message lists findings in the page's order.
-// now is passed in, never read, so the same finding ranks the same on a replay.
-func RankFinding(finding store.DiscoveryFinding, ownerAssigned bool, now time.Time) (score float64, reason string) {
-	row := newRankedRow(scoreDiscoveryFinding(noReach{}, finding, now, ownerAssigned), graph.Impact{}, now)
+// now is passed in, never read, so the same finding ranks the same on a replay. renewing says
+// that the certificate it saw is renewed in time by itself.
+func RankFinding(finding store.DiscoveryFinding, ownerAssigned, renewing bool, now time.Time) (score float64, reason string) {
+	base := scoreDiscoveryFinding(noReach{}, finding, now, ownerAssigned)
+	base.Facts.Renewing = renewing
+	row := newRankedRow(base, graph.Impact{}, now)
 	if certificateFinding(finding) {
 		row.addPlace(finding, now)
 	}

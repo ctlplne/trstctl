@@ -86,11 +86,21 @@ func (p *Projector) applyDiscoveryRunDigest(ctx context.Context, tx pgx.Tx, tena
 		}
 		return g
 	}
+	renewing, err := p.store.CertificatesRenewingTx(ctx, tx, tenantID, at)
+	if err != nil {
+		return err
+	}
 	marks := map[string]string{}
 	for _, f := range open {
 		// The risk page decides the order and the finding's own score can only raise the urgency.
-		score, reason := risk.RankFinding(f.DiscoveryFinding, f.OwnerID != "", at)
-		band := risk.DiscoveryUrgency(max(f.RiskScore, int(score)))
+		ownRenewal := f.Kind == "x509_certificate" && renewing[strings.ToLower(f.Fingerprint)]
+		score, reason := risk.RankFinding(f.DiscoveryFinding, f.OwnerID != "", ownRenewal, at)
+		own := f.RiskScore
+		if ownRenewal {
+			// The scan rated the end of the certificate, and that is taken care of.
+			own = 0
+		}
+		band := risk.DiscoveryUrgency(max(own, int(score)))
 		if band == "" || reportedCovers(f.Reported, band) {
 			continue
 		}

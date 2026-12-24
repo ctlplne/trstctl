@@ -97,3 +97,26 @@ func TestLadderDoesNotCallANeighboursWeaknessBrokenCryptography(t *testing.T) {
 		t.Fatalf("a weak neighbour made the row %q at %.1f; a row with none is %q", next.Reason, next.ContextualScore, row.Reason)
 	}
 }
+
+// With certificates that live for weeks something always ends within a month. That is nobody's
+// work while it is renewed in time, whoever owns it.
+func TestRenewalInTimeIsNoExpiryProblem(t *testing.T) {
+	now := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
+	in := ladderInput{now: now, expiresAt: now.Add(5 * 24 * time.Hour), ownerActive: true, facts: Facts{Renewing: true}}
+	got := classify(in)
+	if got.rung != RungNone || !strings.Contains(got.reason, "Ends in 5 days and is renewed before that") {
+		t.Fatalf("a certificate that renews in time = rung %d, %q", got.rung, got.reason)
+	}
+	in.facts.Renewing = false
+	if got := classify(in); got.rung != RungHygiene || !strings.Contains(got.reason, "its owner renews it") {
+		t.Fatalf("the same certificate that a person renews = rung %d, %q", got.rung, got.reason)
+	}
+	in.facts.Renewing, in.ownerActive = true, false
+	if got := classify(in); got.rung != RungHygiene || got.reason != "No owner is assigned" {
+		t.Fatalf("without an owner = rung %d, %q; its owner is still missing", got.rung, got.reason)
+	}
+	in.expiresAt = now.Add(-time.Hour)
+	if got := classify(in); got.rung != RungExpired {
+		t.Fatalf("an ended certificate = rung %d; renewal did not come in time", got.rung)
+	}
+}

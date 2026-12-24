@@ -89,6 +89,8 @@ func ScoreInventory(ctx context.Context, st *store.Store, tenantID string) ([]Cr
 type inventoryUse struct {
 	restored map[string]bool
 	ownCAs   map[string]bool
+	// renewing holds the certificates that end soon and are renewed in time by themselves.
+	renewing map[string]bool
 }
 
 func loadInventoryUse(ctx context.Context, st *store.Store, tenantID string) (inventoryUse, error) {
@@ -108,7 +110,11 @@ func loadInventoryUse(ctx context.Context, st *store.Store, tenantID string) (in
 		}
 		ownCAs[strings.ToLower(info.SHA256Fingerprint)] = true
 	}
-	return inventoryUse{restored: restored, ownCAs: ownCAs}, nil
+	renewing, err := st.CertificatesRenewing(ctx, tenantID, time.Now())
+	if err != nil {
+		return inventoryUse{}, err
+	}
+	return inventoryUse{restored: restored, ownCAs: ownCAs, renewing: renewing}, nil
 }
 
 func (u inventoryUse) inUse(c store.Certificate) bool {
