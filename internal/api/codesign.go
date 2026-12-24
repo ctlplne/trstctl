@@ -104,10 +104,12 @@ type CodeSigningPreview struct {
 type CodeSigningResponse struct {
 	// OperationID names the signing operation (P9-L2): its transparency
 	// entry is read by it once the log has recorded it.
-	OperationID             string `json:"operation_id,omitempty"`
-	Algorithm               string `json:"algorithm"`
-	KeyID                   string `json:"key_id,omitempty"`
-	ArtifactType            string `json:"artifact_type"`
+	OperationID  string `json:"operation_id,omitempty"`
+	Algorithm    string `json:"algorithm"`
+	KeyID        string `json:"key_id,omitempty"`
+	ArtifactType string `json:"artifact_type"`
+	// Digest is the hex SHA-256 digest that was signed, so a list of signatures can say what each one covers.
+	Digest                  string `json:"digest,omitempty"`
 	Signature               []byte `json:"signature"`
 	PublicKeyDER            []byte `json:"public_key_der"`
 	FulcioSAN               string `json:"fulcio_san,omitempty"`

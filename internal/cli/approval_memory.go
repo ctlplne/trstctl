@@ -167,11 +167,22 @@ func classifyApprovalAnswer(body []byte) approvalAnswer {
 	case "denied", "expired", "superseded", "consumed", "drifted":
 		return approvalFinished
 	}
-	if problem.Code == "approval_denied" {
+	if problem.Code == "approval_denied" || approvalEndedInText(problem.Detail) {
 		return approvalFinished
 	}
 	if problem.RequestID != "" || strings.Contains(problem.Detail, "approval_required:") {
 		return approvalWaiting
 	}
 	return approvalNone
+}
+
+// approvalEndedInText finds the refusals of a key-administration command, which name the end
+// of its request only in words: the request was withdrawn, expired, replaced or used.
+func approvalEndedInText(detail string) bool {
+	for _, ended := range []string{" was withdrawn by its requester", " expired", " superseded because", " already consumed"} {
+		if strings.Contains(detail, ended) {
+			return true
+		}
+	}
+	return false
 }

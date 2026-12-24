@@ -3880,6 +3880,33 @@
    }
   ]
  },
+ "POST /api/v1/code-signing/keys/{key_id}/certificate-issuances": {
+  "schema": "CodeSigningKeyIssueRequest",
+  "fields": [
+   {
+    "name": "ca_id",
+    "type": "string",
+    "required": true,
+    "description": "the trstctl CA that issues the certificate"
+   },
+   {
+    "name": "common_name",
+    "type": "string",
+    "description": "the publisher name; optional when the profile lists exactly one"
+   },
+   {
+    "name": "profile_name",
+    "type": "string",
+    "required": true,
+    "description": "the code-signing profile the certificate is issued under"
+   },
+   {
+    "name": "ttl_seconds",
+    "type": "integer",
+    "description": "validity asked for; default 90 days, or the profile's ceiling if lower"
+   }
+  ]
+ },
  "POST /api/v1/code-signing/keys/{key_id}/csr": {
   "schema": "CodeSigningKeyCSRRequest",
   "fields": [

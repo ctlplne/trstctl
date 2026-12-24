@@ -104,10 +104,9 @@ func TestServedCodeSigningKeySwitchedOffAfterApprovalRefusesTheApprovedSigning(t
 func TestServedCodeSigningKeySwitchedOffSignsNoCertificateRequest(t *testing.T) {
 	f := newCodeSigningApprovalFixture(t)
 	f.switchKey(t, "disable", "off-csr", "leaked")
-	_, err := f.h.srv.codeSign.KeyCSR(t.Context(), f.h.tenant, "release-bot", "release-key", api.CodeSigningKeyCSRRequest{CommonName: "Example Publisher"}, "csr-1")
-	var refusal *api.CodeSigningRefusal
-	if !errors.As(err, &refusal) || refusal.Code != api.CodeSigningKeyDisabled {
-		t.Fatalf("a certificate request with a switched-off key: %v; want the refusal that names the switch", err)
+	status, out := doBearer(t, f.h.ts, http.MethodPost, "/api/v1/code-signing/keys/release-key/csr", f.signer, "csr-1", map[string]string{"common_name": "Example Publisher"})
+	if status != http.StatusConflict || !strings.Contains(string(out), api.CodeSigningKeyDisabled) {
+		t.Fatalf("a certificate request with a switched-off key: HTTP %d %s; want the refusal that names the switch", status, out)
 	}
 }
 

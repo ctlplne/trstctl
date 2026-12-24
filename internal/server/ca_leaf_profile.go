@@ -43,12 +43,19 @@ func (h *caHierarchyService) requestLeafProfile(ctx context.Context, tenantID st
 		return crypto.LeafProfile{}, fmt.Errorf("%w: profile %q is bound to another CA (%s); issue from that CA or use a profile bound to this one",
 			api.ErrCAHierarchyInvalid, name, spec.ManagedCAID)
 	}
+	// The protocol list of a profile bound to a CA names the protocols that clients enroll
+	// with. An operator who issues from that CA directly is no enrollment client, and the
+	// list cannot name the API, so the check does not apply to this call.
+	protocol := "api"
+	if spec.ManagedCAID != "" {
+		protocol = ""
+	}
 	info, err := crypto.InspectCSR(csrDER)
 	if err != nil {
 		return crypto.LeafProfile{}, fmt.Errorf("%w: the certificate request cannot be read: %v", api.ErrCAHierarchyInvalid, err)
 	}
 	if err := spec.Validate(profile.Request{
-		KeyAlgorithm: info.KeyAlgorithm, KeyBits: info.KeyBits, RequestedEKUs: info.RequestedEKUs, TTL: ttl, Protocol: "api",
+		KeyAlgorithm: info.KeyAlgorithm, KeyBits: info.KeyBits, RequestedEKUs: info.RequestedEKUs, TTL: ttl, Protocol: protocol,
 		DNSNames: info.DNSNames, IPAddresses: info.IPAddresses, EmailAddresses: info.EmailAddresses, URIs: info.URIs,
 	}); err != nil {
 		var refusal *profile.Refusal

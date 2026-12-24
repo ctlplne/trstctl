@@ -77,6 +77,18 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   ID, and `approval_wait` on the provider waits for the decision and goes on.
 - The Go, Python, TypeScript and Java SDKs have the same helpers for owners, profiles, certificates,
   secrets and approvals. The Pulumi example creates an owner, a profile and a secret, like the GitOps one.
+- A request for approval that you opened can be taken back while it waits or after it was approved and not used:
+  `trstctl-cli approval-requests withdraw <id>` (`POST /api/v1/approval-requests/{id}/withdrawals`, a **Withdraw** button
+  in the approvals page). The request ends as `superseded` with `ended_reason` `withdrawn_by_requester`; a reviewer who
+  opens it is told that the requester withdrew it; somebody else's request and a used one are refused. A command that
+  waits for an approval forgets its Idempotency-Key once its request ended.
+- `trstctl-cli code-signing keys issue-certificate <key> --ca <id> --profile <name> [--ttl 90d]` (and **Get a certificate
+  from a CA** on the Software Trust page) gets a code-signing key's certificate from your CA in one step: the key signs a
+  request, the CA issues under the profile, and the certificate is attached. With two-person control one approval covers
+  the key's steps and says what follows; a repeat after an interruption continues without issuing twice. A profile bound to
+  a CA no longer refuses direct issuance for its enrollment protocol list.
+- A token made with `trstctl token create` records the operating-system user and the host name of the command
+  (`made_on_host_by`, `made_on_host` in `access tokens list`, "Made on the host by ..." in the console).
 - Signing a release works from first call to verified file, and the new guide "Sign a release" shows every step.
   The first signing call after an approval signs instead of answering `500`. A code-signing profile lists the publisher
   names it signs in `allowed_subject_names`, and `ca authorities issue` and `evaluate-leaf` take `profile_name`, so trstctl's own CA

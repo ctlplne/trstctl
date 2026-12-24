@@ -40,6 +40,8 @@ type CodeSigningIdentity struct {
 	KeyID        string `json:"key_id,omitempty"`
 	ArtifactType string `json:"artifact_type,omitempty"`
 	Algorithm    string `json:"algorithm,omitempty"`
+	// Digest is the hex digest that was signed.
+	Digest string `json:"digest,omitempty"`
 	// RequestedBy, ApprovedBy and ApprovedAt come from the approval the command
 	// consumed; they are empty when it needed none.
 	RequestedBy string     `json:"requested_by,omitempty"`

@@ -118,9 +118,12 @@ const (
 	CodeSigningKeyAdminApprovalKind = "code_signing"
 	CodeSigningKeyActionCSR         = "csr"
 	CodeSigningKeyActionAttach      = "attach_certificate"
-	CodeSigningKeyActionDetach      = "detach_certificate"
-	CodeSigningKeyActionDisable     = "disable_key"
-	CodeSigningKeyActionEnable      = "enable_key"
+	// CodeSigningKeyActionIssueCertificate covers the request the key signs, the CA's issuance
+	// and the attachment as one approved command.
+	CodeSigningKeyActionIssueCertificate = "issue_certificate"
+	CodeSigningKeyActionDetach           = "detach_certificate"
+	CodeSigningKeyActionDisable          = "disable_key"
+	CodeSigningKeyActionEnable           = "enable_key"
 )
 
 // consumeCodeSigningKeyApproval consumes a key-administration approval in the
@@ -586,7 +589,11 @@ func (p *Projector) applyCodeSigningTx(ctx context.Context, tx pgx.Tx, event eve
 		if strings.TrimSpace(payload.KeyID) == "" || len(payload.SubjectSHA256) != 64 {
 			return true, fmt.Errorf("projections: %s payload is incomplete", event.Type)
 		}
-		return true, p.consumeCodeSigningKeyApproval(ctx, tx, event, &payload.Approval, CodeSigningKeyActionCSR)
+		action := CodeSigningKeyActionCSR
+		if payload.Approval.Action == CodeSigningKeyActionIssueCertificate {
+			action = CodeSigningKeyActionIssueCertificate
+		}
+		return true, p.consumeCodeSigningKeyApproval(ctx, tx, event, &payload.Approval, action)
 	case EventCodeSigningTransparencyRecorded:
 		var payload CodeSigningTransparencyRecorded
 		if err := decode(event, &payload); err != nil {

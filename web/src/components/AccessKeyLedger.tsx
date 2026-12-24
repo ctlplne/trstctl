@@ -133,7 +133,11 @@ export function AccessKeyLedger({ page, admin = false, canRevoke, onAccepted, on
                 <tr key={token.id} className="align-top">
                   <td className="font-mono text-xs">{token.id}</td>
                   <td className="font-medium">{token.subject}</td>
-                  <td>{token.minted_by || "—"}</td>
+                  <td>
+                    {token.made_on_host_by
+                      ? t("keyReview.madeOnHost", { user: token.made_on_host_by, host: token.made_on_host || "?" })
+                      : token.minted_by || "—"}
+                  </td>
                   <td className="font-mono text-xs">{token.scopes.join(", ")}</td>
                   <td>
                     {token.revoked_at ? revoked : pending ? t("keyReview.pending") : ended ? translateNow("source.expired.424a2551d3") : active}

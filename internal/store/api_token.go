@@ -141,6 +141,10 @@ type APITokenRecord struct {
 	TokenHash string
 	Subject   string
 	MintedBy  string
+	// MadeOnHostBy and MadeOnHost are the operating-system user and the host name of the host
+	// command that made the token; both are empty for any other token.
+	MadeOnHostBy string
+	MadeOnHost   string
 	// MintedVia is the token or machine session the caller used to mint this
 	// token (M0021).
 	MintedVia string
@@ -262,11 +266,16 @@ func (s *Store) ApplyAPITokenCreatedTx(ctx context.Context, tx pgx.Tx, r APIToke
 	if r.MintedBy != "" {
 		minterRef = privacy.SubjectRef(r.TenantID, r.MintedBy)
 	}
+	hostRef := ""
+	if r.MadeOnHostBy != "" {
+		hostRef = privacy.SubjectRef(r.TenantID, r.MadeOnHostBy)
+	}
 	if err := lockUpsertArbiterTx(ctx, tx, "api_tokens", r.TenantID, r.ID); err != nil {
 		return err
 	}
 	tag, err := tx.Exec(ctx,
-		`INSERT INTO api_tokens (id, tenant_id, token_hash, subject, subject_ref, scopes, expires_at, created_at, delegated, minted_by, minted_by_ref, minted_via, origin, revoked_at)
+		`INSERT INTO api_tokens (id, tenant_id, token_hash, subject, subject_ref, scopes, expires_at, created_at, delegated, minted_by, minted_by_ref, minted_via, origin, revoked_at,
+		                         made_on_host_by, made_on_host_by_ref, made_on_host)
 		 VALUES ($1, $2, $3,
 		   CASE WHEN EXISTS (SELECT 1 FROM privacy_subject_erasures AS e
 		                     WHERE e.tenant_id = $2 AND e.subject_ref = $5::char(64))
@@ -281,7 +290,10 @@ func (s *Store) ApplyAPITokenCreatedTx(ctx context.Context, tx pgx.Tx, r APIToke
 		                     WHERE via.tenant_id = $2 AND via.id::text = $13 AND via.revoked_at IS NOT NULL))
 		          OR EXISTS (SELECT 1 FROM tenant_member_offboard_commands AS c
 		                     WHERE c.tenant_id = $2 AND c.subject_ref IN ($5::char(64), $12::char(64))
-		                       AND c.last_event_sequence >= $10::bigint) THEN $8::timestamptz ELSE NULL END)
+		                       AND c.last_event_sequence >= $10::bigint) THEN $8::timestamptz ELSE NULL END,
+		   CASE WHEN EXISTS (SELECT 1 FROM privacy_subject_erasures AS e
+		                     WHERE e.tenant_id = $2 AND e.subject_ref = $16::char(64))
+		        THEN 'erased:' || left($16, 12) ELSE $15 END, $16::char(64), $17)
 		 ON CONFLICT (id) DO UPDATE
 		    SET token_hash = EXCLUDED.token_hash,
 		        subject = EXCLUDED.subject,
@@ -294,9 +306,12 @@ func (s *Store) ApplyAPITokenCreatedTx(ctx context.Context, tx pgx.Tx, r APIToke
 		        minted_by_ref = EXCLUDED.minted_by_ref,
 		        minted_via = EXCLUDED.minted_via,
 		        origin = EXCLUDED.origin,
+		        made_on_host_by = EXCLUDED.made_on_host_by,
+		        made_on_host_by_ref = EXCLUDED.made_on_host_by_ref,
+		        made_on_host = EXCLUDED.made_on_host,
 		        revoked_at = COALESCE(api_tokens.revoked_at, EXCLUDED.revoked_at)
 		  WHERE api_tokens.tenant_id = EXCLUDED.tenant_id`,
-		r.ID, r.TenantID, r.TokenHash, r.Subject, privacy.SubjectRef(r.TenantID, r.Subject), scopes, r.ExpiresAt, r.CreatedAt, r.Delegated, strconv.FormatUint(r.EventSequence, 10), r.MintedBy, minterRef, r.MintedVia, r.EffectiveOrigin())
+		r.ID, r.TenantID, r.TokenHash, r.Subject, privacy.SubjectRef(r.TenantID, r.Subject), scopes, r.ExpiresAt, r.CreatedAt, r.Delegated, strconv.FormatUint(r.EventSequence, 10), r.MintedBy, minterRef, r.MintedVia, r.EffectiveOrigin(), r.MadeOnHostBy, hostRef, r.MadeOnHost)
 	if err != nil {
 		return err
 	}
@@ -418,7 +433,7 @@ func (s *Store) ListAPITokensPage(ctx context.Context, tenantID, afterID, subjec
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
 			`SELECT id::text, tenant_id::text, token_hash, subject, scopes, expires_at, created_at,
-			        revoked_at, revoked_by, revocation_reason, minted_by, origin
+			        revoked_at, revoked_by, revocation_reason, minted_by, origin, made_on_host_by, made_on_host
 			   FROM api_tokens
 			  WHERE tenant_id = $1
 			    AND id > $2
@@ -433,7 +448,7 @@ func (s *Store) ListAPITokensPage(ctx context.Context, tenantID, afterID, subjec
 		defer rows.Close()
 		for rows.Next() {
 			var r APITokenRecord
-			if err := rows.Scan(&r.ID, &r.TenantID, &r.TokenHash, &r.Subject, &r.Scopes, &r.ExpiresAt, &r.CreatedAt, &r.RevokedAt, &r.RevokedBy, &r.RevocationReason, &r.MintedBy, &r.Origin); err != nil {
+			if err := rows.Scan(&r.ID, &r.TenantID, &r.TokenHash, &r.Subject, &r.Scopes, &r.ExpiresAt, &r.CreatedAt, &r.RevokedAt, &r.RevokedBy, &r.RevocationReason, &r.MintedBy, &r.Origin, &r.MadeOnHostBy, &r.MadeOnHost); err != nil {
 				return err
 			}
 			out = append(out, r)

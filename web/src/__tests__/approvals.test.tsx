@@ -27,6 +27,7 @@ const { apiMock } = vi.hoisted(() => ({
     ticketIntakeSchedules: vi.fn(),
     approveApprovalRequest: vi.fn(),
     denyApprovalRequest: vi.fn(),
+    withdrawApprovalRequest: vi.fn(),
     approveIssuanceRequest: vi.fn(),
     denyIssuanceRequest: vi.fn(),
     approveEphemeralCredential: vi.fn(),
@@ -1297,4 +1298,30 @@ it("A267 keeps paged reconciliation approval closed until every exact page is av
   expect(apiMock.pamServiceDependentReviewPage).not.toHaveBeenCalled();
   await user.click(within(dialog).getByRole("button", { name: "Approve request" }));
   await waitFor(() => expect(apiMock.approveApprovalRequest).toHaveBeenCalledWith("approval-request-1", "sha256:8ec59a9c"));
+});
+
+describe("withdrawing an own approval request", () => {
+  it("offers the requester a Withdraw button on their own request and sends the withdrawal", async () => {
+    for (const mock of Object.values(apiMock)) mock.mockReset();
+    apiMock.me.mockResolvedValue({ permissions: ["*"], subject: "ra-1", tenant_id: "t1", email: "ra@example.test" });
+    apiMock.authMethods.mockResolvedValue({ oidc: true, saml: false, ldap: false });
+    apiMock.singleOperator.mockResolvedValue({ enabled: false });
+    apiMock.approvalRequests.mockResolvedValue([
+      approvalRequest({ id: "own-1", requester: "ra@example.test" }),
+      approvalRequest({ id: "other-1", requester: "dev@example.test" }),
+    ]);
+    apiMock.approvalRequestHistory.mockResolvedValue({ items: [], next_cursor: "" });
+    apiMock.profileEditApprovals.mockResolvedValue({ items: [] });
+    apiMock.issuanceRequests.mockResolvedValue({ items: [], open: 0, guidance: "" });
+    apiMock.ticketIntakeSchedules.mockResolvedValue({ items: [] });
+    apiMock.withdrawApprovalRequest.mockResolvedValue(approvalRequest({ id: "own-1", status: "superseded", ended_reason: "withdrawn_by_requester" }));
+    const user = userEvent.setup();
+    renderAt("/approvals");
+    await user.click(await screen.findByText("All pending requests and evidence"));
+    const buttons = await screen.findAllByRole("button", { name: "Withdraw" });
+    expect(buttons).toHaveLength(1);
+    await user.click(buttons[0]);
+    await waitFor(() => expect(apiMock.withdrawApprovalRequest).toHaveBeenCalledWith("own-1"));
+    expect(await screen.findByText(/withdrawn\. Nobody can approve it now/)).toBeInTheDocument();
+  });
 });

@@ -45,6 +45,10 @@ type Request struct {
 	// AllowUnassignedNames registers a second tenant although the first one's
 	// certificates from the built-in issuing CA then no longer renew.
 	AllowUnassignedNames bool `json:"allow_unassigned_names,omitempty"`
+	// HostUser and HostName are the operating-system user and the host of the command, which a
+	// token made by the command records.
+	HostUser string `json:"host_user,omitempty"`
+	HostName string `json:"host_name,omitempty"`
 }
 
 type Metadata struct {

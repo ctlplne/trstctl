@@ -549,7 +549,8 @@ func (s *Store) SelectPrivacySubjectExport(ctx context.Context, tenantID, subjec
 			   FROM api_tokens
 			  WHERE tenant_id = $1
 			    AND ((subject_ref = $2 AND subject NOT LIKE 'erased:%')
-			      OR (minted_by_ref = $2 AND minted_by NOT LIKE 'erased:%'))
+			      OR (minted_by_ref = $2 AND minted_by NOT LIKE 'erased:%')
+			      OR (made_on_host_by_ref = $2 AND made_on_host_by NOT LIKE 'erased:%'))
 			  ORDER BY id LIMIT `+privacyExportQueryLimit, tenantID, out.SubjectRef)
 		if err != nil {
 			return err
@@ -872,7 +873,8 @@ func (s *Store) selectPrivacySubjectErasureTx(
 		`SELECT count(*) FROM api_tokens
 		  WHERE tenant_id = $1
 		    AND ((subject_ref = $2 AND subject NOT LIKE 'erased:%')
-		      OR (minted_by_ref = $2 AND minted_by NOT LIKE 'erased:%'))`,
+		      OR (minted_by_ref = $2 AND minted_by NOT LIKE 'erased:%')
+		      OR (made_on_host_by_ref = $2 AND made_on_host_by NOT LIKE 'erased:%'))`,
 		tenantID, out.SubjectRef)
 	if err != nil {
 		return err
@@ -1196,10 +1198,11 @@ func (s *Store) ApplyPrivacySubjectErasedTx(ctx context.Context, tx pgx.Tx, e Pr
 		`UPDATE api_tokens
 		    SET subject = CASE WHEN subject_ref = $2 THEN $3 ELSE subject END,
 		        minted_by = CASE WHEN minted_by_ref = $2 THEN $3 ELSE minted_by END,
+		        made_on_host_by = CASE WHEN made_on_host_by_ref = $2 THEN $3 ELSE made_on_host_by END,
 		        revoked_at = COALESCE(revoked_at, $4),
 		        revoked_by = CASE WHEN revoked_by = '' THEN 'privacy-erasure' ELSE revoked_by END,
 		        revocation_reason = CASE WHEN revocation_reason = '' THEN $5 ELSE revocation_reason END
-		  WHERE tenant_id = $1 AND (subject_ref = $2 OR minted_by_ref = $2)`,
+		  WHERE tenant_id = $1 AND (subject_ref = $2 OR minted_by_ref = $2 OR made_on_host_by_ref = $2)`,
 		e.TenantID, e.SubjectRef, placeholder, e.ErasedAt, e.Reason); err != nil {
 		return err
 	}
@@ -1621,10 +1624,12 @@ func (s *Store) ApplyPrivacyRetentionEnforcedTx(ctx context.Context, tx pgx.Tx, 
 	if _, err := tx.Exec(ctx,
 		`UPDATE api_tokens
 		    SET subject = CASE WHEN subject_ref <> '' THEN 'erased:' || left(subject_ref, 12) ELSE subject END,
-		        minted_by = CASE WHEN minted_by_ref <> '' THEN 'erased:' || left(minted_by_ref, 12) ELSE minted_by END
+		        minted_by = CASE WHEN minted_by_ref <> '' THEN 'erased:' || left(minted_by_ref, 12) ELSE minted_by END,
+		        made_on_host_by = CASE WHEN made_on_host_by_ref <> '' THEN 'erased:' || left(made_on_host_by_ref, 12) ELSE made_on_host_by END
 		  WHERE tenant_id = $1
 		    AND ((subject_ref <> '' AND subject NOT LIKE 'erased:%')
-		      OR (minted_by_ref <> '' AND minted_by NOT LIKE 'erased:%'))
+		      OR (minted_by_ref <> '' AND minted_by NOT LIKE 'erased:%')
+		      OR (made_on_host_by_ref <> '' AND made_on_host_by NOT LIKE 'erased:%'))
 		    AND (
 		          (revoked_at IS NOT NULL AND revoked_at < $2)
 		       OR (expires_at IS NOT NULL AND expires_at < $2)
@@ -4043,7 +4048,8 @@ func countPrivacyRetentionRows(ctx context.Context, tx pgx.Tx, tenantID string, 
 			sql: `SELECT count(*) FROM api_tokens
 			       WHERE tenant_id = $1
 			         AND ((subject_ref <> '' AND subject NOT LIKE 'erased:%')
-			           OR (minted_by_ref <> '' AND minted_by NOT LIKE 'erased:%'))
+			           OR (minted_by_ref <> '' AND minted_by NOT LIKE 'erased:%')
+			           OR (made_on_host_by_ref <> '' AND made_on_host_by NOT LIKE 'erased:%'))
 			         AND (
 			               (revoked_at IS NOT NULL AND revoked_at < $2)
 			            OR (expires_at IS NOT NULL AND expires_at < $2)

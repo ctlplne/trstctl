@@ -6,6 +6,8 @@ import type {
   ADCSDecisionRequest,
   ADCSDecisionStart,
   CodeSigningKeyCSR,
+  CodeSigningKeyCertificate,
+  CodeSigningKeyIssueRequest,
   CodeSigningKeyCSRRequest,
   CodeSigningKeyList,
   CodeSigningKeyStateRequest,
@@ -64,6 +66,9 @@ export const getCodeSigningRekorBundle = (operationID: string, signal?: AbortSig
 
 export const createCodeSigningKeyCSR = (keyID: string, body: CodeSigningKeyCSRRequest, idempotencyKey?: string) =>
   mutate<CodeSigningKeyCSR>("POST", `/api/v1/code-signing/keys/${enc(keyID)}/csr`, body, idempotencyKey);
+
+export const issueCodeSigningKeyCertificate = (keyID: string, body: CodeSigningKeyIssueRequest, idempotencyKey?: string) =>
+  mutate<CodeSigningKeyCertificate>("POST", `/api/v1/code-signing/keys/${enc(keyID)}/certificate-issuances`, body, idempotencyKey);
 
 export const listCodeSigningKeys = (signal?: AbortSignal) => req<CodeSigningKeyList>("/api/v1/code-signing/keys", { signal });
 

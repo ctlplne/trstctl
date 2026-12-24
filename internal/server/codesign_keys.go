@@ -97,6 +97,12 @@ const maxCodeSigningChainCertificates = 10
 // as codesign.certificate_attached and read from the next request on. The
 // idempotency key names the attachment, so a retried request records it once.
 func (s *servedCodeSigningService) AttachKeyCertificate(ctx context.Context, tenantID, principal, keyID, chainPEM, idempotencyKey string) (api.CodeSigningKeyCertificate, error) {
+	return s.attachKeyCertificate(ctx, tenantID, principal, keyID, chainPEM, idempotencyKey, false)
+}
+
+// attachKeyCertificate attaches the chain. approvedAlready says that an approval of a larger
+// command, which names the attachment, already covers it.
+func (s *servedCodeSigningService) attachKeyCertificate(ctx context.Context, tenantID, principal, keyID, chainPEM, idempotencyKey string, approvedAlready bool) (api.CodeSigningKeyCertificate, error) {
 	signer, err := s.codeSigningKey(tenantID, keyID)
 	if err != nil {
 		return api.CodeSigningKeyCertificate{}, err
@@ -123,12 +129,16 @@ func (s *servedCodeSigningService) AttachKeyCertificate(ctx context.Context, ten
 	}
 	fingerprint := strings.ToLower(leaf.SHA256Fingerprint)
 	attachment := codeSigningOperationID(tenantID, "certificate:"+keyID+":"+idempotencyKey)
-	approval, done, err := s.authorizeKeyAdmin(ctx, tenantID, principal, keyID, idempotencyKey,
-		projections.CodeSigningKeyActionAttach, projections.EventCodeSigningCertificateAttached, attachment,
-		"attach a certificate chain to code-signing key "+keyID,
-		[]string{"leaf-sha256:" + fingerprint, "chain-sha256:" + crypto.SHA256Hex([]byte(chainPEM))})
-	if err != nil {
-		return api.CodeSigningKeyCertificate{}, err
+	var approval *store.OperationApprovalUse
+	done := false
+	if !approvedAlready {
+		approval, done, err = s.authorizeKeyAdmin(ctx, tenantID, principal, keyID, idempotencyKey,
+			projections.CodeSigningKeyActionAttach, projections.EventCodeSigningCertificateAttached, attachment,
+			"attach a certificate chain to code-signing key "+keyID,
+			[]string{"leaf-sha256:" + fingerprint, "chain-sha256:" + crypto.SHA256Hex([]byte(chainPEM))})
+		if err != nil {
+			return api.CodeSigningKeyCertificate{}, err
+		}
 	}
 	if !done {
 		if err := s.appendKeyAdminEvent(ctx, tenantID, projections.EventCodeSigningCertificateAttached, attachment, approval != nil,

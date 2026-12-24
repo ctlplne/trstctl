@@ -2602,6 +2602,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/approval-requests/{id}/withdrawals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Withdraw your own approval request that is pending or approved and not used */
+        post: operations["withdrawApprovalRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/archives/legal-holds": {
         parameters: {
             query?: never;
@@ -4272,6 +4289,23 @@ export interface paths {
         post?: never;
         /** Remove the certificate chain attached to a managed code-signing key; the chain configured beside the key, if any, is served again */
         delete: operations["detachCodeSigningKeyCertificate"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/code-signing/keys/{key_id}/certificate-issuances": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Get the certificate of a managed code-signing key from one of the tenant's CAs: the key signs a request, the CA issues under the profile, and the certificate is attached to the key */
+        post: operations["issueCodeSigningKeyCertificate"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -14202,6 +14236,10 @@ export interface components {
             expires_at?: string;
             /** Format: uuid */
             id: string;
+            /** @description The host name where that command ran. */
+            made_on_host?: string;
+            /** @description The operating-system user who ran the host command that made the token; empty for a token made any other way. */
+            made_on_host_by?: string;
             minted_by: string;
             /**
              * @description Where the token was minted: api (the served API) or host_cli (trstctl token create on the deployment host, or a token minted by one).
@@ -14232,6 +14270,8 @@ export interface components {
             expires_at?: string;
             /** Format: uuid */
             id: string;
+            made_on_host?: string;
+            made_on_host_by?: string;
             minted_by: string;
             /** @enum {string} */
             origin?: "api" | "host_cli";
@@ -15923,7 +15963,7 @@ export interface components {
         };
         Approval: {
             /** @enum {string} */
-            action: "issue" | "rotate" | "revoke" | "sign" | "csr" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+            action: "issue" | "rotate" | "revoke" | "sign" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
             approval_count: number;
             approvals: number;
             approver: string;
@@ -15937,7 +15977,7 @@ export interface components {
         };
         ApprovalDecision: {
             /** @enum {string} */
-            action: "issue" | "rotate" | "revoke" | "sign" | "csr" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+            action: "issue" | "rotate" | "revoke" | "sign" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
             approval_count: number;
             approvals: number;
             approver: string;
@@ -19072,6 +19112,8 @@ export interface components {
             artifact_type?: string;
             /** Format: date-time */
             created_at: string;
+            /** @description the signed digest in hex */
+            digest?: string;
             key_id?: string;
             last_error?: string;
             /** @enum {string} */
@@ -19125,6 +19167,16 @@ export interface components {
             configured_chain_served: boolean;
             key_id: string;
             leaf_fingerprint: string;
+        };
+        CodeSigningKeyIssueRequest: {
+            /** @description the trstctl CA that issues the certificate */
+            ca_id: string;
+            /** @description the publisher name; optional when the profile lists exactly one */
+            common_name?: string;
+            /** @description the code-signing profile the certificate is issued under */
+            profile_name: string;
+            /** @description validity asked for; default 90 days, or the profile's ceiling if lower */
+            ttl_seconds?: number;
         };
         CodeSigningKeyList: {
             items: components["schemas"]["CodeSigningKeyStatus"][];
@@ -19220,6 +19272,8 @@ export interface components {
         CodeSigningSignature: {
             algorithm: string;
             artifact_type: string;
+            /** @description the signed digest in hex */
+            digest?: string;
             fulcio_issuer?: string;
             fulcio_san?: string;
             key_id?: string;
@@ -28480,7 +28534,7 @@ export interface components {
         };
         PendingApprovalRequest: {
             /** @enum {string} */
-            action: "issue" | "rotate" | "revoke" | "sign" | "csr" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+            action: "issue" | "rotate" | "revoke" | "sign" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
             approval_count: number;
             /** @description What the request asks for, one argument at a time, for a person to read. An argument that could hold a secret is named and its value is not shown. */
             asked?: {
@@ -28490,6 +28544,11 @@ export interface components {
             certificate_review?: components["schemas"]["CertificateSigningReview"];
             /** Format: date-time */
             created_at: string;
+            /**
+             * @description Set on a superseded request that its requester withdrew.
+             * @enum {string}
+             */
+            ended_reason?: "withdrawn_by_requester";
             evidence_refs: string[];
             /** Format: date-time */
             expires_at: string;
@@ -41141,7 +41200,7 @@ export interface operations {
     listApprovalRequests: {
         parameters: {
             query?: {
-                /** @description request status filter: pending, approved, denied, expired, superseded, or consumed */
+                /** @description request status filter: pending, approved, denied, expired, superseded (replaced, changed or withdrawn), or consumed */
                 status?: string;
                 /** @description maximum items per page (1-100, default 20) */
                 limit?: number;
@@ -41255,6 +41314,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApprovalDecision"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    withdrawApprovalRequest: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PendingApprovalRequest"];
                 };
             };
             /** @description client error */
@@ -45952,6 +46054,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CodeSigningKeyCertificateDetached"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    issueCodeSigningKeyCertificate: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                /** @description Code-signing key id */
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodeSigningKeyIssueRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeSigningKeyCertificate"];
                 };
             };
             /** @description client error */

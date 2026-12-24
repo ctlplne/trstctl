@@ -1198,6 +1198,8 @@ APIToken = TypedDict(
         'ends_soon': bool,
         'expires_at': str,
         'id': str,
+        'made_on_host': str,
+        'made_on_host_by': str,
         'minted_by': str,
         'origin': str,
         'revocation_reason': str,
@@ -1227,6 +1229,8 @@ APITokenCreateResponse = TypedDict(
         'ends_soon': bool,
         'expires_at': str,
         'id': str,
+        'made_on_host': str,
+        'made_on_host_by': str,
         'minted_by': str,
         'origin': str,
         'scopes': list[str],
@@ -5312,6 +5316,7 @@ CodeSigningIdentity = TypedDict(
         'approved_by': list[str],
         'artifact_type': str,
         'created_at': str,
+        'digest': str,
         'key_id': str,
         'last_error': str,
         'mode': str,
@@ -5387,6 +5392,17 @@ CodeSigningKeyCertificateDetached = TypedDict(
         'configured_chain_served': bool,
         'key_id': str,
         'leaf_fingerprint': str,
+    },
+    total=False,
+)
+
+CodeSigningKeyIssueRequest = TypedDict(
+    'CodeSigningKeyIssueRequest',
+    {
+        'ca_id': str,
+        'common_name': str,
+        'profile_name': str,
+        'ttl_seconds': int,
     },
     total=False,
 )
@@ -5505,6 +5521,7 @@ CodeSigningSignature = TypedDict(
     {
         'algorithm': str,
         'artifact_type': str,
+        'digest': str,
         'fulcio_issuer': str,
         'fulcio_san': str,
         'key_id': str,
@@ -15343,6 +15360,7 @@ PendingApprovalRequest = TypedDict(
         'asked': list[dict[str, Any]],
         'certificate_review': dict[str, Any],
         'created_at': str,
+        'ended_reason': str,
         'evidence_refs': list[str],
         'expires_at': str,
         'from_state': str,

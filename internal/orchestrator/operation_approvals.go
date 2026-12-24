@@ -39,7 +39,7 @@ const ApprovalAlreadyGrantedCode = "approval_already_granted"
 
 func (e *ApprovalAlreadyGrantedError) Error() string {
 	return ApprovalAlreadyGrantedCode + ": request " + e.RequestID +
-		" is already approved and has not been used. Repeat the command with the Idempotency-Key of the first attempt; a new key would ask for a second approval"
+		" is already approved and has not been used. Repeat the command with the Idempotency-Key of the first attempt; a new key would ask for a second approval. If you no longer have that key, withdraw the request (trstctl-cli approval-requests withdraw " + e.RequestID + ") and ask again"
 }
 
 // grantedApprovalBlocksReplacement finds an approved, unused, unexpired request for the very
@@ -484,6 +484,9 @@ func (o *Orchestrator) RecordOperationApprovalDecision(ctx context.Context, tena
 				return nil
 			case store.ApprovalStatusSuperseded:
 				terminalErr = store.ErrApprovalSuperseded
+				if request.EndedReason == store.EndedReasonWithdrawn {
+					terminalErr = store.ErrApprovalWithdrawn
+				}
 				return nil
 			case store.ApprovalStatusConsumed:
 				terminalErr = store.ErrApprovalConsumed
@@ -674,6 +677,12 @@ func validateCanonicalOperationApprovalDecision(event events.Event, tenantID str
 }
 
 func (o *Orchestrator) changeOperationApprovalStatusTx(ctx context.Context, tx pgx.Tx, tenantID string, request store.OperationApprovalRequest, status, replacementID string, at time.Time) error {
+	return o.endOperationApprovalTx(ctx, tx, tenantID, request, status, replacementID, "", at)
+}
+
+// endOperationApprovalTx records a terminal status; endedReason says why when the
+// status alone does not.
+func (o *Orchestrator) endOperationApprovalTx(ctx context.Context, tx pgx.Tx, tenantID string, request store.OperationApprovalRequest, status, replacementID, endedReason string, at time.Time) error {
 	eventID := projections.OperationApprovalStatusEventID(tenantID,
 		request.ID, request.IntentDigest, status, replacementID)
 	retained, found, err := operationApprovalEventByID(ctx, o.log, eventID)
@@ -682,11 +691,11 @@ func (o *Orchestrator) changeOperationApprovalStatusTx(ctx context.Context, tx p
 	}
 	event := retained
 	if found {
-		if _, err := validateCanonicalOperationApprovalStatus(event, tenantID, request, status, replacementID, eventID); err != nil {
+		if _, err := validateCanonicalOperationApprovalStatus(event, tenantID, request, status, replacementID, endedReason, eventID); err != nil {
 			return err
 		}
 	} else {
-		next, err := operationApprovalStatusEvent(tenantID, request, status, replacementID, at)
+		next, err := operationApprovalStatusEvent(tenantID, request, status, replacementID, endedReason, at)
 		if err != nil {
 			return err
 		}
@@ -694,17 +703,17 @@ func (o *Orchestrator) changeOperationApprovalStatusTx(ctx context.Context, tx p
 		if err != nil {
 			return err
 		}
-		if _, err := validateCanonicalOperationApprovalStatus(event, tenantID, request, status, replacementID, eventID); err != nil {
+		if _, err := validateCanonicalOperationApprovalStatus(event, tenantID, request, status, replacementID, endedReason, eventID); err != nil {
 			return err
 		}
 	}
 	return o.proj.ApplyTx(ctx, tx, event)
 }
 
-func operationApprovalStatusEvent(tenantID string, request store.OperationApprovalRequest, status, replacementID string, at time.Time) (events.Event, error) {
+func operationApprovalStatusEvent(tenantID string, request store.OperationApprovalRequest, status, replacementID, endedReason string, at time.Time) (events.Event, error) {
 	payload, err := json.Marshal(projections.ApprovalStatusChanged{
 		RequestID: request.ID, IntentDigest: request.IntentDigest,
-		Status: status, ChangedAt: at, ReplacementID: replacementID,
+		Status: status, ChangedAt: at, ReplacementID: replacementID, EndedReason: endedReason,
 	})
 	if err != nil {
 		return events.Event{}, err
@@ -771,7 +780,7 @@ func validateCanonicalOperationApprovalStatus(
 	event events.Event,
 	tenantID string,
 	request store.OperationApprovalRequest,
-	status, replacementID, eventID string,
+	status, replacementID, endedReason, eventID string,
 ) (projections.ApprovalStatusChanged, error) {
 	if err := validateOperationApprovalEventEnvelope(event, tenantID, eventID,
 		projections.EventApprovalStatusChanged); err != nil {
@@ -786,7 +795,7 @@ func validateCanonicalOperationApprovalStatus(
 	}
 	expected, err := json.Marshal(projections.ApprovalStatusChanged{
 		RequestID: request.ID, IntentDigest: request.IntentDigest, Status: status,
-		ChangedAt: canonical.ChangedAt, ReplacementID: replacementID,
+		ChangedAt: canonical.ChangedAt, ReplacementID: replacementID, EndedReason: endedReason,
 	})
 	if err != nil {
 		return projections.ApprovalStatusChanged{}, err

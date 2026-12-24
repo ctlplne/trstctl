@@ -2872,6 +2872,18 @@ func WithMintingCredential(ctx context.Context, id string) context.Context {
 	return context.WithValue(ctx, mintingCredentialKey{}, id)
 }
 
+type hostMinterKey struct{}
+
+// WithHostMinter names the operating-system user and the host of the host command that mints a
+// token. CreateAPIToken records both in the token's event.
+func WithHostMinter(ctx context.Context, user, host string) context.Context {
+	user, host = strings.TrimSpace(user), strings.TrimSpace(host)
+	if user == "" && host == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, hostMinterKey{}, [2]string{user, host})
+}
+
 // CreateAPIToken records a served API-token mint. The event carries only the
 // hash; raw is returned exactly once to the caller and is never persisted in the
 // token table or event log.
@@ -2886,6 +2898,7 @@ func (o *Orchestrator) CreateAPIToken(ctx context.Context, tenantID, subject str
 	}
 	id := uuid.NewString()
 	via, _ := ctx.Value(mintingCredentialKey{}).(string)
+	hostMinter, _ := ctx.Value(hostMinterKey{}).([2]string)
 	origin, claimed, err := o.apiTokenOrigin(ctx, tenantID, minter, via)
 	if err != nil {
 		secret.Wipe(raw)
@@ -2893,7 +2906,7 @@ func (o *Orchestrator) CreateAPIToken(ctx context.Context, tenantID, subject str
 	}
 	payload, err := json.Marshal(projections.APITokenCreated{
 		ID: id, TokenHash: hash, Subject: subject, Scopes: scopes, ExpiresAt: expiresAt, MintedVia: via,
-		Origin: origin, TenantClaimed: claimed,
+		Origin: origin, TenantClaimed: claimed, MadeOnHostBy: hostMinter[0], MadeOnHost: hostMinter[1],
 	})
 	if err != nil {
 		secret.Wipe(raw)
@@ -2906,6 +2919,7 @@ func (o *Orchestrator) CreateAPIToken(ctx context.Context, tenantID, subject str
 	}
 	return store.APITokenRecord{
 		ID: id, TenantID: tenantID, TokenHash: hash, Subject: subject, MintedBy: minter, MintedVia: via, Origin: origin,
+		MadeOnHostBy: hostMinter[0], MadeOnHost: hostMinter[1],
 		Scopes: scopes, ExpiresAt: expiresAt, CreatedAt: ev.Time,
 	}, raw, nil
 }

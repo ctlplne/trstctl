@@ -11652,6 +11652,10 @@ export const messages = {
     defaultMessage: "Revocation could not be confirmed. Reload the key list before trying again.",
     description: "API key identification, confirmation and safe recovery in Access and Secrets.",
   },
+  "keyReview.madeOnHost": {
+    defaultMessage: "Made on the host by {user} ({host})",
+    description: "Access key list: the operating-system user and host of the command that made the key.",
+  },
   "keyReview.endsSoon": {
     defaultMessage: "Ends soon: replace it",
     description: "Warning under the status of an API token that ends within two weeks.",
@@ -25910,6 +25914,15 @@ export const messages = {
     defaultMessage: "{action} request rejected for {resource}. The reason is recorded for the requester.",
     description: "Successful approval rejection notice.",
   },
+  "approvals.design.withdraw": { defaultMessage: "Withdraw", description: "Action: the requester takes back their own approval request." },
+  "approvals.design.withdrawn": {
+    defaultMessage: "{action} request for {resource} withdrawn. Nobody can approve it now; ask again if you still need it.",
+    description: "Notice after the requester withdrew an approval request.",
+  },
+  "approvals.design.withdrawnByRequester": {
+    defaultMessage: "Withdrawn by the requester",
+    description: "Why an approval request ended: its requester took it back.",
+  },
   "approvals.design.disclosure.queue": {
     defaultMessage: "All pending requests and evidence",
     description: "Progressive disclosure for the complete generic approval queue.",
@@ -26176,6 +26189,15 @@ export const messages = {
   "approvals.design.action.codeSigningCSR": {
     defaultMessage: "Make a certificate request for code-signing key {resource}",
     description: "C0374: human-readable code-signing key certificate request action.",
+  },
+  "approvals.design.action.codeSigningIssue": {
+    defaultMessage: "Get a certificate for code-signing key {resource} from a CA",
+    description: "Approval title: a code-signing key gets its certificate from one of the tenant's CAs.",
+  },
+  "approvals.design.consequence.codeSigningIssue": {
+    defaultMessage:
+      "This lets the key sign one certificate request, lets the CA named in the evidence issue the certificate under the profile named there, and attaches it to the key. Nothing else follows: signing needs its own approval.",
+    description: "Consequence of approving a code-signing key's certificate from a CA.",
   },
   "approvals.design.action.codeSigningAttach": {
     defaultMessage: "Attach a certificate chain to code-signing key {resource}",
@@ -51485,6 +51507,46 @@ export const messages = {
   "codesign.rekor.openLabel": {
     defaultMessage: "Show the transparency log entry of operation {id}",
     description: "Code signing: transparency log entry and certificate request for a managed key.",
+  },
+  "codesign.issue.title": {
+    defaultMessage: "Get a certificate from a CA",
+    description: "Code signing: get a key's certificate from one of the tenant's CAs in one step.",
+  },
+  "codesign.issue.description": {
+    defaultMessage: "Make the request in the signer, have your CA issue the certificate under a code-signing profile and attach it to the key.",
+    description: "Code signing: get a key's certificate from one of the tenant's CAs in one step.",
+  },
+  "codesign.issue.explain": {
+    defaultMessage:
+      "One step does three things: the key signs a request inside the signer, the CA issues the certificate, and the certificate is attached to the key. If your installation asks for a second person, they approve once and what follows is named in the approval. Press the button again after they approved: it continues and never issues twice.",
+    description: "Code signing: get a key's certificate from one of the tenant's CAs in one step.",
+  },
+  "codesign.issue.ca": { defaultMessage: "Certificate authority", description: "Code signing: the CA that issues the key's certificate." },
+  "codesign.issue.caHelp": {
+    defaultMessage: "One of your CAs that can issue code-signing certificates.",
+    description: "Code signing: the CA that issues the key's certificate.",
+  },
+  "codesign.issue.choose": { defaultMessage: "Choose a CA", description: "Code signing: no CA chosen yet." },
+  "codesign.issue.profile": { defaultMessage: "Profile", description: "Code signing: the profile the certificate is issued under." },
+  "codesign.issue.profileHelp": {
+    defaultMessage: "The code-signing profile, for example release-code-signing.",
+    description: "Code signing: the profile the certificate is issued under.",
+  },
+  "codesign.issue.commonName": { defaultMessage: "Publisher name", description: "Code signing: the name in the certificate." },
+  "codesign.issue.commonNameHelp": {
+    defaultMessage: "Leave empty when the profile lists one name. At most 64 characters.",
+    description: "Code signing: the name in the certificate.",
+  },
+  "codesign.issue.days": { defaultMessage: "Valid for (days)", description: "Code signing: how long the certificate is valid." },
+  "codesign.issue.daysHelp": {
+    defaultMessage: "Leave empty for 90 days or the profile's limit.",
+    description: "Code signing: how long the certificate is valid.",
+  },
+  "codesign.issue.start": { defaultMessage: "Get the certificate", description: "Code signing: start getting the key's certificate from a CA." },
+  "codesign.issue.failed": { defaultMessage: "The certificate could not be issued.", description: "Code signing: getting the key's certificate failed." },
+  "codesign.issue.done": {
+    defaultMessage: "Key {keyId} has its certificate ({fingerprint}). It is in the certificate inventory.",
+    description: "Code signing: the key's certificate was issued and attached.",
   },
   "codesign.csr.title": {
     defaultMessage: "Certificate request for a managed key",

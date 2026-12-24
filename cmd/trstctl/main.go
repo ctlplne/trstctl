@@ -27,6 +27,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	osuser "os/user"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -646,7 +647,9 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, st
 		}
 		return printCreatedToken(stdout, stderr, target, *subject, *claimed, raw)
 	}
+	hostUser, hostName := hostCommandIdentity()
 	options := server.TokenCreateOptions{
+		HostUser: hostUser, HostName: hostName,
 		TenantID:   *tenant,
 		TenantName: *tenantName,
 		Subject:    *subject,
@@ -655,7 +658,7 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, st
 
 		AllowUnassignedNames: *allowUnassigned,
 	}
-	req := hostadmin.Request{Operation: hostadmin.TokenCreate, TenantID: options.TenantID, TenantName: options.TenantName, Subject: options.Subject, Scopes: options.Scopes, ExpiresIn: options.ExpiresIn, AllowUnassignedNames: options.AllowUnassignedNames, IdempotencyKey: getenv("TRSTCTL_HOST_COMMAND_ID")}
+	req := hostadmin.Request{Operation: hostadmin.TokenCreate, TenantID: options.TenantID, TenantName: options.TenantName, Subject: options.Subject, Scopes: options.Scopes, ExpiresIn: options.ExpiresIn, AllowUnassignedNames: options.AllowUnassignedNames, HostUser: hostUser, HostName: hostName, IdempotencyKey: getenv("TRSTCTL_HOST_COMMAND_ID")}
 	if *claimed {
 		req.Operation = hostadmin.ClaimedTokenCreate
 		req.TenantName = ""
@@ -695,6 +698,18 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, st
 	defer secret.Wipe(raw)
 
 	return writeToken(hostadmin.Metadata{}, raw)
+}
+
+// hostCommandIdentity names who runs the command on this host: the operating-system user, or the
+// person behind sudo when there is one, and the host name. A token records both.
+func hostCommandIdentity() (user, host string) {
+	if name := strings.TrimSpace(os.Getenv("SUDO_USER")); name != "" {
+		user = name
+	} else if current, err := osuser.Current(); err == nil {
+		user = current.Username
+	}
+	host, _ = os.Hostname()
+	return strings.TrimSpace(user), strings.TrimSpace(host)
 }
 
 // printCreatedToken prints the raw token ONCE, to stdout only, so it can be

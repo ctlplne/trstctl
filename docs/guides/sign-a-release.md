@@ -12,7 +12,12 @@ nothing else.
 ## Before you start
 
 - A running trstctl with a second administrator, because the steps below need two people.
-  Dual control is on in this guide: one person asks, another approves.
+  Dual control is on in this guide: one person asks, another approves. Turn it on with
+  `ca.policy.enabled` and `ca.policy.require_approval` (environment `TRSTCTL_CA_POLICY_ENABLED=true`
+  and `TRSTCTL_CA_POLICY_REQUIRE_APPROVAL=true`) and restart. The other person approves a request
+  with `trstctl-cli approval-requests list --status pending`, which shows each request's `id`
+  and `intent_digest`, and then `trstctl-cli approval-requests approve <id> <intent-digest>`.
+  Whoever asked can take a request back with `trstctl-cli approval-requests withdraw <id>`.
 - `trstctl-cli`, `openssl`, `jq`, and for the image steps `cosign` and a registry.
 - Your organization's ID. Every record carries it as `tenant_id`; the quickest way to read it is
   `trstctl-cli access tokens list | jq -r '.items[0].tenant_id'`. The code-signing
@@ -20,7 +25,8 @@ nothing else.
 
 ## 1. Turn on code signing
 
-Add the `code_signing` settings to the configuration file and restart trstctl. The key never
+Run a transparency log first if you want one (step 8), because its public key goes into the settings
+below. Add the `code_signing` settings to the configuration file and restart trstctl. The key never
 leaves the isolated signer: `create_if_missing` makes it there.
 
 ```json
@@ -37,26 +43,47 @@ leaves the isolated signer: `create_if_missing` makes it there.
 ```
 
 The algorithm is spelled in any case. `rekor.log_public_key_file` pins the key of the transparency log
-from step 7; until you have a log, use the public log's key.
+from step 8; until you have a log, use the public log's key.
+
+Step 7 needs the timestamp authority. Turn it on with `TRSTCTL_PROTOCOLS_TSA_ENABLED=true` and
+`TRSTCTL_PROTOCOLS_TSA_TENANT_ID=<your organization ID>` in the same restart.
 
 ## 2. Make a CA that signs code
 
 The CA is trstctl's own, so trstctl can issue, renew and revoke the certificate. A root and an
-intermediate each need a ceremony that two people approve. This creates the root; make the
-intermediate "Acme Code Signing CA" the same way with `create-intermediate`, with `codeSigning`
-in its extended key usages (see [Issuance and CAs](../features/issuance-and-cas.md)).
+intermediate each need a ceremony that two people approve: the person who opens it, and one
+other person (`threshold` counts the approvals besides the opener's). This creates the root.
 
 ```bash
 cat > root-ceremony.json <<'JSON'
-{"operation":"create_root","threshold":2,"spec":{"common_name":"Acme Release Root CA","ttl_seconds":315360000,"signature_algorithm":"ECDSA-P256","max_path_len":1}}
+{"operation":"create_root","threshold":1,"spec":{"common_name":"Acme Release Root CA","ttl_seconds":315360000,"signature_algorithm":"ECDSA-P256","max_path_len":1}}
 JSON
 trstctl-cli ca ceremonies start -f root-ceremony.json
 trstctl-cli ca ceremonies approve <ceremony-id>
 ```
 
-The second administrator runs the same `approve` with their own token. Then run
-`trstctl-cli ca authorities create-root -f root-create.json` with the `ceremony_id`.
-`trstctl-cli ca authorities list` shows the ID of the CA that will sign; call it `<ca-id>`.
+The second administrator runs `approve` with their own token; the opener cannot approve. Then create
+the root with the ceremony's ID, and make the intermediate "Acme Code Signing CA" the same way, with
+`codeSigning` in its extended key usages. Its ceremony names the root as `parent_id`:
+
+```bash
+jq -n --arg id <ceremony-id> '{ceremony_id:$id, spec:{common_name:"Acme Release Root CA", ttl_seconds:315360000,
+  signature_algorithm:"ECDSA-P256", max_path_len:1}}' > root-create.json
+trstctl-cli ca authorities create-root -f root-create.json
+root=$(trstctl-cli ca authorities list | jq -r '.items[0].id')
+
+cat > int-ceremony.json <<JSON
+{"operation":"create_intermediate","threshold":1,"parent_id":"$root","spec":{"common_name":"Acme Code Signing CA",
+ "ttl_seconds":157680000,"signature_algorithm":"ECDSA-P256","max_path_len":0,"extended_key_usages":["codeSigning"]}}
+JSON
+trstctl-cli ca ceremonies start -f int-ceremony.json     # the second administrator approves it
+jq -n --arg id <ceremony-id> --arg parent "$root" '{ceremony_id:$id, parent_id:$parent, spec:{common_name:"Acme Code Signing CA",
+  ttl_seconds:157680000, signature_algorithm:"ECDSA-P256", max_path_len:0, extended_key_usages:["codeSigning"]}}' > int-create.json
+trstctl-cli ca authorities create-intermediate -f int-create.json
+```
+
+`trstctl-cli ca authorities list` shows the ID of the intermediate that will sign; call it `<ca-id>`.
+See [Issuance and CAs](../features/issuance-and-cas.md) for the other kinds of CA.
 
 ## 3. Make a profile for code signing
 
@@ -85,33 +112,33 @@ then `profiles approvals approve <id>`.
 
 ## 4. Get the certificate for the key
 
-The key makes the certificate request inside the signer. The request has the common name and no
-alternative name.
+One command makes the request inside the signer, has your CA issue the certificate under the profile,
+and attaches it to the key:
 
 ```bash
-echo '{"common_name":"Acme Release Engineering"}' > csr.json
-trstctl-cli code-signing keys csr release-key -f csr.json | jq -r .csr_pem > release-key.csr
-jq -n --rawfile csr release-key.csr --arg profile release-code-signing \
-  '{csr_pem: $csr, ttl_seconds: 7776000, profile_name: $profile}' > issue.json
-trstctl-cli ca authorities evaluate-leaf <ca-id> -f issue.json
-trstctl-cli ca authorities issue <ca-id> -f issue.json > issued.json
-```
-
-`evaluate-leaf` says without signing whether the CA would issue. With dual control, the request for the
-CSR and the issue each wait for a second person; the second person approves with
-`trstctl-cli approval-requests list` and `approval-requests approve <id>`, and you repeat the same command.
-Then attach the certificate to the key:
-
-```bash
-jq -r .certificate_pem issued.json > release-key-chain.pem
-jq -n --rawfile chain release-key-chain.pem '{chain_pem: $chain}' > chain.json
-trstctl-cli code-signing keys attach-certificate release-key -f chain.json
+trstctl-cli code-signing keys issue-certificate release-key --ca <ca-id> --profile release-code-signing --ttl 90d
 trstctl-cli code-signing keys certificate release-key | jq -r .public_key_der | base64 -d |
   openssl pkey -pubin -inform DER -out release-key.pub
 ```
 
+The publisher name comes from the profile when it lists exactly one name; otherwise add
+`--common-name "Acme Release Engineering"`. Without `--ttl` the certificate lasts 90 days, or the
+profile's ceiling if that is lower.
+
+With dual control one person asks and another approves, and the review of the first request says
+what follows from it: the key signs a request, the CA issues the certificate, and the certificate is
+attached. The CA's own rule can ask for a second approval of the issuance. Each time, the second
+person approves and you run the same command again; it continues where it stopped and never issues
+twice. The Software Trust page has the same step under **Get a certificate from a CA**.
+
 The certificate is in the inventory (`trstctl-cli certificates list`) and renews like the others;
-step "When a key was misused" revokes it. Signing is refused while it is revoked, has ended or is not valid yet.
+step "When a key was misused" revokes it. Signing is refused while it is revoked, has ended or is
+not valid yet.
+
+If your CA is outside trstctl, take the three steps by hand: `code-signing keys csr`, get the
+certificate from that CA, then `code-signing keys attach-certificate release-key -f chain.json`
+with `{"chain_pem": "<the chain, leaf first>"}`. With trstctl's CA, `ca authorities evaluate-leaf`
+and `ca authorities issue` take the request the same way.
 
 ## 5. Create the pipeline's credential
 
@@ -127,7 +154,7 @@ trstctl token create --claimed --subject ci-release-pipeline --scopes keys:sign,
 The token lives for the time you give (here two hours). It can sign any digest with any key of the
 organization, each signature needing a second person while dual control is on, and it can read
 certificates and signing records. It cannot approve its own request. End it early with
-`trstctl-cli access tokens revoke <id>` (`access tokens list` shows the ID and that the host command made it).
+`trstctl-cli access tokens revoke <id>` (`access tokens list` shows the ID, and `made_on_host_by` and `made_on_host` name the operating-system user and the host of the command that made it; the console says "Made on the host by ...").
 The token file holds a secret: keep it readable by the pipeline only.
 
 ## 6. Sign a file
@@ -136,11 +163,12 @@ The token file holds a secret: keep it readable by the pipeline only.
 digest=$(openssl dgst -sha256 -binary acme-agent-1.0.0.bin | base64)
 printf '{"key_id":"release-key","artifact_type":"file","digest":"%s","artifact_name":"acme-agent-1.0.0.bin","reason":"release 1.0.0"}' "$digest" > sign.json
 export TRSTCTL_TOKEN="$(cat /secure/ci-release-pipeline.token)"
-trstctl-cli --idempotency-key release-1.0.0 code-signing sign -f sign.json
+trstctl-cli --idempotency-key release-1.0.0 code-signing sign -f sign.json > signed-file.json
 ```
 
 `artifact_name` (up to 256 bytes) and `reason` (up to 512 bytes) are optional, printable text. The person who approves sees both. The first call answers 403 with `approval_required` and a request ID. A second administrator approves it
-(`trstctl-cli approval-requests approve <request-id>`) or denies it with a reason. Run the same command
+(`trstctl-cli approval-requests approve <request-id> <intent-digest>`) or denies it
+(`approval-requests deny <request-id> <intent-digest> "<reason>"`). Run the same command
 again: the CLI remembers the key of the first attempt (a pipeline that does not keep a configuration folder passes the
 same `--idempotency-key` itself), and it signs once. A denied request answers `approval_denied` with the reason,
 and the pipeline stops. `code-signing identities` lists every signature with its key, artifact type, who asked,
@@ -149,9 +177,11 @@ who approved and the state of its log entry.
 Verify with no trstctl:
 
 ```bash
-trstctl-cli code-signing sign -f sign.json | jq -r .signature | base64 -d > acme-agent-1.0.0.sig
+jq -r .signature signed-file.json | base64 -d > acme-agent-1.0.0.sig
 openssl dgst -sha256 -verify release-key.pub -signature acme-agent-1.0.0.sig acme-agent-1.0.0.bin
-openssl verify -purpose codesign -CAfile root.pem release-key-chain.pem
+trstctl-cli code-signing keys certificate release-key | jq -r .chain_pem > release-key-chain.pem
+trstctl-cli ca authorities list | jq -r '.items[] | select(.kind=="root") | .certificate_pem' > root.pem
+openssl verify -purpose codesign -CAfile root.pem -untrusted release-key-chain.pem release-key-chain.pem
 ```
 
 ## 7. Timestamp the signature
@@ -163,8 +193,8 @@ curl -sS -H 'Content-Type: application/timestamp-query' --data-binary @sig.tsq \
 openssl ts -verify -data acme-agent-1.0.0.sig -in sig.tsr -CAfile tsa-root.pem
 ```
 
-A verifier needs the root of the timestamp authority: the certificate of the CA that issued the timestamp
-certificate. `trstctl-cli protocols tsa certificates list` gives the timestamp certificate (`cert_pem`) and its
+Add `--cacert` to `curl` while the server uses its own certificate. A verifier needs the root of the
+timestamp authority: the certificate of the CA that issued the timestamp certificate. `trstctl-cli protocols tsa certificates list` gives the timestamp certificate (`cert_pem`) and its
 issuer's status addresses; the issuing CA certificate is the file named by the CA certificate setting on the
 host. Give that file to verifiers as `tsa-root.pem`. It is not the root of your code-signing CA.
 
@@ -181,7 +211,8 @@ export TRSTCTL_CODE_SIGNING_REKOR_ALLOW_PRIVATE_CIDRS=127.0.0.0/8
 ```
 
 An address on this machine is private; without the last line the log stays `pending` and
-`code-signing identities` says `rekor_address_private`. Check the entry with
+`code-signing identities` says `rekor_address_private`. The entry lands a moment after the signature:
+`code-signing identities` shows `transparency: verified` when it is in. Then read it with
 `trstctl-cli code-signing rekor-bundle <operation-id>`.
 
 ## 9. Sign and verify a container image
@@ -193,7 +224,7 @@ image=registry.example.com/app@sha256:<digest>
 cosign generate "$image" > payload.json
 printf '{"key_id":"release-key","artifact_type":"oci-image","digest":"%s"}' \
   "$(openssl dgst -sha256 -binary payload.json | base64)" > image-sign.json
-trstctl-cli code-signing sign -f image-sign.json > signed.json
+trstctl-cli code-signing sign -f image-sign.json > signed.json   # after the approval, run it again
 jq -j .signature signed.json > payload.sig
 trstctl-cli code-signing rekor-bundle "$(jq -r .operation_id signed.json)" | jq -r .cosign_bundle > rekor-bundle.json
 cosign attach signature --payload payload.json --signature payload.sig --rekor-response rekor-bundle.json "$image"
@@ -202,9 +233,14 @@ SIGSTORE_REKOR_PUBLIC_KEY=rekor.pub cosign verify --key release-key.pub --offlin
 
 ## When a key was misused
 
+- Stop the key at once: `trstctl-cli code-signing keys disable release-key --reason "key leaked"`. A key that is
+  switched off signs nothing, also for a request that was approved before; `keys enable` switches it on again.
 - Revoke its certificate in trstctl: put its certificate ID (`trstctl-cli certificates list --q "Acme Release Engineering"`)
-  in `{"certificate_ids":["<id>"],"reason":"keyCompromise"}` and run `trstctl-cli identities bulk-revoke -f revoke.json`. From then on
-  trstctl signs nothing with that key, and a verifier that checks the revocation list rejects the chain.
+  in `{"certificate_ids":["<id>"],"reason":"keyCompromise"}` and run `trstctl-cli --force certificates bulk-revoke -f revoke.json`.
+  From then on trstctl signs nothing with that key (`key_certificate_revoked`), and a verifier that checks the
+  revocation list rejects the chain. Where dual control is on, trstctl refuses this revocation by certificate
+  ID: it cannot carry an exact approval yet, so switch the key off first and revoke while dual control is off,
+  or revoke at the CA.
 - A signature made **before** the revocation still verifies mathematically. A verifier that trusts a
   timestamp token decides by the time: a signature timestamped before the revocation time may be
   acceptable, and for `keyCompromise` a careful verifier rejects all of them. A signature made **after**
@@ -212,8 +248,11 @@ SIGSTORE_REKOR_PUBLIC_KEY=rekor.pub cosign verify --key release-key.pub --offlin
   its chain is revoked.
 - Find everything the key signed: `trstctl-cli code-signing identities` lists key, artifact type, who asked and who approved,
   and `trstctl-cli audit events --type codesign.signed` lists each signature with its time.
-- Contain at once with a policy that refuses `code_sign` for the key. The policy is checked when a request
-  arrives and again when it is carried out, so nobody approves what the policy refuses:
+- Or contain with a policy that refuses `code_sign` for the key. The policy replaces the active one, so list
+  every action it should still allow. It is checked when a request arrives and again when it is carried out,
+  so nobody approves what the policy refuses (`policy_denied`). Author it with `policy versions create`
+  (the module text in `{"module": ...}`) and switch it on with `policy versions activate <id>` and
+  `{"reason": "..."}`:
 
 ```rego
 package trstctl.policy

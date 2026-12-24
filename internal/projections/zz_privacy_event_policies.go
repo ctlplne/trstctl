@@ -272,7 +272,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 	approvalStatus := privacyRules(
 		privacyRule("/request_id", opaque), privacyRule("/intent_digest", opaque),
 		privacyRule("/status", opaque), privacyRule("/changed_at", opaque),
-		privacyRule("/replacement_id", opaque),
+		privacyRule("/replacement_id", opaque), privacyRule("/ended_reason", opaque),
 	)
 	// Owner decision 2026-10-24: the control-plane key generation decision
 	// names who made it and may carry a free-text reason.
@@ -739,6 +739,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		privacyRule("/subject", exact), privacyRule("/scopes", opaque),
 		privacyRule("/expires_at", opaque), privacyRule("/origin", opaque),
 		privacyRule("/tenant_claimed", opaque),
+		privacyRule("/made_on_host_by", exact), privacyRule("/made_on_host", clear),
 	)
 	apiTokenRevoked := privacyRules(
 		privacyRule("/id", opaque), privacyRule("/reason", clear),

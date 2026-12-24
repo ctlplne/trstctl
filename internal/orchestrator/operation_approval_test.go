@@ -8,8 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
+
 	"trstctl.com/trstctl/internal/eventstest"
 
 	"github.com/jackc/pgx/v5"
@@ -1638,5 +1640,57 @@ func TestOperationApprovalApprovedRequestIsNotReplacedByAnotherKey(t *testing.T)
 	}
 	if replaced, err := s.GetOperationApproval(ctx, tenantA, first.ID); err != nil || replaced.Status != store.ApprovalStatusSuperseded {
 		t.Fatalf("approved request after another command = (%+v, %v), want superseded", replaced, err)
+	}
+}
+
+// Two first calls at the same moment make one request: both get the same one, and the log holds one request event.
+func TestEnsureOperationApprovalRequestTwoFirstCallsMakeOneRequest(t *testing.T) {
+	s := newStore(t)
+	resetOrchestratorOperationApprovals(t, s)
+	ctx := context.Background()
+	if err := s.UpsertTenant(ctx, store.Tenant{TenantID: tenantA, Name: "first-calls"}); err != nil {
+		t.Fatal(err)
+	}
+	log := openLog(t)
+	orch := orchestrator.NewOrchestrator(log, s, nil)
+	intent := orchestrator.OperationApprovalIntent{
+		ResourceKind: "code_signing", ResourceID: "codesign:first-calls", ResourceName: "release-key", Action: "sign",
+		Requester: "release-bot", RequiredApprovals: 1, TTL: time.Hour,
+		EvidenceRefs: []string{"artifact-sha256:" + strings.Repeat("ab", 32)},
+	}
+	const callers = 8
+	start := make(chan struct{})
+	type result struct {
+		request store.OperationApprovalRequest
+		err     error
+	}
+	results := make(chan result, callers)
+	for range callers {
+		go func() {
+			<-start
+			request, err := orch.EnsureOperationApprovalRequest(ctx, tenantA, intent)
+			results <- result{request, err}
+		}()
+	}
+	close(start)
+	var first store.OperationApprovalRequest
+	for range callers {
+		r := <-results
+		if r.err != nil {
+			t.Fatalf("a first call failed: %v", r.err)
+		}
+		if first.ID == "" {
+			first = r.request
+		}
+		if r.request.ID != first.ID || r.request.IntentDigest != first.IntentDigest {
+			t.Fatalf("two first calls got different requests: %s and %s", first.ID, r.request.ID)
+		}
+	}
+	pending, err := s.ListOperationApprovals(ctx, tenantA, store.ApprovalStatusPending, 10)
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("pending requests = %d, %v; want one", len(pending), err)
+	}
+	if _, found, err := log.EventByID(ctx, first.ID); err != nil || !found {
+		t.Fatalf("the request's event is not in the log: found=%v err=%v", found, err)
 	}
 }

@@ -275,6 +275,10 @@ var coreProductionPrivacyEventCatalog = func() []productionPrivacyEventPolicy {
 		entry("codesign.csr_signed",
 			catalogPrivacyRule("/principal", exact), catalogPrivacyRule("/key", opaque),
 			catalogPrivacyRule("/csr_sha256", opaque)),
+		// A step of getting a key's certificate in one command: the signed request or the issued chain.
+		entry("codesign.issuance_step",
+			catalogPrivacyRule("/principal", exact), catalogPrivacyRule("/key", opaque),
+			catalogPrivacyRule("/step", opaque), catalogPrivacyRule("/pem", opaque)),
 		// WASM plugin evidence (AN-2): the CA and connector plugin managers append
 		// these for every plugin issue/deploy outcome; under the production gate an
 		// unregistered type is refused and the evidence silently never lands.

@@ -55,8 +55,12 @@ var (
 	ErrApprovalExpired                  = errors.New("store: approval request expired")
 	ErrApprovalSuperseded               = errors.New("store: approval request superseded")
 	ErrApprovalConsumed                 = errors.New("store: approval authority already consumed")
-	ErrApprovalDrifted                  = errors.New("store: approval target version or state drifted")
-	ErrApprovalNotReady                 = errors.New("store: approval request has not reached quorum")
+	// ErrApprovalWithdrawn is the superseded refusal for a request its requester took back.
+	// ErrApprovalNotWithdrawable refuses to withdraw a request that a reviewer denied.
+	ErrApprovalNotWithdrawable = errors.New("store: a request that was denied cannot be withdrawn")
+	ErrApprovalWithdrawn       = fmt.Errorf("%w: the requester withdrew it", ErrApprovalSuperseded)
+	ErrApprovalDrifted         = errors.New("store: approval target version or state drifted")
+	ErrApprovalNotReady        = errors.New("store: approval request has not reached quorum")
 )
 
 const pamAutoRuleReviewerEvidencePrefix = "pam-auto-reviewer:"
@@ -141,7 +145,12 @@ type OperationApprovalRequest struct {
 	UpdatedAt         time.Time
 	ConsumedAt        *time.Time
 	ConsumedEventID   string
+	// EndedReason is EndedReasonWithdrawn when the requester took the request back.
+	EndedReason string
 }
+
+// EndedReasonWithdrawn marks a request that its requester took back.
+const EndedReasonWithdrawn = "withdrawn_by_requester"
 
 // PersonalPAMApproval identifies the exact evidence set by the PAM service.
 // Compare the whole reference so user-supplied notes and names never match.
@@ -361,7 +370,7 @@ const operationApprovalColumns = `
 	(SELECT count(*) FROM operation_approval_decisions d
 	  WHERE d.tenant_id = r.tenant_id AND d.request_id = r.id AND d.decision = 'approve'),
 	r.status, r.created_at, r.expires_at, r.updated_at, r.consumed_at,
-	coalesce(r.consumed_event_id::text, '')`
+	coalesce(r.consumed_event_id::text, ''), r.ended_reason`
 
 func scanOperationApproval(row pgx.Row) (OperationApprovalRequest, error) {
 	var (
@@ -373,7 +382,7 @@ func scanOperationApproval(row pgx.Row) (OperationApprovalRequest, error) {
 		&out.ResourceID, &out.ResourceName, &out.Action, &out.Requester,
 		&out.FromState, &out.ToState, &version, &out.Reason, &evidence,
 		&out.RequiredApprovals, &out.ApprovalCount, &out.Status, &out.CreatedAt,
-		&out.ExpiresAt, &out.UpdatedAt, &out.ConsumedAt, &out.ConsumedEventID)
+		&out.ExpiresAt, &out.UpdatedAt, &out.ConsumedAt, &out.ConsumedEventID, &out.EndedReason)
 	if err != nil {
 		return OperationApprovalRequest{}, err
 	}
@@ -762,15 +771,15 @@ func (s *Store) MatchOperationApprovalDecisionCommandTx(ctx context.Context, tx 
 
 // ApplyOperationApprovalStatusTx projects expiry/supersession. A terminal or
 // consumed request never moves backward to a reusable state.
-func (s *Store) ApplyOperationApprovalStatusTx(ctx context.Context, tx pgx.Tx, tenantID, requestID, digest, status string, at time.Time) error {
+func (s *Store) ApplyOperationApprovalStatusTx(ctx context.Context, tx pgx.Tx, tenantID, requestID, digest, status, endedReason string, at time.Time) error {
 	if status != ApprovalStatusExpired && status != ApprovalStatusSuperseded {
 		return fmt.Errorf("store: invalid approval terminal status %q", status)
 	}
 	command, err := tx.Exec(ctx, `
 		UPDATE operation_approval_requests
-		   SET status = $4, updated_at = $5
+		   SET status = $4, updated_at = $5, ended_reason = $6
 		 WHERE tenant_id = $1 AND id = $2 AND intent_digest = $3
-		   AND status IN ('pending', 'approved')`, tenantID, requestID, digest, status, at)
+		   AND status IN ('pending', 'approved')`, tenantID, requestID, digest, status, at, endedReason)
 	if err != nil {
 		return err
 	}
@@ -965,7 +974,7 @@ func (s *Store) ListOperationApprovalsPage(ctx context.Context, tenantID string,
 		        OR ($8 AND r.resource_kind = 'managed_key'
 		             AND r.action IN ('managedkey:rotate', 'managedkey:revoke', 'managedkey:zeroize'))
 		        OR ($8 AND r.resource_kind = 'code_signing'
-		             AND r.action IN ('csr', 'attach_certificate', 'detach_certificate', 'disable_key', 'enable_key'))
+		             AND r.action IN ('csr', 'issue_certificate', 'attach_certificate', 'detach_certificate', 'disable_key', 'enable_key'))
 			        OR ($9 AND (
 			          (r.resource_kind = 'pam' AND r.action = 'activate')
 			          OR (r.resource_kind = 'pam_command' AND r.action = 'execute')

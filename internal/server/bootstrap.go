@@ -57,6 +57,9 @@ type TokenCreateOptions struct {
 	// Claimed selects the installation's own workspace instead of TenantID (see
 	// installationWorkspace). It never registers a workspace.
 	Claimed bool
+	// HostUser and HostName are the operating-system user and the host of the command; the token
+	// records them as who made it on the host.
+	HostUser, HostName string
 }
 
 // claimedPlaceholderTenant stands in for a claimed workspace while the other
@@ -383,6 +386,7 @@ func mintBootstrapToken(ctx context.Context, st *store.Store, orch *orchestrator
 		err := st.WithTenantEventProtection(ctx, command.TenantID, func(protected context.Context) error {
 			entered = true
 			mintCtx := events.ContextWithActor(protected, events.Actor{Subject: eventspec.LocalTokenCreateActor})
+			mintCtx = orchestrator.WithHostMinter(mintCtx, command.HostUser, command.HostName)
 			_, minted, mintErr := orch.CreateAPIToken(mintCtx, command.TenantID, command.Subject, command.Scopes, command.expiresAt)
 			raw = minted
 			return mintErr

@@ -3686,6 +3686,14 @@
             "format": "uuid",
             "type": "string"
           },
+          "made_on_host": {
+            "description": "The host name where that command ran.",
+            "type": "string"
+          },
+          "made_on_host_by": {
+            "description": "The operating-system user who ran the host command that made the token; empty for a token made any other way.",
+            "type": "string"
+          },
           "minted_by": {
             "type": "string"
           },
@@ -3770,6 +3778,12 @@
           },
           "id": {
             "format": "uuid",
+            "type": "string"
+          },
+          "made_on_host": {
+            "type": "string"
+          },
+          "made_on_host_by": {
             "type": "string"
           },
           "minted_by": {
@@ -10178,6 +10192,7 @@
               "revoke",
               "sign",
               "csr",
+              "issue_certificate",
               "attach_certificate",
               "detach_certificate",
               "disable_key",
@@ -10266,6 +10281,7 @@
               "revoke",
               "sign",
               "csr",
+              "issue_certificate",
               "attach_certificate",
               "detach_certificate",
               "disable_key",
@@ -21185,6 +21201,10 @@
             "format": "date-time",
             "type": "string"
           },
+          "digest": {
+            "description": "the signed digest in hex",
+            "type": "string"
+          },
           "key_id": {
             "type": "string"
           },
@@ -21377,6 +21397,31 @@
           "key_id",
           "leaf_fingerprint",
           "configured_chain_served"
+        ],
+        "type": "object"
+      },
+      "CodeSigningKeyIssueRequest": {
+        "properties": {
+          "ca_id": {
+            "description": "the trstctl CA that issues the certificate",
+            "type": "string"
+          },
+          "common_name": {
+            "description": "the publisher name; optional when the profile lists exactly one",
+            "type": "string"
+          },
+          "profile_name": {
+            "description": "the code-signing profile the certificate is issued under",
+            "type": "string"
+          },
+          "ttl_seconds": {
+            "description": "validity asked for; default 90 days, or the profile's ceiling if lower",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ca_id",
+          "profile_name"
         ],
         "type": "object"
       },
@@ -21714,6 +21759,10 @@
             "type": "string"
           },
           "artifact_type": {
+            "type": "string"
+          },
+          "digest": {
+            "description": "the signed digest in hex",
             "type": "string"
           },
           "fulcio_issuer": {
@@ -54780,6 +54829,7 @@
               "revoke",
               "sign",
               "csr",
+              "issue_certificate",
               "attach_certificate",
               "detach_certificate",
               "disable_key",
@@ -54839,6 +54889,13 @@
           },
           "created_at": {
             "format": "date-time",
+            "type": "string"
+          },
+          "ended_reason": {
+            "description": "Set on a superseded request that its requester withdrew.",
+            "enum": [
+              "withdrawn_by_requester"
+            ],
             "type": "string"
           },
           "evidence_refs": {
@@ -54960,6 +55017,7 @@
           "code_signing": [
             "sign",
             "csr",
+            "issue_certificate",
             "attach_certificate",
             "detach_certificate",
             "disable_key",
@@ -84186,7 +84244,7 @@
         "operationId": "listApprovalRequests",
         "parameters": [
           {
-            "description": "request status filter: pending, approved, denied, expired, superseded, or consumed",
+            "description": "request status filter: pending, approved, denied, expired, superseded (replaced, changed or withdrawn), or consumed",
             "in": "query",
             "name": "status",
             "schema": {
@@ -84406,6 +84464,73 @@
         ],
         "summary": "Deny one exact immutable operation request without mutating its target",
         "x-trstctl-permission": "approvals:review"
+      }
+    },
+    "/api/v1/approval-requests/{id}/withdrawals": {
+      "post": {
+        "operationId": "withdrawApprovalRequest",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingApprovalRequest"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Withdraw your own approval request that is pending or approved and not used",
+        "x-trstctl-permission": "secrets:session.self"
       }
     },
     "/api/v1/archives/legal-holds": {
@@ -91706,6 +91831,83 @@
           }
         ],
         "summary": "Attach or rotate a managed code-signing key's certificate chain (leaf first), checked against the key; signing tools get it at once, without a restart",
+        "x-trstctl-permission": "keys:write"
+      }
+    },
+    "/api/v1/code-signing/keys/{key_id}/certificate-issuances": {
+      "post": {
+        "operationId": "issueCodeSigningKeyCertificate",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Code-signing key id",
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CodeSigningKeyIssueRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeSigningKeyCertificate"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Get the certificate of a managed code-signing key from one of the tenant's CAs: the key signs a request, the CA issues under the profile, and the certificate is attached to the key",
         "x-trstctl-permission": "keys:write"
       }
     },

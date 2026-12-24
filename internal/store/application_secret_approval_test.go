@@ -1082,7 +1082,7 @@ func TestApplicationSecretMutationFenceTerminalReplacementAndFinalizedImmutabili
 			case store.ApprovalStatusExpired, store.ApprovalStatusSuperseded:
 				if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
 					return s.ApplyOperationApprovalStatusTx(ctx, tx, tenantA, request.ID,
-						request.IntentDigest, tc.terminal, now)
+						request.IntentDigest, tc.terminal, "", now)
 				}); err != nil {
 					t.Fatal(err)
 				}
@@ -1145,7 +1145,7 @@ func TestApplicationSecretMutationFenceTerminalReplacementAndFinalizedImmutabili
 	}
 	if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
 		return s.ApplyOperationApprovalStatusTx(ctx, tx, tenantA, request.ID,
-			request.IntentDigest, store.ApprovalStatusExpired, now.Add(2*time.Hour))
+			request.IntentDigest, store.ApprovalStatusExpired, "", now.Add(2*time.Hour))
 	}); err != nil {
 		t.Fatal(err)
 	}

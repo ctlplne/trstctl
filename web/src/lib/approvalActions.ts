@@ -63,6 +63,9 @@ const descriptions: Record<ApprovalActionKind, ByResource> = {
   csr: {
     code_signing: ["approvals.design.action.codeSigningCSR", "approvals.design.consequence.codeSigningCSR"],
   },
+  issue_certificate: {
+    code_signing: ["approvals.design.action.codeSigningIssue", "approvals.design.consequence.codeSigningIssue"],
+  },
   attach_certificate: {
     code_signing: ["approvals.design.action.codeSigningAttach", "approvals.design.consequence.codeSigningAttach"],
   },

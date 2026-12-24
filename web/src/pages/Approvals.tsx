@@ -307,6 +307,25 @@ function ScopedApprovals({ scope }: { scope: string }) {
     [closeReview, queryClient, retainDecision, t, reconcileUnavailable, selectedRequest?.id],
   );
 
+  const withdraw = useCallback(
+    async (row: ApprovalQueueRow) => {
+      setBusyKey(rowKey(row));
+      setError(null);
+      setNotice(null);
+      try {
+        await api.withdrawApprovalRequest(row.id);
+        setNotice(t("approvals.design.withdrawn", { action: row.action, resource: row.resource_name || row.resource_id }));
+        void queryClient.invalidateQueries({ queryKey: approvalRequestsQueryKey });
+        void queryClient.invalidateQueries({ queryKey: approvalRequestHistoryQueryKey });
+      } catch (err) {
+        setError({ kind: "error", message: approvalErrorMessage(err) });
+      } finally {
+        setBusyKey(null);
+      }
+    },
+    [queryClient, t],
+  );
+
   async function deny(event: FormEvent<HTMLFormElement>, row: ApprovalQueueRow) {
     event.preventDefault();
     const reason = rejectionReason.trim();
@@ -485,13 +504,20 @@ function ScopedApprovals({ scope }: { scope: string }) {
         id: "decision",
         header: t("approvals.design.review"),
         cell: (row) => (
-          <Button type="button" size="sm" variant="outline" onClick={() => openReview(row)}>
-            {t("approvals.design.review")}
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" size="sm" variant="outline" onClick={() => openReview(row)}>
+              {t("approvals.design.review")}
+            </Button>
+            {requesterMatchesPrincipal(row, user) ? (
+              <Button type="button" size="sm" variant="outline" disabled={busyKey === rowKey(row)} onClick={() => void withdraw(row)}>
+                {t("approvals.design.withdraw")}
+              </Button>
+            ) : null}
+          </div>
         ),
       },
     ],
-    [formatDate, openReview, t],
+    [busyKey, formatDate, openReview, t, user, withdraw],
   );
 
   const summaryTitle = summaryLoading
@@ -630,9 +656,17 @@ function ScopedApprovals({ scope }: { scope: string }) {
                   <p className="break-all font-mono text-xs">
                     {request.id} · {request.intent_digest}
                   </p>
-                  <Link className="w-fit text-brand-accent underline" to={approvalAuditHref(request)}>
-                    {t("source.audit.trail.c1ada08ce1")}
-                  </Link>
+                  {request.ended_reason === "withdrawn_by_requester" ? <p>{t("approvals.design.withdrawnByRequester")}</p> : null}
+                  <div className="flex flex-wrap items-center gap-3">
+                    <Link className="w-fit text-brand-accent underline" to={approvalAuditHref(request)}>
+                      {t("source.audit.trail.c1ada08ce1")}
+                    </Link>
+                    {request.status === "approved" && requesterMatchesPrincipal(request, user) ? (
+                      <Button type="button" size="sm" variant="outline" disabled={busyKey === rowKey(request)} onClick={() => void withdraw(request)}>
+                        {t("approvals.design.withdraw")}
+                      </Button>
+                    ) : null}
+                  </div>
                 </article>
               ))}
               {generalHistory.hasNextPage ? (

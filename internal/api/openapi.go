@@ -1408,6 +1408,7 @@ func componentSchemas() map[string]*Schema {
 		"approval_count":     {Type: "integer"},
 		"required_approvals": {Type: "integer"},
 		"status":             {Type: "string", Enum: operationApprovalStatuses},
+		"ended_reason":       {Type: "string", Enum: []string{"withdrawn_by_requester"}, Description: "Set on a superseded request that its requester withdrew."},
 		"created_at":         timestamp(), "expires_at": timestamp(),
 	}, "id", "intent_digest", "resource_id", "resource_name", "resource_kind", "action", "requester", "target_version", "evidence_refs", "approval_count", "required_approvals", "status", "created_at", "expires_at")
 	approvalRequestRecord.ApprovalActions = byKind
@@ -4461,7 +4462,7 @@ func componentSchemas() map[string]*Schema {
 		"status": str(), "request_hash": str(),
 		"transparency":       {Type: "string", Enum: []string{"verified", "pending", "failed", "not-published"}},
 		"transparency_error": str(), "transparency_hint": str(), "last_error": str(),
-		"key_id": str(), "artifact_type": str(), "algorithm": str(),
+		"key_id": str(), "artifact_type": str(), "algorithm": str(), "digest": {Type: "string", Description: "the signed digest in hex"},
 		"requested_by": str(), "approved_by": {Type: "array", Items: str()}, "approved_at": timestamp(),
 		"created_at": timestamp(), "updated_at": timestamp(),
 	}, "operation_id", "mode", "status", "request_hash", "transparency", "created_at", "updated_at")
@@ -5148,7 +5149,7 @@ func componentSchemas() map[string]*Schema {
 	}, "member", "revoked_token_count", "rotation_evidence", "ended")
 	apiTokenEndsSoon := &Schema{Type: "boolean", Description: "Replace the token now: it ends within 14 days, or a quarter of its life if that is shorter. False for a token that was made for less than a week. The answer to a request that uses such a token carries its end in the Trstctl-Token-Expires header."}
 	apiToken := object(map[string]*Schema{
-		"id": uuid(), "tenant_id": uuid(), "subject": str(), "minted_by": str(), "origin": {Type: "string", Enum: []string{"api", "host_cli"}, Description: "Where the token was minted: api (the served API) or host_cli (trstctl token create on the deployment host, or a token minted by one)."}, "scopes": {Type: "array", Items: str()},
+		"id": uuid(), "tenant_id": uuid(), "subject": str(), "minted_by": str(), "made_on_host_by": {Type: "string", Description: "The operating-system user who ran the host command that made the token; empty for a token made any other way."}, "made_on_host": {Type: "string", Description: "The host name where that command ran."}, "origin": {Type: "string", Enum: []string{"api", "host_cli"}, Description: "Where the token was minted: api (the served API) or host_cli (trstctl token create on the deployment host, or a token minted by one)."}, "scopes": {Type: "array", Items: str()},
 		"expires_at": timestamp(), "created_at": timestamp(), "revoked_at": timestamp(),
 		"ends_soon":  apiTokenEndsSoon,
 		"revoked_by": str(), "revocation_reason": str(),
@@ -5157,7 +5158,7 @@ func componentSchemas() map[string]*Schema {
 		"subject": str(), "scopes": {Type: "array", Items: str()}, "expires_at": timestamp(),
 	}, "subject", "scopes")
 	apiTokenCreateResp := object(map[string]*Schema{
-		"id": uuid(), "tenant_id": uuid(), "subject": str(), "minted_by": str(), "origin": {Type: "string", Enum: []string{"api", "host_cli"}}, "scopes": {Type: "array", Items: str()},
+		"id": uuid(), "tenant_id": uuid(), "subject": str(), "minted_by": str(), "made_on_host_by": str(), "made_on_host": str(), "origin": {Type: "string", Enum: []string{"api", "host_cli"}}, "scopes": {Type: "array", Items: str()},
 		"expires_at": timestamp(), "ends_soon": apiTokenEndsSoon, "created_at": timestamp(), "token": str(),
 	}, "id", "tenant_id", "subject", "minted_by", "scopes", "created_at", "ends_soon", "token")
 	apiTokenRevokeReq := object(map[string]*Schema{"reason": str()})
@@ -8955,11 +8956,17 @@ func componentSchemas() map[string]*Schema {
 		"items": {Type: "array", Items: &Schema{Ref: "#/components/schemas/CodeSigningKeyStatus"}},
 	}, "items")
 	codeSigningKeyStateRequest := object(map[string]*Schema{"reason": {Type: "string", Description: "why the key is switched off or on again, at most 500 characters"}}, "reason")
+	codeSigningKeyIssueRequest := object(map[string]*Schema{
+		"ca_id":        {Type: "string", Description: "the trstctl CA that issues the certificate"},
+		"profile_name": {Type: "string", Description: "the code-signing profile the certificate is issued under"},
+		"common_name":  {Type: "string", Description: "the publisher name; optional when the profile lists exactly one"},
+		"ttl_seconds":  {Type: "integer", Description: "validity asked for; default 90 days, or the profile's ceiling if lower"},
+	}, "ca_id", "profile_name")
 	codeSigningKeyCSRRequest := object(map[string]*Schema{"common_name": str()}, "common_name")
 	codeSigningKeyCSR := object(map[string]*Schema{"key_id": str(), "csr_pem": str()}, "key_id", "csr_pem")
 	codeSigningSignature := object(map[string]*Schema{
 		"operation_id": {Type: "string", Description: "the signing operation; read its transparency entry by it (P9-L2)"},
-		"algorithm":    str(), "key_id": str(), "artifact_type": str(),
+		"algorithm":    str(), "key_id": str(), "artifact_type": str(), "digest": {Type: "string", Description: "the signed digest in hex"},
 		"signature": {Type: "string", Format: "byte"}, "public_key_der": {Type: "string", Format: "byte"},
 		"fulcio_san": str(), "fulcio_issuer": str(), "transparency_destination": str(),
 	}, "algorithm", "artifact_type", "signature", "public_key_der")
@@ -10759,6 +10766,7 @@ func componentSchemas() map[string]*Schema {
 		"CodeSigningKeyCertificateAttach":    codeSigningKeyCertificateAttach,
 		"CodeSigningKeyCertificateDetached":  codeSigningKeyCertificateDetached,
 		"CodeSigningKeyCSRRequest":           codeSigningKeyCSRRequest,
+		"CodeSigningKeyIssueRequest":         codeSigningKeyIssueRequest,
 		"CodeSigningKeyStatus":               codeSigningKeyStatus,
 		"CodeSigningKeyList":                 codeSigningKeyList,
 		"CodeSigningKeyStateRequest":         codeSigningKeyStateRequest,

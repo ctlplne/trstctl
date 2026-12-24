@@ -2690,6 +2690,8 @@ export interface Api {
   approveApprovalRequest(id: string, intentDigest: string, options?: SingleOperatorApprovalOptions): Promise<ApprovalRequestDecision>;
   /** AUD-77: deny the immutable request itself; never mutate its target resource. */
   denyApprovalRequest(id: string, intentDigest: string, reason: string): Promise<ApprovalRequestDecision>;
+  /** The requester takes back a request that nobody has used. */
+  withdrawApprovalRequest(id: string): Promise<PendingApprovalRequest>;
   /** With a limit, that many rows. The summaries always count all of them. */
   nhiInventory(options?: { limit?: number }): Promise<NHIInventory>;
   nhiShadowPosture(): Promise<NHIShadowPosture>;
@@ -3848,6 +3850,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
       intent_digest: intentDigest,
       reason,
     }),
+  withdrawApprovalRequest: (id) => mutate<PendingApprovalRequest>("POST", `/api/v1/approval-requests/${encodeURIComponent(id)}/withdrawals`, {}),
   nhiInventory: (options) => req<NHIInventory>(`/api/v1/nhi/inventory${topRowsQueryString(options)}`),
   nhiShadowPosture: () => req<NHIShadowPosture>("/api/v1/nhi/posture/shadow"),
   nhiPolicyCompliance: () => req<NHIPolicyCompliance>("/api/v1/nhi/policy/compliance"),

@@ -231,3 +231,67 @@ func TestApprovalAlreadyGrantedKeepsTheRememberedKey(t *testing.T) {
 		t.Fatalf("keys = %v, want the first key again after the refused one", keys)
 	}
 }
+
+// Withdrawing takes only the request's ID; the server decides whose request it is.
+func TestApprovalRequestsWithdrawPostsTheWithdrawal(t *testing.T) {
+	var captured capture
+	srv := mockServer(t, http.StatusOK, `{"id":"r1","status":"superseded","ended_reason":"withdrawn_by_requester"}`, &captured)
+	env := cli.Env{Server: srv.URL, Token: "requester-token", Tenant: "tenant-1", HTTPClient: srv.Client(), ConfigDir: t.TempDir()}
+
+	code, _, stderr := run(t, []string{"approval-requests", "withdraw", "r1"}, env, "")
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0; stderr=%s", code, stderr)
+	}
+	if captured.Method != http.MethodPost || captured.Path != "/api/v1/approval-requests/r1/withdrawals" {
+		t.Fatalf("request = %s %s, want POST /api/v1/approval-requests/r1/withdrawals", captured.Method, captured.Path)
+	}
+	if captured.Header.Get("Idempotency-Key") == "" {
+		t.Fatal("a withdrawal is a mutation and carries an Idempotency-Key")
+	}
+}
+
+// One command asks for the certificate of a key: the flags become the request.
+func TestCodeSigningKeysIssueCertificateSendsTheRequest(t *testing.T) {
+	var captured capture
+	srv := mockServer(t, http.StatusOK, `{"key_id":"release-key"}`, &captured)
+	env := cli.Env{Server: srv.URL, Token: "operator-token", Tenant: "tenant-1", HTTPClient: srv.Client(), ConfigDir: t.TempDir()}
+
+	code, _, stderr := run(t, []string{"code-signing", "keys", "issue-certificate", "release-key", "--ca", "ca-1", "--profile", "release", "--ttl", "90d"}, env, "")
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0; stderr=%s", code, stderr)
+	}
+	if captured.Method != http.MethodPost || captured.Path != "/api/v1/code-signing/keys/release-key/certificate-issuances" {
+		t.Fatalf("request = %s %s", captured.Method, captured.Path)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(captured.Body, &body); err != nil {
+		t.Fatal(err)
+	}
+	if body["ca_id"] != "ca-1" || body["profile_name"] != "release" || body["ttl_seconds"] != float64(90*86400) || captured.Query != "" {
+		t.Fatalf("body = %v query = %q", body, captured.Query)
+	}
+	if code, _, stderr := run(t, []string{"code-signing", "keys", "issue-certificate", "release-key", "--profile", "release"}, env, ""); code == 0 || !strings.Contains(stderr, "requires --ca") {
+		t.Fatalf("without --ca: exit %d, stderr %q; want it to name the missing flag", code, stderr)
+	}
+	if code, _, stderr := run(t, []string{"code-signing", "keys", "issue-certificate", "release-key", "--ca", "c", "--profile", "p", "--ttl", "soon"}, env, ""); code == 0 || !strings.Contains(stderr, "--ttl") {
+		t.Fatalf("with a bad --ttl: exit %d, stderr %q", code, stderr)
+	}
+}
+
+// A command that waited for an approval forgets its key once the request was withdrawn, so that
+// asking again makes a new request instead of repeating the withdrawn one.
+func TestApprovalMemoryForgetsAKeyWhoseRequestWasWithdrawn(t *testing.T) {
+	var captured capture
+	body := `{"detail":"codesign: approval_required:codesign:abc request_id=r1 intent_digest=sha256:x: approval request r1 (sha256:x) was withdrawn by its requester","status":403}`
+	srv := mockServer(t, http.StatusForbidden, body, &captured)
+	dir := t.TempDir()
+	env := cli.Env{Server: srv.URL, Token: "t", Tenant: "tenant-1", HTTPClient: srv.Client(), ConfigDir: dir}
+
+	_, _, stderr := run(t, []string{"code-signing", "keys", "disable", "release-key", "--reason", "x"}, env, "")
+	if !strings.Contains(stderr, "ended") || strings.Contains(stderr, "second person must approve") {
+		t.Fatalf("stderr = %q; want the hint that the request ended", stderr)
+	}
+	if raw, err := os.ReadFile(filepath.Join(dir, "approval-keys.json")); err == nil && strings.Contains(string(raw), "key") {
+		t.Fatalf("the key of the withdrawn request is still remembered: %s", raw)
+	}
+}

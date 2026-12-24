@@ -862,6 +862,8 @@ export interface APIToken {
   ends_soon: boolean;
   expires_at?: string;
   id: string;
+  made_on_host?: string;
+  made_on_host_by?: string;
   minted_by: string;
   origin?: "api" | "host_cli";
   revocation_reason?: string;
@@ -883,6 +885,8 @@ export interface APITokenCreateResponse {
   ends_soon: boolean;
   expires_at?: string;
   id: string;
+  made_on_host?: string;
+  made_on_host_by?: string;
   minted_by: string;
   origin?: "api" | "host_cli";
   scopes: string[];
@@ -1617,7 +1621,7 @@ export interface ApplicationTicketStatus {
 }
 
 export interface Approval {
-  action: "issue" | "rotate" | "revoke" | "sign" | "csr" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+  action: "issue" | "rotate" | "revoke" | "sign" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
   approval_count: number;
   approvals: number;
   approver: string;
@@ -1629,7 +1633,7 @@ export interface Approval {
 }
 
 export interface ApprovalDecision {
-  action: "issue" | "rotate" | "revoke" | "sign" | "csr" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+  action: "issue" | "rotate" | "revoke" | "sign" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
   approval_count: number;
   approvals: number;
   approver: string;
@@ -3812,6 +3816,7 @@ export interface CodeSigningIdentity {
   approved_by?: string[];
   artifact_type?: string;
   created_at: string;
+  digest?: string;
   key_id?: string;
   last_error?: string;
   mode: "managed" | "keyless";
@@ -3863,6 +3868,13 @@ export interface CodeSigningKeyCertificateDetached {
   configured_chain_served: boolean;
   key_id: string;
   leaf_fingerprint: string;
+}
+
+export interface CodeSigningKeyIssueRequest {
+  ca_id: string;
+  common_name?: string;
+  profile_name: string;
+  ttl_seconds?: number;
 }
 
 export interface CodeSigningKeyList {
@@ -3949,6 +3961,7 @@ export interface CodeSigningRequest {
 export interface CodeSigningSignature {
   algorithm: string;
   artifact_type: string;
+  digest?: string;
   fulcio_issuer?: string;
   fulcio_san?: string;
   key_id?: string;
@@ -11050,11 +11063,12 @@ export interface PQCPilotWaveRequest {
 }
 
 export interface PendingApprovalRequest {
-  action: "issue" | "rotate" | "revoke" | "sign" | "csr" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+  action: "issue" | "rotate" | "revoke" | "sign" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
   approval_count: number;
   asked?: { argument: string; text: string }[];
   certificate_review?: CertificateSigningReview;
   created_at: string;
+  ended_reason?: "withdrawn_by_requester";
   evidence_refs: string[];
   expires_at: string;
   from_state?: string;

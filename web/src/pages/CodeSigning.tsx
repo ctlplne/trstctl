@@ -11,6 +11,7 @@ import { useCapabilityExecution } from "@/lib/capabilities";
 import { CodeSigningWorkflow } from "@/pages/codesigning/CodeSigningWorkflow";
 import { CodeSigningKeys } from "@/pages/codesigning/CodeSigningKeys";
 import { CodeSigningKeyCertificate } from "@/pages/codesigning/CodeSigningKeyCertificate";
+import { CodeSigningKeyIssueForm } from "@/pages/codesigning/CodeSigningKeyIssue";
 import { CodeSigningKeyCSRForm } from "@/pages/codesigning/CodeSigningKeyCSR";
 import { CodeSigningRekorEntry } from "@/pages/codesigning/CodeSigningRekorEntry";
 
@@ -166,6 +167,10 @@ export function CodeSigning() {
 
       <SectionCard title={t("codesign.keyCertificate.title")} description={t("codesign.keyCertificate.description")}>
         <CodeSigningKeyCertificate />
+      </SectionCard>
+
+      <SectionCard title={t("codesign.issue.title")} description={t("codesign.issue.description")}>
+        <CodeSigningKeyIssueForm />
       </SectionCard>
 
       <SectionCard title={t("codesign.csr.title")} description={t("codesign.csr.description")}>

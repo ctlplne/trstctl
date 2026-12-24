@@ -65,6 +65,8 @@ type ApprovalStatusChanged struct {
 	Status        string    `json:"status"`
 	ChangedAt     time.Time `json:"changed_at"`
 	ReplacementID string    `json:"replacement_id,omitempty"`
+	// EndedReason says why a request ended without a decision; see store.EndedReasonWithdrawn.
+	EndedReason string `json:"ended_reason,omitempty"`
 }
 
 // OperationApprovalDecisionEventID gives one request/digest/principal exactly
@@ -128,7 +130,7 @@ func (p *Projector) applyOperationApprovalTx(ctx context.Context, tx pgx.Tx, eve
 			return true, err
 		}
 		return true, p.store.ApplyOperationApprovalStatusTx(ctx, tx, event.TenantID,
-			payload.RequestID, payload.IntentDigest, payload.Status, payload.ChangedAt)
+			payload.RequestID, payload.IntentDigest, payload.Status, payload.EndedReason, payload.ChangedAt)
 	default:
 		return false, nil
 	}

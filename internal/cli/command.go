@@ -25,6 +25,7 @@ const (
 	bodyTransition                         // lifecycle JSON from -f or issuance from a public --csr file
 	bodyReasonFlag                         // --reason wrapped as {"reason": text}
 	bodyUncertainRelease                   // --reason, --acknowledge and --approval-request-id wrapped as an uncertain-delivery release
+	bodyKeyCertificate                     // --ca, --profile, --common-name and --ttl wrapped as a code-signing key certificate request
 )
 
 // Command maps a CLI invocation to one API operation, so the command set is
@@ -261,6 +262,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"approval-requests", "list"}, Method: "GET", Path: "/api/v1/approval-requests", Query: []string{"status", "limit", "cursor"}, Summary: "List a paginated queue of genuine immutable operation approval requests"},
 	{Name: []string{"approval-requests", "approve"}, Method: "POST", Path: "/api/v1/approval-requests/{id}/approvals", Body: bodyIntentDigest, SingleOperator: true, Summary: "Approve an exact immutable request ID and intent digest"},
 	{Name: []string{"approval-requests", "deny"}, Method: "POST", Path: "/api/v1/approval-requests/{id}/denials", Body: bodyIntentDigestReason, Summary: "Deny an exact immutable request with its digest and a review reason"},
+	{Name: []string{"approval-requests", "withdraw"}, Method: "POST", Path: "/api/v1/approval-requests/{id}/withdrawals", Body: bodyNone, Summary: "Withdraw your own approval request that is pending or approved and not used"},
 	{Name: []string{"integrations", "slack", "status"}, Method: "GET", Path: "/api/v1/integrations/slack", Summary: "Show this tenant's Slack app install and approval channel"},
 	{Name: []string{"integrations", "slack", "install"}, Method: "POST", Path: "/api/v1/integrations/slack/install", Summary: "Start installing the Slack app: prints Slack's consent URL, valid for ten minutes and once"},
 	{Name: []string{"integrations", "slack", "channels"}, Method: "GET", Path: "/api/v1/integrations/slack/channels", Summary: "List the workspace channels the Slack app can see"},
@@ -1084,6 +1086,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"code-signing", "keys", "attach-certificate"}, Method: "PUT", Path: "/api/v1/code-signing/keys/{key_id}/certificate", Body: bodyFile, Summary: "Attach or rotate a managed code-signing key's certificate chain, checked against the key, without a restart"},
 	{Name: []string{"code-signing", "keys", "detach-certificate"}, Method: "DELETE", Path: "/api/v1/code-signing/keys/{key_id}/certificate", Summary: "Remove the certificate chain attached to a managed code-signing key; the configured chain, if any, is served again"},
 	{Name: []string{"code-signing", "keys", "list"}, Method: "GET", Path: "/api/v1/code-signing/keys", Summary: "List the code-signing keys: state, where each is held, the certificate that names it and when it last signed"},
+	{Name: []string{"code-signing", "keys", "issue-certificate"}, Method: "POST", Path: "/api/v1/code-signing/keys/{key_id}/certificate-issuances", Query: []string{"ca", "profile", "common_name", "ttl"}, Body: bodyKeyCertificate, Summary: "Get the certificate of a code-signing key from one of your CAs: the key signs a request, the CA issues it under the profile, and the certificate is attached to the key"},
 	{Name: []string{"code-signing", "keys", "disable"}, Method: "POST", Path: "/api/v1/code-signing/keys/{key_id}/disable", Body: bodyReasonFlag, Summary: "Switch a code-signing key off: it refuses to sign until it is switched on again"},
 	{Name: []string{"code-signing", "keys", "enable"}, Method: "POST", Path: "/api/v1/code-signing/keys/{key_id}/enable", Body: bodyReasonFlag, Summary: "Switch a code-signing key on again"},
 	{Name: []string{"code-signing", "keys", "csr"}, Method: "POST", Path: "/api/v1/code-signing/keys/{key_id}/csr", Body: bodyFile, Summary: "Get a certificate request signed by a managed code-signing key inside the signer"},

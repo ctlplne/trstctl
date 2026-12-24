@@ -5,7 +5,6 @@ package orchestrator
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -15,8 +14,8 @@ import (
 )
 
 // WithdrawOperationApproval lets the requester take back a request nobody has
-// used yet. It records the same terminal status event a replacement request
-// records, so the request can no longer be approved or consumed, and a replay
+// used yet. It records the terminal status event a replacement request records,
+// with the reason that the requester withdrew it, so the request can no longer be approved or consumed, and a replay
 // of the event log reaches the same state. A request that is already decided
 // against, expired, replaced or used is left as it is.
 func (o *Orchestrator) WithdrawOperationApproval(ctx context.Context, tenantID, requestID, requester string) (store.OperationApprovalRequest, error) {
@@ -46,9 +45,9 @@ func (o *Orchestrator) WithdrawOperationApproval(ctx context.Context, tenantID, 
 		case store.ApprovalStatusExpired:
 			return store.ErrApprovalExpired
 		default:
-			return fmt.Errorf("%w: a request that was decided against cannot be withdrawn", store.ErrApprovalNotReady)
+			return store.ErrApprovalNotWithdrawable
 		}
-		if err := o.changeOperationApprovalStatusTx(ctx, tx, tenantID, request, store.ApprovalStatusSuperseded, "", now); err != nil {
+		if err := o.endOperationApprovalTx(ctx, tx, tenantID, request, store.ApprovalStatusSuperseded, "", store.EndedReasonWithdrawn, now); err != nil {
 			return err
 		}
 		result, err = o.store.GetOperationApprovalTx(ctx, tx, tenantID, requestID)
@@ -79,7 +78,7 @@ func (o *Orchestrator) WithdrawOperationApprovalsRequestedBy(ctx context.Context
 			switch {
 			case err == nil:
 				withdrawn++
-			case errors.Is(err, store.ErrApprovalConsumed), errors.Is(err, store.ErrApprovalExpired), errors.Is(err, store.ErrApprovalNotReady):
+			case errors.Is(err, store.ErrApprovalConsumed), errors.Is(err, store.ErrApprovalExpired), errors.Is(err, store.ErrApprovalNotWithdrawable):
 				// It ended in another way since it was listed.
 			default:
 				return withdrawn, err

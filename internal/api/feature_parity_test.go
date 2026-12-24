@@ -420,7 +420,7 @@ func openAPIOperationIDs(t *testing.T, doc map[string]any) map[string]bool {
 	// M0084 adds getACMECAAPolicy and putACMECAAPolicy (848).
 	// C0463 adds listSSHKRLAdoptions, getSSHKRLAdoption and resetSSHKRLAdoption (851).
 	// C0374 adds detachCodeSigningKeyCertificate (852).
-	// The code-signing key list, disable and enable add three more.
+	// The code-signing key list, disable and enable add three more, withdrawing an approval request one, and getting a key's certificate from a CA one.
 	// C0385 adds the three TPM quote challenge operations (855).
 	// The tenant single-operator setting adds getSingleOperator and putSingleOperator (857).
 	// The tenant provider permissions add getProviderPermissions and putProviderPermissions (859).
@@ -455,8 +455,8 @@ func openAPIOperationIDs(t *testing.T, doc map[string]any) map[string]bool {
 			t.Fatalf("OpenAPI %s %s = %v, want %s", want.method, want.path, op["operationId"], want.id)
 		}
 	}
-	if len(out) != 904 {
-		t.Fatalf("OpenAPI operationIds = %d, want 904", len(out))
+	if len(out) != 906 {
+		t.Fatalf("OpenAPI operationIds = %d, want 906", len(out))
 	}
 	return out
 }

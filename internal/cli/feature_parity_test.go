@@ -518,9 +518,9 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	// `compliance report-schedules run` to 968, on the compliance reporting row. The
 	// person's own access requests, their withdrawal and their own profile make 971; listing the people who signed in through a provider and ending their sessions make 973.
 	// The restore notice's two commands and `revocation compare` make 976, and the
-	// code-signing key list, disable and enable make 979.
-	if len(out) != 979 {
-		t.Fatalf("CLI commands = %d, want 979", len(out))
+	// code-signing key list, disable and enable make 979, withdrawing an approval request 980, and getting a key's certificate from a CA 981.
+	if len(out) != 981 {
+		t.Fatalf("CLI commands = %d, want 981", len(out))
 	}
 	return out
 }

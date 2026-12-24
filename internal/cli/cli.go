@@ -469,6 +469,9 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		if status == http.StatusForbidden && idemKey != "" && approvalIsWaiting(respBody) {
 			_, _ = fmt.Fprintf(stderr, "hint: a second person must approve this request. When they have, run the same command again.%s\n", sameKeyHint(memory, idemKey))
 		}
+		if status == http.StatusForbidden && idemKey != "" && approvalEndedFor(respBody) {
+			_, _ = fmt.Fprintln(stderr, "hint: the request for this command ended. Run the command again to ask anew; it starts with a new Idempotency-Key.")
+		}
 		if status == http.StatusBadRequest && *tenant == "" && slices.Equal(cmd.Name, []string{"secrets", "login"}) {
 			_, _ = fmt.Fprintln(stderr, "hint: machine login needs a tenant; pass --tenant <tenant-id> or set TRSTCTL_TENANT")
 		}
@@ -780,6 +783,31 @@ func buildRequest(cmd Command, args []string, stdin io.Reader) (path string, que
 		}
 		query.Del("reason")
 		body, err = json.Marshal(map[string]string{"reason": reason})
+		if err != nil {
+			return "", nil, nil, false, err
+		}
+	}
+	if cmd.Body == bodyKeyCertificate {
+		for _, name := range []string{"ca", "profile"} {
+			if strings.TrimSpace(query.Get(name)) == "" {
+				return "", nil, nil, false, fmt.Errorf("%s requires --%s", strings.Join(cmd.Name, " "), name)
+			}
+		}
+		issue := map[string]any{"ca_id": strings.TrimSpace(query.Get("ca")), "profile_name": strings.TrimSpace(query.Get("profile"))}
+		if name := strings.TrimSpace(query.Get("common_name")); name != "" {
+			issue["common_name"] = name
+		}
+		if ttl := strings.TrimSpace(query.Get("ttl")); ttl != "" {
+			seconds, err := parseCertificateTTL(ttl)
+			if err != nil {
+				return "", nil, nil, false, err
+			}
+			issue["ttl_seconds"] = seconds
+		}
+		for _, name := range []string{"ca", "profile", "common_name", "ttl"} {
+			query.Del(name)
+		}
+		body, err = json.Marshal(issue)
 		if err != nil {
 			return "", nil, nil, false, err
 		}
@@ -1354,10 +1382,16 @@ func approvalIsWaiting(body []byte) bool {
 		Detail            string `json:"detail"`
 		ApprovalRequestID string `json:"approval_request_id"`
 	}
-	if json.Unmarshal(body, &problem) != nil || problem.Code == "approval_denied" {
+	if json.Unmarshal(body, &problem) != nil || problem.Code == "approval_denied" || approvalEndedInText(problem.Detail) {
 		return false
 	}
 	return problem.ApprovalRequestID != "" || strings.Contains(problem.Detail, "approval_required:")
+}
+
+// approvalEndedFor reports a refusal that says the approval request of the command ended
+// without being used.
+func approvalEndedFor(body []byte) bool {
+	return classifyApprovalAnswer(body) == approvalFinished
 }
 
 // rememberApprovalKey keeps the key of a command that waits for an approval and
@@ -1385,4 +1419,20 @@ func sameKeyHint(memory *approvalMemory, key string) string {
 		return " It reuses the Idempotency-Key of this attempt, so the approval still counts."
 	}
 	return " Use --idempotency-key " + key + " so the approval still counts."
+}
+
+// parseCertificateTTL reads a validity such as 90d, 2160h or 7776000s into seconds.
+func parseCertificateTTL(text string) (int64, error) {
+	if days, ok := strings.CutSuffix(text, "d"); ok {
+		n, err := strconv.ParseInt(days, 10, 32)
+		if err != nil || n <= 0 {
+			return 0, fmt.Errorf("--ttl %q: use a positive number of days such as 90d, or a duration such as 2160h", text)
+		}
+		return n * 86400, nil
+	}
+	d, err := time.ParseDuration(text)
+	if err != nil || d < time.Second {
+		return 0, fmt.Errorf("--ttl %q: use a number of days such as 90d, or a duration such as 2160h", text)
+	}
+	return int64(d / time.Second), nil
 }

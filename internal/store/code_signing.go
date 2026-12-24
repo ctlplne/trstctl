@@ -234,6 +234,8 @@ type CodeSigningIdentityRow struct {
 	KeyID        string
 	ArtifactType string
 	Algorithm    string
+	// Digest is the hex digest the signature covers; it is empty for an answer stored before it was kept.
+	Digest string
 }
 
 // CodeSigningOperationCounts counts a tenant's signing operations.
@@ -316,9 +318,10 @@ func (s *Store) ListCodeSigningIdentities(ctx context.Context, tenantID, destina
 				KeyID        string `json:"key_id"`
 				ArtifactType string `json:"artifact_type"`
 				Algorithm    string `json:"algorithm"`
+				Digest       string `json:"digest"`
 			}
 			if len(response) > 0 && json.Unmarshal(response, &answer) == nil {
-				row.KeyID, row.ArtifactType, row.Algorithm = answer.KeyID, answer.ArtifactType, answer.Algorithm
+				row.KeyID, row.ArtifactType, row.Algorithm, row.Digest = answer.KeyID, answer.ArtifactType, answer.Algorithm, answer.Digest
 			}
 			// The Rekor handler refuses to acknowledge an entry whose signed
 			// receipt does not verify, so a delivered row IS a verified entry.

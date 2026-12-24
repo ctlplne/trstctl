@@ -233,6 +233,9 @@ func operationApprovalRequesterDenialReason(request store.OperationApprovalReque
 	case store.ApprovalStatusConsumed:
 		return prefix + " already consumed"
 	case store.ApprovalStatusSuperseded:
+		if request.EndedReason == store.EndedReasonWithdrawn {
+			return prefix + " was withdrawn by its requester"
+		}
 		return prefix + " superseded because its target or immutable intent drifted"
 	case store.ApprovalStatusDenied:
 		return deniedText(prefix, deniedBy, denialReason)
@@ -343,6 +346,27 @@ func (r storeApprovalRecorder) ListApprovalRequests(ctx context.Context, tenantI
 	return out, nil
 }
 
+// WithdrawApprovalRequest ends a request of the caller that nobody has used. A request
+// of somebody else is reported as not found.
+func (r storeApprovalRecorder) WithdrawApprovalRequest(ctx context.Context, tenantID, requestID string, isOwn func(requester string) (bool, error)) (api.ApprovalRequestRecord, error) {
+	request, err := r.store.GetOperationApproval(ctx, tenantID, requestID)
+	if err != nil {
+		return api.ApprovalRequestRecord{}, err
+	}
+	own, err := isOwn(request.Requester)
+	if err != nil {
+		return api.ApprovalRequestRecord{}, err
+	}
+	if !own {
+		return api.ApprovalRequestRecord{}, store.ErrApprovalRequestNotFound
+	}
+	row, err := r.orch.WithdrawOperationApproval(ctx, tenantID, requestID, request.Requester)
+	if err != nil {
+		return api.ApprovalRequestRecord{}, err
+	}
+	return approvalRequestRecord(row), nil
+}
+
 func (r storeApprovalRecorder) RecordApproval(ctx context.Context, tenantID string, decision api.ApprovalDecisionCommand) (api.ApprovalRequestRecord, error) {
 	row, err := r.orch.RecordOperationApprovalDecision(ctx, tenantID, orchestrator.OperationApprovalDecision{
 		RequestID: decision.RequestID, IntentDigest: decision.IntentDigest,
@@ -365,7 +389,7 @@ func approvalRequestRecord(row store.OperationApprovalRequest) api.ApprovalReque
 		ToState: row.ToState, TargetVersion: strconv.FormatUint(row.TargetVersion, 10),
 		Reason: row.Reason, EvidenceRefs: append([]string(nil), row.EvidenceRefs...),
 		ApprovalCount: row.ApprovalCount, RequiredApprovals: row.RequiredApprovals,
-		Status: row.Status, CreatedAt: row.CreatedAt.UTC().Format(time.RFC3339Nano),
+		Status: row.Status, EndedReason: row.EndedReason, CreatedAt: row.CreatedAt.UTC().Format(time.RFC3339Nano),
 		ExpiresAt: row.ExpiresAt.UTC().Format(time.RFC3339Nano),
 	}
 }

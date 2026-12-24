@@ -1227,7 +1227,7 @@ func (s *servedCodeSigningService) executeCommand(ctx context.Context, op store.
 		}
 		return api.CodeSigningResponse{
 				OperationID: op.OperationID, Algorithm: sig.Algorithm, KeyID: sig.KeyID, ArtifactType: sig.ArtifactType,
-				Signature: sig.Value, PublicKeyDER: sig.PublicKeyDER,
+				Digest: fmt.Sprintf("%x", command.Digest), Signature: sig.Value, PublicKeyDER: sig.PublicKeyDER,
 				TransparencyDestination: s.cfg.RekorDestination,
 			}, codeSigningTransparencyPayload{
 				Mode: "key", Principal: command.Principal, KeyID: sig.KeyID,
@@ -1571,7 +1571,7 @@ func (s *Server) CodeSigningIdentities(ctx context.Context, tenantID string) ([]
 			OperationID: row.OperationID, Mode: row.Mode, Status: row.Status,
 			RequestHash: row.RequestHash, Transparency: row.Transparency,
 			TransparencyError: row.TransparencyError, LastError: row.LastError,
-			KeyID: row.KeyID, ArtifactType: row.ArtifactType, Algorithm: row.Algorithm,
+			KeyID: row.KeyID, ArtifactType: row.ArtifactType, Algorithm: row.Algorithm, Digest: row.Digest,
 			CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 		}
 		if approval, ok := approvals[eventIDs[i]]; ok {

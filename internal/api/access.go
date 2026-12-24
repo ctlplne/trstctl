@@ -116,6 +116,10 @@ type apiTokenResponse struct {
 	TenantID string `json:"tenant_id"`
 	Subject  string `json:"subject"`
 	MintedBy string `json:"minted_by"`
+	// MadeOnHostBy and MadeOnHost say who ran the host command that made the token, and where:
+	// the operating-system user and the host name. They are empty for any other token.
+	MadeOnHostBy string `json:"made_on_host_by,omitempty"`
+	MadeOnHost   string `json:"made_on_host,omitempty"`
 	// Origin is where the token was minted: "api" for the served API, or
 	// "host_cli" for `trstctl token create` on the deployment host (or a token
 	// minted by one that was). A claimed tenant's trust switches refuse a
@@ -671,7 +675,7 @@ func toMemberResponse(m store.TenantMember) memberResponse {
 
 func toAPITokenResponse(t store.APITokenRecord) apiTokenResponse {
 	return apiTokenResponse{
-		ID: t.ID, TenantID: t.TenantID, Subject: t.Subject, MintedBy: t.MintedBy, Origin: t.EffectiveOrigin(), Scopes: append([]string(nil), t.Scopes...),
+		ID: t.ID, TenantID: t.TenantID, Subject: t.Subject, MintedBy: t.MintedBy, MadeOnHostBy: t.MadeOnHostBy, MadeOnHost: t.MadeOnHost, Origin: t.EffectiveOrigin(), Scopes: append([]string(nil), t.Scopes...),
 		ExpiresAt: t.ExpiresAt, EndsSoon: t.EndsSoon(time.Now()), CreatedAt: t.CreatedAt, RevokedAt: t.RevokedAt,
 		RevokedBy: t.RevokedBy, RevocationReason: t.RevocationReason,
 	}

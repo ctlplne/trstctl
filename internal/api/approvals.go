@@ -45,8 +45,10 @@ type ApprovalRequestRecord struct {
 	ApprovalCount     int                       `json:"approval_count"`
 	RequiredApprovals int                       `json:"required_approvals"`
 	Status            string                    `json:"status"`
-	CreatedAt         string                    `json:"created_at"`
-	ExpiresAt         string                    `json:"expires_at"`
+	// EndedReason is "withdrawn_by_requester" when the requester took the request back.
+	EndedReason string `json:"ended_reason,omitempty"`
+	CreatedAt   string `json:"created_at"`
+	ExpiresAt   string `json:"expires_at"`
 }
 
 type ApprovalDecisionCommand struct {
@@ -579,7 +581,7 @@ var approvalOperations = [...]struct {
 	{"ephemeral", authz.CertsIssue, []string{"issue"}},
 	{"code_signing", authz.CertsIssue, []string{"sign"}},
 	// C0374: changes to the key's certificate belong to key reviewers.
-	{"code_signing", authz.KeysApprove, []string{"csr", "attach_certificate", "detach_certificate", "disable_key", "enable_key"}},
+	{"code_signing", authz.KeysApprove, []string{"csr", "issue_certificate", "attach_certificate", "detach_certificate", "disable_key", "enable_key"}},
 	{"ssh_trust_rollout", authz.CertsIssue, []string{"apply"}},
 	// C0463: adopting a revocation is permanent.
 	{"ssh_krl_adoption", authz.SSHKRLAdopt, []string{"adopt"}},
@@ -762,8 +764,12 @@ func approvalAPIError(err error) error {
 		return errStatus(http.StatusForbidden, "approve this request in the console, where you are signed in: a token of yours may be the program that asked for it")
 	case errors.Is(err, store.ErrApprovalExpired):
 		return errStatus(http.StatusConflict, "approval request expired")
+	case errors.Is(err, store.ErrApprovalWithdrawn):
+		return errStatus(http.StatusConflict, "the requester withdrew this request, so there is nothing to decide. Ask them to make it again if the change is still needed")
 	case errors.Is(err, store.ErrApprovalSuperseded):
 		return errStatus(http.StatusConflict, "approval request superseded")
+	case errors.Is(err, store.ErrApprovalNotWithdrawable):
+		return errStatus(http.StatusConflict, "a reviewer denied this request, so it cannot be withdrawn")
 	case errors.Is(err, store.ErrApprovalConsumed):
 		return errStatus(http.StatusConflict, "approval authority already consumed")
 	case errors.Is(err, store.ErrApprovalDrifted):

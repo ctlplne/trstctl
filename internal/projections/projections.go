@@ -5159,6 +5159,10 @@ type APITokenCreated struct {
 	// provider setting a tenant up); true is a recovery or an intrusion, and the
 	// tenant's history says which.
 	TenantClaimed bool `json:"tenant_claimed,omitempty"`
+	// MadeOnHostBy and MadeOnHost are the operating-system user and the host name of the host
+	// command that made the token.
+	MadeOnHostBy string `json:"made_on_host_by,omitempty"`
+	MadeOnHost   string `json:"made_on_host,omitempty"`
 }
 
 // apiTokenOrigin resolves a token's origin from its event: the fixed host
@@ -10390,6 +10394,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			ID: pl.ID, TenantID: e.TenantID, TokenHash: pl.TokenHash, Subject: pl.Subject,
 			Scopes: pl.Scopes, ExpiresAt: pl.ExpiresAt, CreatedAt: e.Time,
 			Delegated: apiTokenMintedForAnother(e.Actor, pl.Subject), MintedBy: apiTokenMinter(e.Actor), MintedVia: pl.MintedVia, Origin: apiTokenOrigin(e.Actor, pl.Origin), EventSequence: e.Sequence,
+			MadeOnHostBy: pl.MadeOnHostBy, MadeOnHost: pl.MadeOnHost,
 		})
 	case EventAPITokenRevoked:
 		var pl APITokenRevoked
