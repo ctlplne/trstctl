@@ -1172,11 +1172,11 @@ func (s *Store) withRestoreActivityOnLease(ctx context.Context, lease *restoreAc
 	var pending *ingressStart
 	if single && kind == "ingress" && ctx.Value(ingressStartBesideKey{}) != nil {
 		pending = &ingressStart{done: make(chan struct{})}
-		go func() {
+		go func(ctx context.Context) {
 			defer close(pending.done)
 			defer lease.mu.Unlock()
 			pending.err = lease.startAtOnce(ctx, starting)
-		}()
+		}(ctx)
 		ctx = context.WithValue(ctx, ingressStartContextKey{}, pending)
 	} else {
 		err := lease.start(ctx, starting)
