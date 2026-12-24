@@ -254,23 +254,33 @@ func TestCR115HeldExternalCAOutputMustMatchPinnedProfile(t *testing.T) {
 		Serial: wrongInfo.SerialNumber, NotAfter: wrongInfo.NotAfter, Issuer: "cr115-held-upstream"}}
 	svc := ca.NewIssuanceService(upstream, orchestrator.NewIdempotency(s), orchestrator.NewOutbox(s), s,
 		ca.WithAuditLog(log), ca.WithOutboxIssueWorker(authorityID, nil))
-	issueCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	// The caller waits for the CA's answer. It gives up once the request is queued, however long
+	// queueing takes on a busy host.
+	issueCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	_, _ = svc.Issue(issueCtx, ca.IssueRequest{TenantID: tenantA, CSR: cleanCSR, DNSNames: []string{"app.allowed.example"},
-		TTL: time.Hour, ProfileName: "web", Protocol: "api", RequestBinding: "cr115-clean-bound-request"}, "cr115-held-key")
-	pending, err := orchestrator.NewOutbox(s).Pending(ctx, tenantA)
-	if err != nil {
-		t.Fatal(err)
-	}
+	issued := make(chan struct{})
+	go func() {
+		defer close(issued)
+		_, _ = svc.Issue(issueCtx, ca.IssueRequest{TenantID: tenantA, CSR: cleanCSR, DNSNames: []string{"app.allowed.example"},
+			TTL: time.Hour, ProfileName: "web", Protocol: "api", RequestBinding: "cr115-clean-bound-request"}, "cr115-held-key")
+	}()
 	var msg orchestrator.Message
-	for _, row := range pending {
-		if row.Destination == ca.DestinationExternalCAIssue && row.IdempotencyKey == "cr115-held-key" {
-			msg = orchestrator.Message{TenantID: tenantA, Destination: row.Destination, IdempotencyKey: row.IdempotencyKey, Payload: row.Payload}
+	for deadline := time.Now().Add(30 * time.Second); len(msg.Payload) == 0; time.Sleep(20 * time.Millisecond) {
+		pending, err := orchestrator.NewOutbox(s).Pending(ctx, tenantA)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range pending {
+			if row.Destination == ca.DestinationExternalCAIssue && row.IdempotencyKey == "cr115-held-key" {
+				msg = orchestrator.Message{TenantID: tenantA, Destination: row.Destination, IdempotencyKey: row.IdempotencyKey, Payload: row.Payload}
+			}
+		}
+		if len(msg.Payload) == 0 && time.Now().After(deadline) {
+			t.Fatal("profiled held issuance was not durably queued")
 		}
 	}
-	if len(msg.Payload) == 0 {
-		t.Fatal("profiled held issuance was not durably queued")
-	}
+	cancel()
+	<-issued
 	if err := svc.DeliverExternalIssue(ctx, msg); err == nil {
 		t.Fatal("upstream did not report its held request")
 	}
