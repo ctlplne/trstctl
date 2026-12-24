@@ -13,6 +13,7 @@ package crypto
 // interop (the EJBCA/OpenSSL `cmp` differential) is a CI-backstop, like SCEP's libest diff.
 
 import (
+	"bytes"
 	stdcrypto "crypto"
 	"crypto/ecdsa"
 	"crypto/rand"
@@ -144,6 +145,37 @@ func (e *CMPUnsupportedBodyError) Error() string {
 	return fmt.Sprintf("cmp: not a p10cr body (%s, tag %d)", e.Name, e.Tag)
 }
 
+// CMPRefusedError is a refusal of a request whose header parsed. It carries
+// that header so the server can answer with a signed CMP error message that
+// the client matches to its request, instead of a bare HTTP status.
+type CMPRefusedError struct {
+	Pvno          int
+	TransactionID []byte
+	SenderNonce   []byte
+	Err           error
+}
+
+func (e *CMPRefusedError) Error() string { return e.Err.Error() }
+func (e *CMPRefusedError) Unwrap() error { return e.Err }
+
+// CMPFailInfo is a PKIFailureInfo bit position (RFC 9810 section 5.2.3).
+type CMPFailInfo int
+
+const (
+	// CMPFailBadRequest is badRequest(2): the request is not one this server answers.
+	CMPFailBadRequest CMPFailInfo = 2
+	// CMPFailSignerNotTrusted is signerNotTrusted(20): the protection certificate is not accepted.
+	CMPFailSignerNotTrusted CMPFailInfo = 20
+	// CMPFailNotAuthorized is notAuthorized(23): the sender may not ask for this.
+	CMPFailNotAuthorized CMPFailInfo = 23
+)
+
+func (f CMPFailInfo) bitString() asn1.BitString {
+	bytes := make([]byte, int(f)/8+1)
+	bytes[int(f)/8] = 0x80 >> (int(f) % 8)
+	return asn1.BitString{Bytes: bytes, BitLength: int(f) + 1}
+}
+
 // cmpBodyNames are the PKIBody choices of RFC 4210 section 5.1.2 by tag.
 var cmpBodyNames = [...]string{
 	0: "ir", 1: "ip", 2: "cr", 3: "cp", 4: "p10cr", 5: "popdecc", 6: "popdecr", 7: "kur", 8: "kup",
@@ -170,18 +202,31 @@ type cmpErrorMsgContent struct {
 // BuildCMPErrorResponse builds a signature-protected CMP error message for a
 // request the server cannot serve, echoing the request's transaction id and
 // nonce. The text goes in the status string and the error details, where
-// `openssl cmp` prints it.
-func BuildCMPErrorResponse(text string, signerCertDER []byte, signer DigestSigner, req *CMPUnsupportedBodyError) ([]byte, error) {
+// `openssl cmp` prints it. extraCertsDER follow the signer certificate so a
+// client that trusts only a root can build the path.
+func BuildCMPErrorResponse(text string, signerCertDER []byte, signer DigestSigner, req *CMPUnsupportedBodyError, extraCertsDER ...[]byte) ([]byte, error) {
+	return BuildCMPRefusal(text, CMPFailBadRequest, signerCertDER, signer, req.Pvno, req.TransactionID, req.SenderNonce, extraCertsDER...)
+}
+
+// BuildCMPRefusal builds a signed CMP error message with the given failure bit
+// for the request that carried pvno, transactionID and senderNonce.
+func BuildCMPRefusal(text string, fail CMPFailInfo, signerCertDER []byte, signer DigestSigner, pvno int, transactionID, senderNonce []byte, extraCertsDER ...[]byte) ([]byte, error) {
 	adapter, err := newX509Signer(signer)
 	if err != nil {
 		return nil, fmt.Errorf("cmp: response signer: %w", err)
 	}
-	return buildCMPErrorResponse(text, signerCertDER, adapter, req)
+	return buildCMPErrorResponse(text, fail, signerCertDER, adapter, pvno, transactionID, senderNonce, extraCertsDER)
 }
 
 // BuildCMPErrorResponseWithKey is BuildCMPErrorResponse for a protection key
 // held in this process as PKCS#8.
 func BuildCMPErrorResponseWithKey(text string, caCertDER, caKeyPKCS8 []byte, req *CMPUnsupportedBodyError) ([]byte, error) {
+	return BuildCMPRefusalWithKey(text, CMPFailBadRequest, caCertDER, caKeyPKCS8, req.Pvno, req.TransactionID, req.SenderNonce)
+}
+
+// BuildCMPRefusalWithKey is BuildCMPRefusal for a protection key held in this
+// process as PKCS#8.
+func BuildCMPRefusalWithKey(text string, fail CMPFailInfo, caCertDER, caKeyPKCS8 []byte, pvno int, transactionID, senderNonce []byte) ([]byte, error) {
 	key, err := x509.ParsePKCS8PrivateKey(caKeyPKCS8)
 	if err != nil {
 		return nil, fmt.Errorf("cmp: parse key: %w", err)
@@ -190,10 +235,10 @@ func BuildCMPErrorResponseWithKey(text string, caCertDER, caKeyPKCS8 []byte, req
 	if !ok {
 		return nil, errors.New("cmp: key is not a signer")
 	}
-	return buildCMPErrorResponse(text, caCertDER, signer, req)
+	return buildCMPErrorResponse(text, fail, caCertDER, signer, pvno, transactionID, senderNonce, nil)
 }
 
-func buildCMPErrorResponse(text string, caCertDER []byte, key stdcrypto.Signer, req *CMPUnsupportedBodyError) ([]byte, error) {
+func buildCMPErrorResponse(text string, fail CMPFailInfo, caCertDER []byte, key stdcrypto.Signer, pvno int, transactionID, senderNonce []byte, extraCertsDER [][]byte) ([]byte, error) {
 	caCert, err := x509.ParseCertificate(caCertDER)
 	if err != nil {
 		return nil, fmt.Errorf("cmp: parse CA cert: %w", err)
@@ -210,9 +255,8 @@ func buildCMPErrorResponse(text string, caCertDER []byte, key stdcrypto.Signer, 
 	if err != nil {
 		return nil, err
 	}
-	failInfo := asn1.BitString{Bytes: []byte{0x20}, BitLength: 3} // PKIFailureInfo badRequest(2)
 	content := cmpErrorMsgContent{
-		Status:       cmpStatusInfo{Status: cmpStatusRejection, StatusString: statusString, FailInfo: failInfo},
+		Status:       cmpStatusInfo{Status: cmpStatusRejection, StatusString: statusString, FailInfo: fail.bitString()},
 		ErrorDetails: statusString,
 	}
 	contentDER, err := asn1.Marshal(content)
@@ -224,20 +268,29 @@ func buildCMPErrorResponse(text string, caCertDER []byte, key stdcrypto.Signer, 
 	if err != nil {
 		return nil, err
 	}
-	pvno := req.Pvno
 	if pvno == 0 {
 		pvno = cmpPvno2021
 	}
 	header := cmpHeader{
 		Pvno: pvno, Sender: sender, Recipient: sender, MessageTime: time.Now().UTC(),
 		ProtectionAlg: alg, SenderKID: skiOf(caCert),
-		TransactionID: req.TransactionID, SenderNonce: req.SenderNonce, RecipNonce: req.SenderNonce,
+		TransactionID: transactionID, SenderNonce: senderNonce, RecipNonce: senderNonce,
 	}
 	prot, err := signProtectedPart(header, body, key)
 	if err != nil {
 		return nil, err
 	}
-	return asn1.Marshal(cmpMessage{Header: header, Body: body, Protection: prot, ExtraCerts: []asn1.RawValue{rawCert(caCertDER)}})
+	return asn1.Marshal(cmpMessage{Header: header, Body: body, Protection: prot, ExtraCerts: cmpExtraCerts(caCertDER, extraCertsDER)})
+}
+
+// cmpExtraCerts lists the signer certificate first, then the certificates that
+// lead from it to a root the client trusts.
+func cmpExtraCerts(signerDER []byte, more [][]byte) []asn1.RawValue {
+	out := []asn1.RawValue{rawCert(signerDER)}
+	for _, der := range more {
+		out = append(out, rawCert(der))
+	}
+	return out
 }
 
 var (
@@ -249,6 +302,14 @@ var (
 	// to an operator-configured anchor. The serving layer can therefore produce
 	// a typed credential diagnosis without matching security-sensitive prose.
 	ErrCMPProtectionRejected = errors.New("cmp: PKIMessage protection identity rejected")
+	// ErrCMPNoProtectionCertificate is a request that carried no certificate
+	// at all (no extraCerts), so nothing could be checked. It wraps
+	// ErrCMPProtectionRejected.
+	ErrCMPNoProtectionCertificate = errors.New("cmp: the request carried no protection certificate")
+	// ErrCMPIncompleteChain is a request whose protection certificate was issued
+	// by a CA that the request did not send and the server does not hold as an
+	// anchor. It wraps ErrCMPProtectionRejected.
+	ErrCMPIncompleteChain = errors.New("cmp: the protection certificate arrived without its issuing CA certificate")
 )
 
 // CMPBindPolicy governs whether the carried CSR must be authorized by the
@@ -406,6 +467,9 @@ func ParseCMPRequestWithTrustInspector(der []byte, verifyCSR func([]byte) error,
 	} else if len(rest) != 0 {
 		return nil, errors.New("cmp: trailing data after PKIMessage")
 	}
+	refused := func(err error) error {
+		return &CMPRefusedError{Pvno: msg.Header.Pvno, TransactionID: msg.Header.TransactionID, SenderNonce: msg.Header.SenderNonce, Err: err}
+	}
 	if msg.Body.Class != asn1.ClassContextSpecific || msg.Body.Tag != cmpBodyTagP10cr {
 		return nil, &CMPUnsupportedBodyError{
 			Tag: msg.Body.Tag, Name: cmpBodyName(msg.Body),
@@ -413,34 +477,34 @@ func ParseCMPRequestWithTrustInspector(der []byte, verifyCSR func([]byte) error,
 		}
 	}
 	if len(msg.ExtraCerts) == 0 {
-		return nil, fmt.Errorf("%w: no extraCerts to verify protection", ErrCMPProtectionRejected)
+		return nil, refused(fmt.Errorf("%w: %w", ErrCMPProtectionRejected, ErrCMPNoProtectionCertificate))
 	}
 	signerCert, err := x509.ParseCertificate(msg.ExtraCerts[0].FullBytes)
 	if err != nil {
-		return nil, fmt.Errorf("%w: parse extraCert: %v", ErrCMPProtectionRejected, err)
+		return nil, refused(fmt.Errorf("%w: parse extraCert: %v", ErrCMPProtectionRejected, err))
 	}
 	if err := ValidateUntrustedPublicKey(signerCert.PublicKey); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrCMPProtectionRejected, err)
+		return nil, refused(fmt.Errorf("%w: %v", ErrCMPProtectionRejected, err))
 	}
 	identityVerified := false
 	var verifiedChain []*x509.Certificate
 	if !anchors.Empty() {
 		verifiedChain, err = verifyCMPProtectionIdentity(signerCert, msg.ExtraCerts[1:], anchors)
 		if err != nil {
-			return nil, err
+			return nil, refused(err)
 		}
 		identityVerified = true
 	}
 	if err := verifyProtection(msg.Header, msg.Body, msg.Protection, signerCert); err != nil {
-		return nil, fmt.Errorf("%w: verify protection: %v", ErrCMPProtectionRejected, err)
+		return nil, refused(fmt.Errorf("%w: verify protection: %v", ErrCMPProtectionRejected, err))
 	}
 	csrDER := msg.Body.Bytes
 	if err := verifyCSR(csrDER); err != nil {
-		return nil, fmt.Errorf("cmp: body is not a valid CSR: %w", err)
+		return nil, refused(fmt.Errorf("cmp: body is not a valid CSR: %w", err))
 	}
 	if identityVerified && policy == CMPBindCSRToProtectionIdentity {
 		if err := csrBoundToProtectionIdentity(csrDER, inspectCSR, signerCert); err != nil {
-			return nil, err
+			return nil, refused(err)
 		}
 	}
 	req := &CMPRequest{Pvno: msg.Header.Pvno, CSRDER: csrDER, TransactionID: msg.Header.TransactionID, SenderNonce: msg.Header.SenderNonce}
@@ -490,13 +554,13 @@ func BuildCMPResponse(issuedCertDER, caCertDER, caKeyPKCS8 []byte, req *CMPReque
 	if !ok {
 		return nil, errors.New("cmp: key is not a signer")
 	}
-	return buildCMPResponse(issuedCertDER, caCertDER, signer, req)
+	return buildCMPResponse(issuedCertDER, caCertDER, signer, req, nil)
 }
 
 // BuildCMPResponseWithSigner is BuildCMPResponse for a protection key that is
 // not in this process: signer holds it (in production, the isolated signer)
 // and signerCertDER is its certificate (C0153, C0156).
-func BuildCMPResponseWithSigner(issuedCertDER, signerCertDER []byte, signer DigestSigner, req *CMPRequest) ([]byte, error) {
+func BuildCMPResponseWithSigner(issuedCertDER, signerCertDER []byte, signer DigestSigner, req *CMPRequest, extraCertsDER ...[]byte) ([]byte, error) {
 	if signer == nil {
 		return nil, errors.New("cmp: a response signer is required")
 	}
@@ -504,10 +568,10 @@ func BuildCMPResponseWithSigner(issuedCertDER, signerCertDER []byte, signer Dige
 	if err != nil {
 		return nil, fmt.Errorf("cmp: response signer: %w", err)
 	}
-	return buildCMPResponse(issuedCertDER, signerCertDER, adapter, req)
+	return buildCMPResponse(issuedCertDER, signerCertDER, adapter, req, extraCertsDER)
 }
 
-func buildCMPResponse(issuedCertDER, caCertDER []byte, key stdcrypto.Signer, req *CMPRequest) ([]byte, error) {
+func buildCMPResponse(issuedCertDER, caCertDER []byte, key stdcrypto.Signer, req *CMPRequest, extraCertsDER [][]byte) ([]byte, error) {
 	if req == nil {
 		return nil, errors.New("cmp: request is required")
 	}
@@ -558,7 +622,7 @@ func buildCMPResponse(issuedCertDER, caCertDER []byte, key stdcrypto.Signer, req
 	if err != nil {
 		return nil, err
 	}
-	msg := cmpMessage{Header: header, Body: body, Protection: prot, ExtraCerts: []asn1.RawValue{rawCert(caCertDER)}}
+	msg := cmpMessage{Header: header, Body: body, Protection: prot, ExtraCerts: cmpExtraCerts(caCertDER, extraCertsDER)}
 	return asn1.Marshal(msg)
 }
 
@@ -699,7 +763,17 @@ func verifyCMPProtectionIdentity(signerCert *x509.Certificate, extra []asn1.RawV
 		KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageAny},
 	})
 	if err != nil {
+		var unknown x509.UnknownAuthorityError
+		if errors.As(err, &unknown) && len(extra) == 0 && !selfIssued(signerCert) {
+			return nil, fmt.Errorf("%w: %w: %v", ErrCMPProtectionRejected, ErrCMPIncompleteChain, err)
+		}
 		return nil, fmt.Errorf("%w: does not chain to a configured trust anchor: %v", ErrCMPProtectionRejected, err)
 	}
 	return chains[0], nil
+}
+
+// selfIssued reports whether a certificate names itself as its issuer, so no
+// other certificate could complete its path.
+func selfIssued(cert *x509.Certificate) bool {
+	return bytes.Equal(cert.RawIssuer, cert.RawSubject)
 }

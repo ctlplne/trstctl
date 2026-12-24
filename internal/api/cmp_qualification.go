@@ -27,6 +27,12 @@ type CMPRuntimePosture struct {
 	ProfileIssue           CMPProfileIssue
 	BindingMode            string
 	BulkheadReady          bool
+	// ResponseIssuerManaged is true when the CMP response-signing certificate
+	// comes from the managed CA that signs the devices. ResponseFallback is
+	// why it does not, when the profile binds a managed CA: constraints,
+	// signing or unavailable.
+	ResponseIssuerManaged bool
+	ResponseFallback      string
 }
 
 // CMPProfileIssue distinguishes server-side policy decisions without exposing
@@ -138,7 +144,7 @@ func buildCMPQualification(posture CMPRuntimePosture, checkedAt time.Time) CMPQu
 			"The CMP mount is bound to this authenticated tenant.",
 			"Set protocols.cmp.tenant_id to this tenant and restart; never reuse another tenant's enrollment mount."),
 		cmpCheck("ra-transport", "RA transport identity", posture.RATransportReady,
-			"The sealed CMP response-protection identity is loaded in memory.",
+			"The sealed CMP response-protection identity is loaded in memory. "+posture.responseTrustDetail(),
 			"Configure the sealed protocols.ra_key_file on shared protected storage and restart; never paste key bytes into the console."),
 		cmpCheck("client-trust", "Client protection trust", posture.ClientTrustAnchorCount > 0,
 			"At least one operator-approved client protection trust anchor is loaded.",
@@ -173,6 +179,21 @@ func buildCMPQualification(posture CMPRuntimePosture, checkedAt time.Time) CMPQu
 			"It makes no writes or calls to the signer, external systems, event log or outbox. Only an enrollment request can issue a certificate.",
 		},
 		Blockers: blockers,
+	}
+}
+
+// responseTrustDetail says which certificate a client trusts to check a CMP
+// response.
+func (p CMPRuntimePosture) responseTrustDetail() string {
+	switch {
+	case p.ResponseIssuerManaged:
+		return "Its certificate comes from the CA that signs your devices, so a client that trusts that CA, or its root, can check every response."
+	case p.ResponseFallback == "constraints":
+		return "Its certificate comes from the platform issuing CA, because the constraints of the CA that signs your devices refuse it. Clients must also trust the platform issuing CA certificate to check responses."
+	case p.ResponseFallback != "":
+		return "Its certificate comes from the platform issuing CA, because the CA that signs your devices could not sign it. Clients must trust the platform issuing CA certificate to check responses until it can."
+	default:
+		return "Its certificate comes from the platform issuing CA. Clients must trust the platform issuing CA certificate to check responses."
 	}
 }
 

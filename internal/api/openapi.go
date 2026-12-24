@@ -621,18 +621,27 @@ func componentSchemas() map[string]*Schema {
 	spiffeQualificationCheck := object(map[string]*Schema{
 		"id": str(), "label": str(), "passed": {Type: "boolean"}, "detail": str(), "recovery": str(),
 	}, "id", "label", "passed", "detail")
+	spiffeHostCertificate := object(map[string]*Schema{
+		"serial": str(), "not_after": timestamp(), "agent": str(), "issued_at": timestamp(),
+	}, "serial", "not_after", "agent", "issued_at")
+	spiffeHostEntry := object(map[string]*Schema{
+		"spiffe_id": str(), "agent": str(), "agent_serving": {Type: "boolean"},
+		"last_certificate": spiffeHostCertificate,
+	}, "spiffe_id", "agent", "agent_serving")
 	spiffeQualification := object(map[string]*Schema{
 		"checked_at": timestamp(), "ready": {Type: "boolean"}, "effect_free": {Type: "boolean"},
 		"trust_domain": str(), "socket_uri": str(), "transport": {Type: "string", Enum: []string{"unix"}}, "socket_mode": str(),
 		"registration_entry_count": {Type: "integer"}, "local_socket_deprecated": {Type: "boolean"}, "local_workloads_served": {Type: "boolean", Description: "A85: whether this control-plane socket still issues SVIDs to local workloads (protocols.spiffe.serve_local_workloads). False means it serves bundles and JWT validation only; workloads fetch from their host agent's socket."}, "hybrid_svids": {Type: "boolean", Description: "Whether this socket returns a classical plus ML-DSA-65 SVID pair. Stock go-spiffe v2.8.1 requires false."},
 		"supported_operations":     {Type: "array", Items: str()},
+		"host_agents_serving":      {Type: "integer", Description: "Host agents that serve registration entries and answer workloads now."},
+		"host_entries":             {Type: "array", Items: spiffeHostEntry, Description: "Entries that host agents deliver, each with the newest certificate fetched for it since the control plane started."},
 		"checks":                   {Type: "array", Items: ref("SPIFFEQualificationCheck")},
 		"preview_writes":           {Type: "array", Items: str()},
 		"preview_external_effects": {Type: "array", Items: str()},
 		"preview_signer_calls":     {Type: "array", Items: str()},
 		"proof":                    {Type: "array", Items: str()}, "blockers": {Type: "array", Items: str()},
 		"client_boundary": str(),
-	}, "checked_at", "ready", "effect_free", "trust_domain", "socket_uri", "transport", "socket_mode", "registration_entry_count", "local_socket_deprecated", "local_workloads_served", "hybrid_svids", "supported_operations", "checks", "preview_writes", "preview_external_effects", "preview_signer_calls", "proof", "blockers", "client_boundary")
+	}, "checked_at", "ready", "effect_free", "trust_domain", "socket_uri", "transport", "socket_mode", "registration_entry_count", "local_socket_deprecated", "local_workloads_served", "hybrid_svids", "supported_operations", "host_agents_serving", "host_entries", "checks", "preview_writes", "preview_external_effects", "preview_signer_calls", "proof", "blockers", "client_boundary")
 
 	caSpec := object(map[string]*Schema{
 		"common_name":           str(),

@@ -125,8 +125,8 @@ func TestServedCMPQualificationAndIssuanceEnforceExplicitProfile(t *testing.T) {
 			}
 			return
 		}
-		if resp.StatusCode != http.StatusForbidden || string(body) != "cmp: enrollment refused\n" || h.hasEvent(t, "certificate.recorded") {
-			t.Errorf("expected a generic refusal and no certificate for %s, got HTTP %d", cause, resp.StatusCode)
+		if _, err := crypto.ParseCMPResponse(body); err == nil || resp.StatusCode != http.StatusOK || !bytes.Contains(body, []byte("cmp: enrollment refused")) || h.hasEvent(t, "certificate.recorded") {
+			t.Errorf("expected a generic refusal in a CMP error message and no certificate for %s, got HTTP %d", cause, resp.StatusCode)
 		}
 		cmpDiagnostic(t, h, reader, cause, "")
 	}

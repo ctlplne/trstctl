@@ -17,6 +17,29 @@ list each one, with the setting that was probably meant. It does not stop the st
 because the file may be written for a newer release than the one that runs after a
 [rollback](runbooks/upgrade-rollback.md).
 
+An environment variable that starts with `TRSTCTL_` and that no trstctl program reads
+has no effect either. The check and the server's log at its start name each one, with the
+closest name that a program does read, if any is close. The agent, the CLI, the signer,
+the installer and the Helm chart count as programs, so their variables are not named
+here. A name that the settings file or another variable's value mentions is left alone,
+since a setting may name the variable that holds a secret, and so are the variables that
+Kubernetes makes for a Service called `trstctl` (`TRSTCTL_SERVICE_HOST` and the like).
+It is a warning, never a refusal.
+
+### What needs a restart
+
+The environment variables and settings-file values on this page are read when the
+control plane starts. Change one, then restart the control plane, and on every replica.
+This includes the protocol settings (`protocols.*`: which protocols run, CMP trust and
+renewal paths, SCEP and EST listeners, ACME validation and EAB keys), the agent
+channel, notification channels, `ca.default_profile` and `lifecycle.*` such as
+`alert_before`. The one setting that is read again on its own is the CMP revocation
+file `protocols.cmp_client_crl_file`, which each external enrollment reads. What you
+change in the console or through the API takes effect at once: certificate profiles
+and rules, owners, policies, approvals, CA authorities and MDM SCEP policies. A
+profile that the server binds by name (`ca.default_profile`) is read again on each
+request, so a new version of it needs no restart; binding a different name does.
+
 Give each setting once. On startup and during `--check-config`, a repeated setting
 stops configuration loading, and the error gives its location. Capitalization or a
 JSON escape can still name the same setting. Operator-defined map keys such as role
@@ -6608,6 +6631,8 @@ or deactivated work releases its pending share while its event history remains.
 | `TRSTCTL_PROTOCOLS_SCEP_PLAIN_HTTP` | `false` | `protocols.scep_plain_http`: also serve SCEP on the plain-HTTP publication listener (`ca.publication_http_addr`) for clients such as `sscep` and network devices that speak SCEP only over `http`. SCEP messages are signed and encrypted themselves (RFC 8894). The listener serves nothing else of the API, and not the per-device challenge page. Needs `ca.publication_http_addr` and SCEP enabled, or startup fails. See [SCEP over plain HTTP](features/enrollment-protocols.md#scep-over-plain-http). |
 | `TRSTCTL_PROTOCOLS_CMP_ENABLED` / `…_TENANT_ID` | `false` / — | Serve CMP at `/cmp` for the named tenant. |
 | `TRSTCTL_PROTOCOLS_CMP_CLIENT_TRUST_ANCHOR_FILE` | — | PEM trust anchors for client PKIMessage protection. Without anchors, served CMP refuses every request, so set this before the first one. CMP serves `p10cr` only. |
+| `TRSTCTL_PROTOCOLS_CMP_RENEWAL_ENROLLMENT_PROTOCOLS` | `cmp` | Comma-separated enrollment paths whose certificates may protect a CMP request, in addition to CMP's own: `est`, `scep`. A certificate that CMP issued can always renew over CMP, whatever else is listed, so `est` alone means CMP and EST. The settings file key is `protocols.cmp_renewal_enrollment_protocols`. Use it for devices that move to CMP from those protocols. A certificate another path issued is refused with `cmp_renewal_path_denied`. |
+| `TRSTCTL_PROTOCOLS_CMP_ALLOW_RA_ENROLLMENT` | `false` | Let an authenticated CMP client enroll names that its own protection certificate does not carry, as a registration authority does. Off, a CSR may ask only for names that the protection certificate asserts. |
 | `TRSTCTL_PROTOCOLS_CMP_CLIENT_CRL_FILE` | — | PEM bundle of complete, current CRLs signed by each external issuer on a CMP protection chain. Required for external CA leaves; reread per request. A trstctl-issued protection leaf instead uses the tenant's live CA ledger. |
 | `TRSTCTL_PROTOCOLS_TSA_ENABLED` / `…_TENANT_ID` | `false` / — | Serve RFC 3161 timestamp evidence for the named tenant through the signer-held timestamping key, instead of minting inventory certificates. |
 | `TRSTCTL_PROTOCOLS_RA_KEY_FILE` | `data/protocols/ra-transport.key` | Sealed SCEP/CMP RA identity: the SCEP encryption key and the three CA-issued RA certificates (the reply-signing keys stay in the signer). Put this on shared persistent storage in HA so replicas use the same cached-client RA material. The server rewrites it when it renews the identity. |

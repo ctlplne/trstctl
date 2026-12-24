@@ -575,7 +575,12 @@ actually uses, so a public name that points at a private address is refused unle
 you listed that network. A redirect is checked by the same rule, and validation
 follows only a redirect to the same host. The control plane must be able to reach
 **port 80** of the name's address for HTTP-01 (port 443 for TLS-ALPN-01); the
-client's web server, or `certbot --standalone`, listens there.
+client's web server, or `certbot --standalone`, listens there. These ports are fixed:
+no setting moves HTTP-01 to another port, and a redirect to another port is not
+followed. On a shared lab host, a NAT or a machine where port 80 is taken, forward
+port 80 of the name's address to the client (a one-line rule in the firewall or a
+reverse proxy), or use DNS-01, which needs no listening port on the client: the control
+plane reads the `_acme-challenge` record instead.
 
 When validation fails, **Protocols → Enrollment failures** and
 `trstctl-cli enrollment diagnostics` have the full cause: the challenge type, the name,
@@ -665,10 +670,12 @@ disposable installation.
    the control plane listen on an address that the container reaches
    (`TRSTCTL_SERVER_ADDR=0.0.0.0:8443` on a workstation that nobody else can reach).
 
-5. Renew it. A forced renewal repeats the challenge, so it proves validation again:
+5. Renew it. A forced renewal repeats the challenge, so it proves validation again.
+   `certbot renew` waits a random time of up to about eight minutes before it starts unless
+   it is told not to, which is long in a lab:
 
    ```sh
-   certbot_lab renew --force-renewal -n
+   certbot_lab renew --force-renewal --no-random-sleep-on-renew -n
    ```
 
 6. Revoke it with the account's key:

@@ -43,8 +43,8 @@ func TestCMPRefusesUnanchoredProtectionIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode == http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
+	body, _ := io.ReadAll(resp.Body)
+	if !refused(resp.StatusCode, body) {
 		t.Fatalf("CMP enrolled a self-signed protection identity (%d bytes); "+
 			"any key pair could mint from the tenant CA", len(body))
 	}
@@ -124,7 +124,7 @@ func TestCMPWithoutAnchorsRefusesToEnrol(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode == http.StatusOK {
+	if body, _ := io.ReadAll(resp.Body); !refused(resp.StatusCode, body) {
 		t.Fatal("CMP enrolled with no client trust anchors configured; the mount must fail closed")
 	}
 }

@@ -395,10 +395,14 @@ func TestServedSCEPAndCMPManagedEnrollment(t *testing.T) {
 			}
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/cmp", bytes.NewReader(msg)))
-			if rec.Code != want {
-				t.Fatalf("CMP renewal status %d, want %d", rec.Code, want)
+			// A refusal is a CMP error message in an HTTP 200 answer.
+			if rec.Code != http.StatusOK {
+				t.Fatalf("CMP renewal status %d, want %d", rec.Code, http.StatusOK)
 			}
 			if want != http.StatusOK {
+				if _, err := crypto.ParseCMPResponse(rec.Body.Bytes()); err == nil {
+					t.Fatal("CMP renewal was not refused")
+				}
 				return nil
 			}
 			renewed, err := crypto.ParseCMPResponse(rec.Body.Bytes())

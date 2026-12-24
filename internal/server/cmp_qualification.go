@@ -69,6 +69,16 @@ func (s *Server) buildServedCMP(cfg config.Protocols, tenantFallback string, iss
 			}
 			return id.CMPSignCertDER, id.cmpSigner
 		},
+		// A managed CA's chain follows the response-signing certificate, so a
+		// client that trusts only the root can check the response. The
+		// platform CA's own certificate is not repeated.
+		ResponseChain: func() [][]byte {
+			id := ra.Identity()
+			if id == nil || !id.cmpIssuer.Managed {
+				return nil
+			}
+			return id.cmpIssuer.ChainDER
+		},
 		Pool:                  pool,
 		Log:                   s.log,
 		ClientTrustAnchorsDER: cmpAnchors,
@@ -118,7 +128,7 @@ func (s *Server) buildServedCMP(cfg config.Protocols, tenantFallback string, iss
 // revocation authority; this check never mistakes them for a platform leaf.
 //
 // A locally issued leaf also has to come from an enrollment path the operator allows
-// to renew through CMP (C0127), CMP alone unless configured: its inventory row
+// to renew through CMP (C0127), CMP itself plus those configured: its inventory row
 // must match and name that path, as the EST mutual-TLS gate requires. So a
 // just-in-time, broker, attested, ACME or REST-issued certificate cannot be
 // exchanged for a CMP certificate that then renews itself.
@@ -166,10 +176,9 @@ func (s *Server) checkCMPProtectionCertificate(ctx context.Context, tenantID str
 				return "", fmt.Errorf("server: read CMP protection identity's issuance record: %w", err)
 			}
 		}
-		if len(renewalProtocols) == 0 {
-			renewalProtocols = []string{"cmp"}
-		}
-		if issuedBy == "" || !slices.Contains(renewalProtocols, issuedBy) {
+		// The setting adds paths to CMP's own: a certificate CMP issued can
+		// always renew over CMP, whatever else is listed.
+		if issuedBy == "" || (issuedBy != "cmp" && !slices.Contains(renewalProtocols, issuedBy)) {
 			return "", cmp.ErrRenewalPathDenied
 		}
 		return caID, nil
@@ -205,6 +214,8 @@ func (source cmpQualificationSource) read(ctx context.Context, tenantID string) 
 	}
 	posture.Served = true
 	posture.RATransportReady = source.server.protoRA.Identity() != nil
+	_, cmpIssuer := source.server.protoRA.Status()
+	posture.ResponseIssuerManaged, posture.ResponseFallback = cmpIssuer.Managed, cmpIssuer.Fallback
 	posture.ClientTrustAnchorCount = served.cmpClientTrustAnchorCount
 	posture.IssuingPathReady = source.server.caSigner != nil && len(source.server.caCertDER) > 0 && source.server.orch != nil && source.server.idem != nil
 	posture.BulkheadReady = served.cmpBulkheadReady

@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -18,6 +20,7 @@ import (
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/mtls"
+	"trstctl.com/trstctl/internal/enrollmentdiag"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/protocols/est"
 	"trstctl.com/trstctl/internal/store"
@@ -221,8 +224,69 @@ func (s *Server) serveESTMTLS(ctx context.Context, ln net.Listener, sc *mtls.Ser
 		defer cancel()
 		_ = httpSrv.Shutdown(shutCtx)
 	}()
-	if serr := sc.ServeMutualHTTPS(httpSrv, ln, casDER); serr != nil &&
+	refusals := newHandshakeRefusalLimiter(time.Now)
+	observe := func(source, reason string) { s.recordESTMTLSRefusal(ctx, refusals, source, reason) }
+	if serr := sc.ServeMutualHTTPSObserved(httpSrv, ln, casDER, observe); serr != nil &&
 		!errors.Is(serr, http.ErrServerClosed) && ctx.Err() == nil {
 		s.logger.Warn("EST mutual-TLS server stopped", "error", serr.Error())
 	}
+}
+
+// handshakeRefusalLimits bound what refused client certificates may write: a
+// source gets a few records a minute, and the listener as a whole a few more.
+const (
+	handshakeRefusalsPerSource = 6
+	handshakeRefusalsPerWindow = 60
+	handshakeRefusalWindow     = time.Minute
+	handshakeRefusalSources    = 4096
+)
+
+type handshakeRefusalLimiter struct {
+	mu      sync.Mutex
+	now     func() time.Time
+	start   time.Time
+	total   int
+	sources map[string]int
+}
+
+func newHandshakeRefusalLimiter(now func() time.Time) *handshakeRefusalLimiter {
+	return &handshakeRefusalLimiter{now: now, sources: map[string]int{}}
+}
+
+// allow counts one refusal from source and reports whether it may be recorded.
+func (l *handshakeRefusalLimiter) allow(source string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if now := l.now(); now.Sub(l.start) >= handshakeRefusalWindow {
+		l.start, l.total, l.sources = now, 0, map[string]int{}
+	}
+	if l.total >= handshakeRefusalsPerWindow || l.sources[source] >= handshakeRefusalsPerSource {
+		return false
+	}
+	if _, known := l.sources[source]; !known && len(l.sources) >= handshakeRefusalSources {
+		return false
+	}
+	l.total++
+	l.sources[source]++
+	return true
+}
+
+// recordESTMTLSRefusal makes a refused client certificate visible to the
+// operator like any other refusal of an enrollment step. The handshake never
+// waits for the write.
+func (s *Server) recordESTMTLSRefusal(ctx context.Context, limiter *handshakeRefusalLimiter, source, reason string) {
+	if s.api == nil || s.protocols == nil || !limiter.allow(source) {
+		return
+	}
+	tenant := s.protocols.estTenant
+	diagnosis := enrollmentdiag.ClientCertRefused(reason).WithEvidence(enrollmentdiag.Evidence{
+		OperationRef: "mutual TLS handshake", IdentityRef: "client-certificate:" + reason, EndpointRef: s.estMTLSAddr,
+	})
+	go func() {
+		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		if err := s.api.RecordEnrollmentDiagnosis(writeCtx, tenant, diagnosis); err != nil && s.logger != nil {
+			s.logger.Warn("enrollment diagnosis persistence failed", slog.String("protocol", string(diagnosis.Protocol)), slog.String("error", err.Error()))
+		}
+	}()
 }

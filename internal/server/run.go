@@ -107,7 +107,7 @@ func RunWithExtraMigrations(ctx context.Context, cfg *config.Config, extraMigrat
 	// level instead of the text handler at INFO.
 	slog.SetDefault(logger)
 	for name, meant := range config.MisspelledProcessEnv() {
-		logger.Warn("this variable is not a setting and has no effect", slog.String("name", name), slog.String("did_you_mean", meant))
+		logger.Warn("no trstctl program reads this variable, so it has no effect", slog.String("name", name), slog.String("did_you_mean", meant))
 	}
 	for _, unknown := range cfg.UnknownSettings {
 		logger.Warn("this name in the settings file is not a setting of this release and has no effect", slog.String("name", unknown.Name), slog.String("did_you_mean", unknown.Meant))

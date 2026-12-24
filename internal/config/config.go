@@ -1238,7 +1238,8 @@ type Protocols struct {
 	// Unset means ["cmp"]: only a certificate CMP itself issued renews here,
 	// so a short-lived or single-purpose certificate another path issued
 	// cannot be exchanged for a renewable CMP certificate. "est" and "scep"
-	// may be added for devices that move to CMP from those protocols.
+	// may be added for devices that move to CMP from those protocols. The list
+	// adds to "cmp"; it never removes it.
 	CMPRenewalEnrollmentProtocols []string       `json:"cmp_renewal_enrollment_protocols,omitempty"`
 	TSACertFile                   string         `json:"tsa_cert_file,omitempty"`
 	SPIFFE                        SPIFFEProtocol `json:"spiffe"`

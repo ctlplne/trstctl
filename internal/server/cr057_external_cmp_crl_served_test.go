@@ -88,6 +88,10 @@ func TestCR057ServedCMPExternalAnchorNeedsCurrentIssuerCRL(t *testing.T) {
 		}
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/cmp", bytes.NewReader(msg)))
+		// A refusal is a CMP error message in an HTTP 200 answer; report it as the 403 it stands for.
+		if _, err := crypto.ParseCMPResponse(rec.Body.Bytes()); rec.Code == http.StatusOK && err != nil {
+			return http.StatusForbidden
+		}
 		return rec.Code
 	}
 	if status := request("cr057-good", served); status != http.StatusOK {

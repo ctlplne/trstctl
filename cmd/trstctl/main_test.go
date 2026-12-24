@@ -836,10 +836,17 @@ func TestTokenCreateRefusesUnknownScopesAndListsTheValidOnes(t *testing.T) {
 
 func TestCheckConfigNamesAMisspelledSetting(t *testing.T) {
 	t.Setenv("TRSTCTL_NOT_BEFORE_SKEW", "30s")
-	const want = "warning: TRSTCTL_NOT_BEFORE_SKEW is not a setting and has no effect. Did you mean TRSTCTL_LIFECYCLE_NOT_BEFORE_SKEW?"
+	const want = "warning: TRSTCTL_NOT_BEFORE_SKEW is not read by any trstctl program and has no effect. Did you mean TRSTCTL_LIFECYCLE_NOT_BEFORE_SKEW?"
 	var stdout, stderr bytes.Buffer
 	if err := run(t.Context(), []string{"--check-config"}, os.Getenv, &stdout, &stderr); err != nil || !strings.Contains(stdout.String(), want) {
 		t.Fatalf("--check-config = %v\n%s\nwant %q", err, stdout.String(), want)
+	}
+	// A name that resembles no setting is named too, without a guess.
+	t.Setenv("TRSTCTL_WIDGET_FROBNICATOR", "1")
+	stdout.Reset()
+	if err := run(t.Context(), []string{"--check-config"}, os.Getenv, &stdout, &stderr); err != nil ||
+		!strings.Contains(stdout.String(), "warning: TRSTCTL_WIDGET_FROBNICATOR is not read by any trstctl program and has no effect.\n") {
+		t.Fatalf("--check-config = %v\n%s", err, stdout.String())
 	}
 	// A configuration that is refused says it too: the misspelled one may be the missing one.
 	t.Setenv("TRSTCTL_LOG_LEVEL", "loud")

@@ -49,7 +49,7 @@ func TestServedCMPRefusesALeafAnotherPathIssuedC0127(t *testing.T) {
 		}
 		return tenantCtxHandler(sp.cmp, func(ctx context.Context) context.Context { return cmp.WithTenant(ctx, sp.cmpTenant) })
 	}
-	exchange := func(handler http.Handler, txn string) (int, []byte) {
+	exchange := func(handler http.Handler, txn string, leaf []byte) (int, []byte) {
 		t.Helper()
 		newKey, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
 		if err != nil {
@@ -60,7 +60,7 @@ func TestServedCMPRefusesALeafAnotherPathIssuedC0127(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		msg, err := crypto.BuildCMPRequest(csr, estLeaf, deviceKeyPKCS8, []byte(txn), []byte("c0127-nonce-"+txn))
+		msg, err := crypto.BuildCMPRequest(csr, leaf, deviceKeyPKCS8, []byte(txn), []byte("c0127-nonce-"+txn))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -68,18 +68,29 @@ func TestServedCMPRefusesALeafAnotherPathIssuedC0127(t *testing.T) {
 		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/cmp", bytes.NewReader(msg)))
 		return rec.Code, rec.Body.Bytes()
 	}
-	code, body := exchange(mount(nil), "c0127-txn-1")
+	code, body := exchange(mount(nil), "c0127-txn-1", estLeaf)
 	if _, err := crypto.ParseCMPResponse(body); err == nil {
 		t.Fatal("CMP issued a certificate for a request protected by a leaf the EST path issued")
 	}
-	if code != http.StatusForbidden || string(body) != "cmp: protection certificate not authorized\n" {
-		t.Fatalf("want a generic protection refusal, got HTTP %d", code)
+	if code != http.StatusOK || !bytes.Contains(body, []byte("cmp: protection certificate not authorized")) {
+		t.Fatalf("want a generic protection refusal in a CMP error message, got HTTP %d", code)
 	}
 	reader := seedScopedToken(t, h.store, servedTestTenant, "certs:read")
 	cmpDiagnostic(t, h, reader, "cmp_renewal_path_denied", "cmp_renewal_enrollment_protocols")
-	if code, body := exchange(mount([]string{"cmp", "est"}), "c0127-txn-2"); code != http.StatusOK {
+	if code, body := exchange(mount([]string{"cmp", "est"}), "c0127-txn-2", estLeaf); code != http.StatusOK {
 		t.Fatalf("with est allowed, the exchange was refused: %d %s", code, body)
 	} else if _, err := crypto.ParseCMPResponse(body); err != nil {
 		t.Fatalf("with est allowed, no certificate came back: %v", err)
+	}
+	// The setting adds paths to CMP's own: a certificate CMP issued renews
+	// over CMP when only est is listed.
+	cmpLeaf, err := issuer.IssueProtocolLeaf(ctx, servedTestTenant, "cmp", "c0127-cmp-leaf", csrDER, time.Hour)
+	if err != nil {
+		t.Fatalf("issue the CMP leaf: %v", err)
+	}
+	if code, body := exchange(mount([]string{"est"}), "c0127-txn-3", cmpLeaf); code != http.StatusOK {
+		t.Fatalf("with only est listed, a CMP-issued certificate was refused: %d %s", code, body)
+	} else if _, err := crypto.ParseCMPResponse(body); err != nil {
+		t.Fatalf("with only est listed, no certificate came back for a CMP-issued leaf: %v", err)
 	}
 }

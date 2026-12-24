@@ -220,6 +220,11 @@ const (
 	CMPReasonTrustMissing CMPReason = "trust_missing"
 	CMPReasonTrustInvalid CMPReason = "trust_invalid"
 	CMPReasonUnknown      CMPReason = "unknown"
+	// CMPReasonProtectionMissing: the request carried no protection
+	// certificate. CMPReasonChainIncomplete: it carried the certificate but
+	// not the CA that issued it.
+	CMPReasonProtectionMissing CMPReason = "protection_missing"
+	CMPReasonChainIncomplete   CMPReason = "chain_incomplete"
 )
 
 // CMPReasons lists every closed reason except CMPReasonUnknown. Each one is
@@ -228,6 +233,7 @@ func CMPReasons() []CMPReason {
 	return []CMPReason{
 		CMPReasonProtectionRejected, CMPReasonIdentityMismatch, CMPReasonCapacityRejected,
 		CMPReasonBadRequest, CMPReasonTrustMissing, CMPReasonTrustInvalid,
+		CMPReasonProtectionMissing, CMPReasonChainIncomplete,
 	}
 }
 
@@ -262,6 +268,10 @@ func ClassifyCMP(step Step, reason CMPReason, err error) Diagnosis {
 		return d
 	case CMPReasonProtectionRejected:
 		return Diagnose(ProtocolCMP, orDefault(step, StepAccount), CauseClientCertRejected)
+	case CMPReasonProtectionMissing:
+		return Diagnose(ProtocolCMP, orDefault(step, StepAccount), CauseCMPNoProtection)
+	case CMPReasonChainIncomplete:
+		return Diagnose(ProtocolCMP, orDefault(step, StepAccount), CauseCMPIntermediate)
 	case CMPReasonIdentityMismatch:
 		d := Diagnose(ProtocolCMP, orDefault(step, StepAuthorize), CauseNameNotPermitted)
 		d.Summary = "The request does not match the identity on the CMP protection certificate."
@@ -358,4 +368,20 @@ func errText(err error) string {
 		return ""
 	}
 	return err.Error()
+}
+
+// ClientCertRefused diagnoses a client certificate that the EST mutual-TLS
+// listener refused during the handshake. reason is "unknown_issuer", "expired"
+// or anything else for another failure.
+func ClientCertRefused(reason string) Diagnosis {
+	d := Diagnose(ProtocolEST, StepAccount, CauseClientCertRejected)
+	switch reason {
+	case "unknown_issuer":
+		d.Summary = "A device presented a client certificate that the enrollment CA did not issue."
+		d.Remediation = "Check that the device renews with the certificate EST issued to it, and that it was not replaced by a certificate from another CA. A device without a valid certificate enrolls again on the main EST address with its access key."
+	case "expired":
+		d.Summary = "A device presented a client certificate that has expired."
+		d.Remediation = "Enroll the device again on the main EST address with its access key. To avoid this, renew on the mutual-TLS address before the certificate ends."
+	}
+	return d
 }

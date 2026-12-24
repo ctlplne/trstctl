@@ -29749,6 +29749,22 @@ export interface components {
             checks: components["schemas"]["SPIFFEQualificationCheck"][];
             client_boundary: string;
             effect_free: boolean;
+            /** @description Host agents that serve registration entries and answer workloads now. */
+            host_agents_serving: number;
+            /** @description Entries that host agents deliver, each with the newest certificate fetched for it since the control plane started. */
+            host_entries: {
+                agent: string;
+                agent_serving: boolean;
+                last_certificate?: {
+                    agent: string;
+                    /** Format: date-time */
+                    issued_at: string;
+                    /** Format: date-time */
+                    not_after: string;
+                    serial: string;
+                };
+                spiffe_id: string;
+            }[];
             /** @description Whether this socket returns a classical plus ML-DSA-65 SVID pair. Stock go-spiffe v2.8.1 requires false. */
             hybrid_svids: boolean;
             local_socket_deprecated: boolean;

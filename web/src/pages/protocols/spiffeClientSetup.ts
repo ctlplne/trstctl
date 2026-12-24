@@ -1,5 +1,5 @@
 import { translateNow } from "@/i18n/I18nProvider";
-import type { SPIFFEQualification } from "@/lib/api";
+import type { SPIFFEHostEntry, SPIFFEQualification } from "@/lib/api";
 
 const requiredChecks = [
   "configured",
@@ -56,4 +56,16 @@ export function spiffeCommands(result: SPIFFEQualification) {
     },
     { label: goLabel, command: `source, err := workloadapi.NewX509Source(ctx, workloadapi.WithClientOptions(${addr}))` },
   ];
+}
+
+/** The host agents that serve workloads, and what each registration entry last received. */
+export interface SPIFFEHosts {
+  serving: number;
+  entries: SPIFFEHostEntry[];
+}
+
+export const noSPIFFEHosts: SPIFFEHosts = { serving: 0, entries: [] };
+
+export function spiffeHostsOf(result: Partial<SPIFFEQualification> | null | undefined): SPIFFEHosts {
+  return { serving: result?.host_agents_serving ?? 0, entries: result?.host_entries ?? [] };
 }

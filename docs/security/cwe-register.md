@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4107 annotated sites across 36 rules. Each row is
+4111 annotated sites across 36 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -290,9 +290,9 @@ not this file.
 | `internal/config/audit_test.go:108` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/config/aws_honey_trail_queue_test.go:14` | test-only file reference paths, no credential values (CWE-798) |
 | `internal/config/aws_honey_trail_queue_test.go:21` | test-only file reference path (CWE-798) |
-| `internal/config/config.go:4316` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
-| `internal/config/config.go:4590` | names a file path, not a credential value (CWE-798) |
-| `internal/config/config.go:5283` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
+| `internal/config/config.go:4317` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
+| `internal/config/config.go:4591` | names a file path, not a credential value (CWE-798) |
+| `internal/config/config.go:5284` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/config/config_awskms_test.go:25` | credential file paths only, no credential value (CWE-798) |
 | `internal/config/config_gcpkms_azurekv_test.go:25` | credential file paths only, no credential value (CWE-798) |
 | `internal/config/config_gcpkms_azurekv_test.go:28` | credential file paths only, no credential value (CWE-798) |
@@ -352,7 +352,7 @@ not this file.
 | `internal/config/migrate_config_test.go:24` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/config/migrate_config_test.go:47` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/config/misspelled_env_test.go:19` | names of settings with made-up values, no credential (CWE-798) |
-| `internal/config/misspelled_env_test.go:25` | names of settings, no credential (CWE-798) |
+| `internal/config/misspelled_env_test.go:29` | names of settings, no credential (CWE-798) |
 | `internal/config/ntlm_test.go:8` | fabricated fixture paths and identifiers; the test needs the shape, no value is real (CWE-798) |
 | `internal/config/oidc_test.go:13` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/config/oidc_test.go:123` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
@@ -1640,7 +1640,7 @@ not this file.
 | `internal/server/pam_served_test.go:755` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/server/protocol_mounts.go:1155` | DER lengths of certificates/keys are orders of magnitude under the uint32 bound (CWE-190) |
 | `internal/server/protocol_mounts.go:1157` | DER lengths of certificates/keys are orders of magnitude under the uint32 bound (CWE-190) |
-| `internal/server/protocol_ra.go:429` | certificate, key and handle lengths are far below the uint32 bound (CWE-190) |
+| `internal/server/protocol_ra.go:598` | certificate, key and handle lengths are far below the uint32 bound (CWE-190) |
 | `internal/server/recovery_projection_factory_test.go:174` | event test sequence is PostgreSQL bigint-bounded. |
 | `internal/server/restore_outbox_pairs.go:105` | positive int64 is representable. |
 | `internal/server/restore_outbox_pairs.go:109` | positive int64 is representable. |
@@ -1997,10 +1997,10 @@ not this file.
 |---|---|
 | `internal/events/privacy_erasure_test.go:1592` | test goroutine lifecycle is managed by the test (CWE-664) |
 | `internal/server/agenthttprenewal.go:72` | shutdown grace period must outlive the already-canceled parent context (CWE-664) |
-| `internal/server/estmtls.go:218` | shutdown grace period must outlive the already-canceled parent context (CWE-664) |
+| `internal/server/estmtls.go:221` | shutdown grace period must outlive the already-canceled parent context (CWE-664) |
 | `internal/server/publication_http.go:67` | shutdown grace period must outlive the already-canceled parent context (CWE-664) |
 
-### G122 — CWE-367 Time-of-check time-of-use race (walk callback) (26 sites)
+### G122 — CWE-367 Time-of-check time-of-use race (walk callback) (27 sites)
 
 | Location | Reason |
 |---|---|
@@ -2018,7 +2018,8 @@ not this file.
 | `docs/provenance/authorship_test.go:103` | test walks the repo's own checkout; no hostile symlink exposure (CWE-22, CWE-367) |
 | `internal/agent/discovery/mcpconfig.go:136` | the agent inventories operator-configured roots; reading discovered paths is the product function (CWE-22, CWE-367) |
 | `internal/auditsink/discard_guard_test.go:44` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
-| `internal/config/misspelled_env_test.go:49` | a file of this repository (CWE-22) |
+| `internal/config/known_env_names_test.go:43` | a file of this repository (CWE-22) |
+| `internal/config/misspelled_env_test.go:54` | a file of this repository (CWE-22) |
 | `internal/crypto/acmekey/production_guard_test.go:44` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `internal/enterpriseoid/enterpriseoid_test.go:48` | walks this repository's own source |
 | `internal/notify/response_buffer_guard_test.go:37` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
@@ -2117,7 +2118,7 @@ not this file.
 | `ee/whitelabel/email.go:126` | raster image data URI with a decodable base64 payload (CWE-79) |
 | `internal/assurance/customer_render.go:186` | the logo matched logoDataURI: a base64 PNG, JPEG, GIF or WebP data URI, never script-capable SVG or another scheme (CWE-79). |
 
-### G204 — CWE-78 OS command injection (502 sites)
+### G204 — CWE-78 OS command injection (503 sites)
 
 | Location | Reason |
 |---|---|
@@ -2331,6 +2332,7 @@ not this file.
 | `internal/protocols/cmp/openssl_client_test.go:48` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/protocols/cmp/openssl_client_test.go:114` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/protocols/cmp/openssl_client_test.go:227` | test executes a fixed local tool or fixture it built itself (CWE-78) |
+| `internal/protocols/cmp/openssl_client_test.go:259` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/protocols/est/differential_test.go:101` | test executes a fixed local tool or fixture it built itself (CWE-78) (-g: get cacerts) |
 | `internal/protocols/est/differential_test.go:169` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/protocols/est/differential_test.go:196` | test executes a fixed local tool or fixture it built itself (CWE-78) |
@@ -2785,7 +2787,7 @@ not this file.
 | `tools/dodcensus/substrate_broker_test.go:166` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `tools/dodcensus/substrate_broker_test.go:293` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 
-### G304 — CWE-22 Path traversal (file inclusion via variable) (973 sites)
+### G304 — CWE-22 Path traversal (file inclusion via variable) (975 sites)
 
 | Location | Reason |
 |---|---|
@@ -2900,7 +2902,7 @@ not this file.
 | `cmd/trstctl/ee_attach.go:459` | operator-supplied path to their own IdP's JWKS (CWE-22) |
 | `cmd/trstctl/ee_attach.go:469` | operator-configured client secret file (CWE-22) |
 | `cmd/trstctl/ee_attach.go:535` | operator-pinned local IdP metadata, validated as configuration. |
-| `cmd/trstctl/main.go:764` | the configured public certificate of this process's own listener (CWE-22) |
+| `cmd/trstctl/main.go:768` | the configured public certificate of this process's own listener (CWE-22) |
 | `cmd/trstctl/main_test.go:42` | the path is constructed from this test's private temporary directory |
 | `cmd/trstctl/main_test.go:55` | read back the same test-owned key path to prove no overwrite occurred |
 | `cmd/trstctl/nats_key_test.go:33` | read the test-owned secret path to prove restart stability (CWE-22) |
@@ -3254,11 +3256,13 @@ not this file.
 | `internal/cloudauth/cloudauth.go:402` | operator-configured projected token path (CWE-22) |
 | `internal/cloudauth/gcp_token_source.go:115` | operator-configured projected token path (CWE-22) |
 | `internal/cloudhttp/adoption_guard_test.go:127` | test reads its own fixture/tempdir path (CWE-22) |
-| `internal/config/config.go:4427` | the config loader reading the operator's own config file (CWE-22) |
-| `internal/config/config.go:6049` | operator-configured local file path from deployment config (CWE-22) |
-| `internal/config/config.go:6068` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/config/config.go:4428` | the config loader reading the operator's own config file (CWE-22) |
+| `internal/config/config.go:6050` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/config/config.go:6069` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/config/config_fields.go:35` | the operator's own config file (CWE-22) |
-| `internal/config/misspelled_env_test.go:49` | a file of this repository (CWE-22) |
+| `internal/config/known_env_names_test.go:43` | a file of this repository (CWE-22) |
+| `internal/config/misspelled_env.go:73` | the operator's own config file (CWE-22) |
+| `internal/config/misspelled_env_test.go:54` | a file of this repository (CWE-22) |
 | `internal/config/object_store.go:165` | the operator's own config file (CWE-22) |
 | `internal/connector/device_proof_census_test.go:47` | fixed in-tree path derived from the census (CWE-22) |
 | `internal/connector/localops_sync_other.go:10` | path is the parent of an operator-approved local connector target (CWE-22) |
@@ -3536,8 +3540,8 @@ not this file.
 | `internal/server/protect_correct102_guard_test.go:122` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `internal/server/protocol_mounts.go:1008` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/server/protocol_mounts.go:1108` | operator-configured local file path from deployment config (CWE-22) |
-| `internal/server/protocol_ra.go:298` | sibling of the operator-configured RA key file (CWE-22) |
-| `internal/server/protocol_ra.go:382` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/protocol_ra.go:411` | sibling of the operator-configured RA key file (CWE-22) |
+| `internal/server/protocol_ra.go:551` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/server/protocols_served_spiffe_ssh_test.go:602` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/server/protocols_served_stock_clients_test.go:240` | test reads its own tempdir fixture (CWE-22) |
 | `internal/server/protocols_served_stock_clients_test.go:244` | test reads its own tempdir fixture (CWE-22) |
@@ -3763,7 +3767,7 @@ not this file.
 | `tools/trstctllint/upsertarbiter/upsertarbiter.go:287` | migration files under the repository store package (CWE-22) |
 | `tools/trstctllint/upsertarbiter/upsertarbiter_test.go:66` | test-only baseline dump to a path the operator chose via UPSERTARBITER_BASELINE_OUT (CWE-22) |
 
-### G306 — CWE-276 Incorrect default permissions (file write) (167 sites)
+### G306 — CWE-276 Incorrect default permissions (file write) (168 sites)
 
 | Location | Reason |
 |---|---|
@@ -3833,6 +3837,7 @@ not this file.
 | `internal/cli/cbom_scan_test.go:87` | executable stand-in (CWE-276) |
 | `internal/cli/cli_test.go:2725` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/cli/secret_scan_local.go:137` | a git hook must be executable; 0755 is the working minimum (CWE-276) |
+| `internal/config/known_env_names_test.go:75` | a tracked source file, not a secret (CWE-732) |
 | `internal/connector/localops_test.go:242` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/connector/wasm/host/gen/main.go:53` | a public build artifact at a fixed repository path (CWE-276, CWE-22). |
 | `internal/connector/wasm/host/gen/main.go:57` | a public digest at a fixed repository path (CWE-276, CWE-22). |
@@ -3943,7 +3948,7 @@ not this file.
 | `internal/crypto/certinfo/exact_der_test.go:65` | verify the certificate store identifier |
 | `internal/crypto/deviceattest/cvc.go:503` | verifying a CV signature that names SHA-1 (CWE-327) |
 | `internal/crypto/jks/jceks.go:68` | the JCEKS integrity digest is SHA-1 by definition; verification only (CWE-328) |
-| `internal/crypto/leafca.go:1121` | RFC 5280 4.2.1.2 method-1 SKID: an identifier, not integrity (CWE-328) |
+| `internal/crypto/leafca.go:1153` | RFC 5280 4.2.1.2 method-1 SKID: an identifier, not integrity (CWE-328) |
 | `internal/crypto/mysql_native_verifier.go:22` | MariaDB mysql_native_password's specified account verifier, not a general hash (CWE-328) |
 | `internal/crypto/mysql_native_verifier.go:24` | same MariaDB protocol verifier (CWE-328) |
 | `internal/crypto/mysqlsignin/mysqlsignin.go:409` | mysql_native_password, when the server demands it (CWE-327) |
@@ -4216,8 +4221,8 @@ not this file.
 | `internal/cli/certificate_key_attestation_test.go:90` | test writes under t.TempDir (CWE-22) |
 | `internal/cli/pcas_succession_approval_test.go:59` | test writes under t.TempDir |
 | `internal/cli/pcas_succession_approval_test.go:130` | test writes under t.TempDir |
-| `internal/config/config.go:6049` | operator-configured local file path from deployment config (CWE-22) |
-| `internal/config/config.go:6068` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/config/config.go:6050` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/config/config.go:6069` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/connector/wasm/host/gen/main.go:37` | a developer tool reading the module the make target just built (CWE-22). |
 | `internal/connector/wasm/host/gen/main.go:53` | a public build artifact at a fixed repository path (CWE-276, CWE-22). |
 | `internal/connector/wasm/host/gen/main.go:57` | a public digest at a fixed repository path (CWE-276, CWE-22). |

@@ -31,10 +31,33 @@ type SPIFFERuntimePosture struct {
 	LocalWorkloadsServed bool
 	HybridSVIDs          bool
 	SupportedOperations  []string
+	// HostEntries are the entries that host agents deliver, each with whether
+	// its agent serves the Workload API now and the newest certificate that
+	// was fetched for it.
+	HostEntries []SPIFFEHostEntry
 }
 
-// SPIFFEQualificationPosture reads only served process and socket metadata. It
-// must not call the Workload API, signer, database, event log, outbox, or network.
+// SPIFFEHostEntry is one registration entry that a named host agent delivers.
+type SPIFFEHostEntry struct {
+	SPIFFEID     string `json:"spiffe_id"`
+	Agent        string `json:"agent"`
+	AgentServing bool   `json:"agent_serving"`
+	// Last is the newest certificate fetched for the entry since the control
+	// plane started. Nil when none was.
+	Last *SPIFFEHostCertificate `json:"last_certificate,omitempty"`
+}
+
+// SPIFFEHostCertificate names a certificate without its key or chain.
+type SPIFFEHostCertificate struct {
+	Serial   string `json:"serial"`
+	NotAfter string `json:"not_after"`
+	Agent    string `json:"agent"`
+	IssuedAt string `json:"issued_at"`
+}
+
+// SPIFFEQualificationPosture reads served process and socket metadata and the
+// names and state of the host agents that entries name. It must not call the
+// Workload API, signer, event log, outbox, or network, and it writes nothing.
 type SPIFFEQualificationPosture func(context.Context, string) SPIFFERuntimePosture
 
 // SPIFFEQualificationCheck is one exact readiness gate and its safe recovery.
@@ -50,18 +73,22 @@ type SPIFFEQualificationCheck struct {
 // API. A stock workload client remains the final proof that credential delivery
 // works; this response contains no workload credential material.
 type SPIFFEQualification struct {
-	CheckedAt              string                     `json:"checked_at"`
-	Ready                  bool                       `json:"ready"`
-	EffectFree             bool                       `json:"effect_free"`
-	TrustDomain            string                     `json:"trust_domain"`
-	SocketURI              string                     `json:"socket_uri"`
-	Transport              string                     `json:"transport"`
-	SocketMode             string                     `json:"socket_mode"`
-	RegistrationEntryCount int                        `json:"registration_entry_count"`
-	LocalSocketDeprecated  bool                       `json:"local_socket_deprecated"`
-	LocalWorkloadsServed   bool                       `json:"local_workloads_served"`
-	HybridSVIDs            bool                       `json:"hybrid_svids"`
-	SupportedOperations    []string                   `json:"supported_operations"`
+	CheckedAt              string   `json:"checked_at"`
+	Ready                  bool     `json:"ready"`
+	EffectFree             bool     `json:"effect_free"`
+	TrustDomain            string   `json:"trust_domain"`
+	SocketURI              string   `json:"socket_uri"`
+	Transport              string   `json:"transport"`
+	SocketMode             string   `json:"socket_mode"`
+	RegistrationEntryCount int      `json:"registration_entry_count"`
+	LocalSocketDeprecated  bool     `json:"local_socket_deprecated"`
+	LocalWorkloadsServed   bool     `json:"local_workloads_served"`
+	HybridSVIDs            bool     `json:"hybrid_svids"`
+	SupportedOperations    []string `json:"supported_operations"`
+	// HostAgentsServing counts the host agents that serve entries and answer
+	// workloads now; HostEntries lists each entry with its newest certificate.
+	HostAgentsServing      int                        `json:"host_agents_serving"`
+	HostEntries            []SPIFFEHostEntry          `json:"host_entries"`
 	Checks                 []SPIFFEQualificationCheck `json:"checks"`
 	PreviewWrites          []string                   `json:"preview_writes"`
 	PreviewExternalEffects []string                   `json:"preview_external_effects"`
@@ -151,6 +178,7 @@ func buildSPIFFEQualification(posture SPIFFERuntimePosture, checkedAt time.Time)
 		LocalWorkloadsServed: posture.LocalWorkloadsServed,
 		HybridSVIDs:          posture.HybridSVIDs,
 		SupportedOperations:  append([]string{}, posture.SupportedOperations...), Checks: checks,
+		HostAgentsServing: hostAgentsServing(posture.HostEntries), HostEntries: append([]SPIFFEHostEntry{}, posture.HostEntries...),
 		PreviewWrites: []string{}, PreviewExternalEffects: []string{}, PreviewSignerCalls: []string{},
 		Proof: []string{
 			"This qualification reads only in-memory served posture and Unix socket file metadata for the authenticated tenant.",
@@ -170,4 +198,15 @@ func spiffeCheck(id, label string, passed bool, success, recovery string) SPIFFE
 		recoveryText = recovery
 	}
 	return SPIFFEQualificationCheck{ID: id, Label: label, Passed: passed, Detail: detail, Recovery: recoveryText}
+}
+
+// hostAgentsServing counts the distinct agents that serve entries now.
+func hostAgentsServing(entries []SPIFFEHostEntry) int {
+	serving := map[string]bool{}
+	for _, entry := range entries {
+		if entry.AgentServing {
+			serving[entry.Agent] = true
+		}
+	}
+	return len(serving)
 }

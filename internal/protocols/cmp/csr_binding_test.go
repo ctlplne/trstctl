@@ -87,12 +87,12 @@ func TestCMPDefaultRefusesCrossIdentityCSR(t *testing.T) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode == http.StatusOK {
+	if !refused(resp.StatusCode, body) {
 		t.Fatalf("device-alpha enrolled a certificate for device-beta (%d bytes); "+
 			"one stolen credential reaches every name the profile admits", len(body))
 	}
-	if resp.StatusCode != http.StatusForbidden || !strings.Contains(string(body), "not authorized for protection identity") {
-		t.Fatalf("cross-identity refusal = %d %q, want a distinct 403 naming the binding", resp.StatusCode, body)
+	if !strings.Contains(string(body), "CSR identity is not bound to the authenticated certificate") {
+		t.Fatalf("cross-identity refusal %q does not name the binding", body)
 	}
 }
 

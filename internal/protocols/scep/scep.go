@@ -3,6 +3,7 @@
 package scep
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -276,7 +278,7 @@ func (s *Server) getCACert(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "scep: CA unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		chain = append(chain[:len(chain):len(chain)], issuers...)
+		chain = withoutRepeats(append(chain[:len(chain):len(chain)], issuers...))
 	}
 	switch len(chain) {
 	case 0:
@@ -293,6 +295,18 @@ func (s *Server) getCACert(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/x-x509-ca-ra-cert")
 		_, _ = w.Write(p7)
 	}
+}
+
+// withoutRepeats drops a certificate that an earlier one in the list repeats:
+// the identity and the profile can both name the issuing CA.
+func withoutRepeats(chain [][]byte) [][]byte {
+	out := make([][]byte, 0, len(chain))
+	for _, der := range chain {
+		if !slices.ContainsFunc(out, func(seen []byte) bool { return bytes.Equal(seen, der) }) {
+			out = append(out, der)
+		}
+	}
+	return out
 }
 
 func (s *Server) pkiOperation(w http.ResponseWriter, r *http.Request) {

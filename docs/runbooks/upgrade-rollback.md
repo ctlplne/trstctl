@@ -55,6 +55,13 @@ pipelines on a test installation first.
   registered, if the first one has certificates from the built-in CA.
 - **An endpoint binding refuses a profile that is too short to renew without a gap**, and a
   certificate delivery refuses a target with a setting that nothing reads.
+- **SCEP and CMP answer under the CA that signs the devices** when the default profile binds a
+  managed CA (`managed_ca_id`). Their answers were signed under the built-in CA. A client
+  that holds a copy of the old certificates needs the new ones: SCEP clients fetch them
+  (`GetCACert`), a CMP client trusts your CA instead of the built-in one. If the CA's own limits
+  do not allow it, the built-in CA stays, and the Protocols page says so.
+- **CMP refusals are signed CMP error messages** in an HTTP 200 answer. They were bare HTTP
+  400 and 403.
 - **Offboarding ends more**: privileged sessions, SSH certificates, waiting requests and the
   emergency responder entry. An operator can no longer revoke an administrator's access keys.
 - **Command line**: `trstctl-cli` waits two minutes for an answer instead of 30 seconds, `trstctl

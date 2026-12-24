@@ -3,22 +3,39 @@
 package config
 
 import (
+	_ "embed"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 )
 
 const envPrefix = "TRSTCTL_"
 
+//go:embed known_env_names.txt
+var knownEnvNamesFile string
+
 // envReadElsewhere names variables that are no setting of the server and still belong to
 // trstctl, although their names are close to one.
 var envReadElsewhere = []string{"TRSTCTL_CONFIG_FILE", "TRSTCTL_FIPS", "TRSTCTL_CA_FILE", "TRSTCTL_SERVER_NAME", "TRSTCTL_GITLEAKS_BIN",
 	"TRSTCTL_DR_POSTGRES_DSN", "TRSTCTL_DR_POSTGRES_ALLOW_PLAINTEXT"}
 
-// MisspelledEnv returns the variables of an environment (in os.Environ form) that are
-// almost, but not quite, a setting of the server, each with that setting. Such a variable
-// has no effect, and nothing else says so. One that resembles no setting is left alone: it
-// may hold a secret that the configuration names, or belong to another program.
+// kubernetesServiceLink matches the variables that Kubernetes makes for a Service named
+// trstctl in every pod of the namespace.
+var kubernetesServiceLink = regexp.MustCompile(`^TRSTCTL_(SERVICE_HOST|SERVICE_PORT(_[A-Z0-9_]+)?|PORT(_[0-9]+_(TCP|UDP)(_[A-Z]+)?)?)$`)
+
+// knownEnvNames returns every variable that a trstctl program reads: the server's settings
+// and the names that the agent, the CLI, the signer, the installer, the Helm chart and the
+// pages use. The list is made from the repository and kept current by a test.
+func knownEnvNames() []string {
+	return strings.Fields(knownEnvNamesFile)
+}
+
+// MisspelledEnv returns the variables of an environment (in os.Environ form) that no
+// trstctl program reads, each with the closest name that one reads, or "" when none is
+// close. Such a variable has no effect, and nothing else says so. A name that another
+// variable's value or the settings file mentions is left alone: a setting may name the
+// variable that holds a secret.
 func MisspelledEnv(environ []string) map[string]string {
 	values := map[string]string{}
 	for _, entry := range environ {
@@ -30,16 +47,37 @@ func MisspelledEnv(environ []string) map[string]string {
 		return nil
 	}
 	settings := envSettings(func(name string) string { return values[name] })
-	out := map[string]string{}
-	for name := range values {
-		if slices.Contains(settings, name) || slices.Contains(envReadElsewhere, name) {
-			continue
-		}
-		if meant := closestSetting(name, settings); meant != "" {
-			out[name] = meant
+	known := slices.Concat(settings, envReadElsewhere, knownEnvNames())
+	slices.Sort(known)
+	known = slices.Compact(known)
+	mentioned := settingsFileText(environ)
+	for _, entry := range environ {
+		if _, value, ok := strings.Cut(entry, "="); ok {
+			mentioned += "\n" + value
 		}
 	}
+	out := map[string]string{}
+	for name := range values {
+		if _, found := slices.BinarySearch(known, name); found || kubernetesServiceLink.MatchString(name) || strings.Contains(mentioned, name) {
+			continue
+		}
+		out[name] = closestSetting(name, known)
+	}
 	return out
+}
+
+// settingsFileText is the settings file of an environment, or "" when it has none.
+func settingsFileText(environ []string) string {
+	for _, entry := range environ {
+		if path, ok := strings.CutPrefix(entry, "TRSTCTL_CONFIG_FILE="); ok && path != "" {
+			data, err := os.ReadFile(path) // #nosec G304 -- the operator's own config file (CWE-22)
+			if err != nil {
+				return ""
+			}
+			return string(data)
+		}
+	}
+	return ""
 }
 
 // MisspelledProcessEnv is MisspelledEnv of this process. The server package never reads its

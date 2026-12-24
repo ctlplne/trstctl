@@ -6,7 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { translateNow, useTranslation } from "@/i18n/I18nProvider";
 import { api, type SPIFFEQualification } from "@/lib/api";
 
-import { isLocalSocket, readySocketEvidence } from "./spiffeClientSetup";
+import { isLocalSocket, readySocketEvidence, type SPIFFEHosts } from "./spiffeClientSetup";
 
 const previewChecks = [
   ["identity", "protocols.spiffeCheck.identityPreview", "protocols.spiffeCheck.identityPreviewDetail"],
@@ -58,12 +58,14 @@ function isSPIFFEQualification(value: unknown): value is SPIFFEQualification {
 
 export function SPIFFEOperatorPanel({
   result,
+  hosts,
   onResult,
 }: {
   result: SPIFFEQualification | null | undefined;
+  hosts: SPIFFEHosts;
   onResult: (result: SPIFFEQualification | null) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, formatDateTime } = useTranslation();
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -131,6 +133,49 @@ export function SPIFFEOperatorPanel({
           </ol>
         </div>
 
+        {hosts.entries.length > 0 ? (
+          <div className="grid gap-2">
+            <p className="text-sm font-semibold">{t("protocols.spiffeCheck.workloadsHeading")}</p>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="text-caption text-muted-foreground">
+                  <tr>
+                    <th className="py-1 pe-3 font-medium">{t("protocols.spiffeCheck.workloadId")}</th>
+                    <th className="py-1 pe-3 font-medium">{t("protocols.spiffeCheck.workloadAgent")}</th>
+                    <th className="py-1 pe-3 font-medium">{t("protocols.spiffeCheck.workloadSerial")}</th>
+                    <th className="py-1 pe-3 font-medium">{t("protocols.spiffeCheck.workloadEnds")}</th>
+                    <th className="py-1 font-medium">{t("protocols.spiffeCheck.workloadFetchedBy")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {hosts.entries.map((entry) => (
+                    <tr key={entry.spiffe_id} className="border-t border-border align-top">
+                      <td className="py-2 pe-3 break-all">{entry.spiffe_id}</td>
+                      <td className="py-2 pe-3">
+                        {entry.agent}
+                        <span className="ms-2 text-caption text-muted-foreground">
+                          {entry.agent_serving ? t("protocols.spiffeCheck.agentServing") : t("protocols.spiffeCheck.agentNotServing")}
+                        </span>
+                      </td>
+                      {entry.last_certificate ? (
+                        <>
+                          <td className="py-2 pe-3 break-all font-mono text-xs">{entry.last_certificate.serial}</td>
+                          <td className="py-2 pe-3">{formatDateTime(entry.last_certificate.not_after)}</td>
+                          <td className="py-2">{entry.last_certificate.agent}</td>
+                        </>
+                      ) : (
+                        <td className="py-2 text-muted-foreground" colSpan={3}>
+                          {t("protocols.spiffeCheck.noCertificateYet")}
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
+
         {running && !result ? <LoadingState>{t("protocols.spiffeCheck.running")}</LoadingState> : null}
         {error ? <ErrorState title={t("protocols.spiffeCheck.failedTitle")}>{error}</ErrorState> : null}
 
@@ -147,6 +192,7 @@ export function SPIFFEOperatorPanel({
                 label={t("protocols.spiffeCheck.entries")}
                 value={t("protocols.spiffeCheck.entryCount", { count: result.registration_entry_count })}
               />
+              <RuntimeFact label={t("protocols.spiffeCheck.hostAgents")} value={t("protocols.spiffeCheck.hostAgentCount", { count: hosts.serving })} />
               <RuntimeFact
                 label={t("protocols.spiffeCheck.operations")}
                 value={t("protocols.spiffeCheck.operationCount", { count: result.supported_operations.length })}

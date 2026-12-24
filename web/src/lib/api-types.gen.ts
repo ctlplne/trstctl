@@ -12073,6 +12073,8 @@ export interface SPIFFEQualification {
   checks: SPIFFEQualificationCheck[];
   client_boundary: string;
   effect_free: boolean;
+  host_agents_serving: number;
+  host_entries: { agent: string; agent_serving: boolean; last_certificate?: { agent: string; issued_at: string; not_after: string; serial: string }; spiffe_id: string }[];
   hybrid_svids: boolean;
   local_socket_deprecated: boolean;
   local_workloads_served: boolean;

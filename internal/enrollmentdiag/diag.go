@@ -107,6 +107,8 @@ const (
 	CauseESTScopeDenied       Cause = "est_scope_denied"
 	CauseCMPRenewalPath       Cause = "cmp_renewal_path_denied"
 	CauseCMPApprovalRequired  Cause = "cmp_approval_required"
+	CauseCMPNoProtection      Cause = "cmp_protection_certificate_missing"
+	CauseCMPIntermediate      Cause = "cmp_intermediate_missing"
 	CauseApprovalRequired     Cause = "approval_required"
 	CauseProfileBinding       Cause = "profile_binding_required"
 	CauseProfileRefused       Cause = "profile_refused"
@@ -216,6 +218,14 @@ var catalog = map[Cause]struct{ summary, remediation string }{
 	CauseCMPRenewalPath: {
 		"The certificate's original enrollment method is missing or is not allowed to renew through CMP.",
 		"Check the issuance record and protocols.cmp_renewal_enrollment_protocols. Use the approved renewal method for this device. Do not widen the list to clear the error.",
+	},
+	CauseCMPNoProtection: {
+		"The request carried no protection certificate, so the server could not tell who sent it.",
+		"Sign the request with the device certificate and send that certificate with it. With openssl cmp, pass -cert and -key, and add -extracerts with the certificates of the CAs that issued it.",
+	},
+	CauseCMPIntermediate: {
+		"The request's protection certificate arrived without the CA certificate that issued it, and the server does not trust that CA directly.",
+		"Send the issuing CA certificates with the request. With openssl cmp, add -extracerts with a file of the intermediate CA certificates. Or add the issuing CA to protocols.cmp_client_trust_anchor_file and restart the control plane.",
 	},
 	CauseApprovalRequired: {
 		"This certificate request requires human approval.",

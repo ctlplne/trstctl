@@ -30,7 +30,7 @@ import { EnrollmentReceipt } from "@/pages/protocols/EnrollmentReceipt";
 import estCommands from "@/pages/protocols/estClientSetup.json";
 import { SCEPOperatorPanel } from "@/pages/protocols/SCEPOperatorPanel";
 import { CMPOperatorPanel } from "@/pages/protocols/CMPOperatorPanel";
-import { spiffeCommands } from "@/pages/protocols/spiffeClientSetup";
+import { noSPIFFEHosts, spiffeCommands, spiffeHostsOf, type SPIFFEHosts } from "@/pages/protocols/spiffeClientSetup";
 import { SPIFFEOperatorPanel } from "@/pages/protocols/SPIFFEOperatorPanel";
 import { TSAOperatorPanel } from "@/pages/protocols/TSAOperatorPanel";
 import { TSACertificatesPanel } from "@/pages/protocols/TSACertificatesPanel";
@@ -293,10 +293,13 @@ function ProtocolOverview() {
   const copyAttempt = useRef(0);
   // undefined is the initial example. Rechecking drops the previous endpoint immediately.
   const [spiffe, setSPIFFE] = useState<SPIFFEQualification | null>();
+  // Which host agents serve workloads is no part of that check: it is shown at once.
+  const [spiffeHosts, setSPIFFEHosts] = useState<SPIFFEHosts>(noSPIFFEHosts);
   const recordSPIFFEQualification = useCallback((result: SPIFFEQualification | null) => {
     copyAttempt.current++;
     setCopyResult(null);
     setSPIFFE(result);
+    if (result) setSPIFFEHosts(spiffeHostsOf(result));
   }, []);
   const [probeRevision, setProbeRevision] = useState(0);
   const [protocolStatuses, setProtocolStatuses] = useState<ProtocolRuntimeStatus[]>([]);
@@ -355,6 +358,19 @@ function ProtocolOverview() {
 
   useEffect(() => {
     let active = true;
+    if (typeof api.spiffeQualification !== "function") return;
+    void Promise.resolve(api.spiffeQualification())
+      .then((result) => {
+        if (active) setSPIFFEHosts(spiffeHostsOf(result));
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
     void api
       .agents()
       .then((rows) => {
@@ -403,13 +419,17 @@ function ProtocolOverview() {
   const relaySegments = enrollmentRelaySegments(relayAgents);
   // Count the responders actually probed. The private socket check is a separate observation.
   const readyMethodCount = protocolStatuses.filter((status) => status.enabled && status.served).length;
-  const socketLabel = !spiffe
-    ? t("protocols.spiffeCheck.unchecked")
-    : !spiffe.ready
-      ? t("protocols.spiffeCheck.blocked")
-      : spiffe.local_workloads_served
-        ? t("protocols.spiffeCheck.ready")
-        : t("protocols.spiffeCheck.validationOnly");
+  const hostAgentsServing = spiffeHosts.serving;
+  const socketLabel =
+    hostAgentsServing > 0
+      ? t("protocols.spiffeCheck.hostAgentsServing", { count: hostAgentsServing })
+      : !spiffe
+        ? t("protocols.spiffeCheck.unchecked")
+        : !spiffe.ready
+          ? t("protocols.spiffeCheck.blocked")
+          : spiffe.local_workloads_served
+            ? t("protocols.spiffeCheck.ready")
+            : t("protocols.spiffeCheck.validationOnly");
   const socketGuide =
     spiffe === undefined
       ? t("protocols.spiffeCheck.example")
@@ -424,8 +444,8 @@ function ProtocolOverview() {
     statusByProtocol.set("spiffe", {
       protocol: "spiffe",
       endpoint: spiffe?.socket_uri || t("protocols.spiffeCheck.unavailable"),
-      enabled: Boolean(spiffe?.ready),
-      served: Boolean(spiffe?.ready),
+      enabled: Boolean(spiffe?.ready) || hostAgentsServing > 0,
+      served: Boolean(spiffe?.ready) || hostAgentsServing > 0,
       detail: spiffe ? t("protocols.spiffeCheck.checked", { time: formatDate(spiffe.checked_at) }) : undefined,
     });
   }
@@ -657,7 +677,7 @@ function ProtocolOverview() {
                       : needsAttention
                         ? t("protocols.guide.status.needsAttention")
                         : t("protocols.guide.status.notSetUp");
-            const statusClass = (protocol.id === "spiffe" ? spiffe?.ready : ready)
+            const statusClass = (protocol.id === "spiffe" ? spiffe?.ready || hostAgentsServing > 0 : ready)
               ? "text-status-success"
               : needsAttention
                 ? "text-status-warning"
@@ -924,7 +944,7 @@ function ProtocolOverview() {
           <CMPOperatorPanel diagnostics={diagnostics?.items ?? []} />
           <TSAOperatorPanel />
           <TSACertificatesPanel />
-          <SPIFFEOperatorPanel result={spiffe} onResult={recordSPIFFEQualification} />
+          <SPIFFEOperatorPanel result={spiffe} hosts={spiffeHosts} onResult={recordSPIFFEQualification} />
 
           <section aria-labelledby="protocol-status-heading" className="border-y border-border py-4">
             <h2 id="protocol-status-heading" className="text-title font-semibold">
@@ -985,7 +1005,7 @@ function ProtocolOverview() {
                         </td>
                         <td>
                           {protocol.id === "spiffe" ? (
-                            <p className={spiffe?.ready ? "text-status-success" : "text-muted-foreground"}>{socketLabel}</p>
+                            <p className={spiffe?.ready || hostAgentsServing > 0 ? "text-status-success" : "text-muted-foreground"}>{socketLabel}</p>
                           ) : (
                             <ProtocolStatusBadge status={status} />
                           )}

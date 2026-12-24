@@ -18,15 +18,20 @@ import (
 func TestMisspelledSettingsAreNamed(t *testing.T) {
 	got := MisspelledEnv([]string{ // #nosec G101 -- names of settings with made-up values, no credential (CWE-798)
 		"TRSTCTL_NOT_BEFORE_SKEW=30s", "TRSTCTL_LIFECYLE_RENEW_BEFORE=1h", "TRSTCTL_LOGLEVEL=debug", "TRSTCTL_METRICS_TOKENFILE=/run/token",
-		// Right, empty, someone else's, or not close to anything.
+		// Right, empty, read by another program, made by Kubernetes, or named by the configuration.
 		"TRSTCTL_LIFECYCLE_NOT_BEFORE_SKEW=30s", "TRSTCTL_LOG_LEVL=", "TRSTCTL_TOKEN=x", "TRSTCTL_CA_FILE=ca.pem", "TRSTCTL_JIRA_TOKEN=x",
-		"TRSTCTL_SERVICE_HOST=10.96.0.7", "TRSTCTL_SPLUNK_TOKEN=x", "TRSTCTL_DR_POSTGRES_DSN=x", "TRSTCTL_URL=https://localhost", "TRSTCTL_ENDPOINT=x", "HOME=/root", "malformed",
+		"TRSTCTL_SERVICE_HOST=10.96.0.7", "TRSTCTL_SERVICE_PORT_HTTPS=8443", "TRSTCTL_PORT_8443_TCP_ADDR=10.96.0.7", "TRSTCTL_SPLUNK_TOKEN=x",
+		"TRSTCTL_DR_POSTGRES_DSN=x", "TRSTCTL_URL=https://localhost", "TRSTCTL_ENDPOINT=x", "HOME=/root", "malformed",
+		"TRSTCTL_MY_BILLING_KEY=x", "SOME_SETTING=env:TRSTCTL_MY_BILLING_KEY",
+		// Read by no program and close to nothing.
+		"TRSTCTL_WIDGET_FROBNICATOR=1",
 	})
 	want := map[string]string{ // #nosec G101 -- names of settings, no credential (CWE-798)
 		"TRSTCTL_NOT_BEFORE_SKEW":       "TRSTCTL_LIFECYCLE_NOT_BEFORE_SKEW",
 		"TRSTCTL_LIFECYLE_RENEW_BEFORE": "TRSTCTL_LIFECYCLE_RENEW_BEFORE",
 		"TRSTCTL_LOGLEVEL":              "TRSTCTL_LOG_LEVEL",
 		"TRSTCTL_METRICS_TOKENFILE":     "TRSTCTL_METRICS_TOKEN_FILE",
+		"TRSTCTL_WIDGET_FROBNICATOR":    "",
 	}
 	if !maps.Equal(got, want) {
 		t.Fatalf("misspelled settings = %v, want %v", got, want)

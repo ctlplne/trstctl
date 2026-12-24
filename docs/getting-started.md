@@ -1004,7 +1004,10 @@ works only when the agent can reach that service on its own machine.
 An agent that trusts only the HTTPS certificate enrolls, and then every heartbeat
 fails with "certificate signed by unknown authority": the agent channel has its own
 CA. On the control plane host, `trstctl agent-trust-bundle > agent-trust.pem` prints
-both public certificates as one file for `--ca-bundle`
+both public certificates as one file for `--ca-bundle`. Run it with the settings the
+server runs with (its environment file, or `TRSTCTL_CONFIG_FILE` set), because it reads
+this shell's settings and not the running server's; without them it stops with "the
+agent channel is off"
 ([details](cli.md#certificates-that-clients-and-agents-must-trust)). The agent's
 error names this command too.
 

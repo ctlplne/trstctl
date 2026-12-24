@@ -17,6 +17,29 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   other way round; `owners unowned` lists the same records the ownership page counts. A new root CA with years to live
   sends no expiry alert. When an endpoint serves another certificate, the old one's finding is closed with the reason.
   The SSH scan reports every host key type a server offers. Adding a CA to the distrust list has a documented format.
+- CMP and SCEP now answer under the CA that signs your devices. When the default rule binds a managed CA
+  (`managed_ca_id`), the CMP response-signing certificate and the SCEP registration certificates come from it, the CMP reply
+  carries its chain, and `GetCACert` returns it, so `openssl cmp -trusted <your root>` and a SCEP client that trusts only
+  that CA can check the answers. The signer keys do not change. A CA that cannot vouch for them for a full renewal period
+  leaves the platform issuing CA in that role, and **Protocols** says so. A request without its protection certificate or
+  without its intermediate gets a diagnosis of its own that names `-extracerts`. A refusal for the protection certificate or
+  the names is a signed CMP error message with a failure code and a short text, in an HTTP 200 answer, instead of a bare
+  `400` or `403`. `TRSTCTL_PROTOCOLS_CMP_RENEWAL_ENROLLMENT_PROTOCOLS` is in the reference, and the list adds to `cmp`: a
+  certificate that CMP issued can always renew over CMP.
+- An unknown client certificate on the EST mutual-TLS listener appears in Enrollment failures (at most six records per source
+  and sixty per minute). A `TRSTCTL_` variable that no trstctl program reads is named at the start and by `--check-config`,
+  with the closest name that one reads. The SPIFFE card on **Protocols** loads without a click, counts the host agents that
+  serve entries, and lists each entry with the serial number, end and agent of the newest certificate fetched for it.
+  The documentation says which settings need a restart, where `sscep` comes from, what to do when port 80 is taken, and has
+  one recipe for a workload on a host with the agent's socket.
+- A certificate whose own client renews it (ACME, EST, SCEP, CMP, Kubernetes) no longer looks like a problem early in its life:
+  the list says "Its client renews it (EST)" and shows the problem only when the server says the client is late. A certificate
+  that lives under seven days shows the time of its end and the time left. The detail says that trstctl issued it, over which
+  protocol and under which profile (migration 0664), and offers the certificate for download. A renewal that EST, SCEP or CMP
+  proves by its authenticated certificate, or that an ACME account repeats for the same names, replaces the older certificate at
+  once, even early, and the two link to each other. A profile has `default_owner_id`: the team that owns what it issues to devices
+  that enroll by themselves; a renewal keeps the owner of the certificate before it. A refused single-operator approval says which
+  reason holds and, for a token of another subject, names both subjects. The console shows every time in the zone you chose.
 - Terraform and OpenTofu see a certificate profile that someone saved as a new version in the console or
   the CLI: `plan` shows the attributes that differ and `apply` saves a new version over it. New resources:
   `trstctl_owner`, `trstctl_notification_channel` and `trstctl_access_role`; new data sources find an

@@ -2155,6 +2155,20 @@ export interface SPIFFEQualificationCheck {
   recovery?: string;
 }
 
+export interface SPIFFEHostCertificate {
+  serial: string;
+  not_after: string;
+  agent: string;
+  issued_at: string;
+}
+
+export interface SPIFFEHostEntry {
+  spiffe_id: string;
+  agent: string;
+  agent_serving: boolean;
+  last_certificate?: SPIFFEHostCertificate;
+}
+
 export interface SPIFFEQualification {
   checked_at: string;
   ready: boolean;
@@ -2168,6 +2182,8 @@ export interface SPIFFEQualification {
   local_socket_deprecated: boolean;
   local_workloads_served: boolean;
   supported_operations: string[];
+  host_agents_serving: number;
+  host_entries: SPIFFEHostEntry[];
   checks: SPIFFEQualificationCheck[];
   preview_writes: string[];
   preview_external_effects: string[];

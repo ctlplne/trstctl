@@ -428,8 +428,8 @@ an older image may still have mode `0755`; correct that exact volume's root to
 reports the unsafe directory and keeps the endpoint closed until it is fixed.
 
 The X.509-SVID stream stays open after its first response. The server sends a
-fresh key and certificate after roughly two thirds of the current certificate's
-remaining lifetime, before expiry. A stock go-spiffe source can consume those
+fresh key and certificate when half of the current certificate's life has passed,
+counted from when it was issued (not from its backdated start), before expiry. A stock go-spiffe source can consume those
 updates without reconnecting for every certificate. The workload must keep the
 socket available; a one-shot fetch alone does not prove unattended renewal.
 
@@ -487,6 +487,66 @@ socket.
 A stock client that keeps its stream open gets a new certificate when half of the
 current one's life has passed, and a client that reconnects gets the certificate that is
 still good. Stopping the agent or the control plane ends open streams within 2 seconds.
+
+#### Recipe: a workload on a host, with the host agent's socket
+
+This is the whole path for one workload on one host that gets its identity from the host
+agent's socket and holds no secret. It uses the names of the examples above; replace them.
+
+1. On the control plane, turn the agent channel on and name the workload. Put the
+   `protocols` block in the settings file (`TRSTCTL_CONFIG_FILE`), because a list of entries has no
+   environment variable, and the channel in its environment, then restart:
+
+   ```yaml
+   protocols:
+     spiffe:
+       enabled: true
+       tenant_id: ORGANIZATION_ID
+       trust_domain: example.org
+       entries:
+         - spiffe_id: spiffe://example.org/payments
+           selectors: ["unix:uid:1000"]
+           agent: host-a
+   ```
+
+   ```sh
+   export TRSTCTL_AGENT_CHANNEL_ENABLED=true
+   export TRSTCTL_AGENT_CHANNEL_PUBLIC_ADDRESS=trstctl.example.test:9443
+   ```
+
+2. Still on the control plane, with the same settings in the shell (see
+   [the certificates that agents must trust](../cli.md#certificates-that-clients-and-agents-must-trust)),
+   write the agent's trust file and mint a one-time token for the name `host-a`:
+
+   ```sh
+   trstctl agent-trust-bundle > agent-trust.pem
+   printf '{"allowed_identity":"host-a"}\n' | trstctl-cli agents enroll-token -f - | jq -r .token > host-a.token
+   ```
+
+   `agent-trust-bundle` reads the settings of this shell, not the running server. Without them
+   it stops with "the agent channel is off".
+
+3. Copy `agent-trust.pem` and `host-a.token` to the host and start the agent. The socket
+   path must be absolute, in a directory that only the agent's user can write:
+
+   ```sh
+   trstctl-agent --enroll-url https://trstctl.example.test:8443 --bootstrap-token-file host-a.token \
+     --ca-bundle agent-trust.pem --server trstctl.example.test:9443 --name host-a \
+     --workload-api-socket /run/trstctl-agent/workload.sock
+   ```
+
+   The log says "connected" as `host-a` and that the Workload API is serving.
+
+4. Run the workload as the user of the selector, with its client pointed at the socket
+   (`SPIFFE_ENDPOINT_SOCKET=unix:///run/trstctl-agent/workload.sock`), for example
+   `spiffe-helper -config helper.conf` or a go-spiffe source. It receives an X.509-SVID for
+   `spiffe://example.org/payments` and a new one when half of its life has passed.
+
+5. Open **Protocols**. The SPIFFE row says how many host agents serve, and the list under
+   the SPIFFE check names each workload, the agent that serves it and the serial number and
+   end of the newest certificate fetched for it. The list starts empty after a restart of the
+   control plane and fills as workloads fetch. Without the console,
+   `openssl x509 -noout -serial -enddate` on the helper's certificate file shows the same.
 
 The control plane's own socket no longer issues SVIDs to workloads by default. Run
 `trstctl-agent` on each host with `--workload-api-socket`, bind registration entries

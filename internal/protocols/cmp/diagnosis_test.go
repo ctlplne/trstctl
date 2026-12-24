@@ -39,8 +39,8 @@ func TestCMPIdentityMismatchEmitsTypedSecretFreeDiagnostic(t *testing.T) {
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
 
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("CMP identity mismatch status = %d, want 403", rec.Code)
+	if !refused(rec.Code, rec.Body.Bytes()) {
+		t.Fatalf("CMP identity mismatch was not refused: status %d", rec.Code)
 	}
 	if len(got) != 1 {
 		t.Fatalf("CMP identity mismatch emitted %d diagnostics, want 1", len(got))
@@ -113,7 +113,7 @@ func TestCMPUntrustedProtectionIdentityNamesCredentialRepair(t *testing.T) {
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
 
-	if rec.Code == http.StatusOK {
+	if !refused(rec.Code, rec.Body.Bytes()) {
 		t.Fatal("untrusted protection identity enrolled successfully")
 	}
 	if got.Protocol != enrollmentdiag.ProtocolCMP || got.Cause != enrollmentdiag.CauseClientCertRejected || !got.Actionable() {

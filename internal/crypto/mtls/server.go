@@ -684,6 +684,25 @@ func probeServerName(cert *x509.Certificate) string {
 // certificate; the main control-plane listener never requests a client
 // certificate, so browsers are never prompted for one.
 func (s *ServerCert) ServeMutualHTTPS(srv *http.Server, ln net.Listener, clientCAsDER [][]byte) error {
+	return s.ServeMutualHTTPSObserved(srv, ln, clientCAsDER, nil)
+}
+
+// Why a presented client certificate was refused.
+const (
+	// ClientCertUnknownIssuer: no chain to a trusted CA.
+	ClientCertUnknownIssuer = "unknown_issuer"
+	// ClientCertExpired: the certificate or a CA above it is outside its dates.
+	ClientCertExpired = "expired"
+	// ClientCertOther: any other failure, such as a usage the certificate lacks.
+	ClientCertOther = "other"
+)
+
+// ServeMutualHTTPSObserved is ServeMutualHTTPS that also reports a client
+// certificate it refuses: observe gets the client's address without the port
+// and one of the ClientCert reasons. A client that presents no certificate
+// is refused as before and not reported, since it did not try to authenticate.
+// observe runs inside the handshake, so it must not block.
+func (s *ServerCert) ServeMutualHTTPSObserved(srv *http.Server, ln net.Listener, clientCAsDER [][]byte, observe func(source, reason string)) error {
 	if len(clientCAsDER) == 0 {
 		return errors.New("mtls: mutual HTTPS requires client trust anchors")
 	}
@@ -695,18 +714,73 @@ func (s *ServerCert) ServeMutualHTTPS(srv *http.Server, ln net.Listener, clientC
 		}
 		clientCAs.AddCert(ca)
 	}
-	srv.TLSConfig = &tls.Config{
+	base := &tls.Config{
 		MinVersion:       tls.VersionTLS13,
 		CurvePreferences: CurvePreferences(),
 		ClientAuth:       tls.RequireAndVerifyClientCert,
 		ClientCAs:        clientCAs,
 	}
 	if s.AllowTLS12 {
-		srv.TLSConfig.MinVersion = tls.VersionTLS12
-		srv.TLSConfig.CipherSuites = tls12AEADSuites()
+		base.MinVersion = tls.VersionTLS12
+		base.CipherSuites = tls12AEADSuites()
 	}
-	s.present(srv.TLSConfig)
+	s.present(base)
+	if observe != nil {
+		// The library reports no refusal when it verifies the chain itself, so
+		// the listener asks for any certificate and verifies it the same way.
+		base.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+			source, _, _ := net.SplitHostPort(hello.Conn.RemoteAddr().String())
+			conn := base.Clone()
+			conn.GetConfigForClient = nil
+			conn.ClientAuth = tls.RequireAnyClientCert
+			// A resumed session would skip the check below.
+			conn.SessionTicketsDisabled = true
+			conn.NextProtos = []string{"h2", "http/1.1"}
+			conn.VerifyPeerCertificate = func(raw [][]byte, _ [][]*x509.Certificate) error {
+				if err := verifyClientChain(raw, clientCAs); err != nil {
+					observe(source, clientCertRefusalReason(err))
+					return err
+				}
+				return nil
+			}
+			return conn, nil
+		}
+	}
+	srv.TLSConfig = base
 	return srv.ServeTLS(ln, "", "")
+}
+
+// verifyClientChain checks a presented chain as RequireAndVerifyClientCert does.
+func verifyClientChain(raw [][]byte, roots *x509.CertPool) error {
+	certs := make([]*x509.Certificate, 0, len(raw))
+	for _, der := range raw {
+		cert, err := x509.ParseCertificate(der)
+		if err != nil {
+			return err
+		}
+		certs = append(certs, cert)
+	}
+	if len(certs) == 0 {
+		return errors.New("mtls: no client certificate")
+	}
+	inter := x509.NewCertPool()
+	for _, cert := range certs[1:] {
+		inter.AddCert(cert)
+	}
+	_, err := certs[0].Verify(x509.VerifyOptions{Roots: roots, Intermediates: inter, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}})
+	return err
+}
+
+func clientCertRefusalReason(err error) string {
+	var unknown x509.UnknownAuthorityError
+	var invalid x509.CertificateInvalidError
+	switch {
+	case errors.As(err, &unknown):
+		return ClientCertUnknownIssuer
+	case errors.As(err, &invalid) && invalid.Reason == x509.Expired:
+		return ClientCertExpired
+	}
+	return ClientCertOther
 }
 
 // ClientCertSourceFromDER builds a static client-certificate source from a DER

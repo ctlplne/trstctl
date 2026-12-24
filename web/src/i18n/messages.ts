@@ -6687,6 +6687,34 @@ export const messages = {
     defaultMessage: "Approved and ready. Issue it in Approvals →",
     description: "Request list: link from an approved request that has no certificate yet to the signing step in Approvals.",
   },
+  "certificates.clientRenewal.renews": {
+    defaultMessage: "Its client renews it ({client})",
+    description: "Certificate list and detail: the client that enrolled for this certificate asks for the next one itself, so no person has to renew it.",
+  },
+  "certificates.clientRenewal.late": {
+    defaultMessage: "Its client has not asked for a new certificate yet. Check that the device is running and can reach trstctl.",
+    description: "Certificate detail: the client that renews this certificate is late, so a person looks at the device.",
+  },
+  "certificates.clientRenewal.issued": {
+    defaultMessage: "trstctl issued this certificate over {protocol}.",
+    description: "Certificate detail: trstctl issued the certificate through an enrollment protocol.",
+  },
+  "certificates.clientRenewal.issuedProfile": {
+    defaultMessage: "trstctl issued this certificate over {protocol} under the {profile} profile.",
+    description: "Certificate detail: trstctl issued the certificate through an enrollment protocol under a named certificate profile.",
+  },
+  "certificates.chain.replaces": {
+    defaultMessage: "Replaces the certificate before it →",
+    description: "Certificate detail: link to the certificate that this one replaced when its client renewed.",
+  },
+  "certificates.chain.replacedBy": {
+    defaultMessage: "Replaced by the certificate after it →",
+    description: "Certificate detail: link to the certificate that replaced this one when its client renewed.",
+  },
+  "certificates.evidence.clientRenewed": {
+    defaultMessage: "Its client renews this certificate, so trstctl records no renewal jobs or deliveries for it.",
+    description: "Certificate activity: a certificate that its own client renews has no managed identity and no delivery history, by design.",
+  },
   "certificates.lifecycle.notManaged": {
     defaultMessage: "Found, not managed: replace it →",
     description: "Certificate detail affordance when no managing identity exists; links to the request flow.",
@@ -22251,6 +22279,27 @@ export const messages = {
   },
   "protocols.spiffeCheck.defaultAddress": { defaultMessage: "Default example, unverified", description: "Label before manual socket review." },
   "protocols.spiffeCheck.unchecked": { defaultMessage: "Check the socket", description: "Workload method pending manual review." },
+  "protocols.spiffeCheck.hostAgents": { defaultMessage: "Host agents serving", description: "Count of host agents that deliver SPIFFE entries." },
+  "protocols.spiffeCheck.hostAgentCount": {
+    defaultMessage: "{count, plural, one {# host agent} other {# host agents}}",
+    description: "Count of host agents that deliver SPIFFE entries.",
+  },
+  "protocols.spiffeCheck.hostAgentsServing": {
+    defaultMessage: "{count, plural, one {# host agent serving} other {# host agents serving}}",
+    description: "SPIFFE card status when host agents deliver identities.",
+  },
+  "protocols.spiffeCheck.workloadsHeading": { defaultMessage: "Which workload has which certificate", description: "SPIFFE per-entry table heading." },
+  "protocols.spiffeCheck.workloadId": { defaultMessage: "Workload identity", description: "SPIFFE per-entry table column." },
+  "protocols.spiffeCheck.workloadAgent": { defaultMessage: "Host agent", description: "SPIFFE per-entry table column." },
+  "protocols.spiffeCheck.workloadSerial": { defaultMessage: "Newest certificate", description: "SPIFFE per-entry table column, the serial number." },
+  "protocols.spiffeCheck.workloadEnds": { defaultMessage: "Ends", description: "SPIFFE per-entry table column." },
+  "protocols.spiffeCheck.workloadFetchedBy": { defaultMessage: "Fetched by", description: "SPIFFE per-entry table column, the agent." },
+  "protocols.spiffeCheck.agentServing": { defaultMessage: "serving", description: "A host agent answers workloads now." },
+  "protocols.spiffeCheck.agentNotServing": { defaultMessage: "not serving", description: "A host agent does not answer workloads now." },
+  "protocols.spiffeCheck.noCertificateYet": {
+    defaultMessage: "No certificate fetched since the control plane started.",
+    description: "SPIFFE entry with no certificate yet.",
+  },
   "protocols.spiffeCheck.unavailable": { defaultMessage: "Unavailable", description: "No socket or tenant binding is available." },
   "protocols.spiffeCheck.validationOnly": { defaultMessage: "Validation only", description: "The local control plane serves validators." },
   "protocols.spiffeCheck.validationCapability": { defaultMessage: "Trust bundles and JWT validation", description: "Control plane validation features." },
@@ -46416,6 +46465,33 @@ export const messages = {
   "certificates.readiness.47DayTarget": {
     defaultMessage: "47-day target",
     description: "Target endpoint of the certificate lifetime-readiness planning scale.",
+  },
+  "profiles.defaultOwner.column": {
+    defaultMessage: "Owner team",
+    description: "Column of the certificate rules list: the team that owns what the rule issues to clients that enroll by themselves.",
+  },
+  "profiles.defaultOwner.label": {
+    defaultMessage: "Team that answers for these certificates",
+    description: "Default owner choice in the certificate rule builder.",
+  },
+  "profiles.defaultOwner.none": { defaultMessage: "No default team", description: "Default owner choice in the certificate rule builder." },
+  "profiles.defaultOwner.hint": {
+    defaultMessage:
+      "Certificates that devices enroll for by themselves start with this team as their owner. A renewal keeps the owner of the certificate before it.",
+    description: "Default owner choice in the certificate rule builder.",
+  },
+  "profiles.defaultOwner.permission": {
+    defaultMessage: "You need permission to read owners to choose a team.",
+    description: "Default owner choice in the certificate rule builder.",
+  },
+  "profiles.defaultOwner.error": {
+    defaultMessage: "The teams could not be loaded. Reload the page to try again.",
+    description: "Default owner choice in the certificate rule builder.",
+  },
+  "profiles.defaultOwner.empty": { defaultMessage: "Create a team under Owners first.", description: "Default owner choice in the certificate rule builder." },
+  "profiles.defaultOwner.unavailable": {
+    defaultMessage: "Team not found",
+    description: "Default owner choice or column when the team named by the rule cannot be read.",
   },
   "profiles.privateIssuer.label": { defaultMessage: "Private issuing authority", description: "Private authority choice in the certificate rule builder." },
   "profiles.privateIssuer.none": { defaultMessage: "No private authority selected", description: "Private authority choice in the certificate rule builder." },

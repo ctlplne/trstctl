@@ -16761,6 +16761,8 @@ SPIFFEQualification = TypedDict(
         'checks': list[dict[str, Any]],
         'client_boundary': str,
         'effect_free': bool,
+        'host_agents_serving': int,
+        'host_entries': list[dict[str, Any]],
         'hybrid_svids': bool,
         'local_socket_deprecated': bool,
         'local_workloads_served': bool,

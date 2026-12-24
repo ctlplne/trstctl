@@ -5,11 +5,13 @@ package server
 import (
 	"context"
 	"errors"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	"trstctl.com/trstctl/internal/agent/transport"
+	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/protocols/spiffe"
 )
@@ -132,6 +134,7 @@ func (s *Server) issueWorkloadSVID(
 		return nil, workloadSVIDError(err)
 	}
 	for _, svid := range svids {
+		s.noteSPIFFEIssuance(svid.SPIFFEID, svid.CertChain, nodeID)
 		out.X509SVIDs = append(out.X509SVIDs, transport.WorkloadX509SVID{
 			SPIFFEID: svid.SPIFFEID, CertChainDER: svid.CertChain,
 			ExpiresAtUnix: svid.ExpiresAt.Unix(),
@@ -181,4 +184,18 @@ func workloadAPIPosture(inv map[string]int64) (served bool, svids int64, reporte
 		return false, 0, false
 	}
 	return raw != 0, inv[workloadAPIIssuedKey], true
+}
+
+// noteSPIFFEIssuance remembers the newest SVID fetched for an entry.
+func (s *Server) noteSPIFFEIssuance(spiffeID string, chain [][]byte, nodeID string) {
+	if s.protocols == nil || s.protocols.spiffe == nil || len(chain) == 0 {
+		return
+	}
+	info, err := certinfo.Inspect(chain[0])
+	if err != nil {
+		return
+	}
+	s.protocols.spiffe.issued.record(spiffeID, spiffeIssuance{
+		Serial: info.SerialNumber, NotAfter: info.NotAfter, Agent: agentNameFromNode(nodeID), IssuedAt: time.Now().UTC(),
+	})
 }

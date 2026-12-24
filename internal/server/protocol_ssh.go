@@ -19,6 +19,7 @@ import (
 
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/authz"
+	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/projections"
@@ -625,6 +626,10 @@ type spiffeProtocol struct {
 	// localWorkloadsServed (A85): protocols.spiffe.serve_local_workloads.
 	localWorkloadsServed bool
 	running              atomic.Bool
+	// hostEntries are the entries the settings name for host agents, and issued
+	// holds the newest SVID fetched for each (epic B8).
+	hostEntries []config.SPIFFEEntry
+	issued      *spiffeIssuanceLedger
 	// wl is the underlying issuance server, kept so the agent channel can reach
 	// it for node-scoped fetches (epic B3). The Workload API server above wraps
 	// the same value for the control plane's own socket; the agent path needs

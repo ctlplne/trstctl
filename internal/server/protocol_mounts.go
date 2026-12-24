@@ -497,7 +497,7 @@ func (s *Server) buildServedSCEP(cfg config.Protocols, tenantFallback string, is
 	// signer and cannot be one, AN-4), then the reply-signing certificate, then
 	// the platform CA that signed both. The device leaf can have its own
 	// issuing chain, resolved from the active profile for this tenant.
-	ra, caCertDER := s.protoRA, s.caCertDER
+	ra := s.protoRA
 	scepSrv := scep.New(scep.Config{
 		AdmitRenewal: s.scepRenewalAdmission(tenantID, issuer),
 		Enroller:     enrollerAdapter{tenantID: tenantID, issuer: issuer},
@@ -513,7 +513,7 @@ func (s *Server) buildServedSCEP(cfg config.Protocols, tenantFallback string, is
 				return nil
 			}
 			return &scep.Identity{
-				ChainDER:         [][]byte{id.EncCertDER, id.SCEPSignCertDER, caCertDER},
+				ChainDER:         append([][]byte{id.EncCertDER, id.SCEPSignCertDER}, id.scepIssuer.ChainDER...),
 				RecipientCertDER: id.EncCertDER, RecipientKeyPKCS8: id.EncKeyPKCS8,
 				SignerCertDER: id.SCEPSignCertDER, Signer: id.scepSigner,
 			}
@@ -1343,6 +1343,8 @@ func (s *Server) buildSPIFFE(ctx context.Context, cfg config.SPIFFEProtocol, ten
 		socket:                 socket,
 		tenantID:               tenant,
 		registrationEntryCount: len(entries),
+		hostEntries:            slices.Clone(cfg.Entries),
+		issued:                 newSPIFFEIssuanceLedger(spiffeEntryIDs(cfg.Entries)),
 		bulkheadReady:          pool != nil,
 		localWorkloadsServed:   cfg.ServeLocalWorkloads,
 		// B3: the agent channel issues through the SAME server, so a workload
@@ -1529,4 +1531,12 @@ func acmeValidationNetwork(cfg config.ACMEValidation) (acme.ValidationNetwork, e
 		network.Resolver, network.ResolverAddr = acme.NewValidationResolver(resolver), resolver
 	}
 	return network, nil
+}
+
+func spiffeEntryIDs(entries []config.SPIFFEEntry) []string {
+	ids := make([]string, 0, len(entries))
+	for _, e := range entries {
+		ids = append(ids, e.SPIFFEID)
+	}
+	return ids
 }

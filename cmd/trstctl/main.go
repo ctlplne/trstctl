@@ -308,7 +308,11 @@ func parseRootFlags(args []string, stderr io.Writer) (rootFlags, bool, error) {
 func nameMisspelledSettings(w io.Writer, environ []string, inFile []config.UnknownSetting) {
 	misspelled := config.MisspelledEnv(environ)
 	for _, name := range slices.Sorted(maps.Keys(misspelled)) {
-		_, _ = fmt.Fprintf(w, "warning: %s is not a setting and has no effect. Did you mean %s?\n", name, misspelled[name])
+		if misspelled[name] == "" {
+			_, _ = fmt.Fprintf(w, "warning: %s is not read by any trstctl program and has no effect.\n", name)
+			continue
+		}
+		_, _ = fmt.Fprintf(w, "warning: %s is not read by any trstctl program and has no effect. Did you mean %s?\n", name, misspelled[name])
 	}
 	for _, unknown := range inFile {
 		_, _ = fmt.Fprintf(w, "warning: the settings file has %q, which is not a setting of this release and has no effect.", unknown.Name)

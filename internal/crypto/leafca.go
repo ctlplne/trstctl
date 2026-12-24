@@ -262,6 +262,38 @@ func SignProtocolRACertFromCSR(caCertDER []byte, caSigner DigestSigner, csrDER [
 	return der, nil
 }
 
+// VerifyProtocolRAChain checks that a protocol RA certificate is acceptable
+// under the CA chain that issued it, leaf issuer first and root last: the
+// signatures, the validity dates, the path length and the name and extended
+// key usage constraints of every CA on the way. A CA whose constraints refuse
+// the certificate gives an error naming the constraint.
+func VerifyProtocolRAChain(raDER []byte, issuerChainDER [][]byte, now time.Time) error {
+	if len(issuerChainDER) == 0 {
+		return errors.New("crypto: the issuing chain holds no certificate")
+	}
+	ra, err := x509.ParseCertificate(raDER)
+	if err != nil {
+		return fmt.Errorf("crypto: parse protocol RA certificate: %w", err)
+	}
+	roots, inter := x509.NewCertPool(), x509.NewCertPool()
+	for i, der := range issuerChainDER {
+		cert, err := x509.ParseCertificate(der)
+		if err != nil {
+			return fmt.Errorf("crypto: parse issuing chain certificate %d: %w", i, err)
+		}
+		if i == len(issuerChainDER)-1 {
+			roots.AddCert(cert)
+		} else {
+			inter.AddCert(cert)
+		}
+	}
+	if _, err := ra.Verify(x509.VerifyOptions{Roots: roots, Intermediates: inter, CurrentTime: now,
+		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}}); err != nil {
+		return fmt.Errorf("crypto: the issuing chain refuses the protocol RA certificate: %w", err)
+	}
+	return nil
+}
+
 // ProtocolRACertNeedsRenewal reports whether a stored protocol RA certificate
 // must be replaced: it does not parse, the issuing CA did not sign it (a
 // self-signed identity from before C0153, or one from a CA since replaced), it

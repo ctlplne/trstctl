@@ -407,6 +407,15 @@ profile at 30 minutes or more. For a shorter one, such as the six to eight minut
 used in the evaluation guides, first set `lifecycle.not_before_skew`
 (`TRSTCTL_LIFECYCLE_NOT_BEFORE_SKEW`) to its minimum of `30s` and restart.
 
+For a client that renews its own certificate (ACME, EST, SCEP, CMP), trstctl counts the
+half of a life from when it signed the certificate, not from its backdated start. The
+backdate is only the part of the signed validity before that moment. With a profile of
+eight minutes and a `30s` backdate, the certificate is signed 30 seconds after its start and
+its half comes about 3 minutes and 45 seconds later, not 4 minutes after its start. A
+client that renews a few seconds before that moment, as a client with its own timer does
+when it counts from the signed start, asks before the half that trstctl measures. Judge a
+short-lived test by the signing time that the certificate's detail shows.
+
 Create the profile, then name it in the endpoint binding as `profile_name`. It needs `api`
 in `allowed_protocols` and no `managed_ca_id`, because the binding names its CA itself:
 

@@ -322,8 +322,13 @@ enroll after a restart or rolling deploy; after a replacement, clients fetch the
 certificates from `GetCACert`. An identity from an earlier build (one self-signed
 certificate for both jobs) is replaced at the first start after upgrade.
 
-`GetCACert` is an `application/x-x509-ca-ra-cert` bundle of three certificates: the
-encryption certificate, the reply-signing certificate and the issuing CA. Clients tell
+`GetCACert` is an `application/x-x509-ca-ra-cert` bundle: the encryption certificate,
+the reply-signing certificate and the CA chain that signed them. That is the platform
+issuing CA or, when the default rule binds a managed CA (`managed_ca_id`), that CA's
+chain, so a device that trusts only the CA of its certificates can check every reply.
+If the managed CA's constraints refuse the registration certificates, the platform
+issuing CA signs them and the bundle carries it as well; **Protocols** names the
+reason. The registration keys do not change. Clients tell
 the two RA certificates apart by key usage. The required stock `sscep` gate accepts its
 numbered output files in any order, identifies the exact public issuing CA by
 certificate fingerprint and constraints, encrypts to the encryption certificate (`-e`),
@@ -381,6 +386,17 @@ sscep getca -u http://trstctl.example.test:8080/scep -c ca.pem
 CA with a value you trust before you rely on it, as you would on any first
 download over a network you do not control.
 
+`sscep` is not packaged for current Debian or Ubuntu. Build release 0.10.0 from source: the
+tag `v0.10.0` of `github.com/certnanny/sscep` (the archive's SHA-256 is
+`489cc8e093986776eb3f15082bf766778f707176f3cd604bf0ef1008da06b8e5`). It builds with CMake and
+the OpenSSL development files. The repository's `scripts/ci/install-sscep.sh PREFIX`
+downloads that archive, checks the digest and installs `PREFIX/bin/sscep`.
+With a bundle of several
+certificates, `sscep getca -c ca.pem` writes them as `ca.pem-0`, `ca.pem-1` and so on, in the
+order of the bundle; use the encryption certificate for `-e` and the reply-signing
+certificate for `-c` when you enroll, and let `openssl x509 -noout -subject -ext keyUsage`
+tell which is which (`keyEncipherment` is the encryption certificate).
+
 #### Where a device without an MDM gets its challenge
 
 SCEP here always needs a challenge, and a challenge is one-time. A device with no
@@ -436,8 +452,11 @@ is renewed, listed and revocable the same way as the SCEP RA certificates. The c
 CA must still be in good standing in the tenant's issuance and revocation ledger;
 a revoked or pending certificate cannot renew through CMP. It must also have been
 issued by an enrollment path allowed to renew here: CMP itself unless
-`protocols.cmp_renewal_enrollment_protocols` adds `est` or `scep`. A certificate
-any other path issued (just-in-time, broker, attested, ACME, API) is refused, so a
+`protocols.cmp_renewal_enrollment_protocols` adds `est` or `scep` to CMP: the list
+adds paths and never removes `cmp`, so a certificate that CMP issued always renews
+over CMP. Set `TRSTCTL_PROTOCOLS_CMP_RENEWAL_ENROLLMENT_PROTOCOLS=est` for CMP and
+EST. A certificate any other path issued (just-in-time, broker, attested, ACME, API)
+is refused, so a
 short-lived or single-purpose certificate cannot be exchanged for a CMP certificate
 that renews itself.
 
@@ -481,10 +500,36 @@ served, and `openssl cmp` prints it.
   (the current device certificate and key), with the same subject and names and a
   new key.
 - **Which certificate verifies the replies.** The control plane signs each reply
-  with a certificate of its own, issued by the issuing CA. Trust the issuing CA
-  certificate (`-trusted`). Do not pin the SCEP registration certificate with
+  with a certificate of its own, issued by the CA that signs your devices: the
+  managed CA of the default rule (`managed_ca_id`), or the platform issuing CA when
+  the rule binds none. A client that trusts the CA of its own certificates can
+  therefore check the reply, and the reply carries the CA chain after the signing
+  certificate. Give `-trusted` the root of that chain. To trust an intermediate
+  CA alone, add `-partial_chain`. Do not pin the SCEP registration certificate with
   `-srvcert`: it is another certificate, and the client stops with `unexpected
-  sender`.
+  sender`. If the CA's constraints refuse the certificate (it ends within the next
+  renewal period, or its limits do not allow it), the platform issuing CA signs the
+  replies instead and **Protocols → CMP readiness check** says so. Then also trust
+  the platform issuing CA certificate (`data/ca/issuing-ca.crt`). The keys are the
+  same either way; only the certificate that vouches for them changes, and a change
+  of the rule's CA, or a rotation, replaces it at the next hourly check.
+- **Send the chain with the request.** The protection certificate is checked against
+  `protocols.cmp_client_trust_anchor_file`. If the CA that issued it is not one of
+  those anchors, the request must carry that CA's certificate (every intermediate
+  between the device certificate and an anchor). With `openssl cmp`, pass
+  `-cert device.pem -key device.key -extracerts intermediates.pem`. Without it the
+  server refuses the request, and **Enrollment failures** names the missing
+  certificate and `-extracerts`; the device only reads that its protection
+  certificate was not authorized, as it does for every other cause.
+- **A refusal is a CMP message.** A request that is refused for its protection
+  certificate or its names is answered with a signed CMP error message that carries a
+  failure code and a short text, in an HTTP 200 answer, and `openssl cmp` prints the
+  text. The text is the same for every cause behind it. Only the operator sees the cause.
+- **OpenSSL 3 and the subject.** `openssl req` writes a subject as UTF8String by
+  default, and a protection certificate that holds the same name as PrintableString
+  then does not match the request. Build the CSR with a config file that has
+  `[req]` `string_mask = default`, as the [EST renewal](../journeys/enroll-devices.md)
+  does, so the encodings match.
 - **The first protection certificate.** CMP never enrolls a device that has no
   certificate. The first one comes from outside CMP: a certificate your own PKI
   put on the device (a factory or manufacturer certificate whose CA you list as a
@@ -680,8 +725,11 @@ share one row. However many senders there are, at most 20 refusals of either kin
 minute leave records; the others only raise the `challenge_unrecorded` refusal metric.
 
 For Jamf Pro and other MDMs that fetch a one-time challenge per device, use the
-`hmac-dynamic` challenge mode. Store `username:password` in the secret store,
-name it in the policy's `challenge_credential_ref` (`secret://...`), and point
+`hmac-dynamic` challenge mode. It needs the secret store: set
+`TRSTCTL_SECRETS_ENABLE_API=true` (`secrets.enable_api`) and restart. Store the
+credential as one secret whose value is `username:password`, for example
+`scep-admin`, name it in the policy's `challenge_credential_ref` as
+`secret://scep-admin` (`mdm scep policies create --help` shows the flags), and point
 the MDM at the policy's challenge page, `/scep/mscep_admin/{policy id}` (shown
 as `challenge_path`). In Jamf Pro that is the SCEP payload's challenge type
 **Dynamic-Microsoft CA**, with the page as **URL To SCEP Admin** and the same

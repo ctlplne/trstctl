@@ -59690,6 +59690,58 @@
           "effect_free": {
             "type": "boolean"
           },
+          "host_agents_serving": {
+            "description": "Host agents that serve registration entries and answer workloads now.",
+            "type": "integer"
+          },
+          "host_entries": {
+            "description": "Entries that host agents deliver, each with the newest certificate fetched for it since the control plane started.",
+            "items": {
+              "properties": {
+                "agent": {
+                  "type": "string"
+                },
+                "agent_serving": {
+                  "type": "boolean"
+                },
+                "last_certificate": {
+                  "properties": {
+                    "agent": {
+                      "type": "string"
+                    },
+                    "issued_at": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "not_after": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "serial": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "serial",
+                    "not_after",
+                    "agent",
+                    "issued_at"
+                  ],
+                  "type": "object"
+                },
+                "spiffe_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "spiffe_id",
+                "agent",
+                "agent_serving"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "hybrid_svids": {
             "description": "Whether this socket returns a classical plus ML-DSA-65 SVID pair. Stock go-spiffe v2.8.1 requires false.",
             "type": "boolean"
@@ -59766,6 +59818,8 @@
           "local_workloads_served",
           "hybrid_svids",
           "supported_operations",
+          "host_agents_serving",
+          "host_entries",
           "checks",
           "preview_writes",
           "preview_external_effects",
