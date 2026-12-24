@@ -21,7 +21,6 @@ const (
 	tagPrintableString = 19
 	tagTeletexString   = 20
 	tagIA5String       = 22
-	tagUniversalString = 28
 	tagBMPString       = 30
 )
 
@@ -147,15 +146,6 @@ func decodeNameString(v asn1.RawValue) (string, bool) {
 			units[i] = uint16(v.Bytes[2*i])<<8 | uint16(v.Bytes[2*i+1])
 		}
 		return string(utf16.Decode(units)), true
-	case tagUniversalString:
-		if len(v.Bytes)%4 != 0 {
-			return "", false
-		}
-		runes := make([]rune, len(v.Bytes)/4)
-		for i := range runes {
-			runes[i] = rune(uint32(v.Bytes[4*i])<<24 | uint32(v.Bytes[4*i+1])<<16 | uint32(v.Bytes[4*i+2])<<8 | uint32(v.Bytes[4*i+3]))
-		}
-		return string(runes), true
 	}
 	return "", false
 }

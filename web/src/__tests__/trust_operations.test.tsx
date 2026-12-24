@@ -172,6 +172,8 @@ describe("Trust Operations overview", () => {
           updated_at: "2026-08-24T11:03:00Z",
         },
       ],
+      total: 1,
+      failed: 1,
     });
     apiMock.agentJobPosture.mockResolvedValue({
       served: true,

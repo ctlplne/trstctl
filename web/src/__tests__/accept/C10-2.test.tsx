@@ -128,8 +128,8 @@ describe("C10-2 operations queue", () => {
     renderOperations();
 
     expect(await screen.findByRole("heading", { name: "Jobs and queues" })).toBeInTheDocument();
-    await waitFor(() => expect(apiMock.rotationRuns).toHaveBeenCalledWith({ limit: 50 }));
-    expect(apiMock.connectorDeliveries).toHaveBeenCalledWith({ limit: 50 });
+    await waitFor(() => expect(apiMock.rotationRuns).toHaveBeenCalledWith({ limit: 100, attention: true }));
+    expect(apiMock.connectorDeliveries).toHaveBeenCalledWith({ limit: 100, attention: true });
     expect(apiMock.approvalRequests).toHaveBeenCalled();
 
     const attention = screen.getByRole("list", { name: "Jobs needing attention" });

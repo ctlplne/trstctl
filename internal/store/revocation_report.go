@@ -4,6 +4,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"math/big"
 	"strings"
 	"time"
@@ -155,10 +156,10 @@ func issuingAuthorityRecord(ctx context.Context, tx pgx.Tx, tenantID, caID, seri
 		var revokedAt *time.Time
 		err := tx.QueryRow(ctx, `SELECT revoked_at FROM ca_issued_certs WHERE tenant_id = $1 AND ca_id = $2::uuid AND serial IN ($3, $4)`,
 			tenantID, caID, serial, canonical).Scan(&revokedAt)
-		switch {
-		case err == nil:
+		if err == nil {
 			return issuedSerialRecord{caID: caID, recorded: true, revokedAt: revokedAt}, nil
-		case err != pgx.ErrNoRows:
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
 			return issuedSerialRecord{}, err
 		}
 	}
@@ -167,14 +168,11 @@ func issuingAuthorityRecord(ctx context.Context, tx pgx.Tx, tenantID, caID, seri
 		WHERE tenant_id = $1 AND serial IN ($2, $3)
 		ORDER BY revoked_at IS NULL, issued_at DESC LIMIT 1`,
 		tenantID, serial, canonical).Scan(&found.caID, &found.revokedAt)
-	switch {
-	case err == nil:
-		found.recorded = true
-		return found, nil
-	case err == pgx.ErrNoRows:
+	if errors.Is(err, pgx.ErrNoRows) {
 		return issuedSerialRecord{caID: caID}, nil
 	}
-	return issuedSerialRecord{}, err
+	found.recorded = err == nil
+	return found, err
 }
 
 // CertificateRevocationEvidence reads the evidence for one certificate of an

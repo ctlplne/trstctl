@@ -200,7 +200,7 @@ func TestAdminKeyBackupPrintWritesTheKitAndNothingElse(t *testing.T) {
 	if err := run(t.Context(), []string{"admin", "key-backup", "create", "--kit", kit, "--passphrase-file", passFile}, withKey, &created, &created); err != nil {
 		t.Fatal(err)
 	}
-	want, err := os.ReadFile(kit)
+	want, err := os.ReadFile(kit) // #nosec G304 -- the kit that this test made (CWE-22)
 	if err != nil {
 		t.Fatal(err)
 	}

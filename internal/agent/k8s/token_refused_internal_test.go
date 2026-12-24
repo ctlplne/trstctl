@@ -24,9 +24,9 @@ import (
 const (
 	resRequests = "cert-manager.io/v1/certificaterequests"
 	resEvents   = "v1/events"
-	staleToken  = "stale-token-value"
-	goodToken   = "good-token-value"
-	tokenSecret = "trstctl-agents/trstctl-cert-manager-issuer/token"
+	staleToken  = "stale-token-value"                                // #nosec G101 -- synthetic token of this test (CWE-798)
+	goodToken   = "good-token-value"                                 // #nosec G101 -- synthetic token of this test (CWE-798)
+	tokenSecret = "trstctl-agents/trstctl-cert-manager-issuer/token" // #nosec G101 -- the name of a Secret, not its value (CWE-798)
 )
 
 func within(t *testing.T, limit time.Duration, what string, cond func() bool) {

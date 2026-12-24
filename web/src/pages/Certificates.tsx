@@ -34,6 +34,7 @@ import { DetailDrawer } from "@/components/DetailDrawer";
 import { Dialog } from "@/components/Dialog";
 import { CertificateRenewalReview } from "./certificates/CertificateRenewalReview";
 import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/select";
 import { CertificateDeployments } from "@/pages/certificates/CertificateDeployments";
 import { InstallationCheckPanel } from "@/components/certs/InstallationCheckPanel";
 import { OwnerExpiryCheck } from "@/components/ownership/OwnerExpiryCheck";
@@ -1537,19 +1538,14 @@ function CertificateWorkspace() {
                         )}
                         <label className="grid gap-1 text-sm font-medium" htmlFor="cert-protocol-filter">
                           {t("certificates.inventory.protocolFilter")}
-                          <select
-                            id="cert-protocol-filter"
-                            value={protocolFilter}
-                            onChange={(e) => selectFacet("protocol", e.target.value)}
-                            className="min-h-9 rounded-md border border-border bg-background px-2 text-sm"
-                          >
+                          <Select id="cert-protocol-filter" value={protocolFilter} onChange={(e) => selectFacet("protocol", e.target.value)}>
                             <option value="all">{t("certificates.inventory.allProtocols")}</option>
                             {protocolOptions.map((protocol) => (
                               <option key={protocol} value={protocol}>
                                 {protocol}
                               </option>
                             ))}
-                          </select>
+                          </Select>
                         </label>
                         <label className="grid gap-1 text-sm font-medium" htmlFor="cert-team-filter">
                           {translateNow("source.team.filter.f485fa9dcf")}

@@ -162,9 +162,6 @@ func cmpBodyName(body asn1.RawValue) string {
 // cmpBodyTagError is PKIBody error [23] ErrorMsgContent.
 const cmpBodyTagError = 23
 
-// cmpFailInfoBadRequest is the PKIFailureInfo bit badRequest(2).
-const cmpFailInfoBadRequest = 2
-
 type cmpErrorMsgContent struct {
 	Status       cmpStatusInfo
 	ErrorDetails []asn1.RawValue `asn1:"optional"`
@@ -213,7 +210,7 @@ func buildCMPErrorResponse(text string, caCertDER []byte, key stdcrypto.Signer, 
 	if err != nil {
 		return nil, err
 	}
-	failInfo := asn1.BitString{Bytes: []byte{0x20}, BitLength: 3} // bit 2 is badRequest
+	failInfo := asn1.BitString{Bytes: []byte{0x20}, BitLength: 3} // PKIFailureInfo badRequest(2)
 	content := cmpErrorMsgContent{
 		Status:       cmpStatusInfo{Status: cmpStatusRejection, StatusString: statusString, FailInfo: failInfo},
 		ErrorDetails: statusString,

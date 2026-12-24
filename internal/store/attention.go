@@ -33,12 +33,12 @@ type AttentionCounts struct {
 // receipt exists for the same identity, connector, target and destination: a
 // failure that a later receipt repaired is history. So is one of an identity that
 // has been revoked or retired since.
-const currentDeliveryAttention = `
-   FROM (SELECT r.*, CASE WHEN r.destination = 'connector.deploy' AND r.reason = 'agent_delivered_verification_failed'
+const (
+	deliveryEffectiveStatus = `(SELECT r.*, CASE WHEN r.destination = 'connector.deploy' AND r.reason = 'agent_delivered_verification_failed'
                           THEN 'verify_failed' ELSE r.status END AS effective_status
            FROM connector_delivery_receipts r
-          WHERE r.tenant_id = $1) d
-  WHERE d.effective_status = ANY($2::text[])
+          WHERE r.tenant_id = $1)`
+	currentDeliveryAttention = `d.effective_status = ANY($2::text[])
     AND CASE WHEN d.identity_id IS NOT NULL THEN NOT EXISTS (
           SELECT 1 FROM connector_delivery_receipts n
            WHERE n.tenant_id = $1 AND n.identity_id = d.identity_id
@@ -51,13 +51,15 @@ const currentDeliveryAttention = `
              AND (n.updated_at, n.id) > (d.updated_at, d.id)) END
     AND NOT EXISTS (SELECT 1 FROM identities i
          WHERE i.tenant_id = $1 AND i.id = d.identity_id AND i.status IN ('revoked', 'retired'))`
+)
 
 // CountConnectorDeliveryAttention counts the current deliveries that failed or are queued.
 func (s *Store) CountConnectorDeliveryAttention(ctx context.Context, tenantID string) (AttentionCounts, error) {
 	var out AttentionCounts
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx,
-			`SELECT count(*), count(*) FILTER (WHERE d.effective_status = ANY($3::text[]))`+currentDeliveryAttention,
+			`SELECT count(*), count(*) FILTER (WHERE d.effective_status = ANY($3::text[]))
+			   FROM `+deliveryEffectiveStatus+` d WHERE d.tenant_id = $1 AND `+currentDeliveryAttention,
 			tenantID, attentionStatuses(), AttentionFailureStatuses).Scan(&out.Total, &out.Failed)
 	})
 	return out, err
@@ -71,8 +73,8 @@ func (s *Store) ListConnectorDeliveryAttentionPage(ctx context.Context, tenantID
 		rows, err := tx.Query(ctx,
 			`SELECT d.id::text, d.tenant_id::text, d.outbox_id, d.identity_id::text, d.destination,
 			        d.connector, d.target, d.fingerprint, d.status, d.attempts, d.reason, d.detail,
-			        d.rollback_ref, d.idempotency_key, d.created_at, d.updated_at, d.adopted_predecessor_fingerprint, coalesce(d.bound_target_id::text, ''), d.command_queued_at`+
-				currentDeliveryAttention+`
+			        d.rollback_ref, d.idempotency_key, d.created_at, d.updated_at, d.adopted_predecessor_fingerprint, coalesce(d.bound_target_id::text, ''), d.command_queued_at
+			   FROM `+deliveryEffectiveStatus+` d WHERE d.tenant_id = $1 AND `+currentDeliveryAttention+`
 		    AND ($3::timestamptz IS NULL OR (d.updated_at, d.id) < ($3, $4::uuid))
 		  ORDER BY d.updated_at DESC, d.id DESC
 		  LIMIT $5`, tenantID, attentionStatuses(), afterUpdatedAt, afterID, limit)
@@ -93,9 +95,7 @@ func (s *Store) ListConnectorDeliveryAttentionPage(ctx context.Context, tenantID
 }
 
 // A rotation run is current when it is the newest run of an identity that is still there.
-const currentRotationAttention = `
-   FROM lifecycle_rotation_runs r
-  WHERE r.tenant_id = $1 AND r.status = ANY($2::text[])
+const currentRotationAttention = `r.status = ANY($2::text[])
     AND NOT EXISTS (
           SELECT 1 FROM lifecycle_rotation_runs n
            WHERE n.tenant_id = $1 AND n.identity_id = r.identity_id
@@ -108,7 +108,8 @@ func (s *Store) CountRotationRunAttention(ctx context.Context, tenantID string) 
 	var out AttentionCounts
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx,
-			`SELECT count(*), count(*) FILTER (WHERE r.status = ANY($3::text[]))`+currentRotationAttention,
+			`SELECT count(*), count(*) FILTER (WHERE r.status = ANY($3::text[]))
+			   FROM lifecycle_rotation_runs r WHERE r.tenant_id = $1 AND `+currentRotationAttention,
 			tenantID, attentionStatuses(), AttentionFailureStatuses).Scan(&out.Total, &out.Failed)
 	})
 	return out, err
@@ -122,7 +123,8 @@ func (s *Store) ListRotationRunAttentionPage(ctx context.Context, tenantID, afte
 			`SELECT r.id::text, r.tenant_id::text, r.identity_id::text, r.outbox_id, r.status, r.trigger, r.reason,
 			        r.predecessor_fingerprint, r.successor_fingerprint, r.rollback_ref, r.error,
 			        r.idempotency_key, r.created_at, r.updated_at, r.completed_at,
-			        r.first_event_sequence, r.latest_event_sequence, r.legacy_predecessor_binding`+currentRotationAttention+`
+			        r.first_event_sequence, r.latest_event_sequence, r.legacy_predecessor_binding
+			   FROM lifecycle_rotation_runs r WHERE r.tenant_id = $1 AND `+currentRotationAttention+`
 		    AND r.id > $3
 		  ORDER BY r.id
 		  LIMIT $4`, tenantID, attentionStatuses(), afterID, limit)

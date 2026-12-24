@@ -1,3 +1,4 @@
+import { formatNumber } from "@/i18n/format";
 import { translateNow } from "@/i18n/I18nProvider";
 
 // A figure that says "none" or gives a number must have looked past the first
@@ -37,13 +38,13 @@ export async function countAcrossPages<T>(
 
 /** "2,000 or more" for a lower bound, the plain number otherwise. */
 export function countPhrase(counted: Counted): string {
-  const number = counted.count.toLocaleString("en-US");
+  const number = formatNumber(counted.count);
   return counted.more ? translateNow("common.countOrMore", { count: number }) : number;
 }
 
 /** A short form for a figure tile: "2,000+". */
 export function countTile(counted: Counted): string | number {
-  return counted.more ? `${counted.count.toLocaleString("en-US")}+` : counted.count;
+  return counted.more ? `${formatNumber(counted.count)}+` : counted.count;
 }
 
 /** The rows of a list that is short by nature (what needs attention now), read

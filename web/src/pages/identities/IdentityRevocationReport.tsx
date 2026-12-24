@@ -18,6 +18,11 @@ const nowCopy = {
 
 type Facet = Report["certificates"][number]["ca_status"];
 
+// The clock is read here and not in the component, so that rendering stays pure.
+function hasEnded(notAfter: string | null | undefined): boolean {
+  return Boolean(notAfter) && Date.parse(notAfter ?? "") < Date.now();
+}
+
 /** The revocation report (A245): where a revocation has taken hold, kept
  * apart — the CA, the destinations that held the certificate, new connections
  * and the sessions already open. */
@@ -34,7 +39,7 @@ export function IdentityRevocationReport({ identity, identities }: { identity: I
       : [];
   // Once the revoked certificate has also run out, the destination presents an expired one.
   const expired = (result.data?.certificates ?? []).some(
-    (cert) => cert.not_after && new Date(cert.not_after).getTime() < Date.now() && (cert.destinations ?? []).some((d) => d.now === "still_deployed"),
+    (cert) => hasEnded(cert.not_after) && (cert.destinations ?? []).some((d) => d.now === "still_deployed"),
   );
   // The way to a new certificate is offered when the identity had a destination and
   // nothing has taken its place; the list says what has, so without it only a destination that still holds the certificate is known.
