@@ -102,3 +102,35 @@ func (s *Store) FilesystemAbsences(ctx context.Context, tenantID string, ids []s
 	})
 	return out, err
 }
+
+// OtherSourcesOfFindings names, for each finding of ids, the other sources whose findings hold the
+// same certificate at the same place. The row of each source stands for itself; this says they are
+// one certificate.
+func (s *Store) OtherSourcesOfFindings(ctx context.Context, tenantID string, ids []string) (map[string][]string, error) {
+	out := make(map[string][]string)
+	if len(ids) == 0 {
+		return out, nil
+	}
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT a.id::text, array_agg(DISTINCT b.source_id::text ORDER BY b.source_id::text)
+ FROM discovery_findings a
+ JOIN discovery_findings b ON b.tenant_id=a.tenant_id AND b.kind=a.kind AND b.ref=a.ref
+      AND b.fingerprint=a.fingerprint AND b.source_id<>a.source_id
+ WHERE a.tenant_id=$1 AND a.id=ANY($2::uuid[]) AND a.fingerprint<>''
+ GROUP BY a.id`, tenantID, ids)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			var sources []string
+			if err := rows.Scan(&id, &sources); err != nil {
+				return err
+			}
+			out[id] = sources
+		}
+		return rows.Err()
+	})
+	return out, err
+}

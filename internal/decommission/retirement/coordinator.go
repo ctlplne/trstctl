@@ -74,6 +74,28 @@ func NewCoordinator(store *corestore.Store, log *events.Log, projection *Project
 	return &Coordinator{store: store, log: log, projection: projection}
 }
 
+// Outstanding names the dependents of a CA key that have no evidence of re-protection or release,
+// as "kind id" lines. The isolated signer refuses a destruction while any stands; asking first
+// lets a caller refuse the command before it is accepted.
+func (c *Coordinator) Outstanding(ctx context.Context, tenantID, keyID string) ([]string, error) {
+	if c == nil || c.store == nil || c.log == nil {
+		return nil, ErrProjectionMissing
+	}
+	_, tenantEvents, err := c.snapshot(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	state, _, found, err := gate.FoldKeyTenantFrame(tenantID, keyID, tenantEvents)
+	if err != nil || !found {
+		return nil, err
+	}
+	var names []string
+	for _, dep := range state.Unaccounted() {
+		names = append(names, string(dep.Class)+" "+dep.ID)
+	}
+	return names, nil
+}
+
 func (c *Coordinator) Request(ctx context.Context, tenantID, keyID string, request Request) (Receipt, error) {
 	if c == nil || c.store == nil || c.log == nil || c.projection == nil {
 		return Receipt{}, ErrProjectionMissing

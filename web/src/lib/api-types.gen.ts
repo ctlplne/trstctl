@@ -1520,7 +1520,7 @@ export interface AgentUpgradeCampaign {
   review_revision?: string;
   rings: Record<string, unknown>;
   soak_seconds?: number;
-  status?: "pending" | "running" | "halted" | "paused" | "complete";
+  status?: "pending" | "running" | "halted" | "paused" | "complete" | "cancelled";
   target_version?: string;
   versions: Record<string, unknown>;
 }
@@ -2802,6 +2802,7 @@ export interface CAKeyCeremony {
   closed_by?: string;
   created_at: string;
   id: string;
+  notice?: string;
   opener?: string;
   purpose: string;
   quorum_met: boolean;
@@ -4830,6 +4831,7 @@ export interface DiscoveryFinding {
   risk_accepted_until?: string;
   risk_score?: number;
   run_id: string;
+  same_certificate_sources?: string[];
   secret_move?: { consumer_read_at?: string; consumer_read_version?: number; consumer_reader?: string; history_residue: { commit: string; file: string; line: number; rule_id: string }[]; history_residue_checked_at?: string; history_residue_run_id?: string; moved_at: string; moved_by?: string; reference: string; secret_name: string; secret_version: number };
   seen_count: number;
   source_id: string;
@@ -5047,6 +5049,11 @@ export interface DiscoverySegmentCoverage {
   ranges: string[];
   staleness_hours: number;
   status: "swept" | "stale" | "never" | "excluded";
+}
+
+export interface DiscoverySegmentList {
+  items: DiscoverySegment[];
+  next_cursor?: string;
 }
 
 export interface DiscoverySegmentRequest {
@@ -8176,6 +8183,7 @@ export interface MigrationPredecessorPreview {
 
 export interface MigrationRun {
   approval?: MigrationApprovalUse;
+  end_reason?: string;
   halt_reason?: string;
   id: string;
   observed_traffic_window_seconds?: number;
@@ -8186,7 +8194,7 @@ export interface MigrationRun {
   rollback_attempt?: number;
   rollback_stage?: string;
   rollback_wave_id?: string;
-  status: "planned" | "running" | "paused" | "halted" | "rolling_back" | "rolled_back" | "complete";
+  status: "planned" | "running" | "paused" | "halted" | "rolling_back" | "rolled_back" | "complete" | "ended";
   waves: MigrationRunWave[];
 }
 
@@ -8210,6 +8218,7 @@ export interface MigrationRunMember {
   rollback_trust_verdict?: string;
   successor_verdict?: string;
   traffic_verdict?: string;
+  trust_unchanged?: boolean;
   trust_verdict?: string;
 }
 
@@ -8222,6 +8231,8 @@ export interface MigrationRunStartMember {
 export interface MigrationRunStartPending {
   approval_disposition: string;
   approval_request_id: string;
+  approval_status: string;
+  code: "migration_approval_required";
   detail: string;
   intent_digest: string;
   required_approvals: number;
@@ -11504,6 +11515,9 @@ export interface Profile {
 
 export interface ProfileApprovalResponse {
   approval_id: string;
+  approval_request_id: string;
+  approval_status: string;
+  code: "profile_approval_required";
   resource: string;
   state: string;
 }

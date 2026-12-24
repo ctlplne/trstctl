@@ -4,6 +4,7 @@ package migration_test
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"trstctl.com/trstctl/internal/migration"
@@ -539,5 +540,124 @@ func TestExecutableRunCarriesItsStartApproval(t *testing.T) {
 	var decoded migration.Run
 	if err := json.Unmarshal(raw, &decoded); err != nil || decoded.Approval == nil || decoded.Approval.RequestID != "req-1" {
 		t.Fatalf("approval did not survive the wire: %+v %v", decoded.Approval, err)
+	}
+}
+
+// A run that stopped says why, names the file and the host that failed, and says what can be done
+// with it, so that a refusal of resume does not end with nothing to try.
+func TestHaltedRunSaysWhyAndWhatCanBeDone(t *testing.T) {
+	run, _, err := migration.StartRun(migration.Run{ID: "run", Waves: []migration.RunWave{{
+		ID: "w1", Ordinal: 1, Members: []migration.RunMember{{
+			IdentityID: "leaf",
+			Binding:    migration.MemberBinding{TrustAnchorPath: "/etc/ssl/trstctl/ca.pem", RequiredAgentID: "agent-7"},
+		}},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, _, err = migration.Observe(run, migration.Observation{WaveID: "w1", IdentityID: "leaf", Stage: migration.StageTrust, Verdict: migration.VerdictFailed})
+	if err != nil || run.Status != migration.RunRollingBack {
+		t.Fatalf("failed trust file = %+v %v; want a rollback", run, err)
+	}
+	run, _, err = migration.Observe(run, migration.Observation{WaveID: "w1", IdentityID: "leaf", Stage: migration.StageRollbackTrust, Verdict: migration.VerdictFailed})
+	if err != nil || run.Status != migration.RunHalted {
+		t.Fatalf("failed rollback = %+v %v; want halted", run, err)
+	}
+	for _, want := range []string{"/etc/ssl/trstctl/ca.pem", "agent-7", "rollback_trust"} {
+		if !strings.Contains(run.HaltReason, want) {
+			t.Errorf("halt reason %q does not name %q", run.HaltReason, want)
+		}
+	}
+	guidance := migration.Guidance(run)
+	if !strings.Contains(guidance, run.HaltReason) || !strings.Contains(guidance, "start the rollback again") {
+		t.Fatalf("guidance %q lacks the reason or the way forward", guidance)
+	}
+	if _, _, err := migration.ResumeRun(run); err == nil {
+		t.Fatal("a halted run was resumed")
+	}
+}
+
+// A halted run is ended with a reason, and only then; the end is recorded in the run.
+func TestHaltedRunCanBeEndedWithAReason(t *testing.T) {
+	run, _, err := migration.StartRun(migration.Run{ID: "run", Waves: []migration.RunWave{{
+		ID: "w1", Ordinal: 1, Members: []migration.RunMember{{IdentityID: "leaf"}},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := migration.EndRun(run, "no longer needed"); err == nil {
+		t.Fatal("a running run was ended")
+	}
+	run, _, _ = migration.Observe(run, migration.Observation{WaveID: "w1", IdentityID: "leaf", Stage: migration.StageTrust, Verdict: migration.VerdictFailed})
+	run, _, _ = migration.Observe(run, migration.Observation{WaveID: "w1", IdentityID: "leaf", Stage: migration.StageRollbackTrust, Verdict: migration.VerdictFailed})
+	if run.Status != migration.RunHalted {
+		t.Fatalf("status %s, want halted", run.Status)
+	}
+	if _, err := migration.EndRun(run, "  "); err == nil {
+		t.Fatal("a run was ended without a reason")
+	}
+	ended, err := migration.EndRun(run, "the host is retired")
+	if err != nil || ended.Status != migration.RunEnded || ended.EndReason != "the host is retired" {
+		t.Fatalf("ended run = %+v, %v", ended, err)
+	}
+	if actions := migration.ReconcileActions(ended); len(actions) != 0 {
+		t.Fatalf("an ended run has work: %+v", actions)
+	}
+	if !strings.Contains(migration.Guidance(ended), "the host is retired") {
+		t.Fatal("guidance does not carry the reason")
+	}
+}
+
+// A host that refused the trust file wrote nothing. The rollback has no work there and does not halt
+// on it, whether the refusal comes first or after the removal was sent.
+func TestHostThatRefusedTheTrustFileHasNothingToRollBack(t *testing.T) {
+	member := func(id string) migration.RunMember {
+		return migration.RunMember{IdentityID: id, Binding: migration.MemberBinding{TrustAnchorPath: "/etc/ssl/trstctl/" + id + ".pem", RequiredAgentID: "agent-" + id}}
+	}
+	start := func() migration.Run {
+		run, _, err := migration.StartRun(migration.Run{ID: "run", Waves: []migration.RunWave{{
+			ID: "w1", Ordinal: 1, Members: []migration.RunMember{member("a"), member("b")},
+		}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return run
+	}
+	observe := func(run migration.Run, id string, stage migration.ObservationStage, verdict migration.Verdict, unchanged bool) (migration.Run, []migration.Action) {
+		obs := migration.Observation{WaveID: "w1", IdentityID: id, Stage: stage, Verdict: verdict, HostUnchanged: unchanged}
+		if unchanged {
+			obs.Cause = "the folder does not exist"
+		}
+		next, actions, err := migration.Observe(run, obs)
+		if err != nil {
+			t.Fatalf("observe %s of %s: %v", stage, id, err)
+		}
+		return next, actions
+	}
+
+	run, actions := observe(start(), "a", migration.StageTrust, migration.VerdictFailed, true)
+	assertActionsAUD40(t, actions, migration.ActionRemoveTrust, "w1", "b")
+	if !strings.Contains(run.HaltReason, "the folder does not exist") {
+		t.Errorf("reason %q does not name the cause", run.HaltReason)
+	}
+	run, _ = observe(run, "b", migration.StageTrust, migration.VerdictVerified, false)
+	if run, _ = observe(run, "b", migration.StageRollbackTrust, migration.VerdictVerified, false); run.Status != migration.RunRolledBack {
+		t.Fatalf("status %s after the only removal, want rolled_back", run.Status)
+	}
+	if guidance := migration.Guidance(run); !strings.Contains(guidance, "the folder does not exist") || !strings.Contains(guidance, "start a new run") {
+		t.Errorf("guidance %q lacks the cause or the way forward", guidance)
+	}
+
+	run, _ = observe(start(), "b", migration.StageTrust, migration.VerdictFailed, false)
+	run, _ = observe(run, "a", migration.StageTrust, migration.VerdictFailed, true)
+	run, _ = observe(run, "a", migration.StageRollbackTrust, migration.VerdictFailed, false)
+	if run.Status != migration.RunRollingBack {
+		t.Fatalf("status %s after a removal with nothing to remove, want rolling_back", run.Status)
+	}
+	if run, _ = observe(run, "a", migration.StageRollbackTrust, migration.VerdictFailed, false); run.Status != migration.RunRollingBack {
+		t.Fatalf("a repeated receipt changed the status to %s", run.Status)
+	}
+	if run, _ = observe(run, "b", migration.StageRollbackTrust, migration.VerdictVerified, false); run.Status != migration.RunRolledBack {
+		t.Fatalf("status %s at the end, want rolled_back", run.Status)
 	}
 }

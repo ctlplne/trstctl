@@ -3122,3 +3122,31 @@ func ingestServedHealthCertificate(t *testing.T, h *servedHarness, tok, idemKey,
 		t.Fatalf("ingest health certificate %q: status %d body %s", source, status, body)
 	}
 }
+
+// A declared segment can be read back; before, only the audit log showed it.
+func TestServedDiscoverySegmentsCanBeListed(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	tok := seedScopedToken(t, h.store, h.tenant, "discovery:read", "discovery:write")
+	for _, name := range []string{"office", "datacenter"} {
+		status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/discovery/segments", tok,
+			"segment-list-"+name, map[string]any{"name": name, "ranges": []string{name + ".example.test"}, "staleness_hours": 24})
+		if status != http.StatusCreated {
+			t.Fatalf("declare %s: %d %s", name, status, body)
+		}
+	}
+	status, body := secretsReq(t, h, http.MethodGet, "/api/v1/discovery/segments", tok, nil)
+	var listed struct {
+		Items []struct {
+			Name   string   `json:"name"`
+			Ranges []string `json:"ranges"`
+		} `json:"items"`
+	}
+	if status != http.StatusOK || json.Unmarshal(body, &listed) != nil || len(listed.Items) != 2 {
+		t.Fatalf("list segments = %d %s; want the two declared segments", status, body)
+	}
+	for _, item := range listed.Items {
+		if len(item.Ranges) != 1 || item.Ranges[0] != item.Name+".example.test" {
+			t.Fatalf("segment %s lists ranges %v", item.Name, item.Ranges)
+		}
+	}
+}

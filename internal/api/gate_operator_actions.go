@@ -63,6 +63,12 @@ func (g MutationGate) checkBulkRevocation(ctx context.Context, principal authz.P
 // refusal names the route that can carry one. A denial is an *apiError with
 // the gate's status; any other error passes through.
 func (a *API) gateOperatorTransition(ctx context.Context, p authz.Principal, tenantID, identityID string, to orchestrator.State) error {
+	return a.gateTransitionDecision(ctx, p, tenantID, identityID, to, false)
+}
+
+// gateTransitionDecision is gateOperatorTransition. With approvalCarried it takes every decision
+// but the approval, for a caller whose next step asks for the exact approval itself.
+func (a *API) gateTransitionDecision(ctx context.Context, p authz.Principal, tenantID, identityID string, to orchestrator.State, approvalCarried bool) error {
 	gate := a.gate
 	if (to == orchestrator.StateIssued || to == orchestrator.StateRenewing || to == orchestrator.StateDeployed) && a.orch != nil {
 		profileReq, err := a.issuanceProfileRequirement(ctx, tenantID, identityID, gate.Profile)
@@ -80,6 +86,9 @@ func (a *API) gateOperatorTransition(ctx context.Context, p authz.Principal, ten
 			return err
 		}
 	}
+	if approvalCarried {
+		gate.RequireApproval = false
+	}
 	var resourceAttrs map[string]string
 	if gate.ABAC != nil {
 		var err error
@@ -96,8 +105,8 @@ func (a *API) gateOperatorTransition(ctx context.Context, p authz.Principal, ten
 	}
 	detail := ge.detail
 	if ge.exactApprovalRequired {
-		detail += "; this action cannot carry an exact approval: apply the " + string(to) +
-			" through POST /api/v1/identities/{id}/transitions and have a distinct approver approve it"
+		detail += ". This action cannot carry an exact approval. Move the identity to the state \"" + string(to) +
+			"\" with POST /api/v1/identities/{id}/transitions (tool rest_transition_identity), and have a distinct approver approve it."
 	}
 	return errStatus(ge.status, detail)
 }

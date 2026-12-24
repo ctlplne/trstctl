@@ -285,6 +285,16 @@ func (a *API) mutatePreparedDurableBound(
 	_, _ = w.Write(body)
 }
 
+// waitingAnswer is the answer of a command that waits for a second decision, with the status and
+// body that the caller reads. It is not recorded under the Idempotency-Key, so that the same
+// command, repeated under the same key after the decision, runs.
+type waitingAnswer struct {
+	status int
+	body   any
+}
+
+func (e *waitingAnswer) Error() string { return "the command waits for a second decision" }
+
 func (a *API) mutateWithRecorder(w http.ResponseWriter, r *http.Request, idempotencyKey, binding string, fn func(ctx context.Context, tenantID string) (int, any, error), durable bool) {
 	a.mutateWithRecorderLimit(w, r, idempotencyKey, binding, fn, durable, defaultRESTJSONBodyLimit, nil)
 }
@@ -379,6 +389,11 @@ func (a *API) mutateWithRecorderLimit(w http.ResponseWriter, r *http.Request, id
 		raw, err = a.idem.DoDurableEffectBound(ctx, tenantID, idempotencyKey, binding, recordResult)
 	} else {
 		raw, err = a.idem.DoBound(ctx, tenantID, idempotencyKey, binding, recordResult)
+	}
+	var waiting *waitingAnswer
+	if errors.As(err, &waiting) {
+		a.writeJSON(w, waiting.status, waiting.body)
+		return
 	}
 	if err != nil {
 		if errors.Is(err, orchestrator.ErrIdempotencyConflict) || errors.Is(err, store.ErrIdempotencyConflict) {

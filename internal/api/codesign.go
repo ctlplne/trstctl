@@ -133,6 +133,10 @@ func mapCodeSigningError(err error) error {
 	if errors.As(err, &refused) {
 		return refused.problem()
 	}
+	var waiting *ApprovalRequiredError
+	if errors.As(err, &waiting) {
+		return waiting.problem()
+	}
 	msg := err.Error()
 	switch {
 	case strings.Contains(msg, "idempotency key was already used"):

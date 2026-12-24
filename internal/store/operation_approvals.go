@@ -1093,6 +1093,28 @@ func (s *Store) ListOpenOperationApprovalsRequestedBy(ctx context.Context, tenan
 	return out, err
 }
 
+// ApprovedKeyCompromiseEventIDs are the events that spent an approval to revoke identityID for a
+// compromised key under one request key, the oldest first. A request key is bound to one request, so
+// there is one at most; the caller checks what the event holds.
+func (s *Store) ApprovedKeyCompromiseEventIDs(ctx context.Context, tenantID, identityID, requestKeyDigest string) ([]string, error) {
+	var ids []string
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT consumed_event_id::text FROM operation_approval_requests
+			 WHERE tenant_id = $1 AND resource_kind = 'identity' AND resource_id = $2
+			   AND action = 'revoke' AND to_state = 'revoked' AND reason = 'keyCompromise'
+			   AND status = 'consumed' AND consumed_event_id IS NOT NULL
+			   AND evidence_refs @> jsonb_build_array($3::text)
+			 ORDER BY consumed_at, id LIMIT 4`, tenantID, identityID, "idempotency-key-sha256:"+requestKeyDigest)
+		if err != nil {
+			return err
+		}
+		ids, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		return err
+	})
+	return ids, err
+}
+
 // ConsumedOperationApprovalForAttempt finds the one already-spent authority for
 // an exact requester attempt. It intentionally excludes every pending/approved
 // request: callers may use the result only to reconstruct an operation that has

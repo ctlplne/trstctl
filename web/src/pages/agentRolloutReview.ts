@@ -28,6 +28,11 @@ export function controlAction(s: RolloutSnapshot) {
   return null;
 }
 
+// canCancel holds while the campaign has sent no ring, so that nothing is installed.
+export function canCancel(s: RolloutSnapshot) {
+  return controlAction(s) !== null && (s.status === "pending" || s.status === "paused") && !s.dispatch_round && !s.dispatched_ring;
+}
+
 export function reviewTag(s: RolloutSnapshot) {
   return JSON.stringify([
     s.active,

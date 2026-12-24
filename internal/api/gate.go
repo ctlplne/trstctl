@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -131,6 +132,29 @@ func (e *ApprovalDeniedError) problem() *apiError {
 	refusal.ext = approvalRefusalExtension(ApprovalDeniedCode, &ApprovalAuthority{
 		RequestID: e.RequestID, Disposition: ApprovalDispositionDenied, DeniedBy: e.DeniedBy, DenialReason: e.Reason,
 	}, nil)
+	return refusal
+}
+
+// CodeSigningApprovalCode is the problem code of a code-signing command that waits for a second
+// member's approval.
+const CodeSigningApprovalCode = "codesign_approval_required"
+
+// ApprovalRequiredError is a code-signing command that waits for the exact approval of a second
+// member. Its text keeps the form that clients of the signing route read.
+type ApprovalRequiredError struct {
+	Resource, RequestID, IntentDigest, Reason string
+	Disposition                               ApprovalDisposition
+}
+
+func (e *ApprovalRequiredError) Error() string {
+	return fmt.Sprintf("codesign: approval_required:%s request_id=%s intent_digest=%s: %s", e.Resource, e.RequestID, e.IntentDigest, e.Reason)
+}
+
+// problem renders the 403 with the members that name the waiting request.
+func (e *ApprovalRequiredError) problem() *apiError {
+	refusal := errStatusFrom(http.StatusForbidden, e)
+	refusal.ext = approvalRefusalExtension(CodeSigningApprovalCode,
+		&ApprovalAuthority{RequestID: e.RequestID, Disposition: e.Disposition}, map[string]any{"intent_digest": e.IntentDigest})
 	return refusal
 }
 

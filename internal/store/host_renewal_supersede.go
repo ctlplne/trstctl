@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"trstctl.com/trstctl/internal/agent/transport"
 )
 
 // OutboxLastErrorSupersededByRetry is the closed last_error class of a host
@@ -20,7 +22,14 @@ const (
 	OutboxLastErrorHostKeyNotRetained     = "host_key_not_retained"
 	OutboxLastErrorHostSlotBusy           = "host_slot_busy"
 	OutboxLastErrorHostCertificateExpired = "host_certificate_expired"
+	// OutboxLastErrorHostRefused is a job the host refused for a reason that no repetition
+	// repairs: a path outside the allowed roots, or no profile for file deploys.
+	OutboxLastErrorHostRefused = "host_refused"
 )
+
+// HostRefusalAdvice says what to change after a host refused a renewal for a reason that no
+// repetition repairs, or "" for any other text.
+func HostRefusalAdvice(text string) string { return transport.HostRefusalAdvice(text) }
 
 // unattendedHostRenewalRestarts is how many renewals the scheduler may start in
 // a row for an identity whose last ones all ended before they changed the host.

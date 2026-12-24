@@ -109,6 +109,25 @@ func (h *caHierarchyService) ceremonyThresholdFloor(threshold int) error {
 	return nil
 }
 
+// custodianNotice says that a ceremony needs more people than the tenant knows who can approve
+// it, and is empty when it knows enough. It refuses nothing: a colleague who has never signed in
+// through the identity provider is not known yet and can still approve. A single operator who
+// stands alone approves alone.
+func (h *caHierarchyService) custodianNotice(ctx context.Context, tenantID, opener string, threshold int) (string, error) {
+	others, err := h.store.OthersWhoDecide(ctx, tenantID, opener, authz.ApprovalCACeremonies, threshold)
+	if err != nil || len(others) >= threshold {
+		return "", err
+	}
+	if len(others) == 0 {
+		alone, err := h.store.SingleOperatorStanding(ctx, tenantID, opener, authz.ApprovalCACeremonies)
+		if err != nil || alone {
+			return "", err
+		}
+	}
+	return fmt.Sprintf("This ceremony needs approvals from %d other %s, and this workspace knows %d who can give one. Give a colleague a role that may manage CAs, or have one who holds such a role sign in.",
+		threshold, map[bool]string{true: "person", false: "people"}[threshold == 1], len(others)), nil
+}
+
 func (h *caHierarchyService) PreviewCeremony(ctx context.Context, tenantID string, req api.CACeremonyStartRequest) (api.CACeremonyPlanPreview, error) {
 	threshold, err := h.ceremonyThreshold(req.Threshold)
 	if err != nil {
@@ -140,6 +159,15 @@ func (h *caHierarchyService) PreviewCeremony(ctx context.Context, tenantID strin
 		SensitiveInputs:        ceremonySensitiveInputs(req),
 		PreviewWrites:          []string{},
 		PreviewExternalEffects: []string{},
+	}
+	if actor, ok := events.ActorFromContext(ctx); ok {
+		notice, err := h.custodianNotice(ctx, tenantID, actor.Subject, req.Threshold)
+		if err != nil {
+			return api.CACeremonyPlanPreview{}, err
+		}
+		if notice != "" {
+			preview.Risks = append([]string{notice}, preview.Risks...)
+		}
 	}
 	if req.FindExistingRoot {
 		actor, ok := events.ActorFromContext(ctx)
@@ -435,7 +463,13 @@ func (h *caHierarchyService) GetCeremony(ctx context.Context, tenantID, id strin
 			c.Status = "cancellation_pending"
 		}
 	}
-	return h.enrichManagedLeafReleaseCeremony(ctx, tenantID, ceremonyResponse(c), c.Purpose)
+	out := ceremonyResponse(c)
+	if c.Status == "pending" && !out.QuorumMet {
+		if out.Notice, err = h.custodianNotice(ctx, tenantID, out.Opener, out.Threshold); err != nil {
+			return api.CAKeyCeremony{}, err
+		}
+	}
+	return h.enrichManagedLeafReleaseCeremony(ctx, tenantID, out, c.Purpose)
 }
 
 func (h *caHierarchyService) ApproveCeremony(ctx context.Context, tenantID, id string, soleOperator bool) (api.CAKeyCeremony, error) {

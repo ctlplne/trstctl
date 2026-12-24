@@ -275,6 +275,39 @@ const (
 	RenewInstallFailedReload     = "a certificate was issued for this host but the reload action failed"
 )
 
+// HostRefusalAdvice says what to change after a host refused a renewal for a reason that no
+// repetition repairs, or "" for any other text. text is the host's phrase, or a sentence of the
+// delivery history that ends with it.
+func HostRefusalAdvice(text string) string {
+	switch {
+	case strings.HasSuffix(text, RenewInstallRefusedWrite), strings.HasSuffix(text, HostRenewNoExecProfileDetail):
+		return "Add the directory of the target's certificate and key files to allowed_roots in the host profile of the agent, check that no part of the path is a symlink and that the agent may write there, then retry the renewal of the identity."
+	case strings.HasSuffix(text, RenewInstallRefusedMaterial):
+		return "Read the agent's log for the reason, correct it on the host, then retry the renewal of the identity."
+	}
+	return ""
+}
+
+// The closed phrases of a host that could not install or remove a trust file. Only TrustFileNotVerified
+// leaves open whether the host wrote something; the others say that it did not.
+const (
+	TrustFileRefusedPath = "the host profile of this agent does not allow the path of the trust file"
+	TrustFileNoFolder    = "the folder of the trust file does not exist on the host"
+	TrustFileOccupied    = "the path of the trust file holds something else, which was left as it is"
+	TrustFileNotWritable = "the agent may not write in the folder of the trust file"
+	TrustFileNotVerified = "trust distribution did not verify"
+)
+
+// TrustFileCause returns the cause that a host reported for a trust file, or "" for any text that is
+// none of the closed phrases. unchanged says that the host wrote nothing.
+func TrustFileCause(detail string) (cause string, unchanged bool) {
+	switch detail {
+	case TrustFileRefusedPath, TrustFileNoFolder, TrustFileOccupied, TrustFileNotWritable, HostRenewNoExecProfileDetail:
+		return detail, true
+	}
+	return "", false
+}
+
 const RollbackExecutedLegacyObject = "re-bound to the legacy target-named object; its contents were not re-read"
 
 // Right-size refusals and failures (A64) follow the same contact discipline:

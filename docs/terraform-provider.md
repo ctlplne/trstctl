@@ -829,8 +829,8 @@ The provider leaves these to people, on purpose:
   the request, or waits for the decision with `approval_wait`.
 - **Ceremonies.** Creating a CA, a root key or a rekey is a ceremony with custodians. A site names a CA
   that exists. The provider does not create one.
-- **Segments of a scan.** A segment is declared once with `trstctl-cli discovery segments create`. trstctl has no
-  way to read one back, so Terraform could not tell a change from the configuration.
+- **Segments of a scan.** A segment is declared once with `trstctl-cli discovery segments create`, and
+  `trstctl-cli discovery segments list` shows them.
 - **The host.** The agent, its host profile, the NGINX configuration and the files on the host are yours. A
   site that is taken out of service leaves the web server's configuration and the files in place.
 - **Deleting a discovery source.** trstctl has no command for it.

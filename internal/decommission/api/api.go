@@ -17,7 +17,9 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -499,6 +501,10 @@ func retirementHandler(a *api.API, coordinator *retirement.Coordinator) http.Han
 				opErr = err
 				return 0, nil, err
 			}
+			if outstanding, err := coordinator.Outstanding(ctx, tenantID, keyID); err == nil && len(outstanding) > 0 {
+				opErr = api.ErrStatus(http.StatusConflict, retirementDependentsRefusal(outstanding))
+				return 0, nil, opErr
+			}
 			receipt, err := coordinator.Request(ctx, tenantID, keyID, retirement.Request{
 				FinalEpoch: input.FinalEpoch, ConfirmIrreversible: input.ConfirmIrreversible,
 				Approvals:          []string{principal},
@@ -521,6 +527,19 @@ func retirementHandler(a *api.API, coordinator *retirement.Coordinator) http.Han
 			return http.StatusAccepted, receipt, nil
 		})
 	}
+}
+
+// retirementDependentsRefusal says that the key still has dependents, and names them.
+func retirementDependentsRefusal(outstanding []string) string {
+	shown := outstanding
+	if len(shown) > 10 {
+		shown = shown[:10]
+	}
+	text := fmt.Sprintf("This key still has %d dependents without evidence that they were re-protected or released: %s", len(outstanding), strings.Join(shown, "; "))
+	if len(shown) < len(outstanding) {
+		text += fmt.Sprintf("; and %d more", len(outstanding)-len(shown))
+	}
+	return text + ". Re-protect or release each of them, then retire the key. Nothing was recorded."
 }
 
 // Routes declares the licensed VDEC REST surface. The start-re-protection route

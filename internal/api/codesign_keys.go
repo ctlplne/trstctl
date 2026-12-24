@@ -399,6 +399,10 @@ func mapCodeSigningKeyAdminError(err error) error {
 	if errors.As(err, &refused) {
 		return refused.problem()
 	}
+	var waiting *ApprovalRequiredError
+	if errors.As(err, &waiting) {
+		return waiting.problem()
+	}
 	if err != nil && strings.Contains(err.Error(), "approval_required:codesign:") {
 		return errStatusFrom(http.StatusForbidden, err)
 	}

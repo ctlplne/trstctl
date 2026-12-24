@@ -71,3 +71,22 @@ func (a *API) withRemovedFromSource(ctx context.Context, tenantID string, findin
 	}
 	return nil
 }
+
+// withSameCertificateSources names, on each finding, the other sources that found the same certificate
+// at the same place.
+func (a *API) withSameCertificateSources(ctx context.Context, tenantID string, items []discoveryFindingResponse) error {
+	ids := make([]string, 0, len(items))
+	for _, item := range items {
+		if item.Fingerprint != "" {
+			ids = append(ids, item.ID)
+		}
+	}
+	others, err := a.store.OtherSourcesOfFindings(ctx, tenantID, ids)
+	if err != nil {
+		return err
+	}
+	for i := range items {
+		items[i].SameCertificateSources = others[items[i].ID]
+	}
+	return nil
+}

@@ -258,6 +258,12 @@ func (a *API) requireKeyCompromiseAuthority(r *http.Request, tenantID string) (a
 	return principal, nil
 }
 
+// sentTargetFingerprint holds when the command carries the fingerprint of the host containment
+// that sits inside the plan's target, in place of the plan's own.
+func sentTargetFingerprint(request keyCompromiseExecutionRequest, plan keyCompromisePlan) bool {
+	return request.PreviewFingerprint != plan.PreviewFingerprint && request.PreviewFingerprint == plan.Target.PreviewFingerprint
+}
+
 func (a *API) previewKeyCompromise(w http.ResponseWriter, r *http.Request) {
 	tenantID, ok := a.tenant(r)
 	if !ok {
@@ -324,6 +330,9 @@ func (a *API) executeKeyCompromise(w http.ResponseWriter, r *http.Request) {
 				plan, err := a.keyCompromisePlan(ctx, tenantID, identityID, request.TargetID, principal.Subject)
 				if err != nil {
 					return 0, nil, err
+				}
+				if sentTargetFingerprint(request, plan) {
+					return 0, nil, errStatus(http.StatusBadRequest, "preview_fingerprint is the one at the top level of the compromise preview. The one inside target belongs to the host containment alone.")
 				}
 				if request.ExpectedVersion != plan.ExpectedVersion ||
 					request.TargetRevision != plan.Target.TargetRevision ||

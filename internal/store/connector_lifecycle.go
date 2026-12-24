@@ -700,7 +700,7 @@ func (s *Store) HasUnverifiedConnectorDeliveryAfterConfirmedServe(ctx context.Co
 		          AND failed.updated_at >= proved.at))
 		) SELECT coalesce(bool_or(NOT host_unchanged), false) OR count(*) >= $4 FROM failures`,
 			tenantID, identityID,
-			[]string{OutboxLastErrorHostKeyNotRetained, OutboxLastErrorHostSlotBusy, OutboxLastErrorHostCertificateExpired},
+			[]string{OutboxLastErrorHostKeyNotRetained, OutboxLastErrorHostSlotBusy, OutboxLastErrorHostCertificateExpired, OutboxLastErrorHostRefused},
 			unattendedHostRenewalRestarts).Scan(&blocked)
 	})
 	return blocked, err

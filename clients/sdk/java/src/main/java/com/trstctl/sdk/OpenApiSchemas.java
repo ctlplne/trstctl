@@ -501,6 +501,7 @@ public final class OpenApiSchemas {
       "DiscoveryScheduleRequest",
       "DiscoverySegment",
       "DiscoverySegmentCoverage",
+      "DiscoverySegmentList",
       "DiscoverySegmentRequest",
       "DiscoverySource",
       "DiscoverySourceList",

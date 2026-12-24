@@ -245,8 +245,8 @@ func (s *servedCodeSigningService) authorizeKeyAdmin(ctx context.Context, tenant
 		if why == "" {
 			why = "this exact code-signing key change awaits a second member's approval"
 		}
-		return nil, false, fmt.Errorf("codesign: approval_required:%s request_id=%s intent_digest=%s: %s",
-			resourceID, authority.RequestID, authority.IntentDigest, why)
+		return nil, false, &api.ApprovalRequiredError{Resource: resourceID, RequestID: authority.RequestID,
+			IntentDigest: authority.IntentDigest, Reason: why, Disposition: authority.Disposition}
 	}
 	return &store.OperationApprovalUse{
 		RequestID: authority.RequestID, IntentDigest: authority.IntentDigest,

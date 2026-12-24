@@ -29,6 +29,9 @@ const (
 	RunRollingBack RunStatus = "rolling_back"
 	RunRolledBack  RunStatus = "rolled_back"
 	RunComplete    RunStatus = "complete"
+	// RunEnded is a halted run that a person ended with a reason. It no longer counts as open work
+	// and does nothing more; what it changed on the hosts stays.
+	RunEnded RunStatus = "ended"
 )
 
 // Verdict is a signed member observation. Empty means nobody has checked.
@@ -40,8 +43,9 @@ const (
 	// VerdictNotApplicable is set by the engine, never by a receipt, on a stage
 	// a member has no work in: an appliance member (A33) or a cloud-store
 	// member (A166) distributes no trust anchor, because neither holds a trust
-	// store this control plane manages. The stage is honestly named rather
-	// than silently counted as verified.
+	// store this control plane manages. A host that refused the trust file and
+	// wrote nothing has none to remove either. The stage is honestly named
+	// rather than silently counted as verified.
 	VerdictNotApplicable Verdict = "not_applicable"
 )
 
@@ -131,6 +135,10 @@ type Observation struct {
 	Stage                ObservationStage `json:"stage"`
 	Verdict              Verdict          `json:"verdict"`
 	SuccessorFingerprint string           `json:"successor_fingerprint,omitempty"`
+	// Cause is why a failed observation failed, in one of the host's closed phrases, and
+	// HostUnchanged says that the host wrote nothing.
+	Cause         string `json:"cause,omitempty"`
+	HostUnchanged bool   `json:"host_unchanged,omitempty"`
 	// At is when the receipt landed; a verified live receipt records it as
 	// the member's LiveVerifiedAt, the start of its observed-traffic window.
 	At time.Time `json:"at,omitempty"`
@@ -256,13 +264,16 @@ type IssuanceBinding struct {
 // produced it. Signed receipts remain in the job/event ledgers and are joined
 // by run, wave, member, and stage.
 type RunMember struct {
-	IdentityID               string        `json:"identity_id"`
-	Binding                  MemberBinding `json:"binding"`
-	TrustVerdict             Verdict       `json:"trust_verdict,omitempty"`
-	SuccessorVerdict         Verdict       `json:"successor_verdict,omitempty"`
-	RevocationVerdict        Verdict       `json:"revocation_verdict,omitempty"`
-	RollbackSuccessorVerdict Verdict       `json:"rollback_successor_verdict,omitempty"`
-	RollbackTrustVerdict     Verdict       `json:"rollback_trust_verdict,omitempty"`
+	IdentityID   string        `json:"identity_id"`
+	Binding      MemberBinding `json:"binding"`
+	TrustVerdict Verdict       `json:"trust_verdict,omitempty"`
+	// TrustUnchanged says that the host refused the trust file and wrote nothing, so that a
+	// rollback has nothing to remove there.
+	TrustUnchanged           bool    `json:"trust_unchanged,omitempty"`
+	SuccessorVerdict         Verdict `json:"successor_verdict,omitempty"`
+	RevocationVerdict        Verdict `json:"revocation_verdict,omitempty"`
+	RollbackSuccessorVerdict Verdict `json:"rollback_successor_verdict,omitempty"`
+	RollbackTrustVerdict     Verdict `json:"rollback_trust_verdict,omitempty"`
 	// TrafficVerdict is the observed-traffic gate (X3); LiveVerifiedAt is
 	// when the live receipt for the successor landed.
 	TrafficVerdict Verdict    `json:"traffic_verdict,omitempty"`
@@ -295,6 +306,8 @@ type Run struct {
 	RollbackStage   ObservationStage `json:"rollback_stage,omitempty"`
 	RollbackAttempt int              `json:"rollback_attempt,omitempty"`
 	PauseReason     string           `json:"pause_reason,omitempty"`
+	// EndReason is why a person ended a halted run.
+	EndReason string `json:"end_reason,omitempty"`
 	// RequireObservedTraffic holds each wave's live gate until an observer
 	// has also seen new connections at every member's endpoint (X3); a member
 	// still unobserved ObservedTrafficWindowSeconds after going live pauses
@@ -376,12 +389,12 @@ func openWave(out *Run, index int) []Action {
 
 // openRollbackTrust enters the trust-removal stage of a rollback. Appliance and
 // cloud-store members have no anchor to remove (A33, A166); a cohort with no
-// host member finishes the stage at once.
+// host member finishes the stage at once. So does a host that refused the file and wrote nothing.
 func openRollbackTrust(out *Run, waveIndex int) []Action {
 	out.RollbackStage = StageRollbackTrust
 	wave := &out.Waves[waveIndex]
 	for i := range wave.Members {
-		if !wave.Members[i].Binding.HasTrustStage() && wave.Members[i].RollbackTrustVerdict == "" {
+		if (!wave.Members[i].Binding.HasTrustStage() || wave.Members[i].TrustUnchanged) && wave.Members[i].RollbackTrustVerdict == "" {
 			wave.Members[i].RollbackTrustVerdict = VerdictNotApplicable
 		}
 	}
@@ -424,6 +437,10 @@ func Observe(in Run, obs Observation) (Run, []Action, error) {
 		return in, nil, errors.New("migration: observed traffic is verified wire evidence for a run that requires it; its absence pauses the run")
 	}
 	member := &out.Waves[waveIndex].Members[memberIndex]
+	if obs.Stage == StageRollbackTrust && obs.Verdict == VerdictFailed && member.TrustUnchanged {
+		// The removal was sent before the host said that it had refused the file. There is none.
+		obs.Verdict = VerdictNotApplicable
+	}
 	verdict := verdictForStage(member, obs.Stage)
 	if verdict == nil {
 		return in, nil, fmt.Errorf("migration: unsupported observation stage %q", obs.Stage)
@@ -458,12 +475,18 @@ func Observe(in Run, obs Observation) (Run, []Action, error) {
 			}
 		}
 		*verdict = obs.Verdict
+		if obs.Stage == StageTrust {
+			member.TrustUnchanged = obs.HostUnchanged
+		}
 		return out, nil, nil
 	}
 	if err := requireObservationPhase(out, waveIndex, obs.Stage); err != nil {
 		return in, nil, err
 	}
 	*verdict = obs.Verdict
+	if obs.Stage == StageTrust {
+		member.TrustUnchanged = obs.HostUnchanged
+	}
 	if obs.Stage == StageSuccessor && obs.Verdict == VerdictVerified {
 		fingerprint := strings.TrimSpace(obs.SuccessorFingerprint)
 		if member.Binding.SuccessorFingerprint != "" && fingerprint != "" &&
@@ -480,7 +503,10 @@ func Observe(in Run, obs Observation) (Run, []Action, error) {
 	}
 	wave := &out.Waves[waveIndex]
 	if obs.Verdict == VerdictFailed {
-		reason := fmt.Sprintf("%s verification failed for member %s in wave %s", obs.Stage, obs.IdentityID, obs.WaveID)
+		reason := fmt.Sprintf("%s verification failed for member %s in wave %s%s", obs.Stage, obs.IdentityID, obs.WaveID, failureWhere(member.Binding, obs.Stage))
+		if obs.Cause != "" {
+			reason += ": " + obs.Cause
+		}
 		if out.Status == RunRollingBack {
 			out.Status = RunHalted
 			out.HaltReason = "rollback halted: " + reason
@@ -544,6 +570,76 @@ func Observe(in Run, obs Observation) (Run, []Action, error) {
 	}
 }
 
+// EndRun ends a halted run for a reason a person gives, so that it no longer counts as open work. The
+// hosts keep what the run changed on them; rolling back first undoes it.
+func EndRun(in Run, reason string) (Run, error) {
+	if in.Status != RunHalted {
+		return in, fmt.Errorf("migration: only a halted run can be ended, and this one is %q", in.Status)
+	}
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return in, errors.New("migration: a reason is required to end a run")
+	}
+	out := cloneRun(in)
+	out.Status = RunEnded
+	out.EndReason = reason
+	return out, nil
+}
+
+// failureWhere names the file and the host, or the check, that a failed verification was about.
+func failureWhere(b MemberBinding, stage ObservationStage) string {
+	host := ""
+	if b.RequiredAgentID != "" {
+		host = " on the host of agent " + b.RequiredAgentID
+	}
+	switch stage {
+	case StageTrust, StageRollbackTrust:
+		if b.TrustAnchorPath != "" {
+			return " (trust file " + b.TrustAnchorPath + host + ")"
+		}
+	case StageSuccessor, StageRollbackSuccessor:
+		if b.VerifyAddress != "" {
+			return " (live check of " + b.VerifyAddress + host + ")"
+		}
+	}
+	return ""
+}
+
+// Guidance says what can be done with a run now, and why it stands still if it does. The
+// sentence is for a person who was refused an operation.
+func Guidance(run Run) string {
+	switch run.Status {
+	case RunHalted:
+		if run.RollbackWaveID != "" {
+			return "The rollback stopped: " + run.HaltReason + ". Repair the cause on the host, then start the rollback again; it retries the step that failed. Or end the run with a reason; what it changed on the hosts then stays. A halted run cannot be resumed."
+		}
+		return "The run stopped: " + run.HaltReason + ". Start a rollback to undo what it did, or end the run with a reason; what it changed on the hosts then stays. A halted run cannot be resumed."
+	case RunPaused:
+		return "The run is paused" + reasonSuffix(run.PauseReason) + " Resume it to retry, or start a rollback."
+	case RunRunning:
+		return "The run is running. Pause it, or start a rollback."
+	case RunRollingBack:
+		return "The run is rolling back; wait for it to end."
+	case RunComplete:
+		return "The run is complete. Start a rollback to undo it."
+	case RunRolledBack:
+		if run.HaltReason != "" {
+			return "The run was rolled back: " + run.HaltReason + ". Repair the cause, then start a new run."
+		}
+		return "The run is rolled back and nothing more can be done with it."
+	case RunEnded:
+		return "The run was ended: " + run.EndReason + ". Nothing more can be done with it."
+	}
+	return ""
+}
+
+func reasonSuffix(reason string) string {
+	if reason == "" {
+		return "."
+	}
+	return ": " + reason + "."
+}
+
 // PauseRun holds advancement after work already leased to an agent. Signed
 // receipts may still arrive, but the receiver refuses to advance the aggregate
 // until ResumeRun is called; no new cohort or stage is published meanwhile.
@@ -596,7 +692,7 @@ func ResumeRun(in Run) (Run, []Action, error) {
 // ReconcileActions reconstructs only unfinished work for the aggregate's
 // current durable cursor. Outbox idempotency makes republishing safe.
 func ReconcileActions(run Run) []Action {
-	if run.Status == RunPaused || run.Status == RunHalted || run.Status == RunComplete || run.Status == RunRolledBack {
+	if run.Status == RunPaused || run.Status == RunHalted || run.Status == RunComplete || run.Status == RunRolledBack || run.Status == RunEnded {
 		return nil
 	}
 	if run.Status == RunRollingBack {
@@ -766,7 +862,7 @@ func ValidateExecutableRun(run Run) error {
 		return err
 	}
 	switch run.Status {
-	case RunRunning, RunPaused, RunHalted, RunRollingBack, RunRolledBack, RunComplete:
+	case RunRunning, RunPaused, RunHalted, RunRollingBack, RunRolledBack, RunComplete, RunEnded:
 	default:
 		return fmt.Errorf("migration: executable run has unsupported status %q", run.Status)
 	}
@@ -1082,7 +1178,8 @@ func allVerified(wave RunWave, stage ObservationStage) bool {
 		if verdict == nil {
 			return false
 		}
-		if *verdict == VerdictNotApplicable && trustStage(stage) && !wave.Members[i].Binding.HasTrustStage() {
+		if *verdict == VerdictNotApplicable && trustStage(stage) &&
+			(!wave.Members[i].Binding.HasTrustStage() || (stage == StageRollbackTrust && wave.Members[i].TrustUnchanged)) {
 			continue
 		}
 		if *verdict != VerdictVerified {

@@ -13,6 +13,10 @@ import (
 // request: the attempt cannot continue and retrying the same job cannot change that.
 const HostRenewNoRetainedKeyDetail = "a reclaimed host issuance has no retained subject key; it will not generate another key for this job"
 
+// HostRenewNoExecProfileDetail is the fixed report of a host agent that has no exec profile for
+// file and reload deploys.
+const HostRenewNoExecProfileDetail = "this agent has no host exec profile configured for file and reload deploys"
+
 // HostRenewSlotBusyDetail is the fixed report a host agent sends when the
 // target's pending-key slot holds another job's key, so this job stopped
 // before generating its own.

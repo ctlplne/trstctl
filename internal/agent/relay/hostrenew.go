@@ -105,7 +105,7 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 	}
 	if RequiresHostExecProfile(intent.Connector) && len(profile.AllowedRoots) == 0 {
 		report(ctx, ch, job, OutcomeFailed,
-			"this agent has no host exec profile configured for file and reload deploys")
+			transport.HostRenewNoExecProfileDetail)
 		return false
 	}
 	if intent.Connector == KubernetesSecretConnector {

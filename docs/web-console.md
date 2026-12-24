@@ -426,12 +426,13 @@ and resume. A changed review returns HTTP 409. A failed count or functional
 check lookup returns HTTP 503. Load a new review before a new command.
 Before the first group starts, a pause records no running group. To resume
 from that state, every client must send the current `expected_revision`.
-This starts the canary group. For a later stop at a recorded group,
+This starts the canary group. While no group was sent, **Review cancel of rollout** ends the
+rollout so that another one can start. For a later stop at a recorded group,
 authenticated clients without a browser session can opt into the same guard.
 Reuse the original `Idempotency-Key` only for an identical command.
 
 Backed by `/api/v1/agents`, `/api/v1/agents/enrollment-tokens`,
-`/api/v1/agents/upgrade-campaign`, its `/pause` and `/resume` actions,
+`/api/v1/agents/upgrade-campaign`, its `/pause`, `/resume` and `/cancel` actions,
 `/api/v1/agents/upgrade-ring`, `/api/v1/agents/upgrade-rings/auto-assign`,
 `/api/v1/operations/jobs`,
 `/api/v1/agents/{id}/offboard`, `/api/v1/agents/{id}/cert-revocations`, and

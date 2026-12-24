@@ -15,6 +15,7 @@ const { apiMock, auth } = vi.hoisted(() => ({
     openAgentUpgradeCampaign: vi.fn(),
     pauseAgentUpgradeCampaign: vi.fn(),
     resumeAgentUpgradeCampaign: vi.fn(),
+    cancelAgentUpgradeCampaign: vi.fn(),
     assignAgentUpgradeRing: vi.fn(),
     autoAssignAgentUpgradeRings: vi.fn(),
   },
@@ -313,5 +314,14 @@ describe("operator rollout controls", () => {
     hidden(confirm);
     hidden(pause);
     expect(apiMock.pauseAgentUpgradeCampaign).toHaveBeenCalledOnce();
+  });
+  it("offers to cancel a rollout only while no ring has been sent", () => {
+    const unsent: RolloutSnapshot = { ...paused, dispatch_round: 0, dispatched_ring: "", current_ring: "" };
+    render(view(unsent));
+    expect(buttons("Review cancel of rollout")).toBeInTheDocument();
+  });
+  it("does not offer to cancel a rollout that has sent a ring", () => {
+    render(view(paused));
+    hidden("Review cancel of rollout");
   });
 });

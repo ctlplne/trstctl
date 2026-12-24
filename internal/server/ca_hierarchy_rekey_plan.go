@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -115,7 +116,7 @@ func (h *caHierarchyService) ceremonyPurposeAndSpec(ctx context.Context, tenantI
 		return "", api.CASpec{}, fmt.Errorf("%w: authority_id is required for rekey_ca", api.ErrCAHierarchyInvalid)
 	}
 	if req.Spec.TTLSeconds <= 0 || req.Spec.TTLSeconds > math.MaxInt64/int64(time.Second) {
-		return "", api.CASpec{}, fmt.Errorf("%w: re-key ttl_seconds must be positive and within the supported duration range", api.ErrCAHierarchyInvalid)
+		return "", api.CASpec{}, fmt.Errorf("%w: spec.ttl_seconds must be a positive number of seconds for a re-key", api.ErrCAHierarchyInvalid)
 	}
 	if strings.TrimSpace(req.Reason) == "" {
 		return "", api.CASpec{}, fmt.Errorf("%w: reason is required for rekey_ca", api.ErrCAHierarchyInvalid)
@@ -140,14 +141,45 @@ func (h *caHierarchyService) ceremonyPurposeAndSpec(ctx context.Context, tenantI
 		}
 	}
 	spec := rekeyAuthoritySpec(authority, req.Spec.TTLSeconds)
-	if req.Spec.CommonName != spec.CommonName || req.Spec.MaxPathLen != spec.MaxPathLen ||
-		!sameStringSet(req.Spec.PermittedDNSDomains, spec.PermittedDNSDomains) ||
-		!sameStringSet(req.Spec.ExtendedKeyUsages, spec.ExtendedKeyUsages) ||
-		!strings.EqualFold(req.Spec.SignatureAlgorithm, spec.SignatureAlgorithm) {
-		return "", api.CASpec{}, fmt.Errorf("%w: re-key spec must exactly match the authority profile and ecdsa-p256 signer algorithm", api.ErrCAHierarchyInvalid)
+	if field := rekeySpecMismatch(req.Spec, spec); field != "" {
+		return "", api.CASpec{}, fmt.Errorf("%w: spec.%s must equal %s for a re-key of this authority; a re-key keeps the authority's profile and changes only its key and lifetime",
+			api.ErrCAHierarchyInvalid, field, rekeySpecWant(field, spec))
 	}
 	purpose, err := rekeyCAPurpose(authority.ID, spec, req.Reason)
 	return purpose, spec, err
+}
+
+// rekeySpecMismatch names the first field of the requested spec that differs from the spec that
+// the authority's own profile gives, or "".
+func rekeySpecMismatch(got, want api.CASpec) string {
+	switch {
+	case got.CommonName != want.CommonName:
+		return "common_name"
+	case got.MaxPathLen != want.MaxPathLen:
+		return "max_path_len"
+	case !sameStringSet(got.PermittedDNSDomains, want.PermittedDNSDomains):
+		return "permitted_dns_domains"
+	case !sameStringSet(got.ExtendedKeyUsages, want.ExtendedKeyUsages):
+		return "extended_key_usages"
+	case !strings.EqualFold(got.SignatureAlgorithm, want.SignatureAlgorithm):
+		return "signature_algorithm"
+	}
+	return ""
+}
+
+// rekeySpecWant is the value of one spec field that the re-key needs, in words.
+func rekeySpecWant(field string, want api.CASpec) string {
+	switch field {
+	case "common_name":
+		return fmt.Sprintf("%q", want.CommonName)
+	case "max_path_len":
+		return strconv.Itoa(want.MaxPathLen)
+	case "permitted_dns_domains":
+		return fmt.Sprintf("%q", want.PermittedDNSDomains)
+	case "extended_key_usages":
+		return fmt.Sprintf("%q", want.ExtendedKeyUsages)
+	}
+	return fmt.Sprintf("%q", want.SignatureAlgorithm)
 }
 
 func validateOnlineCeremonyIssuer(issuer store.CAAuthority) error {

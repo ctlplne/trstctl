@@ -8,8 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 
+	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
@@ -48,6 +50,25 @@ type TrustDistributionReport struct {
 	Operation           string `json:"operation"`
 	Verdict             string `json:"verdict"`
 	ObservedFingerprint string `json:"observed_fingerprint,omitempty"`
+}
+
+var errTrustPathOccupied = errors.New("relay: trust path contains a different anchor")
+
+// trustFailure is the closed phrase for a trust file that the host could not install or remove.
+func trustFailure(profile connector.LocalOpsConfig, err error) string {
+	switch {
+	case len(profile.AllowedRoots) == 0:
+		return transport.HostRenewNoExecProfileDetail
+	case errors.Is(err, errTrustPathOccupied):
+		return transport.TrustFileOccupied
+	case errors.Is(err, connector.ErrLocalPathRefused):
+		return transport.TrustFileRefusedPath
+	case errors.Is(err, os.ErrNotExist):
+		return transport.TrustFileNoFolder
+	case errors.Is(err, os.ErrPermission):
+		return transport.TrustFileNotWritable
+	}
+	return transport.TrustFileNotVerified
 }
 
 // ExecuteTrustDistribution writes or removes one operator-confined anchor and
@@ -93,7 +114,7 @@ func ExecuteTrustDistribution(ctx context.Context, profile connector.LocalOpsCon
 		}
 		if current, readErr := reader.ReadFile(intent.AnchorPath); readErr == nil {
 			if !bytes.Equal(current, anchorPEM) && !bytes.Equal(current, intent.AnchorPEM) {
-				return report, errors.New("relay: trust path contains a different anchor")
+				return report, errTrustPathOccupied
 			}
 		} else if err := ops.WriteFile(intent.AnchorPath, anchorPEM); err != nil {
 			return report, fmt.Errorf("relay: install trust anchor: %w", err)
@@ -124,7 +145,8 @@ func ExecuteTrustDistribution(ctx context.Context, profile connector.LocalOpsCon
 		// deleted as though this run still owned it. The file holds the
 		// re-encoded certificate; one an earlier agent installed holds the
 		// intent's own bytes, which differ only in line layout.
-		if err := connector.RemoveLocalFile(profile, intent.AnchorPath, anchorPEM); err != nil {
+		// A folder that does not exist holds no file either.
+		if err := connector.RemoveLocalFile(profile, intent.AnchorPath, anchorPEM); err != nil && !errors.Is(err, os.ErrNotExist) {
 			if bytes.Equal(anchorPEM, intent.AnchorPEM) {
 				return report, fmt.Errorf("relay: remove trust anchor: %w", err)
 			}
@@ -154,7 +176,7 @@ func runTrustDistribution(ctx context.Context, ch Channel, profile connector.Loc
 	}
 	result, err := ExecuteTrustDistribution(ctx, profile, intent)
 	if err != nil {
-		report(ctx, ch, job, OutcomeFailed, "trust distribution did not verify")
+		report(ctx, ch, job, OutcomeFailed, trustFailure(profile, err))
 		return false
 	}
 	detail, err := json.Marshal(result)

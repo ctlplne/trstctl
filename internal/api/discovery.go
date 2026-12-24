@@ -565,6 +565,9 @@ type discoveryFindingResponse struct {
 	// inventory each time, last reported without it (P7-L2: an MCP server
 	// whose configuration left the host).
 	RemovedAt *time.Time `json:"removed_at,omitempty"`
+	// SameCertificateSources lists the other sources whose findings hold this same certificate at the
+	// same place; each of those findings says so too.
+	SameCertificateSources []string `json:"same_certificate_sources,omitempty"`
 }
 
 type discoveryFindingTriageRequest struct {
@@ -932,6 +935,27 @@ func sourceKindsContain(xs []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// maxListedDiscoverySegments bounds the answer; an operator declares segments one by one.
+const maxListedDiscoverySegments = 1000
+
+func (a *API) listDiscoverySegments(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := a.tenant(r)
+	if !ok {
+		a.writeProblem(w, problemUnauthorized())
+		return
+	}
+	rows, err := a.store.ListDiscoverySegments(r.Context(), tenantID)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	items := make([]discoverySegmentResponse, 0, min(len(rows), maxListedDiscoverySegments))
+	for _, row := range rows[:min(len(rows), maxListedDiscoverySegments)] {
+		items = append(items, toDiscoverySegmentResponse(row))
+	}
+	a.writeJSON(w, http.StatusOK, listResponse{Items: items})
 }
 
 //trstctl:mutation
@@ -1541,6 +1565,10 @@ func (a *API) listDiscoveryFindings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.withRemovedFromSource(r.Context(), tenantID, rows, items); err != nil {
+		a.writeError(w, err)
+		return
+	}
+	if err := a.withSameCertificateSources(r.Context(), tenantID, items); err != nil {
 		a.writeError(w, err)
 		return
 	}

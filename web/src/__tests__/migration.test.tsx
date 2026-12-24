@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "vitest-axe";
 import { AppQueryProvider } from "@/lib/query";
@@ -13,6 +13,7 @@ const { apiMock } = vi.hoisted(() => ({
     pauseMigrationRun: vi.fn(),
     resumeMigrationRun: vi.fn(),
     rollbackMigrationRun: vi.fn(),
+    endMigrationRun: vi.fn(),
     caAuthorities: vi.fn(),
     identities: vi.fn(),
     agents: vi.fn(),
@@ -170,5 +171,30 @@ describe("executable CA migration console (AUD-40)", () => {
     expect(apiMock.rollbackMigrationRun).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Roll back run" }));
     await waitFor(() => expect(apiMock.rollbackMigrationRun).toHaveBeenCalledWith(existingRun.id));
+  });
+
+  it("ends a halted run only with a reason, and shows why the server refused", async () => {
+    const halted = { ...existingRun, status: "halted", halt_reason: "rollback halted: the folder of the trust file does not exist on the host" };
+    apiMock.migrationRuns.mockResolvedValue({ items: [halted] });
+    apiMock.endMigrationRun.mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ ...halted, status: "ended", end_reason: "host retired" });
+    const user = userEvent.setup();
+    renderMigration();
+    await user.click(await screen.findByText("Run history, wave evidence, and rollback controls"));
+    expect(await screen.findByText(/the folder of the trust file does not exist/)).toBeInTheDocument();
+    expect(screen.getByText(/roll back again: it repeats the step that failed/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Pause run" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "End run" }));
+    const dialog = within(screen.getByRole("dialog", { name: "End existing-rollover?" }));
+    expect(dialog.getByRole("button", { name: "End run" })).toBeDisabled();
+    await user.type(dialog.getByLabelText("Reason"), "  host retired ");
+    await user.click(dialog.getByRole("button", { name: "End run" }));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "End run" }));
+    const again = within(screen.getByRole("dialog", { name: "End existing-rollover?" }));
+    await user.type(again.getByLabelText("Reason"), "host retired");
+    await user.click(again.getByRole("button", { name: "End run" }));
+    await waitFor(() => expect(apiMock.endMigrationRun).toHaveBeenLastCalledWith(existingRun.id, { reason: "host retired" }));
   });
 });

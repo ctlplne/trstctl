@@ -92,6 +92,8 @@ export const pauseMigrationRun = (id: string, request?: MigrationRunActionReques
 export const resumeMigrationRun = (id: string) => mutate<MigrationRun>("POST", `/api/v1/migrations/runs/${encodeURIComponent(id)}/resume`);
 export const rollbackMigrationRun = (id: string, request?: MigrationRunActionRequest) =>
   mutate<MigrationRun>("POST", `/api/v1/migrations/runs/${encodeURIComponent(id)}/rollback`, request);
+export const endMigrationRun = (id: string, request: MigrationRunActionRequest) =>
+  mutate<MigrationRun>("POST", `/api/v1/migrations/runs/${encodeURIComponent(id)}/end`, request);
 
 /** I1: managed identities whose ownership cannot answer an incident question. */
 export const unownedIdentities = (query = "") => req<UnownedQueue>("/api/v1/owners/unowned" + query);

@@ -544,6 +544,7 @@ function CeremonyPanel({
           {reason}
         </p>
       )}
+      {ceremony.notice && !complete ? <p className="mt-3 text-sm text-status-warning">{ceremony.notice}</p> : null}
       <OnlyOperatorOffer wanted={canWrite && owned && !complete} pick={{ kind: "ca_ceremonies" }} />
       <dl className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <CeremonyValue label="Purpose" value={ceremony.purpose} mono />

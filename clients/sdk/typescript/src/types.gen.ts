@@ -2382,6 +2382,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/upgrade-campaign/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End a rollout that has installed nothing, so that another can be opened */
+        post: operations["cancelAgentUpgradeCampaign"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/upgrade-campaign/pause": {
         parameters: {
             query?: never;
@@ -5484,7 +5501,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** List the declared discovery segments, the least recently swept first */
+        get: operations["listDiscoverySegments"];
         put?: never;
         /** Declare or update a discovery segment */
         post: operations["createDiscoverySegment"];
@@ -8180,6 +8198,23 @@ export interface paths {
         get: operations["getMigrationRun"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/migrations/runs/{id}/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End a halted migration run with a reason; what it changed on the hosts stays */
+        post: operations["endMigrationRun"];
         delete?: never;
         options?: never;
         head?: never;
@@ -15507,7 +15542,7 @@ export interface components {
             rings: Record<string, never>;
             soak_seconds?: number;
             /** @enum {string} */
-            status?: "pending" | "running" | "halted" | "paused" | "complete";
+            status?: "pending" | "running" | "halted" | "paused" | "complete" | "cancelled";
             target_version?: string;
             versions: Record<string, never>;
         };
@@ -17461,6 +17496,8 @@ export interface components {
             created_at: string;
             /** Format: uuid */
             id: string;
+            /** @description Present while the ceremony waits and the workspace knows too few people who can approve it. Somebody who has never signed in is not known yet. */
+            notice?: string;
             opener?: string;
             purpose: string;
             /** @description The ceremony has every approval it needs. A pending one waits for someone to run the operation it authorizes, such as creating the root; a completed one records that its quorum was met. A cancelled one is never met. */
@@ -20613,6 +20650,8 @@ export interface components {
             risk_score?: number;
             /** Format: uuid */
             run_id: string;
+            /** @description The other discovery sources whose findings hold this same certificate at the same place. Each of those findings lists this source in turn. */
+            same_certificate_sources?: string[];
             secret_move?: {
                 /** Format: date-time */
                 consumer_read_at?: string;
@@ -20918,6 +20957,10 @@ export interface components {
             staleness_hours: number;
             /** @enum {string} */
             status: "swept" | "stale" | "never" | "excluded";
+        };
+        DiscoverySegmentList: {
+            items: components["schemas"]["DiscoverySegment"][];
+            next_cursor?: string;
         };
         DiscoverySegmentRequest: {
             excluded?: boolean;
@@ -21555,6 +21598,7 @@ export interface components {
             identity_id: string;
             identity_name: string;
             identity_status: string;
+            /** @description Of the host containment alone. The key compromise command takes the preview_fingerprint at the top level of its own preview, not this one. */
             preview_fingerprint: string;
             ready: boolean;
             /** Format: uuid */
@@ -23652,6 +23696,7 @@ export interface components {
             expected_version: number;
             /** Format: uuid */
             identity_id: string;
+            /** @description The preview_fingerprint at the top level of the compromise preview. The one inside its target belongs to the host containment alone and is refused. */
             preview_fingerprint: string;
             /** Format: uuid */
             required_agent_id: string;
@@ -23669,6 +23714,7 @@ export interface components {
             expected_version: number;
             /** Format: uuid */
             identity_id: string;
+            /** @description Of the whole plan. Send this value, not the preview_fingerprint inside target, as preview_fingerprint of the command. */
             preview_fingerprint: string;
             ready: boolean;
             required_permissions: string[];
@@ -25108,6 +25154,8 @@ export interface components {
         };
         MigrationRun: {
             approval?: components["schemas"]["MigrationApprovalUse"];
+            /** @description Why a person ended a halted run. */
+            end_reason?: string;
             halt_reason?: string;
             /** Format: uuid */
             id: string;
@@ -25120,7 +25168,7 @@ export interface components {
             rollback_stage?: string;
             rollback_wave_id?: string;
             /** @enum {string} */
-            status: "planned" | "running" | "paused" | "halted" | "rolling_back" | "rolled_back" | "complete";
+            status: "planned" | "running" | "paused" | "halted" | "rolling_back" | "rolled_back" | "complete" | "ended";
             waves: components["schemas"]["MigrationRunWave"][];
         };
         MigrationRunActionRequest: {
@@ -25150,6 +25198,8 @@ export interface components {
             rollback_trust_verdict?: string;
             successor_verdict?: string;
             traffic_verdict?: string;
+            /** @description True when the host refused the trust file and wrote nothing, so that a rollback has nothing to remove there. */
+            trust_unchanged?: boolean;
             trust_verdict?: string;
         };
         MigrationRunStartMember: {
@@ -25163,6 +25213,9 @@ export interface components {
             approval_disposition: string;
             /** Format: uuid */
             approval_request_id: string;
+            approval_status: string;
+            /** @enum {string} */
+            code: "migration_approval_required";
             detail: string;
             intent_digest: string;
             required_approvals: number;
@@ -29224,6 +29277,11 @@ export interface components {
         ProfileApprovalResponse: {
             /** Format: uuid */
             approval_id: string;
+            /** Format: uuid */
+            approval_request_id: string;
+            approval_status: string;
+            /** @enum {string} */
+            code: "profile_approval_required";
             resource: string;
             state: string;
         };
@@ -41192,6 +41250,50 @@ export interface operations {
             };
         };
     };
+    cancelAgentUpgradeCampaign: {
+        parameters: {
+            query?: {
+                /** @description Exact review_revision from the active campaign GET. Required with a browser session. A changed campaign returns 409 before applying the decision. */
+                expected_revision?: string;
+            };
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentUpgradeCampaign"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     pauseAgentUpgradeCampaign: {
         parameters: {
             query?: {
@@ -49984,6 +50086,44 @@ export interface operations {
             };
         };
     };
+    listDiscoverySegments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscoverySegmentList"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     createDiscoverySegment: {
         parameters: {
             query?: never;
@@ -57798,6 +57938,53 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MigrationRun"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    endMigrationRun: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MigrationRunActionRequest"];
+            };
+        };
         responses: {
             /** @description success */
             200: {

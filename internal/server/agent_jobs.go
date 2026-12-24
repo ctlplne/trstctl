@@ -1650,6 +1650,12 @@ func (a *agentService) failedJobDisposition(ctx context.Context, info mtls.PeerC
 	if claim.Destination == agentJobKindEndpointRenew && detail == transport.HostRenewSlotBusyDetail {
 		permanent, terminalReason = true, store.OutboxLastErrorHostSlotBusy
 	}
+	// A host that refused the paths or the material, or has no profile for file deploys, refuses
+	// them again on the next attempt. The job ends with that reason; a retry of the renewal
+	// after the repair starts a new one.
+	if claim.Destination == agentJobKindEndpointRenew && transport.HostRefusalAdvice(detail) != "" {
+		permanent, terminalReason = true, store.OutboxLastErrorHostRefused
+	}
 	// One job has one certificate; once that has expired uninstalled, only a new
 	// job can put a valid one on the host.
 	if claim.Destination == agentJobKindEndpointRenew && detail == transport.HostRenewCertificateExpiredDetail {

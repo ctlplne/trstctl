@@ -405,6 +405,7 @@
                 "claimDiscoveryFinding",
                 "createDiscoverySchedule",
                 "createDiscoverySegment",
+                "listDiscoverySegments",
                 "createDiscoverySource",
                 "dismissDiscoveryFinding",
                 "resolveDiscoveryFinding",
@@ -443,6 +444,7 @@
             "api_na": "",
             "cli_surface": [
                 "discovery segments create",
+                "discovery segments list",
                 "discovery capabilities",
                 "discovery plans preview",
                 "discovery sources create",
@@ -4110,7 +4112,8 @@
                 "getMigrationRun",
                 "pauseMigrationRun",
                 "resumeMigrationRun",
-                "rollbackMigrationRun"
+                "rollbackMigrationRun",
+                "endMigrationRun"
             ],
             "api_na": "",
             "cli_surface": [
@@ -4166,7 +4169,8 @@
                 "migrations show",
                 "migrations pause",
                 "migrations resume",
-                "migrations rollback"
+                "migrations rollback",
+                "migrations end"
             ],
             "cli_na": "",
             "facet_evidence": {
@@ -20467,6 +20471,7 @@
                 "agents upgrade-campaign start",
                 "agents upgrade-campaign pause",
                 "agents upgrade-campaign resume",
+                "agents upgrade-campaign cancel",
                 "agents upgrade-ring",
                 "agents upgrade-rings auto",
                 "identities renewal-resume",
@@ -21147,6 +21152,7 @@
                 "openAgentUpgradeCampaign",
                 "pauseAgentUpgradeCampaign",
                 "resumeAgentUpgradeCampaign",
+                "cancelAgentUpgradeCampaign",
                 "assignAgentUpgradeRing",
                 "autoAssignAgentUpgradeRings",
                 "resumeIdentityRenewal",

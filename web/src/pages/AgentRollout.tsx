@@ -12,6 +12,7 @@ import { api, type Me } from "@/lib/api";
 import { newIdempotencyKey } from "@/lib/apiTransport";
 import {
   rings,
+  canCancel,
   controlAction,
   reviewTag,
   resumeRing,
@@ -28,7 +29,7 @@ type Command =
   | { kind: "assign"; input: z.infer<typeof placement>; name: string; before: string }
   | { kind: "auto"; input: z.infer<typeof automatic>; count: number }
   | { kind: "start"; input: z.infer<typeof rolloutInput> }
-  | { kind: "pause" | "resume"; revision: string };
+  | { kind: "pause" | "resume" | "cancel"; revision: string };
 
 type Props = { campaign: RolloutSnapshot; agents: RolloutAgent[]; reload: (verified?: boolean) => void };
 type Editor = "assign" | "auto" | "start";
@@ -138,6 +139,11 @@ function RolloutPanel({ campaign: c, agents, reload, user }: Props & { user: Me 
               {t(control === "pause" ? "agents.rollout.pause" : "agents.rollout.resume")}
             </Button>
           )}
+          {canCancel(c) && c.review_revision && canPause && (
+            <Button type="button" variant="outline" onClick={() => prepare({ kind: "cancel", revision: c.review_revision! })}>
+              {t("agents.rollout.cancelReview")}
+            </Button>
+          )}
           {allowPlacement && (
             <>
               {members.length > 0 && (
@@ -230,6 +236,12 @@ async function applyRollout(c: RolloutSnapshot, { command: cmd, key }: Decision,
       if (signal.aborted || !matches(receipt)) return "unverified";
       return matches(await api.agentUpgradeCampaign()) ? "verified" : "unverified";
     }
+    case "cancel": {
+      if (!canCancel(latest) || cmd.revision !== latest.review_revision) return "changed";
+      const ack = await api.cancelAgentUpgradeCampaign(cmd.revision, key, account, signal);
+      if (signal.aborted || ack.active || ack.status !== "cancelled") return "unverified";
+      return (await api.agentUpgradeCampaign()).active ? "unverified" : "verified";
+    }
     case "pause":
     case "resume": {
       if (cmd.kind !== controlAction(latest) || cmd.revision !== latest.review_revision) return "changed";
@@ -265,6 +277,8 @@ function ReviewDetails({ command: cmd, campaign: c }: { command: Command; campai
       return (
         <p>{t("agents.rollout.autoPlan", { count: String(cmd.count), canary: String(cmd.input.canary_count), early: String(cmd.input.early_percent) })}</p>
       );
+    case "cancel":
+      return <p>{t("agents.rollout.cancelPlan")}</p>;
     case "pause":
       return <p>{t("agents.rollout.pausePlan", { ring: resumeRing(c) ?? "—" })}</p>;
     case "resume":

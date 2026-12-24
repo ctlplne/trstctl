@@ -400,6 +400,9 @@ type CAKeyCeremony struct {
 	ClosedBy      string                   `json:"closed_by,omitempty"`
 	CloseReason   string                   `json:"close_reason,omitempty"`
 	ReleaseReview *CAReleaseCeremonyReview `json:"release_review,omitempty"`
+	// Notice says, while the ceremony waits, that it needs more people than the workspace knows
+	// who can approve it.
+	Notice string `json:"notice,omitempty"`
 }
 
 type caCeremonyCancelJSON struct {

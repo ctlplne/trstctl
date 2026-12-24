@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"trstctl.com/trstctl/internal/approval"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/profile"
@@ -44,6 +45,18 @@ type profileApprovalResponse struct {
 	ApprovalID string `json:"approval_id"`
 	State      string `json:"state"`
 	Resource   string `json:"resource"`
+	// Code, ApprovalRequestID and ApprovalStatus are the members every answer that waits for a
+	// second decision carries.
+	Code              string `json:"code"`
+	ApprovalRequestID string `json:"approval_request_id"`
+	ApprovalStatus    string `json:"approval_status"`
+}
+
+func newProfileApprovalResponse(request *approval.Request) profileApprovalResponse {
+	return profileApprovalResponse{
+		ApprovalID: request.ID, State: string(request.State), Resource: request.Resource,
+		Code: "profile_approval_required", ApprovalRequestID: request.ID, ApprovalStatus: string(ApprovalDispositionPending),
+	}
 }
 
 type profileRestoreRequest struct {
@@ -83,11 +96,7 @@ func (a *API) createProfile(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			var pending *orchestrator.ProfileEditPendingError
 			if errors.As(err, &pending) {
-				return http.StatusAccepted, profileApprovalResponse{
-					ApprovalID: pending.Request.ID,
-					State:      string(pending.Request.State),
-					Resource:   pending.Request.Resource,
-				}, nil
+				return http.StatusAccepted, newProfileApprovalResponse(&pending.Request), nil
 			}
 			return 0, nil, err
 		}
@@ -288,11 +297,7 @@ func (a *API) restoreProfileVersion(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			var pending *orchestrator.ProfileEditPendingError
 			if errors.As(err, &pending) {
-				return http.StatusAccepted, profileApprovalResponse{
-					ApprovalID: pending.Request.ID,
-					State:      string(pending.Request.State),
-					Resource:   pending.Request.Resource,
-				}, nil
+				return http.StatusAccepted, newProfileApprovalResponse(&pending.Request), nil
 			}
 			return 0, nil, profileRestoreAPIError(err)
 		}

@@ -31,6 +31,20 @@ import (
 // enabled connector.test claimant. That is the honest fallback: the route then
 // records local config validation instead of queueing work that cannot run.
 
+// connectorTestVantage says where the test of a target runs. A family that ships for a host agent
+// runs there whatever the control plane's registry says: a registry without the family answers
+// the control plane, and a test queued there is never run.
+func connectorTestVantage(registry *connector.Registry, target store.DeploymentTarget) connector.TargetVantage {
+	vantage := registry.TargetVantageFor(target.Type)
+	if shipped, ok := connector.ShippedTargetVantage(target.Type); ok {
+		vantage = shipped
+	}
+	if override, ok, err := connector.TargetVantageOverride(target.Type, target.Config); err == nil && ok {
+		vantage = override // A61: the target declared its executor.
+	}
+	return vantage
+}
+
 // connectorTestEnqueuer builds the API's dry-run enqueuer over the served job
 // ledger. Agent-owned tests must be enabled by the operator like any other
 // claimable kind. Control-plane previews are outbox work, not agent claims, and
@@ -45,10 +59,7 @@ func (s *Server) connectorTestEnqueuer(claimable map[string]bool) func(context.C
 		if s.connectorRegistry == nil {
 			return nil, nil
 		}
-		vantage := s.connectorRegistry.TargetVantageFor(target.Type)
-		if override, ok, err := connector.TargetVantageOverride(target.Type, target.Config); err == nil && ok {
-			vantage = override // A61: the target declared its executor.
-		}
+		vantage := connectorTestVantage(s.connectorRegistry, target)
 		if _, shipped := connector.ShippedTargetVantage(target.Type); !shipped && !s.connectorRegistry.Has(target.Type) {
 			// A63: a plugin-backed target previews on the relay that carries
 			// the plugin, where one has reported it.

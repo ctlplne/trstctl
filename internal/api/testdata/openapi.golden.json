@@ -8080,7 +8080,8 @@
               "running",
               "halted",
               "paused",
-              "complete"
+              "complete",
+              "cancelled"
             ],
             "type": "string"
           },
@@ -15171,6 +15172,10 @@
           },
           "id": {
             "format": "uuid",
+            "type": "string"
+          },
+          "notice": {
+            "description": "Present while the ceremony waits and the workspace knows too few people who can approve it. Somebody who has never signed in is not known yet.",
             "type": "string"
           },
           "opener": {
@@ -26073,6 +26078,14 @@
             "format": "uuid",
             "type": "string"
           },
+          "same_certificate_sources": {
+            "description": "The other discovery sources whose findings hold this same certificate at the same place. Each of those findings lists this source in turn.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          },
           "secret_move": {
             "properties": {
               "consumer_read_at": {
@@ -27156,6 +27169,23 @@
           "ranges",
           "status",
           "staleness_hours"
+        ],
+        "type": "object"
+      },
+      "DiscoverySegmentList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DiscoverySegment"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
         ],
         "type": "object"
       },
@@ -29418,6 +29448,7 @@
             "type": "string"
           },
           "preview_fingerprint": {
+            "description": "Of the host containment alone. The key compromise command takes the preview_fingerprint at the top level of its own preview, not this one.",
             "type": "string"
           },
           "ready": {
@@ -36885,6 +36916,7 @@
             "type": "string"
           },
           "preview_fingerprint": {
+            "description": "The preview_fingerprint at the top level of the compromise preview. The one inside its target belongs to the host containment alone and is refused.",
             "type": "string"
           },
           "required_agent_id": {
@@ -36949,6 +36981,7 @@
             "type": "string"
           },
           "preview_fingerprint": {
+            "description": "Of the whole plan. Send this value, not the preview_fingerprint inside target, as preview_fingerprint of the command.",
             "type": "string"
           },
           "ready": {
@@ -41971,6 +42004,10 @@
           "approval": {
             "$ref": "#/components/schemas/MigrationApprovalUse"
           },
+          "end_reason": {
+            "description": "Why a person ended a halted run.",
+            "type": "string"
+          },
           "halt_reason": {
             "type": "string"
           },
@@ -42010,7 +42047,8 @@
               "halted",
               "rolling_back",
               "rolled_back",
-              "complete"
+              "complete",
+              "ended"
             ],
             "type": "string"
           },
@@ -42107,6 +42145,10 @@
           "traffic_verdict": {
             "type": "string"
           },
+          "trust_unchanged": {
+            "description": "True when the host refused the trust file and wrote nothing, so that a rollback has nothing to remove there.",
+            "type": "boolean"
+          },
           "trust_verdict": {
             "type": "string"
           }
@@ -42145,6 +42187,15 @@
             "format": "uuid",
             "type": "string"
           },
+          "approval_status": {
+            "type": "string"
+          },
+          "code": {
+            "enum": [
+              "migration_approval_required"
+            ],
+            "type": "string"
+          },
           "detail": {
             "type": "string"
           },
@@ -42163,7 +42214,9 @@
         },
         "required": [
           "status",
+          "code",
           "approval_request_id",
+          "approval_status",
           "intent_digest",
           "required_approvals",
           "approval_disposition",
@@ -56980,6 +57033,19 @@
             "format": "uuid",
             "type": "string"
           },
+          "approval_request_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "approval_status": {
+            "type": "string"
+          },
+          "code": {
+            "enum": [
+              "profile_approval_required"
+            ],
+            "type": "string"
+          },
           "resource": {
             "type": "string"
           },
@@ -56990,7 +57056,10 @@
         "required": [
           "approval_id",
           "state",
-          "resource"
+          "resource",
+          "code",
+          "approval_request_id",
+          "approval_status"
         ],
         "type": "object"
       },
@@ -84409,6 +84478,72 @@
         "x-trstctl-permission": "agents:relay.grant"
       }
     },
+    "/api/v1/agents/upgrade-campaign/cancel": {
+      "post": {
+        "operationId": "cancelAgentUpgradeCampaign",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exact review_revision from the active campaign GET. Required with a browser session. A changed campaign returns 409 before applying the decision.",
+            "in": "query",
+            "name": "expected_revision",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentUpgradeCampaign"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "End a rollout that has installed nothing, so that another can be opened",
+        "x-trstctl-permission": "agents:write"
+      }
+    },
     "/api/v1/agents/upgrade-campaign/pause": {
       "post": {
         "operationId": "pauseAgentUpgradeCampaign",
@@ -98131,6 +98266,51 @@
       }
     },
     "/api/v1/discovery/segments": {
+      "get": {
+        "operationId": "listDiscoverySegments",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscoverySegmentList"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List the declared discovery segments, the least recently swept first",
+        "x-trstctl-permission": "discovery:read"
+      },
       "post": {
         "operationId": "createDiscoverySegment",
         "parameters": [
@@ -109805,6 +109985,83 @@
         ],
         "summary": "Get one executable CA migration run",
         "x-trstctl-permission": "keys:read"
+      }
+    },
+    "/api/v1/migrations/runs/{id}/end": {
+      "post": {
+        "operationId": "endMigrationRun",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MigrationRunActionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MigrationRun"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "End a halted migration run with a reason; what it changed on the hosts stays",
+        "x-trstctl-permission": "keys:write"
       }
     },
     "/api/v1/migrations/runs/{id}/pause": {

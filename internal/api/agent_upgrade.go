@@ -239,6 +239,11 @@ func (a *API) campaignControl(action string) http.HandlerFunc {
 				// Preserve an empty ring when nothing has run. A pause is not
 				// evidence that the canary started.
 				d = fleet.Decision{NextState: fleet.StatePaused, NextRing: at, Reason: "Paused by " + principalSubject(ctx) + "."}
+			case "cancel":
+				d, err = fleet.Cancel(c.Status, c.DispatchRound > 0 || c.DispatchedRing != "")
+				if err != nil {
+					return 0, nil, errStatusFrom(http.StatusConflict, err)
+				}
 			case "resume":
 				// A paused rollout may have advanced since an older halt. Use its
 				// current ring. Old pre-dispatch pauses have no recorded ring yet.
@@ -265,7 +270,7 @@ func (a *API) campaignControl(action string) http.HandlerFunc {
 				return 0, nil, err
 			}
 			return http.StatusOK, upgradeCampaignResponse{
-				ID: c.ID, TargetVersion: c.TargetVersion, Active: true, Status: d.NextState,
+				ID: c.ID, TargetVersion: c.TargetVersion, Active: d.NextState != fleet.StateCancelled, Status: d.NextState,
 				ObserveOnly: len(c.ArtifactsJSON) == 0, SoakSeconds: c.SoakSeconds, DispatchRound: c.DispatchRound,
 				CurrentRing: string(d.NextRing), HaltedAtRing: c.HaltedAtRing, Reason: d.Reason,
 				Rings: map[string]int{}, Versions: map[string]int{}, Guidance: upgradeGuidance,

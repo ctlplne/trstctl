@@ -2025,6 +2025,7 @@ cat > segment.json <<'JSON'
 {"name":"edge","ranges":["10.0.0.0/24"],"staleness_hours":24,"excluded":false}
 JSON
 trstctl-cli discovery segments create -f segment.json
+trstctl-cli discovery segments list
 
 cat > source.json <<'JSON'
 {"kind":"network","name":"edge-tls","config":{"segment":"edge","targets":["10.0.0.10:443"],"allow_rfc1918":true}}

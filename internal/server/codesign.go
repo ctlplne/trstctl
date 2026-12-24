@@ -671,8 +671,8 @@ func (s *servedCodeSigningService) authorizeCodeSigningCommand(
 		if reason == "" {
 			reason = "the exact code-signing command awaits distinct approval"
 		}
-		return nil, fmt.Errorf("codesign: approval_required:%s request_id=%s intent_digest=%s: %s",
-			resourceID, authority.RequestID, authority.IntentDigest, reason)
+		return nil, &api.ApprovalRequiredError{Resource: resourceID, RequestID: authority.RequestID,
+			IntentDigest: authority.IntentDigest, Reason: reason, Disposition: authority.Disposition}
 	}
 	if authority.RequestID == "" || authority.IntentDigest == "" ||
 		authority.Requester != command.Principal || authority.ResourceKind != intent.ResourceKind ||

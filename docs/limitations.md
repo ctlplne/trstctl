@@ -4737,9 +4737,9 @@ than sending an operator looking for a credential that was never there.
   still refused (trstctl's CRL covers only its own CA); revoke it through
   trstctl's revocation instead.
 - Staged agent upgrades with an automatic canary halt (A5): `GET/POST
-  /api/v1/agents/upgrade-campaign`, `/pause`, `/resume`, and
-  `POST /api/v1/agents/upgrade-ring` (`trstctl-cli agents upgrade-campaign
-  show|start|pause|resume`, `trstctl-cli agents upgrade-ring`) run a rollout through
+  /api/v1/agents/upgrade-campaign`, `/pause`, `/resume`, `/cancel` (while no ring was
+  sent), and `POST /api/v1/agents/upgrade-ring` (`trstctl-cli agents upgrade-campaign
+  show|start|pause|resume|cancel`, `trstctl-cli agents upgrade-ring`) run a rollout through
   canary, early, then broad rings. Opening or resuming a campaign and assigning
   rings require `agents:relay.grant`; `agents:write` may pause a campaign. A
   caller with only routine fleet-write authority cannot dispatch an upgrade.

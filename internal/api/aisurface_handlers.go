@@ -839,6 +839,10 @@ func (a *API) mcpCallREST(w http.ResponseWriter, r *http.Request, principal auth
 		a.writeJSON(w, status, result)
 		return
 	}
+	if result, ok := mcpPublicResult(tool, rt.OperationID, status, rec.body.Bytes()); ok {
+		a.writeJSON(w, status, result)
+		return
+	}
 	if result, ok := a.mcpTypedFacts(tool, rt, status, rec.body.Bytes()); ok {
 		answer := http.StatusOK
 		if rt.Impact() != mcpserver.Read {
@@ -917,8 +921,9 @@ func (a *API) mcpCallWrite(w http.ResponseWriter, r *http.Request, principal aut
 	transition := map[string]any{"to": string(orchestrator.StateIssued), "reason": req.Reason}
 	if tool == "rotate_certificate" {
 		// The renewal transition is outside the gate's issue/revoke/deploy set, but it
-		// issues a certificate, so the issue decision is taken first.
-		if err := a.gateOperatorTransition(r.Context(), principal, principal.TenantID, identityID, orchestrator.StateIssued); err != nil {
+		// issues a certificate, so the issue decision is taken first. The approval is not part
+		// of it: the transition below asks for the exact approval of the renewal itself.
+		if err := a.gateTransitionDecision(r.Context(), principal, principal.TenantID, identityID, orchestrator.StateIssued, true); err != nil {
 			refuse(err)
 			return
 		}
@@ -996,11 +1001,11 @@ func (a *API) mcpCallWrite(w http.ResponseWriter, r *http.Request, principal aut
 	a.writeJSON(w, http.StatusOK, res)
 }
 
-// mcpApprovalProposal reports the approval request that a dual-control refusal names. The
-// refusal is where the request was recorded. One that was denied or has ended waits for
+// mcpApprovalProposal reports the approval request that a dual-control refusal (403) or a
+// receipt of a command that waits (202) names. It is where the request was recorded. One that was denied or has ended waits for
 // nothing, so its refusal is passed on.
 func mcpApprovalProposal(status int, body []byte) (string, bool) {
-	if status != http.StatusForbidden {
+	if status != http.StatusForbidden && status != http.StatusAccepted {
 		return "", false
 	}
 	var p struct {
@@ -1047,7 +1052,32 @@ func mcpExclusion(rt route) string {
 // mcpTokenLimits names, for the operations a token may be offered but cannot
 // always complete, what stops it. The tool's description says so, so that a
 // caller does not learn it from a refusal after an approval.
-var mcpTokenLimits = map[string]string{
+var mcpTokenLimits = func() map[string]string {
+	limits := map[string]string{}
+	for op, text := range mcpTwoDecisionLimits {
+		limits[op] = text
+	}
+	for op, text := range mcpTokenOnlyLimits {
+		limits[op] = text
+	}
+	return limits
+}()
+
+// mcpTwoDecisionLimits names the operations that need a second decision of their own after the
+// approval of the call. Such an answer is again a proposal that names the request.
+var mcpTwoDecisionLimits = func() map[string]string {
+	const own = "This call needs two decisions: the approval of the call, and then an approval of the change itself by a second person. After the first, the repeated call answers a proposal that names the request (approval_request_id); after the second, repeat it once more with the same arguments and Idempotency-Key."
+	limits := map[string]string{}
+	for _, op := range []string{"createCodeSigningKeyCSR", "attachCodeSigningKeyCertificate", "detachCodeSigningKeyCertificate",
+		"enableCodeSigningKey", "disableCodeSigningKey", "startMigrationRun", "executeKeyCompromise", "createEndpointBinding"} {
+		limits[op] = own
+	}
+	limits["createProfile"] = "Where profile changes need a second person, the answer names the request (approval_request_id), and the change takes effect when that person approves it."
+	limits["restoreProfileVersion"] = limits["createProfile"]
+	return limits
+}()
+
+var mcpTokenOnlyLimits = map[string]string{
 	"requeueNotification": "A notice of an approval request is requeued only by a person who may review that request. A token cannot, because approvals:review is not a token scope; the call is refused for such a notice.",
 	"acceptExpiryNotice":  "Only the person this warning is assigned to can accept it. A token acts as the person who minted it, so it works only when that person is the one the warning names.",
 	"resolveExpiryNotice": "Only the person who accepted this warning can resolve it. A token acts as the person who minted it, so it works only when that person accepted it.",

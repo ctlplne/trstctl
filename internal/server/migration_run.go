@@ -56,6 +56,9 @@ func (s *Server) recordMigrationResult(
 			return true, err
 		}
 		obs.Verdict = migration.VerdictVerified
+	} else if claim.trust != nil {
+		// Only the closed phrases pass: an agent's own words never enter the run.
+		obs.Cause, obs.HostUnchanged = transport.TrustFileCause(report)
 	}
 	receipt := "receipt:" + idempotencyKey
 	if attempt > 1 {

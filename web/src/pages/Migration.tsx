@@ -1,7 +1,9 @@
 import { useCallback, useRef, useState, type ReactNode } from "react";
 import { api, type MigrationAssessment, type MigrationRun, type MigrationRunStartRequest } from "@/lib/api";
+import { apiProblemMessage } from "@/lib/apiProblem";
 import { useApiQuery } from "@/lib/query";
 import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 import { Dialog } from "@/components/Dialog";
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorState, LoadingState } from "@/components/StatePrimitives";
@@ -22,6 +24,8 @@ export function Migration() {
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<Record<Disclosure, boolean>>({ plan: false, gates: false, history: false });
   const [rollbackRun, setRollbackRun] = useState<MigrationRun | null>(null);
+  const [endingRun, setEndingRun] = useState<MigrationRun | null>(null);
+  const [endReason, setEndReason] = useState("");
   const planRevision = useRef(0);
   const confirmRollbackRef = useRef<HTMLButtonElement>(null);
 
@@ -66,7 +70,7 @@ export function Migration() {
     }
   }
 
-  async function perform(operation: "start" | "pause" | "resume" | "rollback", run?: MigrationRun) {
+  async function perform(operation: "start" | "pause" | "resume" | "rollback" | "end", run?: MigrationRun) {
     if (busy) return;
     setBusy(true);
     setError(null);
@@ -93,14 +97,20 @@ export function Migration() {
       } else if (run) {
         if (operation === "pause") await api.pauseMigrationRun(run.id);
         else if (operation === "resume") await api.resumeMigrationRun(run.id);
-        else {
+        else if (operation === "end") {
+          await api.endMigrationRun(run.id, { reason: endReason.trim() });
+          setEndingRun(null);
+        } else {
           await api.rollbackMigrationRun(run.id);
           setRollbackRun(null);
         }
         runs.refetch();
       }
-    } catch {
-      setError(t("migration.design.operationError"));
+    } catch (err) {
+      // The server says why a run cannot do this now and what it can do instead.
+      setError(apiProblemMessage(err, t("migration.design.operationError")));
+      setRollbackRun(null);
+      setEndingRun(null);
     } finally {
       setBusy(false);
     }
@@ -252,6 +262,8 @@ export function Migration() {
                   <p className="mt-2 text-sm text-status-warning">{t("migration.design.pausedBecause", { reason: run.pause_reason })}</p>
                 ) : null}
                 {run.halt_reason ? <p className="mt-2 text-sm text-status-warning">{run.halt_reason}</p> : null}
+                {run.status === "halted" ? <p className="mt-1 text-caption text-muted-foreground">{t("migration.design.haltedNext")}</p> : null}
+                {run.end_reason ? <p className="mt-2 text-sm">{t("migration.design.endedBecause", { reason: run.end_reason })}</p> : null}
                 <ol className="mt-4 grid gap-3">
                   {run.waves.map((wave) => {
                     const verification = waveVerification(wave);
@@ -291,6 +303,20 @@ export function Migration() {
                   {canRollback(run.status) ? (
                     <Button type="button" size="sm" variant="destructive-outline" disabled={busy} onClick={() => setRollbackRun(run)}>
                       {t("migration.design.reviewRollback")}
+                    </Button>
+                  ) : null}
+                  {run.status === "halted" ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => {
+                        setEndReason("");
+                        setEndingRun(run);
+                      }}
+                    >
+                      {t("migration.design.endRun")}
                     </Button>
                   ) : null}
                 </div>
@@ -334,6 +360,50 @@ export function Migration() {
             </Button>
           </div>
         </div>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(endingRun)}
+        onClose={() => !busy && setEndingRun(null)}
+        titleId="migration-end-title"
+        descriptionId="migration-end-description"
+        closeOnBackdropClick={!busy}
+        className="fixed inset-0 z-50 flex items-center justify-center p-4"
+        overlayClassName="absolute inset-0 bg-black/55"
+        panelClassName="relative w-full max-w-lg rounded-panel border border-border bg-card shadow-elevation2"
+      >
+        <form
+          className="p-5"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (endingRun) void perform("end", endingRun);
+          }}
+        >
+          <h2 id="migration-end-title" className="text-title font-semibold">
+            {t("migration.design.endTitle", { plan: endingRun?.plan_id || endingRun?.id || "" })}
+          </h2>
+          <p id="migration-end-description" className="mt-2 text-sm text-muted-foreground">
+            {t("migration.design.endBody")}
+          </p>
+          <label className="mt-3 grid gap-1 text-sm font-medium" htmlFor="migration-end-reason">
+            {t("migration.design.endReason")}
+            <Textarea
+              id="migration-end-reason"
+              required
+              value={endReason}
+              onChange={(event) => setEndReason(event.target.value)}
+              className="min-h-20 font-normal"
+            />
+          </label>
+          <div className="mt-5 flex justify-end gap-2">
+            <Button type="button" variant="outline" disabled={busy} onClick={() => setEndingRun(null)}>
+              {translateNow("source.cancel.19766ed6cc")}
+            </Button>
+            <Button type="submit" loading={busy} disabled={endReason.trim() === ""}>
+              {t("migration.design.endRun")}
+            </Button>
+          </div>
+        </form>
       </Dialog>
     </section>
   );

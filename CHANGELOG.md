@@ -247,6 +247,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   identity, and says how to change its owner, CA or profile and how to add a server.
 - The guide's commands that move a site to another CA revoke the old certificate only when the
   server presents the new one. They revoked it at once, while the site still needed it.
+- A renewal that the host refuses for its paths or its profile ends with that reason and says what
+  to change (`allowed_roots` of the host profile); it is no longer tried again and again. Retry
+  the renewal of the identity once the host is repaired.
 
 ### Certificate authorities
 
@@ -305,6 +308,17 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A CA ceremony that is used with other settings than the custodians approved says which setting
   differs and what it was. The list of ceremonies that wait for an approval has a Cancel button on
   each.
+- The status, the retry and the evidence of a key-compromise response work when a second person
+  approved it. They answered `404` or `409`, although the certificate was revoked and the listener
+  stopped, because an approved command is recorded under another event.
+- A migration run says why a trust file could not be installed on a host: a folder that does not
+  exist, a path that the host profile does not allow, another file at the path, or no right to
+  write. A host that wrote nothing has nothing to roll back, so the run no longer halts on it. A
+  halted run can be ended with a reason (`trstctl-cli migrations end`, and in the console); it
+  then no longer counts as open work.
+- A ceremony that needs more people than the workspace knows says so in its review and while it
+  waits. The retirement of a CA key that still has dependents is refused with their names before
+  it is accepted. A refused re-key names the field of `spec` and the value that it needs.
 
 ### Hosts and agents
 
@@ -434,6 +448,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   its lease ends. A person who manages agents ends one that its agent can no longer finish, with a
   reason. `trstctl-cli agents list` returns them as `held_jobs`, and the sites of each agent as
   `sites_served`.
+- An upgrade campaign that has sent no ring can be cancelled, in the console or with `trstctl-cli
+  agents upgrade-campaign cancel`, so that another can be opened.
 
 ### Discovery and inventory
 
@@ -503,6 +519,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - Discover shows the findings that need a decision first. Closed findings are a choice away, and
   the roots that your hosts trust are a line of their own with their count. The list of findings
   takes `state=open|closed` and `exclude_kind`.
+- A finding says which other sources found the same certificate at the same place
+  (`same_certificate_sources`), and the declared segments have a list (`trstctl-cli discovery
+  segments list`).
 
 ### Enrollment protocols (ACME, EST, SCEP, CMP)
 
@@ -909,6 +928,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   failed, reads `not_delivered`. The list of secrets shows the environment of the project.
 - The console turns a one-time share into a link that carries its token after the `#`, which a
   browser never sends to a server.
+- The test of a destination on a host agent runs on that agent. It was queued on the control
+  plane, where nothing ran it.
 
 ### Privileged access, SSH and code signing
 
@@ -1056,6 +1077,12 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   read-only. [Connect an AI assistant](docs/guides/connect-an-assistant.md) lists the scopes of
   a read-only token.
 - The MCP lookups refuse a `limit` outside 1–100.
+- A command that waits for a second decision answers in one shape, also for code signing, a
+  changed profile and the start of a migration run: the request's ID and its state.
+  `rotate_certificate` offers a proposal under two-person control, as `issue_certificate` does,
+  and the tools that need two decisions say so. A tool that makes a signed intermediate, a
+  certificate request of a code-signing key or a CA returns the public result. A migration run
+  that waits for approval starts under the same key.
 
 ### Console
 

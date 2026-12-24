@@ -3942,6 +3942,7 @@ CAKeyCeremony = TypedDict(
         'closed_by': str,
         'created_at': str,
         'id': str,
+        'notice': str,
         'opener': str,
         'purpose': str,
         'quorum_met': bool,
@@ -6710,6 +6711,7 @@ DiscoveryFinding = TypedDict(
         'risk_accepted_until': str,
         'risk_score': int,
         'run_id': str,
+        'same_certificate_sources': list[str],
         'secret_move': dict[str, Any],
         'seen_count': int,
         'source_id': str,
@@ -6999,6 +7001,15 @@ DiscoverySegmentCoverage = TypedDict(
         'ranges': list[str],
         'staleness_hours': int,
         'status': str,
+    },
+    total=False,
+)
+
+DiscoverySegmentList = TypedDict(
+    'DiscoverySegmentList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
     },
     total=False,
 )
@@ -11304,6 +11315,7 @@ MigrationRun = TypedDict(
     'MigrationRun',
     {
         'approval': dict[str, Any],
+        'end_reason': str,
         'halt_reason': str,
         'id': str,
         'observed_traffic_window_seconds': int,
@@ -11350,6 +11362,7 @@ MigrationRunMember = TypedDict(
         'rollback_trust_verdict': str,
         'successor_verdict': str,
         'traffic_verdict': str,
+        'trust_unchanged': bool,
         'trust_verdict': str,
     },
     total=False,
@@ -11370,6 +11383,8 @@ MigrationRunStartPending = TypedDict(
     {
         'approval_disposition': str,
         'approval_request_id': str,
+        'approval_status': str,
+        'code': str,
         'detail': str,
         'intent_digest': str,
         'required_approvals': int,
@@ -15960,6 +15975,9 @@ ProfileApprovalResponse = TypedDict(
     'ProfileApprovalResponse',
     {
         'approval_id': str,
+        'approval_request_id': str,
+        'approval_status': str,
+        'code': str,
         'resource': str,
         'state': str,
     },

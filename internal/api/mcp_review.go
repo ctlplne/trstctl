@@ -33,7 +33,9 @@ type mcpReview struct {
 	// operationApproval says that proposalID is the operation's own approval request: the
 	// assistant's request has been approved, and the change needs a decision of its kind.
 	operationApproval bool
-	publicSerials     map[mcpPublicLeaf]string
+	// profileChange says that the operation's own approval carries out the change when it is given.
+	profileChange bool
+	publicSerials map[mcpPublicLeaf]string
 }
 
 func (m *mcpReview) bind(r *http.Request) *http.Request {
@@ -199,7 +201,7 @@ func (a *API) reviewMCPMutation(w http.ResponseWriter, r *http.Request, m *mcpRe
 		target := newMCPRESTRecorder()
 		defer func() { secret.Wipe(target.body.Bytes()) }()
 		next(target, r.WithContext(context.WithValue(ctx, mcpReviewKey{}, (*mcpReview)(nil))))
-		if target.status() < 200 || target.status() >= 300 {
+		if _, waits := mcpApprovalProposal(target.status(), target.body.Bytes()); waits || target.status() < 200 || target.status() >= 300 {
 			refused = newMCPRESTRecorder()
 			refused.header = target.header.Clone()
 			refused.WriteHeader(target.status())
@@ -217,6 +219,7 @@ func (a *API) reviewMCPMutation(w http.ResponseWriter, r *http.Request, m *mcpRe
 		defer secret.Wipe(refused.body.Bytes())
 		if id, waits := mcpApprovalProposal(refused.status(), refused.body.Bytes()); waits {
 			m.proposalID, m.operationApproval = id, true
+			m.profileChange = strings.Contains(refused.body.String(), `"profile_approval_required"`)
 			w.WriteHeader(http.StatusAccepted)
 			return
 		}
@@ -250,7 +253,9 @@ func (a *API) writeMCPReviewProposal(w http.ResponseWriter, r *http.Request, p a
 		return
 	}
 	text := "An administrator has to approve " + tool + " in the console, under Approvals: a second person, or in single-operator mode the only operator. Nothing has run. After the approval, repeat the exact request with the same Idempotency-Key."
-	if review.operationApproval {
+	if review.operationApproval && review.profileChange {
+		text = "The request to run " + tool + " is approved, and a change of a profile needs an approval of its own: request " + id + " waits in the console, under Approvals. The change takes effect when it is approved; nothing has run yet."
+	} else if review.operationApproval {
 		text = "The request to run " + tool + " is approved, and this kind of change needs an approval of its own: request " + id + " waits in the console, under Approvals (for a change of a secret, a second person approves it with POST /api/v1/secrets/store/approvals/{name}, naming the request and its intent digest). Nothing has run. After the approval, repeat the exact request with the same Idempotency-Key."
 	}
 	ref := "approval_request:" + id

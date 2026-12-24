@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"trstctl.com/trstctl/internal/connector"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/projections"
 
@@ -204,8 +205,29 @@ func (o *Orchestrator) replayKeyCompromise(ctx context.Context, tenantID, identi
 	return receipt, nil
 }
 
-func (o *Orchestrator) retainedKeyCompromise(ctx context.Context, tenantID, identityID, key string) (events.Event, transitionPayload, error) {
+// keyCompromiseEvent finds the event of a compound command by its identity and request key. The
+// event of a command that needed an approval carries the ID of that approval's use, so the consumed
+// approval of the same request key names it.
+func (o *Orchestrator) keyCompromiseEvent(ctx context.Context, tenantID, identityID, key string) (events.Event, bool, error) {
 	ev, found, err := o.log.EventByID(ctx, keyCompromiseEventID(tenantID, identityID, key))
+	if err != nil || found {
+		return ev, found, err
+	}
+	approved, err := o.store.ApprovedKeyCompromiseEventIDs(ctx, tenantID, identityID, crypto.SHA256Hex([]byte(key)))
+	if err != nil {
+		return events.Event{}, false, err
+	}
+	for _, id := range approved {
+		// An approved revocation that asked for no host containment is no compound command.
+		if ev, found, err = o.log.EventByID(ctx, id); err != nil || (found && projections.IsKeyCompromiseLifecycleVersion(ev.SchemaVersion)) {
+			return ev, found, err
+		}
+	}
+	return events.Event{}, false, nil
+}
+
+func (o *Orchestrator) retainedKeyCompromise(ctx context.Context, tenantID, identityID, key string) (events.Event, transitionPayload, error) {
+	ev, found, err := o.keyCompromiseEvent(ctx, tenantID, identityID, key)
 	if err != nil {
 		return events.Event{}, transitionPayload{}, err
 	}
@@ -239,12 +261,10 @@ func (o *Orchestrator) RecordKeyCompromiseCAEffectCompleted(ctx context.Context,
 	if outboxID <= 0 || key == "" {
 		return store.ErrIdempotencyConflict
 	}
-	sourceID := keyCompromiseEventID(tenantID, identityID, key)
-	_, found, err := o.log.EventByID(ctx, sourceID)
-	if err != nil || !found {
-		return err
-	}
 	source, retained, err := o.retainedKeyCompromise(ctx, tenantID, identityID, key)
+	if errors.Is(err, ErrKeyCompromiseCommandNotFound) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}

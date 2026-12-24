@@ -125,7 +125,7 @@ func WithWriteTools() Option {
 			s.writes = make(map[string]string)
 		}
 		s.writes["issue_certificate"] = "issue a lifecycle identity's certificate through the lifecycle gate; under dual control it is proposed for approval"
-		s.writes["rotate_certificate"] = "renew a deployed lifecycle identity's certificate through the lifecycle gate"
+		s.writes["rotate_certificate"] = "renew a deployed lifecycle identity's certificate through the lifecycle gate; under dual control it is proposed for approval, as issue_certificate is"
 	}
 }
 

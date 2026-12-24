@@ -24544,6 +24544,18 @@ export const messages = {
     defaultMessage: "Review rollback",
     description: "Opens confirmation before requesting a migration rollback.",
   },
+  "migration.design.endRun": { defaultMessage: "End run", description: "Ends a halted migration run for good." },
+  "migration.design.endTitle": { defaultMessage: "End {plan}?", description: "Heading of the dialog that ends a halted migration run." },
+  "migration.design.endBody": {
+    defaultMessage: "The run stops counting as open work and cannot be continued. What it changed on the hosts stays: roll back first to undo it.",
+    description: "What ending a halted migration run does.",
+  },
+  "migration.design.endReason": { defaultMessage: "Reason", description: "Label of the reason for ending a migration run." },
+  "migration.design.endedBecause": { defaultMessage: "Ended: {reason}", description: "Why a person ended a halted migration run." },
+  "migration.design.haltedNext": {
+    defaultMessage: "Repair the cause on the host, then roll back again: it repeats the step that failed. Or end the run.",
+    description: "What to do with a halted migration run.",
+  },
   "migration.design.confirmRollbackTitle": {
     defaultMessage: "Roll back {plan}?",
     description: "Migration rollback confirmation heading.",
@@ -29949,6 +29961,11 @@ export const messages = {
   },
   "agents.rollout.resumePlan": {
     defaultMessage: "Resume at {ring}. Signed rollouts may send a new job to each agent in this group. Confirm the original problem is resolved.",
+    description: "Staged agent upgrade workflow.",
+  },
+  "agents.rollout.cancelReview": { defaultMessage: "Review cancel of rollout", description: "Staged agent upgrade workflow." },
+  "agents.rollout.cancelPlan": {
+    defaultMessage: "Cancel this rollout. No agent has received an upgrade, so nothing is installed. You can open another rollout afterwards.",
     description: "Staged agent upgrade workflow.",
   },
   "agents.rollout.startPlan": {

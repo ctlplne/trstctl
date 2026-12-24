@@ -121,6 +121,18 @@ func (s *Store) OnlyOperator(ctx context.Context, tenantID, subject string, kind
 	return only, err
 }
 
+// OthersWhoDecide lists the first few people besides subject whom the tenant knows and who can
+// decide requests of this kind. Somebody who has never signed in is not known yet.
+func (s *Store) OthersWhoDecide(ctx context.Context, tenantID, subject string, kind authz.ApprovalKind, few int) ([]string, error) {
+	var others []string
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		var err error
+		others, err = othersWhoHoldTx(ctx, tx, tenantID, subject, kind.Right(), few)
+		return err
+	})
+	return others, err
+}
+
 // SingleOperatorStanding is SingleOperatorStandingTx in its own tenant read.
 func (s *Store) SingleOperatorStanding(ctx context.Context, tenantID, subject string, kind authz.ApprovalKind) (bool, error) {
 	var standing bool

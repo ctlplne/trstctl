@@ -2638,6 +2638,7 @@ export interface Api {
   openAgentUpgradeCampaign(input: AgentUpgradeCampaignInput, key: string, account: Me, signal: AbortSignal): Promise<AgentUpgradeCampaign>;
   pauseAgentUpgradeCampaign(revision: string, key: string, account: Me, signal: AbortSignal): Promise<AgentUpgradeCampaign>;
   resumeAgentUpgradeCampaign(revision: string, key: string, account: Me, signal: AbortSignal): Promise<AgentUpgradeCampaign>;
+  cancelAgentUpgradeCampaign(revision: string, key: string, account: Me, signal: AbortSignal): Promise<AgentUpgradeCampaign>;
   assignAgentUpgradeRing(input: AgentRingInput, key: string, account: Me, signal: AbortSignal): Promise<AgentRingInput>;
   autoAssignAgentUpgradeRings(input: AgentRingAutoAssignInput, key: string, account: Me, signal: AbortSignal): Promise<AgentRingAutoAssignment>;
   updateCTMonitoring(input: CTMonitoringRequest): Promise<CTMonitoring>;
@@ -3055,6 +3056,8 @@ export interface Api {
   pauseMigrationRun(id: string, request?: MigrationRunActionRequest): Promise<MigrationRun>;
   resumeMigrationRun(id: string): Promise<MigrationRun>;
   rollbackMigrationRun(id: string, request?: MigrationRunActionRequest): Promise<MigrationRun>;
+  /** Ends a halted run with a reason; what it changed on the hosts stays. */
+  endMigrationRun(id: string, request: MigrationRunActionRequest): Promise<MigrationRun>;
   // I1: managed identities whose ownership cannot answer an incident question.
   unownedIdentities(page?: { limit: number; cursor?: string }): Promise<UnownedQueue>;
   // H4: what blocks a CA key's destruction.
@@ -3752,6 +3755,15 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
       account,
       signal,
     ),
+  cancelAgentUpgradeCampaign: (revision, key, account, signal) =>
+    mutate<AgentUpgradeCampaign>(
+      "POST",
+      "/api/v1/agents/upgrade-campaign/cancel?expected_revision=" + encodeURIComponent(revision),
+      undefined,
+      key,
+      account,
+      signal,
+    ),
   assignAgentUpgradeRing: (input, key, account, signal) => mutate<AgentRingInput>("POST", "/api/v1/agents/upgrade-ring", input, key, account, signal),
   autoAssignAgentUpgradeRings: (input, key, account, signal) =>
     mutate<AgentRingAutoAssignment>("POST", "/api/v1/agents/upgrade-rings/auto-assign", input, key, account, signal),
@@ -4339,6 +4351,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   pauseMigrationRun: estate.pauseMigrationRun,
   resumeMigrationRun: estate.resumeMigrationRun,
   rollbackMigrationRun: estate.rollbackMigrationRun,
+  endMigrationRun: estate.endMigrationRun,
   graphQuery: (query) => postRead<GraphQueryResult>("/api/v1/graph/query", { query }),
   // CLI parity (S3.3): console flows for every remaining core API operation.
   pamSessions: (options) => req<PAMSessionList>(`/api/v1/access/sessions${pageQueryString(options)}`),

@@ -603,7 +603,15 @@ the same migration event, and remove successor trust only after the leaf inverse
 passes. A failed inverse halts with its durable attempt cursor; a later manual retry
 uses fresh outbox identities rather than replaying a terminal job.
 
-Starting and resuming require both `keys:write` and `certs:issue`, because either
+When a host cannot install the trust file, `halt_reason` names the file, the agent and the
+cause: the folder does not exist, the host profile does not allow the path (`allowed_roots`),
+something else is at the path, or the agent may not write there. Such a host wrote nothing,
+so the rollback has nothing to do on it. Create the folder or correct the profile, then start
+a new run. A run that halted because a rollback failed is not resumed: repair the cause and
+roll back again, or end the run with a reason (`migrations end`, or **End run** on the
+Migration page). What it changed on the hosts then stays.
+
+Starting, resuming and ending require both `keys:write` and `certs:issue`, because either
 operation can release a successor mint. Pause and rollback require `keys:write`.
 
 **Closed-loop proof (X3).** A run started with `"require_observed_traffic": true`
@@ -697,10 +705,11 @@ trstctl-cli migrations show RUN_ID
 trstctl-cli migrations pause RUN_ID
 trstctl-cli migrations resume RUN_ID
 trstctl-cli migrations rollback RUN_ID
+trstctl-cli migrations end RUN_ID --reason "the host is retired"   # a halted run only
 ```
 
 The REST equivalents are `POST /api/v1/migrations/runs`, `GET
-/api/v1/migrations/runs`, `GET /api/v1/migrations/runs/{id}`, and the three action
+/api/v1/migrations/runs`, `GET /api/v1/migrations/runs/{id}`, and the four action
 routes below that run. The executable boundary is X.509 identities deployed by an
 enabled host-agent connector with a configured verification listener, by a network
 appliance through its relay, or into a cloud certificate store through the control
@@ -713,8 +722,8 @@ The run pins each identity's active certificate-profile revision and effective
 validity into the immutable member and successor job. A member whose profile requires a
 distinct issuance approval makes the start itself the approved operation: the
 first start answers `202` with an approval request, reviewers approve it by intent
-digest, and the same start posted again records the run with that single-use
-approval consumed. Incident fleet reissuance still refuses an approval-required
+digest, and the same start posted again with the same `Idempotency-Key` records the run with
+that single-use approval consumed. Incident fleet reissuance still refuses an approval-required
 profile before Start. A profile label alone never authorizes signing.
 
 ### Profiles and the registration-authority split (F53)

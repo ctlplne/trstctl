@@ -380,6 +380,9 @@ func toOutboxCircuitResponse(s orchestrator.CircuitSnapshot) outboxCircuitRespon
 }
 
 func toConnectorDeliveryResponse(r store.ConnectorDeliveryReceipt) connectorDeliveryResponse {
+	if advice := store.HostRefusalAdvice(r.Detail); advice != "" {
+		r.Detail += ". " + advice
+	}
 	return connectorDeliveryResponse{
 		ID: r.ID, TenantID: r.TenantID, OutboxID: maskOutboxIDPtr(r.TenantID, r.OutboxID), IdentityID: r.IdentityID,
 		Destination: r.Destination, Connector: r.Connector, Target: r.Target,

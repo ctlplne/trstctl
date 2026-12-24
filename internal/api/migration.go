@@ -93,7 +93,9 @@ type migrationActionRequest struct {
 // Idempotency-Key.
 type migrationStartPending struct {
 	Status            string `json:"status"`
+	Code              string `json:"code"`
 	ApprovalRequestID string `json:"approval_request_id"`
+	ApprovalStatus    string `json:"approval_status"`
 	IntentDigest      string `json:"intent_digest"`
 	RequiredApprovals int    `json:"required_approvals"`
 	Disposition       string `json:"approval_disposition"`
@@ -410,12 +412,15 @@ func (a *API) startMigrationRun(w http.ResponseWriter, r *http.Request) {
 						return 0, nil, errStatus(http.StatusConflict, fmt.Sprintf("migration start approval request %s (%s) is %s: %s; a new plan start creates a new request",
 							authority.RequestID, authority.IntentDigest, authority.Disposition, reason))
 					}
-					return http.StatusAccepted, migrationStartPending{
-						Status: "pending_approval", ApprovalRequestID: authority.RequestID, IntentDigest: authority.IntentDigest,
+					// The answer is not recorded under the key: after the approval the same start,
+					// under the same key, runs.
+					return 0, nil, &waitingAnswer{status: http.StatusAccepted, body: migrationStartPending{
+						Status: "pending_approval", Code: "migration_approval_required",
+						ApprovalRequestID: authority.RequestID, ApprovalStatus: string(authority.Disposition), IntentDigest: authority.IntentDigest,
 						RequiredApprovals: authority.RequiredApprovals, Disposition: string(authority.Disposition),
 						Detail: "members issue under an approval-required certificate profile; approve request " + authority.RequestID +
-							" with its intent digest, then post this exact start again under a new Idempotency-Key",
-					}, nil
+							" with its intent digest, then post this exact start again with the same Idempotency-Key",
+					}}
 				}
 				run.Approval = migrationApprovalUse(authority)
 			}
@@ -1099,6 +1104,11 @@ func (a *API) resumeMigrationRun(w http.ResponseWriter, r *http.Request) {
 }
 
 //trstctl:mutation
+func (a *API) endMigrationRun(w http.ResponseWriter, r *http.Request) {
+	a.mutateMigrationRun(w, r, r.Header.Get("Idempotency-Key"), "end")
+}
+
+//trstctl:mutation
 func (a *API) rollbackMigrationRun(w http.ResponseWriter, r *http.Request) {
 	a.mutateMigrationRun(w, r, r.Header.Get("Idempotency-Key"), "rollback")
 }
@@ -1127,7 +1137,7 @@ func (a *API) mutateMigrationRun(w http.ResponseWriter, r *http.Request, idempot
 		// Resume can release a retained trust-gate receipt and immediately
 		// publish successor issuance. Starting the run required certs:issue;
 		// resuming it must not become a lower-privilege route around that gate.
-		if operation == "resume" {
+		if operation == "resume" || operation == "end" {
 			if err := requireMigrationIssuePermission(ctx, tenantID); err != nil {
 				return 0, nil, err
 			}
@@ -1152,12 +1162,19 @@ func (a *API) mutateMigrationRun(w http.ResponseWriter, r *http.Request, idempot
 					return migration.ResumeRun(current)
 				case "rollback":
 					return migration.StartRollback(current)
+				case "end":
+					next, err := migration.EndRun(current, req.Reason)
+					return next, nil, err
 				default:
 					return current, nil, errors.New("unsupported migration operation")
 				}
 			})
 		if err != nil {
-			return 0, nil, errStatusFrom(http.StatusConflict, err)
+			refusal := errStatusFrom(http.StatusConflict, err)
+			if guidance := migration.Guidance(held.Run); guidance != "" && !strings.Contains(err.Error(), "irreversible") {
+				refusal.detail += ". " + guidance
+			}
+			return 0, nil, refusal
 		}
 		return http.StatusOK, updated.Run, nil
 	})

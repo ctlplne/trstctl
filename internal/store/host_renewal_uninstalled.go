@@ -28,7 +28,7 @@ const confirmedServeSQL = `((r.destination = 'connector.deploy' AND r.status IN 
 const supersededButServedSQL = `(i.status = 'renewal_failed' AND c.status = 'superseded'
          AND EXISTS (SELECT 1 FROM outbox job
                WHERE job.tenant_id = i.tenant_id AND job.destination = 'endpoint.renew' AND job.status = 'failed'
-                 AND job.last_error IN ('` + OutboxLastErrorHostKeyNotRetained + `', '` + OutboxLastErrorHostSlotBusy + `', '` + OutboxLastErrorHostCertificateExpired + `')
+                 AND job.last_error IN ('` + OutboxLastErrorHostKeyNotRetained + `', '` + OutboxLastErrorHostSlotBusy + `', '` + OutboxLastErrorHostCertificateExpired + `', '` + OutboxLastErrorHostRefused + `')
                  AND convert_from(job.payload, 'UTF8')::jsonb ->> 'identity_id' = i.id::text)
          AND c.fingerprint = (SELECT r.fingerprint FROM connector_delivery_receipts r
                WHERE r.tenant_id = i.tenant_id AND r.identity_id = i.id AND ` + confirmedServeSQL + `
@@ -89,7 +89,7 @@ func unchangedHostRenewalsTx(ctx context.Context, tx pgx.Tx, tenantID, identityI
 		  WHERE tenant_id = $1 AND destination = 'endpoint.renew'
 		    AND convert_from(payload, 'UTF8')::jsonb ->> 'identity_id' = $2
 		  ORDER BY id DESC LIMIT $4`, tenantID, identityID,
-		[]string{OutboxLastErrorHostKeyNotRetained, OutboxLastErrorHostSlotBusy, OutboxLastErrorHostCertificateExpired},
+		[]string{OutboxLastErrorHostKeyNotRetained, OutboxLastErrorHostSlotBusy, OutboxLastErrorHostCertificateExpired, OutboxLastErrorHostRefused},
 		unattendedHostRenewalRestarts)
 	if err != nil {
 		return nil, err

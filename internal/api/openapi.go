@@ -677,6 +677,7 @@ func componentSchemas() map[string]*Schema {
 	caCeremony := object(map[string]*Schema{
 		"id": uuid(), "tenant_id": uuid(), "purpose": str(), "threshold": {Type: "integer"},
 		"status":     {Type: "string", Description: "pending until the operation the ceremony authorizes has run, also once enough custodians approved it (quorum_met)."},
+		"notice":     {Type: "string", Description: "Present while the ceremony waits and the workspace knows too few people who can approve it. Somebody who has never signed in is not known yet."},
 		"quorum_met": {Type: "boolean", Description: "The ceremony has every approval it needs. A pending one waits for someone to run the operation it authorizes, such as creating the root; a completed one records that its quorum was met. A cancelled one is never met."},
 		"approvals":  {Type: "integer"}, "opener": str(), "created_at": timestamp(),
 		"closed_at": timestamp(), "closed_by": str(), "close_reason": str(),
@@ -2693,7 +2694,8 @@ func componentSchemas() map[string]*Schema {
 		"first_seen_at": timestamp(), "last_seen_at": timestamp(), "seen_count": {Type: "integer"},
 		"triage_assignee": str(), "triage_due_at": timestamp(), "triage_evidence_ref": str(), "risk_accepted_until": timestamp(),
 		"overdue": {Type: "boolean"}, "regressed": {Type: "boolean"}, "secret_move": discoveryFindingSecretMove,
-		"removed_at": {Type: "string", Format: "date-time", Description: "when a complete report confirmed absence from this source, including an MCP configuration or a filesystem scan of the same roots"},
+		"removed_at":               {Type: "string", Format: "date-time", Description: "when a complete report confirmed absence from this source, including an MCP configuration or a filesystem scan of the same roots"},
+		"same_certificate_sources": {Type: "array", Items: uuid(), Description: "The other discovery sources whose findings hold this same certificate at the same place. Each of those findings lists this source in turn."},
 	}, "id", "tenant_id", "run_id", "source_id", "kind", "ref", "provenance", "fingerprint", "metadata", "discovered_at", "first_seen_at", "last_seen_at", "seen_count")
 	discoveryFindingSecretMoveReq := object(map[string]*Schema{
 		"secret_name": str(), "secret_version": {Type: "integer"},
@@ -4099,7 +4101,8 @@ func componentSchemas() map[string]*Schema {
 		"connector": str(), "target_enabled": {Type: "boolean"},
 		"identity_id": uuid(), "identity_name": str(), "identity_status": str(),
 		"certificate_status": str(), "expected_fingerprint": str(),
-		"required_agent_id": uuid(), "preview_fingerprint": str(),
+		"required_agent_id":   uuid(),
+		"preview_fingerprint": {Type: "string", Description: "Of the host containment alone. The key compromise command takes the preview_fingerprint at the top level of its own preview, not this one."},
 		"required_permission": str(),
 		"execution_effects":   {Type: "array", Items: str()},
 		"verification_steps":  {Type: "array", Items: str()},
@@ -4228,7 +4231,7 @@ func componentSchemas() map[string]*Schema {
 		"certificates":          {Type: "array", Items: ref("KeyCompromiseCertificate")},
 		"excluded_certificates": {Type: "array", Items: ref("KeyCompromiseExcludedCertificate")},
 		"warnings":              {Type: "array", Items: str()},
-		"preview_fingerprint":   str(),
+		"preview_fingerprint":   {Type: "string", Description: "Of the whole plan. Send this value, not the preview_fingerprint inside target, as preview_fingerprint of the command."},
 		"required_permissions":  {Type: "array", Items: str()},
 		"execution_effects":     {Type: "array", Items: str()},
 		"verification_steps":    {Type: "array", Items: str()},
@@ -4237,7 +4240,7 @@ func componentSchemas() map[string]*Schema {
 		"target_id": uuid(), "target_revision": str(), "target_name": str(),
 		"connector": str(), "identity_id": uuid(), "expected_fingerprint": str(),
 		"required_agent_id": uuid(), "expected_version": {Type: "integer"},
-		"preview_fingerprint": str(),
+		"preview_fingerprint": {Type: "string", Description: "The preview_fingerprint at the top level of the compromise preview. The one inside its target belongs to the host containment alone and is refused."},
 	}, "target_id", "target_revision", "target_name", "connector", "identity_id", "expected_fingerprint", "required_agent_id", "expected_version", "preview_fingerprint")
 	keyCompromiseResult := object(map[string]*Schema{
 		"identity": ref("Identity"), "revocation": ref("KeyCompromiseRevocationAttempt"), "containment": ref("ConnectorDelivery"),
@@ -6814,6 +6817,7 @@ func componentSchemas() map[string]*Schema {
 		"rollback_successor_verdict": str(), "rollback_trust_verdict": str(),
 		"traffic_verdict": str(), "live_verified_at": timestamp(),
 		"revocation_verdict": str(), "attempt": {Type: "integer"},
+		"trust_unchanged": {Type: "boolean", Description: "True when the host refused the trust file and wrote nothing, so that a rollback has nothing to remove there."},
 	}, "identity_id", "binding")
 	migrationRunWave := object(map[string]*Schema{
 		"id": str(), "ordinal": {Type: "integer"}, "phase": str(), "started": {Type: "boolean"}, "halt_reason": str(),
@@ -6821,10 +6825,10 @@ func componentSchemas() map[string]*Schema {
 	}, "id", "ordinal", "members", "phase", "started")
 	migrationRun := object(map[string]*Schema{
 		"id": uuid(), "plan_id": str(), "status": {Type: "string", Enum: []string{
-			"planned", "running", "paused", "halted", "rolling_back", "rolled_back", "complete",
+			"planned", "running", "paused", "halted", "rolling_back", "rolled_back", "complete", "ended",
 		}},
 		"waves":       {Type: "array", Items: ref("MigrationRunWave")},
-		"halt_reason": str(), "rollback_wave_id": str(), "rollback_stage": str(), "rollback_attempt": {Type: "integer"}, "pause_reason": str(),
+		"halt_reason": str(), "rollback_wave_id": str(), "rollback_stage": str(), "rollback_attempt": {Type: "integer"}, "pause_reason": str(), "end_reason": {Type: "string", Description: "Why a person ended a halted run."},
 		"approval":                        ref("MigrationApprovalUse"),
 		"require_observed_traffic":        {Type: "boolean"},
 		"observed_traffic_window_seconds": {Type: "integer"},
@@ -6840,9 +6844,10 @@ func componentSchemas() map[string]*Schema {
 		}, "requested_ttl_seconds", "effective_ttl_seconds"),
 	}, "request_id", "intent_digest", "requester", "resource_kind", "resource_id", "action", "target_version", "required_approvals")
 	migrationRunStartPending := object(map[string]*Schema{
-		"status": {Type: "string", Enum: []string{"pending_approval"}}, "approval_request_id": uuid(), "intent_digest": str(),
+		"status": {Type: "string", Enum: []string{"pending_approval"}}, "code": {Type: "string", Enum: []string{"migration_approval_required"}},
+		"approval_request_id": uuid(), "approval_status": str(), "intent_digest": str(),
 		"required_approvals": {Type: "integer"}, "approval_disposition": str(), "detail": str(),
-	}, "status", "approval_request_id", "intent_digest", "required_approvals", "approval_disposition", "detail")
+	}, "status", "code", "approval_request_id", "approval_status", "intent_digest", "required_approvals", "approval_disposition", "detail")
 	migrationRunActionRequest := object(map[string]*Schema{"reason": str()})
 	// H1: who trusts a CA, and where those stores live.
 	graphTrustStores := object(map[string]*Schema{
@@ -6922,7 +6927,7 @@ func componentSchemas() map[string]*Schema {
 		"id":              uuid(), "target_version": str(),
 		// active separates "no campaign has ever run" from "one is running".
 		"active": {Type: "boolean"},
-		"status": {Type: "string", Enum: []string{"pending", "running", "halted", "paused", "complete"}},
+		"status": {Type: "string", Enum: []string{"pending", "running", "halted", "paused", "complete", "cancelled"}},
 		// halted_at_ring is served alongside current_ring because an operator
 		// needs to know where a resume would restart — the halted ring, not the
 		// next one.
@@ -8065,7 +8070,8 @@ func componentSchemas() map[string]*Schema {
 	profileEditApprovalDecisionReq := &Schema{Type: "object", Properties: map[string]*Schema{"reason": str(), "single_operator": {Type: "boolean"}}}
 	profileApproval := object(map[string]*Schema{
 		"approval_id": uuid(), "state": str(), "resource": str(),
-	}, "approval_id", "state", "resource")
+		"code": {Type: "string", Enum: []string{"profile_approval_required"}}, "approval_request_id": uuid(), "approval_status": str(),
+	}, "approval_id", "state", "resource", "code", "approval_request_id", "approval_status")
 	profileRestoreReq := object(map[string]*Schema{
 		"expected_active_version": {Type: "integer"},
 		"reason":                  {Type: "string", MinLength: 1, MaxLength: 1000},
@@ -9555,6 +9561,7 @@ func componentSchemas() map[string]*Schema {
 		"DiscoverySchedule":                 discoverySchedule,
 		"DiscoveryScheduleRequest":          discoveryScheduleReq,
 		"DiscoveryScheduleList":             list("DiscoverySchedule"),
+		"DiscoverySegmentList":              list("DiscoverySegment"),
 		"DiscoveryRun":                      discoveryRun,
 		"DiscoveryRunRequest":               discoveryRunReq,
 		"DiscoveryRunList":                  list("DiscoveryRun"),

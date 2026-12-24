@@ -5397,7 +5397,8 @@
    {
     "name": "preview_fingerprint",
     "type": "string",
-    "required": true
+    "required": true,
+    "description": "The preview_fingerprint at the top level of the compromise preview"
    },
    {
     "name": "required_agent_id",
@@ -6922,6 +6923,15 @@
     "name": "waves",
     "type": "array of MigrationRunStartWave",
     "required": true
+   }
+  ]
+ },
+ "POST /api/v1/migrations/runs/{id}/end": {
+  "schema": "MigrationRunActionRequest",
+  "fields": [
+   {
+    "name": "reason",
+    "type": "string"
    }
   ]
  },
