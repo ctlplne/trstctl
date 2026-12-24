@@ -6,12 +6,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -22,6 +24,13 @@ type Client struct {
 	token    string
 	tenant   string
 	http     *http.Client
+	// approvalWait is how long a change that needs a second approver waits for
+	// the decision before it fails. Zero fails at once.
+	approvalWait time.Duration
+	// approvalPoll is the pause between checks while waiting.
+	approvalPoll time.Duration
+	// retryBase is the first pause before a repeated call.
+	retryBase time.Duration
 }
 
 type ClientConfig struct {
@@ -32,6 +41,9 @@ type ClientConfig struct {
 	// HTTPClient is an injected transport override. It cannot be combined with
 	// CAFile because the provider cannot enforce trust on an arbitrary transport.
 	HTTPClient *http.Client
+	// ApprovalWait makes a change that needs approval wait this long for the
+	// decision and then continue with the same idempotency key.
+	ApprovalWait time.Duration
 	// AllowInsecureHTTP permits a cleartext http:// endpoint on a non-loopback
 	// host (C0393). TRSTCTL_ALLOW_INSECURE_HTTP=1 is the same opt-in.
 	AllowInsecureHTTP bool
@@ -43,7 +55,24 @@ type Error struct {
 }
 
 func (e *Error) Error() string {
+	if id := e.approvalRequestID(); id != "" {
+		return fmt.Sprintf("This change waits for a second person to approve request %s; once it is approved, run apply again (or set approval_wait on the provider to wait for the decision).", id)
+	}
 	return fmt.Sprintf("trstctl API returned %d: %s", e.StatusCode, e.Detail)
+}
+
+var approvalRequestIDPattern = regexp.MustCompile(`approval_required:\S* request_id=([0-9A-Za-z-]+)`)
+
+// approvalRequestID is the request that holds this change, or empty when the
+// refusal is not a wait for approval.
+func (e *Error) approvalRequestID() string {
+	if e.StatusCode != http.StatusForbidden {
+		return ""
+	}
+	if m := approvalRequestIDPattern.FindStringSubmatch(e.Detail); m != nil {
+		return m[1]
+	}
+	return ""
 }
 
 type Profile struct {
@@ -53,6 +82,12 @@ type Profile struct {
 	Active    bool            `json:"active"`
 	CreatedBy string          `json:"created_by"`
 	Spec      json.RawMessage `json:"spec"`
+}
+
+// ProfilePending is the answer to a profile change that waits for approval.
+type ProfilePending struct {
+	ApprovalID string `json:"approval_id"`
+	State      string `json:"state"`
 }
 
 type SecretMeta struct {
@@ -125,16 +160,94 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 		token:    strings.TrimSpace(cfg.Token),
 		tenant:   strings.TrimSpace(cfg.Tenant),
 		http:     httpClient,
+
+		approvalWait: cfg.ApprovalWait,
+		approvalPoll: 2 * time.Second,
+		retryBase:    500 * time.Millisecond,
 	}, nil
 }
 
-func (c *Client) CreateProfile(ctx context.Context, name string, spec json.RawMessage, idempotencyKey string) (Profile, error) {
+// CreateProfile saves a new profile version. expectedActive, when positive,
+// is the version the caller edits; the server refuses the change if another
+// version became active meanwhile. A change that waits for approval returns
+// a non-nil pending value and no profile.
+func (c *Client) CreateProfile(ctx context.Context, name string, spec json.RawMessage, expectedActive int64, idempotencyKey string) (Profile, *ProfilePending, error) {
+	body := map[string]any{"name": name, "spec": spec}
+	if expectedActive > 0 {
+		body["expected_active_version"] = expectedActive
+	}
+	var raw json.RawMessage
+	status, err := c.doStatus(ctx, routeCreateProfileMethod, routeCreateProfilePath, body, idempotencyKey, &raw)
+	if err != nil {
+		return Profile{}, nil, err
+	}
+	if status == http.StatusAccepted {
+		var pending ProfilePending
+		if err := json.Unmarshal(raw, &pending); err != nil {
+			return Profile{}, nil, fmt.Errorf("decode trstctl response: %w", err)
+		}
+		return Profile{}, &pending, nil
+	}
 	var out Profile
-	err := c.do(ctx, routeCreateProfileMethod, routeCreateProfilePath, map[string]any{
-		"name": name,
-		"spec": spec,
-	}, idempotencyKey, &out)
-	return out, err
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return Profile{}, nil, fmt.Errorf("decode trstctl response: %w", err)
+	}
+	return out, nil, nil
+}
+
+// GetActiveProfile returns the active version of the named profile, or a 404
+// error when no version is active.
+func (c *Client) GetActiveProfile(ctx context.Context, name string) (Profile, error) {
+	var list struct {
+		Items []Profile `json:"items"`
+	}
+	if err := c.do(ctx, routeListProfilesMethod, routeListProfilesPath, nil, "", &list); err != nil {
+		return Profile{}, err
+	}
+	for _, p := range list.Items {
+		if p.Name == name {
+			return p, nil
+		}
+	}
+	return Profile{}, &Error{StatusCode: http.StatusNotFound, Detail: "no active profile named " + name}
+}
+
+// WaitProfileApproval blocks until the held profile change is decided or the
+// approval wait ends. It returns nil when the change was issued.
+func (c *Client) WaitProfileApproval(ctx context.Context, approvalID string) error {
+	deadline := time.Now().Add(c.approvalWait)
+	path := strings.Replace(routeGetProfileEditApprovalPath, "{id}", url.PathEscape(approvalID), 1)
+	for {
+		var rec struct {
+			State string `json:"state"`
+		}
+		if err := c.do(ctx, routeGetProfileEditApprovalMethod, path, nil, "", &rec); err != nil {
+			return err
+		}
+		switch rec.State {
+		case "issued":
+			return nil
+		case "awaiting_approval", "approved":
+		default:
+			return fmt.Errorf("the profile change was %s; nothing was applied", rec.State)
+		}
+		if err := c.pause(ctx, deadline); err != nil {
+			return err
+		}
+	}
+}
+
+// pause sleeps one poll interval, or fails when the wait deadline has passed.
+func (c *Client) pause(ctx context.Context, deadline time.Time) error {
+	if !time.Now().Before(deadline) {
+		return fmt.Errorf("still waiting for approval after %s; approve it, then run apply again", c.approvalWait)
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(c.approvalPoll):
+		return nil
+	}
 }
 
 func (c *Client) GetProfileVersion(ctx context.Context, name string, version int64) (Profile, error) {
@@ -179,18 +292,118 @@ func (c *Client) DeleteSecret(ctx context.Context, name, idempotencyKey string) 
 	return c.do(ctx, routeDeleteSecretMethod, secretPath(routeDeleteSecretPath, name), nil, idempotencyKey, nil)
 }
 
+// do sends one command. When the server holds it for a second approver and the
+// provider is set to wait, it waits for the decision and sends the same command
+// again with the same idempotency key.
 func (c *Client) do(ctx context.Context, method, path string, body any, idempotencyKey string, out any) error {
+	_, err := c.doStatus(ctx, method, path, body, idempotencyKey, out)
+	return err
+}
+
+func (c *Client) doStatus(ctx context.Context, method, path string, body any, idempotencyKey string, out any) (int, error) {
+	deadline := time.Now().Add(c.approvalWait)
+	waited := ""
+	for {
+		status, err := c.send(ctx, method, path, body, idempotencyKey, out)
+		var apiErr *Error
+		if !errors.As(err, &apiErr) || apiErr.approvalRequestID() == "" || c.approvalWait <= 0 {
+			return status, err
+		}
+		id := apiErr.approvalRequestID()
+		if id == waited {
+			return status, fmt.Errorf("approval request %s was decided without approving this change; nothing was applied", id)
+		}
+		if waitErr := c.waitApprovalRequest(ctx, id, deadline); waitErr != nil {
+			return status, fmt.Errorf("approval request %s was not decided: %w", id, waitErr)
+		}
+		waited = id
+	}
+}
+
+// waitApprovalRequest returns once the request is no longer pending.
+func (c *Client) waitApprovalRequest(ctx context.Context, id string, deadline time.Time) error {
+	for {
+		pending, err := c.approvalPending(ctx, id)
+		if err != nil {
+			return err
+		}
+		if !pending {
+			return nil
+		}
+		if err := c.pause(ctx, deadline); err != nil {
+			return err
+		}
+	}
+}
+
+func (c *Client) approvalPending(ctx context.Context, id string) (bool, error) {
+	cursor := ""
+	for {
+		path := routeListApprovalRequestsPath + "?status=pending&limit=100"
+		if cursor != "" {
+			path += "&cursor=" + url.QueryEscape(cursor)
+		}
+		var page struct {
+			Items []struct {
+				ID string `json:"id"`
+			} `json:"items"`
+			NextCursor string `json:"next_cursor"`
+		}
+		if _, err := c.send(ctx, routeListApprovalRequestsMethod, path, nil, "", &page); err != nil {
+			return false, err
+		}
+		for _, it := range page.Items {
+			if it.ID == id {
+				return true, nil
+			}
+		}
+		if page.NextCursor == "" {
+			return false, nil
+		}
+		cursor = page.NextCursor
+	}
+}
+
+// send makes one call, repeating it with the same idempotency key when the
+// server asks for a pause (429, 502, 503, 504). Terraform applies resources in
+// parallel, so a busy control plane answers 429 to some of them.
+func (c *Client) send(ctx context.Context, method, path string, body any, idempotencyKey string, out any) (int, error) {
+	for attempt := 1; ; attempt++ {
+		status, retryAfter, err := c.sendOnce(ctx, method, path, body, idempotencyKey, out)
+		if !retryableStatus(status) || attempt >= maxSendAttempts {
+			return status, err
+		}
+		delay := retryAfter
+		if delay <= 0 {
+			delay = c.retryBase << (attempt - 1)
+		}
+		select {
+		case <-ctx.Done():
+			return status, err
+		case <-time.After(min(delay, 10*time.Second)):
+		}
+	}
+}
+
+const maxSendAttempts = 4
+
+func retryableStatus(status int) bool {
+	return status == http.StatusTooManyRequests || status == http.StatusBadGateway ||
+		status == http.StatusServiceUnavailable || status == http.StatusGatewayTimeout
+}
+
+func (c *Client) sendOnce(ctx context.Context, method, path string, body any, idempotencyKey string, out any) (int, time.Duration, error) {
 	var reader io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
 		if err != nil {
-			return err
+			return 0, 0, err
 		}
 		reader = bytes.NewReader(raw)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.endpoint+path, reader)
 	if err != nil {
-		return err
+		return 0, 0, err
 	}
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
@@ -208,23 +421,32 @@ func (c *Client) do(ctx context.Context, method, path string, body any, idempote
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return err
+		return 0, 0, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return err
+		return resp.StatusCode, 0, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return &Error{StatusCode: resp.StatusCode, Detail: problemDetail(raw)}
+		return resp.StatusCode, retryAfterDelay(resp.Header.Get("Retry-After")), &Error{StatusCode: resp.StatusCode, Detail: problemDetail(raw)}
 	}
 	if out == nil || resp.StatusCode == http.StatusNoContent || len(bytes.TrimSpace(raw)) == 0 {
-		return nil
+		return resp.StatusCode, 0, nil
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("decode trstctl response: %w", err)
+		return resp.StatusCode, 0, fmt.Errorf("decode trstctl response: %w", err)
 	}
-	return nil
+	return resp.StatusCode, 0, nil
+}
+
+// retryAfterDelay reads a Retry-After header given in seconds.
+func retryAfterDelay(v string) time.Duration {
+	secs, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil || secs < 0 {
+		return 0
+	}
+	return time.Duration(secs) * time.Second
 }
 
 func profileVersionPath(name string, version int64) string {

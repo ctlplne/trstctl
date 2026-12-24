@@ -145,6 +145,113 @@ public final class TrstctlClient {
     return List.of();
   }
 
+  /** Create an owner. The body needs "kind" and "name"; see the OwnerRequest schema. */
+  public Map<String, Object> createOwner(Map<String, ?> owner, String idempotencyKey)
+      throws IOException, InterruptedException, ProblemException {
+    return Json.asObject(request("POST", "/api/v1/owners", owner, Map.of(), idempotencyKey));
+  }
+
+  public Map<String, Object> getOwner(String ownerId) throws IOException, InterruptedException, ProblemException {
+    return Json.asObject(request("GET", "/api/v1/owners/" + idSegment(ownerId), null, Map.of(), null));
+  }
+
+  /** Replace an owner: fields left out of the body are cleared. */
+  public Map<String, Object> updateOwner(String ownerId, Map<String, ?> owner, String idempotencyKey)
+      throws IOException, InterruptedException, ProblemException {
+    return Json.asObject(request("PUT", "/api/v1/owners/" + idSegment(ownerId), owner, Map.of(), idempotencyKey));
+  }
+
+  public void deleteOwner(String ownerId, String idempotencyKey) throws IOException, InterruptedException, ProblemException {
+    request("DELETE", "/api/v1/owners/" + idSegment(ownerId), null, Map.of(), idempotencyKey);
+  }
+
+  /** One page of owners: a map with "items" and, when more follow, "next_cursor". */
+  public Map<String, Object> listOwners(Integer limit, String cursor) throws IOException, InterruptedException, ProblemException {
+    return Json.asObject(request("GET", "/api/v1/owners", null, page(limit, cursor), null));
+  }
+
+  /**
+   * Save a new profile version. Pass expectedActiveVersion when editing, so a version saved
+   * meanwhile is refused; null for a new profile. A change that needs a second approver answers
+   * with an "approval_id" and no profile.
+   */
+  public Map<String, Object> createProfile(String name, Map<String, ?> spec, Integer expectedActiveVersion, String idempotencyKey)
+      throws IOException, InterruptedException, ProblemException {
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("name", name);
+    body.put("spec", spec);
+    if (expectedActiveVersion != null) {
+      body.put("expected_active_version", expectedActiveVersion);
+    }
+    return Json.asObject(request("POST", "/api/v1/profiles", body, Map.of(), idempotencyKey));
+  }
+
+  /** The active version of every profile, as a map with "items". */
+  public Map<String, Object> listProfiles() throws IOException, InterruptedException, ProblemException {
+    return Json.asObject(request("GET", "/api/v1/profiles", null, Map.of(), null));
+  }
+
+  public Map<String, Object> getProfileVersion(String name, int version) throws IOException, InterruptedException, ProblemException {
+    return Json.asObject(request("GET", "/api/v1/profiles/" + idSegment(name) + "/versions/" + version, null, Map.of(), null));
+  }
+
+  /** One page of certificates. The query may hold status, q, expiring_before, limit and cursor. */
+  public Map<String, Object> listCertificates(Map<String, ?> query) throws IOException, InterruptedException, ProblemException {
+    return Json.asObject(request("GET", "/api/v1/certificates", null, query == null ? Map.of() : query, null));
+  }
+
+  public Map<String, Object> getCertificate(String certificateId) throws IOException, InterruptedException, ProblemException {
+    return Json.asObject(request("GET", "/api/v1/certificates/" + idSegment(certificateId), null, Map.of(), null));
+  }
+
+  /** One page of approval requests; status "pending" lists those that wait for a decision. */
+  public Map<String, Object> listApprovalRequests(String status, Integer limit, String cursor)
+      throws IOException, InterruptedException, ProblemException {
+    Map<String, Object> query = page(limit, cursor);
+    query.put("status", status);
+    return Json.asObject(request("GET", "/api/v1/approval-requests", null, query, null));
+  }
+
+  /**
+   * Return once the request is no longer pending, then repeat the held change with its original
+   * idempotency key. Throws an IOException if it is still pending at the limit.
+   */
+  public void waitForApproval(String requestId, Duration timeout, Duration interval)
+      throws IOException, InterruptedException, ProblemException {
+    long deadline = System.nanoTime() + timeout.toNanos();
+    while (approvalPending(requestId)) {
+      if (System.nanoTime() >= deadline) {
+        throw new IOException("trstctl: approval request " + requestId + " is still pending after " + timeout);
+      }
+      Thread.sleep(interval.toMillis());
+    }
+  }
+
+  private boolean approvalPending(String requestId) throws IOException, InterruptedException, ProblemException {
+    String cursor = null;
+    do {
+      Map<String, Object> page = listApprovalRequests("pending", 100, cursor);
+      Object items = page.get("items");
+      if (items instanceof List) {
+        for (Object item : (List<?>) items) {
+          if (item instanceof Map && requestId.equals(Json.asObject(item).get("id"))) {
+            return true;
+          }
+        }
+      }
+      Object next = page.get("next_cursor");
+      cursor = next instanceof String && !((String) next).isEmpty() ? (String) next : null;
+    } while (cursor != null);
+    return false;
+  }
+
+  private static Map<String, Object> page(Integer limit, String cursor) {
+    Map<String, Object> query = new LinkedHashMap<>();
+    query.put("limit", limit);
+    query.put("cursor", cursor);
+    return query;
+  }
+
   /** Read-only review of exact CA records and one currently served host leaf. */
   public Map<String, Object> previewKeyCompromise(String identityId, String targetId)
       throws IOException, InterruptedException, ProblemException {

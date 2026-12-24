@@ -35,6 +35,23 @@ them):
 - **Cursor pagination** — list endpoints return `{ items, next_cursor }`; the
   SDK iterators follow `next_cursor`.
 
+## The same helpers in every SDK
+
+Go, TypeScript, Python and Java each have these calls, named in the language's own style
+(`create_owner`, `createOwner`, `CreateOwner`):
+
+| Area | Calls |
+| --- | --- |
+| Owners | create, get, update (replaces the owner), delete, list |
+| Profiles | create a version (with `expected_active_version` when editing), list the active versions, get a version |
+| Certificates | list, get |
+| Secrets | create, get, rotate, delete, list |
+| Approvals | list requests, wait for a request to leave the pending list |
+
+A change that waits for a second approver answers `403` with the request id (or, for a
+profile, `202` with an `approval_id`). Wait for the request, then repeat the change with
+its original `Idempotency-Key`; never make a new key to retry.
+
 ## Pinned to the served contract (no silent drift)
 
 ```

@@ -26,13 +26,25 @@ type Owner struct {
 	Name      string `json:"name"`
 	Email     string `json:"email,omitempty"`
 	CreatedAt string `json:"created_at,omitempty"`
+
+	ApplicationID   string   `json:"application_id,omitempty"`
+	Service         string   `json:"service,omitempty"`
+	BusinessUnit    string   `json:"business_unit,omitempty"`
+	Environment     string   `json:"environment,omitempty"`
+	EscalationChain []string `json:"escalation_chain,omitempty"`
 }
 
-// OwnerRequest is the body for creating an owner.
+// OwnerRequest is the body for creating or replacing an owner.
 type OwnerRequest struct {
-	Kind  string `json:"kind"` // user | team | workload | service (required)
+	Kind  string `json:"kind"` // user | team | workload | service | vendor (required)
 	Name  string `json:"name"` // required
 	Email string `json:"email,omitempty"`
+
+	ApplicationID   string   `json:"application_id,omitempty"`
+	Service         string   `json:"service,omitempty"`
+	BusinessUnit    string   `json:"business_unit,omitempty"`
+	Environment     string   `json:"environment,omitempty"`
+	EscalationChain []string `json:"escalation_chain,omitempty"`
 }
 
 // Identity is a managed credential identity (certificate, key, secret, …) in its
@@ -204,6 +216,53 @@ func (c *Client) createOwner(ctx context.Context, req OwnerRequest, key string) 
 	return &out, nil
 }
 
+// GetOwner reads one owner (GET /api/v1/owners/{id}).
+func (c *Client) GetOwner(ctx context.Context, id string) (*Owner, error) {
+	seg, err := idSegment(id)
+	if err != nil {
+		return nil, err
+	}
+	var out Owner
+	if err := c.do(ctx, http.MethodGet, "/api/v1/owners/"+seg, requestOptions{}, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// UpdateOwner replaces an owner (PUT /api/v1/owners/{id}): fields left out of
+// req are cleared.
+func (c *Client) UpdateOwner(ctx context.Context, id string, req OwnerRequest) (*Owner, error) {
+	return c.UpdateOwnerKeyed(ctx, id, req, "")
+}
+
+// UpdateOwnerKeyed is UpdateOwner with a caller-supplied Idempotency-Key.
+func (c *Client) UpdateOwnerKeyed(ctx context.Context, id string, req OwnerRequest, idempotencyKey string) (*Owner, error) {
+	seg, err := idSegment(id)
+	if err != nil {
+		return nil, err
+	}
+	var out Owner
+	if err := c.do(ctx, http.MethodPut, "/api/v1/owners/"+seg, requestOptions{body: req, idempotencyKey: idempotencyKey}, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// DeleteOwner deletes an owner (DELETE /api/v1/owners/{id}). The server refuses
+// while the owner still owns identities.
+func (c *Client) DeleteOwner(ctx context.Context, id string) error {
+	return c.DeleteOwnerKeyed(ctx, id, "")
+}
+
+// DeleteOwnerKeyed is DeleteOwner with a caller-supplied Idempotency-Key.
+func (c *Client) DeleteOwnerKeyed(ctx context.Context, id, idempotencyKey string) error {
+	seg, err := idSegment(id)
+	if err != nil {
+		return err
+	}
+	return c.do(ctx, http.MethodDelete, "/api/v1/owners/"+seg, requestOptions{idempotencyKey: idempotencyKey}, nil)
+}
+
 // ListOwners returns one page of owners (GET /api/v1/owners).
 func (c *Client) ListOwners(ctx context.Context, opts ListOptions) (*Page[Owner], error) {
 	var out Page[Owner]
@@ -219,6 +278,79 @@ func (c *Client) Owners(opts ListOptions) *Iterator[Owner] {
 	return newIterator(opts, func(ctx context.Context, o ListOptions) (*Page[Owner], error) {
 		return c.ListOwners(ctx, o)
 	})
+}
+
+// ---- Certificate profiles ---------------------------------------------------
+
+// Profile is one version of a certificate profile.
+type Profile struct {
+	ID        string         `json:"id"`
+	Name      string         `json:"name"`
+	Version   int            `json:"version"`
+	Active    bool           `json:"active"`
+	CreatedBy string         `json:"created_by,omitempty"`
+	Spec      map[string]any `json:"spec,omitempty"`
+}
+
+// ProfileRequest is the body for saving a profile version.
+type ProfileRequest struct {
+	Name string         `json:"name"`
+	Spec map[string]any `json:"spec"`
+	// ExpectedActiveVersion is the version being edited; the server refuses the
+	// change if another version became active meanwhile. Zero omits it, for a
+	// new profile.
+	ExpectedActiveVersion int `json:"expected_active_version,omitempty"`
+}
+
+// ProfileChange is the answer to saving a profile version: the new version, or
+// the approval that holds the change until a second person approves it.
+type ProfileChange struct {
+	Profile    *Profile
+	ApprovalID string
+}
+
+// CreateProfile saves a new profile version (POST /api/v1/profiles).
+func (c *Client) CreateProfile(ctx context.Context, req ProfileRequest) (*ProfileChange, error) {
+	return c.CreateProfileKeyed(ctx, req, "")
+}
+
+// CreateProfileKeyed is CreateProfile with a caller-supplied Idempotency-Key.
+func (c *Client) CreateProfileKeyed(ctx context.Context, req ProfileRequest, idempotencyKey string) (*ProfileChange, error) {
+	var raw struct {
+		Profile
+		ApprovalID string `json:"approval_id"`
+	}
+	opts := requestOptions{body: req, idempotencyKey: idempotencyKey, expectedStatuses: []int{http.StatusCreated, http.StatusAccepted}, requireBody: true}
+	if _, err := c.doStatus(ctx, http.MethodPost, "/api/v1/profiles", opts, &raw); err != nil {
+		return nil, err
+	}
+	if raw.ApprovalID != "" {
+		return &ProfileChange{ApprovalID: raw.ApprovalID}, nil
+	}
+	return &ProfileChange{Profile: &raw.Profile}, nil
+}
+
+// ListProfiles returns the active version of every profile (GET /api/v1/profiles).
+func (c *Client) ListProfiles(ctx context.Context) (*Page[Profile], error) {
+	var out Page[Profile]
+	if err := c.do(ctx, http.MethodGet, "/api/v1/profiles", requestOptions{}, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// GetProfileVersion reads one version of a profile.
+func (c *Client) GetProfileVersion(ctx context.Context, name string, version int) (*Profile, error) {
+	seg, err := idSegment(name)
+	if err != nil {
+		return nil, err
+	}
+	var out Profile
+	path := "/api/v1/profiles/" + seg + "/versions/" + strconv.Itoa(version)
+	if err := c.do(ctx, http.MethodGet, path, requestOptions{}, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // ---- Identities -------------------------------------------------------------
@@ -393,6 +525,19 @@ func (c *Client) Certificates(opts CertificateListOptions) *Iterator[Certificate
 			return c.ListCertificates(ctx, CertificateListOptions{ListOptions: o, ExpiringBefore: opts.ExpiringBefore})
 		},
 	}
+}
+
+// GetCertificate reads one certificate from inventory (GET /api/v1/certificates/{id}).
+func (c *Client) GetCertificate(ctx context.Context, id string) (*Certificate, error) {
+	seg, err := idSegment(id)
+	if err != nil {
+		return nil, err
+	}
+	var out Certificate
+	if err := c.do(ctx, http.MethodGet, "/api/v1/certificates/"+seg, requestOptions{}, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // ---- Convenience: getting-started one-call issuance -------------------------

@@ -28,6 +28,21 @@ var wanted = []route{
 	{Name: "GetSecret", OpID: "getSecret"},
 	{Name: "RotateSecret", OpID: "rotateSecret"},
 	{Name: "DeleteSecret", OpID: "deleteSecret"},
+	{Name: "ListProfiles", OpID: "listProfiles"},
+	{Name: "GetProfileEditApproval", OpID: "getProfileEditApproval"},
+	{Name: "ListApprovalRequests", OpID: "listApprovalRequests"},
+	{Name: "CreateOwner", OpID: "createOwner"},
+	{Name: "GetOwner", OpID: "getOwner"},
+	{Name: "UpdateOwner", OpID: "updateOwner"},
+	{Name: "DeleteOwner", OpID: "deleteOwner"},
+	{Name: "ListOwners", OpID: "listOwners"},
+	{Name: "CreateNotificationChannel", OpID: "createNotificationChannel"},
+	{Name: "GetNotificationChannel", OpID: "getNotificationChannel"},
+	{Name: "UpdateNotificationChannel", OpID: "updateNotificationChannel"},
+	{Name: "DeleteNotificationChannel", OpID: "deleteNotificationChannel"},
+	{Name: "ListAccessRoles", OpID: "listAccessRoles"},
+	{Name: "DefineTenantCustomRole", OpID: "defineTenantCustomRole"},
+	{Name: "DeleteTenantCustomRole", OpID: "deleteTenantCustomRole"},
 }
 
 func main() {

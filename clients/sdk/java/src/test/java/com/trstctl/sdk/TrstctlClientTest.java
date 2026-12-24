@@ -21,6 +21,67 @@ public final class TrstctlClientTest {
     testRetryPreservesGeneratedMutationIdempotency();
     testWorkloadHandoffPreservesExactSignedIDAndAbsentLegacyField();
     testRevokeCertificatesHonorsRetryAfterAndKeepsItsKey();
+    testOwnerProfileCertificateAndApprovalHelpers();
+  }
+
+  // The owner, profile, certificate and approval helpers use the served routes, and
+  // waiting for an approval polls the pending list until the request leaves it.
+  private static void testOwnerProfileCertificateAndApprovalHelpers() throws Exception {
+    List<String> seen = new java.util.concurrent.CopyOnWriteArrayList<>();
+    AtomicInteger pendingAnswers = new AtomicInteger(2);
+    HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    server.createContext("/", exchange -> {
+      String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+      String query = exchange.getRequestURI().getRawQuery();
+      seen.add(exchange.getRequestMethod() + " " + exchange.getRequestURI().getPath() + (query == null ? "" : "?" + query)
+          + " key=" + exchange.getRequestHeaders().getFirst("Idempotency-Key") + (body.isEmpty() ? "" : " " + body));
+      if (exchange.getRequestURI().getPath().equals("/api/v1/approval-requests")) {
+        write(exchange, 200, pendingAnswers.decrementAndGet() >= 0 ? "{\"items\":[{\"id\":\"ap-1\"}]}" : "{\"items\":[]}");
+        return;
+      }
+      if (exchange.getRequestMethod().equals("DELETE")) {
+        exchange.sendResponseHeaders(204, -1);
+        exchange.close();
+        return;
+      }
+      write(exchange, 200, "{\"items\":[]}");
+    });
+    server.start();
+    try {
+      TrstctlClient client = TrstctlClient.builder().baseUrl("http://127.0.0.1:" + server.getAddress().getPort())
+          .token("fixture-token").maxAttempts(1).build();
+      client.createOwner(Map.of("kind", "team", "name", "sre"), "k-create");
+      client.getOwner("o-1");
+      client.updateOwner("o-1", Map.of("kind", "team", "name", "sre"), "k-update");
+      client.deleteOwner("o-1", "k-delete");
+      client.listOwners(5, "c");
+      client.createProfile("web", Map.of("max_validity", "24h"), 3, "k-profile");
+      client.listProfiles();
+      client.getProfileVersion("web", 2);
+      client.listCertificates(Map.of("status", "active"));
+      client.getCertificate("c-1");
+      String all = String.join("\n", seen);
+      for (String want : new String[] {
+          "POST /api/v1/owners key=k-create", "GET /api/v1/owners/o-1 ", "PUT /api/v1/owners/o-1 key=k-update",
+          "DELETE /api/v1/owners/o-1 key=k-delete", "GET /api/v1/owners?limit=5&cursor=c",
+          "\"expected_active_version\":3", "GET /api/v1/profiles key=null", "GET /api/v1/profiles/web/versions/2",
+          "GET /api/v1/certificates?status=active", "GET /api/v1/certificates/c-1"}) {
+        check(all.contains(want), "request seen: " + want + "\n" + all);
+      }
+      client.waitForApproval("ap-1", java.time.Duration.ofSeconds(5), java.time.Duration.ofMillis(5));
+      long polls = seen.stream().filter(line -> line.contains("/api/v1/approval-requests?")).count();
+      check(polls == 3, "approval polled until it left the pending list, polls=" + polls);
+      check(seen.stream().anyMatch(line -> line.contains("status=pending")), "approval poll asks for pending requests");
+      pendingAnswers.set(1_000_000);
+      try {
+        client.waitForApproval("ap-1", java.time.Duration.ofMillis(30), java.time.Duration.ofMillis(5));
+        throw new AssertionError("wait returned for a request that is still pending");
+      } catch (IOException expected) {
+        check(expected.getMessage().contains("still pending"), "timeout message");
+      }
+    } finally {
+      server.stop(0);
+    }
   }
 
   // A250: revocation goes to the bulk-revoke route with the reason, and a 503

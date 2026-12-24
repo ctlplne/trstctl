@@ -28,6 +28,12 @@ type Schemas = components["schemas"];
 export type Owner = Schemas["Owner"];
 export type OwnerRequest = Schemas["OwnerRequest"];
 export type OwnerList = Schemas["OwnerList"];
+export type Profile = Schemas["Profile"];
+export type ProfileList = Schemas["ProfileList"];
+export type ProfileRequest = Schemas["ProfileRequest"];
+export type ProfileApprovalResponse = Schemas["ProfileApprovalResponse"];
+export type SecretMetaList = Schemas["SecretMetaList"];
+export type ApprovalRequestList = Schemas["ApprovalRequestList"];
 export type Identity = Schemas["Identity"];
 export type IdentityRequest = Schemas["IdentityRequest"];
 export type IdentityList = Schemas["IdentityList"];
@@ -277,9 +283,37 @@ export class TrstctlClient {
   listOwners(opts: ListOptions = {}): Promise<OwnerList> {
     return this.request<OwnerList>("/api/v1/owners", { query: { limit: opts.limit, cursor: opts.cursor } });
   }
+  async getOwner(id: string): Promise<Owner> {
+    return await this.request<Owner>(`/api/v1/owners/${pathID(id)}`);
+  }
+  /** updateOwner replaces an owner: fields left out of req are cleared. */
+  updateOwner(id: string, req: OwnerRequest, idempotencyKey?: string): Promise<Owner> {
+    return this.request<Owner>(`/api/v1/owners/${pathID(id)}`, { method: "PUT", body: req, idempotencyKey });
+  }
+  async deleteOwner(id: string, idempotencyKey?: string): Promise<void> {
+    await this.request<unknown>(`/api/v1/owners/${pathID(id)}`, { method: "DELETE", idempotencyKey });
+  }
   /** owners is an async generator that pages through every owner via next_cursor. */
   owners(opts: ListOptions = {}): AsyncGenerator<Owner> {
     return this.paginate<Owner>("/api/v1/owners", opts);
+  }
+
+  // ---- Certificate profiles -------------------------------------------------
+
+  /**
+   * createProfile saves a new profile version. Set expected_active_version when
+   * editing, so a version saved meanwhile is refused. A change that needs a
+   * second approver answers with an approval_id and no profile.
+   */
+  createProfile(req: ProfileRequest, idempotencyKey?: string): Promise<Profile | ProfileApprovalResponse> {
+    return this.request<Profile | ProfileApprovalResponse>("/api/v1/profiles", { method: "POST", body: req, idempotencyKey });
+  }
+  /** listProfiles returns the active version of every profile. */
+  listProfiles(): Promise<ProfileList> {
+    return this.request<ProfileList>("/api/v1/profiles");
+  }
+  getProfileVersion(name: string, version: number): Promise<Profile> {
+    return this.request<Profile>(`/api/v1/profiles/${pathID(name)}/versions/${Math.trunc(version)}`);
   }
 
   // ---- Identities -----------------------------------------------------------
@@ -339,6 +373,9 @@ export class TrstctlClient {
       expiring_before: opts.expiringBefore,
     });
   }
+  async getCertificate(id: string): Promise<Certificate> {
+    return await this.request<Certificate>(`/api/v1/certificates/${pathID(id)}`);
+  }
   certificateHealth(): Promise<CertificateHealthDashboard> {
     return this.request<CertificateHealthDashboard>("/api/v1/certificates/health");
   }
@@ -358,6 +395,9 @@ export class TrstctlClient {
   createSecret(name: string, value: string, idempotencyKey?: string): Promise<SecretMeta> {
     return this.request<SecretMeta>("/api/v1/secrets/store", { method: "POST", body: { name, value }, idempotencyKey });
   }
+  listSecrets(opts: ListOptions = {}): Promise<SecretMetaList> {
+    return this.request<SecretMetaList>("/api/v1/secrets/store", { query: { limit: opts.limit, cursor: opts.cursor } });
+  }
   getSecret(name: string): Promise<SecretValue> {
     return this.request<SecretValue>(secretPath(name));
   }
@@ -376,6 +416,35 @@ export class TrstctlClient {
     return this.request<PKISecret>("/api/v1/secrets/pki", {
       method: "POST", body: { common_name: commonName, ttl_seconds: ttlSeconds }, idempotencyKey,
     });
+  }
+
+  // ---- Approvals ------------------------------------------------------------
+
+  listApprovalRequests(opts: ListOptions & { status?: string } = {}): Promise<ApprovalRequestList> {
+    return this.request<ApprovalRequestList>("/api/v1/approval-requests", {
+      query: { status: opts.status, limit: opts.limit, cursor: opts.cursor },
+    });
+  }
+  /**
+   * waitForApproval resolves once the request is no longer pending, so the held
+   * change can be repeated with its original idempotency key. It rejects when
+   * the request is still pending after timeoutMs.
+   */
+  async waitForApproval(requestId: string, opts: { timeoutMs?: number; intervalMs?: number } = {}): Promise<void> {
+    const deadline = Date.now() + (opts.timeoutMs ?? 300_000);
+    for (;;) {
+      if (!(await this.approvalPending(requestId))) return;
+      if (Date.now() >= deadline) {
+        throw new Error(`trstctl: approval request ${requestId} is still pending after ${opts.timeoutMs ?? 300_000} ms`);
+      }
+      await sleep(opts.intervalMs ?? 2000);
+    }
+  }
+  private async approvalPending(requestId: string): Promise<boolean> {
+    for await (const item of this.paginate<{ id: string }>("/api/v1/approval-requests", { limit: 100 }, { status: "pending" })) {
+      if (item.id === requestId) return true;
+    }
+    return false;
   }
 
   // ---- Getting-started convenience -----------------------------------------

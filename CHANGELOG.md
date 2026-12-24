@@ -3,6 +3,13 @@
 Coming from 0.7.5 or earlier? Read [what behaves
 differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-075) first.
 
+- Terraform and OpenTofu see a certificate profile that someone saved as a new version in the console or
+  the CLI: `plan` shows the attributes that differ and `apply` saves a new version over it. New resources:
+  `trstctl_owner`, `trstctl_notification_channel` and `trstctl_access_role`; new data sources find an
+  owner by name and read a profile. A change that waits for a second approver says so with the request's
+  ID, and `approval_wait` on the provider waits for the decision and goes on.
+- The Go, Python, TypeScript and Java SDKs have the same helpers for owners, profiles, certificates,
+  secrets and approvals. The Pulumi example creates an owner, a profile and a secret, like the GitOps one.
 - Issuing a certificate asks PostgreSQL and the event log about a quarter less often than
   before and takes about a fifth less time. Reads that a request will need travel together,
   an event's locks and proofs travel with the start of its transaction, and the durable start

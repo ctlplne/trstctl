@@ -4,28 +4,73 @@
 package terraformprovider
 
 const (
-	routeCreateProfileMethod     = "POST"
-	routeCreateProfilePath       = "/api/v1/profiles"
-	routeGetProfileVersionMethod = "GET"
-	routeGetProfileVersionPath   = "/api/v1/profiles/{name}/versions/{version}"
-	routeIssuePKISecretMethod    = "POST"
-	routeIssuePKISecretPath      = "/api/v1/secrets/pki"
-	routeCreateSecretMethod      = "POST"
-	routeCreateSecretPath        = "/api/v1/secrets/store"
-	routeGetSecretMethod         = "GET"
-	routeGetSecretPath           = "/api/v1/secrets/store/{name}"
-	routeRotateSecretMethod      = "PUT"
-	routeRotateSecretPath        = "/api/v1/secrets/store/{name}"
-	routeDeleteSecretMethod      = "DELETE"
-	routeDeleteSecretPath        = "/api/v1/secrets/store/{name}"
+	routeCreateProfileMethod             = "POST"
+	routeCreateProfilePath               = "/api/v1/profiles"
+	routeGetProfileVersionMethod         = "GET"
+	routeGetProfileVersionPath           = "/api/v1/profiles/{name}/versions/{version}"
+	routeIssuePKISecretMethod            = "POST"
+	routeIssuePKISecretPath              = "/api/v1/secrets/pki"
+	routeCreateSecretMethod              = "POST"
+	routeCreateSecretPath                = "/api/v1/secrets/store"
+	routeGetSecretMethod                 = "GET"
+	routeGetSecretPath                   = "/api/v1/secrets/store/{name}"
+	routeRotateSecretMethod              = "PUT"
+	routeRotateSecretPath                = "/api/v1/secrets/store/{name}"
+	routeDeleteSecretMethod              = "DELETE"
+	routeDeleteSecretPath                = "/api/v1/secrets/store/{name}"
+	routeListProfilesMethod              = "GET"
+	routeListProfilesPath                = "/api/v1/profiles"
+	routeGetProfileEditApprovalMethod    = "GET"
+	routeGetProfileEditApprovalPath      = "/api/v1/profiles/approvals/{id}"
+	routeListApprovalRequestsMethod      = "GET"
+	routeListApprovalRequestsPath        = "/api/v1/approval-requests"
+	routeCreateOwnerMethod               = "POST"
+	routeCreateOwnerPath                 = "/api/v1/owners"
+	routeGetOwnerMethod                  = "GET"
+	routeGetOwnerPath                    = "/api/v1/owners/{id}"
+	routeUpdateOwnerMethod               = "PUT"
+	routeUpdateOwnerPath                 = "/api/v1/owners/{id}"
+	routeDeleteOwnerMethod               = "DELETE"
+	routeDeleteOwnerPath                 = "/api/v1/owners/{id}"
+	routeListOwnersMethod                = "GET"
+	routeListOwnersPath                  = "/api/v1/owners"
+	routeCreateNotificationChannelMethod = "POST"
+	routeCreateNotificationChannelPath   = "/api/v1/notification-channels"
+	routeGetNotificationChannelMethod    = "GET"
+	routeGetNotificationChannelPath      = "/api/v1/notification-channels/{id}"
+	routeUpdateNotificationChannelMethod = "PUT"
+	routeUpdateNotificationChannelPath   = "/api/v1/notification-channels/{id}"
+	routeDeleteNotificationChannelMethod = "DELETE"
+	routeDeleteNotificationChannelPath   = "/api/v1/notification-channels/{id}"
+	routeListAccessRolesMethod           = "GET"
+	routeListAccessRolesPath             = "/api/v1/access/roles"
+	routeDefineTenantCustomRoleMethod    = "PUT"
+	routeDefineTenantCustomRolePath      = "/api/v1/access/roles/{name}"
+	routeDeleteTenantCustomRoleMethod    = "DELETE"
+	routeDeleteTenantCustomRolePath      = "/api/v1/access/roles/{name}"
 )
 
 var terraformProviderOperationIDs = []string{
+	"createNotificationChannel",
+	"createOwner",
 	"createProfile",
 	"createSecret",
+	"defineTenantCustomRole",
+	"deleteNotificationChannel",
+	"deleteOwner",
 	"deleteSecret",
+	"deleteTenantCustomRole",
+	"getNotificationChannel",
+	"getOwner",
+	"getProfileEditApproval",
 	"getProfileVersion",
 	"getSecret",
 	"issuePKISecret",
+	"listAccessRoles",
+	"listApprovalRequests",
+	"listOwners",
+	"listProfiles",
 	"rotateSecret",
+	"updateNotificationChannel",
+	"updateOwner",
 }

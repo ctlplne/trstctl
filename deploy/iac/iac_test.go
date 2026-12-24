@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -17,9 +18,9 @@ import (
 )
 
 type resourcePlan struct {
-	ProfileName           string `json:"profileName"`
-	CertificateCommonName string `json:"certificateCommonName"`
-	SecretName            string `json:"secretName"`
+	OwnerName   string `json:"ownerName"`
+	ProfileName string `json:"profileName"`
+	SecretName  string `json:"secretName"`
 }
 
 func TestGitOpsAndPulumiExamplesDescribeTheSameResources(t *testing.T) {
@@ -36,7 +37,7 @@ func TestGitOpsAndPulumiExamplesDescribeTheSameResources(t *testing.T) {
 func TestTheExamplesSetFieldsThatExist(t *testing.T) {
 	root := repoRoot(t)
 	providerSource := map[string]string{
-		"trstctl_profile": "resource_profile.go", "trstctl_pki_certificate": "resource_pki_certificate.go", "trstctl_secret": "resource_secret.go",
+		"trstctl_owner": "resource_owner.go", "trstctl_profile": "resource_profile.go", "trstctl_secret": "resource_secret.go",
 	}
 	schemaName := regexp.MustCompile(`"([a-z_]+)": rschema\.`)
 	blocks := gitOpsResources(t, filepath.Join(root, "deploy/iac/gitops/base/trstctl-terraform-config.yaml"))
@@ -60,47 +61,19 @@ func TestTheExamplesSetFieldsThatExist(t *testing.T) {
 		}
 	}
 
-	var spec struct {
-		Paths map[string]map[string]struct {
-			RequestBody struct {
-				Content map[string]struct {
-					Schema struct {
-						Ref string `json:"$ref"`
-					} `json:"schema"`
-				} `json:"content"`
-			} `json:"requestBody"`
-		} `json:"paths"`
-		Components struct {
-			Schemas map[string]struct {
-				Properties map[string]json.RawMessage `json:"properties"`
-				Required   []string                   `json:"required"`
-			} `json:"schemas"`
-		} `json:"components"`
+}
+
+// The Pulumi example's requests are checked against the served contract by its own test, which
+// needs only Node.js and no Pulumi account.
+func TestPulumiExampleRequestsMatchTheServedContractWithoutAnAccount(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed; run `npm test` in deploy/iac/pulumi/trstctl-resources")
 	}
-	if err := json.Unmarshal([]byte(read(t, filepath.Join(root, "internal/api/testdata/openapi.golden.json"))), &spec); err != nil {
-		t.Fatal(err)
-	}
-	example := read(t, filepath.Join(root, "deploy/iac/pulumi/trstctl-resources/index.ts"))
-	requests := regexp.MustCompile(`(?s)new TrstctlProvider\("([^"]+)", \(bearer\) => \(\{\n(.*?)\n    \}\)\)`).FindAllStringSubmatch(example, -1)
-	if len(requests) != 3 {
-		t.Fatalf("found %d requests in the Pulumi example, want 3", len(requests))
-	}
-	field := regexp.MustCompile(`(?m)^      ([a-z_]+)[:,]`)
-	for _, request := range requests {
-		path := request[1]
-		ref := spec.Paths[path]["post"].RequestBody.Content["application/json"].Schema.Ref
-		schema := spec.Components.Schemas[strings.TrimPrefix(ref, "#/components/schemas/")]
-		sent := map[string]bool{}
-		for _, match := range field.FindAllStringSubmatch(request[2], -1) {
-			if sent[match[1]] = true; match[1] != "bearer" && schema.Properties[match[1]] == nil {
-				t.Errorf("the Pulumi example sends %q to %s, which takes no such field", match[1], path)
-			}
-		}
-		for _, name := range schema.Required {
-			if !sent[name] {
-				t.Errorf("the Pulumi example does not send %q to %s, which needs it", name, path)
-			}
-		}
+	cmd := exec.Command(node, "--test", "requests.test.mjs") // #nosec G204 -- fixed arguments to a test file in this repository (CWE-78)
+	cmd.Dir = "pulumi/trstctl-resources"
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("Pulumi example test failed: %v\n%s", err, out)
 	}
 }
 
@@ -125,7 +98,7 @@ func TestGitOpsControllersAndGitLabTemplateAreWired(t *testing.T) {
 	}
 
 	pulumiIndex := read(t, filepath.Join(root, "deploy/iac/pulumi/trstctl-resources/index.ts"))
-	for _, want := range []string{"ProfileResource", "PkiCertificateResource", "SecretResource", "trstctl.resources.json"} {
+	for _, want := range []string{`resource("owner"`, `resource("profile"`, `resource("secret"`, "trstctl.resources.json"} {
 		if !strings.Contains(pulumiIndex, want) {
 			t.Fatalf("Pulumi example missing %q", want)
 		}
@@ -173,14 +146,14 @@ func parseGitOpsTerraformPlan(t *testing.T, configMapPath string) resourcePlan {
 		switch block.Labels[0] {
 		case "trstctl_profile":
 			plan.ProfileName = hclString(t, attrs, "name")
-		case "trstctl_pki_certificate":
-			plan.CertificateCommonName = hclString(t, attrs, "common_name")
+		case "trstctl_owner":
+			plan.OwnerName = hclString(t, attrs, "name")
 		case "trstctl_secret":
 			plan.SecretName = hclString(t, attrs, "name")
 		}
 	}
-	if plan.ProfileName == "" || plan.CertificateCommonName == "" || plan.SecretName == "" {
-		t.Fatalf("main.tf does not define profile, PKI certificate, and secret resources: %+v", plan)
+	if plan.OwnerName == "" || plan.ProfileName == "" || plan.SecretName == "" {
+		t.Fatalf("main.tf does not define owner, profile, and secret resources: %+v", plan)
 	}
 	return plan
 }
@@ -191,7 +164,7 @@ func parsePulumiPlan(t *testing.T, path string) resourcePlan {
 	if err := json.Unmarshal([]byte(read(t, path)), &plan); err != nil {
 		t.Fatalf("parse %s: %v", path, err)
 	}
-	if plan.ProfileName == "" || plan.CertificateCommonName == "" || plan.SecretName == "" {
+	if plan.OwnerName == "" || plan.ProfileName == "" || plan.SecretName == "" {
 		t.Fatalf("Pulumi resource plan incomplete: %+v", plan)
 	}
 	return plan
@@ -317,7 +290,7 @@ func TestN0089PulumiExampleKeepsKeyMaterialOutOfState(t *testing.T) {
 		t.Fatal(err)
 	}
 	doc := string(b)
-	if strings.Contains(doc, "result: out ") || !strings.Contains(doc, "result: stateSafe(out)") || !strings.Contains(doc, `additionalSecretOutputs: ["result"]`) {
+	if strings.Contains(doc, "result: out ") || !strings.Contains(doc, "result: stateSafe(out)") || !strings.Contains(doc, `additionalSecretOutputs: ["result", "secretValue"]`) {
 		t.Fatal("Pulumi example persists the raw server response (including any private key) in state")
 	}
 }

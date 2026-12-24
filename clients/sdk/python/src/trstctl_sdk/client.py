@@ -232,8 +232,87 @@ class TrstctlClient:
         assert last_error is not None
         raise last_error
 
-    def create_profile(self, name: str, spec: Mapping[str, Any], *, idempotency_key: Optional[str] = None) -> Any:
-        return self.request("POST", "/api/v1/profiles", body={"name": name, "spec": dict(spec)}, idempotency_key=idempotency_key)
+    def create_owner(self, owner: Mapping[str, Any], *, idempotency_key: Optional[str] = None) -> Any:
+        """Create an owner. ``owner`` needs ``kind`` and ``name``; see the OwnerRequest type."""
+        return self.request("POST", "/api/v1/owners", body=dict(owner), idempotency_key=idempotency_key)
+
+    def get_owner(self, owner_id: str) -> Any:
+        return self.request("GET", f"/api/v1/owners/{_id_segment(owner_id)}")
+
+    def update_owner(self, owner_id: str, owner: Mapping[str, Any], *, idempotency_key: Optional[str] = None) -> Any:
+        """Replace an owner: fields left out of ``owner`` are cleared."""
+        return self.request("PUT", f"/api/v1/owners/{_id_segment(owner_id)}", body=dict(owner), idempotency_key=idempotency_key)
+
+    def delete_owner(self, owner_id: str, *, idempotency_key: Optional[str] = None) -> None:
+        self.request("DELETE", f"/api/v1/owners/{_id_segment(owner_id)}", idempotency_key=idempotency_key)
+
+    def list_owners(self, *, limit: Optional[int] = None, cursor: Optional[str] = None) -> Any:
+        return self.request("GET", "/api/v1/owners", query={"limit": limit, "cursor": cursor})
+
+    def create_profile(
+        self,
+        name: str,
+        spec: Mapping[str, Any],
+        *,
+        expected_active_version: Optional[int] = None,
+        idempotency_key: Optional[str] = None,
+    ) -> Any:
+        """Save a new profile version. Pass ``expected_active_version`` when editing, so a
+        version saved meanwhile is refused. A change that needs a second approver answers
+        with an ``approval_id`` and no profile."""
+        body: dict[str, Any] = {"name": name, "spec": dict(spec)}
+        if expected_active_version is not None:
+            body["expected_active_version"] = expected_active_version
+        return self.request("POST", "/api/v1/profiles", body=body, idempotency_key=idempotency_key)
+
+    def list_profiles(self) -> Any:
+        """The active version of every profile."""
+        return self.request("GET", "/api/v1/profiles")
+
+    def get_profile_version(self, name: str, version: int) -> Any:
+        return self.request("GET", f"/api/v1/profiles/{_id_segment(name)}/versions/{int(version)}")
+
+    def list_certificates(
+        self,
+        *,
+        status: Optional[str] = None,
+        q: Optional[str] = None,
+        expiring_before: Optional[str] = None,
+        limit: Optional[int] = None,
+        cursor: Optional[str] = None,
+    ) -> Any:
+        return self.request(
+            "GET",
+            "/api/v1/certificates",
+            query={"status": status, "q": q, "expiring_before": expiring_before, "limit": limit, "cursor": cursor},
+        )
+
+    def get_certificate(self, certificate_id: str) -> Any:
+        return self.request("GET", f"/api/v1/certificates/{_id_segment(certificate_id)}")
+
+    def list_approval_requests(self, *, status: Optional[str] = None, limit: Optional[int] = None, cursor: Optional[str] = None) -> Any:
+        return self.request("GET", "/api/v1/approval-requests", query={"status": status, "limit": limit, "cursor": cursor})
+
+    def wait_for_approval(self, request_id: str, *, timeout: float = 300.0, interval: float = 2.0) -> None:
+        """Return once the request is no longer pending, then repeat the held change with its
+        original idempotency key. Raises ``TimeoutError`` if it is still pending after ``timeout`` seconds."""
+        deadline = time.monotonic() + timeout
+        while True:
+            if not self._approval_pending(request_id):
+                return
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"trstctl: approval request {request_id} is still pending after {timeout:g} seconds")
+            time.sleep(interval)
+
+    def _approval_pending(self, request_id: str) -> bool:
+        cursor: Optional[str] = None
+        while True:
+            page = self.list_approval_requests(status="pending", limit=100, cursor=cursor)
+            if any(item.get("id") == request_id for item in page.get("items", [])):
+                return True
+            cursor = page.get("next_cursor")
+            if not cursor:
+                return False
 
     def preview_key_compromise(self, identity_id: str, target_id: str) -> Any:
         """Effect-free review of the exact CA records and host leaf."""

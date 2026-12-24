@@ -39,6 +39,22 @@ func TestTerraformProviderRoutesStayGeneratedFromOpenAPI(t *testing.T) {
 		"getSecret":         "get " + routeGetSecretPath,
 		"rotateSecret":      "put " + routeRotateSecretPath,
 		"deleteSecret":      "delete " + routeDeleteSecretPath,
+
+		"listProfiles":              "get " + routeListProfilesPath,
+		"getProfileEditApproval":    "get " + routeGetProfileEditApprovalPath,
+		"listApprovalRequests":      "get " + routeListApprovalRequestsPath,
+		"createOwner":               "post " + routeCreateOwnerPath,
+		"getOwner":                  "get " + routeGetOwnerPath,
+		"updateOwner":               "put " + routeUpdateOwnerPath,
+		"deleteOwner":               "delete " + routeDeleteOwnerPath,
+		"listOwners":                "get " + routeListOwnersPath,
+		"createNotificationChannel": "post " + routeCreateNotificationChannelPath,
+		"getNotificationChannel":    "get " + routeGetNotificationChannelPath,
+		"updateNotificationChannel": "put " + routeUpdateNotificationChannelPath,
+		"deleteNotificationChannel": "delete " + routeDeleteNotificationChannelPath,
+		"listAccessRoles":           "get " + routeListAccessRolesPath,
+		"defineTenantCustomRole":    "put " + routeDefineTenantCustomRolePath,
+		"deleteTenantCustomRole":    "delete " + routeDeleteTenantCustomRolePath,
 	}
 	for opID, route := range want {
 		if found[opID] != route {

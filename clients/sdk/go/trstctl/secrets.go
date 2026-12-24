@@ -129,6 +129,21 @@ func (c *Client) CreateSecretKeyed(ctx context.Context, name string, value []byt
 	return &out, nil
 }
 
+// ListSecrets returns one page of secret metadata, never values
+// (GET /api/v1/secrets/store).
+func (c *Client) ListSecrets(ctx context.Context, opts ListOptions) (*Page[SecretMeta], error) {
+	var out Page[SecretMeta]
+	if err := c.do(ctx, http.MethodGet, "/api/v1/secrets/store", requestOptions{query: opts.query()}, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Secrets returns an Iterator that pages through every secret's metadata.
+func (c *Client) Secrets(opts ListOptions) *Iterator[SecretMeta] {
+	return newIterator(opts, c.ListSecrets)
+}
+
 // GetSecret reads a secret's current value (GET /api/v1/secrets/store/{name}).
 func (c *Client) GetSecret(ctx context.Context, name string) (*SecretValue, error) {
 	path, err := secretPath(name)

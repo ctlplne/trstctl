@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4096 annotated sites across 36 rules. Each row is
+4097 annotated sites across 36 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -1581,10 +1581,10 @@ not this file.
 | `internal/projections/event_seq_refs.go:161` | value is at most MaxInt64 (CWE-190) |
 | `internal/projections/event_seq_refs.go:169` | DecodeRef returns a positive value (CWE-190) |
 | `internal/projections/full_dr_test.go:672` | bounded fixture/corpus value packing inside a test (CWE-190) |
-| `internal/projections/projections.go:8731` | checked against MaxInt64 above. |
-| `internal/projections/projections.go:8748` | sequence was checked against MaxInt64 before conversion. |
-| `internal/projections/projections.go:8761` | checked against MaxInt64 above. |
-| `internal/projections/projections.go:8796` | event log sequences are stored as PostgreSQL bigint throughout the projection spine (CWE-190) |
+| `internal/projections/projections.go:8724` | checked against MaxInt64 above. |
+| `internal/projections/projections.go:8741` | sequence was checked against MaxInt64 before conversion. |
+| `internal/projections/projections.go:8754` | checked against MaxInt64 above. |
+| `internal/projections/projections.go:8789` | event log sequences are stored as PostgreSQL bigint throughout the projection spine (CWE-190) |
 | `internal/projections/projections_test.go:46` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/projections/secret_integrations.go:261` | the explicit bound above proves this event sequence fits PostgreSQL bigint. |
 | `internal/projections/secret_integrations.go:268` | the explicit bound above proves this event sequence fits PostgreSQL bigint. |
@@ -1797,10 +1797,10 @@ not this file.
 | `internal/store/ownership_readiness.go:254` | persisted event sequences fit PostgreSQL bigint |
 | `internal/store/ownership_readiness.go:325` | database constraint/event writer keeps sequence non-negative |
 | `internal/store/pam.go:141` | event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190) |
-| `internal/store/projection.go:791` | event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190) |
-| `internal/store/projection.go:876` | event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190) |
-| `internal/store/projection.go:1225` | event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190) |
-| `internal/store/projection.go:1239` | event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190) |
+| `internal/store/projection.go:794` | event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190) |
+| `internal/store/projection.go:879` | event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190) |
+| `internal/store/projection.go:1228` | event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190) |
+| `internal/store/projection.go:1242` | event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190) |
 | `internal/store/projection_applied_event_receipts.go:48` | both callers refuse a sequence above MaxInt64 (CWE-190) |
 | `internal/store/projection_checkpoint.go:233` | event sequence fits the PostgreSQL bigint used by the event log (CWE-190) |
 | `internal/store/projection_checkpoint.go:289` | event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190) |
@@ -2094,14 +2094,14 @@ not this file.
 
 | Location | Reason |
 |---|---|
-| `internal/store/migration_content_test.go:5296` | closed test table list above |
+| `internal/store/migration_content_test.go:5297` | closed test table list above |
 
 ### G202 — CWE-? (unmapped rule) (2 sites)
 
 | Location | Reason |
 |---|---|
 | `internal/dynsecret/discover_accounts.go:128` | fixed column names, no input (CWE-89) |
-| `internal/store/migrate.go:705` | a quoted identifier from the migration file, never input (CWE-89) |
+| `internal/store/migrate.go:712` | a quoted identifier from the migration file, never input (CWE-89) |
 
 ### G203 — CWE-? (unmapped rule) (3 sites)
 
@@ -2111,7 +2111,7 @@ not this file.
 | `ee/whitelabel/email.go:126` | raster image data URI with a decodable base64 payload (CWE-79) |
 | `internal/assurance/customer_render.go:186` | the logo matched logoDataURI: a base64 PNG, JPEG, GIF or WebP data URI, never script-capable SVG or another scheme (CWE-79). |
 
-### G204 — CWE-78 OS command injection (501 sites)
+### G204 — CWE-78 OS command injection (502 sites)
 
 | Location | Reason |
 |---|---|
@@ -2164,6 +2164,7 @@ not this file.
 | `deploy/helm/helm_test.go:1296` | fixed git tag query with a validated version (CWE-78) |
 | `deploy/helm/signer_hsm_test.go:58` | the chart test's own helm template invocation (CWE-78) |
 | `deploy/helm/signer_serviceaccount_test.go:32` | the chart test's own helm template invocation (CWE-78) |
+| `deploy/iac/iac_test.go:73` | fixed arguments to a test file in this repository (CWE-78) |
 | `deploy/kubernetes/manifests_test.go:521` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `deploy/kubernetes/manifests_test.go:539` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `deploy/kubernetes/manifests_test.go:551` | test runs the repository's fixed renderer with a test image |
@@ -2787,7 +2788,7 @@ not this file.
 | `clients/signing/cmd/trstctl-ksp-register/signtool_windows_test.go:193` | this test binary, an unsigned executable to sign |
 | `clients/signing/trstctlsign/client.go:52` | the operator names the token file |
 | `clients/signing/trstctlsign/client.go:101` | the operator names the CA bundle |
-| `clients/terraform/internal/terraformprovider/client.go:98` | operator-selected public trust bundle (CWE-22) |
+| `clients/terraform/internal/terraformprovider/client.go:133` | operator-selected public trust bundle (CWE-22) |
 | `cmd/trstctl-agent/cosign_attach.go:89` | explicitly configured public key |
 | `cmd/trstctl-agent/cosign_attach.go:100` | explicitly configured public key |
 | `cmd/trstctl-agent/cosign_attach.go:295` | operator-configured local path from the agent's own config (CWE-22) |
@@ -2943,9 +2944,9 @@ not this file.
 | `deploy/helm/helm_test.go:1254` | test reads its own fixture/tempdir path (CWE-22) |
 | `deploy/helm/helm_test.go:1310` | test reads its own fixture/tempdir path (CWE-22) |
 | `deploy/helm/signer_hsm_test.go:157` | the test's own golden file (CWE-22) |
-| `deploy/iac/iac_test.go:266` | test reads its own fixture/tempdir path (CWE-22) |
-| `deploy/iac/iac_test.go:277` | test reads its own shipped example (CWE-22) |
-| `deploy/iac/iac_test.go:332` | test reads its own shipped example (CWE-22) |
+| `deploy/iac/iac_test.go:239` | test reads its own fixture/tempdir path (CWE-22) |
+| `deploy/iac/iac_test.go:250` | test reads its own shipped example (CWE-22) |
+| `deploy/iac/iac_test.go:305` | test reads its own shipped example (CWE-22) |
 | `deploy/kubernetes/manifests_test.go:624` | two fixed files of this repository (CWE-22) |
 | `deploy/kubernetes/manifests_test.go:646` | test reads its own fixture/tempdir path (CWE-22) |
 | `deploy/kubernetes/manifests_test.go:664` | test reads its own fixture/tempdir path (CWE-22) |
@@ -3542,10 +3543,10 @@ not this file.
 | `internal/server/response_buffer_guard_test.go:63` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/server/restore_consistency.go:76` | the restored backup set's own event log, under the isolated target (CWE-22) |
 | `internal/server/restore_consistency.go:123` | the restored issuing CA certificate under the isolated target (CWE-22) |
-| `internal/server/run.go:855` | operator-configured public recovery kit (CWE-22) |
-| `internal/server/run.go:1572` | operator-configured local file path from deployment config (CWE-22) |
-| `internal/server/run.go:1765` | operator-configured local file path from deployment config (CWE-22) |
-| `internal/server/run.go:2343` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/run.go:860` | operator-configured public recovery kit (CWE-22) |
+| `internal/server/run.go:1577` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/run.go:1770` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/run.go:2348` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/server/run_connectors_test.go:98` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/server/runtime_worker_census_test.go:65` | test reads its own package directory (CWE-22) |
 | `internal/server/s7_l1_verify_served_test.go:31` | test reads its own fixture path |
@@ -3903,7 +3904,7 @@ not this file.
 | `internal/trustbundlecmd/trustbundlecmd.go:101` | a public trust bundle at a build-time path (CWE-276) |
 | `internal/trustbundlecmd/trustbundlecmd.go:109` | build evidence at a build-time path, not a secret (CWE-276) |
 | `internal/trustbundlecmd/trustbundlecmd.go:198` | audit evidence at an operator path (CWE-276) |
-| `scripts/gen-terraform-provider-routes/main.go:92` | generated Go source committed to the repo; world-readable by design (CWE-276) |
+| `scripts/gen-terraform-provider-routes/main.go:107` | generated Go source committed to the repo; world-readable by design (CWE-276) |
 | `scripts/perf/cmd/capacitycalibrate/main.go:140` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
 | `scripts/perf/cmd/capacitycalibrate/main_test.go:183` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `scripts/perf/cmd/perfgate/main.go:56` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
@@ -3928,7 +3929,7 @@ not this file.
 
 | Location | Reason |
 |---|---|
-| `internal/crypto/certinfo/certinfo.go:448` | display/lookup fingerprint in the industry-standard form; not a security control (CWE-328) |
+| `internal/crypto/certinfo/certinfo.go:458` | display/lookup fingerprint in the industry-standard form; not a security control (CWE-328) |
 | `internal/crypto/certinfo/exact_der_test.go:65` | verify the certificate store identifier |
 | `internal/crypto/deviceattest/cvc.go:503` | verifying a CV signature that names SHA-1 (CWE-327) |
 | `internal/crypto/jks/jceks.go:68` | the JCEKS integrity digest is SHA-1 by definition; verification only (CWE-328) |
@@ -4300,7 +4301,7 @@ not this file.
 | `internal/server/protocols_served_stock_clients_test.go:783` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/server/protocols_served_tsa_test.go:192` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-22, CWE-276) |
 | `internal/server/protocols_served_tsa_test.go:201` | test reads its own fixture/tempdir path (CWE-22, CWE-276) |
-| `internal/server/run.go:1572` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/run.go:1577` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/server/secret_dynamic_lease_rotation_served_test.go:59` | test path inside its own tempdir/checkout (CWE-22) |
 | `internal/server/secret_render_served_test.go:69` | the test's own temp file or the lab directory the runner created (CWE-22) |
 | `internal/server/secret_render_served_test.go:146` | the test's own temp file or the lab directory the runner created (CWE-22) |

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
@@ -27,6 +28,8 @@ type providerModel struct {
 	Token    types.String `tfsdk:"token"`
 	Tenant   types.String `tfsdk:"tenant"`
 	CAFile   types.String `tfsdk:"ca_file"`
+	// ApprovalWait is a Go duration such as "10m".
+	ApprovalWait types.String `tfsdk:"approval_wait"`
 }
 
 func New(version string) func() provider.Provider {
@@ -67,6 +70,10 @@ func (p *Provider) Schema(_ context.Context, _ provider.SchemaRequest, resp *pro
 				Optional:            true,
 				MarkdownDescription: "Path to a PEM CA bundle for control-plane HTTPS. When set, trusts only this bundle and still verifies the server hostname. Defaults to `TRSTCTL_CA_FILE`; otherwise uses system trust.",
 			},
+			"approval_wait": schema.StringAttribute{
+				Optional:            true,
+				MarkdownDescription: "How long a change that needs a second approver waits for the decision, for example `10m`. Defaults to `TRSTCTL_APPROVAL_WAIT`; when unset, the change fails at once with the request id and you run `apply` again after the approval.",
+			},
 		},
 	}
 }
@@ -82,12 +89,18 @@ func (p *Provider) Configure(ctx context.Context, req provider.ConfigureRequest,
 	token := stringConfig(cfg.Token, "TRSTCTL_TOKEN")
 	tenant := stringConfig(cfg.Tenant, "TRSTCTL_TENANT")
 	caFile := stringConfig(cfg.CAFile, "TRSTCTL_CA_FILE")
-	client, err := NewClient(ClientConfig{Endpoint: endpoint, Token: token, Tenant: tenant, CAFile: caFile, HTTPClient: p.httpClient})
+	wait, err := parseApprovalWait(stringConfig(cfg.ApprovalWait, "TRSTCTL_APPROVAL_WAIT"))
+	if err != nil {
+		resp.Diagnostics.AddError("Invalid trstctl provider configuration", err.Error())
+		return
+	}
+	client, err := NewClient(ClientConfig{Endpoint: endpoint, Token: token, Tenant: tenant, CAFile: caFile, HTTPClient: p.httpClient, ApprovalWait: wait})
 	if err != nil {
 		resp.Diagnostics.AddError("Invalid trstctl provider configuration", err.Error())
 		return
 	}
 	resp.ResourceData = client
+	resp.DataSourceData = client
 }
 
 func (p *Provider) Resources(_ context.Context) []func() resource.Resource {
@@ -95,11 +108,17 @@ func (p *Provider) Resources(_ context.Context) []func() resource.Resource {
 		NewProfileResource,
 		NewPKICertificateResource,
 		NewSecretResource,
+		NewOwnerResource,
+		NewNotificationChannelResource,
+		NewAccessRoleResource,
 	}
 }
 
 func (p *Provider) DataSources(_ context.Context) []func() datasource.DataSource {
-	return nil
+	return []func() datasource.DataSource{
+		NewOwnerDataSource,
+		NewProfileDataSource,
+	}
 }
 
 func stringConfig(v types.String, env string) string {
@@ -119,4 +138,15 @@ func configureClient(providerData any, target **Client) error {
 	}
 	*target = client
 	return nil
+}
+
+func parseApprovalWait(v string) (time.Duration, error) {
+	if v == "" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < 0 {
+		return 0, fmt.Errorf("approval_wait must be a duration such as 10m, got %q", v)
+	}
+	return d, nil
 }

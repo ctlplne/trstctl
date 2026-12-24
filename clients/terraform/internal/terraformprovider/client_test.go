@@ -60,7 +60,7 @@ func TestClientUsesServedOpenAPIRoutesAndHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
-	if _, err := client.CreateProfile(t.Context(), "web", json.RawMessage(`{"ttl":"1h"}`), "idem-profile"); err != nil {
+	if _, _, err := client.CreateProfile(t.Context(), "web", json.RawMessage(`{"ttl":"1h"}`), 0, "idem-profile"); err != nil {
 		t.Fatalf("CreateProfile: %v", err)
 	}
 	if _, err := client.GetProfileVersion(t.Context(), "web", 1); err != nil {
@@ -153,7 +153,7 @@ func TestResourceApplyHelpersUseClientAndStableSeeds(t *testing.T) {
 		SpecJSON:       types.StringValue(`{"allowed_key_algorithms":["ECDSA-P256"],"max_validity":"1h"}`),
 		IdempotencyKey: types.StringNull(),
 	}
-	profile, profileSeed, err := profileRes.apply(t.Context(), profilePlan, "create")
+	profile, profileSeed, err := profileRes.apply(t.Context(), profilePlan, "create", 0)
 	if err != nil {
 		t.Fatalf("profile apply: %v", err)
 	}
