@@ -61,7 +61,7 @@ func parseRawJSON(s string) (json.RawMessage, error) {
 
 func maybeNotFound(err error) bool {
 	apiErr, ok := err.(*Error)
-	return ok && apiErr.StatusCode == 404
+	return ok && apiErr.StatusCode == 404 && !apiErr.RouteMissing
 }
 
 // nullIfEmpty keeps an attribute the server returns empty as null, so a

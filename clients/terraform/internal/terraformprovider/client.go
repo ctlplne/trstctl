@@ -52,6 +52,13 @@ type ClientConfig struct {
 type Error struct {
 	StatusCode int
 	Detail     string
+	// RouteMissing is true when the server has no such route at all, which a
+	// server older than the provider answers; it is no sign that an object is gone.
+	RouteMissing bool
+	// Code names the reason of a refusal, and OpenIdentities is, for an owner that cannot be
+	// deleted, how many of its identities nobody closed.
+	Code           string
+	OpenIdentities *int
 }
 
 func (e *Error) Error() string {
@@ -429,7 +436,19 @@ func (c *Client) sendOnce(ctx context.Context, method, path string, body any, id
 		return resp.StatusCode, 0, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return resp.StatusCode, retryAfterDelay(resp.Header.Get("Retry-After")), &Error{StatusCode: resp.StatusCode, Detail: problemDetail(raw)}
+		apiErr := &Error{StatusCode: resp.StatusCode, Detail: problemDetail(raw)}
+		var reason struct {
+			Code string `json:"code"`
+			Open *int   `json:"open_identities"`
+		}
+		if json.Unmarshal(raw, &reason) == nil {
+			apiErr.Code, apiErr.OpenIdentities = reason.Code, reason.Open
+		}
+		if routeMissing(resp.StatusCode, apiErr.Detail) {
+			apiErr.RouteMissing = true
+			apiErr.Detail = fmt.Sprintf("this trstctl server has no %s %s, so it is older than this provider. Upgrade the server, or leave out the resources that need it.", method, path)
+		}
+		return resp.StatusCode, retryAfterDelay(resp.Header.Get("Retry-After")), apiErr
 	}
 	if out == nil || resp.StatusCode == http.StatusNoContent || len(bytes.TrimSpace(raw)) == 0 {
 		return resp.StatusCode, 0, nil
@@ -438,6 +457,13 @@ func (c *Client) sendOnce(ctx context.Context, method, path string, body any, id
 		return resp.StatusCode, 0, fmt.Errorf("decode trstctl response: %w", err)
 	}
 	return resp.StatusCode, 0, nil
+}
+
+// unknownRouteDetail is what the control plane says for a path that it does not serve.
+const unknownRouteDetail = "This API path is unavailable."
+
+func routeMissing(status int, detail string) bool {
+	return (status == http.StatusNotFound || status == http.StatusMethodNotAllowed) && strings.HasPrefix(detail, unknownRouteDetail)
 }
 
 // retryAfterDelay reads a Retry-After header given in seconds.

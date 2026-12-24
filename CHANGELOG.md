@@ -1216,6 +1216,13 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   value in a field that does not exist.
 - A command that took effect while an identical request released its idempotency key answers with
   its result and keeps it for retries. It could run a second time.
+- Terraform and OpenTofu manage a site and its certificate as code: `trstctl_deployment_target`,
+  `trstctl_endpoint` (a name on a destination with its owner, CA and profile, installed and
+  renewed by trstctl), `trstctl_discovery_source` with its schedule and
+  `trstctl_notification_routing_policy`, with data sources for a CA, an agent, a destination and
+  the certificate a site serves now. A changed CA, owner or profile replaces the certificate, and
+  the old one is revoked only when the host serves the new one. A destroy says in the plan whether
+  the site stays in service (the default) or is closed. The provider page has a full example.
 
 ### Operations (install, backup, restore, high availability, performance)
 

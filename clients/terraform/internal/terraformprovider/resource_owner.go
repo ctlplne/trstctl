@@ -4,6 +4,7 @@ package terraformprovider
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -163,10 +164,20 @@ func (r *ownerResource) Delete(ctx context.Context, req resource.DeleteRequest, 
 	if err == nil {
 		err = r.client.DeleteOwner(ctx, id, key)
 	}
-	if err != nil && !maybeNotFound(err) {
-		resp.Diagnostics.AddError("Delete trstctl owner", err.Error())
+	if keptForHistory(err) {
+		resp.Diagnostics.AddWarning("The owner "+state.Name.ValueString()+" stays in trstctl",
+			"Its sites are closed, and their history names it. Terraform forgets the owner; import it by its name to manage it again.")
 		return
 	}
+	if err != nil && !maybeNotFound(err) {
+		resp.Diagnostics.AddError("Delete trstctl owner", err.Error())
+	}
+}
+
+// keptForHistory is true when trstctl keeps an owner only because closed identities name it.
+func keptForHistory(err error) bool {
+	var refused *Error
+	return errors.As(err, &refused) && refused.Code == "owner_has_identities" && refused.OpenIdentities != nil && *refused.OpenIdentities == 0
 }
 
 func (r *ownerResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {

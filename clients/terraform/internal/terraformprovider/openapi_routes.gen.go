@@ -4,73 +4,154 @@
 package terraformprovider
 
 const (
-	routeCreateProfileMethod             = "POST"
-	routeCreateProfilePath               = "/api/v1/profiles"
-	routeGetProfileVersionMethod         = "GET"
-	routeGetProfileVersionPath           = "/api/v1/profiles/{name}/versions/{version}"
-	routeIssuePKISecretMethod            = "POST"
-	routeIssuePKISecretPath              = "/api/v1/secrets/pki"
-	routeCreateSecretMethod              = "POST"
-	routeCreateSecretPath                = "/api/v1/secrets/store"
-	routeGetSecretMethod                 = "GET"
-	routeGetSecretPath                   = "/api/v1/secrets/store/{name}"
-	routeRotateSecretMethod              = "PUT"
-	routeRotateSecretPath                = "/api/v1/secrets/store/{name}"
-	routeDeleteSecretMethod              = "DELETE"
-	routeDeleteSecretPath                = "/api/v1/secrets/store/{name}"
-	routeListProfilesMethod              = "GET"
-	routeListProfilesPath                = "/api/v1/profiles"
-	routeGetProfileEditApprovalMethod    = "GET"
-	routeGetProfileEditApprovalPath      = "/api/v1/profiles/approvals/{id}"
-	routeListApprovalRequestsMethod      = "GET"
-	routeListApprovalRequestsPath        = "/api/v1/approval-requests"
-	routeCreateOwnerMethod               = "POST"
-	routeCreateOwnerPath                 = "/api/v1/owners"
-	routeGetOwnerMethod                  = "GET"
-	routeGetOwnerPath                    = "/api/v1/owners/{id}"
-	routeUpdateOwnerMethod               = "PUT"
-	routeUpdateOwnerPath                 = "/api/v1/owners/{id}"
-	routeDeleteOwnerMethod               = "DELETE"
-	routeDeleteOwnerPath                 = "/api/v1/owners/{id}"
-	routeListOwnersMethod                = "GET"
-	routeListOwnersPath                  = "/api/v1/owners"
-	routeCreateNotificationChannelMethod = "POST"
-	routeCreateNotificationChannelPath   = "/api/v1/notification-channels"
-	routeGetNotificationChannelMethod    = "GET"
-	routeGetNotificationChannelPath      = "/api/v1/notification-channels/{id}"
-	routeUpdateNotificationChannelMethod = "PUT"
-	routeUpdateNotificationChannelPath   = "/api/v1/notification-channels/{id}"
-	routeDeleteNotificationChannelMethod = "DELETE"
-	routeDeleteNotificationChannelPath   = "/api/v1/notification-channels/{id}"
-	routeListAccessRolesMethod           = "GET"
-	routeListAccessRolesPath             = "/api/v1/access/roles"
-	routeDefineTenantCustomRoleMethod    = "PUT"
-	routeDefineTenantCustomRolePath      = "/api/v1/access/roles/{name}"
-	routeDeleteTenantCustomRoleMethod    = "DELETE"
-	routeDeleteTenantCustomRolePath      = "/api/v1/access/roles/{name}"
+	routeCreateProfileMethod                    = "POST"
+	routeCreateProfilePath                      = "/api/v1/profiles"
+	routeGetProfileVersionMethod                = "GET"
+	routeGetProfileVersionPath                  = "/api/v1/profiles/{name}/versions/{version}"
+	routeIssuePKISecretMethod                   = "POST"
+	routeIssuePKISecretPath                     = "/api/v1/secrets/pki"
+	routeCreateSecretMethod                     = "POST"
+	routeCreateSecretPath                       = "/api/v1/secrets/store"
+	routeGetSecretMethod                        = "GET"
+	routeGetSecretPath                          = "/api/v1/secrets/store/{name}"
+	routeRotateSecretMethod                     = "PUT"
+	routeRotateSecretPath                       = "/api/v1/secrets/store/{name}"
+	routeDeleteSecretMethod                     = "DELETE"
+	routeDeleteSecretPath                       = "/api/v1/secrets/store/{name}"
+	routeListProfilesMethod                     = "GET"
+	routeListProfilesPath                       = "/api/v1/profiles"
+	routeGetProfileEditApprovalMethod           = "GET"
+	routeGetProfileEditApprovalPath             = "/api/v1/profiles/approvals/{id}"
+	routeListApprovalRequestsMethod             = "GET"
+	routeListApprovalRequestsPath               = "/api/v1/approval-requests"
+	routeCreateOwnerMethod                      = "POST"
+	routeCreateOwnerPath                        = "/api/v1/owners"
+	routeGetOwnerMethod                         = "GET"
+	routeGetOwnerPath                           = "/api/v1/owners/{id}"
+	routeUpdateOwnerMethod                      = "PUT"
+	routeUpdateOwnerPath                        = "/api/v1/owners/{id}"
+	routeDeleteOwnerMethod                      = "DELETE"
+	routeDeleteOwnerPath                        = "/api/v1/owners/{id}"
+	routeListOwnersMethod                       = "GET"
+	routeListOwnersPath                         = "/api/v1/owners"
+	routeCreateNotificationChannelMethod        = "POST"
+	routeCreateNotificationChannelPath          = "/api/v1/notification-channels"
+	routeGetNotificationChannelMethod           = "GET"
+	routeGetNotificationChannelPath             = "/api/v1/notification-channels/{id}"
+	routeUpdateNotificationChannelMethod        = "PUT"
+	routeUpdateNotificationChannelPath          = "/api/v1/notification-channels/{id}"
+	routeDeleteNotificationChannelMethod        = "DELETE"
+	routeDeleteNotificationChannelPath          = "/api/v1/notification-channels/{id}"
+	routeListAccessRolesMethod                  = "GET"
+	routeListAccessRolesPath                    = "/api/v1/access/roles"
+	routeDefineTenantCustomRoleMethod           = "PUT"
+	routeDefineTenantCustomRolePath             = "/api/v1/access/roles/{name}"
+	routeDeleteTenantCustomRoleMethod           = "DELETE"
+	routeDeleteTenantCustomRolePath             = "/api/v1/access/roles/{name}"
+	routeCreateConnectorTargetMethod            = "POST"
+	routeCreateConnectorTargetPath              = "/api/v1/connectors/targets"
+	routeGetConnectorTargetMethod               = "GET"
+	routeGetConnectorTargetPath                 = "/api/v1/connectors/targets/{id}"
+	routeUpdateConnectorTargetMethod            = "PUT"
+	routeUpdateConnectorTargetPath              = "/api/v1/connectors/targets/{id}"
+	routeDeleteConnectorTargetMethod            = "DELETE"
+	routeDeleteConnectorTargetPath              = "/api/v1/connectors/targets/{id}"
+	routeListConnectorTargetsMethod             = "GET"
+	routeListConnectorTargetsPath               = "/api/v1/connectors/targets"
+	routeGetConnectorTargetChangeImpactMethod   = "GET"
+	routeGetConnectorTargetChangeImpactPath     = "/api/v1/connectors/targets/{id}/impact"
+	routeListAgentsMethod                       = "GET"
+	routeListAgentsPath                         = "/api/v1/agents"
+	routeListIssuanceRequestIssuersMethod       = "GET"
+	routeListIssuanceRequestIssuersPath         = "/api/v1/issuance-requests/issuers"
+	routePreviewEndpointBindingMethod           = "POST"
+	routePreviewEndpointBindingPath             = "/api/v1/lifecycle/endpoint-bindings/preview"
+	routeCreateEndpointBindingMethod            = "POST"
+	routeCreateEndpointBindingPath              = "/api/v1/lifecycle/endpoint-bindings"
+	routeGetIdentityApplicationViewMethod       = "GET"
+	routeGetIdentityApplicationViewPath         = "/api/v1/identities/{id}/application"
+	routeListIdentitiesMethod                   = "GET"
+	routeListIdentitiesPath                     = "/api/v1/identities"
+	routeCloseIdentitiesMethod                  = "POST"
+	routeCloseIdentitiesPath                    = "/api/v1/identities/close"
+	routeCreateDiscoverySourceMethod            = "POST"
+	routeCreateDiscoverySourcePath              = "/api/v1/discovery/sources"
+	routeListDiscoverySourcesMethod             = "GET"
+	routeListDiscoverySourcesPath               = "/api/v1/discovery/sources"
+	routeCreateDiscoveryScheduleMethod          = "POST"
+	routeCreateDiscoverySchedulePath            = "/api/v1/discovery/schedules"
+	routeGetDiscoveryScheduleMethod             = "GET"
+	routeGetDiscoverySchedulePath               = "/api/v1/discovery/schedules/{id}"
+	routeListDiscoverySchedulesMethod           = "GET"
+	routeListDiscoverySchedulesPath             = "/api/v1/discovery/schedules"
+	routePauseDiscoveryScheduleMethod           = "POST"
+	routePauseDiscoverySchedulePath             = "/api/v1/discovery/schedules/{id}/pause"
+	routeResumeDiscoveryScheduleMethod          = "POST"
+	routeResumeDiscoverySchedulePath            = "/api/v1/discovery/schedules/{id}/resume"
+	routeRetireDiscoveryScheduleMethod          = "POST"
+	routeRetireDiscoverySchedulePath            = "/api/v1/discovery/schedules/{id}/retire"
+	routeCreateNotificationRoutingPolicyMethod  = "POST"
+	routeCreateNotificationRoutingPolicyPath    = "/api/v1/notification-routing-policies"
+	routeGetNotificationRoutingPolicyMethod     = "GET"
+	routeGetNotificationRoutingPolicyPath       = "/api/v1/notification-routing-policies/{id}"
+	routeUpdateNotificationRoutingPolicyMethod  = "PUT"
+	routeUpdateNotificationRoutingPolicyPath    = "/api/v1/notification-routing-policies/{id}"
+	routeDeleteNotificationRoutingPolicyMethod  = "DELETE"
+	routeDeleteNotificationRoutingPolicyPath    = "/api/v1/notification-routing-policies/{id}"
+	routeListNotificationRoutingPoliciesMethod  = "GET"
+	routeListNotificationRoutingPoliciesPath    = "/api/v1/notification-routing-policies"
+	routePreviewNotificationRoutingPolicyMethod = "POST"
+	routePreviewNotificationRoutingPolicyPath   = "/api/v1/notification-routing-policies/preview"
 )
 
 var terraformProviderOperationIDs = []string{
+	"closeIdentities",
+	"createConnectorTarget",
+	"createDiscoverySchedule",
+	"createDiscoverySource",
+	"createEndpointBinding",
 	"createNotificationChannel",
+	"createNotificationRoutingPolicy",
 	"createOwner",
 	"createProfile",
 	"createSecret",
 	"defineTenantCustomRole",
+	"deleteConnectorTarget",
 	"deleteNotificationChannel",
+	"deleteNotificationRoutingPolicy",
 	"deleteOwner",
 	"deleteSecret",
 	"deleteTenantCustomRole",
+	"getConnectorTarget",
+	"getConnectorTargetChangeImpact",
+	"getDiscoverySchedule",
+	"getIdentityApplicationView",
 	"getNotificationChannel",
+	"getNotificationRoutingPolicy",
 	"getOwner",
 	"getProfileEditApproval",
 	"getProfileVersion",
 	"getSecret",
 	"issuePKISecret",
 	"listAccessRoles",
+	"listAgents",
 	"listApprovalRequests",
+	"listConnectorTargets",
+	"listDiscoverySchedules",
+	"listDiscoverySources",
+	"listIdentities",
+	"listIssuanceRequestIssuers",
+	"listNotificationRoutingPolicies",
 	"listOwners",
 	"listProfiles",
+	"pauseDiscoverySchedule",
+	"previewEndpointBinding",
+	"previewNotificationRoutingPolicy",
+	"resumeDiscoverySchedule",
+	"retireDiscoverySchedule",
 	"rotateSecret",
+	"updateConnectorTarget",
 	"updateNotificationChannel",
+	"updateNotificationRoutingPolicy",
 	"updateOwner",
 }

@@ -260,11 +260,12 @@ func TestProviderDeclaresEveryResourceAndDataSource(t *testing.T) {
 		f().Metadata(t.Context(), datasource.MetadataRequest{ProviderTypeName: "trstctl"}, &resp)
 		sources = append(sources, resp.TypeName)
 	}
-	wantResources := "trstctl_profile trstctl_pki_certificate trstctl_secret trstctl_owner trstctl_notification_channel trstctl_access_role"
+	wantResources := "trstctl_profile trstctl_pki_certificate trstctl_secret trstctl_owner trstctl_notification_channel trstctl_access_role " +
+		"trstctl_deployment_target trstctl_endpoint trstctl_discovery_source trstctl_notification_routing_policy"
 	if got := strings.Join(resources, " "); got != wantResources {
 		t.Errorf("resources = %q", got)
 	}
-	if got := strings.Join(sources, " "); got != "trstctl_owner trstctl_profile" {
+	if got := strings.Join(sources, " "); got != "trstctl_owner trstctl_profile trstctl_certificate_authority trstctl_agent trstctl_deployment_target trstctl_endpoint_certificate" {
 		t.Errorf("data sources = %q", got)
 	}
 }

@@ -111,6 +111,10 @@ func (p *Provider) Resources(_ context.Context) []func() resource.Resource {
 		NewOwnerResource,
 		NewNotificationChannelResource,
 		NewAccessRoleResource,
+		NewDeploymentTargetResource,
+		NewEndpointResource,
+		NewDiscoverySourceResource,
+		NewNotificationRoutingPolicyResource,
 	}
 }
 
@@ -118,6 +122,10 @@ func (p *Provider) DataSources(_ context.Context) []func() datasource.DataSource
 	return []func() datasource.DataSource{
 		NewOwnerDataSource,
 		NewProfileDataSource,
+		NewCertificateAuthorityDataSource,
+		NewAgentDataSource,
+		NewDeploymentTargetDataSource,
+		NewEndpointCertificateDataSource,
 	}
 }
 
