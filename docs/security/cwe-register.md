@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4111 annotated sites across 36 rules. Each row is
+4117 annotated sites across 36 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -1242,7 +1242,7 @@ not this file.
 | `internal/server/migration_run_served_test.go:467` | loopback fixture is closed below (CWE-400) |
 | `internal/server/serve_test.go:21` | local test listener owned and torn down by the test (CWE-400) |
 
-### G115 — CWE-190 Integer overflow or wraparound (664 sites)
+### G115 — CWE-190 Integer overflow or wraparound (665 sites)
 
 | Location | Reason |
 |---|---|
@@ -1499,6 +1499,7 @@ not this file.
 | `internal/decommission/store/projection.go:202` | rejected values above MaxInt64 immediately above. |
 | `internal/decommission/store/projection.go:288` | rejected above MaxInt64 immediately above (CWE-190) |
 | `internal/discovery/adcs/acl.go:114` | the offset is uint32-derived and bounded against len(raw) above (CWE-190). |
+| `internal/discovery/adcs/adcs.go:409` | the attribute is a signed interval in two's complement (CWE-190) |
 | `internal/discovery/adcs/adcs_test.go:205` | the fixed malformed fixture is below MaxUint16 (CWE-190). |
 | `internal/discovery/adcs/adcs_test.go:232` | test SID inputs have at most 255 sub-authorities (CWE-190). |
 | `internal/discovery/adcs/adcs_test.go:234` | ParseUint limits authority to 48 bits and this loop emits one byte at a time (CWE-190). |
@@ -2101,7 +2102,7 @@ not this file.
 
 | Location | Reason |
 |---|---|
-| `internal/store/migration_content_test.go:5300` | closed test table list above |
+| `internal/store/migration_content_test.go:5301` | closed test table list above |
 
 ### G202 — CWE-? (unmapped rule) (2 sites)
 
@@ -2787,7 +2788,7 @@ not this file.
 | `tools/dodcensus/substrate_broker_test.go:166` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `tools/dodcensus/substrate_broker_test.go:293` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 
-### G304 — CWE-22 Path traversal (file inclusion via variable) (975 sites)
+### G304 — CWE-22 Path traversal (file inclusion via variable) (980 sites)
 
 | Location | Reason |
 |---|---|
@@ -2982,6 +2983,7 @@ not this file.
 | `docs/protect_guards_test.go:5225` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/provenance/authorship_test.go:38` | fixed sibling path inside the package's own directory (CWE-22) |
 | `docs/provenance/authorship_test.go:103` | test walks the repo's own checkout; no hostile symlink exposure (CWE-22, CWE-367) |
+| `docs/rego_examples_test.go:32` | walks the repository's own documentation (CWE-22) |
 | `docs/sdk_registry_claims_test.go:44` | a page in this checkout (CWE-22) |
 | `ee/auditcompliance/retention.go:56` | the archive path built above under the operator's archive dir (CWE-22) |
 | `ee/auditcompliance/retention_download_test.go:82` | the test's own archive (CWE-22) |
@@ -3197,6 +3199,7 @@ not this file.
 | `internal/cli/access_tunnel_cap_cr037_test.go:44` | reads the kubeconfig created in this test's private temporary directory (CWE-22) |
 | `internal/cli/access_tunnel_cap_cr037_test.go:48` | reads this test's fixed symlink target in its private temporary directory (CWE-22) |
 | `internal/cli/approval_memory.go:64` | the CLI's own file in the user's configuration folder (CWE-22) |
+| `internal/cli/approval_requests_test.go:129` | the test's own folder (CWE-22) |
 | `internal/cli/assurance_verify.go:41` | operator-named local file (CWE-22) |
 | `internal/cli/assurance_verify.go:46` | operator-named local file (CWE-22) |
 | `internal/cli/audit_verify.go:254` | path is the explicit read-only local artifact selected by this CLI command (CWE-22). |
@@ -3458,6 +3461,7 @@ not this file.
 | `internal/server/backup_reports_test.go:144` | test file is enumerated from its owned backup directory |
 | `internal/server/backup_signerless.go:117` | operator-configured path the restore has just written (CWE-22) |
 | `internal/server/backup_spine_stage_test.go:43` | test reads its private stage fixture |
+| `internal/server/backup_split_layout_test.go:82` | the test's own folder (CWE-22) |
 | `internal/server/backup_test.go:389` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/server/backup_test.go:464` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/server/backup_test.go:605` | test reads its own fixture/tempdir path (CWE-22) |
@@ -3477,6 +3481,7 @@ not this file.
 | `internal/server/cbom_cyclonedx_served_test.go:243` | the repository's own fixture path (CWE-22) |
 | `internal/server/cmdb_readonly_test.go:126` | test reads repo source files it names itself (CWE-22) |
 | `internal/server/code_signing_config.go:133` | operator-configured certificate chain path (CWE-22) |
+| `internal/server/codesign_first_call_served_test.go:144` | a source file of this package (CWE-22) |
 | `internal/server/codesign_pkcs11_lab_p9_test.go:69` | the lab runner's build output (CWE-22) |
 | `internal/server/cr260_mysql_sessions_served_test.go:35` | test-owned CA file path returned by the pinned MySQL fixture (CWE-22) |
 | `internal/server/cr261_retirement_sessions_test.go:94` | CA is the test-owned file from startPAMPostgres (CWE-22) |
@@ -3503,6 +3508,7 @@ not this file.
 | `internal/server/host_keystore_credentials_served_test.go:117` | fixed filename inside this test's private TempDir (CWE-22). |
 | `internal/server/host_keystore_credentials_served_test.go:166` | fixed filename inside this test's private TempDir (CWE-22). |
 | `internal/server/idempotency_protection_wiring_test.go:61` | test reads its own fixture/tempdir path (CWE-22) |
+| `internal/server/keyless_projector_test.go:88` | a source file of this repository (CWE-22) |
 | `internal/server/kmip_client_registration_served_test.go:232` | test-generated TLS material in the test's temp dir (CWE-22) |
 | `internal/server/lab_openldap_test.go:71` | the test's own temp file (CWE-22) |
 | `internal/server/m0055_private_copy_served_test.go:49` | test reads its own tempdir path (CWE-22) |
