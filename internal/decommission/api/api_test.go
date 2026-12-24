@@ -59,7 +59,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	port := freePort()
-	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
+	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().Ephemeral().
 		Version(embeddedpostgres.V16).Port(port).
 		RuntimePath(dir + "/rt").DataPath(dir + "/data").BinariesPath(dir + "/bin").
 		Logger(io.Discard).StartTimeout(60 * time.Second))

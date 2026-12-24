@@ -40,7 +40,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	port := billingFreePort()
-	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
+	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().Ephemeral().
 		Version(embeddedpostgres.V16).
 		Port(port).
 		RuntimePath(dir + "/rt").

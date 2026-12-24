@@ -37,7 +37,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	port := freePort()
-	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
+	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().Ephemeral().
 		// Pin the PostgreSQL binary version explicitly so the runtime binary this
 		// pulls from Maven Central (outside go.sum) is the one the supply-chain
 		// manifest records and CI checksum-verifies + scans. See

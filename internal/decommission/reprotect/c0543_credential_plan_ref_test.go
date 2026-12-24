@@ -111,7 +111,7 @@ func TestC0543CredentialPlanRecordWritesReferenceAndAbsorbsRetainedV1(t *testing
 	}
 	pgPort := uint32(port) // #nosec G115 -- port was checked against the uint16 maximum above (CWE-190)
 	pgDir := filepath.Join(t.TempDir(), "postgres")
-	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
+	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().Ephemeral().
 		Version(embeddedpostgres.V16).Port(pgPort).
 		RuntimePath(filepath.Join(pgDir, "rt")).DataPath(filepath.Join(pgDir, "data")).
 		BinariesPath(filepath.Join(pgDir, "bin")).Logger(io.Discard).StartTimeout(60 * time.Second))

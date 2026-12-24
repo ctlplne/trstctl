@@ -5,6 +5,7 @@ package embeddedpostgres
 import (
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"time"
 )
@@ -28,6 +29,7 @@ type Config struct {
 	startParameters       map[string]string
 	binaryRepositoryURL   string
 	startTimeout          time.Duration
+	ephemeral             bool
 	logger                io.Writer
 }
 
@@ -165,6 +167,23 @@ func (c Config) StartParameters(parameters map[string]string) Config {
 func (c Config) StartTimeout(timeout time.Duration) Config {
 	c.startTimeout = timeout
 	return c
+}
+
+// Ephemeral is for a database that lives as long as one test. The server does not force its
+// writes to disk, so the data survives a crash of the server and not a crash of the machine.
+func (c Config) Ephemeral() Config {
+	c.ephemeral = true
+	return c
+}
+
+// serverParameters returns the parameters the server starts with. What the caller set wins.
+func (c Config) serverParameters() map[string]string {
+	if !c.ephemeral {
+		return c.startParameters
+	}
+	parameters := map[string]string{"fsync": "off", "full_page_writes": "off"}
+	maps.Copy(parameters, c.startParameters)
+	return parameters
 }
 
 // Logger sets the logger for postgres output

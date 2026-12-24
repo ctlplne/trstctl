@@ -168,7 +168,7 @@ func newTenantLifecycleProjectionStore(t *testing.T) (*store.Store, *events.Log)
 			t.Fatal(err)
 		}
 	}
-	db := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
+	db := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().Ephemeral().
 		Version(embeddedpostgres.V16).Username("postgres").Password("postgres").Database("postgres").
 		Port(uint32(port & 0xffff)).RuntimePath(filepath.Join(dir, "runtime")).
 		DataPath(filepath.Join(dir, "data")).BinariesPath(filepath.Join(dir, "bin")))

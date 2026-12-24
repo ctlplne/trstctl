@@ -336,7 +336,7 @@ func quarantineStore(t *testing.T) *corestore.Store {
 			pgErr = fmt.Errorf("port %d out of range", p)
 			return
 		}
-		pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
+		pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().Ephemeral().
 			Version(embeddedpostgres.V16).Port(uint32(p)).
 			RuntimePath(dir + "/rt").DataPath(dir + "/data").BinariesPath(dir + "/bin").
 			Logger(io.Discard).StartTimeout(60 * time.Second))

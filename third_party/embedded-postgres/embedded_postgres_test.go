@@ -34,3 +34,14 @@ func TestPgCtlWaitFollowsTheStartTimeout(t *testing.T) {
 		}
 	}
 }
+
+// A database for one test does not force its writes to disk, unless the test asks for it.
+func TestEphemeralServerParameters(t *testing.T) {
+	if got := DefaultConfig().StartParameters(map[string]string{"ssl": "on"}).serverParameters(); !reflect.DeepEqual(got, map[string]string{"ssl": "on"}) {
+		t.Fatalf("an ordinary server starts with %v", got)
+	}
+	got := DefaultConfig().Ephemeral().StartParameters(map[string]string{"ssl": "on", "fsync": "on"}).serverParameters()
+	if want := map[string]string{"ssl": "on", "fsync": "on", "full_page_writes": "off"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("an ephemeral server starts with %v, want %v", got, want)
+	}
+}

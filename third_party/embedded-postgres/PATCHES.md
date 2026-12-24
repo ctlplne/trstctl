@@ -86,3 +86,7 @@ unchanged because `initdb` runs only for a new cluster.
 running and the next start waited for it. The readiness check pauses a tenth of a
 second between two attempts. Upstream asks without a pause, which takes the processor
 from a server that recovers.
+
+`Config.Ephemeral()` starts a server that does not force its writes to disk (`fsync=off`,
+`full_page_writes=off`, `initdb --no-sync`). It is for the databases of tests, which live as
+long as one test run. The served path never uses it.

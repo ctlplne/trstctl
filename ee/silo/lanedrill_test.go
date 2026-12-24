@@ -93,7 +93,7 @@ func newLaneDrillHarness(t *testing.T) *laneDrillHarness {
 		t.Fatal(err)
 	}
 	port := freeLaneDrillPort(t)
-	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
+	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().Ephemeral().
 		Version(embeddedpostgres.V16).Port(port).
 		RuntimePath(pgDir + "/rt").DataPath(pgDir + "/data").BinariesPath(pgDir + "/bin").
 		Logger(io.Discard).StartTimeout(60 * time.Second))

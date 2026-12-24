@@ -62,6 +62,10 @@ func newDatabaseWithConfig(config Config) *EmbeddedPostgres {
 	)
 	cacheLocator := defaultCacheLocator(config.cachePath, versionStrategy)
 	client := netsec.SafeClient(30 * time.Second)
+	initialize := defaultInitDatabase
+	if config.ephemeral {
+		initialize = ephemeralInitDatabase
+	}
 	return &EmbeddedPostgres{
 		config: config, cacheLocator: cacheLocator,
 		remoteFetchStrategy: defaultRemoteFetchStrategy(config.binaryRepositoryURL, versionStrategy, cacheLocator, client),
@@ -69,7 +73,7 @@ func newDatabaseWithConfig(config Config) *EmbeddedPostgres {
 			return defaultRemoteFetchStrategy(config.binaryRepositoryURL, versionStrategy,
 				func() (string, bool) { return destination, false }, client, expectedTXZName(versionStrategy))()
 		},
-		initDatabase: defaultInitDatabase, createDatabase: defaultCreateDatabase,
+		initDatabase: initialize, createDatabase: defaultCreateDatabase,
 	}
 
 }
@@ -295,7 +299,7 @@ func postgresStartArgs(config Config, logPath string) []string {
 		// same private temporary log already read into startup errors so a failed
 		// database never degrades into the unactionable "Examine the log output".
 		"-l", logPath,
-		"-o", encodeOptions(config.port, config.startParameters),
+		"-o", encodeOptions(config.port, config.serverParameters()),
 	}
 }
 

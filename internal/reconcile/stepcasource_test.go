@@ -45,7 +45,7 @@ func newStepCALab(t *testing.T) *stepCALab {
 	}
 	port := l.Addr().(*net.TCPAddr).Port
 	_ = l.Close()
-	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
+	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().Ephemeral().
 		Version(embeddedpostgres.V16).
 		Port(uint32(port)). // #nosec G115 -- a TCP port from the kernel (CWE-190)
 		RuntimePath(filepath.Join(dir, "rt")).

@@ -29,6 +29,15 @@ type initDatabase func(binaryExtractLocation, runtimePath, pgDataDir, username, 
 type createDatabase func(port uint32, username, password, database string) error
 
 func defaultInitDatabase(binaryExtractLocation, runtimePath, pgDataDir, username, password, locale string, encoding string, logger *os.File) error {
+	return runInitdb(binaryExtractLocation, runtimePath, pgDataDir, username, password, locale, encoding, logger)
+}
+
+// ephemeralInitDatabase leaves out initdb's last step, which forces every new file to disk.
+func ephemeralInitDatabase(binaryExtractLocation, runtimePath, pgDataDir, username, password, locale string, encoding string, logger *os.File) error {
+	return runInitdb(binaryExtractLocation, runtimePath, pgDataDir, username, password, locale, encoding, logger, "--no-sync")
+}
+
+func runInitdb(binaryExtractLocation, runtimePath, pgDataDir, username, password, locale string, encoding string, logger *os.File, options ...string) error {
 	passwordFile, err := createPasswordFile(runtimePath, password)
 	if err != nil {
 		return err
@@ -48,6 +57,8 @@ func defaultInitDatabase(binaryExtractLocation, runtimePath, pgDataDir, username
 	if encoding != "" {
 		args = append(args, fmt.Sprintf("--encoding=%s", encoding))
 	}
+
+	args = append(args, options...)
 
 	postgresInitDBBinary := filepath.Join(binaryExtractLocation, "bin/initdb")
 	postgresInitDBProcess := exec.Command(postgresInitDBBinary, args...)

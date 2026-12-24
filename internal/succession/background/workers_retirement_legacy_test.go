@@ -96,7 +96,7 @@ func TestRetiredLegacyPolicyRepairsSignerCustodyAfterColdRestart(t *testing.T) {
 	ctx := context.Background()
 	port := legacyRetirementFreePort(t)
 	pgRoot := t.TempDir()
-	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
+	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().Ephemeral().
 		Version(embeddedpostgres.V16).Port(port).
 		RuntimePath(filepath.Join(pgRoot, "rt")).DataPath(filepath.Join(pgRoot, "data")).
 		BinariesPath(filepath.Join(pgRoot, "bin")).Logger(io.Discard).

@@ -1422,7 +1422,7 @@ func startEmbeddedPostgres(t *testing.T) (string, func()) {
 	t.Helper()
 	dir := t.TempDir()
 	port := freeTCPPort(t)
-	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
+	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().Ephemeral().
 		Version(embeddedpostgres.V16).
 		Port(port).
 		RuntimePath(filepath.Join(dir, "rt")).

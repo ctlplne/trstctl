@@ -507,7 +507,7 @@ func startConformancePostgres(t *testing.T) (string, func()) {
 	if err != nil {
 		t.Fatalf("free port: %v", err)
 	}
-	inst := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
+	inst := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().Ephemeral().
 		Version(embeddedpostgres.V16).
 		Port(uint32(port)).
 		RuntimePath(filepath.Join(dir, "rt")).

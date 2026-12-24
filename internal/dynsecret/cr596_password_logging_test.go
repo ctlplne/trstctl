@@ -117,7 +117,7 @@ func TestCR596PostgresStatementLogNeverRecordsLeasePassword(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	db := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
+	db := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().Ephemeral().
 		Version(embeddedpostgres.V16).
 		Username("postgres").Password("postgres").Database("postgres").
 		Port(uint32(port)).RuntimePath(filepath.Join(root, "runtime")).DataPath(filepath.Join(root, "data")).

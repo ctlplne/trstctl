@@ -749,7 +749,7 @@ func startPAMPostgres(t *testing.T) (string, func()) {
 		}
 	}
 	port := freePAMPort(t)
-	db := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
+	db := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().Ephemeral().
 		Version(embeddedpostgres.V16).
 		Username("postgres").Password("postgres").Database("postgres").
 		Port(uint32(port)).RuntimePath(runtime).DataPath(data).BinariesPath(binaries). // #nosec G115 -- bounded fixture/corpus value packing inside a test (CWE-190)

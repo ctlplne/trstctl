@@ -108,7 +108,7 @@ func serverTestProviderPostgresDSN(t *testing.T) string {
 		}
 		port := freeTCPPort(t)
 		password := uuid.NewString()
-		db := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
+		db := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().Ephemeral().
 			Version(embeddedpostgres.V16).
 			Username("postgres").Password(password).Database("postgres").
 			Port(uint32(port)).ConnectionHost("127.0.0.1"). // #nosec G115 -- test port is bounded by TCP listener
@@ -233,7 +233,7 @@ func serverTestPostgres(t *testing.T) (dsn, binaries string) {
 			Mode:    config.PostgresBundled,
 			DataDir: dir,
 			Port:    freeTCPPort(t),
-		}, nil)
+		}, map[string]string{"fsync": "off", "full_page_writes": "off"}) // the data lives as long as this test run
 		if err != nil {
 			_ = os.RemoveAll(dir)
 			serverTestPG.dir = ""
