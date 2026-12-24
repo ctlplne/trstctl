@@ -47,12 +47,15 @@ export function BrowserTerminal({
   exec,
   sshCommand,
   commandRules = false,
+  resumeID,
   onClose,
 }: {
   sessionID: string;
   exec?: PodExec;
   sshCommand?: string;
   commandRules?: boolean;
+  /** Attach to a terminal that is still open on the session, for example after a reload. */
+  resumeID?: string;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -111,17 +114,19 @@ export function BrowserTerminal({
         if (stopped || !host.current) return;
         terminal = new Terminal({ cols: COLS, rows: ROWS, screenReaderMode: true, convertEol: false }) as unknown as XtermTerminal;
         terminal.open(host.current);
-        const opened = await api.openPAMTerminal(
-          sessionID,
-          {
-            cols: COLS,
-            rows: ROWS,
-            ...(sshCommand ? { ssh_command: sshCommand } : {}),
-            ...(namespace && pod ? { namespace, pod, ...(container ? { container } : {}) } : {}),
-          },
-          `pam-terminal-${sessionID}-${crypto.randomUUID()}`,
-          opening.signal,
-        );
+        const opened = resumeID
+          ? { id: resumeID }
+          : await api.openPAMTerminal(
+              sessionID,
+              {
+                cols: COLS,
+                rows: ROWS,
+                ...(sshCommand ? { ssh_command: sshCommand } : {}),
+                ...(namespace && pod ? { namespace, pod, ...(container ? { container } : {}) } : {}),
+              },
+              `pam-terminal-${sessionID}-${crypto.randomUUID()}`,
+              opening.signal,
+            );
         if (stopped) {
           void api.closePAMTerminal(sessionID, opened.id).catch(() => undefined);
           return;
@@ -176,7 +181,7 @@ export function BrowserTerminal({
       if (terminalID) void api.closePAMTerminal(sessionID, terminalID).catch(() => undefined);
       terminal?.dispose();
     };
-  }, [sessionID, namespace, pod, container, sshCommand]);
+  }, [sessionID, namespace, pod, container, sshCommand, resumeID]);
 
   function statusMessage() {
     switch (state) {

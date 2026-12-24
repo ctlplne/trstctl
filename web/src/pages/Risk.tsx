@@ -37,6 +37,7 @@ import { Num } from "@/components/typography";
 import { riskBand } from "@/lib/statusVocab";
 import { hasPermission } from "@/lib/access";
 import { useApiQuery } from "@/lib/query";
+import { plainCapability, plainDays, plainValue, plainValueList } from "@/lib/plainValues";
 import { useCan } from "@/components/rbac";
 import { Checkbox } from "@/components/ui/checkbox";
 import { StaleHandoffDialog, StaleHandoffReceipt, maxStaleHandoff } from "@/components/risk/StaleHandoffDialog";
@@ -400,7 +401,7 @@ export function Risk() {
           <span className="mt-2 block text-xs text-muted-foreground group-open:hidden">{t("risk.supporting.open")}</span>
           <span className="mt-2 hidden text-xs text-muted-foreground group-open:block">{t("risk.supporting.close")}</span>
         </summary>
-        <div className="grid min-w-0 gap-5 border-t border-border p-4">
+        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-5 border-t border-border p-4">
           <RiskPosture summary={contextualRisk?.urgent_summary ?? null} loading={contextualRiskLoading} error={contextualRiskError} />
           <CryptoReadinessPanel />
           <NHIPolicyCompliancePanel posture={nhiPolicyCompliance} loading={nhiPolicyComplianceLoading} error={nhiPolicyComplianceError} />
@@ -608,7 +609,7 @@ function ContextualRiskReview({ priority, context }: { priority: ContextualRiskP
             <RiskFact label={t("risk.review.rawKind")} value={priority.kind} mono />
             <RiskFact label={t("risk.review.contextualScore")} value={priority.contextual_score.toFixed(1)} />
             <RiskFact label={t("risk.review.baseScore")} value={priority.base_score.toFixed(1)} />
-            <RiskFact label={t("risk.review.model")} value={context.capability} mono />
+            <RiskFact label={t("risk.review.model")} value={plainCapability(context.capability) || "-"} mono />
             <RiskFact label={t("risk.review.generatedAt")} value={context.generated_at} mono />
             <RiskFact label={t("risk.review.projectionCoverage")} value={context.coverage.join(", ")} mono />
             <RiskFact label={t("risk.review.includedProjections")} value={context.urgent_summary.included_projections.join(", ")} mono />
@@ -753,7 +754,7 @@ function NHIPolicyCompliancePanel({ posture, loading, error }: { posture: NHIPol
                   <td>
                     <p className="font-medium">{finding.display_name}</p>
                     <p className="text-caption text-muted-foreground">
-                      {finding.kind} · {finding.source}
+                      {plainValue("identityKind", finding.kind)} · {plainValue("nhiSource", finding.source)}
                     </p>
                   </td>
                   <td>
@@ -835,20 +836,20 @@ function NHIStaticPanel({ posture, loading, error }: { posture: NHIStaticPosture
                   <td>
                     <p className="font-medium">{finding.display_name}</p>
                     <p className="text-caption text-muted-foreground">
-                      {finding.kind} · {finding.source}
+                      {plainValue("identityKind", finding.kind)} · {plainValue("nhiSource", finding.source)}
                     </p>
                   </td>
                   <td>
                     <div className="flex flex-wrap items-center gap-2">
                       <StatusBadge vocabulary="risk" value={finding.severity} />
-                      <span>{finding.finding_types.join(", ")}</span>
+                      <span>{plainValueList("findingType", finding.finding_types)}</span>
                     </div>
                   </td>
                   <td>
-                    {t("risk.nhiStatic.lifetimeValue", {
-                      age: finding.credential_age_days,
+                    {t(finding.ttl_days > 0 ? "risk.nhiStatic.lifetimeValue" : "risk.nhiStatic.lifetimeNoExpiry", {
+                      age: plainDays(finding.credential_age_days),
                       ttl: finding.ttl_days,
-                      rotation: finding.rotation_age_days,
+                      rotation: plainDays(finding.rotation_age_days),
                     })}
                   </td>
                   <td>{finding.recommendation}</td>
@@ -1092,13 +1093,13 @@ function NHIExposurePanel({ posture, loading, error }: { posture: NHIExposurePos
                   <td>
                     <p className="font-medium">{finding.display_name}</p>
                     <p className="text-caption text-muted-foreground">
-                      {finding.kind} · {finding.source}
+                      {plainValue("identityKind", finding.kind)} · {plainValue("nhiSource", finding.source)}
                     </p>
                   </td>
                   <td>
                     <div className="flex flex-wrap items-center gap-2">
                       <StatusBadge vocabulary="risk" value={finding.severity} />
-                      <span>{finding.finding_types.join(", ")}</span>
+                      <span>{plainValueList("findingType", finding.finding_types)}</span>
                     </div>
                   </td>
                   <td>
@@ -1242,6 +1243,10 @@ function NHIStaleUsageCell({ usage }: { usage?: NHIStalePosture["findings"][numb
   );
 }
 
+function neverUsed(finding: NHIStalePosture["findings"][number]): boolean {
+  return finding.finding_types.includes("unused_no_activity") && !finding.usage?.last_used_at;
+}
+
 function NHIStalePanel({
   posture,
   loading,
@@ -1363,19 +1368,19 @@ function NHIStalePanel({
                   <td>
                     <p className="font-medium">{finding.display_name}</p>
                     <p className="text-caption text-muted-foreground">
-                      {finding.kind} · {finding.owner_status}
+                      {plainValue("identityKind", finding.kind)} · {plainValue("ownerStatus", finding.owner_status)}
                     </p>
                   </td>
                   <td>
                     <div className="flex flex-wrap items-center gap-2">
                       <StatusBadge vocabulary="risk" value={finding.severity} />
-                      <span>{finding.finding_types.join(", ")}</span>
+                      <span>{plainValueList("findingType", finding.finding_types)}</span>
                     </div>
                   </td>
                   <td>
-                    {t("risk.nhiStale.ageValue", {
-                      activity: finding.activity_age_days,
-                      created: finding.created_age_days,
+                    {t(neverUsed(finding) ? "risk.nhiStale.ageNever" : "risk.nhiStale.ageValue", {
+                      activity: plainDays(finding.activity_age_days),
+                      created: plainDays(finding.created_age_days),
                     })}
                   </td>
                   <td>
@@ -1457,7 +1462,7 @@ function NHIOverPrivilegePanel({ posture, loading, error }: { posture: NHIOverPr
                   <td>
                     <p className="font-medium">{finding.display_name}</p>
                     <p className="text-caption text-muted-foreground">
-                      {finding.kind} · {finding.source}
+                      {plainValue("identityKind", finding.kind)} · {plainValue("nhiSource", finding.source)}
                     </p>
                   </td>
                   <td>

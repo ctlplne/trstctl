@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { plainCapability } from "@/lib/plainValues";
 import { readRows } from "@/lib/countAcrossPages";
 import { Link, useSearchParams } from "react-router-dom";
 import { Ban, Network, Plus, RefreshCw, RotateCw, ServerOff, ShieldAlert, Trash2, Waypoints } from "lucide-react";
@@ -870,7 +871,7 @@ export function Workloads() {
               <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
                 <div>
                   <p className="text-xs font-semibold text-muted-foreground">{t("workloads.kubernetesCSR.capability")}</p>
-                  <p className="mt-1 font-mono text-sm">{csrSupport?.capability ?? translateNow("source.cap.k8s.04.8591b21c0c")}</p>
+                  <p className="mt-1 font-mono text-sm">{plainCapability(csrSupport?.capability) || translateNow("source.cap.k8s.04.8591b21c0c")}</p>
                 </div>
                 <div>
                   <p className="text-xs font-semibold text-muted-foreground">{t("workloads.kubernetesCSR.apiGroup")}</p>
@@ -956,7 +957,7 @@ export function Workloads() {
               <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
                 <div>
                   <p className="text-xs font-semibold text-muted-foreground">{t("workloads.trustBundles.capability")}</p>
-                  <p className="mt-1 font-mono text-sm">{trustBundleSupport?.capability ?? translateNow("source.cap.k8s.07.5ce4e8b7f7")}</p>
+                  <p className="mt-1 font-mono text-sm">{plainCapability(trustBundleSupport?.capability) || translateNow("source.cap.k8s.07.5ce4e8b7f7")}</p>
                 </div>
                 <div>
                   <p className="text-xs font-semibold text-muted-foreground">{t("workloads.trustBundles.apiGroup")}</p>

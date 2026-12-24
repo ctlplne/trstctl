@@ -435,6 +435,10 @@ func TestSystemPoolProductionUseInventory(t *testing.T) {
 		// window across tenants — tenant ids and names only, at most one batch —
 		// and purges each in its own tenant's RLS transaction under the name's lock.
 		"internal/store/secret_tombstones.go": 1,
+		// The leader's expiry scheduler asks for one point in time, when the next
+		// unanswered personal request of any tenant runs out. No tenant, person or
+		// certificate leaves the query.
+		"internal/store/expiry_in_service.go": 1,
 		// CR-045: the fenced full-restore owner enumerates tenant IDs for one
 		// operation, then reads each row under that tenant's RLS; its second
 		// system transaction settles a pair only after exact owner and hashes.

@@ -252,7 +252,7 @@ describe("workload identity disclosure surface", () => {
     expect(apiMock.kubernetesTrustBundles).not.toHaveBeenCalled();
     expect(apiMock.kubernetesCertManagerRequests).not.toHaveBeenCalled();
     await user.click(screen.getByText("Kubernetes controller evidence"));
-    expect(await screen.findByText("CAP-K8S-04")).toBeInTheDocument();
+    expect(await screen.findByText("Signer controller")).toBeInTheDocument();
     expect(apiMock.kubernetesCSRSupport).toHaveBeenCalledTimes(1);
     expect(apiMock.kubernetesTrustBundles).toHaveBeenCalledTimes(1);
     expect(apiMock.kubernetesCertManagerRequests).toHaveBeenCalledTimes(1);
@@ -414,8 +414,8 @@ describe("workload identity disclosure surface", () => {
     expect(screen.queryByText(/Issuance stays disabled until then/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Set up workload identity" })).toHaveAttribute("aria-expanded", "false");
     await user.click(screen.getByText("Kubernetes controller evidence"));
-    expect(await screen.findByText("CAP-K8S-04")).toBeInTheDocument();
-    expect(await screen.findByText("CAP-K8S-07")).toBeInTheDocument();
+    expect(await screen.findByText("Signer controller")).toBeInTheDocument();
+    expect(await screen.findByText("Trust bundle controller")).toBeInTheDocument();
     expect(screen.getByText("trustbundles/status: update, patch")).toBeInTheDocument();
     expect(screen.getByText("ConfigMap ca-bundle.pem in each target namespace")).toBeInTheDocument();
     expect(screen.getByText("trstctl.com/trstctl")).toBeInTheDocument();

@@ -1139,6 +1139,14 @@ function GenericRequestSummary({ row, detailed = false }: { row: ApprovalQueueRo
         <ReviewFact label={t("approvals.design.consequence")} value={t(approvalActionText(row)?.[1] ?? "approvals.design.consequence.unsupported")} />
         <ReviewFact label={t("approvals.design.requester")} value={row.requester} />
       </dl>
+      {row.resource_kind === "secret" ? (
+        <p className="text-sm text-muted-foreground">
+          {t("approvals.design.secretWho")}{" "}
+          <Link className="text-brand-accent underline" to={row.action === "rotate" ? "/secrets?focus=rotation" : "/secrets"}>
+            {t(row.action === "rotate" ? "approvals.design.secretOpenRotation" : "approvals.design.secretOpen")}
+          </Link>
+        </p>
+      ) : null}
       {!detailed ? <p className="text-caption text-muted-foreground">{t("approvals.design.expiresOn", { date: formatDate(row.expires_at) })}</p> : null}
     </section>
   );

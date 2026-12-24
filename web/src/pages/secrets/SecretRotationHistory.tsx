@@ -96,7 +96,16 @@ function FailureCause({ job }: { job: Job }) {
     }
   })();
   if (!cause) return null;
-  if (!job.terminal && job.last_failure_cause === "awaiting_approval") return <p role="status">{cause}</p>;
+  if (!job.terminal && job.last_failure_cause === "awaiting_approval") {
+    return (
+      <p role="status">
+        {cause}{" "}
+        <Link className="text-brand-accent underline" to="/approvals">
+          {t("secrets.rotationHistory.openApprovals")}
+        </Link>
+      </p>
+    );
+  }
   if (!job.terminal) {
     if (!job.attempts || job.attempts < 1) return null;
     const next = job.next_attempt_at && Number.isFinite(Date.parse(job.next_attempt_at)) ? job.next_attempt_at : null;

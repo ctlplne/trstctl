@@ -4,6 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { axe } from "vitest-axe";
 import { BrowserTerminal } from "@/components/access/BrowserTerminal";
 import { PodTerminal } from "@/components/access/PodTerminal";
+import { OpenTerminals } from "@/components/access/OpenTerminals";
+import { AppQueryProvider } from "@/lib/query";
 
 // A259: the browser terminal shows what the gateway session prints, sends
 // what is typed in batches with their own idempotency keys, and closes its
@@ -40,6 +42,7 @@ const { apiMock } = vi.hoisted(() => ({
     readPAMTerminal: vi.fn(),
     writePAMTerminal: vi.fn(),
     closePAMTerminal: vi.fn(),
+    pamTerminals: vi.fn(),
     listPAMSessionPods: vi.fn(),
   },
 }));
@@ -95,6 +98,29 @@ describe("browser terminal", () => {
     view.unmount();
     expect(apiMock.closePAMTerminal).toHaveBeenCalledWith("s-1", "t-1");
     expect(fake.disposed).toBe(1);
+  });
+
+  it("goes back to an open terminal after a reload without opening a new one, and closes one on request", async () => {
+    apiMock.pamTerminals.mockResolvedValueOnce({ items: [{ id: "t-9", session_id: "s-1", cols: 100, rows: 30 }] }).mockResolvedValue({ items: [] });
+    apiMock.closePAMTerminal.mockResolvedValue({ id: "t-9", session_id: "s-1" });
+    const reconnect = vi.fn();
+    render(
+      <AppQueryProvider>
+        <OpenTerminals sessionID="s-1" onReconnect={reconnect} />
+      </AppQueryProvider>,
+    );
+    expect(await screen.findByText("Terminals still open on this session: 1")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Go back to it" }));
+    expect(reconnect).toHaveBeenCalledWith("t-9");
+    fireEvent.click(screen.getByRole("button", { name: "Close it" }));
+    await waitFor(() => expect(apiMock.closePAMTerminal).toHaveBeenCalledWith("s-1", "t-9"));
+    await waitFor(() => expect(screen.queryByText(/Terminals still open/)).not.toBeInTheDocument());
+
+    apiMock.readPAMTerminal.mockResolvedValueOnce({ data: btoa("still here"), next: 10 }).mockImplementation(() => new Promise(() => undefined));
+    render(<BrowserTerminal sessionID="s-1" resumeID="t-9" onClose={() => undefined} />);
+    await waitFor(() => expect(decoded()).toContain("still here"));
+    expect(apiMock.openPAMTerminal).not.toHaveBeenCalled();
+    expect(apiMock.readPAMTerminal).toHaveBeenCalledWith("s-1", "t-9", 0, 20);
   });
 
   it("does not present an interrupted connection as an ordinary shell exit", async () => {

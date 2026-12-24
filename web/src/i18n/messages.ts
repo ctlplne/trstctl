@@ -9182,8 +9182,16 @@ export const messages = {
     defaultMessage: "The target's certificate is not trusted. Name its certificate authority in the provider's settings.",
     description: "Failure cause of a rotation command.",
   },
+  "secrets.rotationHistory.openApprovals": { defaultMessage: "Open Approvals", description: "Link from a waiting rotation to the request that decides it." },
+  "approvals.design.secretWho": {
+    defaultMessage: "Anyone who may change secrets can decide this, except the person who asked.",
+    description: "Who may decide a secret request.",
+  },
+  "approvals.design.secretOpenRotation": { defaultMessage: "See the rotation waiting on this", description: "Link from an approval to the rotations list." },
+  "approvals.design.secretOpen": { defaultMessage: "Open the secret store", description: "Link from an approval to the secret store." },
   "secrets.rotationHistory.cause.awaiting_approval": {
-    defaultMessage: "Waits for a second person to approve it, under Approvals. Nothing has changed yet.",
+    defaultMessage:
+      "Waits for a second person to approve it. Anyone who may change secrets can decide, except the person who asked. Nothing has changed at the provider yet.",
     description: "Why a rotation command waits.",
   },
   "secrets.projects.create": { defaultMessage: "Create project", description: "Create a secrets project." },
@@ -11551,6 +11559,17 @@ export const messages = {
     defaultMessage: "Close",
     description: "Button closing the revealed-credential dialog (A261).",
   },
+  "admin.access.terminal.openHeading": {
+    defaultMessage: "Terminals still open on this session: {count}",
+    description: "Heading of the list of terminals the person still has open.",
+  },
+  "admin.access.terminal.openHelp": {
+    defaultMessage: "Go back to a terminal after a reload, or close it. Closing a terminal ends that shell and leaves the session open.",
+    description: "Explains the open terminals list.",
+  },
+  "admin.access.terminal.openItem": { defaultMessage: "Terminal {number} ({size})", description: "One open terminal, with its size in columns and rows." },
+  "admin.access.terminal.reconnect": { defaultMessage: "Go back to it", description: "Button that reattaches to an open terminal." },
+  "admin.access.terminal.closeOne": { defaultMessage: "Close it", description: "Button that ends one open terminal." },
   "admin.access.openTerminal": {
     defaultMessage: "Open terminal",
     description: "Button opening a browser terminal on a privileged SSH session or in a pod on a Kubernetes session (A259).",
@@ -26335,6 +26354,42 @@ export const messages = {
     defaultMessage: "Restore deleted {resource}",
     description: "A236-L4: human-readable restore of a deleted secret.",
   },
+  "approvals.design.action.createSecret": { defaultMessage: "Create the secret {resource}", description: "Approval title for creating a secret." },
+  "approvals.design.consequence.createSecret": {
+    defaultMessage:
+      "Nothing has been created yet. If you approve, the requester can store a secret under this name. This screen never shows its value. If you deny, no secret is created.",
+    description: "What approving the creation of a secret does.",
+  },
+  "approvals.design.action.rotateSecret": { defaultMessage: "Rotate the secret {resource}", description: "Approval title for rotating a secret." },
+  "approvals.design.consequence.rotateSecret": {
+    defaultMessage:
+      "Nothing has changed yet. If you approve, a new credential is made at the system that holds it, checked, and the old one is retired. Until then the current credential stays in use. If you deny, it stays in use for good.",
+    description: "What approving the rotation of a secret does.",
+  },
+  "approvals.design.action.recoverSecret": {
+    defaultMessage: "Recover the secret {resource} to an earlier point in time",
+    description: "Approval title for recovering a secret.",
+  },
+  "approvals.design.consequence.recoverSecret": {
+    defaultMessage:
+      "Nothing has changed yet. If you approve, the secret returns to the version it had at the requested time, as a new version. This screen never shows its value. If you deny, the secret stays as it is.",
+    description: "What approving the recovery of a secret does.",
+  },
+  "approvals.design.action.deleteSecret": { defaultMessage: "Delete the secret {resource}", description: "Approval title for deleting a secret." },
+  "approvals.design.consequence.deleteSecret": {
+    defaultMessage:
+      "Nothing has been deleted yet. If you approve, the secret is deleted. It can be restored until its retention window ends, then it is gone. Systems that still read it will fail. If you deny, it stays.",
+    description: "What approving the deletion of a secret does.",
+  },
+  "approvals.design.action.undeleteSecret": {
+    defaultMessage: "Restore the deleted secret {resource}",
+    description: "Approval title for restoring a deleted secret.",
+  },
+  "approvals.design.consequence.undeleteSecret": {
+    defaultMessage:
+      "Nothing has been restored yet. If you approve, the secret comes back at the version it had, with its history. If you deny, it stays deleted.",
+    description: "What approving the restore of a deleted secret does.",
+  },
   "approvals.design.consequence.issue": {
     defaultMessage: "This permits a separate issuance step. It does not mint a credential by itself.",
     description: "Issue approval consequence.",
@@ -28473,7 +28528,7 @@ export const messages = {
   },
   "risk.nhiPolicy.summary": {
     defaultMessage:
-      "CAP-GOV-03: {violations} policy violations across {total} governed NHIs; {rotation} rotation, {scope} scope, {geo} geography, {expiry} expiry, {purpose} purpose gaps.",
+      "{violations} policy violations across {total} governed machine identities; {rotation} rotation, {scope} scope, {geo} geography, {expiry} expiry, {purpose} purpose gaps.",
     description: "Risk page summary for NHI policy compliance posture.",
   },
   "risk.nhiPolicy.loading": {
@@ -28524,7 +28579,7 @@ export const messages = {
     description: "Risk page section heading for NHI over-privilege posture.",
   },
   "risk.nhiOverprivilege.summary": {
-    defaultMessage: "CAP-POST-01: {overprivileged} over-privileged of {total} usage-backed NHIs; {unused} unused grants.",
+    defaultMessage: "{overprivileged} over-privileged of {total} machine identities with usage records; {unused} unused grants.",
     description: "Risk page summary for NHI over-privilege posture.",
   },
   "risk.nhiOverprivilege.loading": {
@@ -28564,7 +28619,7 @@ export const messages = {
     description: "Risk page section heading for stale, unused, orphaned, and dormant NHI posture.",
   },
   "risk.nhiStale.summary": {
-    defaultMessage: "CAP-POST-02: {findings} stale, unused, orphaned, or dormant of {total} analyzed NHIs; {dormant} dormant, {orphaned} orphaned.",
+    defaultMessage: "{findings} of {total} machine identities need a look: {dormant} dormant and {orphaned} without an owner.",
     description: "Risk page summary for stale, unused, orphaned, and dormant NHI posture.",
   },
   "risk.nhiStale.loading": {
@@ -28596,7 +28651,7 @@ export const messages = {
     description: "Stale NHI table column for activity and creation age.",
   },
   "risk.nhiStale.ageValue": {
-    defaultMessage: "{activity}d activity / {created}d created",
+    defaultMessage: "Last active {activity} · created {created}",
     description: "Stale NHI table age value.",
   },
   "risk.nhiStale.recommendation": {
@@ -28649,7 +28704,7 @@ export const messages = {
   },
   "risk.page.details": {
     defaultMessage:
-      "CAP-POST-05 combines credential score, ownership, expiry, graph impact, and cryptography context. Review a credential to see exact score inputs, the model contract, evidence IDs, generation time, and projection coverage.",
+      "The score combines credential score, ownership, expiry, graph impact, and cryptography context. Review a credential to see exact score inputs, the model contract, evidence IDs, generation time, and projection coverage.",
     description: "Collapsed technical explanation for the risk route.",
   },
   "risk.action.reviewTop": {
@@ -28678,6 +28733,82 @@ export const messages = {
     description: "Note beside the load-older button.",
   },
   "incidents.older.failed": { defaultMessage: "Could not load older runs. Try again.", description: "Error when older incident runs cannot be read." },
+  "plain.ownerStatus.owned": { defaultMessage: "Has an owner", description: "Plain name of a value the API sends." },
+  "plain.ownerStatus.subject_bound": { defaultMessage: "Tied to a sign-in", description: "Plain name of a value the API sends." },
+  "plain.ownerStatus.orphaned": { defaultMessage: "No owner", description: "Plain name of a value the API sends." },
+  "plain.ownerStatus.owned_metadata": { defaultMessage: "Owner recorded in its details", description: "Plain name of a value the API sends." },
+  "plain.ownerStatus.ownerless": { defaultMessage: "No owner", description: "Plain name of a value the API sends." },
+  "plain.findingType.dormant_activity": { defaultMessage: "Dormant for a long time", description: "Plain name of a value the API sends." },
+  "plain.findingType.excessive_scope": { defaultMessage: "More access than it uses", description: "Plain name of a value the API sends." },
+  "plain.findingType.insecure_deployment": { defaultMessage: "Deployed insecurely", description: "Plain name of a value the API sends." },
+  "plain.findingType.insecure_transport": { defaultMessage: "Unencrypted connection", description: "Plain name of a value the API sends." },
+  "plain.findingType.internet_exposed": { defaultMessage: "Reachable from the internet", description: "Plain name of a value the API sends." },
+  "plain.findingType.long_lived_credential": { defaultMessage: "Lives too long", description: "Plain name of a value the API sends." },
+  "plain.findingType.missing_network_policy": { defaultMessage: "No network policy", description: "Plain name of a value the API sends." },
+  "plain.findingType.new_source": { defaultMessage: "Used from a new place", description: "Plain name of a value the API sends." },
+  "plain.findingType.no_expiry": { defaultMessage: "Never expires", description: "Plain name of a value the API sends." },
+  "plain.findingType.orphaned_nhi": { defaultMessage: "No owner", description: "Plain name of a value the API sends." },
+  "plain.findingType.public_callback": { defaultMessage: "Public callback address", description: "Plain name of a value the API sends." },
+  "plain.findingType.rotation_overdue": { defaultMessage: "Rotation overdue", description: "Plain name of a value the API sends." },
+  "plain.findingType.stale_activity": { defaultMessage: "Not used for a while", description: "Plain name of a value the API sends." },
+  "plain.findingType.static_credential": { defaultMessage: "Fixed credential", description: "Plain name of a value the API sends." },
+  "plain.findingType.unused_no_activity": { defaultMessage: "Never used", description: "Plain name of a value the API sends." },
+  "plain.findingType.usage_driven_scope_delta": { defaultMessage: "Access differs from use", description: "Plain name of a value the API sends." },
+  "plain.findingType.weak_authentication": { defaultMessage: "Weak sign-in", description: "Plain name of a value the API sends." },
+  "plain.findingType.wildcard_or_admin_grant": { defaultMessage: "Wildcard or admin access", description: "Plain name of a value the API sends." },
+  "plain.findingType.wildcard_reachability": { defaultMessage: "Reachable from anywhere", description: "Plain name of a value the API sends." },
+  "plain.identityKind.x509_certificate": { defaultMessage: "Certificate", description: "Plain name of a value the API sends." },
+  "plain.identityKind.certificate": { defaultMessage: "Certificate", description: "Plain name of a value the API sends." },
+  "plain.identityKind.ssh_key": { defaultMessage: "SSH key", description: "Plain name of a value the API sends." },
+  "plain.identityKind.secret": { defaultMessage: "Secret", description: "Plain name of a value the API sends." },
+  "plain.identityKind.token": { defaultMessage: "Token", description: "Plain name of a value the API sends." },
+  "plain.identityKind.api_token": { defaultMessage: "API token", description: "Plain name of a value the API sends." },
+  "plain.identityKind.api_key": { defaultMessage: "API key", description: "Plain name of a value the API sends." },
+  "plain.identityKind.agent": { defaultMessage: "Agent", description: "Plain name of a value the API sends." },
+  "plain.identityKind.workload_identity": { defaultMessage: "Workload identity", description: "Plain name of a value the API sends." },
+  "plain.identityKind.service_account": { defaultMessage: "Service account", description: "Plain name of a value the API sends." },
+  "plain.identityKind.oauth_app": { defaultMessage: "OAuth app", description: "Plain name of a value the API sends." },
+  "plain.identityKind.oauth_grant": { defaultMessage: "OAuth grant", description: "Plain name of a value the API sends." },
+  "plain.identityKind.privileged_account": { defaultMessage: "Privileged account", description: "Plain name of a value the API sends." },
+  "plain.storageClass.locked_memory": { defaultMessage: "Locked memory", description: "Plain name of a value the API sends." },
+  "plain.storageClass.sealed_store": { defaultMessage: "Sealed store", description: "Plain name of a value the API sends." },
+  "plain.storageClass.file": { defaultMessage: "File", description: "Plain name of a value the API sends." },
+  "plain.storageClass.os_store": { defaultMessage: "Operating system store", description: "Plain name of a value the API sends." },
+  "plain.storageClass.pkcs11": { defaultMessage: "Hardware module", description: "Plain name of a value the API sends." },
+  "plain.storageClass.device_bound": { defaultMessage: "Bound to a device", description: "Plain name of a value the API sends." },
+  "plain.storageClass.service": { defaultMessage: "Key service", description: "Plain name of a value the API sends." },
+  "plain.storageClass.kubernetes_secret": { defaultMessage: "Kubernetes secret", description: "Plain name of a value the API sends." },
+  "plain.storageClass.appliance": { defaultMessage: "Appliance", description: "Plain name of a value the API sends." },
+  "plain.approvalStatus.pending": { defaultMessage: "Waiting for a decision", description: "Plain name of a value the API sends." },
+  "plain.approvalStatus.approved": { defaultMessage: "Approved", description: "Plain name of a value the API sends." },
+  "plain.approvalStatus.denied": { defaultMessage: "Denied", description: "Plain name of a value the API sends." },
+  "plain.approvalStatus.expired": { defaultMessage: "Expired", description: "Plain name of a value the API sends." },
+  "plain.approvalStatus.superseded": { defaultMessage: "Replaced", description: "Plain name of a value the API sends." },
+  "plain.approvalStatus.consumed": { defaultMessage: "Used", description: "Plain name of a value the API sends." },
+  "plain.approvalStatus.withdrawn": { defaultMessage: "Withdrawn", description: "Plain name of a value the API sends." },
+  "plain.rotationState.reviewed": { defaultMessage: "Reviewed", description: "Plain name of a value the API sends." },
+  "plain.rotationState.awaiting_approval": { defaultMessage: "Waiting for approval", description: "Plain name of a value the API sends." },
+  "plain.rotationState.queued": { defaultMessage: "Queued", description: "Plain name of a value the API sends." },
+  "plain.rotationState.executing": { defaultMessage: "Running", description: "Plain name of a value the API sends." },
+  "plain.rotationState.delivered": { defaultMessage: "Delivered", description: "Plain name of a value the API sends." },
+  "plain.rotationState.verified": { defaultMessage: "Verified", description: "Plain name of a value the API sends." },
+  "plain.rotationState.failed": { defaultMessage: "Failed", description: "Plain name of a value the API sends." },
+  "plain.rotationState.uncertain": { defaultMessage: "Outcome unknown", description: "Plain name of a value the API sends." },
+  "plain.rotationState.recovered": { defaultMessage: "Recovered", description: "Plain name of a value the API sends." },
+  "plain.nhiSource.discovery_finding": { defaultMessage: "Found by discovery", description: "Plain name of a value the API sends." },
+  "plain.nhiSource.discovery": { defaultMessage: "Found by discovery", description: "Plain name of a value the API sends." },
+  "plain.nhiSource.access_api_token": { defaultMessage: "Access token", description: "Plain name of a value the API sends." },
+  "plain.nhiSource.agent_fleet": { defaultMessage: "Agent fleet", description: "Plain name of a value the API sends." },
+  "plain.nhiSource.certificate_inventory": { defaultMessage: "Certificate inventory", description: "Plain name of a value the API sends." },
+  "plain.nhiSource.identity": { defaultMessage: "Managed identity", description: "Plain name of a value the API sends." },
+  "plain.nhiSource.machine_login": { defaultMessage: "Machine sign-in", description: "Plain name of a value the API sends." },
+  "plain.nhiSource.pam_target": { defaultMessage: "Privileged access target", description: "Plain name of a value the API sends." },
+  "plain.nhiSource.managed_identity": { defaultMessage: "Managed identity", description: "Plain name of a value the API sends." },
+  "plain.age.today": { defaultMessage: "today", description: "Age in words." },
+  "plain.age.oneDay": { defaultMessage: "1 day ago", description: "Age in words." },
+  "plain.age.days": { defaultMessage: "{count} days ago", description: "Age in words." },
+  "plain.age.months": { defaultMessage: "{count} months ago", description: "Age in words." },
+  "plain.age.years": { defaultMessage: "{count} years ago", description: "Age in words." },
   "showMore.status": { defaultMessage: "Showing {shown} of {total}", description: "Count under a list that is cut short." },
   "showMore.allShown": { defaultMessage: "Showing all {total}", description: "Count under a list that is fully open." },
   "showMore.allLoaded": {
@@ -28983,7 +29114,7 @@ export const messages = {
     description: "Risk page section heading for long-lived and static NHI credentials.",
   },
   "risk.nhiStatic.summary": {
-    defaultMessage: "CAP-POST-03: {findings} static or long-lived of {total} analyzed NHIs; {longLived} long-lived, {staticCredentials} static.",
+    defaultMessage: "{findings} static or long-lived of {total} analyzed machine identities; {longLived} long-lived, {staticCredentials} static.",
     description: "Risk page summary for static credential posture.",
   },
   "risk.nhiStatic.loading": {
@@ -29014,8 +29145,13 @@ export const messages = {
     defaultMessage: "Lifetime",
     description: "Static credential table column for credential lifetime and rotation age.",
   },
+  "risk.nhiStale.ageNever": { defaultMessage: "Never used · created {created}", description: "Age of an identity that was never used." },
+  "risk.nhiStatic.lifetimeNoExpiry": {
+    defaultMessage: "Created {age} · never expires · last rotated {rotation}",
+    description: "Static credential table lifetime value without expiry.",
+  },
   "risk.nhiStatic.lifetimeValue": {
-    defaultMessage: "{age}d old / {ttl}d TTL / {rotation}d rotation",
+    defaultMessage: "Created {age} · valid for {ttl} days · last rotated {rotation}",
     description: "Static credential table lifetime value.",
   },
   "risk.nhiStatic.recommendation": {
@@ -29028,7 +29164,7 @@ export const messages = {
   },
   "risk.nhiExposure.summary": {
     defaultMessage:
-      "CAP-POST-04: {findings} exposure findings across {total} analyzed NHIs; {exposed} internet-exposed, {weakAuth} weak auth, {insecureTransport} insecure transport.",
+      "{findings} exposure findings across {total} analyzed machine identities; {exposed} internet-exposed, {weakAuth} weak auth, {insecureTransport} insecure transport.",
     description: "Risk page summary for internet-exposed and insecurely deployed NHI posture.",
   },
   "risk.nhiExposure.loading": {
@@ -29214,7 +29350,7 @@ export const messages = {
   },
   "risk.nhiAutomation.summary": {
     defaultMessage:
-      "CAP-POST-06: {violations} rule matches; {revoke} to revoke, {rightSize} to right-size, {revokeOAuthGrant} OAuth grants to revoke and {blockOAuthApp} apps to block at the provider, {reportOnly} reported only, {notApplicable} not applicable. Up to {limit} actions per sweep.",
+      "{violations} rule matches; {revoke} to revoke, {rightSize} to right-size, {revokeOAuthGrant} OAuth grants to revoke and {blockOAuthApp} apps to block at the provider, {reportOnly} reported only, {notApplicable} not applicable. Up to {limit} actions per sweep.",
     description: "Risk page summary of the automatic NHI posture actions plan.",
   },
   "risk.nhiAutomation.noRules": {
@@ -33198,7 +33334,7 @@ export const messages = {
     description: "Heading for the reference multi-region issuance architecture.",
   },
   "platform.ha.active": {
-    defaultMessage: "CAP-SCALE-02 reference available",
+    defaultMessage: "Reference architecture available",
     description: "Badge showing that a reference architecture is available, not deployed HA.",
   },
   "platform.ha.unavailable": {
@@ -41414,9 +41550,9 @@ export const messages = {
     defaultMessage: "Candidate CA fingerprint",
     description: "DA-14 sweep: migrated hardcoded copy from src/pages/SSHTrust.tsx.",
   },
-  "source.cap.gov.04.matched.d376577cb5": {
-    defaultMessage: "CAP-GOV-04: matched",
-    description: "DA-14 sweep: migrated hardcoded copy from src/pages/Identities.tsx.",
+  "identities.decommission.summary": {
+    defaultMessage: "Matched {matched}; revoked {revoked}; retired {retired}; refused {refused}; failed {failed}",
+    description: "Result of a decommission run.",
   },
   "source.capability.5faf58a69d": {
     defaultMessage: "Capability",
@@ -44194,7 +44330,7 @@ export const messages = {
     description: "S-C19: badge when an enabled rotation schedule's next run is in the past.",
   },
   "secrets.rotationHealth.overdueDays": {
-    defaultMessage: "Overdue by {days}d",
+    defaultMessage: "{days} days overdue",
     description: "S-C19: badge naming how many whole days a rotation is overdue.",
   },
   "secrets.rotationHealth.stale": {
@@ -47422,15 +47558,15 @@ export const messages = {
     description: "I18N-ca357ca0: migrated rendered JSX expression copy from src/pages/Platform.tsx:274.",
   },
   "source.cap.k8s.04.8591b21c0c": {
-    defaultMessage: "CAP-K8S-04",
+    defaultMessage: "Signer controller",
     description: "I18N-ca357ca0: migrated rendered JSX expression copy from src/pages/Workloads.tsx:351.",
   },
   "source.cap.k8s.07.5ce4e8b7f7": {
-    defaultMessage: "CAP-K8S-07",
+    defaultMessage: "Trust bundle controller",
     description: "I18N-ca357ca0: migrated rendered JSX expression copy from src/pages/Workloads.tsx:421.",
   },
   "source.cap.model.04.d945df90f4": {
-    defaultMessage: "CAP-MODEL-04",
+    defaultMessage: "Enterprise model",
     description: "I18N-ca357ca0: migrated rendered JSX expression copy from src/pages/Platform.tsx:435.",
   },
   "source.certificates.k8s.io.v1.0828361139": {

@@ -1,4 +1,5 @@
 import { useSecretChangeDraft } from "./secrets/useSecretChangeDraft";
+import { CapabilityTag } from "@/components/CapabilityTag";
 import { readRows } from "@/lib/countAcrossPages";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { SecretChangePolicy } from "@/components/SecretChangePolicy";
@@ -3011,7 +3012,10 @@ function SecretsWorkspace() {
                 {cloudManagers && (
                   <div className="ui-panel grid gap-3 p-comfortable text-sm">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded-control border border-border px-2 py-1 font-mono text-xs text-muted-foreground">{cloudManagers.capability}</span>
+                      <CapabilityTag
+                        value={cloudManagers.capability}
+                        className="rounded-control border border-border px-2 py-1 font-mono text-xs text-muted-foreground"
+                      />
                       <span className="text-muted-foreground">
                         {t("secrets.cloudManagers.coverage", {
                           discovery: cloudManagers.summary.discovery_configured,
@@ -3070,7 +3074,10 @@ function SecretsWorkspace() {
                 {syncCatalog && (
                   <div className="ui-panel grid gap-3 p-comfortable text-sm">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded-control border border-border px-2 py-1 font-mono text-xs text-muted-foreground">{syncCatalog.capability}</span>
+                      <CapabilityTag
+                        value={syncCatalog.capability}
+                        className="rounded-control border border-border px-2 py-1 font-mono text-xs text-muted-foreground"
+                      />
                       <span className="text-muted-foreground">{t("secrets.sync.configuredCount", { count: syncCatalog.configured_targets.length })}</span>
                     </div>
                     <div className="overflow-x-auto">
@@ -3133,9 +3140,10 @@ function SecretsWorkspace() {
                 {operatorPosture && (
                   <div className="ui-panel grid gap-3 p-comfortable text-sm">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded-control border border-border px-2 py-1 font-mono text-xs text-muted-foreground">
-                        {operatorPosture.capability}
-                      </span>
+                      <CapabilityTag
+                        value={operatorPosture.capability}
+                        className="rounded-control border border-border px-2 py-1 font-mono text-xs text-muted-foreground"
+                      />
                       <span className="text-muted-foreground">{t("secrets.sync.operatorCoverage")}</span>
                     </div>
                     <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
@@ -3174,9 +3182,10 @@ function SecretsWorkspace() {
                 {workloadInjection && (
                   <div className="ui-panel grid gap-3 p-comfortable text-sm">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded-control border border-border px-2 py-1 font-mono text-xs text-muted-foreground">
-                        {workloadInjection.capability}
-                      </span>
+                      <CapabilityTag
+                        value={workloadInjection.capability}
+                        className="rounded-control border border-border px-2 py-1 font-mono text-xs text-muted-foreground"
+                      />
                       <span className="text-muted-foreground">{t("secrets.sync.injectionCoverage")}</span>
                     </div>
                     <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)]">
@@ -3221,9 +3230,10 @@ function SecretsWorkspace() {
                 {unvaultedPosture && (
                   <div className="ui-panel grid gap-3 p-comfortable text-sm">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded-control border border-border px-2 py-1 font-mono text-xs text-muted-foreground">
-                        {unvaultedPosture.capability}
-                      </span>
+                      <CapabilityTag
+                        value={unvaultedPosture.capability}
+                        className="rounded-control border border-border px-2 py-1 font-mono text-xs text-muted-foreground"
+                      />
                       <span className="text-muted-foreground">
                         {t("secrets.sync.unvaultedCoverage", {
                           findings: unvaultedPosture.summary.leaked_secret_findings,

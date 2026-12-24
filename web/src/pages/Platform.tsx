@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { plainCapability } from "@/lib/plainValues";
 import { Link, Navigate, useLocation, useSearchParams } from "react-router-dom";
 import { Building2, ChevronDown, Gauge, Headphones, Network, Plus } from "lucide-react";
 import { useAuth } from "@/auth/AuthProvider";
@@ -758,7 +759,7 @@ export function AdminSystem() {
                 <dl className="grid content-start gap-2 text-sm">
                   <div>
                     <dt className="font-medium text-muted-foreground">{translateNow("source.capability.5faf58a69d")}</dt>
-                    <dd>{enterpriseSupport?.capability ?? translateNow("source.cap.model.04.d945df90f4")}</dd>
+                    <dd>{plainCapability(enterpriseSupport?.capability) || translateNow("source.cap.model.04.d945df90f4")}</dd>
                   </div>
                   <div>
                     <dt className="font-medium text-muted-foreground">{translateNow("source.license.feature.de93785a58")}</dt>

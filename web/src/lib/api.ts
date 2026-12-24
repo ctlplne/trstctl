@@ -666,6 +666,7 @@ import type {
   PAMQueryResult,
   PAMSessionPods,
   PAMTerminal,
+  PAMTerminalList,
   PAMTerminalOutput,
   PAMTerminalRequest,
   PKISecret,
@@ -1836,6 +1837,7 @@ export type {
   PAMQueryResult,
   PAMSessionPods,
   PAMTerminal,
+  PAMTerminalList,
   PAMTerminalOutput,
   PAMTerminalRequest,
   PKISecret,
@@ -3173,6 +3175,8 @@ export interface Api {
   writePAMTerminal(sessionID: string, terminalID: string, data: string, idempotencyKey?: string): Promise<PAMTerminal>;
   resizePAMTerminal(sessionID: string, terminalID: string, size: { cols: number; rows: number }, idempotencyKey?: string): Promise<PAMTerminal>;
   closePAMTerminal(sessionID: string, terminalID: string, idempotencyKey?: string): Promise<PAMTerminal>;
+  /** The terminals you still have open on a session. */
+  pamTerminals(sessionID: string): Promise<PAMTerminalList>;
   runPAMQuery(sessionID: string, query: PAMQueryRequest, idempotencyKey?: string, signal?: AbortSignal): Promise<PAMQueryResult>;
   acmeDNS01ProviderConfig(id: string): Promise<ACMEDNS01ProviderConfig>;
   createACMEDNS01ProviderConfig(input: ACMEDNS01ProviderConfigRequest): Promise<ACMEDNS01ProviderConfig>;
@@ -4551,6 +4555,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
       body: JSON.stringify(query),
       signal,
     }),
+  pamTerminals: (sessionID) => req<PAMTerminalList>(`/api/v1/access/sessions/${encodeURIComponent(sessionID)}/terminals`),
   closePAMTerminal: (sessionID, terminalID, idempotencyKey) =>
     mutate<PAMTerminal>(
       "DELETE",

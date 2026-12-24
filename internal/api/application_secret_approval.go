@@ -432,7 +432,7 @@ func (a *API) authorizeRequiredApplicationSecretMutation(
 		ResourceName: secretApprovalResourceName(payload.Name), Action: payload.Action, Requester: principal.Subject,
 		FromState: from, ToState: to,
 		TargetVersion: uint64(payload.ExpectedVersion), // #nosec G115 -- ApplicationSecretApprovalBinding just proved the version is positive (CWE-190).
-		Reason:        "authorize exact " + payload.Surface + " application-secret " + payload.Action,
+		Reason:        applicationSecretApprovalReason(ctx, payload),
 		EvidenceRefs:  evidenceRefs,
 	}
 	authority, approved, reason := exact.AuthorizeApproval(ctx, intent)
@@ -722,6 +722,14 @@ func (a *API) applicationSecretResultAfterFenceRetired(
 // row-level not-found qualifies; a missing secret is a different contract.
 func applicationSecretFenceRetired(err error) bool {
 	return err != nil && store.IsNotFound(err) && !errors.Is(err, store.ErrSecretNotFound)
+}
+
+// applicationSecretApprovalReason says to the reviewer what the change is.
+func applicationSecretApprovalReason(ctx context.Context, payload projections.ApplicationSecretMutation) string {
+	if provider := staticRotationOriginFrom(ctx).provider; provider != "" && payload.Surface == staticRotationSurface {
+		return "rotate the credential that this secret holds at provider " + provider
+	}
+	return "authorize exact " + payload.Surface + " application-secret " + payload.Action
 }
 
 // secretInFlightError answers a call that meets another change of the same

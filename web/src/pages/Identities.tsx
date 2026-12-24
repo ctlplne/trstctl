@@ -1290,8 +1290,13 @@ export function Identities() {
           {decommissionResult && decommissionResult.summary.total_matched > 0 && (
             <div role="status" className="mt-3 border-s-2 border-status-success ps-3 text-sm">
               <p className="font-medium">
-                {translateNow("source.cap.gov.04.matched.d376577cb5")} {decommissionResult.summary.total_matched}; revoked {decommissionResult.summary.revoked};
-                retired {decommissionResult.summary.retired}; refused {decommissionResult.summary.refused}; failed {decommissionResult.summary.failed}
+                {translateNow("identities.decommission.summary", {
+                  matched: decommissionResult.summary.total_matched,
+                  revoked: decommissionResult.summary.revoked,
+                  retired: decommissionResult.summary.retired,
+                  refused: decommissionResult.summary.refused,
+                  failed: decommissionResult.summary.failed,
+                })}
               </p>
               <ul className="mt-2 space-y-1">
                 {decommissionMore.visible.map((item, index) => (

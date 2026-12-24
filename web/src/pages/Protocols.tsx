@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { plainCapability } from "@/lib/plainValues";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { SSHSetup } from "@/pages/protocols/SSHSetup";
 import { EnrollmentSetup } from "@/pages/protocols/EnrollmentSetup";
@@ -993,7 +994,7 @@ function ProtocolOverview() {
                         <td>
                           <p className="font-medium">{protocol.name}</p>
                         </td>
-                        <td>{protocol.capability}</td>
+                        <td>{plainCapability(protocol.capability) || "-"}</td>
                         <td>
                           <ul className="grid gap-1">
                             {protocol.requirements.map((requirement) => (

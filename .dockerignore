@@ -173,6 +173,7 @@ kubeconfig
 !internal/api/platform_distribution_test.go
 !internal/api/privacy_review_contract_test.go
 !internal/api/scale_orchestration_test.go
+!internal/api/scep_issuer_test.go
 !internal/api/secret_repository_scan_test.go
 !internal/api/secret_sync_preview_contract_test.go
 !internal/api/spiffe_qualification_test.go

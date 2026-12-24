@@ -1,5 +1,6 @@
 import { DesktopReplay } from "@/components/access/DesktopReplay";
 /* eslint-disable jsx-a11y/no-noninteractive-tabindex -- The four named overflow evidence regions must accept keyboard focus so users can scroll them; Route 040 axe tests enforce the resulting behavior. */
+import { OpenTerminals } from "@/components/access/OpenTerminals";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type SyntheticEvent } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm, useWatch } from "react-hook-form";
@@ -2098,6 +2099,7 @@ function PAMFormDialog({
     unknown: t("admin.access.grantUnknown"),
   }[grantState];
   const [terminalOpen, setTerminalOpen] = useState(false);
+  const [resumeTerminalID, setResumeTerminalID] = useState<string | null>(null);
   const [emergencyConfirm, setEmergencyConfirm] = useState(false);
   const review = useApiQuery(["pam-request-progress", pending?.approval_request_id], () => api.pamRequestProgress(pending?.approval_request_id ?? ""), {
     enabled: !!pending && !created,
@@ -2230,7 +2232,13 @@ function PAMFormDialog({
             </span>
           </DetailRow>
           <DetailRow term={t("admin.access.expires")}>{formatOptionalDate(created.expires_at, formatPolicy)}</DetailRow>
-          {showBrowser && created.target_type === "ssh" ? (
+          {showBrowser && (created.target_type === "ssh" || created.target_type === "kubernetes") && !resumeTerminalID ? (
+            <OpenTerminals sessionID={created.id} onReconnect={setResumeTerminalID} />
+          ) : null}
+          {showBrowser && resumeTerminalID ? (
+            <BrowserTerminal sessionID={created.id} resumeID={resumeTerminalID} onClose={() => setResumeTerminalID(null)} />
+          ) : null}
+          {showBrowser && created.target_type === "ssh" && !resumeTerminalID ? (
             created.command_policy?.rules.length ? (
               <SSHCommandConsole sessionID={created.id} />
             ) : terminalOpen ? (

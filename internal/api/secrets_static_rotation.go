@@ -302,6 +302,7 @@ func (a *API) advanceStaticRotation(ctx context.Context, cmd store.SecretStaticR
 // staticRotationOrigin is what the queued command says about who asked for it.
 type staticRotationOrigin struct {
 	requester  string // a person, or the schedule's own authority
+	provider   string
 	reviewedAs string // SecretStaticRotationQueued.ReviewedAs
 }
 
@@ -330,7 +331,7 @@ func (a *API) withStaticRotationOrigin(ctx context.Context, tenantID, commandID 
 	if err := json.Unmarshal(event.Data, &queued); err != nil {
 		return ctx, err
 	}
-	origin := staticRotationOrigin{reviewedAs: queued.ReviewedAs}
+	origin := staticRotationOrigin{provider: queued.Provider, reviewedAs: queued.ReviewedAs}
 	if event.Actor != nil {
 		origin.requester = event.Actor.Subject
 	}

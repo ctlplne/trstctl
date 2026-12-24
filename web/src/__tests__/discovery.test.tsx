@@ -1000,7 +1000,7 @@ describe("discovery control-plane surface", () => {
     expect(within(monitoring as HTMLElement).getByText("/api/v1/discovery/findings?run_id=run-1")).toBeInTheDocument();
     const shadow = screen.getByRole("heading", { name: "Shadow NHI posture" }).closest("section");
     expect(shadow).toBeTruthy();
-    expect(within(shadow as HTMLElement).getByText("CAP-NHI-05")).toBeInTheDocument();
+    expect(within(shadow as HTMLElement).queryByText("CAP-NHI-05")).not.toBeInTheDocument();
     expect(within(shadow as HTMLElement).getByText("Unregistered")).toBeInTheDocument();
     expect(within(shadow as HTMLElement).getByText("github:user/payments-ci/pat")).toBeInTheDocument();
     expect(screen.queryByText("RAW-TOKEN-VALUE")).not.toBeInTheDocument();

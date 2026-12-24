@@ -1,4 +1,6 @@
 import { useAuth } from "@/auth/AuthProvider";
+import { plainValue } from "@/lib/plainValues";
+import { CapabilityTag } from "@/components/CapabilityTag";
 import { ShowMore, useShowMore } from "@/components/ShowMore";
 import { hasPermission } from "@/lib/access";
 import { discoveryAlertScope } from "@/lib/discoveryAlert";
@@ -1969,7 +1971,7 @@ function ShadowPosturePanel({ posture }: { posture: NHIShadowPosture | null }) {
             {t("discovery.shadow.heading")}
           </h2>
         </div>
-        <code className="text-xs text-muted-foreground">{posture.capability}</code>
+        <CapabilityTag value={posture.capability} className="text-xs text-muted-foreground" />
       </div>
       <div className="grid gap-3 md:grid-cols-3 xl:grid-cols-6">
         <ShadowMetric label={t("discovery.shadow.metricFindings")} value={posture.summary.findings} />
@@ -2007,7 +2009,7 @@ function ShadowPosturePanel({ posture }: { posture: NHIShadowPosture | null }) {
                 findings.map((finding, index) => (
                   <tr key={finding.finding_id} {...findingsMore.itemProps(index)} className="align-top">
                     <td className="font-medium">{finding.ref}</td>
-                    <td>{finding.kind}</td>
+                    <td>{plainValue("identityKind", finding.kind)}</td>
                     <td>{finding.surface || "-"}</td>
                     <td>
                       <StatusBadge vocabulary="risk" value={finding.severity} />

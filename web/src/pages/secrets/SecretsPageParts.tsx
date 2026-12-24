@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode, type RefObject } from "react";
+import { CapabilityTag } from "@/components/CapabilityTag";
 import { Copy, Loader2, PlayCircle, ShieldCheck, X } from "lucide-react";
 import { ErrorState, PermissionDeniedState, UnavailableState } from "@/components/StatePrimitives";
 import type { CapabilityExecutionPosture } from "@/lib/capabilities";
@@ -818,7 +819,7 @@ export function RepositoryScanPosture({ posture }: { posture: SecretRepositorySc
   return (
     <div className="ui-panel grid min-w-0 max-w-full grid-cols-[minmax(0,1fr)] gap-3 p-comfortable text-sm">
       <div className="flex min-w-0 flex-wrap items-center gap-3">
-        <span className="rounded-md bg-status-success/10 px-2 py-1 font-mono text-xs text-status-success">{posture.capability}</span>
+        <CapabilityTag value={posture.capability} className="rounded-md bg-status-success/10 px-2 py-1 font-mono text-xs text-status-success" />
         <span className="font-medium">{posture.served ? t("secrets.repoScan.active") : t("secrets.repoScan.unavailable")}</span>
         <span className="text-muted-foreground">{t("secrets.repoScan.ruleFloor", { scanner: posture.scanner, rules: posture.minimum_rules_active })}</span>
       </div>
@@ -880,7 +881,7 @@ export function ThirdPartyScanPosture({ posture }: { posture: ThirdPartySecretSc
   return (
     <div className="ui-panel grid min-w-0 max-w-full grid-cols-[minmax(0,1fr)] gap-3 p-comfortable text-sm">
       <div className="flex min-w-0 flex-wrap items-center gap-3">
-        <span className="rounded-md bg-status-success/10 px-2 py-1 font-mono text-xs text-status-success">{posture.capability}</span>
+        <CapabilityTag value={posture.capability} className="rounded-md bg-status-success/10 px-2 py-1 font-mono text-xs text-status-success" />
         <span className="font-medium">{posture.served ? t("secrets.thirdPartyScan.active") : t("secrets.thirdPartyScan.unavailable")}</span>
         <span className="text-muted-foreground">{t("secrets.repoScan.ruleFloor", { scanner: posture.scanner, rules: posture.minimum_rules_active })}</span>
       </div>

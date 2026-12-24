@@ -6,6 +6,8 @@ const internalVocabulary = [
   { label: "served/not-served implementation status", pattern: /\bserved\b/i },
   { label: "library-only implementation tier", pattern: /\blibrary[- ]only\b/i },
   { label: "feature ID", pattern: /\bF-\d+\b|\bF\d+\b/ },
+  { label: "capability ID", pattern: /\bCAP-[A-Z0-9]+(?:-\d+)?\b/ },
+  { label: "backlog or feature number", pattern: /\b[A-Z]{1,2}\d{1,3}-\d{1,3}\b/ },
   { label: "architecture invariant ID", pattern: /\bAN-\d+\b/ },
   { label: "internal Go package path", pattern: /\binternal\/[A-Za-z0-9_./-]+/ },
   { label: "TRSTCTL environment variable", pattern: /\bTRSTCTL_[A-Z0-9_]+\b/ },

@@ -118,8 +118,8 @@ func TestServedStaticRotationIsReviewedBeforeAnythingChanges(t *testing.T) {
 		t.Fatalf("something changed before the review: account changed=%v, secret version %d", string(okta.Password(account)) != first, version)
 	}
 	open := reviews(store.ApprovalStatusPending)
-	if len(open) != 1 || open[0].Requester != "rotation-alice" {
-		t.Fatalf("want one review, asked by the person who queued the rotation: %+v", open)
+	if len(open) != 1 || open[0].Requester != "rotation-alice" || open[0].Reason != "rotate the credential that this secret holds at provider okta-org" {
+		t.Fatalf("want one review, asked by the person who queued the rotation, that names the provider: %+v", open)
 	}
 	if status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/secrets/store/approvals/"+secretName, approver, "review-approve",
 		map[string]any{"action": "rotate", "request_id": open[0].ID, "intent_digest": open[0].IntentDigest}); status != http.StatusOK {

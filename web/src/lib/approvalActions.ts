@@ -17,11 +17,11 @@ const descriptions: Record<ApprovalActionKind, ByResource> = {
     ephemeral: ["approvals.design.action.issue", "approvals.design.consequence.issue"],
   },
   create: {
-    secret: ["approvals.design.action.create", "approvals.design.consequence.create"],
+    secret: ["approvals.design.action.createSecret", "approvals.design.consequence.createSecret"],
   },
   rotate: {
     identity: ["approvals.design.action.rotate", "approvals.design.consequence.rotate"],
-    secret: ["approvals.design.action.rotate", "approvals.design.consequence.rotate"],
+    secret: ["approvals.design.action.rotateSecret", "approvals.design.consequence.rotateSecret"],
   },
   "managedkey:rotate": {
     managed_key: ["approvals.design.action.rotate", "approvals.design.consequence.rotate"],
@@ -37,13 +37,13 @@ const descriptions: Record<ApprovalActionKind, ByResource> = {
     code_signing: ["approvals.design.action.sign", "approvals.design.consequence.sign"],
   },
   recover: {
-    secret: ["approvals.design.action.recover", "approvals.design.consequence.recover"],
+    secret: ["approvals.design.action.recoverSecret", "approvals.design.consequence.recoverSecret"],
   },
   delete: {
-    secret: ["approvals.design.action.delete", "approvals.design.consequence.delete"],
+    secret: ["approvals.design.action.deleteSecret", "approvals.design.consequence.deleteSecret"],
   },
   undelete: {
-    secret: ["approvals.design.action.undelete", "approvals.design.consequence.undelete"],
+    secret: ["approvals.design.action.undeleteSecret", "approvals.design.consequence.undeleteSecret"],
   },
   "managedkey:zeroize": {
     managed_key: ["caHierarchy.custody.actions.zeroize.label", "approvals.design.consequence.managedKeyDelete"],

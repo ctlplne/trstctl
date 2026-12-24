@@ -1,4 +1,5 @@
 import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
+import { plainCapability } from "@/lib/plainValues";
 import { useSearchParams } from "react-router-dom";
 import { CheckCircle, Play, RotateCcw, Send } from "lucide-react";
 import {
@@ -1864,7 +1865,8 @@ function OwnerRemediationQueuePanel({ queue }: { queue: OwnerRemediationQueue })
         <StatusBadge value={queue.status ?? "queued"} label={queueStatusLabel} tone={remediationRunTone(queue.status)} />
       </div>
       <p className="text-xs text-muted-foreground">
-        {translateNow("source.generated.827ec8d9f9")} {formatDateTime(queue.generated_at)} · {queue.capability}
+        {translateNow("source.generated.827ec8d9f9")} {formatDateTime(queue.generated_at)}
+        {capabilitySuffix(queue.capability)}
       </p>
       {(queue.items ?? []).length === 0 ? (
         <p className="text-sm text-muted-foreground">{t("parity.noOwnerRemediationActionsAreQueued_596b9b")}</p>
@@ -1932,4 +1934,9 @@ function IncidentDetailRow({ term, children, mono = false }: { term: string; chi
       <dd className={mono ? "break-all font-mono text-xs" : "wrap-break-word"}>{children}</dd>
     </div>
   );
+}
+
+function capabilitySuffix(value: string | undefined): string {
+  const text = plainCapability(value);
+  return text ? ` · ${text}` : "";
 }

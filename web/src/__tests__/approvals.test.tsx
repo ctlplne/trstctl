@@ -1048,7 +1048,7 @@ describe("dedicated approvals inbox", () => {
     const user = userEvent.setup();
     renderAt("/approvals");
 
-    expect(await screen.findByRole("heading", { name: "Create payments/database" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Create the secret payments/database" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Review request" }));
     await user.click(within(screen.getByRole("dialog", { name: "Review request" })).getByRole("button", { name: "Approve request" }));
 

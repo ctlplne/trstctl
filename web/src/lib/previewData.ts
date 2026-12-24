@@ -484,6 +484,7 @@ const previewReaders: Record<string, (launchSearch: string) => unknown> = {
     summary: {
       ...emptyRiskSummary,
       findings: 12,
+      total_analyzed: 40,
       dormant: 0,
       orphaned: 12,
       recommendations: 12,

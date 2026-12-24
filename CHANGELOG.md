@@ -937,6 +937,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 
 ### Console
 
+- The console says things in words: machine identities, findings, owners, ages and states instead of internal numbers and raw values.
+  A request to change a secret tells the approver what happens and that nothing has changed yet, and names the provider of a rotation.
+  Terminals of a session that are still open after a reload can be opened again or closed. No page is wider than a narrow window.
 - Lists in the console no longer end at the fifth, eighth or tenth entry: each says "Showing 5 of 37" and opens the next 20 or all of them, and a list the server cut says so. Unused identities can be handed to a new owner from the Risk page, a CA can be asked whether it would issue before it does, and a certificate the inventory lacks can be added from its public file in the import dialog.
 - Console figures that said "none" or gave a number from one page of a list now cover the whole list. The Discover page
   counts unmanaged, high-risk and drift findings and credential types over every finding
