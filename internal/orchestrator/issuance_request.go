@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/events"
@@ -348,7 +349,7 @@ func (o *Orchestrator) checkIssuanceSoleOperator(ctx context.Context, tenantID, 
 	if !isRequester {
 		return store.ErrApprovalSoleOperatorNotRequester
 	}
-	standing, err := o.store.SingleOperatorStanding(ctx, tenantID, decidedBy)
+	standing, err := o.store.SingleOperatorStanding(ctx, tenantID, decidedBy, authz.ApprovalCertificates)
 	if err != nil {
 		return err
 	}

@@ -253,7 +253,7 @@ func (a *API) approveSecretChange(w http.ResponseWriter, r *http.Request) {
 	a.mutateDurableBound(w, r, r.Header.Get("Idempotency-Key"), binding, func(ctx context.Context, tenantID string) (int, any, error) {
 		record, err := a.approvals.RecordApproval(ctx, tenantID, command)
 		if err != nil {
-			return 0, nil, a.approvalAPIErrorFor(ctx, tenantID, err)
+			return 0, nil, a.approvalAPIErrorFor(ctx, tenantID, command.kind(), err)
 		}
 		return http.StatusOK, approvalResponseFor(record, principal.Subject), nil
 	})

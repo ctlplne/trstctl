@@ -99,7 +99,7 @@ func (s *Store) SigningIntakeStandingTx(ctx context.Context, tx pgx.Tx, request 
 	if !authz.SameApprovalPrincipal(request.Requester, decider) {
 		return IntakeStandingLapsed, nil
 	}
-	standing, err := s.SingleOperatorStandingTx(ctx, tx, request.TenantID, decider)
+	standing, err := s.SingleOperatorStandingTx(ctx, tx, request.TenantID, decider, authz.ApprovalCertificates)
 	if err != nil || !standing {
 		return IntakeStandingLapsed, err
 	}

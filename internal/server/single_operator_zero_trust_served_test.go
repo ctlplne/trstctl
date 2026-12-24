@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/config"
 )
 
@@ -47,7 +48,7 @@ func TestServedSingleOperatorRefusedInZeroTrustApprovalMode(t *testing.T) {
 	if code, body := doBearer(t, h.ts, http.MethodPut, "/api/v1/tenant/single-operator", admin, "so-on", map[string]any{"enabled": true}); code != http.StatusOK {
 		t.Fatalf("enable = HTTP %d %s", code, body)
 	}
-	standing, err := h.store.SingleOperatorStanding(t.Context(), h.tenant, "alice@customer.test")
+	standing, err := h.store.SingleOperatorStanding(t.Context(), h.tenant, "alice@customer.test", authz.ApprovalCertificates)
 	if err != nil || !standing {
 		t.Fatalf("standing before the pin = %v %v, want true", standing, err)
 	}
@@ -56,7 +57,7 @@ func TestServedSingleOperatorRefusedInZeroTrustApprovalMode(t *testing.T) {
 	}
 
 	// Decision time: the setting is still on, but gives no standing.
-	standing, err = h.store.SingleOperatorStanding(t.Context(), h.tenant, "alice@customer.test")
+	standing, err = h.store.SingleOperatorStanding(t.Context(), h.tenant, "alice@customer.test", authz.ApprovalCertificates)
 	if err != nil || standing {
 		t.Fatalf("standing in zero-trust approval mode = %v %v, want false", standing, err)
 	}

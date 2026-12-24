@@ -672,7 +672,7 @@ func (a *API) approveCACeremony(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			switch {
 			case errors.Is(err, store.ErrCeremonySoleOperatorUnavailable):
-				return 0, nil, a.soleOperatorUnavailable(ctx, tenantID)
+				return 0, nil, a.soleOperatorUnavailable(ctx, tenantID, authz.ApprovalCACeremonies)
 			case errors.Is(err, store.ErrCeremonySoleOperatorNotOpener):
 				return 0, nil, errStatus(http.StatusForbidden, "single_operator is for the ceremony opener approving their own ceremony; approve without it")
 			case errors.Is(err, store.ErrSelfApproval):

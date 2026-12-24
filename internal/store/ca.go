@@ -474,8 +474,8 @@ var ErrKeyCeremonyQuorumNotMet = errors.New("store: key ceremony quorum not met"
 
 var (
 	// ErrCeremonySoleOperatorUnavailable refuses an opener's approval of their
-	// own ceremony when single-operator mode is off or another member can
-	// operate the tenant.
+	// own ceremony when single-operator mode is off or another person
+	// can decide CA ceremonies.
 	ErrCeremonySoleOperatorUnavailable = errors.New("store: single-operator approval is not available for this tenant")
 	// ErrCeremonySoleOperatorNotOpener refuses a single-operator approval from
 	// anyone but the ceremony's opener.
@@ -560,7 +560,7 @@ func (s *Store) SoleOperatorCeremonyApprovalAllowedTx(ctx context.Context, tx pg
 	if !own {
 		return ErrCeremonySoleOperatorNotOpener
 	}
-	standing, err := s.SingleOperatorStandingTx(ctx, tx, tenantID, custodian)
+	standing, err := s.SingleOperatorStandingTx(ctx, tx, tenantID, custodian, authz.ApprovalCACeremonies)
 	if err != nil {
 		return err
 	}

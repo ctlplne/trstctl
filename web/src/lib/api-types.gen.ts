@@ -13756,6 +13756,7 @@ export interface SingleOperator {
   configured: boolean;
   enabled: boolean;
   guidance: string;
+  kinds: ({ kind: "certificates" | "code_signing" | "profiles" | "ca_ceremonies" | "secrets" | "managed_keys" | "privileged_access" | "access_changes" | "access_bundles" | "access_reviews" | "ssh_krl" | "uncertain_deliveries" | "assistant_tool_calls"; may_approve_alone: boolean; operations: string[]; others_who_decide: string[]; title: string; you_can_decide: boolean })[];
   only_operator?: boolean;
   secret_change_approval_required?: boolean;
   set_at: string;

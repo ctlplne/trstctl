@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -27,14 +28,14 @@ func TestDiagnoseSingleOperatorNamesWhoCanOperate(t *testing.T) {
 	member("jane@example.test", "admin")
 	member("auditor@example.test", "auditor")
 
-	d, err := st.DiagnoseSingleOperator(ctx, tenantA, "bootstrap-admin")
+	d, err := st.DiagnoseSingleOperator(ctx, tenantA, "bootstrap-admin", authz.ApprovalCertificates)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if d.Enabled || d.SubjectOperates || !slices.Equal(d.Operators, []string{"jane@example.test"}) {
 		t.Fatalf("diagnosis for a token of another subject = %+v; want mode off, only jane operating, subject not among them", d)
 	}
-	if d, err = st.DiagnoseSingleOperator(ctx, tenantA, "jane@example.test"); err != nil || !d.SubjectOperates {
+	if d, err = st.DiagnoseSingleOperator(ctx, tenantA, "jane@example.test", authz.ApprovalCertificates); err != nil || !d.SubjectOperates {
 		t.Fatalf("diagnosis for the operator = %+v (%v); want the subject among the operators", d, err)
 	}
 }
@@ -69,7 +70,7 @@ func TestOnlyPeopleWhoCanDecideEndSingleOperatorStanding(t *testing.T) {
 	}
 	only := func(want bool, why string) {
 		t.Helper()
-		if got, err := st.OnlyOperator(ctx, tenantA, "jane"); err != nil || got != want {
+		if got, err := st.OnlyOperator(ctx, tenantA, "jane", authz.ApprovalCertificates); err != nil || got != want {
 			t.Errorf("%s: jane is the only operator = %v (%v), want %v", why, got, err, want)
 		}
 	}
@@ -98,7 +99,7 @@ func TestOnlyPeopleWhoCanDecideEndSingleOperatorStanding(t *testing.T) {
 	only(true, "a member who signs in through an identity provider")
 	signIn("ops@corp.test", "group_rule", "operator")
 	only(false, "a person whose identity provider makes them an operator")
-	d, err := st.DiagnoseSingleOperator(ctx, tenantA, "jane")
+	d, err := st.DiagnoseSingleOperator(ctx, tenantA, "jane", authz.ApprovalCertificates)
 	if err != nil || !slices.Equal(d.Operators, []string{"jane", "ops@corp.test"}) {
 		t.Fatalf("operators = %v (%v), want jane and ops@corp.test", d.Operators, err)
 	}

@@ -16,8 +16,8 @@ import (
 
 // singleOperatorGuidance is the operator-facing description of the switch.
 const singleOperatorGuidance = "Single-operator mode lets the only operator of this tenant approve their own " +
-	"requests. It applies only while nobody else can operate this tenant (people who can only look, ask for " +
-	"certificates or answer notices do not count). Each such approval is recorded as a single-operator approval in this tenant's " +
+	"requests. It applies to a kind of request only while nobody else holds the right that decides it " +
+	"(see kinds). Each such approval is recorded as a single-operator approval in this tenant's " +
 	"history. It is not available under regulated governance. This setting governs who may review a request. Each operation has its own approval policy."
 
 // singleOperatorRoutes serves the tenant's single-operator setting. Reading
@@ -35,16 +35,21 @@ type singleOperatorBody struct {
 }
 
 type singleOperatorResponse struct {
-	Configured           bool   `json:"configured"`
-	Enabled              bool   `json:"enabled"`
-	SetBy                string `json:"set_by"`
-	SetAt                string `json:"set_at"`
-	Available            bool   `json:"available"`
-	SoleOperatorStanding bool   `json:"sole_operator_standing"`
-	// OnlyOperator says that nobody else can operate the tenant, whether or not the mode is
-	// on. With the mode off, such a caller's own requests wait for an approver who does not
-	// exist, so a client offers to turn it on.
+	Configured bool   `json:"configured"`
+	Enabled    bool   `json:"enabled"`
+	SetBy      string `json:"set_by"`
+	SetAt      string `json:"set_at"`
+	Available  bool   `json:"available"`
+	// SoleOperatorStanding is true when the caller may approve their own request alone for
+	// every kind they can decide; Kinds has the answer for each kind.
+	SoleOperatorStanding bool `json:"sole_operator_standing"`
+	// OnlyOperator says that nobody else can decide anything that the caller can decide,
+	// whether or not the mode is on. With the mode off, such a caller's own requests wait for
+	// an approver who does not exist. A screen about one kind of request reads Kinds instead.
 	OnlyOperator bool `json:"only_operator"`
+	// Kinds says, for each kind of request, whether the caller may approve their own request
+	// of that kind alone now, and who else can decide it.
+	Kinds []singleOperatorKind `json:"kinds"`
 	// ZeroTrustApproval is true while this tenant runs zero-trust approval
 	// mode (its own approver key is pinned in the signer). The setting then
 	// cannot be turned on and gives no standing.
@@ -53,12 +58,56 @@ type singleOperatorResponse struct {
 	SecretChangeApprovalRequired *bool  `json:"secret_change_approval_required,omitempty"`
 }
 
+// singleOperatorKind is one kind of request in the setting's answer.
+type singleOperatorKind struct {
+	Kind  string `json:"kind"`
+	Title string `json:"title"`
+	// MayApproveAlone is true when the mode is on and the caller holds the right that decides
+	// this kind and nobody else does.
+	MayApproveAlone bool `json:"may_approve_alone"`
+	// OthersWhoDecide names the people besides the caller who can decide this kind.
+	OthersWhoDecide []string `json:"others_who_decide"`
+	// Operations are the resource and action pairs of the approval queue ("identity/issue")
+	// that belong to this kind, so a screen can find the kind of a request it lists.
+	Operations []string `json:"operations"`
+	// YouCanDecide is true when the caller holds the right that decides this kind.
+	YouCanDecide bool `json:"you_can_decide"`
+}
+
+func kindOperations(kind authz.ApprovalKind) []string {
+	operations := []string{}
+	for _, op := range authz.ApprovalOperations() {
+		if op.Kind == kind {
+			for _, action := range op.Actions {
+				operations = append(operations, op.Resource+"/"+action)
+			}
+		}
+	}
+	return operations
+}
+
+func singleOperatorKindNames() []string {
+	var names []string
+	for _, kind := range authz.ApprovalKinds() {
+		names = append(names, string(kind))
+	}
+	return names
+}
+
 func (a *API) singleOperatorFrom(ctx context.Context, p store.SingleOperatorPolicy, found bool) singleOperatorResponse {
 	zeroTrust := a.store != nil && a.store.TenantApprovalPinned(p.TenantID)
 	out := singleOperatorResponse{Configured: found, Enabled: p.Enabled, SetBy: p.SetBy,
 		Available: !a.regulatedGovernance && !zeroTrust, ZeroTrustApproval: zeroTrust, Guidance: singleOperatorGuidance}
-	out.SoleOperatorStanding = out.Enabled && out.Available && a.hasSingleOperatorStanding(ctx, p.TenantID)
-	out.OnlyOperator = a.isOnlyOperator(ctx, p.TenantID)
+	out.Kinds = a.singleOperatorKinds(ctx, p.TenantID, out.Available)
+	// The two summary fields hold only when they hold for everything the caller can decide.
+	decidesAny, anyWithOthers, anyNotAlone := false, false, false
+	for _, k := range out.Kinds {
+		decidesAny = decidesAny || k.YouCanDecide
+		anyWithOthers = anyWithOthers || k.YouCanDecide && len(k.OthersWhoDecide) > 0
+		anyNotAlone = anyNotAlone || k.YouCanDecide && !k.MayApproveAlone
+	}
+	out.OnlyOperator = decidesAny && !anyWithOthers
+	out.SoleOperatorStanding = decidesAny && !anyNotAlone
 	if a.secrets != nil {
 		required := a.gate.RequireApproval
 		out.SecretChangeApprovalRequired = &required
@@ -113,75 +162,104 @@ func (a *API) putSingleOperator(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// singleOperatorKinds reads the caller's standing for every kind of request with the same
+// check that the approval transaction makes. A read failure must never suggest that the
+// exception is available.
+func (a *API) singleOperatorKinds(ctx context.Context, tenantID string, available bool) []singleOperatorKind {
+	out := make([]singleOperatorKind, 0, len(authz.ApprovalKinds()))
+	var standings []store.KindStanding
+	if a.store != nil {
+		standings, _ = a.store.SingleOperatorStandings(ctx, tenantID, principalSubject(ctx))
+	}
+	principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
+	for _, st := range standings {
+		decides := principal.Can(st.Kind.Right(), authz.Scope{TenantID: tenantID})
+		out = append(out, singleOperatorKind{Kind: string(st.Kind), Title: st.Kind.Title(), OthersWhoDecide: st.Others, Operations: kindOperations(st.Kind),
+			MayApproveAlone: available && st.Alone && decides, YouCanDecide: decides})
+	}
+	return out
+}
+
 // Use the same membership and tenant checks as the approval transaction.
 // A read failure must never suggest that the exception is available.
-func (a *API) hasSingleOperatorStanding(ctx context.Context, tenantID string) bool {
+func (a *API) hasSingleOperatorStanding(ctx context.Context, tenantID string, kind authz.ApprovalKind) bool {
 	if a.store == nil || a.regulatedGovernance {
 		return false
 	}
-	ok, err := a.store.SingleOperatorStanding(ctx, tenantID, principalSubject(ctx))
+	ok, err := a.store.SingleOperatorStanding(ctx, tenantID, principalSubject(ctx), kind)
 	return err == nil && ok
 }
 
-func (a *API) isOnlyOperator(ctx context.Context, tenantID string) bool {
+func (a *API) isOnlyOperator(ctx context.Context, tenantID string, kind authz.ApprovalKind) bool {
 	if a.store == nil {
 		return false
 	}
-	only, err := a.store.OnlyOperator(ctx, tenantID, principalSubject(ctx))
+	only, err := a.store.OnlyOperator(ctx, tenantID, principalSubject(ctx), kind)
 	return err == nil && only
 }
 
 // singleOperatorHint is the sentence a refusal appends when the caller tried to
-// approve their own request and nobody else can: with the mode on, that they may
+// approve their own request and nobody else can decide it: with the mode on, that they may
 // mark the approval; with it off, how to turn it on. It is empty otherwise, so a
 // two-person tenant never hears about an option it does not have.
-func (a *API) singleOperatorHint(ctx context.Context, tenantID string) string {
-	if a.hasSingleOperatorStanding(ctx, tenantID) {
-		return `; single-operator mode is on for this tenant, so if you are its only operator, send "single_operator": true with this approval`
+func (a *API) singleOperatorHint(ctx context.Context, tenantID string, kind authz.ApprovalKind) string {
+	if a.hasSingleOperatorStanding(ctx, tenantID, kind) {
+		return `; single-operator mode is on for this tenant, so if you are the only one who can decide ` + kindTitle(kind) + `, send "single_operator": true with this approval`
 	}
-	if a.store == nil || a.regulatedGovernance || a.store.TenantApprovalPinned(tenantID) || !a.isOnlyOperator(ctx, tenantID) {
+	if a.store == nil || a.regulatedGovernance || a.store.TenantApprovalPinned(tenantID) || !a.isOnlyOperator(ctx, tenantID, kind) {
 		return ""
 	}
-	return `; nobody else can operate this tenant, so an administrator may turn on single-operator mode (PUT /api/v1/tenant/single-operator with "enabled": true) and approve it alone`
+	return `; nobody else can decide ` + kindTitle(kind) + `, so an administrator may turn on single-operator mode (PUT /api/v1/tenant/single-operator with "enabled": true) and approve it alone`
 }
 
 // ceremonySoleOperatorHint is singleOperatorHint for a CA ceremony, which the command line approves
 // with a flag: with the mode on it names the flag.
 func (a *API) ceremonySoleOperatorHint(ctx context.Context, tenantID string) string {
-	if a.hasSingleOperatorStanding(ctx, tenantID) {
+	if a.hasSingleOperatorStanding(ctx, tenantID, authz.ApprovalCACeremonies) {
 		return `; single-operator mode is on for this tenant, so if you are its only operator, approve your own ceremony with trstctl-cli ca ceremonies approve <id> --single-operator=true`
 	}
-	return a.singleOperatorHint(ctx, tenantID)
+	return a.singleOperatorHint(ctx, tenantID, authz.ApprovalCACeremonies)
+}
+
+// kindTitle names a kind of request in a sentence, with a plain fallback for a kind that has
+// no entry.
+func kindTitle(kind authz.ApprovalKind) string {
+	if title := kind.Title(); title != "" {
+		return title
+	}
+	return "this kind of request"
 }
 
 // selfApprovalRefusal is the 403 for a requester deciding their own request,
 // with the single-operator hint when it applies.
-func (a *API) selfApprovalRefusal(ctx context.Context, tenantID, base string) *apiError {
-	return errStatus(http.StatusForbidden, base+a.singleOperatorHint(ctx, tenantID))
+func (a *API) selfApprovalRefusal(ctx context.Context, tenantID string, kind authz.ApprovalKind, base string) *apiError {
+	return errStatus(http.StatusForbidden, base+a.singleOperatorHint(ctx, tenantID, kind))
 }
 
 // approvalAPIErrorFor is approvalAPIError for a caller whose tenant is known:
 // a self-decision refusal carries the single-operator hint when it applies.
-func (a *API) approvalAPIErrorFor(ctx context.Context, tenantID string, err error) error {
+func (a *API) approvalAPIErrorFor(ctx context.Context, tenantID string, kind authz.ApprovalKind, err error) error {
 	if errors.Is(err, store.ErrApprovalSelfDecision) || errors.Is(err, store.ErrSelfIssuanceApproval) {
-		return a.selfApprovalRefusal(ctx, tenantID, "approval requester cannot approve their own request")
+		return a.selfApprovalRefusal(ctx, tenantID, kind, "approval requester cannot approve their own request")
 	}
 	if errors.Is(err, store.ErrApprovalSoleOperatorUnavailable) {
-		return a.soleOperatorUnavailable(ctx, tenantID)
+		return a.soleOperatorUnavailable(ctx, tenantID, kind)
 	}
 	return approvalAPIError(err)
 }
 
 // SoleOperatorUnavailableText is the refusal of a single-operator mark by subject. It says
 // which of the reasons holds: the tenant has not turned the mode on, the tenant runs
-// zero-trust approval, or someone else can operate the tenant. When the only operator is not
-// the subject, which is what happens to a token created for another subject, it names both.
-func SoleOperatorUnavailableText(d store.SingleOperatorDiagnosis, subject string) string {
-	return soleOperatorText(d, subject, "approval", "approve")
+// zero-trust approval, or someone else can decide the kind of request. When the only person
+// who can decide is not the subject, which is what happens to a token created for another
+// subject, it names both.
+func SoleOperatorUnavailableText(d store.SingleOperatorDiagnosis, subject string, kind authz.ApprovalKind) string {
+	return soleOperatorText(d, subject, kind, "approval", "approve")
 }
 
 // soleOperatorText is SoleOperatorUnavailableText for a decision called act, made by verb.
-func soleOperatorText(d store.SingleOperatorDiagnosis, subject, act, verb string) string {
+func soleOperatorText(d store.SingleOperatorDiagnosis, subject string, kind authz.ApprovalKind, act, verb string) string {
+	title := kindTitle(kind)
 	prefix := "single-operator " + act + " is not available: "
 	var reasons []string
 	switch {
@@ -199,33 +277,33 @@ func soleOperatorText(d store.SingleOperatorDiagnosis, subject, act, verb string
 	switch {
 	case len(others) == 0:
 	case !d.SubjectOperates && len(others) == 1:
-		reasons = append(reasons, fmt.Sprintf("you are acting as %q, but the only operator of this tenant is %q; %s with a sign-in or a token of %q (trstctl-cli token create makes one)", subject, others[0], verb, others[0]))
+		reasons = append(reasons, fmt.Sprintf("you are acting as %q, but the only person who can decide %s is %q; %s with a sign-in or a token of %q (trstctl-cli token create makes one)", subject, title, others[0], verb, others[0]))
 	case d.SubjectOperates:
-		reasons = append(reasons, fmt.Sprintf("another member can operate this tenant (%s) and must %s", strings.Join(others, ", "), verb))
+		reasons = append(reasons, fmt.Sprintf("%s can also decide %s, so one of you approves the other's", strings.Join(others, ", "), title))
 	default:
-		reasons = append(reasons, fmt.Sprintf("you are acting as %q, and these members can operate this tenant, so one of them must %s: %s", subject, verb, strings.Join(others, ", ")))
+		reasons = append(reasons, fmt.Sprintf("you are acting as %q, and these members can decide %s, so one of them must %s: %s", subject, title, verb, strings.Join(others, ", ")))
 	}
 	if len(reasons) == 0 {
-		return prefix + "the tenant has not turned single-operator mode on, or another member can operate this tenant and must " + verb
+		return prefix + "the tenant has not turned single-operator mode on, or someone else can decide " + title + " and must " + verb
 	}
 	return prefix + strings.Join(reasons, "; ")
 }
 
 // soleOperatorUnavailable is the 403 for a single-operator mark that holds no standing. A
 // failure to read the reasons gives the general text, never a different refusal.
-func (a *API) soleOperatorUnavailable(ctx context.Context, tenantID string) *apiError {
-	return a.soleOperatorRefusal(ctx, tenantID, "approval", "approve")
+func (a *API) soleOperatorUnavailable(ctx context.Context, tenantID string, kind authz.ApprovalKind) *apiError {
+	return a.soleOperatorRefusal(ctx, tenantID, kind, "approval", "approve")
 }
 
-func (a *API) soleOperatorRefusal(ctx context.Context, tenantID, act, verb string) *apiError {
+func (a *API) soleOperatorRefusal(ctx context.Context, tenantID string, kind authz.ApprovalKind, act, verb string) *apiError {
 	subject := principalSubject(ctx)
 	var d store.SingleOperatorDiagnosis
 	err := errors.New("no store")
 	if a.store != nil {
-		d, err = a.store.DiagnoseSingleOperator(ctx, tenantID, subject)
+		d, err = a.store.DiagnoseSingleOperator(ctx, tenantID, subject, kind)
 	}
 	if err != nil {
-		return errStatus(http.StatusForbidden, "single-operator "+act+" is not available: the tenant has not turned single-operator mode on, or another member can operate this tenant and must "+verb)
+		return errStatus(http.StatusForbidden, "single-operator "+act+" is not available: the tenant has not turned single-operator mode on, or someone else can decide "+kindTitle(kind)+" and must "+verb)
 	}
-	return errStatus(http.StatusForbidden, soleOperatorText(d, subject, act, verb))
+	return errStatus(http.StatusForbidden, soleOperatorText(d, subject, kind, act, verb))
 }

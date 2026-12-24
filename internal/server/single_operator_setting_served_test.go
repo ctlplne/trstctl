@@ -148,3 +148,40 @@ func TestServedOnlyOperatorHearsAboutSingleOperatorMode(t *testing.T) {
 		t.Fatal("the list does not hold exactly the two waiting ceremonies")
 	}
 }
+
+// A developer who only handles secrets ends the only administrator's standing for stored
+// secrets and for nothing else: the answer lists each kind of request, and certificate
+// requests are still approved alone.
+func TestServedSingleOperatorStandingIsListedPerKindOfRequest(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	alone := seedScopedTokenSubject(t, h.store, h.tenant, "alice@customer.test", "*")
+	const path = "/api/v1/tenant/single-operator"
+	if status, body := secretsReqKey(t, h, http.MethodPut, path, alone, "kinds-on", map[string]any{"enabled": true}); status != http.StatusOK {
+		t.Fatalf("turn the mode on = %d %s", status, body)
+	}
+	if status, body := secretsReqKey(t, h, http.MethodPut, "/api/v1/access/members/dev@customer.test", alone, "kinds-dev",
+		map[string]any{"roles": []string{"secrets-developer"}}); status != http.StatusOK {
+		t.Fatalf("invite the developer = %d %s", status, body)
+	}
+	status, body := secretsReq(t, h, http.MethodGet, path, alone, nil)
+	var got struct {
+		Standing bool `json:"sole_operator_standing"`
+		Kinds    []struct {
+			Kind   string   `json:"kind"`
+			Alone  bool     `json:"may_approve_alone"`
+			Others []string `json:"others_who_decide"`
+		}
+	}
+	if err := json.Unmarshal(body, &got); err != nil || status != http.StatusOK {
+		t.Fatalf("read the setting = %d %s, %v", status, body, err)
+	}
+	if len(got.Kinds) == 0 || got.Standing {
+		t.Fatalf("answer = %s, want a list of kinds and no standing for the whole", body)
+	}
+	for _, k := range got.Kinds {
+		wantAlone := k.Kind != "secrets"
+		if k.Alone != wantAlone || (k.Kind == "secrets") != (len(k.Others) == 1 && k.Others[0] == "dev@customer.test") {
+			t.Errorf("kind %s: may_approve_alone=%t others=%v, want alone=%t", k.Kind, k.Alone, k.Others, wantAlone)
+		}
+	}
+}

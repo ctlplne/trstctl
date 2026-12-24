@@ -4161,7 +4161,7 @@ export const messages = {
   },
   "wizard.organization.approvalHelp": {
     defaultMessage:
-      "“Me and others” requires another reviewer when approval is needed. With “Just me”, the sole operator may explicitly approve eligible requests. Each approval is audited. Once another operator joins, a different person must approve.",
+      "“Me and others” requires another reviewer when approval is needed. With “Just me”, the sole operator may explicitly approve eligible requests. Each approval is audited. Once another person who can decide a kind of request joins, that person must approve it.",
     description: "First-run organization settings.",
   },
   "wizard.organization.save": { defaultMessage: "Save and continue", description: "First-run organization settings." },
@@ -43853,11 +43853,11 @@ export const messages = {
   },
   "singleOperator.intro": {
     defaultMessage:
-      "Lets the only operator of this tenant approve their own requests. It applies only while no other member can operate the tenant, so it stops applying as soon as a second operator exists. Each such approval is recorded as a single-operator approval in this tenant's history, and nobody uses it by accident: the approver has to choose it each time.",
+      "Lets the only operator of this tenant approve their own requests. It applies to a kind of request only while nobody else can decide that kind, so it stops applying as soon as a second person who can decide it exists. Each such approval is recorded as a single-operator approval in this tenant's history, and nobody uses it by accident: the approver has to choose it each time.",
     description: "Plain-language explanation of the tenant's single-operator mode setting.",
   },
   "singleOperator.noStanding": {
-    defaultMessage: "You need another operator to review your requests. The current membership check does not allow you to approve your own work.",
+    defaultMessage: "For some kinds of request you need another person to review them. The list below says which.",
     description: "The setting is enabled but the current caller has no sole-operator standing.",
   },
   "singleOperator.state.on": {
@@ -43880,10 +43880,30 @@ export const messages = {
     defaultMessage: "Never changed. It has been off since this tenant was created.",
     description: "Shown when the single-operator setting has never been changed.",
   },
+  "singleOperator.kinds.heading": {
+    defaultMessage: "Who can decide each kind of request",
+    description: "Heading of the list that shows, for each kind of request, whether the person may approve alone.",
+  },
+  "singleOperator.kinds.alone": {
+    defaultMessage: "You approve alone.",
+    description: "A kind of request that the person may approve alone now.",
+  },
+  "singleOperator.kinds.others": {
+    defaultMessage: "{names} can also decide it, so one of you approves the other's.",
+    description: "A kind of request that others can decide too. {names} lists them.",
+  },
+  "singleOperator.kinds.onlyYou": {
+    defaultMessage: "Only you can decide it. Turn on the mode to approve it alone.",
+    description: "A kind of request that only the person can decide, while the mode is off.",
+  },
+  "singleOperator.kinds.notYou": {
+    defaultMessage: "You cannot decide it.",
+    description: "A kind of request that the person has no right to decide.",
+  },
   "singleOperator.offer.label": { defaultMessage: "Approve on your own", description: "Label of the offer to turn on single-operator mode." },
   "singleOperator.offer.body": {
     defaultMessage:
-      "Nobody else can operate this tenant, so nobody else can approve this. In single-operator mode you approve your own requests, and the history marks each such approval. The mode stops applying as soon as another operator joins.",
+      "Nobody else can decide this kind of request, so nobody else can approve it. In single-operator mode you approve your own requests, and the history marks each such approval. The mode stops applying to it as soon as another person who can decide it joins.",
     description: "Offer shown to the only operator beside their own waiting request.",
   },
   "singleOperator.turnOn": { defaultMessage: "Turn on single-operator mode", description: "Action that turns on the single-operator setting." },
@@ -43925,7 +43945,7 @@ export const messages = {
   },
   "singleOperator.approve.confirmBody": {
     defaultMessage:
-      "You opened this request. Single-operator mode is on, so you can approve it yourself while no other operator can. It will be recorded as a single-operator approval. If another operator now exists, the server refuses.",
+      "You opened this request. Single-operator mode is on, so you can approve it yourself while nobody else can decide it. It will be recorded as a single-operator approval. If somebody else who can decide it now exists, the server refuses.",
     description: "Explains what a single-operator approval records before it is sent.",
   },
   "singleOperator.approve.confirm": {

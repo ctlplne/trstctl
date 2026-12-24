@@ -544,7 +544,7 @@ function CeremonyPanel({
           {reason}
         </p>
       )}
-      <OnlyOperatorOffer wanted={canWrite && owned && !complete} />
+      <OnlyOperatorOffer wanted={canWrite && owned && !complete} pick={{ kind: "ca_ceremonies" }} />
       <dl className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <CeremonyValue label="Purpose" value={ceremony.purpose} mono />
         <CeremonyValue label="Approvals" value={`${ceremony.approvals} / ${ceremony.threshold} approvals`} />

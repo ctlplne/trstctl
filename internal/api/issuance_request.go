@@ -310,7 +310,7 @@ func principalSubject(ctx context.Context) string {
 
 func (a *API) canSuggestSoleIssuance(ctx context.Context, tenantID string) bool {
 	principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
-	return principal.Can(authz.CertsIssue, authz.Scope{TenantID: tenantID}) && a.hasSingleOperatorStanding(ctx, tenantID)
+	return principal.Can(authz.CertsIssue, authz.Scope{TenantID: tenantID}) && a.hasSingleOperatorStanding(ctx, tenantID, authz.ApprovalCertificates)
 }
 
 func (a *API) issuanceRequestPreview(ctx context.Context, tenantID string, body issuanceRequestBody) (issuanceRequestPreviewResponse, error) {
@@ -709,12 +709,12 @@ func (a *API) decideIssuanceRequest(to string) http.HandlerFunc {
 				}
 				if errors.Is(err, issuancerequest.ErrRequesterCannotDecide) {
 					if to == issuancerequest.StateApproved {
-						return 0, nil, a.selfApprovalRefusal(ctx, tenantID, err.Error())
+						return 0, nil, a.selfApprovalRefusal(ctx, tenantID, authz.ApprovalCertificates, err.Error())
 					}
 					return 0, nil, errStatusFrom(http.StatusForbidden, err)
 				}
 				if errors.Is(err, store.ErrApprovalSoleOperatorUnavailable) {
-					return 0, nil, a.soleOperatorUnavailable(ctx, tenantID)
+					return 0, nil, a.soleOperatorUnavailable(ctx, tenantID, authz.ApprovalCertificates)
 				}
 				if errors.Is(err, store.ErrApprovalSoleOperatorNotRequester) {
 					return 0, nil, errStatus(http.StatusForbidden, "single_operator is for the requester approving their own request; approve without it")

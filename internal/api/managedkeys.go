@@ -898,7 +898,7 @@ func (a *API) approveManagedKeyAction(w http.ResponseWriter, r *http.Request) {
 	a.mutateWithRecorder(w, r, idempotencyKey, binding, func(ctx context.Context, tenantID string) (int, any, error) {
 		record, recordErr := a.approvals.RecordApproval(ctx, tenantID, command)
 		if recordErr != nil {
-			return 0, nil, a.approvalAPIErrorFor(ctx, tenantID, recordErr)
+			return 0, nil, a.approvalAPIErrorFor(ctx, tenantID, command.kind(), recordErr)
 		}
 		return http.StatusOK, managedKeyApprovalResponse{
 			Resource: req.KeyID, Action: canonicalAction, Approver: approver, Approvals: record.ApprovalCount,

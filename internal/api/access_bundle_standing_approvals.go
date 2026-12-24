@@ -187,12 +187,12 @@ func (a *API) grantAccessBundleStandingApproval(w http.ResponseWriter, r *http.R
 				// The tenant's only operator may approve their own runs in
 				// advance: the live standing is checked here, and again each
 				// time the approval would apply.
-				standing, err := a.store.SingleOperatorStanding(work, tenantID, principal.Subject)
+				standing, err := a.store.SingleOperatorStanding(work, tenantID, principal.Subject, authz.ApprovalAccessBundles)
 				if err != nil {
 					return err
 				}
 				if !standing {
-					return a.soleOperatorUnavailable(ctx, tenantID)
+					return a.soleOperatorUnavailable(ctx, tenantID, authz.ApprovalAccessBundles)
 				}
 			} else {
 				grants, err := a.store.LiveAccessBundleGrants(work, tenantID, principal.Subject, time.Now().UTC())
@@ -200,14 +200,14 @@ func (a *API) grantAccessBundleStandingApproval(w http.ResponseWriter, r *http.R
 					return err
 				}
 				if slices.ContainsFunc(grants, func(g store.AccessBundleGrant) bool { return g.BundleID == bundle.ID }) {
-					return errStatus(http.StatusForbidden, "this bundle is granted to you: a standing approval for it must come from someone it is not granted to"+a.singleOperatorHint(ctx, tenantID))
+					return errStatus(http.StatusForbidden, "this bundle is granted to you: a standing approval for it must come from someone it is not granted to"+a.singleOperatorHint(ctx, tenantID, authz.ApprovalAccessBundles))
 				}
 				issued, err := a.store.HasLiveAccessBundleRunIssuedBy(work, tenantID, bundle.ID, principal.Subject, time.Now().UTC())
 				if err != nil {
 					return err
 				}
 				if issued {
-					return errStatus(http.StatusForbidden, "you issued a live run for this bundle: revoke it before granting a standing approval"+a.singleOperatorHint(ctx, tenantID))
+					return errStatus(http.StatusForbidden, "you issued a live run for this bundle: revoke it before granting a standing approval"+a.singleOperatorHint(ctx, tenantID, authz.ApprovalAccessBundles))
 				}
 			}
 			return a.orch.GrantAccessBundleStandingApproval(work, tenantID, projections.AccessBundleStandingApprovalGranted{

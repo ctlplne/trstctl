@@ -1011,7 +1011,7 @@ func (o *Orchestrator) ApproveProfileEditAs(ctx context.Context, tenantID, reque
 		if !own {
 			return parked, store.ErrApprovalSoleOperatorNotRequester
 		}
-		standing, err := o.store.SingleOperatorStanding(ctx, tenantID, approver)
+		standing, err := o.store.SingleOperatorStanding(ctx, tenantID, approver, authz.ApprovalProfiles)
 		if err != nil {
 			return store.ProfileEditApproval{}, err
 		}

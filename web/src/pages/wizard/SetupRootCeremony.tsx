@@ -98,7 +98,7 @@ export function SetupRootCeremony({
     ceremony.refetch();
   }
   const isOpener = isSignedInPerson(row?.opener, user);
-  const sole = useSingleOperatorMode(isOpener && row?.status === "pending");
+  const sole = useSingleOperatorMode(isOpener && row?.status === "pending", { kind: "ca_ceremonies" });
   async function action(operation: () => Promise<void>) {
     if (running.current) return;
     running.current = true;
@@ -187,7 +187,7 @@ export function SetupRootCeremony({
             {t("wizard.authority.refresh")}
           </Button>
           {sole && !quorum && <SingleOperatorApproveAction busy={busy} onConfirm={() => action(approve)} />}
-          <OnlyOperatorOffer wanted={isOpener && row?.status === "pending" && !quorum} />
+          <OnlyOperatorOffer wanted={isOpener && row?.status === "pending" && !quorum} pick={{ kind: "ca_ceremonies" }} />
           <Button type="button" disabled={busy || !row || (!quorum && !creating && !resultID)} onClick={() => void action(create)}>
             {t(recordedRoot ? "wizard.authority.selectCreated" : creating || resultID ? "wizard.authority.recover" : "wizard.authority.create")}
           </Button>

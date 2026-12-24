@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"trstctl.com/trstctl/internal/authz"
 )
 
 var (
@@ -89,7 +91,7 @@ func (s *Store) CheckAccessChangeDecisionAuthoritySoleTx(ctx context.Context, tx
 		if !own {
 			return ErrApprovalSoleOperatorNotRequester
 		}
-		standing, err := s.SingleOperatorStandingTx(ctx, tx, tenantID, approver)
+		standing, err := s.SingleOperatorStandingTx(ctx, tx, tenantID, approver, authz.ApprovalAccessChanges)
 		if err != nil {
 			return err
 		}

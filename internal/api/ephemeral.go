@@ -419,7 +419,7 @@ func (a *API) approveEphemeralCredential(w http.ResponseWriter, r *http.Request)
 	a.mutateDurableBound(w, r, idempotencyKey, binding, func(ctx context.Context, tenantID string) (int, any, error) {
 		approval, err := a.ephemeral.ApproveEphemeralCredential(ctx, tenantID, requestID, command.IntentDigest, principal.Subject, command.SoleOperator)
 		if err != nil {
-			return 0, nil, a.approvalAPIErrorFor(ctx, tenantID, err)
+			return 0, nil, a.approvalAPIErrorFor(ctx, tenantID, command.kind(), err)
 		}
 		return http.StatusOK, approval, nil
 	})

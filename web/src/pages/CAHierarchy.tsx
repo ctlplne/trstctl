@@ -190,7 +190,7 @@ export function CAHierarchy() {
   const [ceremonyError, setCeremonyError] = useState<string | null>(null);
   const canWriteCeremonies = hasPermission(user, "issuers:write");
   const ownsCeremony = isSignedInPerson(ceremony?.opener, user);
-  const singleOperatorOn = useSingleOperatorMode(canWriteCeremonies && ownsCeremony);
+  const singleOperatorOn = useSingleOperatorMode(canWriteCeremonies && ownsCeremony, { kind: "ca_ceremonies" });
   // A new ceremony asks one approval of the tenant's only operator in
   // single-operator mode, and two otherwise; the server enforces its floor.
   const ceremonyApprovals = CEREMONY_SERVER_FLOOR;

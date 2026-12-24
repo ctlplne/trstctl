@@ -112,7 +112,7 @@ func (a *API) beginNHIReviewCampaign(ctx context.Context, tenantID string, req o
 	campaign, err := a.orch.StartNHIReviewCampaign(ctx, tenantID, req)
 	switch {
 	case errors.Is(err, store.ErrApprovalSoleOperatorUnavailable):
-		return store.NHIReviewCampaign{}, a.soleOperatorRefusal(ctx, tenantID, "review", "review")
+		return store.NHIReviewCampaign{}, a.soleOperatorRefusal(ctx, tenantID, authz.ApprovalAccessReviews, "review", "review")
 	case err != nil:
 		return store.NHIReviewCampaign{}, errStatusFrom(http.StatusBadRequest, err)
 	}
@@ -249,7 +249,7 @@ func (a *API) decideNHIReviewItem(w http.ResponseWriter, r *http.Request) {
 				return 0, nil, errStatusFrom(http.StatusForbidden, err)
 			}
 			if errors.Is(err, store.ErrApprovalSoleOperatorUnavailable) {
-				return 0, nil, a.soleOperatorRefusal(ctx, tenantID, "review", "review")
+				return 0, nil, a.soleOperatorRefusal(ctx, tenantID, authz.ApprovalAccessReviews, "review", "review")
 			}
 			if errors.Is(err, store.ErrNHIReviewItemAlreadyDecided) {
 				return 0, nil, errStatusFrom(http.StatusConflict, err)

@@ -80,8 +80,9 @@ notification was delivered.
 
 The setup list on Home asks for a second administrator only while independent
 approvals are not arranged. It stops asking once you chose **Just me** in the setup, and
-once two active members can administer or approve (an administrator or an operator,
-or a custom role). Members who only view, audit or act as registration officers do not count.
+once two active members could take over everything, which means they may hand out roles
+(an administrator, an operator or a custom role with `access:role.assign`). Members who only
+view, audit, handle secrets or act as registration officers do not count.
 
 ### Journeys (`/journeys`)
 

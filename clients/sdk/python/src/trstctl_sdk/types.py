@@ -19080,6 +19080,7 @@ SingleOperator = TypedDict(
         'configured': bool,
         'enabled': bool,
         'guidance': str,
+        'kinds': list[dict[str, Any]],
         'only_operator': bool,
         'secret_change_approval_required': bool,
         'set_at': str,

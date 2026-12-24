@@ -1360,12 +1360,15 @@ schedules, agent role grants and secrets projects, with a rollback for every app
 ### Single-operator mode
 
 Single-operator mode lets the only operator of this tenant approve their own
-requests. It applies only while nobody else can operate this tenant. Two kinds of people do
-not count: those with only the viewer or auditor role, and those whose only roles are roles
-of your own that read, ask for certificates (`certs:request`), answer notices
-(`notifications:write`), open sessions (`access:sessions.open`), sign (`keys:sign`), export
-recordings or report a touched decoy, because they could not decide a request that waits. People whose
-sign-in through an identity provider gave them an operating role do count. Each such approval is
+requests. It applies to each kind of request on its own, and only while nobody else holds
+the right that decides that kind (the table below). A person counts by what their roles hold:
+the built-in roles, roles of your own and people whose sign-in through an identity provider
+gave them a role are all read the same way, and the administrator role holds every right. So
+a developer with the `secrets-developer` role ends the standing for stored secrets only, and
+the only certificate administrator still approves certificate requests alone. A role that
+nobody defines counts, because it might hold the right and the request would wait for it. A
+person who holds the right but is the requester under another name is not another person.
+Each such approval is
 recorded as a single-operator approval in this tenant's history. It is not
 available under regulated governance. The setting is off until an administrator
 turns it on, and each change is recorded as a `tenant.single_operator.set` event
@@ -1390,8 +1393,9 @@ certificate or approve one; create it with `--scopes '*'` (the administrator
 permission), which also covers turning single-operator mode on.
 
 When a single-operator approval is refused, the answer says why. It tells you whether the tenant has not
-turned the mode on, or another member can operate the tenant, or this sign-in or token belongs to another subject than
-the person who is the only operator; in the last case it names both subjects. A token that
+turned the mode on, or somebody else can decide that kind of request (it names them: "Ana can also decide certificate
+requests, so one of you approves the other's"), or this sign-in or token belongs to another subject than
+the person who is the only one who can decide it; in the last case it names both subjects. A token that
 `trstctl token create --claimed` makes for the deployment host belongs to the subject `bootstrap-admin`, not to you:
 approve with your own sign-in or a token created for your own subject. To approve a CA ceremony that you opened, run
 `trstctl-cli ca ceremonies approve <id> --single-operator=true` while the mode is on.
@@ -1409,7 +1413,7 @@ approval, and the server then checks, at that moment, that
 
 1. the caller is the person who opened the request, or who created the API token that did,
 2. the tenant has single-operator mode on,
-3. no other active member holds a role that can operate the tenant, and
+3. no other active member holds the right that decides this kind of request (the table below), and
 4. the deployment does not run `ca.governance_mode: regulated`.
 
 From the CLI, add `--single-operator=true` to `trstctl-cli ca ceremonies
@@ -1423,8 +1427,25 @@ access. A token cannot give it, because the program that asked may hold one of y
 If all four hold, that one approval stands for the gate's whole count, and it is
 recorded as `sole_operator: true` on the event and on the record, so an auditor
 can list every such approval. Without the mark a self-approval is refused exactly
-as before. The moment a second operator is added, the path closes for new
-approvals; approvals already recorded stay valid.
+as before. The moment a second person who can decide that kind is added, the path closes for
+new approvals of that kind; approvals already recorded stay valid, and a request that
+recorded its standing when it was made keeps what was decided then.
+
+| Kind of request | Who can decide it |
+| --- | --- |
+| Certificate requests, signing and revocations | `certs:issue` |
+| Code signing | `certs:issue` |
+| Certificate profile changes | `profiles:write` |
+| CA ceremonies | `issuers:write` |
+| Changes and rotations of stored secrets | `secrets:write` |
+| Managed keys and code-signing keys | `keys:approve` |
+| Privileged access and account actions | `access:approve` |
+| Access changes, access bundles and access reviews | `access:write` |
+| SSH revocation lists | `ssh:krl.adopt` |
+| Uncertain deliveries and assistant tool calls | the administrator (`*`) |
+
+`GET /api/v1/tenant/single-operator` lists, for each of these kinds, whether you may approve
+alone now and who else can decide it; the console shows the same list under Settings.
 
 | Gate | Where the mark goes |
 |---|---|
@@ -1442,8 +1463,8 @@ approvals; approvals already recorded stay valid.
 | Standing approvals on an access bundle | `POST /api/v1/access/bundles/{id}/standing-approvals` |
 
 A rule or standing approval saved with the mark is a standing grant, so it is
-checked again each time it is used and stops applying once a second operator
-exists.
+checked again each time it is used and stops applying once a second person who can decide
+privileged access exists.
 
 Two gates are set in configuration, because they are not per tenant:
 

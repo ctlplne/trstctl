@@ -7,28 +7,30 @@ import (
 	"testing"
 
 	"trstctl.com/trstctl/internal/authz"
+	"trstctl.com/trstctl/internal/projections"
+	"trstctl.com/trstctl/internal/store"
 )
 
 func TestApprovalOperationsMatchEveryQueueAndDecisionSchema(t *testing.T) {
 	schemas := New(nil, nil, nil).Spec().Components.Schemas
 	kinds := schemas["PendingApprovalRequest"].Properties["resource_kind"].Enum
 	seen := make(map[[2]string]bool)
-	for _, op := range approvalOperations {
-		if !slices.Contains(kinds, op.kind) || len(op.actions) == 0 || op.permission == "" {
-			t.Errorf("missing or incomplete approval domain %q", op.kind)
+	for _, op := range authz.ApprovalOperations() {
+		if !slices.Contains(kinds, op.Resource) || len(op.Actions) == 0 || op.Kind.Right() == "" {
+			t.Errorf("missing or incomplete approval domain %q", op.Resource)
 		}
-		for _, action := range op.actions {
-			pair := [2]string{op.kind, action}
+		for _, action := range op.Actions {
+			pair := [2]string{op.Resource, action}
 			if seen[pair] || action == "" {
 				t.Fatalf("ambiguous or empty operation %q", pair)
 			}
 			seen[pair] = true
-			if !slices.Contains(schemas["PendingApprovalRequest"].ApprovalActions[op.kind], action) {
-				t.Errorf("approval catalog omits %s %s", op.kind, action)
+			if !slices.Contains(schemas["PendingApprovalRequest"].ApprovalActions[op.Resource], action) {
+				t.Errorf("approval catalog omits %s %s", op.Resource, action)
 			}
 			for _, schema := range []string{"PendingApprovalRequest", "Approval", "ApprovalDecision"} {
 				if !slices.Contains(schemas[schema].Properties["action"].Enum, action) {
-					t.Errorf("%s omits %s %s", schema, op.kind, action)
+					t.Errorf("%s omits %s %s", schema, op.Resource, action)
 				}
 			}
 		}
@@ -51,6 +53,16 @@ func TestApprovalOperationsMatchEveryQueueAndDecisionSchema(t *testing.T) {
 		{"ssh_krl_adoption", "adopt", authz.SSHKRLAdopt},
 		{"identity", "activate", ""},
 		{"pam", "issue", ""},
+		{projections.RevocationSetApprovalKind, projections.RevocationSetActionCertificates, authz.CertsIssue},
+		{projections.RevocationSetApprovalKind, projections.RevocationSetActionIdentities, authz.CertsIssue},
+		{projections.UncertainDeliveryApprovalKind, projections.UncertainDeliveryApprovalAction, authz.Wildcard},
+		{projections.ServiceReconcileApprovalKind, "reconcile", authz.AccessApprove},
+		{secretPromotionApprovalKind, "promote", authz.SecretsWrite},
+		{scopedSyncApprovalKind, "apply", authz.SecretsWrite},
+		{store.MCPApprovalKind, store.MCPApprovalAction, authz.Wildcard},
+		{"managed_key", ManagedKeyActionRotate, authz.KeysApprove},
+		{"managed_key", ManagedKeyActionRevoke, authz.KeysApprove},
+		{"managed_key", ManagedKeyActionZeroize, authz.KeysApprove},
 		{"unknown", "activate", ""},
 		{"pam", "unknown", ""},
 	} {

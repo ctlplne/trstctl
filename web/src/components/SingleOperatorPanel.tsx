@@ -10,6 +10,12 @@ import { useCan } from "@/components/rbac";
 import { singleOperatorQueryKey } from "@/components/SingleOperatorApproval";
 import { Button } from "@/components/ui/button";
 
+function kindStatus(kind: NonNullable<SingleOperator["kinds"]>[number]): string {
+  if (kind.may_approve_alone) return translateNow("singleOperator.kinds.alone");
+  if (kind.others_who_decide.length > 0) return translateNow("singleOperator.kinds.others", { names: kind.others_who_decide.join(", ") });
+  return translateNow(kind.you_can_decide ? "singleOperator.kinds.onlyYou" : "singleOperator.kinds.notYou");
+}
+
 // The tenant's single-operator mode: the only operator may approve their own
 // requests while nobody else can operate the tenant. Reading needs access:read;
 // changing it needs the administrator permission, and the server refuses it
@@ -62,6 +68,18 @@ export function SingleOperatorPanel() {
         </p>
       ) : null}
       {s?.guidance ? <p className="text-caption text-muted-foreground">{s.guidance}</p> : null}
+      {s?.kinds?.length ? (
+        <div>
+          <h3 className="text-sm font-medium">{translateNow("singleOperator.kinds.heading")}</h3>
+          <ul className="text-caption text-muted-foreground">
+            {s.kinds.map((kind) => (
+              <li key={kind.kind}>
+                <span className="font-medium">{kind.title}</span>: {kindStatus(kind)}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       {s && isAdministrator ? (
         <Button type="button" variant="outline" disabled={busy || (!s.enabled && unavailable)} onClick={() => void change(!s.enabled)}>
           {translateNow(s.enabled ? "singleOperator.turnOff" : "singleOperator.turnOn")}

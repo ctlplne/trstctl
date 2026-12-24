@@ -11,17 +11,12 @@ import (
 	"trstctl.com/trstctl/internal/authz"
 )
 
-// Roles that let a member look but not operate. A member holding only these
-// is not a second operator.
-var singleOperatorObserverRoles = []string{"viewer", "auditor"}
-
-// operatorsSQL selects the people who can operate tenant $1: its members, and those whose last
-// sign-in through an identity provider gave them a role, unless a member record decides their
-// rights: it names a role or offboards them, as effectiveBrowserRoles reads it. $2 lists built-in
-// roles that do not count. A role of the tenant's own does not count while each of its permissions reads or is
-// one of $3 (authz.ObserverPermissions): somebody who asks for certificates or answers notices
-// could not decide a request that waits, so waiting for them would never end. A role that this
-// tenant does not define counts.
+// operatorsSQL selects the people who hold a right in tenant $1: its members, and those whose
+// last sign-in through an identity provider gave them a role, unless a member record decides
+// their rights: it names a role or offboards them, as effectiveBrowserRoles reads it. $2 lists
+// the built-in roles that lack the right. A role of the tenant's own holds it when one of its
+// permissions is in $3 (authz.PermissionsGranting). A role that this tenant does not define
+// counts, so that a request waits for somebody who might be able to decide it.
 var operatorsSQL = `
 	SELECT m.subject FROM tenant_members m
 	 WHERE m.tenant_id = $1 AND m.status <> 'offboarded' AND ` + rolesOperateSQL("m.roles") + `
@@ -35,21 +30,44 @@ func rolesOperateSQL(roles string) string {
 	return `EXISTS (SELECT 1 FROM unnest(` + roles + `) AS held WHERE held <> ALL($2::text[])
 	     AND NOT EXISTS (SELECT 1 FROM tenant_custom_roles own
 	           WHERE own.tenant_id = $1 AND own.name = held AND own.deleted_at IS NULL
-	             AND NOT EXISTS (SELECT 1 FROM unnest(own.permissions) AS allowed
-	                   WHERE allowed !~ '[:.]read$' AND allowed <> ALL($3::text[]))))`
+	             AND NOT own.permissions && $3::text[]))`
 }
 
-// SingleOperatorStandingTx reports whether subject may approve their own
-// request: the tenant has turned single-operator mode on, and nobody else
-// holds a role that can operate the tenant (operatorsSQL), and the tenant does not
-// run zero-trust approval mode. A second operator ends the
-// standing by existing; nothing has to be switched off.
-func (s *Store) SingleOperatorStandingTx(ctx context.Context, tx pgx.Tx, tenantID, subject string) (bool, error) {
-	if subject == "" {
-		return false, nil
+// othersWhoHoldTx lists, by subject, the first few people besides subject who hold right in the
+// tenant. Subject under another name is not another person, and however many such names there
+// are, they never hide somebody else: the rows are read until enough other people are found.
+func othersWhoHoldTx(ctx context.Context, tx pgx.Tx, tenantID, subject string, right authz.Permission, few int) ([]string, error) {
+	rows, err := tx.Query(ctx, operatorsSQL+` ORDER BY subject`, tenantID, authz.BuiltinRolesLacking(right), authz.PermissionsGranting(right))
+	if err != nil {
+		return nil, err
 	}
-	// A tenant in zero-trust approval mode has no single-operator standing,
-	// whatever its setting says: its approvals come from its own approver.
+	defer rows.Close()
+	others := []string{}
+	for len(others) < few && rows.Next() {
+		var holder string
+		if err := rows.Scan(&holder); err != nil {
+			return nil, err
+		}
+		if !authz.SameApprovalPrincipal(subject, holder) {
+			others = append(others, holder)
+		}
+	}
+	return others, rows.Err()
+}
+
+// holdersTx lists, by subject, the first limit people who hold right in the tenant.
+func holdersTx(ctx context.Context, tx pgx.Tx, tenantID string, right authz.Permission, limit int) ([]string, error) {
+	rows, err := tx.Query(ctx, operatorsSQL+` ORDER BY subject LIMIT $4`, tenantID, authz.BuiltinRolesLacking(right), authz.PermissionsGranting(right), limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// singleOperatorModeTx reports whether the tenant's single-operator mode is on and applies. A
+// tenant in zero-trust approval mode has no single-operator standing, whatever its setting
+// says: its approvals come from its own approver.
+func (s *Store) singleOperatorModeTx(ctx context.Context, tx pgx.Tx, tenantID string) (bool, error) {
 	if s.TenantApprovalPinned(tenantID) {
 		return false, nil
 	}
@@ -58,57 +76,95 @@ func (s *Store) SingleOperatorStandingTx(ctx context.Context, tx pgx.Tx, tenantI
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
-	if err != nil || !enabled {
-		return false, err
-	}
-	return onlyOperatorTx(ctx, tx, tenantID, subject)
+	return enabled, err
 }
 
-// onlyOperatorTx reports whether nobody else holds a role that can operate the tenant,
-// whatever its setting says.
-func onlyOperatorTx(ctx context.Context, tx pgx.Tx, tenantID, subject string) (bool, error) {
-	rows, err := tx.Query(ctx, operatorsSQL+` ORDER BY subject LIMIT 3`, tenantID, singleOperatorObserverRoles, authz.ObserverPermissions())
-	if err != nil {
+// SingleOperatorStandingTx reports whether subject may approve their own request of this
+// kind: the tenant has turned single-operator mode on, and nobody else holds the right that
+// decides the kind (authz.ApprovalKind), and the tenant does not run zero-trust approval
+// mode. A second person who holds the right ends the standing by existing; nothing has to be
+// switched off. A person who holds other rights only does not.
+func (s *Store) SingleOperatorStandingTx(ctx context.Context, tx pgx.Tx, tenantID, subject string, kind authz.ApprovalKind) (bool, error) {
+	if subject == "" {
+		return false, nil
+	}
+	on, err := s.singleOperatorModeTx(ctx, tx, tenantID)
+	if err != nil || !on {
 		return false, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var other string
-		if err := rows.Scan(&other); err != nil {
-			return false, err
-		}
-		if !authz.SameApprovalPrincipal(subject, other) {
-			return false, nil
-		}
-	}
-	return true, rows.Err()
+	return onlyDeciderTx(ctx, tx, tenantID, subject, kind)
 }
 
-// OnlyOperator reports whether subject is the only one who can operate the tenant. Such a
-// person needs single-operator mode for every approval of their own requests, and an
+// onlyDeciderTx reports whether nobody else holds the right that decides kind, whatever the
+// tenant's setting says. Nobody is the only one for a kind that has no right.
+func onlyDeciderTx(ctx context.Context, tx pgx.Tx, tenantID, subject string, kind authz.ApprovalKind) (bool, error) {
+	if kind.Right() == "" {
+		return false, nil
+	}
+	others, err := othersWhoHoldTx(ctx, tx, tenantID, subject, kind.Right(), 1)
+	return err == nil && len(others) == 0, err
+}
+
+// OnlyOperator reports whether subject is the only one who can decide requests of this kind.
+// Such a person needs single-operator mode for every approval of their own requests, and an
 // installation that never turned it on has to be told so.
-func (s *Store) OnlyOperator(ctx context.Context, tenantID, subject string) (bool, error) {
+func (s *Store) OnlyOperator(ctx context.Context, tenantID, subject string, kind authz.ApprovalKind) (bool, error) {
 	if subject == "" {
 		return false, nil
 	}
 	var only bool
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		var err error
-		only, err = onlyOperatorTx(ctx, tx, tenantID, subject)
+		only, err = onlyDeciderTx(ctx, tx, tenantID, subject, kind)
 		return err
 	})
 	return only, err
 }
 
 // SingleOperatorStanding is SingleOperatorStandingTx in its own tenant read.
-func (s *Store) SingleOperatorStanding(ctx context.Context, tenantID, subject string) (bool, error) {
+func (s *Store) SingleOperatorStanding(ctx context.Context, tenantID, subject string, kind authz.ApprovalKind) (bool, error) {
 	var standing bool
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		var err error
-		standing, err = s.SingleOperatorStandingTx(ctx, tx, tenantID, subject)
+		standing, err = s.SingleOperatorStandingTx(ctx, tx, tenantID, subject, kind)
 		return err
 	})
 	return standing, err
+}
+
+// KindStanding says, for one kind of request, whether the caller stands alone now and who
+// else can decide it.
+type KindStanding struct {
+	Kind authz.ApprovalKind
+	// Alone is SingleOperatorStandingTx for the caller.
+	Alone bool
+	// Others are the first few people besides the caller who can decide the kind, by name.
+	Others []string
+}
+
+// SingleOperatorStandings reads the standing of subject for every kind of request, in one
+// tenant read. Kinds that one right decides are read once.
+func (s *Store) SingleOperatorStandings(ctx context.Context, tenantID, subject string) ([]KindStanding, error) {
+	var out []KindStanding
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		on, err := s.singleOperatorModeTx(ctx, tx, tenantID)
+		if err != nil {
+			return err
+		}
+		byRight := map[authz.Permission][]string{}
+		for _, kind := range authz.ApprovalKinds() {
+			others, read := byRight[kind.Right()]
+			if !read {
+				if others, err = othersWhoHoldTx(ctx, tx, tenantID, subject, kind.Right(), 3); err != nil {
+					return err
+				}
+				byRight[kind.Right()] = others
+			}
+			out = append(out, KindStanding{Kind: kind, Alone: on && subject != "" && len(others) == 0, Others: others})
+		}
+		return nil
+	})
+	return out, err
 }
 
 // SingleOperatorDiagnosis says why a tenant gives subject no single-operator standing.
@@ -117,26 +173,23 @@ type SingleOperatorDiagnosis struct {
 	Enabled bool
 	// ZeroTrust is true while the tenant's approvals come from its own approver.
 	ZeroTrust bool
-	// Operators are the subjects of the active members who can operate the tenant, the
-	// first few by name.
+	// Operators are the subjects of the active members who can decide the kind of request,
+	// the first few by name.
 	Operators []string
 	// SubjectOperates is true when subject is one of them.
 	SubjectOperates bool
 }
 
 // DiagnoseSingleOperator reads what a refusal of subject's single-operator mark has to say:
-// the setting, and who can operate the tenant.
-func (s *Store) DiagnoseSingleOperator(ctx context.Context, tenantID, subject string) (SingleOperatorDiagnosis, error) {
+// the setting, and who can decide requests of this kind.
+func (s *Store) DiagnoseSingleOperator(ctx context.Context, tenantID, subject string, kind authz.ApprovalKind) (SingleOperatorDiagnosis, error) {
 	d := SingleOperatorDiagnosis{ZeroTrust: s.TenantApprovalPinned(tenantID)}
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `SELECT enabled FROM tenant_single_operator WHERE tenant_id = $1`, tenantID).Scan(&d.Enabled); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		rows, err := tx.Query(ctx, operatorsSQL+` ORDER BY subject LIMIT 4`, tenantID, singleOperatorObserverRoles, authz.ObserverPermissions())
-		if err != nil {
-			return err
-		}
-		d.Operators, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		var err error
+		d.Operators, err = holdersTx(ctx, tx, tenantID, kind.Right(), 4)
 		return err
 	})
 	for _, operator := range d.Operators {

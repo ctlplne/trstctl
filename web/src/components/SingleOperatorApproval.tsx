@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from "react";
-import { api } from "@/lib/api";
+import { api, type SingleOperator } from "@/lib/api";
 import { newIdempotencyKey } from "@/lib/apiTransport";
 import { useApiQuery, useQueryClient } from "@/lib/query";
 import { useTranslation } from "@/i18n/I18nProvider";
@@ -17,21 +17,44 @@ export function isSignedInPerson(owner: string | undefined, user: { subject: str
 
 export const singleOperatorQueryKey = ["tenant", "single-operator"] as const;
 
-/** Whether this tenant has single-operator mode on and available. The read is
- * made only when `wanted`: a person who opened nothing never needs it. A failed
- * read means the action stays hidden; the server decides every approval anyway. */
-export function useSingleOperatorMode(wanted: boolean): boolean {
-  return useSingleOperatorStanding(wanted).sole;
+/** The kind of request a screen is about: a kind by name, or an operation of the approval
+ * queue by its resource and action ("identity/issue"). The server's answer lists which
+ * operations belong to which kind, so no screen repeats that table. */
+export type SingleOperatorKindPick = { kind: string } | { operation: string };
+
+type SingleOperatorKindRow = NonNullable<SingleOperator["kinds"]>[number];
+
+function pickKind(setting: SingleOperator, pick: SingleOperatorKindPick): SingleOperatorKindRow | undefined {
+  return setting.kinds?.find((row) => ("kind" in pick ? row.kind === pick.kind : row.operations.includes(pick.operation)));
 }
 
-/** Whether the signed-in person is the tenant's only operator with
- * single-operator mode on, and whether that answer has settled: a screen that
- * shapes a request by it waits until the setting has been read. */
-export function useSingleOperatorStanding(wanted: boolean): { sole: boolean; settled: boolean } {
+/** Whether the signed-in person may approve their own request alone now, for a kind of
+ * request (or for any kind, when none is named), and whether the answer has settled: a
+ * screen that shapes a request by it waits until the setting has been read. The read is
+ * made only when `wanted`: a person who opened nothing never needs it. A failed read
+ * means the action stays hidden; the server decides every approval anyway. */
+export function useSingleOperatorKinds(wanted: boolean): { aloneFor: (pick?: SingleOperatorKindPick) => boolean; settled: boolean } {
   const available = typeof api.singleOperator === "function";
   const setting = useApiQuery(singleOperatorQueryKey, () => api.singleOperator(), { enabled: wanted && available, retry: false });
-  const sole = Boolean(wanted && available && setting.data?.enabled && setting.data.available !== false && setting.data.sole_operator_standing !== false);
-  return { sole, settled: !wanted || !available || setting.data !== null || setting.error !== null };
+  const data = setting.data;
+  const aloneFor = (pick?: SingleOperatorKindPick) => {
+    if (!wanted || !available || !data?.enabled || data.available === false) return false;
+    if (!pick || !data.kinds) return data.sole_operator_standing !== false;
+    return pickKind(data, pick)?.may_approve_alone === true;
+  };
+  return { aloneFor, settled: !wanted || !available || setting.data !== null || setting.error !== null };
+}
+
+/** Whether this tenant has single-operator mode on and available for a kind of request. */
+export function useSingleOperatorMode(wanted: boolean, pick?: SingleOperatorKindPick): boolean {
+  return useSingleOperatorStanding(wanted, pick).sole;
+}
+
+/** Whether the signed-in person is the only one who can decide a kind of request with
+ * single-operator mode on, and whether that answer has settled. */
+export function useSingleOperatorStanding(wanted: boolean, pick?: SingleOperatorKindPick): { sole: boolean; settled: boolean } {
+  const { aloneFor, settled } = useSingleOperatorKinds(wanted);
+  return { sole: aloneFor(pick), settled };
 }
 
 /** The distinct "Approve as the only operator" action. It is shown only to the
@@ -85,10 +108,10 @@ export function SingleOperatorApproveAction({
   );
 }
 
-/** Shown beside a person's own waiting request while nobody else can operate the tenant
+/** Shown beside a person's own waiting request while nobody else can decide its kind
  * and single-operator mode is off. Such a request asks for an approver who does not exist,
  * and nothing else on these screens says how to go on. */
-export function OnlyOperatorOffer({ wanted }: { wanted: boolean }) {
+export function OnlyOperatorOffer({ wanted, pick }: { wanted: boolean; pick?: SingleOperatorKindPick }) {
   const { t } = useTranslation();
   const isAdministrator = useCan("*");
   const queryClient = useQueryClient();
@@ -97,7 +120,9 @@ export function OnlyOperatorOffer({ wanted }: { wanted: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const policy = setting.data;
-  if (!wanted || !policy || policy.enabled || policy.available === false || !policy.only_operator) return null;
+  if (!wanted || !policy || policy.enabled || policy.available === false) return null;
+  const alone = pick && policy.kinds ? pickKind(policy, pick)?.others_who_decide.length === 0 : policy.only_operator;
+  if (!alone) return null;
   return (
     <div role="group" aria-label={t("singleOperator.offer.label")} className="grid gap-2 rounded-control border border-border bg-muted p-3 text-sm">
       <p>{t("singleOperator.offer.body")}</p>

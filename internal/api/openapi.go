@@ -7377,8 +7377,8 @@ func componentSchemas() map[string]*Schema {
 	secretMetaList := list("SecretMeta")
 	secretMetaList.Properties["secret_change_approval_required"] = secretChangePolicy
 	singleOperator := object(map[string]*Schema{
-		"only_operator":                   {Type: "boolean", Description: "True when nobody else can operate this tenant, whether or not the mode is on. With the mode off, such a caller's own requests wait for an approver who does not exist."},
-		"sole_operator_standing":          {Type: "boolean", Description: "True when the caller currently has sole-operator standing. Each approval still checks its required permission and tenant membership at decision time."},
+		"only_operator":                   {Type: "boolean", Description: "True when nobody else can decide anything that the caller can decide, whether or not the mode is on. With the mode off, such a caller's own requests wait for an approver who does not exist."},
+		"sole_operator_standing":          {Type: "boolean", Description: "True when the caller currently has sole-operator standing for every kind of request they can decide (see kinds for each one). Each approval still checks its required permission and tenant membership at decision time."},
 		"secret_change_approval_required": secretChangePolicy,
 		"configured":                      {Type: "boolean", Description: "True once an administrator has made the setting; false means it was never made and reads as off."},
 		"enabled":                         {Type: "boolean", Description: "True when the only operator of this tenant may approve their own requests."},
@@ -7386,7 +7386,15 @@ func componentSchemas() map[string]*Schema {
 		"available":           {Type: "boolean", Description: "False when the deployment runs ca.governance_mode regulated, or while this tenant runs zero-trust approval mode; the setting cannot be turned on there."},
 		"zero_trust_approval": {Type: "boolean", Description: "True while this tenant's own approver key is pinned in the signer. The setting then cannot be turned on and gives no standing."},
 		"guidance":            str(),
-	}, "configured", "enabled", "set_by", "set_at", "available", "guidance")
+		"kinds": {Type: "array", Description: "For each kind of request, whether the caller may approve their own request of that kind alone now, and who else can decide it.", Items: object(map[string]*Schema{
+			"kind":              {Type: "string", Enum: singleOperatorKindNames()},
+			"title":             {Type: "string", Description: "What the kind covers, in a sentence."},
+			"may_approve_alone": {Type: "boolean", Description: "True when the mode is on and applies, the caller holds the right that decides this kind, and nobody else does."},
+			"others_who_decide": {Type: "array", Items: str(), Description: "The first few people besides the caller who can decide this kind. Any of them ends the caller's standing for it."},
+			"you_can_decide":    {Type: "boolean", Description: "True when the caller holds the right that decides this kind."},
+			"operations":        {Type: "array", Items: str(), Description: "The approval queue's resource and action pairs, such as identity/issue, that belong to this kind. Empty for a kind that has its own screen."},
+		}, "kind", "title", "may_approve_alone", "others_who_decide", "operations", "you_can_decide")},
+	}, "configured", "enabled", "set_by", "set_at", "available", "guidance", "kinds")
 	tenantSetupChecklist := object(map[string]*Schema{
 		"organization_name": {Type: "string"}, "organization_named": {Type: "boolean"},
 		"setup_issuer_source": {Type: "string", Enum: []string{"", "deferred", endpointIssuerPrivate, endpointIssuerExternal}, Description: "The administrator's choice for the first certificate. Empty before a choice is made."},

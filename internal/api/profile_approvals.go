@@ -106,7 +106,7 @@ func profileEditApprovalError(err error) error {
 	case errors.Is(err, orchestrator.ErrProfileEditSelfApproval):
 		return errStatus(http.StatusForbidden, "dual control: the requester cannot approve their own profile edit")
 	case errors.Is(err, store.ErrApprovalSoleOperatorUnavailable):
-		return errStatus(http.StatusForbidden, "single-operator approval is not available: the tenant has not turned single-operator mode on, or another member can operate this tenant and must approve")
+		return errStatus(http.StatusForbidden, "single-operator approval is not available: the tenant has not turned single-operator mode on, or someone else can decide certificate profile changes and must approve")
 	case errors.Is(err, store.ErrApprovalSoleOperatorNotRequester):
 		return errStatus(http.StatusForbidden, "single_operator is for the requester approving their own request; approve without it")
 	default:
@@ -187,10 +187,10 @@ func (a *API) approveProfileEdit(w http.ResponseWriter, r *http.Request) {
 		parked, err := a.orch.ApproveProfileEditAs(ctx, tenantID, requestID, principal.Subject, body.SingleOperator)
 		if err != nil {
 			if errors.Is(err, orchestrator.ErrProfileEditSelfApproval) {
-				return 0, nil, a.selfApprovalRefusal(ctx, tenantID, "dual control: the requester cannot approve their own profile edit")
+				return 0, nil, a.selfApprovalRefusal(ctx, tenantID, authz.ApprovalProfiles, "dual control: the requester cannot approve their own profile edit")
 			}
 			if errors.Is(err, store.ErrApprovalSoleOperatorUnavailable) {
-				return 0, nil, a.soleOperatorUnavailable(ctx, tenantID)
+				return 0, nil, a.soleOperatorUnavailable(ctx, tenantID, authz.ApprovalProfiles)
 			}
 			return 0, nil, profileEditApprovalError(err)
 		}

@@ -687,9 +687,6 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 
 ### Approvals and access control
 
-- Single-operator mode counts the people who could decide a waiting request. Somebody whose own role only reads, asks for
-  certificates, answers notices, opens sessions or signs no longer ends it, and a person whose identity provider gives them an
-  operating role does. The setup list's "second administrator" follows the same rule.
 - One person can run every approval in the console. The pages that waited for a second
   custodian, the setup wizard among them, showed a one-person installation an **Approve**
   button that stayed disabled. They now offer single-operator mode where it is off and
@@ -835,6 +832,11 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   confirmed, whatever the workspace's approval settings are later.
 - An access key that is refused says why in the console (a scope that you do not hold, a subject
   that is not yours), and the form lists the scopes that you may give.
+- Single-operator mode is decided for each kind of request: inviting a developer who only handles
+  secrets no longer stops the only certificate administrator from approving certificate requests
+  alone. Settings shows, for each kind, whether you may approve alone and who else can decide, and
+  a refusal names both. The setup list's "second administrator" is now a second person who may
+  hand out roles. Several spellings of one person's name never hide somebody else who can decide.
 
 ### Secrets and connectors
 

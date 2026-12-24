@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -165,13 +166,13 @@ func (a *API) decideAccessChangeRequest(w http.ResponseWriter, r *http.Request) 
 		updated, err := a.orch.DecideAccessChangeRequest(ctx, tenantID, requestID, req)
 		if err != nil {
 			if errors.Is(err, store.ErrApprovalSoleOperatorUnavailable) {
-				return 0, nil, a.soleOperatorUnavailable(ctx, tenantID)
+				return 0, nil, a.soleOperatorUnavailable(ctx, tenantID, authz.ApprovalAccessChanges)
 			}
 			if errors.Is(err, store.ErrApprovalSoleOperatorNotRequester) {
 				return 0, nil, errStatus(http.StatusForbidden, "single_operator is for the requester approving their own request; approve without it")
 			}
 			if errors.Is(err, store.ErrApprovalSelfDecision) {
-				return 0, nil, a.selfApprovalRefusal(ctx, tenantID, "approval requester cannot approve their own request")
+				return 0, nil, a.selfApprovalRefusal(ctx, tenantID, authz.ApprovalAccessChanges, "approval requester cannot approve their own request")
 			}
 			if errors.Is(err, store.ErrAccessChangeActorUnauthorized) {
 				return 0, nil, errStatusFrom(http.StatusForbidden, err)

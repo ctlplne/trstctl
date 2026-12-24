@@ -28,14 +28,10 @@ type TenantSetupChecklist struct {
 	SecondAdministrator      bool   `json:"second_administrator"`
 }
 
-// setupNonApproverRoles are the roles that neither administer nor approve: a member who holds
-// only these is not the second person that independent approvals need.
-var setupNonApproverRoles = append([]string{"ra-officer"}, singleOperatorObserverRoles...)
-
 // TenantSetupChecklistFor reads the setup facts. SecondAdministrator is true when independent
-// approvals are arranged: the tenant chose single-operator mode, or at least two people can
-// administer or approve: active members, and people whose last sign-in through an identity
-// provider gave them such a role.
+// approvals are arranged: the tenant chose single-operator mode, or at least two people could
+// take over everything, because they may hand out roles: active members, and people whose last
+// sign-in through an identity provider gave them such a role.
 func (s *Store) TenantSetupChecklistFor(ctx context.Context, tenantID string) (TenantSetupChecklist, error) {
 	var c TenantSetupChecklist
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
@@ -60,7 +56,7 @@ func (s *Store) TenantSetupChecklistFor(ctx context.Context, tenantID string) (T
 				OR EXISTS (SELECT 1 FROM issuers WHERE tenant_id=$1 AND kind='x509_ca' AND NOT internal),
 			EXISTS (SELECT 1 FROM tenant_single_operator WHERE tenant_id=$1 AND enabled)
 				OR (SELECT count(*) FROM (`+operatorsSQL+`) AS approvers) >= 2
-			FROM tenants t LEFT JOIN tenant_setup_preferences p ON p.tenant_id=t.tenant_id WHERE t.tenant_id=$1`, tenantID, setupNonApproverRoles, authz.ObserverPermissions()).
+			FROM tenants t LEFT JOIN tenant_setup_preferences p ON p.tenant_id=t.tenant_id WHERE t.tenant_id=$1`, tenantID, authz.BuiltinRolesLacking(authz.AccessRoleAssign), authz.PermissionsGranting(authz.AccessRoleAssign)).
 			Scan(&c.OrganizationName, &c.OrganizationNamed, &c.GuideComplete, &c.KeyBackupConfirmed, &c.SetupIssuerSource, &c.SetupIssuerID, &c.FirstWorkloadCertificate, &c.AgentSeen, &c.CAConfigured, &c.SecondAdministrator)
 	})
 	return c, err

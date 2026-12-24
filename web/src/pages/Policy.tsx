@@ -1841,7 +1841,7 @@ function AccessChangeRequestPanel({
   const { t } = useTranslation();
   const { user } = useAuth();
   const ownRequest = request.status === "pending" && isSignedInPerson(request.requester_subject, user);
-  const singleOperatorOn = useSingleOperatorMode(ownRequest);
+  const singleOperatorOn = useSingleOperatorMode(ownRequest, { kind: "access_changes" });
   const decisions = request.decisions ?? [];
   const reason = decisionReasons[request.id] ?? "";
   const evidenceRefs = decisionEvidenceRefs[request.id] ?? "";
@@ -1921,7 +1921,7 @@ function AccessChangeRequestPanel({
               {t("policy.accessChange.approve")}
             </Button>
             {singleOperatorOn && ownRequest ? <SingleOperatorApproveAction busy={busy} onConfirm={() => onDecision(request, "approved", true)} /> : null}
-            <OnlyOperatorOffer wanted={ownRequest} />
+            <OnlyOperatorOffer wanted={ownRequest} pick={{ kind: "access_changes" }} />
             <Button type="button" variant="outline" disabled={busy || !reason.trim()} onClick={deny}>
               {t("policy.accessChange.deny")}
             </Button>

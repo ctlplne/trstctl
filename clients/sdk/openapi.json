@@ -67771,8 +67771,69 @@
           "guidance": {
             "type": "string"
           },
+          "kinds": {
+            "description": "For each kind of request, whether the caller may approve their own request of that kind alone now, and who else can decide it.",
+            "items": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "certificates",
+                    "code_signing",
+                    "profiles",
+                    "ca_ceremonies",
+                    "secrets",
+                    "managed_keys",
+                    "privileged_access",
+                    "access_changes",
+                    "access_bundles",
+                    "access_reviews",
+                    "ssh_krl",
+                    "uncertain_deliveries",
+                    "assistant_tool_calls"
+                  ],
+                  "type": "string"
+                },
+                "may_approve_alone": {
+                  "description": "True when the mode is on and applies, the caller holds the right that decides this kind, and nobody else does.",
+                  "type": "boolean"
+                },
+                "operations": {
+                  "description": "The approval queue's resource and action pairs, such as identity/issue, that belong to this kind. Empty for a kind that has its own screen.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "others_who_decide": {
+                  "description": "The first few people besides the caller who can decide this kind. Any of them ends the caller's standing for it.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "title": {
+                  "description": "What the kind covers, in a sentence.",
+                  "type": "string"
+                },
+                "you_can_decide": {
+                  "description": "True when the caller holds the right that decides this kind.",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "kind",
+                "title",
+                "may_approve_alone",
+                "others_who_decide",
+                "operations",
+                "you_can_decide"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "only_operator": {
-            "description": "True when nobody else can operate this tenant, whether or not the mode is on. With the mode off, such a caller's own requests wait for an approver who does not exist.",
+            "description": "True when nobody else can decide anything that the caller can decide, whether or not the mode is on. With the mode off, such a caller's own requests wait for an approver who does not exist.",
             "type": "boolean"
           },
           "secret_change_approval_required": {
@@ -67787,7 +67848,7 @@
             "type": "string"
           },
           "sole_operator_standing": {
-            "description": "True when the caller currently has sole-operator standing. Each approval still checks its required permission and tenant membership at decision time.",
+            "description": "True when the caller currently has sole-operator standing for every kind of request they can decide (see kinds for each one). Each approval still checks its required permission and tenant membership at decision time.",
             "type": "boolean"
           },
           "zero_trust_approval": {
@@ -67801,7 +67862,8 @@
           "set_by",
           "set_at",
           "available",
-          "guidance"
+          "guidance",
+          "kinds"
         ],
         "type": "object"
       },

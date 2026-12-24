@@ -43,7 +43,7 @@ import { SlackApprovalsPanel } from "./SlackApprovalsPanel";
 import { CloudChangeIntent } from "./discovery/CloudChangeIntent";
 import { getCloudMachineChange } from "@/lib/cloudMachineApi";
 import { useApiQuery, useQueryClient } from "@/lib/query";
-import { OnlyOperatorOffer, SingleOperatorApproveAction, useSingleOperatorMode } from "@/components/SingleOperatorApproval";
+import { OnlyOperatorOffer, SingleOperatorApproveAction, useSingleOperatorKinds, type SingleOperatorKindPick } from "@/components/SingleOperatorApproval";
 
 type Notice = { kind: "permission" | "error"; message: string };
 type OpenSections = { queue: boolean; history: boolean; specialized: boolean; slack: boolean };
@@ -161,13 +161,21 @@ function ScopedApprovals({ scope }: { scope: string }) {
   const reviewableRequest = rows.find((row) => !requesterMatchesPrincipal(row, user)) ?? null;
   const independentIssuance = waitingIssuance.find((request) => !issuanceRequesterMatchesPrincipal(request, user));
   const reviewableProfile = canApproveProfiles ? (waitingProfiles.find((request) => !profileRequesterMatchesPrincipal(request, user)) ?? null) : null;
-  const hasOwnRequest =
-    rows.some((row) => requesterMatchesPrincipal(row, user)) ||
-    waitingIssuance.some((request) => issuanceRequesterMatchesPrincipal(request, user)) ||
-    waitingProfiles.some((request) => profileRequesterMatchesPrincipal(request, user));
+  const ownRow = rows.find((row) => requesterMatchesPrincipal(row, user));
+  // The kind of the first request of the person's own, which the offer to approve alone is about.
+  const ownPick: SingleOperatorKindPick | undefined = ownRow
+    ? { operation: `${ownRow.resource_kind}/${ownRow.action}` }
+    : waitingIssuance.some((request) => issuanceRequesterMatchesPrincipal(request, user))
+      ? { kind: "certificates" }
+      : waitingProfiles.some((request) => profileRequesterMatchesPrincipal(request, user))
+        ? { kind: "profiles" }
+        : undefined;
+  const hasOwnRequest = ownPick !== undefined;
   // What was asked is shown in plain words above; the rest is the evidence behind it.
   const evidence = (selectedRequest?.evidence_refs ?? []).filter((reference) => !reference.startsWith("asks:"));
-  const singleOperatorOn = useSingleOperatorMode(hasOwnRequest && hasPermission(user, "access:read"));
+  const { aloneFor } = useSingleOperatorKinds(hasOwnRequest && hasPermission(user, "access:read"));
+  const singleOperatorOn = aloneFor({ kind: "certificates" });
+  const profileAlone = aloneFor({ kind: "profiles" });
   const ownIssuance = singleOperatorOn && canApproveIssuance ? waitingIssuance.find((request) => issuanceRequesterMatchesPrincipal(request, user)) : undefined;
   const reviewableIssuance = independentIssuance ?? ownIssuance;
   const selectedOwnIssuance = Boolean(selectedIssuance && issuanceRequesterMatchesPrincipal(selectedIssuance, user));
@@ -564,7 +572,7 @@ function ScopedApprovals({ scope }: { scope: string }) {
           </Button>
         }
       />
-      <OnlyOperatorOffer wanted={hasOwnRequest && hasPermission(user, "access:read")} />
+      <OnlyOperatorOffer wanted={hasOwnRequest && hasPermission(user, "access:read")} pick={ownPick} />
       <WaitingElsewhere canReview={canReadGeneral} canReadCeremonies={canReadIssuance} />
 
       <section aria-labelledby="approval-summary-heading" className="ui-panel grid gap-4 p-comfortable">
@@ -905,7 +913,7 @@ function ScopedApprovals({ scope }: { scope: string }) {
                 >
                   {t("approvals.design.approve")}
                 </Button>
-                {singleOperatorOn && requesterMatchesPrincipal(selectedRequest, user) ? (
+                {aloneFor({ operation: `${selectedRequest.resource_kind}/${selectedRequest.action}` }) && requesterMatchesPrincipal(selectedRequest, user) ? (
                   <SingleOperatorApproveAction
                     busy={busyKey === rowKey(selectedRequest)}
                     disabled={Boolean(cloudReviewUnavailable || reconcileUnavailable || !approvalActionText(selectedRequest))}
@@ -993,7 +1001,7 @@ function ScopedApprovals({ scope }: { scope: string }) {
               >
                 {t("approvals.design.approve")}
               </Button>
-              {singleOperatorOn &&
+              {profileAlone &&
               !baseUnavailable &&
               canApproveProfiles &&
               profileRequesterMatchesPrincipal(selectedProfile, user) &&

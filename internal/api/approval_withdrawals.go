@@ -45,7 +45,7 @@ func (a *API) withdrawApprovalRequest(w http.ResponseWriter, r *http.Request) {
 			return a.ownRequest(ctx, tenantID, requester, principal.Subject)
 		})
 		if err != nil {
-			return 0, nil, a.approvalAPIErrorFor(ctx, tenantID, err)
+			return 0, nil, a.approvalAPIErrorFor(ctx, tenantID, "", err)
 		}
 		return http.StatusOK, record, nil
 	})

@@ -19,7 +19,6 @@ import (
 	"trstctl.com/trstctl/internal/approvalresource"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
-	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -288,7 +287,7 @@ func (a *API) approveApprovalRequest(w http.ResponseWriter, r *http.Request) {
 		func(ctx context.Context, tenantID string) (int, any, error) {
 			record, err := a.approvals.RecordApproval(ctx, tenantID, command)
 			if err != nil {
-				return 0, nil, a.approvalAPIErrorFor(ctx, tenantID, err)
+				return 0, nil, a.approvalAPIErrorFor(ctx, tenantID, command.kind(), err)
 			}
 			return http.StatusOK, approvalResponseFor(record, principal.Subject), nil
 		})
@@ -345,7 +344,7 @@ func (a *API) denyApprovalRequest(w http.ResponseWriter, r *http.Request) {
 		func(ctx context.Context, tenantID string) (int, any, error) {
 			denied, err := a.approvals.RecordApproval(ctx, tenantID, command)
 			if err != nil {
-				return 0, nil, a.approvalAPIErrorFor(ctx, tenantID, err)
+				return 0, nil, a.approvalAPIErrorFor(ctx, tenantID, command.kind(), err)
 			}
 			return http.StatusOK, approvalResponseFor(denied, principal.Subject), nil
 		})
@@ -402,10 +401,15 @@ func (a *API) approveIdentityAction(w http.ResponseWriter, r *http.Request) {
 		func(ctx context.Context, tenantID string) (int, any, error) {
 			record, err := a.approvals.RecordApproval(ctx, tenantID, command)
 			if err != nil {
-				return 0, nil, a.approvalAPIErrorFor(ctx, tenantID, err)
+				return 0, nil, a.approvalAPIErrorFor(ctx, tenantID, command.kind(), err)
 			}
 			return http.StatusOK, approvalResponseFor(record, principal.Subject), nil
 		})
+}
+
+// kind is the kind of request the command decides, from the exact resource and action it expects.
+func (c ApprovalDecisionCommand) kind() authz.ApprovalKind {
+	return authz.ApprovalKindOf(c.ExpectedResourceKind, c.ExpectedAction)
 }
 
 func (a *API) preflightApprovalDecision(r *http.Request, command ApprovalDecisionCommand) (ApprovalRequestRecord, error) {
@@ -548,7 +552,7 @@ func (a *API) checkApprovalSelfDecision(r *http.Request, record ApprovalRequestR
 	switch {
 	case own && !command.SoleOperator:
 		if authenticated {
-			return a.approvalAPIErrorFor(r.Context(), tenantID, store.ErrApprovalSelfDecision)
+			return a.approvalAPIErrorFor(r.Context(), tenantID, authz.ApprovalKindOf(record.ResourceKind, record.Action), store.ErrApprovalSelfDecision)
 		}
 		return approvalAPIError(store.ErrApprovalSelfDecision)
 	case !own && command.SoleOperator:
@@ -568,63 +572,19 @@ func (a *API) ownRequest(ctx context.Context, tenantID, requester, principal str
 	return a.store.OwnRequest(ctx, tenantID, requester, principal)
 }
 
-// The served queue and its API contract share this list. A resource may have
-// different reviewers for different operations (for example code signing).
-// Always check the exact resource/action pair, never the two enums separately.
-var approvalOperations = [...]struct {
-	kind       string
-	permission authz.Permission
-	actions    []string
-}{
-	{"identity", authz.CertsIssue, []string{"issue", "rotate", "revoke", "sign"}},
-	{"ca_authority", authz.CertsIssue, []string{"issue"}},
-	// One approval covers one named set of certificates or identities that a command revokes.
-	{projections.RevocationSetApprovalKind, authz.CertsIssue, []string{projections.RevocationSetActionCertificates, projections.RevocationSetActionIdentities}},
-	{"ephemeral", authz.CertsIssue, []string{"issue"}},
-	{"code_signing", authz.CertsIssue, []string{"sign"}},
-	// C0374: changes to the key's certificate belong to key reviewers.
-	{"code_signing", authz.KeysApprove, []string{"csr", "issue_certificate", "attach_certificate", "detach_certificate", "disable_key", "enable_key"}},
-	{"ssh_trust_rollout", authz.CertsIssue, []string{"apply"}},
-	// C0463: adopting a revocation is permanent.
-	{"ssh_krl_adoption", authz.SSHKRLAdopt, []string{"adopt"}},
-	// Only a tenant administrator may release an uncertain delivery.
-	{projections.UncertainDeliveryApprovalKind, authz.Wildcard, []string{projections.UncertainDeliveryApprovalAction}},
-	{store.MCPApprovalKind, authz.Wildcard, []string{store.MCPApprovalAction}},
-	{"adcs_request", authz.CertsIssue, []string{"approve", "deny"}},
-	{"mdm_device", authz.CertsIssue, []string{"check_in"}},
-	{"mdm_check_in_wave", authz.CertsIssue, []string{"check_in"}},
-	{"migration_run", authz.CertsIssue, []string{"start"}},
-	{"pqc_migration_run", authz.CertsIssue, []string{"start"}},
-	{"secret", authz.SecretsWrite, []string{"create", "rotate", "recover", "delete", "undelete"}},
-	{secretPromotionApprovalKind, authz.SecretsWrite, []string{"promote"}},
-	{scopedSyncApprovalKind, authz.SecretsWrite, []string{"apply"}},
-	{"managed_key", authz.KeysApprove, []string{ManagedKeyActionRotate, ManagedKeyActionRevoke, ManagedKeyActionZeroize}},
-	{"cloud_machine", authz.AccessApprove, []string{"revoke_key", "tighten_policy", "replace_key"}},
-	{"pam", authz.AccessApprove, []string{"activate"}},
-	{projections.ServiceReconcileApprovalKind, authz.AccessApprove, []string{"reconcile"}},
-	{"pam_command", authz.AccessApprove, []string{"execute"}},
-	{"pam_checkout", authz.AccessApprove, []string{"reveal"}},
-	{"pam_import", authz.AccessApprove, []string{"import"}},
-	{"pam_account", authz.AccessApprove, []string{"reassign", "rotate_disable"}},
-}
-
 func approvalRecordPermission(resourceKind, action string) (authz.Permission, bool) {
-	for _, op := range approvalOperations {
-		if op.kind == resourceKind && slices.Contains(op.actions, action) {
-			return op.permission, true
-		}
-	}
-	return "", false
+	right := authz.ApprovalKindOf(resourceKind, action).Right()
+	return right, right != ""
 }
 
 func approvalOperationEnums() (kinds, actions []string, byKind map[string][]string) {
 	byKind = make(map[string][]string)
-	for _, op := range approvalOperations {
-		if _, ok := byKind[op.kind]; !ok {
-			kinds = append(kinds, op.kind)
+	for _, op := range authz.ApprovalOperations() {
+		if _, ok := byKind[op.Resource]; !ok {
+			kinds = append(kinds, op.Resource)
 		}
-		byKind[op.kind] = append(byKind[op.kind], op.actions...)
-		for _, action := range op.actions {
+		byKind[op.Resource] = append(byKind[op.Resource], op.Actions...)
+		for _, action := range op.Actions {
 			if !slices.Contains(actions, action) {
 				actions = append(actions, action)
 			}
@@ -755,7 +715,7 @@ func approvalAPIError(err error) error {
 	case errors.Is(err, store.ErrApprovalSelfDecision), errors.Is(err, store.ErrSelfIssuanceApproval):
 		return errStatus(http.StatusForbidden, "approval requester cannot approve their own request")
 	case errors.Is(err, store.ErrApprovalSoleOperatorUnavailable):
-		return errStatus(http.StatusForbidden, "single-operator approval is not available: the tenant has not turned single-operator mode on, or another member can operate this tenant and must approve")
+		return errStatus(http.StatusForbidden, "single-operator approval is not available: the tenant has not turned single-operator mode on, or someone else can decide this request and must approve")
 	case errors.Is(err, store.ErrApprovalSoleOperatorNotRequester):
 		return errStatus(http.StatusForbidden, "single_operator is for the requester approving their own request; approve without it")
 	case errors.Is(err, store.ErrApprovalIssuanceApplicant):

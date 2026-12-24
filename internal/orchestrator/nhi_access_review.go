@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
@@ -63,7 +64,7 @@ func (o *Orchestrator) StartNHIReviewCampaign(ctx context.Context, tenantID stri
 		return store.NHIReviewCampaign{}, err
 	}
 	if payload.SoleOperator {
-		standing, err := o.store.SingleOperatorStanding(ctx, tenantID, payload.RequestedBy)
+		standing, err := o.store.SingleOperatorStanding(ctx, tenantID, payload.RequestedBy, authz.ApprovalAccessReviews)
 		if err != nil {
 			return store.NHIReviewCampaign{}, err
 		}

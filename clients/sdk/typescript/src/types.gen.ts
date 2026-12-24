@@ -32236,14 +32236,29 @@ export interface components {
             /** @description True when the only operator of this tenant may approve their own requests. */
             enabled: boolean;
             guidance: string;
-            /** @description True when nobody else can operate this tenant, whether or not the mode is on. With the mode off, such a caller's own requests wait for an approver who does not exist. */
+            /** @description For each kind of request, whether the caller may approve their own request of that kind alone now, and who else can decide it. */
+            kinds: {
+                /** @enum {string} */
+                kind: "certificates" | "code_signing" | "profiles" | "ca_ceremonies" | "secrets" | "managed_keys" | "privileged_access" | "access_changes" | "access_bundles" | "access_reviews" | "ssh_krl" | "uncertain_deliveries" | "assistant_tool_calls";
+                /** @description True when the mode is on and applies, the caller holds the right that decides this kind, and nobody else does. */
+                may_approve_alone: boolean;
+                /** @description The approval queue's resource and action pairs, such as identity/issue, that belong to this kind. Empty for a kind that has its own screen. */
+                operations: string[];
+                /** @description The first few people besides the caller who can decide this kind. Any of them ends the caller's standing for it. */
+                others_who_decide: string[];
+                /** @description What the kind covers, in a sentence. */
+                title: string;
+                /** @description True when the caller holds the right that decides this kind. */
+                you_can_decide: boolean;
+            }[];
+            /** @description True when nobody else can decide anything that the caller can decide, whether or not the mode is on. With the mode off, such a caller's own requests wait for an approver who does not exist. */
             only_operator?: boolean;
             /** @description Whether the server requires review for new rotation, recovery, deletion and restoration requests in the built-in secret store. Initial creation and one-time shares are separate. Omitted on the setup endpoint if this store is unavailable. */
             secret_change_approval_required?: boolean;
             /** Format: date-time */
             set_at: string;
             set_by: string;
-            /** @description True when the caller currently has sole-operator standing. Each approval still checks its required permission and tenant membership at decision time. */
+            /** @description True when the caller currently has sole-operator standing for every kind of request they can decide (see kinds for each one). Each approval still checks its required permission and tenant membership at decision time. */
             sole_operator_standing?: boolean;
             /** @description True while this tenant's own approver key is pinned in the signer. The setting then cannot be turned on and gives no standing. */
             zero_trust_approval?: boolean;

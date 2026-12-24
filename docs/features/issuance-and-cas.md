@@ -1008,7 +1008,7 @@ to reviews on the identity itself.
 In single-operator mode the only operator confirms their own request once, with
 the explicit mark, and that recorded exception also covers the signature of the
 same request: same identity, issue key and CSR, asked for by the same person
-while they are still the only operator. If someone else can operate the workspace
+while they are still the only operator. If someone else can decide certificate requests
 by then, the signature needs that person's approval.
 
 An enabled single-operator setting alone cannot authorize a decision.

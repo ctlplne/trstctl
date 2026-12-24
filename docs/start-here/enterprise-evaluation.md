@@ -121,7 +121,7 @@ Each page has every command and needs nothing but Docker:
   approved once more before it is signed.
 - **One person**: a workspace's only operator turns on single-operator mode
   ("Just me" in setup) and approves their own marked requests at every gate; it
-  stops applying once a second operator joins, and regulated governance refuses
+  stops applying to a kind of request once a second person who can decide it joins, and regulated governance refuses
   it. A token that you create in the console counts as you. A CLI token that a host
   administrator minted for your name is a different principal, so it cannot use the
   mark, and a request it makes is approved from your console sign-in like anyone else's.

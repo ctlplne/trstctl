@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"trstctl.com/trstctl/internal/authz"
 )
 
 var ErrNHIReviewItemAlreadyDecided = errors.New("nhi access review item already decided")
@@ -108,7 +110,7 @@ func (s *Store) CheckNHIReviewDecisionAuthorityTx(ctx context.Context, tx pgx.Tx
 		return ErrNHIReviewReviewerUnauthorized
 	}
 	if sole {
-		standing, err := s.SingleOperatorStandingTx(ctx, tx, tenantID, actor)
+		standing, err := s.SingleOperatorStandingTx(ctx, tx, tenantID, actor, authz.ApprovalAccessReviews)
 		if err != nil {
 			return err
 		}

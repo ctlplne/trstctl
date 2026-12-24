@@ -47,7 +47,7 @@ var (
 	ErrApprovalNeedsSignedInPerson = errors.New("store: this approval needs the operator's signed-in browser session")
 	// ErrApprovalSoleOperatorUnavailable refuses a requester's approval of
 	// their own request when the tenant's single-operator mode is off or
-	// another member can operate the tenant.
+	// another person can decide this kind of request.
 	ErrApprovalSoleOperatorUnavailable = errors.New("store: single-operator approval is not available for this tenant")
 	// ErrApprovalSoleOperatorNotRequester refuses a single-operator approval
 	// from anyone but the request's own requester.
@@ -527,7 +527,7 @@ func (s *Store) applyOperationApprovalDecisionTx(ctx context.Context, tx pgx.Tx,
 			if !own {
 				return ErrApprovalSoleOperatorNotRequester
 			}
-			standing, err := s.SingleOperatorStandingTx(ctx, tx, d.TenantID, d.Approver)
+			standing, err := s.SingleOperatorStandingTx(ctx, tx, d.TenantID, d.Approver, authz.ApprovalKindOf(r.ResourceKind, r.Action))
 			if err != nil {
 				return err
 			}

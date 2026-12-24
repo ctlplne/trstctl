@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -38,7 +39,7 @@ func TestSecondOperatorFromGroupRuleCountsWithARoleLessMemberRecord(t *testing.T
 	}
 	only := func(want bool, when string) {
 		t.Helper()
-		got, err := st.OnlyOperator(ctx, tenantA, "alice@corp.test")
+		got, err := st.OnlyOperator(ctx, tenantA, "alice@corp.test", authz.ApprovalCertificates)
 		if err != nil {
 			t.Fatal(err)
 		}

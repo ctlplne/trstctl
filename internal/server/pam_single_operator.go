@@ -13,7 +13,7 @@ import (
 // Texts of the refusals a single-operator mark meets in privileged access.
 // They match the shared approval engine's wording.
 const (
-	pamSoleOperatorUnavailableText = "single-operator approval is not available: the tenant has not turned single-operator mode on, or another member can operate this tenant and must approve"
+	pamSoleOperatorUnavailableText = "single-operator approval is not available: the tenant has not turned single-operator mode on, or someone else can decide privileged access and must approve"
 	pamSoleOperatorRegulatedText   = "single-operator approval is not available under regulated governance"
 )
 
@@ -24,7 +24,7 @@ func (s *pamService) pamSoleOperatorHolds(ctx context.Context, tenantID, subject
 	if s.regulatedGovernance {
 		return false, nil
 	}
-	return s.store.SingleOperatorStanding(ctx, tenantID, subject)
+	return s.store.SingleOperatorStanding(ctx, tenantID, subject, authz.ApprovalPrivilegedAccess)
 }
 
 // requirePAMSoleOperator refuses a single-operator mark unless subject may
@@ -33,18 +33,18 @@ func (s *pamService) requirePAMSoleOperator(ctx context.Context, tenantID, subje
 	if s.regulatedGovernance {
 		return fmt.Errorf("%w: %s", api.ErrPAMRejected, pamSoleOperatorRegulatedText)
 	}
-	standing, err := s.store.SingleOperatorStanding(ctx, tenantID, subject)
+	standing, err := s.store.SingleOperatorStanding(ctx, tenantID, subject, authz.ApprovalPrivilegedAccess)
 	if err != nil {
 		return err
 	}
 	if standing {
 		return nil
 	}
-	d, err := s.store.DiagnoseSingleOperator(ctx, tenantID, subject)
+	d, err := s.store.DiagnoseSingleOperator(ctx, tenantID, subject, authz.ApprovalPrivilegedAccess)
 	if err != nil {
 		return fmt.Errorf("%w: %s", api.ErrPAMRejected, pamSoleOperatorUnavailableText)
 	}
-	return fmt.Errorf("%w: %s", api.ErrPAMRejected, api.SoleOperatorUnavailableText(d, subject))
+	return fmt.Errorf("%w: %s", api.ErrPAMRejected, api.SoleOperatorUnavailableText(d, subject, authz.ApprovalPrivilegedAccess))
 }
 
 // pamSoleSelfApplies reports whether a rule or standing approval its author
