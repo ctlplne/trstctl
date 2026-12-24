@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/oneline"
 	"trstctl.com/trstctl/internal/risk"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -21,6 +22,10 @@ const (
 	digestListed = 10
 	// digestNewListed is how many new certificates one message names.
 	digestNewListed = 10
+	// digestNamesListed is how many names of one new certificate a message gives.
+	digestNamesListed = 3
+	// digestText bounds a name in a message. The scanned host wrote most of them.
+	digestText = 120
 )
 
 // digestAlert is the outbox payload of a message that ends a scan. JSON is the contract with
@@ -170,7 +175,7 @@ func (g *digestGroup) alert(tenantID, key, sourceName string) digestAlert {
 				fmt.Fprintf(&b, "\n%d more: open the Risk page to see them.", n-digestListed)
 				break
 			}
-			fmt.Fprintf(&b, "\n%d. %s: %s Owner: %s.", i+1, digestPlace(f.DiscoveryFinding), sentence(f.reason), digestOwner(f.DigestFinding))
+			fmt.Fprintf(&b, "\n%d. %s: %s Owner: %s.", i+1, digestPlace(f.DiscoveryFinding), sentence(oneline.Text(f.reason, 2*digestText)), digestOwner(f.DigestFinding))
 		}
 	}
 	if n := len(g.fresh); n > 0 {
@@ -196,16 +201,16 @@ func (g *digestGroup) alert(tenantID, key, sourceName string) digestAlert {
 }
 
 func digestOwner(f store.DigestFinding) string {
-	if f.OwnerName != "" {
-		return f.OwnerName
+	if name := oneline.Text(f.OwnerName, digestText); name != "" {
+		return name
 	}
 	return "none assigned"
 }
 
 // digestPlace is where a finding was seen: the endpoint, or the file with its path.
 func digestPlace(f store.DiscoveryFinding) string {
-	if strings.TrimSpace(f.Ref) != "" {
-		return f.Ref
+	if place := oneline.Text(f.Ref, digestText); place != "" {
+		return place
 	}
 	return f.ID
 }
@@ -219,13 +224,22 @@ func freshCertificateText(f store.DiscoveryFinding) string {
 	}
 	_ = json.Unmarshal(f.Metadata, &m)
 	parts := []string{digestPlace(f)}
-	if names := strings.Join(m.SANs, ", "); names != "" {
-		parts = append(parts, "names "+names)
-	} else if m.Subject != "" {
-		parts = append(parts, "subject "+m.Subject)
+	var names []string
+	for _, name := range m.SANs {
+		if name = oneline.Text(name, digestText); name != "" {
+			names = append(names, name)
+		}
 	}
-	if m.Issuer != "" {
-		parts = append(parts, "issued by "+m.Issuer)
+	if more := len(names) - digestNamesListed; more > 0 {
+		names = append(names[:digestNamesListed], fmt.Sprintf("and %d more", more))
+	}
+	if len(names) > 0 {
+		parts = append(parts, "names "+strings.Join(names, ", "))
+	} else if subject := oneline.Text(m.Subject, digestText); subject != "" {
+		parts = append(parts, "subject "+subject)
+	}
+	if issuer := oneline.Text(m.Issuer, digestText); issuer != "" {
+		parts = append(parts, "issued by "+issuer)
 	}
 	if t, err := time.Parse(time.RFC3339, m.NotAfter); err == nil {
 		parts = append(parts, "ends "+t.UTC().Format("2006-01-02"))
@@ -242,7 +256,7 @@ func sentence(s string) string {
 }
 
 func quoteName(name string) string {
-	if strings.TrimSpace(name) == "" {
+	if name = oneline.Text(name, digestText); name == "" {
 		return "of this source"
 	}
 	return `"` + name + `"`

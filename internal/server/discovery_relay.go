@@ -126,9 +126,16 @@ func (s *Server) recordDiscoveryScan(ctx context.Context, tenantID, agentName, i
 		return validationErr
 	}
 
+	refused := 0
 	if !intent.DryRun {
 		for _, finding := range report.Findings {
-			if err := s.recordRelayDiscoveryFinding(ctx, tenantID, agentName, agentID, idempotencyKey, intent, finding); err != nil {
+			err := s.recordRelayDiscoveryFinding(ctx, tenantID, agentName, agentID, idempotencyKey, intent, finding)
+			if errors.Is(err, orchestrator.ErrDiscoveryFindingInvalid) {
+				// One host's malformed answer must not hide what the other hosts answered.
+				refused++
+				continue
+			}
+			if err != nil {
 				return err
 			}
 		}
@@ -139,6 +146,10 @@ func (s *Server) recordDiscoveryScan(ctx context.Context, tenantID, agentName, i
 		}
 	}
 	status, reason := segmentscan.Status(report)
+	if refused > 0 {
+		status = "partial"
+		reason = strings.TrimPrefix(reason+fmt.Sprintf("; %d findings are malformed and were left out", refused), "; ")
+	}
 	if err := s.orch.CompleteDiscoveryRunWithEventID(ctx, tenantID,
 		orchestrator.DiscoveryRelayEventID(tenantID, idempotencyKey, "run-completed"), store.DiscoveryRun{
 			ID: intent.ID, Status: status, Targets: report.Targets, Discovered: report.Discovered,
@@ -214,7 +225,7 @@ func (s *Server) recordRelayDiscoveryFinding(ctx context.Context, tenantID, agen
 		metadata["standing_access"] = false
 		metadata["orphaned"] = false
 	}
-	encoded, err := json.Marshal(metadata)
+	encoded, err := discovery.EncodeFindingMetadata(metadata)
 	if err != nil {
 		return err
 	}

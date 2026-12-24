@@ -78,10 +78,11 @@ func TestHandlersKeepTheCauseOfTheErrorsTheyClassify(t *testing.T) {
 	// LS-1's name_held refusal, a typed store error that is never busy, and
 	// another is the issuance request's state conflict (issuancerequest.
 	// ErrStateConflict), a lifecycle refusal that is never busy either. The last
-	// two are about the names a tenant may have from the built-in CA: the refusal
-	// of one nobody assigned, and of a second tenant while none are. Both are
-	// decided from the configuration.
-	allowed := map[string]int{"responses.go": 10, "identity_transition_execution.go": 1}
+	// three are about the names a tenant may have from the built-in CA (the refusal
+	// of one nobody assigned, and of a second tenant while none are, both decided
+	// from the configuration) and about a command whose approval was granted
+	// under another key, a typed refusal that is never busy.
+	allowed := map[string]int{"responses.go": 11, "identity_transition_execution.go": 1}
 	entries, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatal(err)

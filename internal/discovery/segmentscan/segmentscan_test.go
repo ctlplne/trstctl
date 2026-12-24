@@ -4,6 +4,7 @@ package segmentscan_test
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -113,6 +114,41 @@ func TestValidateReportBindsModeTargetsCountsAndMetadata(t *testing.T) {
 	bad.Failed = 1
 	if err := segmentscan.ValidateReport(intent, bad); err == nil {
 		t.Fatal("incoherent outcome counts were accepted")
+	}
+}
+
+// An SSH server holds a host key of each type, and a scan reports them all for the one target.
+func TestValidateReportAcceptsEveryHostKeyOfAnSSHServer(t *testing.T) {
+	const address = "10.20.0.7:22"
+	intent := segmentscan.Intent{
+		Execution: segmentscan.ExecutionRelay, RequiredAgentRole: segmentscan.RequiredRoleNetwork, Mode: segmentscan.ModeSSH,
+		Targets: []string{address, "10.20.0.8:22"},
+	}
+	report := func(discovered, failed int, keys ...string) segmentscan.Report {
+		out := segmentscan.Report{Mode: segmentscan.ModeSSH, Targets: 2, Discovered: discovered, Failed: failed}
+		for _, key := range keys {
+			out.Findings = append(out.Findings, segmentscan.Finding{Address: address, Fingerprint: "SHA256:" + key, KeyType: key})
+		}
+		return out
+	}
+	if err := segmentscan.ValidateReport(intent, report(1, 1, "ssh-ed25519", "ecdsa-sha2-nistp256", "ssh-rsa")); err != nil {
+		t.Fatalf("a server with three host keys was refused: %v", err)
+	}
+	for name, bad := range map[string]segmentscan.Report{
+		"two targets answered, one has findings": report(2, 0, "ssh-ed25519", "ssh-rsa"),
+		"a target answered without a finding":    report(1, 1),
+		"more keys than an SSH server can hold":  report(1, 1, "a", "b", "c", "d", "e", "f", "g", "h", "i"),
+	} {
+		if err := segmentscan.ValidateReport(intent, bad); !errors.Is(err, segmentscan.ErrFindingCountMismatch) {
+			t.Errorf("%s: %v, want a count mismatch", name, err)
+		}
+	}
+	tls := intent
+	tls.Mode = segmentscan.ModeTLS
+	two := report(1, 1, "a", "b")
+	two.Mode = segmentscan.ModeTLS
+	if err := segmentscan.ValidateReport(tls, two); !errors.Is(err, segmentscan.ErrFindingCountMismatch) {
+		t.Errorf("two certificates for one TLS endpoint: %v, want a count mismatch", err)
 	}
 }
 

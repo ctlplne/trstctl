@@ -296,6 +296,10 @@ func (s *servedCodeSigningService) KeyCSR(ctx context.Context, tenantID, princip
 	if err != nil {
 		return nil, err
 	}
+	// Switched off means that the key signs nothing, a certificate request included.
+	if err := s.refuseDisabledKey(ctx, tenantID, keyID); err != nil {
+		return nil, err
+	}
 	// C0374: under dual control one approval covers one request for one
 	// subject. It is consumed before the key signs.
 	subject := crypto.SHA256Hex([]byte(strings.TrimSpace(req.CommonName)))

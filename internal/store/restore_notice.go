@@ -19,6 +19,19 @@ type RestoreNotice struct {
 	AcknowledgedBy string
 }
 
+// OpenRestoreNoticesTx leaves one open notice for every organization when a restore ends. The same
+// backup on the same deployment has the same operation, so restoring it again opens the notice
+// again: what happened since the first time is undone as well.
+func (s *Store) OpenRestoreNoticesTx(ctx context.Context, tx pgx.Tx, operationID string, cutAt time.Time) error {
+	//trstctl:system-query — cross-tenant by design: a finished restore leaves one notice for every organization, created by the owner while row security is off.
+	_, err := tx.Exec(ctx, `INSERT INTO trstctl_recovery.restore_notices (tenant_id, operation_id, cut_at)
+		SELECT tenant_id, $1::uuid, $2 FROM tenants WHERE tenant_id <> $3::uuid
+		ON CONFLICT (tenant_id, operation_id) DO UPDATE
+		   SET cut_at = EXCLUDED.cut_at, restored_at = EXCLUDED.restored_at,
+		       logged_at = NULL, acknowledged_at = NULL, acknowledged_by = ''`, operationID, cutAt.UTC(), RestoreControlTenantID)
+	return err
+}
+
 // LatestRestoreNotice returns the newest restore notice of the tenant, or nil
 // when the deployment was never restored.
 func (s *Store) LatestRestoreNotice(ctx context.Context, tenantID string) (*RestoreNotice, error) {

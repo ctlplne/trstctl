@@ -130,7 +130,7 @@ func (s *oidcPreLoginStore) create(ctx context.Context, state, nonce, verifier, 
 		ReturnTo: returnTo, ClientIP: source, UserAgentDigest: userAgentDigest, ExpiresAt: now.Add(s.ttl),
 		Reauth: wantReauth, StartedAt: now,
 	}
-	s.sourceCounts[source]++
+	s.sourceCounts[preLoginSourceKey(source)]++
 	return id, nil
 }
 
@@ -178,7 +178,7 @@ func (s *oidcPreLoginStore) pruneLocked(now time.Time) {
 }
 
 func (s *oidcPreLoginStore) decrementSourceLocked(source string) {
-	source = normalizePreLoginSource(source)
+	source = preLoginSourceKey(source)
 	count := s.sourceCounts[source]
 	if count <= 1 {
 		delete(s.sourceCounts, source)
@@ -192,7 +192,7 @@ func (s *oidcPreLoginStore) capacityRetryAfterLocked(now time.Time, source strin
 	if len(s.entries) >= s.limits.MaxEntries {
 		retryAfter = maxDuration(retryAfter, s.retryAfterForLocked(now, ""))
 	}
-	if s.sourceCounts[source] >= s.limits.MaxPerSource {
+	if s.sourceCounts[preLoginSourceKey(source)] >= s.limits.MaxPerSource {
 		retryAfter = maxDuration(retryAfter, s.retryAfterForLocked(now, source))
 	}
 	if retryAfter <= 0 {
@@ -204,7 +204,7 @@ func (s *oidcPreLoginStore) capacityRetryAfterLocked(now time.Time, source strin
 func (s *oidcPreLoginStore) retryAfterForLocked(now time.Time, source string) time.Duration {
 	var earliest time.Time
 	for _, entry := range s.entries {
-		if source != "" && normalizePreLoginSource(entry.ClientIP) != source {
+		if source != "" && preLoginSourceKey(entry.ClientIP) != preLoginSourceKey(source) {
 			continue
 		}
 		if earliest.IsZero() || entry.ExpiresAt.Before(earliest) {
@@ -227,6 +227,11 @@ func normalizePreLoginSource(source string) string {
 		return "unknown"
 	}
 	return source
+}
+
+// preLoginSourceKey groups an IPv6 /64, which one customer line has as a whole.
+func preLoginSourceKey(source string) string {
+	return netsec.LimiterKey(normalizePreLoginSource(source))
 }
 
 func maxDuration(a, b time.Duration) time.Duration {

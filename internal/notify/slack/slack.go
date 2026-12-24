@@ -97,7 +97,11 @@ func (c *Channel) Notify(ctx context.Context, alert notify.Alert) error {
 		}
 	}
 	// C0303: alert fields are untrusted text, shown literally.
-	text := notify.EscapeSlackMrkdwn(notify.FormatMessage(alert))
+	lines := notify.MessageLines(alert)
+	for i, line := range lines {
+		lines[i] = notify.EscapeSlackMrkdwn(line)
+	}
+	text := strings.Join(lines, "\n")
 	if alert.PoweredBy != "" {
 		// MSP-1: a white-labeled tenant's message says so on its own line.
 		text += "\n" + alert.PoweredBy

@@ -41,9 +41,15 @@ func (s *servedCodeSigningService) SetKeyDisabled(ctx context.Context, tenantID,
 	if !found && !disabled {
 		return s.keyStatus(ctx, tenantID, keyID)
 	}
+	// The approval answers the state that the key has now. When somebody switches the key off
+	// again, an approval to switch it on from before counts for nothing.
+	since := "never"
+	if found {
+		since = state.ChangedAt.UTC().Format(time.RFC3339Nano)
+	}
 	operation := codeSigningOperationID(tenantID, "key-state:"+keyID+":"+action+":"+idempotencyKey)
 	approval, done, err := s.authorizeKeyAdmin(ctx, tenantID, principal, keyID, idempotencyKey, action, eventType, operation,
-		verb+" code-signing key "+keyID+": "+reason, []string{"reason-sha256:" + crypto.SHA256Hex([]byte(reason))})
+		verb+" code-signing key "+keyID+": "+reason, []string{"reason-sha256:" + crypto.SHA256Hex([]byte(reason)), "key-state-since:" + since})
 	if err != nil {
 		return api.CodeSigningKeyStatus{}, err
 	}
@@ -116,18 +122,36 @@ func (s *servedCodeSigningService) describeKey(tenantID string, info codeSigning
 	return status
 }
 
+// refuseDisabledKey refuses every use of a key that is switched off. A state that cannot be
+// read is an error of its own: nobody may take it for a key that is on.
+func (s *servedCodeSigningService) refuseDisabledKey(ctx context.Context, tenantID, keyID string) error {
+	if s.store == nil {
+		return nil
+	}
+	state, found, err := s.store.GetCodeSigningKeyState(ctx, tenantID, keyID)
+	if err != nil {
+		return fmt.Errorf("codesign: read whether key %s is switched off: %w", keyID, err)
+	}
+	if found && state.Disabled {
+		return api.CodeSigningKeyDisabledRefusal(keyID, state.Reason)
+	}
+	return nil
+}
+
 // refuseUnusableKey refuses a key that is switched off, or whose certificate
 // has ended, has not begun or is revoked in trstctl. It runs before anybody is
 // asked to approve a signature and again when the worker signs, because an
-// approval can take days.
+// approval can take days. An error that is not a refusal says that a fact could
+// not be read; the worker then tries again later and signs nothing.
 func (s *servedCodeSigningService) refuseUnusableKey(ctx context.Context, tenantID, keyID string) error {
-	if s.store != nil {
-		if state, found, err := s.store.GetCodeSigningKeyState(ctx, tenantID, keyID); err == nil && found && state.Disabled {
-			return api.CodeSigningKeyDisabledRefusal(keyID, state.Reason)
-		}
+	if err := s.refuseDisabledKey(ctx, tenantID, keyID); err != nil {
+		return err
 	}
 	der, err := s.keyLeaf(ctx, tenantID, keyID)
-	if err != nil || len(der) == 0 {
+	if err != nil {
+		return fmt.Errorf("codesign: read the certificate of key %s: %w", keyID, err)
+	}
+	if len(der) == 0 {
 		return nil
 	}
 	leaf, err := certinfo.Inspect(der)
@@ -152,7 +176,10 @@ func (s *servedCodeSigningService) refuseUnusableKey(ctx context.Context, tenant
 		return nil
 	}
 	found, err := s.store.CertificatesByFingerprints(ctx, tenantID, []string{leaf.SHA256Fingerprint})
-	if err == nil && found[leaf.SHA256Fingerprint].Status == "revoked" {
+	if err != nil {
+		return fmt.Errorf("codesign: read whether the certificate of key %s is revoked: %w", keyID, err)
+	}
+	if found[leaf.SHA256Fingerprint].Status == "revoked" {
 		return &api.CodeSigningRefusal{Code: api.CodeSigningCertificateRevoked, Detail: fmt.Sprintf(
 			"the certificate of key %s is revoked. Get a new certificate for the key, or move to a new key, and attach it with code-signing keys attach-certificate, then sign again.",
 			keyID)}

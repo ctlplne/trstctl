@@ -55,6 +55,18 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   already reported that did not get worse is not reported again. A later scan that finds a certificate that trstctl did
   not issue and the inventory did not hold lists it under "New and not from trstctl"; a network source can turn that
   part off with `new_certificate_alerts: false`.
+- One host can no longer spoil a scan of many. An SSH server that holds several host keys does not make the whole
+  scan through an agent fail; a certificate with hundreds of long names is recorded with the first names and their number;
+  a dry run through an agent ends. In a message about a scan every name stays on its own line, Slack and Teams show one
+  finding to a line, and PagerDuty and text messages get a summary within their limits.
+- An operator can revoke the CMP and SCEP response certificates that a managed CA signed; new keys follow under the same
+  CA. When that CA itself is revoked or retired, the platform issuing CA takes over. `revocation compare --apply` names each
+  certificate that the server refused to revoke and then exits with 1, and it compares every record that has the serial number.
+- A code-signing key that is switched off signs no certificate request either. When the store cannot say whether a key
+  is off, nothing is signed and the command waits. An approval to switch a key on does not count after somebody
+  switched it off again.
+- Sign-ins that wait for an identity provider are counted for an IPv6 /64 as one source. A scan leaves a finding open that
+  somebody is investigating. Restoring the same backup a second time opens the restore notice again.
 - The bundled PostgreSQL of an evaluation gets five minutes to start or stop, not 90 and 60 seconds, and the log
   says every 15 seconds that it is still starting. On a busy or slow machine a start gave up while the database was
   recovering, and left it running for the next start to trip over.

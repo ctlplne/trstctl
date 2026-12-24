@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
+	"trstctl.com/trstctl/internal/oneline"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -91,22 +91,8 @@ func noticeLine(label, value string, limit int) string {
 	return ""
 }
 
-// noticeText makes one line out of text a person typed: control and format
-// characters (a newline, an override of the reading direction) become spaces,
-// runs of space collapse, and a long value is cut with an ellipsis.
-func noticeText(value string, limit int) string {
-	cleaned := strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r) {
-			return ' '
-		}
-		return r
-	}, value)
-	cleaned = strings.Join(strings.Fields(cleaned), " ")
-	if runes := []rune(cleaned); len(runes) > limit {
-		return string(runes[:limit-1]) + "…"
-	}
-	return cleaned
-}
+// noticeText makes one line out of text a person typed.
+func noticeText(value string, limit int) string { return oneline.Text(value, limit) }
 
 func noticeEvidence(refs []string, prefix string) string {
 	for _, ref := range refs {

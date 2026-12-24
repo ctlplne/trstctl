@@ -32,7 +32,7 @@ func (s *Store) LatestDiscoveryFingerprintAt(ctx context.Context, tenantID, sour
 }
 
 // OpenDiscoveryFindingsReplacedAt returns the findings of kind at ref from one source that nobody
-// has answered and whose fingerprint is not the one the place serves now, newest first and at
+// has answered or is investigating and whose fingerprint is not the one the place serves now, newest first and at
 // most limit of them.
 func (s *Store) OpenDiscoveryFindingsReplacedAt(ctx context.Context, tenantID, sourceID, kind, ref, currentFingerprint string, limit int) ([]DiscoveryFinding, error) {
 	var out []DiscoveryFinding
@@ -45,7 +45,7 @@ func (s *Store) OpenDiscoveryFindingsReplacedAt(ctx context.Context, tenantID, s
 			        f.triage_assignee, f.triage_due_at, f.triage_evidence_ref, f.risk_accepted_until, f.attack_path_refused_origin
 			   FROM discovery_findings f
 			  WHERE f.tenant_id = $1 AND f.source_id = $2::uuid AND f.kind = $3 AND f.ref = $4
-			    AND f.fingerprint <> $5 AND f.triage_status IN ('', 'unmanaged', 'investigating')
+			    AND f.fingerprint <> $5 AND f.triage_status IN ('', 'unmanaged')
 			  ORDER BY f.last_seen_at DESC, f.id DESC LIMIT $6`,
 			tenantID, sourceID, kind, ref, currentFingerprint, limit)
 		if err != nil {

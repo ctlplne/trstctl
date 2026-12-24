@@ -134,7 +134,7 @@ func (c *Channel) TestDestination() (notify.TestDestination, error) {
 }
 
 // Notify creates an OpsGenie alert for the alert. It POSTs a create-alert request whose
-// message is notify.FormatMessage(alert) and whose description is alert.Detail,
+// message is the first line of the message and whose description is alert.Detail,
 // authenticated with the Authorization: GenieKey <key> header. Only the vendor's exact
 // 202 acceptance envelope is success; remote error bodies are discarded (AN-8). The
 // deterministic alias makes an outbox retry (AN-6) address the same alert.
@@ -153,7 +153,7 @@ func (c *Channel) Notify(ctx context.Context, alert notify.Alert) error {
 	}
 	body, err := json.Marshal(createAlertRequest{
 		Details:     alert.ContainmentReferences(),
-		Message:     truncateUTF8(notify.FormatMessage(alert), 130),
+		Message:     notify.Headline(alert, 130),
 		Alias:       alias,
 		Description: truncateUTF8(alert.Detail, 15000),
 		Source:      "trstctl",

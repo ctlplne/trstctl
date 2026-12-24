@@ -82,3 +82,24 @@ func TestOIDCPreLoginExpiresAndIsBounded(t *testing.T) {
 		t.Fatalf("total limit: %v", err)
 	}
 }
+
+// Whoever has one IPv6 address has the /64 around it. They count as one source, and a neighbor
+// network does not count.
+func TestOIDCPreLoginCountsAnIPv6NetworkAsOneSource(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	for i, ip := range []string{"2001:db8:1:2::1", "2001:db8:1:2:ffff:1:2:3"} {
+		if err := s.CreateOIDCPreLogin(ctx, preLoginRow(string(rune('m'+i)), ip), time.Minute, 100, 2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var capacity store.OIDCPreLoginCapacityError
+	if err := s.CreateOIDCPreLogin(ctx, preLoginRow("p", "2001:db8:1:2:abcd::9"), time.Minute, 100, 2); !errors.As(err, &capacity) {
+		t.Fatalf("a third address of one /64: %v, want the per-source limit", err)
+	}
+	for id, ip := range map[string]string{"q": "2001:db8:1:3::1", "r": "198.51.100.77", "s": "unknown"} {
+		if err := s.CreateOIDCPreLogin(ctx, preLoginRow(id, ip), time.Minute, 100, 2); err != nil {
+			t.Fatalf("%s is refused: %v", ip, err)
+		}
+	}
+}

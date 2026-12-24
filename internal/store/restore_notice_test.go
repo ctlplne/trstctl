@@ -107,3 +107,38 @@ func TestRestoreNoticeRowsAreIsolatedByTenant(t *testing.T) {
 		t.Fatalf("tenant B closed tenant A's notice: %+v", n)
 	}
 }
+
+// Restoring the same backup a second time undoes what happened since the first time. The notice
+// that an administrator closed is open again, and the next start logs it again.
+func TestRestoringTheSameBackupAgainOpensTheNoticeAgain(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	seedTenant(t, s, noticeTenantA)
+	cut := time.Date(2026, 12, 24, 2, 0, 0, 0, time.UTC)
+	restore := func() {
+		t.Helper()
+		tx, err := s.SystemPool().Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		if err := s.OpenRestoreNoticesTx(ctx, tx, "49900000-0000-4000-8000-0000000000c5", cut); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restore()
+	if n, err := s.RestoreNoticeToLog(ctx); err != nil || n == nil {
+		t.Fatalf("the first restore logs no notice: %v", err)
+	}
+	confirmRestoreNotice(t, s, noticeTenantA, "alice", cut, cut.Add(time.Hour))
+	restore()
+	if n, err := s.LatestRestoreNotice(ctx, noticeTenantA); err != nil || n == nil || n.AcknowledgedAt != nil {
+		t.Fatalf("after the second restore the notice is %+v, %v; want it open", n, err)
+	}
+	if n, err := s.RestoreNoticeToLog(ctx); err != nil || n == nil {
+		t.Fatalf("the second restore logs no notice: %v", err)
+	}
+}

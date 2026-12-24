@@ -2036,11 +2036,7 @@ func (s *Store) FinishFullRestoreAt(ctx context.Context, marker RestoreMarker, c
 		if cutAt.IsZero() {
 			return nil
 		}
-		//trstctl:system-query — cross-tenant by design: a finished restore leaves one notice for every organization, created by the owner while row security is off.
-		_, err = tx.Exec(ctx, `INSERT INTO trstctl_recovery.restore_notices (tenant_id, operation_id, cut_at)
-			SELECT tenant_id, $1::uuid, $2 FROM tenants WHERE tenant_id <> $3::uuid
-			ON CONFLICT DO NOTHING`, marker.OperationID, cutAt.UTC(), RestoreControlTenantID)
-		return err
+		return s.OpenRestoreNoticesTx(ctx, tx, marker.OperationID, cutAt)
 	})
 }
 

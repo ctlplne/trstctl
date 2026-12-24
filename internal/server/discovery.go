@@ -26,6 +26,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/discovery"
 	"trstctl.com/trstctl/internal/discovery/apikey"
 	"trstctl.com/trstctl/internal/discovery/cloudcert"
 	"trstctl.com/trstctl/internal/discovery/cloudcert/acmdisc"
@@ -970,7 +971,7 @@ func ctFindingMetadata(f ctmonitor.Finding) (map[string]any, int) {
 func (d *issuanceDispatcher) recordCTLogFindings(ctx context.Context, tenantID, sourceID, runID string, findings []ctmonitor.Finding) error {
 	for _, f := range findings {
 		metaMap, risk := ctFindingMetadata(f)
-		meta, err := json.Marshal(metaMap)
+		meta, err := discovery.EncodeFindingMetadata(metaMap)
 		if err != nil {
 			return err
 		}
@@ -1992,7 +1993,7 @@ func keptCloudCertificateBytes(f cloudcert.Found) ([]byte, projections.ScannedCe
 
 func (s cloudDiscoveryRunSink) Record(ctx context.Context, f cloudcert.Found) error {
 	metaMap, risk := cloudFindingMetadata(f)
-	meta, err := json.Marshal(metaMap)
+	meta, err := discovery.EncodeFindingMetadata(metaMap)
 	if err != nil {
 		return err
 	}
@@ -2047,7 +2048,7 @@ func (s cloudSecretDiscoveryRunSink) Record(ctx context.Context, f cloudsecret.F
 		for k, v := range f.Metadata {
 			metaMap[k] = v
 		}
-		meta, err := json.Marshal(metaMap)
+		meta, err := discovery.EncodeFindingMetadata(metaMap)
 		if err != nil {
 			return err
 		}
@@ -2076,7 +2077,7 @@ func (s cloudSecretDiscoveryRunSink) Record(ctx context.Context, f cloudsecret.F
 	for k, v := range f.Metadata {
 		metaMap[k] = v
 	}
-	meta, err := json.Marshal(metaMap)
+	meta, err := discovery.EncodeFindingMetadata(metaMap)
 	if err != nil {
 		return err
 	}

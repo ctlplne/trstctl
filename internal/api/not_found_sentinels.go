@@ -97,6 +97,7 @@ var notFoundSentinelExempt = map[string]string{
 	"orchestrator.ErrRMMDeviceUnknown":      "names a device in the customer's RMM inventory; the RMM action handlers classify it",
 	"orchestrator.ErrADCSDatabaseCAUnknown": "names a CA the directory read does not know; the AD CS handlers classify it",
 	"api.ErrKeyVaultDisableNotKeyVault":     "a refusal (wrong certificate kind), not a missing record",
+	"store.ErrOIDCPreLoginNotFound":         "a sign-in that this browser did not start or already finished; the sign-in callback refuses it and starts again",
 	"store.ErrTenantKeyDomainNotFound":      "mapTenantKeyDomainError answers it as a 409 precondition: migrate the tenant first",
 }
 

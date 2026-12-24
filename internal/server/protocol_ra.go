@@ -689,6 +689,12 @@ func (s *Server) protocolRAIssuerFor(ctx context.Context, tenantID string) proto
 		return platform
 	}
 	authority, err := issuer.enrollmentAuthority(ctx, tenantID, route.managed)
+	if errors.Is(err, errEnrollmentAuthorityUnavailable) || store.IsNotFound(err) {
+		// The CA was revoked, retired or ended. A certificate that it signed vouches for nothing
+		// any more, so the platform CA takes over, and the Protocols page says why.
+		platform.Fallback = protocolRAFallbackUnavailable
+		return platform
+	}
 	if err != nil {
 		return unknown
 	}

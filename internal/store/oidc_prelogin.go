@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -45,7 +46,8 @@ type OIDCPreLogin struct {
 // CreateOIDCPreLogin keeps a started sign-in for ttl on the database clock, so
 // that every replica agrees on when it ends. It refuses with
 // OIDCPreLoginCapacityError above maxTotal waiting sign-ins or maxPerSource
-// from one client address.
+// from one client: an IPv4 address, or an IPv6 /64, which one customer line has
+// as a whole.
 func (s *Store) CreateOIDCPreLogin(ctx context.Context, p OIDCPreLogin, ttl time.Duration, maxTotal, maxPerSource int) error {
 	return s.WithTenant(ctx, oidcAuthPartition, func(tx pgx.Tx) error {
 		if err := setOIDCAuthScopeTx(ctx, tx); err != nil {
@@ -62,9 +64,11 @@ func (s *Store) CreateOIDCPreLogin(ctx context.Context, p OIDCPreLogin, ttl time
 		var total, source int
 		var earliestTotal, earliestSource *time.Time
 		var now time.Time
-		if err := tx.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE client_ip = $2),
-			min(expires_at), min(expires_at) FILTER (WHERE client_ip = $2), statement_timestamp()
-			FROM oidc_prelogin_states WHERE tenant_id = $1`, oidcAuthPartition, p.ClientIP).
+		const sameSource = `CASE WHEN client_ip ~ '^[0-9a-f]*:[0-9a-f:.]*$'
+			THEN client_ip::inet <<= NULLIF($3, '')::inet ELSE client_ip = $2 END`
+		if err := tx.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE `+sameSource+`),
+			min(expires_at), min(expires_at) FILTER (WHERE `+sameSource+`), statement_timestamp()
+			FROM oidc_prelogin_states WHERE tenant_id = $1`, oidcAuthPartition, p.ClientIP, ipv6Network(p.ClientIP)).
 			Scan(&total, &source, &earliestTotal, &earliestSource, &now); err != nil {
 			return fmt.Errorf("store: count OIDC pre-login states: %w", err)
 		}
@@ -87,6 +91,15 @@ func (s *Store) CreateOIDCPreLogin(ctx context.Context, p OIDCPreLogin, ttl time
 			p.ClientIP, p.ReturnTo, p.Reauth, ttl.Seconds())
 		return err
 	})
+}
+
+// ipv6Network is the /64 of an IPv6 address, and nothing for any other source.
+func ipv6Network(address string) string {
+	addr, err := netip.ParseAddr(address)
+	if err != nil || !addr.Is6() || addr.Is4In6() {
+		return ""
+	}
+	return netip.PrefixFrom(addr.WithZone(""), 64).Masked().String()
 }
 
 // ConsumeOIDCPreLogin deletes and returns the sign-in start with this ID

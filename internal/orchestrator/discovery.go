@@ -1238,7 +1238,10 @@ func (o *Orchestrator) RecordAgentInventoryWithCoverage(ctx context.Context, ten
 		}
 		f.RunID = runID
 		f.SourceID = sourceID
-		if _, err := o.RecordDiscoveryFinding(ctx, tenantID, f); err != nil {
+		if _, err := o.RecordDiscoveryFinding(ctx, tenantID, f); errors.Is(err, ErrDiscoveryFindingInvalid) {
+			rejected++ // one malformed finding must not hide the others
+			continue
+		} else if err != nil {
 			return store.DiscoveryRun{}, recorded, rejected, err
 		}
 		if err := o.recordAgentCertificate(ctx, tenantID, sourceKind, f); err != nil {
@@ -1338,7 +1341,10 @@ func (o *Orchestrator) RecordSecretScan(ctx context.Context, tenantID, scanner, 
 		}
 		f.RunID = runID
 		f.SourceID = sourceID
-		if _, err := o.RecordDiscoveryFinding(ctx, tenantID, f); err != nil {
+		if _, err := o.RecordDiscoveryFinding(ctx, tenantID, f); errors.Is(err, ErrDiscoveryFindingInvalid) {
+			rejected++ // one malformed finding must not hide the others
+			continue
+		} else if err != nil {
 			return store.DiscoveryRun{}, recorded, rejected, err
 		}
 		recorded++

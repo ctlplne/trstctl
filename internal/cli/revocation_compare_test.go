@@ -26,6 +26,7 @@ type crlServer struct {
 	keys    []string
 	ca      *cryptoca.CA
 	listed  []map[string]any
+	refuse  map[string]string // certificate id to the reason the server gives
 }
 
 func (s *crlServer) handler(t *testing.T) http.HandlerFunc {
@@ -46,7 +47,16 @@ func (s *crlServer) handler(t *testing.T) http.HandlerFunc {
 			}
 			s.revoked = append(s.revoked, req)
 			s.keys = append(s.keys, r.Header.Get("Idempotency-Key"))
-			_, _ = io.WriteString(w, `{"total_matched":1,"total_revoked":1,"total_skipped":0,"total_failed":0,"items":[]}`)
+			items := []map[string]any{}
+			ids, _ := req["certificate_ids"].([]any)
+			for _, id := range ids {
+				if reason := s.refuse[id.(string)]; reason != "" {
+					items = append(items, map[string]any{"id": id, "status": "failed", "error": reason})
+				} else {
+					items = append(items, map[string]any{"id": id, "status": "revoked"})
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"total_matched": len(items), "items": items})
 		default:
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = io.WriteString(w, `{"title":"not found"}`)
@@ -118,6 +128,26 @@ func TestRevocationCompareApplyRevokesEachOnceWithTheOriginalReason(t *testing.T
 	}
 	if s.keys[0] == "" || s.keys[0] != s.keys[1] {
 		t.Fatalf("a repeated run must send the same idempotency key, got %q and %q", s.keys[0], s.keys[1])
+	}
+}
+
+// The server decides about each certificate by itself and answers 200. One that it refuses stays
+// valid, so the command names it with the reason, counts only the others and fails. A record
+// that a scan made from a copied issuer name and serial does not hide the real one.
+func TestRevocationCompareApplyNamesWhatTheServerRefused(t *testing.T) {
+	s, srv, path := newCRLFixture(t, time.Now().Add(time.Hour))
+	s.listed = append(s.listed, map[string]any{"id": "c-found", "serial": "AB01", "subject": "CN=copy.example.test", "issuer": "CN=Issuing", "status": "active"})
+	s.refuse = map[string]string{"c-found": "certificate revocation is not supported for this certificate"}
+	env := cli.Env{Server: srv.URL, Token: "tok", HTTPClient: srv.Client()}
+	code, stdout, stderr := run(t, []string{"revocation", "compare", "--crl", path, "--apply"}, env, "")
+	if code == 0 {
+		t.Fatal("a refused revocation ended with exit code 0")
+	}
+	if !strings.Contains(stderr, "c-found is still not revoked: certificate revocation is not supported") || strings.Contains(stderr, "c-active") {
+		t.Fatalf("stderr = %s", stderr)
+	}
+	if !strings.Contains(stdout, "revoked again: 1 certificates") || !strings.Contains(stdout, "c-active") {
+		t.Fatalf("stdout = %s", stdout)
 	}
 }
 

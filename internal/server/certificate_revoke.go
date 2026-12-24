@@ -63,6 +63,11 @@ func (s *Server) certificateRevocationAuthority(ctx context.Context, certificate
 	if managedEnrollmentReceipt(certificate) {
 		return s.managedEnrollmentOrigin(ctx, certificate)
 	}
+	if certificate.Source == protocolRASource {
+		if authority, managed, err := s.managedProtocolRAOrigin(ctx, certificate); managed || err != nil {
+			return authority, err
+		}
+	}
 	if s.caHierarchy != nil && certificate.IssuanceEventID != "" {
 		event, found, err := s.log.EventByID(ctx, certificate.IssuanceEventID)
 		if err != nil {
@@ -309,6 +314,31 @@ func (s *Server) managedEnrollmentOrigin(ctx context.Context, cert store.Certifi
 		return "", orchestrator.ErrCertificateRevocationUnsupported
 	}
 	return s.managedLeafRevocationAuthority(ctx, cert.TenantID, minted.CAID, minted.CertificateDER, minted.Serial)
+}
+
+// managedProtocolRAOrigin names the managed CA that signed a registration or response-signing
+// certificate of SCEP or CMP. managed is false for one of the platform CA, which goes on to the
+// served revocation authority. The event that recorded the certificate says which CA it was.
+func (s *Server) managedProtocolRAOrigin(ctx context.Context, cert store.Certificate) (caID string, managed bool, err error) {
+	if s.caHierarchy == nil || s.log == nil {
+		return "", false, nil
+	}
+	id := projections.LifecycleCertificateEventID(cert.TenantID, cert.Fingerprint, cert.IssuanceIdempotencyKey)
+	event, found, err := s.log.EventByID(ctx, id)
+	if err != nil {
+		return "", true, err
+	}
+	var minted projections.CertificateRecorded
+	if !found || event.TenantID != cert.TenantID || event.Type != projections.EventCertificateRecorded ||
+		json.Unmarshal(event.Data, &minted) != nil || minted.CAID == "" || minted.CAID == IssuingCAID() {
+		return "", false, nil
+	}
+	if minted.ObservationOnly || minted.Source != protocolRASource || minted.ID != cert.ID ||
+		minted.Fingerprint != cert.Fingerprint || minted.Serial != cert.Serial || !bytes.Equal(minted.CertificateDER, cert.CertificateDER) {
+		return "", true, orchestrator.ErrCertificateRevocationUnsupported
+	}
+	caID, err = s.managedLeafRevocationAuthority(ctx, cert.TenantID, minted.CAID, minted.CertificateDER, minted.Serial)
+	return caID, true, err
 }
 
 func (s *Server) protocolRevocationIssuer(ctx context.Context, tenantID, protocol, fingerprint, serial string, der []byte) (string, error) {

@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -274,9 +275,12 @@ func normalSerial(serial string) string {
 // compareCRL lists what the CRL revokes and the installation does not: serials
 // whose certificate is still in use, and serials it has no certificate for.
 func compareCRL(evidence crypto.CRLEvidence, inventory []inventoryCertificate) crlComparison {
-	bySerial := make(map[string]inventoryCertificate, len(inventory))
+	// A serial number can have more than one record: a scan can find a certificate that only
+	// claims to come from this CA. Each is compared, so no record hides another.
+	bySerial := make(map[string][]inventoryCertificate, len(inventory))
 	for _, cert := range inventory {
-		bySerial[normalSerial(cert.Serial)] = cert
+		serial := normalSerial(cert.Serial)
+		bySerial[serial] = append(bySerial[serial], cert)
 	}
 	result := crlComparison{
 		ThisUpdate: evidence.ThisUpdate.UTC().Format(time.RFC3339), Expired: evidence.Expired, Revoked: len(evidence.Revoked),
@@ -290,14 +294,15 @@ func compareCRL(evidence crypto.CRLEvidence, inventory []inventoryCertificate) c
 	}
 	for _, entry := range evidence.Revoked {
 		row := crlRevocation{Serial: entry.Serial, Reason: crlReasonName(entry.Reason), RevokedAt: entry.RevokedAt.UTC().Format(time.RFC3339)}
-		cert, known := bySerial[normalSerial(entry.Serial)]
-		switch {
-		case !known:
+		records := bySerial[normalSerial(entry.Serial)]
+		if len(records) == 0 {
 			row.Status = "no certificate of this CA with this serial in trstctl"
 			result.Unknown = append(result.Unknown, row)
-		case cert.Status == "revoked":
-			// Already revoked here: nothing is missing.
-		default:
+		}
+		for _, cert := range records {
+			if cert.Status == "revoked" {
+				continue // already revoked here: nothing is missing
+			}
 			row.CertificateID, row.Subject, row.Status = cert.ID, cert.Subject, cert.Status
 			result.Missing = append(result.Missing, row)
 		}
@@ -315,6 +320,8 @@ func crlReasonName(code int) string {
 // applyCRLRevocations revokes the missing certificates, one request per reason.
 // Each request carries a key that names the CRL and the exact certificates, so
 // a repeated run asks for the same revocations and the server does each once.
+// The server decides about each certificate by itself: one that it refuses is an
+// error with its reason, and only the others count as revoked again.
 func applyCRLRevocations(ctx context.Context, client *http.Client, server, token, tenant string, evidence crypto.CRLEvidence, missing []crlRevocation) (int, error) {
 	byReason := map[string][]string{}
 	for _, row := range missing {
@@ -326,6 +333,7 @@ func applyCRLRevocations(ctx context.Context, client *http.Client, server, token
 	}
 	sort.Strings(reasons)
 	applied := 0
+	var refused []error
 	for _, reason := range reasons {
 		ids := byReason[reason]
 		sort.Strings(ids)
@@ -341,9 +349,35 @@ func applyCRLRevocations(ctx context.Context, client *http.Client, server, token
 		if status != http.StatusOK {
 			return applied, fmt.Errorf("status %d: %s", status, problemDetail(resp))
 		}
-		applied += len(ids)
+		var outcome struct {
+			Items []struct {
+				ID     string `json:"id"`
+				Status string `json:"status"`
+				Error  string `json:"error"`
+			} `json:"items"`
+		}
+		if err := json.Unmarshal(resp, &outcome); err != nil {
+			return applied, fmt.Errorf("read what the server did: %w", err)
+		}
+		done := map[string]bool{}
+		for _, item := range outcome.Items {
+			switch item.Status {
+			case "revoked", "queued", "skipped": // skipped: it was revoked in the meantime
+				done[item.ID] = true
+			default:
+				refused = append(refused, fmt.Errorf("certificate %s is still not revoked: %s", item.ID, cmp.Or(item.Error, item.Status)))
+				done[item.ID] = false
+			}
+		}
+		for _, id := range ids {
+			if revoked, answered := done[id]; revoked {
+				applied++
+			} else if !answered {
+				refused = append(refused, fmt.Errorf("certificate %s is still not revoked: the server's answer does not name it", id))
+			}
+		}
 	}
-	return applied, nil
+	return applied, errors.Join(refused...)
 }
 
 func printCRLComparison(w io.Writer, result crlComparison) {

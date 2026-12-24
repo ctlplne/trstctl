@@ -99,10 +99,13 @@ func (c *Channel) Notify(ctx context.Context, alert notify.Alert) error {
 		}
 	}
 	// C0303: alert fields are untrusted text, shown literally.
-	text := notify.EscapeTeamsMarkdown(notify.FormatMessage(alert))
+	lines := notify.MessageLines(alert)
+	for i, line := range lines {
+		lines[i] = notify.EscapeTeamsMarkdown(line)
+	}
+	text := strings.Join(lines, "\n\n") // a MessageCard's text needs a blank line to break
 	if alert.PoweredBy != "" {
-		// MSP-1: a white-labeled tenant's card says so on its own line (a
-		// MessageCard's text needs a blank line to break).
+		// MSP-1: a white-labeled tenant's card says so on its own line.
 		text += "\n\n" + alert.PoweredBy
 	}
 	body, err := json.Marshal(messageCard{

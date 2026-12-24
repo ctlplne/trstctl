@@ -603,9 +603,8 @@ func (s *servedCodeSigningService) validateRetainedCodeSigningApproval(
 // refuseUnsignableCommand refuses, before anybody is asked to approve it, a
 // command that cannot succeed: the policy denies it now, the key is switched
 // off, or the certificate that names the key has ended, has not begun, or is
-// revoked in trstctl. A
-// refusal that is not about the request itself, such as a store that cannot
-// answer, does not refuse: the worker checks the policy again when it signs.
+// revoked in trstctl. When the store cannot answer, the command fails with that
+// error and can be repeated: nobody is asked to approve what may be impossible.
 func (s *servedCodeSigningService) refuseUnsignableCommand(ctx context.Context, tenantID string, command codeSigningCommand) error {
 	if command.Mode != "key" || command.KeyID == "" {
 		return nil
@@ -1211,8 +1210,12 @@ func (s *servedCodeSigningService) executeCommand(ctx context.Context, op store.
 	}
 	switch command.Mode {
 	case "key":
-		if refusal := s.refuseUnusableKey(ctx, op.TenantID, command.KeyID); refusal != nil {
-			return api.CodeSigningResponse{}, codeSigningTransparencyPayload{}, "", terminalCodeSigningDomainError(refusal)
+		if err := s.refuseUnusableKey(ctx, op.TenantID, command.KeyID); err != nil {
+			var refusal *api.CodeSigningRefusal
+			if errors.As(err, &refusal) {
+				err = terminalCodeSigningDomainError(refusal)
+			}
+			return api.CodeSigningResponse{}, codeSigningTransparencyPayload{}, "", err
 		}
 		sig, err := svc.Sign(ctx, codesign.SignRequest{
 			OperationID: op.OperationID, Principal: command.Principal,

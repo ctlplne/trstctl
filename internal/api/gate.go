@@ -127,7 +127,7 @@ func (e *ApprovalDeniedError) Error() string { return ApprovalDeniedCode + ": " 
 
 // problem renders the 403 a pipeline reads by its code.
 func (e *ApprovalDeniedError) problem() *apiError {
-	refusal := errStatus(http.StatusForbidden, e.Error())
+	refusal := errStatusFrom(http.StatusForbidden, e)
 	refusal.ext = approvalRefusalExtension(ApprovalDeniedCode, &ApprovalAuthority{
 		RequestID: e.RequestID, Disposition: ApprovalDispositionDenied, DeniedBy: e.DeniedBy, DenialReason: e.Reason,
 	}, nil)

@@ -25,6 +25,9 @@ import (
 // Channel satisfies the notification template.
 var _ notify.Notifier = (*Channel)(nil)
 
+// maxTextBytes keeps one alert within the longest text that carriers join from parts.
+const maxTextBytes = 1500
+
 // HTTPDoer is the minimal HTTP client seam: production uses netsec.SafeClient, tests
 // inject the double's client.
 type HTTPDoer interface {
@@ -87,7 +90,7 @@ func (c *Channel) Notify(ctx context.Context, alert notify.Alert) error {
 	body, err := json.Marshal(request{
 		From:      c.from,
 		To:        append([]string(nil), c.to...),
-		Text:      notify.FormatMessage(alert),
+		Text:      notify.Truncate(strings.Join(notify.MessageLines(alert), "\n"), maxTextBytes),
 		TenantID:  alert.TenantID,
 		Severity:  alert.Severity,
 		Kind:      alert.Kind,
