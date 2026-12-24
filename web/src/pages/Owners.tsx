@@ -5,7 +5,7 @@ import { useOwnershipPage } from "@/components/ownership/useOwnershipPage";
 import { ExpiryCoverage } from "@/components/ownership/ExpiryCoverage";
 import { OwnerExpiryCheck } from "@/components/ownership/OwnerExpiryCheck";
 import { newIdempotencyKey } from "@/lib/apiTransport";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { z } from "zod";
 import { api, type Owner, type OwnershipAttribution, type OwnershipAttributionItem, type OwnershipException } from "@/lib/api";
 import { OwnershipConflictsPanel } from "@/components/OwnershipConflictsPanel";
@@ -394,7 +394,10 @@ function OwnerWorkspace({ canWrite }: { canWrite: boolean }) {
   const { user } = useAuth();
   const { t, formatDate } = useTranslation();
   const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
   const ownerID = searchParams.get("owner");
+  // A page that needs an owner sends the person here with the page to come back to.
+  const returnTo = searchParams.get("return");
   const [query, setQuery] = useState(() => ownerID ?? searchParams.get("q") ?? "");
   const [kind, setKind] = useState(() => searchParams.get("kind") ?? "all");
   // S-C5a pilot: the query layer replaces useResource — the cache is the one
@@ -406,7 +409,10 @@ function OwnerWorkspace({ canWrite }: { canWrite: boolean }) {
   const readiness = useApiQuery(["unowned-identities"], () => api.unownedIdentities());
   const { toast } = useToast();
   const rows = data;
-  const [editor, setEditor] = useState<{ owner?: Owner; kind: Owner["kind"] } | null>(null);
+  const addKind = searchParams.get("add");
+  const [editor, setEditor] = useState<{ owner?: Owner; kind: Owner["kind"] } | null>(
+    canWrite && (addKind === "user" || addKind === "team") ? { kind: addKind } : null,
+  );
   const [attestingID, setAttestingID] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Owner | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState("");
@@ -449,6 +455,10 @@ function OwnerWorkspace({ canWrite }: { canWrite: boolean }) {
 
   function focusOwnerDirectory(id: string) {
     setEditor(null);
+    if (returnTo?.startsWith("/") && !returnTo.startsWith("//")) {
+      navigate(returnTo);
+      return;
+    }
     setQuery(id);
     setKind("all");
     setOpen((current) => ({ ...current, directory: true }));
@@ -744,7 +754,9 @@ function OwnerWorkspace({ canWrite }: { canWrite: boolean }) {
         </div>
       </OwnerDetails>
 
-      {canWrite && editor && <OwnerEditor {...editor} close={() => setEditor(null)} review={focusOwnerDirectory} />}
+      {canWrite && editor && (
+        <OwnerEditor key={`${editor.owner?.id ?? "new"}:${editor.kind}`} {...editor} close={() => setEditor(null)} review={focusOwnerDirectory} />
+      )}
 
       <Dialog
         open={canWrite && deleteTarget !== null}

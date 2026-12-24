@@ -275,7 +275,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"integrations", "slack", "uninstall"}, Method: "DELETE", Path: "/api/v1/integrations/slack", Summary: "Remove this tenant's Slack app install, its user links and its approval messages"},
 
 	{Name: []string{"identities", "create"}, Method: "POST", Path: "/api/v1/identities", Body: bodyFile, Summary: "Create an identity"},
-	{Name: []string{"identities", "list"}, Method: "GET", Path: "/api/v1/identities", Query: []string{"limit", "cursor", "q", "kind", "include_summary"}, Summary: "List identities with optional search and complete status summary"},
+	{Name: []string{"identities", "list"}, Method: "GET", Path: "/api/v1/identities", Query: []string{"limit", "cursor", "q", "kind", "agent", "include_summary"}, Summary: "List identities with optional search, a host agent filter and complete status summary"},
 	{Name: []string{"identities", "get"}, Method: "GET", Path: "/api/v1/identities/{id}", Summary: "Get an identity"},
 	{Name: []string{"identities", "issuance-result"}, Method: "GET", Path: "/api/v1/identities/{id}/issuance-result", Query: []string{"request_key"}, RequiredQuery: []string{"request_key"}, Summary: "Read the public certificate result using the original issuance Idempotency-Key"},
 	{Name: []string{"identities", "issuance-retry"}, Method: "POST", Path: "/api/v1/identities/{id}/issuance-retry", Body: bodyFile, Summary: "Grant one audited retry of the original failed issuance using its request_key and a reason"},
@@ -301,6 +301,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"identities", "approve", "issue"}, Method: "POST", Path: "/api/v1/identities/{id}/approvals", Body: bodyApprovalFile, Action: "issue", Summary: "Approve an exact immutable identity issuance request"},
 	{Name: []string{"identities", "approve", "rotate"}, Method: "POST", Path: "/api/v1/identities/{id}/approvals", Body: bodyApprovalFile, Action: "rotate", Summary: "Approve an exact immutable identity rotation request"},
 	{Name: []string{"identities", "approve", "revoke"}, Method: "POST", Path: "/api/v1/identities/{id}/approvals", Body: bodyApprovalFile, Action: "revoke", Summary: "Approve an exact immutable identity revocation request"},
+	{Name: []string{"identities", "close"}, Method: "POST", Path: "/api/v1/identities/close", Body: bodyFile, Summary: "Take sites out of service: stop renewal, revoke with cessationOfOperation, retire the identity and remove its destination; use preview true in the body to see what would happen"},
 	{Name: []string{"identities", "bulk-revoke"}, Method: "POST", Path: "/api/v1/identities/bulk-revoke", Body: bodyFile, Summary: "Bulk revoke identities by id or criteria"},
 
 	{Name: []string{"nhi", "inventory"}, Method: "GET", Path: "/api/v1/nhi/inventory", Query: []string{"limit"}, Summary: "List unified NHI inventory across certificates, keys, tokens, secrets, roles, webhooks, and workload identities"},
@@ -328,6 +329,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"policy", "dry-run"}, Method: "POST", Path: "/api/v1/policy/dry-run", Body: bodyFile, Summary: "Validate and dry-run a candidate policy module with a bounded decision trace"},
 
 	{Name: []string{"certificates", "ingest"}, Method: "POST", Path: "/api/v1/certificates", Body: bodyCertificateFile, Summary: "Ingest a PEM certificate or JSON import request"},
+	{Name: []string{"certificates", "report"}, Method: "GET", Path: "/api/v1/certificates/report", Query: []string{"format"}, Summary: "List the certificates in use for an auditor: owner, end, last renewal and places; --format csv writes a spreadsheet file"},
 	{Name: []string{"certificates", "list"}, Method: "GET", Path: "/api/v1/certificates", Query: []string{"limit", "cursor", "status", "expiring_from", "expiring_before", "q", "order", "needs_action"}, Summary: "Query the certificate inventory"},
 	{Name: []string{"certificates", "revocation-notices"}, Method: "GET", Path: "/api/v1/certificates/revocation-notices", Summary: "Say which certificates name no revocation address, and which setting gives them one"},
 	{Name: []string{"certificates", "health"}, Method: "GET", Path: "/api/v1/certificates/health", Summary: "Show estate-wide certificate expiry and source health"},

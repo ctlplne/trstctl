@@ -141,13 +141,14 @@ exec docker exec shop-nginx nginx "$@"
 
 **3. Connect the agent.** In **Agents → Add agent**, enter a name, choose **Host**,
 review the plan and mint the token. Turn on **Deploy certificates on this host**, save
-the token to the file the command names, and copy the two public certificates it asks
-for from the control plane's data directory (`data/tls/internal-server.crt` and
-`data/ca/agent-ca.crt`). Do not copy only the HTTPS certificate: the agent then
-enrolls, and every heartbeat fails with "certificate signed by unknown authority"
-because it does not trust the agent channel's own CA. On the control plane host,
-`trstctl agent-trust-bundle > agent-trust.pem` prints both certificates as one file
-for the agent's `--ca-bundle`; the [command line reference](../cli.md#certificates-that-clients-and-agents-must-trust)
+the token to the file the command names, and give the agent the two public certificates the
+dialog names: `./trstctl-https-ca.pem` is a copy of `data/tls/internal-server.crt` and
+`./trstctl-agent-ca.pem` is a copy of `data/ca/agent-ca.crt`. Do not copy only the HTTPS
+certificate: the agent then enrolls, and every heartbeat fails with "certificate signed by
+unknown authority" because it does not trust the agent channel's own CA. These are the same
+two certificates everywhere in this guide. On the control plane host,
+`trstctl agent-trust-bundle > agent-trust.pem` prints both as one file, which the agent takes
+as `--ca-bundle`; the [command line reference](../cli.md#certificates-that-clients-and-agents-must-trust)
 says more. Then run the copied command in the agent's directory. It ends
 in `--relay-claim --host-exec-profile ./trstctl-host.json`. Wait until **Agents**
 shows it online.
@@ -328,7 +329,8 @@ while read -r name address files; do
 done < sites.txt
 ```
 
-A site that is refused changes nothing. Run the loop again after the fix, or when the
+The `sites` folder only holds the requests of this loop. Nothing else reads it: the later steps
+find the sites of a host by the agent's name. A site that is refused changes nothing. Run the loop again after the fix, or when the
 connection was lost: it skips the sites that have their answer, and repeats an unanswered
 request under the same key, so nothing is set up twice. The certificates arrive within
 a minute or two. `trstctl-cli identities list --q example.test --all` shows the state of
@@ -383,8 +385,13 @@ There are two revocations, and only one of them keeps the site running:
   Home shows at once that a site still serves the revoked certificate, and links to the
   identity.
 
-The review of either revocation says before you confirm which sites keep serving the
-certificate until a new one is installed, and whether a new one follows by itself. It does
+In the console, the revocation of an identity whose site keeps running asks first what you
+want: **Replace this certificate** (its key or data are wrong, and the site keeps running) or
+**End the identity** (the site will need another certificate). Only then does it show the plan
+for your choice. The review of either revocation says before you confirm which sites keep serving the
+certificate until a new one is installed, whether a new one follows by itself, and who is
+told: the owner and the people on the notification route, through the channels that are set
+up, or no one outside the console when there is none. It does
 not follow when nothing renews the certificate, and not with the reasons
 `cessationOfOperation` and `certificateHold`, which say that the service has ended or is
 on hold.
@@ -440,13 +447,16 @@ NGINX needs some certificate at the two paths to start; a temporary self-signed 
 fine. Then choose **Renew** on the identity, or wait for its renewal: the new certificate
 and its key arrive on the new host.
 
-Every site of that host needs this, each with its own key. For the sites set up with
-[the loop above](#many-sites), this renews them all at once. A site that was renewing when
+Every site of that host needs this, each with its own key. The loop reads the identities of
+the host by the agent's name (`web-1` here), so it does not depend on any folder of files. It
+skips sites that are closed, and it takes the replacement of a site that was replaced, because
+the old identity is revoked or retired and the list leaves it out. A site that was renewing when
 the host was lost answers `409` and needs nothing: the new agent finishes that renewal.
 
 ```bash
-for binding in sites/*.binding.json; do
-  identity="$(jq -er .identity.id "$binding")"
+trstctl-cli identities list --agent web-1 --all |
+  jq -r '.items[] | select(.status != "revoked" and .status != "retired") | .id' |
+while read -r identity; do
   certificate="$(trstctl-cli identities application "$identity" | jq -er .certificate.id)"
   jq -n --arg id "$certificate" '{to: "renewing", selected_certificate_id: $id, reason: "host rebuilt"}' > renew.json
   trstctl-cli identities transition-preview "$identity" -f renew.json > preview.json
@@ -455,6 +465,10 @@ for binding in sites/*.binding.json; do
     trstctl-cli identities transition "$identity" -f -
 done
 ```
+
+### Close a site
+
+To take a site out of service, see [Close a site](close-a-site.md): one command that previews, revokes, retires and removes the destination.
 
 ## IIS
 

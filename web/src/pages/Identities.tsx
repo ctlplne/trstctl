@@ -381,6 +381,8 @@ export function Identities() {
   const canRequest = requestAuthority.runnable && (!requestAuthority.enforced || hasPermission(user, "certs:request"));
   const queryClient = useQueryClient();
   const [actionError, setError] = useState<string | null>(null);
+  // Whether the person chose to end the identity, when its certificate could be replaced instead.
+  const [endChosen, setEndChosen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [deniedTransitions, setDeniedTransitions] = useState<Record<string, string>>({});
@@ -623,6 +625,7 @@ export function Identities() {
    * which is first parked in `pending` so the user must confirm it in a dialog that
    * names the credential (SURFACE-007). */
   function clearPending() {
+    setEndChosen(false);
     const returnTarget = pendingReturnFocusRef.current;
     impactRequestRef.current += 1;
     previewRequestRef.current += 1;
@@ -858,7 +861,9 @@ export function Identities() {
         cell: (identity) => (
           <span className="text-muted-foreground">
             {["x509_certificate", "x509"].includes(identity.kind) && identity.inventory_state && (
-              <StatusBadge className="me-2" vocabulary="inventory" value={identity.inventory_state} />
+              <>
+                <StatusBadge className="me-2" vocabulary="inventory" value={identity.inventory_state} />{" "}
+              </>
             )}
             {evidenceNotice ?? deliverySummary(identity, latestDelivery.get(identity.id), latestRotation.get(identity.id), canReadDeliveries)}
             {(!canReadDeliveries || !canReadRotations) && (
@@ -882,6 +887,8 @@ export function Identities() {
 
   const observedSigning = transitionPreview.plan?.observed_status ?? pending?.status;
   const signingUnresolved = observedSigning && unresolvedIssuance(observedSigning);
+  // A revocation of an identity whose site keeps running asks first what the person wants.
+  const choosingEnd = Boolean(pending?.to === "revoked" && transitionPreview.plan?.ready && transitionPreview.plan.served_certificate_id && !endChosen);
   return (
     <section aria-labelledby="identities-heading">
       <PageHeader
@@ -1382,79 +1389,87 @@ export function Identities() {
                 aria-labelledby="lifecycle-preview-heading"
                 className="mt-4 grid min-w-0 gap-4 wrap-anywhere rounded-panel border border-border bg-muted/20 p-4 text-sm"
               >
-                <RevokeCertificateInstead certificateId={transitionPreview.plan.ready ? transitionPreview.plan.served_certificate_id : undefined} />
-                <div>
-                  <p className="text-caption font-semibold text-status-success">{translateNow("identities.lifecycle.reviewNoChanges")}</p>
-                  <h3 id="lifecycle-preview-heading" className="mt-1 font-semibold">
-                    {signingUnresolved ? lifecycleStatus[observedSigning].label : transitionPreview.plan.from} → {transitionPreview.plan.to}
-                  </h3>
-                  <p className="mt-1 text-muted-foreground">{transitionPreview.plan.guidance}</p>
-                </div>
-                <dl className="grid gap-3 sm:grid-cols-2">
-                  <div>
-                    <dt className="text-caption text-muted-foreground">{translateNow("identities.lifecycle.reviewOwner")}</dt>
-                    <dd className="font-medium">{transitionPreview.plan.owner_name || transitionPreview.plan.owner_id}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-caption text-muted-foreground">{translateNow("identities.lifecycle.reviewEffect")}</dt>
-                    <dd className="font-medium">{transitionPreview.plan.side_effect_destination || translateNow("identities.lifecycle.reviewNoEffect")}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-caption text-muted-foreground">{translateNow("identities.lifecycle.reviewVersion")}</dt>
-                    <dd className="font-medium">{transitionPreview.plan.expected_version}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-caption text-muted-foreground">{translateNow("identities.lifecycle.reviewPermission")}</dt>
-                    <dd className="font-medium">{transitionPreview.plan.required_permission}</dd>
-                  </div>
-                </dl>
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div>
-                    <h4 className="font-semibold">{translateNow("identities.lifecycle.reviewBefore")}</h4>
-                    <ul className="mt-1 list-disc space-y-1 ps-5 text-muted-foreground">
-                      {transitionPreview.plan.prerequisites.map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                    </ul>
-                  </div>
-                  <div>
-                    <h4 className="font-semibold">{translateNow("identities.lifecycle.reviewWrites")}</h4>
-                    <ul className="mt-1 list-disc space-y-1 ps-5 text-muted-foreground">
-                      {transitionPreview.plan.execution_writes.map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                      {transitionPreview.plan.execution_external_effects.map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                    </ul>
-                  </div>
-                  <div className="sm:col-span-2">
-                    <h4 className="font-semibold">{translateNow("identities.lifecycle.reviewProof")}</h4>
-                    <ul className="mt-1 list-disc space-y-1 ps-5 text-muted-foreground">
-                      {transitionPreview.plan.verification_steps.map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                    </ul>
-                  </div>
-                </div>
-                {(transitionPreview.plan.warnings ?? []).length > 0 && (
-                  <ul className="list-disc space-y-1 rounded-control border border-status-warning/30 bg-status-warning/5 p-3 ps-8 text-status-warning">
-                    {(transitionPreview.plan.warnings ?? []).map((warning) => (
-                      <li key={warning}>{warning}</li>
-                    ))}
-                  </ul>
+                <RevokeCertificateInstead
+                  certificateId={transitionPreview.plan.ready ? transitionPreview.plan.served_certificate_id : undefined}
+                  ended={endChosen}
+                  onEnd={() => setEndChosen(true)}
+                />
+                {!choosingEnd && (
+                  <>
+                    <div>
+                      <p className="text-caption font-semibold text-status-success">{translateNow("identities.lifecycle.reviewNoChanges")}</p>
+                      <h3 id="lifecycle-preview-heading" className="mt-1 font-semibold">
+                        {signingUnresolved ? lifecycleStatus[observedSigning].label : transitionPreview.plan.from} → {transitionPreview.plan.to}
+                      </h3>
+                      <p className="mt-1 text-muted-foreground">{transitionPreview.plan.guidance}</p>
+                    </div>
+                    <dl className="grid gap-3 sm:grid-cols-2">
+                      <div>
+                        <dt className="text-caption text-muted-foreground">{translateNow("identities.lifecycle.reviewOwner")}</dt>
+                        <dd className="font-medium">{transitionPreview.plan.owner_name || transitionPreview.plan.owner_id}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-caption text-muted-foreground">{translateNow("identities.lifecycle.reviewEffect")}</dt>
+                        <dd className="font-medium">{transitionPreview.plan.side_effect_destination || translateNow("identities.lifecycle.reviewNoEffect")}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-caption text-muted-foreground">{translateNow("identities.lifecycle.reviewVersion")}</dt>
+                        <dd className="font-medium">{transitionPreview.plan.expected_version}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-caption text-muted-foreground">{translateNow("identities.lifecycle.reviewPermission")}</dt>
+                        <dd className="font-medium">{transitionPreview.plan.required_permission}</dd>
+                      </div>
+                    </dl>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <div>
+                        <h4 className="font-semibold">{translateNow("identities.lifecycle.reviewBefore")}</h4>
+                        <ul className="mt-1 list-disc space-y-1 ps-5 text-muted-foreground">
+                          {transitionPreview.plan.prerequisites.map((item) => (
+                            <li key={item}>{item}</li>
+                          ))}
+                        </ul>
+                      </div>
+                      <div>
+                        <h4 className="font-semibold">{translateNow("identities.lifecycle.reviewWrites")}</h4>
+                        <ul className="mt-1 list-disc space-y-1 ps-5 text-muted-foreground">
+                          {transitionPreview.plan.execution_writes.map((item) => (
+                            <li key={item}>{item}</li>
+                          ))}
+                          {transitionPreview.plan.execution_external_effects.map((item) => (
+                            <li key={item}>{item}</li>
+                          ))}
+                        </ul>
+                      </div>
+                      <div className="sm:col-span-2">
+                        <h4 className="font-semibold">{translateNow("identities.lifecycle.reviewProof")}</h4>
+                        <ul className="mt-1 list-disc space-y-1 ps-5 text-muted-foreground">
+                          {transitionPreview.plan.verification_steps.map((item) => (
+                            <li key={item}>{item}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+                    {(transitionPreview.plan.warnings ?? []).length > 0 && (
+                      <ul className="list-disc space-y-1 rounded-control border border-status-warning/30 bg-status-warning/5 p-3 ps-8 text-status-warning">
+                        {(transitionPreview.plan.warnings ?? []).map((warning) => (
+                          <li key={warning}>{warning}</li>
+                        ))}
+                      </ul>
+                    )}
+                    {pending.to === "revoked" &&
+                      pendingReason === "keyCompromise" &&
+                      transitionPreview.plan.identity_kind === "x509_certificate" &&
+                      !transitionPreview.plan.ready && (
+                        <Link
+                          to={`/certificates?tab=crlct&identity_id=${encodeURIComponent(pending.id)}`}
+                          className={buttonVariants({ variant: "outline", size: "sm" })}
+                        >
+                          {translateNow("identities.lifecycle.compoundCompromiseAction")}
+                        </Link>
+                      )}
+                  </>
                 )}
-                {pending.to === "revoked" &&
-                  pendingReason === "keyCompromise" &&
-                  transitionPreview.plan.identity_kind === "x509_certificate" &&
-                  !transitionPreview.plan.ready && (
-                    <Link
-                      to={`/certificates?tab=crlct&identity_id=${encodeURIComponent(pending.id)}`}
-                      className={buttonVariants({ variant: "outline", size: "sm" })}
-                    >
-                      {translateNow("identities.lifecycle.compoundCompromiseAction")}
-                    </Link>
-                  )}
               </section>
             )}
 
@@ -1502,7 +1517,7 @@ export function Identities() {
               </div>
             )}
 
-            {pending.destructive && (
+            {pending.destructive && !choosingEnd && (
               <>
                 <BlastRadiusImpactPanel state={pendingImpact} />
                 <div className="mt-3 grid gap-3">

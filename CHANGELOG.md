@@ -223,6 +223,15 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   meanwhile, and shows as a certificate that nobody answers for. The record failed.
 - A certificate's page and the identity list name deployment targets and agents only to callers
   who can read them.
+- `trstctl-cli identities close` takes sites out of service in one command that you can repeat: it
+  stops renewal, revokes with `cessationOfOperation`, retires the identity and removes the
+  destination when nothing else uses it. `preview` says what happens and what stays yours to do,
+  and one approval covers all named sites ([Close a site](docs/start-here/close-a-site.md)).
+- A certificate that a person imported, and that nothing renews, needs a look 30 days before its
+  end, whatever its lifetime. The health counts say how much of "ends within 7 or 30 days" renews
+  by itself (`expiring_7d_renewing`, `expiring_30d_renewing`), and Home and the Certificates page
+  no longer call that part critical.
+- `trstctl-cli identities list --agent web-1` lists the identities of one host agent.
 
 ### Certificate authorities
 
@@ -462,6 +471,16 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   cluster controller's report no longer claims a certificate that trstctl did not issue.
 - The Certificate Transparency monitor no longer stops reading a log because the same certificate
   was already alerted for another log.
+- A certificate that only a scan knew, and that a complete later scan of every place where it was
+  found no longer lists, is `not_found`: it is out of the counts of active, expiring, unowned and
+  renewed certificates, raises no warning, and stays in the inventory with where and when it was
+  last seen. A scan that lists it again makes it active.
+- A root that a host's trust store holds is `trust_anchor` and counts nowhere, unless a network
+  scan meets it at an address. The upgrade brings the roots that are recorded already to that
+  state.
+- A scan of a host's files recognizes the file that trstctl's own agent wrote at that place, by
+  certificate and path, and the certificates of your own certificate authorities in any chain
+  file, so neither is a finding that needs a look.
 
 ### Enrollment protocols (ACME, EST, SCEP, CMP)
 
@@ -940,6 +959,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   part unless you name the start with `--starts-after`, and prints when each part was generated. A
   split export whose size is an exact multiple of the part limit ends with an empty part that
   verifies.
+- `trstctl-cli certificates report --format csv` writes the auditor's list: one row for each
+  certificate in use, with owner, end, last renewal and places.
 
 ### Assistant interface (MCP)
 
@@ -1060,6 +1081,10 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - The certificate overview no longer says that all certificates it counts as renewed by their
   client came over a protocol: it names ACME, EST, SCEP and CMP clients, Kubernetes clusters,
   cert-manager and the controller.
+- The console asks first what a person wants when revoking an identity whose site keeps running:
+  replace the certificate, or end the identity. The review of a certificate revocation says who is
+  told. The endpoint form links to "Add an owner" and returns. Home drops the welcome once the
+  first certificate is issued.
 
 ### Command line
 

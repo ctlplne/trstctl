@@ -1349,6 +1349,32 @@ func componentSchemas() map[string]*Schema {
 		"status":    {Type: "string", Enum: []string{"requested", "issued", "deployed", "renewing", "renewal_failed", "revoked", "retired"}},
 		"reason":    {Type: "string", Enum: revocationReasons},
 	}, "reason")
+	identityCloseReq := object(map[string]*Schema{
+		"identity_ids": {Type: "array", Items: uuid(), MinItems: 1, MaxItems: 200, Description: "The sites to take out of service, one identity each."},
+		"preview":      {Type: "boolean", Description: "Say what would happen and change nothing."},
+	}, "identity_ids")
+	identityCloseItem := object(map[string]*Schema{
+		"identity_id": uuid(),
+		"name":        str(),
+		"state":       {Type: "string", Description: "The lifecycle state of the identity after the command, or now with a preview."},
+		"result":      {Type: "string", Enum: []string{"closed", "would_close", "already_closed", "cannot_close", "failed"}, Description: "What the command did; with a preview, would_close says that it would close the site. A failed site says in detail how far it got; repeat the command."},
+		"steps":       {Type: "array", Items: str(), Description: "What closing the site does."},
+		"yours":       {Type: "array", Items: str(), Description: "What stays for the operator: the site in the configuration of the web server, and the files on the host."},
+		"detail":      str(),
+	}, "identity_id", "name", "state", "result", "steps", "yours")
+	identityCloseResult := object(map[string]*Schema{
+		"preview":           {Type: "boolean"},
+		"approval_required": {Type: "boolean", Description: "Another person approves the revocation of all named sites once, before anything happens. The command without preview then answers 403 with the request; send it again, with the same key, after the approval."},
+		"items":             {Type: "array", Items: ref("IdentityCloseItem")},
+	}, "preview", "approval_required", "items")
+	certificateReportRow := object(map[string]*Schema{
+		"name": str(), "owner": str(), "state": str(), "issuer": str(), "serial": str(),
+		"ends": timestamp(), "last_renewal": timestamp(),
+		"places": {Type: "array", Items: str(), Description: "Every place where a recent check saw the certificate served."},
+	}, "name", "owner", "state", "issuer", "serial", "places")
+	certificateReport := object(map[string]*Schema{
+		"items": {Type: "array", Items: certificateReportRow},
+	}, "items")
 	bulkRevokeItem := object(map[string]*Schema{
 		"id":     uuid(),
 		"status": {Type: "string", Enum: []string{"revoked", "queued", "skipped", "failed"}},
@@ -2210,8 +2236,8 @@ func componentSchemas() map[string]*Schema {
 		"source":      {Type: "string", Enum: []string{"cert-manager", "native"}, Description: "Which kind of object asked for the certificate: a cert-manager CertificateRequest, or trstctl's own Certificate (which is then its own request: both names and UIDs are the Certificate's)."},
 	}, "cluster_id", "namespace", "request_name", "request_uid", "certificate_name", "certificate_uid", "fingerprint", "controller_id", "report_id", "observed_at", "source")
 	kubernetesCertificateProvenance.Description = "Authenticated enrolled-agent observation linking an exact issued leaf fingerprint to a cert-manager CertificateRequest and its controller-owned Certificate UID, or to a trstctl Certificate. Retained across request garbage collection. Does not prove Secret delivery or a served workload endpoint."
-	inventoryStatusSchema := &Schema{Type: "string", Enum: []string{"active", "superseded", "revoked", "expired", "not_yet_valid"}, Description: "Inventory state at read time. Revoked and superseded take precedence. Active means no known date boundary excludes the leaf. It does not prove trust, complete dates or a live deployment."}
-	lifecycleStatusSchema := &Schema{Type: "string", Enum: []string{"active", "superseded", "revoked"}, Description: "Recorded lifecycle state independent of the clock. Check status for expiry or a future validity start."}
+	inventoryStatusSchema := &Schema{Type: "string", Enum: []string{"active", "superseded", "revoked", "expired", "not_yet_valid", "not_found", "trust_anchor"}, Description: "Inventory state at read time. Revoked, superseded, not_found (a scan no longer finds it) and trust_anchor (a root that a host trusts) take precedence. Active means no known date boundary excludes the leaf. It does not prove trust, complete dates or a live deployment."}
+	lifecycleStatusSchema := &Schema{Type: "string", Enum: []string{"active", "superseded", "revoked", "not_found", "trust_anchor"}, Description: "Recorded lifecycle state independent of the clock. Check status for expiry or a future validity start."}
 	certificate := object(map[string]*Schema{
 		"id": uuid(), "tenant_id": uuid(), "owner_id": uuid(), "subject": str(),
 		"identity_ids":          {Type: "array", Items: uuid(), Description: "Managing identities proved by retained issuance or successful delivery evidence. Returned by certificate inventory list/detail reads. Absent means no resolved binding; multiple values require explicit selection. Never inferred from a name or owner."},
@@ -2231,6 +2257,8 @@ func componentSchemas() map[string]*Schema {
 		"expected_ephemeral_expiry": {Type: "boolean", Description: "True for a certificate that is meant to end, by its immutable issuance command: a just-in-time certificate, one that a workload got by attestation, or a brokered agent's credential. Inventory and audit retain it, but it is not actionable renewal or owner-gap work."},
 		"status":                    inventoryStatusSchema,
 		"lifecycle_status":          lifecycleStatusSchema,
+		"last_seen_at":              {Type: "string", Format: "date-time", Description: "When a scan last listed a certificate that is no longer found."},
+		"last_seen_place":           {Type: "string", Description: "Where a scan last listed a certificate that is no longer found."},
 		"revocation_pending":        {Type: "boolean", Description: "An exact local issuer revocation command is authoritative while its event projection is pending; OCSP Good and predecessor CRLs are refused."},
 		"revoked_at":                timestamp(),
 		"revocation_reason":         str(),
@@ -2357,9 +2385,13 @@ func componentSchemas() map[string]*Schema {
 		"expected_ephemeral":    {Type: "integer"},
 		"revoked":               {Type: "integer"},
 		"superseded":            {Type: "integer"},
+		"not_found":             {Type: "integer", Description: "Certificates that no complete scan finds any more. They are not in active."},
+		"trust_anchor":          {Type: "integer", Description: "Roots that host trust stores hold. They are not in active."},
 		"expired":               {Type: "integer"},
 		"expiring_7d":           {Type: "integer"},
 		"expiring_30d":          {Type: "integer"},
+		"expiring_7d_renewing":  {Type: "integer", Description: "The part of expiring_7d that renews by itself and is not late. Nobody has to act on it."},
+		"expiring_30d_renewing": {Type: "integer", Description: "The part of expiring_30d that renews by itself and is not late. Nobody has to act on it."},
 		"expiring_90d":          {Type: "integer"},
 		"expiring_180d":         {Type: "integer"},
 		"expiring_1y":           {Type: "integer"},
@@ -9433,6 +9465,7 @@ func componentSchemas() map[string]*Schema {
 		"CertificateSourceHealth":    certificateSourceHealth,
 		"CertificateHealthItem":      certificateHealthItem,
 		"CertificateHealthDashboard": certificateHealthDashboard,
+		"CertificateReport":          certificateReport,
 		"RevocationNotices": object(map[string]*Schema{
 			"notices": {Type: "array", Items: str(), Description: "One sentence for each kind of CA whose certificates name no revocation address, with the setting that gives them one. Empty when every kind has one."},
 		}, "notices"),
@@ -10619,6 +10652,9 @@ func componentSchemas() map[string]*Schema {
 		"TransitionRequest":               transitionReq,
 		"IdentityTransitionPreview":       identityTransitionPreview,
 		"BulkRevokeRequest":               bulkRevokeReq,
+		"IdentityCloseRequest":            identityCloseReq,
+		"IdentityCloseItem":               identityCloseItem,
+		"IdentityCloseResult":             identityCloseResult,
 		"BulkRevokeItem":                  bulkRevokeItem,
 		"BulkRevokeResult":                bulkRevokeResult,
 		"BrokerAgentIdentityRevokeResult": brokerAgentIdentityRevokeResult,

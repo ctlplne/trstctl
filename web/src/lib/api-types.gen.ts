@@ -3370,7 +3370,9 @@ export interface Certificate {
   key_origin_proof_event_id?: string;
   key_storage?: "" | "locked_memory" | "sealed_store" | "file" | "os_store" | "pkcs11" | "device_bound" | "service" | "kubernetes_secret" | "appliance";
   kubernetes_provenance?: KubernetesCertificateProvenance[];
-  lifecycle_status?: "active" | "superseded" | "revoked";
+  last_seen_at?: string;
+  last_seen_place?: string;
+  lifecycle_status?: "active" | "superseded" | "revoked" | "not_found" | "trust_anchor";
   needs_action?: boolean;
   not_after?: string;
   not_before?: string;
@@ -3390,7 +3392,7 @@ export interface Certificate {
   serial?: string;
   signature_algorithm?: string;
   source?: string;
-  status: "active" | "superseded" | "revoked" | "expired" | "not_yet_valid";
+  status: "active" | "superseded" | "revoked" | "expired" | "not_yet_valid" | "not_found" | "trust_anchor";
   subject: string;
   tenant_id: string;
   transparency?: CertificateTransparencyEntry[];
@@ -3471,10 +3473,10 @@ export interface CertificateHealthItem {
   externally_issued: boolean;
   fingerprint: string;
   id: string;
-  lifecycle_status?: "active" | "superseded" | "revoked";
+  lifecycle_status?: "active" | "superseded" | "revoked" | "not_found" | "trust_anchor";
   not_after?: string;
   source: string;
-  status: "active" | "superseded" | "revoked" | "expired" | "not_yet_valid";
+  status: "active" | "superseded" | "revoked" | "expired" | "not_yet_valid" | "not_found" | "trust_anchor";
   subject: string;
 }
 
@@ -3487,15 +3489,19 @@ export interface CertificateHealthSummary {
   expiring_1y?: number;
   expiring_2y?: number;
   expiring_30d: number;
+  expiring_30d_renewing?: number;
   expiring_3y?: number;
   expiring_7d: number;
+  expiring_7d_renewing?: number;
   expiring_90d: number;
   external_source_count: number;
   health: "ok" | "warning" | "critical";
   imported_count: number;
+  not_found?: number;
   revoked: number;
   superseded: number;
   total: number;
+  trust_anchor?: number;
   unknown_expiry_count: number;
 }
 
@@ -3561,6 +3567,10 @@ export interface CertificateProfileSpec {
   requires_approval?: boolean;
   upstream_external_ca?: string;
   version?: number;
+}
+
+export interface CertificateReport {
+  items: { ends?: string; issuer: string; last_renewal?: string; name: string; owner: string; places: string[]; serial: string; state: string }[];
 }
 
 export interface CertificateSigningReview {
@@ -6533,6 +6543,27 @@ export interface IdentityApplicationView {
   renewal: { blockers: string[]; due: boolean; latest_run_status?: string; next_action: string; not_after?: string; source?: string };
   review_plan: ({ action: "approve" | "issue" | "deploy" | "verify"; preview: { event_type?: string; from?: string; policy: string[]; readback: string[]; ready: boolean; refusals: string[]; state: "previewed" | "accepted" | "later"; to?: string; waits_on?: "approve" | "issue" | "deploy"; warnings: string[] }; subject: string })[];
   served?: { at?: string; fingerprint: string; matches_current: boolean; vantage: "connector" | "local" | "relay" };
+}
+
+export interface IdentityCloseItem {
+  detail?: string;
+  identity_id: string;
+  name: string;
+  result: "closed" | "would_close" | "already_closed" | "cannot_close" | "failed";
+  state: string;
+  steps: string[];
+  yours: string[];
+}
+
+export interface IdentityCloseRequest {
+  identity_ids: string[];
+  preview?: boolean;
+}
+
+export interface IdentityCloseResult {
+  approval_required: boolean;
+  items: IdentityCloseItem[];
+  preview: boolean;
 }
 
 export interface IdentityConnectorTargetRequest {

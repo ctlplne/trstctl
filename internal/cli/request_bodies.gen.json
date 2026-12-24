@@ -5295,6 +5295,22 @@
    }
   ]
  },
+ "POST /api/v1/identities/close": {
+  "schema": "IdentityCloseRequest",
+  "fields": [
+   {
+    "name": "identity_ids",
+    "type": "array of string",
+    "required": true,
+    "description": "The sites to take out of service, one identity each"
+   },
+   {
+    "name": "preview",
+    "type": "boolean",
+    "description": "Say what would happen and change nothing"
+   }
+  ]
+ },
  "POST /api/v1/identities/{id}/application/backends": {
   "schema": "ApplicationBackendReviewRequest",
   "fields": [

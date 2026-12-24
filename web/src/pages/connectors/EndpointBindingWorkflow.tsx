@@ -495,6 +495,11 @@ export function EndpointBindingWorkflow({
                 </Select>
               )}
             </Field>
+            <p className="-mt-2 text-sm">
+              <Link className="font-semibold text-brand-accent underline" to={`/owners?add=team&return=${encodeURIComponent("/connectors")}`}>
+                {t("connectors.binding.addOwner")}
+              </Link>
+            </p>
             <Field
               label={t("connectors.binding.dnsName")}
               description={

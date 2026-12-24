@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -49,6 +50,75 @@ func addedColumnKeepsRows(t *testing.T, version int, table, column, want string,
 	var values string
 	if err := pool.QueryRow(ctx, fmt.Sprintf(`SELECT string_agg(DISTINCT coalesce(%s::text, 'null'), ',') FROM %s`, column, table)).Scan(&values); err != nil || strings.TrimSpace(values) != want {
 		t.Errorf("rows from before %04d hold %q in %s (%v), want %q", version, values, column, err, want)
+	}
+}
+
+// 0663 takes the roots of trust stores out of the certificates in use, in every tenant, and
+// leaves one that a server presents, one that a person imported and one that is revoked alone.
+func TestMigration0663TakesTrustAnchorsOutOfUse(t *testing.T) {
+	ctx := context.Background()
+	prefix, target := splitMigrationsAtVersion(t, 663)
+	pool, err := pgxpool.New(ctx, createFreshMigrationDatabase(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	applyMigrationFiles(t, ctx, pool, prefix)
+	const other = "66690000-0000-4000-8000-000000000002"
+	want := map[string]string{}
+	for n, tc := range []struct{ tenant, label, source, status, seen, want string }{
+		{addedColumnTenant, "root", "discovery:agent:trust-store", "active", "", "trust_anchor"},
+		{addedColumnTenant, "served", "discovery:agent:trust-store", "active", "network:203.0.113.9:443", "active"},
+		{addedColumnTenant, "in-a-file", "discovery:agent:trust-store", "active", "filesystem:/etc/ssl/certs/root.pem", "trust_anchor"},
+		{addedColumnTenant, "revoked", "discovery:agent:trust-store", "revoked", "", "revoked"},
+		{addedColumnTenant, "imported", "import", "active", "", "active"},
+		{other, "other-tenant", "discovery:agent:trust-store", "active", "", "trust_anchor"},
+	} {
+		fingerprint := fmt.Sprintf("%064x", n+1)
+		want[fingerprint] = tc.want
+		statements := []struct {
+			sql  string
+			args []any
+		}{
+			{`SELECT set_config('trstctl.tenant_id', $1, true)`, []any{tc.tenant}},
+			{`INSERT INTO certificates (id, tenant_id, subject, sans, fingerprint, source, status) VALUES (gen_random_uuid(), $1, $2, '{}', $3, $4, $5)`,
+				[]any{tc.tenant, tc.label, fingerprint, tc.source, tc.status}},
+		}
+		if tc.seen != "" {
+			source := fmt.Sprintf("66690000-0000-4000-8000-0000000001%02d", n)
+			run := fmt.Sprintf("66690000-0000-4000-8000-0000000002%02d", n)
+			statements = append(statements, []struct {
+				sql  string
+				args []any
+			}{
+				{`INSERT INTO discovery_sources (id, tenant_id, kind, name, config, created_at, updated_at) VALUES ($1, $2, 'network', $3, '{}', now(), now())`, []any{source, tc.tenant, tc.label}},
+				{`INSERT INTO discovery_runs (id, tenant_id, source_id, status, requested_by, created_at) VALUES ($1, $2, $3, 'succeeded', 'test', now())`, []any{run, tc.tenant, source}},
+				{`INSERT INTO discovery_findings (id, tenant_id, run_id, source_id, kind, ref, provenance, fingerprint, metadata, discovered_at)
+				  VALUES (gen_random_uuid(), $1, $2, $3, 'x509_certificate', $4, $5, $6, '{}', now())`, []any{tc.tenant, run, source, tc.label, tc.seen, fingerprint}},
+			}...)
+		}
+		if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+			for _, statement := range statements {
+				if _, err := tx.Exec(ctx, statement.sql, statement.args...); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatalf("%s: %v", tc.label, err)
+		}
+	}
+	rows := `SELECT (to_jsonb(c)-'status')::text FROM certificates c ORDER BY fingerprint`
+	count, sum := checksumQuery(t, ctx, pool, rows)
+	applyMigrationFiles(t, ctx, pool, []migrationFile{target})
+	if n, after := checksumQuery(t, ctx, pool, rows); n != count || after != sum {
+		t.Errorf("0663 changed more than the state: %d/%s before, %d/%s after", count, sum, n, after)
+	}
+	for fingerprint, status := range want {
+		var got string
+		if err := pool.QueryRow(ctx, `SELECT status FROM certificates WHERE fingerprint = $1`, fingerprint).Scan(&got); err != nil || got != status {
+			t.Errorf("certificate %s is %q (%v), want %q", fingerprint[60:], got, err, status)
+		}
 	}
 }
 

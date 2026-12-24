@@ -652,6 +652,12 @@ func finishCertificateRecordingTx(ctx context.Context, tx pgx.Tx, c Certificate,
 	if err := supersedeRenewedByClientTx(ctx, tx, c, added); err != nil {
 		return err
 	}
+	if added && c.Source == TrustStoreCertificateSource {
+		if _, err := tx.Exec(ctx, `UPDATE certificates SET status = '`+CertificateTrustAnchor+`'
+			 WHERE tenant_id = $1 AND id = $2 AND status = 'active'`, c.TenantID, c.ID); err != nil {
+			return err
+		}
+	}
 	if c.ReplacesID == nil || *c.ReplacesID == "" {
 		return nil
 	}

@@ -131,3 +131,31 @@ func (s *Store) CertificatesRenewing(ctx context.Context, tenantID string, now t
 	})
 	return out, err
 }
+
+// OwnCertificateFileIdentity names the identity whose endpoint installed the certificate with the
+// fingerprint in the file at path: trstctl issued the certificate, delivered it to that very path,
+// and the endpoint still belongs to a live identity. The same certificate in another file is not
+// claimed, and neither is another certificate in that file. It returns "" when there is none.
+func (s *Store) OwnCertificateFileIdentity(ctx context.Context, tenantID, fingerprint, path string) (string, error) {
+	fingerprint = strings.ToLower(strings.TrimSpace(fingerprint))
+	if fingerprint == "" || strings.TrimSpace(path) == "" {
+		return "", nil
+	}
+	var identityID string
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `
+			SELECT i.id::text FROM connector_delivery_receipts d
+			  JOIN identities i ON i.tenant_id = d.tenant_id AND i.id = d.identity_id
+			  JOIN deployment_targets t ON t.tenant_id = i.tenant_id AND t.id::text = i.attributes->>'deployment_target_id'
+			  JOIN certificates c ON c.tenant_id = d.tenant_id AND c.fingerprint = d.fingerprint
+			 WHERE d.tenant_id = $1 AND d.fingerprint = $2 AND d.destination = 'connector.deploy' AND d.status IN ('delivered', 'verified')
+			   AND `+servedEndpointSQL+` AND btrim(t.config->>'cert_path') = btrim($3)
+			   AND c.issuance_idempotency_key <> '' AND c.status <> 'revoked'
+			 ORDER BY i.id LIMIT 1`, tenantID, fingerprint, path).Scan(&identityID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return err
+	})
+	return identityID, err
+}

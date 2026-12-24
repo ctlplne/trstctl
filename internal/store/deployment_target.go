@@ -276,3 +276,32 @@ func (s *Store) DeploymentTargetWindow(ctx context.Context, tenantID, anchor str
 	})
 	return out, err
 }
+
+// DestinationsUsedOnlyBy maps each of the named identities to its deployment target, when no other
+// identity that is in service uses the target: closing the named ones leaves it without a use.
+func (s *Store) DestinationsUsedOnlyBy(ctx context.Context, tenantID string, identityIDs []string) (map[string]DeploymentTarget, error) {
+	out := map[string]DeploymentTarget{}
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			WITH used_elsewhere AS (
+			  SELECT DISTINCT attributes->>'deployment_target_id' AS target_id FROM identities
+			   WHERE tenant_id = $1 AND status <> 'retired' AND attributes ? 'deployment_target_id' AND NOT (id = ANY($2::uuid[])))
+			SELECT i.id::text, t.id::text, t.name, t.type FROM identities i
+			  JOIN deployment_targets t ON t.tenant_id = i.tenant_id AND t.id::text = i.attributes->>'deployment_target_id'
+			 WHERE i.tenant_id = $1 AND i.id = ANY($2::uuid[]) AND t.id::text NOT IN (SELECT target_id FROM used_elsewhere)`, tenantID, identityIDs)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var identityID string
+			target := DeploymentTarget{TenantID: tenantID}
+			if err := rows.Scan(&identityID, &target.ID, &target.Name, &target.Type); err != nil {
+				return err
+			}
+			out[identityID] = target
+		}
+		return rows.Err()
+	})
+	return out, err
+}

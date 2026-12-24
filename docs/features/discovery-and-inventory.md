@@ -301,6 +301,28 @@ The download requires `certs:read`. The account needs permission to read identit
 
 To move the evidence to another installation, open **Certificates → Import** and preview the JSON file. A row marked `inventory_only` can enter inventory and be watched. The previous manager keeps renewing it. For a certificate already in inventory, stage its verified CA account order and review the destination policy and target to take over renewal. Revoked or superseded certificates remain in the review receipt. The destination operator must select and approve the actual local renewal settings before transferring a certificate.
 
+### A certificate that is no longer found
+
+A certificate that trstctl did not issue and that only discovery knows stops counting when it
+is gone. When a host agent scans the same directories to the end, and none of the places where
+the certificate was found lists it any more, its state is `not_found`: the page says when and
+where it was last seen (`last_seen_at` and `last_seen_place`). It is then out of the counts of
+active, expiring, unowned and renewed certificates, raises no warning, and is not in the
+auditor's list. It stays in the inventory with its history: filter with
+`trstctl-cli certificates list --status not_found`, or search for its serial. A scan that is
+cut off, fails or does not cover a place proves nothing, so the certificate stays active. When a
+scan lists it again, it is active again. The same holds for the old copy of a file that trstctl
+replaced with its own certificate.
+
+Roots that a host's trust stores hold are `trust_anchor`: a root that the host trusts is not a
+certificate in use, so it counts nowhere and raises no alert (`--status trust_anchor` lists them).
+When a network scan meets one at an address, a server uses it: it is active from then on.
+
+A scan of a host's files also recognizes what is trstctl's own. The file that its agent wrote is
+claimed by the identity when the certificate and the path both match what was delivered there; the
+same certificate in another file stays open. The certificates of your own certificate
+authorities are claimed in any chain file or trust store.
+
 ### Recover the certificate behind a scanned row
 
 For a relay TLS scan, the control plane parses the leaf certificate and checks its

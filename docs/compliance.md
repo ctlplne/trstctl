@@ -46,34 +46,24 @@ Non-audit privacy retention is independent and stays in the core.
 ## A list of the certificates in use
 
 Auditors often ask first for a table: every certificate that is in use, who answers for it,
-when it ends and when it was last renewed. A revoked certificate that a site still serves is
-in use, and it belongs in that table, marked as revoked: it is the line an auditor reads first.
-This writes the table as a file for a spreadsheet, with a token that has `certs:read`,
-`owners:read` and `connectors:read`:
+when it ends and when it was last renewed. Only what is in use is listed, one row for each
+certificate, with its places in one cell. A certificate that no scan finds any more, a root that a
+host trusts and a site that is closed are left out, and a place counts when a check from the last
+two days saw the certificate there. This writes the table as a file for a spreadsheet, with a token
+that has `certs:read` and `owners:read`:
 
 ```bash
-trstctl-cli owners list --all > owners.json
-trstctl-cli endpoints verifications > endpoints.json
-trstctl-cli certificates list --all | jq -r --slurpfile owners owners.json --slurpfile endpoints endpoints.json '
-  ($owners[0].items | map({(.id): .name}) | add // {}) as $owner
-  | [$endpoints[0].items[] | .observed_fingerprint // empty] as $served
-  | ["name", "owner", "state", "issuer", "serial", "ends", "last issued"],
-    (.items[]
-      | select(.status == "active" or (.status == "revoked" and ([.fingerprint] | inside($served))))
-      | [(.sans[0] // .subject), ($owner[.owner_id // ""] // "nobody"),
-         (if .status == "revoked" then "revoked, still served" else "active" end),
-         .issuer, .serial, .not_after, .created_at])
-  | @csv' > certificates.csv
+trstctl-cli certificates report --format csv > certificates.csv
 ```
 
-A listener counts as serving a certificate when a check of it, from the serving host or
-from the network, saw that certificate. A revoked certificate that was delivered to a
-destination and is not checked there does not appear in `endpoints.json`; read
-`trstctl-cli identities revocation-report <identity ID>` for the identity, which says which
-destinations still hold it.
+The columns are `name`, `owner`, `state`, `issuer`, `serial`, `ends`, `last renewal` and
+`places`. A revoked certificate that a recent check still sees served is listed with the state
+`revoked, still served`: it is the line an auditor reads first. Without `--format csv` the
+command prints the rows as JSON. A list of more than 100,000 certificates is refused rather than
+cut.
 
-`last issued` is when trstctl recorded the certificate: the last renewal for one that it
-manages, and the first sighting for one that it found. What happened to a certificate in
+`last renewal` is when trstctl recorded a certificate as the renewal of another. It is empty for one
+that was never renewed, or that trstctl only found. What happened to a certificate in
 between is in the audit history of its identity
 (`trstctl-cli audit events --about shop.example.test`), and the
 [signed export](#the-tamper-evidence-trust-model-read-this) proves that history.

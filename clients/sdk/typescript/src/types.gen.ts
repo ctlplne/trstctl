@@ -3969,6 +3969,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/certificates/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the certificates in use for an auditor, one row each, with owner, end, last renewal and places; format=csv writes a file */
+        get: operations["getCertificateReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/certificates/revocation-notices": {
         parameters: {
             query?: never;
@@ -6257,6 +6274,23 @@ export interface paths {
         put?: never;
         /** Bulk revoke identities by id or criteria */
         post: operations["bulkRevokeIdentities"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/identities/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Take sites out of service: stop renewal, revoke with cessationOfOperation, retire and remove the destination; with preview true, only say what would happen */
+        post: operations["closeIdentities"];
         delete?: never;
         options?: never;
         head?: never;
@@ -18158,10 +18192,17 @@ export interface components {
             /** @description Exact authenticated cert-manager request/Certificate UID observations for this issued fingerprint; absent when unobserved. Not deployment verification. */
             kubernetes_provenance?: components["schemas"]["KubernetesCertificateProvenance"][];
             /**
+             * Format: date-time
+             * @description When a scan last listed a certificate that is no longer found.
+             */
+            last_seen_at?: string;
+            /** @description Where a scan last listed a certificate that is no longer found. */
+            last_seen_place?: string;
+            /**
              * @description Recorded lifecycle state independent of the clock. Check status for expiry or a future validity start.
              * @enum {string}
              */
-            lifecycle_status?: "active" | "superseded" | "revoked";
+            lifecycle_status?: "active" | "superseded" | "revoked" | "not_found" | "trust_anchor";
             /** @description Whether a person has to look at this active certificate. The health counts and the alerts use the same rule */
             needs_action?: boolean;
             /** Format: date-time */
@@ -18219,10 +18260,10 @@ export interface components {
             signature_algorithm?: string;
             source?: string;
             /**
-             * @description Inventory state at read time. Revoked and superseded take precedence. Active means no known date boundary excludes the leaf. It does not prove trust, complete dates or a live deployment.
+             * @description Inventory state at read time. Revoked, superseded, not_found (a scan no longer finds it) and trust_anchor (a root that a host trusts) take precedence. Active means no known date boundary excludes the leaf. It does not prove trust, complete dates or a live deployment.
              * @enum {string}
              */
-            status: "active" | "superseded" | "revoked" | "expired" | "not_yet_valid";
+            status: "active" | "superseded" | "revoked" | "expired" | "not_yet_valid" | "not_found" | "trust_anchor";
             subject: string;
             /** Format: uuid */
             tenant_id: string;
@@ -18354,15 +18395,15 @@ export interface components {
              * @description Recorded lifecycle state independent of the clock. Check status for expiry or a future validity start.
              * @enum {string}
              */
-            lifecycle_status?: "active" | "superseded" | "revoked";
+            lifecycle_status?: "active" | "superseded" | "revoked" | "not_found" | "trust_anchor";
             /** Format: date-time */
             not_after?: string;
             source: string;
             /**
-             * @description Inventory state at read time. Revoked and superseded take precedence. Active means no known date boundary excludes the leaf. It does not prove trust, complete dates or a live deployment.
+             * @description Inventory state at read time. Revoked, superseded, not_found (a scan no longer finds it) and trust_anchor (a root that a host trusts) take precedence. Active means no known date boundary excludes the leaf. It does not prove trust, complete dates or a live deployment.
              * @enum {string}
              */
-            status: "active" | "superseded" | "revoked" | "expired" | "not_yet_valid";
+            status: "active" | "superseded" | "revoked" | "expired" | "not_yet_valid" | "not_found" | "trust_anchor";
             subject: string;
         };
         CertificateHealthSummary: {
@@ -18374,16 +18415,24 @@ export interface components {
             expiring_1y?: number;
             expiring_2y?: number;
             expiring_30d: number;
+            /** @description The part of expiring_30d that renews by itself and is not late. Nobody has to act on it. */
+            expiring_30d_renewing?: number;
             expiring_3y?: number;
             expiring_7d: number;
+            /** @description The part of expiring_7d that renews by itself and is not late. Nobody has to act on it. */
+            expiring_7d_renewing?: number;
             expiring_90d: number;
             external_source_count: number;
             /** @enum {string} */
             health: "ok" | "warning" | "critical";
             imported_count: number;
+            /** @description Certificates that no complete scan finds any more. They are not in active. */
+            not_found?: number;
             revoked: number;
             superseded: number;
             total: number;
+            /** @description Roots that host trust stores hold. They are not in active. */
+            trust_anchor?: number;
             unknown_expiry_count: number;
         };
         CertificateIngest: {
@@ -18482,6 +18531,21 @@ export interface components {
             /** @description Registry ID of a configured external authority such as an AD CS template. Choose only one authority. With both issuer fields empty, enrollment uses the platform CA. */
             upstream_external_ca?: string;
             version?: number;
+        };
+        CertificateReport: {
+            items: {
+                /** Format: date-time */
+                ends?: string;
+                issuer: string;
+                /** Format: date-time */
+                last_renewal?: string;
+                name: string;
+                owner: string;
+                /** @description Every place where a recent check saw the certificate served. */
+                places: string[];
+                serial: string;
+                state: string;
+            }[];
         };
         CertificateSigningReview: {
             csr_identifiers?: components["schemas"]["IssuanceRequestCSRIdentifiers"];
@@ -22894,6 +22958,35 @@ export interface components {
                 /** @enum {string} */
                 vantage: "connector" | "local" | "relay";
             };
+        };
+        IdentityCloseItem: {
+            detail?: string;
+            /** Format: uuid */
+            identity_id: string;
+            name: string;
+            /**
+             * @description What the command did; with a preview, would_close says that it would close the site. A failed site says in detail how far it got; repeat the command.
+             * @enum {string}
+             */
+            result: "closed" | "would_close" | "already_closed" | "cannot_close" | "failed";
+            /** @description The lifecycle state of the identity after the command, or now with a preview. */
+            state: string;
+            /** @description What closing the site does. */
+            steps: string[];
+            /** @description What stays for the operator: the site in the configuration of the web server, and the files on the host. */
+            yours: string[];
+        };
+        IdentityCloseRequest: {
+            /** @description The sites to take out of service, one identity each. */
+            identity_ids: string[];
+            /** @description Say what would happen and change nothing. */
+            preview?: boolean;
+        };
+        IdentityCloseResult: {
+            /** @description Another person approves the revocation of all named sites once, before anything happens. The command without preview then answers 403 with the request; send it again, with the same key, after the approval. */
+            approval_required: boolean;
+            items: components["schemas"]["IdentityCloseItem"][];
+            preview: boolean;
         };
         IdentityConnectorTargetRequest: {
             /** Format: uuid */
@@ -45126,7 +45219,7 @@ export interface operations {
             query?: {
                 /** @description When true, only certificates that a person has to look at: expired, with a failed renewal, or ending within 30 days with nothing that renews them. Ordered by expiry unless order says otherwise. */
                 needs_action?: boolean;
-                /** @description Optional active, superseded or revoked: only certificates in that state. Keep it unchanged with a cursor. */
+                /** @description Optional active, superseded, revoked, not_found (no scan finds it any more) or trust_anchor (a root that a host trusts): only certificates in that state. Keep it unchanged with a cursor. */
                 status?: string;
                 /** @description Optional subject_asc, subject_desc, expires_asc or expires_desc. Order the matching inventory before paging. Unknown deadlines sort last. Keep order, search and expiry bounds unchanged with a cursor. */
                 order?: string;
@@ -45413,6 +45506,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PKISecretLeafRecovery"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getCertificateReport: {
+        parameters: {
+            query?: {
+                /** @description json (default) or csv */
+                format?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertificateReport"];
                 };
             };
             /** @description client error */
@@ -51798,6 +51932,8 @@ export interface operations {
                 q?: string;
                 /** @description Optional exact identity kind: x509_certificate, ssh_certificate, ssh_key, secret, api_key or workload_identity. */
                 kind?: string;
+                /** @description Optional name or ID of a host agent: only the identities whose destination that agent serves. It cannot be combined with q or kind. */
+                agent?: string;
                 /** @description When true, include complete authenticated-tenant lifecycle status counts and total, independent of q, kind, cursor and page limit. Omitted by default. */
                 include_summary?: boolean;
                 /** @description maximum items per page (1-1000, default 20) */
@@ -51908,6 +52044,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BulkRevokeResult"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    closeIdentities: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IdentityCloseRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityCloseResult"];
                 };
             };
             /** @description client error */

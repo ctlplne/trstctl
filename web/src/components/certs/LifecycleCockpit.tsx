@@ -570,14 +570,16 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
             label={t("moduleKpi.certificates.expiring7d")}
             value={props.healthUnavailable ? t("source.not.checked.d3tri00006") : props.health.summary.expiring_7d}
             metric="expiring-7d"
-            urgent
+            note={props.healthUnavailable ? undefined : renewingNote(t, props.health.summary.expiring_7d_renewing ?? 0, props.health.summary.expiring_7d)}
+            urgent={!props.healthUnavailable && props.health.summary.expiring_7d > (props.health.summary.expiring_7d_renewing ?? 0)}
           />
           <MetricLink
             to="/certificates?expiry=30d"
             label={t("moduleKpi.certificates.expiring30d")}
             value={props.healthUnavailable ? t("source.not.checked.d3tri00006") : props.health.summary.expiring_30d}
             metric="expiring-30d"
-            urgent={props.health.summary.expiring_30d > 0}
+            note={props.healthUnavailable ? undefined : renewingNote(t, props.health.summary.expiring_30d_renewing ?? 0, props.health.summary.expiring_30d)}
+            urgent={props.health.summary.expiring_30d > (props.health.summary.expiring_30d_renewing ?? 0)}
           />
           <MetricLink
             to="/owners?status=orphaned"
@@ -799,7 +801,26 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
   );
 }
 
-function MetricLink({ label, metric, to, urgent = false, value }: { label: string; metric: string; to: string; urgent?: boolean; value: number | string }) {
+/** Says how much of a count by date renews by itself, so a number never reads as work that nobody has to do. */
+function renewingNote(t: (key: MessageKey, values?: Record<string, string | number>) => string, renewing: number, total: number): string | undefined {
+  return total > 0 ? t("certificateCockpit.metric.renewing", { count: renewing }) : undefined;
+}
+
+function MetricLink({
+  label,
+  metric,
+  note,
+  to,
+  urgent = false,
+  value,
+}: {
+  label: string;
+  metric: string;
+  note?: string;
+  to: string;
+  urgent?: boolean;
+  value: number | string;
+}) {
   const { user } = useAuth();
   const content = (
     <>
@@ -813,6 +834,7 @@ function MetricLink({ label, metric, to, urgent = false, value }: { label: strin
       >
         {value}
       </span>
+      {note ? <span className="mt-1 block text-caption text-muted-foreground">{note}</span> : null}
     </>
   );
   return (

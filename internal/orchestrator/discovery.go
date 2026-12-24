@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -1209,6 +1210,7 @@ func (o *Orchestrator) RecordAgentInventoryWithCoverage(ctx context.Context, ten
 		return store.DiscoveryRun{}, 0, 0, err
 	}
 
+	authorities := sync.OnceValues(func() (map[string]bool, error) { return o.store.OwnAuthorityFingerprints(ctx, tenantID) })
 	runID := uuid.NewString()
 	requestedBy := "agent:" + agentName
 	payload, err := json.Marshal(projections.DiscoveryRunQueued{
@@ -1238,11 +1240,15 @@ func (o *Orchestrator) RecordAgentInventoryWithCoverage(ctx context.Context, ten
 		}
 		f.RunID = runID
 		f.SourceID = sourceID
-		if _, err := o.RecordDiscoveryFinding(ctx, tenantID, f); errors.Is(err, ErrDiscoveryFindingInvalid) {
+		recordedFinding, err := o.RecordDiscoveryFinding(ctx, tenantID, f)
+		if errors.Is(err, ErrDiscoveryFindingInvalid) {
 			rejected++ // one malformed finding must not hide the others
 			continue
 		} else if err != nil {
 			return store.DiscoveryRun{}, recorded, rejected, err
+		}
+		if err := o.claimOwnCertificateFile(ctx, tenantID, agentID, sourceKind, recordedFinding, authorities); err != nil {
+			return store.DiscoveryRun{}, recorded, rejected, fmt.Errorf("orchestrator: claim own certificate file: %w", err)
 		}
 		if err := o.recordAgentCertificate(ctx, tenantID, sourceKind, f); err != nil {
 			return store.DiscoveryRun{}, recorded, rejected, fmt.Errorf("orchestrator: record agent certificate observation: %w", err)
@@ -1635,4 +1641,47 @@ func (o *Orchestrator) emitPreparedExact(ctx context.Context, next events.Event)
 		return events.Event{}, fmt.Errorf("%w: canonical discovery receipt event differs", store.ErrIdempotencyConflict)
 	}
 	return ev, nil
+}
+
+// ownCertificateFileReason says why a scan of a host's files leaves a file of trstctl's own alone.
+const ownCertificateFileReason = "trstctl issued this certificate and installed it in this file."
+
+// claimOwnCertificateFile claims what an agent's inventory shows of trstctl's own, so that it is no
+// stranger on the host: the certificate file that trstctl's own agent wrote at that very path, and
+// a certificate of the tenant's own CA hierarchy, which any chain file or trust store may hold.
+// Without the claim each renewal would come back as something new that nobody manages. The
+// same certificate in another file is not claimed, and what a person decided about the finding
+// stays. authorities is read once for a whole inventory.
+func (o *Orchestrator) claimOwnCertificateFile(ctx context.Context, tenantID, agentID, sourceKind string, finding store.DiscoveryFinding, authorities func() (map[string]bool, error)) error {
+	if finding.Kind != "x509_certificate" && finding.Kind != "trust-store" {
+		return nil
+	}
+	current, err := o.store.GetDiscoveryFinding(ctx, tenantID, finding.ID)
+	if err != nil || (current.TriageStatus != "" && current.TriageStatus != string(discovery.TriageUnmanaged)) {
+		return err
+	}
+	var identity *string
+	reason := ""
+	if sourceKind == "filesystem" {
+		identityID, err := o.store.OwnCertificateFileIdentity(ctx, tenantID, finding.Fingerprint, finding.Ref)
+		if err != nil {
+			return err
+		}
+		if identityID != "" {
+			identity, reason = &identityID, ownCertificateFileReason
+		}
+	}
+	if reason == "" {
+		own, err := authorities()
+		if err != nil {
+			return err
+		}
+		if !own[strings.ToLower(finding.Fingerprint)] {
+			return nil
+		}
+		reason = discovery.OwnAuthorityReason
+	}
+	actor := events.ContextWithActor(ctx, events.Actor{Subject: "agent:" + agentID})
+	_, err = o.ClaimDiscoveryFinding(actor, tenantID, finding.ID, identity, reason, nil)
+	return err
 }

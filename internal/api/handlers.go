@@ -760,7 +760,16 @@ func (a *API) listIdentities(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errStatus(http.StatusBadRequest, "kind must name a supported identity kind"))
 		return
 	}
-	idents, err := a.store.SearchIdentitiesPage(r.Context(), tenantID, after, limit+1, query, kind)
+	var idents []store.Identity
+	if agent := strings.TrimSpace(r.URL.Query().Get("agent")); agent != "" {
+		if query != "" || kind != "" {
+			a.writeError(w, errStatus(http.StatusBadRequest, "agent cannot be combined with q or kind"))
+			return
+		}
+		idents, err = a.store.ListIdentitiesPageForAgent(r.Context(), tenantID, agent, after, limit+1)
+	} else {
+		idents, err = a.store.SearchIdentitiesPage(r.Context(), tenantID, after, limit+1, query, kind)
+	}
 	if err != nil {
 		a.writeError(w, err)
 		return

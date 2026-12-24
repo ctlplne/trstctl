@@ -455,8 +455,8 @@ func openAPIOperationIDs(t *testing.T, doc map[string]any) map[string]bool {
 			t.Fatalf("OpenAPI %s %s = %v, want %s", want.method, want.path, op["operationId"], want.id)
 		}
 	}
-	if len(out) != 911 {
-		t.Fatalf("OpenAPI operationIds = %d, want 911", len(out))
+	if len(out) != 913 {
+		t.Fatalf("OpenAPI operationIds = %d, want 913", len(out))
 	}
 	return out
 }

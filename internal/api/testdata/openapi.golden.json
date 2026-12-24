@@ -17634,12 +17634,23 @@
             },
             "type": "array"
           },
+          "last_seen_at": {
+            "description": "When a scan last listed a certificate that is no longer found.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "last_seen_place": {
+            "description": "Where a scan last listed a certificate that is no longer found.",
+            "type": "string"
+          },
           "lifecycle_status": {
             "description": "Recorded lifecycle state independent of the clock. Check status for expiry or a future validity start.",
             "enum": [
               "active",
               "superseded",
-              "revoked"
+              "revoked",
+              "not_found",
+              "trust_anchor"
             ],
             "type": "string"
           },
@@ -17764,13 +17775,15 @@
             "type": "string"
           },
           "status": {
-            "description": "Inventory state at read time. Revoked and superseded take precedence. Active means no known date boundary excludes the leaf. It does not prove trust, complete dates or a live deployment.",
+            "description": "Inventory state at read time. Revoked, superseded, not_found (a scan no longer finds it) and trust_anchor (a root that a host trusts) take precedence. Active means no known date boundary excludes the leaf. It does not prove trust, complete dates or a live deployment.",
             "enum": [
               "active",
               "superseded",
               "revoked",
               "expired",
-              "not_yet_valid"
+              "not_yet_valid",
+              "not_found",
+              "trust_anchor"
             ],
             "type": "string"
           },
@@ -18200,7 +18213,9 @@
             "enum": [
               "active",
               "superseded",
-              "revoked"
+              "revoked",
+              "not_found",
+              "trust_anchor"
             ],
             "type": "string"
           },
@@ -18212,13 +18227,15 @@
             "type": "string"
           },
           "status": {
-            "description": "Inventory state at read time. Revoked and superseded take precedence. Active means no known date boundary excludes the leaf. It does not prove trust, complete dates or a live deployment.",
+            "description": "Inventory state at read time. Revoked, superseded, not_found (a scan no longer finds it) and trust_anchor (a root that a host trusts) take precedence. Active means no known date boundary excludes the leaf. It does not prove trust, complete dates or a live deployment.",
             "enum": [
               "active",
               "superseded",
               "revoked",
               "expired",
-              "not_yet_valid"
+              "not_yet_valid",
+              "not_found",
+              "trust_anchor"
             ],
             "type": "string"
           },
@@ -18263,10 +18280,18 @@
           "expiring_30d": {
             "type": "integer"
           },
+          "expiring_30d_renewing": {
+            "description": "The part of expiring_30d that renews by itself and is not late. Nobody has to act on it.",
+            "type": "integer"
+          },
           "expiring_3y": {
             "type": "integer"
           },
           "expiring_7d": {
+            "type": "integer"
+          },
+          "expiring_7d_renewing": {
+            "description": "The part of expiring_7d that renews by itself and is not late. Nobody has to act on it.",
             "type": "integer"
           },
           "expiring_90d": {
@@ -18286,6 +18311,10 @@
           "imported_count": {
             "type": "integer"
           },
+          "not_found": {
+            "description": "Certificates that no complete scan finds any more. They are not in active.",
+            "type": "integer"
+          },
           "revoked": {
             "type": "integer"
           },
@@ -18293,6 +18322,10 @@
             "type": "integer"
           },
           "total": {
+            "type": "integer"
+          },
+          "trust_anchor": {
+            "description": "Roots that host trust stores hold. They are not in active.",
             "type": "integer"
           },
           "unknown_expiry_count": {
@@ -18577,6 +18610,60 @@
             "type": "integer"
           }
         },
+        "type": "object"
+      },
+      "CertificateReport": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "ends": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "issuer": {
+                  "type": "string"
+                },
+                "last_renewal": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "owner": {
+                  "type": "string"
+                },
+                "places": {
+                  "description": "Every place where a recent check saw the certificate served.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "serial": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "owner",
+                "state",
+                "issuer",
+                "serial",
+                "places"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
         "type": "object"
       },
       "CertificateSigningReview": {
@@ -34505,6 +34592,103 @@
           "actions",
           "defaults",
           "review_plan"
+        ],
+        "type": "object"
+      },
+      "IdentityCloseItem": {
+        "properties": {
+          "detail": {
+            "type": "string"
+          },
+          "identity_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "result": {
+            "description": "What the command did; with a preview, would_close says that it would close the site. A failed site says in detail how far it got; repeat the command.",
+            "enum": [
+              "closed",
+              "would_close",
+              "already_closed",
+              "cannot_close",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "state": {
+            "description": "The lifecycle state of the identity after the command, or now with a preview.",
+            "type": "string"
+          },
+          "steps": {
+            "description": "What closing the site does.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "yours": {
+            "description": "What stays for the operator: the site in the configuration of the web server, and the files on the host.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "identity_id",
+          "name",
+          "state",
+          "result",
+          "steps",
+          "yours"
+        ],
+        "type": "object"
+      },
+      "IdentityCloseRequest": {
+        "properties": {
+          "identity_ids": {
+            "description": "The sites to take out of service, one identity each.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "type": "array"
+          },
+          "preview": {
+            "description": "Say what would happen and change nothing.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "identity_ids"
+        ],
+        "type": "object"
+      },
+      "IdentityCloseResult": {
+        "properties": {
+          "approval_required": {
+            "description": "Another person approves the revocation of all named sites once, before anything happens. The command without preview then answers 403 with the request; send it again, with the same key, after the approval.",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/IdentityCloseItem"
+            },
+            "type": "array"
+          },
+          "preview": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "preview",
+          "approval_required",
+          "items"
         ],
         "type": "object"
       },
@@ -90551,7 +90735,7 @@
             }
           },
           {
-            "description": "Optional active, superseded or revoked: only certificates in that state. Keep it unchanged with a cursor.",
+            "description": "Optional active, superseded, revoked, not_found (no scan finds it any more) or trust_anchor (a root that a host trusts): only certificates in that state. Keep it unchanged with a cursor.",
             "in": "query",
             "name": "status",
             "schema": {
@@ -91030,6 +91214,69 @@
         ],
         "summary": "Give a historical PKI-secret leaf its inventory row from its public certificate",
         "x-trstctl-permission": "certs:write"
+      }
+    },
+    "/api/v1/certificates/report": {
+      "get": {
+        "operationId": "getCertificateReport",
+        "parameters": [
+          {
+            "description": "json (default) or csv",
+            "in": "query",
+            "name": "format",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertificateReport"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List the certificates in use for an auditor, one row each, with owner, end, last renewal and places; format=csv writes a file",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "owners:read",
+            "when": "always: the list names the owner of each certificate"
+          }
+        ],
+        "x-trstctl-permission": "certs:read"
       }
     },
     "/api/v1/certificates/revocation-notices": {
@@ -100574,6 +100821,14 @@
             }
           },
           {
+            "description": "Optional name or ID of a host agent: only the identities whose destination that agent serves. It cannot be combined with q or kind.",
+            "in": "query",
+            "name": "agent",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "When true, include complete authenticated-tenant lifecycle status counts and total, independent of q, kind, cursor and page limit. Omitted by default.",
             "in": "query",
             "name": "include_summary",
@@ -100773,6 +101028,84 @@
           }
         ],
         "summary": "Bulk revoke identities by id or criteria",
+        "x-trstctl-permission": "identities:write"
+      }
+    },
+    "/api/v1/identities/close": {
+      "post": {
+        "operationId": "closeIdentities",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdentityCloseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityCloseResult"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Take sites out of service: stop renewal, revoke with cessationOfOperation, retire and remove the destination; with preview true, only say what would happen",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:revoke",
+            "when": "a named site is still to be revoked; without it nothing happens (certs:issue includes it)"
+          },
+          {
+            "permission": "connectors:write",
+            "when": "a destination that nothing else uses is to be removed; without it the destination stays, and the answer says so"
+          }
+        ],
         "x-trstctl-permission": "identities:write"
       }
     },

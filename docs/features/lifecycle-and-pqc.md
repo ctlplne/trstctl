@@ -437,10 +437,16 @@ certificate that lives for 15 minutes or less is checked at the moment it is due
 endpoint binding refuses a profile that is too short to renew without a gap: 90 seconds is
 the least with a `not_before_skew` of 30 seconds, and 8 minutes 15 seconds with the
 default of five minutes. That leaves half a minute for the agent to ask, the CA to sign
-and the service to reload. On a host that is busy with other work, or with dozens of sites
-renewing at once, half a minute is not always enough and a site then serves an expired
-certificate for some seconds. Use five minutes or more there, and the least only to watch
-one or two sites.
+and the service to reload.
+
+For a host with many sites, use this rule: the lifetime in minutes is 30, or twice the number
+of sites on the busiest host, whichever is more. A renewal starts when a third of the lifetime
+is left, so a lifetime of 30 minutes starts it 10 minutes before the end, and the margin that
+remains when the new certificate is installed is the time left minus the time the host needs
+for all its sites. With 15 sites on a host and a lifetime of 30 minutes, the smallest margin
+seen was 8 minutes 40 seconds. Below 30 minutes, or with more sites on a host than half the
+lifetime in minutes, a site can serve an expired certificate for some seconds; the shorter
+values above are for watching one or two sites.
 
 A change to a profile that exists needs an approval, because every later renewal follows
 it: another person's by default, or yours in

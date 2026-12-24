@@ -56,37 +56,48 @@ func (a *API) bulkRevoke(w http.ResponseWriter, r *http.Request) {
 			Status:   strings.TrimSpace(req.Status),
 			Reason:   reason,
 		}
-		var result orchestrator.BulkRevokeResult
-		approval, err := a.recordedOrNamedIdentitiesApproval(ctx, tenantID, idempotencyKey, principal, revoke)
-		var waiting *gateError
-		switch {
-		case errors.As(err, &waiting) && waiting.approval != nil && waiting.approval.Disposition == ApprovalDispositionConsumed:
-			// A repeat after the command ran: its recorded start answers it.
-			use := approvalUse(*waiting.approval)
-			result, err = a.orch.BulkRevokeApproved(ctx, tenantID, idempotencyKey, revoke, a.identityRevocationAuthorize(tenantID, principal, true), &use)
-			if errors.Is(err, store.ErrApprovalConsumed) {
-				err = waiting
-			}
-		case err != nil:
-		case approval != nil:
-			result, err = a.orch.BulkRevokeApproved(ctx, tenantID, idempotencyKey, revoke, a.identityRevocationAuthorize(tenantID, principal, true), approval)
-		default:
-			result, err = a.orch.BulkRevokeAuthorized(ctx, tenantID, revoke, a.identityRevocationAuthorize(tenantID, principal, false))
-		}
-		var gateErr *gateError
-		if errors.As(err, &gateErr) {
-			count := len(revoke.IDs)
-			return 0, nil, setApprovalRefusal(gateErr, "certificate_approval_required",
-				fmt.Sprintf("%d %s", count, plural(count, "identity", "identities")), map[string]any{"identity_count": count})
-		}
-		if errors.Is(err, orchestrator.ErrBulkRevokeEmptyCriteria) {
-			return 0, nil, errStatus(http.StatusBadRequest, "at least one identity id or criterion is required")
-		}
+		result, err := a.revokeNamedIdentities(ctx, tenantID, idempotencyKey, principal, revoke)
 		if err != nil {
-			return 0, nil, approvalAPIError(err)
+			return 0, nil, err
 		}
 		return http.StatusOK, result, nil
 	})
+}
+
+// revokeNamedIdentities revokes the identities that revoke selects, with the checks of each
+// identity's own revocation. Where two-person control covers identities that are named one by one, the
+// approval of the set is asked for, or spent, under commandKey before anything changes.
+func (a *API) revokeNamedIdentities(ctx context.Context, tenantID, commandKey string, principal authz.Principal, revoke orchestrator.BulkRevokeRequest) (orchestrator.BulkRevokeResult, error) {
+	var result orchestrator.BulkRevokeResult
+	approval, err := a.recordedOrNamedIdentitiesApproval(ctx, tenantID, commandKey, principal, revoke)
+	var waiting *gateError
+	switch {
+	case errors.As(err, &waiting) && waiting.approval != nil && waiting.approval.Disposition == ApprovalDispositionConsumed:
+		// A repeat after the command ran: its recorded start answers it.
+		use := approvalUse(*waiting.approval)
+		result, err = a.orch.BulkRevokeApproved(ctx, tenantID, commandKey, revoke, a.identityRevocationAuthorize(tenantID, principal, true), &use)
+		if errors.Is(err, store.ErrApprovalConsumed) {
+			err = waiting
+		}
+	case err != nil:
+	case approval != nil:
+		result, err = a.orch.BulkRevokeApproved(ctx, tenantID, commandKey, revoke, a.identityRevocationAuthorize(tenantID, principal, true), approval)
+	default:
+		result, err = a.orch.BulkRevokeAuthorized(ctx, tenantID, revoke, a.identityRevocationAuthorize(tenantID, principal, false))
+	}
+	var gateErr *gateError
+	if errors.As(err, &gateErr) {
+		count := len(revoke.IDs)
+		return result, setApprovalRefusal(gateErr, "certificate_approval_required",
+			fmt.Sprintf("%d %s", count, plural(count, "identity", "identities")), map[string]any{"identity_count": count})
+	}
+	if errors.Is(err, orchestrator.ErrBulkRevokeEmptyCriteria) {
+		return result, errStatus(http.StatusBadRequest, "at least one identity id or criterion is required")
+	}
+	if err != nil {
+		return result, approvalAPIError(err)
+	}
+	return result, nil
 }
 
 // recordedOrNamedIdentitiesApproval continues a command that already started under its

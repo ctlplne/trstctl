@@ -5,6 +5,7 @@ package store_test
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -113,5 +114,59 @@ func TestOwnCertificateIsRecognizedWhereItBelongs(t *testing.T) {
 	}
 	if own := at(device, elsewhere); own.IdentityID != "" || own.RenewedByClient {
 		t.Fatalf("a revoked certificate that a client still serves = %+v, want nothing", own)
+	}
+}
+
+// A scan of a host's files recognizes the file that trstctl's own agent wrote, and only that file
+// with that certificate.
+func TestOwnCertificateFileIsRecognizedAtItsPath(t *testing.T) {
+	f := newRenewalFleet(t)
+	ctx, now := t.Context(), time.Now().UTC().Truncate(time.Microsecond)
+	const targetID = "0e0e0e0e-0000-4000-8000-000000000002"
+	owner, err := f.st.CreateOwner(ctx, store.Owner{TenantID: tenantA, Kind: store.OwnerTeam, Name: "web team"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.UpsertDeploymentTarget(ctx, store.DeploymentTarget{ID: targetID, TenantID: tenantA, Name: "web-1-site01", Type: "nginx",
+		Config: json.RawMessage(`{"cert_path":"/etc/ssl/site01.pem","key_path":"/etc/ssl/site01.key"}`), Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	identity, err := f.st.CreateIdentity(ctx, store.Identity{TenantID: tenantA, Kind: store.KindX509Certificate, Name: "site01.test", OwnerID: owner.ID,
+		Attributes: json.RawMessage(`{"deployment_target_id":"` + targetID + `"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity.Status = "deployed"
+	if err := f.st.UpsertIdentity(ctx, identity); err != nil {
+		t.Fatal(err)
+	}
+	id := f.add(renewalCert{label: "site01", name: "site01.test", source: "issued", key: "issue:1", start: now.Add(-time.Hour), life: 30 * time.Minute})
+	cert, err := f.st.GetCertificate(ctx, tenantA, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		return f.st.ApplyConnectorDeliveryRecordedTx(ctx, tx, store.ConnectorDeliveryReceipt{ID: "0f0f0f0f-0000-4000-8000-000000000101", TenantID: tenantA, IdentityID: &identity.ID,
+			Destination: "connector.deploy", Connector: "nginx", Target: "web-1-site01", Fingerprint: cert.Fingerprint, Status: "delivered",
+			IdempotencyKey: "own-file", CreatedAt: now, UpdatedAt: now})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	at := func(fingerprint, path string) string {
+		t.Helper()
+		got, err := f.st.OwnCertificateFileIdentity(ctx, tenantA, fingerprint, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := at(cert.Fingerprint, "/etc/ssl/site01.pem"); got != identity.ID {
+		t.Fatalf("the certificate in its file = %q, want the identity %q", got, identity.ID)
+	}
+	if got := at(cert.Fingerprint, "/tmp/copy.pem"); got != "" {
+		t.Fatalf("a copy in another file = %q, want nothing", got)
+	}
+	if got := at(strings.Repeat("e", 64), "/etc/ssl/site01.pem"); got != "" {
+		t.Fatalf("another certificate in that file = %q, want nothing", got)
 	}
 }

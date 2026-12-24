@@ -4726,6 +4726,8 @@ Certificate = TypedDict(
         'key_origin_proof_event_id': str,
         'key_storage': str,
         'kubernetes_provenance': list[dict[str, Any]],
+        'last_seen_at': str,
+        'last_seen_place': str,
         'lifecycle_status': str,
         'needs_action': bool,
         'not_after': str,
@@ -4883,15 +4885,19 @@ CertificateHealthSummary = TypedDict(
         'expiring_1y': int,
         'expiring_2y': int,
         'expiring_30d': int,
+        'expiring_30d_renewing': int,
         'expiring_3y': int,
         'expiring_7d': int,
+        'expiring_7d_renewing': int,
         'expiring_90d': int,
         'external_source_count': int,
         'health': str,
         'imported_count': int,
+        'not_found': int,
         'revoked': int,
         'superseded': int,
         'total': int,
+        'trust_anchor': int,
         'unknown_expiry_count': int,
     },
     total=False,
@@ -4977,6 +4983,14 @@ CertificateProfileSpec = TypedDict(
         'requires_approval': bool,
         'upstream_external_ca': str,
         'version': int,
+    },
+    total=False,
+)
+
+CertificateReport = TypedDict(
+    'CertificateReport',
+    {
+        'items': list[dict[str, Any]],
     },
     total=False,
 )
@@ -9037,6 +9051,39 @@ IdentityApplicationView = TypedDict(
         'renewal': dict[str, Any],
         'review_plan': list[dict[str, Any]],
         'served': dict[str, Any],
+    },
+    total=False,
+)
+
+IdentityCloseItem = TypedDict(
+    'IdentityCloseItem',
+    {
+        'detail': str,
+        'identity_id': str,
+        'name': str,
+        'result': str,
+        'state': str,
+        'steps': list[str],
+        'yours': list[str],
+    },
+    total=False,
+)
+
+IdentityCloseRequest = TypedDict(
+    'IdentityCloseRequest',
+    {
+        'identity_ids': list[str],
+        'preview': bool,
+    },
+    total=False,
+)
+
+IdentityCloseResult = TypedDict(
+    'IdentityCloseResult',
+    {
+        'approval_required': bool,
+        'items': list[dict[str, Any]],
+        'preview': bool,
     },
     total=False,
 )

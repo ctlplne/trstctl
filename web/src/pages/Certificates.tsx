@@ -33,7 +33,7 @@ import { DataGridToolbar } from "@/components/DataGridToolbar";
 import { DetailDrawer } from "@/components/DetailDrawer";
 import { Dialog } from "@/components/Dialog";
 import { CertificateRenewalReview } from "./certificates/CertificateRenewalReview";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { RevocationApprovalWait } from "@/components/RevocationApprovalWait";
 import { RevocationCommand, revocationApproval, type RevocationApproval } from "@/lib/revocationApproval";
 import { Select } from "@/components/ui/select";
@@ -258,8 +258,16 @@ function CertificateHealthPanel({ health }: { health: CertificateHealthDashboard
       </div>
       <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <HealthStat label={t("certificates.health.totalInventory")} value={health.summary.total} />
-        <HealthStat label={t("certificates.health.expiring7d")} value={health.summary.expiring_7d} />
-        <HealthStat label={t("certificates.health.expiring30d")} value={health.summary.expiring_30d} />
+        <HealthStat
+          label={t("certificates.health.expiring7d")}
+          value={health.summary.expiring_7d}
+          note={t("certificateCockpit.metric.renewing", { count: health.summary.expiring_7d_renewing ?? 0 })}
+        />
+        <HealthStat
+          label={t("certificates.health.expiring30d")}
+          value={health.summary.expiring_30d}
+          note={t("certificateCockpit.metric.renewing", { count: health.summary.expiring_30d_renewing ?? 0 })}
+        />
         {/* H5: the strip stopped at 30 days and the buckets stopped at 90, so a
             hierarchy expiring in two years rendered identically to one expiring
             in twenty. This band is where CA expiry actually lives. */}
@@ -1516,14 +1524,16 @@ function CertificateWorkspace() {
                     onSearchChange={setQuery}
                     filterSummary={certificateFilterSummary(issuerFilter, profileFilter, protocolFilter, teamFilter, environmentFilter, expiry)}
                     resultSummary={
-                      matchTotal !== undefined && matchTotal > certificates.length
-                        ? t("certificates.inventory.loadedOfTotal", {
-                            count: formatNumberPolicy(filtered.length),
-                            total: formatNumberPolicy(matchTotal),
-                          })
-                        : filtered.length === 1
-                          ? t("certificates.inventory.loadedOne")
-                          : t("certificates.inventory.loadedMany", { count: formatNumberPolicy(filtered.length) })
+                      loading
+                        ? t("source.loading.certificates.3ed54a94d8")
+                        : matchTotal !== undefined && matchTotal > certificates.length
+                          ? t("certificates.inventory.loadedOfTotal", {
+                              count: formatNumberPolicy(filtered.length),
+                              total: formatNumberPolicy(matchTotal),
+                            })
+                          : filtered.length === 1
+                            ? t("certificates.inventory.loadedOne")
+                            : t("certificates.inventory.loadedMany", { count: formatNumberPolicy(filtered.length) })
                     }
                     filters={
                       <>
@@ -1811,7 +1821,7 @@ function CertificateWorkspace() {
               )}
               {detail.status !== "revoked" && (
                 <CertificateLink
-                  className="text-brand-accent underline"
+                  className={buttonVariants({ variant: "outline", size: "sm" })}
                   to={`/certificates?tab=crlct&certificate_id=${encodeURIComponent(detail.id)}`}
                   onClick={() => setDetailID(null)}
                 >

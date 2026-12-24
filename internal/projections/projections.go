@@ -8940,6 +8940,9 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if err := p.store.ApplyDiscoveryCoverageRunTx(ctx, tx, e.TenantID, pl.ID, pl.Status, completedAt, e.Sequence); err != nil {
 			return err
 		}
+		if _, err := p.store.RetireCertificatesNoLongerFoundTx(ctx, tx, e.TenantID, pl.ID); err != nil {
+			return err
+		}
 		return p.applyDiscoveryRunDigest(ctx, tx, e.TenantID, pl.ID, completedAt)
 	case EventADCSInventoryObserved:
 		pl, err := adcsdiscovery.DecodeInventoryObservation(schemaVersionOf(e), e.Data)

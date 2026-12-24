@@ -108,7 +108,7 @@ function certificateTargetKey(id: string): string {
 }
 
 function certificateTargetName(certificate: Certificate): string {
-  return certificate.subject.trim() || certificate.id;
+  return certificate.sans?.[0]?.trim() || certificate.subject.trim() || certificate.id;
 }
 
 export function RevocationTime({ value }: { value?: string }) {
@@ -267,7 +267,8 @@ export function RevocationCenter({
     [identities, searchingRecords],
   );
   const certificateRecords = useMemo(() => {
-    const records = new Map(certificates.map((certificate) => [certificate.id, certificate]));
+    // Only certificates that trstctl issued can be revoked here; a certificate that was only found has no issuer to ask.
+    const records = new Map(certificates.filter((certificate) => certificate.issued_by_trstctl !== false).map((certificate) => [certificate.id, certificate]));
     if (linkedCertificate) records.set(linkedCertificate.id, linkedCertificate);
     return Array.from(records.values()).sort((left, right) => certificateTargetName(left).localeCompare(certificateTargetName(right)));
   }, [certificates, linkedCertificate]);
@@ -291,6 +292,10 @@ export function RevocationCenter({
   const effectiveHostTargetID = hostTargetID || boundHostTargetID;
   const hostTargets = useApiQuery(["key-compromise-targets"], () => api.connectorTargets(), {
     enabled: selected?.kind === "identity" && reason === "keyCompromise",
+    retry: false,
+  });
+  const channels = useApiQuery(["notification-channels"], () => api.notificationChannels(), {
+    enabled: selected?.kind === "certificate",
     retry: false,
   });
   const selectedCanReview = selected?.kind === "identity" || (selected?.kind === "certificate" && revocableCertificate(selected.certificate));
@@ -586,7 +591,7 @@ export function RevocationCenter({
                         <option key={certificate.id} value={certificateTargetKey(certificate.id)}>
                           {t(certificate.status === "active" ? "certificates.revocation.recordChoice" : "certificates.revocation.recordChoiceInactive", {
                             name: certificateTargetName(certificate),
-                            serial: certificateSerial(certificate.serial || "-"),
+                            server: certificate.deployment_location || "-",
                             date: certificate.not_after ? formatDate(certificate.not_after) : "-",
                             status: certificate.status,
                           })}
@@ -784,6 +789,23 @@ export function RevocationCenter({
             {review.kind === "certificate" ? (
               <p className="rounded-control border border-status-warning/30 bg-status-warning/5 p-3 text-status-warning">
                 {certificateOutlookCopy(review.replacement, review.impact, t)}
+              </p>
+            ) : null}
+            {review.kind === "certificate" && channels.data ? (
+              <p className="rounded-control border border-border p-3">
+                {(() => {
+                  const names = channels.data.items.filter((channel) => channel.configured && channel.enabled).map((channel) => channel.label);
+                  return names.length ? (
+                    t("certificates.revocation.toldThrough", { channels: names.join(", ") })
+                  ) : (
+                    <>
+                      {t("certificates.revocation.toldNobody")}{" "}
+                      <Link className="text-link underline" to="/notifications">
+                        {t("certificates.revocation.setUpNotifications")}
+                      </Link>
+                    </>
+                  );
+                })()}
               </p>
             ) : null}
             {review.kind === "identity" && review.plan.no_notification_channel ? (

@@ -115,7 +115,8 @@
                 "listSwitchingWaves",
                 "getSwitchingWave",
                 "resumeSwitchingWave",
-                "rollbackSwitchingWave"
+                "rollbackSwitchingWave",
+                "getCertificateReport"
             ],
             "api_na": "",
             "cli_surface": [
@@ -142,7 +143,8 @@
                 "switching waves list",
                 "switching waves get",
                 "switching waves resume",
-                "switching waves rollback"
+                "switching waves rollback",
+                "certificates report"
             ],
             "cli_na": "",
             "facet_evidence": {
@@ -5075,7 +5077,8 @@
                 "probeRevocationHealth",
                 "listRevocationRelayWaits",
                 "listRevocationCaches",
-                "listRevocationNotices"
+                "listRevocationNotices",
+                "closeIdentities"
             ],
             "api_na": "",
             "cli_surface": [
@@ -5096,7 +5099,8 @@
                 "identities compromise",
                 "identities compromise-status",
                 "identities compromise-retry",
-                "certificates revocation-notices"
+                "certificates revocation-notices",
+                "identities close"
             ],
             "cli_na": "",
             "facet_evidence": {

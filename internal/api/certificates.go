@@ -62,8 +62,11 @@ type certificateResponse struct {
 	CreatedAt               time.Time `json:"created_at"`
 	// Status describes the certificate at read time. Keep the durable
 	// lifecycle state separate so time passing cannot erase a revocation.
-	Status            string     `json:"status"`
-	LifecycleStatus   string     `json:"lifecycle_status"`
+	Status          string `json:"status"`
+	LifecycleStatus string `json:"lifecycle_status"`
+	// LastSeenAt and LastSeenPlace say when and where a scan last listed a certificate that is no longer found.
+	LastSeenAt        *time.Time `json:"last_seen_at,omitempty"`
+	LastSeenPlace     string     `json:"last_seen_place,omitempty"`
 	RevocationPending bool       `json:"revocation_pending"`
 	RevokedAt         *time.Time `json:"revoked_at,omitempty"`
 	RevocationReason  string     `json:"revocation_reason,omitempty"`
@@ -224,14 +227,19 @@ type certificateRenewalResponse struct {
 }
 
 type certificateHealthSummary struct {
-	Total               int    `json:"total"`
-	Active              int    `json:"active"`
-	ExpectedEphemeral   int    `json:"expected_ephemeral"`
-	Revoked             int    `json:"revoked"`
-	Superseded          int    `json:"superseded"`
-	Expired             int    `json:"expired"`
-	Expiring7d          int    `json:"expiring_7d"`
-	Expiring30d         int    `json:"expiring_30d"`
+	Total             int `json:"total"`
+	Active            int `json:"active"`
+	ExpectedEphemeral int `json:"expected_ephemeral"`
+	Revoked           int `json:"revoked"`
+	Superseded        int `json:"superseded"`
+	NotFound          int `json:"not_found"`
+	TrustAnchor       int `json:"trust_anchor"`
+	Expired           int `json:"expired"`
+	Expiring7d        int `json:"expiring_7d"`
+	Expiring30d       int `json:"expiring_30d"`
+	// Expiring7dRenewing and Expiring30dRenewing are the part of the count that renews by itself and is not late.
+	Expiring7dRenewing  int    `json:"expiring_7d_renewing"`
+	Expiring30dRenewing int    `json:"expiring_30d_renewing"`
 	Expiring90d         int    `json:"expiring_90d"`
 	Expiring180d        int    `json:"expiring_180d"`
 	Expiring1y          int    `json:"expiring_1y"`
@@ -347,9 +355,13 @@ func toCertificateHealthDashboard(s store.CertificateHealthSnapshot) certificate
 		ExpectedEphemeral:   s.Summary.ExpectedEphemeral,
 		Revoked:             s.Summary.Revoked,
 		Superseded:          s.Summary.Superseded,
+		NotFound:            s.Summary.NotFound,
+		TrustAnchor:         s.Summary.TrustAnchor,
 		Expired:             s.Summary.Expired,
 		Expiring7d:          s.Summary.Expiring7d,
 		Expiring30d:         s.Summary.Expiring30d,
+		Expiring7dRenewing:  s.Summary.Expiring7dRenewing,
+		Expiring30dRenewing: s.Summary.Expiring30dRenewing,
 		Expiring90d:         s.Summary.Expiring90d,
 		Expiring180d:        s.Summary.Expiring180d,
 		Expiring1y:          s.Summary.Expiring1y,
@@ -649,7 +661,21 @@ func (a *API) addRenewalFacts(ctx context.Context, tenantID string, certs []stor
 	if err != nil {
 		return err
 	}
+	var gone []string
+	for _, c := range certs {
+		if c.Status == store.CertificateNotFound {
+			gone = append(gone, c.Fingerprint)
+		}
+	}
+	lastSeen, err := a.store.CertificatesLastSeen(ctx, tenantID, gone)
+	if err != nil {
+		return err
+	}
 	for i, c := range certs {
+		if seen, ok := lastSeen[strings.ToLower(c.Fingerprint)]; ok && c.Status == store.CertificateNotFound {
+			at := seen.At
+			items[i].LastSeenAt, items[i].LastSeenPlace = &at, seen.Place
+		}
 		items[i].ClientRenewal = clients[c.ID]
 		items[i].ReplacedByID = successors[c.ID]
 		if c.Status == "active" {
@@ -791,8 +817,8 @@ func (a *API) listCertificates(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	status := params.Get("status")
-	if len(params["status"]) > 1 || (status != "active" && status != "superseded" && status != "revoked" && status != "") {
-		a.writeError(w, errStatus(http.StatusBadRequest, "status must be active, superseded or revoked"))
+	if len(params["status"]) > 1 || (status != "active" && status != "superseded" && status != "revoked" && status != store.CertificateNotFound && status != store.CertificateTrustAnchor && status != "") {
+		a.writeError(w, errStatus(http.StatusBadRequest, "status must be active, superseded, revoked, not_found or trust_anchor"))
 		return
 	}
 	var needsActionAt *time.Time

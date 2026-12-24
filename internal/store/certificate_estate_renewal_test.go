@@ -45,3 +45,32 @@ func TestEstateCountsClientRenewedCertificatesApart(t *testing.T) {
 		t.Fatalf("renewal counts %+v; want 0 renewed by trstctl, 4 by their client, 1 manual", got)
 	}
 }
+
+// A certificate that a person imported and that nothing renews needs a look 30 days before its
+// end, whatever its lifetime. One that trstctl issued for a short life keeps the last third.
+func TestEstateWarnsAboutImportedCertificateThirtyDaysBeforeItsEnd(t *testing.T) {
+	st := newStore(t)
+	ctx := t.Context()
+	now := time.Now().UTC()
+	for i, tc := range []struct{ name, key string }{
+		{"imported.example.test", ""},
+		{"issued.example.test", "issue:api:short"},
+	} {
+		if err := st.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `INSERT INTO certificates (tenant_id, id, subject, sans, fingerprint, source, issuance_idempotency_key, status, not_before, not_after)
+				VALUES ($1, $2, $3, ARRAY[$3], $4, 'import', $5, 'active', $6, $7)`,
+				tenantA, fmt.Sprintf("0d0d0d0d-0000-4000-8000-%012d", i), tc.name, fmt.Sprintf("short-%d", i), tc.key,
+				now.Add(-10*24*time.Hour), now.Add(25*24*time.Hour))
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	estate, err := st.CertificateEstate(ctx, tenantA, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if estate.Renewal.NeedsAction != 1 {
+		t.Fatalf("%d certificates need action; want only the imported one, 25 days before its end", estate.Renewal.NeedsAction)
+	}
+}

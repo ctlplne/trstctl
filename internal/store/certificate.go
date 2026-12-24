@@ -142,10 +142,18 @@ type CertificateHealthSummary struct {
 	ExpectedEphemeral int
 	Revoked           int
 	Superseded        int
-	Expired           int
-	Expiring7d        int
-	Expiring30d       int
-	Expiring90d       int
+	// NotFound counts certificates that no scan finds any more and TrustAnchor the roots that
+	// hosts trust. Neither is in Active.
+	NotFound    int
+	TrustAnchor int
+	Expired     int
+	Expiring7d  int
+	Expiring30d int
+	// Expiring7dRenewing and Expiring30dRenewing are the part of those counts that renews
+	// by itself and is not late, so nobody has to act on it.
+	Expiring7dRenewing  int
+	Expiring30dRenewing int
+	Expiring90d         int
 	// Long-horizon counts (H5). The dashboard used to stop at 90 days and call
 	// everything past it "later", which is the right resolution for a leaf and
 	// useless for a CA: a root expiring in 30 months reads identically to one
@@ -299,6 +307,8 @@ func (s *Store) CertificateHealth(ctx context.Context, tenantID string, now time
 			    COUNT(*) FILTER (WHERE status = 'active' AND NOT `+lasting+`),
 			    COUNT(*) FILTER (WHERE status = 'revoked'),
 			    COUNT(*) FILTER (WHERE status = 'superseded'),
+			    COUNT(*) FILTER (WHERE status = 'not_found'),
+			    COUNT(*) FILTER (WHERE status = 'trust_anchor'),
 			    COUNT(*) FILTER (WHERE status = 'active' AND `+lasting+` AND not_after IS NOT NULL AND not_after < $2),
 			    COUNT(*) FILTER (WHERE status = 'active' AND `+lasting+` AND not_after IS NOT NULL AND not_after >= $2 AND not_after < $3),
 			    COUNT(*) FILTER (WHERE status = 'active' AND `+lasting+` AND not_after IS NOT NULL AND not_after >= $2 AND not_after < $4),
@@ -321,6 +331,8 @@ func (s *Store) CertificateHealth(ctx context.Context, tenantID string, now time
 				&snap.Summary.ExpectedEphemeral,
 				&snap.Summary.Revoked,
 				&snap.Summary.Superseded,
+				&snap.Summary.NotFound,
+				&snap.Summary.TrustAnchor,
 				&snap.Summary.Expired,
 				&snap.Summary.Expiring7d,
 				&snap.Summary.Expiring30d,
@@ -335,6 +347,16 @@ func (s *Store) CertificateHealth(ctx context.Context, tenantID string, now time
 				&snap.Summary.Expiring3y,
 				&snap.ExpiryBuckets[8].Count,
 			); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `
+			WITH `+needsActionWithSQL(2)+`, active AS (
+			  SELECT c.not_after, (served.fingerprint IS NOT NULL OR `+clientRenewedSQL+`) AS renews, `+certificateNeedsActionSQL(2)+` AS needs_action
+			    FROM certificates c `+certificateRenewalJoinSQL+`
+			   WHERE c.tenant_id = $1 AND c.status = 'active' AND `+lastingSQL("c")+` AND c.not_after >= $2 AND c.not_after < $4)
+			SELECT count(*) FILTER (WHERE renews AND NOT needs_action AND not_after < $3), count(*) FILTER (WHERE renews AND NOT needs_action)
+			  FROM active`, tenantID, now, soon7, soon30).
+			Scan(&snap.Summary.Expiring7dRenewing, &snap.Summary.Expiring30dRenewing); err != nil {
 			return err
 		}
 		// Each bucket is the slice between its boundary and the previous one, so
@@ -730,7 +752,7 @@ func NormalizeCertificateQuery(query string) string {
 // validCertificateStatusFilter accepts no filter or one stored certificate status.
 func validCertificateStatusFilter(status string) bool {
 	switch status {
-	case "", "active", "superseded", "revoked":
+	case "", "active", "superseded", "revoked", CertificateNotFound, CertificateTrustAnchor:
 		return true
 	}
 	return false

@@ -123,6 +123,43 @@ func (s *Store) ListIdentitiesPage(ctx context.Context, tenantID, afterID string
 	return out, err
 }
 
+// ListIdentitiesPageForAgent returns the identities whose destination is served by the host agent
+// with the given name or ID, in ID order. A destination names its agent in required_agent_id.
+func (s *Store) ListIdentitiesPageForAgent(ctx context.Context, tenantID, agent, afterID string, limit int) ([]Identity, error) {
+	var out []Identity
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx,
+			`SELECT i.id::text, i.tenant_id::text, i.kind, i.name, i.owner_id::text, i.issuer_id::text,
+			        i.status, i.not_before, i.not_after, i.attributes, i.created_at
+			   FROM identities i
+			   JOIN deployment_targets t ON t.tenant_id = i.tenant_id AND t.id::text = i.attributes->>'deployment_target_id'
+			   JOIN agents a ON a.tenant_id = i.tenant_id AND a.id::text = t.config->>'required_agent_id'
+			  WHERE i.tenant_id = $1 AND i.id > $2 AND (a.name = $4 OR a.id::text = lower($4))
+			  ORDER BY i.id LIMIT $3`,
+			tenantID, afterID, limit, agent)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var (
+				it    Identity
+				kind  string
+				attrs []byte
+			)
+			if err := rows.Scan(&it.ID, &it.TenantID, &kind, &it.Name, &it.OwnerID, &it.IssuerID,
+				&it.Status, &it.NotBefore, &it.NotAfter, &attrs, &it.CreatedAt); err != nil {
+				return err
+			}
+			it.Kind = IdentityKind(kind)
+			it.Attributes = attrs
+			out = append(out, it)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
 // SearchIdentitiesPage applies the operator's literal search within one RLS
 // tenant before keyset pagination. The empty case retains the indexed list
 // query; filtering never loads an unbounded estate into the control plane.

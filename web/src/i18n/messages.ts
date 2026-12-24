@@ -4077,6 +4077,8 @@ export const messages = {
   "wizard.health.readID": { defaultMessage: "Run trstctl license install-id on the control-plane host.", description: "First-run setup health summary." },
   "wizard.health.refresh": { defaultMessage: "Refresh setup health", description: "First-run setup health summary." },
   "wizard.health.loading": { defaultMessage: "Checking…", description: "First-run setup health summary." },
+  "wizard.organization.remainingOne": { defaultMessage: "One setup step is open:", description: "Home: the one setup step that is still open." },
+  "wizard.organization.remainingOneAction": { defaultMessage: "Finish setup", description: "Home: link to the setup guide from the one open step." },
   "wizard.organization.remaining": { defaultMessage: "Remaining setup", description: "Tenant setup checklist item." },
   "wizard.organization.pendingBackup": { defaultMessage: "Confirm the control-plane key backup.", description: "Tenant setup checklist item." },
   "wizard.organization.pendingCA": { defaultMessage: "Choose a certificate authority for workload certificates.", description: "Tenant setup checklist item." },
@@ -16817,6 +16819,10 @@ export const messages = {
     defaultMessage: "Total inventory",
     description: "Certificate health summary label for total inventory.",
   },
+  "certificateCockpit.metric.renewing": {
+    defaultMessage: "of which {count} renew by themselves",
+    description: "Note under a count of certificates that end within a period: the part that trstctl or the client renews and that is not late.",
+  },
   "certificates.health.expiring7d": {
     defaultMessage: "Expiring 7d",
     description: "Certificate health summary label for certificates expiring within seven days.",
@@ -17081,12 +17087,12 @@ export const messages = {
     description: "Selector group for shared certificate inventory records.",
   },
   "certificates.revocation.recordChoice": {
-    defaultMessage: "{name} · serial {serial} · ends {date}",
-    description: "Revocation picker entry for an active certificate: name, serial number and end date.",
+    defaultMessage: "{name} · {server} · ends {date}",
+    description: "Revocation picker entry for an active certificate: name, server and end date.",
   },
   "certificates.revocation.recordChoiceInactive": {
-    defaultMessage: "{name} · {status} · serial {serial} · ends {date}",
-    description: "Revocation picker entry for a certificate that is not active: name, state, serial number and end date.",
+    defaultMessage: "{name} · {status} · {server} · ends {date}",
+    description: "Revocation picker entry for a certificate that is not active: name, state, server and end date.",
   },
   "certificates.revocation.includeInactive": {
     defaultMessage: "Also show superseded and revoked certificates",
@@ -17119,6 +17125,14 @@ export const messages = {
   "certificates.revocation.recordState": {
     defaultMessage: "Current certificate status",
     description: "Certificate status label in an exact revocation review.",
+  },
+  "certificates.revocation.toldThrough": {
+    defaultMessage: "The owner and the people on the notification route are told through {channels} when a site still serves the revoked certificate.",
+    description: "Who hears of the revocation of a certificate, in its review.",
+  },
+  "certificates.revocation.toldNobody": {
+    defaultMessage: "No one is told outside the console: this installation has no notification channel.",
+    description: "A revocation review says that nobody outside the console hears of it.",
   },
   "certificates.revocation.outlookRenews": {
     defaultMessage:
@@ -32548,6 +32562,10 @@ export const messages = {
     description: "Endpoint lifecycle destination help.",
   },
   "connectors.binding.selectDestination": { defaultMessage: "Choose an enabled destination", description: "Endpoint lifecycle destination placeholder." },
+  "connectors.binding.addOwner": {
+    defaultMessage: "Add an owner",
+    description: "Link from the endpoint form to the page that adds an owner; it returns to the form.",
+  },
   "connectors.binding.owner": { defaultMessage: "Owner", description: "Endpoint lifecycle owner label." },
   "connectors.binding.ownerHelp": {
     defaultMessage: "The accountable team or service, not a raw UUID you must memorize.",
@@ -48154,17 +48172,25 @@ export const messages = {
   "identities.revocation.state.notObserved": { defaultMessage: "Not observed", description: "Revocation report in identity detail (A245)." },
   "identities.revocation.title": { defaultMessage: "Revocation report", description: "Revocation report in identity detail (A245)." },
   "identities.revocation.ends.title": {
-    defaultMessage: "Nothing replaces this certificate",
-    description: "Heading of the choice between revoking an identity and revoking only its certificate.",
+    defaultMessage: "What do you want to do?",
+    description: "Heading of the choice between replacing a certificate and ending an identity.",
   },
   "identities.revocation.ends.body": {
     defaultMessage:
-      "Revoking the identity withdraws its certificate and also ends its renewals. The service keeps presenting the revoked certificate until you replace it or stop the service. To have trstctl put a new certificate in its place, revoke only the certificate.",
-    description: "What revoking an identity in service does, and the other choice.",
+      "Replace this certificate when its key or its data are wrong: the site keeps running and trstctl installs a new certificate. End the identity when the site is gone or moves: renewals stop, and the site needs another certificate if it runs on.",
+    description: "What each choice of the revocation does.",
   },
   "identities.revocation.ends.action": {
-    defaultMessage: "Revoke only the certificate",
-    description: "Opens the revocation of the certificate that the identity's service presents.",
+    defaultMessage: "Replace this certificate",
+    description: "Opens the revocation of the certificate that the identity's service presents, which trstctl replaces.",
+  },
+  "identities.revocation.ends.endIdentity": {
+    defaultMessage: "End the identity",
+    description: "Shows the plan for revoking the identity, which ends its renewals.",
+  },
+  "identities.revocation.ends.chosen": {
+    defaultMessage: "You chose to end the identity. Nothing replaces its certificate: the site needs another one.",
+    description: "Reminder above the plan that ends an identity.",
   },
   "identities.revocation.ends.bulk": {
     defaultMessage:

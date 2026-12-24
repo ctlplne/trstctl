@@ -253,9 +253,9 @@ function algorithmMix(health: CertificateHealthDashboard): Array<{ algo: string;
 
 /** Active certificates by the time that is left, without expired and deliberately short-lived ones. */
 function expiryBands(health: CertificateHealthDashboard): Array<{ label: string; n: number; tone: "crit" | "warn" | "ok" }> {
-  const { active, expected_ephemeral, expired, unknown_expiry_count, expiring_7d, expiring_30d, expiring_90d } = health.summary;
+  const { active, expected_ephemeral, expired, unknown_expiry_count, expiring_7d, expiring_7d_renewing = 0, expiring_30d, expiring_90d } = health.summary;
   return [
-    { label: translateNow("source.7d.bf8cc07ad6"), n: expiring_7d, tone: "crit" },
+    { label: translateNow("source.7d.bf8cc07ad6"), n: expiring_7d, tone: expiring_7d > expiring_7d_renewing ? "crit" : "ok" },
     { label: translateNow("source.7.30d.59a2cd28cb"), n: expiring_30d - expiring_7d, tone: "warn" },
     { label: translateNow("source.30.90d.4e79b75fb1"), n: expiring_90d - expiring_30d, tone: "ok" },
     { label: translateNow("source.90d.3ba89ead35"), n: active - expected_ephemeral - expired - unknown_expiry_count - expiring_90d, tone: "ok" },
@@ -421,7 +421,8 @@ function DashboardOverview() {
     live: { intervalMs: 30_000 },
   });
   const checklist = !preview && hasPermission(user, "access:read") && !setup.errorValue ? setup.data : null;
-  const showOnboarding = canSetUp && !dismissed && checklist?.guide_complete === false;
+  // The welcome is for an installation that has not issued its first certificate: after that, what is left is a list of open points.
+  const showOnboarding = canSetUp && !dismissed && checklist?.guide_complete === false && checklist.first_workload_certificate === false;
   const remainingSetup = checklist
     ? [
         checklist.key_backup_confirmed === false && t("wizard.organization.pendingBackup"),
@@ -558,7 +559,21 @@ function DashboardOverview() {
         </EmptyState>
       )}
 
-      {!preview && remainingSetup.length > 0 && (
+      {!preview && remainingSetup.length === 1 && (
+        <p className="ui-panel p-comfortable text-sm">
+          <span className="font-semibold">{t("wizard.organization.remainingOne")}</span> {remainingSetup[0]}
+          {canSetUp ? (
+            <>
+              {" "}
+              <Link className="font-semibold text-brand-accent underline" to="/wizard">
+                {t("wizard.organization.remainingOneAction")}
+              </Link>
+            </>
+          ) : null}
+        </p>
+      )}
+
+      {!preview && remainingSetup.length > 1 && (
         <section aria-labelledby="dashboard-setup-remaining" className="ui-panel grid gap-2 p-comfortable">
           <h2 id="dashboard-setup-remaining" className="text-title font-semibold">
             {t("wizard.organization.remaining")}
@@ -870,9 +885,12 @@ function DashboardOverview() {
               totals={
                 estate
                   ? {
-                      critical: credentialRisk.critical + estate.summary.expired + estate.summary.expiring_7d,
+                      critical: credentialRisk.critical + estate.summary.expired + estate.summary.expiring_7d - (estate.summary.expiring_7d_renewing ?? 0),
                       high: credentialRisk.high,
-                      warning: estate.summary.expiring_30d - estate.summary.expiring_7d,
+                      warning:
+                        estate.summary.expiring_30d -
+                        estate.summary.expiring_7d -
+                        ((estate.summary.expiring_30d_renewing ?? 0) - (estate.summary.expiring_7d_renewing ?? 0)),
                     }
                   : undefined
               }
