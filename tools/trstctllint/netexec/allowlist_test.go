@@ -80,7 +80,7 @@ func TestReviewedExecAllowlistPinsEmbeddedPostgres(t *testing.T) {
 			"stopPostgres":  true,
 		},
 		"third_party/embedded-postgres/prepare_database.go": {
-			"defaultInitDatabase": true,
+			"runInitdb": true,
 		},
 		"third_party/embedded-postgres/version_strategy.go": {
 			"linuxMachineName": true,
