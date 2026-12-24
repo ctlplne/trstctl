@@ -1100,6 +1100,8 @@ type Server struct {
 	// outbox rows to operator-configured channels; nil preserves the prior no-channel
 	// behavior for notification rows while still letting producers enqueue intents.
 	notifications *notify.Dispatcher
+	// channelInSettings says that the process settings bring a notification channel.
+	channelInSettings bool
 	// slack is trstctl's Slack app (N8); nil when it is not configured.
 	slack *slackAppServer
 	// notificationTenantChannels resolves tenant-authored channels at delivery
@@ -2761,6 +2763,7 @@ func (s *Server) configureOutboxHandler(d Deps, orch *orchestrator.Orchestrator,
 		return err
 	}
 	if len(d.NotificationChannels) > 0 || d.Store != nil {
+		s.channelInSettings = len(d.NotificationChannels) > 0
 		s.notifications = notify.NewDispatcher(d.NotificationChannels...)
 		s.notifications.SetChannelTestBindings(d.notificationTestBindings)
 		if d.Store != nil {
@@ -5909,6 +5912,17 @@ func (s *Server) backgroundOutboxActive() bool {
 // without loss (R2.3 / AN-7).
 func (s *Server) Shutdown(ctx context.Context) error {
 	return s.shutdown(ctx, true)
+}
+
+// wakeWaitingNotices sends the notices that waited for a channel when this control plane
+// has one in its settings.
+func (s *Server) wakeWaitingNotices(ctx context.Context) {
+	if s.outbox == nil || !s.channelInSettings {
+		return
+	}
+	if err := s.outbox.WakeNoReceiverWaits(ctx); err != nil && ctx.Err() == nil {
+		s.logger.Warn("notices that waited for a notification channel go out within ten minutes", "error", err.Error())
+	}
 }
 
 // endLongReads ends the requests that wait for something to happen, so that

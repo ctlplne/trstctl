@@ -152,9 +152,28 @@ func TestServedPrivateSlackRecovery(t *testing.T) {
 			}
 		}
 	}
-	exhaust("notification_receiver_not_configured")
+	// Without a channel nothing fails: the notices wait and use up no attempt.
+	const noChannel = "notification_receiver_not_configured"
+	for range 12 {
+		if err := h.srv.outbox.WakeNoReceiverWaits(ctx); err != nil {
+			t.Fatal(err)
+		}
+		drain()
+	}
+	for kind, row := range alerts() {
+		if row.OutboxStatus != "pending" || row.Attempts != 0 || row.LastError != noChannel || row.DeliveredAt != nil {
+			t.Fatalf("%s without a channel: attempts=%d status=%s class=%s", kind, row.Attempts, row.OutboxStatus, row.LastError)
+		}
+	}
+	// A channel in the settings wakes them at the start. Its address is not allowed yet.
 	restart("")
-	retry("no-grant")
+	h.srv.wakeWaitingNotices(ctx)
+	drain()
+	for kind, row := range alerts() {
+		if row.Attempts != 1 || row.LastError != "notification_destination_blocked" {
+			t.Fatalf("%s after the start with a channel: attempts=%d class=%s", kind, row.Attempts, row.LastError)
+		}
+	}
 	exhaust("notification_destination_blocked")
 	restart("127.0.0.1/32")
 	retry("granted")

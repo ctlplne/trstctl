@@ -3,6 +3,7 @@
 package orchestrator
 
 import (
+	"context"
 	"errors"
 	"time"
 
@@ -54,5 +55,17 @@ func expireNoReceiverWait(err error, queuedAt, now time.Time) error {
 	if isReceiverWait(err) && !queuedAt.IsZero() && now.Sub(queuedAt) >= NoReceiverLifetime {
 		return DefiniteNoEffect(noReceiverExpiredError{})
 	}
+	return err
+}
+
+// WakeNoReceiverWaits makes the notices that wait for a channel due now. A control plane
+// that starts with a channel in its settings calls it; a channel that is saved in the
+// console wakes the notices of its tenant itself.
+func (o *Outbox) WakeNoReceiverWaits(ctx context.Context) error {
+	_, err := o.store.ExecSystem(ctx,
+		//trstctl:system-query — cross-tenant by design: a channel in the process settings serves every tenant, so the waiting notices of all of them are due
+		`UPDATE outbox SET next_attempt_at = now()
+		  WHERE status = 'pending' AND last_error = $1 AND destination LIKE 'notification.%' AND next_attempt_at > now()`,
+		"notification_receiver_not_configured")
 	return err
 }

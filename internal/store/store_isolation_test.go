@@ -249,7 +249,9 @@ func TestSystemPoolProductionUseInventory(t *testing.T) {
 		// worker and attempt as finalizeClaim, through WithSystemFirst, reading
 		// and writing no payload.
 		"internal/orchestrator/outbox_claim_hold.go": 1,
-		"internal/outboxgc/outboxgc.go":              2,
+		// The wake of notices that waited for a channel, when one is in the settings.
+		"internal/orchestrator/outbox_no_receiver.go": 1,
+		"internal/outboxgc/outboxgc.go":               2,
 		// The readiness "db" check moved to the store's dedicated probe pool
 		// (ProbePing, DP2-054), so server.go no longer touches SystemPool.
 		// The leader enumerates tenant IDs for renewal, then reads rows under RLS.

@@ -1220,7 +1220,8 @@ Tenants install the app themselves (see approvals in
 [policy and governance](features/policy-and-governance.md)).
 
 A notice that has no channel to go to yet is not a failure. It waits without using up
-attempts, goes out as soon as a channel is added, and ends as failed after 14 days with
+attempts, goes out as soon as a channel is saved or the control plane starts with one in
+its settings, and ends as failed after 14 days with
 `notification_no_channel_expired`; after you add a channel, queue it again from the inbox or
 with `trstctl-cli notifications requeue`. Until then `trstctl-cli notifications list` shows it
 as pending with `notification_receiver_not_configured`.
