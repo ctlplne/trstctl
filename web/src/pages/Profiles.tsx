@@ -4,6 +4,7 @@ import { useAuth } from "@/auth/AuthProvider";
 import { Select } from "@/components/ui/select";
 import { hasPermission } from "@/lib/access";
 import { useApiQuery } from "@/lib/query";
+import { singleOperatorQueryKey } from "@/components/SingleOperatorApproval";
 import { type FormEvent, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Eye, GitCompare, Plus, RotateCcw, X } from "lucide-react";
@@ -81,6 +82,26 @@ const defaultBuilder: BuilderFields = {
   hostKeyAttestationRootsPEM: "",
 };
 
+function textList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string" && v !== "") : [];
+}
+
+function lifetimeText(value: unknown, none: string): string {
+  return typeof value === "string" && value && value !== "0s" ? value : none;
+}
+
+function usedByText(profile: Profile): string {
+  const uses = profile.used_by ?? [];
+  if (uses.length === 0) return translateNow("profiles.usedBy.none");
+  return uses
+    .map((use) => {
+      if (use.kind === "deployment_default") return translateNow("profiles.usedBy.deploymentDefault");
+      if (use.kind === "scep_challenge_policy") return translateNow("profiles.usedBy.scepPolicy", { name: use.name ?? "" });
+      return translateNow("profiles.usedBy.acmeKey", { name: use.name ?? "" });
+    })
+    .join("; ");
+}
+
 function approvalSetting(profile: Profile) {
   if (!profile.spec) return translateNow("profiles.approval.unavailable");
   return translateNow(profile.spec.requires_approval ? "profiles.approval.required" : "profiles.approval.standard");
@@ -96,6 +117,12 @@ export function Profiles() {
   const [draft, setDraft] = useState<Profile | "new" | null>(null);
   const showForm = canWrite && draft !== null;
   const { teams, allowed: canReadOwners } = useOwnerTeams();
+  const singleOperator = useApiQuery(singleOperatorQueryKey, () => api.singleOperator(), { retry: false });
+  const reviewKey = !singleOperator.data
+    ? "profiles.description.review"
+    : singleOperator.data.enabled
+      ? "profiles.description.singleOperator"
+      : "profiles.description.secondOperator";
   const [selected, setSelected] = useState<Profile | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
@@ -165,6 +192,38 @@ export function Profiles() {
       ),
     },
     { id: "active", header: "Active version", cell: (group) => `v${group.active.version}` },
+    {
+      id: "default-lifetime",
+      header: t("profiles.defaultLifetime.label"),
+      cell: (group) => lifetimeText(group.active.spec?.default_validity, translateNow("profiles.defaultLifetime.platform")),
+    },
+    {
+      id: "max-lifetime",
+      header: t("profiles.edit.lifetime"),
+      cell: (group) => lifetimeText(group.active.spec?.max_validity, translateNow("profiles.maxLifetime.none")),
+    },
+    {
+      id: "protocols",
+      header: t("profiles.protocols.column"),
+      cell: (group) => {
+        const protocols = textList(group.active.spec?.allowed_protocols);
+        return protocols.length ? protocols.join(", ") : t("profiles.protocols.any");
+      },
+    },
+    {
+      id: "issuing-ca",
+      header: t("profiles.issuingCA.column"),
+      cell: (group) => group.active.issuing_ca || t("profiles.issuingCA.default"),
+    },
+    {
+      id: "names",
+      header: t("profiles.names.column"),
+      cell: (group) => {
+        const suffixes = textList(group.active.spec?.allowed_dns_suffixes);
+        return suffixes.length ? suffixes.join(", ") : t("profiles.names.any");
+      },
+    },
+    { id: "used-by", header: t("profiles.usedBy.column"), cell: (group) => usedByText(group.active) },
     { id: "approval", header: t("profiles.approval.column"), cell: (group) => approvalSetting(group.active) },
     {
       id: "device-attestation",
@@ -199,7 +258,7 @@ export function Profiles() {
       <PageHeader
         titleId="profiles-heading"
         title={t("nav.item.profiles")}
-        description="Control what machines may request: key strength, allowed names and uses, certificate lifetime, and renewal method. Every active rule change waits for a second operator's review and creates a new version, so an old decision stays explainable."
+        description={t(reviewKey)}
         technicalDetails="Exact evidence includes the versioned JSON spec, allowed algorithms and minimum strengths, extended key usages, maximum validity, enrollment protocols, DNS suffix constraints, device attestation, policy binding, author, and event history."
         actions={
           <div className="grid justify-items-start gap-1">

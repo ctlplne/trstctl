@@ -7,7 +7,9 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"net"
+	"strings"
 
 	"trstctl.com/trstctl/internal/crypto/trust"
 )
@@ -65,4 +67,34 @@ func VerifyClientConnection(ctx context.Context, conn net.Conn, serverName strin
 		return nil, err
 	}
 	return secured, nil
+}
+
+// ServerNameMismatchError says which names the server's certificate covers
+// when it does not cover the name the client expected.
+type ServerNameMismatchError struct {
+	Expected string
+	Names    []string
+}
+
+func (e *ServerNameMismatchError) Error() string {
+	return fmt.Sprintf("the server's certificate covers %s, not %s", strings.Join(e.Names, ", "), e.Expected)
+}
+
+// ProbeServerIdentity completes a verified TLS handshake with addr and closes the
+// connection, sending no application bytes. A certificate for another name comes
+// back as a *ServerNameMismatchError.
+func ProbeServerIdentity(ctx context.Context, addr, serverName string, caPEM []byte) error {
+	conn, err := DialVerifiedTCP(ctx, addr, serverName, caPEM)
+	if err != nil {
+		var hostErr x509.HostnameError
+		if errors.As(err, &hostErr) && hostErr.Certificate != nil {
+			names := append([]string(nil), hostErr.Certificate.DNSNames...)
+			for _, ip := range hostErr.Certificate.IPAddresses {
+				names = append(names, ip.String())
+			}
+			return &ServerNameMismatchError{Expected: serverName, Names: names}
+		}
+		return err
+	}
+	return conn.Close()
 }

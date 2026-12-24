@@ -8529,10 +8529,16 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 				return err
 			}
 		}
-		return p.store.ApplyAgentCertificateBindingTx(ctx, tx, store.AgentCertificateBinding{
+		if err := p.store.ApplyAgentCertificateBindingTx(ctx, tx, store.AgentCertificateBinding{
 			TenantID: e.TenantID, AgentID: pl.ID, Serial: pl.Serial,
 			Fingerprint: pl.Fingerprint, NotAfter: pl.NotAfter, EventSeq: e.Sequence,
-		})
+		}); err != nil {
+			return err
+		}
+		if e.Type != EventAgentCertEnrolled {
+			return nil
+		}
+		return p.store.ApplyAgentEnrolledTx(ctx, tx, store.Agent{ID: pl.ID, TenantID: e.TenantID, Name: pl.Agent, CreatedAt: e.Time})
 	case EventAgentCertRenewed:
 		var pl AgentCertRenewed
 		if err := decode(e, &pl); err != nil {

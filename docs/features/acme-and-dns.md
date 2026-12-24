@@ -689,13 +689,39 @@ disposable installation.
 7. Remove the lab: `docker rm -f lab-dns`, delete `acme-lab`, and take the settings of step 3
    away again.
 
-With the control plane in a container, put it, the DNS server and certbot on one Docker
-network with fixed addresses, and list that network in `private_cidrs`.
+**With the control plane in a container (Docker Desktop).** HTTP-01 is checked on port 80 of the
+client's address, and a container on Docker Desktop is not reachable from the host. So the
+control plane, the DNS server and certbot must all be containers on one user-defined network
+with fixed addresses. Create it once, then start the three on it:
+
+```sh
+docker network create --subnet 172.31.34.0/24 acme-lab-net
+# DNS server: 172.31.34.53, answering app.lab.test with the certbot container's address.
+# Control plane: any address on the network, with
+#   TRSTCTL_PROTOCOLS_ACME_VALIDATION_PRIVATE_CIDRS=172.31.34.0/24
+#   TRSTCTL_PROTOCOLS_ACME_VALIDATION_RESOLVER=172.31.34.53:53
+# certbot: --server https://<control plane name>:8443/acme/directory, REQUESTS_CA_BUNDLE=<CA file>
+```
+
+List that network in `private_cidrs`. Use the control plane's name on the network, and a
+certificate for that name, in the directory URL; `localhost` inside the certbot container is
+the certbot container.
 
 If an order fails, read **Protocols → Enrollment failures**. A refused address means that
 the network is not in `private_cidrs`; a failed lookup means that the resolver does not
 know the name; a connection that could not be made means that port 80 of that address is
 not reachable from the control plane.
+
+In the settings file, an external account key has these field names:
+
+```json
+{"protocols": {"acme_eab": {"required": true, "keys": [
+  {"key_id": "eab-servers", "hmac_key_file": "/etc/trstctl/eab-servers.key", "profile": "servers-short"}
+]}}}
+```
+
+`key_id` is the `kid` the client sends. A field called `kid` is not a setting, and the start
+warns that it has no effect. Use `hmac_key` only for a single-node evaluation.
 
 The EAB key file holds the key bytes themselves, not base64: the control plane
 trims surrounding whitespace and uses the rest as the HS256 key. The client takes

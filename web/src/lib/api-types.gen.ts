@@ -11423,8 +11423,10 @@ export interface Profile {
   active?: boolean;
   created_by?: string;
   id: string;
+  issuing_ca?: string;
   name: string;
   spec?: CertificateProfileSpec;
+  used_by?: ({ kind: "deployment_default" | "scep_challenge_policy" | "acme_external_account_key"; name?: string })[];
   version: number;
 }
 
@@ -11929,6 +11931,10 @@ export interface RevocationHealthSummary {
   stale: number;
   unparseable: number;
   unreachable: number;
+}
+
+export interface RevocationNotices {
+  notices: string[];
 }
 
 export interface RevocationProbeNow {

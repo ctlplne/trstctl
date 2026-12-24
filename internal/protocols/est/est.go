@@ -295,7 +295,13 @@ func parseEnrollBodyWithVerifier(r io.Reader, verify func([]byte) error) ([]byte
 	if err != nil {
 		return nil, errors.New("est: body is not valid base64 PKCS#10")
 	}
-	if verify == nil || verify(der) != nil {
+	if verify == nil {
+		return nil, errors.New("est: invalid CSR")
+	}
+	if verify(der) != nil {
+		if refusal := crypto.CSRKeyRefusal(der); refusal != nil {
+			return nil, fmt.Errorf("est: invalid CSR: %w", refusal)
+		}
 		return nil, errors.New("est: invalid CSR")
 	}
 	return der, nil
@@ -437,7 +443,7 @@ func (s *Server) enroll(opType string) http.HandlerFunc {
 			http.Error(w, "busy", http.StatusServiceUnavailable)
 			return
 		}
-		if detail := crypto.SubjectKeyRefusalDetail(rerr); detail != "" {
+		if detail := enrollmentdiag.KeyRefusalDetail(rerr); detail != "" {
 			s.emitFailure(r, enrollmentdiag.ClassifyEST(enrollmentdiag.StepIssue, http.StatusBadRequest, rerr),
 				estOperationRef(r, opType, csrDER), s.diagnosticIdentityRef(csrDER))
 			if !s.recordDecision(w, r, opType, "deny", detail) {

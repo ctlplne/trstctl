@@ -122,6 +122,14 @@ Production deployments should use the operator-managed CA bundle for
 `server.tls.mode=file`. The CLI deliberately has no switch that disables
 certificate verification.
 
+**A server certificate for a name that is not in the address.** The CLI checks the name in
+`--server` against the certificate and has no option to check another name. If the certificate
+names `cp.lab.test` and you reach the server at `127.0.0.1` or `localhost`, make the name
+resolve to that address instead: add `127.0.0.1 cp.lab.test` to `/etc/hosts` (or the DNS
+server of the lab) and use `--server https://cp.lab.test:8443`. A certificate from a CA with
+name constraints cannot also cover `localhost`, so do not ask for both on one certificate.
+`curl` can do the same without a hosts entry: `--resolve cp.lab.test:8443:127.0.0.1`.
+
 ## Request bodies
 
 Commands that take a body read JSON or YAML with `-f <file>`, or `-f -` for

@@ -128,6 +128,8 @@ type API struct {
 	setupStatus            func(context.Context) (string, error)
 	localSignIn            *localSignIn
 
+	defaultProfileName              string
+	revocationNotices               []string
 	managedOfferingProviderTenantID string
 	admitTenant                     func(ctx context.Context, allowUnassignedNames bool) error
 	// deploymentTenantCount overrides the store's bounded tenant count in tests.
@@ -360,6 +362,8 @@ type config struct {
 	setupStatus            func(context.Context) (string, error)
 	localSignIn            *LocalSignInConfig
 
+	defaultProfileName              string
+	revocationNotices               []string
 	managedOfferingProviderTenantID string
 	admitTenant                     func(ctx context.Context, allowUnassignedNames bool) error
 
@@ -871,6 +875,8 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 	a.ctLogLoopbackHTTPForTests = cfg.ctLogLoopbackHTTPForTests
 	a.allowTestLoopbackTenantEgress = cfg.allowTestLoopbackTenantEgress
 	a.managedOfferingProviderTenantID = cfg.managedOfferingProviderTenantID
+	a.defaultProfileName = cfg.defaultProfileName
+	a.revocationNotices = cfg.revocationNotices
 	a.admitTenant = cfg.admitTenant
 	a.bindLifecyclePolicy()
 	if a.auth != nil {
@@ -1652,6 +1658,7 @@ func (a *API) routes() []route {
 		{method: "POST", path: "/api/v1/certificates/bulk-revoke", opID: "bulkRevokeCertificates", summary: "Revoke exact certificates or explicitly selected lifecycle identities", handler: a.bulkRevoke, reqSchema: "BulkRevokeRequest", resSchema: "BulkRevokeResult", successCode: "200", mutation: true, perm: authz.IdentitiesWrite,
 			alsoRequires: []conditionalPermission{{Permission: authz.CertsRevoke, When: "the request selects exact certificates (certificate_ids); without it the revocation is refused with 403 (certs:issue includes it)"}}},
 		{method: "GET", path: "/api/v1/certificates", opID: "listCertificates", summary: "Query the certificate inventory", handler: a.listCertificates, query: certQuery, resSchema: "CertificateList", successCode: "200", perm: authz.CertsRead},
+		{method: "GET", path: "/api/v1/certificates/revocation-notices", opID: "listRevocationNotices", summary: "Say which certificates this deployment issues without a revocation address, and which setting gives them one", handler: a.listRevocationNotices, resSchema: "RevocationNotices", successCode: "200", perm: authz.CertsRead},
 		{method: "GET", path: "/api/v1/certificates/health", opID: "getCertificateHealth", summary: "Get estate-wide certificate expiry and source health", handler: a.getCertificateHealth, resSchema: "CertificateHealthDashboard", successCode: "200", perm: authz.CertsRead},
 		{method: "GET", path: "/api/v1/certificates/validity-readiness", opID: "getValidityReadiness", summary: "Report whether each certificate keeps renewing, and which public TLS profiles request too long a validity, under the CA/Browser Forum's dated maximum validity", handler: a.getValidityReadiness, resSchema: "ValidityReadinessReport", successCode: "200", perm: authz.CertsRead},
 		{method: "GET", path: "/api/v1/certificates/validity-readiness/export", opID: "exportValidityReadiness", summary: "Export the validity-readiness report as CSV naming its Baseline Requirements version", handler: a.exportValidityReadiness, resSchema: "ValidityReadinessExport", successCode: "200", perm: authz.CertsRead},
@@ -2417,6 +2424,7 @@ func (a *API) guard(perm authz.Permission, scope routeScope, h http.HandlerFunc)
 			// at it. trstctl-cli and the Kubernetes controller repeat this.
 			w.Header().Set("Trstctl-Token-Expires", principal.TokenExpiresAt.UTC().Format(time.RFC3339))
 		}
+		a.noteRevocationGap(w, r)
 		if !tenantHeaderMatchesPrincipal(r, principal) {
 			a.writeProblem(w, problem.New(http.StatusForbidden, "authenticated tenant does not match X-Tenant-ID"))
 			return

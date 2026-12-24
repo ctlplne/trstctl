@@ -52,11 +52,13 @@ import { EmptyState } from "@/components/EmptyState";
 import { ErrorState, LoadingState, PermissionDeniedState } from "@/components/StatePrimitives";
 import { StatusBadge } from "@/components/StatusBadge";
 import { PageHeader } from "@/components/PageHeader";
+import { RevocationGapNotice } from "@/components/RevocationGapNotice";
 import { describeStatus, validityBandForDates } from "@/lib/statusVocab";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import {
   certificateDeadline,
   certificateDisplayName,
+  subjectName,
   certificateReplacementPath,
   certificateIdentity,
   certificateCanRenew,
@@ -601,7 +603,7 @@ function CertificateWorkspace() {
   const teamFilter = searchParams.get("team") ?? "all";
   const environmentFilter = searchParams.get("environment") ?? "all";
   const [limit, setLimit] = useState(20);
-  const [sort, setSort] = useState<DataGridSort>();
+  const [sort, setSort] = useState<DataGridSort | undefined>({ columnId: "expires", direction: "asc" });
   function applyOrder(next?: DataGridSort) {
     const valid = next && (next.columnId === "subject" || next.columnId === "expires") && (next.direction === "asc" || next.direction === "desc");
     setSort(valid ? next : undefined);
@@ -1126,6 +1128,7 @@ function CertificateWorkspace() {
           </>
         }
       />
+      <RevocationGapNotice />
       <CertificateImport user={user} />
 
       {ingestSuccess && (
@@ -1793,7 +1796,12 @@ function CertificateWorkspace() {
             <dl className="grid min-w-0 grid-cols-1 gap-3 text-sm wrap-anywhere md:grid-cols-2 [&>div]:min-w-0 [&_dd]:min-w-0">
               <div>
                 <dt className="font-medium text-muted-foreground">{translateNow("source.subject.6897128384")}</dt>
-                <dd className="break-all">{certificateDisplayName(detail)}</dd>
+                <dd className="break-all">
+                  {detail.subject.trim() ? subjectName(detail.subject.trim()) : certificateDisplayName(detail)}
+                  {detail.subject.trim() && detail.subject.trim() !== subjectName(detail.subject.trim()) ? (
+                    <span className="block text-xs text-muted-foreground">{detail.subject.trim()}</span>
+                  ) : null}
+                </dd>
               </div>
               <div>
                 <dt className="font-medium text-muted-foreground">{translateNow("source.issuer.39e02c46a0")}</dt>
@@ -2214,7 +2222,7 @@ function certificateColumns(
       className: "min-w-64 align-middle",
       cell: (c) => (
         <span title={certificateDisplayName(c)} className="block max-w-80 truncate font-medium">
-          {certificateDisplayName(c)}
+          {c.subject.trim() ? subjectName(c.subject.trim()) : certificateDisplayName(c)}
         </span>
       ),
     },

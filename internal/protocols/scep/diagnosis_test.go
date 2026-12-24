@@ -145,3 +145,20 @@ func TestSCEPNameOutsideTheProfileIsPlacedAtItsCause(t *testing.T) {
 		t.Fatalf("diagnoses = %+v, want one name_not_permitted row", got)
 	}
 }
+
+// A message that cannot be read leaves nothing, so nobody can fill the history without being known.
+func TestSCEPUnreadableMessageLeavesNoFailureRow(t *testing.T) {
+	ca := newRSACA(t)
+	var got []enrollmentdiag.Diagnosis
+	srv := scep.New(scep.Config{
+		Enroller: realEnroller{ca: ca}, CAChainDER: [][]byte{ca.certDER},
+		RACertDER: ca.certDER, RAKeyPKCS8: ca.keyPKCS8, ProfileName: "device",
+		FailureDiagnosis: func(_ context.Context, diagnosis enrollmentdiag.Diagnosis) { got = append(got, diagnosis) },
+	})
+	garbage := httptest.NewRequest(http.MethodPost, "https://scep.example.test/scep?operation=PKIOperation", strings.NewReader("not a pkiMessage"))
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, garbage)
+	if rec.Code != http.StatusBadRequest || len(got) != 0 {
+		t.Fatalf("unreadable message: status %d, rows %+v; want 400 and no row", rec.Code, got)
+	}
+}

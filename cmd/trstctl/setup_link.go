@@ -55,6 +55,9 @@ func runSetupLinkAt(args []string, getenv func(string) string, stdout io.Writer,
 	_, _ = stdout.Write(link.URL)
 	_, _ = stdout.Write([]byte("\n"))
 	_, _ = fmt.Fprintf(stdout, "Expires: %s\n", link.ExpiresAt.UTC().Format(time.RFC3339))
+	if link.Note != "" {
+		_, _ = fmt.Fprintln(stdout, link.Note)
+	}
 	if link.Fingerprint != "" {
 		_, _ = fmt.Fprintf(stdout, "Server certificate SHA-256: %s\n", link.Fingerprint)
 		_, _ = fmt.Fprintln(stdout, "Your browser will warn about the certificate because the built-in certificate is self-signed; that is expected.")

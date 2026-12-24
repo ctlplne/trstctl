@@ -363,8 +363,9 @@ type Deps struct {
 	TenantDNSNamespaces                  tenantnames.Grants // deployment-owned DNS names the platform CA may certify for each tenant
 	LeafProfile                          crypto.LeafProfile // served-leaf RFC 5280/BR profile: CDP/AIA/policy + constraints (PKIGOV-001/002)
 	HierarchyRevocationBaseURL           string
-	PublicationBaseURL                   string // explicit origin for the built-in issuing CA only
-	PublicationHTTPAddr                  string // plain-HTTP listener for CRL, OCSP and CA certificates only
+	PublicationBaseURL                   string   // explicit origin for the built-in issuing CA only
+	PublicationHTTPAddr                  string   // plain-HTTP listener for CRL, OCSP and CA certificates only
+	RevocationNotices                    []string // what to tell an operator whose certificates name no revocation address
 	CAHierarchyRequireRevocationPointers bool
 	// RegulatedGovernance is ca.governance_mode: regulated. The tenant
 	// single-operator setting cannot be turned on under it.
@@ -2181,7 +2182,7 @@ func (s *Server) configureAPI(ctx context.Context, d Deps, orch *orchestrator.Or
 		s.firstRun = newFirstRunner(d)
 		defaults = append(defaults, api.WithSetupStatus(s.firstRun.Status))
 	}
-	defaults = append(defaults, api.WithManagedOfferingProviderTenantID(d.ManagedOfferingProviderTenantID))
+	defaults = append(defaults, api.WithManagedOfferingProviderTenantID(d.ManagedOfferingProviderTenantID), api.WithDefaultProfileName(d.DefaultProfile), api.WithRevocationNotices(d.RevocationNotices))
 	defaults = append(defaults, api.WithTenantAdmission(func(ctx context.Context, allowUnassignedNames bool) error {
 		return admitSecondTenant(ctx, d.Store, d.TenantDNSNamespaces, allowUnassignedNames)
 	}))

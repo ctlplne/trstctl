@@ -7,6 +7,7 @@ import { MDMCheckInWavePanel } from "@/components/MDMCheckInWavePanel";
 import { Copy, X } from "lucide-react";
 import { Dialog } from "@/components/Dialog";
 import { PageHeader } from "@/components/PageHeader";
+import { RevocationGapNotice } from "@/components/RevocationGapNotice";
 import { ScrollableRegion, ScrollableTableRegion } from "@/components/ScrollableTableRegion";
 import { useCan } from "@/components/rbac";
 import { ErrorState, LoadingState } from "@/components/StatePrimitives";
@@ -630,6 +631,7 @@ function ProtocolOverview() {
           </Button>
         }
       />
+      <RevocationGapNotice />
 
       <section aria-labelledby="method-readiness-heading" className="ui-panel grid gap-1 p-comfortable">
         <h2 id="method-readiness-heading" className="text-title font-semibold">

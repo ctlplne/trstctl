@@ -13,6 +13,11 @@ trstctl validates its configuration on boot and **fails fast** on a bad
 combination rather than starting half-configured. The error on stderr names the
 problem. The most common causes:
 
+- **`initdb: no such file or directory` with the container image.** The image carries the
+  control plane alone, so the bundled evaluation database cannot run in it. Set
+  `TRSTCTL_POSTGRES_MODE=external` and `TRSTCTL_POSTGRES_DSN` to a PostgreSQL you run, or start the
+  Compose evaluation (`docker compose -f deploy/docker/docker-compose.yml up -d --wait`), which
+  brings its own database.
 - **`postgres.dsn is required when postgres.mode is external`** — you set
   `TRSTCTL_POSTGRES_MODE=external` but no `TRSTCTL_POSTGRES_DSN`. Provide the DSN,
   or switch back to `bundled`.
@@ -123,6 +128,18 @@ The **Install an agent** step polls for the agent to appear. If it does not:
   fresh one (`trstctl-cli agents enroll-token`) and re-run enrollment.
 - Check the agent's own logs; an enrollment rejection (`403`) means the token is
   unknown or already used.
+
+## An agent enrolled but never connected
+
+Before it spends its one-time token, the agent checks that it can reach the agent channel
+(`--server`) and verify its certificate with `--ca-bundle` and `--server-name`. If the name or
+the CA is wrong it stops with a message that names the names the server's certificate has and
+the option to set (`--server-name`), and the token is still good. If the channel fails after
+the agent enrolled, the agent has already saved its key and certificate: fix the option and
+start it again **without a new token**. An agent that enrolled and never sent a heartbeat is
+listed in **Agents** as "enrolled, never connected". If it is lost, revoke its certificate
+there (**Revoke certificate**, or `trstctl-cli agents revoke-cert`) and enroll it again; that
+is what the `409` "still has a valid certificate" asks for.
 
 ## An agent stays offline after its machine was off
 

@@ -18,6 +18,10 @@ import (
 	"trstctl.com/trstctl/internal/revcacheposture"
 )
 
+// AgentStatusEnrolled is the status of an agent that has a certificate and has
+// not yet sent a heartbeat.
+const AgentStatusEnrolled = "enrolled"
+
 // Agent is an in-network agent that performs discovery, deployment, and drift
 // detection on behalf of the control plane.
 type Agent struct {
@@ -449,6 +453,23 @@ func recordAgentLifecycleReceiptTx(ctx context.Context, tx pgx.Tx, tenantID, age
 		  WHERE agent_lifecycle_receipts.tenant_id = EXCLUDED.tenant_id`,
 		tenantID, agentID, seenAt.UTC(), offboardedAt)
 	return err
+}
+
+// ApplyAgentEnrolledTx lists an agent from the moment its certificate is issued,
+// so an agent that never connects can still be found, revoked or enrolled again.
+// A row that exists already (a re-enrollment) keeps what its heartbeats reported.
+func (s *Store) ApplyAgentEnrolledTx(ctx context.Context, tx pgx.Tx, a Agent) error {
+	if a.ID == "" || strings.TrimSpace(a.Name) == "" {
+		return nil
+	}
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO agents (id, tenant_id, name, status, version, created_at)
+		 VALUES ($1, $2, $3, $4, '', $5)
+		 ON CONFLICT (tenant_id, id) DO NOTHING`,
+		a.ID, a.TenantID, a.Name, AgentStatusEnrolled, a.CreatedAt); err != nil {
+		return err
+	}
+	return recordAgentLifecycleReceiptTx(ctx, tx, a.TenantID, a.ID, a.CreatedAt, nil)
 }
 
 func (s *Store) ApplyAgentCertRenewedTx(ctx context.Context, tx pgx.Tx, a Agent) error {

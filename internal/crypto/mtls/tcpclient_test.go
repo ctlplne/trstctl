@@ -5,8 +5,10 @@ package mtls_test
 import (
 	"context"
 	"encoding/pem"
+	"errors"
 	"net"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -58,5 +60,23 @@ func TestVerifiedClientConnectionRejectsWrongPeerBeforeApplicationBytes(t *testi
 		if (err == nil) != tc.allowed {
 			t.Fatalf("TLS identity %q accepted=%v, want %v", tc.name, err == nil, tc.allowed)
 		}
+	}
+}
+
+func TestProbeServerIdentityNamesWhatTheCertificateCovers(t *testing.T) {
+	server := httptest.NewTLSServer(nil)
+	defer server.Close()
+	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
+	addr := strings.TrimPrefix(server.URL, "https://")
+	if err := mtls.ProbeServerIdentity(context.Background(), addr, "example.com", ca); err != nil {
+		t.Fatalf("correct name refused: %v", err)
+	}
+	err := mtls.ProbeServerIdentity(context.Background(), addr, "wrong.example", ca)
+	var mismatch *mtls.ServerNameMismatchError
+	if !errors.As(err, &mismatch) {
+		t.Fatalf("wrong name error = %v; want the names the certificate covers", err)
+	}
+	if mismatch.Expected != "wrong.example" || !slices.Contains(mismatch.Names, "example.com") {
+		t.Fatalf("mismatch = %+v; want expected wrong.example and example.com among the names", mismatch)
 	}
 }

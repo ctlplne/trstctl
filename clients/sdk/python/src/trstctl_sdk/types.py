@@ -15839,8 +15839,10 @@ Profile = TypedDict(
         'active': bool,
         'created_by': str,
         'id': str,
+        'issuing_ca': str,
         'name': str,
         'spec': dict[str, Any],
+        'used_by': list[dict[str, Any]],
         'version': int,
     },
     total=False,
@@ -16557,6 +16559,14 @@ RevocationHealthSummary = TypedDict(
         'stale': int,
         'unparseable': int,
         'unreachable': int,
+    },
+    total=False,
+)
+
+RevocationNotices = TypedDict(
+    'RevocationNotices',
+    {
+        'notices': list[str],
     },
     total=False,
 )

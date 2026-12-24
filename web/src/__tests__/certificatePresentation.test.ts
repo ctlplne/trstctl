@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { certificateDisplayName, certificateDeadline, certificateIdentity, certificateCanRenew, certificateAtSnapshot } from "@/lib/certificatePresentation";
+import {
+  subjectName,
+  certificateDisplayName,
+  certificateDeadline,
+  certificateIdentity,
+  certificateCanRenew,
+  certificateAtSnapshot,
+} from "@/lib/certificatePresentation";
 import type { Certificate, Identity } from "@/lib/api";
 
 describe("certificate presentation preserves identity and exact time meaning", () => {
@@ -43,6 +50,12 @@ describe("certificate presentation preserves identity and exact time meaning", (
     expect(certificateCanRenew({ ...leaf, status: "revoked" }, first)).toBe(false);
     expect(certificateCanRenew({ ...leaf, status: "superseded" }, first)).toBe(false);
     expect(certificateCanRenew({ ...leaf, source: "attested:spiffe" }, first)).toBe(false);
+  });
+  it("writes a subject as its name, without CN=", () => {
+    expect(subjectName("CN=api.test")).toBe("api.test");
+    expect(subjectName("api.test")).toBe("api.test");
+    expect(subjectName("O=Example, CN=Api.Test, C=US")).toBe("Api.Test");
+    expect(subjectName("O=Example")).toBe("O=Example");
   });
   it("uses subject, then a SPIFFE URI, then another SAN, then the stable id", () => {
     expect(certificateDisplayName({ id: "c1", subject: "CN=api.test", sans: ["spiffe://test/worker"] })).toBe("CN=api.test");

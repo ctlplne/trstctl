@@ -16,6 +16,13 @@ certificates, secrets, transit keys, and managed keys. This directory's compose
 file stays blank by design so operators can evaluate the real external
 PostgreSQL/NATS wiring without demo fixtures.
 
+## The image needs an external PostgreSQL
+
+The container image carries the control plane alone. Its default mode, the bundled evaluation
+database, cannot run in it, and a start without a database setting ends with a message that says
+so. Run the image with `TRSTCTL_POSTGRES_MODE=external` and `TRSTCTL_POSTGRES_DSN`, or use the
+Compose evaluation below, which brings its own PostgreSQL.
+
 ## Evaluate with Docker Compose
 
 ```bash

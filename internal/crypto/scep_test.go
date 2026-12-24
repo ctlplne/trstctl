@@ -4,9 +4,13 @@ package crypto
 
 import (
 	"bytes"
+	"crypto/rand"
+	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
+	"errors"
+	"math/big"
 	"strings"
 	"testing"
 	"time"
@@ -114,6 +118,41 @@ func TestSCEPBoundsSignerSetBeforeVerification(t *testing.T) {
 		if _, err := ParseSCEPRequest(wire, nil, nil); err == nil || !strings.Contains(err.Error(), "bounded signer set") {
 			t.Fatalf("signer set of size %d = %v, want bounded-set refusal", count, err)
 		}
+	}
+}
+
+// A device whose signing key is too short hears which key it is: the refusal comes before the
+// signature is checked, so it needs no secret of the server.
+func TestSCEPRequestSignedWithAShortKeyNamesTheKey(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 1024) // #nosec G403 -- deliberately weak, to prove that it is refused by name
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "old device"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sd, err := pkcs7.NewSignedData([]byte("request payload"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sd.SetDigestAlgorithm(pkcs7.OIDDigestAlgorithmSHA256)
+	if err := sd.AddSigner(cert, key, pkcs7.SignerInfoConfig{}); err != nil {
+		t.Fatal(err)
+	}
+	wire, err := sd.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = ParseSCEPRequest(wire, nil, nil)
+	if !errors.Is(err, ErrUnsupportedSubjectKey) || !strings.Contains(SubjectKeyRefusalDetail(err), "RSA-1024, below the 2048 bits") {
+		t.Fatalf("refusal = %v, want one that names RSA-1024 and the smallest size", err)
 	}
 }
 

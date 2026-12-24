@@ -179,3 +179,15 @@ func TestGenerateSecretRefusesAStuckOrFailedRandomSource(t *testing.T) {
 		t.Fatalf("random read error should reach caller immediately: calls=%d err=%v", calls, err)
 	}
 }
+
+func TestLinkFileKeepsTheNoteBesideTheLink(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "setup", "link")
+	in := Link{URL: []byte("https://localhost:8443/setup#code=abc"), ExpiresAt: time.Now().Add(time.Hour).UTC().Truncate(time.Second), Note: "Replace the host and the port."}
+	if err := WriteLinkFile(path, in); err != nil {
+		t.Fatal(err)
+	}
+	out, err := ReadLinkFile(path)
+	if err != nil || out.Note != in.Note {
+		t.Fatalf("read back note %q, err %v; want %q", out.Note, err, in.Note)
+	}
+}

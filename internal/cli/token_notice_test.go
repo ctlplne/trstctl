@@ -44,3 +44,18 @@ func TestCLISaysThatItsTokenEnds(t *testing.T) {
 		}
 	}
 }
+
+// A certificate that names no revocation address is the operator's to repair, so the
+// note the server sends with the answer reaches standard error, once.
+func TestCLISaysWhatTheServerNotesWithAnAnswer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Trstctl-Notice", "Certificates name no revocation address; set ca.hierarchy_revocation_base_url.")
+		_, _ = w.Write([]byte(`{"items":[]}`))
+	}))
+	t.Cleanup(srv.Close)
+	env := cli.Env{Server: srv.URL, HTTPClient: srv.Client(), Token: "in-the-environment"}
+	code, stdout, stderr := run(t, []string{"access", "tokens", "list"}, env, "")
+	if code != 0 || stdout == "" || !strings.Contains(stderr, "note: Certificates name no revocation address") || strings.Count(stderr, "\n") != 1 {
+		t.Fatalf("code=%d stdout=%q stderr=%q; want the note on one line of standard error", code, stdout, stderr)
+	}
+}

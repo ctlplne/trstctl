@@ -1,0 +1,62 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { render, screen, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { AppQueryProvider } from "@/lib/query";
+import { IntlProvider } from "@/i18n/I18nProvider";
+import { Profiles } from "@/pages/Profiles";
+
+const { apiMock } = vi.hoisted(() => ({ apiMock: { profiles: vi.fn(), owners: vi.fn(), singleOperator: vi.fn() } }));
+
+vi.mock("@/auth/AuthProvider", () => ({
+  useAuth: () => ({ user: { subject: "alice", tenant_id: "tenant-a", permissions: ["*"] } }),
+}));
+vi.mock("@/lib/api", async (original) => {
+  const actual = await original<typeof import("@/lib/api")>();
+  return { ...actual, api: { ...actual.api, ...apiMock } };
+});
+
+function renderPage() {
+  return render(
+    <MemoryRouter>
+      <IntlProvider initialLocale="en-US">
+        <AppQueryProvider>
+          <Profiles />
+        </AppQueryProvider>
+      </IntlProvider>
+    </MemoryRouter>,
+  );
+}
+
+describe("what decides a certificate's lifetime", () => {
+  beforeEach(() => {
+    apiMock.owners.mockReset().mockResolvedValue([]);
+    apiMock.singleOperator.mockReset().mockResolvedValue({ enabled: true, available: true, configured: true });
+    apiMock.profiles.mockReset().mockResolvedValue([
+      {
+        name: "servers-short",
+        version: 1,
+        active: true,
+        created_by: "alice",
+        issuing_ca: "Device Issuing CA",
+        used_by: [{ kind: "deployment_default" }, { kind: "acme_external_account_key", name: "eab-short" }],
+        spec: { default_validity: "168h", max_validity: "720h", allowed_protocols: ["acme", "est"], allowed_dns_suffixes: ["lab.test"] },
+      },
+    ]);
+  });
+
+  it("shows lifetimes, protocols, issuing CA, names and where the rule is used", async () => {
+    renderPage();
+    const grid = await screen.findByRole("table", { name: "Certificate rule versions" });
+    const row = within(grid).getByText("servers-short").closest("tr") as HTMLElement;
+    for (const text of ["168h", "720h", "acme, est", "Device Issuing CA", "lab.test", "Default rule of this deployment; ACME account key eab-short"]) {
+      expect(within(row).getByText(text)).toBeInTheDocument();
+    }
+  });
+
+  it("names a second operator only when one must review", async () => {
+    renderPage();
+    await screen.findByRole("table", { name: "Certificate rule versions" });
+    expect(await screen.findByText(/you approve your own rule changes/i)).toBeInTheDocument();
+    expect(screen.queryByText(/waits for a second operator/i)).not.toBeInTheDocument();
+  });
+});

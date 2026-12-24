@@ -1172,6 +1172,7 @@ public final class OpenApiSchemas {
       "RevocationEndpointHealth",
       "RevocationHealth",
       "RevocationHealthSummary",
+      "RevocationNotices",
       "RevocationProbeNow",
       "RevocationRelayWait",
       "RevocationRelayWaits",

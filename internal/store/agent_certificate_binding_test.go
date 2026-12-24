@@ -49,3 +49,36 @@ func TestCR016AgentNameAdmissionPreservesOffboardTombstone(t *testing.T) {
 		t.Fatalf("neighbor tenant binding: bound=%v matches=%v err=%v", bound, matches, err)
 	}
 }
+
+func TestAgentEnrolledBeforeItsFirstHeartbeatIsListedAndKeepsLaterReports(t *testing.T) {
+	s := newStore(t)
+	ctx := t.Context()
+	const agentID = "dddddddd-dddd-dddd-dddd-dddddddddddd"
+	if err := s.UpsertTenant(ctx, store.Tenant{TenantID: tenantA, Name: "agent enrolled fixture"}); err != nil {
+		t.Fatal(err)
+	}
+	enroll := func() {
+		t.Helper()
+		if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+			return s.ApplyAgentEnrolledTx(ctx, tx, store.Agent{ID: agentID, TenantID: tenantA, Name: "never-connected", CreatedAt: time.Now()})
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	enroll()
+	agents, err := s.SearchAgentsPage(ctx, tenantA, "never-connected", nil, store.ZeroUUID, 10)
+	if err != nil || len(agents) != 1 || agents[0].Status != store.AgentStatusEnrolled || agents[0].LastSeenAt != nil {
+		t.Fatalf("agents after enrollment = %+v, err %v; want one enrolled agent with no heartbeat", agents, err)
+	}
+	if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE agents SET status = 'active', last_seen_at = now() WHERE tenant_id = $1 AND id = $2`, tenantA, agentID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	enroll()
+	agents, err = s.SearchAgentsPage(ctx, tenantA, "never-connected", nil, store.ZeroUUID, 10)
+	if err != nil || len(agents) != 1 || agents[0].Status != "active" || agents[0].LastSeenAt == nil {
+		t.Fatalf("agents after a later enrollment event = %+v, err %v; want the reported state kept", agents, err)
+	}
+}

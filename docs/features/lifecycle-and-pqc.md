@@ -132,6 +132,14 @@ three signals, tenant-isolated at the database layer:
   delay. HTTP 404 can mean an unknown issuer or no current list. After the
   worker publishes the update, verify the list's signature and the exact
   serial. A client must check revocation to reject that certificate.
+- **Where the alerts go.** A warning needs a notification channel. With none, the notice stays
+  pending ("Waiting for a channel" in **Notifications**) and reaches no one; `trstctl
+  --check-config` and the start log say so, and the certificate cockpit links to **Notifications**,
+  where **Add channel** repairs it. **Laboratory recipe.** Run a mail catcher on the same machine
+  (anything that accepts SMTP on `127.0.0.1:1025` and shows the mail in a browser), then set
+  `notifications.email.enabled=true`, `notifications.email.smtp_addr=127.0.0.1:1025`,
+  `notifications.email.from=trstctl@lab.test` and `notifications.email.to=["you@lab.test"]`, restart,
+  and the waiting notices go out by themselves. The mail arrives in the catcher; nothing leaves the machine.
 - **Alert before expiry.** It finds certificates inside the `alert_before` window,
   enriches the alert with the owner and approver recipients, enqueues a notification,
   stamps `alerted_at` so it doesn't nag, and emits `certificate.expiring`. When

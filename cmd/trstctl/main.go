@@ -358,6 +358,9 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 		_, _ = fmt.Fprintf(stdout, "external_cas: %d (offline configuration and file checks only. No provider contact or authorization test.)\n", len(cfg.ExternalCAs))
 		_, _ = io.WriteString(stdout, configSummary(cfg))
 		nameMisspelledSettings(stdout, os.Environ(), cfg.UnknownSettings)
+		for _, notice := range append(cfg.RevocationNotices(), cfg.AlertNotices()...) {
+			_, _ = fmt.Fprintf(stdout, "notice: %s\n", notice)
+		}
 		return true, nil
 	}
 	if flags.healthCheck {

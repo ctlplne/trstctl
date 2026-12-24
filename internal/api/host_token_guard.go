@@ -29,5 +29,6 @@ func (a *API) refuseHostTokenOnClaimedTenant(ctx context.Context, tenantID, what
 		return nil
 	}
 	return errStatus(http.StatusForbidden, "this token was minted on the deployment host (origin host_cli), and this tenant now has members: "+
-		what+" can be changed only with a credential this tenant minted. Sign in as a tenant administrator, or have one create a token")
+		what+" can be changed only with a credential this tenant minted: an access key that a tenant administrator makes in the console (Operations, People and roles, Sessions and access keys), "+
+		"or a token from trstctl-cli access tokens create, run with that administrator's credential")
 }

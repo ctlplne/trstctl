@@ -7969,6 +7969,10 @@ func componentSchemas() map[string]*Schema {
 	profile := object(map[string]*Schema{
 		"id": uuid(), "name": str(), "version": {Type: "integer"},
 		"active": {Type: "boolean"}, "created_by": str(), "spec": ref("CertificateProfileSpec"),
+		"used_by": {Type: "array", Description: "Where the active version of the rule is used: the deployment default, SCEP challenge policies and ACME external account keys that name it. Only the list carries it.", Items: object(map[string]*Schema{
+			"kind": {Type: "string", Enum: []string{profileUseDeploymentDefault, profileUseSCEPPolicy, profileUseACMEKey}}, "name": str(),
+		}, "kind")},
+		"issuing_ca": {Type: "string", Description: "Name of the private CA the active version issues from. Empty when the rule uses the deployment's own CA or an external one. Only the list carries it."},
 	}, "id", "name", "version")
 	profileReq := object(map[string]*Schema{
 		"expected_active_version": {Type: "integer", Description: "Positive active version used to prepare an edit. The server returns 409 without opening a review if the version is missing or has changed. Omit for a new rule."},
@@ -9409,9 +9413,12 @@ func componentSchemas() map[string]*Schema {
 		"CertificateSourceHealth":    certificateSourceHealth,
 		"CertificateHealthItem":      certificateHealthItem,
 		"CertificateHealthDashboard": certificateHealthDashboard,
-		"CertificateDayCount":        object(map[string]*Schema{"day": {Type: "string", Description: "date in UTC, such as 2026-12-31"}, "count": {Type: "integer"}}, "day", "count"),
-		"RogueCertificateSummary":    rogueCertificateSummary,
-		"RogueCertificateFinding":    rogueCertificateFinding,
+		"RevocationNotices": object(map[string]*Schema{
+			"notices": {Type: "array", Items: str(), Description: "One sentence for each kind of CA whose certificates name no revocation address, with the setting that gives them one. Empty when every kind has one."},
+		}, "notices"),
+		"CertificateDayCount":     object(map[string]*Schema{"day": {Type: "string", Description: "date in UTC, such as 2026-12-31"}, "count": {Type: "integer"}}, "day", "count"),
+		"RogueCertificateSummary": rogueCertificateSummary,
+		"RogueCertificateFinding": rogueCertificateFinding,
 		"RogueCertificateRevokeRequest": object(map[string]*Schema{
 			"discovery_id": uuid(),
 			"authority_id": {Type: "string", Description: "The external CA that issued the certificate; it must revoke by serial"},

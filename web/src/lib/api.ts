@@ -108,6 +108,7 @@ import type {
   OperationsDashboard,
   IdentityRevocationReport,
   IssuerCapabilityMatrix,
+  RevocationNotices,
   ACMEDNS01Preflight,
   ACMEDNS01PreflightRequest,
   ACMEDNS01QualificationPreview,
@@ -1431,6 +1432,7 @@ export type {
   OperationsDashboard,
   IdentityRevocationReport,
   IssuerCapabilityMatrix,
+  RevocationNotices,
   ACMEDNS01Preflight,
   ACMEDNS01PreflightRequest,
   ACMEDNS01ProviderCatalog,
@@ -2673,6 +2675,7 @@ export interface Api {
   revokeOwnershipException(identityId: string, exceptionId: string, input: OwnershipExceptionRevokeRequest): Promise<OwnershipException>;
   issuers(): Promise<Issuer[]>;
   issuerCapabilities(): Promise<IssuerCapabilityMatrix>;
+  revocationNotices(): Promise<RevocationNotices>;
   createIssuer(input: IssuerRequest): Promise<Issuer>;
   protocolProfileStatus(): Promise<ProtocolProfileStatus>;
   activateProtocolProfile(): Promise<ProtocolProfileStatus>;
@@ -3811,6 +3814,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     ),
   issuers: () => wholeList<Issuer>("/api/v1/issuers"),
   issuerCapabilities: () => req<IssuerCapabilityMatrix>("/api/v1/issuers/capabilities"),
+  revocationNotices: () => req<RevocationNotices>("/api/v1/certificates/revocation-notices"),
   createIssuer: (input) => mutate<Issuer>("POST", "/api/v1/issuers", input),
   protocolProfileStatus: () => req<ProtocolProfileStatus>("/api/v1/setup/protocols"),
   activateProtocolProfile: () => mutate<ProtocolProfileStatus>("POST", "/api/v1/setup/protocols/activate"),

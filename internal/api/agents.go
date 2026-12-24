@@ -27,7 +27,7 @@ const (
 	agentNameInUse = "This agent name already has an enrollment. Choose an unused name for the new agent. To bring that agent back instead, use Enroll again in Agents."
 	// A token for the name of an agent that still has a certificate would be refused
 	// when the agent uses it.
-	agentStillEnrolled = "This agent still has a valid certificate. Wait until it ends (at most a day), or revoke it, before you enroll the agent again."
+	agentStillEnrolled = "This agent still has a valid certificate. Wait until it ends (at most a day), or revoke its certificate (Revoke in Agents, or trstctl-cli agents revoke-cert), before you enroll the agent again. An agent that never connected is listed in Agents as enrolled, never connected."
 	agentWasOffboarded = "This agent was offboarded, so its name stays retired. Choose another name."
 )
 
@@ -212,6 +212,11 @@ func agentPresenceFor(a store.Agent, now time.Time, heartbeatInterval time.Durat
 	if a.OffboardedAt != nil || strings.EqualFold(a.Status, "offboarded") {
 		out.State = agentPresenceOffboarded
 		out.Detail = "This agent is offboarded. A heartbeat cannot make it online until it is deliberately re-enrolled."
+		return out
+	}
+	if a.LastSeenAt == nil && a.Status == store.AgentStatusEnrolled {
+		out.State = agentPresenceUnreported
+		out.Detail = "Enrolled, never connected. The agent has a certificate but has not reported yet. Check its address, server name and CA bundle. If it is lost, revoke its certificate, then enroll it again."
 		return out
 	}
 	if a.LastSeenAt == nil {

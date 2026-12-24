@@ -35,6 +35,9 @@ type profileResponse struct {
 	Active    bool            `json:"active"`
 	CreatedBy string          `json:"created_by"`
 	Spec      json.RawMessage `json:"spec"`
+	// UsedBy and IssuingCA are filled in the list for the active version only.
+	UsedBy    []profileUse `json:"used_by,omitempty"`
+	IssuingCA string       `json:"issuing_ca,omitempty"`
 }
 
 type profileApprovalResponse struct {
@@ -163,6 +166,17 @@ func (a *API) listProfiles(w http.ResponseWriter, r *http.Request) {
 	for _, rec := range recs {
 		items = append(items, toProfileResponse(rec))
 	}
+	uses, err := a.profileUsage(r.Context(), tenantID)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	issuers, err := a.profileIssuerNames(r.Context(), tenantID)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	withProfileUsage(items, recs, uses, issuers)
 	a.writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 

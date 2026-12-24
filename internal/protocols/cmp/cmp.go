@@ -263,8 +263,8 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		s.audit(r.Context(), "deny", reason, txid)
 		s.emitFailure(r, diagnosis, cmpMessageRef(body), cmpIdentityRef(req))
 		s.refuse(w, textProtectionRefused, crypto.CMPFailSignerNotTrusted, http.StatusForbidden, req.Pvno, req.TransactionID, req.SenderNonce)
-	case crypto.RefusedSubjectKey(rerr):
-		detail := crypto.SubjectKeyRefusalDetail(rerr)
+	case enrollmentdiag.RefusedKey(rerr):
+		detail := enrollmentdiag.KeyRefusalDetail(rerr)
 		s.audit(r.Context(), "deny", detail, txid)
 		s.emitFailure(r, enrollmentdiag.ClassifyCMP(enrollmentdiag.StepIssue, enrollmentdiag.CMPReasonUnknown, rerr),
 			"cmp:"+txid, cmpIdentityRef(req))

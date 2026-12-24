@@ -3,6 +3,7 @@
 package api
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -28,6 +29,7 @@ func TestAgentPresenceUsesTheServedHeartbeatContract(t *testing.T) {
 		{name: "degraded but connected", agent: store.Agent{Status: "degraded", LastSeenAt: &boundary}, state: agentPresenceOnline, online: true, freshEnd: true},
 		{name: "one nanosecond stale", agent: store.Agent{Status: "active", LastSeenAt: &stale}, state: agentPresenceStale, freshEnd: true},
 		{name: "no observation", agent: store.Agent{Status: "active"}, state: agentPresenceUnreported},
+		{name: "enrolled and never connected", agent: store.Agent{Status: store.AgentStatusEnrolled}, state: agentPresenceUnreported},
 		{name: "offboarded beats a fresh observation", agent: store.Agent{Status: "offboarded", LastSeenAt: &now}, state: agentPresenceOffboarded},
 		{name: "offboarding receipt beats a stale active lifecycle", agent: store.Agent{Status: "active", LastSeenAt: &now, OffboardedAt: &offboardedAt}, state: agentPresenceOffboarded},
 		{name: "impossible future observation", agent: store.Agent{Status: "active", LastSeenAt: &future}, state: agentPresenceClockSkew},
@@ -46,6 +48,13 @@ func TestAgentPresenceUsesTheServedHeartbeatContract(t *testing.T) {
 				t.Fatalf("presence lacks evaluated_at/detail: %+v", got)
 			}
 		})
+	}
+}
+
+func TestAgentPresenceOfAnEnrolledAgentSaysItNeverConnected(t *testing.T) {
+	got := agentPresenceFor(store.Agent{Status: store.AgentStatusEnrolled}, time.Now(), time.Minute)
+	if !strings.Contains(got.Detail, "never connected") || !strings.Contains(got.Detail, "revoke") {
+		t.Fatalf("detail = %q; want it to say the agent never connected and how to revoke it", got.Detail)
 	}
 }
 

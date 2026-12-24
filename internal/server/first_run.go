@@ -430,7 +430,23 @@ func (f *firstRunner) buildLink(canonical []byte, expires time.Time) firstrun.Li
 	url = append(url, base...)
 	url = append(url, "/setup#code="...)
 	url = append(url, grouped...)
-	return firstrun.Link{URL: url, ExpiresAt: expires, Fingerprint: f.settings.Fingerprint}
+	return firstrun.Link{URL: url, ExpiresAt: expires, Fingerprint: f.settings.Fingerprint, Note: f.linkNote()}
+}
+
+// linkNote says which part of the link to replace when the service listens on every address
+// of its machine, as it does in a container: it cannot know by which one people reach it.
+// With server.public_origin the link already uses the right one.
+func (f *firstRunner) linkNote() string {
+	if o, err := config.ParsePublicOrigin(f.settings.PublicOrigin); f.settings.PublicOrigin != "" && err == nil && o.Host != "" {
+		return ""
+	}
+	_, port, wildcard := linkHostPort(f.settings.BindAddr)
+	if !wildcard {
+		return ""
+	}
+	return "The service listens on " + strings.TrimSpace(f.settings.BindAddr) + " and cannot know the address you reach it by: " +
+		"replace \"localhost\" in the link with this machine's name or address when you open it from another computer, and " +
+		port + " with the port that leads here if it is another one. Set server.public_origin to get the right link."
 }
 
 // linkBase is the origin the links name: server.public_origin when set, else the
@@ -464,7 +480,6 @@ func linkHostPort(addr string) (host, port string, wildcard bool) {
 }
 
 func (f *firstRunner) printLink(l firstrun.Link) {
-	_, _, wildcard := linkHostPort(f.settings.BindAddr)
 	// Preallocated and wiped through a closure: the buffer never grows, so the
 	// printed link lives in one array that is zeroed when the write is done.
 	b := bytes.NewBuffer(make([]byte, 0, len(l.URL)+2048))
@@ -477,8 +492,8 @@ func (f *firstRunner) printLink(l firstrun.Link) {
 		b.WriteString("Server certificate SHA-256: " + l.Fingerprint + "\n")
 		b.WriteString("Your browser will warn about the certificate because the built-in certificate is self-signed; that is expected, and you can compare the fingerprint above with the one the browser shows.\n")
 	}
-	if wildcard {
-		b.WriteString("The service listens on " + strings.TrimSpace(f.settings.BindAddr) + "; replace \"localhost\" in the link with this machine's name or address when you open it from another computer.\n")
+	if l.Note != "" {
+		b.WriteString(l.Note + "\n")
 	}
 	b.WriteString("This link is not written to the log. Restarting the service while the install is unclaimed issues a new link.\n\n")
 	_, _ = f.settings.Stderr.Write(b.Bytes())

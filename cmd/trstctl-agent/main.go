@@ -935,6 +935,13 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 	if serverName == "" {
 		serverName = o.commonName
 	}
+	// A token is good for one enrollment. Check the channel it leads to first, so a wrong
+	// address, name or CA costs the operator a restart and not a new token.
+	if len(token) > 0 {
+		if err := checkAgentChannel(ctx, o.serverAddr, serverName, caPEM); err != nil {
+			return err
+		}
+	}
 
 	a, err := bootstrapAgent(ctx, o, agent.Config{
 		CommonName:     o.commonName,

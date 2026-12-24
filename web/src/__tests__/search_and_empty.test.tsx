@@ -79,13 +79,13 @@ describe("inventory search", () => {
     const user = userEvent.setup();
     renderCerts();
 
-    expect(await screen.findByText("CN=payments.example.com")).toBeInTheDocument();
-    expect(screen.getByText("CN=web.example.com")).toBeInTheDocument();
+    expect(await screen.findByText("payments.example.com")).toBeInTheDocument();
+    expect(screen.getByText("web.example.com")).toBeInTheDocument();
 
     await user.type(screen.getByRole("searchbox", { name: /search/i }), "payments");
 
-    await waitFor(() => expect(screen.queryByText("CN=web.example.com")).not.toBeInTheDocument());
-    expect(await screen.findByText("CN=payments.example.com")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("web.example.com")).not.toBeInTheDocument());
+    expect(await screen.findByText("payments.example.com")).toBeInTheDocument();
     expect(apiMock.certificatePage).toHaveBeenLastCalledWith(expect.objectContaining({ query: "payments" }));
   });
 
@@ -98,7 +98,7 @@ describe("inventory search", () => {
     const user = userEvent.setup();
     renderCerts();
 
-    await screen.findByText("CN=payments.example.com");
+    await screen.findByText("payments.example.com");
     await user.type(screen.getByRole("searchbox", { name: /search/i }), "nomatch");
     expect(await screen.findByText(/no (certificates )?match/i)).toBeInTheDocument();
   });
@@ -376,13 +376,14 @@ describe("certificate inventory gap closure", () => {
     const user = userEvent.setup();
     renderCerts();
 
-    expect(await screen.findByText("CN=page-one")).toBeInTheDocument();
+    expect(await screen.findByText("page-one")).toBeInTheDocument();
     expect(apiMock.certificatePage).toHaveBeenCalledWith({
       limit: 20,
       cursor: undefined,
       query: undefined,
       signal: expect.any(AbortSignal),
       expiringBefore: undefined,
+      order: "expires_asc",
     });
 
     await user.click(screen.getByRole("button", { name: /load next page/i }));
@@ -393,9 +394,10 @@ describe("certificate inventory gap closure", () => {
         limit: 20,
         cursor: "cursor-two",
         expiringBefore: undefined,
+        order: "expires_asc",
       }),
     );
-    expect(await screen.findByText("CN=page-two")).toBeInTheDocument();
+    expect(await screen.findByText("page-two")).toBeInTheDocument();
     expect(screen.getByText(/no more certificate pages/i)).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Filters" }));
@@ -408,6 +410,7 @@ describe("certificate inventory gap closure", () => {
         limit: 20,
         expiringBefore: expect.any(String),
         expiringFrom: expect.any(String),
+        order: "expires_asc",
       }),
     );
   });
@@ -477,11 +480,11 @@ describe("certificate inventory gap closure", () => {
     const user = userEvent.setup();
     renderCerts();
 
-    expect(await screen.findByText("CN=retired.example.com")).toBeInTheDocument();
+    expect(await screen.findByText("retired.example.com")).toBeInTheDocument();
     await user.click(await screen.findByRole("link", { name: "Expiring ≤30d 1" }));
     await waitFor(() => expect(apiMock.certificatePage).toHaveBeenLastCalledWith(expect.objectContaining({ expiringBefore: expect.any(String) })));
-    expect(screen.queryByText("CN=retired.example.com")).not.toBeInTheDocument();
-    expect(screen.getByText("CN=active.example.com")).toBeInTheDocument();
+    expect(screen.queryByText("retired.example.com")).not.toBeInTheDocument();
+    expect(screen.getAllByText("active.example.com").length).toBeGreaterThan(0);
   });
 
   it("renders expiry bands and revoked metadata from served certificate fields", async () => {
@@ -522,7 +525,7 @@ describe("certificate inventory gap closure", () => {
     expect(screen.queryByText("keyCompromise")).not.toBeInTheDocument();
     expect(screen.queryByText(/^active$/i)).not.toBeInTheDocument();
 
-    const revokedRow = screen.getByText("CN=revoked.example.com").closest("tr");
+    const revokedRow = screen.getByText("revoked.example.com").closest("tr");
     expect(revokedRow).not.toBeNull();
     await user.click(within(revokedRow!).getByRole("button", { name: /view|review/i }));
 
@@ -563,7 +566,7 @@ describe("certificate inventory gap closure", () => {
     const user = userEvent.setup();
     renderCerts();
 
-    const certificateRow = (await screen.findByText("CN=api.example.com")).closest("tr");
+    const certificateRow = (await screen.findByText("api.example.com")).closest("tr");
     expect(certificateRow).not.toBeNull();
     await user.click(within(certificateRow!).getByRole("button", { name: /view|review/i }));
 
@@ -620,7 +623,7 @@ describe("certificate inventory gap closure", () => {
         deployment_location: "cluster-a/api",
       }),
     );
-    expect(await screen.findByText("CN=new.example.com")).toBeInTheDocument();
+    expect(await screen.findByText("new.example.com")).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent(/ingested CN=new.example.com/i);
     expect(screen.getByRole("status")).toHaveTextContent(/no owner confirmed/i);
     expect(screen.getByRole("status")).not.toHaveTextContent("owner-1");

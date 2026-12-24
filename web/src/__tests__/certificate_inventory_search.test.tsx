@@ -55,7 +55,7 @@ describe("certificate inventory server search", () => {
     apiMock.certificatePage.mockResolvedValue({ items: [certificate] });
     apiMock.getCertificate.mockResolvedValue(certificate);
     mount();
-    const row = await screen.findByRole("row", { name: /CN=service.example.test/ });
+    const row = await screen.findByRole("row", { name: /service.example.test/ });
     expect(within(row).getByText(label)).toBeVisible();
     fireEvent.click(within(row).getByRole("button", { name: /review/i }));
     const detail = await screen.findByRole("dialog");
@@ -108,7 +108,7 @@ describe("certificate inventory server search", () => {
   it("says how many certificates the server holds when only a page is loaded", async () => {
     apiMock.certificatePage.mockResolvedValue({ ...page("first-page-only", "next-page"), total: 24 });
     mount();
-    await screen.findByText("CN=first-page-only");
+    await screen.findByText("first-page-only");
     expect(screen.getByText("1 of 24 certificates loaded")).toBeInTheDocument();
   });
   it("finds a certificate outside the loaded page and keeps search usable for no matches", async () => {
@@ -116,55 +116,57 @@ describe("certificate inventory server search", () => {
       Promise.resolve(query === "known-serial" ? page("known-serial") : query ? { items: [] } : page("first-page-only", "unrelated-next")),
     );
     mount();
-    await screen.findByText("CN=first-page-only");
+    await screen.findByText("first-page-only");
     fireEvent.change(search(), { target: { value: "known-serial" } });
-    expect(await screen.findByText("CN=known-serial")).toBeInTheDocument();
+    expect(await screen.findByText("known-serial")).toBeInTheDocument();
     expect(apiMock.certificatePage).toHaveBeenCalledWith(expect.objectContaining({ query: "known-serial", cursor: undefined }));
-    expect(screen.queryByText("CN=first-page-only")).not.toBeInTheDocument();
+    expect(screen.queryByText("first-page-only")).not.toBeInTheDocument();
     fireEvent.change(search(), { target: { value: "does-not-exist" } });
     expect(await screen.findByText("No certificates match your search.")).toBeInTheDocument();
     expect(search()).toHaveValue("does-not-exist");
     fireEvent.change(search(), { target: { value: "" } });
-    expect(await screen.findByText("CN=first-page-only")).toBeInTheDocument();
+    expect(await screen.findByText("first-page-only")).toBeInTheDocument();
   });
   it("sorts the whole server result, discards stale continuations and keeps the picker independent", async () => {
     const stale = deferred<CertificatePage>();
     apiMock.certificatePage.mockImplementation(({ cursor, order }: { cursor?: string; order?: string }) => {
       if (cursor === "default-next") return stale.promise;
-      if (cursor === "expires-next" && order === "expires_asc") return Promise.resolve(page("last"));
-      if (order === "expires_asc") return Promise.resolve(page("soon", "expires-next"));
-      return Promise.resolve(order ? page(order) : page("initial", "default-next"));
+      if (cursor === "expires-next" && order === "expires_desc") return Promise.resolve(page("last"));
+      if (order === "expires_desc") return Promise.resolve(page("soon", "expires-next"));
+      if (order === "expires_asc") return Promise.resolve(page("initial", "default-next"));
+      return Promise.resolve(page(String(order)));
     });
     mount();
     fireEvent.click(await screen.findByRole("checkbox", { name: "Select CN=initial" }));
     fireEvent.click(screen.getByRole("button", { name: "Load next page" }));
     await waitFor(() => expect(apiMock.certificatePage).toHaveBeenCalledWith(expect.objectContaining({ cursor: "default-next" })));
-    fireEvent.click(screen.getByRole("button", { name: "Expires" }));
-    await screen.findByText("CN=soon");
+    // The list starts sorted by expiry, soonest first, and says so in its header.
     expect(screen.getByRole("columnheader", { name: "Expires" })).toHaveAttribute("aria-sort", "ascending");
+    fireEvent.click(screen.getByRole("button", { name: "Expires" }));
+    await screen.findByText("soon");
+    expect(screen.getByRole("columnheader", { name: "Expires" })).toHaveAttribute("aria-sort", "descending");
     await act(async () => stale.resolve(page("obsolete")));
-    expect(screen.queryByText("CN=obsolete")).not.toBeInTheDocument();
-    expect(apiMock.certificatePage).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: undefined, order: "expires_asc" }));
+    expect(screen.queryByText("obsolete")).not.toBeInTheDocument();
+    expect(apiMock.certificatePage).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: undefined, order: "expires_desc" }));
     fireEvent.click(screen.getByRole("button", { name: "Load next page" }));
-    await screen.findByText("CN=last");
-    expect(screen.getByText("CN=soon")).toBeVisible();
+    await screen.findByText("last");
+    expect(screen.getByText("soon")).toBeVisible();
     for (const [header, direction, order] of [
-      ["Expires", "descending", "expires_desc"],
       ["Subject", "ascending", "subject_asc"],
       ["Subject", "descending", "subject_desc"],
     ]) {
       fireEvent.click(screen.getByRole("button", { name: header }));
-      await screen.findByText("CN=" + order);
+      await screen.findByText(order);
       expect(apiMock.certificatePage).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: undefined, order }));
       expect(screen.getByRole("columnheader", { name: header })).toHaveAttribute("aria-sort", direction);
-      expect(screen.queryByText("CN=last")).not.toBeInTheDocument();
+      expect(screen.queryByText("last")).not.toBeInTheDocument();
     }
     fireEvent.click(screen.getByRole("tab", { name: "Revocation & CT" }));
     const picker = await screen.findByRole("combobox", { name: "Managed certificate" });
     // The picker reads active certificates by name, so the server answers in that order.
     expect(await within(picker).findByRole("option", { name: /CN=subject_asc/ })).toHaveValue("certificate:subject_asc");
     fireEvent.click(screen.getByRole("tab", { name: "Inventory" }));
-    expect(await screen.findByText("CN=subject_desc")).toBeVisible();
+    expect(await screen.findByText("subject_desc")).toBeVisible();
     expect(screen.getByRole("columnheader", { name: "Subject" })).toHaveAttribute("aria-sort", "descending");
   });
 
@@ -174,14 +176,14 @@ describe("certificate inventory server search", () => {
       cursor ? oldPage.promise : Promise.resolve(query ? page("second-search") : page("first-search", "first-cursor")),
     );
     mount();
-    await screen.findByText("CN=first-search");
+    await screen.findByText("first-search");
     fireEvent.click(screen.getByRole("button", { name: "Load next page" }));
     await waitFor(() => expect(apiMock.certificatePage).toHaveBeenCalledWith(expect.objectContaining({ cursor: "first-cursor" })));
     fireEvent.change(search(), { target: { value: "second-search" } });
-    expect(await screen.findByText("CN=second-search")).toBeInTheDocument();
+    expect(await screen.findByText("second-search")).toBeInTheDocument();
     await act(async () => oldPage.resolve(page("late-old-result")));
-    expect(screen.queryByText("CN=late-old-result")).not.toBeInTheDocument();
-    expect(screen.queryByText("CN=first-search")).not.toBeInTheDocument();
+    expect(screen.queryByText("late-old-result")).not.toBeInTheDocument();
+    expect(screen.queryByText("first-search")).not.toBeInTheDocument();
     expect(apiMock.certificatePage).toHaveBeenLastCalledWith(expect.objectContaining({ query: "second-search", cursor: undefined }));
   });
   it("does not replace a newer search with a late first-page response", async () => {
@@ -190,30 +192,30 @@ describe("certificate inventory server search", () => {
       query === "slow-search" ? oldSearch.promise : Promise.resolve(query ? page("fast-search") : page("initial")),
     );
     mount();
-    await screen.findByText("CN=initial");
+    await screen.findByText("initial");
     fireEvent.change(search(), { target: { value: "slow-search" } });
     await waitFor(() => expect(apiMock.certificatePage).toHaveBeenCalledWith(expect.objectContaining({ query: "slow-search" })));
     // The same searchbox must stay mounted and editable while the request runs.
     fireEvent.change(search(), { target: { value: "fast-search" } });
-    expect(await screen.findByText("CN=fast-search")).toBeInTheDocument();
+    expect(await screen.findByText("fast-search")).toBeInTheDocument();
     await act(async () => oldSearch.resolve(page("slow-search")));
-    expect(screen.queryByText("CN=slow-search")).not.toBeInTheDocument();
+    expect(screen.queryByText("slow-search")).not.toBeInTheDocument();
     expect(within(screen.getByLabelText("Inventoried certificates")).getByRole("searchbox", { name: /Search/ })).toHaveValue("fast-search");
   });
   it("keeps inventory filters out of revocation and restores the operator's search on return", async () => {
     apiMock.certificatePage.mockImplementation(({ query }: { query?: string }) => Promise.resolve(page(query || "issued")));
     mount();
-    await screen.findByText("CN=issued");
+    await screen.findByText("issued");
     fireEvent.change(search(), { target: { value: "imported" } });
-    await screen.findByText("CN=imported");
+    await screen.findByText("imported");
     fireEvent.click(screen.getByRole("tab", { name: "Revocation & CT" }));
     const select = await screen.findByRole("combobox", { name: "Managed certificate" });
     expect(await within(select).findByRole("option", { name: /CN=issued/ })).toHaveValue("certificate:issued");
     expect(select).toHaveValue("");
     fireEvent.click(screen.getByRole("tab", { name: "Inventory" }));
     expect(search()).toHaveValue("imported");
-    expect(await screen.findByText("CN=imported")).toBeVisible();
-    expect(screen.queryByText("CN=issued")).not.toBeInTheDocument();
+    expect(await screen.findByText("imported")).toBeVisible();
+    expect(screen.queryByText("issued")).not.toBeInTheDocument();
   });
 
   it("offers active certificates by name, serial and end date, and the others only when asked", async () => {
@@ -248,7 +250,7 @@ describe("certificate inventory server search", () => {
       Promise.resolve(cursor ? page("later") : query ? page("first", "more") : page("issued")),
     );
     mount();
-    await screen.findByText("CN=issued");
+    await screen.findByText("issued");
     fireEvent.click(screen.getByRole("tab", { name: "Revocation & CT" }));
     const center = within(await screen.findByRole("region", { name: "Revocation center" }));
     const select = center.getByRole("combobox", { name: "Managed certificate" });
@@ -270,7 +272,7 @@ describe("certificate inventory server search", () => {
     apiMock.identities.mockResolvedValue([{ id: "existing", kind: "x509_certificate", name: "payments", status: "issued" }]);
     apiMock.certificatePage.mockResolvedValue(page("issued"));
     mount();
-    await screen.findByText("CN=issued");
+    await screen.findByText("issued");
     fireEvent.click(screen.getByRole("tab", { name: "Revocation & CT" }));
     const center = within(await screen.findByRole("region", { name: "Revocation center" }));
     const select = center.getByRole("combobox", { name: "Managed certificate" });
@@ -287,7 +289,7 @@ describe("certificate inventory server search", () => {
       return query ? { items: [] } : page("issued");
     });
     mount();
-    await screen.findByText("CN=issued");
+    await screen.findByText("issued");
     fireEvent.click(screen.getByRole("tab", { name: "Revocation & CT" }));
     const center = within(await screen.findByRole("region", { name: "Revocation center" }));
     const select = center.getByRole("combobox", { name: "Managed certificate" });
@@ -316,7 +318,7 @@ describe("certificate inventory server search", () => {
     expect(screen.getByRole("button", { name: /Revoke selected/ })).toBeInTheDocument();
     fireEvent.change(search(), { target: { value: "other" } });
     expect(screen.queryByRole("button", { name: /Revoke selected/ })).not.toBeInTheDocument();
-    await screen.findByText("CN=other");
+    await screen.findByText("other");
     fireEvent.change(search(), { target: { value: "" } });
     expect(await screen.findByRole("checkbox", { name: "Select CN=initial" })).not.toBeChecked();
   });
@@ -325,13 +327,13 @@ describe("certificate inventory server search", () => {
       query === "broken" ? Promise.reject(new Error("search unavailable")) : Promise.resolve(page(query || "initial")),
     );
     mount();
-    await screen.findByText("CN=initial");
+    await screen.findByText("initial");
     fireEvent.change(search(), { target: { value: "broken" } });
     expect(screen.queryByText("No more certificate pages")).not.toBeInTheDocument();
     expect(await screen.findByRole("alert")).toHaveTextContent("search unavailable");
     expect(screen.queryByText("No certificates match your search.")).not.toBeInTheDocument();
     fireEvent.change(search(), { target: { value: "recovered" } });
-    expect(await screen.findByText("CN=recovered")).toBeInTheDocument();
+    expect(await screen.findByText("recovered")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
   it("refreshes cached searches after revocation without changing another tenant's cache", async () => {

@@ -56476,11 +56476,38 @@
             "format": "uuid",
             "type": "string"
           },
+          "issuing_ca": {
+            "description": "Name of the private CA the active version issues from. Empty when the rule uses the deployment's own CA or an external one. Only the list carries it.",
+            "type": "string"
+          },
           "name": {
             "type": "string"
           },
           "spec": {
             "$ref": "#/components/schemas/CertificateProfileSpec"
+          },
+          "used_by": {
+            "description": "Where the active version of the rule is used: the deployment default, SCEP challenge policies and ACME external account keys that name it. Only the list carries it.",
+            "items": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "deployment_default",
+                    "scep_challenge_policy",
+                    "acme_external_account_key"
+                  ],
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           },
           "version": {
             "type": "integer"
@@ -59060,6 +59087,21 @@
           "stale",
           "unreachable",
           "unparseable"
+        ],
+        "type": "object"
+      },
+      "RevocationNotices": {
+        "properties": {
+          "notices": {
+            "description": "One sentence for each kind of CA whose certificates name no revocation address, with the setting that gives them one. Empty when every kind has one.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "notices"
         ],
         "type": "object"
       },
@@ -90550,6 +90592,53 @@
         ],
         "summary": "Give a historical PKI-secret leaf its inventory row from its public certificate",
         "x-trstctl-permission": "certs:write"
+      }
+    },
+    "/api/v1/certificates/revocation-notices": {
+      "get": {
+        "operationId": "listRevocationNotices",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevocationNotices"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Say which certificates this deployment issues without a revocation address, and which setting gives them one",
+        "x-trstctl-permission": "certs:read"
       }
     },
     "/api/v1/certificates/validity-readiness": {

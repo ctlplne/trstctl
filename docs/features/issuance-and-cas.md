@@ -253,6 +253,13 @@ reviewed resource: `root:<sha256-of-ca-spec>`,
 `import-existing-ca:<signer-handle>:<sha256-of-chain-der>:root:<sha256-of-ca-spec>`,
 binding the reviewed chain to the exact signer-held key handle.
 
+Which credential opens or approves a ceremony: a token from `trstctl token create` is
+minted on the deployment host, and once the tenant has a member it can do neither, and it
+cannot switch on single-operator mode. Use the console as a tenant administrator, or an
+access key made there (**Operations**, **People and roles**, **Sessions and access keys**),
+or a token from `trstctl-cli access tokens create` run with that administrator's credential.
+The refusal names the same credentials.
+
 For a key that trstctl must create, use `prepare_existing_ca` with the public
 external issuer chain and child CA profile. After two distinct custodians
 approve, `POST /api/v1/ca/authorities/imported/csr` reserves a tenant-bound
@@ -1096,6 +1103,15 @@ An empty `items` array honestly means that the tenant has no affected deployed
 certificate rows.
 
 ### Revocation: OCSP and CRLs (F47)
+
+**A certificate names where to check revocation only if you tell the server its public
+address.** The server answers revocation checks on its own, but it never guesses the address
+that clients reach it by. For the built-in CA set `ca.publication_base_url`
+(`TRSTCTL_CA_PUBLICATION_BASE_URL`); for CAs you create in trstctl set
+`ca.hierarchy_revocation_base_url` (`TRSTCTL_CA_HIERARCHY_REVOCATION_BASE_URL`) before you
+create the CA. Without them certificates carry no CRL or OCSP address. `trstctl --check-config`
+and the start say so, the Protocols, CA and Certificates pages show the same sentence, and
+`trstctl-cli` prints it beside the answer of a command that issues a certificate.
 
 When a certificate must stop being trusted before it expires, you **revoke** it and
 publish that fact two ways. A **[CRL](../glossary.md)** is a signed list of revoked

@@ -339,6 +339,14 @@ func (s *Server) pkiOperation(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.messageFailures.record(source)
 		s.countRefusal("message")
+		// A message that cannot be read leaves no record, so an unauthenticated sender cannot
+		// fill the tenant's history. A message that was read far enough to see that its signing
+		// key is too weak is a device with a settings problem, and the operator hears about it.
+		if detail := enrollmentdiag.KeyRefusalDetail(err); detail != "" {
+			s.emitFailure(r, enrollmentdiag.ClassifySCEP(enrollmentdiag.StepOrder, "badRequest", err), "scep:pkiOperation", "")
+			http.Error(w, "scep: bad request: "+detail, http.StatusBadRequest)
+			return
+		}
 		http.Error(w, "scep: bad request", http.StatusBadRequest)
 		return
 	}
@@ -481,8 +489,9 @@ func (s *Server) pkiOperation(w http.ResponseWriter, r *http.Request) {
 		failed := baseEvidence
 		failed.Outcome = "failed"
 		failed.Detail = "The signer-backed issuance path refused this request; inspect the profile and signer evidence before retrying."
-		if detail := crypto.SubjectKeyRefusalDetail(rerr); detail != "" {
-			failed.Detail = "The subject key was refused: " + detail + "."
+		keyDetail := enrollmentdiag.KeyRefusalDetail(rerr)
+		if keyDetail != "" {
+			failed.Detail = "The subject key was refused: " + keyDetail + "."
 		}
 		s.emitAttempt(r.Context(), EventIssuanceObserved, failed)
 		diagnosis := enrollmentdiag.ClassifySCEP(enrollmentdiag.StepIssue, "badRequest", rerr)
@@ -492,6 +501,10 @@ func (s *Server) pkiOperation(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		s.emitFailure(r, diagnosis, "scep:"+req.TransactionID, identityRef)
+		if keyDetail != "" {
+			http.Error(w, "scep: enrollment refused: "+keyDetail, http.StatusForbidden)
+			return
+		}
 		http.Error(w, "scep: enrollment refused", http.StatusForbidden)
 	default:
 		// M0085: like EST, withhold the reply when the allow decision cannot be

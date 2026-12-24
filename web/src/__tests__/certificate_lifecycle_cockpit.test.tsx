@@ -447,7 +447,7 @@ describe("Certificate Lifecycle cockpit", () => {
       .mockReturnValue({ ...state, user: { tenant_id: "tenant-1", subject: "operator", permissions: ["certs:read", "owners:read"] } });
     try {
       renderPage();
-      await screen.findByText("jobs.example.test");
+      await screen.findAllByText("jobs.example.test");
       await waitFor(() => expect(apiMock.owners).toHaveBeenCalled());
       expect(screen.queryByText(ownerID)).not.toBeInTheDocument();
       expect(await screen.findByText("Owner record unavailable")).toBeInTheDocument();

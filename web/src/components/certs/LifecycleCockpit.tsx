@@ -783,7 +783,13 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
                 to={deadUrgent > 0 ? "/notifications?status=dead" : "/notifications"}
                 className="mt-2 inline-block text-sm font-semibold text-brand-accent hover:underline"
               >
-                {t(deadUrgent > 0 ? "certificateCockpit.alert.repair" : "certificateCockpit.alert.review")}
+                {t(
+                  deadUrgent > 0
+                    ? "certificateCockpit.alert.repair"
+                    : routingObserved && !routingReady
+                      ? "certificateCockpit.alert.setup"
+                      : "certificateCockpit.alert.review",
+                )}
               </Link>
             )}
           </div>
@@ -801,7 +807,9 @@ function MetricLink({ label, metric, to, urgent = false, value }: { label: strin
       <span className="block text-caption text-muted-foreground">{label}</span>
       <span
         data-metric={metric}
-        className={urgent ? "mt-2 block text-2xl font-semibold tabular-nums text-risk-critical" : "mt-2 block text-2xl font-semibold tabular-nums"}
+        className={
+          urgent && value !== 0 ? "mt-2 block text-2xl font-semibold tabular-nums text-risk-critical" : "mt-2 block text-2xl font-semibold tabular-nums"
+        }
       >
         {value}
       </span>

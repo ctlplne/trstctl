@@ -2,6 +2,13 @@ import type { Certificate, Identity } from "@/lib/api";
 import type { MessageKey } from "@/i18n/messages";
 import { replaceFoundCertificateHref } from "@/lib/foundCertificate";
 
+// One way to write a subject in the certificate list: the name, without "CN=". The detail
+// view keeps the full subject.
+export function subjectName(subject: string): string {
+  const match = /(?:^|[,/]\s*)CN=([^,/]+)/i.exec(subject);
+  return match ? match[1].trim() : subject;
+}
+
 // Display only: never use this fallback to match an identity or authorize a
 // renewal. SPIFFE certificates legitimately have an empty X.509 subject.
 export function certificateDisplayName(certificate: Pick<Certificate, "id" | "subject" | "sans">): string {

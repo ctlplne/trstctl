@@ -572,8 +572,11 @@ func (p CertificateProfile) RequestFromCSR(info crypto.CSRInfo, fallbackNames []
 // request.
 type Refusal struct {
 	Identifier bool
-	reason     string
-	cause      error
+	// Key marks a refusal of the request's key type or size, so an enrollment
+	// protocol can tell the device which key to replace.
+	Key    bool
+	reason string
+	cause  error
 }
 
 func (r *Refusal) Error() string { return r.reason }
@@ -585,6 +588,23 @@ func (r *Refusal) Unwrap() error { return r.cause }
 // An enrollment protocol answers both alike.
 func RefusedNames(cause error) error {
 	return &Refusal{Identifier: true, reason: cause.Error(), cause: cause}
+}
+
+// refuseKey is refuse for a key that the rule does not accept.
+func refuseKey(format string, args ...any) error {
+	err := refuse(false, format, args...).(*Refusal)
+	err.Key = true
+	return err
+}
+
+// KeyRefusalDetail says why a rule refused the request's key, or returns "" when
+// err is no such refusal.
+func KeyRefusalDetail(err error) string {
+	var refusal *Refusal
+	if errors.As(err, &refusal) && refusal.Key {
+		return refusal.reason
+	}
+	return ""
 }
 
 // refuse builds a Refusal from a format, keeping a wrapped cause.
@@ -603,19 +623,19 @@ func (p CertificateProfile) Validate(r Request) error {
 		return err
 	}
 	if len(p.AllowedKeyAlgorithms) > 0 && !keyAlgorithmAllowed(p.AllowedKeyAlgorithms, r.KeyAlgorithm, r.KeyBits) {
-		return refuse(false, "%s does not allow key algorithm %q (allowed: %s)", id, sizedKeyAlgorithm(r.KeyAlgorithm, r.KeyBits), strings.Join(p.AllowedKeyAlgorithms, ", "))
+		return refuseKey("%s does not allow key algorithm %q (allowed: %s)", id, sizedKeyAlgorithm(r.KeyAlgorithm, r.KeyBits), strings.Join(p.AllowedKeyAlgorithms, ", "))
 	}
 	switch r.KeyAlgorithm {
 	case "RSA":
 		if floor := p.EffectiveMinRSABits(); r.KeyBits < floor {
 			if p.MinRSABits == 0 {
-				return refuse(false, "%s requires RSA keys of at least %d bits (the default when min_rsa_bits is unset), got %d", id, floor, r.KeyBits)
+				return refuseKey("%s refuses this key: RSA-%d is below the %d bits that this rule asks for (the default when min_rsa_bits is unset)", id, r.KeyBits, floor)
 			}
-			return refuse(false, "%s requires RSA keys of at least %d bits, got %d", id, floor, r.KeyBits)
+			return refuseKey("%s refuses this key: RSA-%d is below the %d bits that this rule asks for", id, r.KeyBits, floor)
 		}
 	case "ECDSA":
 		if p.MinECDSABits > 0 && r.KeyBits < p.MinECDSABits {
-			return refuse(false, "%s requires ECDSA curves of at least %d bits, got %d", id, p.MinECDSABits, r.KeyBits)
+			return refuseKey("%s refuses this key: a %d-bit curve is below the %d bits that this rule asks for", id, r.KeyBits, p.MinECDSABits)
 		}
 	}
 	// CR-052: a profile stored before profile writes refused ocspSigning and

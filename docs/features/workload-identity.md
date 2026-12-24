@@ -532,10 +532,22 @@ agent's socket and holds no secret. It uses the names of the examples above; rep
    ```sh
    trstctl-agent --enroll-url https://trstctl.example.test:8443 --bootstrap-token-file host-a.token \
      --ca-bundle agent-trust.pem --server trstctl.example.test:9443 --name host-a \
+     --server-name trstctl.example.test \
      --workload-api-socket /run/trstctl-agent/workload.sock
    ```
 
    The log says "connected" as `host-a` and that the Workload API is serving.
+
+   - **`--server-name`** is the name in the agent channel's certificate. Without it the agent
+     checks its own `--name`, and a mismatch stops it before it spends the token. The control
+     plane's setting is `agent_channel.server_name` (`TRSTCTL_AGENT_CHANNEL_SERVER_NAME`).
+   - **The trust bundle.** `agent-trust.pem` holds the CA of the agent channel. If the HTTPS
+     address of the control plane is issued by another CA (for example a CA you created in
+     trstctl), append that CA's certificate to `agent-trust.pem` too, or give it to
+     `--enroll-ca-bundle`.
+   - **The user and the folder.** The agent and the workload must run as the same user, and the
+     folder of the socket (`/run/trstctl-agent` here) must belong to that user with mode `0700`.
+     A workload that runs as another user cannot open the socket.
 
 4. Run the workload as the user of the selector, with its client pointed at the socket
    (`SPIFFE_ENDPOINT_SOCKET=unix:///run/trstctl-agent/workload.sock`), for example

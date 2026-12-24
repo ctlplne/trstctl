@@ -18111,7 +18111,7 @@ export const messages = {
   "certificateCockpit.automation.unknown": { defaultMessage: "Automation not checked", description: "Unavailable certificate automation evidence." },
   "certificateCockpit.owner.missing": { defaultMessage: "No accountable owner", description: "Certificate has no owner reference." },
   "certificateCockpit.metric.expectedJIT": {
-    defaultMessage: "Short-lived by design",
+    defaultMessage: "Just-in-time and workload credentials",
     description:
       "Active certificates that are meant to end and create no renewal work: just-in-time ones, those that workloads got by attestation, and credentials of brokered agents.",
   },
@@ -18479,8 +18479,13 @@ export const messages = {
     description: "Configured certificate alert route state.",
   },
   "certificateCockpit.alert.unsafe": {
-    defaultMessage: "The urgent route is incomplete: {channels} ready channels and {policies} routing policies were reported.",
+    defaultMessage:
+      "The urgent route is incomplete: {channels} ready channels and {policies} routing policies were reported. Warnings about certificates that need action reach no one until a channel is ready.",
     description: "Incomplete certificate alert route state.",
+  },
+  "certificateCockpit.alert.setup": {
+    defaultMessage: "Set up a notification channel",
+    description: "Link from the incomplete alert route to where a channel is added.",
   },
   "certificateCockpit.alert.deadOne": { defaultMessage: "1 urgent alert is dead and needs repair.", description: "One dead urgent certificate alert." },
   "certificateCockpit.alert.deadMany": {
@@ -18545,6 +18550,45 @@ export const messages = {
     defaultMessage: "Certificate rules",
     description: "Primary navigation item.",
   },
+  "revocationGap.heading": {
+    defaultMessage: "Some certificates cannot be checked for revocation",
+    description: "Heading of the notice that certificates name no revocation address.",
+  },
+  "profiles.description.review": {
+    defaultMessage:
+      "Control what machines may request: key strength, allowed names and uses, certificate lifetime, and renewal method. Every active rule change is reviewed before it takes effect and creates a new version, so an old decision stays explainable.",
+    description: "Certificate rules page description when the review setting is not known.",
+  },
+  "profiles.description.secondOperator": {
+    defaultMessage:
+      "Control what machines may request: key strength, allowed names and uses, certificate lifetime, and renewal method. Every active rule change waits for a second operator's review and creates a new version, so an old decision stays explainable.",
+    description: "Certificate rules page description when a second operator must review changes.",
+  },
+  "profiles.description.singleOperator": {
+    defaultMessage:
+      "Control what machines may request: key strength, allowed names and uses, certificate lifetime, and renewal method. Single-operator mode is on, so you approve your own rule changes in Approvals. Each change creates a new version, so an old decision stays explainable.",
+    description: "Certificate rules page description when single-operator mode is on.",
+  },
+  "profiles.protocols.column": { defaultMessage: "Protocols", description: "Column of the certificate rules list: the protocols a rule serves." },
+  "profiles.protocols.any": { defaultMessage: "Any", description: "Shown when a certificate rule names no protocols." },
+  "profiles.issuingCA.column": { defaultMessage: "Issuing CA", description: "Column of the certificate rules list: the CA a rule issues from." },
+  "profiles.issuingCA.default": {
+    defaultMessage: "This deployment's CA",
+    description: "Shown when a certificate rule names no CA of its own.",
+  },
+  "profiles.names.column": { defaultMessage: "Allowed names", description: "Column of the certificate rules list: the name suffixes a rule allows." },
+  "profiles.names.any": { defaultMessage: "Any name", description: "Shown when a certificate rule limits no names." },
+  "profiles.usedBy.column": { defaultMessage: "Used by", description: "Column of the certificate rules list: where a rule applies." },
+  "profiles.usedBy.none": {
+    defaultMessage: "Nothing names it; only requests that ask for it",
+    description: "Shown when no default, challenge policy or account key names a certificate rule.",
+  },
+  "profiles.usedBy.deploymentDefault": {
+    defaultMessage: "Default rule of this deployment",
+    description: "A certificate rule is the deployment default for protocols that name no rule.",
+  },
+  "profiles.usedBy.scepPolicy": { defaultMessage: "SCEP challenge policy {name}", description: "A SCEP challenge policy pins a certificate rule." },
+  "profiles.usedBy.acmeKey": { defaultMessage: "ACME account key {name}", description: "An ACME external account key pins a certificate rule." },
   "profiles.approval.checkbox": {
     defaultMessage: "Require approval",
     description: "Checkbox for the additional approval requirement on this certificate rule.",
@@ -31481,7 +31525,8 @@ export const messages = {
     description: "A notice that no notification channel can carry yet.",
   },
   "notifications.failure.waitingHelp": {
-    defaultMessage: "Nothing was sent. This installation has no notification channel yet. Set one up under Notifications, and this notice goes out by itself.",
+    defaultMessage:
+      "Nothing was sent. This installation has no notification channel yet. Choose Add channel on this page, and this notice goes out by itself. To try it in a laboratory, run a mail catcher on this machine, add an email channel that points to it, and read the mail there.",
     description: "What to do when a notice waits because no notification channel exists.",
   },
   "notifications.failure.retryAutomation": {

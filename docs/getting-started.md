@@ -559,6 +559,16 @@ identifies your workspace. The standalone server generates it during first
 setup. The Compose example uses a different ID. Passing an unknown UUID to
 `--tenant` can create a separate workspace with an empty inventory.
 
+**Which credential does what.** A token from `trstctl token create` is minted on the
+deployment host. It is the right credential for reading and for scripted issuance, but once
+the tenant has a member it cannot open or approve a CA ceremony, and it cannot switch on
+single-operator mode. Those answer only to a credential that this tenant minted: an access
+key that a tenant administrator makes in the console (**Operations**, **People and roles**,
+**Sessions and access keys**), or a token from `trstctl-cli access tokens create` run with
+that administrator's credential. On a one-person install, sign in to the console, make an
+access key for yourself there, and use it for ceremonies and for single-operator mode. The
+refusal says the same.
+
 This command uses the private host socket to select the claimed workspace.
 It prints the UUID on the terminal and passes a read-only, 15-minute token to
 the CLI. The subshell discards the token when it exits. Keep shell tracing off.
@@ -713,7 +723,10 @@ the public certificate, its chain and serial number. External X.509 issuers requ
 certificate. Check the root name, signing algorithm and approval threshold.
 Start the reviewed ceremony, then share its ID with the independent custodians.
 If your tenant permits single-operator approval, its sole operator can confirm
-that approval explicitly. Refresh approvals and choose **Create approved root
+that approval explicitly. A token from the host command (`trstctl token create`)
+cannot open or approve the ceremony or switch single-operator mode on; sign in to the
+console as the administrator, or use an access key you made there (see
+[which credential does what](#optional-cli-token-for-the-bare-binary)). Refresh approvals and choose **Create approved root
 CA**. The guide checks the new root in the tenant's active CA inventory before
 saving its ID. If the connection drops during creation, sign back in as the operator who
 opened the ceremony. Open the guide's built-in CA choice again, even in a new

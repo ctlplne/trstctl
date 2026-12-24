@@ -112,6 +112,9 @@ func RunWithExtraMigrations(ctx context.Context, cfg *config.Config, extraMigrat
 	for _, unknown := range cfg.UnknownSettings {
 		logger.Warn("this name in the settings file is not a setting of this release and has no effect", slog.String("name", unknown.Name), slog.String("did_you_mean", unknown.Meant))
 	}
+	for _, notice := range append(cfg.RevocationNotices(), cfg.AlertNotices()...) {
+		logger.Warn(notice)
+	}
 	if threshold := memlimit.Apply(); threshold > 0 {
 		logger.Info("the heap stays inside this container's memory limit", slog.Int64("bytes", threshold))
 	}
@@ -1123,6 +1126,7 @@ func buildRunDepsWithCustody(ctx context.Context, cfg *config.Config, st *store.
 		TelemetryReporter:               outbound.telemetryReporter,
 		PublicationBaseURL:              cfg.CA.PublicationBaseURL,
 		PublicationHTTPAddr:             cfg.CA.PublicationHTTPAddr,
+		RevocationNotices:               cfg.RevocationNotices(),
 		APIOptions:                      []api.Option{kubernetesCSRPostureFromConfig(st), kubernetesCertManagerPostureFromConfig(st), kubernetesNativeCertificatePostureFromConfig(st), kubernetesTrustBundlePostureFromConfig(st), kubernetesTrustRolloutsFromConfig(st)},
 		CACertFile:                      cfg.CA.CertFile, CAPublicCertFile: cfg.CA.PublicCertFile, LeafProfile: leafProfileFromConfig(cfg), TenantDNSNamespaces: cfg.CA.TenantDNSNamespaces, HierarchyRevocationBaseURL: cfg.CA.HierarchyRevocationBaseURL, CAHierarchyRequireRevocationPointers: cfg.CA.GovernanceModeValue() == config.GovernanceRegulated, RegulatedGovernance: cfg.CA.GovernanceModeValue() == config.GovernanceRegulated, CACeremonyMinApprovals: cfg.CA.CeremonyApprovalFloor(), CARolloverDraftBandMonths: cfg.CA.RolloverDraftBandMonths, APITokenMaxLifetime: apiTokenMaxLifetimeFromConfig(cfg), DefaultProfile: cfg.CA.DefaultProfile,
 		PolicyModule: cfg.CA.Policy.Module, EnablePolicyGate: cfg.CA.Policy.Enabled,
@@ -2311,6 +2315,20 @@ func siblingBinary(name string) (string, error) {
 	return filepath.Join(filepath.Dir(exe), name), nil
 }
 
+// explainBundledPostgresFailure says what to do when the bundled database cannot run.
+// "initdb: no such file or directory" means the system lacks a library the bundled
+// binary needs, which is how the container image is built: it carries the control
+// plane alone.
+func explainBundledPostgresFailure(err error) error {
+	text := err.Error()
+	if !strings.Contains(text, "initdb") || !strings.Contains(text, "no such file or directory") {
+		return err
+	}
+	return fmt.Errorf("the bundled PostgreSQL cannot run on this system, which usually means this container image: it carries no database. "+
+		"Point trstctl at an external PostgreSQL with TRSTCTL_POSTGRES_MODE=external and TRSTCTL_POSTGRES_DSN, "+
+		"or start the Compose evaluation (docker compose -f deploy/docker/docker-compose.yml up -d --wait), which brings its own database: %w", err)
+}
+
 // openDatastore resolves the PostgreSQL datastore per config (R4.5). External mode
 // connects to a deployed cluster by DSN. Bundled mode starts the embedded
 // single-node Postgres for evaluation and returns a stop function (nil for
@@ -2334,7 +2352,7 @@ func openDatastore(pg config.Postgres, logger *slog.Logger) (dsn string, stop fu
 		dsn, stop, err := startBundledPostgres(pg)
 		done()
 		if err != nil {
-			return "", nil, err
+			return "", nil, explainBundledPostgresFailure(err)
 		}
 		logger.Info("bundled PostgreSQL ready", slog.Int("port", bundledPort(pg)))
 		return dsn, stop, nil

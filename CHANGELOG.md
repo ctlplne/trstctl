@@ -20,6 +20,18 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   PAM review rule that approves its author's own request records the operator's reason, or who approved alone and why. The
   CSI drivers and the co-sign server stop within two seconds of an open call. A token that may not issue gets a 403 that names
   `certs:issue` from the CSR approver, and the issuer reports it as a refused token.
+- A device agent whose first connection fails keeps its token: before it spends it, the agent checks that it can reach the
+  agent channel and verify its name and CA, and the message names the names the server's certificate has and the option
+  (`--server-name`). An agent that enrolled and never connected is in **Agents** as "enrolled, never connected", and the
+  `409` that refuses a new token names how to revoke it. **Certificate rules** shows each rule's default and longest
+  lifetime, protocols, issuing CA, allowed names and where it is used. Enrollment failures say which key was refused ("RSA-1024
+  is below the 2048 bits that this rule asks for", "the key type P-192 is not supported"), a SCEP request signed with a weak key
+  leaves a row, and the device hears the same sentence. `--check-config`, the start, **Protocols**, **CA hierarchy**,
+  **Certificates** and `trstctl-cli` (beside the answer of a command that issues a certificate) say when certificates name no
+  revocation address and which setting gives them one, and when warnings have no channel. The image without a database setting
+  says it needs an external PostgreSQL. The setup link says which part to replace, **Certificates** shows the name without
+  `CN=` sorted by expiry, zero counters are no longer red, and the card that counted "short-lived by design" is named for what it
+  counts.
 - A certificate that a network scan or a host agent found carries its names, key algorithm and size and signature
   algorithm (`key_bits`, `signature_algorithm` in the certificate list and the cryptographic inventory), so RSA-1024 and
   SHA-1 are rated weak even when the certificate bytes were not kept. A certificate seen again takes what the first

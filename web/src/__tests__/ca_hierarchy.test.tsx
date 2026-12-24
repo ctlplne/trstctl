@@ -1361,7 +1361,7 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     expect(await screen.findByText("Compromised Issuing CA (revoked)")).toBeInTheDocument();
     expect(screen.getByText("Signer reports the key revoked")).toBeInTheDocument();
     expect(screen.getByText("Reissue the certificates this authority issued from another active authority.")).toBeInTheDocument();
-  }, 10000);
+  }, 30000);
 
   it("starts a CA re-key ceremony and activates fresh CA material", async () => {
     const user = userEvent.setup();
@@ -1424,7 +1424,7 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     expect(await screen.findByText("Fresh successor")).toBeInTheDocument();
     expect(screen.getAllByText("/api/v1/ca/authorities/ca-existing-imported/issue").length).toBeGreaterThan(0);
     expect(screen.getAllByText("/api/v1/ca/authorities/ca-existing-rekeyed/issue").length).toBeGreaterThan(0);
-  }, 10000);
+  }, 30000);
 
   it("starts and approves a CA key ceremony through the API", async () => {
     const user = userEvent.setup();

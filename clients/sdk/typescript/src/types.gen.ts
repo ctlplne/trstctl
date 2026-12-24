@@ -3951,6 +3951,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/certificates/revocation-notices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Say which certificates this deployment issues without a revocation address, and which setting gives them one */
+        get: operations["listRevocationNotices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/certificates/validity-readiness": {
         parameters: {
             query?: never;
@@ -28957,8 +28974,16 @@ export interface components {
             created_by?: string;
             /** Format: uuid */
             id: string;
+            /** @description Name of the private CA the active version issues from. Empty when the rule uses the deployment's own CA or an external one. Only the list carries it. */
+            issuing_ca?: string;
             name: string;
             spec?: components["schemas"]["CertificateProfileSpec"];
+            /** @description Where the active version of the rule is used: the deployment default, SCEP challenge policies and ACME external account keys that name it. Only the list carries it. */
+            used_by?: {
+                /** @enum {string} */
+                kind: "deployment_default" | "scep_challenge_policy" | "acme_external_account_key";
+                name?: string;
+            }[];
             version: number;
         };
         ProfileApprovalResponse: {
@@ -29648,6 +29673,10 @@ export interface components {
             stale: number;
             unparseable: number;
             unreachable: number;
+        };
+        RevocationNotices: {
+            /** @description One sentence for each kind of CA whose certificates name no revocation address, with the setting that gives them one. Empty when every kind has one. */
+            notices: string[];
         };
         RevocationProbeNow: {
             /** @description The request's probe bucket (manual:<minute>), which its relay observations carry. */
@@ -45154,6 +45183,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PKISecretLeafRecovery"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listRevocationNotices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevocationNotices"];
                 };
             };
             /** @description client error */

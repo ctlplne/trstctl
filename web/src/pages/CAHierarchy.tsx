@@ -27,6 +27,7 @@ import { DataGrid, type DataGridColumn } from "@/components/DataGrid";
 import { Dialog } from "@/components/Dialog";
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
+import { RevocationGapNotice } from "@/components/RevocationGapNotice";
 import { PageTabs, tabPanelProps } from "@/components/PageTabs";
 import { CAOverview } from "@/components/ca";
 import { EdgeDelegationsPanel } from "@/components/EdgeDelegationsPanel";
@@ -813,6 +814,7 @@ export function CAHierarchy() {
           </Button>
         }
       />
+      <RevocationGapNotice />
 
       <PageTabs
         tabs={[

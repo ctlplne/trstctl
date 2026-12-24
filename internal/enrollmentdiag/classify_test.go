@@ -4,10 +4,15 @@ package enrollmentdiag_test
 
 import (
 	"errors"
+	"fmt"
 	"net"
+	"strings"
 	"testing"
+	"time"
 
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/enrollmentdiag"
+	"trstctl.com/trstctl/internal/profile"
 )
 
 // A wrong diagnosis is worse than none (epic I4).
@@ -225,5 +230,24 @@ func TestClassifyADCSNamesTheTemplateDeniedCode(t *testing.T) {
 	got := enrollmentdiag.ClassifyADCS(enrollmentdiag.StepAuthorize, "adcs: request 0 not issued (denied, 0x80094012)", nil)
 	if got.Cause != enrollmentdiag.CauseTemplateACLDenied || got.Remediation == "" {
 		t.Fatalf("diagnosis = %+v; want the template ACL cause with a remediation", got)
+	}
+}
+
+func TestKeyRefusalsSayTheKeyTypeOrSize(t *testing.T) {
+	rule := profile.CertificateProfile{Name: "servers-short", Version: 1, AllowedEKUs: []string{"serverAuth"}}
+	small := rule.Validate(profile.Request{KeyAlgorithm: "RSA", KeyBits: 1024, RequestedEKUs: []string{"serverAuth"}, TTL: time.Hour, Protocol: "est"})
+	curve := fmt.Errorf("est: invalid CSR: %w", &crypto.UnsupportedKeyError{Detail: "the key type P-192 is not supported"})
+	for name, tc := range map[string]struct {
+		err  error
+		says string
+	}{
+		"too small":   {small, "RSA-1024 is below the 2048 bits that this rule asks for"},
+		"unsupported": {curve, "the key type P-192 is not supported"},
+	} {
+		for _, d := range []enrollmentdiag.Diagnosis{enrollmentdiag.ClassifyEST(enrollmentdiag.StepAuthorize, 403, tc.err), enrollmentdiag.ClassifySCEP(enrollmentdiag.StepIssue, "badRequest", tc.err), enrollmentdiag.ClassifyCMP(enrollmentdiag.StepIssue, enrollmentdiag.CMPReasonUnknown, tc.err)} {
+			if d.Cause != enrollmentdiag.CauseKeyRefused || !strings.Contains(d.Summary, tc.says) {
+				t.Errorf("%s over %s: cause %q, summary %q; want a key refusal saying %q", name, d.Protocol, d.Cause, d.Summary, tc.says)
+			}
+		}
 	}
 }

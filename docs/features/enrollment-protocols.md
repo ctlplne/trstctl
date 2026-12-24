@@ -71,6 +71,10 @@ and caps validity at eight hours, a new enrollment and a renewal for
 certificate's issuer and the interval from `NotBefore` to `NotAfter`.
 If you add a second profile, choose the intended one before the next renewal.
 
+The **Certificate rules** page answers "what decides the lifetime?" for each rule: its default and
+longest lifetime, its protocols, the CA that issues from it, the names it allows, and where it is
+used (the default rule of the deployment, a SCEP challenge policy or an ACME account key that pins it).
+
 ### Issue for a year
 
 EST, SCEP and CMP clients name no lifetime, so the profile decides. Printers, network
@@ -208,6 +212,12 @@ full subject and alternative names stay the same. The device can change
 keys. A bootstrap token or a matching hostname alone cannot transfer
 ownership. Check the new fingerprint in **Certificates** and verify which
 certificate the device actually installed before retiring the old one.
+
+**Which certificate must sign a renewal.** The owner moves only when the request is
+authenticated by the device's current certificate that has an owner assigned directly. A
+certificate that has been replaced, one without an owner of its own, or a certificate of
+another CA gives the new certificate no owner. The same holds for ACME, EST and SCEP renewals:
+sign the renewal with the newest certificate, and assign the owner in **Ownership** first.
 
 trstctl checks standing again when the validated renewal enters the issuance
 worker, after reading the CSR and waiting in the queue. A revocation decision
@@ -419,11 +429,24 @@ SCEP here always needs a challenge, and a challenge is one-time. A device with n
 MDM gets one the way an MDM does: create an `hmac-dynamic` policy (provider
 `jamf`; the name only selects this challenge mode), store `username:password` in
 the secret store, and let whoever provisions devices fetch one challenge per
-device from the policy's page:
+device from the policy's page.
 
-```sh
-curl --fail --user "$USER:$PASSWORD" "https://trstctl.example.test/scep/mscep_admin/$POLICY_ID"
-```
+1. Store the user name and password under a name of your choice, here `scep-admin`. The secret
+   store has to be on (`TRSTCTL_SECRETS_ENABLE_API=true`).
+
+   ```sh
+   umask 077
+   printf '{"name":"scep-admin","value":"%s:%s"}\n' "$SCEP_USER" "$SCEP_PASSWORD" > scep-admin.json
+   trstctl-cli secrets store put -f scep-admin.json
+   rm scep-admin.json
+   ```
+
+2. Create the policy with `challenge_credential_ref` set to `secret://scep-admin`.
+3. Fetch a challenge for each device:
+
+   ```sh
+   curl --fail --user "$SCEP_USER:$SCEP_PASSWORD" "https://trstctl.example.test/scep/mscep_admin/$POLICY_ID"
+   ```
 
 The page shows the challenge between `<B>` and `</B>`. The device puts it in the
 `challengePassword` attribute of its request (`challengePassword = CHALLENGE` in

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 )
@@ -16,6 +17,8 @@ type tokenEndNotice struct {
 	next http.RoundTripper
 	out  io.Writer
 	once sync.Once
+	// noticed keeps a note that the server sends with an answer to one line per command.
+	noticed sync.Once
 }
 
 // withTokenEndNotice returns client with a tokenEndNotice. The caller's client stays as
@@ -39,6 +42,9 @@ func (n *tokenEndNotice) RoundTrip(req *http.Request) (*http.Response, error) {
 			_, _ = fmt.Fprintf(n.out, "note: this API token ends %s, in %s. Before then make a new one (trstctl-cli access tokens create), use it wherever this one is used, and revoke this one.\n",
 				end.UTC().Format("2006-01-02 15:04 UTC"), timeLeft(time.Until(end)))
 		})
+	}
+	if notice := strings.TrimSpace(resp.Header.Get("Trstctl-Notice")); notice != "" {
+		n.noticed.Do(func() { _, _ = fmt.Fprintf(n.out, "note: %s\n", notice) })
 	}
 	return resp, nil
 }

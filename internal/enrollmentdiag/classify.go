@@ -145,9 +145,9 @@ func classifyCommon(p Protocol, step Step, err error) (Diagnosis, bool) {
 		return Diagnose(p, orDefault(step, StepIssue), CauseCapacityFull), true
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return Diagnose(p, orDefault(step, StepIssue), CauseTimedOut), true
-	case crypto.RefusedSubjectKey(err):
+	case RefusedKey(err):
 		d := Diagnose(p, orDefault(step, StepIssue), CauseKeyRefused)
-		if detail := crypto.SubjectKeyRefusalDetail(err); detail != "" {
+		if detail := KeyRefusalDetail(err); detail != "" {
 			d.Summary = "The key in the request was refused: " + detail + "."
 		}
 		return d, true
@@ -155,6 +155,20 @@ func classifyCommon(p Protocol, step Step, err error) (Diagnosis, bool) {
 		return identityMismatch(p, step, err), true
 	}
 	return Diagnosis{}, false
+}
+
+// RefusedKey reports whether err refuses the key of a request: a weak or compromised
+// key, a key type the server does not support, or a key below what the rule asks for.
+func RefusedKey(err error) bool {
+	return crypto.RefusedSubjectKey(err) || profile.KeyRefusalDetail(err) != ""
+}
+
+// KeyRefusalDetail says which key was refused and why, or returns "".
+func KeyRefusalDetail(err error) string {
+	if detail := crypto.SubjectKeyRefusalDetail(err); detail != "" {
+		return detail
+	}
+	return profile.KeyRefusalDetail(err)
 }
 
 // identityMismatch names what differs between a renewal request and the
