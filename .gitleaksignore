@@ -335,3 +335,6 @@ edaee0a96a2be7057b1713cbdaa377b5c83909ef:internal/orchestrator/c0543_event_refs_
 526ddde041dab1ceb82955ede81121c3814c6672:internal/connector/acm/acmtest/acmtest.go:generic-api-key:244
 # OIDC runbook: the matched value is the setting name TRSTCTL_SECRETS_ENABLE_API after the words "secrets surface"; not a credential.
 fe0094fce2d8d2ece6fb5fc8588239035de8a3ff:docs/operator/oidc-runbooks/index.md:generic-api-key:98
+# Typed-facts test: the matched values are made-up UUIDs (…7f11 and …7f12) under the names "client_secret" and "token_id" that the rule must leave out; not credentials.
+a17b39f559707c9c9a390a9814952e97d6399e74:internal/api/mcp_change_facts_test.go:generic-api-key:146
+a17b39f559707c9c9a390a9814952e97d6399e74:internal/api/mcp_change_facts_test.go:generic-api-key:147
