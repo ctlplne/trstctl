@@ -216,7 +216,7 @@ const expiryTransferFilter = `d.next_key='' AND o.expiry_due_at IS NULL
  AND ((d.state='accepted' AND o.status='delivered' AND o.expiry_responder_ref=d.actor_ref)
       OR (d.state='changed' AND o.status<>'processing'))
  AND (o.expiry_certificate_id=c.id OR (o.expiry_certificate_id IS NULL AND split_part(o.idempotency_key,':',2)=c.id::text))
- AND ((c.status='active' AND c.not_after>$1) OR
+ AND ((` + endsInServiceSQL + ` AND c.not_after>$1) OR
       (c.status='superseded' AND c.not_after IS NOT NULL AND
         (d.recovery->>'state'='reopened' OR o.idempotency_key LIKE '` + ExpiryRecoveryRequestPrefix + `%')))
  AND c.issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'

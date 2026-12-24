@@ -949,9 +949,25 @@ this requires the earlier personal delivery and its recorded acceptance.
 Verify the live endpoints separately before closing the incident.
 
 The deadline starts when each personal warning is queued. It is the earlier
-of the configured window and half the remaining time to certificate expiry.
-The default is 24 hours. Set a duration between `1m` and `168h`. The
-leader checks deadlines on its lifecycle sweep, normally once per minute.
+of the configured window and an equal share of the time that is left: the
+person who is asked, each backup who can still be asked and the team get the same
+part. An owner with one backup and a certificate that ends in six minutes has
+two minutes, the backup two more, and the last two are left for the team.
+The default window is 24 hours. Set a duration between `1m` and `168h`. When a
+deadline passes, the leader passes the request on within seconds.
+
+People cannot carry certificates that live for minutes: the first warning comes in the
+last sixth of the lifetime, which is one minute for a certificate of six. Let the
+renewal recover by itself there (a failed one is tried again after a tenth of the
+time that is left), send the warnings to a team address or an on-call service, and use
+personal requests for certificates that live for days. To rehearse a personal request, use
+a certificate that lives for some hours.
+
+A server that refuses its new certificate keeps the old one. The inventory then calls the
+old certificate replaced, and its end still counts: the team's warning and the personal
+request say that a server did not take the replacement, and the warning ends when that server
+serves it.
+
 Existing notices keep their original deadline after restart. Earlier releases’
 messages without a timer remain historical. Keep the email route and lifecycle
 scheduler running. A broken channel can delay or prevent an escalation email.

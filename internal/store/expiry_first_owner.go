@@ -49,7 +49,7 @@ const pendingExpiryContactFilter = `o.expiry_contact_checked_at IS NOT NULL AND 
  AND (o.idempotency_key='expiry:'||c.id::text OR
       (split_part(o.idempotency_key,':',1)='expiry-unanswered'
        AND split_part(o.idempotency_key,':',2)=c.id::text AND ` + expiryAssignmentChangedSQL + `))
- AND c.status='active'
+ AND ` + endsInServiceSQL + `
  AND c.issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
  AND c.not_after > $1 AND c.not_after < $2
  AND (c.owner_id IS NOT NULL OR EXISTS (SELECT 1 FROM expiry_interim_responders ir WHERE ir.tenant_id=c.tenant_id AND ir.responder_id IS NOT NULL) OR EXISTS (

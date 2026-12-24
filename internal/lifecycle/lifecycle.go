@@ -19,6 +19,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -285,7 +286,7 @@ func (m *Manager) AlertExpiringAt(ctx context.Context, tenantID string, now time
 				return alerted, err
 			}
 			if notice == nil {
-				alert.Detail += ". No eligible personal contact. Check owner attestation, active members, permitted domains and backups."
+				alert.Detail = strings.TrimSuffix(alert.Detail, ".") + ". No eligible personal contact. Check owner attestation, active members, permitted domains and backups."
 			}
 		}
 		payload, err := json.Marshal(alert)

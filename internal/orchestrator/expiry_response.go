@@ -310,7 +310,7 @@ func (o *Orchestrator) queueExpiryFollowup(ctx context.Context, tx pgx.Tx, a not
 	} else {
 		a.Response = &notify.ExpiryRequest{ResponderRef: d.NextRef, Position: d.NextPosition, DueAt: *d.NextDue, Assignment: a.Response.Assignment, Ownership: a.Response.Ownership}
 		a.Recipient = &notify.AlertRecipient{Kind: "certificate_backup", Subject: d.NextBinding}
-		a.Detail = notify.ExpiryInstructions(d.NextPosition, true, *d.NextDue)
+		a.Detail = notify.InstructionsFor(a.Detail, notify.ExpiryInstructions(d.NextPosition, true, *d.NextDue))
 		if afterAccept && d.State == "escalated" {
 			a.Detail = "The person who accepted can no longer respond. " + a.Detail
 		}

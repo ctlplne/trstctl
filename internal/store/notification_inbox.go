@@ -47,7 +47,8 @@ type NotificationOutboxRecord struct {
 	ExpiryTransferred bool
 	ExpiryAcceptedAt  *time.Time
 	ExpiryRecovery    *ExpiryRecovery
-	// CertificateRenewed is true for an expiry notice whose certificate a newer one has replaced.
+	// CertificateRenewed is true for an expiry notice whose certificate a newer one has replaced
+	// wherever it was served.
 	CertificateRenewed bool
 }
 
@@ -161,9 +162,10 @@ func scanNotificationOutbox(row notificationOutboxScanner) (NotificationOutboxRe
 }
 
 // certificateSupersededSQL is true when the certificate that an expiry notice in o names has
-// been replaced by a newer one. Use it only where o is an expiry notice, whose payload is JSON.
+// been replaced by a newer one, and no endpoint still serves it. Use it only where o is an
+// expiry notice, whose payload is JSON.
 const certificateSupersededSQL = `EXISTS (SELECT 1 FROM certificates c
-	 WHERE c.tenant_id = o.tenant_id AND c.status = 'superseded'
+	 WHERE c.tenant_id = o.tenant_id AND c.status = 'superseded' AND NOT ` + servedThoughReplacedSQL + `
 	   AND c.id::text = convert_from(o.payload, 'UTF8')::jsonb->>'certificate_id')`
 
 func notificationOutboxSelectSQL(where string) string {

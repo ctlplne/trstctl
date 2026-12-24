@@ -46,6 +46,15 @@ func (s *Server) nextLifecycleSweep(ctx context.Context, started time.Time) time
 			wait = min(wait, time.Until(due))
 		}
 	}
+	if s.notifications != nil && s.notifications.ExpiryOwners() != nil {
+		due, found, err := s.store.NextExpiryAnswerDue(ctx, time.Now().UTC(), interval)
+		if err != nil && ctx.Err() == nil && s.logger != nil {
+			s.logger.Warn("lifecycle scheduler could not read when the next personal request runs out", slog.String("error", err.Error()))
+		}
+		if err == nil && found {
+			wait = min(wait, time.Until(due))
+		}
+	}
 	return max(wait, min(interval, minLifecycleSweepGap))
 }
 

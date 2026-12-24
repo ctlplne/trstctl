@@ -131,6 +131,7 @@ func firstExpiryNotice(group Alert, next *ExpiryTarget) *Alert {
 	if b := next.Request.Ownership; b != nil && b.Interim {
 		a.Detail = InterimExpiryInstructions(next.Request.Position, next.Request.DueAt)
 	}
+	a.Detail = InstructionsFor(group.Detail, a.Detail)
 	return &a
 }
 
@@ -141,9 +142,24 @@ func (e *ExpiryOwners) responseWindow() time.Duration {
 	return e.window
 }
 
-// Keep time for a backup before expiry, even for short-lived credentials.
-func (e *ExpiryOwners) deadline(now, notAfter time.Time) time.Time {
-	return now.Add(min(e.responseWindow(), notAfter.Sub(now)/2)).UTC().Truncate(time.Microsecond)
+// deadline shares what is left of the certificate equally among the person who is asked now,
+// the backups who can still be asked, and the team, who hears about it when nobody answered.
+// So the last backup of a short-lived certificate gets as much time as the first person.
+func (e *ExpiryOwners) deadline(now, notAfter time.Time, backups int) time.Time {
+	return now.Add(min(e.responseWindow(), notAfter.Sub(now)/time.Duration(backups+2))).UTC().Truncate(time.Microsecond)
+}
+
+// ReplacementNotInstalled is why somebody hears about a certificate that the inventory already
+// replaced.
+const ReplacementNotInstalled = "Its replacement was issued, but a server did not take it and still uses this certificate. Open the last delivery to that server to see why."
+
+// InstructionsFor puts the reason of a request in front of its instructions, when the notice
+// that it follows named one.
+func InstructionsFor(prior, instructions string) string {
+	if strings.HasPrefix(prior, ReplacementNotInstalled) {
+		return ReplacementNotInstalled + " " + instructions
+	}
+	return instructions
 }
 
 func ExpiryInstructions(position int, forwarded bool, due time.Time) string {
@@ -287,8 +303,13 @@ func (e *ExpiryOwners) Readiness(ctx context.Context, tenant string, owner store
 }
 
 func (e *ExpiryOwners) selectTargets(ctx context.Context, tx pgx.Tx, a Alert, now time.Time, cert store.Certificate, owner store.Owner, binding store.ExpiryAssignment) (current, next *ExpiryTarget, valid bool, err error) {
-	if cert.Status != "active" || cert.NotAfter == nil || !cert.NotAfter.After(now) {
+	if cert.NotAfter == nil || !cert.NotAfter.After(now) {
 		return nil, nil, false, nil
+	}
+	// A replacement that no server took leaves the old certificate in service: it is no longer
+	// the active one in the inventory, and its end still needs a person.
+	if ends, err := e.store.CertificateEndsInServiceTx(ctx, tx, cert); err != nil || !ends {
+		return nil, nil, false, err
 	}
 	return e.matchContactsTx(ctx, tx, a, now, cert, owner, binding)
 }
@@ -341,7 +362,7 @@ func (e *ExpiryOwners) matchContactsTx(ctx context.Context, tx pgx.Tx, a Alert, 
 	if err != nil {
 		return nil, nil, false, err
 	}
-	for _, c := range contacts {
+	for i, c := range contacts {
 		if binding.Interim {
 			permitted, err := e.interimContactTx(ctx, tx, a.TenantID, c)
 			if err != nil {
@@ -360,7 +381,7 @@ func (e *ExpiryOwners) matchContactsTx(ctx context.Context, tx pgx.Tx, a Alert, 
 		}
 		contact := privacyref.SubjectRef(a.TenantID, fmt.Sprintf("expiry-contact/v1\x00%s\x00%s\x00%d\x00%s\x00%s\x00%d", a.CertificateID, a.OwnerID, c.Position, c.Subject, c.Email, c.Sequence))
 		ref := privacyref.SubjectRef(a.TenantID, c.Subject)
-		target := &ExpiryTarget{MemberSequence: c.Sequence, Recipient: AlertRecipient{Kind: kind, Subject: contact, Email: c.Email}, Request: ExpiryRequest{ResponderRef: ref, Position: c.Position, Assignment: owner.OwnershipModelDigest, Ownership: &binding, DueAt: e.deadline(now, a.NotAfter)}}
+		target := &ExpiryTarget{MemberSequence: c.Sequence, Recipient: AlertRecipient{Kind: kind, Subject: contact, Email: c.Email}, Request: ExpiryRequest{ResponderRef: ref, Position: c.Position, Assignment: owner.OwnershipModelDigest, Ownership: &binding, DueAt: e.deadline(now, a.NotAfter, len(contacts)-i-1)}}
 		if c.Position == pos {
 			if a.Recipient != nil && a.Recipient.Kind == kind && a.Recipient.Subject == contact && a.Response.ResponderRef == ref {
 				current = target

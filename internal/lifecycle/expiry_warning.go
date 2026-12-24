@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -71,6 +72,10 @@ func (m *Manager) renewedAutomatically(ctx context.Context, tenantID string, c s
 // its own client renews only when that client did not ask for a new one, and client names
 // how it enrolled.
 func expiryDetail(c store.Certificate, client string) string {
+	if c.Status == "superseded" {
+		// The list holds a replaced certificate only while an endpoint still serves it.
+		return notify.ReplacementNotInstalled
+	}
 	if client == "" {
 		return "certificate expiring within the alert window"
 	}
