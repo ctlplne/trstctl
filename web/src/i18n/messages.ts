@@ -51232,6 +51232,25 @@ export const messages = {
     description: "Decisions on requests that a Windows CA holds.",
   },
   "approvalWait.open": { defaultMessage: "Open approval requests", description: "Decisions on requests that a Windows CA holds." },
+  "revocationApproval.waiting": {
+    defaultMessage: "A second person has to approve this revocation before it runs. It covers exactly the certificates or identities you selected.",
+    description: "Revocation that waits for a second person.",
+  },
+  "revocationApproval.closed": {
+    defaultMessage: "The approval request ended without approval to revoke. Ask again to open a new request.",
+    description: "Revocation whose approval request was denied, withdrawn or expired.",
+  },
+  "revocationApproval.open": { defaultMessage: "Open the approval request", description: "Revocation that waits for a second person." },
+  "revocationApproval.askAgain": { defaultMessage: "Ask again", description: "Revocation whose approval request ended." },
+  "revocationApproval.finishHelp": {
+    defaultMessage: "When they have approved it, choose Finish revocation. The request is sent again as it was; nothing is entered again.",
+    description: "Revocation that waits for a second person.",
+  },
+  "revocationApproval.finish": { defaultMessage: "Finish revocation", description: "Runs a revocation after a second person approved it." },
+  "revocationApproval.rogueWaiting": {
+    defaultMessage: "A second person has to approve this revocation first. Open the approval request, then revoke again.",
+    description: "Revocation of a found certificate that waits for a second person.",
+  },
   "adcsDecisions.historyHeading": { defaultMessage: "Decisions sent to this CA", description: "Decisions on requests that a Windows CA holds." },
   "adcsDecisions.historyLabel": { defaultMessage: "Decisions on held requests", description: "Decisions on requests that a Windows CA holds." },
   "adcsDecisions.readDenied": {

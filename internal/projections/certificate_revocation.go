@@ -36,6 +36,9 @@ type CertificateRevocationBatchApplied struct {
 	RequestBinding string                      `json:"request_binding"`
 	Reason         string                      `json:"reason"`
 	Items          []CertificateRevocationItem `json:"items"`
+	// Approval is the approval of this exact set, present when two-person
+	// control applied. The batch spends it.
+	Approval *store.OperationApprovalUse `json:"approval,omitempty"`
 }
 
 type CertificateRevocationItem struct {
@@ -106,6 +109,11 @@ func (p *Projector) applyCertificateRevocationBatchTx(ctx context.Context, tx pg
 	}
 	if event.ID == "" || event.Time.IsZero() {
 		return errors.New("projections: revocation requires the canonical event identity and time")
+	}
+	if batch.Approval != nil {
+		if err := p.consumeRevocationSetApproval(ctx, tx, event, *batch.Approval, RevocationSetActionCertificates); err != nil {
+			return err
+		}
 	}
 	firstTargets := make([]store.CertificateRevocationAuthorityTarget, 0, len(batch.Items))
 	for _, item := range batch.Items {

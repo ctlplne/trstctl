@@ -317,11 +317,18 @@ func crlReasonName(code int) string {
 	return "unspecified"
 }
 
-// applyCRLRevocations revokes the missing certificates, one request per reason.
-// Each request carries a key that names the CRL and the exact certificates, so
-// a repeated run asks for the same revocations and the server does each once.
-// The server decides about each certificate by itself: one that it refuses is an
-// error with its reason, and only the others count as revoked again.
+// crlRevocationBatch is how many certificates one revocation request names. The
+// server takes at most this many.
+const crlRevocationBatch = 100
+
+// applyCRLRevocations revokes the missing certificates, one request per reason
+// and hundred certificates. Each request carries a key that names the CRL and
+// the exact certificates, so a repeated run asks for the same revocations and
+// the server does each once. Where two-person control is on, each request waits
+// for a second person; the same command run again, after they approved, sends
+// the same requests. The server decides about each certificate by itself: one
+// that it refuses is an error with its reason, and only the others count as
+// revoked again.
 func applyCRLRevocations(ctx context.Context, client *http.Client, server, token, tenant string, evidence crypto.CRLEvidence, missing []crlRevocation) (int, error) {
 	byReason := map[string][]string{}
 	for _, row := range missing {
@@ -337,47 +344,76 @@ func applyCRLRevocations(ctx context.Context, client *http.Client, server, token
 	for _, reason := range reasons {
 		ids := byReason[reason]
 		sort.Strings(ids)
-		body, err := json.Marshal(map[string]any{"certificate_ids": ids, "reason": reason})
-		if err != nil {
-			return applied, err
-		}
-		key := fmt.Sprintf("revocation-compare-%s-%s", evidence.ThisUpdate.UTC().Format("20060102T150405Z"), crypto.SHA256Hex(body)[:16])
-		status, resp, err := do(ctx, client, server, http.MethodPost, "/api/v1/certificates/bulk-revoke", nil, body, token, tenant, key, "")
-		if err != nil {
-			return applied, err
-		}
-		if status != http.StatusOK {
-			return applied, fmt.Errorf("status %d: %s", status, problemDetail(resp))
-		}
-		var outcome struct {
-			Items []struct {
-				ID     string `json:"id"`
-				Status string `json:"status"`
-				Error  string `json:"error"`
-			} `json:"items"`
-		}
-		if err := json.Unmarshal(resp, &outcome); err != nil {
-			return applied, fmt.Errorf("read what the server did: %w", err)
-		}
-		done := map[string]bool{}
-		for _, item := range outcome.Items {
-			switch item.Status {
-			case "revoked", "queued", "skipped": // skipped: it was revoked in the meantime
-				done[item.ID] = true
-			default:
-				refused = append(refused, fmt.Errorf("certificate %s is still not revoked: %s", item.ID, cmp.Or(item.Error, item.Status)))
-				done[item.ID] = false
-			}
-		}
-		for _, id := range ids {
-			if revoked, answered := done[id]; revoked {
-				applied++
-			} else if !answered {
-				refused = append(refused, fmt.Errorf("certificate %s is still not revoked: the server's answer does not name it", id))
+		for start := 0; start < len(ids); start += crlRevocationBatch {
+			batch := ids[start:min(start+crlRevocationBatch, len(ids))]
+			done, err := applyCRLRevocationBatch(ctx, client, server, token, tenant, evidence, reason, batch)
+			applied += done
+			if err != nil {
+				refused = append(refused, err)
 			}
 		}
 	}
 	return applied, errors.Join(refused...)
+}
+
+func applyCRLRevocationBatch(ctx context.Context, client *http.Client, server, token, tenant string, evidence crypto.CRLEvidence, reason string, ids []string) (int, error) {
+	body, err := json.Marshal(map[string]any{"certificate_ids": ids, "reason": reason})
+	if err != nil {
+		return 0, err
+	}
+	key := fmt.Sprintf("revocation-compare-%s-%s", evidence.ThisUpdate.UTC().Format("20060102T150405Z"), crypto.SHA256Hex(body)[:16])
+	status, resp, err := do(ctx, client, server, http.MethodPost, "/api/v1/certificates/bulk-revoke", nil, body, token, tenant, key, "")
+	if err != nil {
+		return 0, err
+	}
+	if status == http.StatusForbidden && approvalIsWaiting(resp) {
+		return 0, fmt.Errorf("%d certificates revoked as %s wait for a second person to approve%s. When they have, run the same command again: it sends the same request, and the approval counts",
+			len(ids), reason, approvalRequestSuffix(resp))
+	}
+	if status != http.StatusOK {
+		return 0, fmt.Errorf("status %d: %s", status, problemDetail(resp))
+	}
+	var outcome struct {
+		Items []struct {
+			ID     string `json:"id"`
+			Status string `json:"status"`
+			Error  string `json:"error"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(resp, &outcome); err != nil {
+		return 0, fmt.Errorf("read what the server did: %w", err)
+	}
+	done := map[string]bool{}
+	var refused []error
+	for _, item := range outcome.Items {
+		switch item.Status {
+		case "revoked", "queued", "skipped": // skipped: it was revoked in the meantime
+			done[item.ID] = true
+		default:
+			refused = append(refused, fmt.Errorf("certificate %s is still not revoked: %s", item.ID, cmp.Or(item.Error, item.Status)))
+			done[item.ID] = false
+		}
+	}
+	applied := 0
+	for _, id := range ids {
+		if revoked, answered := done[id]; revoked {
+			applied++
+		} else if !answered {
+			refused = append(refused, fmt.Errorf("certificate %s is still not revoked: the server's answer does not name it", id))
+		}
+	}
+	return applied, errors.Join(refused...)
+}
+
+// approvalRequestSuffix names the approval request that a refusal waits for.
+func approvalRequestSuffix(body []byte) string {
+	var problem struct {
+		RequestID string `json:"approval_request_id"`
+	}
+	if json.Unmarshal(body, &problem) != nil || problem.RequestID == "" {
+		return ""
+	}
+	return " (approval request " + problem.RequestID + ")"
 }
 
 func printCRLComparison(w io.Writer, result crlComparison) {

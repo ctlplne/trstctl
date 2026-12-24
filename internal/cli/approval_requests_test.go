@@ -295,3 +295,26 @@ func TestApprovalMemoryForgetsAKeyWhoseRequestWasWithdrawn(t *testing.T) {
 		t.Fatalf("the key of the withdrawn request is still remembered: %s", raw)
 	}
 }
+
+const certificateSetWaiting = `{"status":403,"code":"certificate_approval_required","detail":"Revoking 3 certificates needs a second person. dual control: approval request r1 awaits 1 distinct approval(s)","approval_request_id":"r1","approval_status":"pending","certificate_count":3}`
+
+func TestCertificatesBulkRevokeWaitingForASecondPersonKeepsItsKey(t *testing.T) {
+	var keys []string
+	srv := approvalWaitingServer(t, &keys, http.StatusForbidden, certificateSetWaiting)
+	dir := t.TempDir()
+	env := cli.Env{Server: srv.URL, Token: "t", Tenant: "tenant-1", HTTPClient: srv.Client(), ConfigDir: dir}
+	args := []string{"--force", "certificates", "bulk-revoke", "-f", "-"}
+	body := `{"certificate_ids":["11111111-1111-1111-1111-111111111111"],"reason":"keyCompromise"}`
+
+	code, _, first := run(t, args, env, body)
+	if code == 0 || !strings.Contains(first, "run the same command again") {
+		t.Fatalf("exit %d, hint missing: %s", code, first)
+	}
+	_, _, second := run(t, args, env, body)
+	if len(keys) != 2 || keys[0] == "" || keys[0] != keys[1] {
+		t.Fatalf("keys = %v, want the key of the first attempt on the second", keys)
+	}
+	if !strings.Contains(second, "Using the Idempotency-Key of the first attempt") {
+		t.Fatalf("the reuse was not announced: %s", second)
+	}
+}

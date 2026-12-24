@@ -1532,7 +1532,7 @@ describe("lifecycle actions from the UI", () => {
     await user.click(within(dialog).getByRole("button", { name: "Confirm bulk revoke" }));
 
     await waitFor(() => expect(apiMock.bulkRevokeIdentities).toHaveBeenCalledTimes(1));
-    expect(apiMock.bulkRevokeIdentities).toHaveBeenCalledWith({ identity_ids: ["dep-1", "dep-2"], reason: "keyCompromise" });
+    expect(apiMock.bulkRevokeIdentities).toHaveBeenCalledWith({ identity_ids: ["dep-1", "dep-2"], reason: "keyCompromise" }, expect.any(String));
     // No client-side fan-out through single-item transitions.
     expect(apiMock.transitionIdentity).not.toHaveBeenCalled();
     expect(await screen.findByText(/Revoked 1 of 2 \(skipped 0, failed 1\)/i)).toBeInTheDocument();

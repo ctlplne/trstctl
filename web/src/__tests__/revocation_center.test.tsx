@@ -724,7 +724,10 @@ describe("RevocationCenter", () => {
     await user.click(within(confirmation).getByRole("button", { name: "Revoke reviewed credential" }));
 
     await waitFor(() =>
-      expect(apiMock.bulkRevokeCertificates).toHaveBeenCalledWith({ certificate_ids: [brokerCertificate.id], reason: "cessationOfOperation" }),
+      expect(apiMock.bulkRevokeCertificates).toHaveBeenCalledWith(
+        { certificate_ids: [brokerCertificate.id], reason: "cessationOfOperation" },
+        expect.any(String),
+      ),
     );
     expect(await screen.findByText("payments still serves this certificate.")).toBeInTheDocument();
     expect(apiMock.getCertificate).toHaveBeenCalledTimes(4);
@@ -743,6 +746,58 @@ describe("RevocationCenter", () => {
       "href",
       `/audit?type=certificate.revocation.batch.applied&q=${brokerCertificate.id}`,
     );
+  });
+
+  it("waits for a second person to approve the revocation, then finishes it under the same key without typing again", async () => {
+    const approvalID = "33333333-3333-4333-8333-333333333333";
+    const revoked = { ...brokerCertificate, status: "revoked" as const, revoked_at: "2026-09-01T13:50:00Z", revocation_reason: "cessationOfOperation" };
+    apiMock.getCertificate.mockReset().mockResolvedValue(brokerCertificate);
+    apiMock.getCertificate.mockResolvedValueOnce(brokerCertificate).mockResolvedValueOnce(brokerCertificate).mockResolvedValueOnce(brokerCertificate);
+    apiMock.graphBlastRadius.mockReset().mockResolvedValue({
+      node: { id: `cert:${brokerCertificate.id}`, kind: "certificate", name: brokerCertificate.subject },
+      affected: [],
+      by_kind: {},
+      paths: [],
+    });
+    apiMock.bulkRevokeCertificates
+      .mockReset()
+      .mockRejectedValueOnce(
+        new ApiError(
+          403,
+          JSON.stringify({ code: "certificate_approval_required", approval_request_id: approvalID, approval_status: "pending", detail: "waits" }),
+        ),
+      )
+      .mockResolvedValueOnce({
+        items: [{ id: brokerCertificate.id, status: "revoked" }],
+        total_matched: 1,
+        total_revoked: 1,
+        total_skipped: 0,
+        total_failed: 0,
+      });
+    const user = userEvent.setup();
+    renderWithApp(
+      <MemoryRouter>
+        <RevocationCenter certificates={[]} targetCertificateID={brokerCertificate.id} identities={[]} health={null} distributions={[]} />
+      </MemoryRouter>,
+    );
+    await screen.findByRole("option", { name: new RegExp(brokerCertificate.subject) });
+    await user.selectOptions(screen.getByLabelText("RFC 5280 reason"), "cessationOfOperation");
+    await user.click(screen.getByRole("button", { name: "Review exact plan" }));
+    await user.click(await screen.findByRole("button", { name: "Continue to confirmation" }));
+    const confirmation = screen.getByRole("region", { name: "Confirm irreversible revocation" });
+    await user.type(within(confirmation).getByLabelText("Type the exact credential label"), brokerCertificate.subject);
+    await user.click(within(confirmation).getByRole("button", { name: "Revoke reviewed credential" }));
+
+    const link = await screen.findByRole("link", { name: "Open the approval request" });
+    expect(link).toHaveAttribute("href", `/approvals?request=${approvalID}`);
+    expect(screen.getByText(/second person has to approve this revocation/)).toBeInTheDocument();
+    apiMock.getCertificate.mockResolvedValue(revoked);
+    apiMock.getCertificate.mockResolvedValueOnce(brokerCertificate);
+    await user.click(screen.getByRole("button", { name: "Finish revocation" }));
+    await waitFor(() => expect(apiMock.bulkRevokeCertificates).toHaveBeenCalledTimes(2));
+    const [first, second] = apiMock.bulkRevokeCertificates.mock.calls;
+    expect(second[0]).toEqual(first[0]);
+    expect(second[1]).toBe(first[1]);
   });
 
   it("uses the exact certificate ID when a broker record has no subject and never accepts an empty destructive confirmation", async () => {
@@ -794,10 +849,13 @@ describe("RevocationCenter", () => {
     await user.click(execute);
 
     await waitFor(() =>
-      expect(apiMock.bulkRevokeCertificates).toHaveBeenCalledWith({
-        certificate_ids: [subjectless.id],
-        reason: "cessationOfOperation",
-      }),
+      expect(apiMock.bulkRevokeCertificates).toHaveBeenCalledWith(
+        {
+          certificate_ids: [subjectless.id],
+          reason: "cessationOfOperation",
+        },
+        expect.any(String),
+      ),
     );
     expect(await screen.findByRole("status")).toHaveTextContent("Revocation accepted and the exact certificate now reads revoked.");
   });

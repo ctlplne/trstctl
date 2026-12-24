@@ -41,13 +41,15 @@ func (a *API) revocationGate(ctx context.Context, tenantID string, identity stor
 	return gate, nil
 }
 
-// A batch cannot carry a separate reviewed intent for each selected identity.
-// Keep ordinary permission and policy denials unchanged.
+// A selection by criteria cannot say what an approval covers, so where two
+// people must decide it is refused; naming the identities or certificates one
+// by one opens one approval for exactly those. Ordinary permission and policy
+// denials stay unchanged.
 func (g MutationGate) checkBulkRevocation(ctx context.Context, principal authz.Principal, tenantID, id string, attrs map[string]string) error {
 	err := g.check(ctx, principal, tenantID, id, orchestrator.StateRevoked, attrs)
 	var denial *gateError
 	if errors.As(err, &denial) && denial.exactApprovalRequired {
-		denial.detail = "This selection requires dual control. No revocations were submitted. Preview each affected identity, check the certificates in scope, and request independent approval for each revocation."
+		denial.detail = "This selection requires dual control, and a selection by owner, issuer, kind or status cannot say what a second person approves. No revocations were submitted. Name the identities or certificates to revoke (ids or certificate_ids), and one approval covers exactly those."
 	}
 	return err
 }

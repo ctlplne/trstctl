@@ -249,7 +249,9 @@ describe("A163 revoke a rogue certificate at its issuer", () => {
     expect(within(kept).getByRole("button", { name: "Revoke at issuer" })).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Revocation reason"), { target: { value: "superseded" } });
     fireEvent.click(within(kept).getByRole("button", { name: "Revoke at issuer" }));
-    await waitFor(() => expect(apiMock.bulkRevokeCertificates).toHaveBeenCalledWith({ certificate_ids: [certificateID], reason: "superseded" }));
+    await waitFor(() =>
+      expect(apiMock.bulkRevokeCertificates).toHaveBeenCalledWith({ certificate_ids: [certificateID], reason: "superseded" }, expect.any(String)),
+    );
     expect(await screen.findByText("Revocation: 1 queued, 0 revoked, 0 failed.")).toBeInTheDocument();
   });
 });

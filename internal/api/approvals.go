@@ -578,6 +578,8 @@ var approvalOperations = [...]struct {
 }{
 	{"identity", authz.CertsIssue, []string{"issue", "rotate", "revoke", "sign"}},
 	{"ca_authority", authz.CertsIssue, []string{"issue"}},
+	// One approval covers one named set of certificates or identities that a command revokes.
+	{projections.RevocationSetApprovalKind, authz.CertsIssue, []string{projections.RevocationSetActionCertificates, projections.RevocationSetActionIdentities}},
 	{"ephemeral", authz.CertsIssue, []string{"issue"}},
 	{"code_signing", authz.CertsIssue, []string{"sign"}},
 	// C0374: changes to the key's certificate belong to key reviewers.

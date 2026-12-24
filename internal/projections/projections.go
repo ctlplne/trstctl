@@ -6507,6 +6507,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventKeyCompromiseCAEffectCompleted:           {1: true, KeyCompromiseCAEffectCompletedRefSchemaVersion: true},
 	EventKeyCompromiseEffectRetried:               {1: true, KeyCompromiseEffectRetriedRefSchemaVersion: true},
 	EventCertificateRevocationBatchApplied:        {1: true, CertificateExternalRevocationSchemaVersion: true},
+	EventIdentityRevocationBatchAuthorized:        {1: true},
 	EventCertificateExpiring:                      {1: true},
 	EventCertificateSuperseded:                    {1: true},
 	EventCertificateReprotectionCutover:           {1: true},
@@ -7944,6 +7945,8 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		return p.store.CompleteCertificateRevocationAuthorityTx(ctx, tx, e, nil)
 	case EventCertificateRevocationBatchApplied:
 		return p.applyCertificateRevocationBatchTx(ctx, tx, e)
+	case EventIdentityRevocationBatchAuthorized:
+		return p.applyIdentityRevocationBatchAuthorizedTx(ctx, tx, e)
 	case EventCertificateSubjectKeyCompromised:
 		return p.applyCertificateSubjectKeyCompromisedTx(ctx, tx, e)
 	case EventCertificateExpiring:

@@ -238,9 +238,10 @@ SIGSTORE_REKOR_PUBLIC_KEY=rekor.pub cosign verify --key release-key.pub --offlin
 - Revoke its certificate in trstctl: put its certificate ID (`trstctl-cli certificates list --q "Acme Release Engineering"`)
   in `{"certificate_ids":["<id>"],"reason":"keyCompromise"}` and run `trstctl-cli --force certificates bulk-revoke -f revoke.json`.
   From then on trstctl signs nothing with that key (`key_certificate_revoked`), and a verifier that checks the
-  revocation list rejects the chain. Where dual control is on, trstctl refuses this revocation by certificate
-  ID: it cannot carry an exact approval yet, so switch the key off first and revoke while dual control is off,
-  or revoke at the CA.
+  revocation list rejects the chain. Where dual control is on, the revocation waits for a second person: the
+  command answers `403` with `certificate_approval_required` and the approval request, which names the
+  certificate, its serial number and its CA. Once they approve it, run the same command again; the CLI keeps
+  the key of the first attempt, and the revocation runs once. Do not turn dual control off for this.
 - A signature made **before** the revocation still verifies mathematically. A verifier that trusts a
   timestamp token decides by the time: a signature timestamped before the revocation time may be
   acceptable, and for `keyCompromise` a careful verifier rejects all of them. A signature made **after**

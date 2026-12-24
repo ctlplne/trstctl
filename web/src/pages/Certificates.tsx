@@ -34,6 +34,8 @@ import { DetailDrawer } from "@/components/DetailDrawer";
 import { Dialog } from "@/components/Dialog";
 import { CertificateRenewalReview } from "./certificates/CertificateRenewalReview";
 import { Button } from "@/components/ui/button";
+import { RevocationApprovalWait } from "@/components/RevocationApprovalWait";
+import { RevocationCommand, revocationApproval, type RevocationApproval } from "@/lib/revocationApproval";
 import { Select } from "@/components/ui/select";
 import { CertificateDeployments } from "@/pages/certificates/CertificateDeployments";
 import { InstallationCheckPanel } from "@/components/certs/InstallationCheckPanel";
@@ -737,6 +739,8 @@ function CertificateWorkspace() {
   }, [grantScope, query, expiry, limit, order, issuerFilter, profileFilter, protocolFilter, teamFilter, environmentFilter, user?.tenant_id, user?.subject]);
   const [bulkRevokeOpen, setBulkRevokeOpen] = useState(false);
   const [bulkReason, setBulkReason] = useState<BulkRevokeRequest["reason"]>("keyCompromise");
+  const [bulkCommand] = useState(() => new RevocationCommand());
+  const [bulkApproval, setBulkApproval] = useState<RevocationApproval | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkError, setBulkError] = useState<string | null>(null);
   const { toast } = useToast();
@@ -980,7 +984,12 @@ function CertificateWorkspace() {
     setBulkBusy(true);
     setBulkError(null);
     try {
-      const result = await api.bulkRevokeCertificates({ certificate_ids: ids, reason: bulkReason });
+      const result = await api.bulkRevokeCertificates(
+        { certificate_ids: ids, reason: bulkReason },
+        bulkCommand.keyFor([...ids].sort().join(",") + "|" + bulkReason),
+      );
+      bulkCommand.renew();
+      setBulkApproval(null);
       refreshCounts();
       setBulkRevokeOpen(false);
       setSelectedIds(new Set());
@@ -991,7 +1000,9 @@ function CertificateWorkspace() {
       });
       await inventory.refresh();
     } catch (err) {
-      setBulkError(noticeForError(err, "bulk revoke certificates").message);
+      const approval = revocationApproval(err);
+      setBulkApproval(approval);
+      setBulkError(approval ? null : noticeForError(err, "bulk revoke certificates").message);
     } finally {
       setBulkBusy(false);
     }
@@ -1709,9 +1720,16 @@ function CertificateWorkspace() {
           </select>
         </label>
         {bulkError && <p className="mt-3 text-sm font-medium text-risk-critical">{bulkError}</p>}
+        <RevocationApprovalWait
+          approval={bulkApproval}
+          onAskAgain={() => {
+            bulkCommand.renew();
+            setBulkApproval(null);
+          }}
+        />
         <div className="mt-3 flex gap-2">
           <Button type="button" size="sm" variant="destructive" loading={bulkBusy} disabled={selectedIds.size === 0} onClick={() => void submitBulkRevoke()}>
-            {translateNow("source.confirm.bulk.revoke.d613327838")}
+            {bulkApproval && !bulkApproval.closed ? t("revocationApproval.finish") : translateNow("source.confirm.bulk.revoke.d613327838")}
           </Button>
           <Button type="button" size="sm" variant="ghost" disabled={bulkBusy} onClick={() => setBulkRevokeOpen(false)}>
             {translateNow("source.cancel.19766ed6cc")}

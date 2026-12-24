@@ -42,6 +42,8 @@ import { IdentityIssuerEvidence } from "@/pages/identities/IdentityIssuerEvidenc
 import { IdentityRenewalHold } from "@/pages/identities/IdentityRenewalHold";
 import { IdentityRenewalFailure } from "@/pages/identities/IdentityRenewalFailure";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { RevocationApprovalWait } from "@/components/RevocationApprovalWait";
+import { RevocationCommand, revocationApproval, type RevocationApproval } from "@/lib/revocationApproval";
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorState, LoadingState } from "@/components/StatePrimitives";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -466,6 +468,8 @@ export function Identities() {
   const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkReason, setBulkReason] = useState<BulkRevokeRequest["reason"]>("keyCompromise");
+  const [bulkCommand] = useState(() => new RevocationCommand());
+  const [bulkApproval, setBulkApproval] = useState<RevocationApproval | null>(null);
   const [bulkError, setBulkError] = useState<string | null>(null);
   const [bulkResult, setBulkResult] = useState<BulkRevokeResult | null>(null);
   const [bulkResultNames, setBulkResultNames] = useState<Record<string, string>>({});
@@ -741,7 +745,12 @@ export function Identities() {
     setBulkResult(null);
     setBulkResultNames({});
     try {
-      const result = await api.bulkRevokeIdentities({ identity_ids: ids, reason: bulkReason });
+      const result = await api.bulkRevokeIdentities(
+        { identity_ids: ids, reason: bulkReason },
+        bulkCommand.keyFor([...ids].sort().join(",") + "|" + bulkReason),
+      );
+      bulkCommand.renew();
+      setBulkApproval(null);
       // Preserve the exact reviewed ID/name pair. A refresh after the mutation
       // can return a different cursor page, so it cannot label this result.
       setBulkResultNames(namesByID);
@@ -751,7 +760,9 @@ export function Identities() {
       await load();
       await loadEvidence();
     } catch (err) {
-      setBulkError(apiProblemMessage(err, "Bulk revoke failed"));
+      const approval = revocationApproval(err);
+      setBulkApproval(approval);
+      setBulkError(approval ? null : apiProblemMessage(err, "Bulk revoke failed"));
     } finally {
       setBulkBusy(false);
     }
@@ -1004,9 +1015,16 @@ export function Identities() {
             </select>
           </label>
           {bulkError && <p className="mt-3 text-sm font-medium text-risk-critical">{bulkError}</p>}
+          <RevocationApprovalWait
+            approval={bulkApproval}
+            onAskAgain={() => {
+              bulkCommand.renew();
+              setBulkApproval(null);
+            }}
+          />
           <div className="mt-3 flex gap-2">
             <Button ref={bulkConfirmRef} type="button" size="sm" variant="destructive" loading={bulkBusy} onClick={() => void runBulkRevoke()}>
-              {translateNow("source.confirm.bulk.revoke.d613327838")}
+              {bulkApproval && !bulkApproval.closed ? t("revocationApproval.finish") : translateNow("source.confirm.bulk.revoke.d613327838")}
             </Button>
             <Button type="button" size="sm" variant="ghost" disabled={bulkBusy} onClick={() => setBulkConfirmOpen(false)}>
               {translateNow("source.cancel.19766ed6cc")}

@@ -27,6 +27,7 @@ type crlServer struct {
 	ca      *cryptoca.CA
 	listed  []map[string]any
 	refuse  map[string]string // certificate id to the reason the server gives
+	waiting bool              // two-person control: every revocation waits for a second person
 }
 
 func (s *crlServer) handler(t *testing.T) http.HandlerFunc {
@@ -45,8 +46,13 @@ func (s *crlServer) handler(t *testing.T) http.HandlerFunc {
 			if err := json.Unmarshal(body, &req); err != nil {
 				t.Errorf("bulk revoke body: %v", err)
 			}
-			s.revoked = append(s.revoked, req)
 			s.keys = append(s.keys, r.Header.Get("Idempotency-Key"))
+			if s.waiting {
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = io.WriteString(w, certificateSetWaiting)
+				return
+			}
+			s.revoked = append(s.revoked, req)
 			items := []map[string]any{}
 			ids, _ := req["certificate_ids"].([]any)
 			for _, id := range ids {
@@ -179,5 +185,23 @@ func TestRevocationCompareRefusesACRLOfAnotherCA(t *testing.T) {
 	code, _, stderr := run(t, []string{"revocation", "compare", "--crl", path, "--apply"}, env, "")
 	if code == 0 || !strings.Contains(stderr, "CN=Another") || !strings.Contains(stderr, "holds no certificate of that CA") {
 		t.Fatalf("exit %d: %s", code, stderr)
+	}
+}
+
+// Under two-person control the revocation waits for a second person. The command says so,
+// names the request, and a second run sends the same request under the same key.
+func TestRevocationCompareApplyWaitsForASecondPerson(t *testing.T) {
+	s, srv, path := newCRLFixture(t, time.Now().Add(time.Hour))
+	s.waiting = true
+	env := cli.Env{Server: srv.URL, Token: "tok", HTTPClient: srv.Client()}
+	for i := 0; i < 2; i++ {
+		code, _, stderr := run(t, []string{"revocation", "compare", "--crl", path, "--apply"}, env, "")
+		if code == 0 || !strings.Contains(stderr, "wait for a second person to approve (approval request r1)") ||
+			!strings.Contains(stderr, "run the same command again") {
+			t.Fatalf("run %d: exit %d: %s", i, code, stderr)
+		}
+	}
+	if len(s.keys) != 2 || s.keys[0] == "" || s.keys[0] != s.keys[1] {
+		t.Fatalf("a repeated run must send the same idempotency key, got %v", s.keys)
 	}
 }

@@ -28,6 +28,8 @@ import { useTranslation } from "@/i18n/I18nProvider";
 import type { MessageKey } from "@/i18n/messages";
 import { graphNodeIdForIdentity, revocationReasons } from "@/lib/revocation";
 import { LifecycleApprovalRecovery } from "@/components/LifecycleApprovalRecovery";
+import { RevocationApprovalWait } from "@/components/RevocationApprovalWait";
+import { RevocationCommand, revocationApproval, type RevocationApproval } from "@/lib/revocationApproval";
 import { lifecycleApproval, lifecycleCommandKey, reviewedCommandKey, type LifecycleApproval } from "@/lib/lifecycleCommand";
 import { useApiQuery } from "@/lib/query";
 import { KeyCompromiseEffects } from "./KeyCompromiseEffects";
@@ -210,6 +212,8 @@ export function RevocationCenter({
   const [executeLoading, setExecuteLoading] = useState(false);
   const [executeError, setExecuteError] = useState<string | null>(null);
   const [approvalNotice, setApprovalNotice] = useState<LifecycleApproval | null>(null);
+  const [certificateCommand] = useState(() => new RevocationCommand());
+  const [certificateApproval, setCertificateApproval] = useState<RevocationApproval | null>(null);
   const [approvalRestart, setApprovalRestart] = useState<{ fingerprint: string; requestId: string } | null>(null);
   const [completed, setCompleted] = useState<CompletedState | null>(null);
 
@@ -220,6 +224,7 @@ export function RevocationCenter({
     setConfirmName("");
     setExecuteError(null);
     setApprovalNotice(null);
+    setCertificateApproval(null);
     setApprovalRestart(null);
     setCompleted(null);
     setLinkedCertificate(null);
@@ -351,6 +356,7 @@ export function RevocationCenter({
     setReviewError(null);
     setExecuteError(null);
     setApprovalNotice(null);
+    setCertificateApproval(null);
     try {
       if (selected.kind === "identity") {
         if (reason === "keyCompromise") {
@@ -388,6 +394,7 @@ export function RevocationCenter({
     setExecuteLoading(true);
     setExecuteError(null);
     setApprovalNotice(null);
+    setCertificateApproval(null);
     try {
       if (selected.kind === "identity" && review.kind === "compromise") {
         const plan = review.plan;
@@ -445,7 +452,12 @@ export function RevocationCenter({
         ) {
           throw new Error(t("certificates.revocation.reviewStale"));
         }
-        const result = await api.bulkRevokeCertificates({ certificate_ids: [current.id], reason });
+        const result = await api.bulkRevokeCertificates(
+          { certificate_ids: [current.id], reason },
+          certificateCommand.keyFor([current.id, current.fingerprint, reason].join("|")),
+        );
+        certificateCommand.renew();
+        setCertificateApproval(null);
         const item = result.items.find((candidate) => candidate.id === current.id);
         if (item?.status === "queued") {
           setCompleted({ kind: "certificate", certificate: current, notice: item.notice, queued: true });
@@ -464,7 +476,9 @@ export function RevocationCenter({
       }
     } catch (error) {
       setApprovalNotice(lifecycleApproval(error));
-      setExecuteError(apiProblemContext(error, t("certificates.revocation.executeFailed")));
+      const certificateWait = revocationApproval(error);
+      setCertificateApproval(certificateWait);
+      setExecuteError(certificateWait ? "" : apiProblemContext(error, t("certificates.revocation.executeFailed")));
     } finally {
       setExecuteLoading(false);
     }
@@ -933,6 +947,7 @@ export function RevocationCenter({
                 setTargetKey("");
                 invalidateReview();
                 setApprovalNotice(null);
+                setCertificateApproval(null);
                 setApprovalRestart(null);
                 setStep(0);
               }}
@@ -968,6 +983,13 @@ export function RevocationCenter({
                 {executeError}
               </p>
             ) : null}
+            <RevocationApprovalWait
+              approval={certificateApproval}
+              onAskAgain={() => {
+                certificateCommand.renew();
+                setCertificateApproval(null);
+              }}
+            />
             <LifecycleApprovalRecovery
               approval={approvalNotice}
               onReviewNew={(requestId) => {
@@ -977,6 +999,7 @@ export function RevocationCenter({
                   requestId,
                 });
                 setApprovalNotice(null);
+                setCertificateApproval(null);
                 setExecuteError(null);
                 void loadReview();
               }}
@@ -988,7 +1011,9 @@ export function RevocationCenter({
               disabled={selected.name.length === 0 || confirmName.trim() !== selected.name || executeLoading}
               onClick={() => void execute()}
             >
-              {t(review.kind === "compromise" ? "certificates.revocation.compromiseExecuteAction" : "certificates.revocation.executeAction")}
+              {certificateApproval && !certificateApproval.closed
+                ? t("revocationApproval.finish")
+                : t(review.kind === "compromise" ? "certificates.revocation.compromiseExecuteAction" : "certificates.revocation.executeAction")}
             </Button>
           </div>
         ) : null}

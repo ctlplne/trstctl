@@ -4,6 +4,13 @@ Coming from 0.7.5 or earlier? Read [what behaves
 differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-075) first.
 
 - A command whose input was refused leaves its idempotency key free: correct the input and send it with the same key.
+- A network scan that meets a certificate where trstctl installed it, or one that a protocol client or a cluster enrolled for and
+  renews, reports it as managed, so a renewal no longer comes back as a new unmanaged finding. A copy at another address stays
+  unmanaged. The Risk page and the message at the end of a scan no longer count the end of a certificate that is renewed in time.
+- When a server refuses its new certificate, the owner of the old one is asked by name before it ends. Until now only the
+  team heard of it, with the wrong hint to check the contacts. The request says that a server did not take the replacement, passes to the
+  backup like any other, and ends when the server serves the new certificate. The time to answer is shared equally between the owner,
+  the backups and the team, and a request passes on within seconds of its deadline instead of up to a minute later.
 - A host renewal that failed is tried again sooner when the certificate it replaces ends soon: after a tenth of the time that is
   left, instead of up to a minute. The answer "already has a renewal queued or running" says whether an attempt runs now or when the
   next one starts, and the preview of a manual retry no longer refuses what the retry itself accepts.
@@ -51,6 +58,14 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   the IDs, states, times and quoted names of what it made. A refused `issue_certificate` or `rotate_certificate` is
   recorded. A number or `true` in `query` is accepted, a wrong type is named by argument, descriptions say what a value
   must look like and what stops a token, and a call that was recorded is answered instead of reported as an unavailable audit.
+- Certificates can be revoked when two people must decide. `certificates bulk-revoke` and `identities bulk-revoke` with
+  named IDs open one approval request for the exact set (`403`, `certificate_approval_required`): it names the number, the first
+  certificates with serial number and issuing CA, the reason and the endpoints that still serve one, and binds each
+  certificate's fingerprint. After a second person approves it, the same command with the same `Idempotency-Key` runs
+  once. This works for certificates that no identity manages (ACME, EST, SCEP, CMP, managed-CA, imported, a code-signing
+  key's), for a batch of up to 100, in the console (Certificates, Identities, the Revocation center), the CLI
+  (`revocation compare --apply` sends batches of 100 and says which wait) and for access reviews. A selection by owner,
+  issuer, kind or status stays refused; name the certificates.
 - A certificate that a network scan or a host agent found carries its names, key algorithm and size and signature
   algorithm (`key_bits`, `signature_algorithm` in the certificate list and the cryptographic inventory), so RSA-1024 and
   SHA-1 are rated weak even when the certificate bytes were not kept. A certificate seen again takes what the first

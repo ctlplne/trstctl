@@ -960,6 +960,7 @@ func (s *Store) ListOperationApprovalsPage(ctx context.Context, tenantID string,
 			        ($6 AND (
 			          (r.resource_kind = 'identity' AND r.action IN ('issue', 'rotate', 'revoke', 'sign'))
 			          OR (r.resource_kind = 'ca_authority' AND r.action = 'issue')
+			          OR (r.resource_kind = 'revocation_set' AND r.action IN ('revoke_certificates', 'revoke_identities'))
 			          OR (r.resource_kind = 'ephemeral' AND r.action = 'issue')
 			          OR (r.resource_kind = 'code_signing' AND r.action = 'sign')
 			          OR (r.resource_kind IN ('migration_run', 'pqc_migration_run') AND r.action = 'start')

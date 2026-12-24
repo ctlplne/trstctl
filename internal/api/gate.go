@@ -403,34 +403,40 @@ func (g MutationGate) checkWithApprovalScopeAttrs(ctx context.Context, p authz.P
 
 	// (4) Dual control (distinct approver) for privileged actions, when enabled.
 	if privileged && g.RequireApproval {
-		if g.Checker == nil {
-			// Misconfiguration must fail closed, never silently allow a privileged mint.
-			return nil, &gateError{status: http.StatusForbidden, detail: "dual control required but no approval store is configured"}
-		}
-		exact, ok := g.Checker.(ExactApprovalChecker)
-		if !ok || intent == nil {
-			return nil, &gateError{status: http.StatusForbidden, exactApprovalRequired: true,
-				detail: "dual control: exact request ID, intent digest, target version, and evidence are required"}
-		}
-		bound := *intent
-		bound.TenantID = tenantID
-		bound.ResourceID = identityID
-		bound.Action = string(action)
-		bound.Requester = p.Subject
-		authority, approved, reason := exact.AuthorizeApproval(ctx, bound)
-		if authority.Failure != nil {
-			return nil, authority.Failure
-		}
-		if !approved {
-			if reason == "" {
-				reason = "a distinct approver must approve this " + string(action) + " (dual control)"
-			}
-			return nil, &gateError{status: http.StatusForbidden, detail: "dual control: " + reason, approval: &authority}
-		}
-		return &authority, nil
+		return g.requireApproval(ctx, p, tenantID, identityID, action, intent)
 	}
 
 	return nil, nil
+}
+
+// requireApproval is the dual-control step alone: it asks for the exact approval of
+// intent, which the command then spends. It does not run the other checks.
+func (g MutationGate) requireApproval(ctx context.Context, p authz.Principal, tenantID, resourceID string, action policy.Action, intent *ApprovalIntent) (*ApprovalAuthority, error) {
+	if g.Checker == nil {
+		// Misconfiguration must fail closed, never silently allow a privileged mint.
+		return nil, &gateError{status: http.StatusForbidden, detail: "dual control required but no approval store is configured"}
+	}
+	exact, ok := g.Checker.(ExactApprovalChecker)
+	if !ok || intent == nil {
+		return nil, &gateError{status: http.StatusForbidden, exactApprovalRequired: true,
+			detail: "dual control: exact request ID, intent digest, target version, and evidence are required"}
+	}
+	bound := *intent
+	bound.TenantID = tenantID
+	bound.ResourceID = resourceID
+	bound.Action = string(action)
+	bound.Requester = p.Subject
+	authority, approved, reason := exact.AuthorizeApproval(ctx, bound)
+	if authority.Failure != nil {
+		return nil, authority.Failure
+	}
+	if !approved {
+		if reason == "" {
+			reason = "a distinct approver must approve this " + string(action) + " (dual control)"
+		}
+		return nil, &gateError{status: http.StatusForbidden, detail: "dual control: " + reason, approval: &authority}
+	}
+	return &authority, nil
 }
 
 func gateWithProfileApproval(g MutationGate, req orchestrator.ProfileApprovalRequirement) MutationGate {

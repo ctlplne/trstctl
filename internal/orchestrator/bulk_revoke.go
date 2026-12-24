@@ -48,7 +48,7 @@ type BulkRevokeItem struct {
 // item is the normal lifecycle transition, so it appends the existing immutable
 // event and enqueues the existing revocation outbox intent (AN-2/AN-6).
 func (o *Orchestrator) BulkRevoke(ctx context.Context, tenantID string, req BulkRevokeRequest) (BulkRevokeResult, error) {
-	return o.bulkRevoke(ctx, tenantID, req, nil)
+	return o.bulkRevoke(ctx, tenantID, req, nil, "", nil)
 }
 
 // BulkRevokeAuthorized checks every resolved target before changing any target.
@@ -59,10 +59,22 @@ func (o *Orchestrator) BulkRevokeAuthorized(ctx context.Context, tenantID string
 	if authorize == nil {
 		return BulkRevokeResult{}, errors.New("orchestrator: bulk revocation authorization is required")
 	}
-	return o.bulkRevoke(ctx, tenantID, req, authorize)
+	return o.bulkRevoke(ctx, tenantID, req, authorize, "", nil)
 }
 
-func (o *Orchestrator) bulkRevoke(ctx context.Context, tenantID string, req BulkRevokeRequest, authorize func(context.Context, store.Identity) error) (BulkRevokeResult, error) {
+// BulkRevokeApproved is BulkRevokeAuthorized for a set of explicitly named
+// identities that two-person control covers. approval is the approval of
+// exactly this set; it is spent, under commandKey, before the first identity
+// changes. A repeat under the same key finds the spent approval and carries on
+// with the identities that are not yet revoked.
+func (o *Orchestrator) BulkRevokeApproved(ctx context.Context, tenantID, commandKey string, req BulkRevokeRequest, authorize func(context.Context, store.Identity) error, approval *store.OperationApprovalUse) (BulkRevokeResult, error) {
+	if authorize == nil || commandKey == "" || approval == nil {
+		return BulkRevokeResult{}, errors.New("orchestrator: an approved bulk revocation needs authorization, a command key and an approval")
+	}
+	return o.bulkRevoke(ctx, tenantID, req, authorize, commandKey, approval)
+}
+
+func (o *Orchestrator) bulkRevoke(ctx context.Context, tenantID string, req BulkRevokeRequest, authorize func(context.Context, store.Identity) error, commandKey string, approval *store.OperationApprovalUse) (BulkRevokeResult, error) {
 	if !req.hasSelectors() {
 		return BulkRevokeResult{}, ErrBulkRevokeEmptyCriteria
 	}
@@ -82,6 +94,11 @@ func (o *Orchestrator) bulkRevoke(ctx context.Context, tenantID string, req Bulk
 			if err := authorize(ctx, ident); err != nil {
 				return BulkRevokeResult{}, err
 			}
+		}
+	}
+	if approval != nil {
+		if err := o.spendIdentityRevocationApproval(ctx, tenantID, commandKey, req, idents, *approval); err != nil {
+			return BulkRevokeResult{}, err
 		}
 	}
 	for _, ident := range idents {

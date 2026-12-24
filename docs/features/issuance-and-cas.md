@@ -1177,9 +1177,27 @@ Bulk identity revocation requires both `identities:write` and the privileged
 `certs:revoke` authority, which `certs:issue` includes. Every selected identity must pass the lifecycle policy and
 attribute-based restrictions before any selected identity is changed. A denial is
 not partial success: no revocation intent is queued for the selected batch.
-When dual control is required, the bulk request cannot supply the exact one-use
-approval for each identity and is refused. Use the individual reviewed revocation
-workflow below; a standing approval does not authorize a bulk action.
+When dual control is required, one approval covers the whole named set. A request
+with `certificate_ids` (1 to 100), or with explicit `ids` or `identity_ids`, answers
+`403` with the code `certificate_approval_required` and opens one approval request.
+The request tells the reviewer how many certificates it revokes, the first of them by
+name with serial number and issuing CA, the reason, and which endpoints still serve one
+of them. It binds the sorted IDs, the reason and the current fingerprint of each
+certificate (the status and lifecycle version of each identity). A second person
+approves it under **Approvals** or with `trstctl-cli approval-requests approve`. The
+same command with the same `Idempotency-Key` then runs once and spends the approval;
+a changed set, reason or certificate asks again, and a repeat with another key needs
+an approval of its own. A denied, withdrawn or expired request answers
+`approval_denied` or names its end. A selection by owner, issuer, kind or status
+stays refused under dual control, because it cannot say what the second person
+approves: name the certificates or identities. All other rules still apply to each
+member, and a refusal of the policy, attribute rules or `certs:revoke` comes before
+anyone is asked. A certificate whose issuing CA cannot revoke is reported as failed
+in the result; the others are revoked. Under single-operator mode, the only operator
+approves their own request with `single_operator`. A standing approval does not
+authorize a bulk action. Console revocations, `revocation compare --apply`, the
+Revocation center, access-review revocations and the MCP tools all use this one path;
+an access review's revocation that waits stays open as failed, and its retry runs it.
 
 Identity revocation processes certificates with verified issuing authorities
 even if another certificate for that identity has no supported issuer. That

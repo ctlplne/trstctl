@@ -36,5 +36,6 @@ func revocationBatchPrivacyPolicy() events.PrivacyEventPolicy {
 		privacyRule("/items/*/fingerprint", opaque), privacyRule("/items/*/serial", opaque),
 		privacyRule("/items/*/ca_id", opaque),
 		privacyRule("/items/*/external_ca_id", opaque),
+		privacyRule("/approval", opaque),
 	)
 }

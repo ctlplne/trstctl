@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -47,44 +48,84 @@ func (a *API) bulkRevoke(w http.ResponseWriter, r *http.Request) {
 			req.Reason = reason
 			return a.revokeSelectedCertificates(w, ctx, tenantID, idempotencyKey, r.URL.EscapedPath(), principal, req)
 		}
-		result, err := a.orch.BulkRevokeAuthorized(ctx, tenantID, orchestrator.BulkRevokeRequest{
+		revoke := orchestrator.BulkRevokeRequest{
 			IDs:      bulkRevokeIDs(req),
 			OwnerID:  strings.TrimSpace(req.OwnerID),
 			IssuerID: strings.TrimSpace(req.IssuerID),
 			Kind:     strings.TrimSpace(req.Kind),
 			Status:   strings.TrimSpace(req.Status),
 			Reason:   reason,
-		}, func(ctx context.Context, identity store.Identity) error {
-			var resourceAttrs map[string]string
-			if a.gate.ABAC != nil {
-				var err error
-				resourceAttrs, err = a.identityABACResourceAttrs(ctx, tenantID, identity.ID)
-				if err != nil {
-					return err
-				}
-				resourceAttrs["transition.to"] = string(orchestrator.StateRevoked)
+		}
+		var result orchestrator.BulkRevokeResult
+		approval, err := a.namedIdentitiesApproval(ctx, tenantID, idempotencyKey, principal, revoke)
+		var waiting *gateError
+		switch {
+		case errors.As(err, &waiting) && waiting.approval != nil && waiting.approval.Disposition == ApprovalDispositionConsumed:
+			// A repeat after the command ran: its recorded start answers it.
+			use := approvalUse(*waiting.approval)
+			result, err = a.orch.BulkRevokeApproved(ctx, tenantID, idempotencyKey, revoke, a.identityRevocationAuthorize(tenantID, principal, true), &use)
+			if errors.Is(err, store.ErrApprovalConsumed) {
+				err = waiting
 			}
-			// Bulk input carries no exact per-target approval authority. The gate
-			// must therefore refuse when dual control is required; it must never
-			// turn a standing approval boolean into reusable revocation authority.
-			gate, err := a.revocationGate(ctx, tenantID, identity)
-			if err != nil {
-				return err
-			}
-			return gate.checkBulkRevocation(ctx, principal, tenantID, identity.ID, resourceAttrs)
-		})
+		case err != nil:
+		case approval != nil:
+			result, err = a.orch.BulkRevokeApproved(ctx, tenantID, idempotencyKey, revoke, a.identityRevocationAuthorize(tenantID, principal, true), approval)
+		default:
+			result, err = a.orch.BulkRevokeAuthorized(ctx, tenantID, revoke, a.identityRevocationAuthorize(tenantID, principal, false))
+		}
 		var gateErr *gateError
 		if errors.As(err, &gateErr) {
-			return 0, nil, errStatus(gateErr.status, gateErr.detail)
+			count := len(revoke.IDs)
+			return 0, nil, setApprovalRefusal(gateErr, "certificate_approval_required",
+				fmt.Sprintf("%d %s", count, plural(count, "identity", "identities")), map[string]any{"identity_count": count})
 		}
 		if errors.Is(err, orchestrator.ErrBulkRevokeEmptyCriteria) {
 			return 0, nil, errStatus(http.StatusBadRequest, "at least one identity id or criterion is required")
 		}
 		if err != nil {
-			return 0, nil, err
+			return 0, nil, approvalAPIError(err)
 		}
 		return http.StatusOK, result, nil
 	})
+}
+
+// namedIdentitiesApproval asks for the approval of a set of identities that the
+// request names one by one, where two-person control applies. A selection by
+// criteria carries no approval: it cannot say what the approval covers.
+func (a *API) namedIdentitiesApproval(ctx context.Context, tenantID, commandKey string, principal authz.Principal, req orchestrator.BulkRevokeRequest) (*store.OperationApprovalUse, error) {
+	if len(req.IDs) == 0 || req.OwnerID != "" || req.IssuerID != "" || req.Kind != "" || req.Status != "" {
+		return nil, nil
+	}
+	return a.identitySetApproval(ctx, tenantID, commandKey, principal, req.IDs, req.Reason,
+		a.identityRevocationAuthorize(tenantID, principal, true),
+		func(ctx context.Context, identity store.Identity) (bool, error) {
+			gate, err := a.revocationGate(ctx, tenantID, identity)
+			return gate.RequireApproval, err
+		})
+}
+
+// identityRevocationAuthorize is the per-identity gate of a bulk revocation. When
+// the approval of the whole set is in hand, it runs every check but the approval.
+func (a *API) identityRevocationAuthorize(tenantID string, principal authz.Principal, approved bool) func(context.Context, store.Identity) error {
+	return func(ctx context.Context, identity store.Identity) error {
+		var resourceAttrs map[string]string
+		if a.gate.ABAC != nil {
+			var err error
+			resourceAttrs, err = a.identityABACResourceAttrs(ctx, tenantID, identity.ID)
+			if err != nil {
+				return err
+			}
+			resourceAttrs["transition.to"] = string(orchestrator.StateRevoked)
+		}
+		gate, err := a.revocationGate(ctx, tenantID, identity)
+		if err != nil {
+			return err
+		}
+		if approved {
+			gate.RequireApproval = false
+		}
+		return gate.checkBulkRevocation(ctx, principal, tenantID, identity.ID, resourceAttrs)
+	}
 }
 
 func bulkRevokeIDs(req bulkRevokeRequest) []string {

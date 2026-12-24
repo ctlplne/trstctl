@@ -121,6 +121,12 @@ const descriptions: Record<ApprovalActionKind, ByResource> = {
     migration_run: ["approvals.design.action.startMigrationRun", "approvals.design.consequence.startMigrationRun"],
     pqc_migration_run: ["approvals.design.action.startPqcMigrationRun", "approvals.design.consequence.startPqcMigrationRun"],
   },
+  revoke_certificates: {
+    revocation_set: ["approvals.design.action.revoke", "approvals.design.consequence.revoke"],
+  },
+  revoke_identities: {
+    revocation_set: ["approvals.design.action.revoke", "approvals.design.consequence.revoke"],
+  },
   promote: {
     secret_promotion: ["approvals.design.action.promote", "approvals.design.consequence.promote"],
   },

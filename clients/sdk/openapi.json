@@ -10191,6 +10191,8 @@
               "rotate",
               "revoke",
               "sign",
+              "revoke_certificates",
+              "revoke_identities",
               "csr",
               "issue_certificate",
               "attach_certificate",
@@ -10280,6 +10282,8 @@
               "rotate",
               "revoke",
               "sign",
+              "revoke_certificates",
+              "revoke_identities",
               "csr",
               "issue_certificate",
               "attach_certificate",
@@ -54897,6 +54901,8 @@
               "rotate",
               "revoke",
               "sign",
+              "revoke_certificates",
+              "revoke_identities",
               "csr",
               "issue_certificate",
               "attach_certificate",
@@ -55007,6 +55013,7 @@
             "enum": [
               "identity",
               "ca_authority",
+              "revocation_set",
               "ephemeral",
               "code_signing",
               "ssh_trust_rollout",
@@ -55139,6 +55146,10 @@
           ],
           "pqc_migration_run": [
             "start"
+          ],
+          "revocation_set": [
+            "revoke_certificates",
+            "revoke_identities"
           ],
           "secret": [
             "create",

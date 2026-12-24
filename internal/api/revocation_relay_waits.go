@@ -116,6 +116,9 @@ func (a *API) listRevocationRelayWaits(w http.ResponseWriter, r *http.Request) {
 				item.Relay = agent.Name
 			}
 			item.RelayPresence = agentPresenceFor(*agent, now, a.agentHeartbeatInterval).State
+			if agent.LastSeenAt == nil && agent.Status == store.AgentStatusEnrolled {
+				item.RelayPresence = revocationRelayNeverSeen
+			}
 			if agent.LastSeenAt != nil {
 				item.RelayLastSeenAt = agent.LastSeenAt.UTC().Format(time.RFC3339)
 			}

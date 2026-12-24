@@ -211,6 +211,10 @@ func (a *API) revokeReviewedCertificate(ctx context.Context, tenantID, certifica
 		bulkRevokeRequest{CertificateIDs: []string{certificateID}, Reason: reviewRevocationReason})
 	var denial *gateError
 	switch {
+	case errors.As(err, &denial) && denial.approval != nil && !denial.approval.Disposition.Terminal():
+		// Failed keeps the item open for the retry that follows the approval.
+		return store.NHIReviewRevocationFailed, "the revocation waits for a second person to approve request " + denial.approval.RequestID +
+			"; once they have, retry this revocation"
 	case errors.As(err, &denial):
 		return store.NHIReviewRevocationManual, "the certificate's revocation gate refused the reviewer: " + denial.detail +
 			"; revoke it through Certificates with that authority, and the item closes when it reads revoked"

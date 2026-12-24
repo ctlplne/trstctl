@@ -35,6 +35,10 @@ var ErrCertificateAuthorityKeyDestroyed = fmt.Errorf("%w: the issuing CA key was
 // leaves stop validating, so a per-leaf revocation is unsupported.
 var ErrCertificateAuthorityKeyRevoked = fmt.Errorf("%w: the issuing CA's key is revoked and signs no revocation list; its own certificate's revocation covers this leaf", ErrCertificateRevocationUnsupported)
 
+// CertificateAbsentState is the state an approval records for a selected
+// certificate that the inventory does not hold.
+const CertificateAbsentState = "absent"
+
 // ExternalCertificateAuthorityPrefix distinguishes a verified external registry
 // binding from the UUID of a locally served CA ledger. It is never tenant input.
 const ExternalCertificateAuthorityPrefix = "external:"
@@ -46,6 +50,10 @@ const ExternalCertificateAuthorityPrefix = "external:"
 type CertificateRevocationChecks struct {
 	Authorize func(context.Context, store.Certificate) error
 	Authority func(context.Context, store.Certificate) (string, error)
+	// Approval is the approval of this exact set where two-person control
+	// applies. The batch spends it, and only if every member still has the
+	// state the reviewers saw.
+	Approval *store.OperationApprovalUse
 }
 
 func (o *Orchestrator) BulkRevokeCertificates(ctx context.Context, tenantID, commandKey, requestBinding string, ids []string, reason string, checks CertificateRevocationChecks) (BulkRevokeResult, error) {
@@ -129,10 +137,12 @@ func (o *Orchestrator) BulkRevokeCertificates(ctx context.Context, tenantID, com
 				batch = projections.CertificateRevocationBatchApplied{RequestBinding: requestBinding, Reason: reason,
 					Items: make([]projections.CertificateRevocationItem, 0, len(selected))}
 				certificates := make([]store.Certificate, 0, len(selected))
+				members := make([]projections.RevocationSetMember, 0, len(selected))
 				for _, id := range selected {
 					certificate, err := o.store.CertificateForRevocationTx(ctx, tx, tenantID, id)
 					if store.IsNotFound(err) {
 						batch.Items = append(batch.Items, projections.CertificateRevocationItem{ID: id, Status: "failed", Error: "not found"})
+						members = append(members, projections.RevocationSetMember{ID: id, State: CertificateAbsentState})
 						continue
 					}
 					if err != nil {
@@ -142,6 +152,17 @@ func (o *Orchestrator) BulkRevokeCertificates(ctx context.Context, tenantID, com
 						return err
 					}
 					certificates = append(certificates, certificate)
+					members = append(members, projections.RevocationSetMember{ID: id, State: certificate.Fingerprint})
+				}
+				if checks.Approval != nil {
+					if err := projections.ValidateRevocationSetUse(*checks.Approval,
+						projections.RevocationSetActionCertificates, reason, members); err != nil {
+						return err
+					}
+					if _, err := o.store.ValidateOperationApprovalUseTx(ctx, tx, tenantID, *checks.Approval, time.Now().UTC()); err != nil {
+						return err
+					}
+					batch.Approval = checks.Approval
 				}
 				for _, certificate := range certificates {
 					item, err := o.exactCertificateRevocationItem(ctx, tx, certificate, checks)

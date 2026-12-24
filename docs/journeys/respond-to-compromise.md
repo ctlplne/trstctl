@@ -164,7 +164,15 @@ signed evidence export; an endpoint replacement does not create a legacy inciden
 execution pack.
 
 If policy requires another approver, obtain the distinct operator's approval
-before the privileged action. Use the configured break-glass quorum or short-lived
+before the privileged action. This holds for revoking certificates that no
+identity manages (enrolled over ACME, EST, SCEP or CMP, issued by a managed CA,
+imported from another CA, or the certificate of a code-signing key) too: name up
+to 100 of them in one `certificates bulk-revoke` request, and one approval covers
+exactly that set. The request answers `403` (`certificate_approval_required`) and
+names the approval request, which lists what it revokes and which endpoints still
+serve it. After the second person approves, run the same command again with the
+same key. The CLI remembers the key; so does the console. After a key compromise
+this is the path to use, not a switch that turns dual control off. Use the configured break-glass quorum or short-lived
 brokered access when needed; neither removes the need to inspect the actual
 outcome. Follow [Incident response and just-in-time access](../features/incident-and-jit.md)
 for those separate workflows. Confirm delivery failures and outstanding owner

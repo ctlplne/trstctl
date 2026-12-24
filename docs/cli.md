@@ -741,6 +741,30 @@ Approve and deny bind to the request's exact kind, action, resource, and intent
 digest. An approval may carry a reason of up to 1000 characters; a denial needs one. A denial is an immutable terminal decision on the request; it never revokes,
 retires, deletes, or otherwise mutates the target resource.
 
+### Revoking several certificates under two-person control
+
+`certificates bulk-revoke` (and `identities bulk-revoke` with explicit `ids`) opens one
+approval request for the named set when two people must decide. The command exits with
+status 1 and says that a second person must approve; the request lists how many
+certificates it revokes, the first ones with serial number and issuing CA, the reason, and
+which endpoints still serve one of them. The CLI keeps the Idempotency-Key of the first
+attempt for 24 hours, so after the approval you run the same command again and it revokes
+once:
+
+```bash
+cat > revoke.json <<'JSON'
+{"certificate_ids":["11111111-1111-1111-1111-111111111111","22222222-2222-2222-2222-222222222222"],"reason":"keyCompromise"}
+JSON
+trstctl-cli --force certificates bulk-revoke -f revoke.json   # 403: waiting for a second person
+trstctl-cli --idempotency-key revoke-leaked-key approval-requests approve <request-id> <sha256>   # their command
+trstctl-cli --force certificates bulk-revoke -f revoke.json   # the same command, now it runs
+```
+
+`revocation compare --apply` sends its revocations in requests of at most 100 certificates
+and says which requests wait; run it again after the approval, and it sends the same
+requests under the same keys. A selection by owner, issuer, kind or status is refused: name
+the certificates.
+
 ### Which queue holds which approval
 
 | What waits | See it with | Decide it with |

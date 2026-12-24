@@ -84,8 +84,8 @@ reported as managed, with its identity, when the scan meets it at the address th
 destination is checked at (`verify_address`). A certificate that a client enrolled for (ACME,
 EST, SCEP, CMP or a Kubernetes cluster) and renews itself is managed at any address, until it
 ends or is revoked. The same certificate at any other address stays unmanaged, because no
-renewal reaches it there. Set `verify_address` as the scan sees it, for example the address of
-the load balancer that the clients use.
+renewal reaches it there. That includes the address of a load balancer, unless the load
+balancer is a destination of its own.
 
 trstctl discovers credentials five ways, and each suits a different corner of your
 estate: scanning the network from outside, asking a

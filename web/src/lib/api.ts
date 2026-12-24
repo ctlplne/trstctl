@@ -3204,8 +3204,8 @@ export interface Api {
   grantUpstreamStandingApproval(id: string, input: CAUpstreamStandingApprovalGrantRequest): Promise<CAUpstreamStandingApproval>;
   revokeUpstreamStandingApproval(id: string, approvalID: string, reason: string): Promise<CAUpstreamStandingApproval>;
   issueLeafFromCA(id: string, input: CAIssueLeafRequest): Promise<CAIssuedLeaf>;
-  bulkRevokeCertificates(input: BulkRevokeRequest): Promise<BulkRevokeResult>;
-  bulkRevokeIdentities(input: BulkRevokeRequest): Promise<BulkRevokeResult>;
+  bulkRevokeCertificates(input: BulkRevokeRequest, idempotencyKey?: string): Promise<BulkRevokeResult>;
+  bulkRevokeIdentities(input: BulkRevokeRequest, idempotencyKey?: string): Promise<BulkRevokeResult>;
   connectorTarget(id: string): Promise<DeploymentTarget>;
   connectorTargetImpact(id: string): Promise<ChangeImpact>;
   profileImpact(name: string): Promise<ChangeImpact>;
@@ -4594,8 +4594,8 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
       { reason },
     ),
   issueLeafFromCA: (id, input) => mutate<CAIssuedLeaf>("POST", `/api/v1/ca/authorities/${encodeURIComponent(id)}/issue`, input),
-  bulkRevokeCertificates: (input) => mutate<BulkRevokeResult>("POST", "/api/v1/certificates/bulk-revoke", input),
-  bulkRevokeIdentities: (input) => mutate<BulkRevokeResult>("POST", "/api/v1/identities/bulk-revoke", input),
+  bulkRevokeCertificates: (input, idempotencyKey) => mutate<BulkRevokeResult>("POST", "/api/v1/certificates/bulk-revoke", input, idempotencyKey),
+  bulkRevokeIdentities: (input, idempotencyKey) => mutate<BulkRevokeResult>("POST", "/api/v1/identities/bulk-revoke", input, idempotencyKey),
   connectorTarget: (id) => req<DeploymentTarget>(`/api/v1/connectors/targets/${encodeURIComponent(id)}`),
   connectorTargetImpact: (id) => req<ChangeImpact>(`/api/v1/connectors/targets/${encodeURIComponent(id)}/impact`),
   profileImpact: (name) => req<ChangeImpact>(`/api/v1/profiles/impact/${encodeURIComponent(name)}`),
